@@ -51380,6 +51380,31 @@ function billEmailIsAllowed(fromAddress, forwardedForHeader) {
     return false;
 }
 
+// A payment receipt from the utility is not a new bill.
+function billEmailIsPaymentConfirmation(subject) {
+    return /payment (confirmation|received|receipt)|thank you for your payment/i.test(String(subject || ""));
+}
+
+// The X-Forwarded-For header out of Zoho's "original message" answer. The
+// answer is JSON with the raw mail inside (data.content in Zoho's docs,
+// data.originalContent as seen through Zoho's connector), so it must be parsed
+// first: searching the JSON text itself never finds a header line. Only the
+// header block counts, never the body. Returns null when no mail came back.
+function billEmailForwardedFor(responseText) {
+    var raw = String(responseText || "");
+    if (raw.trim().charAt(0) === "{") {
+        try {
+            var parsed = JSON.parse(raw);
+            var data = (parsed && parsed.data) || {};
+            raw = String(data.content || data.originalContent || "");
+        } catch (e) { return null; }
+    }
+    if (!raw) { return null; }
+    var headers = raw.split(/\r?\n\r?\n/)[0].replace(/\r?\n[ \t]+/g, " ");
+    var found = headers.match(/^X-Forwarded-For:[ \t]*(.*)$/im);
+    return found ? found[1].trim() : "";
+}
+
 // VALIDATE IN CODE, NOT IN THE PROMPT. Returns { ok: true, value } or
 // { ok: false, reason }. activeBills: [{id, name, pay_url}] -- bill_id must
 // be one of these ids. today: 'YYYY-MM-DD'.
@@ -51433,6 +51458,7 @@ async function billEmailAskClaude(env, activeBills, emailText, pdfBase64) {
         "\"amount_due_cents\": integer or null, \"due_date\": \"YYYY-MM-DD\" or null}. " +
         "bill_id must be one of the ids in the supplied list, or null. Only report an amount or " +
         "a date that is actually printed in the email -- never calculate, estimate, or guess one. " +
+        "A payment confirmation or receipt is not a bill: answer is_bill false. " +
         "No other text, no markdown, no explanation -- the JSON object alone.";
 
     var userContent;
@@ -51761,16 +51787,25 @@ async function pollForwardedBillEmailOne(env, accountId, accessToken, msg, activ
     }
 
     try {
-        var detailRes = await fetch(
-            "https://mail.zoho.com/api/accounts/" + accountId + "/messages/" + msg.folderId + "/" + messageId + "/originalmessage",
-            { headers: { "Authorization": "Zoho-oauthtoken " + accessToken } }
-        );
-        var originalMime = detailRes.ok ? await detailRes.text() : "";
-        var xffMatch = originalMime.match(/^X-Forwarded-For:\s*(.+)$/im);
-        var xff = xffMatch ? xffMatch[1] : "";
+        // Sent by Alice herself needs nothing more. An automatic Gmail forward
+        // keeps the company as the sender, so the proof is in the mail headers.
+        if (!billEmailIsAllowed(fromAddress, "")) {
+            var detailRes = await fetch(
+                "https://mail.zoho.com/api/accounts/" + accountId + "/messages/" + messageId + "/originalmessage",
+                { headers: { "Authorization": "Zoho-oauthtoken " + accessToken } }
+            );
+            // A failed read is an error to retry, never a permanent rejection.
+            if (!detailRes.ok) { throw new Error("original message fetch failed: " + detailRes.status); }
+            var xff = billEmailForwardedFor(await detailRes.text());
+            if (xff === null) { throw new Error("original message came back empty"); }
+            if (!billEmailIsAllowed(fromAddress, xff)) {
+                await logStatus("rejected", null, "not forwarded or sent by Alice");
+                return;
+            }
+        }
 
-        if (!billEmailIsAllowed(fromAddress, xff)) {
-            await logStatus("rejected", null, "not forwarded or sent by Alice");
+        if (billEmailIsPaymentConfirmation(subject)) {
+            await logStatus("ignored", null, "payment confirmation, not a bill");
             return;
         }
 

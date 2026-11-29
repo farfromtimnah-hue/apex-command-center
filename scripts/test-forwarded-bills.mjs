@@ -9,6 +9,7 @@ const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail+
 
 const FNS = [
   "billEmailStripHtml", "billEmailIsGmailForwardConfirmation", "billEmailIsAllowed",
+  "billEmailForwardedFor", "billEmailIsPaymentConfirmation", "billEmailIsRemitlyOrNamify",
   "billEmailValidateExtraction", "billEmailAskClaude", "billEmailSaveStatement",
   "fixedBillStatementFor", "billFmtMMDDYYYY", "billFmtDollars",
   "billReminderAlreadySent", "billReminderMarkSent", "billReminderSend",
@@ -239,6 +240,47 @@ const T = (ch) => ch.repeat(48);
   ok(r3.saved === true, "a genuinely newer email DOES overwrite");
   const row2 = w.d.q("SELECT amount_cents, differs_from_last FROM fixed_bill_statements WHERE bill_id = 'fb_agua' AND period_key = '2026-10'")[0];
   ok(row2.amount_cents === 4100 && row2.differs_from_last === 0, "the newer email's smaller, in-line amount wins and clears the 40% flag");
+}
+
+// ── automatic Gmail forward: the company stays the sender, the proof is in the headers
+{
+  const realFetch = globalThis.fetch;
+  const mime = "Delivered-To: support@resonateai.online\r\nX-Forwarded-To: support@resonateai.online\r\n" +
+    "X-Forwarded-For: alicecorsino12@gmail.com support@resonateai.online\r\n" +
+    "From: Pasco County Utilities <no-reply@invoicecloud.net>\r\n\r\nbody";
+  const strangerMime = "From: x@example.com\r\n\r\nX-Forwarded-For: alicecorsino12@gmail.com";
+  async function run(originalAnswer, subject, from) {
+    // billEmailAskClaude is the real one; only the network answer is faked.
+    const w = world({ claudeBudgetGate: async () => {}, CLAUDE_API_URL: "https://claude.test/v1/messages" });
+    w.d.raw.prepare("INSERT INTO fixed_bills (id, name, amount_cents, day_of_month, active, is_variable) VALUES ('fb_agua', 'Water', 17000, 10, 1, 1)").run();
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      if (String(url).startsWith("https://claude.test/")) {
+        const answer = JSON.stringify({ is_bill: true, bill_id: "fb_agua", amount_due_cents: 10354, due_date: "2026-10-20" });
+        return new Response(JSON.stringify({ content: [{ type: "text", text: answer }] }), { status: 200 });
+      }
+      if (String(url).endsWith("/originalmessage")) return originalAnswer();
+      return new Response(JSON.stringify({ data: { content: "<p>Balance Due: $103.54</p>" } }), { status: 200 });
+    };
+    await w.F.pollForwardedBillEmailOne(w.env, "ACC", "tok", { messageId: "M1", folderId: "F1", subject: subject || "Your Utility Bill of $103.54 is Due", fromAddress: from || "no-reply@invoicecloud.net", receivedTime: "1792000000000" }, [{ id: "fb_agua", name: "Water" }], "2026-10-14");
+    return { urls, mail: w.d.q("SELECT status, note FROM bill_emails")[0], saved: w.d.q("SELECT amount_cents FROM fixed_bill_statements") };
+  }
+  const json = (key, body) => () => new Response(JSON.stringify({ status: { code: 200 }, data: { [key]: body } }), { status: 200 });
+  for (const key of ["content", "originalContent"]) {
+    const r = await run(json(key, mime));
+    ok(r.urls[0] === "https://mail.zoho.com/api/accounts/ACC/messages/M1/originalmessage", "the original message address has no folder id (Zoho's documented path)");
+    ok(r.mail.status === "parsed" && r.saved.length === 1 && r.saved[0].amount_cents === 10354, "an auto-forwarded bill is accepted and saved (JSON field " + key + ")");
+  }
+  const failed = await run(() => new Response("no", { status: 404 }));
+  ok(failed.mail.status === "error" && /404/.test(failed.mail.note), "a failed header read is retried as an error, never rejected for good");
+  const stranger = await run(json("content", strangerMime));
+  ok(stranger.mail.status === "rejected" && stranger.saved.length === 0, "a header line typed in the BODY does not get a stranger in");
+  const receipt = await run(json("content", mime), "Pasco County Payment Confirmation");
+  ok(receipt.mail.status === "ignored" && receipt.saved.length === 0, "a payment confirmation is not saved as a bill");
+  const direct = await run(() => new Response("no", { status: 500 }), "Fwd: bill", "alicecorsino12@gmail.com");
+  ok(direct.mail.status === "parsed" && !direct.urls.some((u) => u.endsWith("/originalmessage")), "a bill Alice forwards by hand needs no header read");
+  globalThis.fetch = realFetch;
 }
 
 // ── mark-paid: variable bill defaults to the statement, not the estimate; no statement means no default

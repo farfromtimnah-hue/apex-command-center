@@ -51405,6 +51405,21 @@ function billEmailForwardedFor(responseText) {
     return found ? found[1].trim() : "";
 }
 
+// Which bill the email is from, decided in code: the bill's own bank wording
+// (payer_match_pattern, e.g. "PASCO COUNTY", "DUKEENERGY") found in the email,
+// ignoring spaces and punctuation. Company emails often never say "water" or
+// "trash", so the model cannot be relied on to pick. Null unless exactly one
+// bill matches.
+function billEmailMatchBill(activeBills, text) {
+    var norm = function(v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]/g, ""); };
+    var hay = norm(text);
+    var hits = (activeBills || []).filter(function(b) {
+        var key = norm(b.payer_match_pattern);
+        return key.length >= 6 && hay.indexOf(key) !== -1;
+    });
+    return hits.length === 1 ? hits[0] : null;
+}
+
 // VALIDATE IN CODE, NOT IN THE PROMPT. Returns { ok: true, value } or
 // { ok: false, reason }. activeBills: [{id, name, pay_url}] -- bill_id must
 // be one of these ids. today: 'YYYY-MM-DD'.
@@ -51709,7 +51724,7 @@ async function pollForwardedBillEmails(env) {
     var sinceMs = tokenRow.last_read_at ? (Date.parse(tokenRow.last_read_at.replace(" ", "T") + "Z") - 86400000) : (Date.now() - 45 * 86400000);
 
     var billsRes = await env.DB.prepare(
-        "SELECT id, name, pay_url FROM fixed_bills WHERE active = 1 AND is_variable = 1"
+        "SELECT id, name, pay_url, payer_match_pattern FROM fixed_bills WHERE active = 1 AND is_variable = 1"
     ).all();
     var activeBills = billsRes.results || [];
     if (!activeBills.length) { return; }
@@ -51856,7 +51871,9 @@ async function pollForwardedBillEmailOne(env, accountId, accessToken, msg, activ
 
         // Internal job, no person: counted in the global daily total, never refused.
         await claudeBudgetGate(env, null, "cron");
-        var parsed = await billEmailAskClaude(env, activeBills, plainText, pdfBase64);
+        var known = billEmailMatchBill(activeBills, subject + " " + plainText);
+        var parsed = await billEmailAskClaude(env, known ? [known] : activeBills, plainText, pdfBase64);
+        if (known && parsed && parsed.is_bill === true) { parsed.bill_id = known.id; }
         var validated = billEmailValidateExtraction(parsed, activeBills, today);
 
         if (!validated.ok) {

@@ -9,7 +9,7 @@ const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail+
 
 const FNS = [
   "billEmailStripHtml", "billEmailIsGmailForwardConfirmation", "billEmailIsAllowed",
-  "billEmailForwardedFor", "billEmailIsPaymentConfirmation", "billEmailIsRemitlyOrNamify",
+  "billEmailForwardedFor", "billEmailMatchBill", "billEmailIsPaymentConfirmation", "billEmailIsRemitlyOrNamify",
   "billEmailValidateExtraction", "billEmailAskClaude", "billEmailSaveStatement",
   "fixedBillStatementFor", "billFmtMMDDYYYY", "billFmtDollars",
   "billReminderAlreadySent", "billReminderMarkSent", "billReminderSend",
@@ -280,6 +280,38 @@ const T = (ch) => ch.repeat(48);
   ok(receipt.mail.status === "ignored" && receipt.saved.length === 0, "a payment confirmation is not saved as a bill");
   const direct = await run(() => new Response("no", { status: 500 }), "Fwd: bill", "alicecorsino12@gmail.com");
   ok(direct.mail.status === "parsed" && !direct.urls.some((u) => u.endsWith("/originalmessage")), "a bill Alice forwards by hand needs no header read");
+  globalThis.fetch = realFetch;
+}
+
+// ── the company names the bill, even when the email never says "water"
+{
+  const w = world();
+  const bills = [
+    { id: "fb_agua", name: "Agua", payer_match_pattern: "PASCO COUNTY" },
+    { id: "fb_luz", name: "Luz", payer_match_pattern: "DUKEENERGY" },
+    { id: "fb_lixo", name: "Lixo", payer_match_pattern: "WASTE CONNECTION" }
+  ];
+  const id = (t) => (w.F.billEmailMatchBill(bills, t) || {}).id || null;
+  ok(id("You have a new bill from Pasco County Utilities!") === "fb_agua", "Pasco County Utilities is the water bill");
+  ok(id("Your Duke Energy bill is ready") === "fb_luz", "Duke Energy (two words) is the power bill");
+  ok(id("New Bill from Waste Connections Of Florida - Pasco East") === "fb_lixo", "Waste Connections - Pasco East is the trash bill, not water");
+  ok(id("Pasco County Utilities and Duke Energy") === null, "two companies in one email decide nothing");
+  ok(id("Your phone bill") === null, "an unknown company decides nothing");
+
+  const realFetch = globalThis.fetch;
+  const w2 = world({ claudeBudgetGate: async () => {}, CLAUDE_API_URL: "https://claude.test/v1/messages" });
+  w2.d.raw.exec("ALTER TABLE fixed_bills ADD COLUMN pattern_note TEXT");
+  w2.d.raw.prepare("INSERT INTO fixed_bills (id, name, amount_cents, day_of_month, active, is_variable) VALUES ('fb_agua', 'Agua', 17000, 10, 1, 1)").run();
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("https://claude.test/")) {
+      const answer = JSON.stringify({ is_bill: true, bill_id: null, amount_due_cents: 10354, due_date: "2026-10-20" });
+      return new Response(JSON.stringify({ content: [{ type: "text", text: answer }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ data: { content: "<p>New bill from Pasco County Utilities. Balance Due: $103.54</p>" } }), { status: 200 });
+  };
+  await w2.F.pollForwardedBillEmailOne(w2.env, "ACC", "tok", { messageId: "M2", folderId: "F1", subject: "Your Utility Bill is Due", fromAddress: "alicecorsino12@gmail.com", receivedTime: "1792000000000" }, bills, "2026-10-14");
+  const saved = w2.d.q("SELECT bill_id, amount_cents FROM fixed_bill_statements");
+  ok(saved.length === 1 && saved[0].bill_id === "fb_agua" && saved[0].amount_cents === 10354, "the water bill saves although the model named no bill");
   globalThis.fetch = realFetch;
 }
 

@@ -10243,7 +10243,7 @@ function gmConCleaningAreasHtml(S) {
         var std = (o.standard_for || []).length && !o.locked;
         h += '<div style="margin:2px 0 8px;padding:6px 10px;border-left:3px solid ' + (std ? "#c9a43a" : "#8884") + ';">' +
           '<div style="font-weight:' + (std ? "700" : "500") + ';">' + escHtml(o.id + " · " + gmConOptTitle(o)) +
-          (std ? ' <span style="font-size:12px;background:rgba(201,164,58,.2);border-radius:10px;padding:1px 8px;">' + gmT("Padrão Apex", "Apex standard") + ' · ' + escHtml(o.standard_for.map(tpl).join(", ")) + '</span>' : '') +
+          (std ? ' <span style="font-size:12px;background:rgba(201,164,58,.2);border-radius:10px;padding:1px 8px;">' + (o.private ? gmT("Sua cláusula", "Your clause") : gmT("Padrão Apex", "Apex standard")) + ' · ' + escHtml(o.standard_for.map(tpl).join(", ")) + '</span>' : '') +
           (sl.need === "optional" ? ' <span class="muted" style="font-size:12px;">' + gmT("(opcional)", "(optional)") + '</span>' : '') + '</div>' +
           '<div class="muted" style="font-size:13px;">' + escHtml(gmConOptDesc(o)) + '</div>' +
           (o.locked ? '<div class="muted" style="font-size:12px;">' + gmT("Ainda não disponível: ", "Not available yet: ") + escHtml(isEn() ? o.locked.en : o.locked.pt) + '</div>' : '') + '</div>';

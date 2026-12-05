@@ -37,7 +37,7 @@ export function loadWorker() {
     return "var " + name + " = {};";
   });
   src = src.replace(/^export class /gm, "class ").replace(/^export default \{/m, "var __default = {");
-  const names = ["handleFetch", "contractFill", "contractCompose", "gmEasternToday", "sha256Hex", "contractFillPass"];
+  const names = ["handleFetch", "contractFill", "contractCompose", "gmEasternToday", "sha256Hex", "contractFillPass", "wizLawyerHtml"];
   const body = src + "\nreturn { default: __default, " + names.join(", ") + " };";
   const loadJson = function (rel) {
     const u = new URL(rel.replace(/^\.\.\//, ""), root);

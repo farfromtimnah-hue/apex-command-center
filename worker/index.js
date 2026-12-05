@@ -37484,7 +37484,7 @@ async function contractOwnOptions(env, clientId) {
 function contractEffectiveDefaults(stored, own, source) {
     var out = {};
     Object.keys(stored || {}).forEach(function(a) { if (!own.ids[stored[a]]) { out[a] = stored[a]; } });
-    if (source === "client") { Object.keys(own.byArea).forEach(function(a) { if (/^C\d\d$/.test(a)) { out[a] = own.byArea[a]; } }); }
+    if (source === "client") { Object.keys(own.byArea).forEach(function(a) { if (/^CL?\d\d$/.test(a)) { out[a] = own.byArea[a]; } }); }
     return out;
 }
 
@@ -37526,6 +37526,10 @@ async function contractLibraryForClient(env, clientId, version, trades) {
         return useTrades.some(function(k) { return ot.indexOf(k) !== -1; });
     }).concat(priv);
     priv.forEach(function(o) { byId[o.id] = o; });
+    // The business's own cleaning wording lives with the cleaning library.
+    if (lib.cleaning && lib.cleaning.options.length) {
+        priv.filter(function(o) { return /^CL\d\d$/.test(String(o.area_id || "")); }).forEach(function(o) { lib.cleaning.options.push(o); lib.cleaning.byId[o.id] = o; });
+    }
     var ph = {};
     // Some library rows name several fields ("owner_email, owner_phone, ...").
     lib.placeholders.forEach(function(p) { String(p.field || "").split(/\s*,\s*/).forEach(function(f) { if (f) { ph[f] = p; } }); });
@@ -38446,8 +38450,22 @@ function contractCleaningSlots(ctx, c, gate) {
         if (!opts.length) { return; }
         var area = cl.areasById[s.area] || {};
         var single = s.options.length === 1 || !!s.virtual;
+        var def = (s.def && (s.def[tpl] || s.def.all)) || null, ownId = null;
+        if (s.id === s.area) {
+            // The business's own wording replaces the MAIN paragraph of a
+            // topic while the source is "my own contract"; the smaller add-on
+            // slots of the topic stay. A contract that already saved an own
+            // option keeps being offered it, whatever the source is now.
+            var inUse = ctx.settings && ctx.settings.source === "client" ? (ctx.settings.defaults || {})[s.area] : null;
+            [inUse, sel[s.id], ((c && c.keep) || {})[s.id]].forEach(function(id) {
+                var o = id && cl.byId[id];
+                if (!o || o.origin !== "own_upload" || o.area_id !== s.area || opts.some(function(x) { return x.id === id; })) { return; }
+                opts.push({ id: id, title: o.title, owner_description: o.owner_description, owner_description_pt: o.pt_summary || null, locked: null, private: true });
+            });
+            if (inUse && opts.some(function(x) { return x.id === inUse && x.private; })) { ownId = inUse; def = inUse; }
+        }
         out.push({ id: s.id, area: s.area, need: s.need, primary: s.id === s.area, virtual: !!s.virtual,
-                   title: s.title || (single && s.id !== s.area ? row.title : (area.title || s.area)), options: opts, def: (s.def && (s.def[tpl] || s.def.all)) || null });
+                   title: s.title || (single && s.id !== s.area ? row.title : (area.title || s.area)), options: opts, def: def, own: ownId });
     });
     return out;
 }
@@ -38456,7 +38474,7 @@ function contractCleaningSlots(ctx, c, gate) {
 function contractCleaningDefaults(ctx, c, gate) {
     var sel = {};
     contractCleaningSlots(ctx, { flags: c.flags, selections: sel }, gate).forEach(function(s) {
-        if (s.need === "optional") { return; }
+        if (s.need === "optional" && !s.own) { return; }
         var open = s.options.filter(function(o) { return !o.locked; });
         var pick = open.filter(function(o) { return o.id === s.def; })[0] || open[0];
         if (pick) { sel[s.id] = pick.id; }
@@ -38469,12 +38487,12 @@ function contractCleaningDefaults(ctx, c, gate) {
 function contractCleaningFitSelections(ctx, c, gate, reseed) {
     var cur = (c && c.selections) || {}, out = {};
     function pass() {
-        contractCleaningSlots(ctx, { flags: c.flags, selections: out }, gate).forEach(function(s) {
+        contractCleaningSlots(ctx, { flags: c.flags, selections: out, keep: cur }, gate).forEach(function(s) {
             if (out[s.id] !== undefined) { return; }
             var v = cur[s.id];
             if (v === "custom" && s.primary) { out[s.id] = v; return; }
             if (v && s.options.some(function(o) { return o.id === v; })) { out[s.id] = v; return; }
-            if (s.need === "one" || (s.need === "on" && reseed)) {
+            if (s.need === "one" || ((s.need === "on" || s.own) && reseed)) {
                 var open = s.options.filter(function(o) { return !o.locked; });
                 var pick = open.filter(function(o) { return o.id === s.def; })[0] || open[0];
                 if (pick && (reseed || s.virtual)) { out[s.id] = pick.id; }
@@ -38618,7 +38636,11 @@ function contractCleaningCompose(ctx, c, today, mode) {
             return;
         }
         var o = s.options.filter(function(x) { return x.id === id; })[0];
-        if (!o) { return; }
+        if (!o) {
+            // Own wording that is no longer on file is never dropped quietly.
+            if (/^OWN-/.test(id)) { block("cleaning_own_gone", "Choose a clause again for " + s.id + ": the earlier own wording is no longer in use.", "Escolha de novo uma cl\u00e1usula para " + s.id + ": a sua reda\u00e7\u00e3o anterior n\u00e3o est\u00e1 mais em uso."); }
+            return;
+        }
         if (o.locked) { block("cleaning_locked", id.split(":")[0] + ": " + o.locked.en, id.split(":")[0] + ": " + o.locked.pt); }
         chosen.push({ slot: s, id: id });
         areaOn[s.area] = true;
@@ -39255,7 +39277,7 @@ async function handleGetContractSettings(id, request, env) {
             trades: CONTRACT_TRADE_KEYS.filter(function(k) { return k !== "cleaning" || contractCleaningReady(lib); }).map(function(k) { return { key: k, label: CONTRACT_TRADE_LABELS[k] }; }),
             areas: lib ? lib.clause_areas.map(function(a) { return { id: a.id, title: a.title }; }) : [],
             // The cleaning clause areas (CL01 to CL19), shown read only in the settings: standard choice marked, the other options listed.
-            cleaning_areas: (lib && contractCleaningReady(lib)) ? contractCleaningAreasView({ lib: lib, admin: admin, settings: settings }, settings, contractCleaningGate({ lib: lib, admin: admin, settings: settings }, new Date().toISOString().slice(0, 10))) : [],
+            cleaning_areas: (lib && contractCleaningReady(lib)) ? contractCleaningAreasView({ lib: lib, admin: admin, settings: settings }, contractCleaningGate({ lib: lib, admin: admin, settings: settings }, new Date().toISOString().slice(0, 10))) : [],
             cleaning_templates: contractCleaningTemplateList(),
             options: lib ? lib.clause_options.concat((await env.DB.prepare("SELECT * FROM contract_clause_options WHERE scope = ? AND status = 'approved'").bind(id).all()).results || []).map(function(o) {
                 return { id: o.id, area_id: o.area_id, title: o.title, trades: contractOptionTrades(o.trades), owner_description: o.owner_description, owner_description_pt: o.pt_summary || null, scope: o.scope, private: o.scope !== "apex" };
@@ -39285,12 +39307,12 @@ async function handlePutContractSettings(id, request, env) {
         var own = await contractOwnOptions(env, id);
         var defaults = body.defaults && typeof body.defaults === "object" ? body.defaults : stored;
         var cleanDefaults = {};
-        Object.keys(defaults).forEach(function(a) { if (/^C\d\d$/.test(a) && (typeof defaults[a] === "string") && /^C\d\d-[A-D]$|^[A-Za-z0-9_-]+$/.test(defaults[a]) && !own.ids[defaults[a]]) { cleanDefaults[a] = defaults[a]; } });
+        Object.keys(defaults).forEach(function(a) { if (/^CL?\d\d$/.test(a) && (typeof defaults[a] === "string") && /^C\d\d-[A-D]$|^[A-Za-z0-9_-]+$/.test(defaults[a]) && !own.ids[defaults[a]]) { cleanDefaults[a] = defaults[a]; } });
         // An area the screen shows with the own wording (the own id sent back,
         // or nothing sent for it while on "my own contract") keeps the Apex
         // choice stored before, so switching back restores it.
         Object.keys(stored).forEach(function(a) {
-            if (!/^C\d\d$/.test(a) || own.ids[stored[a]]) { return; }
+            if (!/^CL?\d\d$/.test(a) || own.ids[stored[a]]) { return; }
             if (own.ids[defaults[a]] || (defaults[a] === undefined && cur.source === "client" && own.byArea[a])) { cleanDefaults[a] = stored[a]; }
         });
         var signers = Array.isArray(body.signers) ? body.signers : cur.signers;
@@ -39479,7 +39501,11 @@ async function gmContractCreateCore(env, id, job, body, actor, opts) {
             var prevSel = gmDocParseJsonObject(prev.selections_json, {}) || {};
             Object.keys(prevSel).forEach(function(a) { if (prevSel[a] === "custom") { delete prevSel[a]; } });
             var fitCtx = { lib: lib, settings: settings, admin: await contractAdminSettings(env) };
-            selections = contractCleaningFitSelections(fitCtx, { flags: flags, selections: Object.assign({}, selections, prevSel) }, contractCleaningGate({ settings: settings }, gmEasternToday()), false);
+            var cleanGate = contractCleaningGate({ settings: settings }, gmEasternToday());
+            selections = contractCleaningFitSelections(fitCtx, { flags: flags, selections: Object.assign({}, selections, prevSel) }, cleanGate, false);
+            // On "my own contract" a new agreement starts with the own wording
+            // in each topic's main slot, also when it copies an earlier one.
+            contractCleaningSlots(fitCtx, { flags: flags, selections: selections }, cleanGate).forEach(function(s) { if (s.own) { selections[s.id] = s.own; } });
             flags.copied_from = contractDisplayNumber(prev);
         } else if (prev) {
             answers = gmDocParseJsonObject(prev.answers_json, {}) || {};
@@ -64588,20 +64614,18 @@ function wizEsc(s) { return String(s === null || s === undefined ? "" : s).repla
 // The cleaning clause areas as the owner sees them: for each area its slots and
 // every option, with the templates each option is the Apex standard choice for.
 // Used by the lawyer PDF and by the Contract settings screen, so both show the same.
-function contractCleaningTemplatesView(ctx, cs, gate) {
+function contractCleaningTemplatesView(ctx, gate) {
     var TPLS = CONTRACT_CLEANING_TEMPLATES, out = {};
     TPLS.forEach(function(t) {
         var ct = { flags: { kind: "cleaning", cleaning_template: t }, selections: {}, answers: {}, custom_clauses: [] };
         var st = contractCleaningFitSelections(ctx, ct, gate, true);
-        // The owner's own choice, where the contract settings hold one for a slot.
-        Object.keys((cs && cs.defaults) || {}).forEach(function(k) { if (/^CL/.test(k)) { st[k] = cs.defaults[k]; } });
         ct.selections = st;
         out[t] = { c: ct, sel: st, slots: contractCleaningSlots(ctx, ct, gate) };
     });
     return out;
 }
-function contractCleaningAreasView(ctx, cs, gate) {
-    var cl = (ctx.lib && ctx.lib.cleaning) || { areas: [] }, per = contractCleaningTemplatesView(ctx, cs, gate), TPLS = CONTRACT_CLEANING_TEMPLATES;
+function contractCleaningAreasView(ctx, gate) {
+    var cl = (ctx.lib && ctx.lib.cleaning) || { areas: [] }, per = contractCleaningTemplatesView(ctx, gate), TPLS = CONTRACT_CLEANING_TEMPLATES;
     return cl.areas.map(function(a) {
         var slots = [], byId = {};
         TPLS.forEach(function(t) {
@@ -64610,7 +64634,7 @@ function contractCleaningAreasView(ctx, cs, gate) {
                 if (!sl) { sl = byId[s.id] = { id: s.id, title: s.title, need: s.need, virtual: !!s.virtual, options: [], optById: {} }; slots.push(sl); }
                 s.options.forEach(function(o) {
                     var op = sl.optById[o.id];
-                    if (!op) { op = sl.optById[o.id] = { id: o.id, title: o.title, owner_description: o.owner_description, owner_description_pt: o.owner_description_pt, locked: o.locked ? { en: o.locked.en, pt: o.locked.pt } : null, standard_for: [], templates: [] }; sl.options.push(op); }
+                    if (!op) { op = sl.optById[o.id] = { id: o.id, title: o.title, owner_description: o.owner_description, owner_description_pt: o.owner_description_pt, locked: o.locked ? { en: o.locked.en, pt: o.locked.pt } : null, private: !!o.private, standard_for: [], templates: [] }; sl.options.push(op); }
                     if (op.templates.indexOf(t) === -1) { op.templates.push(t); }
                     if (per[t].sel[s.id] === o.id && op.standard_for.indexOf(t) === -1) { op.standard_for.push(t); }
                 });
@@ -64760,7 +64784,7 @@ async function wizLawyerCleaning(env, id, cs, doc, client, lib, admin) {
     var today = new Date().toISOString().slice(0, 10);
     var ctx = { lib: lib, admin: admin, settings: cs, doc: doc, client: client, estimates: [], lead: null, job: null, booking: null, job_parties: [], state_slots: contractStateSlots(admin) };
     var gate = contractCleaningGate(ctx, today);
-    var TPLS = CONTRACT_CLEANING_TEMPLATES, perTpl = contractCleaningTemplatesView(ctx, cs, gate);
+    var TPLS = CONTRACT_CLEANING_TEMPLATES, perTpl = contractCleaningTemplatesView(ctx, gate);
     var c = perTpl.T1.c, sel = perTpl.T1.sel, slots = perTpl.T1.slots;
     var base = {};
     try { base = contractBuildVars(ctx, c, today, "template").vars || {}; } catch (e) { base = {}; }
@@ -64814,10 +64838,10 @@ async function wizLawyerCleaning(env, id, cs, doc, client, lib, admin) {
                 s.options.forEach(function(o) {
                     if (shown[o.id]) { return; }
                     shown[o.id] = 1;
-                    var owned = cs.defaults && cs.defaults[s.id] === o.id;
                     var label;
                     if (o.locked) { label = "Not offered yet: " + String(o.locked.en || "").replace(/^Not available yet:\s*/i, ""); }
-                    else if (chosenId === o.id) { label = owned ? "Your choice" : (t === "T1" ? "Apex standard choice, you have not changed it" : "Apex standard choice for the " + TNAME[t].toLowerCase() + " template, you have not changed it"); }
+                    else if (o.private) { label = "Your own wording, from your uploaded contract"; }
+                    else if (chosenId === o.id) { label = (t === "T1" ? "Apex standard choice, you have not changed it" : "Apex standard choice for the " + TNAME[t].toLowerCase() + " template, you have not changed it"); }
                     else if (s.need === "optional") { label = "Optional wording, printed only if you add it for a job"; }
                     else { label = "Other option, printed only if chosen for a job"; }
                     var std = chosenId === o.id && !o.locked;

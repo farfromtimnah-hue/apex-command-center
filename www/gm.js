@@ -670,6 +670,11 @@ function gmOpenFieldEditor(label, type, value, options, onSave, extraNoteHtml, o
       options.forEach(function(opt) {
         inner += '<option value="' + escHtml(opt) + '"' + (opt === value ? " selected" : "") + '>' + escHtml(gmStatusLabel(opt)) + '</option>';
       });
+      // A stored value that is not on the list stays selected, so Save
+      // without a change never erases it.
+      if (value !== null && value !== undefined && value !== "" && (options || []).indexOf(value) === -1) {
+        inner += '<option value="' + escHtml(value) + '" selected>' + escHtml(gmStatusLabel(value)) + '</option>';
+      }
       inner += '</select>';
     }
   } else if (type === "textarea") {

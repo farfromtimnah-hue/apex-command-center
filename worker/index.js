@@ -23796,7 +23796,7 @@ function gmStageKey(v) {
 // a referral attributed to a partner or customer) -- this page credits no
 // referring person at all, so it needs its own value an owner or Rafa can
 // tell apart in the pipeline.
-var GM_ORIGENS = ["Orgânico", "Tráfego pago", "Indicação", "Base de Clientes", "Parceiro", "Link da bio", "Thumbtack", "Google", "Instagram", "Site", "Outro"];
+var GM_ORIGENS = ["Orgânico", "Tráfego pago", "Indicação", "Base de Clientes", "Parceiro", "Link da bio", "Thumbtack", "Google", "Instagram", "Site", "Angi", "Roofle", "Outro"];
 var GM_ROADMAP_STATUSES = ["Realizado", "Em andamento", "Pendente", "Atrasado", "Cancelado"];
 var GM_FRENTES = ["Comercial", "Gestão", "Base de Ouro", "Financeiro", "Parcerias", "Marketing", "Operação"];
 var GM_BASE_OURO_STATUSES = ["Não contatado", "Contatado", "Interessado", "Reativado", "Sem interesse"];

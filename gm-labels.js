@@ -286,6 +286,8 @@
     "Google": "Google",
     "Instagram": "Instagram",
     "Site": "Website",
+    "Angi": "Angi",
+    "Roofle": "Roofle",
     "Outro": "Other",
     // Cycle months (gm_config.cycle_months, stored in Portuguese): lead
     // "Mês" and project "Mês entrega" show English month names on an

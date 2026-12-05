@@ -33262,6 +33262,13 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
         var flow = null;
         var flowBody = null;
         try { flowBody = await request.json(); } catch (eFlowBody) { flowBody = null; }
+        if (flowBody && flowBody.deposit_invoice !== undefined && typeof flowBody.deposit_invoice !== "boolean") {
+            return jsonErr2("Pedido inv\u00e1lido.", "Invalid request", 400);
+        }
+        // A kind of work with no Apex contract: the deposit invoice may still
+        // go out by itself when the customer accepts. It needs a schedule with
+        // two or more steps; otherwise this is a plain send.
+        var depositWanted = !!(flowBody && flowBody.deposit_invoice === true && (est.schedule || []).length >= 2) && await wizContractNone(env, id);
         var sendNone = flowBody && flowBody.full_flow === true ? await wizContractNone(env, id) : false;
         if (sendNone && flowBody.check_only === true) { return jsonOk({ ok: true, check_only: true, not_offered: true, ready: true, questions: [], all_questions: [], blockers: [], contract_needed: false, can_sign: false }); }
         // A business that needs no contract sends the plain estimate, whatever an old page asked for.
@@ -33305,6 +33312,12 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
             await gmEstFlowRemember(env, id, est.lead_id, flow.extra, Array.isArray(flowBody.remember) ? flowBody.remember : []);
             await gmLogLeadEvents(env, id, est.lead_id, actor, [{ action: "estimate_full_flow_authorized", field: "estimate", old_value: null, new_value: est.number + (est.revision > 1 ? "-R" + est.revision : ""), reason: "signed for the company by " + flow.signer.name + " (one link)" }]);
             }
+        } else if (depositWanted) {
+            // No contract and no contract consent: acceptance runs the
+            // invoice-only chain (gmEstChainInvoiceOnly).
+            var depositAuth = { v: 1, no_contract: true, consent: false, signer_name: actor, user: actor, actor_record: contractActorRecord(user),
+                estimate_number: est.number, revision: est.revision, at: new Date().toISOString().slice(0, 19).replace("T", " ") };
+            await env.DB.prepare("UPDATE gm_estimates SET company_presign_json = ? WHERE id = ? AND client_id = ?").bind(JSON.stringify(depositAuth), estId, id).run();
         } else if (est.company_presign_json) {
             // A normal send after a one-link send: the earlier authorization is withdrawn.
             await env.DB.prepare("UPDATE gm_estimates SET company_presign_json = NULL WHERE id = ? AND client_id = ?").bind(estId, id).run();

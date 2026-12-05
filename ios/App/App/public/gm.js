@@ -17438,10 +17438,25 @@ function gmEstFlowEstimateOnly() {
   gmEstFlowBarRender();
 }
 
+// A kind of work with no Apex contract: the deposit invoice goes out by itself
+// when the customer accepts. On every time the send sheet opens; offered only
+// when the payment schedule has two or more steps.
+var gmEstDepositOn = true;
+function gmEstDepositApplies(est) {
+  var lite = (gmDocMessages && gmDocMessages.settings_lite) || {};
+  return !!(est && lite.contract_none === true && (est.schedule || []).length >= 2);
+}
+function gmEstDepositSwitchHtml(est) {
+  if (!gmEstDepositApplies(est)) { return ""; }
+  return '<label class="gm-switch-row" style="display:flex;gap:10px;align-items:center;min-height:44px;margin-bottom:10px;"><input type="checkbox" id="gmEstDeposit"' + (gmEstDepositOn ? " checked" : "") + ' onchange="gmEstDepositOn = this.checked;" style="width:22px;height:22px;"> <span>' +
+    gmT("Enviar a fatura de entrada quando o cliente aceitar", "Send the deposit invoice when the customer accepts") + '</span></label>';
+}
+
 function gmEstSendOpen() {
   var est = gmEstDetail;
   if (!est) { return; }
   gmEstFlow = gmEstFlowFresh();
+  gmEstDepositOn = true;
   gmSheetOpen(gmT("Enviar orçamento", "Send estimate"), '<p class="muted">' + gmT("Carregando…", "Loading…") + '</p>');
   // The readable doc.resonateai.online link, minted before the sheet renders
   // so the WhatsApp / SMS tap stays synchronous. On failure the old link stays.
@@ -17496,7 +17511,7 @@ function gmEstRenderSendSheet() {
     body = '<div class="gm-sheet-section">' +
       '<p class="muted">' + gmT("Abre o app de mensagens do seu telefone com o texto e o link prontos. O orçamento fica como enviado.",
         "Opens your phone's messaging app with the text and link ready. The estimate is marked as sent.") + '</p>' +
-      gmEstSendChannelsHtml(est) + gmEstSendMessageHtml(est) +
+      gmEstDepositSwitchHtml(est) + gmEstSendChannelsHtml(est) + gmEstSendMessageHtml(est) +
       '<button data-help="estimate#create-send#22" type="button" class="gm-btn-secondary" onclick="gmEstSendMark(true)">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmRenderEstimateSheet()">' + gmT("Voltar", "Back") + '</button>' +
       '</div>';
@@ -17516,6 +17531,7 @@ function gmEstSendMark(silent) {
   gmEstSendInFlight = true;
   var sendOpts = { method: "POST" };
   if (gmEstFlow.mode && gmEstFlow.plan && !gmEstFlow.estimateOnly) { sendOpts.body = gmEstFlowBody({ consent: true, signer_name: gmEstFlow.name, consent_text: gmEstFlowConsentText() }); }
+  else if (gmEstDepositApplies(est)) { sendOpts.body = { deposit_invoice: gmEstDepositOn === true }; }
   gmApi("estimates/" + encodeURIComponent(est.id) + "/send", sendOpts)
     .then(function() {
       gmEstSendInFlight = false;

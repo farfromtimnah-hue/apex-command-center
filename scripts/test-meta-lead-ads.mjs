@@ -101,6 +101,9 @@ function world(opts) {
       const lead = meta.leads[one[1]];
       if (!lead) { return J({ error: { message: "Unsupported get request.", type: "GraphMethodException", code: 100 } }, 400); }
       if (lead.error) { return J({ error: lead.error }, lead.status || 400); }
+      if (meta.refuseAdFields && /ad_name|campaign/.test(params.get("fields") || "")) { return J({ error: { message: "(#10) Not enough permission to read ad fields", type: "OAuthException", code: 10 } }, 403); }
+      // Meta answers only the fields asked for.
+      if (meta.refuseAdFields) { const only = {}; (params.get("fields") || "").split(",").forEach((k) => { if (lead[k] !== undefined) { only[k] = lead[k]; } }); return J(only); }
       return J(lead);
     }
     return J({ error: { message: "unknown path in the fake", code: 1 } }, 500);
@@ -152,6 +155,15 @@ async function connect(w, clientId) {
   return { started: started, state: state, back: back };
 }
 
+// Connects, then saves the Page choice the way the owner does it (a first
+// connect never subscribes a Page by itself).
+async function connectAndSave(w, clientId) {
+  const c = await connect(w, clientId);
+  const ids = w.meta.pages.map((p) => String(p.id));
+  await w.F.handlePostGmMetaPages(clientId || "c1", post("/x", { page_ids: ids }), w.env);
+  return c;
+}
+
 // ── the migration is add-only
 {
   const sql = migration.replace(/^\s*--[^\n]*$/gm, "");
@@ -174,7 +186,7 @@ async function connect(w, clientId) {
 // ── signature
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["5001"] = leadAnswer(5001);
   const body = JSON.stringify(event(5001, 111));
   const wrongSecret = await read(await w.F.handlePostMetaWebhook(hook(body, { secret: "another-secret" }), w.env));
@@ -195,8 +207,11 @@ async function connect(w, clientId) {
 {
   const w = world();
   const c = await connect(w);
-  ok(c.back.status === 302 && c.back.location === "https://apex.resonateai.online/portal.html?tab=gmestimates&meta=connected", "one Page granted: the browser goes back to the settings screen as connected");
-  ok(w.d.q("SELECT subscribed FROM gm_meta_pages WHERE client_id = 'c1' AND page_id = '111'")[0].subscribed === 1, "one Page granted: it is subscribed at once");
+  ok(c.back.status === 302 && c.back.location === "https://apex.resonateai.online/portal.html?tab=gmestimates&meta=pages", "one Page granted: the browser goes back to the settings screen to choose (the Page list is shown)");
+  const first = await read(await w.F.handleGetGmMetaStatus("c1", get("/x"), w.env));
+  ok(first.data.pages.length === 1 && first.data.subscribed_count === 0 && !w.meta.calls.some((x) => x.path.indexOf("/subscribed_apps") !== -1 && x.method === "POST"), "one Page granted: nothing is subscribed until the owner saves");
+  await w.F.handlePostGmMetaPages("c1", post("/x", { page_ids: ["111"] }), w.env);
+  ok(w.d.q("SELECT subscribed FROM gm_meta_pages WHERE client_id = 'c1' AND page_id = '111'")[0].subscribed === 1, "one Page granted: saved, it is subscribed");
   const subCall = w.meta.calls.filter((x) => x.path.indexOf("/111/subscribed_apps") !== -1 && x.method === "POST")[0];
   ok(!!subCall && subCall.params.subscribed_fields === "leadgen" && subCall.params.access_token === PAGE_TOKENS["111"], "the subscribe call sends subscribed_fields=leadgen with the Page's own token");
 
@@ -234,7 +249,7 @@ async function connect(w, clientId) {
 // ── two copies at the same moment, a Portuguese business, an Instagram lead, ids as strings
 {
   const w = world({ language: "pt" });
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["6001"] = leadAnswer(6001, { platform: "ig", field_data: [{ name: "first_name", values: ["Bia"] }, { name: "last_name", values: ["Lima"] }, { name: "phone_number", values: ["+5511987654321"] }] });
   const both = await Promise.all([w.F.handlePostMetaWebhook(hook(event("6001", "111")), w.env), w.F.handlePostMetaWebhook(hook(event(6001, 111)), w.env)]);
   const leads = w.d.q("SELECT * FROM gm_leads");
@@ -248,7 +263,7 @@ async function connect(w, clientId) {
 // ── many events in one call, and an id too long for a JavaScript number
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   const big = "12345678901234567891";
   w.meta.leads[big] = leadAnswer(big);
   w.meta.leads["7002"] = leadAnswer(7002, { field_data: [{ name: "email", values: ["only@example.com"] }] });
@@ -264,7 +279,7 @@ async function connect(w, clientId) {
 // ── an unknown Page
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["8001"] = leadAnswer(8001);
   const before = w.meta.calls.length;
   const r = await read(await w.F.handlePostMetaWebhook(hook(event(8001, 999)), w.env));
@@ -275,7 +290,7 @@ async function connect(w, clientId) {
 // ── a failed lead read
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["9001"] = { error: { message: "Error validating access token: Session has expired. access_token=" + PAGE_TOKENS["111"], type: "OAuthException", code: 190 }, status: 401 };
   w.meta.leads["9002"] = { error: { message: "Error validating access token: Session has expired.", type: "OAuthException", code: 190 }, status: 401 };
   const r1 = await read(await w.F.handlePostMetaWebhook(hook(event(9001, 111)), w.env));
@@ -301,7 +316,7 @@ async function connect(w, clientId) {
 // ── Meta is down: stored, no reconnect asked, picked up by the 4-hour job
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["9101"] = leadAnswer(9101);
   w.meta.down = true;
   const r = await read(await w.F.handlePostMetaWebhook(hook(event(9101, 111)), w.env));
@@ -338,7 +353,7 @@ async function connect(w, clientId) {
 
   // used once successfully, then replayed
   const c = await connect(w);
-  ok(c.back.location.indexOf("meta=connected") !== -1, "a fresh state connects");
+  ok(c.back.location.indexOf("meta=pages") !== -1, "a fresh state connects");
   const ex = w.meta.calls.filter((x) => x.path === "/v25.0/oauth/access_token")[0];
   ok(ex.method === "GET" && ex.params.client_id === "2636167286809966" && ex.params.client_secret === SECRET && ex.params.code === CODE && ex.params.redirect_uri === API + "/api/meta/callback", "the code exchange is a GET with client_id, client_secret, code and redirect_uri");
   const callsBefore = w.meta.calls.length;
@@ -423,7 +438,7 @@ async function connect(w, clientId) {
 // ── a seller is refused on every owner route
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   user = SELLER;
   const routes = [
     ["GET", "gm/meta/status", () => w.F.handleGetGmMetaStatus("c1", get("/x"), w.env)],
@@ -478,10 +493,64 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   ok(true, "the 4-hour job does nothing and does not throw without the tables");
 }
 
+// ── a Page that was on stays on after a reconnect
+{
+  const w = world();
+  await connectAndSave(w);
+  const before = w.meta.calls.length;
+  const again = await connect(w);
+  ok(again.back.location.indexOf("meta=connected") !== -1 && w.d.q("SELECT subscribed FROM gm_meta_pages WHERE page_id = '111'")[0].subscribed === 1 && w.meta.calls.slice(before).some((x) => x.method === "POST" && x.path.indexOf("/111/subscribed_apps") !== -1), "a Page already on stays on after a reconnect, subscribed with the new token");
+  w.meta.pages = w.meta.pages.concat([{ id: "222", name: "Zeta Spas", access_token: PAGE_TOKENS["222"] }]);
+  await connect(w);
+  const rows = w.d.q("SELECT page_id, subscribed, token_sealed FROM gm_meta_pages ORDER BY page_id");
+  ok(rows.length === 2 && rows[0].subscribed === 1 && rows[1].subscribed === 0 && rows.every((r) => r.token_sealed.indexOf("enc:v1:") === 0), "a newly shared Page waits for the owner, and the access key of every shared Page is stored");
+}
+
+// ── ad names never cost a lead
+{
+  const w = world();
+  await connectAndSave(w);
+  w.meta.refuseAdFields = true;
+  w.meta.leads["7001"] = leadAnswer(7001);
+  const before = w.meta.calls.length;
+  await w.F.handlePostMetaWebhook(hook(event(7001, 111)), w.env);
+  const L = w.d.q("SELECT * FROM gm_leads")[0] || {};
+  const ev = w.d.q("SELECT * FROM gm_meta_events")[0];
+  const reads = w.meta.calls.slice(before).filter((x) => x.path === "/v25.0/7001").map((x) => x.params.fields);
+  ok(L.cliente === "Ana Souza" && L.meta_form_id === "12312312312" && L.meta_platform === "fb" && !L.meta_ad_name && !L.meta_campaign_name, "a refused read of the ad fields still creates the lead, without ad names");
+  ok(reads.length === 2 && reads[0] === "id,created_time,field_data,ad_id,ad_name,adset_name,campaign_id,campaign_name,form_id,platform,is_organic" && reads[1] === "id,created_time,field_data,form_id,platform,is_organic", "the full read is unchanged, then one read with the basic list");
+  const st = await read(await w.F.handleGetGmMetaStatus("c1", get("/x"), w.env));
+  ok(ev.status === "created" && /ad names were not available/i.test(ev.error || "") && st.data.needs_reconnect === false && w.pushes.filter((p) => /reconnect/i.test(p.payload.title)).length === 0, "the created event notes it, and no reconnect is asked");
+  w.meta.refuseAdFields = false;
+  w.meta.leads["7002"] = leadAnswer(7002, { field_data: [{ name: "full_name", values: ["Caio Reis"] }] });
+  const b2 = w.meta.calls.length;
+  await w.F.handlePostMetaWebhook(hook(event(7002, 111)), w.env);
+  ok(w.meta.calls.slice(b2).filter((x) => x.path === "/v25.0/7002").length === 1 && w.d.q("SELECT error FROM gm_meta_events WHERE leadgen_id = '7002'")[0].error === null, "when the full read works there is no second read and no note");
+}
+{
+  const w = world();
+  await connectAndSave(w);
+  const dead = { error: { message: "Error validating access token: Session has expired.", type: "OAuthException", code: 190 }, status: 401 };
+  w.meta.leads["7101"] = dead; w.meta.leads["7102"] = dead;
+  const before = w.meta.calls.length;
+  await w.F.handlePostMetaWebhook(hook(event(7101, 111)), w.env);
+  await w.F.handlePostMetaWebhook(hook(event(7102, 111)), w.env);
+  const st = await read(await w.F.handleGetGmMetaStatus("c1", get("/x"), w.env));
+  ok(st.data.needs_reconnect === true && w.pushes.filter((p) => /reconnect/i.test(p.payload.title)).length === 1 && w.d.q("SELECT COUNT(*) AS c FROM gm_leads")[0].c === 0, "a dead access key still flags reconnect, and pushes once");
+  ok(w.meta.calls.slice(before).filter((x) => x.path === "/v25.0/7101").length === 2 && w.d.q("SELECT status FROM gm_meta_events WHERE leadgen_id = '7101'")[0].status === "needs_reconnect", "only after both reads fail");
+  w.meta.leads["7103"] = { error: { message: "An unknown error occurred", type: "OAuthException", code: 1 }, status: 500 };
+  const w2 = world();
+  await connectAndSave(w2);
+  w2.meta.leads["7103"] = w.meta.leads["7103"];
+  const b3 = w2.meta.calls.length;
+  await w2.F.handlePostMetaWebhook(hook(event(7103, 111)), w2.env);
+  ok(w2.meta.calls.slice(b3).filter((x) => x.path === "/v25.0/7103").length === 1 && w2.d.q("SELECT status FROM gm_meta_events")[0].status === "failed", "a temporary error is retried later, with no second read");
+}
+
 // ── Meta's data deletion request
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["3001"] = leadAnswer(3001);
   await w.F.handlePostMetaWebhook(hook(event(3001, 111)), w.env);
   const b64u = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -541,7 +610,7 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
 // ── an owner's ordinary disconnect keeps the raw copies
 {
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["3101"] = leadAnswer(3101);
   await w.F.handlePostMetaWebhook(hook(event(3101, 111)), w.env);
   await w.F.handlePostGmMetaDisconnect("c1", post("/x"), w.env);
@@ -556,7 +625,7 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   const logLeak = HIDDEN.filter((s) => logged.some((t) => t.indexOf(s) !== -1));
   ok(logLeak.length === 0, "and none appears in anything the Worker logged (" + logged.length + " lines)");
   const w = world();
-  await connect(w);
+  await connectAndSave(w);
   w.meta.leads["2001"] = leadAnswer(2001);
   await w.F.handlePostMetaWebhook(hook(event(2001, 111)), w.env);
   const dump = JSON.stringify([w.d.q("SELECT * FROM gm_meta_events"), w.d.q("SELECT * FROM gm_leads"), w.d.q("SELECT * FROM gm_meta_connections"), w.d.q("SELECT * FROM gm_meta_pages"), w.d.q("SELECT * FROM gm_meta_oauth_states")]);
@@ -605,6 +674,15 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   const many = page({ status: Object.assign({}, connected, { subscribed_count: 0, pages: [{ page_id: "111", name: "A", subscribed: false }, { page_id: "222", name: "B", subscribed: false, problem: true }] }) }).gmMetaCardHtml();
   ok((many.match(/type="checkbox"/g) || []).length === 2 && many.indexOf(">Save Pages<") !== -1, "card: several Pages are listed with a tick box each and \"Save Pages\"");
   ok(page({ status: connected, seller: true }).gmMetaCardHtml() === "", "card: a salesperson gets nothing at all");
+  const keepEn = "Apex keeps access to all the Pages you shared with Facebook. Only the ones you tick send leads.";
+  const keepPt = "O Apex mantém acesso a todas as Páginas que você compartilhou com o Facebook. Só as marcadas enviam leads.";
+  const oneOff = { status: Object.assign({}, connected, { subscribed_count: 0, pages: [{ page_id: "111", name: "Zeta Pools Page", subscribed: false }] }) };
+  const first = page(oneOff).gmMetaCardHtml();
+  ok((first.match(/type="checkbox"/g) || []).length === 1 && first.indexOf(">Save Pages<") !== -1 && first.indexOf("Choose the Pages that should send their leads.") !== -1 && first.indexOf(keepEn) > first.indexOf("Choose the Pages") && first.indexOf(keepEn) < first.indexOf("checkbox"), "card, first connect with one Page: the tick box list, with the access sentence under \"Choose the Pages\"");
+  ok(page(Object.assign({ en: false }, oneOff)).gmMetaCardHtml().indexOf(keepPt) !== -1, "card in Portuguese: the same sentence");
+  const twoOn = page({ status: Object.assign({}, connected, { pages: [{ page_id: "111", name: "A", subscribed: true }, { page_id: "222", name: "B", subscribed: false }] }) }).gmMetaCardHtml();
+  ok(twoOn.indexOf("Choose the Pages that should") === -1 && twoOn.indexOf(keepEn) !== -1, "card with tick boxes and a Page already on: the sentence is still there");
+  ok(on.indexOf(keepEn) === -1, "card with no tick boxes: no sentence");
 
   const lead = { meta_leadgen_id: "5001", meta_platform: "ig", meta_campaign_name: "Fall pools 2026", meta_ad_name: "Pool ad A", meta_form_id: "123",
     meta_answers_json: JSON.stringify([{ q: "what_kind_of_pool_do_you_want?", a: "<b>Saltwater</b>" }, { q: "zip_code", a: "32801" }]) };

@@ -4557,3 +4557,18 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
 - **Screens (gm.js, gm.css):** Calendar Day view: each site is a rounded tile with a sky photo (`assets/weather/`, 8 JPEGs, 15 to 75 KB each, Pexels and Unsplash, no outside links), a weather icon, High and Low (Máx and Mín), the rain text, Local aproximado, and an Hours button. Hours opens the tile to full width: big temperature, condition, frosted glass panel with a sideways strip (Now or Agora, then 12-hour times, icon, degrees, rain chance for every hour). Open tiles are remembered per site and date. The project weather card is the same open tile with no button. `gmWeatherIconName` and `gmWeatherSkyName` pick icon and photo from the National Weather Service text; the raw text is never printed. Rain windows read "1 PM to 6 PM" and "1 PM a 6 PM", no en dash.
 - **Learn:** Projects guide, weather section: step 1 rewritten for the new card, new step 3 for the Day view tiles (text only).
 - Tests: `scripts/test-weather-hourly-icons.mjs`.
+
+## 2026-12-05 — Launch fixes, one run in phases (main, NOT PUSHED, NOT DEPLOYED)
+- Phase 1 `265c8903`: own upload ids are never stored in `contract_client_settings.defaults_json`; `contractSettingsRow` lays the approved own wording over the Apex choices only while source is client.
+- Phase 2 `7c8979a2`: own contract upload and PDF bill reader use `gmBytesToB64`; a failed reading removes the stored file.
+- Phase 3 `d2f09f11`: check_only also answers `all_questions`; the send sheet keeps typed boxes. A three option check with boxes filled went from 127 to 244 database calls (test database).
+- Phase 4 `00dda7f4`: Angi and Roofle in `GM_ORIGENS`; the choice editor keeps an outside value selected.
+- Phase 5 `27c02613`: the sheet watcher also knows customers by project name.
+- Phase 7 `1f446338`: Meta deletion status page tells the truth; a matching request clears raw copies.
+- Phase 8 `0cf3cb90`, 9 `5d088e5c`, 10 `2b421dc2`: Brazil phone boxes, words by channel, one display and link rule.
+- Phase 13 `9b367c75` + `4e75b4ff`: deposit invoice switch for kinds without a contract (the second commit fixes the switch not drawing, found in a browser).
+- Phase 14 `3b9d32df`: a cleaning business's own wording reaches its contracts.
+- Phase 15 `1b0a7776`: Facebook always asks which Page; ad names never cost a lead.
+- Suite: 211 test files plus state riders (run in a temporary worktree). Only the two known failures (`test-help-private` 11 lines, `test-reminder-render` no playwright). `test-vault-readonly` not run.
+- Report with open questions and unproven items: ~/code-reports/apex-launch-fixes-2026-12-05.md
+- Deploy later by hand: a plain `wrangler deploy` from this repo would also publish a help text change still waiting for approval.

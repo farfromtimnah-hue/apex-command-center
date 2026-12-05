@@ -1200,6 +1200,104 @@ async function handlePostMeAdultConfirm(request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Route: POST /api/me/deletion-request { scope: "me" | "business" }
+// Run B phase 6. A Business System account asks, inside the app, for deletion.
+// It writes ONE row in support_tickets and raises the usual automatic ticket
+// alert. It deletes nothing: until a later build, a recorded request is
+// completed by hand. Who is asking comes only from the session. Consulting
+// businesses keep their WhatsApp request and nothing is stored for them.
+// ---------------------------------------------------------------------------
+var DELETION_REQUESTS_PER_HOUR = 5;
+var DELETION_REQUEST_DAYS = 30;
+var DELETION_LOGIN_ROLES = ["client", "partner", "staff_finance", "staff", "seller"];
+
+function deletionRequestWho(user) {
+    if (!user || user.role !== "client" || !user.client_id || user.auth_method === "render") { return null; }
+    // A password or passkey session is named by its username, a Google one by
+    // its email. Only the owner side can link Google, so no login_role = owner.
+    var login = user.username || user.email;
+    var role = user.login_role || "client";
+    if (!login || DELETION_LOGIN_ROLES.indexOf(role) === -1) { return null; }
+    return { clientId: user.client_id, login: String(login), role: role };
+}
+
+// One statement, so two presses at once cannot both slip under the limit.
+async function deletionRequestRateLimited(env, who) {
+    var slug = "del:" + (await sha256Hex(who.clientId + "|" + who.login)).slice(0, 32);
+    var r = await env.DB.prepare(
+        "INSERT INTO gm_referral_hits (id, slug, ip) SELECT ?, ?, NULL WHERE " +
+        "(SELECT COUNT(*) FROM gm_referral_hits WHERE slug = ? AND created_at > datetime('now', '-1 hour')) < ?"
+    ).bind(crypto.randomUUID(), slug, slug, DELETION_REQUESTS_PER_HOUR).run();
+    return !(r && r.meta && r.meta.changes === 1);
+}
+
+// Records the request, or finds the open one for the same login and scope.
+async function deletionRequestRecord(env, who, scope) {
+    var key = "del-" + (await sha256Hex(who.clientId + "|" + who.login + "|" + scope)).slice(0, 24) + "-";
+    var today = easternDateStr();
+    var due = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1,
+        Number(today.slice(8, 10)) + DELETION_REQUEST_DAYS)).toISOString().slice(0, 10);
+    var summary = "Account deletion request. Business id: " + who.clientId + ". Login: " + who.login +
+        ". Role: " + who.role + ". Scope: " + scope + ". Requested " + today + ". Deletion date " + due + ".";
+    var ins = await env.DB.prepare(
+        "INSERT INTO support_tickets (id, created_at, reporter_email, reporter_name, language, kind, page, transcript_json, original_words, summary_en, guidance, status) " +
+        "SELECT ?, ?, NULL, ?, 'en', 'deletion', 'account-deletion', '[]', ?, ?, NULL, 'open' WHERE NOT EXISTS " +
+        "(SELECT 1 FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE ?)"
+    ).bind(key + crypto.randomUUID().slice(0, 8), new Date().toISOString().replace("T", " ").slice(0, 19),
+        who.login, summary, summary, key + "%").run();
+    if (ins && ins.meta && ins.meta.changes === 1) {
+        await apexPushAutoTicket(env, summary, "account-deletion");
+        return { received_date: today, deletion_date: due };
+    }
+    var row = await env.DB.prepare(
+        "SELECT summary_en FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE ? ORDER BY created_at LIMIT 1"
+    ).bind(key + "%").first();
+    var m = /Requested (\d{4}-\d{2}-\d{2})\. Deletion date (\d{4}-\d{2}-\d{2})\./.exec(String((row && row.summary_en) || ""));
+    if (!m) { throw new Error("deletion request row not readable"); }
+    return { received_date: m[1], deletion_date: m[2] };
+}
+
+// The checks after identity is known: rate, body, side, scope.
+async function deletionRequestFile(env, who, body, allowedKeys) {
+    if (await deletionRequestRateLimited(env, who)) {
+        return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429);
+    }
+    var keys = (body && typeof body === "object" && !Array.isArray(body)) ? Object.keys(body) : null;
+    if (!keys || keys.some(function(k) { return allowedKeys.indexOf(k) === -1; }) ||
+        (body.scope !== "me" && body.scope !== "business")) {
+        return jsonErr2("Pedido inv\u00e1lido.", "Invalid request.", 400);
+    }
+    var client = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(who.clientId).first();
+    if (!client) { return jsonErr("Forbidden", 403); }
+    if (client.plan === "consulting") {
+        return jsonErr2("Nesta conta o pedido \u00e9 feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true });
+    }
+    if (body.scope === "business" && who.role !== "client") {
+        return jsonErr2("S\u00f3 o dono pode pedir a exclus\u00e3o da empresa.", "Only the owner can ask to delete the business.", 403);
+    }
+    if (body.scope === "me" && who.role === "client") {
+        return jsonErr2("O dono exclui a empresa. Pe\u00e7a a exclus\u00e3o da empresa.", "The owner deletes the business. Ask to delete the business.", 403);
+    }
+    var dates = await deletionRequestRecord(env, who, body.scope);
+    return jsonOk({ ok: true, received_date: dates.received_date, deletion_date: dates.deletion_date });
+}
+
+async function handlePostMeDeletionRequest(request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        var who = deletionRequestWho(user);
+        if (!who) { return jsonErr("Forbidden", 403); }
+        var body = null;
+        try { body = await request.json(); } catch (e2) { body = null; }
+        return await deletionRequestFile(env, who, body, ["scope"]);
+    } catch (e) {
+        console.log("deletion request failed: " + (e && e.message));
+        return jsonErr("Could not save. Please try again.", 500);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Group 1.1: per-person language. ONE saved value per person, read by
 // /api/role on every page load and written only by that same person through
 // PUT /api/me/language. Never localStorage, never a client-wide default
@@ -16507,6 +16605,8 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/auth/client-link-google" && method === "POST") { return true; }
     if (path === "/api/auth/client-logout" && method === "POST") { return true; }
     if (path === "/api/portal/me" && method === "GET") { return true; }
+    // Run B phase 6: ask for this sign in (or, owner only, the business) to be deleted.
+    if (path === "/api/me/deletion-request" && method === "POST") { return true; }
     // F18/F49: this device can receive the owner's pushes (login:<username>).
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     if (path === "/api/portal/next-meeting" && method === "GET") { return true; }
@@ -16879,6 +16979,7 @@ function sellerRequestAllowed(path, method, clientId) {
     if (path === "/api/auth/client-change-password" && method === "POST") { return true; }
     if (path === "/api/auth/client-logout" && method === "POST") { return true; }
     if (path === "/api/portal/me" && method === "GET") { return true; }
+    if (path === "/api/me/deletion-request" && method === "POST") { return true; }
     // F49: a salesperson's device can receive "contract awaiting your signature".
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     // Group 1.1: a salesperson saves only their own language.
@@ -17108,6 +17209,8 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
         // request is this one; without it the person is stuck on a card that
         // can never save. Identity comes from the session, the body names nobody.
         if (path === "/api/me/adult-confirm" && method === "POST") { return null; }
+        // Run B phase 6: the Delete my account link is on this screen too.
+        if (path === "/api/me/deletion-request" && method === "POST") { return null; }
         return jsonErr("Password change required", 403);
     }
     if (!user.client_id) { return jsonErr("Forbidden", 403); }
@@ -19932,7 +20035,7 @@ async function handleGetPortalMe(request, env) {
         // Outcome Control sees the full client portal on their very next load,
         // with no re-login and no migration step — same client_id row throughout.
         var client = await env.DB.prepare(
-            "SELECT id, name, logo_url, industry, location, status, staff_manage FROM clients WHERE id = ?"
+            "SELECT id, name, logo_url, industry, location, status, staff_manage, plan FROM clients WHERE id = ?"
         ).bind(previewId || user.client_id).first();
         if (!client) { return jsonErr("Client not found", 404); }
         var helpTemplateRow = await env.DB.prepare(
@@ -19944,6 +20047,8 @@ async function handleGetPortalMe(request, env) {
         return jsonOk({
             client_id: client.id, name: client.name,
             status: client.status || "active",
+            // Which side the business is on: "consulting" or "business_system".
+            plan: client.plan || null,
             has_logo: !!client.logo_url,
             industry: client.industry, location: client.location,
             username: user.username || null,
@@ -65492,6 +65597,7 @@ async function handleFetch(request, env, ctx) {
         if (path === "/api/role"                       && method === "GET")  { return handleGetRole(request, env); }
         if (path === "/api/me/language"                && method === "PUT")  { return handlePutMeLanguage(request, env); }
         if (path === "/api/me/adult-confirm"           && method === "POST") { return handlePostMeAdultConfirm(request, env); }
+        if (path === "/api/me/deletion-request"        && method === "POST") { return handlePostMeDeletionRequest(request, env); }
         if (path === "/api/gm/sms-usage"                && method === "GET")  { return handleGetSmsUsage(request, env); }
         if (path === "/api/gm/dormant-logins"           && method === "GET")  { return handleGetGmDormantLogins(request, env); }
         if (path === "/api/me/outstanding-invoices"     && method === "GET")  { return handleGetMeOutstandingInvoices(request, env); }

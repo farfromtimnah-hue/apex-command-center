@@ -84,6 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
+  <script src="account-access.js?v=1796514436"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
   <script src="calendar-grid.js?v=1794238445"></script>
@@ -1918,7 +1919,7 @@
       <span class="show-en">Terms of Use</span>
     </a>
     <span class="legal-sep">&middot;</span>
-    <button type="button" class="legal-link" onclick="openDeleteAccount()">
+    <button type="button" class="legal-link" onclick="startDeleteAccount()">
       <span class="show-pt">Excluir minha conta</span>
       <span class="show-en">Delete my account</span>
     </button>
@@ -6171,6 +6172,21 @@
     // Routed to Rafa on the same WhatsApp channel the support modal uses --
     // a deletion is a business decision, not a technical fault, and inventing
     // a second channel for it would be a surface nobody watches.
+    // Which side the business is on, from GET /api/portal/me.
+    var portalPlan = null;
+
+    // Consulting keeps the WhatsApp request below. Business System (and a page
+    // that could not learn the side) records the request inside the app.
+    function startDeleteAccount() {
+      if (portalPlan === "consulting") { openDeleteAccount(); return; }
+      apexDeletionOpen({
+        lang: isEn() ? "en" : "pt",
+        isOwner: portalLoginRole === "client",
+        send: function(scope) { return apiFetch("/api/me/deletion-request", { method: "POST", body: { scope: scope } }); },
+        onConsulting: openDeleteAccount
+      });
+    }
+
     function openDeleteAccount() {
       document.getElementById("deleteAccountModal").hidden = false;
     }
@@ -8364,6 +8380,7 @@
           if (window.gmGridSessionStart) { window.gmGridSessionStart(); }
           // Live off clients.status, re-read server-side on every portal load.
           clientStatus = me.status || "active";
+          portalPlan = me.plan || null;
           helpRequestTemplate = me.help_request_template || null;
           document.getElementById("headerClientName").textContent = clientName;
           PREVIEW_MANAGE = !!(PREVIEW_AS && !PREVIEW_SELLER && me.staff_manage === true);

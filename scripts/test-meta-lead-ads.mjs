@@ -25,7 +25,7 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "handleGetGmMetaStatus", "handlePostGmMetaConnect", "handlePostGmMetaPages", "handlePostGmMetaDisconnect", "metaAfter",
   "handleGetMetaCallback", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook",
   "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent",
-  "metaCron", "metaParseSignedRequest", "handlePostMetaDataDeletion", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
+  "metaCron", "metaParseSignedRequest", "metaClearRawCopies", "handlePostMetaDataDeletion", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
 const VARS = ["TZ_STATE_ZONES", "TZ_STATE_NAMES", "DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE",
   "GM_MONTH_NAMES_PT", "GM_LEAD_COST_FIELDS", "GM_LEAD_REASON_COLS", "GM_ORIGENS", "META", "META_LEAD_ORIGEM", "META_ACTOR", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];
 
@@ -495,11 +495,39 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   ok(bad.status === 400 && bad2.status === 400 && bad3.status === 400 && bad4.status === 400, "deletion: a signed_request with the wrong secret, a swapped payload, garbage, or no user_id is refused");
   ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 1 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_deletions")[0].c === 0, "and a refused request deletes nothing");
 
+  // A request that matches nothing: the connection stays, Meta is answered the
+  // same way, and the status page never claims a deletion.
+  const stampToday = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const lines = [], realLog = console.log;
+  const loggedBefore = logged.length;
+  console.log = function () { lines.push(Array.prototype.slice.call(arguments).map(String).join(" ")); };
+  const stranger = await read(await w.F.handlePostMetaDataDeletion(form(signed({ algorithm: "HMAC-SHA256", user_id: "424242" }, SECRET)), w.env));
+  console.log = realLog;
+  ok(stranger.status === 200 && Object.keys(stranger.data).sort().join(",") === "confirmation_code,url" && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 1 && w.d.q("SELECT raw_lead FROM gm_meta_events WHERE leadgen_id = '3001'")[0].raw_lead !== null,
+    "a different user_id: 200 with { url, confirmation_code }, the connection and the raw copies stay");
+  const strangerPage = await read(await w.F.handleGetMetaDeletionStatus(stranger.data.confirmation_code, get("/x"), w.env));
+  ok(strangerPage.status === 200 && strangerPage.text.indexOf("deleted on") === -1 && strangerPage.text.indexOf("apagados em") === -1, "and its status page does not say \"deleted on\"");
+  ok(strangerPage.text.indexOf("We received your deletion request on " + stampToday + ". We found no stored Facebook connection for this account. Questions: support@resonateai.online") !== -1, "it reads: received on the date, no stored Facebook connection, the support address (English)");
+  ok(strangerPage.text.indexOf("Recebemos o seu pedido de exclus&atilde;o em " + stampToday + ". N&atilde;o encontramos nenhuma conex&atilde;o do Facebook guardada para esta conta. D&uacute;vidas: support@resonateai.online") !== -1, "and the same in Portuguese");
+  ok(strangerPage.text.indexOf("Confirmation code: " + stranger.data.confirmation_code) !== -1, "the confirmation code line stays");
+  const said = lines.concat(logged.slice(loggedBefore));
+  ok(said.length === 1 && /no stored connection/.test(said[0]) && said[0].indexOf("424242") === -1, "one line is logged for it, without the user id");
+
+  // An event that was never processed (no business on it yet), one for a page
+  // of nobody, and another business's own copy.
+  w.d.raw.prepare("INSERT INTO gm_meta_events (id, leadgen_id, page_id, raw_event) VALUES ('ev-new', '3999', '111', '{\"x\":1}'), ('ev-else', '3998', '999', '{\"x\":2}')").run();
+  w.d.raw.prepare("INSERT INTO gm_meta_events (id, leadgen_id, page_id, client_id, raw_event, raw_lead) VALUES ('ev-c2', '3997', '222', 'c2', '{}', '{}')").run();
+
   const b2 = w.meta.calls.length;
   const good = await read(await w.F.handlePostMetaDataDeletion(form(signed({ algorithm: "HMAC-SHA256", issued_at: 1, user_id: "777001" }, SECRET)), w.env));
   ok(good.status === 200 && /^[a-f0-9]{32}$/.test(good.data.confirmation_code) && good.data.url === API + "/api/meta/deletion-status/" + good.data.confirmation_code && Object.keys(good.data).sort().join(",") === "confirmation_code,url", "deletion: a good signed_request answers { url, confirmation_code }");
   ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_pages")[0].c === 0 && w.meta.calls.slice(b2).some((x) => x.method === "DELETE" && x.path === "/v25.0/111/subscribed_apps"), "the connection made by that Meta user is removed: Page unsubscribed, tokens deleted");
   ok(w.d.q("SELECT COUNT(*) AS c FROM gm_leads")[0].c === 1, "the business's own leads stay");
+  const raws = (id) => w.d.q("SELECT raw_event, raw_lead FROM gm_meta_events WHERE leadgen_id = ?", id)[0];
+  ok(raws("3001").raw_event === null && raws("3001").raw_lead === null, "a matching request leaves no raw copy of the business's events");
+  ok(raws("3999").raw_event === null, "and none of an event on its page that was never processed");
+  ok(raws("3998").raw_event !== null && raws("3997").raw_event !== null && raws("3997").raw_lead !== null, "another page's and another business's copies are untouched");
+  ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_events")[0].c === 4, "no event row is deleted");
   const page = await read(await w.F.handleGetMetaDeletionStatus(good.data.confirmation_code, get("/x"), w.env));
   const today = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   ok(page.status === 200 && page.text.indexOf("Your Facebook connection data was deleted on " + today + ".") !== -1 && /^\d{2}\/\d{2}\/\d{4}$/.test(today), "the status page reads \"Your Facebook connection data was deleted on MM/DD/YYYY.\" (Eastern)");
@@ -507,6 +535,17 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   ok(nopage.status === 404 && nopage.text.indexOf("deleted on") === -1, "an unknown code gets a 404 page that claims nothing");
   const other = await read(await w.F.handlePostMetaDataDeletion(post("/api/meta/data-deletion", { signed_request: signed({ algorithm: "HMAC-SHA256", user_id: "555" }, SECRET) }), w.env));
   ok(other.status === 200 && w.d.q("SELECT connections_removed FROM gm_meta_deletions WHERE code = ?", other.data.confirmation_code)[0].connections_removed === 0, "a Meta user who never connected still gets a code (nothing to remove)");
+}
+
+// ── an owner's ordinary disconnect keeps the raw copies
+{
+  const w = world();
+  await connect(w);
+  w.meta.leads["3101"] = leadAnswer(3101);
+  await w.F.handlePostMetaWebhook(hook(event(3101, 111)), w.env);
+  await w.F.handlePostGmMetaDisconnect("c1", post("/x"), w.env);
+  const r = w.d.q("SELECT raw_event, raw_lead FROM gm_meta_events WHERE leadgen_id = '3101'")[0];
+  ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && r.raw_event !== null && r.raw_lead !== null, "an ordinary disconnect does not clear the raw copies");
 }
 
 // ── no token, secret or code anywhere a browser or a log can see

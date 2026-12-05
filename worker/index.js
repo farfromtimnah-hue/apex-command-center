@@ -41028,6 +41028,17 @@ async function metaParseSignedRequest(secret, signed) {
     }
 }
 
+// A data deletion request also removes the raw copies Apex keeps of that
+// business's events, and of events on its Pages that never reached a business.
+// The leads and the event rows stay.
+async function metaClearRawCopies(env, clientId, pages) {
+    var stmts = [env.DB.prepare("UPDATE gm_meta_events SET raw_event = NULL, raw_lead = NULL WHERE client_id = ?").bind(clientId)];
+    (pages || []).forEach(function(p) {
+        stmts.push(env.DB.prepare("UPDATE gm_meta_events SET raw_event = NULL, raw_lead = NULL WHERE client_id IS NULL AND page_id = ?").bind(String(p.page_id)));
+    });
+    await env.DB.batch(stmts);
+}
+
 // POST /api/meta/data-deletion   (public: the signature is the lock)
 // Meta's required "data deletion request" address. Removes every connection
 // made by that Meta user and answers with a status page and a code.
@@ -41048,7 +41059,13 @@ async function handlePostMetaDataDeletion(request, env) {
         }
         if (!(await metaTablesReady(env))) { return metaNotAvailable(); }
         var rows = (await env.DB.prepare("SELECT client_id FROM gm_meta_connections WHERE meta_user_id = ?").bind(String(payload.user_id)).all()).results || [];
-        for (var i = 0; i < rows.length; i++) { await metaRemoveConnection(env, rows[i].client_id); }
+        for (var i = 0; i < rows.length; i++) {
+            // The page ids are read first: removing the connection deletes them.
+            var pages = (await env.DB.prepare("SELECT page_id FROM gm_meta_pages WHERE client_id = ?").bind(rows[i].client_id).all()).results || [];
+            await metaRemoveConnection(env, rows[i].client_id);
+            await metaClearRawCopies(env, rows[i].client_id, pages);
+        }
+        if (!rows.length) { console.log("meta deletion request: no stored connection matched"); }
         var code = gmEstNewToken().slice(0, 32);
         await env.DB.prepare("INSERT INTO gm_meta_deletions (code, connections_removed) VALUES (?, ?)").bind(code, rows.length).run();
         return jsonOk({ url: META.worker_origin + META.deletion_status_path + code, confirmation_code: code });
@@ -41072,11 +41089,18 @@ function metaFmtDateEastern(stamp) {
 // GET /api/meta/deletion-status/:code   (public) the small status page.
 async function handleGetMetaDeletionStatus(code, request, env) {
     var row = null;
-    try { row = await env.DB.prepare("SELECT created_at FROM gm_meta_deletions WHERE code = ?").bind(code).first(); }
-    catch (e) { row = null; }
+    try { row = await env.DB.prepare("SELECT created_at, connections_removed FROM gm_meta_deletions WHERE code = ?").bind(code).first(); }
+    catch (e) { console.error("meta deletion status read failed: " + metaScrub(e && e.message)); row = null; }
     var day = row ? metaFmtDateEastern(row.created_at) : "";
-    var en = day ? "Your Facebook connection data was deleted on " + day + "." : "No deletion request was found for this code.";
-    var pt = day ? "Os dados da sua conex&atilde;o com o Facebook foram apagados em " + day + "." : "Nenhum pedido de exclus&atilde;o foi encontrado para este c&oacute;digo.";
+    var en = "No deletion request was found for this code.";
+    var pt = "Nenhum pedido de exclus&atilde;o foi encontrado para este c&oacute;digo.";
+    if (day && row.connections_removed > 0) {
+        en = "Your Facebook connection data was deleted on " + day + ".";
+        pt = "Os dados da sua conex&atilde;o com o Facebook foram apagados em " + day + ".";
+    } else if (day) {
+        en = "We received your deletion request on " + day + ". We found no stored Facebook connection for this account. Questions: support@resonateai.online";
+        pt = "Recebemos o seu pedido de exclus&atilde;o em " + day + ". N&atilde;o encontramos nenhuma conex&atilde;o do Facebook guardada para esta conta. D&uacute;vidas: support@resonateai.online";
+    }
     var html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
         "<meta name=\"robots\" content=\"noindex\"><title>Facebook connection data</title>" +
         "<style>body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Arial,sans-serif;background:#f5f5f4;color:#1c1917;margin:0;padding:32px 16px;}" +

@@ -33252,7 +33252,7 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
         var flowBody = null;
         try { flowBody = await request.json(); } catch (eFlowBody) { flowBody = null; }
         var sendNone = flowBody && flowBody.full_flow === true ? await wizContractNone(env, id) : false;
-        if (sendNone && flowBody.check_only === true) { return jsonOk({ ok: true, check_only: true, not_offered: true, ready: true, questions: [], blockers: [], contract_needed: false, can_sign: false }); }
+        if (sendNone && flowBody.check_only === true) { return jsonOk({ ok: true, check_only: true, not_offered: true, ready: true, questions: [], all_questions: [], blockers: [], contract_needed: false, can_sign: false }); }
         // A business that needs no contract sends the plain estimate, whatever an old page asked for.
         if (flowBody && flowBody.full_flow === true && !sendNone) {
             flow = await gmEstFullFlowCheck(env, user, id, est, flowBody, flowBody.check_only === true);
@@ -33260,7 +33260,8 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
             if (flowBody.check_only === true) {
                 var pl = flow.plan;
                 return jsonOk({ ok: true, check_only: true, signer_name: flow.signer.name || null, ready: pl.ready,
-                    questions: pl.questions.map(function(m) { return { field: m.field, used_in: m.used_in || [], remember: GM_FLOW_NEVER_REMEMBER.indexOf(m.field) === -1 }; }),
+                    questions: pl.questions.map(gmEstQuestionOut),
+                    all_questions: pl.all_questions.map(gmEstQuestionOut),
                     need_kind: pl.need_kind, need_template: pl.need_template, need_property_type: pl.need_property_type, need_oral_notice: pl.need_oral_notice,
                     need_pool_safety: pl.need_pool_safety ? CONTRACT_POOL_SAFETY_FEATURES : null,
                     builds_pools: pl.builds_pools, is_pool: pl.is_pool, kind: pl.kind, property_type: pl.property_type, blockers: pl.blockers,
@@ -33401,7 +33402,8 @@ async function gmEstFullFlowCheck(env, user, id, est, body, checkOnly) {
     var plan = await gmEstContractPlan(env, id, est, extra);
     var typed = gmStr(body.signer_name, 120);
     if (checkOnly) {
-        var hints = await gmEstFlowHints(env, id, est, plan);
+        plan.all_questions = await gmEstAllQuestions(env, id, est, extra, plan);
+        var hints = await gmEstFlowHints(env, id, est, { questions: plan.all_questions });
         return { signer: signer, typed_name: typed || null, plan: plan, extra: extra, hints: hints, can_sign: signer.ok, pre: pre };
     }
     // The consent and the typed name are asked only when there is a contract to sign.
@@ -33513,6 +33515,19 @@ async function gmEstContractPlan(env, id, est, extra) {
     out.ready = !out.blockers.length && !out.questions.length && !out.need_kind && !out.need_template && !out.need_property_type && !out.need_pool_safety && !out.need_oral_notice;
     return out;
 }
+// Every question for the current choices, answered or not: the plan composed
+// again with the typed answers left out (same flags, kind and template), plus
+// any field of the plan's own questions that this second look lacks. The send
+// sheet draws and sends from this list, so a typed box never disappears.
+async function gmEstAllQuestions(env, id, est, extra, plan) {
+    if (!Object.keys((extra && extra.answers) || {}).length) { return plan.questions.slice(); }
+    var blank = await gmEstContractPlan(env, id, est, Object.assign({}, extra, { answers: {} }));
+    var all = blank.questions.slice();
+    plan.questions.forEach(function(q) { if (!all.some(function(x) { return x.field === q.field; })) { all.push(q); } });
+    return all;
+}
+// One question as the send sheet reads it.
+function gmEstQuestionOut(m) { return { field: m.field, used_in: m.used_in || [], remember: GM_FLOW_NEVER_REMEMBER.indexOf(m.field) === -1 }; }
 // The refusal form of the plan: the same contract_incomplete answer as before.
 async function gmEstContractPrecheck(env, id, est, extra) {
     var p = await gmEstContractPlan(env, id, est, extra);

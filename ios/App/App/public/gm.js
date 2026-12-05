@@ -17221,10 +17221,16 @@ function gmEstFlowIsPool() {
   if (f.flags.is_pool !== undefined) { return f.flags.is_pool === true; }
   return !!(p && p.is_pool);
 }
+// Every question for the current choices, answered or not. An older Worker
+// answers only "questions" (the ones still empty).
+function gmEstFlowQuestions() {
+  var p = gmEstFlow.plan;
+  return (p && (p.all_questions || p.questions)) || [];
+}
 // The body the Worker reads: only the answers this job's questions ask for.
 function gmEstFlowBody(extra) {
   var f = gmEstFlow, p = f.plan, b = { full_flow: true }, answers = {}, flags = {}, k;
-  if (p && p.questions) { p.questions.forEach(function(q) { var v = String(f.answers[q.field] || "").trim(); if (v) { answers[q.field] = v; } }); }
+  gmEstFlowQuestions().forEach(function(q) { var v = String(f.answers[q.field] || "").trim(); if (v) { answers[q.field] = v; } });
   b.answers = answers;
   if (f.flags.property_type) { flags.property_type = f.flags.property_type; }
   if (f.poolTouched) { flags.is_pool = f.flags.is_pool === true; }
@@ -17291,7 +17297,7 @@ function gmEstFlowFormHtml() {
     if (p.need_pool_safety && gmEstFlowIsPool()) {
       h += gmEstFlowChips(gmT("Recurso de segurança da piscina (s. 515.27) *", "Pool safety feature (s. 515.27) *"), p.need_pool_safety.map(function(t, ix) { return { sel: f.flags.pool_safety_feature === t, text: t, arg: "'safety'," + ix }; }), "gmEstFlowPick") + (f.errs.safety ? gmEstFlowErr("safety") : "");
     }
-    (p.questions || []).forEach(function(q) {
+    gmEstFlowQuestions().forEach(function(q) {
       var k = q.field, t = gmConFieldType(k), val = f.answers[k] || "";
       var hist = (p.history && p.history[k]) || [];
       var multi = t === "textarea";
@@ -17335,7 +17341,7 @@ function gmEstFlowCheckLocal() {
     if (p.need_property_type && !f.flags.property_type) { errs.ptype = 1; }
     if (p.need_pool_safety && gmEstFlowIsPool() && !f.flags.pool_safety_feature) { errs.safety = 1; }
     if (p.need_oral_notice && !f.flags.oral_notice_done) { errs.oral = 1; }
-    (p.questions || []).forEach(function(q) { if (!String(f.answers[q.field] || "").trim()) { errs[q.field] = 1; } });
+    gmEstFlowQuestions().forEach(function(q) { if (!String(f.answers[q.field] || "").trim()) { errs[q.field] = 1; } });
     if (f.mode === "sign") { if (!String(f.name || "").trim()) { errs.name = 1; } if (!f.consent) { errs.consent = 1; } }
     if (p.blockers && p.blockers.length) { ok = false; }
   }

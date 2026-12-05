@@ -51887,7 +51887,7 @@ async function pollForwardedBillEmailOne(env, accountId, accessToken, msg, activ
                     );
                     if (dlRes.ok) {
                         var buf = await dlRes.arrayBuffer();
-                        pdfBase64 = btoa(String.fromCharCode.apply(null, new Uint8Array(buf)));
+                        pdfBase64 = gmBytesToB64(buf);
                     }
                 }
             }
@@ -70477,29 +70477,39 @@ async function handlePostGmContractOwnTemplate(clientId, request, env) {
         var r2Key = "contract-own-templates/" + clientId + "/" + id + ".pdf";
         await env.TASK_FILES.put(r2Key, bytes, { httpMetadata: { contentType: "application/pdf" } });
 
-        var areas = await gmContractOwnTemplateAreas(env);
-        var b64 = btoa(String.fromCharCode.apply(null, new Uint8Array(bytes)));
-        var mapping;
+        // From here the PDF is stored: any failure before its reading is saved
+        // removes it again, so no file is left behind without a record.
+        var saved = false;
         try {
-            mapping = await gmContractOwnTemplateAskClaude(env, b64, areas);
-        } catch (eClaude) {
-            console.error("own-template mapping failed after retry: " + (eClaude && eClaude.message));
-            return jsonErr2("Não foi possível ler o contrato. Tente novamente.",
-                "Could not read the contract. Try again.", 502);
-        }
-        // Names attached for display -- the model answers by key only.
-        var nameByKey = {};
-        areas.forEach(function(ar) { nameByKey[ar.key] = ar.name; });
-        var mappingOut = {
-            areas: mapping.areas.map(function(ar) { return { key: ar.key, name: nameByKey[ar.key] || ar.key, excerpt: ar.excerpt || null }; }),
-            unmatched: mapping.unmatched || [],
-            page_count: mapping.page_count
-        };
+            var areas = await gmContractOwnTemplateAreas(env);
+            var b64 = gmBytesToB64(bytes);
+            var mapping;
+            try {
+                mapping = await gmContractOwnTemplateAskClaude(env, b64, areas);
+            } catch (eClaude) {
+                console.error("own-template mapping failed after retry: " + (eClaude && eClaude.message));
+                return jsonErr2("Não foi possível ler o contrato. Tente novamente.",
+                    "Could not read the contract. Try again.", 502);
+            }
+            // Names attached for display -- the model answers by key only.
+            var nameByKey = {};
+            areas.forEach(function(ar) { nameByKey[ar.key] = ar.name; });
+            var mappingOut = {
+                areas: mapping.areas.map(function(ar) { return { key: ar.key, name: nameByKey[ar.key] || ar.key, excerpt: ar.excerpt || null }; }),
+                unmatched: mapping.unmatched || [],
+                page_count: mapping.page_count
+            };
 
-        await env.DB.prepare(
-            "INSERT INTO gm_contract_own_templates (id, client_id, r2_key, original_name, page_count, mapping_json, model, status, uploaded_by, lawyer_reviewed) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?)"
-        ).bind(id, clientId, r2Key, String(file.name || "contrato.pdf").slice(0, 200), mapping.page_count, JSON.stringify(mappingOut), gmContractOwnTemplateModel(env), actorName(a.user), lawyerRaw === "yes" ? 1 : 0).run();
+            await env.DB.prepare(
+                "INSERT INTO gm_contract_own_templates (id, client_id, r2_key, original_name, page_count, mapping_json, model, status, uploaded_by, lawyer_reviewed) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?)"
+            ).bind(id, clientId, r2Key, String(file.name || "contrato.pdf").slice(0, 200), mapping.page_count, JSON.stringify(mappingOut), gmContractOwnTemplateModel(env), actorName(a.user), lawyerRaw === "yes" ? 1 : 0).run();
+            saved = true;
+        } finally {
+            if (!saved) {
+                try { await env.TASK_FILES.delete(r2Key); } catch (eDel) { console.error("own-template file cleanup failed: " + (eDel && eDel.message)); }
+            }
+        }
 
         await env.DB.prepare(
             "INSERT INTO gm_contract_own_template_counters (client_id, day_key, count) VALUES (?, ?, 1) " +

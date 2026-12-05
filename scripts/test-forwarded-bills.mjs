@@ -14,7 +14,7 @@ const FNS = [
   "fixedBillStatementFor", "billFmtMMDDYYYY", "billFmtDollars",
   "billReminderAlreadySent", "billReminderMarkSent", "billReminderSend",
   "billRunRemindersForBill", "billRunAllReminders", "billDateFor", "billIsDueInPeriod",
-  "pollForwardedBillEmailOne", "handlePostFinanceNewBillMarkPaid"
+  "pollForwardedBillEmailOne", "handlePostFinanceNewBillMarkPaid", "gmBytesToB64"
 ];
 const VARS = ["BILL_EMAIL_MODEL", "BILL_FORWARD_ADDRESS", "BILL_ALLOWED_SENDERS"];
 
@@ -343,6 +343,32 @@ const T = (ch) => ch.repeat(48);
   const html = "<html><body><script>alert(1)</script><p>Total due: $45.21</p></body></html>";
   const stripped = w.F.billEmailStripHtml(html);
   ok(stripped.indexOf("alert(1)") === -1 && stripped.indexOf("Total due: $45.21") !== -1, "script content is stripped, body text survives");
+}
+
+// ── a PDF only bill: attachments up to 5 MB are converted for the reader
+for (const [label, n] of [["150 KB", 150 * 1024], ["2 MB", 2 * 1024 * 1024], ["4.9 MB", Math.floor(4.9 * 1024 * 1024)]]) {
+  const realFetch = globalThis.fetch;
+  const w = world({ claudeBudgetGate: async () => {}, CLAUDE_API_URL: "https://claude.test/v1/messages" });
+  w.d.raw.prepare("INSERT INTO fixed_bills (id, name, amount_cents, day_of_month, active, is_variable) VALUES ('fb_agua', 'Water', 17000, 10, 1, 1)").run();
+  const bytes = new Uint8Array(n); for (let i = 0; i < n; i++) { bytes[i] = i % 251; }
+  let sent = null;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith("https://claude.test/")) {
+      sent = JSON.parse(init.body);
+      const answer = JSON.stringify({ is_bill: true, bill_id: "fb_agua", amount_due_cents: 10354, due_date: "2026-10-20" });
+      return new Response(JSON.stringify({ content: [{ type: "text", text: answer }] }), { status: 200 });
+    }
+    if (u.endsWith("/attachmentinfo")) { return new Response(JSON.stringify({ data: [{ attachmentName: "bill.pdf", attachmentSize: n, attachmentPath: "p1" }] }), { status: 200 }); }
+    if (u.indexOf("/attachments/") !== -1) { return new Response(bytes, { status: 200 }); }
+    return new Response(JSON.stringify({ data: { content: "" } }), { status: 200 });
+  };
+  await w.F.pollForwardedBillEmailOne(w.env, "ACC", "tok", { messageId: "PDF-" + n, folderId: "F1", subject: "Your Utility Bill is Due", fromAddress: "alicecorsino12@gmail.com", receivedTime: "1792000000000" }, [{ id: "fb_agua", name: "Water" }], "2026-10-14");
+  globalThis.fetch = realFetch;
+  const row = w.d.q("SELECT status, note FROM bill_emails")[0] || {};
+  ok(row.status === "parsed", label + " PDF bill is read (" + row.status + ": " + row.note + ")");
+  const doc = sent && sent.messages[0].content.find((c) => c.type === "document");
+  ok(!!doc && Buffer.from(doc.source.data, "base64").equals(Buffer.from(bytes)), label + " PDF bill: the reader receives every byte unchanged");
 }
 
 console.log(fail ? `\n❌ ${fail} FAILED` : "\n✅ ALL PASS");

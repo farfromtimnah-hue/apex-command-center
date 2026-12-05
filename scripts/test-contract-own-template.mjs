@@ -13,7 +13,7 @@ const FNS = [
   "handlePostGmContractOwnTemplate", "handleGetGmContractOwnTemplates", "handlePostGmContractOwnTemplateReviewed",
   "gmContractOwnTemplateAreas", "gmContractOwnTemplateMaterialize", "gmContractOwnTemplateAskClaude", "gmContractOwnTemplateModel",
   "apxAuthStaff", "apxAuthOwnOrStaff", "gmDocSettingsOwnerOnly", "requireClientAccess", "sessionSellerName",
-  "isAdminRole", "actorName", "easternDateStr"
+  "isAdminRole", "actorName", "easternDateStr", "gmBytesToB64"
 ];
 const VARS = ["GM_CONTRACT_OWN_TEMPLATE_DAILY_CAP"];
 
@@ -35,8 +35,8 @@ function world() {
   d.raw.prepare("INSERT INTO clients (id, name) VALUES ('c1', 'Acme Pools')").run();
   d.raw.prepare("INSERT OR IGNORE INTO contract_clause_areas (id, version, title, sort_order) VALUES ('C01', 1, 'Scope of Work', 1)").run();
   d.raw.prepare("INSERT OR IGNORE INTO contract_clause_areas (id, version, title, sort_order) VALUES ('C04', 1, 'Payments', 2)").run();
-  const state = { user: { role: "rafa" }, claudeReplies: [], claudeCallCount: 0 };
-  const taskFiles = { put: async () => {} };
+  const state = { user: { role: "rafa" }, claudeReplies: [], claudeCallCount: 0, puts: [], deleted: [], sent: null, fetchThrows: false };
+  const taskFiles = { put: async (k) => { state.puts.push(k); }, delete: async (k) => { state.deleted.push(k); } };
   const stubs = Object.assign({}, baseStubs, {
     // A stub can be any value, not just a function -- CLAUDE_API_URL is
     // declared with aligned extra spaces in the real file, which the
@@ -48,6 +48,8 @@ function world() {
     jsonErr2: (pt, en, status, extra) => Object.assign({ status: status || 400, error: en, error_pt: pt, error_en: en }, extra || {}),
     fetch: async (url, init) => {
       state.claudeCallCount++;
+      state.sent = init && init.body ? JSON.parse(init.body) : null;
+      if (state.fetchThrows) { throw new Error("reader down"); }
       const reply = state.claudeReplies[state.claudeCallCount - 1] || state.claudeReplies[state.claudeReplies.length - 1];
       return { ok: true, json: async () => ({ content: [{ type: "text", text: JSON.stringify(reply) }] }) };
     }
@@ -188,6 +190,43 @@ function rq() { return { url: "https://x.test/", headers: { get: () => null }, j
   const list = await w.F.handleGetGmContractOwnTemplates("c1", rq(), w.env);
   const vals = list.data.templates.map((t) => t.lawyer_reviewed).sort();
   ok(vals.length === 2 && vals[0] === 0 && vals[1] === 1, "the answers are stored as 0 (no) and 1 (yes)");
+}
+
+// ── 8. Real size files (10 MB is what the screen allows) ──
+function rqSized(bytes) {
+  const file = { name: "big.pdf", type: "application/pdf", size: bytes.length, arrayBuffer: async () => bytes.buffer };
+  return { url: "https://x.test/", headers: { get: () => null }, formData: async () => ({ get: (k) => (k === "file" ? file : (k === "lawyer_reviewed" ? "yes" : null)) }) };
+}
+function sized(n) { const b = new Uint8Array(n); for (let i = 0; i < n; i++) { b[i] = i % 251; } return b; }
+const good = { page_count: 1, areas: [{ key: "C01", excerpt: "x" }, { key: "C04", excerpt: "y" }], unmatched: [] };
+for (const [label, n] of [["150 KB", 150 * 1024], ["2 MB", 2 * 1024 * 1024], ["10 MB", 10 * 1024 * 1024]]) {
+  const w = world();
+  w.state.claudeReplies = [good];
+  const bytes = sized(n);
+  const r = await w.F.handlePostGmContractOwnTemplate("c1", rqSized(bytes), w.env);
+  ok(r.status === 200, label + " upload succeeds (" + r.status + " " + (r.error || "") + ")");
+  const doc = w.state.sent && w.state.sent.messages[0].content.find((c) => c.type === "document");
+  const back = doc ? Buffer.from(doc.source.data, "base64") : Buffer.alloc(0);
+  ok(back.length === n && back.equals(Buffer.from(bytes)), label + ": the reader receives every byte unchanged");
+}
+
+// ── 9. A failed reading leaves no stored file behind ──
+for (const [label, breakIt] of [
+  ["the reader throws", (w) => { w.state.fetchThrows = true; }],
+  ["the clause area list cannot be read", (w) => { w.d.raw.exec("DROP TABLE contract_clause_areas"); }],
+  ["the reading cannot be saved", (w) => { w.d.raw.exec("DROP TABLE gm_contract_own_templates"); }]
+]) {
+  const w = world();
+  w.state.claudeReplies = [good];
+  breakIt(w);
+  const r = await w.F.handlePostGmContractOwnTemplate("c1", rqSized(sized(2048)), w.env);
+  ok(r.status >= 500 && w.state.puts.length === 1 && w.state.deleted.join() === w.state.puts.join(), label + ": the answer is an error and the stored file is removed (" + r.status + ")");
+}
+{
+  const w = world();
+  w.state.claudeReplies = [good];
+  await w.F.handlePostGmContractOwnTemplate("c1", rqSized(sized(2048)), w.env);
+  ok(w.state.puts.length === 1 && w.state.deleted.length === 0, "a successful reading keeps its file");
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

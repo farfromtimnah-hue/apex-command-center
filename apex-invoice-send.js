@@ -40,9 +40,18 @@
     return tpl.split("{invoiceLink}").join(link);
   }
 
+  // The digits a WhatsApp link uses (the same rule as every other copy).
+  function linkDigits(tel) {
+    var raw = String(tel || ""), d = raw.replace(/\D/g, "");
+    if (/^\s*\+/.test(raw)) { return d; }
+    if (d.length === 11 && !/^1[2-9][0-8]/.test(d) && /^[1-9][1-9]9/.test(d)) { return "55" + d; }
+    if (d.length === 10 && /^[2-9]/.test(d)) { return "1" + d; }
+    return d;
+  }
+
   function waUrlFor(inv, message) {
     return "https://wa.me/" +
-      (inv.client_whatsapp ? (function (d) { return d.length === 10 ? "1" + d : d; })(String(inv.client_whatsapp).replace(/[^0-9]/g, "")) : "") +
+      (inv.client_whatsapp ? linkDigits(inv.client_whatsapp) : "") +
       "?text=" + encodeURIComponent(message);
   }
 

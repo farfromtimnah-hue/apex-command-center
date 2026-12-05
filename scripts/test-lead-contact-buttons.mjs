@@ -109,6 +109,9 @@ globalThis.apiFetch = (url, opts) => { posts.push({ url, method: opts.method, bo
 const attempts = () => posts.map((p) => p.body.method);
 
 // ── Load the real client.html functions ───────────────────────────────────
+// leadWaDigits uses the one phone rule from native-bridge.js, which client.html loads.
+const bridge = readFileSync(new URL("../native-bridge.js", import.meta.url), "utf8");
+eval(bridge.slice(bridge.indexOf("function apexDialDigits"), bridge.indexOf("\n}\n", bridge.indexOf("function apexDialDigits")) + 2) + "\n; globalThis.apexDialDigits = apexDialDigits;");
 eval(slice(page, "    var CL_ICON_PHONE =", "    function saveContactLogEntry()") +
   "\n; Object.assign(globalThis, { renderLeadContactActions, startLeadCall, " +
   "startLeadWhatsapp, openContactLogModal, leadContactPhone, leadWaDigits, " +

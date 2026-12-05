@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1793995401"></script>
+  <script src="native-bridge.js?v=1796510000"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -3828,8 +3828,8 @@
     function peopleSendWhatsapp() {
       var inv = peopleState.lastInvite;
       if (!inv) { return; }
-      var digits = String(inv.whatsapp_digits || "").replace(/\D/g, "");
-      var waUrl = (digits.length >= 10 ? "https://wa.me/" + (digits.length === 10 ? "1" + digits : digits) : "https://wa.me/") +
+      var digits = apexDialDigits(inv.whatsapp_digits);
+      var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
         "?text=" + encodeURIComponent(inv.message || inv.invite_url);
       var waTab = window.open(waUrl, "_blank");
       if (!waTab) {
@@ -8472,7 +8472,7 @@
     init();
   </script>
   <script src="gm-measure.js?v=1794074434"></script>
-  <script src="gm.js?v=1796509381"></script>
+  <script src="gm.js?v=1796510000"></script>
   <script src="nav.js"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

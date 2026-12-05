@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1793995401"></script>
+  <script src="native-bridge.js?v=1796510000"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -93,7 +93,7 @@
   <link rel="stylesheet" href="doc-hero.css?v=1790541646">
   <script src="doc-hero.js?v=1790547506"></script>
   <script src="gm-labels.js?v=1796509382"></script>
-  <script src="gm.js?v=1796509381"></script>
+  <script src="gm.js?v=1796510000"></script>
   <script src="data/us-br-states.js?v=1791950001"></script>
   <script src="client-places.js?v=1791950001"></script>
   <script src="apex-contract.js?v=1794253764"></script>
@@ -4559,8 +4559,8 @@
         .split("{sellerName}").join(generatedSellerCredentials.seller_name || "")
         .split("{username}").join(generatedSellerCredentials.username)
         .split("{tempPassword}").join(generatedSellerCredentials.temp_password);
-      var digits = ((clientData && (clientData.whatsapp || clientData.phone)) || "").replace(/\D/g, "");
-      var waUrl = (digits.length >= 10 ? "https://wa.me/" + (digits.length === 10 ? "1" + digits : digits) : "https://wa.me/") +
+      var digits = apexDialDigits((clientData && (clientData.whatsapp || clientData.phone)) || "");
+      var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
                   "?text=" + encodeURIComponent(msg);
       var waTab = window.open(waUrl, "_blank");
       if (!waTab) {
@@ -5041,8 +5041,8 @@
     function ownerInviteWhatsapp() {
       var res = ownerInvite.result;
       if (!res) { return; }
-      var digits = String(res.whatsapp_digits || "").replace(/\D/g, "");
-      var waUrl = (digits.length >= 10 ? "https://wa.me/" + (digits.length === 10 ? "1" + digits : digits) : "https://wa.me/") +
+      var digits = apexDialDigits(res.whatsapp_digits);
+      var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
                   "?text=" + encodeURIComponent(res.message || res.invite_url);
       var waTab = window.open(waUrl, "_blank");
       if (!waTab) {
@@ -5350,8 +5350,8 @@
         "Olá! O app da Apex para iPhone está disponível na App Store:\n{appUrl}\n\n" +
         "Entre com o mesmo usuário e senha que você usa no portal.";
       var msg = tpl.split("{appUrl}").join(APEX_APP_STORE_URL);
-      var digits = ((clientData && (clientData.whatsapp || clientData.phone)) || "").replace(/\D/g, "");
-      var waUrl = (digits.length >= 10 ? "https://wa.me/" + (digits.length === 10 ? "1" + digits : digits) : "https://wa.me/") +
+      var digits = apexDialDigits((clientData && (clientData.whatsapp || clientData.phone)) || "");
+      var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
                   "?text=" + encodeURIComponent(msg);
       var waTab = window.open(waUrl, "_blank");
       if (!waTab) {
@@ -5376,8 +5376,8 @@
         .split("{appUrl}").join(APEX_APP_STORE_URL)
         .split("{username}").join(generatedCredentials.username)
         .split("{tempPassword}").join(generatedCredentials.temp_password);
-      var digits = ((clientData && (clientData.whatsapp || clientData.phone)) || "").replace(/\D/g, "");
-      var waUrl = (digits.length >= 10 ? "https://wa.me/" + (digits.length === 10 ? "1" + digits : digits) : "https://wa.me/") +
+      var digits = apexDialDigits((clientData && (clientData.whatsapp || clientData.phone)) || "");
+      var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
                   "?text=" + encodeURIComponent(msg);
       var waTab = window.open(waUrl, "_blank");
       if (!waTab) {
@@ -7244,12 +7244,9 @@
       return (clientData && clientData.email) || "";
     }
 
-    // 10 digits means a US number typed without the country code; wa.me needs
-    // it. Same normalization as gmWaDigits() in gm.js.
+    // wa.me needs the country code: the one phone rule (native-bridge.js).
     function leadWaDigits(tel) {
-      var digits = String(tel || "").replace(/\D/g, "");
-      if (digits.length === 10) { digits = "1" + digits; }
-      return digits;
+      return apexDialDigits(tel);
     }
 
     function renderLeadContactActions() {

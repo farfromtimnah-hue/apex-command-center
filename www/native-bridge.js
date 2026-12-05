@@ -836,12 +836,14 @@ function apexRestoreAuth(done) {
 
 // --- Dial target -----------------------------------------------------------
 
-// Normalize to the same digits gm.js's gmWaDigits() produces (strip non-digits,
-// prepend "1" for a 10-digit US number) and prefix "+" for E.164.
+// The same digits gm.js's gmWaDigits() produces: a number typed with "+" as it
+// is, a Brazil mobile with 55, a United States number with 1.
 function apexDialDigits(tel) {
-  var digits = String(tel || "").replace(/\D/g, "");
-  if (digits.length === 10) { digits = "1" + digits; }
-  return digits;
+  var raw = String(tel || ""), d = raw.replace(/\D/g, "");
+  if (/^\s*\+/.test(raw)) { return d; }
+  if (d.length === 11 && !/^1[2-9][0-8]/.test(d) && /^[1-9][1-9]9/.test(d)) { return "55" + d; }
+  if (d.length === 10 && /^[2-9]/.test(d)) { return "1" + d; }
+  return d;
 }
 
 // The OpenPhone scheme. The company rebranded to Quo but the scheme is still

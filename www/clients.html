@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1793995401"></script>
+  <script src="native-bridge.js?v=1796510000"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -1584,8 +1584,8 @@
 
       // window.open must run synchronously in the click handler — any await gap
       // before it lets the popup blocker fire (confirmed project lesson).
-      var digits = (p.client_whatsapp || p.client_phone || "").replace(/\D/g, "");
-      var waUrl  = (digits.length >= 10 ? "https://wa.me/" + (digits.length === 10 ? "1" + digits : digits) : "https://wa.me/") +
+      var digits = apexDialDigits(p.client_whatsapp || p.client_phone || "");
+      var waUrl  = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
                    "?text=" + encodeURIComponent(buildResourceMessage(p));
       var waTab = window.open(waUrl, "_blank");
       if (!waTab) {

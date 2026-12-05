@@ -791,10 +791,13 @@ function gmFieldRowHtml(label, valueHtml, onclickJs, tourKey) {
     '<span class="gm-field-chev">&#9654;</span></button>';
 }
 
+// The digits a WhatsApp or call link uses (the same in every copy).
 function gmWaDigits(tel) {
-  var digits = String(tel || "").replace(/\D/g, "");
-  if (digits.length === 10) { digits = "1" + digits; }   // US default
-  return digits;
+  var raw = String(tel || ""), d = raw.replace(/\D/g, "");
+  if (/^\s*\+/.test(raw)) { return d; }
+  if (d.length === 11 && !/^1[2-9][0-8]/.test(d) && /^[1-9][1-9]9/.test(d)) { return "55" + d; }
+  if (d.length === 10 && /^[2-9]/.test(d)) { return "1" + d; }
+  return d;
 }
 
 // Inside the iOS wrapper the Call button hands the OpenPhone scheme to the OS
@@ -17175,11 +17178,18 @@ function gmLooksLikePhone(v) {
 }
 var GM_PHONE_INVALID = ["Isso não parece um telefone. Use só números, ex.: (407) 555-0142.", "That does not look like a phone number. Use numbers only, e.g. (407) 555-0142."];
 
+// Phone rule (the same in every copy): United States, Brazil, else as typed.
 function gmFmtPhone(tel) {
-  var d = String(tel || "").replace(/\D/g, "");
-  if (d.length === 11 && d.charAt(0) === "1") { d = d.slice(1); }
-  if (d.length === 10) { return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6); }
-  return String(tel || "");
+  var raw = String(tel || ""), d = raw.replace(/\D/g, ""), br = "";
+  var us11 = d.length === 11 && /^1[2-9][0-8]/.test(d);
+  if (/^\s*\+/.test(raw)) {
+    if ((d.length === 12 || d.length === 13) && d.slice(0, 2) === "55") { br = d.slice(2); }
+    else if (!us11) { return raw; }
+  } else if (d.length === 13 && d.slice(0, 2) === "55") { br = d.slice(2); }
+  else if (!us11 && d.length === 11 && /^[1-9][1-9]9/.test(d)) { br = d; }
+  if (br) { var cut = br.length === 11 ? 7 : 6; return "+55 (" + br.slice(0, 2) + ") " + br.slice(2, cut) + "-" + br.slice(cut); }
+  if (us11) { d = d.slice(1); } else if (d.length !== 10 || !/^[2-9]/.test(d)) { return raw; }
+  return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6);
 }
 
 // F24: every send names the person logged in, by first name (seller login =

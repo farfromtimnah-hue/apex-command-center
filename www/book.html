@@ -193,7 +193,19 @@
     function escHtml(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
     function lum(hex) { var h = hex.replace("#", ""); var rgb = [0, 2, 4].map(function(i) { var c = parseInt(h.slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }); return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]; }
     function textOn(hex) { return (1.05 / (lum(hex) + 0.05)) >= 4.5 ? "#ffffff" : "#111111"; }
-    function fmtPhone(tel) { var d = String(tel || "").replace(/\D/g, ""); if (d.length === 11 && d.charAt(0) === "1") { d = d.slice(1); } if (d.length === 10) { return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6); } return String(tel || ""); }
+    // Phone rule (the same in every copy): United States, Brazil, else as typed.
+    function fmtPhone(tel) {
+      var raw = String(tel || ""), d = raw.replace(/\D/g, ""), br = "";
+      var us11 = d.length === 11 && /^1[2-9][0-8]/.test(d);
+      if (/^\s*\+/.test(raw)) {
+        if ((d.length === 12 || d.length === 13) && d.slice(0, 2) === "55") { br = d.slice(2); }
+        else if (!us11) { return raw; }
+      } else if (d.length === 13 && d.slice(0, 2) === "55") { br = d.slice(2); }
+      else if (!us11 && d.length === 11 && /^[1-9][1-9]9/.test(d)) { br = d; }
+      if (br) { var cut = br.length === 11 ? 7 : 6; return "+55 (" + br.slice(0, 2) + ") " + br.slice(2, cut) + "-" + br.slice(cut); }
+      if (us11) { d = d.slice(1); } else if (d.length !== 10 || !/^[2-9]/.test(d)) { return raw; }
+      return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6);
+    }
 
     var DAYS_PT = ["Domingo", "Segunda-feira", "Ter\u00e7a-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "S\u00e1bado"];
     var DAYS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

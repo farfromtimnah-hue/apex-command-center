@@ -15,7 +15,7 @@ const migration = readFileSync(new URL("migrations/thumbtack_connect.sql", root)
 const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientAccess", "sessionSellerName", "actorName",
   "tokenEncKey", "tokenIsSealed", "tokenSeal", "tokenOpen", "bytesToB64", "b64ToBytes", "gmStr", "gmEstNewToken",
   "gmLogLeadEvents", "gmInsertLead", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
-  "metaHex", "metaHmac", "metaSafeEqual", "metaScrub", "metaPlain", "metaAfter", "metaFmtPhone", "metaNyStamp",
+  "metaHex", "metaHmac", "metaSafeEqual", "metaScrub", "metaPlain", "metaAfter", "metaFmtPhone", "contractFmtPhone", "metaNyStamp",
   "thumbtackSettings", "thumbtackClientAllowed", "thumbtackTablesReady", "thumbtackNotAvailable", "thumbtackOwnerGuard", "thumbtackRedirectUri",
   "thumbtackWebhookUrl", "thumbtackHeaderValue", "thumbtackFetch", "thumbtackApi", "thumbtackErrTransient", "thumbtackTokenCall",
   "thumbtackAuthorizeUrl", "thumbtackBack", "thumbtackStateUse", "thumbtackFlagReconnect", "thumbtackAccessToken",

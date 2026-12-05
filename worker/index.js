@@ -37963,11 +37963,18 @@ function contractFill(text, vars) {
     return out.replace(/[ \t]+\n/g, "\n");
 }
 // (401) 651-4117 whatever was typed; anything that is not a US number stays as typed.
+// Phone rule (the same in every copy): United States, Brazil, else as typed.
 function contractFmtPhone(tel) {
-    var d = String(tel || "").replace(/\D/g, "");
-    if (d.length === 11 && d.charAt(0) === "1") { d = d.slice(1); }
-    if (d.length === 10) { return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6); }
-    return String(tel || "");
+    var raw = String(tel || ""), d = raw.replace(/\D/g, ""), br = "";
+    var us11 = d.length === 11 && /^1[2-9][0-8]/.test(d);
+    if (/^\s*\+/.test(raw)) {
+      if ((d.length === 12 || d.length === 13) && d.slice(0, 2) === "55") { br = d.slice(2); }
+      else if (!us11) { return raw; }
+    } else if (d.length === 13 && d.slice(0, 2) === "55") { br = d.slice(2); }
+    else if (!us11 && d.length === 11 && /^[1-9][1-9]9/.test(d)) { br = d; }
+    if (br) { var cut = br.length === 11 ? 7 : 6; return "+55 (" + br.slice(0, 2) + ") " + br.slice(2, cut) + "-" + br.slice(cut); }
+    if (us11) { d = d.slice(1); } else if (d.length !== 10 || !/^[2-9]/.test(d)) { return raw; }
+    return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6);
 }
 function contractMissing(text) {
     var out = [], m, re = /\{([a-z0-9_]+)\}/g;
@@ -40847,14 +40854,12 @@ async function metaRetryStored(env, clientId) {
     await metaProcessMany(env, rows.map(function(r) { return String(r.leadgen_id); }));
 }
 
-// "(407) 555-0142" for a US number; anything else is kept as it was sent.
+// "(407) 555-0142" for a US number, "+55 (11) 98765-4321" for a Brazil one;
+// anything else is kept as it was sent.
 function metaFmtPhone(raw) {
     var s = String(raw === null || raw === undefined ? "" : raw).trim();
     if (!s) { return null; }
-    var d = s.replace(/\D/g, "");
-    if (d.length === 11 && d.charAt(0) === "1") { d = d.slice(1); }
-    if (d.length === 10) { return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6); }
-    return s.slice(0, 60);
+    return contractFmtPhone(s).slice(0, 60);
 }
 
 // Meta's created_time ("2026-10-05T18:14:00+0000") as the lead's own local
@@ -41588,9 +41593,13 @@ async function handleGetGmThumbtackPhones(id, request, env) {
 
 // "+14075550142" for a US number, or null.
 function thumbtackE164(raw) {
-    var d = String(raw === null || raw === undefined ? "" : raw).replace(/\D/g, "");
-    if (d.length === 11 && d.charAt(0) === "1") { d = d.slice(1); }
-    return d.length === 10 ? "+1" + d : null;
+    var s = String(raw === null || raw === undefined ? "" : raw);
+    var d = s.replace(/\D/g, "");
+    var us11 = d.length === 11 && /^1[2-9][0-8]/.test(d);
+    // A number typed with "+" is used as it is: only +1 is United States.
+    if (/^\s*\+/.test(s) && !us11) { return null; }
+    if (us11) { d = d.slice(1); }
+    return d.length === 10 && /^[2-9]/.test(d) ? "+1" + d : null;
 }
 
 // POST /api/clients/:id/gm/thumbtack/phones   { business_id, phone, name }   (owner only)
@@ -42662,7 +42671,7 @@ function abcOrderInput(b, conn, opts) {
     var c = b.contact;
     if (!c || typeof c !== "object") { return null; }
     var phone = typeof c.phone === "string" ? c.phone.replace(/\D/g, "") : "";
-    if (phone.length === 11 && phone.charAt(0) === "1") { phone = phone.slice(1); }
+    if (phone.length === 11 && /^1[2-9][0-8]/.test(phone)) { phone = phone.slice(1); }
     var email = abcText(c.email, 254);
     o.contact = { name: abcText(c.name, 60), email: email && /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(email) ? email : null, phone: phone.length === 10 ? phone : null };
     if (!o.contact.name || !o.contact.email || !o.contact.phone) { return null; }
@@ -53914,6 +53923,8 @@ async function handleGetClubFlyer(eventId, request, env) {
 function normalizeUsPhone(raw) {
     var digits = String(raw || "").replace(/\D/g, "");
     if (!digits) { return null; }
+    // A Brazil mobile typed without 55 (and without "+") gets it.
+    if (!/^\s*\+/.test(String(raw)) && digits.length === 11 && !/^1[2-9][0-8]/.test(digits) && /^[1-9][1-9]9/.test(digits)) { return "55" + digits; }
     // Already carries a US country code.
     if (digits.length === 11 && digits.charAt(0) === "1") { return digits; }
     if (digits.length === 10) { return "1" + digits; }

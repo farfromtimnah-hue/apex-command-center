@@ -217,7 +217,9 @@ const INFO = { name: "Pat", business_name: "Acme Pools", role_label: { pt: "Equi
     [["peopleRoleChoices", PORTAL]], [["PEOPLE_ROLES", PORTAL]]);
   ok(owner.peopleRoleChoices(true).length === 4 && owner.peopleRoleChoices(false).length === 3 && owner.peopleRoleChoices(false).every((r) => r.key !== "partner"), "people: role choices 4 for an owner, 3 for a partner (no Partner)");
   // Render the whole card both ways.
-  const src = varSrc("PEOPLE_ROLES", PORTAL) + "\n" + varSrc("peopleState", PORTAL) + "\n" + varSrc("lossState", PORTAL) + "\n" +
+  // peopleSendWhatsapp uses the one phone rule from native-bridge.js, which portal.html loads.
+  const BRIDGE = readFileSync(new URL("../native-bridge.js", import.meta.url), "utf8");
+  const src = fnSrc("apexDialDigits", BRIDGE) + "\n" + varSrc("PEOPLE_ROLES", PORTAL) + "\n" + varSrc("peopleState", PORTAL) + "\n" + varSrc("lossState", PORTAL) + "\n" +
     ["peopleRoleChoices", "peopleRoleLabel", "peopleStatusChip", "peopleCardHtml", "peopleLinkCardHtml", "peopleSendWhatsapp",
       "lossCardHtml", "lossWhenLabel"].map((n) => fnSrc(n, PORTAL)).join("\n") +
     "\nreturn { st: function() { return peopleState; }, html: peopleCardHtml, send: peopleSendWhatsapp, lossSt: function() { return lossState; } };";

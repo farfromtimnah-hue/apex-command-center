@@ -25,7 +25,7 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "handleGetGmMetaStatus", "handlePostGmMetaConnect", "handlePostGmMetaPages", "handlePostGmMetaDisconnect", "metaAfter",
   "handleGetMetaCallback", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook",
   "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent",
-  "metaCron", "metaParseSignedRequest", "metaClearRawCopies", "handlePostMetaDataDeletion", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
+  "contractFmtPhone", "metaCron", "metaParseSignedRequest", "metaClearRawCopies", "handlePostMetaDataDeletion", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
 const VARS = ["TZ_STATE_ZONES", "TZ_STATE_NAMES", "DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE",
   "GM_MONTH_NAMES_PT", "GM_LEAD_COST_FIELDS", "GM_LEAD_REASON_COLS", "GM_ORIGENS", "META", "META_LEAD_ORIGEM", "META_ACTOR", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];
 
@@ -240,7 +240,8 @@ async function connect(w, clientId) {
   const leads = w.d.q("SELECT * FROM gm_leads");
   ok(both[0].status === 200 && both[1].status === 200 && leads.length === 1, "two copies of the event at the same moment: both answered 200, one lead");
   ok(leads[0].cliente === "Bia Lima" && leads[0].meta_platform === "ig", "first_name plus last_name make the name; the Instagram platform is kept");
-  ok(leads[0].telefone === "+5511987654321", "a phone that is not a US number is kept as it was sent");
+  ok(leads[0].telefone === "+55 (11) 98765-4321", "a Brazil phone is stored in the Brazil shape");
+  ok(w.F.metaFmtPhone("+442079460000") === "+442079460000", "a phone that is neither a US nor a Brazil number is kept as it was sent");
   ok(w.pushes.length === 1 && w.pushes[0].payload.title === "Novo lead do Facebook: Bia Lima", "a Portuguese business gets \"Novo lead do Facebook: Bia Lima\", once");
 }
 

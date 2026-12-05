@@ -528,6 +528,36 @@ function navSvg(type) {
     } catch (e) { return ""; }
   };
 
+  // ── Public: the same box when a country is picked beside it ─────────────
+  // Country "1" is the United States box above. Country "55" (Brazil) keeps up
+  // to 11 local digits: "(21) 98765-4321", or "(11) 3333-4444" for 10. A
+  // leading 55 country code is removed when the value starts with + or has
+  // more than 11 digits. Returns the local digits.
+  window.apexFormatPhoneByCountry = function (el, countryCode) {
+    try {
+      if (!el) { return ""; }
+      if (String(countryCode) !== "55") { return window.apexFormatPhoneInput(el); }
+      var raw = String(el.value || "");
+      var plus = /^\s*\+/.test(raw);
+      var digits = raw.replace(/\D/g, "");
+      // "+" or "+5" still being typed: left alone until the code is complete.
+      if (plus && (digits === "" || digits === "5")) { return ""; }
+      if ((plus || digits.length > 11) && digits.indexOf("55") === 0) { digits = digits.slice(2); }
+      digits = digits.slice(0, 11);
+      var out = digits;
+      if (digits.length > 6) {
+        var cut = digits.length === 11 ? 7 : 6;
+        out = "(" + digits.slice(0, 2) + ") " + digits.slice(2, cut) + "-" + digits.slice(cut);
+      } else if (digits.length > 2) {
+        out = "(" + digits.slice(0, 2) + ") " + digits.slice(2);
+      } else if (digits.length > 0) {
+        out = "(" + digits;
+      }
+      el.value = out;
+      return digits;
+    } catch (e) { console.error("phone format", e); return ""; }
+  };
+
   // ── Public: apply the server's answer for this person's language ────────
   // Group 1.1. Call this once, right after /api/role (or /api/portal/me's
   // own role fetch) answers, with that same JSON body. It is the single

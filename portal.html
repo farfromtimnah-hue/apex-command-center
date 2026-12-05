@@ -3473,11 +3473,11 @@
       html += '</div>' +
         '<label class="field-label" for="peoplePhone">' + (en ? "Mobile number" : "Celular") + '</label>' +
         '<div style="display:flex;gap:8px;margin-bottom:10px;">' +
-          '<select id="peopleCountry" style="flex:0 0 auto;min-height:48px;">' +
+          '<select id="peopleCountry" style="flex:0 0 auto;min-height:48px;" onchange="peopleCountryChanged()">' +
             '<option value="1">' + (en ? "United States (+1)" : "Estados Unidos (+1)") + '</option>' +
             '<option value="55">' + (en ? "Brazil (+55)" : "Brasil (+55)") + '</option>' +
           '</select>' +
-          '<input type="tel" id="peoplePhone" inputmode="tel" autocomplete="off" placeholder="(407) 555-0123" style="flex:1;min-width:0;" oninput="window.apexFormatPhoneInput(this)">' +
+          '<input type="tel" id="peoplePhone" inputmode="tel" autocomplete="off" placeholder="(407) 555-0123" style="flex:1;min-width:0;" oninput="peoplePhoneFormat(this)">' +
         '</div>' +
         '<div class="err-msg" id="peopleErr">' + escHtml(peopleState.err || "") + '</div>' +
         '<button type="button" class="btn-gold" style="width:100%;min-height:48px;margin-top:6px;"' + (peopleState.busy ? " disabled" : "") +
@@ -3512,6 +3512,20 @@
       var n2 = document.getElementById("peopleName"); if (n2) { n2.value = keep.name; }
       var p2 = document.getElementById("peoplePhone"); if (p2) { p2.value = keep.phone; }
       var c2 = document.getElementById("peopleCountry"); if (c2) { c2.value = keep.cc || "1"; }
+      peopleCountryChanged();
+    }
+
+    function peoplePhoneFormat(el) {
+      var ccEl = document.getElementById("peopleCountry");
+      window.apexFormatPhoneByCountry(el, ccEl ? ccEl.value : "1");
+    }
+    // The example and the shape of the number follow the picked country.
+    function peopleCountryChanged() {
+      var phoneEl = document.getElementById("peoplePhone");
+      var ccEl = document.getElementById("peopleCountry");
+      if (!phoneEl || !ccEl) { return; }
+      phoneEl.placeholder = ccEl.value === "55" ? "(11) 98765-4321" : "(407) 555-0123";
+      if (phoneEl.value) { window.apexFormatPhoneByCountry(phoneEl, ccEl.value); }
     }
 
     function peoplePickRole(key) {
@@ -3529,14 +3543,14 @@
       var phoneEl = document.getElementById("peoplePhone");
       var ccEl = document.getElementById("peopleCountry");
       var name = nameEl ? String(nameEl.value || "").trim() : "";
-      var digits = phoneEl ? String(phoneEl.value || "").replace(/\D/g, "") : "";
       var cc = ccEl ? ccEl.value : "1";
+      var digits = phoneEl ? String(window.apexFormatPhoneByCountry(phoneEl, cc) || "") : "";
       peopleState.err = "";
       if (!name) { peopleState.err = isEn() ? "Enter the name." : "Informe o nome."; renderPeopleCard(); return Promise.resolve(); }
       if (!peopleState.role) { peopleState.err = isEn() ? "Choose an access type." : "Escolha um tipo de acesso."; renderPeopleCard(); return Promise.resolve(); }
       if (digits.length < 8) { peopleState.err = isEn() ? "Enter the mobile number." : "Informe o celular."; renderPeopleCard(); return Promise.resolve(); }
-      // The country picker supplies the code unless it was typed already.
-      if (digits.indexOf(cc) !== 0 || (cc === "1" && digits.length === 10)) { digits = cc + digits; }
+      // The box holds the local number; the picked country is always added.
+      digits = cc + digits;
       peopleState.busy = true;
       renderPeopleCard();
       return apiFetch("/api/gm/people", { method: "POST", body: { name: name, role: peopleState.role, phone: "+" + digits } })

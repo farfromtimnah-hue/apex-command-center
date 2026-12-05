@@ -3,6 +3,8 @@
 //
 //   node scripts/test-whatsapp-channel.mjs
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { makeDb, build, baseStubs } from "./fixtures/d1-shim.mjs";
 
 let fail = 0, pass = 0;
@@ -191,6 +193,54 @@ async function send(w, t, ip) { return w.F.passkeyRoute(rq("POST", "/api/passkey
   const r2 = await addPerson(w, "+5511988887777", "BR Info");
   const info2 = await w.F.passkeyRoute(rq("GET", "/api/passkey-invite/info?t=" + encodeURIComponent(tokenOf(r2.data.invite_url))), w.env, "/api/passkey-invite/info", "GET");
   ok(info2.data.channel === "whatsapp", "info route: a +55 invite reports channel 'whatsapp'");
+}
+
+// ── 6. The two phone boxes: Brazil and United States, typed and pasted ──────
+// The real formatters from nav.js and the real submit functions from
+// portal.html (Add person) and client.html (owner invite).
+{
+  const file = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+  const cut = (src, start, end) => { const i = src.indexOf(start); if (i < 0) { return ""; } const j = src.indexOf(end, i); return src.slice(i, j + end.length); };
+  const nav = file("nav.js"), portal = file("portal.html"), client = file("client.html");
+  const navCode = cut(nav, "  window.apexFormatPhoneInput = function (el) {", "\n  };") + "\n" + cut(nav, "  window.apexFormatPhoneByCountry = function (el, countryCode) {", "\n  };");
+  async function sentBy(screen, cc, input, how) {
+    const els = { peopleName: { value: "Ana" }, peoplePhone: { value: "" }, peopleCountry: { value: cc }, ownerInvitePhone: { value: "" }, ownerInviteCountry: { value: cc } };
+    let sent = null;
+    const ctx = vm.createContext({
+      window: {}, document: { getElementById: (id) => els[id] || null },
+      isEn: () => true, t: (pt, en) => en, renderPeopleCard: () => {}, renderOwnerInvite: () => {}, portalPeopleLoad: () => {}, peopleApiErr: () => "",
+      CLIENT_ID: "c1", peopleState: { role: "staff" }, ownerInvite: {}, encodeURIComponent,
+      apiFetch: (u, o) => { sent = o.body.phone; return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) }); }
+    });
+    vm.runInContext(navCode, ctx);
+    const box = screen === "portal" ? els.peoplePhone : els.ownerInvitePhone;
+    const fmt = (el) => { ctx.__el = el; ctx.__cc = cc; vm.runInContext("window.apexFormatPhoneByCountry && window.apexFormatPhoneByCountry(__el, __cc)", ctx); };
+    if (how === "typed") { for (const ch of input) { box.value += ch; fmt(box); } } else { box.value = input; fmt(box); }
+    const shown = box.value;
+    vm.runInContext(screen === "portal" ? cut(portal, "    function peopleAdd() {", "\n    }\n") + "\npeopleAdd();" : cut(client, "    function ownerInviteCreate() {", "\n    }\n") + "\nownerInviteCreate();", ctx);
+    await new Promise((r) => setImmediate(r));
+    return { sent: sent, shown: shown };
+  }
+  const CASES = [
+    ["55", "11987654321", "+5511987654321"], ["55", "21987654321", "+5521987654321"], ["55", "55987654321", "+5555987654321"],
+    ["55", "1133334444", "+551133334444"], ["55", "+5511987654321", "+5511987654321"],
+    ["1", "8135550100", "+18135550100"], ["1", "18135550100", "+18135550100"], ["1", "+18135550100", "+18135550100"]
+  ];
+  const F = world({}).F;
+  for (const [cc, input, want] of CASES) {
+    for (const how of ["typed", "pasted"]) {
+      for (const screen of ["portal", "client"]) {
+        const r = await sentBy(screen, cc, input, how);
+        const n = r.sent ? F.passkeyNormalizePhone(r.sent) : {};
+        ok(r.sent === want && n.e164 === want, (screen === "portal" ? "Add person" : "owner invite") + ", " + (cc === "55" ? "Brazil" : "United States") + " " + input + " " + how + ": sends " + want + " (shown " + r.shown + ", sent " + r.sent + ")");
+      }
+    }
+  }
+  const mob = await sentBy("portal", "55", "21987654321", "typed"), land = await sentBy("portal", "55", "1133334444", "typed");
+  ok(mob.shown === "(21) 98765-4321" && land.shown === "(11) 3333-4444", "Brazil is shown as (21) 98765-4321 and (11) 3333-4444 (" + mob.shown + ", " + land.shown + ")");
+  ok(/onchange="peopleCountryChanged\(\)"/.test(portal) && /\(11\) 98765-4321/.test(portal), "Add person reformats and changes the placeholder when the country changes");
+  ok(/id="ownerInviteCountry"/.test(client) && /Pick the country, type the owner&#39;s mobile number and confirm\./.test(client) && /Escolha o pa&iacute;s, digite o celular do dono e confirme\./.test(client), "the owner invite box has the country select and the new hint line");
+  for (const f of ["nav.js", "portal.html", "client.html"]) { ok(file(f) === file("ios/App/App/public/" + f), "the iOS copy of " + f + " carries the same code"); }
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

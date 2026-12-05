@@ -4888,6 +4888,8 @@
       ownerInvite.editing = false;
       ownerInvite.err = "";
       ownerInvite.copied = false;
+      ownerInvite.cc = "1";
+      ownerInvite.typed = "";
       var m = document.getElementById("modalOwnerInvite");
       if (m) { m.hidden = false; }
       // Business System: this is the ONLY way in, so the old-login sentence goes.
@@ -4942,9 +4944,14 @@
           '<span class="show-pt">Usar outro n&uacute;mero</span><span class="show-en">Use another number</span></button>';
       } else {
         html += '<p style="font-size:13px;color:var(--muted);margin-bottom:8px;">' +
-          '<span class="show-pt">Digite o celular do dono com o c&oacute;digo do pa&iacute;s (+1 ou +55) e confirme.</span>' +
-          '<span class="show-en">Type the owner&#39;s mobile number with the country code (+1 or +55) and confirm.</span></p>' +
-          '<input type="tel" id="ownerInvitePhone" inputmode="tel" placeholder="(407) 555-0123" style="width:100%;margin-bottom:10px;" oninput="window.apexFormatPhoneInput(this)">';
+          '<span class="show-pt">Escolha o pa&iacute;s, digite o celular do dono e confirme.</span>' +
+          '<span class="show-en">Pick the country, type the owner&#39;s mobile number and confirm.</span></p>' +
+          '<div style="display:flex;gap:8px;margin-bottom:10px;">' +
+          '<select id="ownerInviteCountry" style="flex:0 0 auto;min-height:48px;" onchange="ownerInviteCountryChanged()">' +
+          '<option value="1"' + (ownerInvite.cc === "55" ? "" : " selected") + '>' + t("Estados Unidos (+1)", "United States (+1)") + '</option>' +
+          '<option value="55"' + (ownerInvite.cc === "55" ? " selected" : "") + '>' + t("Brasil (+55)", "Brazil (+55)") + '</option></select>' +
+          '<input type="tel" id="ownerInvitePhone" inputmode="tel" placeholder="' + (ownerInvite.cc === "55" ? "(11) 98765-4321" : "(407) 555-0123") + '" value="' + escHtml(ownerInvite.typed || "") + '" style="flex:1;min-width:0;" oninput="ownerInvitePhoneFormat(this)">' +
+          '</div>';
       }
       if (ownerInvite.err) { html += '<div style="color:#b44040;font-size:13px;margin-bottom:10px;">' + escHtml(ownerInvite.err) + '</div>'; }
       html += '<button class="btn-primary" style="width:100%;"' + (ownerInvite.busy ? " disabled" : "") + ' onclick="ownerInviteCreate()">' +
@@ -4952,17 +4959,35 @@
       box.innerHTML = html;
     }
 
+    function ownerInvitePhoneFormat(el) {
+      var ccEl = document.getElementById("ownerInviteCountry");
+      window.apexFormatPhoneByCountry(el, ccEl ? ccEl.value : "1");
+      ownerInvite.typed = el.value;
+    }
+    function ownerInviteCountryChanged() {
+      var input = document.getElementById("ownerInvitePhone");
+      var ccEl = document.getElementById("ownerInviteCountry");
+      if (!input || !ccEl) { return; }
+      ownerInvite.cc = ccEl.value;
+      input.placeholder = ccEl.value === "55" ? "(11) 98765-4321" : "(407) 555-0123";
+      if (input.value) { ownerInvitePhoneFormat(input); }
+    }
+
     function ownerInviteCreate() {
       var body = {};
       var input = document.getElementById("ownerInvitePhone");
       if (input) {
-        var typed = String(input.value || "").trim();
-        if (!typed) {
+        var ccEl = document.getElementById("ownerInviteCountry");
+        var cc = ccEl ? ccEl.value : "1";
+        var digits = String(window.apexFormatPhoneByCountry(input, cc) || "");
+        ownerInvite.cc = cc;
+        ownerInvite.typed = input.value;
+        if (!digits) {
           ownerInvite.err = t("Digite o número do dono.", "Type the owner's number.");
           renderOwnerInvite();
           return Promise.resolve();
         }
-        body.phone = typed;
+        body.phone = "+" + cc + digits;
       }
       ownerInvite.busy = true;
       ownerInvite.err = "";

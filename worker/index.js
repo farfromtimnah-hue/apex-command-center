@@ -37430,18 +37430,40 @@ function contractOwnWordingNote(disclaimer, selections, optionsById) {
     return base + " Some clauses are the business's own wording, taken from its own contract. " + (lawyer ? "The business says a lawyer reviewed that wording; Apex has not checked this." : "That wording was not reviewed by a lawyer.");
 }
 
+// Every option id that ever came from this business's own upload (withdrawn
+// ones too), and the approved one of each area. contract_client_settings.
+// defaults_json holds the business's Apex choices only: an own id is never
+// stored there, and one stored by an older save is ignored.
+async function contractOwnOptions(env, clientId) {
+    var rows = (await env.DB.prepare("SELECT id, area_id, status FROM contract_clause_options WHERE scope = ? AND origin = 'own_upload' ORDER BY created_at").bind(clientId).all()).results || [];
+    var ids = {}, byArea = {};
+    rows.forEach(function(o) { ids[o.id] = true; if (o.status === "approved") { byArea[o.area_id] = o.id; } });
+    return { ids: ids, byArea: byArea };
+}
+// The effective choices: the stored Apex choices, with the approved own wording
+// laid over its area only while the source is "client".
+function contractEffectiveDefaults(stored, own, source) {
+    var out = {};
+    Object.keys(stored || {}).forEach(function(a) { if (!own.ids[stored[a]]) { out[a] = stored[a]; } });
+    if (source === "client") { Object.keys(own.byArea).forEach(function(a) { if (/^C\d\d$/.test(a)) { out[a] = own.byArea[a]; } }); }
+    return out;
+}
+
 async function contractSettingsRow(env, clientId) {
     var r = await env.DB.prepare("SELECT * FROM contract_client_settings WHERE client_id = ?").bind(clientId).first();
     r = r || {};
     var trades = gmDocParseJsonObject(r.trades_json, []) || [];
+    var source = r.source === "client" ? "client" : "apex";
+    var stored = gmDocParseJsonObject(r.defaults_json, {}) || {};
+    var defaults = source === "client" || Object.keys(stored).length ? contractEffectiveDefaults(stored, await contractOwnOptions(env, clientId), source) : stored;
     return {
         exists: !!r.client_id,
         trades: Array.isArray(trades) ? trades.filter(function(k) { return CONTRACT_TRADE_KEYS.indexOf(k) !== -1; }) : [],
         builds_pools: !!r.builds_pools,
-        defaults: gmDocParseJsonObject(r.defaults_json, {}) || {},
+        defaults: defaults,
         signers: gmDocParseJsonObject(r.signers_json, []) || [],
         owner_signer_name: r.owner_signer_name || null, owner_signer_phone: r.owner_signer_phone || null,
-        source: r.source === "client" ? "client" : "apex",
+        source: source,
         values: gmDocParseJsonObject(r.values_json, {}) || {},
         updated_by: r.updated_by || null, updated_at: r.updated_at || null
     };
@@ -39212,9 +39234,19 @@ async function handlePutContractSettings(id, request, env) {
         try { body = await request.json(); } catch (e2) { body = {}; }
         var cur = await contractSettingsRow(env, id);
         var trades = Array.isArray(body.trades) ? body.trades.filter(function(k) { return CONTRACT_TRADE_KEYS.indexOf(k) !== -1; }) : cur.trades;
-        var defaults = body.defaults && typeof body.defaults === "object" ? body.defaults : cur.defaults;
+        var storedRow = await env.DB.prepare("SELECT defaults_json FROM contract_client_settings WHERE client_id = ?").bind(id).first();
+        var stored = gmDocParseJsonObject(storedRow && storedRow.defaults_json, {}) || {};
+        var own = await contractOwnOptions(env, id);
+        var defaults = body.defaults && typeof body.defaults === "object" ? body.defaults : stored;
         var cleanDefaults = {};
-        Object.keys(defaults).forEach(function(a) { if (/^C\d\d$/.test(a) && (typeof defaults[a] === "string") && /^C\d\d-[A-D]$|^[A-Za-z0-9_-]+$/.test(defaults[a])) { cleanDefaults[a] = defaults[a]; } });
+        Object.keys(defaults).forEach(function(a) { if (/^C\d\d$/.test(a) && (typeof defaults[a] === "string") && /^C\d\d-[A-D]$|^[A-Za-z0-9_-]+$/.test(defaults[a]) && !own.ids[defaults[a]]) { cleanDefaults[a] = defaults[a]; } });
+        // An area the screen shows with the own wording (the own id sent back,
+        // or nothing sent for it while on "my own contract") keeps the Apex
+        // choice stored before, so switching back restores it.
+        Object.keys(stored).forEach(function(a) {
+            if (!/^C\d\d$/.test(a) || own.ids[stored[a]]) { return; }
+            if (own.ids[defaults[a]] || (defaults[a] === undefined && cur.source === "client" && own.byArea[a])) { cleanDefaults[a] = stored[a]; }
+        });
         var signers = Array.isArray(body.signers) ? body.signers : cur.signers;
         var cleanSigners = [];
         for (var i = 0; i < signers.length && i < 20; i++) {
@@ -39243,9 +39275,6 @@ async function handlePutContractSettings(id, request, env) {
             // the owner confirmed (its clauses were made on confirmation).
             var privCount = await env.DB.prepare("SELECT COUNT(*) AS c FROM contract_clause_options WHERE scope = ? AND status = 'approved' AND origin IN ('apex_template', 'own_upload')").bind(id).first();
             if (!privCount || !privCount.c) { return jsonErr2("Envie o seu contrato e confirme a leitura antes de usá-lo.", "Upload your contract and confirm the reading before you use it.", 409, { code: "own_contract_not_confirmed" }); }
-            // The owner's own wording is the default for every area it covers.
-            var ownRows = (await env.DB.prepare("SELECT id, area_id FROM contract_clause_options WHERE scope = ? AND status = 'approved' AND origin = 'own_upload'").bind(id).all()).results || [];
-            ownRows.forEach(function(o) { if (/^C\d\d$/.test(o.area_id)) { cleanDefaults[o.area_id] = o.id; } });
         }
         var actor = actorName(user);
         await env.DB.prepare(

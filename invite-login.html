@@ -104,7 +104,7 @@
         <span class="role-chip" id="roleChip"></span>
 
         <div id="stepSend">
-          <div class="step"><span class="show-pt">1 · Código por SMS</span><span class="show-en">1 · Code by text</span></div>
+          <div class="step" id="sendStepLabel"><span class="show-pt">1 · Código por SMS</span><span class="show-en">1 · Code by text</span></div>
           <p id="maskedLine"></p>
           <button class="btn btn-gold" type="button" id="sendBtn" onclick="inviteSendCode()">
             <span class="show-pt">Enviar código</span><span class="show-en">Send code</span>
@@ -237,6 +237,12 @@
         var lbl = info.role_label || {};
         r.innerHTML = inviteBi(inviteEsc(lbl.pt || ""), inviteEsc(lbl.en || ""));
         r.hidden = !(lbl.pt || lbl.en);
+      }
+      var sl = document.getElementById("sendStepLabel");
+      if (sl) {
+        sl.innerHTML = info.channel === "whatsapp"
+          ? inviteBi("1 · Código no WhatsApp", "1 · Code on WhatsApp")
+          : inviteBi("1 · Código por SMS", "1 · Code by text");
       }
       var m = document.getElementById("maskedLine");
       // Change E: SMS for +1 numbers, WhatsApp for +55 -- no choice. The

@@ -17190,8 +17190,8 @@ async function handlePostClientLoginCreate(id, request, env) {
         // Business System clients sign in only with the text code and a passkey
         // (owner invite link). No legacy username or password is ever issued.
         if (client.plan === "business_system") {
-            return jsonErr2("Clientes do Business System entram só com o link de acesso (código por texto e passkey).",
-                "Business System clients sign in only with the access link (text code and passkey).", 403);
+            return jsonErr2("Clientes do Business System entram só com o link de acesso (código no celular e passkey).",
+                "Business System clients sign in only with the access link (a code on their phone and passkey).", 403);
         }
 
         var tempPassword = generateTempPassword();
@@ -17524,9 +17524,11 @@ function passkeyKeepOneMsg() {
 function passkeySignInAgainMsg() {
     return jsonErr2("Entre de novo para adicionar um aparelho.", "Sign in again to add a device.", 401);
 }
-function passkeyWhatsappSoonMsg() {
-    return jsonErr2("Números do Brasil estarão disponíveis em breve (WhatsApp).",
-        "Brazilian numbers will be available soon (WhatsApp).", 400);
+// asText: the two sentences only, for a preview that shows them in place.
+function passkeyWhatsappSoonMsg(asText) {
+    var pt = "Números do Brasil estarão disponíveis em breve (WhatsApp).";
+    var en = "Brazilian numbers will be available soon (WhatsApp).";
+    return asText === true ? { pt: pt, en: en } : jsonErr2(pt, en, 400);
 }
 
 // Short device label from a User-Agent. Falls back to "Aparelho"/"Device".
@@ -18959,7 +18961,15 @@ async function handleGmOwnerInvite(clientId, request, env) {
         });
         var phone = (typed && typed.e164) || (person && person.phone_e164) || stored;
         if (request.method === "GET") {
-            return jsonOk({ has_phone: !!phone, masked_phone: phone ? passkeyMaskPhone(phone) : null, app_ready: passkeyAppReady(env) });
+            var preview = { has_phone: !!phone, masked_phone: phone ? passkeyMaskPhone(phone) : null, app_ready: passkeyAppReady(env) };
+            if (phone) {
+                preview.channel = passkeyChannelFor(phone);
+                if (preview.channel === "whatsapp" && !passkeyWhatsappEnabled(env)) {
+                    var soon = passkeyWhatsappSoonMsg(true);
+                    preview.whatsapp_soon = true; preview.soon_pt = soon.pt; preview.soon_en = soon.en;
+                }
+            }
+            return jsonOk(preview);
         }
         if (!phone) {
             return jsonErr2("Não há um número válido (+1 ou +55) no cadastro do dono. Digite o número e confirme.",
@@ -19001,6 +19011,7 @@ async function handleGmOwnerInvite(clientId, request, env) {
         var lang = client.language === "en" ? "en" : (client.language === "pt" ? "pt" : null);
         var out = await passkeyInviteResponse(env, { kind: "admin", clientId: clientId }, user, person, invite, lang);
         out.masked_phone = passkeyMaskPhone(phone);
+        out.channel = passkeyChannelFor(phone);
         return jsonOk(out);
     } catch (e) {
         return jsonErr("Error creating owner link: " + e.message, 500);

@@ -3716,8 +3716,8 @@
       </div>
       <div class="modal-body">
         <p style="font-size:13px;color:var(--muted);margin-bottom:14px;" id="ownerInviteNote">
-          <span class="show-pt">O dono abre o link, recebe um c&oacute;digo por SMS e cria uma passkey. O login com usu&aacute;rio e senha continua funcionando.</span>
-          <span class="show-en">The owner opens the link, gets a code by text and creates a passkey. The username and password login keeps working.</span>
+          <span class="show-pt">O dono abre o link, recebe um c&oacute;digo no celular e cria uma passkey. O login com usu&aacute;rio e senha continua funcionando.</span>
+          <span class="show-en">The owner opens the link, gets a code on their phone and creates a passkey. The username and password login keeps working.</span>
         </p>
         <div id="ownerInviteBody"></div>
         <div style="text-align:center;margin-top:8px;">
@@ -4797,8 +4797,8 @@
         // by WhatsApp; the one action is the owner's invite link (and sending a
         // fresh one is the same button).
         html += '<div style="font-size:13px;color:var(--muted);margin-bottom:10px;">' +
-          '<span class="show-pt">Este cliente entra s&oacute; com o link de acesso: c&oacute;digo por texto e passkey.</span>' +
-          '<span class="show-en">This client signs in only with the access link: a text code and a passkey.</span>' +
+          '<span class="show-pt">Este cliente entra s&oacute; com o link de acesso: c&oacute;digo no celular e passkey.</span>' +
+          '<span class="show-en">This client signs in only with the access link: a code on their phone and a passkey.</span>' +
           (s.exists
             ? '<br><span class="show-pt">O login antigo ainda funciona at&eacute; o dono registrar uma passkey; depois &eacute; desativado sozinho.</span>' +
               '<span class="show-en">The old login still works until the owner registers a passkey; then it turns off by itself.</span>'
@@ -4896,10 +4896,10 @@
       var inviteNote = document.getElementById("ownerInviteNote");
       if (inviteNote) {
         inviteNote.innerHTML = (clientData && clientData.plan === "business_system")
-          ? '<span class="show-pt">O dono abre o link, recebe um c&oacute;digo por SMS e cria uma passkey. Este cliente n&atilde;o usa usu&aacute;rio e senha.</span>' +
-            '<span class="show-en">The owner opens the link, gets a code by text and creates a passkey. This client does not use a username and password.</span>'
-          : '<span class="show-pt">O dono abre o link, recebe um c&oacute;digo por SMS e cria uma passkey. O login com usu&aacute;rio e senha continua funcionando.</span>' +
-            '<span class="show-en">The owner opens the link, gets a code by text and creates a passkey. The username and password login keeps working.</span>';
+          ? '<span class="show-pt">O dono abre o link, recebe um c&oacute;digo no celular e cria uma passkey. Este cliente n&atilde;o usa usu&aacute;rio e senha.</span>' +
+            '<span class="show-en">The owner opens the link, gets a code on their phone and creates a passkey. This client does not use a username and password.</span>'
+          : '<span class="show-pt">O dono abre o link, recebe um c&oacute;digo no celular e cria uma passkey. O login com usu&aacute;rio e senha continua funcionando.</span>' +
+            '<span class="show-en">The owner opens the link, gets a code on their phone and creates a passkey. The username and password login keeps working.</span>';
       }
       renderOwnerInvite();
       return apiFetch("/api/gm/clients/" + encodeURIComponent(CLIENT_ID) + "/owner-invite")
@@ -4918,9 +4918,10 @@
       var html = "";
       var res = ownerInvite.result;
       if (res) {
+        var viaWa = res.channel === "whatsapp";
         html += '<p style="font-size:13px;color:var(--muted);margin-bottom:10px;">' +
-          '<span class="show-pt">Link criado. O c&oacute;digo vai por SMS para ' + escHtml(res.masked_phone) + '. Vale por 72 horas.</span>' +
-          '<span class="show-en">Link created. The code is texted to ' + escHtml(res.masked_phone) + '. Valid for 72 hours.</span></p>' +
+          '<span class="show-pt">Link criado. O c&oacute;digo vai ' + (viaWa ? "pelo WhatsApp" : "por SMS") + ' para ' + escHtml(res.masked_phone) + '. Vale por 72 horas.</span>' +
+          '<span class="show-en">Link created. The code is ' + (viaWa ? "sent on WhatsApp" : "texted") + ' to ' + escHtml(res.masked_phone) + '. Valid for 72 hours.</span></p>' +
           '<div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px;font-size:13px;word-break:break-all;">' + escHtml(res.invite_url) + '</div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
           '<button class="btn-add" style="flex:1;" data-help="admin-client-record-forms#forms#10" onclick="ownerInviteCopy()">' +
@@ -4937,9 +4938,12 @@
       }
       var pv = ownerInvite.preview || {};
       if (pv.has_phone && !ownerInvite.editing) {
-        html += '<p style="font-size:14px;margin-bottom:10px;">' +
-          '<span class="show-pt">O c&oacute;digo de acesso vai por SMS para <strong>' + escHtml(pv.masked_phone) + '</strong>.</span>' +
-          '<span class="show-en">The access code will be texted to <strong>' + escHtml(pv.masked_phone) + '</strong>.</span></p>' +
+        var onWa = pv.channel === "whatsapp";
+        var codeLine = '<span class="show-pt">O c&oacute;digo de acesso vai ' + (onWa ? "pelo WhatsApp" : "por SMS") + ' para <strong>' + escHtml(pv.masked_phone) + '</strong>.</span>' +
+          '<span class="show-en">The access code will be ' + (onWa ? "sent on WhatsApp" : "texted") + ' to <strong>' + escHtml(pv.masked_phone) + '</strong>.</span>';
+        // WhatsApp not switched on yet: the server's own sentence instead.
+        if (pv.whatsapp_soon) { codeLine = '<span class="show-pt">' + escHtml(pv.soon_pt) + '</span><span class="show-en">' + escHtml(pv.soon_en) + '</span>'; }
+        html += '<p style="font-size:14px;margin-bottom:10px;">' + codeLine + '</p>' +
           '<button style="background:none;border:none;color:var(--muted);font-size:13px;cursor:pointer;text-decoration:underline;margin-bottom:12px;padding:0;" onclick="ownerInvite.editing=true;renderOwnerInvite();">' +
           '<span class="show-pt">Usar outro n&uacute;mero</span><span class="show-en">Use another number</span></button>';
       } else {

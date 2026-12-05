@@ -243,5 +243,62 @@ async function send(w, t, ip) { return w.F.passkeyRoute(rq("POST", "/api/passkey
   for (const f of ["nav.js", "portal.html", "client.html"]) { ok(file(f) === file("ios/App/App/public/" + f), "the iOS copy of " + f + " carries the same code"); }
 }
 
+// ── 7. Words by channel: the owner invite answers, the invite page, the card ──
+for (const on of ["1", ""]) {
+  const w = world({ PASSKEY_WHATSAPP_ENABLED: on });
+  w.state.user = { role: "developer", display_name: "Admin" };
+  const br = await w.F.passkeyRoute(rq("GET", "/api/gm/clients/c2/owner-invite"), w.env, "/api/gm/clients/c2/owner-invite", "GET");
+  const us = await w.F.passkeyRoute(rq("GET", "/api/gm/clients/c1/owner-invite"), w.env, "/api/gm/clients/c1/owner-invite", "GET");
+  const label = on ? "WhatsApp on" : "WhatsApp off";
+  ok(br.data.channel === "whatsapp" && us.data.channel === "sms", label + ": the preview names the channel (" + br.data.channel + ", " + us.data.channel + ")");
+  if (on) {
+    ok(!br.data.whatsapp_soon, label + ": no coming soon notice");
+    const made = await w.F.passkeyRoute(rq("POST", "/api/gm/clients/c2/owner-invite", {}), w.env, "/api/gm/clients/c2/owner-invite", "POST");
+    ok(made.status === 200 && made.data.channel === "whatsapp", label + ": the POST answer names the channel");
+    const madeUs = await w.F.passkeyRoute(rq("POST", "/api/gm/clients/c1/owner-invite", {}), w.env, "/api/gm/clients/c1/owner-invite", "POST");
+    ok(madeUs.status === 200 && madeUs.data.channel === "sms", label + ": and sms for a +1 owner");
+  } else {
+    ok(br.data.whatsapp_soon === true && br.data.soon_pt === "Números do Brasil estarão disponíveis em breve (WhatsApp)." && br.data.soon_en === "Brazilian numbers will be available soon (WhatsApp).", label + ": the preview carries the same coming soon text, in both languages");
+    ok(!us.data.whatsapp_soon, label + ": a +1 owner has no notice");
+  }
+  const none = await w.F.passkeyRoute(rq("GET", "/api/gm/clients/nobody/owner-invite"), w.env, "/api/gm/clients/nobody/owner-invite", "GET");
+  ok(none.status === 404, label + ": an unknown client is still 404");
+}
+{
+  const file = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+  const cut = (src, start, end) => { const i = src.indexOf(start); if (i < 0) { return ""; } const j = src.indexOf(end, i); return src.slice(i, j + end.length); };
+  const page = file("invite-login.html"), client = file("client.html"), worker = file("worker/index.js");
+  const label = (channel) => {
+    const els = {};
+    const ctx = vm.createContext({ document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: "", hidden: false }) } });
+    vm.runInContext(cut(page, "    function inviteEsc(s) {", "\n    }\n") + cut(page, "    function inviteBi(pt, en) {", "\n    }\n") + cut(page, "    function inviteRenderInfo(info) {", "\n    }\n"), ctx);
+    ctx.__i = { name: "Ana", business_name: "Acme", masked_phone: "***4321", channel: channel };
+    vm.runInContext("inviteRenderInfo(__i)", ctx);
+    return (els.sendStepLabel || {}).innerHTML || "";
+  };
+  ok(/id="sendStepLabel"/.test(page) && label("whatsapp").indexOf("1 · Código no WhatsApp") !== -1 && label("whatsapp").indexOf("1 · Code on WhatsApp") !== -1, "invite page, WhatsApp: the step reads \"1 · Código no WhatsApp\" / \"1 · Code on WhatsApp\"");
+  ok(label("sms").indexOf("1 · Código por SMS") !== -1 && label("sms").indexOf("1 · Code by text") !== -1, "invite page, text message: the step is unchanged");
+  const card = (state) => {
+    const box = { innerHTML: "" };
+    const ctx = vm.createContext({ document: { getElementById: (id) => (id === "ownerInviteBody" ? box : null) }, escHtml: (s) => String(s), t: (pt, en) => en });
+    ctx.ownerInvite = Object.assign({ preview: null, result: null, editing: false, err: "", busy: false, copied: false, cc: "1", typed: "" }, state);
+    vm.runInContext(cut(client, "    function renderOwnerInvite() {", "\n    }\n") + "\nrenderOwnerInvite();", ctx);
+    return box.innerHTML;
+  };
+  const wa = card({ preview: { has_phone: true, masked_phone: "***4321", channel: "whatsapp" } });
+  ok(wa.indexOf("O c&oacute;digo de acesso vai pelo WhatsApp para <strong>***4321</strong>.") !== -1 && wa.indexOf("The access code will be sent on WhatsApp to <strong>***4321</strong>.") !== -1, "owner card, WhatsApp: the code is sent on WhatsApp");
+  const sms = card({ preview: { has_phone: true, masked_phone: "***0101", channel: "sms" } });
+  ok(sms.indexOf("vai por SMS para <strong>***0101") !== -1 && sms.indexOf("will be texted to <strong>***0101") !== -1, "owner card, text message: unchanged");
+  const soon = card({ preview: { has_phone: true, masked_phone: "***4321", channel: "whatsapp", whatsapp_soon: true, soon_pt: "SOON-PT", soon_en: "SOON-EN" } });
+  ok(soon.indexOf("SOON-PT") !== -1 && soon.indexOf("SOON-EN") !== -1 && soon.indexOf("sent on WhatsApp to") === -1, "owner card, WhatsApp off: the coming soon text replaces the code line");
+  const made = card({ result: { masked_phone: "***4321", channel: "whatsapp", invite_url: "u" } });
+  ok(made.indexOf("Link criado. O c&oacute;digo vai pelo WhatsApp para ***4321. Vale por 72 horas.") !== -1 && made.indexOf("Link created. The code is sent on WhatsApp to ***4321. Valid for 72 hours.") !== -1, "owner card, link created on WhatsApp");
+  const madeSms = card({ result: { masked_phone: "***0101", channel: "sms", invite_url: "u" } });
+  ok(madeSms.indexOf("The code is texted to ***0101") !== -1, "owner card, link created by text: unchanged");
+  ok(client.indexOf("recebe um c&oacute;digo por SMS") === -1 && client.indexOf("gets a code by text") === -1 && (client.match(/recebe um c&oacute;digo no celular/g) || []).length === 3 && (client.match(/gets a code on their phone/g) || []).length === 3, "the three intro lines say a code on their phone");
+  ok(client.indexOf("c&oacute;digo no celular e passkey.") !== -1 && client.indexOf("a code on their phone and a passkey.") !== -1 && worker.indexOf("(text code and passkey)") === -1 && worker.indexOf("(código no celular e passkey).") !== -1 && worker.indexOf("(a code on their phone and passkey).") !== -1, "the Business System note says a code on their phone, on the page and from the Worker");
+  for (const f of ["invite-login.html", "client.html"]) { ok(file(f) === file("ios/App/App/public/" + f), "the iOS copy of " + f + " carries the same code"); }
+}
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -67147,6 +67147,22 @@ async function computeSheetDrift(env, accessToken, watched) {
         if (tk) { byTokens[tk] = true; }
     }
 
+    // A customer who exists only as a project is known too. gm_jobs has no
+    // phone: the name alone. obra is free text that starts with the name, so
+    // the whole text and the part before the first spaced dash both count.
+    var jobRows = await env.DB.prepare(
+        "SELECT obra FROM gm_jobs WHERE client_id = ?"
+    ).bind(watched.client_id).all();
+    ((jobRows && jobRows.results) || []).forEach(function(j) {
+        var obra = String(j.obra == null ? "" : j.obra);
+        [obra, obra.split(/\s[-\u2013\u2014]\s/)[0]].forEach(function(part) {
+            var jn = driftNorm(part);
+            if (jn) { byName[jn] = true; }
+            var jt = driftNameTokens(part);
+            if (jt) { byTokens[jt] = true; }
+        });
+    });
+
     var missing = [];
     var checked = 0;
     var seen = {};

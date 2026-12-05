@@ -17449,7 +17449,9 @@ function gmEstFlowEstimateOnly() {
 var gmEstDepositOn = true;
 function gmEstDepositApplies(est) {
   var lite = (gmDocMessages && gmDocMessages.settings_lite) || {};
-  return !!(est && lite.contract_none === true && (est.schedule || []).length >= 2);
+  // The estimate detail carries the payment steps on each option (all share one schedule).
+  var head = est && est.options && est.options[0];
+  return !!(head && lite.contract_none === true && (head.schedule || []).length >= 2);
 }
 function gmEstDepositSwitchHtml(est) {
   if (!gmEstDepositApplies(est)) { return ""; }

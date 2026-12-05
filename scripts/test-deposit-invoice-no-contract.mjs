@@ -108,11 +108,18 @@ function fnText(name) {
   if (/\}\s*$/.test(first)) { return first; }
   return gm.slice(i + 1, gm.indexOf("\n}\n", i + 1) + 2);
 }
-function sheet(none, schedule) {
+// The estimate exactly as the real Worker gives it to the screen.
+async function detail(schedule) {
+  const w = world("landscaping");
+  const e = w.estimate(w.lead(), { schedule: schedule });
+  const r = await w.gm("GET", "estimates/" + e.id);
+  return r.json.estimate;
+}
+function sheet(none, est) {
   const state = { body: "", sent: [] };
   const ctx = vm.createContext({
     console, gmT: (pt, en) => en, escHtml: (s) => String(s), encodeURIComponent,
-    gmDocMessages: { settings_lite: { contract_none: none } }, gmEstDetail: { id: "e1", display_number: "EST-1", schedule: schedule },
+    gmDocMessages: { settings_lite: { contract_none: none } }, gmEstDetail: JSON.parse(JSON.stringify(est)),
     gmEstFlowFresh: () => ({ mode: "", plan: null, estimateOnly: false }), gmEstFlowMode: () => "",
     gmEstSendChannelsHtml: () => '<a onclick="gmEstSendMark()">sms</a>', gmEstSendMessageHtml: () => "",
     gmSheetOpen: (t, b) => { state.body = b; }, gmDocMsgLoad: () => Promise.resolve(), gmToast: () => {},
@@ -125,7 +132,8 @@ function sheet(none, schedule) {
   const tick = () => new Promise((r) => setTimeout(r, 0));
   return { ctx, state, open: async () => { vm.runInContext("gmEstSendOpen()", ctx); for (let i = 0; i < 6; i++) { await tick(); } }, mark: async (silent) => { vm.runInContext("gmEstSendMark(" + (silent ? "true" : "") + ")", ctx); for (let i = 0; i < 6; i++) { await tick(); } } };
 }
-const THREE = [{ pct: 30 }, { pct: 40 }, { pct: 30 }];
+const THREE = await detail([{ label: "Deposit", pct: 30 }, { label: "Mid-project", pct: 40 }, { label: "Completion", pct: 30 }]);
+const ONE = await detail([{ label: "On completion", pct: 100 }]);
 {
   const s = sheet(true, THREE);
   await s.open();
@@ -140,7 +148,7 @@ const THREE = [{ pct: 30 }, { pct: 40 }, { pct: 30 }];
   await s.open();
   ok(/id="gmEstDeposit"[^>]* checked/.test(s.state.body), "it is on again every time the sheet opens");
 }
-for (const [label, none, sched] of [["one payment step", true, [{ pct: 100 }]], ["a business with contracts", false, THREE]]) {
+for (const [label, none, sched] of [["one payment step", true, ONE], ["a business with contracts", false, THREE]]) {
   const s = sheet(none, sched);
   await s.open(); await s.mark(true);
   ok(s.state.body.indexOf("gmEstDeposit") === -1 && s.state.sent.length === 1 && s.state.sent[0] === undefined, label + ": no switch and nothing new is sent");

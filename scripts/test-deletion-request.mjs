@@ -165,6 +165,9 @@ if (!existsSync(pageFile)) {
     ok(p.text().indexOf(failed) !== -1 && p.visibleButton(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão") && p.opened.length === 0,
       lang + ": a failure says so, keeps the button and opens no window");
   }
+  // Found in a browser: a button style that sets display beats the hidden
+  // attribute, so the style sheet has to say hidden wins.
+  ok(src.indexOf(".apx-btn[hidden]{display:none;}") !== -1, "a hidden button is really hidden on screen");
   // A consulting answer hands over to the existing flow and shows no failure.
   const p = loadPage([src]);
   let handed = 0;

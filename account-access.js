@@ -49,6 +49,7 @@
     ".apx-main{background:#C9A43A;border:1px solid #C9A43A;color:#1a1a1d;}" +
     ".apx-plain{background:#fff;border:1px solid #e8e2d9;color:#1a1a1d;}" +
     ".apx-btn:disabled{opacity:0.42;cursor:not-allowed;}" +
+    ".apx-btn[hidden]{display:none;}" +
     ".apx-link{background:none;border:none;color:#6b6660;text-decoration:underline;font-weight:500;}" +
     ".apx-locked{position:fixed;top:0;left:0;right:0;bottom:0;background:#f9f7f4;color:#1a1a1d;z-index:10000;display:flex;align-items:center;justify-content:center;padding:24px;overflow-y:auto;font-family:'Inter',sans-serif;font-size:15px;line-height:1.5;text-align:center;}" +
     ".apx-locked-box{width:100%;max-width:380px;margin:auto;}";

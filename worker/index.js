@@ -17233,6 +17233,8 @@ function clientRequestAllowed(path, method, clientId) {
     // Also in LOGIN_ROLE_DENY_OWNER_ONLY; the handlers take the client from the session.
     if (path === "/api/billing/status" && method === "GET") { return true; }
     if ((path === "/api/billing/cancel" || path === "/api/billing/portal" || path === "/api/billing/restart") && method === "POST") { return true; }
+    // Apple S7: the owner's app asks for its purchase token and reports a purchase. Also in LOGIN_ROLE_DENY_OWNER_ONLY.
+    if ((path === "/api/billing/apple/token" || path === "/api/billing/apple/transaction") && method === "POST") { return true; }
     // F18/F49: this device can receive the owner's pushes (login:<username>).
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     if (path === "/api/portal/next-meeting" && method === "GET") { return true; }
@@ -20639,6 +20641,8 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     { m: "POST", abs: "/api/billing/cancel" },
     { m: "POST", abs: "/api/billing/portal" },
     { m: "POST", abs: "/api/billing/restart" },
+    { m: "POST", abs: "/api/billing/apple/token" },
+    { m: "POST", abs: "/api/billing/apple/transaction" },
     // Deleting, archiving or editing the business record.
     { m: "DELETE", base: /^$/ },
     { m: "PUT", base: /^$/ },
@@ -36220,6 +36224,499 @@ async function signupRoute(request, env, path, method) {
     return fn(request, env, body);
 }
 
+// ===========================================================================
+// APPLE, PHASE S7: the signed messages Apple sends (App Store Server Notifications V2 and
+// StoreKit 2 transactions). This block uses nothing else in this file, so it can be lifted
+// out and run alone (the workerd test does that).
+// The chain is checked with node:crypto X509Certificate (nodejs_compat); the message signature
+// with WebCrypto on the leaf key read from its SPKI bytes (node:crypto verify with the
+// certificate's key object fails in the Worker runtime). Certificate revocation is NOT checked.
+// The test root is passed in as the `pinned` argument, never by environment variable.
+// ---- APPLE VERIFIER START ----
+var APPLE_ROOT_G3_SHA256 = "63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79";
+var APPLE_OID_LEAF = "1.2.840.113635.100.6.11.1";
+var APPLE_OID_INTERMEDIATE = "1.2.840.113635.100.6.2.1";
+var APPLE_JWS_MAX = 30000;
+
+function appleB64Bytes(text, url) {
+    var s = String(text);
+    if (url) { s = s.replace(/-/g, "+").replace(/_/g, "/"); }
+    while (s.length % 4) { s += "="; }
+    var bin = atob(s);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+    return out;
+}
+// One DER element at off: { tag, start, vstart, vend, end }, or null when it does not fit.
+function appleDerEl(b, off, end) {
+    if (off + 2 > end) { return null; }
+    var tag = b[off], len = b[off + 1], p = off + 2;
+    if (len & 128) {
+        var n = len & 127;
+        if (n < 1 || n > 3 || p + n > end) { return null; }
+        len = 0;
+        for (var i = 0; i < n; i++) { len = len * 256 + b[p++]; }
+    }
+    if (p + len > end) { return null; }
+    return { tag: tag, start: off, vstart: p, vend: p + len, end: p + len };
+}
+function appleDerKids(b, el) {
+    var out = [], off = el.vstart;
+    while (off < el.vend) {
+        var k = appleDerEl(b, off, el.vend);
+        if (!k) { return null; }
+        out.push(k);
+        off = k.end;
+    }
+    return out;
+}
+function appleDerOid(b, el) {
+    if (!el || el.tag !== 6 || el.vend <= el.vstart) { return null; }
+    var parts = [Math.floor(b[el.vstart] / 40), b[el.vstart] % 40], v = 0;
+    for (var i = el.vstart + 1; i < el.vend; i++) {
+        v = v * 128 + (b[i] & 127);
+        if (!(b[i] & 128)) { parts.push(v); v = 0; }
+    }
+    return parts.join(".");
+}
+function appleDerTime(b, el) {
+    if (!el || (el.tag !== 23 && el.tag !== 24)) { return null; }
+    var s = "";
+    for (var i = el.vstart; i < el.vend; i++) { s += String.fromCharCode(b[i]); }
+    var m = el.tag === 23 ? /^(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z$/.exec(s) : /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z$/.exec(s);
+    if (!m) { return null; }
+    var y = Number(m[1]);
+    if (el.tag === 23) { y += y >= 50 ? 1900 : 2000; }
+    return Date.UTC(y, Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+}
+// What the checks need from one certificate, read from its DER bytes: the public key bytes,
+// the two dates, whether it is a CA, and the OID of every extension.
+function appleCertFacts(der) {
+    var cert = appleDerEl(der, 0, der.length);
+    if (!cert || cert.tag !== 48 || cert.end !== der.length) { return null; }
+    var top = appleDerKids(der, cert);
+    if (!top || top.length !== 3 || top[0].tag !== 48) { return null; }
+    var t = appleDerKids(der, top[0]);
+    if (!t) { return null; }
+    var i = 0;
+    if (t[i] && t[i].tag === 160) { i++; }
+    var validity = t[i + 3], spki = t[i + 5];
+    if (!validity || validity.tag !== 48 || !spki || spki.tag !== 48) { return null; }
+    var vk = appleDerKids(der, validity);
+    if (!vk || vk.length !== 2) { return null; }
+    var notBefore = appleDerTime(der, vk[0]), notAfter = appleDerTime(der, vk[1]);
+    if (notBefore === null || notAfter === null) { return null; }
+    var extWrap = null;
+    for (var j = i + 6; j < t.length; j++) { if (t[j].tag === 163) { extWrap = t[j]; } }
+    var oids = [], ca = false;
+    if (extWrap) {
+        var holder = appleDerKids(der, extWrap);
+        var list = holder && holder.length === 1 && holder[0].tag === 48 ? appleDerKids(der, holder[0]) : null;
+        if (!list) { return null; }
+        for (var k = 0; k < list.length; k++) {
+            var parts = list[k].tag === 48 ? appleDerKids(der, list[k]) : null;
+            if (!parts || parts.length < 2) { return null; }
+            var o = appleDerOid(der, parts[0]);
+            if (!o) { return null; }
+            oids.push(o);
+            if (o === "2.5.29.19") {
+                var val = parts[parts.length - 1];
+                var inner = val.tag === 4 ? appleDerEl(der, val.vstart, val.vend) : null;
+                var bc = inner && inner.tag === 48 ? appleDerKids(der, inner) : null;
+                if (!bc) { return null; }
+                ca = bc.length > 0 && bc[0].tag === 1 && der[bc[0].vstart] !== 0;
+            }
+        }
+    }
+    return { spki: der.slice(spki.start, spki.end), notBefore: notBefore, notAfter: notAfter, oids: oids, ca: ca };
+}
+function appleNormPin(s) { return String(s || "").replace(/:/g, "").toUpperCase(); }
+
+// Verifies one signed message. Never throws: { ok: true, header, payload } or { ok: false, why }.
+// pinned: the SHA-256 of the root certificate (colons optional). Production code never passes it, so
+// Apple Root CA G3 is used; only a test passes its own root, as this argument.
+async function appleVerifyJws(jws, pinned, nowMs) {
+    try { return await appleVerifyJwsRun(jws, pinned, nowMs); }
+    catch (e) { console.log("apple verify failed: " + (e && e.message)); return { ok: false, why: "error" }; }
+}
+async function appleVerifyJwsRun(jws, pinned, nowMs) {
+    var now = typeof nowMs === "number" ? nowMs : Date.now();
+    var pin = appleNormPin(pinned === undefined || pinned === null ? APPLE_ROOT_G3_SHA256 : pinned);
+    if (pin.length !== 64) { return { ok: false, why: "pin" }; }
+    if (typeof jws !== "string" || jws.length > APPLE_JWS_MAX || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jws)) { return { ok: false, why: "shape" }; }
+    var parts = jws.split(".");
+    var header = JSON.parse(new TextDecoder().decode(appleB64Bytes(parts[0], true)));
+    if (!header || header.alg !== "ES256") { return { ok: false, why: "alg" }; }
+    var x5c = header.x5c;
+    if (!Array.isArray(x5c) || x5c.length !== 3) { return { ok: false, why: "x5c" }; }
+    var ders = [];
+    for (var i = 0; i < 3; i++) {
+        if (typeof x5c[i] !== "string" || x5c[i].length > 8000 || !/^[A-Za-z0-9+/]+=*$/.test(x5c[i])) { return { ok: false, why: "x5c" }; }
+        ders.push(appleB64Bytes(x5c[i], false));
+    }
+    var facts = ders.map(appleCertFacts);
+    if (facts.some(function(f) { return !f; })) { return { ok: false, why: "cert" }; }
+    var nc = await import("node:crypto");
+    var certs = ders.map(function(d) { return new nc.X509Certificate(d); });
+    // The root is the one we pin, and signs itself.
+    if (appleNormPin(certs[2].fingerprint256) !== pin) { return { ok: false, why: "root" }; }
+    if (!certs[2].checkIssued(certs[2]) || !certs[2].verify(certs[2].publicKey)) { return { ok: false, why: "root_self" }; }
+    // Each certificate is issued and signed by the next one.
+    if (!certs[1].checkIssued(certs[2]) || !certs[1].verify(certs[2].publicKey)) { return { ok: false, why: "link_intermediate" }; }
+    if (!certs[0].checkIssued(certs[1]) || !certs[0].verify(certs[1].publicKey)) { return { ok: false, why: "link_leaf" }; }
+    if (!facts[1].ca || !facts[2].ca || facts[0].ca) { return { ok: false, why: "ca" }; }
+    for (var c = 0; c < 3; c++) { if (now < facts[c].notBefore || now > facts[c].notAfter) { return { ok: false, why: "validity" }; } }
+    if (facts[0].oids.indexOf(APPLE_OID_LEAF) === -1 || facts[1].oids.indexOf(APPLE_OID_INTERMEDIATE) === -1) { return { ok: false, why: "marker" }; }
+    var sig = appleB64Bytes(parts[2], true);
+    if (sig.length !== 64) { return { ok: false, why: "sig_length" }; }
+    var key = await crypto.subtle.importKey("spki", facts[0].spki, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    var good = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, sig, new TextEncoder().encode(parts[0] + "." + parts[1]));
+    if (!good) { return { ok: false, why: "signature" }; }
+    var payload = JSON.parse(new TextDecoder().decode(appleB64Bytes(parts[1], true)));
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) { return { ok: false, why: "payload" }; }
+    return { ok: true, header: header, payload: payload };
+}
+// ---- APPLE VERIFIER END ----
+
+// ---- APPLE, PHASE S7: what the verified messages do -----------------------------------------
+// Server side only: no screen. Apple does nothing until apple_bundle_id is set, and a Sandbox
+// message grants access only to a business listed in apple_sandbox_clients.
+var APPLE_BODY_MAX = 100000;
+var APPLE_STRIPE_ENDED = ["past_due", "unpaid", "canceled", "incomplete_expired"];
+
+async function appleSettings(env) {
+    var s = await billingSettings(env);
+    var list = [];
+    try {
+        var parsed = JSON.parse(s.apple_sandbox_clients || "[]");
+        if (Array.isArray(parsed)) { list = parsed.filter(function(x) { return typeof x === "string"; }); }
+    } catch (e) { console.log("apple_sandbox_clients is not a JSON list: nothing is listed"); }
+    return { bundleId: s.apple_bundle_id || "", sandboxClients: list };
+}
+function appleIso(ms) { return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null; }
+
+// What a notice type means. Pure. status null = leave it; autoRenew null = leave it.
+function appleMap(type, subtype, txn, renewal) {
+    var out = { known: true, logOnly: false, status: null, autoRenew: null, graceUntil: null, clearGrace: false, cancel: null, alert: null };
+    if (renewal && (renewal.autoRenewStatus === 0 || renewal.autoRenewStatus === 1)) { out.autoRenew = renewal.autoRenewStatus; }
+    if (type === "SUBSCRIBED") { out.status = "active"; out.clearGrace = true; }
+    else if (type === "DID_RENEW") { out.status = "active"; out.clearGrace = true; if (subtype === "BILLING_RECOVERY") { out.alert = "recovered"; } }
+    else if (type === "DID_FAIL_TO_RENEW") {
+        out.alert = "payment_failed";
+        if (subtype === "GRACE_PERIOD") { out.status = "past_due"; out.graceUntil = appleIso(renewal && renewal.gracePeriodExpiresDate); }
+        else { out.status = "unpaid"; out.clearGrace = true; }
+    }
+    else if (type === "GRACE_PERIOD_EXPIRED") { out.status = "unpaid"; out.clearGrace = true; out.alert = "locked"; }
+    else if (type === "EXPIRED") { out.status = "canceled"; out.clearGrace = true; out.alert = "canceled"; if (subtype === "VOLUNTARY") { out.autoRenew = 0; } }
+    else if (type === "REFUND" || type === "REVOKE") { out.status = "unpaid"; out.clearGrace = true; out.alert = "refund"; }
+    else if (type === "REFUND_REVERSED") { out.status = "active"; out.clearGrace = true; out.alert = "recovered"; }
+    else if (type === "DID_CHANGE_RENEWAL_STATUS" && subtype === "AUTO_RENEW_DISABLED") { out.autoRenew = 0; out.cancel = "scheduled"; out.alert = "cancel_scheduled"; }
+    else if (type === "DID_CHANGE_RENEWAL_STATUS" && subtype === "AUTO_RENEW_ENABLED") { out.autoRenew = 1; out.cancel = "reversed"; out.alert = "cancel_reversed"; }
+    else if (type === "CONSUMPTION_REQUEST") { out.logOnly = true; out.alert = "apple_consumption"; }
+    else if (type === "REFUND_DECLINED") { out.logOnly = true; }
+    else { out.known = false; out.logOnly = true; }
+    return out;
+}
+// The owner's own report of a purchase: what the signed transaction says is the notice type.
+function appleTypeFromTxn(txn, nowMs) {
+    if (typeof txn.revocationDate === "number") { return "REVOKE"; }
+    if (typeof txn.expiresDate === "number" && txn.expiresDate <= nowMs) { return "EXPIRED"; }
+    return "SUBSCRIBED";
+}
+async function appleGraceUntil(env, clientId) {
+    try {
+        var r = await env.DB.prepare("SELECT grace_until FROM billing_apple WHERE client_id = ?").bind(clientId).first();
+        return r && r.grace_until ? r.grace_until : null;
+    } catch (e) { console.log("apple grace read failed"); return null; }
+}
+async function appleActiveFor(env, clientId) {
+    try {
+        var r = await env.DB.prepare("SELECT status FROM billing_apple WHERE client_id = ?").bind(clientId).first();
+        return !!r && r.status === "active";
+    } catch (e) { return false; }
+}
+
+// Ends the Stripe side of a business that now pays through Apple: the subscription is cancelled
+// (when it is not already ended) and its open invoices are voided. true when it is all done.
+async function appleRetireStripe(env, clientId, st, lm) {
+    try {
+        if (BILLING_STATUS_DEAD.indexOf(st.status) === -1) {
+            await billingStripe(env, lm, "DELETE", "/v1/subscriptions/" + encodeURIComponent(st.stripe_subscription_id));
+        }
+        var inv = await billingStripe(env, lm, "GET", "/v1/invoices", { subscription: st.stripe_subscription_id, status: "open", limit: 20 });
+        var list = inv && Array.isArray(inv.data) ? inv.data : [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && typeof list[i].id === "string" && /^in_[A-Za-z0-9_]{1,80}$/.test(list[i].id)) {
+                await billingStripe(env, lm, "POST", "/v1/invoices/" + list[i].id + "/void");
+            }
+        }
+        return true;
+    } catch (e) {
+        console.log("apple: Stripe not retired: " + (e && e.message));
+        await billingAlert(env, "sync_mismatch", { subject_id: clientId, client_id: clientId, ref: "apple-stripe:" + clientId });
+        return false;
+    }
+}
+
+// Applies one verified Apple message to one business. a: { row, txn, renewal, type, subtype, signedMs, ref, settings }.
+// Returns { result }; nothing here throws for an expected case.
+async function appleHandle(env, a) {
+    var clientId = a.row.client_id, txn = a.txn;
+    if (txn.environment !== "Production" && txn.environment !== "Sandbox") { return { result: "bad_environment" }; }
+    var lm = txn.environment === "Production" ? 1 : 0;
+    var base = { subject_id: clientId, client_id: clientId };
+    var acct = await env.DB.prepare("SELECT * FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+    // A Sandbox message grants access only to a listed test business, and never touches a live row.
+    if (lm === 0 && (a.settings.sandboxClients.indexOf(clientId) === -1 || (acct && Number(acct.livemode) === 1))) {
+        await billingAlert(env, "apple_sandbox", Object.assign({ ref: a.ref }, base));
+        return { result: "sandbox_ignored" };
+    }
+    var plan = typeof txn.productId === "string" ? await env.DB.prepare("SELECT plan_key FROM billing_plans WHERE apple_product_id = ? AND livemode = ?").bind(txn.productId, lm).first() : null;
+    if (!plan) {
+        await billingAlert(env, "sync_mismatch", Object.assign({ ref: "apple:" + a.ref }, base));
+        return { result: "product_not_listed" };
+    }
+    var signedIso = appleIso(a.signedMs);
+    if (!signedIso) { return { result: "bad_date" }; }
+    if (a.row.last_signed_date && signedIso < a.row.last_signed_date) { return { result: "stale" }; }
+    var m = appleMap(a.type, a.subtype, txn, a.renewal);
+    if (m.alert && (m.logOnly || !m.known)) { await billingAlert(env, m.alert, Object.assign({ ref: a.ref }, base)); }
+    if (m.logOnly) { return { result: m.known ? "logged" : "ignored" }; }
+    var expiresIso = appleIso(txn.expiresDate);
+    var status = m.status !== null ? m.status : a.row.status;
+    var grace = m.clearGrace ? null : (m.status === "past_due" ? m.graceUntil : a.row.grace_until);
+    var autoRenew = m.autoRenew !== null ? m.autoRenew : a.row.auto_renew;
+    var nowIso = new Date().toISOString();
+    try {
+        await env.DB.prepare(
+            "UPDATE billing_apple SET original_transaction_id = ?, environment = ?, product_id = ?, status = ?, expires_at = COALESCE(?, expires_at), " +
+            "grace_until = ?, auto_renew = ?, last_signed_date = ?, updated_at = ? WHERE client_id = ?"
+        ).bind(typeof txn.originalTransactionId === "string" ? txn.originalTransactionId.slice(0, 100) : a.row.original_transaction_id, txn.environment, txn.productId.slice(0, 100),
+            status, expiresIso, grace, autoRenew === null || autoRenew === undefined ? null : autoRenew, signedIso, nowIso, clientId).run();
+    } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) {
+            await billingAlert(env, "sync_mismatch", Object.assign({ ref: "apple:" + a.ref }, base));
+            return { result: "id_in_use" };
+        }
+        throw e;
+    }
+    // The account row: one live source. Stripe stays the source unless this is a Production purchase
+    // and the Stripe subscription has ended or failed.
+    var wrote = false;
+    if (m.status !== null || m.cancel) {
+        var canWrite = true;
+        if (acct && acct.source === "stripe") {
+            canWrite = false;
+            if (m.status === "active" && lm === 1) {
+                var st = await env.DB.prepare("SELECT stripe_subscription_id, status FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
+                if (!st) { canWrite = true; }
+                else if (APPLE_STRIPE_ENDED.indexOf(st.status) === -1) { await billingAlert(env, "double_billing", Object.assign({ ref: a.ref }, base)); }
+                else { canWrite = await appleRetireStripe(env, clientId, st, Number(acct.livemode) === 1 ? 1 : 0); }
+            }
+        }
+        if (canWrite) {
+            var own = acct && acct.source === "apple" ? acct : null;
+            var acctStatus = m.status !== null ? m.status : (own ? own.status : status);
+            var pastDue = own ? own.past_due_since : null;
+            if (acctStatus === "past_due" || acctStatus === "unpaid") { if (!pastDue) { pastDue = nowIso; } }
+            else if (acctStatus === "active") { pastDue = null; }
+            var cancelAt = m.cancel === "scheduled" ? expiresIso : (m.cancel === "reversed" ? null : (own ? own.cancel_at : null));
+            await env.DB.prepare(
+                "INSERT INTO billing_accounts (client_id, plan_key, source, livemode, status, past_due_since, cancel_at, current_period_end, synced_at, created_at) " +
+                "VALUES (?, ?, 'apple', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (client_id) DO UPDATE SET " +
+                "plan_key = COALESCE(excluded.plan_key, billing_accounts.plan_key), source = 'apple', livemode = excluded.livemode, status = excluded.status, " +
+                "past_due_since = excluded.past_due_since, cancel_at = excluded.cancel_at, current_period_end = COALESCE(excluded.current_period_end, billing_accounts.current_period_end), synced_at = excluded.synced_at"
+            ).bind(clientId, plan.plan_key, lm, acctStatus, pastDue, cancelAt, expiresIso, nowIso, nowIso).run();
+            wrote = true;
+        }
+    }
+    if (wrote && m.alert) { await billingAlert(env, m.alert, Object.assign({ ref: a.ref }, base)); }
+    if (wrote) {
+        // The team size follows every grant, and the access switch follows the status.
+        try { await billingSeatApply(env, clientId); } catch (e1) { console.log("apple: team size not applied: " + (e1 && e1.message)); }
+        try { await billingApplyAccess(env, clientId); } catch (e2) { console.log("apple: access not applied: " + (e2 && e2.message)); }
+    }
+    return { result: wrote ? "applied" : "recorded" };
+}
+
+async function appleRowByClient(env, clientId) {
+    return env.DB.prepare("SELECT * FROM billing_apple WHERE client_id = ?").bind(clientId).first();
+}
+function appleAnswer(r) {
+    if (r.result === "product_not_listed") { return signupRefuse("product", 409); }
+    if (r.result === "id_in_use") { return signupRefuse("in_use", 409); }
+    if (r.result === "bad_environment" || r.result === "bad_date") { return signupRefuse("invalid"); }
+    return jsonOk({ ok: true, result: r.result });
+}
+
+// ---- Route: POST /api/billing/apple/token (owner) ---------------------------------------
+async function handlePostAppleToken(request, env) {
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return g.res; }
+    if (!(await billingEmptyBody(request))) { return signupRefuse("invalid"); }
+    var settings = await appleSettings(env);
+    if (!settings.bundleId) { return signupRefuse("not_ready", 409); }
+    var clientId = g.who.clientId;
+    var client = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client || client.plan !== "business_system") { return signupRefuse("not_business_system", 409); }
+    try {
+        await env.DB.prepare("INSERT OR IGNORE INTO billing_apple (client_id, app_account_token, updated_at) VALUES (?, ?, ?)")
+            .bind(clientId, crypto.randomUUID(), new Date().toISOString()).run();
+        var row = await appleRowByClient(env, clientId);
+        return jsonOk({ app_account_token: row.app_account_token });
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); }
+        throw e;
+    }
+}
+
+// ---- Route: POST /api/billing/apple/transaction (owner) ---------------------------------
+// The app sends the signed transaction StoreKit gave it. `pinned` is for tests only.
+async function handlePostAppleTransaction(request, env, pinned) {
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return g.res; }
+    var settings = await appleSettings(env);
+    if (!settings.bundleId) { return signupRefuse("not_ready", 409); }
+    var body = await signupBody(request);
+    var keys = body ? Object.keys(body) : [];
+    if (!body || keys.length !== 1 || keys[0] !== "signed_transaction" || typeof body.signed_transaction !== "string") { return signupRefuse("invalid"); }
+    var row = null;
+    try { row = await appleRowByClient(env, g.who.clientId); }
+    catch (e) { if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); } throw e; }
+    if (!row) { return signupRefuse("no_token", 409); }
+    var v = await appleVerifyJws(body.signed_transaction, pinned);
+    if (!v.ok) { return signupRefuse("invalid"); }
+    var txn = v.payload;
+    if (txn.bundleId !== settings.bundleId || typeof txn.appAccountToken !== "string" || txn.appAccountToken.toLowerCase() !== String(row.app_account_token).toLowerCase() || typeof txn.signedDate !== "number") {
+        return signupRefuse("invalid");
+    }
+    var type = appleTypeFromTxn(txn, Date.now());
+    var r = await appleHandle(env, { row: row, txn: txn, renewal: null, type: type, subtype: null, signedMs: txn.signedDate, ref: "txn:" + String(txn.transactionId || "") + ":" + txn.signedDate, settings: settings });
+    return appleAnswer(r);
+}
+
+// ---- Route: POST /api/billing/apple-notifications (public) ------------------------------
+// The signature is the only key. Limited per address ONLY after a signature check fails, so a
+// burst of real notices from Apple's servers is never refused. `pinned` is for tests only.
+async function handlePostAppleNotifications(request, env, pinned) {
+    var settings = await appleSettings(env);
+    if (!settings.bundleId) { return signupRefuse("not_ready", 409); }
+    var badSignature = function() {
+        return publicReadRateLimited(request, "applebad", null, 15, 0) ? signupTooMany() : signupRefuse("invalid");
+    };
+    var text = "";
+    try { text = await request.text(); } catch (e0) { return signupRefuse("invalid"); }
+    var body = null;
+    if (text.length <= APPLE_BODY_MAX) { try { body = JSON.parse(text); } catch (e1) { body = null; } }
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.signedPayload !== "string") { return signupRefuse("invalid"); }
+    var outer = await appleVerifyJws(body.signedPayload, pinned);
+    if (!outer.ok) { return badSignature(); }
+    var n = outer.payload, data = n.data && typeof n.data === "object" ? n.data : null;
+    if (!data || typeof n.notificationUUID !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(n.notificationUUID) || typeof n.notificationType !== "string" || n.notificationType.length > 60 ||
+        typeof n.signedDate !== "number" || data.bundleId !== settings.bundleId) { return signupRefuse("invalid"); }
+    var txn = null, renewal = null;
+    if (data.signedTransactionInfo !== undefined) {
+        var t = typeof data.signedTransactionInfo === "string" ? await appleVerifyJws(data.signedTransactionInfo, pinned) : { ok: false };
+        if (!t.ok) { return badSignature(); }
+        txn = t.payload;
+    }
+    if (data.signedRenewalInfo !== undefined) {
+        var rn = typeof data.signedRenewalInfo === "string" ? await appleVerifyJws(data.signedRenewalInfo, pinned) : { ok: false };
+        if (!rn.ok) { return badSignature(); }
+        renewal = rn.payload;
+    }
+    if (txn && (txn.bundleId !== settings.bundleId || (data.environment && txn.environment !== data.environment))) { return signupRefuse("invalid"); }
+    var lm = data.environment === "Production" ? 1 : 0;
+    var subtype = typeof n.subtype === "string" ? n.subtype.slice(0, 60) : null;
+    var otx = txn && typeof txn.originalTransactionId === "string" ? txn.originalTransactionId.slice(0, 100) : null;
+    var row = null;
+    try {
+        await env.DB.prepare("INSERT OR IGNORE INTO billing_events (event_id, source, type, object_id, livemode, received_at, attempts) VALUES (?, 'apple', ?, ?, ?, ?, 0)")
+            .bind(n.notificationUUID, n.notificationType, otx, lm, new Date().toISOString()).run();
+        row = await env.DB.prepare("SELECT source, processed_at FROM billing_events WHERE event_id = ?").bind(n.notificationUUID).first();
+    } catch (e2) { console.log("apple notice not recorded: " + (e2 && e2.message)); return signupRefuse("not_ready", 409); }
+    if (!row || row.source !== "apple") { return signupRefuse("invalid"); }
+    if (row.processed_at) { return jsonOk({ received: true, result: "already processed" }); }
+    var done = function(result) {
+        return env.DB.prepare("UPDATE billing_events SET processed_at = ?, last_error = NULL WHERE event_id = ?").bind(new Date().toISOString(), n.notificationUUID).run()
+            .then(function() { return jsonOk({ received: true, result: result }); });
+    };
+    try {
+        var apple = null;
+        if (txn && typeof txn.appAccountToken === "string") {
+            try { apple = await env.DB.prepare("SELECT * FROM billing_apple WHERE app_account_token = ?").bind(txn.appAccountToken.toLowerCase()).first(); }
+            catch (e3) { if (affiliateMissingTable(e3)) { return signupRefuse("not_ready", 409); } throw e3; }
+        }
+        if (!txn) { return done("ignored: no transaction"); }
+        if (!apple) { return done("ignored: unknown account"); }
+        var r = await appleHandle(env, { row: apple, txn: txn, renewal: renewal, type: n.notificationType, subtype: subtype, signedMs: n.signedDate, ref: n.notificationUUID, settings: settings });
+        return done(r.result === "applied" || r.result === "recorded" || r.result === "logged" ? r.result : "ignored: " + r.result);
+    } catch (e4) {
+        console.log("[apple notification] " + n.notificationType + " failed: " + (e4 && e4.message));
+        try { await env.DB.prepare("UPDATE billing_events SET attempts = attempts + 1, last_error = ? WHERE event_id = ?").bind(String((e4 && e4.message) || "error").slice(0, 200), n.notificationUUID).run(); }
+        catch (e5) { console.log("[apple notification] could not record the failure"); }
+        // 500 on purpose: Apple sends it again.
+        return jsonErr("Notification error", 500);
+    }
+}
+
+// ---- the daily comparison with Apple's server interface -------------------------------------
+// Only when APPLE_IAP_KEY, APPLE_IAP_KEY_ID and APPLE_IAP_ISSUER_ID exist (they are not set). It only
+// compares and alerts: it never changes a status.
+async function appleBuildJwt(env, bundleId, nowSec) {
+    var pem = String(env.APPLE_IAP_KEY || "");
+    var der = appleB64Bytes(pem.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, ""), false);
+    var key = await crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    var enc = function(o) { return btoa(String.fromCharCode.apply(null, new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+    var input = enc({ alg: "ES256", kid: String(env.APPLE_IAP_KEY_ID), typ: "JWT" }) + "." +
+        enc({ iss: String(env.APPLE_IAP_ISSUER_ID), iat: nowSec, exp: nowSec + 1800, aud: "appstoreconnect-v1", bid: bundleId });
+    var sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(input)));
+    return input + "." + btoa(String.fromCharCode.apply(null, sig)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+var APPLE_STATUS_WORDS = { 1: "active", 2: "canceled", 3: "unpaid", 4: "past_due", 5: "unpaid" };
+async function appleDailyCompare(env, tickAt) {
+    if (!env.APPLE_IAP_KEY || !env.APPLE_IAP_KEY_ID || !env.APPLE_IAP_ISSUER_ID) { return; }
+    var settings = await appleSettings(env);
+    if (!settings.bundleId) { return; }
+    var t = tickAt instanceof Date ? tickAt : new Date();
+    if (t.getUTCHours() % 4 === 0 && t.getUTCMinutes() < 5) { return; }
+    var day = t.toISOString().slice(0, 10), key = "apple_daily";
+    var row = await env.DB.prepare("SELECT last_run FROM login_maintenance WHERE key = ?").bind(key).first();
+    var state = null;
+    if (row && row.last_run) { try { state = JSON.parse(row.last_run); } catch (e) { state = null; } }
+    if (state && state.day === day && state.done) { return; }
+    if (!state || state.day !== day) {
+        var fresh = JSON.stringify({ day: day, cursor: "", done: false });
+        var claim = row
+            ? await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ? AND last_run = ?").bind(fresh, key, row.last_run).run()
+            : await env.DB.prepare("INSERT OR IGNORE INTO login_maintenance (key, last_run) VALUES (?, ?)").bind(key, fresh).run();
+        if (!claim || !claim.meta || claim.meta.changes !== 1) { return; }
+        state = { day: day, cursor: "", done: false };
+    }
+    var rows = (await env.DB.prepare(
+        "SELECT client_id, original_transaction_id, status FROM billing_apple WHERE client_id > ? AND environment = 'Production' AND original_transaction_id IS NOT NULL ORDER BY client_id LIMIT 5"
+    ).bind(state.cursor || "").all()).results || [];
+    var next = { day: day, cursor: state.cursor || "", done: false };
+    var jwt = rows.length ? await appleBuildJwt(env, settings.bundleId, Math.floor(t.getTime() / 1000)) : null;
+    for (var i = 0; i < rows.length; i++) {
+        try {
+            var res = await fetch("https://api.storekit.itunes.apple.com/inApps/v1/subscriptions/" + encodeURIComponent(rows[i].original_transaction_id), { headers: { "Authorization": "Bearer " + jwt } });
+            var answer = res.ok ? await res.json() : null;
+            var last = null;
+            ((answer && answer.data) || []).forEach(function(g) {
+                (g.lastTransactions || []).forEach(function(x) { if (x && x.originalTransactionId === rows[i].original_transaction_id) { last = x; } });
+            });
+            var theirs = last ? APPLE_STATUS_WORDS[last.status] : null;
+            if (!res.ok || theirs !== rows[i].status) {
+                await billingAlert(env, "sync_mismatch", { subject_id: rows[i].client_id, client_id: rows[i].client_id, ref: "apple:" + rows[i].client_id + ":" + day });
+            }
+        } catch (e2) { console.log("apple daily compare failed for one business: " + (e2 && e2.message)); }
+        next.cursor = rows[i].client_id;
+    }
+    if (rows.length < 5) { next.done = true; }
+    await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ?").bind(JSON.stringify(next), key).run();
+}
+
 // ---- Route: GET /api/billing/admin/readiness (staff) -----------------------
 async function handleGetBillingReadiness(request, env) {
     if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
@@ -36249,7 +36746,7 @@ async function billingAdminRoute(request, env, path, method) {
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
     "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
-    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review"];
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -36321,10 +36818,20 @@ async function billingAlertRetry(env) {
 async function billingSeatApply(env, clientId) {
     var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
     if (!c || c.plan !== "business_system") { return { written: false, why: "not_business_system" }; }
-    var st = await env.DB.prepare("SELECT status, price_id FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
-    var ac = await env.DB.prepare("SELECT livemode FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
-    if (!st || st.status !== "active" || !ac) { return { written: false, why: "no_active_subscription" }; }
-    var plan = await env.DB.prepare("SELECT included_seats FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(st.price_id, ac.livemode ? 1 : 0).first();
+    var ac = await env.DB.prepare("SELECT livemode, source FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+    var plan = null;
+    if (ac && ac.source === "apple") {
+        // An Apple subscription: the plan is the one that lists the Apple product id.
+        var ap = null;
+        try { ap = await env.DB.prepare("SELECT status, product_id FROM billing_apple WHERE client_id = ?").bind(clientId).first(); }
+        catch (eApple) { ap = null; }
+        if (!ap || ap.status !== "active") { return { written: false, why: "no_active_subscription" }; }
+        plan = await env.DB.prepare("SELECT included_seats FROM billing_plans WHERE apple_product_id = ? AND livemode = ?").bind(ap.product_id, ac.livemode ? 1 : 0).first();
+    } else {
+        var st = await env.DB.prepare("SELECT status, price_id FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
+        if (!st || st.status !== "active" || !ac) { return { written: false, why: "no_active_subscription" }; }
+        plan = await env.DB.prepare("SELECT included_seats FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(st.price_id, ac.livemode ? 1 : 0).first();
+    }
     var n = plan ? Number(plan.included_seats) : NaN;
     if (!(Number.isInteger(n) && n >= 1 && n <= 500)) { return { written: false, why: "no_team_size" }; }
     var res = await env.DB.prepare(
@@ -36940,7 +37447,7 @@ async function handlePostBillingWebhook(request, env) {
 async function billingEventRetry(env) {
     var cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     var rows = (await env.DB.prepare(
-        "SELECT event_id, livemode, attempts FROM billing_events WHERE processed_at IS NULL AND attempts < ? AND received_at < ? ORDER BY received_at LIMIT 5"
+        "SELECT event_id, livemode, attempts FROM billing_events WHERE processed_at IS NULL AND (source IS NULL OR source = 'stripe') AND attempts < ? AND received_at < ? ORDER BY received_at LIMIT 5"
     ).bind(BILLING_EVENT_MAX_ATTEMPTS, cutoff).all()).results || [];
     for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
@@ -37003,7 +37510,8 @@ async function billingTick(env, tickAt) {
         function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
         function() { return billingDailySync(env, tickAt); },
         function() { return billingCancelIntentSweep(env); },
-        function() { return billingAccessTick(env); }
+        function() { return billingAccessTick(env); },
+        function() { return appleDailyCompare(env, tickAt); }
     ];
     for (var i = 0; i < parts.length; i++) {
         try { await parts[i](); } catch (e) { console.log("billing tick part " + i + " failed: " + (e && e.message)); }
@@ -37380,6 +37888,8 @@ async function billingOpenSessionRule(env, row, lm) {
 // Creates the Checkout Session for a sign up row. agreement is given for a public
 // sign up only. Returns { url } or { code } (a code word to refuse with).
 async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, lang, affiliateRef) {
+    // One live source: web checkout is refused for a business whose Apple subscription is active.
+    if (await appleActiveFor(env, row.client_id)) { return { code: "apple_active", status: 409 }; }
     var rule = await billingOpenSessionRule(env, row, lm);
     if (rule.action === "complete") {
         var f = await billingFulfill(env, rule.session_id);
@@ -38079,6 +38589,12 @@ async function billingApplyAccess(env, clientId) {
     else {
         var st = String(a.status || "");
         if (st === "active" || st === "trialing") { want = "on"; }
+        else if (st === "past_due" && a.source === "apple") {
+            // An Apple subscription is locked at the end of Apple's own grace period, not by grace_days.
+            // With no grace end known it is never locked for past due.
+            var graceUntil = await appleGraceUntil(env, clientId);
+            want = (graceUntil && Date.now() > Date.parse(graceUntil)) ? "off" : "on";
+        }
         else if (st === "past_due") {
             var grace = billingGraceDays(await billingSettings(env));
             var since = a.past_due_since ? Date.parse(a.past_due_since) : NaN;
@@ -38126,6 +38642,14 @@ async function billingApplyAccess(env, clientId) {
 // True when the subscription ended because the OWNER asked to cancel (cancellation_details.reason
 // cancellation_requested). A cancel caused by nonpayment stays a billing lock with no erase dates.
 async function billingOwnerCancelled(env, clientId) {
+    // An Apple subscription ended because the owner turned auto renew off.
+    try {
+        var src = await env.DB.prepare("SELECT source FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+        if (src && src.source === "apple") {
+            var ap = await env.DB.prepare("SELECT auto_renew FROM billing_apple WHERE client_id = ?").bind(clientId).first();
+            return !!ap && ap.auto_renew === 0;
+        }
+    } catch (eApple) { return false; }
     try {
         var r = await env.DB.prepare("SELECT cancel_reason FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
         return !!r && r.cancel_reason === "cancellation_requested";
@@ -38147,6 +38671,20 @@ async function billingAccessTick(env) {
     for (var i = 0; i < rows.length; i++) {
         try { await billingApplyAccess(env, rows[i].client_id); }
         catch (e) { console.log("billing access tick failed for one business: " + (e && e.message)); }
+    }
+    // Apple businesses past the end of Apple's grace period. A separate read: with the Apple table
+    // missing it reads nothing and changes nothing for anyone else.
+    try {
+        var apple = (await env.DB.prepare(
+            "SELECT a.client_id FROM billing_accounts a JOIN billing_apple b ON b.client_id = a.client_id WHERE a.source = 'apple' AND a.status = 'past_due' " +
+            "AND b.grace_until IS NOT NULL AND b.grace_until < ? AND NOT EXISTS (SELECT 1 FROM client_access_off o WHERE o.client_id = a.client_id) LIMIT 50"
+        ).bind(nowIso).all()).results || [];
+        for (var j = 0; j < apple.length; j++) {
+            try { await billingApplyAccess(env, apple[j].client_id); }
+            catch (e2) { console.log("billing access tick failed for one Apple business: " + (e2 && e2.message)); }
+        }
+    } catch (e3) {
+        if (!affiliateMissingTable(e3)) { console.log("billing access tick (apple) failed: " + (e3 && e3.message)); }
     }
 }
 
@@ -68402,6 +68940,8 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path.indexOf("/api/signup/") === 0) { return signupRoute(request, env, path, method); }
         // Billing S5: the locked screen's own routes. Public, the token in the body is the key.
         if (path.indexOf("/api/billing/locked/") === 0) { return billingLockedRoute(request, env, path, method); }
+        // Apple S7: the App Store notices. Public: the signature is the key, checked inside.
+        if (path === "/api/billing/apple-notifications") { return method === "POST" ? handlePostAppleNotifications(request, env) : jsonErr("Not found", 404); }
 
         // Passkey login build: every passkey route, dark (404) unless
         // PASSKEY_LOGIN_ENABLED is "1". Ahead of the client gate so the dark
@@ -68718,6 +69258,8 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/billing/cancel"             && method === "POST") { return handlePostBillingCancel(request, env); }
         if (path === "/api/billing/portal"             && method === "POST") { return handlePostBillingPortal(request, env); }
         if (path === "/api/billing/restart"            && method === "POST") { return handlePostBillingRestart(request, env); }
+        if (path === "/api/billing/apple/token"        && method === "POST") { return handlePostAppleToken(request, env); }
+        if (path === "/api/billing/apple/transaction"  && method === "POST") { return handlePostAppleTransaction(request, env); }
         var accessSwitchMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/access-switch$/);
         if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
         var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);

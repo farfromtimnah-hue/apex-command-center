@@ -19,8 +19,8 @@ export async function newBilling(opts) {
     PASSKEY_LOGIN_ENABLED: "1", STYTCH_PROJECT_ID: "project-test-x", STYTCH_SECRET: "secret-x", STYTCH_ENV: "test"
   }, opts.env || {}) });
   const d = w.d;
-  const calls = { stripe: [], stytch: [], push: [], other: [] };
-  const fake = { stripe: null, stytch: null };
+  const calls = { stripe: [], stytch: [], push: [], other: [], apple: [] };
+  const fake = { stripe: null, stytch: null, apple: null };
   w.calls = calls; w.fake = fake;
 
   // ---- fake outside world (Google certs for staff sign in, Stripe, Stytch, push) ----
@@ -38,6 +38,11 @@ export async function newBilling(opts) {
       const rec = { path: url.pathname, body: body ? JSON.parse(body) : {} };
       calls.stytch.push(rec);
       return J(fake.stytch ? await fake.stytch(rec) : { status: 200, json: {} });
+    }
+    if (/itunes\.apple\.com$/.test(url.hostname)) {
+      const rec = { method: method, host: url.hostname, path: url.pathname, headers: headers };
+      calls.apple.push(rec);
+      return J(fake.apple ? await fake.apple(rec) : { status: 404, json: {} });
     }
     if (url.hostname === "push.test") { calls.push.push(String(url)); return new Response("", { status: 201 }); }
     calls.other.push({ url: String(url), method: method });

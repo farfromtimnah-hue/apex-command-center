@@ -48,7 +48,7 @@ const OWNER_ONLY = [
 ];
 // Billing S4 (owner only). Kept apart from OWNER_ONLY: the comparison with main below
 // covers paths main already had; these are new, and the owner reaches them.
-const BILLING_OWNER_ONLY = [["GET", "/api/billing/status"], ["POST", "/api/billing/cancel"], ["POST", "/api/billing/portal"]];
+const BILLING_OWNER_ONLY = [["GET", "/api/billing/status"], ["POST", "/api/billing/cancel"], ["POST", "/api/billing/portal"], ["POST", "/api/billing/apple/token"], ["POST", "/api/billing/apple/transaction"]];
 const SETTINGS = [
   ["PUT", B + "/work-settings"], ["POST", B + "/blocked-ranges"], ["DELETE", B + "/blocked-ranges/r1"],
   ["PUT", B + "/referral-settings"], ["POST", B + "/logo"], ["PUT", B + "/gm/config"], ["PUT", B + "/gm/booking-settings"],

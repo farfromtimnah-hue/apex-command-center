@@ -199,10 +199,19 @@
       d.hidden = false; d.focus(); window.scrollTo(0, 0);
     };
     /* Whoever sent the visitor gets the credit. A slug the Worker does not know (404) falls back to the default link, so no lead is lost. */
-    var refSlug = function () {
-      var r = null;
-      try { r = window.sessionStorage.getItem('apexRef'); } catch (e) {}
-      return r && /^[a-z2-7]{10,40}$/.test(r) ? r : defaultSlug;
+    var stored = function (key, pattern) {
+      var v = null;
+      try { v = window.sessionStorage.getItem(key); } catch (e) {}
+      return v && pattern.test(v) ? v : null;
+    };
+    var refSlug = function () { return stored('apexRef', /^[a-z2-7]{10,40}$/) || defaultSlug; };
+    /* Where the visitor came from. Sent only when no affiliate is credited, so an affiliate's lead stays theirs. */
+    var origin = function (body) {
+      var o = {}, k;
+      for (k in body) { if (Object.prototype.hasOwnProperty.call(body, k)) { o[k] = body[k]; } }
+      o.origem = 'website';
+      o.origem_detalhe = stored('apexSrc', /^[a-z0-9-]{1,30}$/) === 'signin' ? 'app sign in page' : 'website';
+      return o;
     };
     var post = function (slug, body) {
       return window.fetch(api + slug, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -214,9 +223,9 @@
       if (sending || !valid()) { return; }
       sending = true; go.disabled = true; go.textContent = S.saving;
       fail('e-all', '');
-      var body = payload(), slug = refSlug();
-      post(slug, body)
-        .then(function (r) { return (r.status === 404 && slug !== defaultSlug) ? post(defaultSlug, body) : r; })
+      var body = payload(), slug = refSlug(), affiliate = slug !== defaultSlug;
+      post(slug, affiliate ? body : origin(body))
+        .then(function (r) { return (r.status === 404 && affiliate) ? post(defaultSlug, origin(body)) : r; })
         .then(function (r) { if (!r.ok) { throw new Error('status ' + r.status); } return r.json(); })
         .then(function () { finish(body.nome); })
         .catch(function () {

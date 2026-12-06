@@ -97,11 +97,12 @@ fi
 # from its script, for staff review mode only; the quoted name matches the
 # same pattern). A stale copy would send with last week's steps.
 # account-access.js added 2026-12-05 (run B): the deletion request and account
-# turned off screens, shared by index.html and portal.html.
+# turned off screens, shared by index.html and portal.html. access-switch.js
+# (same day): the staff control on client.html.
 # task-sheet.js added 2026-10-07: the opened staff task (notes, pills, due
 # date), one copy shared by dashboard.html and tasks.html. A stale copy would
 # draw last week's sheet against this week's rows.
-VERSIONED_ASSETS="gm.css gm.js gm-measure.js calendar-grid.js calendar-grid.css gm-labels.js scheduling-queue.js scheduling-queue.css template-edit.js template-edit.css native-bridge.js doc-hero.css doc-hero.js apex-contract.js apex-invoice-send.js task-sheet.js account-access.js"
+VERSIONED_ASSETS="gm.css gm.js gm-measure.js calendar-grid.js calendar-grid.css gm-labels.js scheduling-queue.js scheduling-queue.css template-edit.js template-edit.css native-bridge.js doc-hero.css doc-hero.js apex-contract.js apex-invoice-send.js task-sheet.js account-access.js access-switch.js"
 
 # The test below was once `grep -qx "$ASSET"` — an EXACT whole-line match. That
 # meant staging ios/App/App/public/gm.js matched nothing, the entire block was

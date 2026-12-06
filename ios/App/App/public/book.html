@@ -350,6 +350,13 @@
       }
     }
 
+    // ---- the business cannot take bookings right now ----
+    function renderUnavailable() {
+      var el = byId("stepInactive");
+      if (el) { el.innerHTML = '<div class="state"><h3 role="heading" aria-level="1">' + T("Indispon\u00edvel no momento.", "Not available right now.") + '</h3></div>'; }
+      show("stepInactive");
+    }
+
     // ---- inactive ----
     function renderInactive() {
       var b = (D && D.business) || {};
@@ -743,6 +750,7 @@
     // ---- flow ----
     function render() {
       if (!D) { return; }
+      if (D.unavailable) { renderUnavailable(); return; }
       if (!D.active) { renderInactive(); return; }
       if (D.status === "booked" && D.booking) { renderDone(D.booking); return; }
       if (doneLocal) { renderDone(doneLocal); return; }
@@ -768,9 +776,9 @@
       fetch(WORKER_URL + path)
         .then(function(res) { if (!res.ok) { throw new Error("nf"); } return res.json(); })
         .then(function(d) {
-          if (usedToken && generalSlug && d && !d.active) { throw new Error("gone"); }
+          if (usedToken && generalSlug && d && !d.active && !d.unavailable) { throw new Error("gone"); }
           D = d;
-          if (D.business) { applyBranding(D.business); }
+          if (D.business && !D.unavailable) { applyBranding(D.business); }
           // English opens first for every business (Nicole, 2026-11-10: the customers are
           // mostly English speaking; PT and ES are there to put a customer at ease).
           if (firstLoad) { setLang("en"); firstLoad = false; }

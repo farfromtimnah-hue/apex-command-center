@@ -75,6 +75,7 @@
   })();
   </script>
   <script src="native-bridge.js?v=1796510000"></script>
+  <script src="account-access.js?v=1796516420"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -707,6 +708,7 @@
             headers: { "Authorization": "Bearer " + token }
           });
         })
+        .then(indexAccountOffGate)
         .then(function(res) {
           if (!res.ok) { throw new Error("HTTP " + res.status); }
           return res.json();
@@ -759,6 +761,35 @@
         });
     }
 
+    // ── Account turned off (run B phase 11) ─────────────────────────────────
+    // Shown only for a refusal that carries the reason, which the server gives
+    // only after the person has proved who they are.
+    function indexSignOutLocked() {
+      clearClientSession();
+      var done = function() { window.location.href = "index.html"; };
+      if (FIREBASE_READY) { auth.signOut().then(done).catch(done); } else { done(); }
+    }
+
+    function indexAccountOff(d) {
+      if (typeof apexSetSignInInFlight === "function") { apexSetSignInInFlight(false); }
+      setStatus("");
+      apexAccountOffShow(d, {
+        lang: document.body.classList.contains("lang-en") ? "en" : "pt", apiBase: WORKER_URL,
+        onSignOut: indexSignOutLocked,
+        onLeave: function() { clearClientSession(); if (FIREBASE_READY) { auth.signOut().catch(function() {}); } }
+      });
+    }
+
+    // For the /api/role answers: shows the screen and stops the caller.
+    function indexAccountOffGate(res) {
+      if (res.status !== 403) { return res; }
+      return res.clone().json().then(function(d) {
+        if (!d || d.code !== "account_off") { return res; }
+        indexAccountOff(d);
+        return new Promise(function() {});
+      }, function() { return res; });
+    }
+
     // Drop a client password session from this browser. Used when the API
     // rejects a stored token, so an admin is not held in a client identity.
     function clearClientSession() {
@@ -797,6 +828,12 @@
       })
         .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, data: d }; }); })
         .then(function(r) {
+          if (!r.ok && r.data && r.data.code === "account_off") {
+            btn.disabled = false;
+            btn.dataset.signingIn = "";
+            indexAccountOff(r.data);
+            return;
+          }
           if (!r.ok) { throw new Error(r.data.error || "Login failed"); }
           localStorage.setItem("apex_client_token", r.data.token);
           localStorage.setItem("apex_client_id",    r.data.client_id);
@@ -896,6 +933,12 @@
         })
         .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, data: d }; }); })
         .then(function(r) {
+          if (!r.ok && r.data && r.data.code === "account_off") {
+            btn.dataset.signingIn = "";
+            btn.disabled = false;
+            indexAccountOff(r.data);
+            return;
+          }
           if (!r.ok || !r.data || !r.data.token) {
             var fe = new Error(passkeyText((r.data && r.data.error_pt) || PASSKEY_ERROR_TEXT.failed[0],
                                            (r.data && r.data.error_en) || PASSKEY_ERROR_TEXT.failed[1]));
@@ -933,6 +976,7 @@
       fetch(WORKER_URL + "/api/role", {
         headers: { "Authorization": "Bearer " + localStorage.getItem("apex_client_token") }
       })
+        .then(indexAccountOffGate)
         .then(function(res) {
           if (res.ok) {
             window.location.href = "portal.html";
@@ -966,7 +1010,7 @@
           return fetch(WORKER_URL + "/api/role", {
             headers: { "Authorization": "Bearer " + token }
           });
-        }).then(function(res) {
+        }).then(indexAccountOffGate).then(function(res) {
           if (!res.ok) { throw new Error("HTTP " + res.status); }
           return res.json();
         }).then(function(data) {

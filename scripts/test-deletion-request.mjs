@@ -133,7 +133,10 @@ if (!existsSync(pageFile)) {
 } else {
   const { loadPage } = await import("./fixtures/mini-dom.mjs");
   const src = readFileSync(pageFile, "utf8");
-  ok(src.indexOf("window.open") === -1 || !/apexDeletion[\s\S]{0,4000}window\.open/.test(src), "the deletion dialog code has no window.open");
+  // The file also holds the account turned off screens, which do open WhatsApp,
+  // so the check reads exactly the in app deletion dialog.
+  const dialog = src.slice(src.indexOf("function deletionOpen("), src.indexOf("window.apexDeletionOpen = deletionOpen;"));
+  ok(dialog.length > 500 && dialog.indexOf("window.open") === -1 && dialog.indexOf("wa.me") === -1, "the deletion dialog code has no window.open");
   for (const lang of ["en", "pt"]) {
     for (const isOwner of [true, false]) {
       const p = loadPage([src]);

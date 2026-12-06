@@ -84,7 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="account-access.js?v=1796514436"></script>
+  <script src="account-access.js?v=1796516420"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
   <script src="calendar-grid.js?v=1794238445"></script>
@@ -2377,7 +2377,46 @@
         // Extra headers a caller asks for (gm.js sends X-Apex-Reason-UI on lead saves).
         if (opts && opts.headers) { Object.keys(opts.headers).forEach(function(k) { headers[k] = opts.headers[k]; }); }
         if (opts && opts.formData) { fetchOpts.body = opts.formData; }
-        return fetch(WORKER_URL + path, fetchOpts);
+        return fetch(WORKER_URL + path, fetchOpts).then(portalAccountOffGate);
+      });
+    }
+
+    // ── Account turned off (run B phase 11) ─────────────────────────────────
+    // A refusal that says so shows the locked screen, and the caller is never
+    // answered: its own error path would sign out and wipe that screen.
+    var portalLocked = false;
+    function portalAccountOffGate(res) {
+      if (res.status !== 403) { return res; }
+      return res.clone().json().then(function(d) {
+        if (!d || d.code !== "account_off") { return res; }
+        portalAccountOff(d);
+        return new Promise(function() {});
+      }, function() { return res; });
+    }
+
+    function portalForget() {
+      if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      localStorage.removeItem("apex_client_token");
+      localStorage.removeItem("apex_client_id");
+      localStorage.removeItem("apex_client_name");
+      sessionStorage.clear();
+    }
+
+    function portalSignOutLocked() {
+      portalForget();
+      var done = function() { window.location.href = "index.html"; };
+      if (auth) { auth.signOut().then(done).catch(done); } else { done(); }
+    }
+
+    function portalAccountOff(d) {
+      if (portalLocked) { return; }
+      portalLocked = true;
+      var loading = document.getElementById("loadingScreen");
+      if (loading) { loading.hidden = true; }
+      apexAccountOffShow(d, {
+        lang: isEn() ? "en" : "pt", apiBase: WORKER_URL,
+        onSignOut: portalSignOutLocked,
+        onLeave: function() { portalForget(); if (auth) { auth.signOut().catch(function() {}); } }
       });
     }
 
@@ -6035,8 +6074,9 @@
     // his ends 7559 — same area code AND same prefix). Verify the last four
     // before touching either line.
     var SUPPORT_ROUTES = {
-      technical: { phone: "14016514117", toPt: "Nicole", toEn: "Nicole" },   // +1 401 651 4117
-      business:  { phone: "12144487559", toPt: "Rafa", toEn: "Rafa" } // +1 214 448 7559
+      // The numbers are written once, in account-access.js.
+      technical: { get phone() { return APEX_SUPPORT_PHONES.technical; }, toPt: "Nicole", toEn: "Nicole" },
+      business:  { get phone() { return APEX_SUPPORT_PHONES.business; }, toPt: "Rafa", toEn: "Rafa" }
     };
 
     // These two strings are intentionally NOT in message_templates. That system

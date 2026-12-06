@@ -447,6 +447,195 @@ async function verifyFirebaseToken(token, projectId) {
 }
 
 // ---------------------------------------------------------------------------
+// THE ACCESS SWITCH (run B phase 11). One row in client_access_off means the
+// business is OFF: every client side user of it is refused, whatever the role
+// and the way in. No row means ON, and so does a missing table or a failed
+// read, so a deploy ahead of the migration can never lock anyone out.
+// clients.status and clients.archived are NOT part of this. Sessions are not
+// deleted at turn off (a deleted session proves nothing, so nobody could be
+// told why); turning on deletes them. Customer links are never refused.
+// ---------------------------------------------------------------------------
+var ACCESS_SWITCH_ROLES = ["developer", "rafa", "alice"];
+var ACCESS_REFUSED = new WeakMap();   // request -> who proved a session of an off business
+var ACCESS_DELETE_TOKEN_MINUTES = 15;
+var ACCESS_DELETE_TOKENS_PER_HOUR = 5;
+
+// The one answer to "is this business off".
+async function clientAccessState(env, clientId) {
+    var on = { off: false, source: null, lastOffAt: null };
+    if (!clientId) { return on; }
+    try {
+        var row = await env.DB.prepare(
+            "SELECT (SELECT source FROM client_access_off WHERE client_id = ?) AS source, " +
+            "(SELECT MAX(at) FROM client_access_history WHERE client_id = ? AND action = 'off') AS last_off_at"
+        ).bind(clientId, clientId).first();
+        return { off: !!(row && row.source), source: (row && row.source) || null, lastOffAt: (row && row.last_off_at) || null };
+    } catch (e) {
+        console.log("access switch read failed");
+        return on;
+    }
+}
+async function clientAccessIsOff(env, clientId) {
+    return (await clientAccessState(env, clientId)).off;
+}
+// Every business that is off, in one read, for a batch of messages.
+async function clientAccessOffSet(env) {
+    try {
+        var rows = (await env.DB.prepare("SELECT client_id FROM client_access_off").all()).results || [];
+        return new Set(rows.map(function(r) { return r.client_id; }));
+    } catch (e) {
+        console.log("access switch read failed");
+        return new Set();
+    }
+}
+
+// Texts held or queued for this business are marked skipped, and its stored
+// customer replies count as handled, so turning access on releases nothing.
+async function clientAccessSkipHeld(env, clientId) {
+    await env.DB.prepare(
+        "UPDATE reminder_text_queue SET status = 'dropped' WHERE status IN ('pending', 'sending') AND (recipient = ? " +
+        "OR recipient IN (SELECT 'lead:' || id FROM gm_leads WHERE client_id = ?) " +
+        "OR meeting_ref IN (SELECT id FROM sessions WHERE client_id = ?) " +
+        "OR meeting_ref IN (SELECT 'ge:' || id FROM gm_events WHERE client_id = ?))"
+    ).bind("client:" + clientId, clientId, clientId, clientId).run();
+}
+async function clientAccessSkipReplies(env, clientId) {
+    await env.DB.prepare("UPDATE reminder_text_replies SET forwarded = 1 WHERE client_id = ? AND forwarded = 0")
+        .bind(clientId).run();
+}
+function clientAccessTableAbsent(e) {
+    return /no such table|no such column/i.test(String((e && e.message) || ""));
+}
+
+// The one function that turns a business off or on. actor = { by, role };
+// source is "staff" here (billing will pass its own later). The history row is
+// written only when the switch really changes, in the same batch.
+async function clientAccessSet(env, clientId, off, actor, source) {
+    var at = new Date().toISOString();
+    var history = "INSERT INTO client_access_history (id, client_id, action, at, by, source) SELECT ?, ?, ?, ?, ?, ? WHERE ";
+    if (off) {
+        await env.DB.batch([
+            env.DB.prepare(history + "NOT EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
+                .bind(crypto.randomUUID(), clientId, "off", at, actor.by, source, clientId),
+            env.DB.prepare("INSERT OR IGNORE INTO client_access_off (client_id, off_at, off_by, off_by_role, source) VALUES (?, ?, ?, ?, ?)")
+                .bind(clientId, at, actor.by, actor.role || null, source)
+        ]);
+        // The senders refuse an off business anyway, so a failure here cannot
+        // let a message out; turning on runs the same cleanup again.
+        try { await clientAccessSkipHeld(env, clientId); }
+        catch (e) { console.log("access switch: held texts not marked at turn off"); }
+        return;
+    }
+    // Before the switch opens: nothing held while off may be released. A real
+    // failure here stops the turn on.
+    try { await clientAccessSkipHeld(env, clientId); } catch (e1) { if (!clientAccessTableAbsent(e1)) { throw e1; } }
+    try { await clientAccessSkipReplies(env, clientId); } catch (e2) { if (!clientAccessTableAbsent(e2)) { throw e2; } }
+    await env.DB.batch([
+        env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
+            .bind(crypto.randomUUID(), clientId, "on", at, actor.by, source, clientId),
+        env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
+            .bind(clientId, clientId),
+        env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ?").bind(clientId)
+    ]);
+}
+
+// A one time token good for POST /api/me/deletion-request and nothing else.
+// It creates no session. Issuing it is the only write an off session causes;
+// the limit is inside the one statement.
+async function accessDeleteTokenIssue(env, clientId, who) {
+    try {
+        var bytes = crypto.getRandomValues(new Uint8Array(32));
+        var token = "adt_";
+        for (var i = 0; i < bytes.length; i++) { token += bytes[i].toString(16).padStart(2, "0"); }
+        var now = Date.now();
+        var r = await env.DB.prepare(
+            "INSERT INTO client_access_delete_tokens (token_hash, client_id, login_name, login_role, expires_at, created_at) " +
+            "SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM client_access_delete_tokens WHERE client_id = ? AND login_name = ? AND created_at > ?) < ?"
+        ).bind(await sha256Hex(token), clientId, who.login, who.role,
+            new Date(now + ACCESS_DELETE_TOKEN_MINUTES * 60000).toISOString(), new Date(now).toISOString(),
+            clientId, who.login, new Date(now - 3600000).toISOString(), ACCESS_DELETE_TOKENS_PER_HOUR).run();
+        return (r && r.meta && r.meta.changes === 1) ? token : null;
+    } catch (e) {
+        console.log("access switch: deletion token not issued");
+        return null;
+    }
+}
+
+// What a person who has PROVED who they are is told. Never call this before the
+// proof. null means "answer as a failed sign in" (no landing address set).
+// The landing address travels only in its own field, never in a message.
+async function accessOffRefusal(env, clientId, who, state) {
+    var client = await env.DB.prepare("SELECT name, plan FROM clients WHERE id = ?").bind(clientId).first();
+    var consulting = !(client && client.plan === "business_system");
+    var extra = {
+        code: "account_off", side: consulting ? "consulting" : "business_system", source: state.source,
+        screen: consulting ? "consulting_off" : "bs_off", business_name: (client && client.name) || null
+    };
+    if (consulting && state.source === "staff") {
+        var landing = String(env.BS_LANDING_URL || "").trim();
+        if (!landing) {
+            console.error("BS_LANDING_URL is not set: a turned off consulting sign in is answered as a failed sign in");
+            return null;
+        }
+        extra.landing_url = landing;
+    }
+    if (!consulting) {
+        extra.deletion_owner = who.role === "client";
+        var token = await accessDeleteTokenIssue(env, clientId, who);
+        if (token) { extra.delete_token = token; }
+    }
+    return jsonErr2("Esta conta est\u00e1 desativada.", "This account is turned off.", 403, extra);
+}
+
+// ---------------------------------------------------------------------------
+// Route: GET and POST /api/clients/:id/access-switch. Only the developer, rafa
+// and alice roles, named here on purpose so a staff role added later does not
+// get the switch by accident. POST { off: true|false, confirm: true }.
+// ---------------------------------------------------------------------------
+async function accessSwitchView(env, client) {
+    var row = null;
+    try {
+        row = await env.DB.prepare("SELECT off_at, off_by_role, source FROM client_access_off WHERE client_id = ?").bind(client.id).first();
+    } catch (e) { console.log("access switch read failed"); }
+    // Every login, plus Google owners of a business that has no owner login.
+    var n = await env.DB.prepare(
+        "SELECT (SELECT COUNT(*) FROM client_logins WHERE client_id = ?) + (SELECT COUNT(*) FROM users WHERE client_id = ? AND role = 'client' " +
+        "AND NOT EXISTS (SELECT 1 FROM client_logins WHERE client_id = ? AND role = 'client')) AS n"
+    ).bind(client.id, client.id, client.id).first();
+    return {
+        name: client.name, side: client.plan === "business_system" ? "business_system" : "consulting",
+        users_affected: (n && n.n) || 0, off: !!row,
+        off_date: row ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(row.off_at)) : null,
+        off_by_role: row ? row.off_by_role : null, source: row ? row.source : null
+    };
+}
+
+async function handleClientAccessSwitch(clientId, request, env) {
+    try {
+        if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
+        var client = await env.DB.prepare("SELECT id, name, plan FROM clients WHERE id = ?").bind(clientId).first();
+        if (!client) { return jsonErr("Client not found", 404); }
+        if (request.method === "POST") {
+            var body = null;
+            try { body = await request.json(); } catch (e2) { body = null; }
+            var keys = (body && typeof body === "object" && !Array.isArray(body)) ? Object.keys(body) : null;
+            if (!keys || keys.some(function(k) { return k !== "off" && k !== "confirm"; }) ||
+                typeof body.off !== "boolean" || body.confirm !== true) {
+                return jsonErr2("Pedido inv\u00e1lido.", "Invalid request.", 400);
+            }
+            await clientAccessSet(env, clientId, body.off, { by: user.email, role: user.role }, "staff");
+        }
+        return jsonOk(await accessSwitchView(env, client));
+    } catch (e) {
+        console.log("access switch failed: " + (e && e.message));
+        return jsonErr2("N\u00e3o foi poss\u00edvel salvar.", "Could not save.", 500);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Auth middleware
 // ---------------------------------------------------------------------------
 
@@ -562,6 +751,16 @@ async function authenticateInner(request, env) {
             .bind(row.client_id).first().catch(function() { return null; });
         if (cutover) { return null; }
     }
+    // The access switch. A Google sign in cannot be deleted, so one made
+    // before the last turn off is treated as over: sign in again.
+    if (row.role === "client" && row.client_id) {
+        var access = await clientAccessState(env, row.client_id);
+        if (access.off) {
+            if (request) { ACCESS_REFUSED.set(request, { clientId: row.client_id, login: payload.email, role: "client", state: access }); }
+            return null;
+        }
+        if (access.lastOffAt && !(Number(payload.auth_time || payload.iat) * 1000 > Date.parse(access.lastOffAt))) { return null; }
+    }
     return {
         email: payload.email, role: row.role,
         display_name: row.display_name ?? null, avatar_url: row.avatar_url ?? null,
@@ -605,6 +804,13 @@ async function authenticateClientToken(token, env, request) {
     ).bind(tokenHash).first();
     if (!row) { return null; }
     if (!row.expires_at || row.expires_at <= new Date().toISOString()) { return null; }
+    // The access switch, before anything that could write: a still valid
+    // session of an off business is refused and only remembered for the reason.
+    var access = await clientAccessState(env, row.client_id);
+    if (access.off) {
+        if (request) { ACCESS_REFUSED.set(request, { clientId: row.client_id, login: row.username, role: row.login_role || "client", state: access }); }
+        return null;
+    }
     // Change I: country/session anomaly check, only while the passkey login
     // build is on. A missing login_session_meta row (old password sessions
     // are never bound) or a missing/unchanged CF-IPCountry header skips this
@@ -1282,14 +1488,38 @@ async function deletionRequestFile(env, who, body, allowedKeys) {
     return jsonOk({ ok: true, received_date: dates.received_date, deletion_date: dates.deletion_date });
 }
 
+// The stored business, login and role of the token alone decide who is asking
+// and what may be asked. The token is claimed in one statement, so it works
+// once; a failure to save hands it back.
+async function deletionRequestByToken(request, env, body) {
+    if (publicReadRateLimited(request, "deltok", "", 30, 0)) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+    if (typeof body.token !== "string" || !/^adt_[a-f0-9]{64}$/.test(body.token)) { return jsonErr("Unauthorized", 401); }
+    var hash = await sha256Hex(body.token);
+    var now = new Date().toISOString();
+    var claim = await env.DB.prepare("UPDATE client_access_delete_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
+        .bind(now, hash, now).run();
+    if (!claim || !claim.meta || claim.meta.changes !== 1) { return jsonErr("Unauthorized", 401); }
+    try {
+        var row = await env.DB.prepare("SELECT client_id, login_name, login_role FROM client_access_delete_tokens WHERE token_hash = ?").bind(hash).first();
+        if (!row || DELETION_LOGIN_ROLES.indexOf(row.login_role) === -1) { return jsonErr("Forbidden", 403); }
+        return await deletionRequestFile(env, { clientId: row.client_id, login: row.login_name, role: row.login_role }, body, ["scope", "token"]);
+    } catch (e) {
+        await env.DB.prepare("UPDATE client_access_delete_tokens SET used_at = NULL WHERE token_hash = ?").bind(hash).run();
+        throw e;
+    }
+}
+
 async function handlePostMeDeletionRequest(request, env) {
     try {
+        var body = null;
+        try { body = await request.clone().json(); } catch (e2) { body = null; }
+        // A locked out person has no session: the one time token from the
+        // refusal stands for them (access switch, phase 11).
+        if (body && typeof body === "object" && body.token !== undefined) { return await deletionRequestByToken(request, env, body); }
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         var who = deletionRequestWho(user);
         if (!who) { return jsonErr("Forbidden", 403); }
-        var body = null;
-        try { body = await request.json(); } catch (e2) { body = null; }
         return await deletionRequestFile(env, who, body, ["scope"]);
     } catch (e) {
         console.log("deletion request failed: " + (e && e.message));
@@ -17186,6 +17416,10 @@ async function enforceClientRoleGate(request, env, path, method) {
     if (!auth.startsWith("Bearer ")) { return null; }   // unauthenticated flows unchanged
     var user = null;
     try { user = await authenticate(request, env); } catch (e) { return null; }
+    // A session of a turned off business: every route is refused here, with the
+    // reason. (null: no landing address, so the handler answers its plain 401.)
+    var refused = user ? null : ACCESS_REFUSED.get(request);
+    if (refused) { return await accessOffRefusal(env, refused.clientId, refused, refused.state); }
     var result = await enforceClientRoleGateChecks(request, env, path, method, user);
     // Change G.4: hooked HERE, the single central place authenticated client
     // requests are authorized -- a result of null means the request is about
@@ -17392,7 +17626,7 @@ async function handlePostClientLogin(request, env) {
         ).bind(crypto.randomUUID(), username, ip || null).run();
 
         var row = await env.DB.prepare(
-            "SELECT l.username, l.client_id, l.password_hash, l.must_change_password, c.name AS client_name " +
+            "SELECT l.username, l.client_id, l.password_hash, l.must_change_password, l.role, c.name AS client_name " +
             "FROM client_logins l LEFT JOIN clients c ON c.id = l.client_id WHERE l.username = ?"
         ).bind(username).first();
 
@@ -17414,6 +17648,13 @@ async function handlePostClientLogin(request, env) {
         // refusals indistinguishable by design rather than by accident.
         var ok = (row && row.password_hash !== PASSKEY_ONLY_HASH && !cutover) ? await verifyPassword(password, row.password_hash) : false;
         if (!ok) { return jsonErr("Usuário ou senha inválidos", 401); }
+
+        // The access switch, only after the password proved who this is.
+        var access = await clientAccessState(env, row.client_id);
+        if (access.off) {
+            var refusal = await accessOffRefusal(env, row.client_id, { login: row.username, role: row.role || "client" }, access);
+            return refusal || jsonErr("Usuário ou senha inválidos", 401);
+        }
 
         // Lazy purge of expired tokens, then mint a 30-day session token.
         await env.DB.prepare("DELETE FROM client_auth_tokens WHERE expires_at <= datetime('now')").run();
@@ -18098,10 +18339,13 @@ function passkeyCredentialString(c) {
 // entirely -- no row means no anomaly check for that token later.
 async function passkeyMintSession(env, username, personId, request) {
     var row = await env.DB.prepare(
-        "SELECT l.username, l.client_id, l.must_change_password, c.name AS client_name " +
+        "SELECT l.username, l.client_id, l.must_change_password, l.role, c.name AS client_name " +
         "FROM client_logins l LEFT JOIN clients c ON c.id = l.client_id WHERE l.username = ?"
     ).bind(username).first();
     if (!row) { return null; }
+    // The access switch: no session for an off business.
+    var access = await clientAccessState(env, row.client_id);
+    if (access.off) { return { accessOff: { clientId: row.client_id, login: row.username, role: row.role || "client", state: access } }; }
     await env.DB.prepare("DELETE FROM client_auth_tokens WHERE expires_at <= datetime('now')").run();
     var token = generateClientToken();
     var tokenHash = await sha256Hex(token);
@@ -18197,6 +18441,10 @@ async function handlePostPasskeyLoginFinish(request, env) {
         }
         var session = await passkeyMintSession(env, row.username, row.person_id, request);
         if (!session) { return passkeyFail("signin"); }
+        if (session.accessOff) {
+            var off = session.accessOff;
+            return (await accessOffRefusal(env, off.clientId, off, off.state)) || passkeyFail("signin");
+        }
         await env.DB.prepare("UPDATE login_people SET last_passkey_login_at = ? WHERE id = ?")
             .bind(passkeyNow().toISOString(), row.person_id).run();
         await loginActivityRecord(env, request, {
@@ -18295,7 +18543,7 @@ async function handleGetPasskeyInviteInfo(request, env) {
     try {
         var t = new URL(request.url).searchParams.get("t") || "";
         var row = await passkeyLoadInvite(env, t);
-        if (!passkeyInviteUsable(row)) { return jsonErr("Not found", 404); }
+        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return jsonErr("Not found", 404); }
         var label = PASSKEY_ROLE_LABELS[row.role] || PASSKEY_ROLE_LABELS.staff;
         var cooldown = 0;
         if (row.last_send_at) {
@@ -18347,7 +18595,7 @@ async function handlePostPasskeyInviteSendCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
         var row = await passkeyLoadInvite(env, body && body.t);
-        if (!passkeyInviteUsable(row)) { return passkeyFail("later"); }
+        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return passkeyFail("later"); }
         if (!passkeyCountryAllowed(env, row.phone_e164)) { return passkeyFail("later"); }
         // Change E: a +55 number is a generic "try again later" at send time
         // while the WhatsApp channel is off (never a hint that the number or
@@ -18452,7 +18700,7 @@ async function handlePostPasskeyInviteVerifyCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
         var row = await passkeyLoadInvite(env, body && body.t);
-        if (!passkeyInviteUsable(row)) { return passkeyFail("link"); }
+        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return passkeyFail("link"); }
         var code = String((body && body.code) || "").replace(/\s/g, "");
         if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
         var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
@@ -18534,7 +18782,7 @@ async function handlePostPasskeyInviteRegister(request, env) {
         // the invite stays unused so a reload and retry works.
         if (!body || body.adult_confirmed !== true) { return passkeyFail("adult"); }
         var row = await passkeyLoadInvite(env, body && body.t);
-        if (!passkeyInviteUsable(row)) { return passkeyFail("link"); }
+        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return passkeyFail("link"); }
         if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) {
             return passkeyFail("code");
         }
@@ -18578,7 +18826,7 @@ async function handlePostPasskeyInviteRegister(request, env) {
             if (bsPlanRow && bsPlanRow.plan === "business_system") { await bsTryLegacyCutover(env, request, row.client_id, "passkey-registered"); }
         } catch (e) { /* never blocks a registration */ }
         var session = await passkeyMintSession(env, username, row.person_id, request);
-        if (!session) { return passkeyFail("register"); }
+        if (!session || session.accessOff) { return passkeyFail("register"); }
         await env.DB.prepare("UPDATE login_people SET last_passkey_login_at = ? WHERE id = ?")
             .bind(nowIso, row.person_id).run();
         await loginActivityRecord(env, request, {
@@ -54602,6 +54850,22 @@ function pushDeviceKey(ua) {
     var os = (u.match(/OS (\d+[_.]\d+(?:[_.]\d+)?)/) || [])[1] || "";
     return plat + "|" + os.replace(/\./g, "_");
 }
+// The push addresses that must receive nothing now: every login and Google
+// email of a business that is off. Apex staff are never in it. A failed read
+// blocks nobody.
+async function pushBlockedAddresses(env) {
+    try {
+        var rows = (await env.DB.prepare(
+            "SELECT 'login:' || l.username AS a FROM client_access_off o JOIN client_logins l ON l.client_id = o.client_id " +
+            "UNION SELECT u.email AS a FROM client_access_off o JOIN users u ON u.client_id = o.client_id WHERE u.role = 'client'"
+        ).all()).results || [];
+        return new Set(rows.map(function(r) { return r.a; }));
+    } catch (e) {
+        console.log("access switch read failed");
+        return new Set();
+    }
+}
+
 async function pushToUsers(env, emails, payloadObj) {
     var q = emails && emails.length
         ? "SELECT * FROM push_subscriptions WHERE user_email IN (" +
@@ -54620,6 +54884,16 @@ async function pushToUsers(env, emails, payloadObj) {
     var toks = [];
     try { toks = (await astmt.all()).results || []; }
     catch (e) { toks = []; }
+
+    // Blocked users are removed from the ROWS just read, never from the list
+    // passed in: an empty list would mean everyone. One read per send.
+    if (subs.length || toks.length) {
+        var blocked = await pushBlockedAddresses(env);
+        if (blocked.size) {
+            subs = subs.filter(function(r) { return !blocked.has(r.user_email); });
+            toks = toks.filter(function(r) { return !blocked.has(r.user_email); });
+        }
+    }
 
     // Rank every row per user + device and keep the best.
     var cands = [];
@@ -54860,6 +55134,9 @@ async function reminderTextOptedOut(env, phoneE164) {
 // new meetingAt, so it can get its change notice and its new reminder.
 async function reminderTextSend(env, o) {
     if (!reminderTextsConfigured(env)) { return { sent: false, reason: "not_configured" }; }
+    // The access switch: nothing goes out for a business that is off.
+    var offSet = o.offSet || await clientAccessOffSet(env);
+    if (offSet.size && offSet.has(await reminderTextBusiness(env, o))) { return { sent: false, reason: "access_off" }; }
     var kind = o.kind || "reminder";
     var meetingAt = o.meetingAt || "";
     var already = await env.DB.prepare(
@@ -55075,7 +55352,7 @@ function reminderTextDecide(env, kind, f, nowMs, fromQueue) {
     return {
         action: "send",
         send: {
-            ref: f.ref, recipient: f.recipient, phone: to.e164, kind: kind, lang: f.lang,
+            ref: f.ref, recipient: f.recipient, clientId: f.client_id, phone: to.e164, kind: kind, lang: f.lang,
             meetingAt: f.date + " " + f.time,
             vars: { who: f.who, name: f.name, phone: hostPhone, date: apptRemDateMDY(f.date), time: apptRemFmt12(f.time) }
         }
@@ -55111,6 +55388,26 @@ async function reminderTextHold(env, kind, f, sendAfterMs, nowMs) {
     return { held: true, reason: "quiet_hours_held" };
 }
 
+// The business a text belongs to, from the database (never from its words).
+async function reminderTextBusiness(env, o) {
+    if (o.clientId) { return o.clientId; }
+    var rec = String(o.recipient || "");
+    if (rec.indexOf("client:") === 0) { return rec.slice(7); }
+    if (rec.indexOf("lead:") === 0) {
+        var lead = await env.DB.prepare("SELECT client_id FROM gm_leads WHERE id = ?").bind(rec.slice(5)).first();
+        return lead ? lead.client_id : null;
+    }
+    return null;
+}
+
+// The list of off businesses, read once for a whole batch when the caller
+// passes a box to keep it in.
+async function reminderTextOffSet(env, box) {
+    if (!box) { return clientAccessOffSet(env); }
+    if (!box.set) { box.set = await clientAccessOffSet(env); }
+    return box.set;
+}
+
 // The one entry point for every text. Never throws.
 //   kind: "reminder" | "confirmation" | "change" | "cancel"
 //   o: { nowMs, out, facts, fromQueue }
@@ -55127,12 +55424,19 @@ async function reminderTextDispatch(env, kind, ref, o) {
             reminderTextCount(o.out, d.reason, f);
             return { sent: false, reason: d.reason };
         }
+        // The access switch: an off business gets no text and nothing is held.
+        var offSet = await reminderTextOffSet(env, o.offBox);
+        if (offSet.has(f.client_id)) {
+            reminderTextCount(o.out, "access_off", f);
+            return { sent: false, reason: "access_off" };
+        }
         if (d.action === "queue") {
             if (o.fromQueue) { return { sent: false, retry: true, reason: "quiet_hours", sendAfterMs: d.sendAfterMs }; }
             var h = await reminderTextHold(env, kind, f, d.sendAfterMs, nowMs);
             if (o.out) { o.out.text_held = (o.out.text_held || 0) + 1; }
             return { sent: false, held: true, reason: h.reason };
         }
+        d.send.offSet = offSet;
         var r = await reminderTextSend(env, d.send);
         if (r.sent) {
             if (o.out) { o.out.texts_sent = (o.out.texts_sent || 0) + 1; }
@@ -55164,6 +55468,7 @@ async function reminderTextQueueTick(env, nowMs) {
             "SELECT id, kind, meeting_ref, payload FROM reminder_text_queue WHERE status = 'pending' AND send_after <= ? ORDER BY send_after LIMIT 25"
         ).bind(new Date(nowMs).toISOString()).all();
         var rows = due.results || [];
+        var offBox = {};
         for (var i = 0; i < rows.length; i++) {
             var row = rows[i];
             var claim = await env.DB.prepare("UPDATE reminder_text_queue SET status = 'sending' WHERE id = ? AND status = 'pending'").bind(row.id).run();
@@ -55181,7 +55486,7 @@ async function reminderTextQueueTick(env, nowMs) {
                     continue;
                 }
             }
-            var r = await reminderTextDispatch(env, row.kind, row.meeting_ref, { nowMs: nowMs, facts: facts, fromQueue: true, out: out });
+            var r = await reminderTextDispatch(env, row.kind, row.meeting_ref, { nowMs: nowMs, facts: facts, fromQueue: true, out: out, offBox: offBox });
             if (r.sent) {
                 await env.DB.prepare("UPDATE reminder_text_queue SET status = 'sent' WHERE id = ?").bind(row.id).run();
                 out.sent++;
@@ -55899,6 +56204,8 @@ async function apptRemSend(env, key, emails, payload, out) {
 //       { horizonHours: N } (dry only) lists everything eligible in the next N hours;
 //       { nowMs: epoch } overrides the clock (tests).
 async function runAppointmentReminders(env, opts) {
+    // The access switch list, read at most once for this run's texts.
+    var offBox = {};
     opts = opts || {};
     var dry = !!opts.dry;
     var nowMs = opts.nowMs || Date.now();
@@ -55939,7 +56246,7 @@ async function runAppointmentReminders(env, opts) {
                 // "agreed", which does not exist today). Every other rule
                 // (switches, quiet hours, host phone) lives in the dispatcher.
                 if (leadMin === 60 && s.client_id && sessionGetsTextReminder(s)) {
-                    await reminderTextDispatch(env, "reminder", s.id, { nowMs: nowMs, out: out });
+                    await reminderTextDispatch(env, "reminder", s.id, { nowMs: nowMs, out: out, offBox: offBox });
                 }
             }
 
@@ -55961,7 +56268,7 @@ async function runAppointmentReminders(env, opts) {
                 // A booking-link meeting (book.html -> gm_events with a
                 // lead_id) texts the customer ONLY with a recorded "agreed".
                 if (leadMin === 60 && e.lead_id && reminderTextConsentAllows(e.sms_consent_status)) {
-                    await reminderTextDispatch(env, "reminder", "ge:" + e.id, { nowMs: nowMs, out: out });
+                    await reminderTextDispatch(env, "reminder", "ge:" + e.id, { nowMs: nowMs, out: out, offBox: offBox });
                 }
             }
         }
@@ -59973,9 +60280,25 @@ async function bkCancel(env, ctx) {
 // The token or slug is the only credential. Rate limited here; no-store and
 // noindex come from PUBLIC_DOC_PATH_RE.
 
+// The business behind a booking address, without loading the booking.
+async function bkClientIdFor(env, kind, key) {
+    var row = kind === "lead"
+        ? await env.DB.prepare("SELECT client_id FROM gm_booking_requests WHERE token = ?").bind(key).first()
+        : await env.DB.prepare("SELECT client_id FROM gm_booking_settings WHERE public_slug = ?").bind(key).first();
+    return row ? row.client_id : null;
+}
+
 async function handlePublicBooking(kind, key, action, request, env) {
     try {
         var method = request.method;
+        // A business that is off: the page says not available and nothing from
+        // a try is read further or saved (the limit here writes nothing).
+        if (await clientAccessIsOff(env, await bkClientIdFor(env, kind, key))) {
+            if (publicReadRateLimited(request, "bookingoff", key, 40, 30)) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+            if (method === "GET" && !action) { return jsonOk({ active: false, unavailable: true, kind: kind === "lead" ? "lead" : "general", business: {}, questions: [] }); }
+            if (method !== "POST" || !action) { return jsonErr("Not found", 404); }
+            return jsonErr2("Indispon\u00edvel no momento.", "Not available right now.", 403, { unavailable: true });
+        }
         if (method === "GET" && !action) {
             if (publicReadRateLimited(request, "booking", key, 40, 30)) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
             var ctx = await bkResolve(env, kind, key);
@@ -65598,6 +65921,8 @@ async function handleFetch(request, env, ctx) {
         if (path === "/api/me/language"                && method === "PUT")  { return handlePutMeLanguage(request, env); }
         if (path === "/api/me/adult-confirm"           && method === "POST") { return handlePostMeAdultConfirm(request, env); }
         if (path === "/api/me/deletion-request"        && method === "POST") { return handlePostMeDeletionRequest(request, env); }
+        var accessSwitchMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/access-switch$/);
+        if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
         if (path === "/api/gm/sms-usage"                && method === "GET")  { return handleGetSmsUsage(request, env); }
         if (path === "/api/gm/dormant-logins"           && method === "GET")  { return handleGetGmDormantLogins(request, env); }
         if (path === "/api/me/outstanding-invoices"     && method === "GET")  { return handleGetMeOutstandingInvoices(request, env); }

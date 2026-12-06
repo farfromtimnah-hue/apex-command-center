@@ -25,7 +25,7 @@ const FNS = [
   "loginRoleRuleHit", "loginRoleDenied", "enforceClientRoleGate", "enforceClientRoleGateChecks",
   "clientRequestAllowed", "sellerRequestAllowed",
   "sessionSellerName", "isAdminRole", "gmStr", "sha256Hex", "generateClientToken", "handlePostClientLogin",
-  "verifyPassword", "hashPassword", "pbkdf2Hash", "bytesToB64", "b64ToBytes", "authenticateClientToken",
+  "verifyPassword", "hashPassword", "pbkdf2Hash", "bytesToB64", "b64ToBytes", "authenticateClientToken", "clientAccessState", "clientAccessIsOff",
   // Login completion build (Changes A-K): device limit / labels, WhatsApp
   // channel, the audit log and its auto-recorders, seats, country anomaly,
   // "my devices", device-event / loss review, legacy cutover, source tag.

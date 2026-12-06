@@ -82,6 +82,10 @@ new_sqlite_classes = ["ClaudeBudget"]
 
 [vars]
 FIREBASE_PROJECT_ID          = "apex-command-center-4b038"
+# Run B phase 11: where a consulting business that staff turned off is sent
+# after signing in on the web. The address is written HERE ONLY: change this
+# line to move the page.
+BS_LANDING_URL               = "https://apex.resonateai.online/start.html"
 # Task 1.5: Twilio. GitHub's push protection blocks a Twilio Account/API-key
 # SID committed in plaintext even though they are identifiers, not
 # passwords -- so TWILIO_ACCOUNT_SID and TWILIO_API_KEY_SID are Worker

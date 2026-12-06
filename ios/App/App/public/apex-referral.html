@@ -362,6 +362,12 @@
           return res.json();
         })
         .then(function(d) {
+          // Business System partner links open the new website, which sends the
+          // lead to this same link. Consulting links keep this form.
+          if (d.show_company_fields) {
+            window.location.replace("/join/pt/?ref=" + encodeURIComponent(slug) + "&lang=pt");
+            return;
+          }
           document.getElementById("introLine").innerHTML =
             (d.partner_name ? escHtml(d.partner_name) + " indicou você. " : "") +
             "Deixe seus dados e a equipe entra em contato.";

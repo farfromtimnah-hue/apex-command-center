@@ -1,0 +1,260 @@
+/* Plain JavaScript, no libraries, nothing sent anywhere. Without this file every page still reads and every price shows.
+   The scroll handler only reads a few positions and changes opacity. It does no other work. */
+(function () {
+  var root = document.documentElement;
+  var top = document.querySelector('.top');
+  var story = document.querySelector('.story');
+  var calmQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var wideQuery = window.matchMedia('(min-width: 861px)');
+  root.className = 'js';
+  var waiting = false;
+
+  function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
+  function smooth(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
+  function head() {
+    if (!top) { return; }
+    var tall = top.offsetHeight;
+    root.style.setProperty('--head', tall + 'px');
+    top.classList.toggle('tall', tall > window.innerHeight * 0.2);
+  }
+
+  /* ---- the story: the phone stays beside the words and changes with them ---- */
+  var steps = story ? [].slice.call(story.querySelectorAll('.step')) : [];
+  var layers = story ? [].slice.call(story.querySelectorAll('.layer')) : [];
+  var counts = story ? story.getAttribute('data-counts').split(',').map(Number) : [];
+  var starts = [], seen = [], current = -1;
+  (function plan() {
+    var k = 0;
+    for (var i = 0; i < counts.length; i++) {
+      for (var m = 0; m < counts[i]; m++) {
+        starts[k] = (m === 0) ? (i === 0 ? -1 : i - 0.07) : i + m / counts[i] - 0.07;
+        seen[k++] = -1;
+      }
+    }
+  })();
+
+  function liveOn() {
+    if (!story) { return false; }
+    var on = wideQuery.matches && !calmQuery.matches;
+    story.classList.toggle('live', on);
+    return on;
+  }
+
+  function updateStory() {
+    var vh = window.innerHeight, c = vh * 0.5, s = 0, i, r;
+    var first = steps[0].getBoundingClientRect();
+    if (first.top <= c) {
+      s = steps.length;
+      for (i = 0; i < steps.length; i++) {
+        r = steps[i].getBoundingClientRect();
+        if (r.top <= c && r.bottom > c) { s = i + (c - r.top) / r.height; break; }
+      }
+    }
+    var now = clamp(Math.floor(s), 0, steps.length - 1);
+    if (now !== current) {
+      current = now;
+      for (i = 0; i < steps.length; i++) { steps[i].classList.toggle('on', i === now); }
+    }
+    for (i = 1; i < layers.length; i++) {
+      var f = Math.round(smooth((s - starts[i]) / 0.14) * 100) / 100;
+      if (f !== seen[i]) { seen[i] = f; layers[i].style.opacity = f; }
+    }
+  }
+
+  /* ---- reveal as words come into view: only the ones still waiting are measured ---- */
+  var rises = [].slice.call(document.querySelectorAll('.rise'));
+
+  function update() {
+    waiting = false;
+    var vh = window.innerHeight, sy = window.pageYOffset;
+    if (top) { top.classList.toggle('scrolled', sy > 16); }
+    if (story && story.classList.contains('live')) { updateStory(); }
+    for (var n = rises.length - 1; n >= 0; n--) {
+      if (calmQuery.matches || rises[n].getBoundingClientRect().top < vh * 0.92) {
+        rises[n].classList.add('in');
+        rises.splice(n, 1);
+      }
+    }
+  }
+  function ask() { if (!waiting) { waiting = true; window.requestAnimationFrame(update); } }
+
+  function setup() { head(); liveOn(); current = -1; ask(); }
+  window.addEventListener('scroll', ask, { passive: true });
+  window.addEventListener('resize', setup);
+  if (wideQuery.addEventListener) { wideQuery.addEventListener('change', setup); calmQuery.addEventListener('change', setup); }
+  setup();
+
+  /* ---- decode every picture ahead of time, one at a time, so none stalls the scroll ---- */
+  function warm() {
+    var imgs = [].slice.call(document.querySelectorAll('img'));
+    (function next() {
+      var im = imgs.shift();
+      if (!im) { return; }
+      var go = im.decode ? im.decode() : Promise.resolve();
+      go.then(function () { window.setTimeout(next, 30); }, function () { next(); });
+    })();
+  }
+  window.addEventListener('load', function () { head(); window.setTimeout(warm, 200); });
+
+  /* ---- words the script writes, in both languages ---- */
+  var PT = document.documentElement.lang.toLowerCase().indexOf('pt') === 0;
+  var S = PT ? {
+    q: function (n, m) { return 'Pergunta ' + n + ' de ' + m; }, last: 'Último passo', cont: 'Continuar',
+    told: function (w, t, f) { return 'Você nos contou: ' + w + '. Equipe: ' + t + '. O que mais toma o seu tempo: ' + f + '.'; },
+    eName: 'Diga o seu nome, por favor.', ePhone: 'Digite um telefone para ligarmos, com pelo menos 7 números.',
+    eBiz: 'Diga o nome do seu negócio, por favor.', eMail: 'Esse e-mail não parece certo. Você também pode deixar vazio.',
+    saving: 'Guardando a sua vaga', join: 'Entrar na lista de espera',
+    eAll: 'Não conseguimos guardar a sua vaga agora. Nada foi perdido nesta página. Tente de novo em instantes.',
+    done: function (n) { return 'Tudo certo, ' + n + '. A sua vaga está guardada.'; },
+    nota: function (w, t, f) { return 'Veio da lista de espera do site Apex (página em português).\nTipo de serviço: ' + w + '\nTamanho da equipe: ' + t + '\nO que mais toma o tempo: ' + f; },
+    forKind: 'Para ', title: 'Este é o Apex que combina com o seu serviço.',
+    lead: function (k, t) { return 'Você nos contou: ' + k + ', ' + t + '.'; },
+    tell: { 1: 'só você', 5: 'uma equipe de 2 a 5 pessoas', 10: 'uma equipe de 6 a 10 pessoas', 11: 'uma equipe de mais de 10 pessoas' }, yourTeam: 'a sua equipe',
+    size: function (cap) { return 'A sua equipe é maior do que as ' + cap + ' pessoas que este plano inclui. O preço para equipes maiores ainda não foi definido.'; }
+  } : {
+    q: function (n, m) { return 'Question ' + n + ' of ' + m; }, last: 'Last step', cont: 'Continue',
+    told: function (w, t, f) { return 'You told us: ' + w + '. Team: ' + t + '. Most of your time goes to: ' + f + '.'; },
+    eName: 'Please tell us your name.', ePhone: 'Please enter a phone number we can call, with at least 7 digits.',
+    eBiz: 'Please tell us your business name.', eMail: 'That email does not look right. You can also leave it empty.',
+    saving: 'Saving your place', join: 'Join the waitlist',
+    eAll: 'We could not save your place just now. Nothing was lost on this page. Please try again in a moment.',
+    done: function (n) { return 'Thank you, ' + n + '. Your place is saved.'; },
+    nota: function (w, t, f) { return 'Came from the Apex website waitlist (English page).\nKind of work: ' + w + '\nTeam size: ' + t + '\nWhat takes most of their time: ' + f; },
+    forKind: 'For ', title: 'Here is the Apex that fits your work.',
+    lead: function (k, t) { return 'You told us: ' + k + ', ' + t + '.'; },
+    tell: { 1: 'just you', 5: 'a team of 2 to 5', 10: 'a team of 6 to 10', 11: 'a team of more than 10' }, yourTeam: 'your team',
+    size: function (cap) { return 'Your team is bigger than the ' + cap + ' people this plan includes. The price for bigger teams is not set yet.'; }
+  };
+
+  /* ---- the guided start: one question at a time ---- */
+  var form = document.getElementById('startForm');
+  if (form) {
+    var qs = [].slice.call(form.querySelectorAll('.q'));
+    var count = document.getElementById('count');
+    var back = document.getElementById('back');
+    var go = document.getElementById('go');
+    var api = form.getAttribute('data-api');
+    var defaultSlug = form.getAttribute('data-slug');
+    var radios = api ? 3 : qs.length;
+    var at = 0, byPointer = false, sending = false, openedAt = Date.now();
+    if (api) { form.noValidate = true; }
+    form.addEventListener('pointerdown', function () { byPointer = true; });
+    form.addEventListener('keydown', function () { byPointer = false; });
+    var show = function (n) {
+      at = n;
+      qs.forEach(function (q, k) { q.classList.toggle('here', k === n); });
+      count.textContent = n < radios ? S.q(n + 1, radios) : S.last;
+      back.hidden = n === 0;
+      if (api) { go.style.display = n === qs.length - 1 ? 'inline-flex' : 'none'; }
+      next.style.display = n < radios ? '' : 'none';
+      window.scrollTo(0, 0);
+    };
+    var checked = function (name) { return form.querySelector('input[name="' + name + '"]:checked'); };
+    var labelOf = function (el) { var l = el ? form.querySelector('label[for="' + el.id + '"]') : null; return l ? l.textContent.trim() : ''; };
+    var told = function () {
+      var w = checked('work'), t = checked('team'), f = checked('focus');
+      var box = document.getElementById('told');
+      if (box && w && t && f) { box.textContent = S.told(labelOf(w).toLowerCase(), labelOf(t).toLowerCase(), labelOf(f).toLowerCase()); }
+    };
+    var forward = function () {
+      if (at >= radios) { return; }
+      if (!qs[at].querySelector('input:checked')) { return; }
+      if (at < qs.length - 1) { if (at === radios - 1) { told(); } show(at + 1); } else { form.submit(); }
+    };
+    form.addEventListener('change', function (e) {
+      if (byPointer && e.target.type === 'radio') { window.setTimeout(forward, 220); }
+    });
+    var fail = function (id, text) { var e = document.getElementById(id); if (e) { e.textContent = text; } };
+    var clear = function () { [].forEach.call(form.querySelectorAll('.err'), function (e) { e.textContent = ''; }); [].forEach.call(form.querySelectorAll('.fld input'), function (i) { i.removeAttribute('aria-invalid'); }); };
+    var valid = function () {
+      clear();
+      var ok = true, v = function (id) { return document.getElementById(id).value.trim(); };
+      var mark = function (id, eid, text) { fail(eid, text); document.getElementById(id).setAttribute('aria-invalid', 'true'); if (ok) { document.getElementById(id).focus(); } ok = false; };
+      if (!v('f-name')) { mark('f-name', 'e-name', S.eName); }
+      if (!/^[0-9+()\-.\s]{7,60}$/.test(v('f-phone'))) { mark('f-phone', 'e-phone', S.ePhone); }
+      if (!v('f-biz')) { mark('f-biz', 'e-biz', S.eBiz); }
+      if (v('f-mail') && !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(v('f-mail'))) { mark('f-mail', 'e-mail', S.eMail); }
+      return ok;
+    };
+    /* Field names are the partner intake's own. The trade goes to setor; everything else is readable lines in nota. */
+    var payload = function () {
+      var w = checked('work'), tm = checked('team'), f = checked('focus');
+      var mail = document.getElementById('f-mail').value.trim();
+      return {
+        nome: document.getElementById('f-name').value.trim(),
+        telefone: document.getElementById('f-phone').value.trim(),
+        email: mail || null,
+        empresa: document.getElementById('f-biz').value.trim(),
+        setor: labelOf(w),
+        nota: S.nota(labelOf(w), labelOf(tm), labelOf(f)),
+        website: document.getElementById('f-web').value,
+        elapsed_ms: Date.now() - openedAt
+      };
+    };
+    var finish = function (name) {
+      form.hidden = true;
+      var d = document.getElementById('done');
+      var n = document.getElementById('startNote'); if (n) { n.hidden = true; }
+      count.hidden = true;
+      document.getElementById('done-h').textContent = S.done(name.split(/\s+/)[0]);
+      d.hidden = false; d.focus(); window.scrollTo(0, 0);
+    };
+    /* Whoever sent the visitor gets the credit. A slug the Worker does not know (404) falls back to the default link, so no lead is lost. */
+    var refSlug = function () {
+      var r = null;
+      try { r = window.sessionStorage.getItem('apexRef'); } catch (e) {}
+      return r && /^[a-z2-7]{10,40}$/.test(r) ? r : defaultSlug;
+    };
+    var post = function (slug, body) {
+      return window.fetch(api + slug, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    };
+    form.addEventListener('submit', function (e) {
+      if (!api) { e.preventDefault(); forward(); return; }
+      e.preventDefault();
+      if (at < qs.length - 1) { forward(); return; }
+      if (sending || !valid()) { return; }
+      sending = true; go.disabled = true; go.textContent = S.saving;
+      fail('e-all', '');
+      var body = payload(), slug = refSlug();
+      post(slug, body)
+        .then(function (r) { return (r.status === 404 && slug !== defaultSlug) ? post(defaultSlug, body) : r; })
+        .then(function (r) { if (!r.ok) { throw new Error('status ' + r.status); } return r.json(); })
+        .then(function () { finish(body.nome); })
+        .catch(function () {
+          sending = false; go.disabled = false; go.textContent = S.join;
+          fail('e-all', S.eAll);
+        });
+    });
+    back.addEventListener('click', function () { if (at > 0) { show(at - 1); } });
+    var next = document.createElement('button');
+    next.type = 'button'; next.className = 'btn'; next.textContent = S.cont;
+    next.addEventListener('click', function () { if (at < radios) { forward(); } });
+    form.querySelector('.actions').insertBefore(next, back);
+    show(0);
+  }
+
+  /* ---- the price page: show the one plan that fits the answers ---- */
+  var result = document.getElementById('result');
+  if (result) {
+    var kinds = JSON.parse(result.getAttribute('data-kinds'));
+    var match = JSON.parse(result.getAttribute('data-match'));
+    var q = new URLSearchParams(window.location.search);
+    var kind = kinds[q.get('work')];
+    if (kind) {
+      var team = parseInt(q.get('team'), 10) || 1, plan = kind[1];
+      var card = result.querySelector('.plan[data-plan="' + plan + '"]');
+      document.getElementById('r-eyebrow').textContent = S.forKind + kind[0].toLowerCase();
+      document.getElementById('r-title').textContent = S.title;
+      document.getElementById('r-lead').textContent = S.lead(kind[0].toLowerCase(), S.tell[team] || S.yourTeam);
+      document.getElementById('r-ask').hidden = true;
+      document.getElementById('r-after').hidden = false;
+      var m = card.querySelector('[data-match]');
+      if (match[q.get('focus')]) { m.textContent = match[q.get('focus')]; }
+      var size = card.querySelector('[data-size]');
+      var cap = plan === 'cleaning' ? 10 : (plan === 'construction' ? 5 : 0);
+      if (cap && team > cap) { size.textContent = S.size(cap); size.hidden = false; }
+      if (plan === 'cleaning') { document.getElementById('cycle').hidden = false; }
+      card.classList.add('show');
+    }
+  }
+})();

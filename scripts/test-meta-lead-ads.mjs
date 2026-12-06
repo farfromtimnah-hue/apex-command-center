@@ -606,6 +606,25 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   ok(other.status === 200 && w.d.q("SELECT connections_removed FROM gm_meta_deletions WHERE code = ?", other.data.confirmation_code)[0].connections_removed === 0, "a Meta user who never connected still gets a code (nothing to remove)");
 }
 
+// ── clearing the raw copies fails: a retry still clears them
+{
+  const w = world();
+  await connectAndSave(w);
+  w.meta.leads["3201"] = leadAnswer(3201);
+  await w.F.handlePostMetaWebhook(hook(event(3201, 111)), w.env);
+  const b64u = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const p = b64u(JSON.stringify({ algorithm: "HMAC-SHA256", user_id: "777001" }));
+  const request = () => post("/api/meta/data-deletion", "signed_request=" + encodeURIComponent(b64u(createHmac("sha256", SECRET).update(p).digest()) + "." + p), "application/x-www-form-urlencoded");
+  const raw = () => w.d.q("SELECT raw_event, raw_lead FROM gm_meta_events WHERE leadgen_id = '3201'")[0];
+  w.d.raw.exec("CREATE TRIGGER stop_clear BEFORE UPDATE OF raw_lead ON gm_meta_events BEGIN SELECT RAISE(ABORT, 'database busy'); END");
+  const failed = await read(await w.F.handlePostMetaDataDeletion(request(), w.env));
+  ok(failed.status === 500 && raw().raw_lead !== null, "clearing fails: Meta is told it did not work (" + failed.status + ")");
+  w.d.raw.exec("DROP TRIGGER stop_clear");
+  const again = await read(await w.F.handlePostMetaDataDeletion(request(), w.env));
+  ok(again.status === 200 && raw().raw_event === null && raw().raw_lead === null, "the retry clears the raw copies (" + again.status + ")");
+  ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && w.d.q("SELECT connections_removed FROM gm_meta_deletions WHERE code = ?", again.data.confirmation_code)[0].connections_removed === 1, "and removes the connection, which is counted");
+}
+
 // ── an owner's ordinary disconnect keeps the raw copies
 {
   const w = world();

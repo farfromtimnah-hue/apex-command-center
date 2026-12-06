@@ -41030,8 +41030,10 @@ async function handlePostMetaDataDeletion(request, env) {
         for (var i = 0; i < rows.length; i++) {
             // The page ids are read first: removing the connection deletes them.
             var pages = (await env.DB.prepare("SELECT page_id FROM gm_meta_pages WHERE client_id = ?").bind(rows[i].client_id).all()).results || [];
-            await metaRemoveConnection(env, rows[i].client_id);
+            // Cleared BEFORE the connection goes: if clearing fails, the
+            // connection is still there for Meta's retry to find.
             await metaClearRawCopies(env, rows[i].client_id, pages);
+            await metaRemoveConnection(env, rows[i].client_id);
         }
         if (!rows.length) { console.log("meta deletion request: no stored connection matched"); }
         var code = gmEstNewToken().slice(0, 32);

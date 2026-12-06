@@ -70,6 +70,7 @@ load(slice(worker, "async function handleGetLeadStages(", "// ------------------
 load(slice(worker, "function localDateStrForTZ() {", "\n// Minimal Google Calendar API call"));
 load(slice(worker, "async function handlePatchClient(id, request, env) {", "// ---------------------------------------------------------------------------\n// Route: GET /api/clients/:id/digital-presence"));
 load(slice(worker, "async function clientSetSwitchOff(", "// Writes the plan and its audit stamp"));
+load(slice(worker, "async function sellerCostsStartHidden(", "// ---------------------------------------------------------------------------\n// Auth middleware"));
 load(slice(worker, "function gmStr(v, max)", "function gmFinanceTipo("));
 load(slice(worker, "function gmReferralSlugValid(slug)", "async function gmPartnerBySlug("));
 load(slice(worker, "function gmReferralSlug()", "async function handleGetGmPartners("));

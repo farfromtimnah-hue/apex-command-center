@@ -300,7 +300,7 @@ for (const [lang, text, label] of [["pt", PT_TEXT, "Atualizar"], ["en", EN_TEXT,
 
 // ───────────────────────────── the wizard draft (real gm.js code) ─────────────────────────────
 const GM_FNS = ["gmSheetCloseNow", "gmEstWizNewState", "gmEstWizFromDetail", "gmEstWizStart", "gmEstEditOpen", "gmEstWizApplyDefaultTerms", "gmEstWizPreselectService",
-  "gmEstWizRender", "gmEstWizGo", "gmEstWizSet", "gmEstWizNext", "gmEstWizValidate", "gmEstWizPayload", "gmEstCalcPayload", "gmEstCalcNum", "gmEstCalcFromServer", "gmEstWizSave",
+  "gmCostsHidden", "gmCostBody", "gmSellerSeesCosts", "gmNoMoneyRows", "gmEstWizRender", "gmEstWizGo", "gmEstWizSet", "gmEstWizNext", "gmEstWizValidate", "gmEstWizPayload", "gmEstCalcPayload", "gmEstCalcNum", "gmEstCalcFromServer", "gmEstWizSave",
   "gmEstDraftKey", "gmEstDraftRemove", "gmEstDraftRead", "gmEstDraftWrite", "gmEstDraftCancelTimer", "gmEstDraftTouch", "gmEstDraftFlush",
   "gmEstWizEnded", "gmEstDraftOffer", "gmEstDraftTime", "gmEstDraftCardHtml", "gmEstDraftContinue", "gmEstDraftStartOver"];
 const GM_VARS = ["gmEstDraftTimer", "gmEstDraftDirty", "gmEstDraftSeen", "gmEstDraftDone", "GM_EST_WIZ_TITLES", "GM_EST_DRAFT_PREFIX", "GM_EST_DRAFT_MAX_AGE_MS", "GM_EST_DRAFT_DEBOUNCE_MS"];

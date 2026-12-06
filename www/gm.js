@@ -31,6 +31,19 @@ function gmT(pt, en) { return isEn() ? en : pt; }
 // A salesperson session. PRESENTATION ONLY -- every restriction it drives is
 // enforced again server-side (sellerRequestAllowed + row-level scoping).
 function gmIsSeller() { return window.PORTAL_IS_SELLER === true; }
+// Run B phase 12: the business's own answer to "can salespeople see costs and
+// margins". "no": the server sends no cost figure, so no place for one is drawn
+// (never a false $0 or 100%). "yes": they see them on their own work and on the
+// price list. Not chosen: each screen behaves as it did before.
+function gmCostsHidden() { return gmIsSeller() && window.PORTAL_SELLER_COSTS === "no"; }
+function gmSellerSeesCosts() { return gmIsSeller() && window.PORTAL_SELLER_COSTS === "yes"; }
+// A salesperson on a screen that never showed them the money rows.
+function gmNoMoneyRows() { return gmIsSeller() && !gmSellerSeesCosts(); }
+// A cost key is not sent at all when it is hidden: the server refuses a value.
+function gmCostBody(body) {
+  if (gmCostsHidden()) { delete body.material_cost_cents; delete body.labor_cost_cents; delete body.other_cost_cents; }
+  return body;
+}
 function gmSellerDisplayName() { return gmIsSeller() ? (window.PORTAL_SELLER_NAME || "") : ""; }
 
 function gmApi(path, opts) {
@@ -3500,15 +3513,16 @@ function gmRenderLeadSheet() {
   // they need the cost side to price at a margin the company can live with.
   // Row-level scope is server-side (gmSellerLeadGuard + the vendedor filter
   // in handleGetGmLeads) — never hidden rows.
-  body += gmSheetSection(gmT("Valores", "Costs"),
-    gmSheetRowHtml("tag", gmT("Material ($)", "Materials ($)"),
+  var noCosts = gmCostsHidden();
+  body += gmSheetSection(noCosts ? gmT("Comissão", "Commission") : gmT("Valores", "Costs"),
+    (noCosts ? "" : gmSheetRowHtml("tag", gmT("Material ($)", "Materials ($)"),
       val("material"), edit("material")) +
     gmSheetRowHtml("users", gmT("Mão de obra ($)", "Labor ($)"),
       val("mao_de_obra"), edit("mao_de_obra")) +
     gmSheetRowHtml("tag", gmT("Outros ($)", "Other ($)"),
       val("outros"), edit("outros")) +
     gmSheetRowHtml("tag", gmT("Custo administrativo ($)", "Administrative cost ($)"),
-      val("custo_administrativo"), edit("custo_administrativo")) +
+      val("custo_administrativo"), edit("custo_administrativo"))) +
     // Dollars in, rate read back down in Resultado — same direction Rafa
     // asked for on the project screen.
     gmSheetRowHtml("users", gmT("Comissão vendedor ($)", "Sales commission ($)"),
@@ -3527,8 +3541,8 @@ function gmRenderLeadSheet() {
     // box to TAX?". An ordinary cost like the rest -- it comes off the top
     // before lucro, so margem_pct and alvo_ok account for it with no further
     // edit, and the target-margin warning starts including tax automatically.
-    gmSheetRowHtml("tag", gmT("Imposto ($)", "Tax ($)"),
-      val("imposto"), edit("imposto")));
+    (noCosts ? "" : gmSheetRowHtml("tag", gmT("Imposto ($)", "Tax ($)"),
+      val("imposto"), edit("imposto"))));
 
   // ── Resultado — derived, never typed ──────────────────────────────────
   // Identical presentation and identical maths to the project sheet: the
@@ -3567,14 +3581,14 @@ function gmRenderLeadSheet() {
     : gmT("defina o Valor do orçamento ($) primeiro", "set the Estimate value ($) first");
 
   body += gmSheetSection(gmT("Resultado", "Result"),
-    gmSheetRowHtml("dollar", gmT("Custo total", "Total cost"),
-      escHtml(fmtNum(lead.custo_total, "currency"))) +
+    (noCosts ? "" : gmSheetRowHtml("dollar", gmT("Custo total", "Total cost"),
+      escHtml(fmtNum(lead.custo_total, "currency")))) +
     gmSheetRowHtml("users", gmT("Comissão (%)", "Commission (%)"),
       leadComissaoHtml, leadComissaoEditable ? "gmEditLeadComissaoPct()" : null,
       null, leadComissaoSub) +
-    gmSheetRowHtml("dollar", gmT("Lucro", "Profit"),
+    (noCosts ? "" : gmSheetRowHtml("dollar", gmT("Lucro", "Profit"),
       (lead.lucro === null || lead.lucro === undefined) ? "" : escHtml(fmtNum(lead.lucro, "currency"))) +
-    gmSheetRowHtml("compass", gmT("Margem", "Margin"), leadMarginHtml, null, null, leadMarginSub),
+    gmSheetRowHtml("compass", gmT("Margem", "Margin"), leadMarginHtml, null, null, leadMarginSub)),
     gmT("calculado automaticamente", "calculated automatically"));
 
   // ── Contact activity — derived, never typed ───────────────────────────
@@ -4223,6 +4237,8 @@ function gmLeadComputed(row) {
   var comissaoPct = (row.comissao !== null && row.comissao !== undefined &&
                      row.valor && row.valor > 0)
     ? Math.round((row.comissao / row.valor) * 1000) / 10 : null;
+  // Without the costs there is nothing to compute: only their commission rate.
+  if (gmCostsHidden()) { row.comissao_pct = comissaoPct; return row; }
   row.custo_total  = custoTotal;
   row.lucro        = lucro;
   row.margem_pct   = margemPct;
@@ -5733,15 +5749,16 @@ function gmJobsSummaryHtml(shown) {
     '<div class="gm-metric"><div class="gm-metric-name">' + gmT("Projeto médio ($)", "Average job ($)") + '</div>' +
     '<div class="gm-metric-value">' + money(s.valor) + '</div>' +
     '<div class="gm-metric-sub">' + basis(s.valor) + '</div></div>' +
+    (gmCostsHidden() ? "" :
     '<div class="gm-metric"><div class="gm-metric-name">' + gmT("Material médio ($)", "Average materials ($)") + '</div>' +
     '<div class="gm-metric-value">' + money(s.material) + '</div>' +
     '<div class="gm-metric-sub">' + basis(s.material) + '</div></div>' +
     '<div class="gm-metric"><div class="gm-metric-name">' + gmT("Mão de obra média ($)", "Average labor ($)") + '</div>' +
     '<div class="gm-metric-value">' + money(s.mao_de_obra) + '</div>' +
-    '<div class="gm-metric-sub">' + basis(s.mao_de_obra) + '</div></div>' +
+    '<div class="gm-metric-sub">' + basis(s.mao_de_obra) + '</div></div>') +
     // Margin and profit are the owner's numbers (C13): a seller's rows carry
     // no costs, so the tiles would read as false zeros.
-    (gmIsSeller() ? "" :
+    (gmNoMoneyRows() ? "" :
     '<div class="gm-metric"><div class="gm-metric-name">' + gmT("Margem", "Margin") + '</div>' +
     '<div class="gm-metric-value">' + (s.margem_pct === null ? "--" : fmtNum(s.margem_pct, "percent")) + '</div>' +
     '<div class="gm-metric-sub">' + gmT("lucro ÷ receita no período", "profit ÷ revenue for the period") + '</div></div>' +
@@ -5811,7 +5828,7 @@ function gmRenderJobs() {
       // "below target" branch and must not show a green check either: the
       // margin is real, the verdict is simply unknown.
       var margemHtml = "";
-      if (j.margem_pct !== null) {
+      if (j.margem_pct !== null && j.margem_pct !== undefined) {
         if (j.alvo_ok === null) {
           margemHtml = '<span class="muted">' + fmtNum(j.margem_pct, "percent") + " " +
             gmT("(sem alvo definido)", "(no target set)") + '</span>';
@@ -5985,6 +6002,8 @@ function gmRenderPricing() {
   // trimmed every row to item / category / kind / unit / price /
   // description, so there is no cost or margin to render and no editor.
   var ro = gmIsSeller() || !!(gmPricingData && gmPricingData.read_only);
+  // A salesperson the business lets see costs reads them, still read only.
+  var costs = !ro || gmSellerSeesCosts();
 
   // "Needs info" filter (D8): items imported without category, unit or
   // customer description. A badge, never a block.
@@ -6012,14 +6031,14 @@ function gmRenderPricing() {
         (!ro && it.abc_item_number ? ' <span class="gm-pill gm-muted">ABC</span>' : "") + '</span>' +
         '<div class="gm-lead-sub">' +
         [it.category || null, it.kind === "addon" ? kindWord : null, it.unit,
-         (!ro && it.cost_total !== null && it.cost_total !== undefined) ? gmT("custo ", "cost ") + gmMoney(Math.round(it.cost_total * 100)) : null,
+         (costs && it.cost_total !== null && it.cost_total !== undefined) ? gmT("custo ", "cost ") + gmMoney(Math.round(it.cost_total * 100)) : null,
          it.price !== null && it.price !== undefined ? gmT("venda ", "price ") + gmMoney(Math.round(it.price * 100)) : null]
           .filter(function(x) { return !!x; }).map(escHtml).join(" · ") + '</div>' +
-        (lineSummary && !ro ? '<div class="gm-lead-sub">' + escHtml(lineSummary) + '</div>' : "") +
+        (lineSummary && costs ? '<div class="gm-lead-sub">' + escHtml(lineSummary) + '</div>' : "") +
         (!ro && it.abc_item_number && gmAbcLiveLabelHtml(it) ? '<div class="gm-lead-sub">' + gmAbcLiveLabelHtml(it) + '</div>' : "") +
         (!ro ? gmBrPlLinesHtml(it) : "") +
         '</span>' +
-        (ro ? '<span class="gm-lead-side">' +
+        (!costs ? '<span class="gm-lead-side">' +
                 (it.price !== null && it.price !== undefined ? gmMoney(Math.round(it.price * 100)) : '<span class="muted">—</span>') +
                 '<div class="gm-lead-sub">' + gmT("preço", "price") + '</div></span>'
             : '<span class="gm-lead-side">' + gmPricingMarginHtml(it.margin, it.margin_pct) +
@@ -6049,7 +6068,12 @@ function gmRenderPricingReadOnlySheet(it) {
     gmSheetRowHtml("tag", gmT("Tipo", "Type"), escHtml(GmLabels.pricingKindLabel(it.kind || "product", isEn()))) +
     gmSheetRowHtml("tag", gmT("Unidade", "Unit"), escHtml(it.unit || "")) +
     gmSheetRowHtml("dollar", gmT("Preço de venda ($)", "Sale price ($)"),
-      it.price === null || it.price === undefined ? "" : escHtml(fmtNum(it.price, "currency"))));
+      it.price === null || it.price === undefined ? "" : escHtml(fmtNum(it.price, "currency"))) +
+    (gmSellerSeesCosts() && it.cost_total !== null && it.cost_total !== undefined
+      ? gmSheetRowHtml("tag", gmT("Custo", "Cost"), escHtml(fmtNum(it.cost_total, "currency")) +
+          ((it.cost_breakdown || []).length ? ' <span class="muted">(' + escHtml(it.cost_breakdown.map(function(l) { return (l.label || "") + " " + (l.amount === null || l.amount === undefined ? "" : gmMoney(Math.round(l.amount * 100))); }).join(" · ")) + ')</span>' : "")) +
+        gmSheetRowHtml("compass", gmT("Margem", "Margin"), gmPricingMarginHtml(it.margin, it.margin_pct))
+      : ""));
   body += gmSheetSection(gmT("Descrição para o cliente", "Customer description"),
     '<div class="gm-sheet-row" style="cursor:default;"><span class="gm-sheet-row-body"><span class="gm-sheet-row-value' +
     (it.description ? "" : " gm-empty") + '" style="white-space:pre-wrap;">' +
@@ -11961,8 +11985,8 @@ function gmCOWizardSave() {
   if (!w.items.length) { say(gmT("Adicione ao menos uma linha.", "Add at least one line.")); return; }
   for (var i = 0; i < w.items.length; i++) { if (!String(w.items[i].item_name || "").trim()) { say(gmT("Toda linha precisa de um nome.", "Every line needs a name.")); return; } }
   gmApi("jobs/" + encodeURIComponent(w.jobId) + "/change-orders", { method: "POST", body: { description: w.description.trim() || null, schedule_days: Number(w.schedule_days) || 0, payment_change: w.payment_change,
-    items: w.items.map(function(it) { return { pricing_id: it.pricing_id, estimate_item_id: it.estimate_item_id || null, item_name: it.item_name.trim(), qty: Number(String(it.qty).replace(",", ".")) || 1, unit: it.unit || null, rate_cents: it.rate_cents, kind: it.kind,
-      material_cost_cents: it.material_cost_cents || 0, labor_cost_cents: it.labor_cost_cents || 0, other_cost_cents: it.other_cost_cents || 0 }; }) } })
+    items: w.items.map(function(it) { return gmCostBody({ pricing_id: it.pricing_id, estimate_item_id: it.estimate_item_id || null, item_name: it.item_name.trim(), qty: Number(String(it.qty).replace(",", ".")) || 1, unit: it.unit || null, rate_cents: it.rate_cents, kind: it.kind,
+      material_cost_cents: it.material_cost_cents || 0, labor_cost_cents: it.labor_cost_cents || 0, other_cost_cents: it.other_cost_cents || 0 }); }) } })
     .then(function(d) { gmToast(gmT("Aditivo criado: ", "Change order created: ") + d.number); gmLoadJobChangeOrders(w.jobId); gmOpenChangeOrder(d.change_order_id); })
     .catch(function(e) { say(e.message); console.error(e); });
 }
@@ -13144,11 +13168,11 @@ function gmJobSheetBody(row, spec) {
   body += gmSheetSection(gmT("Valores", "Costs"),
     (signedFinal ? gmSheetRowHtml("dollar", gmT("Valor ($)", "Value ($)"), val("valor"), null, null, gmT("Valor do contrato + aditivos", "Contract + change orders"))
                  : gmSheetRowHtml("dollar", gmT("Valor ($)", "Value ($)"), val("valor"), edit("valor"))) +
-    gmSheetRowHtml("tag", gmT("Material ($)", "Materials ($)"), val("material"), edit("material")) +
+    (gmCostsHidden() ? "" : gmSheetRowHtml("tag", gmT("Material ($)", "Materials ($)"), val("material"), edit("material")) +
     gmSheetRowHtml("users", gmT("Mão de obra ($)", "Labor ($)"), val("mao_de_obra"), edit("mao_de_obra")) +
     gmSheetRowHtml("tag", gmT("Outros ($)", "Other ($)"), val("outros"), edit("outros")) +
     gmSheetRowHtml("tag", gmT("Custo administrativo ($)", "Administrative cost ($)"),
-      val("custo_administrativo"), edit("custo_administrativo")) +
+      val("custo_administrativo"), edit("custo_administrativo"))) +
     // The commission the seller was actually agreed, in dollars. The RATE it
     // works out to is shown down in Resultado, derived — Rafa enters the money
     // and reads the percentage back, not the other way round.
@@ -13158,8 +13182,8 @@ function gmJobSheetBody(row, spec) {
     // box to TAX?". An ordinary cost like the rest -- it comes off the top
     // before lucro, so margem_pct and alvo_ok account for it with no further
     // edit, and the target-margin warning starts including tax automatically.
-    gmSheetRowHtml("tag", gmT("Imposto ($)", "Tax ($)"),
-      val("imposto"), edit("imposto")));
+    (gmCostsHidden() ? "" : gmSheetRowHtml("tag", gmT("Imposto ($)", "Tax ($)"),
+      val("imposto"), edit("imposto"))));
   // Hero follow-up F1: every change to the value, costs and dates, newest
   // first (filled by gmLoadValueHistory; owner only).
   if (row && row.id && !gmIsSeller()) { body += '<div id="gmJobValueHistory"></div>'; }
@@ -13266,7 +13290,7 @@ function gmRenderSimpleSheet(kind) {
     var target = gmJobsData.target_margin;
     var marginHtml = "";
     var marginSub = "";
-    if (row.margem_pct !== null) {
+    if (row.margem_pct !== null && row.margem_pct !== undefined) {
       if (row.alvo_ok === null) {
         marginHtml = '<span class="muted">' + fmtNum(row.margem_pct, "percent") + '</span>';
         marginSub = gmT("sem margem alvo definida — não dá para dizer se está no alvo",
@@ -13311,11 +13335,11 @@ function gmRenderSimpleSheet(kind) {
     // A seller's project carries no costs (C13): cost, profit and margin
     // rows would read as false zeros, so only commission and timing show.
     body += gmSheetSection(gmT("Resultado", "Result"),
-      (gmIsSeller() ? "" : gmSheetRowHtml("dollar", gmT("Custo total", "Total cost"),
+      (gmNoMoneyRows() ? "" : gmSheetRowHtml("dollar", gmT("Custo total", "Total cost"),
         escHtml(fmtNum(row.custo_total, "currency")))) +
       gmSheetRowHtml("users", gmT("Comissão (%)", "Commission (%)"),
         comissaoHtml, comissaoEditable ? "gmEditJobComissaoPct()" : null, null, comissaoSub) +
-      (gmIsSeller() ? "" : gmSheetRowHtml("dollar", gmT("Lucro", "Profit"),
+      (gmNoMoneyRows() ? "" : gmSheetRowHtml("dollar", gmT("Lucro", "Profit"),
         row.lucro === null ? "" : escHtml(fmtNum(row.lucro, "currency"))) +
       gmSheetRowHtml("compass", gmT("Margem", "Margin"), marginHtml, null, null, marginSub)) +
       gmSheetRowHtml("clock", gmT("No prazo?", "On time?"), onTimeHtml),
@@ -16933,9 +16957,9 @@ function gmEstOptionSummaryHtml(o, est) {
   if (o.discount_cents) { h += gmSheetRowHtml("tag", gmT("Desconto", "Discount"), gmMoney(-Math.abs(o.discount_cents))); }
   h += gmSheetRowHtml("dollar", gmT("Total", "Total"), "<strong>" + gmMoney(o.total_cents) + "</strong>");
   h += '</div></div>';
-  // Internal panel: never on the customer's document, and not for a seller
-  // (C13): a seller never receives costs, so its $0 / 100% would be false.
-  if (gmIsSeller()) { return h; }
+  // Internal panel: never on the customer's document, and for a seller only
+  // when the business answered yes (without costs its $0 / 100% would be false).
+  if (gmNoMoneyRows()) { return h; }
   var i = o.internal || {};
   var c = i.costs || {};
   var unknown = i.cost_unknown_lines || [];
@@ -18307,9 +18331,9 @@ function gmEstWizStep5() {
     (opt.discount_type ? '<input type="text" inputmode="decimal" class="gm-input" value="' + escHtml(opt.discount_value) + '" placeholder="' + (opt.discount_type === "pct" ? "10" : "500.00") + '" onchange="gmEstWizDiscountValue(this.value)">' : "") +
     (t.discount ? '<p class="muted">' + gmT("Desconto: ", "Discount: ") + gmMoney(-Math.abs(t.discount)) + '</p>' : "") +
     '<div class="gm-sheet-group">' + gmSheetRowHtml("dollar", gmT("Total", "Total"), "<strong>" + gmMoney(t.total) + "</strong>") + '</div></div>';
-  // Internal panel: never for a seller (C13) -- a seller never receives
-  // costs, so "Cost $0.00 / Margin 100%" would be false.
-  if (gmIsSeller()) { return h; }
+  // Internal panel: for a seller only when the business answered yes -- without
+  // costs "Cost $0.00 / Margin 100%" would be false.
+  if (gmNoMoneyRows()) { return h; }
   var lead = gmDetailLead && gmDetailLead.id === w.leadId ? gmDetailLead : null;
   var commission = lead && lead.comissao !== null && lead.comissao !== undefined ? Math.round(lead.comissao * 100) : null;
   var costTotal = t.costs.m + t.costs.l + t.costs.o;
@@ -18520,12 +18544,12 @@ function gmEstWizPayload() {
         discount_type: dv > 0 ? o.discount_type : null, discount_value: dv > 0 ? (o.discount_type === "amount" ? Math.round(dv * 100) : dv) : null,
         items: o.items.map(function(it) {
         var cp = gmEstCalcPayload(it);
-        return { pricing_id: it.pricing_id, item_name: it.item_name.trim(), category: it.category || null, description: it.description || null, line_type: it.line_type,
+        return gmCostBody({ pricing_id: it.pricing_id, item_name: it.item_name.trim(), category: it.category || null, description: it.description || null, line_type: it.line_type,
           qty: Number(String(it.qty).replace(",", ".")) || 0, unit: it.unit || null, rate_cents: it.rate_cents, rate_override_reason: it.rate_override_reason || null, is_addon: !!it.is_addon,
           material_cost_cents: it.material_cost_cents, labor_cost_cents: it.labor_cost_cents, other_cost_cents: it.other_cost_cents,
           calc_kind: cp.calc_kind || null, calc_unit: cp.calc_unit || null, calc_length: cp.calc_length === undefined ? null : cp.calc_length,
           calc_width: cp.calc_width === undefined ? null : cp.calc_width, calc_depth: cp.calc_depth === undefined ? null : cp.calc_depth,
-          abc_ship_to: it.abc_ship_to || undefined, abc_branch: it.abc_branch || undefined };
+          abc_ship_to: it.abc_ship_to || undefined, abc_branch: it.abc_branch || undefined });
       }) };
     })
   };

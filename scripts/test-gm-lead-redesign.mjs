@@ -99,6 +99,8 @@ eval(slice(js, "// ==== LEAD REASON LOGIC BEGIN ====", "// ==== LEAD REASON UI E
   "\n; Object.assign(globalThis, { gmPauseBannerHtml, gmLeadStatusSectionHtml, gmLeadPausedNow, gmLeadFlagsHtml });");
 
 // ── Load the real render code ─────────────────────────────────────────────
+eval(slice(js, "function gmIsSeller()", "function gmSellerDisplayName") +
+  "\n; Object.assign(globalThis, { gmIsSeller, gmCostsHidden, gmSellerSeesCosts, gmNoMoneyRows, gmCostBody });");
 eval(slice(js, "var GM_ICONS = {", "function gmRenderPartners(") +
   "\n; Object.assign(globalThis, { GM_ICONS, gmIcon });");
 eval(slice(js, "function gmWaDigits(tel)", "// ═══") +

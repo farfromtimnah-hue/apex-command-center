@@ -19,7 +19,7 @@ const ins = d.raw.prepare("INSERT INTO clients (id, name, status, archived, staf
 ins.run("c-flag", "FLAGGED CO", "active", 0, 1);
 ins.run("c-plain", "PLAIN CO", "active", 0, 0);
 
-const F = build(["staffManageBlockedRest", "previewWriteGate", "previewClientId", "isAdminRole", "handleGetPortalMe"],
+const F = build(["staffManageBlockedRest", "previewWriteGate", "previewClientId", "isAdminRole", "handleGetPortalMe", "sellerCostsSetting"],
   ["PREVIEW_READONLY_MSG", "STAFF_MANAGE_BLOCKED_MSG"],
   Object.assign({}, baseStubs, {
     URL: globalThis.URL,

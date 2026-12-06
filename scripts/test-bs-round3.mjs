@@ -76,6 +76,7 @@ load(slice(worker, "async function sha256Hex(str)", "// Change I: passkeySession
 load(slice(worker, "var CLIENT_SWITCH_EXEMPT_ID", "var CLIENT_STATUS = ["));
 load(slice(worker, "// The first contact of a clients.contacts value", "// Route: GET /api/clients/:id  — single client"));
 load(slice(worker, "async function clientSetSwitchOff(", "// ---- Route: PUT /api/clients/:id/billing-split"));
+load(slice(worker, "async function sellerCostsStartHidden(", "// ---------------------------------------------------------------------------\n// Auth middleware"));
 load(slice(worker, "// BUSINESS SYSTEM LEAD PIPELINE (progress.md", "// Route: GET /api/clients/:id/documents/latest"));
 load(slice(worker, "function localDateStrForTZ() {", "\n// Minimal Google Calendar API call"));
 load(slice(worker, "function gmStr(v, max)", "function gmFinanceTipo("));

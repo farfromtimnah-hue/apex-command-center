@@ -72,6 +72,7 @@ eval(slice(worker, "function gmReferralSlugValid(slug)", "async function gmPartn
   "\n; globalThis.gmReferralSlugValid = gmReferralSlugValid;");
 eval(slice(worker, "function gmReferralSlug()", "async function handleGetGmPartners(") +
   "\n; globalThis.gmReferralSlug = gmReferralSlug;");
+eval(slice(worker, "async function sellerCostsStartHidden(", "// ---------------------------------------------------------------------------\n// Auth middleware") + "\n; globalThis.sellerCostsStartHidden = sellerCostsStartHidden;");
 eval(slice(worker, "var APEX_PARTNER_STATUSES = [", "async function handlePostReferralLead(") +
   "\n; Object.assign(globalThis, { APEX_PARTNER_STATUSES, apexPartnerFields," +
   " handleGetApexPartners, handlePostApexPartner, handlePutApexPartner, handleDeleteApexPartner," +

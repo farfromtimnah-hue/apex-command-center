@@ -636,6 +636,155 @@ async function handleClientAccessSwitch(clientId, request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// WHETHER SALESPEOPLE SEE COSTS AND MARGINS (run B phase 12). Each business
+// chooses: clients.seller_sees_costs is NULL (not chosen: exactly the old
+// behaviour), 'yes' or 'no'. A missing column or a failed read is not chosen.
+//
+// It is applied in ONE place, around the whole router, to every answer a real
+// salesperson session receives and every body it sends:
+//  * monthly_amount_cents (what the business pays Apex) is removed ALWAYS.
+//  * 'no': the cost, margin and profit keys are removed (absent, never zero),
+//    cost changes leave the lead history, and a cost typed in a request is
+//    refused. Their own commission and the notes stay.
+//  * 'yes': the price list is sent whole (see handleGetGmPricing); projects and
+//    estimates already carry the figures for their own work only.
+// ---------------------------------------------------------------------------
+var SELLER_COST_KEYS = ["custo_total", "lucro", "margem_pct", "alvo_ok", "material", "mao_de_obra", "outros", "custo_administrativo", "imposto",
+    "costs", "cost_unknown_lines", "cost_breakdown", "cost_total", "material_cost", "labor_cost", "other_cost",
+    "material_cost_cents", "labor_cost_cents", "other_cost_cents", "material_cents", "labor_cents", "other_cents",
+    "margin", "margin_cents", "margin_pct", "below_min_margin", "min_margin_pct",
+    "target_margin", "target_margin_set_by", "target_margin_set_at"];
+var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents"];
+
+async function sellerCostsSetting(env, clientId) {
+    try {
+        var row = await env.DB.prepare("SELECT seller_sees_costs AS v FROM clients WHERE id = ?").bind(clientId).first();
+        return row && (row.v === "yes" || row.v === "no") ? row.v : null;
+    } catch (e) {
+        if (!/no such column/i.test(String((e && e.message) || ""))) { console.log("seller costs setting read failed"); }
+        return null;
+    }
+}
+
+// Removes the named keys at any depth. Returns true when something went.
+function sellerStripKeys(value, keys) {
+    var removed = false;
+    if (Array.isArray(value)) {
+        for (var i = 0; i < value.length; i++) { if (sellerStripKeys(value[i], keys)) { removed = true; } }
+    } else if (value && typeof value === "object") {
+        Object.keys(value).forEach(function(k) {
+            if (keys.indexOf(k) !== -1) { delete value[k]; removed = true; }
+            else if (sellerStripKeys(value[k], keys)) { removed = true; }
+        });
+    }
+    return removed;
+}
+
+// A lead history row about a cost carries the figure as a value, not a key.
+function sellerStripCostHistory(data) {
+    if (!data || !Array.isArray(data.events)) { return false; }
+    var before = data.events.length;
+    data.events = data.events.filter(function(ev) { return !(ev && SELLER_COST_KEYS.indexOf(ev.field) !== -1); });
+    return data.events.length !== before;
+}
+
+// A request body from a salesperson who may not see costs: a cost key that is
+// blank or null is dropped, so it can never overwrite a stored figure. Returns
+// { removed, refused } where refused means a cost key carried a value.
+function sellerCleanCostInput(value) {
+    var out = { removed: false, refused: false };
+    (function walk(v) {
+        if (Array.isArray(v)) { v.forEach(walk); return; }
+        if (!v || typeof v !== "object") { return; }
+        Object.keys(v).forEach(function(k) {
+            if (SELLER_COST_KEYS.indexOf(k) === -1) { walk(v[k]); return; }
+            if (v[k] === null || (typeof v[k] === "string" && !v[k].trim())) { delete v[k]; out.removed = true; return; }
+            out.refused = true;
+        });
+    })(value);
+    return out;
+}
+
+// The real salesperson session behind this request, or null. Staff previewing
+// as a salesperson are not one.
+async function sellerOfRequest(request, env) {
+    var auth = request.headers.get("Authorization") || "";
+    if (auth.indexOf("Bearer ") !== 0) { return null; }
+    var user = null;
+    try { user = await authenticate(request, env); } catch (e) { return null; }
+    return sessionSellerName(user) ? user : null;
+}
+
+async function handleFetch(request, env, ctx) {
+    var path = new URL(request.url).pathname;
+    var method = request.method;
+    var seller = (method === "OPTIONS" || path.indexOf("/api/") !== 0) ? null : await sellerOfRequest(request, env);
+    if (!seller) { return handleFetchRoutes(request, env, ctx); }
+    var setting = await sellerCostsSetting(env, seller.client_id);
+    var routed = request;
+    if (setting === "no" && method !== "GET" && method !== "HEAD" &&
+        String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("json") !== -1) {
+        var body = null;
+        try { body = await request.clone().json(); } catch (e) { body = null; }
+        var cleaned = sellerCleanCostInput(body);
+        if (cleaned.refused) { return jsonErr("Forbidden", 403); }
+        if (cleaned.removed) {
+            routed = new Request(request.url, { method: method, headers: request.headers, body: JSON.stringify(body) });
+        }
+    }
+    var res = await handleFetchRoutes(routed, env, ctx);
+    if (!res || String(res.headers.get("Content-Type") || "").toLowerCase().indexOf("application/json") === -1) { return res; }
+    var data = null;
+    try { data = await res.clone().json(); } catch (e2) { return res; }
+    var changed = sellerStripKeys(data, SELLER_ALWAYS_HIDDEN_KEYS);
+    if (setting === "no") {
+        if (/\/gm\/leads\/[^\/]+\/events$/.test(path) && sellerStripCostHistory(data)) { changed = true; }
+        if (sellerStripKeys(data, SELLER_COST_KEYS)) { changed = true; }
+    }
+    if (!changed) { return res; }
+    return new Response(JSON.stringify(data), { status: res.status, headers: res.headers });
+}
+
+// ---------------------------------------------------------------------------
+// Route: GET and PUT /api/clients/:id/seller-costs — { value: "yes" | "no" }.
+// Only the business owner and the partner login may read or change it.
+// ---------------------------------------------------------------------------
+async function handleSellerCostsSetting(clientId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        var role = user.login_role || "client";
+        if (user.role !== "client" || user.client_id !== clientId || user.auth_method === "render" ||
+            (role !== "client" && role !== "partner")) {
+            return jsonErr("Forbidden", 403);
+        }
+        if (request.method === "PUT") {
+            var body = null;
+            try { body = await request.json(); } catch (e2) { body = null; }
+            var keys = (body && typeof body === "object" && !Array.isArray(body)) ? Object.keys(body) : null;
+            if (!keys || keys.join() !== "value" || (body.value !== "yes" && body.value !== "no")) {
+                return jsonErr2("Pedido inv\u00e1lido.", "Invalid request.", 400);
+            }
+            await env.DB.prepare("UPDATE clients SET seller_sees_costs = ? WHERE id = ?").bind(body.value, clientId).run();
+        }
+        return jsonOk({ value: await sellerCostsSetting(env, clientId) });
+    } catch (e) {
+        console.log("seller costs setting failed: " + (e && e.message));
+        return jsonErr2("N\u00e3o foi poss\u00edvel salvar.", "Could not save.", 500);
+    }
+}
+
+// A business created from now on starts with the answer no. Separate from the
+// insert so a database without the column still creates the business.
+async function sellerCostsStartHidden(env, clientId) {
+    try {
+        await env.DB.prepare("UPDATE clients SET seller_sees_costs = 'no' WHERE id = ?").bind(clientId).run();
+    } catch (e) {
+        console.log("seller costs setting not set for a new business: " + (e && e.message));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Auth middleware
 // ---------------------------------------------------------------------------
 
@@ -3398,6 +3547,7 @@ async function handlePostClients(request, env) {
             // pipeline position, or it lands in the Leads tab with no stage.
             ((body.status || "lead") === "lead") ? "Lead" : null
         ).run();
+        await sellerCostsStartHidden(env, clientId);
 
         // Business System: stamp the plan, turn the daily log off through the
         // shared switch, and retire the old password login (a NEW client has
@@ -16835,6 +16985,9 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/auth/client-link-google" && method === "POST") { return true; }
     if (path === "/api/auth/client-logout" && method === "POST") { return true; }
     if (path === "/api/portal/me" && method === "GET") { return true; }
+    // Run B phase 12: whether salespeople see costs (owner and partner; the
+    // settings deny list keeps staff logins out).
+    if (path === "/api/clients/" + clientId + "/seller-costs" && (method === "GET" || method === "PUT")) { return true; }
     // Run B phase 6: ask for this sign in (or, owner only, the business) to be deleted.
     if (path === "/api/me/deletion-request" && method === "POST") { return true; }
     // F18/F49: this device can receive the owner's pushes (login:<username>).
@@ -20190,6 +20343,8 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "PUT", base: /^gm\/booking-settings$/ },
     { m: "PUT", base: /^gm\/wizard(\/(business|work|hours|how))?$/ },
     { m: "POST", base: /^gm\/wizard\/(website|other-work|contract-request|finish|lawyer-pdf)$/ },
+    // Whether salespeople see costs and margins.
+    { m: "*", base: /^seller-costs$/ },
     // Estimates > Settings: document settings and branding, contract settings.
     { m: "PUT", base: /^gm\/doc-settings$/ },
     { m: "PUT", base: /^gm\/doc-hero-choice$/ },
@@ -20297,6 +20452,8 @@ async function handleGetPortalMe(request, env) {
             status: client.status || "active",
             // Which side the business is on: "consulting" or "business_system".
             plan: client.plan || null,
+            // Whether salespeople see costs: "yes", "no" or null (not chosen).
+            seller_costs: await sellerCostsSetting(env, client.id),
             has_logo: !!client.logo_url,
             industry: client.industry, location: client.location,
             username: user.username || null,
@@ -27688,6 +27845,7 @@ async function handlePostApexReferralLead(slug, request, env) {
             "INSERT INTO clients (id, name, status, lead_stage, stage_changed_at, phone, email, referred_by_partner_id, source_type, language, lead_temperature, plan, industry, contacts) " +
             "VALUES (?, ?, 'lead', ?, datetime('now'), ?, ?, ?, 'partner', 'en', 'warm', ?, ?, ?)"
         ).bind(leadId, clientName, leadStage, telefone, email, partner.id, apexPartnerPlanOf(partner), setor, contactsJson).run();
+        await sellerCostsStartHidden(env, leadId);
         if (isBsLink) {
             // Entering Lista de espera is stamped the same way the stage-change
             // route stamps it.
@@ -31185,6 +31343,9 @@ async function handleGetGmPricing(id, request, env) {
         // the UI -- a hidden column is not a protected column. A seller GET
         // also never seeds: seeding is a write, and it is the owner's list.
         var sellerView = !!sessionSellerName(user);
+        // Run B phase 12: a business that answered yes sends its salespeople
+        // the whole list. It stays read only for them either way.
+        var sellerTrim = sellerView && (await sellerCostsSetting(env, id)) !== "yes";
 
         var existing = await env.DB.prepare(
             "SELECT COUNT(*) AS c FROM gm_pricing WHERE client_id = ?"
@@ -31219,7 +31380,7 @@ async function handleGetGmPricing(id, request, env) {
         (rows.results || []).forEach(function(r) {
             var computed = gmPricingComputed(r);
             var out = {};
-            if (sellerView) {
+            if (sellerTrim) {
                 GM_PRICING_SELLER_FIELDS.forEach(function(k) { out[k] = r[k] === undefined ? null : r[k]; });
                 out.kind = gmPricingKind(r.kind);
                 out.needs_info = !r.category || !r.unit || !r.description;   // D8 badge, no costs involved
@@ -31239,7 +31400,7 @@ async function handleGetGmPricing(id, request, env) {
         return jsonOk({
             items: items,
             total_count: items.length,
-            with_costs_count: sellerView ? null : withCosts,
+            with_costs_count: sellerTrim ? null : withCosts,
             seeded: seeded,
             read_only: sellerView
         });
@@ -65603,7 +65764,7 @@ export default {
     }
 };
 
-async function handleFetch(request, env, ctx) {
+async function handleFetchRoutes(request, env, ctx) {
         if (ctx) { REQUEST_CTX.set(request, ctx); }
         var url    = new URL(request.url);
         var path   = url.pathname;
@@ -65923,6 +66084,8 @@ async function handleFetch(request, env, ctx) {
         if (path === "/api/me/deletion-request"        && method === "POST") { return handlePostMeDeletionRequest(request, env); }
         var accessSwitchMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/access-switch$/);
         if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
+        var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);
+        if (sellerCostsMatch && (method === "GET" || method === "PUT")) { return handleSellerCostsSetting(sellerCostsMatch[1], request, env); }
         if (path === "/api/gm/sms-usage"                && method === "GET")  { return handleGetSmsUsage(request, env); }
         if (path === "/api/gm/dormant-logins"           && method === "GET")  { return handleGetGmDormantLogins(request, env); }
         if (path === "/api/me/outstanding-invoices"     && method === "GET")  { return handleGetMeOutstandingInvoices(request, env); }

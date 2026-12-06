@@ -3330,6 +3330,8 @@
         (isEn() ? "+ Add blocked period" : "+ Adicionar período bloqueado") + '</button></div></div>';
 
       html += referralSettingsHtml();
+      // Whether salespeople see costs (owner and partner): filled below.
+      html += '<div id="sellerCostsWrap"></div>';
       // People and access (passkey login build): filled by portalPeopleLoad,
       // and only when the Worker says the passkey login is switched on.
       html += '<div id="peopleCardWrap"></div>';
@@ -3338,9 +3340,56 @@
       html += (typeof gmBkCardHtml === "function" ? gmBkCardHtml() : "");
       body.innerHTML = html;
       syncReferralColorInputs();
+      sellerCostsMount();
       portalPeopleLoad();
       portalDevicesMount();
     }
+
+    // ── Salespeople and costs (run B phase 12) ─────────────────────────
+    // BEGIN SELLER COSTS CARD
+    function sellerCostsMount() {
+      var wrap = document.getElementById("sellerCostsWrap");
+      if (!wrap || PREVIEW_AS || (portalLoginRole !== "client" && portalLoginRole !== "partner")) { return; }
+      apiFetch("/api/clients/" + clientId + "/seller-costs")
+        .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.json(); })
+        .then(function(d) { sellerCostsDraw(wrap, d.value, ""); })
+        .catch(function() { sellerCostsDraw(wrap, undefined, isEn() ? "Could not load this setting." : "N\u00e3o foi poss\u00edvel carregar este ajuste."); });
+    }
+
+    function sellerCostsDraw(wrap, value, problem) {
+      function el(tag, cls, text) {
+        var node = document.createElement(tag);
+        node.className = cls;
+        if (text) { node.textContent = text; }
+        return node;
+      }
+      var en = isEn();
+      wrap.textContent = "";
+      var card = el("div", "content-card");
+      card.appendChild(el("div", "card-title", en ? "Salespeople can see costs and margins" : "Vendedores podem ver custos e margens"));
+      if (value !== undefined) {
+        var row = el("div", "gm-chip-set");
+        [["yes", en ? "Yes" : "Sim"], ["no", en ? "No" : "N\u00e3o"]].forEach(function(o) {
+          var b = el("button", "gm-choice-chip" + (value === o[0] ? " gm-chip-sel" : ""), o[1]);
+          b.setAttribute("type", "button");
+          b.setAttribute("aria-pressed", value === o[0] ? "true" : "false");
+          b.addEventListener("click", function() {
+            if (value === o[0] || b.disabled) { return; }
+            b.disabled = true;
+            apiFetch("/api/clients/" + clientId + "/seller-costs", { method: "PUT", body: { value: o[0] } })
+              .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.json(); })
+              .then(function(d) { sellerCostsDraw(wrap, d.value, ""); })
+              .catch(function() { sellerCostsDraw(wrap, value, isEn() ? "Could not save. Try again." : "N\u00e3o foi poss\u00edvel salvar. Tente de novo."); });
+          });
+          row.appendChild(b);
+        });
+        card.appendChild(row);
+        if (value === null) { card.appendChild(el("p", "muted", en ? "Not chosen yet." : "Ainda n\u00e3o escolhido.")); }
+      }
+      if (problem) { card.appendChild(el("p", "err-msg", problem)); }
+      wrap.appendChild(card);
+    }
+    // END SELLER COSTS CARD
 
     // "Meus aparelhos" card on the Ajustes page (passkey login). Only shown
     // when the passkey login is on and the person has a login record; the
@@ -8421,6 +8470,8 @@
           // Live off clients.status, re-read server-side on every portal load.
           clientStatus = me.status || "active";
           portalPlan = me.plan || null;
+          // Whether this business lets its salespeople see costs.
+          window.PORTAL_SELLER_COSTS = me.seller_costs || null;
           helpRequestTemplate = me.help_request_template || null;
           document.getElementById("headerClientName").textContent = clientName;
           PREVIEW_MANAGE = !!(PREVIEW_AS && !PREVIEW_SELLER && me.staff_manage === true);
@@ -8529,7 +8580,7 @@
     init();
   </script>
   <script src="gm-measure.js?v=1794074434"></script>
-  <script src="gm.js?v=1796510838"></script>
+  <script src="gm.js?v=1796518334"></script>
   <script src="nav.js"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

@@ -32,11 +32,13 @@ console.error = function () {};
 {
   const w = await newBilling(); w.openLive(); await w.staff();
   const r = await w.req("GET", "/api/signup/status");
-  check("status: live mode cannot open while the three code constants are false", r.json.open === false, r.text);
+  check("status: live mode cannot open while a code constant is still false", r.json.open === (!/^var BILLING_[A-Z_]+_BUILT = false;/m.test(readFileSync(new URL("../worker/index.js", import.meta.url), "utf8"))), r.text);
   const rd = await w.req("GET", "/api/billing/admin/readiness", undefined, { who: "dev" });
   const m = (rd.json && rd.json.missing) || [];
-  check("readiness (live): names the three constants", rd.json.ready === false && ["BILLING_CANCEL_BUILT", "BILLING_ACCESS_BUILT", "BILLING_AFTER_CANCEL_BUILT"].every((k) => m.indexOf(k) !== -1), JSON.stringify(m));
-  check("readiness (live): nothing else is missing", m.length === 3, JSON.stringify(m));
+  // Each phase turns its own constant on (S4 cancel, S5 access, S6 after cancel): live sign up stays closed for every one still false in the Worker.
+  const falseConsts = ["BILLING_CANCEL_BUILT", "BILLING_ACCESS_BUILT", "BILLING_AFTER_CANCEL_BUILT"].filter((k) => new RegExp("^var " + k + " = false;", "m").test(readFileSync(new URL("../worker/index.js", import.meta.url), "utf8")));
+  check("readiness (live): names every constant that is still false", rd.json.ready === (falseConsts.length === 0) && falseConsts.every((k) => m.indexOf(k) !== -1), JSON.stringify(m));
+  check("readiness (live): nothing else is missing", m.length === falseConsts.length, JSON.stringify(m));
 }
 
 // 4. Each missing item is named and closes sign up.

@@ -1757,7 +1757,7 @@ async function deletionRequestRecord(env, who, scope) {
 }
 
 // The checks after identity is known: rate, body, side, scope.
-async function deletionRequestFile(env, who, body, allowedKeys) {
+async function deletionRequestFile(env, who, body, allowedKeys, request) {
     if (await deletionRequestRateLimited(env, who)) {
         return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429);
     }
@@ -1778,7 +1778,11 @@ async function deletionRequestFile(env, who, body, allowedKeys) {
         return jsonErr2("O dono exclui a empresa. Pe\u00e7a a exclus\u00e3o da empresa.", "The owner deletes the business. Ask to delete the business.", 403);
     }
     var dates = await deletionRequestRecord(env, who, body.scope);
-    return jsonOk({ ok: true, received_date: dates.received_date, deletion_date: dates.deletion_date });
+    // Billing S4: a business deletion stops the next charge. Never blocks the request.
+    var stop = body.scope === "business" ? await billingStopForDeletion(request, env, who.clientId) : {};
+    var out = { ok: true, received_date: dates.received_date, deletion_date: dates.deletion_date };
+    if (stop && stop.note) { out.billing_note = stop.note; }
+    return jsonOk(out);
 }
 
 // The stored business, login and role of the token alone decide who is asking
@@ -1795,7 +1799,7 @@ async function deletionRequestByToken(request, env, body) {
     try {
         var row = await env.DB.prepare("SELECT client_id, login_name, login_role FROM client_access_delete_tokens WHERE token_hash = ?").bind(hash).first();
         if (!row || DELETION_LOGIN_ROLES.indexOf(row.login_role) === -1) { return jsonErr("Forbidden", 403); }
-        return await deletionRequestFile(env, { clientId: row.client_id, login: row.login_name, role: row.login_role }, body, ["scope", "token"]);
+        return await deletionRequestFile(env, { clientId: row.client_id, login: row.login_name, role: row.login_role }, body, ["scope", "token"], request);
     } catch (e) {
         await env.DB.prepare("UPDATE client_access_delete_tokens SET used_at = NULL WHERE token_hash = ?").bind(hash).run();
         throw e;
@@ -1813,7 +1817,7 @@ async function handlePostMeDeletionRequest(request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         var who = deletionRequestWho(user);
         if (!who) { return jsonErr("Forbidden", 403); }
-        return await deletionRequestFile(env, who, body, ["scope"]);
+        return await deletionRequestFile(env, who, body, ["scope"], request);
     } catch (e) {
         console.log("deletion request failed: " + (e && e.message));
         return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
@@ -17134,6 +17138,10 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/clients/" + clientId + "/seller-costs" && (method === "GET" || method === "PUT")) { return true; }
     // Run B phase 6: ask for this sign in (or, owner only, the business) to be deleted.
     if (path === "/api/me/deletion-request" && method === "POST") { return true; }
+    // Billing S4: the owner sees the plan, opens the Stripe payment page, asks to cancel.
+    // Also in LOGIN_ROLE_DENY_OWNER_ONLY; the handlers take the client from the session.
+    if (path === "/api/billing/status" && method === "GET") { return true; }
+    if ((path === "/api/billing/cancel" || path === "/api/billing/portal") && method === "POST") { return true; }
     // F18/F49: this device can receive the owner's pushes (login:<username>).
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     if (path === "/api/portal/next-meeting" && method === "GET") { return true; }
@@ -20502,6 +20510,10 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     { m: "POST", abs: "/api/auth/client-change-password" },
     { m: "POST", abs: "/api/auth/client-link-google" },
     { m: "POST", base: /^login$/ },
+    // Billing S4: the plan, the payment page and cancel belong to the owner alone.
+    { m: "GET", abs: "/api/billing/status" },
+    { m: "POST", abs: "/api/billing/cancel" },
+    { m: "POST", abs: "/api/billing/portal" },
     // Deleting, archiving or editing the business record.
     { m: "DELETE", base: /^$/ },
     { m: "PUT", base: /^$/ },
@@ -35895,7 +35907,7 @@ async function stripeApiV2(env, method, path, body) {
 // never open in live mode. A missing billing table or a failed read of one
 // never locks anyone out: every read below answers "not available yet".
 // ===========================================================================
-var BILLING_CANCEL_BUILT = false;
+var BILLING_CANCEL_BUILT = true;
 var BILLING_ACCESS_BUILT = false;
 var BILLING_AFTER_CANCEL_BUILT = false;
 // One constant, equal to the Accounts v2 version string used elsewhere.
@@ -36096,6 +36108,11 @@ async function billingAdminRoute(request, env, path, method) {
     if (path === "/api/billing/admin/readiness" && method === "GET") { return handleGetBillingReadiness(request, env); }
     if (path === "/api/billing/admin/alerts" && method === "GET") { return handleGetBillingAlerts(request, env); }
     if (path === "/api/billing/admin/payment-link" && method === "POST") { return handlePostBillingPaymentLink(request, env); }
+    if (path === "/api/billing/admin/needs-contact" && method === "GET") { return handleGetBillingNeedsContact(request, env); }
+    if (path === "/api/billing/admin/contacted" && method === "POST") { return handlePostBillingContacted(request, env); }
+    if (path === "/api/billing/admin/override" && method === "POST") { return handlePostBillingOverride(request, env); }
+    var panelMatch = path.match(/^\/api\/billing\/admin\/client\/([^/]+)$/);
+    if (panelMatch && method === "GET") { return handleGetBillingClientPanel(request, env, panelMatch[1]); }
     return null;
 }
 
@@ -36106,7 +36123,8 @@ async function billingAdminRoute(request, env, path, method) {
 // ===========================================================================
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
-    "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch"];
+    "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -36273,6 +36291,12 @@ async function billingSync(env, subscriptionId, livemode) {
             "plan_key = COALESCE(excluded.plan_key, billing_accounts.plan_key), source = 'stripe', livemode = excluded.livemode, status = excluded.status, " +
             "past_due_since = excluded.past_due_since, cancel_at = excluded.cancel_at, current_period_end = excluded.current_period_end, synced_at = excluded.synced_at"
         ).bind(clientId, plan ? plan.plan_key : null, lm, status, pastDue, cancelAt, periodEnd, nowIso, nowIso).run();
+        if (cancelAt) {
+            try {
+                await env.DB.prepare("UPDATE billing_cancel_intents SET outcome = 'scheduled', outcome_at = ? WHERE client_id = ? AND (outcome IS NULL OR outcome = 'tried_not_finished')")
+                    .bind(nowIso, clientId).run();
+            } catch (e) { console.log("billing cancel click not marked"); }
+        }
         var ref = sub.id + ":" + (periodEnd || "");
         var base = { subject_id: clientId, client_id: clientId };
         if (acct) {
@@ -36463,7 +36487,8 @@ async function billingTick(env, tickAt) {
         function() { return billingAlertRetry(env); },
         function() { return billingEventRetry(env); },
         function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
-        function() { return billingDailySync(env, tickAt); }
+        function() { return billingDailySync(env, tickAt); },
+        function() { return billingCancelIntentSweep(env); }
     ];
     for (var i = 0; i < parts.length; i++) {
         try { await parts[i](); } catch (e) { console.log("billing tick part " + i + " failed: " + (e && e.message)); }
@@ -37177,6 +37202,279 @@ async function handlePostBillingPaymentLink(request, env) {
     if (out.paid) { return signupRefuse("in_progress", 409); }
     if (out.saveFailed) { return signupCouldNotSave(out.code); }
     return signupRefuse(out.code, out.status || 400);
+}
+
+// ===========================================================================
+// BILLING, PHASE S4: cancel, the payment page, the staff list and the stop at
+// deletion. Decided: no refund of any kind; cancel stops the next charge and
+// access runs to the end of the paid period. Nothing here sends an email, a
+// text or a push to the owner: staff are told by push only (billingAlert).
+// ===========================================================================
+var BILLING_CANCEL_MINUTES = 30;
+var BILLING_OVERRIDES = ["comp", "lock"];
+
+// The owner: a login_role 'client' session (password or passkey) or a Google
+// client session. Never a salesperson, partner, staff, render or service token.
+function billingOwnerWho(user) {
+    if (!user || user.role !== "client" || !user.client_id || user.auth_method === "render") { return null; }
+    if (sessionSellerName(user)) { return null; }
+    if (user.login_role && user.login_role !== "client") { return null; }
+    var login = user.username || user.email;
+    if (!login) { return null; }
+    return { clientId: user.client_id, login: String(login) };
+}
+async function billingOwnerGate(request, env) {
+    if (serviceCaller(request, env)) { return { res: jsonErr("Forbidden", 403) }; }
+    var user = null;
+    try { user = await authenticate(request, env); } catch (e) { user = null; }
+    if (!user) { return { res: jsonErr("Unauthorized", 401) }; }
+    var who = billingOwnerWho(user);
+    if (!who) { return { res: jsonErr("Forbidden", 403) }; }
+    return { who: who, user: user };
+}
+async function billingStaffGate(request, env) {
+    if (serviceCaller(request, env)) { return { res: jsonErr("Forbidden", 403) }; }
+    var user = null;
+    try { user = await authenticate(request, env); } catch (e) { user = null; }
+    if (!user) { return { res: jsonErr("Unauthorized", 401) }; }
+    if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return { res: jsonErr("Forbidden", 403) }; }
+    return { user: user };
+}
+// A staff alert that never makes the owner's request wait for a push.
+function billingAlertBg(request, env, kind, o) {
+    var p = billingAlert(env, kind, o).catch(function(e) { console.log("billing alert failed: " + (e && e.message)); });
+    var ctx = request ? REQUEST_CTX.get(request) : null;
+    if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(p); return null; }
+    return p;
+}
+// A body that is empty or {}; anything else is refused.
+async function billingEmptyBody(request) {
+    var text = "";
+    try { text = await request.text(); } catch (e) { return false; }
+    if (!String(text).trim()) { return true; }
+    var b = null;
+    try { b = JSON.parse(text); } catch (e2) { return false; }
+    return !!b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).length === 0;
+}
+// The account, the Stripe row and the plan of one business. Nothing when a
+// table is missing: a failed read changes nothing for anyone.
+async function billingRead(env, clientId) {
+    try {
+        var acct = await env.DB.prepare("SELECT * FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+        if (!acct) { return null; }
+        var st = await env.DB.prepare("SELECT stripe_customer_id, stripe_subscription_id, price_id, status FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
+        var plan = acct.plan_key ? await env.DB.prepare("SELECT trade, interval FROM billing_plans WHERE plan_key = ? AND livemode = ?").bind(acct.plan_key, acct.livemode ? 1 : 0).first() : null;
+        return { acct: acct, stripe: st || null, plan: plan || null };
+    } catch (e) {
+        console.log("billing read failed");
+        return null;
+    }
+}
+
+// ---- Route: GET /api/billing/status (owner) -----------------------------------
+async function handleGetBillingStatus(request, env) {
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return g.res; }
+    var r = await billingRead(env, g.who.clientId);
+    if (!r) { return jsonOk({ has_billing: false }); }
+    var a = r.acct;
+    return jsonOk({
+        has_billing: true, source: a.source || null, plan_key: a.plan_key || null,
+        trade: r.plan ? r.plan.trade : null, interval: r.plan ? r.plan.interval : null,
+        status: a.status || null, period_end: a.current_period_end || null, cancel_at: a.cancel_at || null,
+        ended_at: a.ended_at || null,
+        can_manage: a.source === "stripe" && !!r.stripe && BILLING_STATUS_DEAD.indexOf(r.stripe.status) === -1
+    });
+}
+
+// ---- Routes: POST /api/billing/cancel and /portal (owner) -----------------------
+function billingFallback(settings) {
+    return jsonOk({ ok: false, fallback: true, login_link: settings.portal_login_link || null, support: settings.billing_support_address || null });
+}
+async function billingPortalRoute(request, env, isCancel) {
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return g.res; }
+    var who = g.who;
+    if (!(await billingEmptyBody(request))) { return signupRefuse("invalid"); }
+    if (publicReadRateLimited(request, isCancel ? "bcancel" : "bportal", who.clientId, 30, 6)) { return signupTooMany(); }
+    var r = await billingRead(env, who.clientId);
+    if (!r || !r.stripe || r.acct.source === "none" || (isCancel && BILLING_STATUS_DEAD.indexOf(r.stripe.status) !== -1)) { return signupRefuse("no_subscription", 409); }
+    if (r.acct.source === "apple") { return signupRefuse("apple", 409); }
+    if (r.acct.source !== "stripe") { return signupRefuse("no_subscription", 409); }
+    if (isCancel && r.acct.cancel_at) { return jsonOk({ ok: true, already_scheduled: true, cancel_at: r.acct.cancel_at }); }
+    var lm = r.acct.livemode ? 1 : 0;
+    var settings = await billingSettings(env);
+    var cfgKey = r.plan ? "portal_config_" + r.plan.trade + "_" + (lm ? "live" : "sandbox") : null;
+    var cfg = cfgKey ? settings[cfgKey] : "";
+    var intentId = null;
+    var nowIso = new Date().toISOString();
+    if (isCancel) {
+        intentId = crypto.randomUUID();
+        await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, who.clientId, who.login, nowIso).run();
+        billingAlertBg(request, env, "cancel_clicked", { subject_id: who.clientId, client_id: who.clientId, ref: intentId });
+    }
+    var failRef = intentId || ("portal:" + who.clientId + ":" + nowIso.slice(0, 13));
+    var failed = async function() {
+        if (intentId) {
+            try { await env.DB.prepare("UPDATE billing_cancel_intents SET outcome = 'stripe_failed', outcome_at = ? WHERE id = ?").bind(new Date().toISOString(), intentId).run(); }
+            catch (e) { console.log("billing cancel outcome not saved"); }
+        }
+        billingAlertBg(request, env, "portal_failed", { subject_id: who.clientId, client_id: who.clientId, ref: failRef });
+        return billingFallback(settings);
+    };
+    if (!cfg) { return failed(); }
+    var params = { customer: r.stripe.stripe_customer_id, configuration: cfg, return_url: DEFAULT_ORIGIN + "/portal.html" };
+    if (isCancel) { params.flow_data = { type: "subscription_cancel", subscription_cancel: { subscription: r.stripe.stripe_subscription_id } }; }
+    var sess = null;
+    try { sess = await billingStripe(env, lm, "POST", "/v1/billing_portal/sessions", params); }
+    catch (e) { console.log("billing portal session failed: " + (e && e.message)); return failed(); }
+    if (!sess || typeof sess.url !== "string" || sess.url.indexOf("https://") !== 0) { return failed(); }
+    return jsonOk({ ok: true, url: sess.url });
+}
+function handlePostBillingCancel(request, env) { return billingPortalRoute(request, env, true); }
+function handlePostBillingPortal(request, env) { return billingPortalRoute(request, env, false); }
+
+// A click with no cancel after 30 minutes is "tried, did not finish" and alerts
+// once (the status change decides who alerts, in one statement).
+async function billingCancelIntentSweep(env) {
+    var cut = new Date(Date.now() - BILLING_CANCEL_MINUTES * 60000).toISOString();
+    var rows = (await env.DB.prepare("SELECT id, client_id FROM billing_cancel_intents WHERE outcome IS NULL AND clicked_at < ? ORDER BY clicked_at LIMIT 20").bind(cut).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        var res = await env.DB.prepare("UPDATE billing_cancel_intents SET outcome = 'tried_not_finished', outcome_at = ? WHERE id = ? AND outcome IS NULL")
+            .bind(new Date().toISOString(), rows[i].id).run();
+        if (res && res.meta && res.meta.changes === 1) {
+            await billingAlert(env, "cancel_not_finished", { subject_id: rows[i].client_id, client_id: rows[i].client_id, ref: rows[i].id });
+        }
+    }
+}
+
+// ---- Account deletion stops the next charge -------------------------------------
+// Called when a business scope deletion request is recorded. A Stripe failure
+// alerts and never blocks the request. A past due or unpaid subscription has an
+// open invoice that cancel_at_period_end does not stop Stripe retrying: nothing
+// is changed at Stripe then, and staff are told (deletion_open_invoice).
+// Returns { note: "apple" } when Apple keeps billing.
+async function billingStopForDeletion(request, env, clientId) {
+    try {
+        var r = await billingRead(env, clientId);
+        if (!r) { return {}; }
+        if (r.acct.source === "apple") { return { note: "apple" }; }
+        if (r.acct.source !== "stripe" || !r.stripe || BILLING_STATUS_DEAD.indexOf(r.stripe.status) !== -1) { return {}; }
+        var subId = r.stripe.stripe_subscription_id;
+        var base = { subject_id: clientId, client_id: clientId };
+        if (r.stripe.status === "past_due" || r.stripe.status === "unpaid") {
+            await billingAlertBg(request, env, "deletion_open_invoice", Object.assign({ ref: subId }, base));
+            return {};
+        }
+        try {
+            await billingStripe(env, r.acct.livemode ? 1 : 0, "POST", "/v1/subscriptions/" + subId, { cancel_at_period_end: "true" });
+            await billingAlertBg(request, env, "deletion_scheduled", Object.assign({ ref: subId }, base));
+        } catch (e) {
+            console.log("billing: deletion stop failed: " + (e && e.message));
+            await billingAlertBg(request, env, "deletion_stop_failed", Object.assign({ ref: subId + ":" + new Date().toISOString().slice(0, 10) }, base));
+        }
+    } catch (e2) { console.log("billing: deletion stop not run: " + (e2 && e2.message)); }
+    return {};
+}
+
+// ---- Staff: Needs contact, the billing panel, the override ----------------------
+async function handleGetBillingNeedsContact(request, env) {
+    var g = await billingStaffGate(request, env);
+    if (g.res) { return g.res; }
+    try {
+        var since = new Date(Date.now() - 7 * 86400000).toISOString();
+        var rows = (await env.DB.prepare(
+            "SELECT a.id, a.kind, a.client_id, a.created_at, a.contacted_at, " +
+            "COALESCE(c.name, s.business_name) AS business, " +
+            "COALESCE((SELECT p.phone_e164 FROM login_people p WHERE p.client_id = a.client_id AND p.role = 'client' ORDER BY p.created_at LIMIT 1), s.phone_e164) AS phone, " +
+            "(SELECT u.role FROM users u WHERE u.email = a.contacted_by) AS contacted_by_role " +
+            "FROM billing_alerts a LEFT JOIN clients c ON c.id = a.client_id LEFT JOIN billing_signups s ON s.id = a.signup_id " +
+            "WHERE a.resolved_at IS NULL AND (a.contacted_at IS NULL OR a.contacted_at > ?) " +
+            "ORDER BY (a.contacted_at IS NOT NULL), a.created_at DESC LIMIT 200"
+        ).bind(since).all()).results || [];
+        return jsonOk({ items: rows });
+    } catch (e) {
+        if (clientAccessTableAbsent(e)) { return jsonOk({ items: [] }); }
+        throw e;
+    }
+}
+async function handlePostBillingContacted(request, env) {
+    var g = await billingStaffGate(request, env);
+    if (g.res) { return g.res; }
+    var body = await signupBody(request);
+    var keys = body ? Object.keys(body) : [];
+    if (!body || keys.length !== 1 || keys[0] !== "id" || typeof body.id !== "string" || !/^[A-Za-z0-9-]{1,100}$/.test(body.id)) { return signupRefuse("invalid"); }
+    var res = await env.DB.prepare("UPDATE billing_alerts SET contacted_by = ?, contacted_at = ? WHERE id = ? AND contacted_at IS NULL")
+        .bind(g.user.email, new Date().toISOString(), body.id).run();
+    if (!(res && res.meta && res.meta.changes === 1)) {
+        var there = await env.DB.prepare("SELECT 1 AS x FROM billing_alerts WHERE id = ?").bind(body.id).first();
+        if (!there) { return signupRefuse("unknown", 409); }
+    }
+    return jsonOk({ ok: true });
+}
+async function handleGetBillingClientPanel(request, env, clientId) {
+    var g = await billingStaffGate(request, env);
+    if (g.res) { return g.res; }
+    if (!/^[A-Za-z0-9-]{1,100}$/.test(clientId)) { return signupRefuse("invalid"); }
+    var client = await env.DB.prepare("SELECT id, plan FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return jsonErr("Not found", 404); }
+    var r = await billingRead(env, clientId);
+    var access = await clientAccessState(env, clientId);
+    var out = { has_billing: !!r, client_plan: client.plan, access_off: access.off, access_source: access.source, plans: [] };
+    try {
+        var mode = billingMode(await billingSettings(env));
+        if (mode) {
+            out.plans = (await billingActivePlans(env, billingLivemode(mode))).map(function(p) { return { plan_key: p.plan_key, trade: p.trade, size: p.size, interval: p.interval }; });
+        }
+    } catch (e) { console.log("billing panel plans not read"); }
+    if (r) {
+        var a = r.acct;
+        var by = a.override_by ? await env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(a.override_by).first() : null;
+        Object.assign(out, {
+            source: a.source, status: a.status, plan_key: a.plan_key, trade: r.plan ? r.plan.trade : null, interval: r.plan ? r.plan.interval : null,
+            livemode: a.livemode, current_period_end: a.current_period_end, cancel_at: a.cancel_at, past_due_since: a.past_due_since,
+            ended_at: a.ended_at, records_erase_after: a.records_erase_after, pictures_erase_after: a.pictures_erase_after,
+            override: a.override || null, override_until: a.override_until || null, override_note: a.override_note || null,
+            override_by_role: by ? by.role : null, synced_at: a.synced_at
+        });
+    }
+    return jsonOk(out);
+}
+async function handlePostBillingOverride(request, env) {
+    var g = await billingStaffGate(request, env);
+    if (g.res) { return g.res; }
+    var body = await signupBody(request);
+    var allowed = ["client_id", "override", "until", "note"];
+    var keys = body ? Object.keys(body) : null;
+    if (!keys || keys.some(function(k) { return allowed.indexOf(k) === -1; })) { return signupRefuse("invalid"); }
+    var clientId = typeof body.client_id === "string" && /^[A-Za-z0-9-]{1,100}$/.test(body.client_id) ? body.client_id : null;
+    var ov = body.override === null || body.override === undefined ? null : body.override;
+    if (!clientId || (ov !== null && BILLING_OVERRIDES.indexOf(ov) === -1)) { return signupRefuse("invalid"); }
+    var until = null;
+    if (ov !== null && body.until !== null && body.until !== undefined) {
+        if (typeof body.until !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.until) || isNaN(Date.parse(body.until + "T00:00:00Z")) ||
+            new Date(body.until + "T00:00:00Z").toISOString().slice(0, 10) !== body.until) { return signupRefuse("invalid"); }
+        until = body.until + "T23:59:59.000Z";
+    }
+    var note = null;
+    if (ov !== null && body.note !== null && body.note !== undefined) {
+        if (typeof body.note !== "string" || body.note.length > 500) { return signupRefuse("invalid"); }
+        note = body.note.trim() || null;
+    }
+    var client = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return signupRefuse("unknown", 409); }
+    var by = ov === null ? null : g.user.email;
+    var nowIso = new Date().toISOString();
+    if (ov === null) {
+        // Clearing never makes a row.
+        await env.DB.prepare("UPDATE billing_accounts SET override = NULL, override_by = NULL, override_until = NULL, override_note = NULL WHERE client_id = ?").bind(clientId).run();
+        return jsonOk({ ok: true });
+    }
+    await env.DB.prepare(
+        "INSERT INTO billing_accounts (client_id, source, livemode, override, override_by, override_until, override_note, created_at) VALUES (?, 'none', 1, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (client_id) DO UPDATE SET override = excluded.override, override_by = excluded.override_by, override_until = excluded.override_until, override_note = excluded.override_note"
+    ).bind(clientId, ov, by, until, note, nowIso).run();
+    return jsonOk({ ok: true });
 }
 
 async function gmStripeRow(env, clientId) {
@@ -67620,6 +67918,9 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/me/language"                && method === "PUT")  { return handlePutMeLanguage(request, env); }
         if (path === "/api/me/adult-confirm"           && method === "POST") { return handlePostMeAdultConfirm(request, env); }
         if (path === "/api/me/deletion-request"        && method === "POST") { return handlePostMeDeletionRequest(request, env); }
+        if (path === "/api/billing/status"             && method === "GET")  { return handleGetBillingStatus(request, env); }
+        if (path === "/api/billing/cancel"             && method === "POST") { return handlePostBillingCancel(request, env); }
+        if (path === "/api/billing/portal"             && method === "POST") { return handlePostBillingPortal(request, env); }
         var accessSwitchMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/access-switch$/);
         if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
         var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);

@@ -46,6 +46,9 @@ const OWNER_ONLY = [
   ["DELETE", B], ["PUT", B], ["PATCH", B],
   ["PUT", B + "/archive"]
 ];
+// Billing S4 (owner only). Kept apart from OWNER_ONLY: the comparison with main below
+// covers paths main already had; these are new, and the owner reaches them.
+const BILLING_OWNER_ONLY = [["GET", "/api/billing/status"], ["POST", "/api/billing/cancel"], ["POST", "/api/billing/portal"]];
 const SETTINGS = [
   ["PUT", B + "/work-settings"], ["POST", B + "/blocked-ranges"], ["DELETE", B + "/blocked-ranges/r1"],
   ["PUT", B + "/referral-settings"], ["POST", B + "/logo"], ["PUT", B + "/gm/config"], ["PUT", B + "/gm/booking-settings"],
@@ -96,6 +99,10 @@ const listBad = (rows, s) => rows.filter((r) => r[2] !== s).map((r) => r[0] + " 
   const partner = sess("partner"), sf = sess("staff_finance"), st = sess("staff");
   const pOwner = await statuses(partner, OWNER_ONLY), fOwner = await statuses(sf, OWNER_ONLY), sOwner = await statuses(st, OWNER_ONLY);
   ok(allIs(pOwner, 403) && allIs(fOwner, 403) && allIs(sOwner, 403), "owner-only list (" + OWNER_ONLY.length + " paths): 403 for partner, staff_finance and staff " + listBad(pOwner.concat(fOwner, sOwner), 403));
+  const pBill = await statuses(partner, BILLING_OWNER_ONLY), fBill = await statuses(sf, BILLING_OWNER_ONLY), sBill = await statuses(st, BILLING_OWNER_ONLY);
+  ok(allIs(pBill, 403) && allIs(fBill, 403) && allIs(sBill, 403), "billing owner-only list (" + BILLING_OWNER_ONLY.length + " paths): 403 for partner, staff_finance and staff " + listBad(pBill.concat(fBill, sBill), 403));
+  const oBill = await statuses(sess("client"), BILLING_OWNER_ONLY), gBill = await statuses({ role: "client", client_id: C, auth_method: "google" }, BILLING_OWNER_ONLY);
+  ok(allIs(oBill, 200) && allIs(gBill, 200) && allIs(await statuses(sess("seller"), BILLING_OWNER_ONLY), 403), "billing paths: the owner (password and Google) is let through, a salesperson is not");
   const pSet = await statuses(partner, SETTINGS);
   ok(pSet.filter((r) => r[1].indexOf("/api/gm/people") !== 0).every((r) => r[2] === 200) &&
      pSet.filter((r) => r[1].indexOf("/api/gm/people") === 0).every((r) => r[2] === 200),

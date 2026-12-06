@@ -51,6 +51,7 @@
     ".apx-btn:disabled{opacity:0.42;cursor:not-allowed;}" +
     ".apx-btn[hidden]{display:none;}" +
     ".apx-link{background:none;border:none;color:#6b6660;text-decoration:underline;font-weight:500;}" +
+    ".apx-billing{margin:16px;padding:16px;background:#fff;border:1px solid #e8e2d9;border-radius:12px;max-width:460px;}" +
     ".apx-locked{position:fixed;top:0;left:0;right:0;bottom:0;background:#f9f7f4;color:#1a1a1d;z-index:10000;display:flex;align-items:center;justify-content:center;padding:24px;overflow-y:auto;font-family:'Inter',sans-serif;font-size:15px;line-height:1.5;text-align:center;}" +
     ".apx-locked-box{width:100%;max-width:380px;margin:auto;}";
 
@@ -227,6 +228,110 @@
     document.body.appendChild(screen);
     return true;
   }
+
+
+  // ---- the owner billing card (billing S4) --------------------------------------
+  // Drawn only for a Business System owner on the web. In the iPhone app it draws
+  // nothing and asks for nothing: no billing button, no web address.
+  var BILL = {
+    en: {
+      title: "Billing", plan: "Plan", status: "Status", renews: "Renews on {date}", ends: "Ends on {date}",
+      scheduled: "Your subscription ends on {date}. You keep access until then.",
+      manage: "Manage billing", cancel: "Cancel subscription",
+      already: "Your cancellation is already set. Your access continues until {date}.",
+      failed: "Could not open the page. Try again.",
+      fallback: "We could not open the page. Use this link:", writeTo: "Or write to {address}."
+    },
+    pt: {
+      title: "Faturamento", plan: "Plano", status: "Situa\u00e7\u00e3o", renews: "Renova em {date}", ends: "Termina em {date}",
+      scheduled: "Sua assinatura termina em {date}. Voc\u00ea mant\u00e9m o acesso at\u00e9 l\u00e1.",
+      manage: "Gerenciar faturamento", cancel: "Cancelar assinatura",
+      already: "Seu cancelamento j\u00e1 est\u00e1 agendado. Seu acesso continua at\u00e9 {date}.",
+      failed: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente.",
+      fallback: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Use este link:", writeTo: "Ou escreva para {address}."
+    }
+  };
+  var BILL_STATUS = {
+    en: { active: "Active", trialing: "Trial", past_due: "Payment problem", unpaid: "Payment problem", paused: "Paused", canceled: "Canceled", incomplete: "Incomplete", incomplete_expired: "Expired" },
+    pt: { active: "Ativa", trialing: "Em teste", past_due: "Problema de pagamento", unpaid: "Problema de pagamento", paused: "Pausada", canceled: "Cancelada", incomplete: "Incompleta", incomplete_expired: "Expirada" }
+  };
+  var BILL_TRADE = { en: { cleaning: "Cleaning", construction: "Construction" }, pt: { cleaning: "Limpeza", construction: "Constru\u00e7\u00e3o" } };
+  var BILL_INTERVAL = { en: { month: "monthly", year: "yearly" }, pt: { month: "mensal", year: "anual" } };
+  var billState = null;
+
+  // MM/DD/YYYY, in Eastern time like the rest of the app.
+  function usDateFromIso(iso) {
+    var d = new Date(iso);
+    if (!iso || isNaN(d.getTime())) { return ""; }
+    return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  }
+  function billingCardDraw() {
+    if (!billState || !billState.data) { return; }
+    var o = billState.o, box = billState.box, d = billState.data;
+    var lang = o.lang === "en" ? "en" : "pt";
+    var t = BILL[lang];
+    addStyle();
+    box.textContent = "";
+    box.appendChild(el("div", "apx-title", t.title));
+    var plan = (BILL_TRADE[lang][d.trade] || d.plan_key || "") + (BILL_INTERVAL[lang][d.interval] ? ", " + BILL_INTERVAL[lang][d.interval] : "");
+    if (plan) { box.appendChild(el("p", "apx-p", t.plan + ": " + plan)); }
+    box.appendChild(el("p", "apx-p", t.status + ": " + (BILL_STATUS[lang][d.status] || "")));
+    if (d.cancel_at) { box.appendChild(el("p", "apx-p", t.scheduled.replace("{date}", usDateFromIso(d.cancel_at)))); }
+    else if (d.period_end) { box.appendChild(el("p", "apx-muted", t.renews.replace("{date}", usDateFromIso(d.period_end)))); }
+    var note = el("p", "apx-p", "");
+    note.hidden = true;
+    note.setAttribute("role", "status");
+    function show(text) { note.textContent = text; note.hidden = false; }
+    function showFallback(j) {
+      note.textContent = "";
+      note.appendChild(el("span", "", t.fallback + " "));
+      if (j && typeof j.login_link === "string" && j.login_link.indexOf("https://") === 0) {
+        var a = el("a", "", j.login_link);
+        a.setAttribute("href", j.login_link);
+        a.setAttribute("rel", "noopener");
+        note.appendChild(a);
+      }
+      if (j && j.support) { note.appendChild(el("span", "", " " + t.writeTo.replace("{address}", String(j.support)))); }
+      note.hidden = false;
+    }
+    function go(path, b) {
+      if (b.disabled) { return; }
+      b.disabled = true;
+      note.hidden = true;
+      function fail() { show(t.failed); b.disabled = false; }
+      o.api(path, { method: "POST", body: {} }).then(function (res) {
+        return res.json().then(function (j) {
+          if (j && j.already_scheduled === true) { show(t.already.replace("{date}", usDateFromIso(j.cancel_at))); b.disabled = false; return; }
+          if (j && j.fallback === true) { showFallback(j); b.disabled = false; return; }
+          if (!res.ok || !j || typeof j.url !== "string" || j.url.indexOf("https://") !== 0) { fail(); return; }
+          window.location.href = j.url;
+        });
+      }).catch(fail);
+    }
+    var manage = button(t.manage, "apx-plain", function () { go("/api/billing/portal", manage); });
+    var cancel = button(t.cancel, "apx-link", function () { go("/api/billing/cancel", cancel); });
+    box.appendChild(manage);
+    box.appendChild(cancel);
+    box.appendChild(note);
+    box.hidden = false;
+  }
+  // o: { lang, native, api(path, opts) -> Promise<Response> }
+  function billingCard(box, o) {
+    if (!box || !o || o.native) { return Promise.resolve(false); }
+    billState = { box: box, o: o, data: null };
+    box.hidden = true;
+    return o.api("/api/billing/status").then(function (res) {
+      if (!res.ok) { return false; }
+      return res.json().then(function (j) {
+        if (!j || j.has_billing !== true || j.can_manage !== true) { return false; }
+        billState.data = j;
+        billingCardDraw();
+        return true;
+      });
+    }).catch(function () { return false; });
+  }
+  window.apexBillingCard = billingCard;
+  window.apexBillingCardRerender = function (lang) { if (billState) { billState.o.lang = lang === "en" ? "en" : "pt"; billingCardDraw(); } };
 
   window.APEX_SUPPORT_PHONES = PHONES;
   window.apexAccountOffShow = accountOffShow;

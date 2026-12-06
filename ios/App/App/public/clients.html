@@ -995,6 +995,16 @@
               <span class="show-en">Show archived</span>
             </button>
           </div>
+          <!-- Business System side only (billing S4): who needs a call about billing. -->
+          <div class="content-card" id="needsContactCard" hidden>
+            <div class="content-card-header">
+              <h2 class="content-card-title">
+                <span class="show-pt">Precisa de contato</span>
+                <span class="show-en">Needs contact</span>
+              </h2>
+            </div>
+            <div id="needsContactBody"></div>
+          </div>
           <div class="content-card">
             <div class="inv-subtab-bar m-scroll-tabs">
               <button data-help="admin-clients-roster#roster#9" class="inv-subtab" id="subtabClientsLeads" onclick="switchClientsTab('leads')">
@@ -1229,6 +1239,7 @@
     crossorigin="anonymous"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
+  <script src="access-switch.js?v=1796589331"></script>
   <script src="nav.js?v=1796519098"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
@@ -1360,6 +1371,7 @@
       initHeroBg("heroBgImage", "heroBgScrim");
       loadMessageTemplates();
       loadClients();
+      loadNeedsContact();
       loadPendingResources();
       // Admin-only: the endpoint enforces it too, this just avoids a guaranteed
       // 403 on every non-admin page load.
@@ -1702,6 +1714,17 @@
     var LEAD_STAGES_BS = ["Lead", "Contato inicial", "Lista de espera", "Link enviado"];
     var BS_STAGE_WAITLIST = "Lista de espera";
     var BS_STAGE_EN = { "Lead": "New lead", "Contato inicial": "Contacted", "Lista de espera": "Waiting list", "Link enviado": "Link sent" };
+    // Billing S4: the Needs contact list. Developer, rafa and alice, Business System side only.
+    function loadNeedsContact() {
+      var card = document.getElementById("needsContactCard");
+      var body = document.getElementById("needsContactBody");
+      if (!card || !body || !window.apexNeedsContactMount || !onBusinessSide()) { return; }
+      if (["developer", "rafa", "alice"].indexOf(sessionStorage.getItem("apex_role") || "") === -1) { return; }
+      window.apexNeedsContactMount({
+        card: card, body: body, api: apiFetch,
+        isEn: function() { return document.body.classList.contains("lang-en"); }
+      });
+    }
     function onBusinessSide() {
       return !!(window.apexSide && window.apexSide() === "business_system");
     }

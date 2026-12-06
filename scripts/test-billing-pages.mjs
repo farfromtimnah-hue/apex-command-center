@@ -1,0 +1,145 @@
+// Billing screens, phase S4: the owner billing card (account-access.js), the staff Needs contact
+// list and billing panel (access-switch.js), and the wiring in the pages. The REAL page scripts
+// run on a small stand in page. Nothing is sent.
+//   node scripts/test-billing-pages.mjs
+import { readFileSync } from "node:fs";
+import { loadPage } from "./fixtures/mini-dom.mjs";
+
+let fail = 0;
+const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) { fail++; process.exitCode = 1; } };
+const root = new URL("../", import.meta.url);
+const read = (f) => readFileSync(new URL(f, root), "utf8");
+const shared = read("account-access.js"), staff = read("access-switch.js");
+const NAMES = /Nicole|Rafa|Alice/;
+const DASH = /[–—]/;
+
+const jres = (status, body) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) });
+const STATUS = { has_billing: true, source: "stripe", plan_key: "cleaning_month", trade: "cleaning", interval: "month", status: "active", period_end: "2026-12-30T17:00:00.000Z", cancel_at: null, can_manage: true };
+
+function card(status, lang, native, answers) {
+  const calls = [];
+  const p = loadPage([shared], { apexIsNative: () => native });
+  const box = p.doc.createElement("div"); box.hidden = true; p.doc.body.appendChild(box);
+  const api = (path, o) => { calls.push([path, o && o.method]); return answers && answers[path] ? answers[path]() : jres(200, status); };
+  const done = p.win.apexBillingCard(box, { lang, native, api });
+  return { p, box, calls, done };
+}
+
+for (const lang of ["en", "pt"]) {
+  const T = lang === "en"
+    ? { manage: "Manage billing", cancel: "Cancel subscription", plan: "Plan: Cleaning, monthly", status: "Status: Active", renews: "Renews on 12/30/2026" }
+    : { manage: "Gerenciar faturamento", cancel: "Cancelar assinatura", plan: "Plano: Limpeza, mensal", status: "Situação: Ativa", renews: "Renova em 12/30/2026" };
+  const c = card(STATUS, lang, false);
+  await c.done; await c.p.settle();
+  const text = c.p.text();
+  ok(text.indexOf(T.plan) !== -1 && text.indexOf(T.status) !== -1 && text.indexOf(T.renews) !== -1, "web, " + lang + ": plan, status and the renewal date (MM/DD/YYYY): " + text);
+  ok(c.p.buttons().map((b) => b.textContent).join("|") === [T.manage, T.cancel].join("|"), "web, " + lang + ": Manage billing and Cancel subscription, in that order");
+  ok(!NAMES.test(text) && !DASH.test(text), "web, " + lang + ": no staff name, no long dash");
+  c.p.click(T.manage); await c.p.settle();
+  ok(c.calls.some((x) => x[0] === "/api/billing/portal" && x[1] === "POST"), "web, " + lang + ": Manage billing asks the portal route");
+}
+{
+  const c = card(STATUS, "en", true);
+  const r = await c.done;
+  ok(r === false && c.calls.length === 0 && c.p.buttons().length === 0 && c.box.hidden === true, "iPhone app: nothing is asked and no billing button or address is drawn");
+  const pt = card(STATUS, "pt", true); await pt.done;
+  ok(pt.calls.length === 0 && pt.p.buttons().length === 0, "iPhone app, Portuguese: the same");
+}
+{
+  const c = card({ has_billing: false }, "en", false); await c.done;
+  ok(c.box.hidden === true && c.p.buttons().length === 0, "a business with no billing row sees no card");
+  const a = card(Object.assign({}, STATUS, { source: "apple", can_manage: false }), "en", false); await a.done;
+  ok(a.box.hidden === true && a.p.buttons().length === 0, "an Apple source is not managed on the web, no card");
+  const h = card(STATUS, "en", false, { "/api/billing/status": () => jres(403, { error: "Forbidden" }) }); await h.done;
+  ok(h.box.hidden === true && h.p.buttons().length === 0, "a refusal draws nothing");
+}
+{
+  const sched = Object.assign({}, STATUS, { cancel_at: "2026-12-30T17:00:00.000Z" });
+  const c = card(sched, "en", false); await c.done;
+  ok(c.p.text().indexOf("Your subscription ends on 12/30/2026. You keep access until then.") !== -1 && c.p.text().indexOf("Renews on") === -1, "a scheduled cancel is stated with its date");
+  const pt = card(sched, "pt", false); await pt.done;
+  ok(pt.p.text().indexOf("Sua assinatura termina em 12/30/2026. Você mantém o acesso até lá.") !== -1, "a scheduled cancel, Portuguese");
+}
+{
+  const c = card(STATUS, "en", false, { "/api/billing/cancel": () => jres(200, { ok: true, url: "https://billing.stripe.test/p/s1" }) });
+  await c.done; c.p.click("Cancel subscription"); await c.p.settle();
+  ok(c.calls.some((x) => x[0] === "/api/billing/cancel" && x[1] === "POST") && c.p.navigated.join() === "https://billing.stripe.test/p/s1", "Cancel subscription goes to the address the server returned");
+  const bad = card(STATUS, "en", false, { "/api/billing/cancel": () => jres(200, { ok: true, url: "http://evil.test/x" }) });
+  await bad.done; bad.p.click("Cancel subscription"); await bad.p.settle();
+  ok(bad.p.navigated.length === 0 && bad.p.text().indexOf("Could not open the page. Try again.") !== -1, "an address that is not https is never opened");
+  const al = card(STATUS, "pt", false, { "/api/billing/cancel": () => jres(200, { ok: true, already_scheduled: true, cancel_at: "2026-12-30T17:00:00.000Z" }) });
+  await al.done; al.p.click("Cancelar assinatura"); await al.p.settle();
+  ok(al.p.text().indexOf("Seu cancelamento já está agendado. Seu acesso continua até 12/30/2026.") !== -1 && al.p.navigated.length === 0, "an already scheduled cancel says so");
+  const fb = card(STATUS, "en", false, { "/api/billing/cancel": () => jres(200, { ok: false, fallback: true, login_link: "https://billing.stripe.test/login", support: "support@example.test" }) });
+  await fb.done; fb.p.click("Cancel subscription"); await fb.p.settle();
+  const t = fb.p.text();
+  ok(t.indexOf("We could not open the page. Use this link:") !== -1 && t.indexOf("Or write to support@example.test.") !== -1 && fb.p.buttons().some((b) => b.getAttribute("href") === "https://billing.stripe.test/login"), "the fallback shows the login link and the support address");
+  const net = card(STATUS, "pt", false, { "/api/billing/portal": () => Promise.reject(new Error("net")) });
+  await net.done; net.p.click("Gerenciar faturamento"); await net.p.settle();
+  ok(net.p.text().indexOf("Não foi possível abrir a página. Tente novamente.") !== -1, "a network failure shows a plain sentence");
+}
+
+// ---- staff: Needs contact and the panel ----
+function staffPage(lang, answers) {
+  const calls = [];
+  const p = loadPage([staff], { MutationObserver: undefined });
+  const card = p.doc.createElement("div"); card.hidden = true; p.doc.body.appendChild(card);
+  const body = p.doc.createElement("div"); card.appendChild(body);
+  const api = (path, o) => { calls.push([path, o && o.method, o && o.body]); const a = answers[path]; return a ? a(o) : jres(200, {}); };
+  return { p, card, body, calls, api, isEn: () => lang === "en" };
+}
+for (const lang of ["en", "pt"]) {
+  const items = [
+    { id: "a1", kind: "payment_failed", business: "Sunrise Builders", phone: "+14075550101", created_at: "2026-12-05T18:30:00.000Z", contacted_at: null, contacted_by_role: null },
+    { id: "a2", kind: "canceled", business: "Beta Co", phone: "+5511987654321", created_at: "2026-12-04T15:00:00.000Z", contacted_at: "2026-12-05T13:00:00.000Z", contacted_by_role: "rafa" }
+  ];
+  const s = staffPage(lang, { "/api/billing/admin/needs-contact": () => jres(200, { items }), "/api/billing/admin/contacted": () => jres(200, { ok: true }) });
+  await s.p.win.apexNeedsContactMount({ card: s.card, body: s.body, api: s.api, isEn: s.isEn }); await s.p.settle();
+  const text = s.p.text();
+  const want = lang === "en"
+    ? ["Payment failed", "Sunrise Builders", "+1 (407) 555-0101", "12/05/2026 1:30 PM", "Canceled", "+55 (11) 98765-4321", "Contacted: 12/05/2026 8:00 AM (rafa)"]
+    : ["Pagamento falhou", "Sunrise Builders", "+1 (407) 555-0101", "12/05/2026 1:30 PM", "Cancelada", "+55 (11) 98765-4321", "Contato: 12/05/2026 8:00 AM (rafa)"];
+  ok(s.card.hidden === false && want.every((w) => text.indexOf(w) !== -1), "Needs contact, " + lang + ": kind, business, phone, since (12 hour) and who contacted: " + text);
+  ok(!DASH.test(text), "Needs contact, " + lang + ": no long dash");
+  const label = lang === "en" ? "Contacted" : "Contatado";
+  ok(s.p.buttons().filter((b) => b.textContent === label).length === 1, "Needs contact, " + lang + ": one Contacted button, only for the one not yet contacted");
+  s.p.click(label); await s.p.settle();
+  ok(s.calls.some((c) => c[0] === "/api/billing/admin/contacted" && c[1] === "POST" && c[2].id === "a1"), "Needs contact, " + lang + ": the button posts only the row id");
+}
+{
+  const s = staffPage("en", { "/api/billing/admin/needs-contact": () => jres(403, { error: "Forbidden" }) });
+  await s.p.win.apexNeedsContactMount({ card: s.card, body: s.body, api: s.api, isEn: s.isEn }); await s.p.settle();
+  ok(s.card.hidden === true, "Needs contact: a refusal hides the card");
+  const e = staffPage("en", { "/api/billing/admin/needs-contact": () => jres(200, { items: [] }) });
+  await e.p.win.apexNeedsContactMount({ card: e.card, body: e.body, api: e.api, isEn: e.isEn }); await e.p.settle();
+  ok(e.p.text().indexOf("Nobody needs contact.") !== -1, "Needs contact: an empty list says so");
+}
+{
+  const PANEL = { has_billing: true, client_plan: "business_system", access_off: false, plans: [{ plan_key: "cleaning_month", trade: "cleaning", size: 10, interval: "month" }],
+    source: "stripe", status: "past_due", plan_key: "cleaning_month", trade: "cleaning", interval: "month", current_period_end: "2026-12-30T17:00:00.000Z", cancel_at: null,
+    past_due_since: "2026-12-05T05:00:00.000Z", ended_at: null, override: "comp", override_until: "2026-12-31T23:59:59.000Z", override_note: "Friend", override_by_role: "rafa" };
+  const s = staffPage("en", { "/api/billing/admin/client/c1": () => jres(200, PANEL), "/api/billing/admin/override": () => jres(200, { ok: true }), "/api/billing/admin/payment-link": () => jres(200, { url: "https://checkout.stripe.test/c/x" }) });
+  await s.p.win.apexBillingPanelMount({ card: s.card, body: s.body, clientId: "c1", api: s.api, isEn: s.isEn }); await s.p.settle();
+  const t = s.p.text();
+  ok(["Stripe", "Payment problem", "Cleaning, monthly", "12/30/2026", "12/05/2026"].every((w) => t.indexOf(w) !== -1), "billing panel: source, status, plan and the dates (MM/DD/YYYY): " + t);
+  ok(t.indexOf("Access override") !== -1 && t.indexOf("Set by") !== -1, "billing panel: the override with who set it");
+  s.p.click("Save"); await s.p.settle();
+  const post = s.calls.filter((c) => c[0] === "/api/billing/admin/override")[0];
+  ok(post && post[2].client_id === "c1" && post[2].override === "comp" && post[2].until === "2026-12-31" && post[2].note === "Friend", "billing panel: Save sends the client, the override, the date and the note");
+  ok(t.indexOf("Payment link") === -1, "billing panel: no payment link action while a live subscription exists");
+  const none = Object.assign({}, PANEL, { has_billing: false, override: null, override_until: null, override_note: null, override_by_role: null });
+  const n = staffPage("pt", { "/api/billing/admin/client/c1": () => jres(200, none), "/api/billing/admin/payment-link": () => jres(200, { url: "https://checkout.stripe.test/c/x" }) });
+  await n.p.win.apexBillingPanelMount({ card: n.card, body: n.body, clientId: "c1", api: n.api, isEn: n.isEn }); await n.p.settle();
+  ok(n.p.text().indexOf("Esta empresa não tem registro de faturamento.") !== -1 && n.p.text().indexOf("Link de pagamento") !== -1, "billing panel, Portuguese: no billing record, and the payment link action");
+}
+
+// ---- the pages ----
+for (const dir of ["", "ios/App/App/public/"]) {
+  const portal = read(dir + "portal.html"), client = read(dir + "client.html"), clients = read(dir + "clients.html");
+  ok(/billingCardStart\(\);/.test(portal) && /portalLoginRole !== "client"/.test(portal) && /PREVIEW_AS \|\|/.test(portal) && /apexIsNative/.test(portal.slice(portal.indexOf("function billingCardStart"), portal.indexOf("function billingCardStart") + 700)), (dir || "root") + ": portal draws the card only for the owner, not in a preview, with the iPhone flag passed");
+  ok(client.indexOf('id="billingPanelWrap"') !== -1 && client.indexOf("initBillingPanel();") !== -1 && client.indexOf("access-switch.js") !== -1, (dir || "root") + ": client.html has the billing panel");
+  ok(clients.indexOf('id="needsContactCard"') !== -1 && clients.indexOf("loadNeedsContact();") !== -1 && clients.indexOf("access-switch.js") !== -1 && /onBusinessSide\(\)\) \{ return; \}/.test(clients), (dir || "root") + ": clients.html has the Needs contact list, Business System side only");
+}
+for (const f of ["account-access.js", "access-switch.js", "portal.html", "client.html", "clients.html"]) {
+  ok(read(f) === read("ios/App/App/public/" + f), "iOS copy of " + f + " matches root");
+}

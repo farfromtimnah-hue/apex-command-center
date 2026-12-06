@@ -4,6 +4,7 @@
 //
 // apexAccessSwitchMount({ card, body, path, api(path, opts), isEn() })
 // apexAccessSwitchRedraw() after the page language changes.
+// The second block of this file is the staff billing screens (billing S4).
 (function () {
   var TEXT = {
     en: {
@@ -165,4 +166,267 @@
     }).catch(function () { cfg.card.hidden = true; });
   };
   window.apexAccessSwitchRedraw = function () { removeWindow(); draw(); };
+})();
+
+// Staff screens for Apex billing (phase S4): the "Needs contact" list on the
+// Business System side of the clients page, and the billing panel on one
+// business. Built with createElement and textContent only (nothing from the
+// server is read as HTML). The server decides who may see anything.
+//
+// apexNeedsContactMount({ card, body, api(path, opts), isEn() })
+// apexBillingPanelMount({ card, body, clientId, api(path, opts), isEn() })
+// apexBillingAdminRedraw() after the page language changes.
+(function () {
+  var TEXT = {
+    en: {
+      needs: "Needs contact", none: "Nobody needs contact.", kind: "Kind", business: "Business", phone: "Phone", since: "Since", contacted: "Contacted",
+      contactedBtn: "Contacted", failed: "Could not save. Nothing changed.",
+      billing: "Billing", source: "Source", status: "Status", plan: "Plan", noSub: "No subscription",
+      renews: "Renews on", endsOn: "Ends on", cancelOn: "Cancel scheduled for", pastDue: "Past due since", endedOn: "Ended on",
+      recordsUntil: "Records kept until", picturesUntil: "Pictures kept until", access: "Access", accessOn: "On", accessOff: "Off",
+      override: "Access override", overrideNone: "None", overrideComp: "Comp (free access)", overrideLock: "Lock (access off)",
+      until: "Until", note: "Note", save: "Save", setBy: "Set by", payLink: "Payment link", pickPlan: "Choose a plan", makeLink: "Create payment link",
+      copy: "Copy link", copied: "Copied", noBilling: "No billing record for this business."
+    },
+    pt: {
+      needs: "Precisa de contato", none: "Ninguém precisa de contato.", kind: "Tipo", business: "Empresa", phone: "Telefone", since: "Desde", contacted: "Contato",
+      contactedBtn: "Contatado", failed: "Não foi possível salvar. Nada mudou.",
+      billing: "Faturamento", source: "Origem", status: "Situação", plan: "Plano", noSub: "Sem assinatura",
+      renews: "Renova em", endsOn: "Termina em", cancelOn: "Cancelamento agendado para", pastDue: "Em atraso desde", endedOn: "Encerrada em",
+      recordsUntil: "Registros guardados até", picturesUntil: "Fotos guardadas até", access: "Acesso", accessOn: "Ativado", accessOff: "Desativado",
+      override: "Exceção de acesso", overrideNone: "Nenhuma", overrideComp: "Cortesia (acesso grátis)", overrideLock: "Bloqueio (acesso desativado)",
+      until: "Até", note: "Observação", save: "Salvar", setBy: "Definido por", payLink: "Link de pagamento", pickPlan: "Escolha um plano", makeLink: "Criar link de pagamento",
+      copy: "Copiar link", copied: "Copiado", noBilling: "Esta empresa não tem registro de faturamento."
+    }
+  };
+  var KINDS = {
+    signup_unfinished: ["Sign up not finished", "Cadastro não concluído"], paid_no_account: ["Paid, no account", "Pagou, sem conta"],
+    duplicate_phone: ["Phone already used", "Telefone já usado"], wants_convert: ["Wants to convert", "Quer converter"],
+    cancel_clicked: ["Clicked cancel", "Clicou em cancelar"], cancel_not_finished: ["Cancel not finished", "Cancelamento não concluído"],
+    cancel_scheduled: ["Cancel scheduled", "Cancelamento agendado"], cancel_reversed: ["Cancel undone", "Cancelamento desfeito"],
+    canceled: ["Canceled", "Cancelada"], payment_failed: ["Payment failed", "Pagamento falhou"],
+    bank_confirm_needed: ["Bank confirmation needed", "Confirmação do banco necessária"], renewal_coming: ["Renewal coming", "Renovação próxima"],
+    locked: ["Locked", "Bloqueada"], recovered: ["Recovered", "Recuperada"], refund: ["Refund", "Reembolso"], dispute: ["Dispute", "Disputa"],
+    fraud_warning: ["Fraud warning", "Alerta de fraude"], sync_mismatch: ["Sync mismatch", "Divergência de sincronização"],
+    portal_failed: ["Payment page failed", "Página de pagamento falhou"], deletion_scheduled: ["Deletion: charges stopped", "Exclusão: cobranças paradas"],
+    deletion_stop_failed: ["Deletion: could not stop charges", "Exclusão: não foi possível parar as cobranças"],
+    deletion_open_invoice: ["Deletion: open invoice", "Exclusão: fatura em aberto"]
+  };
+  var STATUS = {
+    active: ["Active", "Ativa"], trialing: ["Trial", "Em teste"], past_due: ["Payment problem", "Problema de pagamento"], unpaid: ["Payment problem", "Problema de pagamento"],
+    paused: ["Paused", "Pausada"], canceled: ["Canceled", "Cancelada"], incomplete: ["Incomplete", "Incompleta"], incomplete_expired: ["Expired", "Expirada"]
+  };
+  var TRADE = { cleaning: ["Cleaning", "Limpeza"], construction: ["Construction", "Construção"] };
+  var INTERVAL = { month: ["monthly", "mensal"], year: ["yearly", "anual"] };
+  var CSS =
+    ".apxb-wrap{padding:16px 20px;font-size:14px;line-height:1.5;}" +
+    ".apxb-row{display:flex;flex-wrap:wrap;gap:4px 12px;padding:10px 0;border-bottom:1px solid #e8e2d9;}" +
+    ".apxb-k{flex:0 0 130px;color:#6b6660;font-size:12px;}" +
+    ".apxb-v{flex:1 1 160px;font-weight:600;min-width:0;overflow-wrap:anywhere;}" +
+    ".apxb-btn{min-height:44px;padding:8px 14px;border-radius:10px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;background:#C9A43A;border:1px solid #C9A43A;color:#1a1a1d;}" +
+    ".apxb-plain{background:#fff;border:1px solid #e8e2d9;}" +
+    ".apxb-btn:disabled{opacity:0.42;cursor:not-allowed;}" +
+    ".apxb-field{display:block;width:100%;box-sizing:border-box;min-height:44px;padding:8px 10px;margin:6px 0 10px;border:1px solid #e8e2d9;border-radius:10px;font-family:inherit;font-size:14px;}" +
+    ".apxb-h{font-size:13px;font-weight:700;margin:18px 0 4px;}" +
+    ".apxb-err{color:#b44040;font-weight:600;margin:8px 0 0;}";
+  var needs = null, panel = null;
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) { node.className = cls; }
+    if (text !== undefined && text !== null) { node.textContent = text; }
+    return node;
+  }
+  function addStyle() {
+    if (document.getElementById("apxbStyle")) { return; }
+    var s = el("style", "", CSS);
+    s.id = "apxbStyle";
+    (document.head || document.body).appendChild(s);
+    // The page language changes a class on the body: draw again.
+    if (typeof MutationObserver === "function" && document.body) {
+      new MutationObserver(function () { window.apexBillingAdminRedraw(); }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    }
+  }
+  function lang(cfg) { return cfg.isEn() ? 0 : 1; }
+  function words(cfg) { return TEXT[cfg.isEn() ? "en" : "pt"]; }
+  function pick(map, key, cfg, fallback) { return map[key] ? map[key][lang(cfg)] : (fallback || String(key || "")); }
+  function button(label, cls, fn) {
+    var b = el("button", "apxb-btn " + cls, label);
+    b.setAttribute("type", "button");
+    b.addEventListener("click", fn);
+    return b;
+  }
+  // MM/DD/YYYY, and MM/DD/YYYY h:mm AM/PM, in Eastern time (as the rest of the app).
+  function parts(iso, withTime) {
+    var d = new Date(iso);
+    if (!iso || isNaN(d.getTime())) { return ""; }
+    var o = { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" };
+    if (withTime) { o.hour = "numeric"; o.minute = "2-digit"; o.hour12 = true; }
+    var s = new Intl.DateTimeFormat("en-US", o).format(d);
+    return withTime ? s.replace(",", "") : s;
+  }
+  function phoneText(e164) {
+    var s = String(e164 || "");
+    var us = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(s);
+    if (us) { return "+1 (" + us[1] + ") " + us[2] + "-" + us[3]; }
+    var br = /^\+55(\d{2})(\d{5})(\d{4})$/.exec(s);
+    if (br) { return "+55 (" + br[1] + ") " + br[2] + "-" + br[3]; }
+    return s;
+  }
+  function row(k, v) {
+    var r = el("div", "apxb-row");
+    r.appendChild(el("div", "apxb-k", k));
+    r.appendChild(el("div", "apxb-v", v));
+    return r;
+  }
+
+  // ---- Needs contact -----------------------------------------------------------
+  function drawNeeds(items) {
+    var cfg = needs.cfg, t = words(cfg);
+    cfg.body.textContent = "";
+    var wrap = el("div", "apxb-wrap");
+    if (!items.length) { wrap.appendChild(el("p", "", t.none)); }
+    items.forEach(function (it) {
+      var r = el("div", "apxb-row");
+      r.appendChild(el("div", "apxb-v", pick(KINDS, it.kind, cfg)));
+      r.appendChild(el("div", "apxb-v", it.business || ""));
+      r.appendChild(el("div", "apxb-v", phoneText(it.phone)));
+      r.appendChild(el("div", "apxb-v", parts(it.created_at, true)));
+      if (it.contacted_at) {
+        r.appendChild(el("div", "apxb-v", t.contacted + ": " + parts(it.contacted_at, true) + (it.contacted_by_role ? " (" + it.contacted_by_role + ")" : "")));
+      } else {
+        var b = button(t.contactedBtn, "apxb-plain", function () {
+          if (b.disabled) { return; }
+          b.disabled = true;
+          cfg.api("/api/billing/admin/contacted", { method: "POST", body: { id: it.id } }).then(function (res) {
+            if (!res.ok) { b.disabled = false; return; }
+            return loadNeeds();
+          }).catch(function () { b.disabled = false; });
+        });
+        r.appendChild(b);
+      }
+      wrap.appendChild(r);
+    });
+    cfg.body.appendChild(wrap);
+  }
+  function loadNeeds() {
+    var cfg = needs.cfg;
+    return cfg.api("/api/billing/admin/needs-contact").then(function (res) {
+      if (!res.ok) { cfg.card.hidden = true; return; }
+      return res.json().then(function (data) { needs.items = data.items || []; cfg.card.hidden = false; drawNeeds(needs.items); });
+    }).catch(function () { cfg.card.hidden = true; });
+  }
+  window.apexNeedsContactMount = function (cfg) {
+    addStyle();
+    needs = { cfg: cfg, items: [] };
+    return loadNeeds();
+  };
+
+  // ---- The billing panel on one business ------------------------------------------
+  function planLabel(p, cfg) {
+    if (!p.plan_key) { return ""; }
+    return (p.trade ? pick(TRADE, p.trade, cfg) : p.plan_key) + (p.interval ? ", " + pick(INTERVAL, p.interval, cfg) : "");
+  }
+  function drawPanel() {
+    var cfg = panel.cfg, t = words(cfg), d = panel.data;
+    cfg.body.textContent = "";
+    var wrap = el("div", "apxb-wrap");
+    if (!d.has_billing) { wrap.appendChild(el("p", "", t.noBilling)); }
+    else {
+      wrap.appendChild(row(t.source, d.source === "stripe" ? "Stripe" : (d.source === "apple" ? "Apple" : t.noSub)));
+      wrap.appendChild(row(t.status, pick(STATUS, d.status, cfg, "")));
+      if (d.plan_key) { wrap.appendChild(row(t.plan, planLabel(d, cfg))); }
+      if (d.current_period_end && !d.cancel_at) { wrap.appendChild(row(t.renews, parts(d.current_period_end, false))); }
+      if (d.cancel_at) { wrap.appendChild(row(t.cancelOn, parts(d.cancel_at, false))); }
+      if (d.past_due_since) { wrap.appendChild(row(t.pastDue, parts(d.past_due_since, false))); }
+      if (d.ended_at) { wrap.appendChild(row(t.endedOn, parts(d.ended_at, false))); }
+      if (d.records_erase_after) { wrap.appendChild(row(t.recordsUntil, parts(d.records_erase_after, false))); }
+      if (d.pictures_erase_after) { wrap.appendChild(row(t.picturesUntil, parts(d.pictures_erase_after, false))); }
+    }
+    wrap.appendChild(row(t.access, d.access_off ? t.accessOff : t.accessOn));
+    // The override: stored here, applied by the server.
+    wrap.appendChild(el("div", "apxb-h", t.override));
+    var sel = el("select", "apxb-field");
+    [["", t.overrideNone], ["comp", t.overrideComp], ["lock", t.overrideLock]].forEach(function (o) {
+      var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op);
+    });
+    sel.value = d.override || "";
+    var until = el("input", "apxb-field");
+    until.setAttribute("type", "date");
+    until.setAttribute("aria-label", t.until);
+    until.value = d.override_until ? String(d.override_until).slice(0, 10) : "";
+    var note = el("input", "apxb-field");
+    note.setAttribute("type", "text");
+    note.setAttribute("maxlength", "500");
+    note.setAttribute("aria-label", t.note);
+    note.setAttribute("placeholder", t.note);
+    note.value = d.override_note || "";
+    wrap.appendChild(sel);
+    wrap.appendChild(until);
+    wrap.appendChild(note);
+    if (d.override && d.override_by_role) { wrap.appendChild(row(t.setBy, d.override_by_role)); }
+    var err = el("p", "apxb-err", t.failed);
+    err.hidden = true;
+    var save = button(t.save, "", function () {
+      if (save.disabled) { return; }
+      save.disabled = true; err.hidden = true;
+      var body = { client_id: cfg.clientId, override: sel.value || null };
+      if (sel.value) { body.until = until.value || null; body.note = note.value || null; }
+      cfg.api("/api/billing/admin/override", { method: "POST", body: body }).then(function (res) {
+        if (!res.ok) { err.hidden = false; save.disabled = false; return; }
+        return loadPanel();
+      }).catch(function () { err.hidden = false; save.disabled = false; });
+    });
+    wrap.appendChild(save);
+    wrap.appendChild(err);
+    // The payment link: the plan is chosen from the plans that are on sale.
+    if ((d.plans || []).length && d.client_plan === "business_system" && (!d.has_billing || d.source === "none" || d.status === "canceled")) {
+      wrap.appendChild(el("div", "apxb-h", t.payLink));
+      var plan = el("select", "apxb-field");
+      var first = el("option", "", t.pickPlan); first.value = ""; plan.appendChild(first);
+      d.plans.forEach(function (p) {
+        var op = el("option", "", planLabel(p, cfg) + (p.size ? " (" + p.size + ")" : "")); op.value = p.plan_key; plan.appendChild(op);
+      });
+      var linkBox = el("input", "apxb-field");
+      linkBox.setAttribute("type", "text"); linkBox.setAttribute("readonly", "readonly"); linkBox.hidden = true;
+      var linkErr = el("p", "apxb-err", t.failed); linkErr.hidden = true;
+      var copy = button(t.copy, "apxb-plain", function () {
+        try { linkBox.focus(); if (linkBox.select) { linkBox.select(); } if (window.navigator && window.navigator.clipboard) { window.navigator.clipboard.writeText(linkBox.value); } copy.textContent = t.copied; } catch (e) { /* the box stays selected for a manual copy */ }
+      });
+      copy.hidden = true;
+      var make = button(t.makeLink, "", function () {
+        if (make.disabled || !plan.value) { return; }
+        make.disabled = true; linkErr.hidden = true;
+        cfg.api("/api/billing/admin/payment-link", { method: "POST", body: { client_id: cfg.clientId, plan_key: plan.value } }).then(function (res) {
+          return res.json().then(function (j) {
+            make.disabled = false;
+            if (!res.ok || !j.url) { linkErr.hidden = false; return; }
+            linkBox.value = j.url; linkBox.hidden = false; copy.hidden = false; copy.textContent = t.copy;
+          });
+        }).catch(function () { make.disabled = false; linkErr.hidden = false; });
+      });
+      wrap.appendChild(plan);
+      wrap.appendChild(make);
+      wrap.appendChild(linkBox);
+      wrap.appendChild(copy);
+      wrap.appendChild(linkErr);
+    }
+    cfg.body.appendChild(wrap);
+  }
+  function loadPanel() {
+    var cfg = panel.cfg;
+    return cfg.api("/api/billing/admin/client/" + encodeURIComponent(cfg.clientId)).then(function (res) {
+      if (!res.ok) { cfg.card.hidden = true; return; }
+      return res.json().then(function (data) { panel.data = data; cfg.card.hidden = false; drawPanel(); });
+    }).catch(function () { cfg.card.hidden = true; });
+  }
+  window.apexBillingPanelMount = function (cfg) {
+    addStyle();
+    panel = { cfg: cfg, data: null };
+    return loadPanel();
+  };
+  window.apexBillingAdminRedraw = function () {
+    if (needs && needs.cfg && !needs.cfg.card.hidden) { drawNeeds(needs.items); }
+    if (panel && panel.data) { drawPanel(); }
+  };
 })();

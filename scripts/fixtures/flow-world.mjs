@@ -38,7 +38,7 @@ export function loadWorker() {
   });
   src = src.replace(/^export class /gm, "class ").replace(/^export default \{/m, "var __default = {");
   const names = ["handleFetch", "contractFill", "contractCompose", "gmEasternToday", "sha256Hex", "contractFillPass", "wizLawyerHtml",
-    "pushToUsers", "billingStripe", "stripeApi", "clientTermsContractProgressRows", "handleGetStripeCharges", "billingReadiness", "billingSettings", "billingSync", "billingSeatApply", "billingAlert", "billingFulfill", "billingEventRetry", "billingSweep", "billingDailySync", "signupNormalizePhone", "signupOwnerMatch", "thumbtackProcessEvent", "reminderTextDispatch", "reminderTextQueueTick", "reminderTextRepliesRetry", "docPdfMintToken"];
+    "pushToUsers", "billingStripe", "stripeApi", "clientTermsContractProgressRows", "handleGetStripeCharges", "billingReadiness", "billingSettings", "billingSync", "billingSeatApply", "billingAlert", "billingFulfill", "billingEventRetry", "billingSweep", "billingDailySync", "billingTick", "PUBLIC_READ_HITS", "billingStopForDeletion", "billingCancelIntentSweep", "billingRead", "clientAccessSet", "clientAccessState", "signupNormalizePhone", "signupOwnerMatch", "thumbtackProcessEvent", "reminderTextDispatch", "reminderTextQueueTick", "reminderTextRepliesRetry", "docPdfMintToken"];
   // A name this Worker does not define yet is undefined, not a crash (the billing helpers arrive phase by phase).
   const body = src + "\nreturn { default: __default, " + names.map(function (n) { return n + ": (typeof " + n + " === 'undefined' ? undefined : " + n + ")"; }).join(", ") + " };";
   const loadJson = function (rel) {

@@ -84,7 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="account-access.js?v=1796522133"></script>
+  <script src="account-access.js?v=1796589331"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
   <script src="calendar-grid.js?v=1794238445"></script>
@@ -1908,6 +1908,8 @@
        mechanism -- Apple's FAQ does not exempt admin-provisioned accounts.
        The privacy policy must also be reachable in-app, not only on the
        store listing. -->
+  <div class="apx-billing" id="billingCard" hidden></div>
+
   <footer class="legal-footer">
     <a href="privacy.html" target="_blank" rel="noopener">
       <span class="show-pt">Pol&iacute;tica de Privacidade</span>
@@ -2266,6 +2268,7 @@
       if (b.classList.contains("lang-pt")) { b.classList.remove("lang-pt"); b.classList.add("lang-en"); }
       else { b.classList.remove("lang-en"); b.classList.add("lang-pt"); }
       // re-render dynamic bits that embed language-dependent text
+      if (window.apexBillingCardRerender) { window.apexBillingCardRerender(isEn() ? "en" : "pt"); }
       if (!document.getElementById("viewPortal").hidden) {
         // Reloads the whole shared analytics view, pace card included.
         loadAnalytics();
@@ -6311,6 +6314,15 @@
     // Which side the business is on, from GET /api/portal/me.
     var portalPlan = null;
 
+    // Billing S4: the owner of a Business System business sees the plan, and can open
+    // the payment page or cancel. Not for staff, partners, salespeople or a preview,
+    // and not in the iPhone app. The shared script draws it (account-access.js).
+    function billingCardStart() {
+      var box = document.getElementById("billingCard");
+      if (!box || PREVIEW_AS || portalLoginRole !== "client" || portalPlan === "consulting" || !window.apexBillingCard) { return; }
+      window.apexBillingCard(box, { lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch });
+    }
+
     // Consulting keeps the WhatsApp request below. Business System (and a page
     // that could not learn the side) records the request inside the app.
     function startDeleteAccount() {
@@ -8517,6 +8529,7 @@
           // Live off clients.status, re-read server-side on every portal load.
           clientStatus = me.status || "active";
           portalPlan = me.plan || null;
+          billingCardStart();
           // Whether this business lets its salespeople see costs.
           window.PORTAL_SELLER_COSTS = me.seller_costs || null;
           helpRequestTemplate = me.help_request_template || null;

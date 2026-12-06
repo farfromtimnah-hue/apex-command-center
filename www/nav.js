@@ -1,4 +1,5 @@
 (function () {
+  // Every page loads this file with a ?v= stamp written by scripts/pre-commit.
 
   // ── DEV view switcher: ONE list, used by BOTH the desktop sidebar and the
   // phone dock's group pop-up ───────────────────────────────────────────────

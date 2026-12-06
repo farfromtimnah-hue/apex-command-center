@@ -19621,6 +19621,12 @@ async function handleGmOwnerInvite(clientId, request, env) {
         var phone = (typed && typed.e164) || (person && person.phone_e164) || stored;
         if (request.method === "GET") {
             var preview = { has_phone: !!phone, masked_phone: phone ? passkeyMaskPhone(phone) : null, app_ready: passkeyAppReady(env) };
+            // While WhatsApp is off the window turns Create login link off for
+            // a Brazil number, also one being typed.
+            if (!passkeyWhatsappEnabled(env)) {
+                var offMsg = passkeyWhatsappSoonMsg(true);
+                preview.whatsapp_off = true; preview.soon_pt = offMsg.pt; preview.soon_en = offMsg.en;
+            }
             if (phone) {
                 preview.channel = passkeyChannelFor(phone);
                 if (preview.channel === "whatsapp" && !passkeyWhatsappEnabled(env)) {

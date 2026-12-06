@@ -4970,9 +4970,16 @@
           '<option value="55"' + (ownerInvite.cc === "55" ? " selected" : "") + '>' + t("Brasil (+55)", "Brazil (+55)") + '</option></select>' +
           '<input type="tel" id="ownerInvitePhone" inputmode="tel" placeholder="' + (ownerInvite.cc === "55" ? "(11) 98765-4321" : "(407) 555-0123") + '" value="' + escHtml(ownerInvite.typed || "") + '" style="flex:1;min-width:0;" oninput="ownerInvitePhoneFormat(this)">' +
           '</div>';
+        if (ownerInvite.cc === "55" && pv.whatsapp_off) {
+          html += '<p style="font-size:14px;margin-bottom:10px;"><span class="show-pt">' + escHtml(pv.soon_pt) + '</span><span class="show-en">' + escHtml(pv.soon_en) + '</span></p>';
+        }
       }
+      // A Brazil number while WhatsApp is off cannot be sent to: the stored one
+      // on the first view, or Brazil picked while typing.
+      var typing = !(pv.has_phone && !ownerInvite.editing);
+      var blocked = typing ? (ownerInvite.cc === "55" && !!pv.whatsapp_off) : !!pv.whatsapp_soon;
       if (ownerInvite.err) { html += '<div style="color:#b44040;font-size:13px;margin-bottom:10px;">' + escHtml(ownerInvite.err) + '</div>'; }
-      html += '<button class="btn-primary" style="width:100%;"' + (ownerInvite.busy ? " disabled" : "") + ' onclick="ownerInviteCreate()">' +
+      html += '<button class="btn-primary" style="width:100%;"' + (ownerInvite.busy || blocked ? " disabled" : "") + ' onclick="ownerInviteCreate()">' +
         '<span class="show-pt">Criar link de login</span><span class="show-en">Create login link</span></button>';
       box.innerHTML = html;
     }
@@ -4989,6 +4996,8 @@
       ownerInvite.cc = ccEl.value;
       input.placeholder = ccEl.value === "55" ? "(11) 98765-4321" : "(407) 555-0123";
       if (input.value) { ownerInvitePhoneFormat(input); }
+      // The button and the sentence follow the picked country.
+      renderOwnerInvite();
     }
 
     function ownerInviteCreate() {

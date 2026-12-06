@@ -3485,7 +3485,7 @@
 
       // Change J: the seat note only ever appears in 'notice' mode, and never
       // says a price (none is decided). 'track' shows nothing at all.
-      if (peopleState.seats && peopleState.seats.mode === "notice" && peopleState.seats.over > 0) {
+      if (peopleState.seats && peopleState.seats.mode === "notice" && peopleState.seats.over > 0 && !peopleState.seats.by_billing) {
         var seatFrom = (peopleState.seats.included || 0) + 1;
         html += '<p class="muted" style="margin-bottom:12px;">' +
           (en ? "From seat " + seatFrom + " there is an extra charge." : "A partir do assento " + seatFrom + " há cobrança adicional.") + '</p>';

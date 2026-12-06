@@ -268,6 +268,8 @@
         sub.addEventListener('click', function () {
           var yearly = document.getElementById('c-y');
           sub.href = sub.getAttribute('href').split('?')[0] + '?plan=' + plan + '&cycle=' + (yearly && yearly.checked ? 'year' : 'month');
+          /* The three guided answers go along, so the new business carries them. */
+          ['work', 'team', 'focus'].forEach(function (k) { var v = q.get(k); if (v && /^[a-z0-9]{1,20}$/.test(v)) { sub.href += '&' + k + '=' + v; } });
         });
       }
       card.classList.add('show');

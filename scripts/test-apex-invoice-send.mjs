@@ -194,7 +194,7 @@ for (const [name, raw] of REVERT) {
   ok(!navigated && !opened, "revert to draft (" + name + "): WhatsApp never opens with a message");
   ok(closed, "revert to draft (" + name + "): the blank WhatsApp window is closed");
   ok(!!draftCall && draftCall[2] === "POST" && draftCall[3] && draftCall[3].reason, "revert to draft (" + name + "): mark-draft is called with a reason");
-  ok(!!toasted && toasted[1] === "Nao foi possivel criar o link do cliente. A fatura nao foi enviada. Tente de novo.",
+  ok(!!toasted && toasted[1] === "Nao foi possivel criar o link do cliente. A fatura nao foi enviada. Tente novamente.",
     "revert to draft (" + name + "): the Portuguese in-page message, no browser pop-up");
   const en = await run(NEW, "sendInvoiceWhatsApp(" + JSON.stringify(SAMPLE.id) + ");", Object.assign({}, sc, { en: true }));
   const toastedEn = en.find(x => x[0] === "toast");

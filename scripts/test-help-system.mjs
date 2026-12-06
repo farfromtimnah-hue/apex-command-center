@@ -1568,7 +1568,7 @@ const configSrc = read("help-config.js");
     const MISSING = Object.assign({}, NEW, { kind: "missing_guide", logged: true });
     const Q = (t) => ({ done: false, question: t, logged: false });
     const DONE_OK = { done: true, reply: "Obrigada! Enviamos para a equipe.", logged: true };
-    const DONE_NO = { done: true, reply: "Não foi possível salvar sua sugestão agora. Tente de novo mais tarde.", logged: false };
+    const DONE_NO = { done: true, reply: "Não foi possível salvar sua sugestão agora. Tente novamente mais tarde.", logged: false };
     const OFFER_PT = "O Apex ainda não faz isso. Quer nos contar mais para enviarmos uma sugestão?";
     const OFFER_EN = "Apex does not do that yet. Want to tell us more so we can send a suggestion?";
     async function type(p, text) { lastInput(p).value = text; lastForm(p).fire("submit"); await p.tick(); }
@@ -1697,12 +1697,12 @@ const configSrc = read("help-config.js");
         let n1 = 0;
         const p = await A.make({ askResp: NEW, suggestFn: (b, n) => (n === 1 ? { __fail: 500 } : n === 2 ? Q("P1?") : { __fail: 429 }) }); await p.ask(SECRET_Q);
         click(p, "Sim, contar mais"); await p.tick();
-        ok(A.text(p).indexOf("Algo deu errado. Tente de novo.") !== -1 && btn(p, "Tentar de novo").length === 1 && p.suggests.length === 1, L + "a failed first call shows the generic error and Tentar de novo");
+        ok(A.text(p).indexOf("Algo deu errado. Tente novamente.") !== -1 && btn(p, "Tentar de novo").length === 1 && p.suggests.length === 1, L + "a failed first call shows the generic error and Tentar de novo");
         click(p, "Tentar de novo"); await p.tick();
         ok(p.suggests.length === 2 && JSON.stringify(S(p, 1)) === JSON.stringify(S(p, 0)) && A.text(p).indexOf("P1?") !== -1 && A.text(p).indexOf("Algo deu errado.") === -1, L + "that retry resends the same request and goes on");
         await type(p, "Toda semana");
         const inp = lastInput(p);
-        ok(A.text(p).indexOf("Algo deu errado. Tente de novo.") !== -1 && inp.disabled !== true && inp.value === "Toda semana" && btn(p, "Enviar").length === 1 && one(p, "Enviar").disabled !== true, L + "a failed answer shows the error, keeps what was typed and unlocks the controls");
+        ok(A.text(p).indexOf("Algo deu errado. Tente novamente.") !== -1 && inp.disabled !== true && inp.value === "Toda semana" && btn(p, "Enviar").length === 1 && one(p, "Enviar").disabled !== true, L + "a failed answer shows the error, keeps what was typed and unlocks the controls");
         ok(A.text(p).indexOf("P1?") !== -1, L + "and the question stays so the person can answer again");
       }
       { // loading and disabled

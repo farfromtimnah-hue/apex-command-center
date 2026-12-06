@@ -169,18 +169,18 @@ async function claudeBudgetGate(env, user, kind) {
         if (kind !== "cron") {
             var mine = await claudeBudgetCall(env, "u:" + claudeBudgetPersonId(user) + ":" + day, kind);
             if (!mine || !mine.ok) {
-                return jsonErr2("Limite diário atingido. Tente de novo amanhã.", "Daily limit reached. Try again tomorrow.", 429, { capped: true });
+                return jsonErr2("Limite diário atingido. Tente novamente amanhã.", "Daily limit reached. Try again tomorrow.", 429, { capped: true });
             }
         }
         var all = await claudeBudgetCall(env, "g:" + day, kind === "cron" ? "cron" : "global");
         if (!all || !all.ok) {
-            return jsonErr2("O assistente está com muita procura hoje. Tente de novo amanhã.", "The assistant is very busy today. Try again tomorrow.", 429, { capped: true });
+            return jsonErr2("O assistente está com muita procura hoje. Tente novamente amanhã.", "The assistant is very busy today. Try again tomorrow.", 429, { capped: true });
         }
         return null;
     } catch (e) {
         console.error("claude budget: counter unavailable (" + (e && e.name) + ")");
         if (CLAUDE_BUDGET_FAIL_CLOSED[kind] === true) {
-            return jsonErr2("O assistente não está disponível agora. Tente de novo em alguns minutos.", "The assistant is not available right now. Try again in a few minutes.", 503);
+            return jsonErr2("O assistente não está disponível agora. Tente novamente em alguns minutos.", "The assistant is not available right now. Try again in a few minutes.", 503);
         }
         return null;
     }
@@ -624,14 +624,14 @@ async function handleClientAccessSwitch(clientId, request, env) {
             var keys = (body && typeof body === "object" && !Array.isArray(body)) ? Object.keys(body) : null;
             if (!keys || keys.some(function(k) { return k !== "off" && k !== "confirm"; }) ||
                 typeof body.off !== "boolean" || body.confirm !== true) {
-                return jsonErr2("Pedido inv\u00e1lido.", "Invalid request.", 400);
+                return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400);
             }
             await clientAccessSet(env, clientId, body.off, { by: user.email, role: user.role }, "staff");
         }
         return jsonOk(await accessSwitchView(env, client));
     } catch (e) {
         console.log("access switch failed: " + (e && e.message));
-        return jsonErr2("N\u00e3o foi poss\u00edvel salvar.", "Could not save.", 500);
+        return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
     }
 }
 
@@ -771,14 +771,14 @@ async function handleSellerCostsSetting(clientId, request, env) {
             try { body = await request.json(); } catch (e2) { body = null; }
             var keys = (body && typeof body === "object" && !Array.isArray(body)) ? Object.keys(body) : null;
             if (!keys || keys.join() !== "value" || (body.value !== "yes" && body.value !== "no")) {
-                return jsonErr2("Pedido inv\u00e1lido.", "Invalid request.", 400);
+                return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400);
             }
             await env.DB.prepare("UPDATE clients SET seller_sees_costs = ? WHERE id = ?").bind(body.value, clientId).run();
         }
         return jsonOk({ value: await sellerCostsSetting(env, clientId) });
     } catch (e) {
         console.log("seller costs setting failed: " + (e && e.message));
-        return jsonErr2("N\u00e3o foi poss\u00edvel salvar.", "Could not save.", 500);
+        return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
     }
 }
 
@@ -919,7 +919,7 @@ async function handlePostGmOldLoginStatus(username, action, request, env) {
         return jsonOk({ username: username, off: action === "disable" });
     } catch (e) {
         console.log("old login switch failed: " + (e && e.message));
-        return jsonErr2("N\u00e3o foi poss\u00edvel salvar.", "Could not save.", 500);
+        return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
     }
 }
 
@@ -1764,7 +1764,7 @@ async function deletionRequestFile(env, who, body, allowedKeys) {
     var keys = (body && typeof body === "object" && !Array.isArray(body)) ? Object.keys(body) : null;
     if (!keys || keys.some(function(k) { return allowedKeys.indexOf(k) === -1; }) ||
         (body.scope !== "me" && body.scope !== "business")) {
-        return jsonErr2("Pedido inv\u00e1lido.", "Invalid request.", 400);
+        return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400);
     }
     var client = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(who.clientId).first();
     if (!client) { return jsonErr("Forbidden", 403); }
@@ -1816,7 +1816,7 @@ async function handlePostMeDeletionRequest(request, env) {
         return await deletionRequestFile(env, who, body, ["scope"]);
     } catch (e) {
         console.log("deletion request failed: " + (e && e.message));
-        return jsonErr("Could not save. Please try again.", 500);
+        return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
     }
 }
 
@@ -11382,7 +11382,7 @@ async function handlePostTasksVoice(request, env, now) {
             used = (cnt && Number(cnt.n)) || 0;
         } catch (e) { used = 0; }
         if (used >= TASK_VOICE_MAX_PER_DAY) {
-            return jsonErr2("Voc\u00ea j\u00e1 falou " + TASK_VOICE_MAX_PER_DAY + " vezes nas \u00faltimas 24 horas. Tente de novo mais tarde.",
+            return jsonErr2("Voc\u00ea j\u00e1 falou " + TASK_VOICE_MAX_PER_DAY + " vezes nas \u00faltimas 24 horas. Tente novamente mais tarde.",
                             "You have already spoken " + TASK_VOICE_MAX_PER_DAY + " times in the last 24 hours. Try again later.", 429);
         }
 
@@ -11396,7 +11396,7 @@ async function handlePostTasksVoice(request, env, now) {
             heard = await taskVoiceTranscribe(env, buf, (audio.type && String(audio.type)) || "audio/webm", langHint);
         } catch (e) {
             if (dumpId) { await taskVoiceDumpSet(env, dumpId, { status: "failed", error: "transcription: " + e.message }); }
-            return jsonErr2("N\u00e3o consegui ouvir a grava\u00e7\u00e3o. Tente de novo.",
+            return jsonErr2("N\u00e3o consegui ouvir a grava\u00e7\u00e3o. Tente novamente.",
                             "I could not hear the recording. Please try again.", 502, { dump_id: dumpId });
         }
         transcript = heard.transcript;
@@ -18371,7 +18371,7 @@ function passkeyIso(ms) {
 // number or a link exists.
 function passkeyFail(kind) {
     if (kind === "signin") {
-        return jsonErr2("Não foi possível entrar com passkey. Tente de novo ou peça um novo link de convite.",
+        return jsonErr2("Não foi possível entrar com passkey. Tente novamente ou peça um novo link de convite.",
             "Could not sign in with passkey. Try again or ask for a new invite link.", 401);
     }
     if (kind === "later") {
@@ -18386,11 +18386,11 @@ function passkeyFail(kind) {
         return jsonErr2("Código inválido ou expirado.", "Invalid or expired code.", 400);
     }
     if (kind === "register") {
-        return jsonErr2("Não foi possível criar a passkey. Tente de novo.",
+        return jsonErr2("Não foi possível criar a passkey. Tente novamente.",
             "Could not create the passkey. Try again.", 400);
     }
     if (kind === "adult") {
-        return jsonErr2("Não foi possível continuar. Recarregue a página e tente de novo.",
+        return jsonErr2("Não foi possível continuar. Recarregue a página e tente novamente.",
             "We could not continue. Please reload the page and try again.", 400);
     }
     if (kind === "unavailable") {
@@ -32377,7 +32377,7 @@ async function handlePutGmDocSettings(id, request, env) {
                 var rlBefore = cur.google_review_link === undefined || cur.google_review_link === null ? null : String(cur.google_review_link);
                 if (rl.value !== rlBefore) {
                     if (!(await gmReviewLinkColumnReady(env))) {
-                        fieldErrors.google_review_link = { pt: "O link de avalia\u00e7\u00e3o do Google ainda n\u00e3o pode ser salvo. Tente de novo mais tarde.", en: "The Google review link cannot be saved yet. Try again later." };
+                        fieldErrors.google_review_link = { pt: "O link de avalia\u00e7\u00e3o do Google ainda n\u00e3o pode ser salvo. Tente novamente mais tarde.", en: "The Google review link cannot be saved yet. Try again later." };
                     } else {
                         f.google_review_link = rl.value;
                     }
@@ -32404,7 +32404,7 @@ async function handlePutGmDocSettings(id, request, env) {
         if (Object.keys(termsWant).length) {
             if (!(await gmTermsColumnsReady(env))) {
                 Object.keys(termsWant).forEach(function(k) {
-                    fieldErrors[k] = { pt: "Os termos padr\u00e3o ainda n\u00e3o podem ser salvos. Tente de novo mais tarde.", en: "Default terms are not available yet. Try again later." };
+                    fieldErrors[k] = { pt: "Os termos padr\u00e3o ainda n\u00e3o podem ser salvos. Tente novamente mais tarde.", en: "Default terms are not available yet. Try again later." };
                 });
             } else {
                 Object.keys(termsWant).forEach(function(k) { f[k] = termsWant[k]; });
@@ -32421,7 +32421,7 @@ async function handlePutGmDocSettings(id, request, env) {
             var lnrWant = (body.license_not_required === true || body.license_not_required === 1 || body.license_not_required === "1") ? 1 : 0;
             if (lnrWant !== lnrBefore) {
                 if (!(await gmLicenseNotRequiredColumnReady(env))) {
-                    fieldErrors.license_not_required = { pt: "A caixa de licen\u00e7a n\u00e3o exigida ainda n\u00e3o pode ser salva. Tente de novo mais tarde.", en: "The license not required box cannot be saved yet. Try again later." };
+                    fieldErrors.license_not_required = { pt: "A caixa de licen\u00e7a n\u00e3o exigida ainda n\u00e3o pode ser salva. Tente novamente mais tarde.", en: "The license not required box cannot be saved yet. Try again later." };
                 } else {
                     lnrAfter = lnrWant;
                 }
@@ -33950,7 +33950,7 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
         var flowBody = null;
         try { flowBody = await request.json(); } catch (eFlowBody) { flowBody = null; }
         if (flowBody && flowBody.deposit_invoice !== undefined && typeof flowBody.deposit_invoice !== "boolean") {
-            return jsonErr2("Pedido inv\u00e1lido.", "Invalid request", 400);
+            return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400);
         }
         // A kind of work with no Apex contract: the deposit invoice may still
         // go out by itself when the customer accepts. It needs a schedule with
@@ -40064,7 +40064,7 @@ async function handlePostGmJobContract(id, jobId, request, env) {
         if (made instanceof Response) { return made; }
         return jsonOk(made);
     } catch (e) {
-        return jsonErr2("Erro ao criar o contrato. Tente de novo.", "Error creating contract: " + e.message, 500);
+        return jsonErr2("Erro ao criar o contrato. Tente novamente.", "Error creating contract: " + e.message, 500);
     }
 }
 
@@ -40616,7 +40616,7 @@ async function handlePutGmContract(id, cid, request, env) {
         await contractStateSysStamp(env, id, cid);
         return jsonOk({ saved: true, contract: await contractInternalOut(env, id, fresh, user, request) });
     } catch (e) {
-        return jsonErr2("Erro ao salvar o contrato. Tente de novo.", "Error saving contract: " + e.message, 500);
+        return jsonErr2("Erro ao salvar o contrato. Tente novamente.", "Error saving contract: " + e.message, 500);
     }
 }
 
@@ -43081,7 +43081,7 @@ async function abcEnsurePairNames(env, clientId, pairs) {
 
 function abcServerError(label, e, secrets) {
     console.error("abc " + label + " failed: " + metaScrub(e && e.message, secrets));
-    var resp = jsonErr2("Algo deu errado na conexão com a ABC Supply. Tente de novo.", "Something went wrong with the ABC Supply connection. Try again.", 500);
+    var resp = jsonErr2("Algo deu errado na conexão com a ABC Supply. Tente novamente.", "Something went wrong with the ABC Supply connection. Try again.", 500);
     try { APEX_ERROR_EVIDENCE.set(resp, { abc: { step: label, http_status: null, said: metaScrub(e && e.message, secrets).slice(0, 300), call: null }, stack: e && e.stack ? String(e.stack) : "" }); } catch (eE) { /* a bonus for the ticket */ }
     return resp;
 }
@@ -43094,7 +43094,7 @@ var APEX_ERROR_EVIDENCE = new WeakMap();
 function abcUpstreamError(label, e, secrets) {
     var detail = metaScrub(e && e.message, secrets);
     console.error("abc " + label + " failed: " + detail);
-    var resp = jsonErr2("A ABC Supply não respondeu como esperado. Tente de novo.", "ABC Supply did not answer as expected. Try again.", 502);
+    var resp = jsonErr2("A ABC Supply não respondeu como esperado. Tente novamente.", "ABC Supply did not answer as expected. Try again.", 502);
     try { APEX_ERROR_DETAIL.set(resp, "ABC step: " + label + "; ABC HTTP " + (e && e.abcStatus !== undefined ? e.abcStatus : "?") + "; ABC said: " + String(detail).slice(0, 300)); } catch (eD) { /* detail is a bonus; never break the answer */ }
     try { APEX_ERROR_EVIDENCE.set(resp, { abc: { step: label, http_status: e && e.abcStatus !== undefined ? e.abcStatus : null, said: String(detail).slice(0, 300), call: e && e.abcCall ? e.abcCall : null }, stack: e && e.stack ? String(e.stack) : "" }); } catch (eE) { /* same: a bonus */ }
     return resp;
@@ -43130,7 +43130,7 @@ async function handlePostGmAbcConnect(id, request, env) {
         var a = await abcOwnerStart(request, env, id);
         if (a.err) { return a.err; }
         if (publicReadRateLimited(request, "abcconnect", id, 0, 10)) {
-            return jsonErr2("Muitas tentativas. Tente de novo em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429);
+            return jsonErr2("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429);
         }
         var state = gmEstNewToken();
         var pkce = await abcPkcePair();
@@ -44068,7 +44068,7 @@ async function abcPlOwnerOnly(request, env, id, bucket, limit) {
     var block = abcOwnerGuard(user, id);
     if (block) { return { err: block }; }
     if (publicReadRateLimited(request, bucket, id, 0, limit)) {
-        return { err: jsonErr2("Muitas tentativas. Tente de novo em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
+        return { err: jsonErr2("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
     }
     if (!(await abcPlColumnsReady(env))) { return { err: abcNotAvailable() }; }
     return { user: user };
@@ -44081,7 +44081,7 @@ async function abcPlStart(request, env, id, bucket, limit, pairArg) {
     var a = await abcOwnerStart(request, env, id);
     if (a.err) { return a; }
     if (publicReadRateLimited(request, bucket, id, 0, limit)) {
-        return { err: jsonErr2("Muitas tentativas. Tente de novo em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
+        return { err: jsonErr2("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
     }
     if (!(await abcPlColumnsReady(env))) { return { err: abcNotAvailable() }; }
     var conn = await env.DB.prepare("SELECT ship_to_number, branch_number, needs_reconnect, environment FROM gm_abc_connections WHERE client_id = ?").bind(id).first();
@@ -44124,7 +44124,7 @@ async function handleGetGmAbcItems(id, request, env) {
         var wantOthers = ready && url.searchParams.get("other_branches") === "1";
         // An other_branches request asks ABC for the other branches too: it counts as 3 requests.
         if (wantOthers && (publicReadRateLimited(request, "abcitems", id, 0, 60) || publicReadRateLimited(request, "abcitems", id, 0, 60))) {
-            return jsonErr2("Muitas tentativas. Tente de novo em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429);
+            return jsonErr2("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429);
         }
         var token = await abcAccessToken(env, a.cfg, id);
         secrets = [token, a.cfg.client_secret];
@@ -44329,7 +44329,7 @@ async function handlePostGmPricingAbcLink(id, pid, request, env) {
             ).bind(json, gmPricingCachedTotal(json), input.item_number, p.uom, plan.conversion, cost, a.conn.ship_to_number, a.conn.branch_number, row.unit, who, row.id, id, row.cost_breakdown, row.unit).run();
         }
         if (!res.meta || res.meta.changes !== 1) {
-            return jsonErr2("O item mudou enquanto a ABC respondia. Tente de novo.", "The item changed while ABC was answering. Try again.", 409, { changed: true });
+            return jsonErr2("O item mudou enquanto a ABC respondia. Tente novamente.", "The item changed while ABC was answering. Try again.", 409, { changed: true });
         }
         if (linkReady) {
             await env.DB.prepare("UPDATE gm_pricing SET abc_description = ?, abc_dimensional = ? WHERE id = ? AND client_id = ?").bind(info.description, info.dimensional ? 1 : 0, row.id, id).run();
@@ -44369,7 +44369,7 @@ async function handlePostGmPricingAbcUnlink(id, pid, request, env) {
             "abc_ship_to = NULL, abc_branch = NULL, abc_apex_unit = NULL, updated_at = datetime('now'), updated_by = ? WHERE id = ? AND client_id = ? AND cost_breakdown = ?"
         ).bind(json, gmPricingCachedTotal(json), actorName(a.user), row.id, id, row.cost_breakdown).run();
         if (!res.meta || res.meta.changes !== 1) {
-            return jsonErr2("O item mudou. Tente de novo.", "The item changed. Try again.", 409, { changed: true });
+            return jsonErr2("O item mudou. Tente novamente.", "The item changed. Try again.", 409, { changed: true });
         }
         var saved = await gmOwnedRow(env, "gm_pricing", row.id, id);
         var comp = gmPricingComputed(saved);
@@ -44680,7 +44680,7 @@ async function handlePostGmMaterialApply(id, request, env) {
         var block = gmMaterialOwner(user, id);
         if (block) { return block; }
         if (publicReadRateLimited(request, "materialapply", id, 0, 30)) {
-            return jsonErr2("Muitas tentativas. Tente de novo em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429);
+            return jsonErr2("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429);
         }
         if (!(await gmMaterialColumnsReady(env))) { return abcNotAvailable(); }
         var std = await gmMaterialStandard(env, id);
@@ -44737,7 +44737,7 @@ async function abcDraftStart(request, env, id, bucket, limit, needConn) {
         a = await abcOwnerStart(request, env, id);
         if (a.err) { return a; }
         if (publicReadRateLimited(request, bucket, id, 0, limit)) {
-            return { err: jsonErr2("Muitas tentativas. Tente de novo em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
+            return { err: jsonErr2("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
         }
     }
     if (!(await abcDraftTablesReady(env))) { return { err: abcNotAvailable() }; }
@@ -46119,7 +46119,7 @@ async function abcBranchOwnerStart(request, env, id, bucket, limit) {
     var a = await abcOwnerStart(request, env, id);
     if (a.err) { return a; }
     if (publicReadRateLimited(request, bucket, id, 0, limit)) {
-        return { err: jsonErr2("Muitas tentativas. Tente de novo em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
+        return { err: jsonErr2("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Try again in a few minutes.", 429) };
     }
     if (!(await abcBranchColumnsReady(env))) { return { err: abcNotAvailable() }; }
     return a;
@@ -60458,7 +60458,7 @@ async function bkConfirm(env, ctx, body, nowMs) {
     var smsConsent = null;
     if (body.sms_consent_status !== undefined && body.sms_consent_status !== null) {
         if (body.sms_consent_status !== "agreed" && body.sms_consent_status !== "declined") {
-            return bkErr(400, "Não foi possível agendar. Recarregue a página e tente de novo.", "We could not book that. Please reload the page and try again.");
+            return bkErr(400, "Não foi possível agendar. Recarregue a página e tente novamente.", "We could not book that. Please reload the page and try again.");
         }
         smsConsent = body.sms_consent_status;
     }
@@ -60550,7 +60550,7 @@ async function bkConfirm(env, ctx, body, nowMs) {
             }
         } catch (e3) { /* the original error is the one to report */ }
         console.error("booking confirm failed", e2 && e2.message);
-        return bkErr(500, "Não foi possível agendar agora. Tente de novo.", "We could not book that just now. Please try again.");
+        return bkErr(500, "Não foi possível agendar agora. Tente novamente.", "We could not book that just now. Please try again.");
     }
 }
 
@@ -63661,7 +63661,7 @@ function docPdfMessagePage(lang, reason, status) {
     var title, text;
     if (reason === "busy") {
         title = pt ? "Seu PDF está sendo preparado" : "Your PDF is being prepared";
-        text = pt ? "Seu PDF está sendo preparado. Tente de novo em um minuto." : "Your PDF is being prepared. Please try again in a minute.";
+        text = pt ? "Seu PDF está sendo preparado. Tente novamente em um minuto." : "Your PDF is being prepared. Please try again in a minute.";
     } else if (reason === "expired") {
         title = pt ? "Link expirado" : "Link expired";
         text = pt ? "Este link de PDF expirou. Volte e toque em Baixar PDF de novo." : "This PDF link has expired. Go back and tap the download button again.";
@@ -65013,7 +65013,7 @@ async function handlePutGmWizard(id, request, env) {
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
         var cur = await wizStateRow(env, id);
-        if (cur === undefined) { return jsonErr2("O assistente de configuração ainda não está pronto. Tente de novo mais tarde.", "The setup wizard is not ready yet. Try again later.", 503, { code: "wizard_not_ready" }); }
+        if (cur === undefined) { return jsonErr2("O assistente de configuração ainda não está pronto. Tente novamente mais tarde.", "The setup wizard is not ready yet. Try again later.", 503, { code: "wizard_not_ready" }); }
         var stage = body.stage === undefined ? ((cur && cur.stage) || 1) : Math.round(Number(body.stage));
         if (!(stage >= 1 && stage <= WIZ_STAGE_MAX)) { return jsonErr2("Etapa inválida.", "Invalid stage", 400); }
         var ans = wizAnswers(cur);
@@ -65251,7 +65251,7 @@ async function handlePostGmWizardWebsite(id, request, env) {
         var a = await wizOwner(request, env, id);
         if (a.err) { return a.err; }
         if (publicReadRateLimited(request, "wizsite", a.user.username || id, 0, 10)) {
-            return jsonErr2("Muitas leituras seguidas. Tente de novo em alguns minutos.", "Too many reads in a row. Try again in a few minutes.", 429);
+            return jsonErr2("Muitas leituras seguidas. Tente novamente em alguns minutos.", "Too many reads in a row. Try again in a few minutes.", 429);
         }
         var b = {};
         try { b = await request.json(); } catch (e2) { b = {}; }
@@ -71370,7 +71370,7 @@ async function handlePostGmContractOwnTemplate(clientId, request, env) {
         var capRow = await env.DB.prepare("SELECT count FROM gm_contract_own_template_counters WHERE client_id = ? AND day_key = ?")
             .bind(clientId, dayKey).first();
         if (capRow && capRow.count >= GM_CONTRACT_OWN_TEMPLATE_DAILY_CAP) {
-            return jsonErr2("Limite de 5 envios por dia atingido. Tente de novo mais tarde.",
+            return jsonErr2("Limite de 5 envios por dia atingido. Tente novamente mais tarde.",
                 "Limit of 5 uploads per day reached. Try again later.", 429);
         }
 
@@ -71868,7 +71868,7 @@ async function handleGetPublicApexContract(token, request, env) {
 async function handlePostPublicApexContractSign(token, request, env) {
     try {
         var limited = await gmEstPublicRateLimit(env, request, token, 20, 100);
-        if (limited) { return jsonErr("Muitas tentativas. Tente de novo em alguns minutos.", 429); }
+        if (limited) { return jsonErr("Muitas tentativas. Tente novamente em alguns minutos.", 429); }
         var r = await apxByToken(env, token);
         if (!r) { return jsonErr("Contrato não encontrado.", 404); }
         if (["ready", "sent", "viewed"].indexOf(r.status) === -1) { return jsonErr("Este contrato não está disponível para assinatura.", 409); }
@@ -73007,7 +73007,7 @@ async function apxInvEnsurePayLinks(env, inv) {
 
     var lockKey = "inv:" + inv.id;
     if (!(await apxPayLockTake(env, lockKey))) {
-        out.warnings.push("The payment links are being prepared. Try again in a minute. / Os links de pagamento estão sendo preparados. Tente de novo em um minuto.");
+        out.warnings.push("The payment links are being prepared. Try again in a minute. / Os links de pagamento estão sendo preparados. Tente novamente em um minuto.");
         return out;
     }
     try {
@@ -73473,7 +73473,7 @@ async function handlePostClubPayCard(token, request, env) {
         if (existing && existing.url && existing.amount_cents === price.card_cents) { return apxInvNoIndex(jsonOk({ url: existing.url })); }
 
         var lockKey = "club:" + reg.id;
-        if (!(await apxPayLockTake(env, lockKey))) { return apxInvNoIndex(jsonErr("Um momento. Tente de novo em instantes.", 409)); }
+        if (!(await apxPayLockTake(env, lockKey))) { return apxInvNoIndex(jsonErr("Um momento. Tente novamente em instantes.", 409)); }
         try {
             var stripePrice = await apxStripePost(env, "prices", [
                 ["currency", "usd"], ["unit_amount", String(price.card_cents)],
@@ -73504,7 +73504,7 @@ async function handlePostClubPayCard(token, request, env) {
         }
     } catch (e) {
         console.error("[club-pay] card link failed: " + (e && e.message));
-        return apxInvNoIndex(jsonErr("Não foi possível abrir o pagamento por cartão agora. Tente de novo.", 502));
+        return apxInvNoIndex(jsonErr("Não foi possível abrir o pagamento por cartão agora. Tente novamente.", 502));
     }
 }
 
@@ -73935,7 +73935,7 @@ async function handlePostClubPayZelleConf(token, request, env) {
         var outcome = await matchClubZelleConf(env, reg, ev, null);
         return apxInvNoIndex(jsonOk({ state: outcome, message: CLUB_ZELLE_MESSAGES[outcome] || CLUB_ZELLE_MESSAGES.pending }));
     } catch (e) {
-        return apxInvNoIndex(jsonErr("Não deu certo. Tente de novo.", 500));
+        return apxInvNoIndex(jsonErr("Não deu certo. Tente novamente.", 500));
     }
 }
 
@@ -77482,7 +77482,7 @@ async function handlePostHelpAsk(request, env) {
         // inside ten minutes. Role and identity come from authenticate(), never the body.
         var who = user.email || user.username || user.client_id || user.display_name || "";
         if (publicReadRateLimited(request, "helpask", who, 40, 15)) {
-            return jsonErr(language === "en" ? "Too many questions in a short time. Try again in a few minutes." : "Muitas perguntas em pouco tempo. Tente de novo em alguns minutos.", 429);
+            return jsonErr(language === "en" ? "Too many questions in a short time. Try again in a few minutes." : "Muitas perguntas em pouco tempo. Tente novamente em alguns minutos.", 429);
         }
 
         // A feature Apex is building but has not released: answered here, before any
@@ -77742,7 +77742,7 @@ async function handlePostHelpSuggest(request, env) {
 
         // In memory, no database writes: 12 turns per person and 40 per network address inside ten minutes.
         if (publicReadRateLimited(request, "helpsuggest", who, 40, 16)) {
-            return jsonErr(language === "en" ? "Too many messages in a short time. Try again in a few minutes." : "Muitas mensagens em pouco tempo. Tente de novo em alguns minutos.", 429);
+            return jsonErr(language === "en" ? "Too many messages in a short time. Try again in a few minutes." : "Muitas mensagens em pouco tempo. Tente novamente em alguns minutos.", 429);
         }
         // First turn only: a feature Apex is already building is not a suggestion. No
         // question, no model call, no ticket; the person gets the saved text instead.
@@ -77813,7 +77813,7 @@ async function handlePostHelpSuggest(request, env) {
         } catch (e) {
             console.error("help suggest: could not save the ticket (" + (e && e.name) + ")");
             return jsonOk({ done: true, logged: false,
-                reply: language === "en" ? "Your suggestion could not be saved right now. Please try again later." : "Não foi possível salvar sua sugestão agora. Tente de novo mais tarde." });
+                reply: language === "en" ? "Your suggestion could not be saved right now. Please try again later." : "Não foi possível salvar sua sugestão agora. Tente novamente mais tarde." });
         }
         // The saved suggestion counts toward the daily cap, like a support ticket.
         try {

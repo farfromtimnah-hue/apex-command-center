@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1796510000"></script>
+  <script src="native-bridge.js?v=1796522131"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -84,7 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="account-access.js?v=1796519002"></script>
+  <script src="account-access.js?v=1796522133"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
   <script src="calendar-grid.js?v=1794238445"></script>
@@ -3353,7 +3353,7 @@
       apiFetch("/api/clients/" + clientId + "/seller-costs")
         .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.json(); })
         .then(function(d) { sellerCostsDraw(wrap, d.value, ""); })
-        .catch(function() { sellerCostsDraw(wrap, undefined, isEn() ? "Could not load this setting." : "N\u00e3o foi poss\u00edvel carregar este ajuste."); });
+        .catch(function() { sellerCostsDraw(wrap, undefined, isEn() ? "Could not load this setting. Try again." : "N\u00e3o foi poss\u00edvel carregar este ajuste. Tente novamente."); });
     }
 
     function sellerCostsDraw(wrap, value, problem) {
@@ -3379,7 +3379,7 @@
             apiFetch("/api/clients/" + clientId + "/seller-costs", { method: "PUT", body: { value: o[0] } })
               .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.json(); })
               .then(function(d) { sellerCostsDraw(wrap, d.value, ""); })
-              .catch(function() { sellerCostsDraw(wrap, value, isEn() ? "Could not save. Try again." : "N\u00e3o foi poss\u00edvel salvar. Tente de novo."); });
+              .catch(function() { sellerCostsDraw(wrap, value, isEn() ? "Could not save. Try again." : "N\u00e3o foi poss\u00edvel salvar. Tente novamente."); });
           });
           row.appendChild(b);
         });
@@ -3591,7 +3591,7 @@
           '<div class="list-main"><div class="list-title">' + escHtml(l.name) + ' ' + peopleStatusChip(l.off ? "disabled" : "active") + '</div>' +
           '<div class="list-sub">' + (en ? "Username: " : "Usu\u00e1rio: ") + escHtml(l.username) + '</div></div>' +
           '<button type="button" class="btn-outline" style="min-height:44px;padding:4px 10px;font-size:12px;" onclick="peopleOldLoginSet(' + i + ', \'' + (l.off ? "enable" : "disable") + '\')">' +
-          (l.off ? (en ? "Enable" : "Ativar") : (en ? "Disable" : "Desativar")) + '</button></div>';
+          (l.off ? (en ? "Turn on" : "Ativar") : (en ? "Turn off" : "Desativar")) + '</button></div>';
       });
       return html + '<div class="err-msg">' + escHtml(peopleState.oldErr || "") + '</div>';
     }
@@ -3605,17 +3605,17 @@
           .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return portalPeopleLoad(); })
           .catch(function() {
             peopleState.oldErr = action === "disable"
-              ? (isEn() ? "Could not turn this login off." : "N\u00e3o foi poss\u00edvel desativar este login.")
-              : (isEn() ? "Could not turn this login on." : "N\u00e3o foi poss\u00edvel ativar este login.");
+              ? (isEn() ? "Could not turn this login off. Try again." : "N\u00e3o foi poss\u00edvel desativar este login. Tente novamente.")
+              : (isEn() ? "Could not turn this login on. Try again." : "N\u00e3o foi poss\u00edvel ativar este login. Tente novamente.");
             renderPeopleCard();
           });
       };
       if (action !== "disable") { go(); return; }
       gmAsk({
         message: isEn()
-          ? "Disable " + l.name + "?\n\nThey are signed out everywhere right away and cannot sign in until enabled again."
+          ? "Turn off " + l.name + "?\n\nThey are signed out everywhere right away and cannot sign in until turned on again."
           : "Desativar " + l.name + "?\n\nA pessoa sai de todos os aparelhos na hora e n\u00e3o consegue entrar at\u00e9 ser ativada de novo.",
-        yes: isEn() ? "Disable" : "Desativar",
+        yes: isEn() ? "Turn off" : "Desativar",
         keep: isEn() ? "Keep access" : "Manter acesso",
         onYes: go
       });
@@ -8106,7 +8106,7 @@
         .catch(function(e) {
           console.error(e);
           var hb = document.getElementById("historyBody");
-          if (hb) { hb.innerHTML = '<p class="muted">' + (isEn() ? "Could not load the entry history. Please try again." : "Não foi possível carregar o histórico. Tente de novo.") + '</p>'; }
+          if (hb) { hb.innerHTML = '<p class="muted">' + (isEn() ? "Could not load the entry history. Please try again." : "Não foi possível carregar o histórico. Tente novamente.") + '</p>'; }
         });
     }
 
@@ -8627,7 +8627,7 @@
     init();
   </script>
   <script src="gm-measure.js?v=1794074434"></script>
-  <script src="gm.js?v=1796519199"></script>
+  <script src="gm.js?v=1796522129"></script>
   <script src="nav.js?v=1796519098"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

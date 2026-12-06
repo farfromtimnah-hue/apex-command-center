@@ -220,7 +220,7 @@ console.log("--- the People card");
     for (const lang of ["en", "pt"]) {
       const html = new Function("peopleState", "isEn", "escHtml", "peopleStatusChip", portal.slice(i, j) + "\nreturn peopleOldLoginsHtml();")(
         { oldLogins: [{ username: "ze.joao", name: "Ze <b>", off: false }, { username: "ana", name: "Ana", off: true }], err: "" }, () => lang === "en", esc, (s) => "[" + s + "]");
-      const T = lang === "en" ? ["Salesperson password logins", "Disable", "Enable"] : ["Logins de vendedor com senha", "Desativar", "Ativar"];
+      const T = lang === "en" ? ["Salesperson password logins", "Turn off", "Turn on"] : ["Logins de vendedor com senha", "Desativar", "Ativar"];
       ok(T.every((x) => html.indexOf(x) !== -1) && html.indexOf("[disabled]") !== -1 && html.indexOf("[active]") !== -1 && html.indexOf("<b>") === -1, lang + ": each login with its state and button, names escaped");
     }
   }

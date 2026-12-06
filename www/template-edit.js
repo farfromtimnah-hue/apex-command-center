@@ -169,7 +169,7 @@
         console.error("[template-edit] could not load template '" + key + "':", e.message);
         body.innerHTML = '<p class="tpl-msg">' +
           esc(en ? "Could not open this template. Close and try again."
-                 : "Não foi possível abrir este modelo. Feche e tente de novo.") + "</p>";
+                 : "Não foi possível abrir este modelo. Feche e tente novamente.") + "</p>";
       });
 
     function renderForm(current) {

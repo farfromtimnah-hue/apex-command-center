@@ -235,7 +235,7 @@
           }).catch(function() {}).then(function() {
             deps.toast(deps.isEn()
               ? "Could not create the client link. The invoice was not sent. Try again."
-              : "Nao foi possivel criar o link do cliente. A fatura nao foi enviada. Tente de novo.");
+              : "Nao foi possivel criar o link do cliente. A fatura nao foi enviada. Tente novamente.");
           });
           return;
         }

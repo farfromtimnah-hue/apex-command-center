@@ -119,7 +119,7 @@ function gmApiErrText(d, status) {
   if (GM_API_ERR_EN[raw]) { return gmT(raw, GM_API_ERR_EN[raw]); }
   var pair = /^(.+?) \/ (.+)$/.exec(raw);
   if (pair && /[ãáéíóúçõêâà]/i.test(pair[1] + " ")) { return gmT(pair[1], pair[2]); }
-  if (status >= 500 && !isEn()) { return "Erro no servidor. Tente de novo. (" + raw + ")"; }
+  if (status >= 500 && !isEn()) { return "Erro no servidor. Tente novamente. (" + raw + ")"; }
   return raw;
 }
 
@@ -1149,7 +1149,7 @@ function gmTtBusinessesHtml(st) {
       (b.subscribed ? '<span class="muted">' + escHtml(gmT("recebendo leads", "receiving leads")) + '</span>' : "") + '</p>';
     if (b.problem || !b.subscribed) {
       h += '<p class="gm-warn" style="margin:0 0 6px;">' + escHtml(gmT(
-        "O Thumbtack não deixou ligar os leads deste negócio. Toque em Reconectar e tente de novo.",
+        "O Thumbtack não deixou ligar os leads deste negócio. Toque em Reconectar e tente novamente.",
         "Thumbtack did not let the leads of this business connect. Tap Reconnect and try again.")) + '</p>';
     }
   });
@@ -7510,7 +7510,7 @@ function gmMatDraftPricesPaint() {
 }
 function gmMatPriceNoteText(m) {
   if (m.prices === "loading") { return gmT("Atualizando os preços da ABC…", "Updating ABC prices…"); }
-  if (m.prices === "fail") { return gmT("Não foi possível atualizar os preços da ABC. Tente de novo.", "ABC prices could not be updated. Try again."); }
+  if (m.prices === "fail") { return gmT("Não foi possível atualizar os preços da ABC. Tente novamente.", "ABC prices could not be updated. Try again."); }
   return m.priceAt ? gmT("Preços da ABC em ", "ABC prices as of ") + gmAbcWhen(m.priceAt) : "";
 }
 function gmMatLineTotal(l, f) {
@@ -9034,7 +9034,7 @@ function gmBrAskBody(m, g) {
       h += gmBrAskInput("gmAskQty_" + l.id, l.description + " (" + l.uom + ")", lf.qty, "gmMatLineQty('" + escHtml(l.id) + "', this.value)", { max: 9, inputmode: "decimal" });
     });
   } else if (g === "desc") {
-    h += '<p class="muted">' + escHtml(m.descTried ? gmT("A ABC não devolveu a descrição de algum item. Tente de novo.", "ABC did not give a description for some item. Try again.") : gmT("Buscando as descrições na ABC…", "Getting the descriptions from ABC…")) + '</p>' +
+    h += '<p class="muted">' + escHtml(m.descTried ? gmT("A ABC não devolveu a descrição de algum item. Tente novamente.", "ABC did not give a description for some item. Try again.") : gmT("Buscando as descrições na ABC…", "Getting the descriptions from ABC…")) + '</p>' +
       (m.descTried ? '<button type="button" class="gm-btn-secondary" onclick="gmBrDescRetry()">' + escHtml(gmT("Tentar de novo", "Try again")) + '</button>' : "");
   } else if (g === "len") {
     gmBrActiveLines(m).filter(function(l) { return l.abc_dimensional; }).forEach(function(l) {
@@ -17675,7 +17675,7 @@ function gmDocMsgEditorOpen(key, onSaved) {
     });
   }).catch(function(e) {
     console.error("[doc-messages] load failed:", e.message);
-    body.innerHTML = '<p class="tpl-msg">' + escHtml(en ? "Could not open this message. Close and try again." : "Não foi possível abrir esta mensagem. Feche e tente de novo.") + '</p>';
+    body.innerHTML = '<p class="tpl-msg">' + escHtml(en ? "Could not open this message. Close and try again." : "Não foi possível abrir esta mensagem. Feche e tente novamente.") + '</p>';
   });
 }
 
@@ -18884,16 +18884,16 @@ var GM_TAP_ERROR_TEXT = {
   cancelled: [gmT, "Pagamento cancelado.", "Payment cancelled."],
   cancelled_on_reader: [gmT, "O cliente cancelou no iPhone.", "The customer cancelled on the iPhone."],
   declined: [gmT, "Cartão recusado. Tente outro cartão.", "Card declined. Try another card."],
-  card_read_failed: [gmT, "Não foi possível ler o cartão. Tente de novo.", "Could not read the card. Try again."],
-  not_connected: [gmT, "O iPhone não está pronto para receber o pagamento. Tente de novo.", "The iPhone is not ready to take the payment. Try again."],
-  no_network: [gmT, "Sem conexão com a internet. Verifique a rede e tente de novo.", "No internet connection. Check your network and try again."],
+  card_read_failed: [gmT, "Não foi possível ler o cartão. Tente novamente.", "Could not read the card. Try again."],
+  not_connected: [gmT, "O iPhone não está pronto para receber o pagamento. Tente novamente.", "The iPhone is not ready to take the payment. Try again."],
+  no_network: [gmT, "Sem conexão com a internet. Verifique a rede e tente novamente.", "No internet connection. Check your network and try again."],
   too_many_accounts_today: [gmT, "Este iPhone já usou o limite de contas Stripe nas últimas 24 horas. Tente em outro aparelho.", "This iPhone has already reached its Stripe account limit for the last 24 hours. Try another device."],
   payment_in_progress: [gmT, "Já existe um pagamento em andamento.", "A payment is already in progress."]
 };
 function gmTapErrorText(code) {
   var row = GM_TAP_ERROR_TEXT[code];
   if (row) { return gmT(row[1], row[2]); }
-  return gmT("Não foi possível processar o pagamento. Tente de novo.", "Could not process the payment. Try again.");
+  return gmT("Não foi possível processar o pagamento. Tente novamente.", "Could not process the payment. Try again.");
 }
 
 function gmTapSetBusy(busy) {
@@ -19883,7 +19883,7 @@ function gmMyDevicesAdd() {
       console.error("add device: " + name + ": " + ((e && e.message) || ""));
       var why = "";
       if (name === "NotAllowedError") {
-        why = " " + gmT("O navegador cancelou o pedido ou a página estava sem foco. Toque na página e tente de novo.",
+        why = " " + gmT("O navegador cancelou o pedido ou a página estava sem foco. Toque na página e tente novamente.",
                         "The browser canceled the request or the page was not focused. Click the page and try again.");
       } else if (name === "InvalidStateError") {
         // Not a failure: the passkey already reached this device (iCloud sync).

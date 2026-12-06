@@ -77,6 +77,10 @@ for (const lang of ["en", "pt"]) {
 console.log("--- the staff control");
 const control = read("access-switch.js");
 const tick = async (p) => { await p.settle(); };
+const pressIn = (p, label) => { const b = inWindow(p).filter((x) => x.textContent === label)[0]; if (!b) { throw new Error("no button in the window: " + label); } b.click(); };
+// The confirm button now carries the same words as the card's own button, so
+// the window's buttons are looked up inside the window only.
+const inWindow = (p) => p.buttons().filter((b) => { for (let n = b; n; n = n.parentNode) { if (n.id === "apxSwitch") { return true; } } return false; });
 function mount(lang, state, saveFails) {
   const posts = [];
   const history = { pushed: 0, pushState: () => { history.pushed++; }, back: () => {} };
@@ -99,18 +103,18 @@ function mount(lang, state, saveFails) {
 const base = () => ({ name: "Sunrise Builders", users_affected: 6, off: false });
 for (const lang of ["en", "pt"]) {
   const T = lang === "en"
-    ? { state: "Access is on.", turnOff: "Turn off access", title: "Turn off access for this account?", all: "ALL users on this account will no longer be able to access it: owner, partners, staff and salespeople. Users affected: 6.", cancel: "Cancel", go: "Continue", again: "Confirm once more: turn off access for Sunrise Builders now.", yes: "Yes, turn off access", offState: "Access off since 12/05/2026, by Apex staff.", turnOn: "Turn access on", sure: "Are you sure you want to turn access back on for Sunrise Builders?", yesOn: "Yes, turn it on", failed: "We could not save. Nothing changed." }
-    : { state: "Acesso ligado.", turnOff: "Desligar o acesso", title: "Desligar o acesso desta conta?", all: "TODOS os usuários desta conta não vão mais conseguir entrar: dono, sócios, equipe e vendedores. Usuários afetados: 6.", cancel: "Cancelar", go: "Continuar", again: "Confirme mais uma vez: desligar o acesso de Sunrise Builders agora.", yes: "Sim, desligar o acesso", offState: "Acesso desligado desde 12/05/2026, pela equipe Apex.", turnOn: "Reativar o acesso", sure: "Tem certeza de que quer reativar o acesso de Sunrise Builders?", yesOn: "Sim, reativar", failed: "Não foi possível salvar. Nada mudou." };
+    ? { state: "Access is on.", turnOff: "Turn off access", title: "Turn off access for this account?", all: "All users on this account will no longer be able to access it: owner, partners, staff and salespeople. Users affected: 6.", cancel: "Cancel", go: "Continue", again: "Confirm once more: turn off access for Sunrise Builders now.", yes: "Turn off access", offState: "Access off since 12/05/2026, by Apex staff.", turnOn: "Turn on access", sure: "Are you sure you want to turn access back on for Sunrise Builders?", yesOn: "Turn on access", failed: "Could not save. Nothing changed." }
+    : { state: "Acesso ativado.", turnOff: "Desativar o acesso", title: "Desativar o acesso desta conta?", all: "Todos os usuários desta conta não vão mais conseguir entrar: dono, sócios, equipe e vendedores. Usuários afetados: 6.", cancel: "Cancelar", go: "Continuar", again: "Confirme mais uma vez: desativar o acesso de Sunrise Builders agora.", yes: "Desativar o acesso", offState: "Acesso desativado desde 12/05/2026, pela equipe Apex.", turnOn: "Reativar o acesso", sure: "Tem certeza de que quer reativar o acesso de Sunrise Builders?", yesOn: "Reativar o acesso", failed: "Não foi possível salvar. Nada mudou." };
   const state = base();
   const p = mount(lang, state);
   await tick(p);
   ok(!p.card.hidden && p.text().indexOf(T.state) !== -1, lang + ": the card shows that access is on");
   if (!p.win.apexAccessSwitchMount) { continue; }
   p.click(T.turnOff); 
-  ok(p.text().indexOf("Sunrise Builders") !== -1 && p.text().indexOf(T.title) !== -1 && p.text().indexOf(T.all) !== -1 && p.posts.length === 0, lang + ": window one names the business and says ALL users, with the count");
+  ok(p.text().indexOf("Sunrise Builders") !== -1 && p.text().indexOf(T.title) !== -1 && p.text().indexOf(T.all) !== -1 && p.posts.length === 0, lang + ": window one names the business and says All users, with the count");
   const goAt = p.buttons().filter((b) => b.textContent === T.cancel || b.textContent === T.go).map((b) => b.textContent);
   p.click(T.go);
-  const second = p.buttons().filter((b) => b.textContent === T.cancel || b.textContent === T.yes);
+  const second = inWindow(p).filter((b) => b.textContent === T.cancel || b.textContent === T.yes);
   ok(p.text().indexOf(T.again) !== -1 && goAt.join("|") === T.cancel + "|" + T.go && second.map((b) => b.textContent).join("|") === T.yes + "|" + T.cancel, lang + ": window two: Cancel now sits where Continue was");
   ok(p.doc.activeElement && p.doc.activeElement.textContent === T.cancel, lang + ": Cancel is focused");
   const yes = second.filter((b) => b.textContent === T.yes)[0];
@@ -119,7 +123,7 @@ for (const lang of ["en", "pt"]) {
   p.tick(1);
   ok(!yes.disabled, lang + ": then it works");
   p.click(T.cancel);
-  ok(!p.visibleButton(T.yes) && p.posts.length === 0, lang + ": Cancel closes");
+  ok(inWindow(p).length === 0 && p.posts.length === 0, lang + ": Cancel closes");
   p.click(T.turnOff);
   const overlay = p.doc.getElementById("apxSwitch");
   overlay.click();
@@ -139,14 +143,14 @@ for (const lang of ["en", "pt"]) {
     }
   }
   ok(safe && state.off === false, lang + ": one click or a fast double click on any button never turns access off");
-  p.click(T.turnOff); p.click(T.go); p.tick(1000); p.click(T.yes); await tick(p);
+  p.click(T.turnOff); p.click(T.go); p.tick(1000); pressIn(p, T.yes); await tick(p);
   ok(p.posts.length === 1 && p.posts[0].off === true && p.posts[0].confirm === true && !p.doc.getElementById("apxSwitch") && p.text().indexOf(T.offState) !== -1 && !NAMES.test(p.text()), lang + ": confirmed: saved with the confirm value, state shows since when, no staff name");
   p.click(T.turnOn);
   ok(p.text().indexOf(T.sure) !== -1 && p.posts.length === 1, lang + ": turning on asks once");
-  p.click(T.yesOn); await tick(p);
+  pressIn(p, T.yesOn); await tick(p);
   ok(p.posts.length === 2 && p.posts[1].off === false && p.posts[1].confirm === true && p.text().indexOf(T.state) !== -1, lang + ": then turns on");
   const f = mount(lang, base(), true); await tick(f);
-  f.click(T.turnOff); f.click(T.go); f.tick(1000); f.click(T.yes); await tick(f);
+  f.click(T.turnOff); f.click(T.go); f.tick(1000); pressIn(f, T.yes); await tick(f);
   ok(f.text().indexOf(T.failed) !== -1 && f.text().indexOf(T.state) !== -1 && !!f.doc.getElementById("apxSwitch"), lang + ": a failed save says so in the window and leaves the switch as it was");
 }
 {

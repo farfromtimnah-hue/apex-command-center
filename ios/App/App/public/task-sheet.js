@@ -334,7 +334,7 @@ function taskSheetPickProgress(key) {
       s.savingProgress = false;
       s.progress = before;
       taskSheetPaintPills();
-      taskSheetSetStatus(taskSheetErrorHtml(data, "N&atilde;o consegui salvar. Tente de novo.",
+      taskSheetSetStatus(taskSheetErrorHtml(data, "N&atilde;o consegui salvar. Tente novamente.",
         "Could not save. Please try again."), true);
     });
 }
@@ -378,7 +378,7 @@ function taskSheetSaveDue(value) {
       s.savingDue = false;
       s.dueDate = before;
       taskSheetPaintDue();
-      taskSheetSetStatus(taskSheetErrorHtml(data, "N&atilde;o consegui salvar. Tente de novo.",
+      taskSheetSetStatus(taskSheetErrorHtml(data, "N&atilde;o consegui salvar. Tente novamente.",
         "Could not save. Please try again."), true);
     });
 }
@@ -498,7 +498,7 @@ function taskSheetEditSave() {
       if (taskSheetNow !== s) { return; }
       s.savingWords = false;
       taskSheetPaintWords();
-      taskSheetEditMsg(taskSheetErrorHtml(data, "N&atilde;o consegui salvar. Tente de novo.",
+      taskSheetEditMsg(taskSheetErrorHtml(data, "N&atilde;o consegui salvar. Tente novamente.",
         "Could not save. Please try again."));
     });
 }
@@ -631,7 +631,7 @@ function taskSheetAddNote() {
       if (taskSheetNow !== s) { return; }
       s.sending = false;
       btn.disabled = false;
-      taskSheetSetStatus(taskSheetErrorHtml(data, "N&atilde;o consegui adicionar a nota. Tente de novo.",
+      taskSheetSetStatus(taskSheetErrorHtml(data, "N&atilde;o consegui adicionar a nota. Tente novamente.",
         "Could not add the note. Please try again."), true);
     });
 }
@@ -1296,7 +1296,7 @@ function taskAddSave() {
       if (taskAddNow !== s) { return; }
       s.saving = false;
       btn.disabled = false;
-      taskAddMsg(taskSheetErrorHtml(data, "N&atilde;o consegui adicionar a tarefa. Tente de novo.",
+      taskAddMsg(taskSheetErrorHtml(data, "N&atilde;o consegui adicionar a tarefa. Tente novamente.",
         "Could not add the task. Please try again."));
     });
 }

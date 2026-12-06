@@ -707,7 +707,7 @@
         loadClub();
       }).catch(function () {
         if (btn) { btn.disabled = false; }
-        if (st) { st.textContent = t("N\u00e3o foi poss\u00edvel adicionar. Tente de novo.", "Could not add. Please try again."); }
+        if (st) { st.textContent = t("N\u00e3o foi poss\u00edvel adicionar. Tente novamente.", "Could not add. Please try again."); }
       });
     }
     document.addEventListener("apex:langchange", function () { agFillLabels(); });

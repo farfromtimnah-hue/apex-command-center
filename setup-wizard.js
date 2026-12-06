@@ -879,7 +879,7 @@ function swSignersHtml() {
 // ── Stage 10: link in bio ─────────────────────────────────────────────────
 function swBio() {
   var slug = SW.doc.link_slug, h = '<h1>' + swT("Seu link na bio", "Your link in bio") + '</h1><p class="sw-lead">' + swT("Os clientes que acham você no Instagram chegam nesta página e mandam um pedido. Copie o link para o perfil do Instagram.", "Customers who find you on Instagram land on this page and send you a request. Copy the link into your Instagram profile.") + '</p>';
-  if (!slug) { return { html: h + swCallout(swT("O link ainda não foi criado", "Your link is not made yet"), swT("Tente de novo em instantes.", "Try again in a moment."), "bio", 1, true), need: [], ok: true }; }
+  if (!slug) { return { html: h + swCallout(swT("O link ainda não foi criado", "Your link is not made yet"), swT("Tente novamente em instantes.", "Try again in a moment."), "bio", 1, true), need: [], ok: true }; }
   var rel = "link.html?p=" + encodeURIComponent(slug), full = "https://apex.resonateai.online/" + rel;
   h += '<div class="sw-phone"><iframe src="' + swEsc(rel + "&t=" + SW.logoTs) + '" title="' + swT("Sua página de link na bio", "Your link in bio page") + '" loading="lazy"></iframe></div>';
   h += '<div class="sw-row"><label class="sw-l" for="swBioLink"' + swH("bio", 1) + '>' + swT("Seu link", "Your link") + '</label><div class="sw-linkrow"><input id="swBioLink" type="text" readonly value="' + swEsc(full) + '" data-bind="biolink"' + swH("bio", 1) + '><button type="button" class="sw-btn solid" data-act="copybio"' + swH("bio", 1) + '>' + (SW.copied ? swT("Copiado", "Copied") : swT("Copiar link", "Copy link")) + '</button></div></div>';

@@ -8,22 +8,22 @@
   var TEXT = {
     en: {
       on: "Access is on.", offSince: "Access off since {date}, by Apex staff.",
-      turnOff: "Turn off access", turnOn: "Turn access on",
+      turnOff: "Turn off access", turnOn: "Turn on access",
       title: "Turn off access for this account?",
-      all: "ALL users on this account will no longer be able to access it: owner, partners, staff and salespeople. Users affected: {n}.",
+      all: "All users on this account will no longer be able to access it: owner, partners, staff and salespeople. Users affected: {n}.",
       cancel: "Cancel", next: "Continue",
-      again: "Confirm once more: turn off access for {name} now.", yes: "Yes, turn off access",
-      sure: "Are you sure you want to turn access back on for {name}?", yesOn: "Yes, turn it on",
-      failed: "We could not save. Nothing changed."
+      again: "Confirm once more: turn off access for {name} now.", yes: "Turn off access",
+      sure: "Are you sure you want to turn access back on for {name}?", yesOn: "Turn on access",
+      failed: "Could not save. Nothing changed."
     },
     pt: {
-      on: "Acesso ligado.", offSince: "Acesso desligado desde {date}, pela equipe Apex.",
-      turnOff: "Desligar o acesso", turnOn: "Reativar o acesso",
-      title: "Desligar o acesso desta conta?",
-      all: "TODOS os usuários desta conta não vão mais conseguir entrar: dono, sócios, equipe e vendedores. Usuários afetados: {n}.",
+      on: "Acesso ativado.", offSince: "Acesso desativado desde {date}, pela equipe Apex.",
+      turnOff: "Desativar o acesso", turnOn: "Reativar o acesso",
+      title: "Desativar o acesso desta conta?",
+      all: "Todos os usuários desta conta não vão mais conseguir entrar: dono, sócios, equipe e vendedores. Usuários afetados: {n}.",
       cancel: "Cancelar", next: "Continuar",
-      again: "Confirme mais uma vez: desligar o acesso de {name} agora.", yes: "Sim, desligar o acesso",
-      sure: "Tem certeza de que quer reativar o acesso de {name}?", yesOn: "Sim, reativar",
+      again: "Confirme mais uma vez: desativar o acesso de {name} agora.", yes: "Desativar o acesso",
+      sure: "Tem certeza de que quer reativar o acesso de {name}?", yesOn: "Reativar o acesso",
       failed: "Não foi possível salvar. Nada mudou."
     }
   };

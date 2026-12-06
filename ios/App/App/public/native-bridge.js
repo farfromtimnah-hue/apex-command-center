@@ -2994,7 +2994,7 @@ apexTrace("FILE-END", "native-bridge.js finished executing on doc=" + apexTraceD
       statement: "Confirmo que tenho 18 anos ou mais e que uso o Apex para o meu negócio.",
       terms: "Termos", confirm: "Confirmar e continuar", under: "Tenho menos de 18 anos",
       blocked: "O Apex é para adultos que o usam no seu negócio. Fale com a pessoa que enviou o convite.",
-      error: "Não foi possível salvar. Tente de novo."
+      error: "Não foi possível salvar. Tente novamente."
     },
     en: {
       statement: "I confirm that I am 18 or older and that I use Apex for my business.",

@@ -717,7 +717,7 @@
         .split("{label}").join(label);
       var tab = window.open("https://wa.me/?text=" + encodeURIComponent(waText), "_blank");
       if (!tab) {
-        avNotice(isEn() ? "Popup blocked — allow popups and try again." : "Popup bloqueado — permita popups e tente de novo.");
+        avNotice(isEn() ? "Popup blocked — allow popups and try again." : "Popup bloqueado — permita popups e tente novamente.");
         return;
       }
       apiFetch("/api/clients/" + clientId + "/help-request", {

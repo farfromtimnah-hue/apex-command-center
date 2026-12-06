@@ -355,7 +355,7 @@
       // No business picture or name is sent, so the empty photo box goes too.
       var hero = byId("hero"); if (hero) { hero.style.display = "none"; }
       var el = byId("stepInactive");
-      if (el) { el.innerHTML = '<div class="state"><h3 role="heading" aria-level="1">' + T("Indispon\u00edvel no momento.", "Not available right now.") + '</h3></div>'; }
+      if (el) { el.innerHTML = '<div class="state"><h3 role="heading" aria-level="1">' + T("Indispon\u00edvel no momento.", "Not available right now.") + '</h3><p>' + T("Fale com a empresa.", "Please contact the business.") + '</p></div>'; }
       show("stepInactive");
     }
 
@@ -562,7 +562,7 @@
     function friendlyError(r) {
       var b = r.body || {};
       if (r.status === 429) { return T("Muitas tentativas. Tente novamente em alguns minutos.", "Too many attempts. Please try again in a few minutes."); }
-      return (lang === "pt" ? b.error_pt : b.error_en) || T("N\u00e3o foi poss\u00edvel agendar agora. Tente de novo.", "We could not book that just now. Please try again.");
+      return (lang === "pt" ? b.error_pt : b.error_en) || T("N\u00e3o foi poss\u00edvel agendar agora. Tente novamente.", "We could not book that just now. Please try again.");
     }
 
     function handleTaken(r) {
@@ -601,7 +601,7 @@
         var c = byId("btnConfirm"); if (c) { c.disabled = false; }
       }).catch(function() {
         busy = false;
-        var e = byId("timesErr"); if (e) { e.textContent = T("Sem conex\u00e3o. Tente de novo.", "No connection. Please try again."); }
+        var e = byId("timesErr"); if (e) { e.textContent = T("Sem conex\u00e3o. Tente novamente.", "No connection. Please try again."); }
         var c = byId("btnConfirm"); if (c) { c.disabled = false; }
       });
     }
@@ -746,7 +746,7 @@
         }
         setCancelButtons(false);
         var e = byId("doneErr"); if (e) { e.textContent = friendlyError(r); }
-      }).catch(function() { busy = false; setCancelButtons(false); var e = byId("doneErr"); if (e) { e.textContent = T("Sem conex\u00e3o. Tente de novo.", "No connection. Please try again."); } });
+      }).catch(function() { busy = false; setCancelButtons(false); var e = byId("doneErr"); if (e) { e.textContent = T("Sem conex\u00e3o. Tente novamente.", "No connection. Please try again."); } });
     }
 
     // ---- flow ----

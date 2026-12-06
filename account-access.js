@@ -22,7 +22,7 @@
       cancel: "Cancel",
       close: "Close",
       done: "Received {received}. Deletion date {due}. We will confirm in writing when it is done.",
-      failed: "We could not send your request. Try again."
+      failed: "Could not send your request. Try again."
     },
     pt: {
       title: "Excluir minha conta",
@@ -33,7 +33,7 @@
       cancel: "Cancelar",
       close: "Fechar",
       done: "Recebido em {received}. Data da exclusão: {due}. Vamos confirmar por escrito quando estiver concluído.",
-      failed: "Não foi possível enviar o seu pedido. Tente de novo."
+      failed: "Não foi possível enviar o seu pedido. Tente novamente."
     }
   };
 

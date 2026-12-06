@@ -636,7 +636,7 @@
       renderSideRow();
       if (loadState === "loading") { box.appendChild(el("p", "state muted", t("Carregando...", "Loading..."))); return; }
       if (loadState === "error") {
-        box.appendChild(el("p", "state error", t("Sem conexão. Tente de novo.", "No connection. Try again.")));
+        box.appendChild(el("p", "state error", t("Sem conexão. Tente novamente.", "No connection. Try again.")));
         var retry = btn("btn-primary small", t("Tentar de novo", "Try again"));
         retry.addEventListener("click", loadGuides);
         box.appendChild(retry);
@@ -731,7 +731,7 @@
       out.appendChild(el("p", "state", msg));
     }
 
-    var GENERIC_ERROR = function () { return t("Algo deu errado. Tente de novo.", "Something went wrong. Try again."); };
+    var GENERIC_ERROR = function () { return t("Algo deu errado. Tente novamente.", "Something went wrong. Try again."); };
 
     // Apex does not do this: one calm line and two buttons. No thanks only closes the offer.
     function renderOffer(out, q, askedSide) {
@@ -966,8 +966,8 @@
         var ready = guides ? Promise.resolve() : loadGuides();
         ready.then(function () { return ask(q, askedSide); }).then(function (r) { clear(out); renderAnswer(out, r, askedSide, q); }, function (err) {
           clear(out);
-          var msg = t("Não foi possível buscar agora. Tente de novo.", "Could not search right now. Try again.");
-          if (err && err.status === 429) { msg = t("Muitas perguntas em pouco tempo. Tente de novo em alguns minutos.", "Too many questions in a short time. Try again in a few minutes."); }
+          var msg = t("Não foi possível buscar agora. Tente novamente.", "Could not search right now. Try again.");
+          if (err && err.status === 429) { msg = t("Muitas perguntas em pouco tempo. Tente novamente em alguns minutos.", "Too many questions in a short time. Try again in a few minutes."); }
           if (err && (err.status === 401 || /no session/.test(String(err.message)))) { msg = t("Entre no Apex para fazer perguntas.", "Sign in to Apex to ask questions."); }
           out.appendChild(el("p", "state error", msg));
         }).then(function () {
@@ -1008,7 +1008,7 @@
       view.appendChild(back);
       if (loadState === "loading") { view.appendChild(el("p", "state muted", t("Carregando...", "Loading..."))); return; }
       if (loadState === "error") {
-        view.appendChild(el("p", "state error", t("Sem conexão. Tente de novo.", "No connection. Try again.")));
+        view.appendChild(el("p", "state error", t("Sem conexão. Tente novamente.", "No connection. Try again.")));
         var retry = btn("btn-primary small", t("Tentar de novo", "Try again"));
         retry.addEventListener("click", loadGuides);
         view.appendChild(retry);

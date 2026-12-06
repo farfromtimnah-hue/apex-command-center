@@ -161,7 +161,7 @@ if (!existsSync(pageFile)) {
     p.win.apexDeletionOpen({ lang: lang, isOwner: true, send: function () { return Promise.reject(new Error("offline")); } });
     p.click(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão");
     await p.settle();
-    const failed = lang === "en" ? "We could not send your request. Try again." : "Não foi possível enviar o seu pedido. Tente de novo.";
+    const failed = lang === "en" ? "Could not send your request. Try again." : "Não foi possível enviar o seu pedido. Tente novamente.";
     ok(p.text().indexOf(failed) !== -1 && p.visibleButton(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão") && p.opened.length === 0,
       lang + ": a failure says so, keeps the button and opens no window");
   }

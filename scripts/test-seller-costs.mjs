@@ -269,7 +269,7 @@ console.log("--- screens");
       new Function("document", "apiFetch", "isEn", "clientId", "portalLoginRole", "PREVIEW_AS", card + "\nsellerCostsMount();")(p.doc, api, () => lang === "en", "c1", role, preview);
       await p.settle();
       if (!drawn) { ok(p.text() === "" && calls.length === 0, lang + " " + role + (preview ? " preview" : "") + ": no control"); continue; }
-      const T = lang === "en" ? ["Salespeople can see costs and margins", "Yes", "No", "Not chosen yet.", "Could not save. Try again."] : ["Vendedores podem ver custos e margens", "Sim", "N\u00e3o", "Ainda n\u00e3o escolhido.", "N\u00e3o foi poss\u00edvel salvar. Tente de novo."];
+      const T = lang === "en" ? ["Salespeople can see costs and margins", "Yes", "No", "Not chosen yet.", "Could not save. Try again."] : ["Vendedores podem ver custos e margens", "Sim", "N\u00e3o", "Ainda n\u00e3o escolhido.", "N\u00e3o foi poss\u00edvel salvar. Tente novamente."];
       ok(p.text().indexOf(T[0]) !== -1 && p.text().indexOf(T[3]) !== -1, lang + " " + role + ": the control, not chosen yet");
       p.click(T[2]); await p.settle();
       ok(value === "no" && p.text().indexOf(T[3]) === -1, lang + " " + role + ": one tap saves No");

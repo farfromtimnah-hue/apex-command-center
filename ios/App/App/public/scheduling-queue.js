@@ -428,7 +428,7 @@
           if (errEl) {
             errEl.textContent = isEn
               ? "Could not save that time. Try again."
-              : "Não foi possível salvar esse horário. Tente de novo.";
+              : "Não foi possível salvar esse horário. Tente novamente.";
             errEl.hidden = false;
           }
         });

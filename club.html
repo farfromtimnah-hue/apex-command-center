@@ -608,7 +608,7 @@
       .then(function (res) {
         if (!res.ok || !res.d || res.d.error) {
           btn.disabled = false; btn.textContent = "Eu vou";
-          return fail((res.d && res.d.error) || "Não deu certo. Tente de novo.");
+          return fail((res.d && res.d.error) || "Não deu certo. Tente novamente.");
         }
         done(nome, plusOneOn, plusOneOn ? plusOneNome : null);
         // Payments on and a card price on this event: the Worker sends the
@@ -625,7 +625,7 @@
       })
       .catch(function () {
         btn.disabled = false; btn.textContent = "Eu vou";
-        fail("Sem conexão. Tente de novo.");
+        fail("Sem conexão. Tente novamente.");
       });
 
     function fail(msg) { $("formErr").textContent = msg; show("formErr"); }
@@ -868,7 +868,7 @@
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
         btn.disabled = false;
-        if (!res.ok || !res.d) { msg.textContent = (res.d && res.d.error) || "Não deu certo. Tente de novo."; return; }
+        if (!res.ok || !res.d) { msg.textContent = (res.d && res.d.error) || "Não deu certo. Tente novamente."; return; }
         if (res.d.state === "paid") {
           PAY.paid = true; PAY.paid_method = "zelle"; PAY.paid_cents = PAY.zelle_cents;
           renderPayBox($("payBoxNew").parentNode === $("screenPay") ? null : $("payBox"));
@@ -880,7 +880,7 @@
         if (res.d.state !== "used") { PAY.zelle_state = res.d.state; }
         msg.textContent = res.d.message || "";
       })
-      .catch(function () { btn.disabled = false; msg.textContent = "Sem conexão. Tente de novo."; });
+      .catch(function () { btn.disabled = false; msg.textContent = "Sem conexão. Tente novamente."; });
   }
 
   // Opens Stripe's page for exactly this guest's card price, in this tab.
@@ -891,12 +891,12 @@
     fetch(WORKER_URL + "/api/club/pay/" + PAY_TOKEN + "/card", { method: "POST" })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
-        if (!res.ok || !res.d || !res.d.url) { throw new Error((res.d && res.d.error) || "Não deu certo. Tente de novo."); }
+        if (!res.ok || !res.d || !res.d.url) { throw new Error((res.d && res.d.error) || "Não deu certo. Tente novamente."); }
         window.location.href = res.d.url;
       })
       .catch(function (e) {
         if (btn) { btn.disabled = false; }
-        if (err) { err.textContent = e.message || "Não deu certo. Tente de novo."; err.classList.remove("hidden"); }
+        if (err) { err.textContent = e.message || "Não deu certo. Tente novamente."; err.classList.remove("hidden"); }
       });
   }
 

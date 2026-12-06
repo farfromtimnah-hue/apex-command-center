@@ -239,7 +239,7 @@ async function send(w, t, ip) { return w.F.passkeyRoute(rq("POST", "/api/passkey
   const mob = await sentBy("portal", "55", "21987654321", "typed"), land = await sentBy("portal", "55", "1133334444", "typed");
   ok(mob.shown === "(21) 98765-4321" && land.shown === "(11) 3333-4444", "Brazil is shown as (21) 98765-4321 and (11) 3333-4444 (" + mob.shown + ", " + land.shown + ")");
   ok(/onchange="peopleCountryChanged\(\)"/.test(portal) && /\(11\) 98765-4321/.test(portal), "Add person reformats and changes the placeholder when the country changes");
-  ok(/id="ownerInviteCountry"/.test(client) && /Pick the country, type the owner&#39;s mobile number and confirm\./.test(client) && /Escolha o pa&iacute;s, digite o celular do dono e confirme\./.test(client), "the owner invite box has the country select and the new hint line");
+  ok(/id="ownerInviteCountry"/.test(client) && /Select the country, enter the owner&#39;s mobile number and confirm\./.test(client) && /Escolha o pa&iacute;s, digite o celular do dono e confirme\./.test(client), "the owner invite box has the country select and the new hint line");
   for (const f of ["nav.js", "portal.html", "client.html"]) { ok(file(f) === file("ios/App/App/public/" + f), "the iOS copy of " + f + " carries the same code"); }
 }
 

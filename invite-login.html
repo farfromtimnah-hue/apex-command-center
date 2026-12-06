@@ -13,7 +13,7 @@
        text a code to the number already on file, type the code, create the
        passkey. Then the person is signed in exactly like a normal login.
        native-bridge.js is loaded only for its base64url helpers. -->
-  <script src="native-bridge.js?v=1796510000"></script>
+  <script src="native-bridge.js?v=1796522131"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -215,7 +215,7 @@
     function inviteHandleError(r) {
       if (r && r.data && r.data.restart) { inviteShow("viewInvalid"); return; }
       var d = (r && r.data) || {};
-      inviteStatus(d.error_pt || "Algo deu errado. Tente de novo.", d.error_en || "Something went wrong. Try again.", true);
+      inviteStatus(d.error_pt || "Algo deu errado. Tente novamente.", d.error_en || "Something went wrong. Try again.", true);
     }
 
     function inviteRenderInfo(info) {
@@ -296,7 +296,7 @@
         if (input) { input.focus(); }
       }).catch(function() {
         if (send) { send.disabled = false; }
-        inviteStatus("Sem conexão. Tente de novo.", "No connection. Try again.", true);
+        inviteStatus("Sem conexão. Tente novamente.", "No connection. Try again.", true);
       });
     }
 
@@ -318,7 +318,7 @@
         inviteStatus("", "");
       }).catch(function() {
         if (btn) { btn.disabled = false; }
-        inviteStatus("Sem conexão. Tente de novo.", "No connection. Try again.", true);
+        inviteStatus("Sem conexão. Tente novamente.", "No connection. Try again.", true);
       });
     }
 
@@ -412,7 +412,7 @@
           inviteStatus("Este aparelho já tem uma passkey para este acesso.", "This device already has a passkey for this access.", true);
           return;
         }
-        inviteStatus("Não foi possível criar a passkey. Tente de novo.", "Could not create the passkey. Try again.", true);
+        inviteStatus("Não foi possível criar a passkey. Tente novamente.", "Could not create the passkey. Try again.", true);
       });
     }
 

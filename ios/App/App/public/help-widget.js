@@ -479,7 +479,7 @@
 
   function renderOffline(retry) {
     clear(bodyEl);
-    bodyEl.appendChild(el("p", "aph-state aph-error", t("Sem conexão. Tente de novo.", "No connection. Try again.")));
+    bodyEl.appendChild(el("p", "aph-state aph-error", t("Sem conexão. Tente novamente.", "No connection. Try again.")));
     var b = button("aph-primary", t("Tentar de novo", "Try again"));
     b.addEventListener("click", retry);
     bodyEl.appendChild(b);
@@ -694,8 +694,8 @@
       out.appendChild(el("p", "aph-state aph-muted", t("Buscando o guia certo...", "Finding the right guide...")));
       ask(q, askedSide).then(function (r) { clear(out); renderAnswer(out, r, askedSide, q); }, function (err) {
         clear(out);
-        var msg = t("Não foi possível buscar agora. Tente de novo.", "Could not search right now. Try again.");
-        if (err && err.status === 429) { msg = t("Muitas perguntas em pouco tempo. Tente de novo em alguns minutos.", "Too many questions in a short time. Try again in a few minutes."); }
+        var msg = t("Não foi possível buscar agora. Tente novamente.", "Could not search right now. Try again.");
+        if (err && err.status === 429) { msg = t("Muitas perguntas em pouco tempo. Tente novamente em alguns minutos.", "Too many questions in a short time. Try again in a few minutes."); }
         if (err && err.status === 401) { msg = t("Entre de novo para perguntar.", "Sign in again to ask."); }
         out.appendChild(el("p", "aph-state aph-error", msg));
       }).then(function () {
@@ -754,7 +754,7 @@
     out.appendChild(el("p", "aph-state", msg));
   }
 
-  var GENERIC_ERROR = function () { return t("Algo deu errado. Tente de novo.", "Something went wrong. Try again."); };
+  var GENERIC_ERROR = function () { return t("Algo deu errado. Tente novamente.", "Something went wrong. Try again."); };
 
   // Apex does not do this: one calm line and two buttons. No thanks only closes the offer.
   function renderOffer(out, q, askedSide) {

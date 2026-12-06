@@ -675,6 +675,24 @@
     .ap-btn:hover { border-color: var(--gold); color: var(--brown); }
     .ap-btn svg { width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; }
 
+    /* Affiliate commission block (S9), inside a partner card */
+    .ap-comm { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+    .ap-comm-title { font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.07em; text-transform: uppercase; margin: 10px 0 6px; }
+    .ap-comm-title:first-child { margin-top: 0; }
+    .ap-comm-field { display: block; margin-bottom: 10px; }
+    .ap-comm-label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    .ap-comm-unit { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .ap-comm-input {
+      width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 10px;
+      border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface);
+      font-family: 'Inter', sans-serif; font-size: 16px; color: var(--text);
+    }
+    .ap-comm-note { font-size: 12px; color: var(--muted); line-height: 1.5; margin-bottom: 8px; }
+    .ap-comm-msg { font-size: 12px; color: var(--muted); min-height: 16px; margin-top: 6px; }
+    .ap-comm-total { font-size: 19px; font-weight: 800; }
+    .ap-comm-line { font-size: 13px; padding: 4px 0; overflow-wrap: anywhere; }
+    .ap-comm-save { width: 100%; }
+
     /* ── Client status sub-tabs (copied from finance.html .inv-subtab-bar) ── */
     .inv-subtab-bar {
       display: flex;
@@ -2073,6 +2091,147 @@
       });
     }
 
+    // ---- AFFILIATE COMMISSION (S9) START ----
+    // Staff only. The commission of each Business System partner and the default
+    // for everyone. Apex does the math: the person types 20 for 20 percent or
+    // 49.00 for dollars and the Worker gets basis points or cents. Built with
+    // createElement and textContent only, so nothing typed can become markup.
+    // Nothing here knows a real rate: no number is shown as an example.
+    function apexMoney(cents) {
+      var n = Math.abs(cents);
+      var d = String(Math.floor(n / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      var c = String(n % 100);
+      if (c.length < 2) { c = "0" + c; }
+      return (cents < 0 ? "-" : "") + "$" + d + "." + c;
+    }
+    function apexAmountText(mode, value) {
+      if (typeof value !== "number") { return ""; }
+      var whole = Math.floor(value / 100), frac = value % 100;
+      var f = String(frac); if (f.length < 2) { f = "0" + f; }
+      if (mode === "flat") { return whole + "." + f; }
+      if (frac === 0) { return String(whole); }
+      return whole + "." + (frac % 10 === 0 ? f.charAt(0) : f);
+    }
+    // The typed amount to the number the Worker keeps, or null when it cannot be used.
+    function apexAmountParse(mode, text) {
+      var s = String(text || "").trim().replace(",", ".");
+      var rx = mode === "percent" ? /^\d{1,3}(\.\d{1,2})?$/ : /^\d{1,5}(\.\d{1,2})?$/;
+      if (!rx.test(s)) { return null; }
+      var v = Math.round(parseFloat(s) * 100);
+      if (mode === "percent" && v > 10000) { return null; }
+      if (mode === "flat" && v > 1000000) { return null; }
+      return v;
+    }
+    function apexCommissionDraw(box, kind, data, ctx) {
+      var t = ctx.t;
+      function el(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) { n.className = cls; }
+        if (text !== undefined) { n.textContent = text; }
+        return n;
+      }
+      function notSet() { return t("Não definido", "Not set"); }
+      box.textContent = "";
+      var wrap = el("div", "ap-comm");
+      wrap.appendChild(el("div", "ap-comm-title", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
+      if (kind === "defaults") {
+        wrap.appendChild(el("div", "ap-comm-note", t("A comissão própria do parceiro vale mais que esta.", "A partner's own commission wins over this one.")));
+        if (data.enabled === false) { wrap.appendChild(el("div", "ap-comm-note", t("O registro está desligado. Nada é registrado ainda.", "Recording is off. Nothing is recorded yet."))); }
+      }
+      var typeLabel = el("label", "ap-comm-field");
+      typeLabel.appendChild(el("span", "ap-comm-label", t("Tipo de comissão: porcentagem ou valor fixo por pagamento", "Commission type: percent or fixed amount per payment")));
+      var sel = el("select", "ap-comm-input");
+      [["", notSet()], ["percent", t("Porcentagem de cada pagamento", "Percent of each payment")], ["flat", t("Valor fixo por pagamento", "Fixed amount per payment")]].forEach(function (o) {
+        var op = el("option", "", o[1]); op.setAttribute("value", o[0]); sel.appendChild(op);
+      });
+      sel.value = data.mode || "";
+      typeLabel.appendChild(sel);
+      wrap.appendChild(typeLabel);
+
+      var amtLabel = el("label", "ap-comm-field");
+      var unit = el("span", "ap-comm-unit", "");
+      var amtHead = el("span", "ap-comm-label", t("Valor", "Amount"));
+      var amt = el("input", "ap-comm-input");
+      amt.setAttribute("type", "text"); amt.setAttribute("inputmode", "decimal"); amt.setAttribute("autocomplete", "off");
+      amt.value = apexAmountText(data.mode, data.value);
+      amtLabel.appendChild(amtHead); amtLabel.appendChild(unit); amtLabel.appendChild(amt);
+      wrap.appendChild(amtLabel);
+
+      var monLabel = el("label", "ap-comm-field");
+      monLabel.appendChild(el("span", "ap-comm-label", t("Número de pagamentos, vazio significa todos", "Number of payments, empty means all")));
+      var mon = el("input", "ap-comm-input");
+      mon.setAttribute("type", "text"); mon.setAttribute("inputmode", "numeric"); mon.setAttribute("autocomplete", "off");
+      mon.setAttribute("placeholder", t("Todos", "All"));
+      mon.value = typeof data.months === "number" ? String(data.months) : "";
+      monLabel.appendChild(mon);
+      wrap.appendChild(monLabel);
+
+      function sync() {
+        var on = sel.value === "percent" || sel.value === "flat";
+        amtLabel.hidden = !on; monLabel.hidden = !on;
+        unit.textContent = sel.value === "percent" ? "(%)" : (sel.value === "flat" ? "($)" : "");
+      }
+      sel.addEventListener("change", function () { amt.value = ""; sync(); });
+      sync();
+
+      var msg = el("div", "ap-comm-msg", "");
+      msg.setAttribute("aria-live", "polite");
+      var save = el("button", "ap-btn ap-comm-save", t("Salvar", "Save"));
+      save.setAttribute("type", "button");
+      save.addEventListener("click", function () {
+        var body = { mode: null };
+        if (sel.value === "percent" || sel.value === "flat") {
+          var v = apexAmountParse(sel.value, amt.value);
+          var mtxt = mon.value.trim(), m = null;
+          if (mtxt) { m = /^\d{1,3}$/.test(mtxt) ? Number(mtxt) : -1; }
+          if (v === null || (m !== null && (m < 1 || m > 120))) { msg.textContent = t("Confira o valor.", "Check the amount."); return; }
+          body = { mode: sel.value, value: v, months: m };
+        }
+        var path = kind === "defaults" ? "/api/affiliates/defaults" : "/api/affiliates/partners/" + encodeURIComponent(data.id) + "/commission";
+        save.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+        ctx.api(path, "PUT", body).then(function () {
+          save.disabled = false; msg.textContent = t("Salvo.", "Saved.");
+        }).catch(function () {
+          save.disabled = false; msg.textContent = t("Não foi possível salvar.", "It could not be saved.");
+        });
+      });
+      wrap.appendChild(save);
+      wrap.appendChild(msg);
+
+      if (kind === "partner") {
+        wrap.appendChild(el("div", "ap-comm-title", t("Comissão até agora", "Commission so far")));
+        wrap.appendChild(el("div", "ap-comm-total", typeof data.total_cents === "number" ? apexMoney(data.total_cents) : notSet()));
+        (data.by_month || []).forEach(function (m) { wrap.appendChild(el("div", "ap-comm-line", m.month + ": " + apexMoney(m.cents))); });
+        wrap.appendChild(el("div", "ap-comm-title", t("Negócios deste parceiro", "Businesses of this partner")));
+        if (!(data.businesses || []).length) { wrap.appendChild(el("div", "ap-comm-note", t("Nenhum negócio ainda.", "No businesses yet."))); }
+        (data.businesses || []).forEach(function (b) {
+          wrap.appendChild(el("div", "ap-comm-line", String(b.name || "") + ": " + (typeof b.commission_cents === "number" ? apexMoney(b.commission_cents) : notSet())));
+        });
+      }
+      box.appendChild(wrap);
+    }
+    // Fills the slots the partner list left for it. Nothing is drawn when the
+    // server said no (a role without access) or the columns are not there yet.
+    function apexCommissionPaint(container, state, ctx) {
+      if (!state || state.commission_ready !== true) { return; }
+      var defSlot = container.querySelectorAll("[data-ap-comm-defaults]")[0];
+      if (defSlot) { apexCommissionDraw(defSlot, "defaults", { mode: state.defaults.mode, value: state.defaults.value, months: state.defaults.months, enabled: state.enabled }, ctx); }
+      var slots = container.querySelectorAll("[data-ap-comm]");
+      for (var i = 0; i < slots.length; i++) {
+        var id = slots[i].getAttribute("data-ap-comm");
+        for (var j = 0; j < state.partners.length; j++) {
+          if (state.partners[j].id === id) { apexCommissionDraw(slots[i], "partner", state.partners[j], ctx); }
+        }
+      }
+    }
+    function apexCommissionMount(container) {
+      if (!onBusinessSide()) { return Promise.resolve(); }
+      return apexApi("/api/affiliates/partners").then(function (d) {
+        apexCommissionPaint(container, d, { t: t, api: apexApi });
+      }).catch(function () { /* a role without access, or not set up: the slots stay empty */ });
+    }
+    // ---- AFFILIATE COMMISSION (S9) END ----
+
     function loadApexPartners() {
       var container = document.getElementById("clientsListContainer");
       if (!container) { return; }
@@ -2106,6 +2265,7 @@
           : "Os parceiros de indicação da própria Apex — pessoas e empresas que indicam clientes para a Apex. Uma indicação pelo link do parceiro cai direto no pipeline de Leads, já atribuída.") +
         "</p>";
 
+      if (onBusinessSide()) { html += '<div class="ap-card ap-comm-slot" data-ap-comm-defaults="1"></div>'; }
       html += '<button type="button" class="ap-add" onclick="openApexPartnerModal(null)">' +
         (en ? "+ New partner" : "+ Novo parceiro") + "</button>";
 
@@ -2113,6 +2273,7 @@
         html += '<div class="empty-state">' +
           (en ? "No partners yet." : "Nenhum parceiro cadastrado ainda.") + "</div>";
         container.innerHTML = html;
+        apexCommissionMount(container);
         return;
       }
 
@@ -2143,6 +2304,7 @@
             apexRowHtml("calendar", en ? "Last interaction" : "Última interação", p.ultima_interacao) +
             apexRowHtml("check", en ? "Next action" : "Próxima ação", p.proxima_acao) +
           "</div>" +
+          (onBusinessSide() && p.referral_slug ? '<div class="ap-comm-slot" data-ap-comm="' + escHtml(p.id) + '"></div>' : "") +
           '<div class="ap-actions">' +
             '<button type="button" class="ap-btn" onclick="openApexPartnerModal(\'' + escHtml(p.id) + '\')">' +
               (en ? "Edit" : "Editar") + "</button>" +
@@ -2155,6 +2317,7 @@
       });
 
       container.innerHTML = html;
+      apexCommissionMount(container);
     }
 
     function apexRowHtml(icon, label, value) {

@@ -13,7 +13,7 @@ export const sha = function (s) { return createHash("sha256").update(s).digest("
 
 export async function newBilling(opts) {
   opts = opts || {};
-  const w = newWorld({ migrations: ["migrations/2026-11-05_terms_acceptances.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_seller_costs_setting.sql", "migrations/billing_core.sql"].concat(opts.noSTwo ? [] : ["migrations/billing_s_two.sql"]), env: Object.assign({
+  const w = newWorld({ migrations: ["migrations/2026-11-05_terms_acceptances.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_seller_costs_setting.sql", "migrations/billing_core.sql"].concat(opts.noSTwo ? [] : ["migrations/billing_s_two.sql"]).concat(opts.migrations || []), env: Object.assign({
     STRIPE_BILLING_SANDBOX_KEY: "sk_test_billing", STRIPE_BILLING_SANDBOX_WEBHOOK_SECRET: "whsec_sandbox",
     STRIPE_BILLING_KEY: "sk_live_billing", STRIPE_BILLING_WEBHOOK_SECRET: "whsec_live",
     PASSKEY_LOGIN_ENABLED: "1", STYTCH_PROJECT_ID: "project-test-x", STYTCH_SECRET: "secret-x", STYTCH_ENV: "test"

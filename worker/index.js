@@ -36249,7 +36249,7 @@ async function billingAdminRoute(request, env, path, method) {
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
     "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
-    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable"];
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -36504,6 +36504,344 @@ async function billingClientByCustomer(env, customerId) {
     return env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_customer_id = ?").bind(typeof customerId === "string" ? customerId : customerId.id).first();
 }
 
+// ===========================================================================
+// AFFILIATES, PHASE S9: record and calculate only. Nothing is ever paid by the
+// code. An affiliate is a Business System row of apex_partners with a
+// referral_slug. No rate is written here: the terms are the partner's own
+// commission columns, else the default rows in billing_settings, else none.
+// Until migrations/affiliates_core.sql is applied every read of a new column
+// or table reads nothing and changes nothing.
+// ===========================================================================
+var AFFILIATE_PERCENT_MAX = 10000;
+var AFFILIATE_FLAT_MAX = 1000000;
+var AFFILIATE_MONTHS_MAX = 120;
+
+// Cents earned by one payment. percent: value is basis points of the amount,
+// rounded to the nearest cent (a half cent goes up), with whole number math.
+// flat: the value. Missing or unusable input gives null, never 0.
+function affiliateCalc(mode, value, amountCents) {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) { return null; }
+    if (mode === "flat") { return value; }
+    if (mode !== "percent") { return null; }
+    if (typeof amountCents !== "number" || !Number.isInteger(amountCents)) { return null; }
+    return Math.floor((amountCents * value * 2 + 10000) / 20000);
+}
+// Is this a usable set of terms? months null means no limit.
+function affiliateTermsValid(mode, value, months) {
+    if (mode !== "percent" && mode !== "flat") { return false; }
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) { return false; }
+    if (value > (mode === "percent" ? AFFILIATE_PERCENT_MAX : AFFILIATE_FLAT_MAX)) { return false; }
+    if (months === null || months === undefined) { return true; }
+    return typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= AFFILIATE_MONTHS_MAX;
+}
+async function affiliateEnabled(env) {
+    var r = await env.DB.prepare("SELECT value FROM billing_settings WHERE key = 'affiliates_enabled'").first();
+    return !!r && r.value === "1";
+}
+function affiliateInt(text) {
+    return typeof text === "string" && /^\d{1,9}$/.test(text.trim()) ? Number(text.trim()) : null;
+}
+// The default for everyone, as it is stored (parts that are not set are null).
+async function affiliateDefaultsRead(env) {
+    var rows = (await env.DB.prepare(
+        "SELECT key, value FROM billing_settings WHERE key IN ('affiliate_default_mode', 'affiliate_default_value', 'affiliate_default_months')"
+    ).all()).results || [];
+    var m = {};
+    rows.forEach(function(r) { m[r.key] = r.value; });
+    var mode = m.affiliate_default_mode === "percent" || m.affiliate_default_mode === "flat" ? m.affiliate_default_mode : null;
+    return { mode: mode, value: affiliateInt(m.affiliate_default_value), months: affiliateInt(m.affiliate_default_months) };
+}
+// The terms that apply to a partner row right now: its own, else the default
+// for everyone, else null (no rate: commission stays NULL).
+async function affiliateTerms(env, partner) {
+    if (partner && partner.commission_mode && affiliateTermsValid(partner.commission_mode, partner.commission_value, partner.commission_months)) {
+        return { mode: partner.commission_mode, value: partner.commission_value, months: partner.commission_months === undefined ? null : partner.commission_months, from: "partner" };
+    }
+    var d = await affiliateDefaultsRead(env);
+    if (affiliateTermsValid(d.mode, d.value, d.months)) { return { mode: d.mode, value: d.value, months: d.months, from: "default" }; }
+    return null;
+}
+function affiliateMissingTable(e) {
+    return /no such (table|column)/i.test(String((e && e.message) || ""));
+}
+
+// Writes the affiliate rows for one Stripe event of a referred business. It
+// never fails the billing work around it: a missing table does nothing, any
+// other failure raises a staff alert so the gap is seen.
+async function affiliateRecord(env, event, lm, clientId, obj, charge) {
+    try { await affiliateRecordRun(env, event, lm, clientId, obj, charge); }
+    catch (e) {
+        if (affiliateMissingTable(e)) { console.log("affiliate record: not set up yet"); return; }
+        console.log("affiliate record failed: " + (e && e.message));
+        try { await billingAlert(env, "sync_mismatch", { subject_id: String(event.id || ""), client_id: clientId, ref: "affiliate:" + String(event.id || "") }); }
+        catch (e2) { console.log("affiliate alert failed: " + (e2 && e2.message)); }
+    }
+}
+async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
+    if (!clientId || !event || typeof event.id !== "string") { return; }
+    if (!(await affiliateEnabled(env))) { return; }
+    var cl = await env.DB.prepare("SELECT referred_by_partner_id AS pid, plan FROM clients WHERE id = ?").bind(clientId).first();
+    if (!cl || !cl.pid || cl.plan !== "business_system") { return; }
+    var partner = await env.DB.prepare(
+        "SELECT id, plan, commission_mode, commission_value, commission_months FROM apex_partners WHERE id = ?"
+    ).bind(cl.pid).first();
+    if (!partner || apexPartnerPlanOf(partner) !== "business_system") { return; }
+    var type = String(event.type || "");
+    var when = billingIso(event.created) || new Date().toISOString();
+    var cols = "(id, client_id, partner_id, kind, stripe_invoice_id, stripe_charge_id, amount_cents, currency, rate_mode, rate_value, rate_months, commission_cents, livemode, occurred_at, stripe_event_id)";
+    var cur = typeof obj.currency === "string" ? obj.currency.slice(0, 10) : null;
+    if (type === "invoice.paid") {
+        var amount = obj.amount_paid;
+        if (typeof amount !== "number" || !Number.isInteger(amount) || amount <= 0) { return; }
+        var t = await affiliateTerms(env, partner);
+        var base = t ? affiliateCalc(t.mode, t.value, amount) : null;
+        var months = t ? t.months : null;
+        var chargeId = typeof obj.charge === "string" ? obj.charge.slice(0, 100) : null;
+        // The month limit is decided by the database in the same statement that writes the row.
+        await env.DB.prepare(
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
+            "CASE WHEN ? IS NULL THEN NULL WHEN ? IS NULL THEN ? WHEN (SELECT COUNT(*) FROM affiliate_events WHERE client_id = ? AND kind = 'paid') < ? THEN ? ELSE 0 END, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), clientId, partner.id, typeof obj.id === "string" ? obj.id.slice(0, 100) : null, chargeId, amount, cur,
+            t ? t.mode : null, t ? t.value : null, months,
+            base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id).run();
+        return;
+    }
+    if (type === "charge.refunded") {
+        var chId = typeof obj.id === "string" ? obj.id.slice(0, 100) : null;
+        var invId = typeof obj.invoice === "string" ? obj.invoice.slice(0, 100) : null;
+        var prior = await env.DB.prepare(
+            "SELECT stripe_invoice_id, rate_mode, rate_value, rate_months, commission_cents FROM affiliate_events " +
+            "WHERE client_id = ? AND kind = 'paid' AND (stripe_invoice_id = ? OR stripe_charge_id = ?) ORDER BY rowid LIMIT 1"
+        ).bind(clientId, invId, chId).first();
+        var useInv = (prior && prior.stripe_invoice_id) || invId;
+        var already = await env.DB.prepare(
+            "SELECT 1 AS x FROM affiliate_events WHERE client_id = ? AND kind = 'refunded' AND (stripe_invoice_id = ? OR stripe_charge_id = ?) LIMIT 1"
+        ).bind(clientId, useInv, chId).first();
+        if (already) { return; }
+        var earned = prior && typeof prior.commission_cents === "number" ? prior.commission_cents : null;
+        var refunded = typeof obj.amount_refunded === "number" && Number.isInteger(obj.amount_refunded) ? obj.amount_refunded : null;
+        await env.DB.prepare(
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), clientId, partner.id, useInv, chId, refunded, cur,
+            prior ? prior.rate_mode : null, prior ? prior.rate_value : null, prior ? prior.rate_months : null,
+            earned === null ? null : (earned === 0 ? 0 : 0 - earned), lm ? 1 : 0, when, event.id).run();
+        return;
+    }
+    if (type === "charge.dispute.created" || type === "charge.dispute.closed") {
+        var dCharge = typeof obj.charge === "string" ? obj.charge : (obj.charge && obj.charge.id);
+        dCharge = typeof dCharge === "string" ? dCharge.slice(0, 100) : null;
+        var paidRow = dCharge ? await env.DB.prepare(
+            "SELECT stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_charge_id = ? ORDER BY rowid LIMIT 1"
+        ).bind(clientId, dCharge).first() : null;
+        var dInv = (paidRow && paidRow.stripe_invoice_id) || (charge && typeof charge.invoice === "string" ? charge.invoice.slice(0, 100) : null);
+        var dAmount = typeof obj.amount === "number" && Number.isInteger(obj.amount) ? obj.amount : null;
+        await env.DB.prepare(
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), clientId, partner.id, type === "charge.dispute.created" ? "disputed" : "dispute_closed",
+            dInv, dCharge, dAmount, cur, lm ? 1 : 0, when, event.id).run();
+    }
+}
+
+// Is this sign up phone already a consulting business or a consulting person?
+// Then no affiliate sale is possible and no attribution is written.
+async function affiliatePhoneIsConsulting(env, row) {
+    var e164 = row && row.phone_e164;
+    if (!e164) { return false; }
+    var variants = signupPhoneVariants(e164);
+    var marks = variants.map(function() { return "?"; }).join(",");
+    var st = env.DB.prepare(
+        "SELECT p.id FROM login_people p JOIN clients c ON c.id = p.client_id " +
+        "WHERE p.phone_e164 IN (" + marks + ") AND COALESCE(c.plan, 'consulting') != 'business_system' AND c.id != ? LIMIT 1"
+    );
+    var person = await st.bind.apply(st, variants.concat([row.client_id])).first();
+    if (person) { return true; }
+    var rows = (await env.DB.prepare(
+        "SELECT id, phone, whatsapp, contacts FROM clients WHERE COALESCE(plan, 'consulting') != 'business_system' AND id != ? LIMIT 5000"
+    ).bind(row.client_id).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        var phones = [rows[i].phone, rows[i].whatsapp];
+        if (rows[i].contacts) { try { signupCollectPhones(JSON.parse(rows[i].contacts), phones, 0); } catch (e) { console.log("affiliate phone check: contacts are not JSON"); } }
+        if (phones.some(function(p) { return signupStoredPhoneMatches(p, variants); })) { return true; }
+    }
+    return false;
+}
+// A sign up whose phone is the partner's own contact phone is flagged for a look
+// (a push to staff). It is still credited.
+async function affiliateReviewCheck(env, row, partner) {
+    if (!(await affiliateEnabled(env))) { return; }
+    var p = await env.DB.prepare("SELECT contato FROM apex_partners WHERE id = ?").bind(partner.id).first();
+    var contact = String((p && p.contato) || "").replace(/\D/g, "");
+    var digits = String(row.phone_e164 || "").replace(/\D/g, "");
+    var tail = digits.length === 13 && digits.indexOf("55") === 0 ? digits.slice(2) : digits.slice(-10);
+    if (tail.length < 10 || contact.indexOf(tail) === -1) { return; }
+    await billingAlert(env, "affiliate_review", { subject_id: row.client_id, client_id: row.client_id, signup_id: row.id, ref: partner.id, name: row.business_name });
+}
+
+// ---- staff routes: /api/affiliates/... (ACCESS_SWITCH_ROLES, by name) -----------
+function affiliateBadInput() { return jsonErr2("Dados inválidos.", "Invalid data.", 400, { code: "bad_input" }); }
+function affiliateNotReady() { return jsonErr2("Ainda não disponível.", "Not available yet.", 409, { code: "not_ready" }); }
+function affiliateNotFound() { return jsonErr2("Não encontrado.", "Not found.", 404, { code: "not_found" }); }
+// { mode, value, months } from a body. mode null clears. Anything else that is not
+// valid is refused, not repaired.
+function affiliateParseTerms(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) { return null; }
+    if (body.mode === null) { return { mode: null, value: null, months: null }; }
+    var months = body.months === undefined ? null : body.months;
+    if (!affiliateTermsValid(body.mode, body.value, months)) { return null; }
+    return { mode: body.mode, value: body.value, months: months };
+}
+async function affiliateReadBody(request) {
+    try { return await request.json(); } catch (e) { return undefined; }
+}
+function affiliateEasternMonth(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return null; }
+    var parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit" }).formatToParts(d);
+    var y = "", m = "";
+    parts.forEach(function(p) { if (p.type === "year") { y = p.value; } if (p.type === "month") { m = p.value; } });
+    return y && m ? { key: y + "-" + m, label: m + "/" + y } : null;
+}
+async function affiliatePartnerRow(env, id) {
+    return env.DB.prepare(
+        "SELECT id, name, commission_mode, commission_value, commission_months FROM apex_partners WHERE id = ? AND plan = 'business_system'"
+    ).bind(id).first();
+}
+
+async function handleGetAffiliatePartners(request, env) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    var ready = true, partners;
+    try {
+        partners = (await env.DB.prepare(
+            "SELECT id, name, status, referral_slug, commission_mode, commission_value, commission_months FROM apex_partners " +
+            "WHERE plan = 'business_system' AND referral_slug IS NOT NULL AND referral_slug != '' ORDER BY name"
+        ).all()).results || [];
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        ready = false;
+        partners = ((await env.DB.prepare(
+            "SELECT id, name, status, referral_slug FROM apex_partners WHERE plan = 'business_system' AND referral_slug IS NOT NULL AND referral_slug != '' ORDER BY name"
+        ).all()).results || []).map(function(p) { return Object.assign({ commission_mode: null, commission_value: null, commission_months: null }, p); });
+    }
+    var businesses = (await env.DB.prepare(
+        "SELECT c.id, c.name, c.status, c.referred_by_partner_id AS partner_id FROM clients c JOIN apex_partners p ON p.id = c.referred_by_partner_id " +
+        "WHERE p.plan = 'business_system' AND c.plan = 'business_system' ORDER BY c.name LIMIT 5000"
+    ).all()).results || [];
+    var events = [];
+    if (ready) {
+        try {
+            events = (await env.DB.prepare("SELECT partner_id, client_id, occurred_at, commission_cents FROM affiliate_events ORDER BY occurred_at LIMIT 50000").all()).results || [];
+        } catch (e2) {
+            if (!affiliateMissingTable(e2)) { throw e2; }
+            ready = false;
+        }
+    }
+    var byClient = {}, byPartnerMonth = {}, totals = {};
+    events.forEach(function(ev) {
+        if (typeof ev.commission_cents !== "number") { return; }
+        byClient[ev.client_id] = (byClient[ev.client_id] || 0) + ev.commission_cents;
+        totals[ev.partner_id] = (totals[ev.partner_id] || 0) + ev.commission_cents;
+        var mo = affiliateEasternMonth(ev.occurred_at);
+        if (!mo) { return; }
+        var bag = byPartnerMonth[ev.partner_id] = byPartnerMonth[ev.partner_id] || {};
+        var slot = bag[mo.key] = bag[mo.key] || { month: mo.label, key: mo.key, cents: 0 };
+        slot.cents += ev.commission_cents;
+    });
+    var out = partners.map(function(p) {
+        var months = byPartnerMonth[p.id] || {};
+        return {
+            id: p.id, name: p.name, status: p.status, referral_slug: p.referral_slug,
+            commission_mode: p.commission_mode || null,
+            commission_value: typeof p.commission_value === "number" ? p.commission_value : null,
+            commission_months: typeof p.commission_months === "number" ? p.commission_months : null,
+            total_cents: typeof totals[p.id] === "number" ? totals[p.id] : null,
+            by_month: Object.keys(months).sort().reverse().map(function(k) { return { month: months[k].month, cents: months[k].cents }; }),
+            businesses: businesses.filter(function(b) { return b.partner_id === p.id; }).map(function(b) {
+                return { id: b.id, name: b.name, status: b.status, commission_cents: typeof byClient[b.id] === "number" ? byClient[b.id] : null };
+            })
+        };
+    });
+    return jsonOk({ partners: out, defaults: await affiliateDefaultsRead(env), enabled: await affiliateEnabled(env), commission_ready: ready });
+}
+
+async function handlePutAffiliateCommission(request, env, id) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return affiliateBadInput(); }
+    var terms = affiliateParseTerms(await affiliateReadBody(request));
+    if (!terms) { return affiliateBadInput(); }
+    var row;
+    try { row = await affiliatePartnerRow(env, id); }
+    catch (e) { if (affiliateMissingTable(e)) { return affiliateNotReady(); } throw e; }
+    if (!row) { return affiliateNotFound(); }
+    var old = { mode: row.commission_mode || null, value: typeof row.commission_value === "number" ? row.commission_value : null, months: typeof row.commission_months === "number" ? row.commission_months : null };
+    var now = new Date().toISOString();
+    try {
+        await env.DB.batch([
+            env.DB.prepare("UPDATE apex_partners SET commission_mode = ?, commission_value = ?, commission_months = ?, updated_at = datetime('now') WHERE id = ? AND plan = 'business_system'")
+                .bind(terms.mode, terms.value, terms.months, id),
+            env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .bind(crypto.randomUUID(), id, String(gate.user.email || ""), String(gate.user.role || ""), JSON.stringify(old), JSON.stringify(terms), now)
+        ]);
+    } catch (e2) { if (affiliateMissingTable(e2)) { return affiliateNotReady(); } throw e2; }
+    return jsonOk({ ok: true, terms: terms });
+}
+
+async function handlePutAffiliateDefaults(request, env) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    var terms = affiliateParseTerms(await affiliateReadBody(request));
+    if (!terms) { return affiliateBadInput(); }
+    var old = await affiliateDefaultsRead(env);
+    var now = new Date().toISOString();
+    var by = String(gate.user.role || "");
+    var put = function(key, value) {
+        if (value === null) { return env.DB.prepare("DELETE FROM billing_settings WHERE key = ?").bind(key); }
+        return env.DB.prepare(
+            "INSERT INTO billing_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
+        ).bind(key, String(value), by, now);
+    };
+    try {
+        await env.DB.batch([
+            put("affiliate_default_mode", terms.mode), put("affiliate_default_value", terms.value), put("affiliate_default_months", terms.months),
+            env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, 'defaults', ?, ?, ?, ?, ?)")
+                .bind(crypto.randomUUID(), String(gate.user.email || ""), by, JSON.stringify(old), JSON.stringify(terms), now)
+        ]);
+    } catch (e) { if (affiliateMissingTable(e)) { return affiliateNotReady(); } throw e; }
+    return jsonOk({ ok: true, terms: terms });
+}
+
+async function handleGetAffiliateEvents(request, env, id) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return affiliateBadInput(); }
+    var partner = await env.DB.prepare("SELECT id FROM apex_partners WHERE id = ? AND plan = 'business_system'").bind(id).first();
+    if (!partner) { return affiliateNotFound(); }
+    var events = [], ready = true;
+    try {
+        events = (await env.DB.prepare(
+            "SELECT e.id, e.client_id, c.name AS client_name, e.kind, e.stripe_invoice_id, e.stripe_charge_id, e.amount_cents, e.currency, " +
+            "e.rate_mode, e.rate_value, e.rate_months, e.commission_cents, e.livemode, e.occurred_at " +
+            "FROM affiliate_events e LEFT JOIN clients c ON c.id = e.client_id WHERE e.partner_id = ? ORDER BY e.occurred_at DESC, e.rowid DESC LIMIT 500"
+        ).bind(id).all()).results || [];
+    } catch (e) { if (!affiliateMissingTable(e)) { throw e; } ready = false; }
+    var businesses = (await env.DB.prepare(
+        "SELECT id, name, status FROM clients WHERE referred_by_partner_id = ? AND plan = 'business_system' ORDER BY name LIMIT 1000"
+    ).bind(id).all()).results || [];
+    return jsonOk({ events: events, businesses: businesses, commission_ready: ready });
+}
+
+async function affiliateRoute(request, env, path, method) {
+    if (path === "/api/affiliates/partners" && method === "GET") { return handleGetAffiliatePartners(request, env); }
+    if (path === "/api/affiliates/defaults" && method === "PUT") { return handlePutAffiliateDefaults(request, env); }
+    var c = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/commission$/);
+    if (c && method === "PUT") { return handlePutAffiliateCommission(request, env, c[1]); }
+    var e = path.match(/^\/api\/affiliates\/([^/]+)\/events$/);
+    if (e && method === "GET") { return handleGetAffiliateEvents(request, env, e[1]); }
+    return null;
+}
+
 async function billingProcessEvent(env, event, lm) {
     var type = String(event.type || "");
     var obj = event.data && event.data.object ? event.data.object : {};
@@ -36521,6 +36859,7 @@ async function billingProcessEvent(env, event, lm) {
         if (type === "invoice.payment_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id)); }
         if (type === "invoice.finalization_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id + ":finalization")); }
         if (type === "invoice.payment_action_required" && obj.id) { await billingAlert(env, "bank_confirm_needed", alertBase(row, obj.id)); }
+        if (type === "invoice.paid") { await affiliateRecord(env, event, lm, r.client_id, obj, null); }
         return "synced";
     }
     if (type === "invoice.upcoming") {
@@ -36547,6 +36886,7 @@ async function billingProcessEvent(env, event, lm) {
         if (!bc || !objRef) { return "ignored"; }
         var kind = type === "charge.refunded" ? "refund" : (type === "radar.early_fraud_warning.created" ? "fraud_warning" : "dispute");
         await billingAlert(env, kind, alertBase(bc, objRef));
+        await affiliateRecord(env, event, lm, bc.client_id, obj, ch);
         return kind;
     }
     if (type === "checkout.session.async_payment_failed") {
@@ -37194,16 +37534,28 @@ async function billingStampSource(env, row) {
     var ref = typeof row.affiliate_ref === "string" ? row.affiliate_ref.trim() : "";
     var partner = ref ? await apexPartnerBySlug(env, ref) : null;
     if (partner && apexPartnerPlanOf(partner) !== "business_system") { partner = null; }
+    // No affiliate sale is possible for an existing consulting client. When this
+    // cannot be checked, nothing is credited (the sign up itself still goes on).
+    if (partner) {
+        var consulting = true;
+        try { consulting = await affiliatePhoneIsConsulting(env, row); }
+        catch (e) { console.log("affiliate consulting check failed: " + (e && e.message)); }
+        if (consulting) { partner = null; }
+    }
     var type = "website", detail = null, partnerId = null;
     if (partner) { type = "partner"; partnerId = partner.id; }
     else {
         var via = typeof row.affiliate_via === "string" ? row.affiliate_via.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim() : "";
         detail = ("public sign up" + (via ? " (" + via + ")" : "")).slice(0, 100);
     }
-    await env.DB.prepare(
+    var stamped = await env.DB.prepare(
         "UPDATE clients SET source_type = ?, source_detail = ?, referred_by_partner_id = ? " +
         "WHERE id = ? AND source_type IS NULL AND source_detail IS NULL AND referred_by_partner_id IS NULL"
     ).bind(type, detail, partnerId, row.client_id).run();
+    if (partner && stamped && stamped.meta && stamped.meta.changes === 1) {
+        try { await affiliateReviewCheck(env, row, partner); }
+        catch (e2) { console.log("affiliate review check failed: " + (e2 && e2.message)); }
+    }
 }
 
 async function billingCreateAccount(env, row) {
@@ -68067,6 +68419,12 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path.indexOf("/api/billing/admin/") === 0) {
             var billingAdminResponse = await billingAdminRoute(request, env, path, method);
             if (billingAdminResponse) { return billingAdminResponse; }
+        }
+
+        // Affiliates S9: staff only, checked by role name inside each handler.
+        if (path.indexOf("/api/affiliates/") === 0) {
+            var affiliateResponse = await affiliateRoute(request, env, path, method);
+            if (affiliateResponse) { return affiliateResponse; }
         }
 
         // Admin preview-as is READ-ONLY (except a staff_manage client, see previewWriteGate), enforced here at the API level — not

@@ -457,7 +457,76 @@
     }).catch(function () { return false; });
   }
   window.apexBillingCard = billingCard;
-  window.apexBillingCardRerender = function (lang) { if (billState) { billState.o.lang = lang === "en" ? "en" : "pt"; billingCardDraw(); } };
+  window.apexBillingCardRerender = function (lang) {
+    if (billState) { billState.o.lang = lang === "en" ? "en" : "pt"; billingCardDraw(); }
+    if (endedState) { endedState.o.lang = lang === "en" ? "en" : "pt"; endedCardDraw(); }
+  };
+
+
+  // ---- the ended card (billing S6) ------------------------------------------------
+  // The owner of a business whose subscription ended: what happened, how long the records are kept, and a
+  // Restart button on the web. In the iPhone app: one plain sentence, no button and no web address.
+  var END = {
+    en: {
+      title: "Your subscription ended.", line: "You can still view and download your records.",
+      kept: "Your records are kept until {records}. Your pictures are kept until {pictures}.",
+      restart: "Restart subscription", failed: "Could not open the page. Try again."
+    },
+    pt: {
+      title: "A sua assinatura terminou.", line: "Voc\u00ea ainda pode ver e baixar os seus registros.",
+      kept: "Seus registros ficam guardados at\u00e9 {records}. Suas fotos ficam guardadas at\u00e9 {pictures}.",
+      restart: "Reiniciar assinatura", failed: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente."
+    }
+  };
+  var endedState = null;
+  function endedCardDraw() {
+    if (!endedState) { return; }
+    var o = endedState.o, box = endedState.box;
+    var lang = o.lang === "en" ? "en" : "pt";
+    var t = END[lang];
+    addStyle();
+    box.textContent = "";
+    if (o.native) {
+      box.appendChild(el("p", "apx-p", BS[lang].native));
+      box.hidden = false;
+      return;
+    }
+    var d = endedState.data || {};
+    box.appendChild(el("div", "apx-title", t.title));
+    box.appendChild(el("p", "apx-p", t.line));
+    if (d.records_erase_after && d.pictures_erase_after) {
+      box.appendChild(el("p", "apx-muted", t.kept.replace("{records}", usDateFromIso(d.records_erase_after)).replace("{pictures}", usDateFromIso(d.pictures_erase_after))));
+    }
+    var note = el("p", "apx-p", t.failed);
+    note.hidden = true;
+    note.setAttribute("role", "status");
+    var go = button(t.restart, "apx-main", function () {
+      if (go.disabled) { return; }
+      go.disabled = true;
+      note.hidden = true;
+      function fail() { note.hidden = false; go.disabled = false; }
+      o.api("/api/billing/restart", { method: "POST", body: {} }).then(function (res) {
+        return res.json().then(function (j) {
+          if (!res.ok || !j || typeof j.url !== "string" || j.url.indexOf("https://") !== 0) { fail(); return; }
+          window.location.href = j.url;
+        });
+      }).catch(fail);
+    });
+    box.appendChild(go);
+    box.appendChild(note);
+    box.hidden = false;
+  }
+  // o: { lang, native, api(path, opts) -> Promise<Response> }
+  function endedCard(box, o) {
+    if (!box || !o) { return Promise.resolve(false); }
+    endedState = { box: box, o: o, data: null };
+    if (o.native) { endedCardDraw(); return Promise.resolve(true); }
+    return o.api("/api/billing/status").then(function (res) {
+      if (!res.ok) { return false; }
+      return res.json().then(function (j) { endedState.data = j || {}; endedCardDraw(); return true; });
+    }).catch(function () { return false; });
+  }
+  window.apexEndedCard = endedCard;
 
   window.APEX_SUPPORT_PHONES = PHONES;
   window.apexAccountOffShow = accountOffShow;

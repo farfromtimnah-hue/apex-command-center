@@ -84,7 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="account-access.js?v=1796589867"></script>
+  <script src="account-access.js?v=1796590342"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
   <script src="calendar-grid.js?v=1794238445"></script>
@@ -1182,6 +1182,9 @@
   </div>
 
   <main id="appMain" hidden>
+
+    <!-- Billing S6: the owner of a business whose subscription ended (drawn by account-access.js). -->
+    <div class="apx-billing" id="endedCard" hidden></div>
 
     <!-- ══ Forced password change (cannot be skipped) ══ -->
     <section id="viewPassword" hidden>
@@ -6318,6 +6321,11 @@
     // the payment page or cancel. Not for staff, partners, salespeople or a preview,
     // and not in the iPhone app. The shared script draws it (account-access.js).
     function billingCardStart() {
+      var ended = document.getElementById("endedCard");
+      if (window.PORTAL_ENDED && ended && window.apexEndedCard && !PREVIEW_AS) {
+        window.apexEndedCard(ended, { lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch });
+        return;
+      }
       var box = document.getElementById("billingCard");
       if (!box || PREVIEW_AS || portalLoginRole !== "client" || portalPlan === "consulting" || !window.apexBillingCard) { return; }
       window.apexBillingCard(box, { lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch });
@@ -8507,6 +8515,7 @@
           portalLoginRole = (!PREVIEW_AS && ["partner", "staff_finance", "staff"].indexOf(role.login_role) !== -1)
             ? role.login_role : (isSellerSession ? "seller" : "client");
           window.PORTAL_LOGIN_ROLE = portalLoginRole;
+          window.PORTAL_ENDED = role.ended === true;
           // The seller's own name (from the session, never a header) for the
           // {seller_name} fallback on send sheets.
           window.PORTAL_SELLER_NAME = isSellerSession ? (role.seller_name || role.display_name || "") : "";

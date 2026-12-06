@@ -17,7 +17,8 @@
       sure: "Are you sure you want to turn access back on for {name}?", yesOn: "Turn on access",
       failed: "Could not save. Nothing changed.",
       source: "Source: {source}", srcStaff: "Apex staff", srcBilling: "billing", offBilling: "Access off since {date}, by billing.",
-      keepOff: "Keep access off", keepSure: "Keep access off for {name}? A later payment will not turn it back on.", comp: "Give free access (comp)"
+      keepOff: "Keep access off", keepSure: "Keep access off for {name}? A later payment will not turn it back on.", comp: "Give free access (comp)",
+      offEnded: "Access off since {date}: the owner cancelled. It turns on again only if the owner restarts.", srcEnded: "subscription ended"
     },
     pt: {
       on: "Acesso ativado.", offSince: "Acesso desativado desde {date}, pela equipe Apex.",
@@ -29,7 +30,8 @@
       sure: "Tem certeza de que quer reativar o acesso de {name}?", yesOn: "Reativar o acesso",
       failed: "Não foi possível salvar. Nada mudou.",
       source: "Origem: {source}", srcStaff: "equipe Apex", srcBilling: "faturamento", offBilling: "Acesso desativado desde {date}, pelo faturamento.",
-      keepOff: "Manter o acesso desativado", keepSure: "Manter o acesso de {name} desativado? Um pagamento futuro não vai reativá-lo.", comp: "Dar acesso grátis (cortesia)"
+      keepOff: "Manter o acesso desativado", keepSure: "Manter o acesso de {name} desativado? Um pagamento futuro não vai reativá-lo.", comp: "Dar acesso grátis (cortesia)",
+      offEnded: "Acesso desativado desde {date}: o dono cancelou. S\u00f3 volta se o dono reiniciar a assinatura.", srcEnded: "assinatura encerrada"
     }
   };
   // Both windows have the same height with the buttons pinned to the bottom, so
@@ -172,15 +174,18 @@
     var body = cfg.body;
     body.textContent = "";
     var billingOff = state.off && state.source === "billing";
-    body.appendChild(el("p", "apxs-p", state.off ? (billingOff ? t.offBilling : t.offSince).replace("{date}", usDate(state.off_date)) : t.on));
-    if (state.off) { body.appendChild(el("p", "apxs-p", t.source.replace("{source}", billingOff ? t.srcBilling : t.srcStaff))); }
-    if (billingOff && state.offer_comp && cfg.clientId) {
+    var endedOff = state.off && state.source === "ended";
+    body.appendChild(el("p", "apxs-p", state.off ? (endedOff ? t.offEnded : (billingOff ? t.offBilling : t.offSince)).replace("{date}", usDate(state.off_date)) : t.on));
+    if (state.off) { body.appendChild(el("p", "apxs-p", t.source.replace("{source}", endedOff ? t.srcEnded : (billingOff ? t.srcBilling : t.srcStaff)))); }
+    if (endedOff) {
+      // No turn on for an ended business: only a restart or a payment brings it back.
+    } else if (billingOff && state.offer_comp && cfg.clientId) {
       var comp = button(t.comp, "apxs-btn", function () { giveComp(comp); });
       body.appendChild(comp);
     } else {
       body.appendChild(button(state.off ? t.turnOn : t.turnOff, "apxs-btn" + (state.off ? "" : " apxs-danger"), state.off ? onWindow : offWindowOne));
     }
-    if (billingOff && state.offer_keep_off) { body.appendChild(button(t.keepOff, "apxs-btn", keepWindow)); }
+    if ((billingOff || endedOff) && state.offer_keep_off) { body.appendChild(button(t.keepOff, "apxs-btn", keepWindow)); }
   }
 
   window.apexAccessSwitchMount = function (o) {

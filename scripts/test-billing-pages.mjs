@@ -226,3 +226,53 @@ for (const dir of ["", "ios/App/App/public/"]) {
     ok(s.p.text().indexOf(lang === "en" ? "Source: Apex staff" : "Origem: equipe Apex") !== -1 && !s.p.visibleButton(L.keep), "staff control, " + lang + ": a staff off shows its source and no Keep access off");
   }
 }
+
+// ---- S6: the ended card ----
+function endedCardPage(lang, native, data, answers) {
+  const calls = [];
+  const p = loadPage([shared], { apexIsNative: () => native });
+  const box = p.doc.createElement("div"); box.hidden = true; p.doc.body.appendChild(box);
+  const api = (path, o) => { calls.push([path, o && o.method]); return answers && answers[path] ? answers[path]() : jres(200, data); };
+  const done = p.win.apexEndedCard(box, { lang, native, api });
+  return { p, box, calls, done };
+}
+const ENDED = { ended: true, ended_at: "2026-12-01T05:00:00.000Z", records_erase_after: "2027-12-01T05:00:00.000Z", pictures_erase_after: "2027-03-01T05:00:00.000Z" };
+for (const lang of ["en", "pt"]) {
+  const T = lang === "en"
+    ? { title: "Your subscription ended.", line: "You can still view and download your records.", kept: "Your records are kept until 12/01/2027. Your pictures are kept until 03/01/2027.", restart: "Restart subscription", failed: "Could not open the page. Try again.", native: "There is a billing problem on this account. For help, contact support." }
+    : { title: "A sua assinatura terminou.", line: "Você ainda pode ver e baixar os seus registros.", kept: "Seus registros ficam guardados até 12/01/2027. Suas fotos ficam guardadas até 03/01/2027.", restart: "Reiniciar assinatura", failed: "Não foi possível abrir a página. Tente novamente.", native: "Há um problema de cobrança nesta conta. Para obter ajuda, fale com o suporte." };
+  const c = endedCardPage(lang, false, ENDED, { "/api/billing/restart": () => jres(200, { url: "https://checkout.stripe.test/c/r1" }) });
+  await c.done; await c.p.settle();
+  ok(c.box.hidden === false && [T.title, T.line, T.kept].every((x) => c.p.text().indexOf(x) !== -1), "ended card, web, " + lang + ": the sentences and both dates (MM/DD/YYYY): " + c.p.text());
+  ok(c.p.buttons().map((b) => b.textContent).join("|") === T.restart && !NAMES.test(c.p.text()) && !DASH.test(c.p.text()), "ended card, web, " + lang + ": one button, " + T.restart + ", no staff name, no long dash");
+  c.p.click(T.restart); await c.p.settle();
+  ok(c.calls.some((x) => x[0] === "/api/billing/restart" && x[1] === "POST") && c.p.navigated.join() === "https://checkout.stripe.test/c/r1", "ended card, " + lang + ": Restart goes to the checkout address the server returned");
+  const bad = endedCardPage(lang, false, ENDED, { "/api/billing/restart": () => jres(409, { code: "not_ended" }) });
+  await bad.done; bad.p.click(T.restart); await bad.p.settle();
+  ok(bad.p.text().indexOf(T.failed) !== -1 && bad.p.navigated.length === 0, "ended card, " + lang + ": a refusal shows one plain sentence");
+  const http = endedCardPage(lang, false, ENDED, { "/api/billing/restart": () => jres(200, { url: "http://evil.test" }) });
+  await http.done; http.p.click(T.restart); await http.p.settle();
+  ok(http.p.navigated.length === 0, "ended card, " + lang + ": an address that is not https is never opened");
+  const n = endedCardPage(lang, true, ENDED);
+  await n.done;
+  ok(n.calls.length === 0 && n.p.buttons().length === 0 && n.p.text().indexOf(T.native) !== -1 && !/https?:/.test(n.p.text()) && !BANNED.test(n.p.text()), "ended card, iPhone app, " + lang + ": one plain sentence, nothing asked, no button, no web address, no pay words");
+}
+for (const dir of ["", "ios/App/App/public/"]) {
+  const portal = read(dir + "portal.html");
+  ok(portal.indexOf('id="endedCard"') !== -1 && /window\.PORTAL_ENDED = role\.ended === true;/.test(portal) && /window\.PORTAL_ENDED && ended && window\.apexEndedCard && !PREVIEW_AS/.test(portal), (dir || "root") + ": portal draws the ended card for an ended owner, never in a preview");
+}
+{
+  const view = (o) => Object.assign({ name: "Sunrise Builders", side: "business_system", users_affected: 4, off: true, off_date: "2026-12-05", source: "ended", billing_status: "canceled", offer_keep_off: true, offer_comp: false, offer_turn_on: false }, o || {});
+  for (const lang of ["en", "pt"]) {
+    const L = lang === "en"
+      ? { off: "Access off since 12/05/2026: the owner cancelled. It turns on again only if the owner restarts.", src: "Source: subscription ended", on: "Turn on access", keep: "Keep access off" }
+      : { off: "Acesso desativado desde 12/05/2026: o dono cancelou. Só volta se o dono reiniciar a assinatura.", src: "Origem: assinatura encerrada", on: "Reativar o acesso", keep: "Manter o acesso desativado" };
+    const calls = [];
+    const p = loadPage([staff], {});
+    const card = p.doc.createElement("div"); card.hidden = true; p.doc.body.appendChild(card);
+    const body = p.doc.createElement("div"); card.appendChild(body);
+    await p.win.apexAccessSwitchMount({ card, body, path: "/api/clients/c1/access-switch", clientId: "c1", api: (path) => { calls.push(path); return jres(200, view()); }, isEn: () => lang === "en" });
+    await p.settle();
+    ok(p.text().indexOf(L.off) !== -1 && p.text().indexOf(L.src) !== -1 && !p.visibleButton(L.on) && p.visibleButton(L.keep), "staff control, " + lang + ": an ended business shows its source, no Turn on access, and Keep access off");
+  }
+}

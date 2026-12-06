@@ -522,16 +522,24 @@ async function clientAccessSet(env, clientId, off, actor, source) {
         ];
         var clearStaffOn = null;
         if (source === "staff") {
-            // A staff turn off over a billing row makes it a staff row (the plain insert above is ignored
+            // A staff turn off over a billing or ended row makes it a staff row (the plain insert above is ignored
             // when a row exists), with its own history row, in the same batch. Billing never undoes it.
             offStatements.push(
-                env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'billing')")
+                env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source IN ('billing', 'ended'))")
                     .bind(crypto.randomUUID(), clientId, "off", at, actor.by, source, clientId),
-                env.DB.prepare("UPDATE client_access_off SET source = 'staff', off_by = ?, off_by_role = ? WHERE client_id = ? AND source = 'billing'")
+                env.DB.prepare("UPDATE client_access_off SET source = 'staff', off_by = ?, off_by_role = ? WHERE client_id = ? AND source IN ('billing', 'ended')")
                     .bind(actor.by, actor.role || null, clientId)
             );
             // A staff turn off ends the staff turn on (billing_accounts.staff_on_at, billing S5).
             clearStaffOn = env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId);
+        } else if (source === "ended") {
+            // An owner requested cancel converts a billing row to ended, with history. A staff row is never touched.
+            offStatements.push(
+                env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'billing')")
+                    .bind(crypto.randomUUID(), clientId, "off", at, actor.by, source, clientId),
+                env.DB.prepare("UPDATE client_access_off SET source = 'ended', off_by = ?, off_by_role = ? WHERE client_id = ? AND source = 'billing'")
+                    .bind(actor.by, actor.role || null, clientId)
+            );
         }
         await clientAccessBatch(env, offStatements, clearStaffOn ? [clearStaffOn] : []);
         // The senders refuse an off business anyway, so a failure here cannot
@@ -541,18 +549,18 @@ async function clientAccessSet(env, clientId, off, actor, source) {
         return;
     }
     if (source === "billing") {
-        // Billing turns on only a billing off. It is conditional on that source in every statement, and
+        // Billing turns on only a billing or ended off. It is conditional on those sources in every statement, and
         // nothing is written or skipped for a business that is on or was turned off by anyone else.
         var st = await clientAccessState(env, clientId);
-        if (!(st.off && st.source === "billing")) { return; }
+        if (!(st.off && (st.source === "billing" || st.source === "ended"))) { return; }
         try { await clientAccessSkipHeld(env, clientId); } catch (e3) { if (!clientAccessTableAbsent(e3)) { throw e3; } }
         try { await clientAccessSkipReplies(env, clientId); } catch (e4) { if (!clientAccessTableAbsent(e4)) { throw e4; } }
         await env.DB.batch([
-            env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'billing')")
+            env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source IN ('billing', 'ended'))")
                 .bind(crypto.randomUUID(), clientId, "on", at, actor.by, source, clientId),
-            env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'billing')")
+            env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source IN ('billing', 'ended'))")
                 .bind(clientId, clientId),
-            env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ? AND source = 'billing'").bind(clientId)
+            env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ? AND source IN ('billing', 'ended')").bind(clientId)
         ]);
         return;
     }
@@ -627,12 +635,13 @@ async function accessOffRefusal(env, clientId, who, state) {
         }
         extra.landing_url = landing;
     }
-    if (!consulting && state.source === "billing") {
+    if (!consulting && (state.source === "billing" || state.source === "ended")) {
         // Billing S5: the payment screen. Only after identity is proven (every caller proves it first).
+        // An ended business (S6) lets only its owner in, so anyone refused here is told to talk to the owner.
         extra.screen = "billing";
-        extra.billing_kind = await billingRefusalKind(env, clientId);
+        extra.billing_kind = state.source === "ended" ? "ended" : await billingRefusalKind(env, clientId);
         extra.billing_owner = who.role === "client";
-        if (extra.billing_owner) {
+        if (extra.billing_owner && state.source === "billing") {
             var billToken = await billingIssueToken(env, who.login, clientId);
             if (billToken) { extra.billing_token = billToken; }
         }
@@ -668,7 +677,8 @@ async function accessSwitchView(env, client) {
     var billStatus = bill ? (bill.status || null) : null;
     return {
         billing_status: billStatus,
-        offer_keep_off: !!row && row.source === "billing",
+        offer_keep_off: !!row && (row.source === "billing" || row.source === "ended"),
+        offer_turn_on: !(row && row.source === "ended"),
         offer_comp: !!row && row.source === "billing" && (billStatus === "canceled" || billStatus === "paused" || (!!bill && bill.override === "lock")),
         name: client.name, side: client.plan === "business_system" ? "business_system" : "consulting",
         users_affected: (n && n.n) || 0, off: !!row,
@@ -692,6 +702,11 @@ async function handleClientAccessSwitch(clientId, request, env) {
             if (!keys || keys.some(function(k) { return k !== "off" && k !== "confirm"; }) ||
                 typeof body.off !== "boolean" || body.confirm !== true) {
                 return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400);
+            }
+            if (body.off === false) {
+                // An ended business (the owner cancelled) is turned on only by a restart or a payment, never by staff.
+                var cur = await clientAccessState(env, clientId);
+                if (cur.off && cur.source === "ended") { return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 409, { code: "ended" }); }
             }
             await clientAccessSet(env, clientId, body.off, { by: user.email, role: user.role }, "staff");
         }
@@ -1110,9 +1125,11 @@ async function authenticateInner(request, env) {
     if (row.role === "client" && row.client_id && await loginOwnerPersonIsOff(env, row.client_id)) { return null; }
     // The access switch. A Google sign in cannot be deleted, so one made
     // before the last turn off is treated as over: sign in again.
+    var googleEnded = false;
     if (row.role === "client" && row.client_id) {
         var access = await clientAccessState(env, row.client_id);
-        if (access.off) {
+        googleEnded = access.off && access.source === "ended";
+        if (access.off && !googleEnded) {
             if (request) { ACCESS_REFUSED.set(request, { clientId: row.client_id, login: payload.email, role: "client", state: access }); }
             return null;
         }
@@ -1124,6 +1141,7 @@ async function authenticateInner(request, env) {
         client_id: row.client_id ?? null,
         // Google-linked client accounts never go through the forced change
         must_change_password: false,
+        access_ended: googleEnded,
         auth_method: "google"
     };
 }
@@ -1167,7 +1185,9 @@ async function authenticateClientToken(token, env, request) {
     // The access switch, before anything that could write: a still valid
     // session of an off business is refused and only remembered for the reason.
     var access = await clientAccessState(env, row.client_id);
-    if (access.off) {
+    // An ended business (the owner cancelled) lets only its owner login through, flagged ended (billing S6).
+    var endedOwner = access.off && access.source === "ended" && (!row.login_role || row.login_role === "client");
+    if (access.off && !endedOwner) {
         if (request) { ACCESS_REFUSED.set(request, { clientId: row.client_id, login: row.username, role: row.login_role || "client", state: access }); }
         return null;
     }
@@ -1202,6 +1222,7 @@ async function authenticateClientToken(token, env, request) {
         login_role: isSeller ? "seller" : (isNewRole ? row.login_role : (known ? "client" : "unknown")),
         seller_name: isSeller ? row.seller_name : null,
         must_change_password: !!row.must_change_password,
+        access_ended: endedOwner,
         auth_method: "password", token_hash: tokenHash
     };
 }
@@ -1682,7 +1703,9 @@ async function handleGetRole(request, env) {
             // Adults only and business use confirmation (existing users).
             // True only while this person has no acceptance on file for the
             // current terms version AND the switch is not "off".
-            adult_confirm_needed: await adultConfirmNeeded(env, user)
+            adult_confirm_needed: await adultConfirmNeeded(env, user),
+            // Billing S6: the owner of a business whose subscription ended may look, download and restart.
+            ended: !!user.access_ended
         });
     } catch (e) {
         return jsonErr("Auth failed: " + e.message, 401);
@@ -17208,7 +17231,7 @@ function clientRequestAllowed(path, method, clientId) {
     // Billing S4: the owner sees the plan, opens the Stripe payment page, asks to cancel.
     // Also in LOGIN_ROLE_DENY_OWNER_ONLY; the handlers take the client from the session.
     if (path === "/api/billing/status" && method === "GET") { return true; }
-    if ((path === "/api/billing/cancel" || path === "/api/billing/portal") && method === "POST") { return true; }
+    if ((path === "/api/billing/cancel" || path === "/api/billing/portal" || path === "/api/billing/restart") && method === "POST") { return true; }
     // F18/F49: this device can receive the owner's pushes (login:<username>).
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     if (path === "/api/portal/next-meeting" && method === "GET") { return true; }
@@ -17785,6 +17808,18 @@ function sellerRequestAllowed(path, method, clientId) {
 // authorized. A request that reaches "allowed" (null) here is exactly the
 // set the two bounded auto-recorders (finance_view, data_change) should see,
 // so they are hooked in this one wrapper rather than in every route.
+// What an ended session may do (billing S6): a few writes, and reads except the ones that write or call a paid
+// service (Stripe, Meta, Thumbtack, ABC Supply, the wizard's license and logo lookups). It still has to pass the
+// ordinary owner list afterwards.
+function endedRequestAllowed(path, method, clientId) {
+    if (method === "POST" && (path === "/api/auth/client-logout" || path === "/api/me/adult-confirm" ||
+        path === "/api/me/deletion-request" || path === "/api/billing/restart")) { return true; }
+    if (path.indexOf("/api/me/passkeys") === 0) { return true; }
+    if (method !== "GET" && method !== "HEAD") { return false; }
+    var base = "/api/clients/" + clientId + "/";
+    if (path.indexOf(base) === 0 && /^gm\/(stripe|meta|thumbtack|abc|wizard)(\/|$)/.test(path.slice(base.length))) { return false; }
+    return true;
+}
 async function enforceClientRoleGate(request, env, path, method) {
     var auth = request.headers.get("Authorization") || "";
     if (!auth.startsWith("Bearer ")) { return null; }   // unauthenticated flows unchanged
@@ -17822,6 +17857,10 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
         return jsonErr("Password change required", 403);
     }
     if (!user.client_id) { return jsonErr("Forbidden", 403); }
+    // An ended business (the owner cancelled): the owner may look, download, restart or ask for deletion, nothing else.
+    if (user.access_ended && !endedRequestAllowed(path, method, user.client_id)) {
+        return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 403, { code: "account_ended" });
+    }
     // A render token (headless Chrome printing a customer document) reaches
     // exactly the one owner route it was signed for, GET only.
     if (user.auth_method === "render") {
@@ -18029,7 +18068,8 @@ async function handlePostClientLogin(request, env) {
 
         // The access switch, only after the password proved who this is.
         var access = await clientAccessState(env, row.client_id);
-        if (access.off) {
+        var endedOwnerLogin = access.off && access.source === "ended" && (row.role || "client") === "client";
+        if (access.off && !endedOwnerLogin) {
             var refusal = await accessOffRefusal(env, row.client_id, { login: row.username, role: row.role || "client" }, access);
             return refusal || jsonErr("Usuário ou senha inválidos", 401);
         }
@@ -18726,7 +18766,8 @@ async function passkeyMintSession(env, username, personId, request) {
     if (!row) { return null; }
     // The access switch: no session for an off business.
     var access = await clientAccessState(env, row.client_id);
-    if (access.off) { return { accessOff: { clientId: row.client_id, login: row.username, role: row.role || "client", state: access } }; }
+    // An ended business lets its owner in (billing S6); everyone else is refused.
+    if (access.off && !(access.source === "ended" && (row.role || "client") === "client")) { return { accessOff: { clientId: row.client_id, login: row.username, role: row.role || "client", state: access } }; }
     await env.DB.prepare("DELETE FROM client_auth_tokens WHERE expires_at <= datetime('now')").run();
     var token = generateClientToken();
     var tokenHash = await sha256Hex(token);
@@ -20594,6 +20635,7 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     { m: "GET", abs: "/api/billing/status" },
     { m: "POST", abs: "/api/billing/cancel" },
     { m: "POST", abs: "/api/billing/portal" },
+    { m: "POST", abs: "/api/billing/restart" },
     // Deleting, archiving or editing the business record.
     { m: "DELETE", base: /^$/ },
     { m: "PUT", base: /^$/ },
@@ -35989,7 +36031,7 @@ async function stripeApiV2(env, method, path, body) {
 // ===========================================================================
 var BILLING_CANCEL_BUILT = true;
 var BILLING_ACCESS_BUILT = true;
-var BILLING_AFTER_CANCEL_BUILT = false;
+var BILLING_AFTER_CANCEL_BUILT = true;
 // One constant, equal to the Accounts v2 version string used elsewhere.
 var BILLING_STRIPE_VERSION = STRIPE_V2_VERSION;
 var BILLING_TRADES = ["cleaning", "construction"];
@@ -36979,7 +37021,8 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
     }
     var attempt = up && up.results && up.results[0] && up.results[0].checkout_attempt;
     if (!attempt) { return { code: "in_progress", status: 409 }; }
-    var base = settings.signup_page_url;
+    // A restart comes back to the app itself; a sign up or a staff link, to the sign up page.
+    var base = row.kind === "restart" ? DEFAULT_ORIGIN + "/portal.html" : settings.signup_page_url;
     var sep = base.indexOf("?") === -1 ? "?" : "&";
     var meta = { signup_id: row.id, client_id: row.client_id, language: lang === "pt" ? "pt" : "en" };
     if (affiliateRef) { meta.affiliate_ref = affiliateRef; }
@@ -37371,7 +37414,8 @@ async function handleGetBillingStatus(request, env) {
         has_billing: true, source: a.source || null, plan_key: a.plan_key || null,
         trade: r.plan ? r.plan.trade : null, interval: r.plan ? r.plan.interval : null,
         status: a.status || null, period_end: a.current_period_end || null, cancel_at: a.cancel_at || null,
-        ended_at: a.ended_at || null,
+        ended_at: a.ended_at || null, records_erase_after: a.records_erase_after || null, pictures_erase_after: a.pictures_erase_after || null,
+        ended: g.user.access_ended === true,
         can_manage: a.source === "stripe" && !!r.stripe && BILLING_STATUS_DEAD.indexOf(r.stripe.status) === -1
     });
 }
@@ -37609,9 +37653,10 @@ async function billingApplyAccess(env, clientId) {
         }
     }
     var want = "leave";
+    var compOnly = false;
     if (override === "lock") { want = "off"; }
-    else if (override === "comp") { want = "on"; }
-    else if (!a.source || a.source === "none") { want = "on"; }
+    else if (override === "comp") { want = "on"; compOnly = true; }
+    else if (!a.source || a.source === "none") { want = "on"; compOnly = true; }
     else {
         var st = String(a.status || "");
         if (st === "active" || st === "trialing") { want = "on"; }
@@ -37620,8 +37665,25 @@ async function billingApplyAccess(env, clientId) {
             var since = a.past_due_since ? Date.parse(a.past_due_since) : NaN;
             want = (grace !== null && Number.isFinite(since) && Date.now() > since + grace * 86400000) ? "off" : "on";
         }
+        else if (st === "canceled" && await billingOwnerCancelled(env, clientId)) { want = "ended"; }
         else if (st === "unpaid" || st === "paused" || st === "incomplete_expired" || st === "canceled") { want = "off"; }
         else { want = "leave"; }
+    }
+    if (want === "ended") {
+        // The owner asked to cancel: that ends a staff turn on (billing S5), and the state is ended, not a payment lock.
+        try { await env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId).run(); }
+        catch (eEnd) { if (!clientAccessTableAbsent(eEnd)) { throw eEnd; } }
+        if (state.off && state.source === "staff") { return { action: "none", why: "staff_off" }; }
+        var acted = "none";
+        if (!state.off || state.source === "billing") { await clientAccessSet(env, clientId, true, BILLING_ACTOR, "ended"); acted = "ended"; }
+        // The dates, from the end of the paid month, written once. Nothing is erased and nobody is warned here.
+        var endedAt = a.ended_at || a.current_period_end || nowIso;
+        var recordsAfter = new Date(endedAt); recordsAfter.setUTCFullYear(recordsAfter.getUTCFullYear() + 1);
+        var picturesAfter = new Date(Date.parse(endedAt) + 90 * 86400000);
+        await env.DB.prepare(
+            "UPDATE billing_accounts SET ended_at = COALESCE(ended_at, ?), records_erase_after = COALESCE(records_erase_after, ?), pictures_erase_after = COALESCE(pictures_erase_after, ?) WHERE client_id = ?"
+        ).bind(endedAt, recordsAfter.toISOString(), picturesAfter.toISOString(), clientId).run();
+        return { action: acted };
     }
     // Apex staff turned it on: billing never shuts it off again while that stands.
     if (want === "off" && a.staff_on_at) { return { action: "none", why: "staff_on" }; }
@@ -37630,11 +37692,25 @@ async function billingApplyAccess(env, clientId) {
         await clientAccessSet(env, clientId, true, BILLING_ACTOR, "billing");
         return { action: "off" };
     }
-    if (want === "on" && state.off && state.source === "billing") {
+    // A subscription that is alive again clears the ended dates (a restart); the history stays.
+    if (want === "on" && !compOnly && a.ended_at) {
+        await env.DB.prepare("UPDATE billing_accounts SET ended_at = NULL, records_erase_after = NULL, pictures_erase_after = NULL WHERE client_id = ?").bind(clientId).run();
+    }
+    // A comp or "no subscription" turns on only a billing off, never an ended one; a live subscription turns on either.
+    if (want === "on" && state.off && (state.source === "billing" || (state.source === "ended" && !compOnly))) {
         await clientAccessSet(env, clientId, false, BILLING_ACTOR, "billing");
         return { action: "on" };
     }
     return { action: "none", why: want };
+}
+
+// True when the subscription ended because the OWNER asked to cancel (cancellation_details.reason
+// cancellation_requested). A cancel caused by nonpayment stays a billing lock with no erase dates.
+async function billingOwnerCancelled(env, clientId) {
+    try {
+        var r = await env.DB.prepare("SELECT cancel_reason FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
+        return !!r && r.cancel_reason === "cancellation_requested";
+    } catch (e) { return false; }
 }
 
 // Every 5 minute tick: one indexed read for what has no Stripe event of its own to wake it.
@@ -37722,6 +37798,52 @@ async function billingLockedRoute(request, env, path, method) {
     if (!inv) { return signupRefuse("no_invoice", 409); }
     if (typeof inv.hosted_invoice_url !== "string" || inv.hosted_invoice_url.indexOf("https://") !== 0) { return signupRefuse("unavailable", 409); }
     return jsonOk({ url: inv.hosted_invoice_url });
+}
+
+
+// ---- Route: POST /api/billing/restart (owner session only) ----------------------------------------
+// An ended business (the owner cancelled) starts a new subscription on the plan it had. Uses a billing_signups
+// row of kind restart bound to the same client id; fulfil runs only billing steps (billingFulfill creates no
+// account for this kind). Nothing here sends a message.
+async function handlePostBillingRestart(request, env) {
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return g.res; }
+    var clientId = g.who.clientId;
+    if (!(await billingEmptyBody(request))) { return signupRefuse("invalid"); }
+    if (publicReadRateLimited(request, "brestart", clientId, 30, 6)) { return signupTooMany(); }
+    var state = await clientAccessState(env, clientId);
+    var r = await billingRead(env, clientId);
+    if (!r || !(state.off && state.source === "ended") || r.acct.source !== "stripe" || !r.acct.plan_key) { return signupRefuse("not_ended", 409); }
+    var settings = await billingSettings(env);
+    var mode = billingMode(settings);
+    var lm = billingLivemode(mode);
+    if (!mode || Number(r.acct.livemode) !== lm) { return signupRefuse("not_open", 409); }
+    var plan = (await billingActivePlans(env, lm)).filter(function(p) { return p.plan_key === r.acct.plan_key; })[0];
+    if (!plan) { return signupRefuse("plan_unavailable", 409); }
+    var client = await env.DB.prepare("SELECT id, name, language FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return signupRefuse("not_ended", 409); }
+    var owner = await env.DB.prepare("SELECT id, phone_e164, display_name FROM login_people WHERE client_id = ? AND role = 'client' ORDER BY created_at LIMIT 1").bind(clientId).first();
+    var personId = owner ? owner.id : clientId;
+    var phone = owner && owner.phone_e164 ? owner.phone_e164 : "restart:" + clientId;
+    var nowIso = new Date().toISOString();
+    var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
+    if (row && (row.state === "paid" || row.state === "fulfilling")) { return signupRefuse("in_progress", 409); }
+    if (!row) {
+        await env.DB.prepare(
+            "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, created_at, updated_at) " +
+            "VALUES (?, 'restart', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), clientId, personId, lm, r.acct.plan_key, client.name, owner ? owner.display_name : null, phone, client.language || "pt", nowIso, nowIso).run();
+    } else {
+        await env.DB.prepare("UPDATE billing_signups SET plan_key = ?, person_id = ?, phone_e164 = ?, updated_at = ? WHERE id = ?").bind(r.acct.plan_key, personId, phone, nowIso, row.id).run();
+    }
+    row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
+    var out;
+    try { out = await billingCheckoutCreate(env, row, lm, settings, plan, null, client.language, null); }
+    catch (e) { console.log("restart checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
+    if (out.url) { return jsonOk({ url: out.url }); }
+    if (out.paid) { return signupRefuse("in_progress", 409); }
+    if (out.saveFailed) { return signupCouldNotSave(out.code); }
+    return signupRefuse(out.code, out.status || 400);
 }
 
 async function gmStripeRow(env, clientId) {
@@ -68170,6 +68292,7 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/billing/status"             && method === "GET")  { return handleGetBillingStatus(request, env); }
         if (path === "/api/billing/cancel"             && method === "POST") { return handlePostBillingCancel(request, env); }
         if (path === "/api/billing/portal"             && method === "POST") { return handlePostBillingPortal(request, env); }
+        if (path === "/api/billing/restart"            && method === "POST") { return handlePostBillingRestart(request, env); }
         var accessSwitchMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/access-switch$/);
         if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
         var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);

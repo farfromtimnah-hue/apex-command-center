@@ -14,6 +14,7 @@
        passkey. Then the person is signed in exactly like a normal login.
        native-bridge.js is loaded only for its base64url helpers. -->
   <script src="native-bridge.js?v=1796522131"></script>
+  <script src="account-access.js?v=1796589867"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -214,6 +215,11 @@
     // friendly expired view; anything else is shown in place.
     function inviteHandleError(r) {
       if (r && r.data && r.data.restart) { inviteShow("viewInvalid"); return; }
+      // The owner of a business that billing turned off sees the billing screen (billing S5).
+      if (r && r.data && r.data.code === "account_off" && r.data.screen === "billing" && window.apexAccountOffShow) {
+        window.apexAccountOffShow(r.data, { lang: inviteIsEn() ? "en" : "pt", apiBase: WORKER_URL, onSignOut: function() { window.location.href = "index.html"; } });
+        return;
+      }
       var d = (r && r.data) || {};
       inviteStatus(d.error_pt || "Algo deu errado. Tente novamente.", d.error_en || "Something went wrong. Try again.", true);
     }

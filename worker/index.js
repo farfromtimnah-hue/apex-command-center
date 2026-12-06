@@ -514,29 +514,77 @@ async function clientAccessSet(env, clientId, off, actor, source) {
     var at = new Date().toISOString();
     var history = "INSERT INTO client_access_history (id, client_id, action, at, by, source) SELECT ?, ?, ?, ?, ?, ? WHERE ";
     if (off) {
-        await env.DB.batch([
+        var offStatements = [
             env.DB.prepare(history + "NOT EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
                 .bind(crypto.randomUUID(), clientId, "off", at, actor.by, source, clientId),
             env.DB.prepare("INSERT OR IGNORE INTO client_access_off (client_id, off_at, off_by, off_by_role, source) VALUES (?, ?, ?, ?, ?)")
                 .bind(clientId, at, actor.by, actor.role || null, source)
-        ]);
+        ];
+        var clearStaffOn = null;
+        if (source === "staff") {
+            // A staff turn off over a billing row makes it a staff row (the plain insert above is ignored
+            // when a row exists), with its own history row, in the same batch. Billing never undoes it.
+            offStatements.push(
+                env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'billing')")
+                    .bind(crypto.randomUUID(), clientId, "off", at, actor.by, source, clientId),
+                env.DB.prepare("UPDATE client_access_off SET source = 'staff', off_by = ?, off_by_role = ? WHERE client_id = ? AND source = 'billing'")
+                    .bind(actor.by, actor.role || null, clientId)
+            );
+            // A staff turn off ends the staff turn on (billing_accounts.staff_on_at, billing S5).
+            clearStaffOn = env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId);
+        }
+        await clientAccessBatch(env, offStatements, clearStaffOn ? [clearStaffOn] : []);
         // The senders refuse an off business anyway, so a failure here cannot
         // let a message out; turning on runs the same cleanup again.
         try { await clientAccessSkipHeld(env, clientId); }
         catch (e) { console.log("access switch: held texts not marked at turn off"); }
         return;
     }
+    if (source === "billing") {
+        // Billing turns on only a billing off. It is conditional on that source in every statement, and
+        // nothing is written or skipped for a business that is on or was turned off by anyone else.
+        var st = await clientAccessState(env, clientId);
+        if (!(st.off && st.source === "billing")) { return; }
+        try { await clientAccessSkipHeld(env, clientId); } catch (e3) { if (!clientAccessTableAbsent(e3)) { throw e3; } }
+        try { await clientAccessSkipReplies(env, clientId); } catch (e4) { if (!clientAccessTableAbsent(e4)) { throw e4; } }
+        await env.DB.batch([
+            env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'billing')")
+                .bind(crypto.randomUUID(), clientId, "on", at, actor.by, source, clientId),
+            env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'billing')")
+                .bind(clientId, clientId),
+            env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ? AND source = 'billing'").bind(clientId)
+        ]);
+        return;
+    }
     // Before the switch opens: nothing held while off may be released. A real
     // failure here stops the turn on.
     try { await clientAccessSkipHeld(env, clientId); } catch (e1) { if (!clientAccessTableAbsent(e1)) { throw e1; } }
     try { await clientAccessSkipReplies(env, clientId); } catch (e2) { if (!clientAccessTableAbsent(e2)) { throw e2; } }
-    await env.DB.batch([
-        env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
-            .bind(crypto.randomUUID(), clientId, "on", at, actor.by, source, clientId),
-        env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
-            .bind(clientId, clientId),
-        env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ?").bind(clientId)
-    ]);
+    var onHistory = env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
+        .bind(crypto.randomUUID(), clientId, "on", at, actor.by, source, clientId);
+    var onTokens = env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
+        .bind(clientId, clientId);
+    var onDelete = env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ?").bind(clientId);
+    // A staff turn on keeps billing from shutting it off again (billing S5): staff_on_at is set in the same batch,
+    // only when the business really was off.
+    var staffOn = env.DB.prepare("UPDATE billing_accounts SET staff_on_at = ? WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ?)")
+        .bind(at, clientId, clientId);
+    try {
+        await env.DB.batch([onHistory, staffOn, onTokens, onDelete]);
+    } catch (eOn) {
+        // The staff_on_at column (or table) is not there yet: behave exactly as before.
+        if (!clientAccessTableAbsent(eOn)) { throw eOn; }
+        await env.DB.batch([onHistory, onTokens, onDelete]);
+    }
+}
+// The statements of a staff change plus the billing ones that may fail when the new column is not applied yet.
+async function clientAccessBatch(env, core, billingExtra) {
+    if (!billingExtra.length) { await env.DB.batch(core); return; }
+    try { await env.DB.batch(core.concat(billingExtra)); }
+    catch (e) {
+        if (!clientAccessTableAbsent(e)) { throw e; }
+        await env.DB.batch(core);
+    }
 }
 
 // A one time token good for POST /api/me/deletion-request and nothing else.
@@ -579,6 +627,16 @@ async function accessOffRefusal(env, clientId, who, state) {
         }
         extra.landing_url = landing;
     }
+    if (!consulting && state.source === "billing") {
+        // Billing S5: the payment screen. Only after identity is proven (every caller proves it first).
+        extra.screen = "billing";
+        extra.billing_kind = await billingRefusalKind(env, clientId);
+        extra.billing_owner = who.role === "client";
+        if (extra.billing_owner) {
+            var billToken = await billingIssueToken(env, who.login, clientId);
+            if (billToken) { extra.billing_token = billToken; }
+        }
+    }
     if (!consulting) {
         extra.deletion_owner = who.role === "client";
         var token = await accessDeleteTokenIssue(env, clientId, who);
@@ -602,7 +660,16 @@ async function accessSwitchView(env, client) {
         "SELECT (SELECT COUNT(*) FROM client_logins WHERE client_id = ?) + (SELECT COUNT(*) FROM users WHERE client_id = ? AND role = 'client' " +
         "AND NOT EXISTS (SELECT 1 FROM client_logins WHERE client_id = ? AND role = 'client')) AS n"
     ).bind(client.id, client.id, client.id).first();
+    // Billing S5: what the staff control needs to offer the right buttons for a billing off.
+    var bill = null;
+    if (row && row.source === "billing") {
+        try { bill = await env.DB.prepare("SELECT status, override FROM billing_accounts WHERE client_id = ?").bind(client.id).first(); } catch (e2) { bill = null; }
+    }
+    var billStatus = bill ? (bill.status || null) : null;
     return {
+        billing_status: billStatus,
+        offer_keep_off: !!row && row.source === "billing",
+        offer_comp: !!row && row.source === "billing" && (billStatus === "canceled" || billStatus === "paused" || (!!bill && bill.override === "lock")),
         name: client.name, side: client.plan === "business_system" ? "business_system" : "consulting",
         users_affected: (n && n.n) || 0, off: !!row,
         off_date: row ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(row.off_at)) : null,
@@ -18853,11 +18920,18 @@ function passkeyInviteMessageFor(lang, o, appReady) {
 // ---------------------------------------------------------------------------
 // Route: GET /api/passkey-invite/info?t= — public; the token is the key.
 // ---------------------------------------------------------------------------
+// An invite of an off business is a link that cannot be used, except for the OWNER of a business that is off
+// for billing: that person must still be able to get to the billing screen (billing S5).
+async function passkeyInviteOffBlock(env, row) {
+    var st = await clientAccessState(env, row.client_id);
+    if (!st.off) { return false; }
+    return !(st.source === "billing" && row.role === "client");
+}
 async function handleGetPasskeyInviteInfo(request, env) {
     try {
         var t = new URL(request.url).searchParams.get("t") || "";
         var row = await passkeyLoadInvite(env, t);
-        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return jsonErr("Not found", 404); }
+        if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return jsonErr("Not found", 404); }
         var label = PASSKEY_ROLE_LABELS[row.role] || PASSKEY_ROLE_LABELS.staff;
         var cooldown = 0;
         if (row.last_send_at) {
@@ -18909,7 +18983,7 @@ async function handlePostPasskeyInviteSendCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
         var row = await passkeyLoadInvite(env, body && body.t);
-        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return passkeyFail("later"); }
+        if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("later"); }
         if (!passkeyCountryAllowed(env, row.phone_e164)) { return passkeyFail("later"); }
         // Change E: a +55 number is a generic "try again later" at send time
         // while the WhatsApp channel is off (never a hint that the number or
@@ -19014,7 +19088,7 @@ async function handlePostPasskeyInviteVerifyCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
         var row = await passkeyLoadInvite(env, body && body.t);
-        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return passkeyFail("link"); }
+        if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("link"); }
         var code = String((body && body.code) || "").replace(/\s/g, "");
         if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
         var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
@@ -19096,9 +19170,15 @@ async function handlePostPasskeyInviteRegister(request, env) {
         // the invite stays unused so a reload and retry works.
         if (!body || body.adult_confirmed !== true) { return passkeyFail("adult"); }
         var row = await passkeyLoadInvite(env, body && body.t);
-        if (!passkeyInviteUsable(row) || await clientAccessIsOff(env, row.client_id)) { return passkeyFail("link"); }
+        if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("link"); }
         if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) {
             return passkeyFail("code");
+        }
+        // The code was proven. An owner of a business that is off for billing is told so (the billing screen)
+        // instead of the register failure; no passkey is made.
+        var offNow = await clientAccessState(env, row.client_id);
+        if (offNow.off) {
+            return (await accessOffRefusal(env, row.client_id, { login: row.person_id, role: "client" }, offNow)) || passkeyFail("link");
         }
         var cred = passkeyCredentialString(body && body.credential);
         if (!cred) { return passkeyFail("register"); }
@@ -35908,7 +35988,7 @@ async function stripeApiV2(env, method, path, body) {
 // never locks anyone out: every read below answers "not available yet".
 // ===========================================================================
 var BILLING_CANCEL_BUILT = true;
-var BILLING_ACCESS_BUILT = false;
+var BILLING_ACCESS_BUILT = true;
 var BILLING_AFTER_CANCEL_BUILT = false;
 // One constant, equal to the Accounts v2 version string used elsewhere.
 var BILLING_STRIPE_VERSION = STRIPE_V2_VERSION;
@@ -36291,6 +36371,11 @@ async function billingSync(env, subscriptionId, livemode) {
             "plan_key = COALESCE(excluded.plan_key, billing_accounts.plan_key), source = 'stripe', livemode = excluded.livemode, status = excluded.status, " +
             "past_due_since = excluded.past_due_since, cancel_at = excluded.cancel_at, current_period_end = excluded.current_period_end, synced_at = excluded.synced_at"
         ).bind(clientId, plan ? plan.plan_key : null, lm, status, pastDue, cancelAt, periodEnd, nowIso, nowIso).run();
+        if (cancelReason === "cancellation_requested") {
+            // An owner requested cancel ends a staff turn on (billing S5). No column yet: nothing changes.
+            try { await env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId).run(); }
+            catch (eStaffOn) { if (!clientAccessTableAbsent(eStaffOn)) { throw eStaffOn; } }
+        }
         if (cancelAt) {
             try {
                 await env.DB.prepare("UPDATE billing_cancel_intents SET outcome = 'scheduled', outcome_at = ? WHERE client_id = ? AND (outcome IS NULL OR outcome = 'tried_not_finished')")
@@ -36316,6 +36401,9 @@ async function billingSync(env, subscriptionId, livemode) {
     }
     var seats = await billingSeatApply(env, clientId);
     out.seats = seats;
+    // The access switch follows the subscription (billing S5).
+    try { out.access = await billingApplyAccess(env, clientId); }
+    catch (eAccess) { console.log("billing access not applied: " + (eAccess && eAccess.message)); }
     return out;
 }
 
@@ -36488,7 +36576,8 @@ async function billingTick(env, tickAt) {
         function() { return billingEventRetry(env); },
         function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
         function() { return billingDailySync(env, tickAt); },
-        function() { return billingCancelIntentSweep(env); }
+        function() { return billingCancelIntentSweep(env); },
+        function() { return billingAccessTick(env); }
     ];
     for (var i = 0; i < parts.length; i++) {
         try { await parts[i](); } catch (e) { console.log("billing tick part " + i + " failed: " + (e && e.message)); }
@@ -37294,9 +37383,13 @@ function billingFallback(settings) {
 async function billingPortalRoute(request, env, isCancel) {
     var g = await billingOwnerGate(request, env);
     if (g.res) { return g.res; }
-    var who = g.who;
     if (!(await billingEmptyBody(request))) { return signupRefuse("invalid"); }
-    if (publicReadRateLimited(request, isCancel ? "bcancel" : "bportal", who.clientId, 30, 6)) { return signupTooMany(); }
+    if (publicReadRateLimited(request, isCancel ? "bcancel" : "bportal", g.who.clientId, 30, 6)) { return signupTooMany(); }
+    return billingPortalWork(request, env, g.who, isCancel ? "cancel" : "portal");
+}
+// kind: "cancel" (the cancel flow, recorded as a click), "portal" (the plain page) or "card" (update the payment method).
+async function billingPortalWork(request, env, who, kind) {
+    var isCancel = kind === "cancel";
     var r = await billingRead(env, who.clientId);
     if (!r || !r.stripe || r.acct.source === "none" || (isCancel && BILLING_STATUS_DEAD.indexOf(r.stripe.status) !== -1)) { return signupRefuse("no_subscription", 409); }
     if (r.acct.source === "apple") { return signupRefuse("apple", 409); }
@@ -37325,6 +37418,7 @@ async function billingPortalRoute(request, env, isCancel) {
     if (!cfg) { return failed(); }
     var params = { customer: r.stripe.stripe_customer_id, configuration: cfg, return_url: DEFAULT_ORIGIN + "/portal.html" };
     if (isCancel) { params.flow_data = { type: "subscription_cancel", subscription_cancel: { subscription: r.stripe.stripe_subscription_id } }; }
+    if (kind === "card") { params.flow_data = { type: "payment_method_update" }; }
     var sess = null;
     try { sess = await billingStripe(env, lm, "POST", "/v1/billing_portal/sessions", params); }
     catch (e) { console.log("billing portal session failed: " + (e && e.message)); return failed(); }
@@ -37468,13 +37562,166 @@ async function handlePostBillingOverride(request, env) {
     if (ov === null) {
         // Clearing never makes a row.
         await env.DB.prepare("UPDATE billing_accounts SET override = NULL, override_by = NULL, override_until = NULL, override_note = NULL WHERE client_id = ?").bind(clientId).run();
+        try { await billingApplyAccess(env, clientId); } catch (eClear) { console.log("billing access not applied: " + (eClear && eClear.message)); }
         return jsonOk({ ok: true });
     }
     await env.DB.prepare(
         "INSERT INTO billing_accounts (client_id, source, livemode, override, override_by, override_until, override_note, created_at) VALUES (?, 'none', 1, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (client_id) DO UPDATE SET override = excluded.override, override_by = excluded.override_by, override_until = excluded.override_until, override_note = excluded.override_note"
     ).bind(clientId, ov, by, until, note, nowIso).run();
+    if (ov === "lock") {
+        // A staff lock is a later staff decision than a staff turn on.
+        try { await env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId).run(); }
+        catch (eLock) { if (!clientAccessTableAbsent(eLock)) { throw eLock; } }
+    }
+    try { await billingApplyAccess(env, clientId); } catch (eApply) { console.log("billing access not applied: " + (eApply && eApply.message)); }
     return jsonOk({ ok: true });
+}
+
+
+// ===========================================================================
+// BILLING, PHASE S5: billing drives the access switch.
+// billingApplyAccess is the ONE place that computes the wanted state; the sync, the
+// tick and an override change all call it. It owns the source 'billing': it never
+// turns on a staff off, and never turns off a business Apex staff turned on.
+// ===========================================================================
+var BILLING_ACTOR = { by: "billing", role: "billing" };
+var BILLING_TOKEN_SLOT_MS = 15 * 60 * 1000;
+
+// grace_days as a whole number of days, or null when it is not set (then past due never shuts anyone off).
+function billingGraceDays(settings) {
+    var v = settings && settings.grace_days;
+    return /^\d{1,3}$/.test(String(v || "")) ? Number(v) : null;
+}
+async function billingApplyAccess(env, clientId) {
+    var client = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client || client.plan !== "business_system") { return { action: "none", why: "not_business_system" }; }
+    var a = await env.DB.prepare("SELECT * FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+    if (!a) { return { action: "none", why: "no_billing_row" }; }
+    var state = await clientAccessState(env, clientId);
+    var nowIso = new Date().toISOString();
+    var override = null;
+    if (a.override === "comp" || a.override === "lock") {
+        if (!a.override_until || a.override_until > nowIso) { override = a.override; }
+        else {
+            // Past its date: ignored, and cleared so the tick does not look at it again.
+            await env.DB.prepare("UPDATE billing_accounts SET override = NULL WHERE client_id = ? AND override IS NOT NULL AND override_until <= ?").bind(clientId, nowIso).run();
+        }
+    }
+    var want = "leave";
+    if (override === "lock") { want = "off"; }
+    else if (override === "comp") { want = "on"; }
+    else if (!a.source || a.source === "none") { want = "on"; }
+    else {
+        var st = String(a.status || "");
+        if (st === "active" || st === "trialing") { want = "on"; }
+        else if (st === "past_due") {
+            var grace = billingGraceDays(await billingSettings(env));
+            var since = a.past_due_since ? Date.parse(a.past_due_since) : NaN;
+            want = (grace !== null && Number.isFinite(since) && Date.now() > since + grace * 86400000) ? "off" : "on";
+        }
+        else if (st === "unpaid" || st === "paused" || st === "incomplete_expired" || st === "canceled") { want = "off"; }
+        else { want = "leave"; }
+    }
+    // Apex staff turned it on: billing never shuts it off again while that stands.
+    if (want === "off" && a.staff_on_at) { return { action: "none", why: "staff_on" }; }
+    if (want === "off") {
+        if (state.off) { return { action: "none", why: "already_off" }; }
+        await clientAccessSet(env, clientId, true, BILLING_ACTOR, "billing");
+        return { action: "off" };
+    }
+    if (want === "on" && state.off && state.source === "billing") {
+        await clientAccessSet(env, clientId, false, BILLING_ACTOR, "billing");
+        return { action: "on" };
+    }
+    return { action: "none", why: want };
+}
+
+// Every 5 minute tick: one indexed read for what has no Stripe event of its own to wake it.
+// past_due accounts past the grace, and overrides past their date. Nothing already off is read again.
+async function billingAccessTick(env) {
+    var settings = await billingSettings(env);
+    var grace = billingGraceDays(settings);
+    var nowIso = new Date().toISOString();
+    var cut = grace === null ? null : new Date(Date.now() - grace * 86400000).toISOString();
+    var rows = (await env.DB.prepare(
+        "SELECT client_id FROM billing_accounts WHERE ((? IS NOT NULL AND status = 'past_due' AND past_due_since IS NOT NULL AND past_due_since < ? " +
+        "AND NOT EXISTS (SELECT 1 FROM client_access_off o WHERE o.client_id = billing_accounts.client_id)) " +
+        "OR (override IS NOT NULL AND override_until IS NOT NULL AND override_until < ?)) LIMIT 50"
+    ).bind(cut, cut, nowIso).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        try { await billingApplyAccess(env, rows[i].client_id); }
+        catch (e) { console.log("billing access tick failed for one business: " + (e && e.message)); }
+    }
+}
+
+// ---- the billing token ---------------------------------------------------------
+// 'bil_' plus the HMAC-SHA256, with BILLING_TOKEN_KEY, of login key, client id and the 15 minute slot.
+// Recomputed on every refusal, so a burst of refused requests gets the same one. Valid to the end of the
+// following slot. Only its hash is stored. With the secret missing no token is issued.
+async function billingIssueToken(env, loginKey, clientId) {
+    var secret = String(env.BILLING_TOKEN_KEY || "").trim();
+    if (!secret || !loginKey || !clientId) { return null; }
+    try {
+        var slot = Math.floor(Date.now() / BILLING_TOKEN_SLOT_MS);
+        var key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        var mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(loginKey + "|" + clientId + "|" + slot)));
+        var hex = "";
+        for (var i = 0; i < mac.length; i++) { hex += mac[i].toString(16).padStart(2, "0"); }
+        var token = "bil_" + hex;
+        await env.DB.prepare("INSERT OR IGNORE INTO billing_tokens (token_hash, login_key, client_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
+            .bind(await sha256Hex(token), String(loginKey).slice(0, 200), clientId, new Date((slot + 2) * BILLING_TOKEN_SLOT_MS).toISOString(), new Date().toISOString()).run();
+        return token;
+    } catch (e) {
+        console.log("billing token not issued");
+        return null;
+    }
+}
+// What the locked screen says: a canceled subscription ended; anything else is a payment problem.
+async function billingRefusalKind(env, clientId) {
+    try {
+        var a = await env.DB.prepare("SELECT status FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+        return a && a.status === "canceled" ? "ended" : "payment";
+    } catch (e) { return "payment"; }
+}
+
+// ---- Routes: POST /api/billing/locked/status | invoice | card | cancel (public) -----------------------
+// The body is {token}; no Authorization header is sent (the client gate would refuse it). Only the client id
+// stored with the token is ever used. Rate limited per address and per token.
+async function billingLockedRoute(request, env, path, method) {
+    var name = path.slice("/api/billing/locked/".length);
+    if (["status", "invoice", "card", "cancel"].indexOf(name) === -1 || method !== "POST") { return jsonErr("Not found", 404); }
+    if (publicReadRateLimited(request, "blocked", null, 15, 0)) { return signupTooMany(); }
+    var body = await signupBody(request);
+    var keys = body ? Object.keys(body) : [];
+    if (!body || keys.length !== 1 || keys[0] !== "token" || typeof body.token !== "string" || !/^bil_[a-f0-9]{64}$/.test(body.token)) { return signupRefuse("invalid"); }
+    var hash = await sha256Hex(body.token);
+    if (publicReadRateLimited(request, "blocked", hash, 0, 8)) { return signupTooMany(); }
+    var row = null;
+    try { row = await env.DB.prepare("SELECT client_id, login_key FROM billing_tokens WHERE token_hash = ? AND expires_at > ?").bind(hash, new Date().toISOString()).first(); }
+    catch (e) { row = null; }
+    if (!row) { return jsonErr("Unauthorized", 401); }
+    var clientId = row.client_id;
+    var state = await clientAccessState(env, clientId);
+    var locked = state.off && state.source === "billing";
+    if (name === "status") {
+        if (!locked) { return jsonOk({ on: true }); }
+        return jsonOk({ on: false, kind: await billingRefusalKind(env, clientId) });
+    }
+    if (!locked) { return signupRefuse("not_locked", 409); }
+    var who = { clientId: clientId, login: "locked:" + String(row.login_key || "").slice(0, 80) };
+    if (name === "cancel") { return billingPortalWork(request, env, who, "cancel"); }
+    if (name === "card") { return billingPortalWork(request, env, who, "card"); }
+    // invoice: a fresh hosted invoice address, fetched now.
+    var r = await billingRead(env, clientId);
+    if (!r || !r.stripe || r.acct.source !== "stripe") { return signupRefuse("no_subscription", 409); }
+    var list = null;
+    try { list = await billingStripe(env, r.acct.livemode ? 1 : 0, "GET", "/v1/invoices", { subscription: r.stripe.stripe_subscription_id, status: "open", limit: 1 }); }
+    catch (eInv) { console.log("billing invoice lookup failed: " + (eInv && eInv.message)); return signupRefuse("unavailable", 409); }
+    var inv = list && list.data && list.data[0];
+    if (!inv) { return signupRefuse("no_invoice", 409); }
+    if (typeof inv.hosted_invoice_url !== "string" || inv.hosted_invoice_url.indexOf("https://") !== 0) { return signupRefuse("unavailable", 409); }
+    return jsonOk({ url: inv.hosted_invoice_url });
 }
 
 async function gmStripeRow(env, clientId) {
@@ -67612,6 +67859,8 @@ async function handleFetchRoutes(request, env, ctx) {
         // Public sign up routes (billing). Not inside passkeyRoute, which is
         // dark (404) while the passkey login is off: /status must answer then.
         if (path.indexOf("/api/signup/") === 0) { return signupRoute(request, env, path, method); }
+        // Billing S5: the locked screen's own routes. Public, the token in the body is the key.
+        if (path.indexOf("/api/billing/locked/") === 0) { return billingLockedRoute(request, env, path, method); }
 
         // Passkey login build: every passkey route, dark (404) unless
         // PASSKEY_LOGIN_ENABLED is "1". Ahead of the client gate so the dark

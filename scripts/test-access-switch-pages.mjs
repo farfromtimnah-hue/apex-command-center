@@ -164,7 +164,11 @@ ok(/<script src="access-switch\.js\?v=\d+"><\/script>/.test(client) && client.in
 ok(/"developer", "rafa", "alice"/.test(client.slice(client.indexOf("function initAccessSwitch"), client.indexOf("function initAccessSwitch") + 600)), "and draws it only for those three roles");
 ok(/<script src="account-access\.js\?v=\d+"><\/script>/.test(index) && (index.match(/indexAccountOffGate/g) || []).length >= 4 && (index.match(/code === "account_off"/g) || []).length >= 2, "the sign in page shows the screen for password, passkey, Google and a stored session");
 ok(portal.indexOf(".then(portalAccountOffGate)") !== -1 && portal.indexOf("return APEX_SUPPORT_PHONES.technical;") !== -1 && (portal.match(/14016514117/g) || []).length === 0, "the open portal shows it, and the support number is kept in one place");
-ok(read("invite-login.html").indexOf("account_off") === -1, "the invite page gives no reason");
+// Billing S5: the owner of a business that billing turned off sees the billing screen. A staff off still gives no reason (the server answers as a link that cannot be used).
+{
+  const inv = read("invite-login.html");
+  ok((inv.match(/account_off/g) || []).length === 1 && /code === "account_off" && r\.data\.screen === "billing"/.test(inv), "the invite page gives no reason, except the billing screen for the owner");
+}
 {
   const src = book.slice(book.indexOf("function renderUnavailable"), book.indexOf("// ---- inactive ----", book.indexOf("function renderUnavailable") + 1));
   ok(book.indexOf("if (D.unavailable) { renderUnavailable(); return; }") !== -1 && src.indexOf('T("Indispon\\u00edvel no momento.", "Not available right now.")') !== -1, "the booking page says not available");

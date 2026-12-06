@@ -175,10 +175,136 @@
     document.body.appendChild(overlay);
   }
 
+
+  // ---- the billing screen of the access switch (billing S5) ------------------------
+  // An account that billing turned off. Web owner: what happened, Pay now, Update payment method.
+  // Anyone else on the web: locked, ask the owner. The iPhone app, every role: one plain sentence,
+  // no link and no pay words.
+  var BS = {
+    en: {
+      title: "Couldn't process your last payment", sentence: "Your account is on hold because of a problem with your last payment.",
+      pay: "Pay now", update: "Update payment method", help: "Contact support", out: "Sign out", del: "Delete my account",
+      received: "Payment received. Please sign in again.", check: "Check again", notYet: "Not confirmed yet. Try again in a moment.",
+      endedTitle: "Your subscription ended.", locked: "This account is locked. Contact the account owner.",
+      native: "There is a billing problem on this account. For help, contact support.",
+      fail: "Could not open the page. Try again.", message: "[Apex] Billing problem"
+    },
+    pt: {
+      title: "N\u00e3o foi poss\u00edvel processar seu \u00faltimo pagamento", sentence: "Sua conta est\u00e1 suspensa por causa de um problema de pagamento.",
+      pay: "Pagar agora", update: "Atualizar forma de pagamento", help: "Falar com o suporte", out: "Sair", del: "Excluir minha conta",
+      received: "Pagamento recebido. Entre novamente.", check: "Verificar novamente", notYet: "Ainda n\u00e3o confirmado. Tente de novo em instantes.",
+      endedTitle: "A sua assinatura terminou.", locked: "Esta conta est\u00e1 bloqueada. Fale com o dono da conta.",
+      native: "H\u00e1 um problema de cobran\u00e7a nesta conta. Para obter ajuda, fale com o suporte.",
+      fail: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente.", message: "[Apex] Problema de cobran\u00e7a"
+    }
+  };
+
+  function billingScreenShow(data, o, native) {
+    var lang = o.lang === "en" ? "en" : "pt";
+    var t = BS[lang];
+    var name = data.business_name || "";
+    addStyle();
+    removeById("apxLocked");
+    var screen = el("div", "apx-locked");
+    screen.id = "apxLocked";
+    screen.setAttribute("role", "dialog");
+    screen.setAttribute("aria-modal", "true");
+    var box = el("div", "apx-locked-box");
+    var owner = data.billing_owner === true;
+    var token = typeof data.billing_token === "string" ? data.billing_token : "";
+    function support() { whatsapp(PHONES.technical, t.message + (name ? ": " + name : "")); }
+    function signOut() {
+      removeById("apxLocked");
+      removeById("apxDeletion");
+      if (o.onSignOut) { o.onSignOut(); }
+    }
+    function deletion() {
+      deletionOpen({
+        lang: lang,
+        isOwner: data.deletion_owner === true,
+        send: function (scope) {
+          if (!data.delete_token) { return Promise.reject(new Error("no token")); }
+          return fetch((o.apiBase || "") + "/api/me/deletion-request", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scope: scope, token: data.delete_token })
+          });
+        }
+      });
+    }
+    if (native) {
+      box.appendChild(el("p", "apx-title", t.native));
+      box.appendChild(button(t.help, "apx-main", support));
+      box.appendChild(button(t.out, "apx-plain", signOut));
+      box.appendChild(button(t.del, "apx-link", deletion));
+    } else if (!owner) {
+      box.appendChild(el("p", "apx-title", t.locked));
+      box.appendChild(button(t.out, "apx-plain", signOut));
+    } else {
+      var ended = data.billing_kind === "ended";
+      var heading = el("p", "apx-title", ended ? t.endedTitle : t.title);
+      box.appendChild(heading);
+      var sentence = el("p", "apx-p", ended ? "" : t.sentence);
+      sentence.hidden = ended;
+      box.appendChild(sentence);
+      var note = el("p", "apx-p", "");
+      note.hidden = true;
+      note.setAttribute("role", "status");
+      function post(route) {
+        return fetch((o.apiBase || "") + "/api/billing/locked/" + route, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: token })
+        }).then(function (res) { return res.json().then(function (j) { return { ok: res.ok, json: j || {} }; }); });
+      }
+      var checkBtn = null;
+      function open(route, b) {
+        if (b.disabled) { return; }
+        b.disabled = true;
+        note.hidden = true;
+        if (checkBtn) { checkBtn.hidden = false; }
+        function fail() { note.textContent = t.fail; note.hidden = false; b.disabled = false; }
+        post(route).then(function (r) {
+          b.disabled = false;
+          if (!r.ok || typeof r.json.url !== "string" || r.json.url.indexOf("https://") !== 0) { fail(); return; }
+          window.location.href = r.json.url;
+        }).catch(fail);
+      }
+      if (token && !ended) {
+        var payBtn = button(t.pay, "apx-main", function () { open("invoice", payBtn); });
+        var updBtn = button(t.update, "apx-plain", function () { open("card", updBtn); });
+        box.appendChild(payBtn);
+        box.appendChild(updBtn);
+        checkBtn = button(t.check, "apx-plain", function () {
+          if (checkBtn.disabled) { return; }
+          checkBtn.disabled = true;
+          post("status").then(function (r) {
+            checkBtn.disabled = false;
+            if (r.ok && r.json.on === true) {
+              heading.textContent = t.received;
+              sentence.hidden = true;
+              note.hidden = true;
+              [payBtn, updBtn, checkBtn, helpBtn, delBtn].forEach(function (b) { b.hidden = true; });
+            } else { note.textContent = t.notYet; note.hidden = false; }
+          }).catch(function () { checkBtn.disabled = false; note.textContent = t.notYet; note.hidden = false; });
+        });
+        checkBtn.hidden = true;
+        box.appendChild(checkBtn);
+      }
+      box.appendChild(note);
+      var helpBtn = button(t.help, "apx-main", support);
+      box.appendChild(helpBtn);
+      box.appendChild(button(t.out, "apx-plain", signOut));
+      var delBtn = button(t.del, "apx-link", deletion);
+      box.appendChild(delBtn);
+    }
+    screen.appendChild(box);
+    document.body.appendChild(screen);
+    return true;
+  }
+
   function accountOffShow(data, o) {
     if (!data || data.code !== "account_off") { return false; }
     o = o || {};
     var native = (typeof apexIsNative === "function") && apexIsNative();
+    if (data.screen === "billing") { return billingScreenShow(data, o, native); }
     var consulting = data.screen === "consulting_off";
     var landing = String(data.landing_url || "");
     if (consulting && !native && landing.indexOf("https://") === 0) {

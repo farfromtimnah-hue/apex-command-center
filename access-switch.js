@@ -15,7 +15,9 @@
       cancel: "Cancel", next: "Continue",
       again: "Confirm once more: turn off access for {name} now.", yes: "Turn off access",
       sure: "Are you sure you want to turn access back on for {name}?", yesOn: "Turn on access",
-      failed: "Could not save. Nothing changed."
+      failed: "Could not save. Nothing changed.",
+      source: "Source: {source}", srcStaff: "Apex staff", srcBilling: "billing", offBilling: "Access off since {date}, by billing.",
+      keepOff: "Keep access off", keepSure: "Keep access off for {name}? A later payment will not turn it back on.", comp: "Give free access (comp)"
     },
     pt: {
       on: "Acesso ativado.", offSince: "Acesso desativado desde {date}, pela equipe Apex.",
@@ -25,7 +27,9 @@
       cancel: "Cancelar", next: "Continuar",
       again: "Confirme mais uma vez: desativar o acesso de {name} agora.", yes: "Desativar o acesso",
       sure: "Tem certeza de que quer reativar o acesso de {name}?", yesOn: "Reativar o acesso",
-      failed: "Não foi possível salvar. Nada mudou."
+      failed: "Não foi possível salvar. Nada mudou.",
+      source: "Origem: {source}", srcStaff: "equipe Apex", srcBilling: "faturamento", offBilling: "Acesso desativado desde {date}, pelo faturamento.",
+      keepOff: "Manter o acesso desativado", keepSure: "Manter o acesso de {name} desativado? Um pagamento futuro não vai reativá-lo.", comp: "Dar acesso grátis (cortesia)"
     }
   };
   // Both windows have the same height with the buttons pinned to the bottom, so
@@ -142,13 +146,41 @@
     });
   }
 
+  // Keep access off: a billing off becomes a staff off, so a payment never turns it back on (billing S5).
+  function keepWindow() {
+    var t = words();
+    openWindow(state.name, [t.keepSure.replace("{name}", state.name)], function (error) {
+      var yes = button(t.keepOff, "apxs-btn apxs-danger", function () { save(true, yes, error); });
+      return [yes, button(t.cancel, "apxs-btn", close)];
+    });
+  }
+  // A canceled, paused or locked business gets a comp override instead of turn on.
+  function giveComp(b) {
+    if (b.disabled) { return; }
+    b.disabled = true;
+    cfg.api("/api/billing/admin/override", { method: "POST", body: { client_id: cfg.clientId, override: "comp" } }).then(function (res) {
+      if (!res.ok) { b.disabled = false; return; }
+      return cfg.api(cfg.path).then(function (r2) {
+        return r2.json().then(function (data) { state = data; draw(); if (window.apexBillingPanelReload) { window.apexBillingPanelReload(); } });
+      });
+    }).catch(function () { b.disabled = false; });
+  }
+
   function draw() {
     if (!cfg || !state) { return; }
     var t = words();
     var body = cfg.body;
     body.textContent = "";
-    body.appendChild(el("p", "apxs-p", state.off ? t.offSince.replace("{date}", usDate(state.off_date)) : t.on));
-    body.appendChild(button(state.off ? t.turnOn : t.turnOff, "apxs-btn" + (state.off ? "" : " apxs-danger"), state.off ? onWindow : offWindowOne));
+    var billingOff = state.off && state.source === "billing";
+    body.appendChild(el("p", "apxs-p", state.off ? (billingOff ? t.offBilling : t.offSince).replace("{date}", usDate(state.off_date)) : t.on));
+    if (state.off) { body.appendChild(el("p", "apxs-p", t.source.replace("{source}", billingOff ? t.srcBilling : t.srcStaff))); }
+    if (billingOff && state.offer_comp && cfg.clientId) {
+      var comp = button(t.comp, "apxs-btn", function () { giveComp(comp); });
+      body.appendChild(comp);
+    } else {
+      body.appendChild(button(state.off ? t.turnOn : t.turnOff, "apxs-btn" + (state.off ? "" : " apxs-danger"), state.off ? onWindow : offWindowOne));
+    }
+    if (billingOff && state.offer_keep_off) { body.appendChild(button(t.keepOff, "apxs-btn", keepWindow)); }
   }
 
   window.apexAccessSwitchMount = function (o) {
@@ -425,6 +457,7 @@
     panel = { cfg: cfg, data: null };
     return loadPanel();
   };
+  window.apexBillingPanelReload = function () { if (panel) { return loadPanel(); } };
   window.apexBillingAdminRedraw = function () {
     if (needs && needs.cfg && !needs.cfg.card.hidden) { drawNeeds(needs.items); }
     if (panel && panel.data) { drawPanel(); }

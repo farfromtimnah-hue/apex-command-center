@@ -3,6 +3,7 @@
 // nothing touches the production database.
 //
 //   node scripts/test-contract-own-switch.mjs
+import { readFileSync } from "node:fs";
 import { newWorld } from "./fixtures/flow-world.mjs";
 
 let fail = 0, pass = 0;
@@ -59,6 +60,28 @@ ok(ownIds(stored(w)).length === 0, "no own option id is stored in defaults_json"
 ok(stored(w).C01 === "C01-B" && stored(w).C05 === "C05-B", "the earlier Apex choices stay stored");
 const a = await newContract(w);
 ok(a.text.indexOf(OWN_TEXT) !== -1 && ownIds(a.selections).length === 2, "a contract made on source client carries the own wording");
+
+// Before saving: tapping Apex standard template shows the earlier Apex choices
+// at once (the REAL screen function from gm.js, both copies).
+{
+  const st = toClient.json.settings;
+  for (const file of ["gm.js", "ios/App/App/public/gm.js"]) {
+    const gm = readFileSync(new URL("../" + file, import.meta.url), "utf8");
+    const i = gm.indexOf("function gmConPickSource(");
+    ok(i > 0 && gm.indexOf("onclick=\"gmConPickSource(\\'apex\\')\"") !== -1 && gm.indexOf("onclick=\"gmConPickSource(\\'client\\')\"") !== -1, file + ": both source buttons use one function");
+    if (i < 0) { continue; }
+    const code = gm.slice(i, gm.indexOf("\n}", i) + 2);
+    const draft = { source: "client", defaults: JSON.parse(JSON.stringify(st.defaults)) };
+    draft.defaults.C05 = "C05-A";   // an edit not yet saved, on another topic
+    let drawn = 0;
+    const pick = new Function("gmConDraft", "gmConSettings", "gmRenderEstimatesTab", code + "\nreturn gmConPickSource;")(draft, { settings: st }, () => { drawn++; });
+    pick("apex");
+    ok(draft.source === "apex" && ownIds(draft.defaults).length === 0 && draft.defaults.C01 === "C01-B" && drawn === 1, file + ": the clause boxes show the earlier Apex choices right away (" + JSON.stringify(draft.defaults) + ")");
+    ok(draft.defaults.C05 === "C05-A" && !draft.defaults.C04, file + ": an unsaved edit elsewhere is kept, and a topic with no earlier choice shows Apex's standard one");
+    pick("client");
+    ok(draft.source === "client" && ownIds(draft.defaults).sort().join() === "C01,C04" && draft.defaults.C05 === "C05-A", file + ": going back to My own contract shows the own wording again");
+  }
+}
 
 // A second save while still on client keeps the stored Apex choice.
 await save(w, {});

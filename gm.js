@@ -9973,8 +9973,8 @@ function gmConSettingsHtml() {
   // Source (a business that needs no contract picks its own contract from the line above instead)
   if (!noContract) {
   h += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Origem do contrato", "Contract source") + '</p><div class="gm-chip-set">' +
-    '<button data-help="contract-settings#csettings#12" type="button" class="gm-choice-chip' + (d.source === "apex" ? " gm-chip-sel" : "") + '" onclick="gmConDraft.source = \'apex\'; gmRenderEstimatesTab();">' + gmT("Modelo padrão Apex", "Apex standard template") + '</button>' +
-    '<button type="button" class="gm-choice-chip' + (d.source === "client" ? " gm-chip-sel" : "") + '"' + (gmConOwnAvailable() ? "" : " disabled") + ' onclick="gmConDraft.source = \'client\'; gmRenderEstimatesTab();">' + gmT("Meu próprio contrato", "My own contract") + '</button></div>' +
+    '<button data-help="contract-settings#csettings#12" type="button" class="gm-choice-chip' + (d.source === "apex" ? " gm-chip-sel" : "") + '" onclick="gmConPickSource(\'apex\')">' + gmT("Modelo padrão Apex", "Apex standard template") + '</button>' +
+    '<button type="button" class="gm-choice-chip' + (d.source === "client" ? " gm-chip-sel" : "") + '"' + (gmConOwnAvailable() ? "" : " disabled") + ' onclick="gmConPickSource(\'client\')">' + gmT("Meu próprio contrato", "My own contract") + '</button></div>' +
     (gmConOwnAvailable() ? "" : '<p class="gm-warn" id="gmConOwnUnavailable">' + gmT("Meu próprio contrato ainda não está disponível. Use o modelo padrão Apex por enquanto.", "My own contract is not available yet. Use the Apex standard template for now.") + '</p>') +
     '<p class="muted" style="font-size:13px;">' + gmT("O seu próprio contrato é convertido uma vez pela Apex em um modelo limpo; o texto nunca é editado aqui.", "Your own contract is converted once by Apex into a clean template; the text is never edited here.") + '</p>' +
     (d.source === "client" ? gmConOwnTemplateHtml() : "") +
@@ -10057,6 +10057,28 @@ function gmConSignersHtml() {
       '<button type="button" class="gm-cost-del" aria-label="' + gmT("Remover", "Remove") + '" onclick="gmConDraft.signers.splice(' + i + ', 1); var b = document.getElementById(\'gmConSigners\'); if (b) { b.innerHTML = gmConSignersHtml(); }">&times;</button></div>';
   }).join("");
 }
+// Picking the contract source shows its clause choices at once, before saving.
+// Apex: a box showing the business's own wording goes back to the earlier Apex
+// choice. Back to own: the saved own wording shows in its topics again.
+function gmConPickSource(source) {
+  var saved = (gmConSettings && gmConSettings.settings) || {};
+  var own = saved.own_option_ids || [];
+  var apex = saved.apex_defaults || {};
+  var shown = saved.defaults || {};
+  var d = gmConDraft.defaults;
+  if (source === "apex") {
+    Object.keys(d).forEach(function(a) {
+      if (own.indexOf(d[a]) === -1) { return; }
+      if (apex[a]) { d[a] = apex[a]; } else { delete d[a]; }
+    });
+  } else {
+    Object.keys(shown).forEach(function(a) {
+      if (own.indexOf(shown[a]) !== -1 && (!d[a] || d[a] === apex[a])) { d[a] = shown[a]; }
+    });
+  }
+  gmConDraft.source = source;
+  gmRenderEstimatesTab();
+}
 function gmConToggleTrade(k) { var i = gmConDraft.trades.indexOf(k); if (i === -1) { gmConDraft.trades.push(k); } else { gmConDraft.trades.splice(i, 1); } gmRenderEstimatesTab(); }
 function gmConRenderDesc(areaId) {
   var el = document.getElementById("gmConDesc_" + areaId); if (!el) { return; }
@@ -10079,8 +10101,8 @@ function gmConSettingsSave() {
       // and the message is shown on the redrawn card.
       var savedSource = ((gmConSettings && gmConSettings.settings) || {}).source || "apex";
       if (d.source !== savedSource) {
-        d.source = savedSource;
-        gmRenderEstimatesTab();
+        // The clause boxes go back with the chip (and the card is redrawn).
+        gmConPickSource(savedSource);
         var msg2 = document.getElementById("gmConMsg"); if (msg2) { msg2.textContent = e.message; msg2.hidden = false; if (msg2.scrollIntoView) { msg2.scrollIntoView({ block: "center" }); } }
         return;
       }

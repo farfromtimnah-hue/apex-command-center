@@ -38180,8 +38180,13 @@ async function contractSettingsRow(env, clientId) {
     var trades = gmDocParseJsonObject(r.trades_json, []) || [];
     var source = r.source === "client" ? "client" : "apex";
     var stored = gmDocParseJsonObject(r.defaults_json, {}) || {};
-    var defaults = source === "client" || Object.keys(stored).length ? contractEffectiveDefaults(stored, await contractOwnOptions(env, clientId), source) : stored;
+    var own = source === "client" || Object.keys(stored).length ? await contractOwnOptions(env, clientId) : null;
+    var defaults = own ? contractEffectiveDefaults(stored, own, source) : stored;
     return {
+        // The Apex choices alone, so the screen can show them the moment Apex
+        // standard template is picked, before saving.
+        apex_defaults: own ? contractEffectiveDefaults(stored, own, "apex") : stored,
+        own_option_ids: own ? Object.keys(own.ids) : [],
         exists: !!r.client_id,
         trades: Array.isArray(trades) ? trades.filter(function(k) { return CONTRACT_TRADE_KEYS.indexOf(k) !== -1; }) : [],
         builds_pools: !!r.builds_pools,

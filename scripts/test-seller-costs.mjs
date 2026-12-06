@@ -151,6 +151,17 @@ console.log("--- the answer is no");
   const it = w.d.one("SELECT material_cost_cents m, labor_cost_cents l FROM gm_estimate_items WHERE item_name = 'Pavers' AND qty = 10");
   ok(built.status === 200 && it && it.m === 600 && it.l === 400, "an estimate a salesperson builds still saves the true costs from the price list (" + built.status + " " + JSON.stringify(it) + " " + built.text.slice(0, 120) + ")");
   ok(keysOf(built.json).every((k) => COVERED.indexOf(k) === -1), "and its answer carries no cost");
+  // The same write without saying it is JSON: the handlers read it anyway.
+  const kept = row();
+  const sneaky = await w.W.handleFetch(new Request("https://apex-api.test" + L, { method: "PUT", headers: { Authorization: "Bearer " + w.tokens["seller-sam"], "Content-Type": "text/plain" }, body: JSON.stringify({ material: 9 }) }), w.env, { waitUntil: () => {} });
+  ok(sneaky.status === 403 && JSON.stringify(row()) === JSON.stringify(kept), "a cost sent as plain text is refused too (" + sneaky.status + ")");
+  // A PDF link carries a render token. It must not be a way back to the costs.
+  w.env.DOC_PDF_SECRET = "doc-secret-1234567890";
+  const link = await w.call("POST", "/api/clients/" + w.CID + "/gm/pdf-link", { kind: "change-order", id: w.ids.co }, "seller-sam");
+  w.tokens.render = String((link.json && link.json.url) || "").split("/api/pdf/r/")[1] || "none";
+  w.tokens.render = w.tokens.render.split("?")[0];
+  const doc = await w.call("GET", "/api/clients/" + w.CID + "/gm/change-orders/" + w.ids.co, undefined, "render");
+  ok(link.status === 200 && doc.status === 200 && keysOf(doc.json).every((k) => COVERED.indexOf(k) === -1), "the PDF link's token reads the document without any cost (" + link.status + ", " + doc.status + " " + [...new Set(keysOf(doc.json).filter((k) => COVERED.indexOf(k) !== -1))].join() + ")");
   const owner2 = await w.call("PUT", L, { material: 2222 }, "owner1");
   ok(owner2.status === 200 && row().material === 2222, "the owner still types costs");
 }

@@ -705,42 +705,49 @@ function sellerCleanCostInput(value) {
     return out;
 }
 
-// The real salesperson session behind this request, or null. Staff previewing
-// as a salesperson are not one.
-async function sellerOfRequest(request, env) {
-    var auth = request.headers.get("Authorization") || "";
-    if (auth.indexOf("Bearer ") !== 0) { return null; }
-    var user = null;
-    try { user = await authenticate(request, env); } catch (e) { return null; }
-    return sessionSellerName(user) ? user : null;
-}
-
 async function handleFetch(request, env, ctx) {
+    if (ctx) { REQUEST_CTX.set(request, ctx); }
     var path = new URL(request.url).pathname;
     var method = request.method;
-    var seller = (method === "OPTIONS" || path.indexOf("/api/") !== 0) ? null : await sellerOfRequest(request, env);
-    if (!seller) { return handleFetchRoutes(request, env, ctx); }
-    var setting = await sellerCostsSetting(env, seller.client_id);
+    var user = null;
+    if (method !== "OPTIONS" && path.indexOf("/api/") === 0 &&
+        String(request.headers.get("Authorization") || "").indexOf("Bearer ") === 0) {
+        try { user = await authenticate(request, env); } catch (e0) { user = null; }
+    }
+    // The token inside a PDF link reads one customer document. Such a document
+    // never prints a cost, so its data never carries one, whoever holds it.
+    if (user && user.auth_method === "render" && /\/gm\/(change-orders|contracts|acks)\//.test(path)) {
+        return sellerFilterAnswer(await handleFetchRoutes(request, env, ctx), SELLER_COST_KEYS, false);
+    }
+    // A real salesperson session. Staff previewing as one are not.
+    if (!sessionSellerName(user)) { return handleFetchRoutes(request, env, ctx); }
+    var setting = await sellerCostsSetting(env, user.client_id);
     var routed = request;
+    // Whatever the request calls its body: the handlers read it as JSON anyway.
     if (setting === "no" && method !== "GET" && method !== "HEAD" &&
-        String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("json") !== -1) {
+        String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("multipart/") === -1) {
         var body = null;
         try { body = await request.clone().json(); } catch (e) { body = null; }
         var cleaned = sellerCleanCostInput(body);
         if (cleaned.refused) { return jsonErr("Forbidden", 403); }
         if (cleaned.removed) {
             routed = new Request(request.url, { method: method, headers: request.headers, body: JSON.stringify(body) });
+            AUTH_CACHE.set(routed, user);
         }
     }
     var res = await handleFetchRoutes(routed, env, ctx);
+    var keys = setting === "no" ? SELLER_ALWAYS_HIDDEN_KEYS.concat(SELLER_COST_KEYS) : SELLER_ALWAYS_HIDDEN_KEYS;
+    return sellerFilterAnswer(res, keys, setting === "no" && /\/gm\/leads\/[^\/]+\/events$/.test(path));
+}
+
+// A JSON answer with the named keys removed (and, for a lead history, the rows
+// about a cost). Any other answer is returned as it is.
+async function sellerFilterAnswer(res, keys, costHistory) {
     if (!res || String(res.headers.get("Content-Type") || "").toLowerCase().indexOf("application/json") === -1) { return res; }
     var data = null;
-    try { data = await res.clone().json(); } catch (e2) { return res; }
-    var changed = sellerStripKeys(data, SELLER_ALWAYS_HIDDEN_KEYS);
-    if (setting === "no") {
-        if (/\/gm\/leads\/[^\/]+\/events$/.test(path) && sellerStripCostHistory(data)) { changed = true; }
-        if (sellerStripKeys(data, SELLER_COST_KEYS)) { changed = true; }
-    }
+    try { data = await res.clone().json(); } catch (e) { return res; }
+    var changed = costHistory ? sellerStripCostHistory(data) : false;
+    if (sellerStripKeys(data, keys)) { changed = true; }
     if (!changed) { return res; }
     return new Response(JSON.stringify(data), { status: res.status, headers: res.headers });
 }

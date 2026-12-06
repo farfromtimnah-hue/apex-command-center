@@ -162,10 +162,11 @@ const P_FNS = [
   "passkeyInviteMessage", "passkeyInviteMessageFor", "passkeyIso", "isAdminRole", "gmStr", "sha256Hex",
   "passkeyChannelFor", "passkeyCountryCode", "passkeyWhatsappEnabled", "passkeyWhatsappSoonMsg", "passkeyPhoneSendable",
   "passkeySeatBlocked", "passkeySeatPolicy", "passkeySeatsUsed", "passkeySeatUsageBump",
-  "loginActivityRecord", "loginActivityInsert", "loginActivityIpPrefix", "loginActivityCountry"
+  "loginActivityRecord", "loginActivityInsert", "loginActivityIpPrefix", "loginActivityCountry",
+  "loginDropRegistrations", "loginOldSellerLogins", "loginSwitchedOff"
 ];
 const P_VARS = ["PASSKEY_INVITE_URL", "PASSKEY_APP_STORE_URL", "PASSKEY_INVITE_HOURS", "PASSKEY_PERSON_ROLES", "PASSKEY_ROLE_LABELS",
-  "PASSKEY_INVITE_PURPOSES"];
+  "PASSKEY_INVITE_PURPOSES", "PASSKEY_ONLY_HASH"];
 function pworld() {
   const d = makeDb(["migrations/passkey_login.sql"]);
   d.raw.exec("CREATE TABLE client_logins (username TEXT PRIMARY KEY, client_id TEXT NOT NULL, password_hash TEXT NOT NULL, must_change_password INTEGER NOT NULL DEFAULT 1, role TEXT NOT NULL DEFAULT 'client', seller_name TEXT, created_by TEXT, last_login_at TEXT, UNIQUE (client_id, seller_name))");

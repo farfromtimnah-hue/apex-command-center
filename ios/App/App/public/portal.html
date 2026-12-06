@@ -3455,6 +3455,7 @@
         .then(function(d) {
           if (!peopleState.enabled || !d) { wrap.innerHTML = ""; return; }
           peopleState.list = d.people || [];
+          peopleState.oldLogins = d.old_logins || [];
           peopleState.canPartner = d.can_manage_partner === true && !isPartnerSession();
           peopleState.appReady = d.app_ready === true;
           peopleState.seats = d.seats || null;
@@ -3543,6 +3544,8 @@
         html += '</div>';
       });
 
+      html += peopleOldLoginsHtml();
+
       if (peopleState.lastInvite) { html += peopleLinkCardHtml(peopleState.lastInvite); }
       if (lossState.personId) { html += lossCardHtml(); }
 
@@ -3574,6 +3577,50 @@
         '</div></div>';
       return html;
     }
+
+    // BEGIN OLD LOGINS
+    // Salesperson password logins from before People and access: no person row,
+    // so they are turned off and on here (run B phase 16).
+    function peopleOldLoginsHtml() {
+      var list = peopleState.oldLogins || [];
+      if (!list.length) { return ""; }
+      var en = isEn();
+      var html = '<div class="card-title" style="font-size:15px;margin-top:16px;">' + (en ? "Salesperson password logins" : "Logins de vendedor com senha") + '</div>';
+      list.forEach(function(l, i) {
+        html += '<div class="list-row" style="flex-wrap:wrap;gap:8px;">' +
+          '<div class="list-main"><div class="list-title">' + escHtml(l.name) + ' ' + peopleStatusChip(l.off ? "disabled" : "active") + '</div>' +
+          '<div class="list-sub">' + (en ? "Username: " : "Usu\u00e1rio: ") + escHtml(l.username) + '</div></div>' +
+          '<button type="button" class="btn-outline" style="min-height:44px;padding:4px 10px;font-size:12px;" onclick="peopleOldLoginSet(' + i + ', \'' + (l.off ? "enable" : "disable") + '\')">' +
+          (l.off ? (en ? "Enable" : "Ativar") : (en ? "Disable" : "Desativar")) + '</button></div>';
+      });
+      return html + '<div class="err-msg">' + escHtml(peopleState.oldErr || "") + '</div>';
+    }
+
+    function peopleOldLoginSet(index, action) {
+      var l = (peopleState.oldLogins || [])[index];
+      if (!l) { return; }
+      var go = function() {
+        peopleState.oldErr = "";
+        apiFetch("/api/gm/people/old-logins/" + encodeURIComponent(l.username) + "/" + action, { method: "POST", body: {} })
+          .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return portalPeopleLoad(); })
+          .catch(function() {
+            peopleState.oldErr = action === "disable"
+              ? (isEn() ? "Could not turn this login off." : "N\u00e3o foi poss\u00edvel desativar este login.")
+              : (isEn() ? "Could not turn this login on." : "N\u00e3o foi poss\u00edvel ativar este login.");
+            renderPeopleCard();
+          });
+      };
+      if (action !== "disable") { go(); return; }
+      gmAsk({
+        message: isEn()
+          ? "Disable " + l.name + "?\n\nThey are signed out everywhere right away and cannot sign in until enabled again."
+          : "Desativar " + l.name + "?\n\nA pessoa sai de todos os aparelhos na hora e n\u00e3o consegue entrar at\u00e9 ser ativada de novo.",
+        yes: isEn() ? "Disable" : "Desativar",
+        keep: isEn() ? "Keep access" : "Manter acesso",
+        onYes: go
+      });
+    }
+    // END OLD LOGINS
 
     function peopleLinkCardHtml(inv) {
       var en = isEn();

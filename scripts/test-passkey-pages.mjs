@@ -220,7 +220,7 @@ const INFO = { name: "Pat", business_name: "Acme Pools", role_label: { pt: "Equi
   // peopleSendWhatsapp uses the one phone rule from native-bridge.js, which portal.html loads.
   const BRIDGE = readFileSync(new URL("../native-bridge.js", import.meta.url), "utf8");
   const src = fnSrc("apexDialDigits", BRIDGE) + "\n" + varSrc("PEOPLE_ROLES", PORTAL) + "\n" + varSrc("peopleState", PORTAL) + "\n" + varSrc("lossState", PORTAL) + "\n" +
-    ["peopleRoleChoices", "peopleRoleLabel", "peopleStatusChip", "peopleCardHtml", "peopleLinkCardHtml", "peopleSendWhatsapp",
+    ["peopleRoleChoices", "peopleRoleLabel", "peopleStatusChip", "peopleCardHtml", "peopleLinkCardHtml", "peopleOldLoginsHtml", "peopleSendWhatsapp",
       "lossCardHtml", "lossWhenLabel"].map((n) => fnSrc(n, PORTAL)).join("\n") +
     "\nreturn { st: function() { return peopleState; }, html: peopleCardHtml, send: peopleSendWhatsapp, lossSt: function() { return lossState; } };";
   const opened = [];

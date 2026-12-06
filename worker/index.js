@@ -785,6 +785,137 @@ async function sellerCostsStartHidden(env, clientId) {
 }
 
 // ---------------------------------------------------------------------------
+// A PERSON WHO WAS TURNED OFF (run B phase 16). A person is off only when the
+// passkey login is on, at least one login_people row matches and EVERY matching
+// row is "disabled". No row is on, "invited" is not off, and a missing table or
+// a failed read never blocks anyone. Old salesperson password logins with no
+// person row are turned off in their own table, client_login_off. This is a
+// second refusal beside the business access switch; neither replaces the other.
+// ---------------------------------------------------------------------------
+async function loginPeopleAllDisabled(env, sql, binds) {
+    try {
+        var stmt = env.DB.prepare(sql);
+        var row = await stmt.bind.apply(stmt, binds).first();
+        return !!row && row.n > 0 && row.off === row.n;
+    } catch (e) {
+        console.log("turned off person read failed");
+        return false;
+    }
+}
+async function loginPersonIsOff(env, clientId, username) {
+    if (!passkeyEnabled(env) || !clientId || !username) { return false; }
+    return loginPeopleAllDisabled(env,
+        "SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END) AS off FROM login_people WHERE client_id = ? AND username = ?",
+        [clientId, username]);
+}
+// The business's owner person: the only side that can link Google.
+async function loginOwnerPersonIsOff(env, clientId) {
+    if (!passkeyEnabled(env) || !clientId) { return false; }
+    return loginPeopleAllDisabled(env,
+        "SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END) AS off FROM login_people WHERE client_id = ? AND role = 'client'",
+        [clientId]);
+}
+async function loginSwitchedOff(env, clientId, username) {
+    try {
+        return !!(await env.DB.prepare("SELECT 1 AS x FROM client_login_off WHERE username = ? AND client_id = ?").bind(username, clientId).first());
+    } catch (e) {
+        console.log("turned off login read failed");
+        return false;
+    }
+}
+async function loginTurnedOff(env, clientId, username) {
+    return (await loginPersonIsOff(env, clientId, username)) || (await loginSwitchedOff(env, clientId, username));
+}
+
+// Removes the browser and iPhone registrations of a login (and, for the owner
+// person, of the business's Google emails). Never throws: it must not stop a
+// turn off. Nothing else is deleted.
+async function loginDropRegistrations(env, clientId, username, isOwnerPerson) {
+    var addresses = username ? ["login:" + username] : [];
+    if (isOwnerPerson) {
+        try {
+            var rows = (await env.DB.prepare("SELECT email FROM users WHERE client_id = ? AND role = 'client'").bind(clientId).all()).results || [];
+            rows.forEach(function(r) { if (r.email) { addresses.push(r.email); } });
+        } catch (e) { console.log("turned off: Google addresses not read"); }
+    }
+    for (var i = 0; i < addresses.length; i++) {
+        try { await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_email = ?").bind(addresses[i]).run(); }
+        catch (e1) { console.log("turned off: browser registrations not removed"); }
+        try { await env.DB.prepare("DELETE FROM apns_device_tokens WHERE user_email = ?").bind(addresses[i]).run(); }
+        catch (e2) { console.log("turned off: iPhone registrations not removed"); }
+    }
+}
+
+// Ends a person's sessions, keeping the one whose hash is given.
+async function loginEndSessions(env, p, keepHash) {
+    if (!p.username) { return; }
+    await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ? AND client_id = ? AND token_hash != ?")
+        .bind(p.username, p.client_id, keepHash || "").run();
+}
+
+// Device lost, for a person with a password: sets that one login's
+// password_hash to the passkey only marker. The one intended change to a
+// stored login; nothing else is touched. { stopped, kept }: kept means there
+// is a password and it was left because the new code cannot be sent.
+async function loginStopLostPassword(env, p) {
+    if (!passkeyEnabled(env) || !p.username) { return { stopped: false, kept: false }; }
+    var row = await env.DB.prepare("SELECT password_hash FROM client_logins WHERE username = ? AND client_id = ?").bind(p.username, p.client_id).first();
+    if (!row || row.password_hash === PASSKEY_ONLY_HASH) { return { stopped: false, kept: false }; }
+    if (!passkeyCountryAllowed(env, p.phone_e164) || !passkeyPhoneSendable(env, p.phone_e164)) { return { stopped: false, kept: true }; }
+    await env.DB.prepare("UPDATE client_logins SET password_hash = ? WHERE username = ? AND client_id = ?")
+        .bind(PASSKEY_ONLY_HASH, p.username, p.client_id).run();
+    return { stopped: true, kept: false };
+}
+
+// ---------------------------------------------------------------------------
+// Old salesperson password logins with no person row, shown in People and
+// access. Read for the list; a missing off table means all on.
+// ---------------------------------------------------------------------------
+async function loginOldSellerLogins(env, clientId) {
+    var rows = (await env.DB.prepare(
+        "SELECT l.username, l.seller_name FROM client_logins l WHERE l.client_id = ? AND l.role = 'seller' AND l.password_hash != ? " +
+        "AND NOT EXISTS (SELECT 1 FROM login_people p WHERE p.client_id = l.client_id AND p.username = l.username) ORDER BY l.seller_name, l.username"
+    ).bind(clientId, PASSKEY_ONLY_HASH).all()).results || [];
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+        out.push({ username: rows[i].username, name: rows[i].seller_name || rows[i].username, off: await loginSwitchedOff(env, clientId, rows[i].username) });
+    }
+    return out;
+}
+
+// Route: POST /api/gm/people/old-logins/:username/disable and /enable. Owner,
+// and a partner where a partner may turn off a salesperson; admins any.
+async function handlePostGmOldLoginStatus(username, action, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        var row = await env.DB.prepare("SELECT username, client_id, role FROM client_logins WHERE username = ?").bind(username).first();
+        if (!row) { return jsonErr("Not found", 404); }
+        var actor = passkeyPeopleActor(user, row.client_id);
+        if (!actor || !passkeyMayManage(actor, "seller", action)) { return passkeyForbidden(); }
+        var person = await env.DB.prepare("SELECT 1 AS x FROM login_people WHERE client_id = ? AND username = ?").bind(row.client_id, username).first();
+        if (row.role !== "seller" || person) { return jsonErr("Not found", 404); }
+        if (action === "disable") {
+            await env.DB.prepare("INSERT OR IGNORE INTO client_login_off (username, client_id, off_at, off_by) VALUES (?, ?, ?, ?)")
+                .bind(username, row.client_id, new Date().toISOString(), actorName(user)).run();
+            await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ? AND client_id = ?").bind(username, row.client_id).run();
+            await loginDropRegistrations(env, row.client_id, username, false);
+        } else {
+            await env.DB.prepare("DELETE FROM client_login_off WHERE username = ? AND client_id = ?").bind(username, row.client_id).run();
+        }
+        // Recorded the same way as turning off a person (turning on records
+        // nothing there either).
+        if (action === "disable") {
+            await loginActivityRecord(env, request, { client_id: row.client_id, username: username, role: "seller", kind: "person_disabled", detail: { old_login: true } });
+        }
+        return jsonOk({ username: username, off: action === "disable" });
+    } catch (e) {
+        console.log("old login switch failed: " + (e && e.message));
+        return jsonErr2("N\u00e3o foi poss\u00edvel salvar.", "Could not save.", 500);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Auth middleware
 // ---------------------------------------------------------------------------
 
@@ -900,6 +1031,8 @@ async function authenticateInner(request, env) {
             .bind(row.client_id).first().catch(function() { return null; });
         if (cutover) { return null; }
     }
+    // Only the owner side links Google: refused when the owner person is off.
+    if (row.role === "client" && row.client_id && await loginOwnerPersonIsOff(env, row.client_id)) { return null; }
     // The access switch. A Google sign in cannot be deleted, so one made
     // before the last turn off is treated as over: sign in again.
     if (row.role === "client" && row.client_id) {
@@ -953,6 +1086,9 @@ async function authenticateClientToken(token, env, request) {
     ).bind(tokenHash).first();
     if (!row) { return null; }
     if (!row.expires_at || row.expires_at <= new Date().toISOString()) { return null; }
+    // A turned off person's session does not count, also one opened before the
+    // sign in routes started refusing them (phase 16).
+    if (await loginPersonIsOff(env, row.client_id, row.username)) { return null; }
     // The access switch, before anything that could write: a still valid
     // session of an off business is refused and only remembered for the reason.
     var access = await clientAccessState(env, row.client_id);
@@ -17013,6 +17149,8 @@ function clientRequestAllowed(path, method, clientId) {
     if (/^\/api\/gm\/people\/[A-Za-z0-9-]+\/(invite|disable|enable|role|device-event|loss-review)$/.test(path) &&
         (method === "POST" || (method === "GET" && /\/loss-review$/.test(path)))) { return true; }
     if (/^\/api\/gm\/people\/[A-Za-z0-9-]+\/passkeys\/[A-Za-z0-9-]+\/revoke$/.test(path) && method === "POST") { return true; }
+    // Run B phase 16: old salesperson logins (the handler checks business and role).
+    if (/^\/api\/gm\/people\/old-logins\/[a-z0-9._-]+\/(disable|enable)$/.test(path) && method === "POST") { return true; }
     // Login completion build: "My devices" (any signed-in person) and the
     // owner/partner-visible audit and loss-review reads. The admin-only
     // routes (seat-policy, seat-usage, source, legacy-login, loss-reviews
@@ -17801,6 +17939,10 @@ async function handlePostClientLogin(request, env) {
         // refusals indistinguishable by design rather than by accident.
         var ok = (row && row.password_hash !== PASSKEY_ONLY_HASH && !cutover) ? await verifyPassword(password, row.password_hash) : false;
         if (!ok) { return jsonErr("Usuário ou senha inválidos", 401); }
+
+        // A turned off person or login gets exactly the wrong password answer
+        // (the attempt was already counted above).
+        if (await loginTurnedOff(env, row.client_id, row.username)) { return jsonErr("Usuário ou senha inválidos", 401); }
 
         // The access switch, only after the password proved who this is.
         var access = await clientAccessState(env, row.client_id);
@@ -19260,7 +19402,8 @@ async function handleGetGmPeople(request, env) {
             people: peopleOut,
             actor: actor.kind,
             can_manage_partner: actor.kind !== "partner",
-            app_ready: passkeyAppReady(env)
+            app_ready: passkeyAppReady(env),
+            old_logins: await loginOldSellerLogins(env, actor.clientId)
         };
         // Change J: seats object, only for notice/block (owners/partners), always for admins.
         var pol = await passkeySeatPolicy(env, actor.clientId);
@@ -19382,6 +19525,10 @@ async function handlePostGmPersonPasskeyRevoke(personId, keyId, request, env) {
         if (!key) { return jsonErr("Not found", 404); }
         await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE id = ?")
             .bind(new Date().toISOString(), keyId).run();
+        // Removing a device ends that person's sessions: all of them, except the
+        // current one when the person is removing their own.
+        var ownSession = (user.username && user.username === got.person.username && user.client_id === got.person.client_id) ? user.token_hash : null;
+        await loginEndSessions(env, got.person, ownSession);
         await loginActivityRecord(env, request, {
             client_id: got.person.client_id, person_id: personId, role: got.person.role,
             kind: "passkey_removed", detail: { device_label: key.label || null }, device_label: key.label || null
@@ -19408,6 +19555,7 @@ async function handlePostGmPersonStatus(personId, action, request, env) {
                 await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ? AND client_id = ?")
                     .bind(p.username, p.client_id).run();
             }
+            await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
             p.status = "disabled";
             await loginActivityRecord(env, request, { client_id: p.client_id, person_id: p.id, role: p.role, kind: "person_disabled", detail: {} });
         } else {
@@ -19636,6 +19784,7 @@ async function handlePostMePasskeyRemove(keyId, request, env) {
         if (active && active.c <= 1) { return passkeyKeepOneMsg(); }
         await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE id = ?")
             .bind(new Date().toISOString(), keyId).run();
+        await loginEndSessions(env, p, user.token_hash || null);
         await loginActivityRecord(env, request, {
             client_id: p.client_id, person_id: p.id, username: p.username, role: p.role,
             kind: "passkey_removed", detail: { device_label: key.label || null, self: true }, device_label: key.label || null
@@ -19830,6 +19979,7 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
             if (p.username) {
                 await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
             }
+            await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
             await passkeySeatUsageBump(env, p.client_id);
             return jsonOk({ done: true, reason: "left" });
         }
@@ -19837,6 +19987,7 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
             if (p.username) {
                 await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
             }
+            await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
             var invite = await passkeyCreateInvite(env, personId, "replace");
             var resp = await passkeyInviteResponse(env, got.actor, user, p, invite, null);
             resp.reason = "new_phone";
@@ -19850,10 +20001,16 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
         if (p.username) {
             await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
         }
+        await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
         await passkeyRunLossReview(env, eventId, p, reportedLossAt, nowIso);
         var lostInvite = await passkeyCreateInvite(env, personId, "replace");
+        // The lost device may know the password: it stops working too, but only
+        // when the new link's code can really reach this person's number.
+        var passwordStopped = await loginStopLostPassword(env, p);
         var lostResp = await passkeyInviteResponse(env, got.actor, user, p, lostInvite, null);
         lostResp.reason = "lost";
+        lostResp.password_stopped = passwordStopped.stopped;
+        if (passwordStopped.kept) { console.log("device lost: password kept, the new code cannot be sent to this number"); }
         return jsonOk(lostResp);
     } catch (e) {
         return jsonErr("Error recording device event: " + e.message, 500);
@@ -20271,6 +20428,8 @@ async function passkeyRoute(request, env, path, method) {
     }
     var pk = path.match(/^\/api\/gm\/people\/([A-Za-z0-9-]+)\/passkeys\/([A-Za-z0-9-]+)\/revoke$/);
     if (pk && method === "POST") { return handlePostGmPersonPasskeyRevoke(pk[1], pk[2], request, env); }
+    var ol = path.match(/^\/api\/gm\/people\/old-logins\/([a-z0-9._-]{1,120})\/(disable|enable)$/);
+    if (ol && method === "POST") { return handlePostGmOldLoginStatus(ol[1], ol[2], request, env); }
 
     if (path === "/api/me/passkeys" && method === "GET") { return handleGetMePasskeys(request, env); }
     if (path === "/api/me/passkeys/start-add" && method === "POST") {
@@ -55012,19 +55171,35 @@ function pushDeviceKey(ua) {
     return plat + "|" + os.replace(/\./g, "_");
 }
 // The push addresses that must receive nothing now: every login and Google
-// email of a business that is off. Apex staff are never in it. A failed read
-// blocks nobody.
+// email of a business that is off (phase 11), every turned off person's login,
+// the Google emails of a business whose owner person is off, and every old
+// salesperson login that was turned off (phase 16). Apex staff are never in it.
+// One read per send; if a table is missing, each part is read by itself so one
+// missing table never switches the others off. A failed read blocks nobody.
 async function pushBlockedAddresses(env) {
-    try {
-        var rows = (await env.DB.prepare(
-            "SELECT 'login:' || l.username AS a FROM client_access_off o JOIN client_logins l ON l.client_id = o.client_id " +
-            "UNION SELECT u.email AS a FROM client_access_off o JOIN users u ON u.client_id = o.client_id WHERE u.role = 'client'"
-        ).all()).results || [];
-        return new Set(rows.map(function(r) { return r.a; }));
-    } catch (e) {
-        console.log("access switch read failed");
-        return new Set();
+    var parts = [
+        "SELECT 'login:' || l.username AS a FROM client_access_off o JOIN client_logins l ON l.client_id = o.client_id",
+        "SELECT u.email AS a FROM client_access_off o JOIN users u ON u.client_id = o.client_id WHERE u.role = 'client'",
+        "SELECT 'login:' || username AS a FROM client_login_off"
+    ];
+    if (passkeyEnabled(env)) {
+        parts.push("SELECT 'login:' || p.username AS a FROM login_people p WHERE p.status = 'disabled' AND p.username IS NOT NULL " +
+            "AND NOT EXISTS (SELECT 1 FROM login_people q WHERE q.client_id = p.client_id AND q.username = p.username AND q.status != 'disabled')");
+        parts.push("SELECT u.email AS a FROM login_people p JOIN users u ON u.client_id = p.client_id AND u.role = 'client' " +
+            "WHERE p.role = 'client' AND p.status = 'disabled' " +
+            "AND NOT EXISTS (SELECT 1 FROM login_people q WHERE q.client_id = p.client_id AND q.role = 'client' AND q.status != 'disabled')");
     }
+    var out = new Set();
+    function take(res) { ((res && res.results) || []).forEach(function(r) { if (r.a) { out.add(r.a); } }); }
+    try {
+        take(await env.DB.prepare(parts.join(" UNION ")).all());
+    } catch (e) {
+        for (var i = 0; i < parts.length; i++) {
+            try { take(await env.DB.prepare(parts[i]).all()); }
+            catch (e2) { console.log("blocked notification read failed"); }
+        }
+    }
+    return out;
 }
 
 async function pushToUsers(env, emails, payloadObj) {
@@ -64171,7 +64346,8 @@ async function legacyCutoverApply(env, clientId, actor) {
             "SELECT p.id FROM login_people p JOIN login_passkeys k ON k.person_id = p.id " +
             "WHERE p.client_id = ? AND p.username = ? AND p.status = 'active' AND k.revoked_at IS NULL LIMIT 1"
         ).bind(clientId, l.username).first();
-        if (!covered) { missing.push(l.seller_name || l.username); }
+        // A login that was turned off cannot sign in, so it is not missing.
+        if (!covered && !(await loginSwitchedOff(env, clientId, l.username))) { missing.push(l.seller_name || l.username); }
     }
     if (missing.length) { return { ok: false, missing: missing }; }
     await env.DB.prepare(

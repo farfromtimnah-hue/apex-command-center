@@ -39,7 +39,7 @@
       invite_limit: 'You asked for the setup link too many times today. Please try again tomorrow.',
       phone: 'That phone number is not valid. Type the number without the country code.',
       country: 'We only take numbers from the United States and Canada (+1) or Brazil (+55).',
-      brazil: 'Numbers from Brazil are not open yet. Please check back soon.',
+      brazil: 'Text codes to Brazil numbers are not open yet. Please choose US or Canada (+1) and use a US number for now.',
       network: 'We could not reach Apex. Check your connection and try again.',
       other: 'Something went wrong. Please try again.'
     }
@@ -74,7 +74,7 @@
       invite_limit: 'Você já pediu o link de configuração muitas vezes hoje. Tente amanhã.',
       phone: 'Esse número de telefone não é válido. Digite o número sem o código do país.',
       country: 'Só aceitamos números dos Estados Unidos e Canadá (+1) ou do Brasil (+55).',
-      brazil: 'Números do Brasil estarão disponíveis em breve.',
+      brazil: 'Os códigos por mensagem para números do Brasil ainda não estão abertos. Escolha EUA ou Canadá (+1) e use um número dos EUA por enquanto.',
       network: 'Não foi possível falar com o Apex. Confira a sua conexão e tente de novo.',
       other: 'Algo deu errado. Tente de novo.'
     }
@@ -87,6 +87,19 @@
     return null;
   };
   var stored = function (key, pattern) { var v = ss('get', key); return v && pattern.test(v) ? v : null; };
+  /* The sign up token lives in sessionStorage (this tab) and in localStorage (any tab of this browser) for the 24 hour claim window. */
+  var TOKEN_RE = /^[A-Za-z0-9_\-]{20,200}$/, TOKEN_MS = 24 * 3600 * 1000;
+  var tokGet = function () {
+    var v = stored('apexSignup', TOKEN_RE); if (v) { return v; }
+    try {
+      var o = JSON.parse(window.localStorage.getItem('apexSignupLS') || 'null');
+      if (o && TOKEN_RE.test(o.v) && o.exp > Date.now()) { ss('set', 'apexSignup', o.v); return o.v; }
+      window.localStorage.removeItem('apexSignupLS');
+    } catch (e) {}
+    return null;
+  };
+  var tokSet = function (v) { ss('set', 'apexSignup', v); try { window.localStorage.setItem('apexSignupLS', JSON.stringify({ v: v, exp: Date.now() + TOKEN_MS })); } catch (e) {} };
+  var tokDel = function () { ss('del', 'apexSignup'); try { window.localStorage.removeItem('apexSignupLS'); } catch (e) {} };
   var STEPS = ['su-load', 'su-closed', 'su-nopick', 'su-details', 'su-code', 'su-agree', 'su-finishing', 'su-done', 'su-rec1', 'su-rec2'];
   var show = function (id) {
     STEPS.forEach(function (s) { $(s).hidden = s !== id; });
@@ -143,7 +156,7 @@
   }
 
   /* ---- step 1: details, and the code ---- */
-  var country = $('f-country'); country.value = PT ? '55' : '1';
+  var country = $('f-country'); country.value = root.getAttribute('data-country') || '1';
   var recCountry = $('r-country'); recCountry.value = country.value;
   var cool = 0, timer = null;
   var tick = function () {
@@ -165,7 +178,7 @@
     var body = { business_name: biz, owner_name: name, country: country.value, phone: num, language: PT ? 'pt' : 'en', plan_key: key,
       affiliate_via: viaWord, website: $('f-web').value, elapsed_ms: Date.now() - openedAt };
     if (refSlug) { body.affiliate_ref = refSlug; }
-    var tok = stored('apexSignup', /^[A-Za-z0-9_\-]{20,200}$/); if (tok) { body.token = tok; }
+    var tok = tokGet(); if (tok) { body.token = tok; }
     run(btn, busyText, function (done) {
       /* The Worker fakes success for a form sent in under 3 seconds, so wait out the rest of that time first. */
       var wait = Math.max(0, 3300 - (Date.now() - openedAt));
@@ -174,7 +187,7 @@
         call('start', body).then(function (res) {
           done();
           if (res.status !== 200 || !res.data.token) { say(errId, L.err[why(res)]); return; }
-          ss('set', 'apexSignup', res.data.token);
+          tokSet(res.data.token);
           say('su-code-text', (res.data.channel === 'whatsapp' ? L.sentWa : L.sent)(res.data.masked_phone || ''));
           say('e-code', ''); $('f-code').value = '';
           startCooldown(res.data.resend_in);
@@ -206,11 +219,11 @@
     if (!/^\d{6}$/.test(code)) { say('e-code', L.eCode); return; }
     say('e-code', '');
     run($('su-verify'), L.checking, function (done) {
-      call('verify', { token: ss('get', 'apexSignup'), code: code }).then(function (res) {
+      call('verify', { token: tokGet(), code: code }).then(function (res) {
         done();
         if (res.status === 200 && res.data.verified) { showAgree(); return; }
         var c = why(res);
-        if (c === 'session_unknown') { ss('del', 'apexSignup'); say('e-all', L.err[c]); show('su-details'); return; }
+        if (c === 'session_unknown') { tokDel(); say('e-all', L.err[c]); show('su-details'); return; }
         say('e-code', L.err[c]);
       });
     });
@@ -236,14 +249,14 @@
     if (!$('f-agree').checked) { say('e-agree', L.eAgree); return; }
     say('e-agree', '');
     run($('su-pay'), L.opening, function (done) {
-      call('checkout', { token: ss('get', 'apexSignup'), terms_version: status && status.terms_version }).then(function (res) {
+      call('checkout', { token: tokGet(), terms_version: status && status.terms_version }).then(function (res) {
         if (res.status === 200 && res.data.paid && res.data.session_id) { done(); finishWith(res.data.session_id); return; }
         var url = res.status === 200 ? httpsUrl(res.data.checkout_url, 'stripe.com') : null;
         if (url) { window.location.assign(url); return; }   /* the button stays off while the browser leaves */
         done();
         var c = why(res);
         if (c === 'terms_changed') { loadStatus().then(function () { showAgree(); say('e-agree', L.err[c]); }); return; }
-        if (c === 'session_unknown' || c === 'phone_unverified') { ss('del', 'apexSignup'); say('e-all', L.err[c]); show('su-details'); return; }
+        if (c === 'session_unknown' || c === 'phone_unverified') { tokDel(); say('e-all', L.err[c]); show('su-details'); return; }
         say('e-agree', L.err[c]);
       });
     });
@@ -255,13 +268,13 @@
     if (!u) { say('e-fin', L.err.other); return; }
     $('su-invite').href = u; $('su-invite-wrap').hidden = false;
     var app = httpsUrl(root.getAttribute('data-app')); if (app) { $('su-signin').href = app; }
-    ['apexSignup', 'apexSignupSid', 'apexPlan', 'apexCycle'].forEach(function (k) { ss('del', k); });
+    tokDel(); ['apexSignupSid', 'apexPlan', 'apexCycle'].forEach(function (k) { ss('del', k); });
     show('su-done');
   };
   var finishWith = function (sid, tries) {
     tries = tries || 0;
     say('e-fin', ''); $('su-fin-retry').hidden = true; show('su-finishing');
-    call('finish', { token: ss('get', 'apexSignup'), session_id: sid }).then(function (res) {
+    call('finish', { token: tokGet(), session_id: sid }).then(function (res) {
       if (res.status === 200 && res.data.invite_url) { showDone(res.data.invite_url); return; }
       var c = why(res);
       if ((c === 'in_progress' || c === 'not_paid') && tries < 24) { window.setTimeout(function () { finishWith(sid, tries + 1); }, 2500); return; }
@@ -272,7 +285,7 @@
   };
 
   /* ---- already paid: get the setup link by phone ---- */
-  var recoverOpen = function (note) { say('e-rec1', note || ''); show('su-rec1'); };
+  var recoverOpen = function (note, paid) { say('e-rec1', note || ''); $('su-rec-paid').hidden = !paid; show('su-rec1'); };
   [].forEach.call(document.querySelectorAll('[data-rec], #su-rec-open'), function (b) { b.addEventListener('click', function () { recoverOpen(''); }); });
   $('su-rec-back').addEventListener('click', function () { show(planKind && status ? 'su-details' : 'su-closed'); });
   $('su-rec1').addEventListener('submit', function (e) {
@@ -308,15 +321,15 @@
   if (q.get('paid') || q.get('canceled') || q.get('session_id')) { try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {} }
   var savedSid = stored('apexSignupSid', /^cs_[A-Za-z0-9_]{1,200}$/);
 
-  if (cameBack || (savedSid && !q.get('canceled') && ss('get', 'apexSignup'))) {
-    if (!ss('get', 'apexSignup')) { loadStatus().then(function () { recoverOpen(L.noDevice); }); }
+  if (cameBack || (savedSid && !q.get('canceled') && tokGet())) {
+    if (!tokGet()) { loadStatus().then(function () { recoverOpen(L.noDevice, true); }); }
     else { finishWith(cameBack ? sid : savedSid, 0); }
     return;
   }
   loadStatus().then(function (s) {
     if (!s) { show('su-closed'); return; }
     if (!planKind) { show('su-nopick'); return; }
-    if (q.get('canceled') === '1' && ss('get', 'apexSignup')) { showAgree(); say('e-agree', L.canceled); return; }
+    if (q.get('canceled') === '1' && tokGet()) { showAgree(); say('e-agree', L.canceled); return; }
     show('su-details');
   });
 })();

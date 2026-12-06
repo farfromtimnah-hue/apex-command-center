@@ -38,8 +38,9 @@ export function loadWorker() {
   });
   src = src.replace(/^export class /gm, "class ").replace(/^export default \{/m, "var __default = {");
   const names = ["handleFetch", "contractFill", "contractCompose", "gmEasternToday", "sha256Hex", "contractFillPass", "wizLawyerHtml",
-    "pushToUsers", "thumbtackProcessEvent", "reminderTextDispatch", "reminderTextQueueTick", "reminderTextRepliesRetry", "docPdfMintToken"];
-  const body = src + "\nreturn { default: __default, " + names.join(", ") + " };";
+    "pushToUsers", "billingStripe", "stripeApi", "billingReadiness", "billingSettings", "billingSync", "billingSeatApply", "billingAlert", "billingFulfill", "billingEventRetry", "billingSweep", "billingDailySync", "signupNormalizePhone", "signupOwnerMatch", "thumbtackProcessEvent", "reminderTextDispatch", "reminderTextQueueTick", "reminderTextRepliesRetry", "docPdfMintToken"];
+  // A name this Worker does not define yet is undefined, not a crash (the billing helpers arrive phase by phase).
+  const body = src + "\nreturn { default: __default, " + names.map(function (n) { return n + ": (typeof " + n + " === 'undefined' ? undefined : " + n + ")"; }).join(", ") + " };";
   const loadJson = function (rel) {
     const u = new URL(rel.replace(/^\.\.\//, ""), root);
     return existsSync(u) ? JSON.parse(readFileSync(u, "utf8")) : {};

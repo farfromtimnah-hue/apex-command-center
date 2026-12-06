@@ -65779,6 +65779,197 @@ function installSendBlock(env) {
     };
 }
 
+// ===========================================================================
+// APEX BILLING (runs S1 to S3). Plans are Stripe price ids held in rows; no
+// amount of money is written here. Nothing is open until every item in
+// billingReadiness is present, and with the three constants below false it can
+// never open in live mode. A missing billing table or a failed read of one
+// never locks anyone out: every read below answers "not available yet".
+// ===========================================================================
+var BILLING_CANCEL_BUILT = false;
+var BILLING_ACCESS_BUILT = false;
+var BILLING_AFTER_CANCEL_BUILT = false;
+// One constant, equal to the Accounts v2 version string used elsewhere.
+var BILLING_STRIPE_VERSION = STRIPE_V2_VERSION;
+var BILLING_TRADES = ["cleaning", "construction"];
+var BILLING_INTERVALS = ["month", "year"];
+
+async function billingSettings(env) {
+    var out = {};
+    try {
+        var rows = (await env.DB.prepare("SELECT key, value FROM billing_settings").all()).results || [];
+        rows.forEach(function(r) { out[String(r.key)] = r.value === null || r.value === undefined ? "" : String(r.value).trim(); });
+    } catch (e) {
+        console.log("billing settings read failed");
+    }
+    return out;
+}
+function billingMode(settings) {
+    var m = settings && settings.billing_mode;
+    return m === "live" || m === "sandbox" ? m : null;
+}
+function billingLivemode(mode) { return mode === "live" ? 1 : 0; }
+function billingKeyShapeOk(key, livemode) {
+    return (livemode ? /^(sk|rk)_live_\S+$/ : /^(sk|rk)_test_\S+$/).test(String(key || "").trim());
+}
+function billingKeyName(livemode) { return livemode ? "STRIPE_BILLING_KEY" : "STRIPE_BILLING_SANDBOX_KEY"; }
+function billingWebhookSecretName(livemode) { return livemode ? "STRIPE_BILLING_WEBHOOK_SECRET" : "STRIPE_BILLING_SANDBOX_WEBHOOK_SECRET"; }
+// A list setting: a JSON array or a comma / space separated list.
+function billingListSetting(raw) {
+    var s = String(raw || "").trim();
+    if (!s) { return []; }
+    var arr = null;
+    if (s.charAt(0) === "[") { try { arr = JSON.parse(s); } catch (e) { arr = null; } }
+    if (!Array.isArray(arr)) { arr = s.split(/[\s,;]+/); }
+    return arr.map(function(x) { return String(x == null ? "" : x).trim(); }).filter(Boolean);
+}
+function billingSandboxPhones(settings) {
+    var out = [];
+    billingListSetting(settings && settings.sandbox_phones).forEach(function(p) {
+        var n = passkeyNormalizePhone(p);
+        if (n.e164 && out.indexOf(n.e164) === -1) { out.push(n.e164); }
+    });
+    return out;
+}
+function billingSandboxClients(settings) { return billingListSetting(settings && settings.sandbox_clients); }
+
+// The plan rows that can be sold now in this mode: active, a price id, and a
+// team size from 1 to 500. A row without that number counts as missing.
+async function billingActivePlans(env, livemode) {
+    try {
+        var rows = (await env.DB.prepare(
+            "SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE livemode = ? AND active = 1 ORDER BY plan_key"
+        ).bind(livemode).all()).results || [];
+        return rows.filter(function(r) {
+            var n = Number(r.included_seats);
+            return r.stripe_price_id && String(r.stripe_price_id).trim() && Number.isInteger(n) && n >= 1 && n <= 500 &&
+                BILLING_TRADES.indexOf(r.trade) !== -1 && BILLING_INTERVALS.indexOf(r.interval) !== -1;
+        });
+    } catch (e) {
+        console.log("billing plans read failed");
+        return [];
+    }
+}
+
+// Everything that must be present before public sign up opens. Names only:
+// never a value, never a secret.
+async function billingReadiness(env, preloaded) {
+    var s = preloaded || await billingSettings(env);
+    var mode = billingMode(s);
+    var missing = [];
+    if (!mode) { missing.push("setting:billing_mode"); }
+    var live = mode === "live";
+    var lm = billingLivemode(mode);
+    var sandboxPhones = billingSandboxPhones(s);
+    if (mode === "sandbox" && !sandboxPhones.length) { missing.push("setting:sandbox_phones"); }
+    if (!/^https:\/\/[^\s/]+\S*$/i.test(s.signup_page_url || "")) { missing.push("setting:signup_page_url"); }
+    ["terms_version", "agreement_text_en", "agreement_text_pt", "terms_url", "privacy_url"].forEach(function(k) {
+        if (!s[k]) { missing.push("setting:" + k); }
+    });
+    var cap = Number(s.signup_sms_daily_cap);
+    if (!(Number.isInteger(cap) && cap >= 1)) { missing.push("setting:signup_sms_daily_cap"); }
+    var plans = [];
+    if (mode) {
+        plans = await billingActivePlans(env, lm);
+        if (!plans.length) { missing.push("plan:active_price_and_team_size"); }
+        if (!billingKeyShapeOk(env[billingKeyName(lm)], lm)) { missing.push("secret:" + billingKeyName(lm)); }
+        if (!String(env[billingWebhookSecretName(lm)] || "").trim()) { missing.push("secret:" + billingWebhookSecretName(lm)); }
+    }
+    if (String(env.PASSKEY_LOGIN_ENABLED || "") !== "1") { missing.push("secret:PASSKEY_LOGIN_ENABLED"); }
+    if (!String(env.STYTCH_PROJECT_ID || "").trim()) { missing.push("secret:STYTCH_PROJECT_ID"); }
+    if (!String(env.STYTCH_SECRET || "").trim()) { missing.push("secret:STYTCH_SECRET"); }
+    if (live) {
+        if (String(env.BILLING_OPEN || "").trim() !== "1") { missing.push("secret:BILLING_OPEN"); }
+        if (String(env.STYTCH_ENV || "").trim() !== "live") { missing.push("secret:STYTCH_ENV"); }
+        if (!/^\d{1,3}$/.test(s.grace_days || "")) { missing.push("setting:grace_days"); }
+        if (!s.portal_login_link) { missing.push("setting:portal_login_link"); }
+        if (!s.billing_support_address) { missing.push("setting:billing_support_address"); }
+        BILLING_TRADES.forEach(function(t) {
+            var has = plans.some(function(p) { return p.trade === t; });
+            if (has && !s["portal_config_" + t + "_live"]) { missing.push("setting:portal_config_" + t + "_live"); }
+        });
+        if (!BILLING_CANCEL_BUILT) { missing.push("BILLING_CANCEL_BUILT"); }
+        if (!BILLING_ACCESS_BUILT) { missing.push("BILLING_ACCESS_BUILT"); }
+        if (!BILLING_AFTER_CANCEL_BUILT) { missing.push("BILLING_AFTER_CANCEL_BUILT"); }
+    }
+    var ready = missing.length === 0;
+    return { mode: mode, livemode: lm, ready: ready, open: ready && live, missing: missing, plans: plans, sandbox_phones: sandboxPhones, settings: s };
+}
+
+// The only caller of Stripe for billing. Never STRIPE_SECRET_KEY. Refuses a key
+// whose prefix does not match the mode, before any request is made.
+async function billingStripe(env, livemode, method, path, params, opts) {
+    opts = opts || {};
+    var live = livemode === 1 || livemode === true;
+    var key = String((live ? env.STRIPE_BILLING_KEY : env.STRIPE_BILLING_SANDBOX_KEY) || "").trim();
+    if (!billingKeyShapeOk(key, live)) { throw new Error("billing key missing or not for this mode"); }
+    var m = String(method || "GET").toUpperCase();
+    var headers = { "Authorization": "Bearer " + key, "Stripe-Version": BILLING_STRIPE_VERSION };
+    var url = "https://api.stripe.com" + path;
+    var init = { method: m, headers: headers };
+    if (params && m === "GET") {
+        var q = stripeFormEncode(params).join("&");
+        if (q) { url += (path.indexOf("?") === -1 ? "?" : "&") + q; }
+    } else if (params) {
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+        init.body = stripeFormEncode(params).join("&");
+    }
+    if (opts.idempotencyKey) { headers["Idempotency-Key"] = String(opts.idempotencyKey); }
+    var res = await fetch(url, init);
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok) {
+        var err = new Error((data && data.error && data.error.message) || ("Stripe HTTP " + res.status));
+        err.stripeStatus = res.status;
+        err.stripeCode = data && data.error && data.error.code;
+        throw err;
+    }
+    return data;
+}
+
+// ---- Route: GET /api/signup/status (public, rate limited) ------------------
+function signupTooMany() {
+    return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429, { code: "too_many" });
+}
+async function handleGetSignupStatus(request, env) {
+    var r = await billingReadiness(env);
+    if (!r.open) { return jsonOk({ open: false }); }
+    var s = r.settings;
+    return jsonOk({
+        open: true,
+        terms_version: s.terms_version,
+        agreement_text_en: s.agreement_text_en,
+        agreement_text_pt: s.agreement_text_pt,
+        terms_url: s.terms_url,
+        privacy_url: s.privacy_url,
+        plans: r.plans.map(function(p) { return { plan_key: p.plan_key, trade: p.trade, size: p.size, interval: p.interval }; })
+    });
+}
+
+// Every /api/signup/* path. Not inside passkeyRoute: that answers 404 while the
+// passkey login is off, and /status must then answer open:false.
+async function signupRoute(request, env, path, method) {
+    if (path === "/api/signup/status" && method === "GET") {
+        if (publicReadRateLimited(request, "signup-status", null, 60, 0)) { return signupTooMany(); }
+        return handleGetSignupStatus(request, env);
+    }
+    return jsonErr("Not found", 404);
+}
+
+// ---- Route: GET /api/billing/admin/readiness (staff) -----------------------
+async function handleGetBillingReadiness(request, env) {
+    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
+    var r = await billingReadiness(env);
+    return jsonOk({ mode: r.mode, ready: r.ready, open: r.open, missing: r.missing });
+}
+async function billingAdminRoute(request, env, path, method) {
+    if (path === "/api/billing/admin/readiness" && method === "GET") { return handleGetBillingReadiness(request, env); }
+    return null;
+}
+
 export default {
     // Thin wrapper over the real handler. Every response leaving this Worker
     // passes through withCorsOrigin(), so the allowlisted Origin is echoed
@@ -65982,6 +66173,10 @@ async function handleFetchRoutes(request, env, ctx) {
             return new Response(null, { status: 204, headers: preflight });
         }
 
+        // Public sign up routes (billing). Not inside passkeyRoute, which is
+        // dark (404) while the passkey login is off: /status must answer then.
+        if (path.indexOf("/api/signup/") === 0) { return signupRoute(request, env, path, method); }
+
         // Passkey login build: every passkey route, dark (404) unless
         // PASSKEY_LOGIN_ENABLED is "1". Ahead of the client gate so the dark
         // answer is the same plain 404 for every caller; the management
@@ -65994,6 +66189,11 @@ async function handleFetchRoutes(request, env, ctx) {
         // unauthenticated requests pass through untouched.
         var gateResponse = await enforceClientRoleGate(request, env, path, method);
         if (gateResponse) { return gateResponse; }
+
+        if (path.indexOf("/api/billing/admin/") === 0) {
+            var billingAdminResponse = await billingAdminRoute(request, env, path, method);
+            if (billingAdminResponse) { return billingAdminResponse; }
+        }
 
         // Admin preview-as is READ-ONLY (except a staff_manage client, see previewWriteGate), enforced here at the API level — not
         // by hiding buttons. portal.html appends previewAs=<id> to every

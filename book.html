@@ -352,6 +352,8 @@
 
     // ---- the business cannot take bookings right now ----
     function renderUnavailable() {
+      // No business picture or name is sent, so the empty photo box goes too.
+      var hero = byId("hero"); if (hero) { hero.style.display = "none"; }
       var el = byId("stepInactive");
       if (el) { el.innerHTML = '<div class="state"><h3 role="heading" aria-level="1">' + T("Indispon\u00edvel no momento.", "Not available right now.") + '</h3></div>'; }
       show("stepInactive");

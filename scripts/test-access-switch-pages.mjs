@@ -164,6 +164,7 @@ ok(read("invite-login.html").indexOf("account_off") === -1, "the invite page giv
 {
   const src = book.slice(book.indexOf("function renderUnavailable"), book.indexOf("// ---- inactive ----", book.indexOf("function renderUnavailable") + 1));
   ok(book.indexOf("if (D.unavailable) { renderUnavailable(); return; }") !== -1 && src.indexOf('T("Indispon\\u00edvel no momento.", "Not available right now.")') !== -1, "the booking page says not available");
+  ok(src.indexOf('byId("hero")') !== -1 && src.indexOf('style.display = "none"') !== -1, "with no empty photo box above it (seen in a browser)");
   ok(book.indexOf("!d.active && !d.unavailable") !== -1, "and does not forget a saved booking while the business is off");
 }
 

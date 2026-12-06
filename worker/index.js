@@ -37827,12 +37827,14 @@ async function signupStart(request, env, body) {
         return jsonOk(signupSendAnswer(passkeyNewToken(), typed.e164 || null));
     }
     var business = signupText(body.business_name, 120), owner = signupText(body.owner_name, 120);
-    var email = signupText(body.email, 200);
+    // The email is optional (Apex sends no email). Missing or empty is stored as NULL; one that is given must still look like an email.
+    var emailGiven = !(body.email === undefined || body.email === null || (typeof body.email === "string" && !body.email.trim()));
+    var email = emailGiven ? signupText(body.email, 200) : null;
     var lang = body.language === "pt" || body.language === "en" ? body.language : null;
     var planKey = typeof body.plan_key === "string" && /^[a-z0-9_]{1,60}$/.test(body.plan_key) ? body.plan_key : null;
     var aRef = signupOptionalText(body.affiliate_ref, 100), aVia = signupOptionalText(body.affiliate_via, 60);
     var answersJson = signupAnswersJson(body.answers);
-    if (!business || !owner || !email || !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email) || !lang || !planKey || !aRef.ok || !aVia.ok) { return signupRefuse("invalid"); }
+    if (!business || !owner || (emailGiven && (!email || !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email))) || !lang || !planKey || !aRef.ok || !aVia.ok) { return signupRefuse("invalid"); }
     var phone = signupNormalizePhone(body.country, body.phone);
     if (phone.refuse) { return phone.refuse; }
     var e164 = phone.e164;

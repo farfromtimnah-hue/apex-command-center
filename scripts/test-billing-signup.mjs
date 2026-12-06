@@ -655,6 +655,29 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   check("payment link: consulting, no owner row, a client not in sandbox_clients, and an Apple account are all refused (400 or 403) with no Stripe call", [c, noOwner, notListed, apple].every((r) => r.status === 400 || r.status === 403 || r.status === 409) && w.calls.stripe.length === 0, [c, noOwner, notListed, apple].map((r) => r.status).join());
 }
 
+// ============ the email is optional end to end ============
+{
+  // Apex sends no email: a sign up with no email (missing or empty) must pass start, verify, checkout and finish, and the business has no email.
+  for (const [label, extra] of [["missing", { email: undefined }], ["empty", { email: "" }], ["blank", { email: "   " }]]) {
+    const w = await world();
+    const r = await w.paid(extra);
+    check("no email (" + label + "): start, verify and checkout all pass", r.start.status === 200 && r.verify.status === 200 && r.checkout.status === 200, r.start.text + " " + r.verify.text + " " + r.checkout.text);
+    check("no email (" + label + "): the sign up row keeps no email and still created its code send", w.row(r.id).email === null && w.calls.stytch.filter((c) => /\/otps\/sms\/login_or_create$/.test(c.path)).length === 1);
+    const f = await w.finish(r.token, r.session);
+    const row = w.row(r.id);
+    check("no email (" + label + "): finish succeeds and the business row exists with no email", f.status === 200 && row.state === "done" && w.clients(row.client_id).length === 1 && w.clients(row.client_id)[0].email === null, f.text);
+  }
+  const w2 = await world();
+  const withEmail = await w2.paid();
+  const f2 = await w2.finish(withEmail.token, withEmail.session);
+  const row2 = w2.row(withEmail.id);
+  check("with an email: the whole sign up still works and the email is stored as given", f2.status === 200 && row2.email === "ana@example.test" && w2.clients(row2.client_id)[0].email === "ana@example.test", f2.text);
+  const w3 = await world();
+  const badFormat = await w3.start({ email: "not an email" });
+  const badType = await w3.start({ email: 12345 });
+  check("an email that is given but is not an email is still refused (400), and nothing is saved or sent", badFormat.status === 400 && badType.status === 400 && count(w3, "SELECT COUNT(*) AS c FROM billing_signups") === 0 && w3.calls.stytch.length === 0, badFormat.text + " " + badType.text);
+}
+
 // ============ never a 5xx for an expected case ============
 check("no expected refusal on /api/signup/* answered 5xx", bad5xx.length === 0, bad5xx.join(", "));
 

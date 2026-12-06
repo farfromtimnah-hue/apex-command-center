@@ -262,6 +262,14 @@
       var cap = plan === 'cleaning' ? 10 : (plan === 'construction' ? 5 : 0);
       if (cap && team > cap) { size.textContent = S.size(cap); size.hidden = false; }
       if (plan === 'cleaning') { document.getElementById('cycle').hidden = false; }
+      var sub = card.querySelector('[data-subscribe]');
+      if (sub) {
+        /* The Subscribe button carries the plan and the billing choice made on this page. */
+        sub.addEventListener('click', function () {
+          var yearly = document.getElementById('c-y');
+          sub.href = sub.getAttribute('href').split('?')[0] + '?plan=' + plan + '&cycle=' + (yearly && yearly.checked ? 'year' : 'month');
+        });
+      }
       card.classList.add('show');
     }
   }

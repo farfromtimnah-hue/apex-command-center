@@ -37799,6 +37799,25 @@ async function signupVerifyCode(env, row, code) {
 }
 
 // ---- Route: POST /api/signup/start ------------------------------------------
+// The three guided answers from the website: kind of work, team size, what takes most of the time.
+// Plain short strings, cleaned like public form text, 100 characters each, unknown keys dropped.
+// Returns a JSON string, or null when there is nothing to keep.
+function signupAnswersJson(v) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) { return null; }
+    var out = {}, any = false;
+    ["work", "team", "focus"].forEach(function(k) {
+        var t = apexCleanText(v[k], 100, false);
+        if (t) { out[k] = t; any = true; }
+    });
+    return any ? JSON.stringify(out) : null;
+}
+// Best effort and in its own statement: a database without the answers column must not break the sign up.
+async function signupSaveAnswers(env, id, answersJson) {
+    if (!answersJson) { return; }
+    try { await env.DB.prepare("UPDATE billing_signups SET answers = ? WHERE id = ?").bind(answersJson, id).run(); }
+    catch (e) { console.log("sign up answers not saved: " + (e && e.message)); }
+}
+
 async function signupStart(request, env, body) {
     var elapsed = typeof body.elapsed_ms === "number" ? body.elapsed_ms : null;
     var honey = body.website !== undefined && body.website !== null && String(body.website).trim() !== "";
@@ -37812,6 +37831,7 @@ async function signupStart(request, env, body) {
     var lang = body.language === "pt" || body.language === "en" ? body.language : null;
     var planKey = typeof body.plan_key === "string" && /^[a-z0-9_]{1,60}$/.test(body.plan_key) ? body.plan_key : null;
     var aRef = signupOptionalText(body.affiliate_ref, 100), aVia = signupOptionalText(body.affiliate_via, 60);
+    var answersJson = signupAnswersJson(body.answers);
     if (!business || !owner || !email || !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email) || !lang || !planKey || !aRef.ok || !aVia.ok) { return signupRefuse("invalid"); }
     var phone = signupNormalizePhone(body.country, body.phone);
     if (phone.refuse) { return phone.refuse; }
@@ -37834,6 +37854,7 @@ async function signupStart(request, env, body) {
             "claim_expires_at = ?, updated_at = ?" + (changed ? ", phone_verified_at = NULL, stytch_method_id = NULL, stytch_user_id = NULL, state = 'started', code_failures = 0" : "") +
             " WHERE id = ? AND state IN ('started', 'verified')"
         ).bind(business, owner, e164, email, lang, planKey, aRef.value, aVia.value, expires, nowIso, row.id).run();
+        await signupSaveAnswers(env, row.id, answersJson);
         row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(row.id).first();
     } else {
         token = passkeyNewToken();
@@ -37842,6 +37863,7 @@ async function signupStart(request, env, body) {
             "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, email, language, claim_token, claim_expires_at, " +
             "affiliate_ref, affiliate_via, created_at, updated_at) VALUES (?, 'signup', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(id, "su-" + crypto.randomUUID(), crypto.randomUUID(), lm, planKey, business, owner, e164, email, lang, await sha256Hex(token), expires, aRef.value, aVia.value, nowIso, nowIso).run();
+        await signupSaveAnswers(env, id, answersJson);
         row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(id).first();
     }
     // The ownership check does not run here: nothing it finds may change the answer
@@ -38078,6 +38100,45 @@ async function billingStampSource(env, row) {
     }
 }
 
+// The owner as the business's contact, the sector, and the guided answers as a note. Every step
+// fills only what is empty, can run twice without a duplicate, and never fails the sign up.
+async function billingStampContactAndSector(env, row) {
+    var pt = row.language === "pt";
+    var answers = null;
+    try { answers = row.answers ? JSON.parse(row.answers) : null; } catch (e0) { answers = null; }
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) { answers = null; }
+    try {
+        var cur = await env.DB.prepare("SELECT contacts, industry FROM clients WHERE id = ?").bind(row.client_id).first();
+        if (cur && row.owner_name && (cur.contacts === null || cur.contacts === undefined || String(cur.contacts).trim() === "" || String(cur.contacts).trim() === "[]")) {
+            var contactsJson = JSON.stringify([{ name: row.owner_name, role: pt ? "Proprietário" : "Owner", phone: row.phone_e164 || null, whatsapp: null, email: null }]);
+            await env.DB.prepare("UPDATE clients SET contacts = ? WHERE id = ? AND (contacts IS NULL OR TRIM(contacts) = '' OR TRIM(contacts) = '[]')").bind(contactsJson, row.client_id).run();
+        }
+        if (cur && (cur.industry === null || cur.industry === undefined || String(cur.industry).trim() === "")) {
+            var sector = answers && typeof answers.work === "string" && answers.work.trim() ? answers.work.trim().slice(0, 100) : null;
+            if (!sector && row.plan_key) {
+                var plan = await env.DB.prepare("SELECT trade FROM billing_plans WHERE plan_key = ? AND livemode = ?").bind(row.plan_key, row.livemode ? 1 : 0).first();
+                var trade = plan && plan.trade;
+                if (trade === "cleaning") { sector = pt ? "Limpeza" : "Cleaning"; }
+                else if (trade === "construction") { sector = pt ? "Construção" : "Construction"; }
+            }
+            if (sector) { await env.DB.prepare("UPDATE clients SET industry = ? WHERE id = ? AND (industry IS NULL OR TRIM(industry) = '')").bind(sector, row.client_id).run(); }
+        }
+    } catch (e1) { console.log("sign up contact and sector failed: " + (e1 && e1.message)); }
+    if (!answers) { return; }
+    try {
+        var lines = [pt ? "Veio do cadastro do site Apex." : "Came from the Apex website sign up."];
+        var labels = pt ? { work: "Tipo de serviço", team: "Tamanho da equipe", focus: "O que mais toma o tempo" }
+            : { work: "Kind of work", team: "Team size", focus: "What takes most of their time" };
+        ["work", "team", "focus"].forEach(function(k) { if (typeof answers[k] === "string" && answers[k].trim()) { lines.push(labels[k] + ": " + answers[k].trim().slice(0, 100)); } });
+        if (lines.length > 1) {
+            var had = await env.DB.prepare("SELECT id FROM client_notes WHERE client_id = ? AND created_by = 'Sign up' LIMIT 1").bind(row.client_id).first();
+            if (!had) {
+                await env.DB.prepare("INSERT INTO client_notes (id, client_id, content, created_by) VALUES (?, ?, ?, 'Sign up')").bind(crypto.randomUUID(), row.client_id, lines.join("\n")).run();
+            }
+        }
+    } catch (e2) { console.log("sign up note failed: " + (e2 && e2.message)); }
+}
+
 async function billingCreateAccount(env, row) {
     await env.DB.prepare(
         "INSERT OR IGNORE INTO clients (id, name, owners, phone, email, status, lead_stage, language, plan) VALUES (?, ?, ?, ?, ?, 'lead', 'Lead', ?, 'business_system')"
@@ -38085,6 +38146,7 @@ async function billingCreateAccount(env, row) {
     var c = await env.DB.prepare("SELECT id, plan FROM clients WHERE id = ?").bind(row.client_id).first();
     if (!c || c.plan !== "business_system") { throw new Error("the business row is missing or not a Business System business"); }
     await billingStampSource(env, row);
+    await billingStampContactAndSector(env, row);
     var sys = { display_name: "system" };
     await clientSetSwitchOff(env, row.client_id, "daily_log_enabled", sys);
     await clientSetSwitchOff(env, row.client_id, "goals_enabled", sys);

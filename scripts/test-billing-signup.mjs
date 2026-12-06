@@ -357,7 +357,7 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   check("fulfill: billing rows exist (stripe, account) from the sync", !!w.d.one("SELECT * FROM billing_stripe WHERE client_id = ?", sg.client_id) && w.d.one("SELECT status FROM billing_accounts WHERE client_id = ?", sg.client_id).status === "active");
   check("fulfill: never creates an invite, a terms acceptance or an outside contact", count(w, "SELECT COUNT(*) AS c FROM login_invites") === 0 && count(w, "SELECT COUNT(*) AS c FROM terms_acceptances") === 0 && w.calls.other.length === 0);
   check("fulfill: the old password login is retired for the new business (passkey only rule)", !!w.d.one("SELECT 1 AS x FROM login_legacy_cutover WHERE client_id = ?", sg.client_id));
-  check("fulfill: the chosen trade is not copied onto the business (no trade column is written)", c.industry === null);
+  check("fulfill: the sector is set from the plan's trade (cleaning gives Cleaning) and no trade column is written", c.industry === "Cleaning");
   const rep = await w.hook(Object.assign({}, ev));
   check("fulfill: the same event again is a no-op", rep.status === 200 && count(w, "SELECT COUNT(*) AS c FROM clients WHERE id = ?", sg.client_id) === 1);
 }

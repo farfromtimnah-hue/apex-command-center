@@ -16,7 +16,7 @@ function sub(o) {
     cancel_at: o.cancel_at || null, cancel_at_period_end: !!o.cap, metadata: o.metadata === undefined ? { signup_id: "sg_1" } : o.metadata,
     cancellation_details: o.reason ? { reason: o.reason } : null,
     payment_settings: o.noSave ? {} : { save_default_payment_method: "on_subscription" },
-    items: { data: [{ price: { id: o.price || "price_clean_m" }, current_period_end: o.cpe || NOW + 86400 * 30 }] }
+    items: { data: [{ price: { id: o.price || "price_clean_m", unit_amount: 9900, recurring: { interval: "month", interval_count: 1 } }, current_period_end: o.cpe || NOW + 86400 * 30 }] }
   };
 }
 function ev(type, obj, o) {

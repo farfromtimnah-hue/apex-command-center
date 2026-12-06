@@ -247,7 +247,8 @@
     fraud_warning: ["Fraud warning", "Alerta de fraude"], sync_mismatch: ["Sync mismatch", "Divergência de sincronização"],
     portal_failed: ["Payment page failed", "Página de pagamento falhou"], deletion_scheduled: ["Deletion: charges stopped", "Exclusão: cobranças paradas"],
     deletion_stop_failed: ["Deletion: could not stop charges", "Exclusão: não foi possível parar as cobranças"],
-    deletion_open_invoice: ["Deletion: open invoice", "Exclusão: fatura em aberto"]
+    deletion_open_invoice: ["Deletion: open invoice", "Exclusão: fatura em aberto"],
+    amount_unreadable: ["Monthly amount not read", "Valor mensal não lido"]
   };
   var STATUS = {
     active: ["Active", "Ativa"], trialing: ["Trial", "Em teste"], past_due: ["Payment problem", "Problema de pagamento"], unpaid: ["Payment problem", "Problema de pagamento"],

@@ -1478,6 +1478,7 @@ var CLIENT_SOURCE_TYPES = [
     "direct",           // Rafa/Alice already knew them, or they reached out
     "event",            // met at an event: Apex Club, a talk, a trade show
     "social",           // Instagram, LinkedIn, YouTube, an ad
+    "website",          // the public Apex website waitlist or sign up
     "other"             // fits nowhere above; detail explains
 ];
 
@@ -20497,9 +20498,11 @@ async function handleGetGmClientSeatUsage(clientId, request, env) {
         var daily = (await env.DB.prepare(
             "SELECT day, peak FROM login_seat_usage WHERE client_id = ? AND day > ? ORDER BY day DESC"
         ).bind(clientId, new Date(Date.now() - 180 * 24 * 3600 * 1000).toISOString().slice(0, 10)).all()).results || [];
+        var metaRow = await env.DB.prepare("SELECT source FROM login_business_meta WHERE client_id = ?").bind(clientId).first();
         return jsonOk({
             used: used, included: pol.included_seats, mode: pol.mode,
-            peak_ever: (peakRow && peakRow.m) || used, daily_peaks: daily
+            peak_ever: (peakRow && peakRow.m) || used, daily_peaks: daily,
+            source: metaRow && metaRow.source ? metaRow.source : null
         });
     } catch (e) {
         return jsonErr("Error fetching seat usage: " + e.message, 500);
@@ -36246,7 +36249,7 @@ async function billingAdminRoute(request, env, path, method) {
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
     "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
-    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice"];
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -36351,6 +36354,45 @@ async function billingFindClientForSub(env, sub, lm) {
     return null;
 }
 
+// What the person pays each month, read from the subscription itself: the first
+// item's price unit_amount (whole cents) and recurring interval. A monthly price
+// is used as is. A yearly price is divided by 12 and rounded to the nearest
+// cent. Anything else (no price, no amount, zero, weekly, daily, every 2
+// months...) returns null. Never a default and never a guess.
+function billingMonthlyCents(sub) {
+    var item = sub && sub.items && sub.items.data && sub.items.data[0];
+    var price = item && item.price;
+    if (!price || typeof price !== "object") { return null; }
+    var unit = price.unit_amount;
+    if (typeof unit !== "number" || !isFinite(unit) || Math.floor(unit) !== unit || unit <= 0 || unit > 100000000) { return null; }
+    var rec = price.recurring;
+    if (!rec || typeof rec !== "object") { return null; }
+    var count = rec.interval_count === undefined || rec.interval_count === null ? 1 : rec.interval_count;
+    if (count !== 1) { return null; }
+    if (rec.interval === "month") { return unit; }
+    if (rec.interval === "year") { return Math.round(unit / 12); }
+    return null;
+}
+// Sets clients.monthly_amount_cents from the subscription. Written only when the
+// column is empty or the subscription's price changed (a plan change). When the
+// amount cannot be read in one of those cases, the column is left as it is and
+// staff get an amount_unreadable alert.
+async function billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status) {
+    if (BILLING_STATUS_ALIVE.indexOf(status) === -1) { return; }
+    var cur = await env.DB.prepare("SELECT monthly_amount_cents AS m FROM clients WHERE id = ?").bind(clientId).first();
+    if (!cur) { return; }
+    var empty = cur.m === null || cur.m === undefined;
+    var changed = !!(existing && existing.price_id && priceId && existing.price_id !== priceId);
+    if (!empty && !changed) { return; }
+    var cents = billingMonthlyCents(sub);
+    if (cents === null) {
+        await billingAlert(env, "amount_unreadable", { subject_id: clientId, client_id: clientId, ref: sub.id + ":" + (priceId || "") });
+        return;
+    }
+    if (cur.m === cents) { return; }
+    await env.DB.prepare("UPDATE clients SET monthly_amount_cents = ? WHERE id = ?").bind(cents, clientId).run();
+}
+
 async function billingSync(env, subscriptionId, livemode) {
     var lm = livemode ? 1 : 0;
     var subId = String(subscriptionId || "");
@@ -36399,6 +36441,8 @@ async function billingSync(env, subscriptionId, livemode) {
         }
         throw e;
     }
+    try { await billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status); }
+    catch (eAmt) { console.log("billing: monthly amount not saved: " + (eAmt && eAmt.message)); }
     var periodEnd = billingIso(item && item.current_period_end);
     var out = { ok: true, client_id: clientId, status: status, subscription_id: sub.id };
     if (!acct || acct.source !== "apple") {
@@ -37140,12 +37184,35 @@ async function billingFulfill(env, sessionId) {
 // The business, its settings and its owner. Every step can run again safely.
 // It never creates an invite, never writes terms_acceptances, never calls
 // handlePostClients and never creates a Zoho contact.
+// Where a public sign up came from, written on the client row. A credited
+// affiliate (a real apex_partners referral link on the Business System side)
+// becomes source 'partner' with the partner id and no detail, like a partner
+// link lead. Anything else is 'website' with the detail 'public sign up' plus
+// the place it came from, when one was sent. A source that is already set (any
+// of the three columns) is never overwritten, so running this again is safe.
+async function billingStampSource(env, row) {
+    var ref = typeof row.affiliate_ref === "string" ? row.affiliate_ref.trim() : "";
+    var partner = ref ? await apexPartnerBySlug(env, ref) : null;
+    if (partner && apexPartnerPlanOf(partner) !== "business_system") { partner = null; }
+    var type = "website", detail = null, partnerId = null;
+    if (partner) { type = "partner"; partnerId = partner.id; }
+    else {
+        var via = typeof row.affiliate_via === "string" ? row.affiliate_via.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim() : "";
+        detail = ("public sign up" + (via ? " (" + via + ")" : "")).slice(0, 100);
+    }
+    await env.DB.prepare(
+        "UPDATE clients SET source_type = ?, source_detail = ?, referred_by_partner_id = ? " +
+        "WHERE id = ? AND source_type IS NULL AND source_detail IS NULL AND referred_by_partner_id IS NULL"
+    ).bind(type, detail, partnerId, row.client_id).run();
+}
+
 async function billingCreateAccount(env, row) {
     await env.DB.prepare(
         "INSERT OR IGNORE INTO clients (id, name, owners, phone, email, status, lead_stage, language, plan) VALUES (?, ?, ?, ?, ?, 'lead', 'Lead', ?, 'business_system')"
     ).bind(row.client_id, row.business_name, row.owner_name, row.phone_e164, row.email, row.language).run();
     var c = await env.DB.prepare("SELECT id, plan FROM clients WHERE id = ?").bind(row.client_id).first();
     if (!c || c.plan !== "business_system") { throw new Error("the business row is missing or not a Business System business"); }
+    await billingStampSource(env, row);
     var sys = { display_name: "system" };
     await clientSetSwitchOff(env, row.client_id, "daily_log_enabled", sys);
     await clientSetSwitchOff(env, row.client_id, "goals_enabled", sys);

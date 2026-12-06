@@ -109,7 +109,7 @@ globalThis.authenticate = async () => asUser;
 // ── The vocabulary ────────────────────────────────────────────────────────
 t("source types are a constrained set, not free text",
   CLIENT_SOURCE_TYPES,
-  ["partner", "referral_client", "direct", "event", "social", "other"]);
+  ["partner", "referral_client", "direct", "event", "social", "website", "other"]);
 
 // ── GET returns the source fields plus the RESOLVED partner name ──────────
 {

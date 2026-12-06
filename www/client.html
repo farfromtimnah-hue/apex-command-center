@@ -85,7 +85,7 @@
   <link rel="stylesheet" href="mobile.css">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="access-switch.js?v=1796590343"></script>
+  <script src="access-switch.js?v=1796592258"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
   <link rel="stylesheet" href="gm.css?v=1794885172">
@@ -5099,6 +5099,7 @@
       ]).then(function(results) {
         loginSecurity.logins = results[0];
         loginSecurity.seats = results[1];
+        loginSecurity.source = results[1] && results[1].source ? results[1].source : null;
         loginSecurity.reviews = (results[2].reviews || []).filter(function(r) { return r.client_id === CLIENT_ID; });
         var owner = (results[3].people || []).filter(function(p) { return p.role === "client"; })[0];
         loginSecurity.ownerPersonId = owner ? owner.id : null;
@@ -5151,8 +5152,8 @@
       html += '<div style="margin-bottom:16px;"><div style="font-weight:700;margin-bottom:8px;">' +
         '<span class="show-pt">Origem do negócio</span><span class="show-en">Business source</span></div>' +
         '<select id="sourceSel" onchange="saveSource()">' +
-          '<option value="apex_direct">' + t("Apex direto (consultoria)", "Apex direct (consulting)") + '</option>' +
-          '<option value="public_signup">' + t("Cadastro público", "Public signup") + '</option>' +
+          '<option value="apex_direct"' + (loginSecurity.source === "public_signup" ? "" : " selected") + '>' + t("Apex direto (consultoria)", "Apex direct (consulting)") + '</option>' +
+          '<option value="public_signup"' + (loginSecurity.source === "public_signup" ? " selected" : "") + '>' + t("Cadastro público", "Public signup") + '</option>' +
         '</select></div>';
       // Change F: old login per business.
       var logins = loginSecurity.logins;
@@ -8903,6 +8904,7 @@
       { value: "direct",          labelPt: "Direto",                labelEn: "Direct"           },
       { value: "event",           labelPt: "Evento",                labelEn: "Event"            },
       { value: "social",          labelPt: "Redes sociais",         labelEn: "Social media"     },
+      { value: "website",         labelPt: "Site do Apex",          labelEn: "Website"          },
       { value: "other",           labelPt: "Outro",                 labelEn: "Other"            }
     ];
 

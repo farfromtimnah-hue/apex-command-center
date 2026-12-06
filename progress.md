@@ -4581,3 +4581,5 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
 - Migrations to apply by hand before or after deploy: 2026-12-05_client_access_switch.sql, 2026-12-05_seller_costs_setting.sql, 2026-12-05_client_login_off.sql.
 - Suite after run B: 217 test files, only the two known failures (help-private, reminder-render). test-vault-readonly not run.
 - Report: ~/code-reports/apex-launch-fixes-run-b-2026-12-05.md
+- Run A fixes after run B: nav.js version stamped (`81adf19d`), Facebook deletion clears raw copies before removing the connection (`068daddd`), owner invite button off for Brazil while WhatsApp is off (`5fc8c9ad`), Apex template tap shows earlier Apex choices (`bb1a2909`).
+- Suite after the fixes: 219 test files, only the two known failures.

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e0d0b">
+<meta name="robots" content="noindex, nofollow">
+<title>Crie a sua conta no Apex</title>
+<meta name="description" content="Cadastre-se no Apex.">
+<link rel="alternate" hreflang="en" href="https://apex.resonateai.online/join/signup.html"><link rel="alternate" hreflang="pt-BR" href="https://apex.resonateai.online/join/pt/signup.html"><link rel="alternate" hreflang="x-default" href="https://apex.resonateai.online/join/signup.html">
+<link rel="icon" href="../img/mark.png">
+<script src="../boot.js?v=1796595375"></script>
+<link rel="stylesheet" href="../site.css?v=1796595375">
+</head>
+<body class="page-signup">
+<a class="skip" href="#main">Ir para o conteúdo</a>
+<header class="top"><div class="wrap"><a class="brand" href="index.html"><img class="wordmark" src="../img/apex-logo.png" alt="Apex" width="353" height="88"></a><nav aria-label="Principal"><a href="index.html#tools">Ferramentas</a><a href="faq.html">Perguntas</a><a href="start.html" class="btn small">Encontre o seu Apex</a></nav><span class="langs" role="group" aria-label="Idioma"><a href="../signup.html?lang=en" hreflang="en" lang="en">English</a><a href="signup.html?lang=pt" hreflang="pt-BR" lang="pt-BR" aria-current="true">Português</a></span></div></header>
+<main id="main">
+
+<section class="startpage signup" id="signup" data-api="https://apex-api.farfromtimnah.workers.dev/api/signup/" data-app="https://apex.resonateai.online/" data-country="1" data-plans='{"cleaning":{"title":"Apex para limpeza","month":"$99 por mês","year":"$999 por ano"},"construction":{"title":"Apex para construção e reformas","month":"$249 por mês"}}'>
+  <div class="wrap">
+    <p class="eyebrow">Cadastro</p>
+    <h1 class="start-h">Crie a sua conta no Apex.</h1>
+    <noscript><p class="lead">O cadastro precisa de JavaScript. Ative e recarregue esta página.</p></noscript>
+
+    <p class="status" id="su-load">Um momento...</p>
+
+    <div class="su-step" id="su-closed" hidden>
+      <p class="lead">O cadastro ainda não está aberto. Volte em breve.</p>
+      <p class="actions"><a class="more" href="index.html">Voltar para o início</a>
+      <button class="more linkbtn" type="button" id="su-rec-open">Já pagou? Receba o seu link de configuração</button></p>
+    </div>
+
+    <div class="su-step" id="su-nopick" hidden>
+      <p class="lead">Escolha primeiro o seu plano. Três perguntas rápidas mostram o que combina com você.</p>
+      <p class="actions"><a class="btn" href="start.html">Ver o meu preço</a></p>
+    </div>
+
+    <form class="su-step" id="su-details" hidden novalidate>
+      <p class="su-plan"><span id="su-plan-text"></span></p>
+      <div class="fields">
+        <p class="fld"><label for="f-name">Seu nome</label><input id="f-name" type="text" autocomplete="name"  maxlength="200"><span class="err" id="e-name" role="alert"></span></p>
+        <p class="fld"><label for="f-phone">O seu celular</label><span class="phone-row"><select id="f-country" aria-label="País"><option value="1">EUA ou Canadá (+1)</option><option value="55">Brasil (+55)</option></select><input id="f-phone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="40"></span><span class="err" id="e-phone" role="alert"></span></p>
+        <p class="su-hint">Enviamos uma mensagem de texto com um código para confirmar que o número é seu.</p>
+        <p class="fld"><label for="f-biz">Nome do seu negócio</label><input id="f-biz" type="text" autocomplete="organization"  maxlength="200"><span class="err" id="e-biz" role="alert"></span></p>
+        <p class="trap" aria-hidden="true"><label for="f-web">Deixe vazio</label><input id="f-web" type="text" tabindex="-1" autocomplete="off"></p>
+      </div>
+      <p class="status err-all" id="e-all" role="alert"></p>
+      <p class="actions"><button class="btn" type="submit" id="su-send">Enviar o código</button></p>
+      <p class="su-small"><button class="more linkbtn" type="button" id="su-rec-open2" data-rec>Já pagou? Receba o seu link de configuração</button></p>
+    </form>
+
+    <form class="su-step" id="su-code" hidden novalidate>
+      <h2 class="su-h" tabindex="-1" data-focus>Digite o seu código.</h2>
+      <p class="lead" id="su-code-text"></p>
+      <div class="fields">
+        <p class="fld"><label for="f-code">Código</label><input id="f-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12"><span class="err" id="e-code" role="alert"></span></p>
+      </div>
+      <p class="actions"><button class="btn" type="submit" id="su-verify">Confirmar</button>
+      <button class="more linkbtn" type="button" id="su-resend">Enviar um novo código</button>
+      <button class="more linkbtn" type="button" id="su-change">Trocar o meu número</button></p>
+    </form>
+
+    <form class="su-step" id="su-agree" hidden novalidate>
+      <h2 class="su-h" tabindex="-1" data-focus>Último passo antes do pagamento.</h2>
+      <p class="lead">Leia e aceite os termos. Depois você vai para o Stripe para pagar.</p>
+      <div class="su-terms" id="su-terms" tabindex="0"></div>
+      <p class="su-links" id="su-links"></p>
+      <p class="su-check"><input id="f-agree" type="checkbox"><label for="f-agree">Li e concordo.</label></p>
+      <p class="err" id="e-agree" role="alert"></p>
+      <p class="actions"><button class="btn" type="submit" id="su-pay">Ir para o pagamento</button></p>
+    </form>
+
+    <div class="su-step" id="su-finishing" hidden>
+      <h2 class="su-h" tabindex="-1" data-focus>Preparando a sua conta...</h2>
+      <p class="lead" id="su-fin-lead">O seu pagamento foi aprovado. Isso leva um momento. Mantenha esta página aberta.</p>
+      <p class="status err-all" id="e-fin" role="alert"></p>
+      <p class="actions"><button class="btn" type="button" id="su-fin-retry" hidden>Tentar de novo</button>
+      <button class="more linkbtn" type="button" id="su-rec-open3" data-rec>Já pagou? Receba o seu link de configuração</button></p>
+    </div>
+
+    <div class="su-step done" id="su-done" hidden>
+      <p class="eyebrow">Você entrou</p>
+      <h2 class="start-h su-h" tabindex="-1" data-focus>A sua conta está pronta.</h2>
+      <p class="lead">O seu pagamento foi aprovado. Entre com um código por mensagem de texto ou com uma passkey.</p>
+      <p class="actions"><a class="btn" id="su-signin" href="https://apex.resonateai.online/">Entrar</a></p>
+      <p class="su-small" id="su-invite-wrap" hidden><a class="more" id="su-invite" href="#">Primeira vez? Configure a sua passkey</a></p>
+    </div>
+
+    <form class="su-step" id="su-rec1" hidden novalidate>
+      <h2 class="su-h" tabindex="-1" data-focus>Receba o seu link de configuração.</h2>
+      <p class="lead" id="su-rec-paid" hidden><strong>O seu pagamento foi aprovado.</strong> A sua conta está quase pronta. Esta página abriu em uma nova janela, então precisamos confirmar o seu número de celular mais uma vez.</p>
+      <p class="lead">Digite o celular com que você se cadastrou. Enviamos um código.</p>
+      <div class="fields"><p class="fld"><label for="r-phone">O seu celular</label><span class="phone-row"><select id="r-country" aria-label="País"><option value="1">EUA ou Canadá (+1)</option><option value="55">Brasil (+55)</option></select><input id="r-phone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="40"></span><span class="err" id="e-rec1" role="alert"></span></p></div>
+      <p class="actions"><button class="btn" type="submit" id="su-rec-send">Enviar o código</button>
+      <button class="more linkbtn" type="button" id="su-rec-back">Voltar</button></p>
+    </form>
+
+    <form class="su-step" id="su-rec2" hidden novalidate>
+      <h2 class="su-h" tabindex="-1" data-focus>Digite o seu código.</h2>
+      <div class="fields">
+        <p class="fld"><label for="r-code">Código</label><input id="r-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12"><span class="err" id="e-rec2" role="alert"></span></p>
+      </div>
+      <p class="actions"><button class="btn" type="submit" id="su-rec-verify">Confirmar</button></p>
+    </form>
+  </div>
+</section>
+<script src="../signup.js?v=1796595375"></script>
+
+</main>
+<footer><div class="wrap">
+  <div class="brand"><img class="wordmark" src="../img/apex-logo.png" alt="Apex" width="353" height="88"></div>
+  <p>Um aplicativo de iPhone para pequenos negócios de serviços.</p><p class="links"><a href="index.html">Início</a><a href="start.html">Encontre o seu Apex</a><a href="faq.html">Perguntas</a></p>
+  <p class="foot-lang">Idioma: <span class="langs foot" role="group" aria-label="Idioma"><a href="../signup.html?lang=en" hreflang="en" lang="en">English</a><a href="signup.html?lang=pt" hreflang="pt-BR" lang="pt-BR" aria-current="true">Português</a></span></p>
+  <p>As telas mostradas usam uma empresa de telhados inventada, a Marlow Roofing, e clientes inventados. As telas estão em inglês.</p>
+</div></footer>
+<script src="../site.js?v=1796595375"></script>
+</body>
+</html>

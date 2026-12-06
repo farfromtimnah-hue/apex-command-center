@@ -28083,8 +28083,13 @@ async function handlePostApexReferralLead(slug, request, env) {
         var ip = request.headers.get("CF-Connecting-IP") || "";
 
         // Same rate-limit shape as the gm referral form, against its OWN
-        // ledger table: 10/hour per link, 20/hour per IP, counted BEFORE the
-        // body is read so invalid payloads cannot bypass the counter.
+        // ledger table: 10/hour per link (60/hour for the public website, which
+        // sends every visitor through one link), 20/hour per address (an IPv6
+        // address counts by its first 64 bits), counted BEFORE anything is saved.
+        var body = {};
+        try { body = await request.json(); } catch (e2) { body = {}; }
+        ip = typeof ipRateKey === "function" ? ipRateKey(ip) : ip;
+        var slugLimit = body && body.origem === "website" ? 60 : 10;
         await env.DB.prepare(
             "DELETE FROM apex_referral_hits WHERE created_at < datetime('now', '-2 days')"
         ).run();
@@ -28094,15 +28099,12 @@ async function handlePostApexReferralLead(slug, request, env) {
         var ipHits = ip ? await env.DB.prepare(
             "SELECT COUNT(*) AS c FROM apex_referral_hits WHERE ip = ? AND created_at > datetime('now', '-1 hour')"
         ).bind(ip).first() : { c: 0 };
-        if ((slugHits && slugHits.c >= 10) || (ipHits && ipHits.c >= 20)) {
+        if ((slugHits && slugHits.c >= slugLimit) || (ipHits && ipHits.c >= 20)) {
             return jsonErr("Muitas tentativas. Tente novamente mais tarde.", 429);
         }
         await env.DB.prepare(
             "INSERT INTO apex_referral_hits (id, slug, ip) VALUES (?, ?, ?)"
         ).bind(crypto.randomUUID(), slug, ip || null).run();
-
-        var body = {};
-        try { body = await request.json(); } catch (e2) { body = {}; }
 
         // Honeypot + impossibly-fast submit get a FAKE success, so bots do not
         // learn to adapt. Identical to the gm form's treatment.
@@ -34664,6 +34666,20 @@ var PUBLIC_READ_HITS = {};
 var PUBLIC_READ_HITS_SWEPT = 0;
 
 // true when this request is over the limit. Writes nothing anywhere.
+// An IPv6 address is keyed by its first 64 bits (a whole home or office gets one /64), an IPv4 address by itself.
+function ipRateKey(ip) {
+    var t = String(ip || "").trim().toLowerCase();
+    if (t.indexOf(":") === -1) { return t; }
+    var v4 = t.match(/^(?:::ffff:)(\d+\.\d+\.\d+\.\d+)$/);
+    if (v4) { return v4[1]; }
+    var halves = t.split("::");
+    var head = halves[0] ? halves[0].split(":") : [];
+    var tail = halves.length > 1 && halves[1] ? halves[1].split(":") : [];
+    var groups = head.slice();
+    if (halves.length > 1) { while (groups.length + tail.length < 8) { groups.push("0"); } groups = groups.concat(tail); }
+    while (groups.length < 4) { groups.push("0"); }
+    return groups.slice(0, 4).map(function(g) { return g.replace(/^0+(?=.)/, ""); }).join(":") + "::/64";
+}
 function publicReadRateLimited(request, bucket, key, perIp, perKey) {
     var now = Date.now();
     var windowMs = 600000;
@@ -34681,7 +34697,8 @@ function publicReadRateLimited(request, bucket, key, perIp, perKey) {
         h.n++;
         return false;
     }
-    var ip = request.headers.get("CF-Connecting-IP") || "";
+    var rawIp = request.headers.get("CF-Connecting-IP") || "";
+    var ip = typeof ipRateKey === "function" ? ipRateKey(rawIp) : rawIp;
     var ipOver  = ip ? over(bucket + "|ip|" + ip, perIp) : false;
     var keyOver = key ? over(bucket + "|k|" + String(key).slice(0, 80), perKey) : false;
     return ipOver || keyOver;
@@ -36054,11 +36071,18 @@ var BILLING_STRIPE_VERSION = STRIPE_V2_VERSION;
 var BILLING_TRADES = ["cleaning", "construction"];
 var BILLING_INTERVALS = ["month", "year"];
 
+// The settings are read from the database at most once a minute per Worker instance (every public sign up route and the
+// Apple route read them). Settings are changed by hand, so a minute of delay is fine. A failed read is never kept.
+var BILLING_SETTINGS_CACHE = { db: null, at: 0, val: null };
+function billingSettingsReset() { BILLING_SETTINGS_CACHE = { db: null, at: 0, val: null }; }
 async function billingSettings(env) {
+    var c = BILLING_SETTINGS_CACHE;
+    if (c.val && c.db === env.DB && Date.now() - c.at < 60000) { return Object.assign({}, c.val); }
     var out = {};
     try {
         var rows = (await env.DB.prepare("SELECT key, value FROM billing_settings").all()).results || [];
         rows.forEach(function(r) { out[String(r.key)] = r.value === null || r.value === undefined ? "" : String(r.value).trim(); });
+        BILLING_SETTINGS_CACHE = { db: env.DB, at: Date.now(), val: Object.assign({}, out) };
     } catch (e) {
         console.log("billing settings read failed");
     }
@@ -36231,6 +36255,8 @@ async function signupRoute(request, env, path, method) {
         key = typed.e164 ? await sha256Hex(typed.e164) : null;
     } else { key = await signupTokenHash(body.token); }
     if (key && publicReadRateLimited(request, "signup", key, 0, 8)) { return signupTooMany(); }
+    // Checkout (and its ownership scan) is the costliest call: 3 per token in 10 minutes.
+    if (key && path === "/api/signup/checkout" && publicReadRateLimited(request, "signup-checkout", key, 0, 3)) { return signupTooMany(); }
     return fn(request, env, body);
 }
 
@@ -36609,6 +36635,7 @@ async function handlePostAppleTransaction(request, env, pinned) {
 // The signature is the only key. Limited per address ONLY after a signature check fails, so a
 // burst of real notices from Apple's servers is never refused. `pinned` is for tests only.
 async function handlePostAppleNotifications(request, env, pinned) {
+    // appleSettings reads the cached billing settings (one database read a minute at most), so a stranger's request costs none.
     var settings = await appleSettings(env);
     if (!settings.bundleId) { return signupRefuse("not_ready", 409); }
     var badSignature = function() {
@@ -37127,21 +37154,30 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var chId = typeof obj.id === "string" ? obj.id.slice(0, 100) : null;
         var invId = typeof obj.invoice === "string" ? obj.invoice.slice(0, 100) : null;
         var prior = await env.DB.prepare(
-            "SELECT stripe_invoice_id, rate_mode, rate_value, rate_months, commission_cents FROM affiliate_events " +
+            "SELECT stripe_invoice_id, amount_cents, rate_mode, rate_value, rate_months, commission_cents FROM affiliate_events " +
             "WHERE client_id = ? AND kind = 'paid' AND (stripe_invoice_id = ? OR stripe_charge_id = ?) ORDER BY rowid LIMIT 1"
         ).bind(clientId, invId, chId).first();
         var useInv = (prior && prior.stripe_invoice_id) || invId;
-        var already = await env.DB.prepare(
-            "SELECT 1 AS x FROM affiliate_events WHERE client_id = ? AND kind = 'refunded' AND (stripe_invoice_id = ? OR stripe_charge_id = ?) LIMIT 1"
+        var reversedRow = await env.DB.prepare(
+            "SELECT COALESCE(SUM(commission_cents), 0) AS s, COUNT(*) AS n FROM affiliate_events WHERE client_id = ? AND kind = 'refunded' AND (stripe_invoice_id = ? OR stripe_charge_id = ?)"
         ).bind(clientId, useInv, chId).first();
-        if (already) { return; }
         var earned = prior && typeof prior.commission_cents === "number" ? prior.commission_cents : null;
         var refunded = typeof obj.amount_refunded === "number" && Number.isInteger(obj.amount_refunded) ? obj.amount_refunded : null;
+        var paidAmount = prior && typeof prior.amount_cents === "number" && prior.amount_cents > 0 ? prior.amount_cents : null;
+        // A partial refund takes back the same share of the commission (the refunded amount is the total so far, so what was
+        // already taken back is subtracted). A full refund, or an amount that cannot be compared, takes back all of it.
+        var reverseTotal = null;
+        if (earned !== null) {
+            reverseTotal = (refunded !== null && paidAmount !== null && refunded < paidAmount) ? Math.round(earned * refunded / paidAmount) : earned;
+        }
+        var already = reversedRow ? 0 - Number(reversedRow.s || 0) : 0;
+        var delta = reverseTotal === null ? null : reverseTotal - already;
+        if (delta !== null && delta <= 0 && reversedRow && reversedRow.n > 0) { return; }
         await env.DB.prepare(
             "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, useInv, chId, refunded, cur,
             prior ? prior.rate_mode : null, prior ? prior.rate_value : null, prior ? prior.rate_months : null,
-            earned === null ? null : (earned === 0 ? 0 : 0 - earned), lm ? 1 : 0, when, event.id).run();
+            delta === null ? null : (delta === 0 ? 0 : 0 - delta), lm ? 1 : 0, when, event.id).run();
         return;
     }
     if (type === "charge.dispute.created" || type === "charge.dispute.closed") {
@@ -37240,14 +37276,27 @@ async function handleGetAffiliatePartners(request, env) {
             "SELECT id, name, status, referral_slug FROM apex_partners WHERE plan = 'business_system' AND referral_slug IS NOT NULL AND referral_slug != '' ORDER BY name"
         ).all()).results || []).map(function(p) { return Object.assign({ commission_mode: null, commission_value: null, commission_months: null }, p); });
     }
-    var businesses = (await env.DB.prepare(
+    // Businesses come a page at a time (limit 1 to 200, default 100; cursor is the offset the last answer gave).
+    var url = new URL(request.url);
+    var pageLimit = parseInt(url.searchParams.get("limit") || "", 10);
+    if (!(pageLimit >= 1 && pageLimit <= 200)) { pageLimit = 100; }
+    var pageStart = parseInt(url.searchParams.get("cursor") || "", 10);
+    if (!(pageStart >= 0 && pageStart <= 1000000)) { pageStart = 0; }
+    var businessRows = (await env.DB.prepare(
         "SELECT c.id, c.name, c.status, c.referred_by_partner_id AS partner_id FROM clients c JOIN apex_partners p ON p.id = c.referred_by_partner_id " +
-        "WHERE p.plan = 'business_system' AND c.plan = 'business_system' ORDER BY c.name LIMIT 5000"
-    ).all()).results || [];
+        "WHERE p.plan = 'business_system' AND c.plan = 'business_system' ORDER BY c.name, c.id LIMIT ? OFFSET ?"
+    ).bind(pageLimit + 1, pageStart).all()).results || [];
+    var nextCursor = businessRows.length > pageLimit ? String(pageStart + pageLimit) : null;
+    var businesses = businessRows.slice(0, pageLimit);
     var events = [];
     if (ready) {
         try {
-            events = (await env.DB.prepare("SELECT partner_id, client_id, occurred_at, commission_cents FROM affiliate_events ORDER BY occurred_at LIMIT 50000").all()).results || [];
+            // The sums are made by the database, one row per partner, business and hour (hours keep the Eastern month edge exact),
+            // so the answer never grows with the number of events.
+            events = (await env.DB.prepare(
+                "SELECT partner_id, client_id, MIN(occurred_at) AS occurred_at, SUM(commission_cents) AS commission_cents FROM affiliate_events " +
+                "GROUP BY partner_id, client_id, substr(occurred_at, 1, 13) ORDER BY MIN(occurred_at) LIMIT 5000"
+            ).all()).results || [];
         } catch (e2) {
             if (!affiliateMissingTable(e2)) { throw e2; }
             ready = false;
@@ -37278,7 +37327,7 @@ async function handleGetAffiliatePartners(request, env) {
             })
         };
     });
-    return jsonOk({ partners: out, defaults: await affiliateDefaultsRead(env), enabled: await affiliateEnabled(env), commission_ready: ready });
+    return jsonOk({ partners: out, defaults: await affiliateDefaultsRead(env), enabled: await affiliateEnabled(env), commission_ready: ready, next_cursor: nextCursor });
 }
 
 async function handlePutAffiliateCommission(request, env, id) {
@@ -37513,6 +37562,10 @@ async function billingDailySync(env, tickAt) {
 }
 
 // What the 5 minute tick does for billing. Each part on its own, never throws.
+// Sign ups that never got past the first step leave nothing behind: a 'started' row older than 2 days is deleted (nothing else points at one).
+async function signupStartedCleanup(env) {
+    await env.DB.prepare("DELETE FROM billing_signups WHERE state = 'started' AND created_at < ?").bind(new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString()).run();
+}
 async function billingTick(env, tickAt) {
     var parts = [
         function() { return billingAlertRetry(env); },
@@ -37520,6 +37573,7 @@ async function billingTick(env, tickAt) {
         function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
         function() { return billingDailySync(env, tickAt); },
         function() { return billingCancelIntentSweep(env); },
+        function() { return signupStartedCleanup(env); },
         function() { return billingAccessTick(env); },
         function() { return appleDailyCompare(env, tickAt); }
     ];
@@ -37557,6 +37611,15 @@ async function handleGetBillingAlerts(request, env) {
 var SIGNUP_TOO_FAST_MS = 3000;
 var SIGNUP_TOKEN_MS = 24 * 3600 * 1000;
 var SIGNUP_CODES_PER_PHONE_DAY = 3;
+// The monthly allowance of sign up texts. Read from billing_settings.signup_sms_monthly_cap (never inserted by a script);
+// without a valid value this placeholder applies. NOT DECIDED by Nicole.
+var SIGNUP_SMS_MONTHLY_DEFAULT = 200;
+function signupSmsMonthlyCap(settings) {
+    var n = Number(settings && settings.signup_sms_monthly_cap);
+    return Number.isInteger(n) && n >= 1 ? n : SIGNUP_SMS_MONTHLY_DEFAULT;
+}
+// A ceiling on sign up rows created in 24 hours, so a stranger cannot fill the table before any text limit applies.
+var SIGNUP_ROWS_PER_DAY_MAX = 300;
 var SIGNUP_INVITES_PER_DAY = 3;
 var SIGNUP_FULFILL_MAX_ATTEMPTS = 10;
 var SIGNUP_CLAIM_STALE_MS = 2 * 60 * 1000;
@@ -37662,7 +37725,21 @@ function signupStoredPhoneMatches(raw, variants) {
 // Does this phone already belong to an account? own = the sign up's own client
 // and person (its own work never counts). Returns null, or
 // { kind: 'account' | 'lead', client_id, name, consulting_off }.
+// A "no match" answer is remembered for 20 seconds (the scan below reads up to 5000 rows). A match is never cached,
+// and fulfill (own.noCache) always looks again.
+var SIGNUP_MATCH_CACHE = {};
 async function signupOwnerMatch(env, e164, own) {
+    own = own || {};
+    var cacheKey = e164 + "|" + (own.clientId || "");
+    var hit = SIGNUP_MATCH_CACHE[cacheKey];
+    if (!own.noCache && hit && Date.now() - hit < 20000) { return null; }
+    var found = await signupOwnerMatchScan(env, e164, own);
+    if (found === null) { SIGNUP_MATCH_CACHE[cacheKey] = Date.now(); } else { delete SIGNUP_MATCH_CACHE[cacheKey]; }
+    var keys = Object.keys(SIGNUP_MATCH_CACHE);
+    if (keys.length > 200) { SIGNUP_MATCH_CACHE = {}; }
+    return found;
+}
+async function signupOwnerMatchScan(env, e164, own) {
     own = own || {};
     var variants = signupPhoneVariants(e164);
     var holderStmt = env.DB.prepare(
@@ -37741,28 +37818,28 @@ async function signupSendCode(env, request, row) {
     var now = passkeyNow().getTime();
     var dayAgo = passkeyIso(now - 24 * 3600 * 1000);
     var since = row.created_at && row.created_at > dayAgo ? row.created_at : dayAgo;
-    var mine = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE person_id = ? AND created_at >= ?").bind(row.person_id, since).first();
-    if (mine && mine.c >= PASSKEY_SENDS_PER_INVITE) { return signupTooMany(); }
     if (row.last_send_at && (now - Date.parse(row.last_send_at)) < PASSKEY_SEND_COOLDOWN_S * 1000) { return signupTooMany(); }
     var phoneHash = await sha256Hex(e164);
-    var byPhone = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE phone_hash = ? AND created_at > ?").bind(phoneHash, dayAgo).first();
-    if (byPhone && byPhone.c >= SIGNUP_CODES_PER_PHONE_DAY) { return signupTooMany(); }
-    var all = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE channel IN ('signup_sms', 'signup_whatsapp') AND created_at > ?").bind(dayAgo).first();
-    if (all && all.c >= cap) { return signupTooMany(); }
-    var ip = request.headers.get("CF-Connecting-IP") || "";
-    if (ip) {
-        var byIp = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE ip = ? AND created_at > ?").bind(ip, dayAgo).first();
-        if (byIp && byIp.c >= PASSKEY_SENDS_PER_IP) { return signupTooMany(); }
-    }
-    if (channel === "sms" && await sendCounterMonthlyBlocked(env, "passkey_sms", passkeySmsMonthlyCap(env))) { return signupTooMany(); }
+    var ip = ipRateKey(request.headers.get("CF-Connecting-IP") || "");
     await env.DB.prepare("DELETE FROM login_code_sends WHERE created_at < ?").bind(passkeyIso(now - 3 * 24 * 3600 * 1000)).run();
-    await env.DB.prepare("INSERT INTO login_code_sends (id, created_at, person_id, ip, channel, phone_hash) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), passkeyIso(now), row.person_id, ip || null, sendChannel, phoneHash).run();
+    // Every limit is decided by the database in the same statement that writes the row, so parallel requests cannot pass together.
+    var ins = await env.DB.prepare(
+        "INSERT INTO login_code_sends (id, created_at, person_id, ip, channel, phone_hash) SELECT ?, ?, ?, ?, ?, ? WHERE " +
+        "(SELECT COUNT(*) FROM login_code_sends WHERE person_id = ? AND created_at >= ?) < ? AND " +
+        "(SELECT COUNT(*) FROM login_code_sends WHERE phone_hash = ? AND created_at > ?) < ? AND " +
+        "(SELECT COUNT(*) FROM login_code_sends WHERE channel IN ('signup_sms', 'signup_whatsapp') AND created_at > ?) < ? AND " +
+        "(? = '' OR (SELECT COUNT(*) FROM login_code_sends WHERE ip = ? AND created_at > ?) < ?)"
+    ).bind(crypto.randomUUID(), passkeyIso(now), row.person_id, ip || null, sendChannel, phoneHash,
+        row.person_id, since, PASSKEY_SENDS_PER_INVITE, phoneHash, dayAgo, SIGNUP_CODES_PER_PHONE_DAY, dayAgo, cap, ip, ip, dayAgo, PASSKEY_SENDS_PER_IP).run();
+    if (!ins || !ins.meta || ins.meta.changes !== 1) { return signupTooMany(); }
     await env.DB.prepare("UPDATE billing_signups SET code_sends = code_sends + 1, last_send_at = ?, updated_at = ? WHERE id = ?")
         .bind(passkeyIso(now), passkeyIso(now), row.id).run();
     if (channel === "sms") {
-        var monthly = await sendCounterIncrement(env, "passkey_sms", sendCounterMonthKey());
-        await sendCounterMaybeAlert(env, "passkey_sms", sendCounterMonthKey(), monthly, passkeySmsMonthlyCap(env), "passkey login SMS");
+        // Sign up texts have their own monthly counter, apart from the sign in texts of every business.
+        var monthlyCap = signupSmsMonthlyCap(s);
+        var monthly = await sendCounterIncrement(env, "signup_sms", sendCounterMonthKey());
+        await sendCounterMaybeAlert(env, "signup_sms", sendCounterMonthKey(), monthly, monthlyCap, "sign up SMS");
+        if (monthly > monthlyCap) { return signupTooMany(); }
     }
     var r = channel === "whatsapp"
         ? await stytchCall(env, "/v1/otps/whatsapp/login_or_create", { phone_number: e164, expiration_minutes: PASSKEY_CODE_MINUTES, locale: "pt-br" })
@@ -37775,7 +37852,7 @@ async function signupSendCode(env, request, row) {
         console.log("signup send-code: Stytch user mismatch for " + passkeyMaskPhone(e164));
         return signupCouldNotSave("send_failed");
     }
-    await env.DB.prepare("UPDATE billing_signups SET stytch_method_id = ?, stytch_user_id = ?, updated_at = ? WHERE id = ?")
+    await env.DB.prepare("UPDATE billing_signups SET stytch_method_id = ?, stytch_user_id = ?, code_failures = 0, updated_at = ? WHERE id = ?")
         .bind(String(r.data.phone_id), String(r.data.user_id), passkeyIso(now), row.id).run();
     return null;
 }
@@ -37860,6 +37937,22 @@ async function signupStart(request, env, body) {
         row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(row.id).first();
     } else {
         token = passkeyNewToken();
+        // One open 'started' row per phone: a second start for the same phone reuses it (and gets a new token) instead of adding a row.
+        var reuse = await env.DB.prepare(
+            "SELECT id FROM billing_signups WHERE kind = 'signup' AND livemode = ? AND phone_e164 = ? AND state = 'started' AND claim_expires_at > ? ORDER BY created_at DESC LIMIT 1"
+        ).bind(lm, e164, nowIso).first();
+        if (reuse) {
+            await env.DB.prepare(
+                "UPDATE billing_signups SET business_name = ?, owner_name = ?, email = ?, language = ?, plan_key = ?, affiliate_ref = ?, affiliate_via = ?, claim_token = ?, claim_expires_at = ?, updated_at = ? WHERE id = ? AND state = 'started'"
+            ).bind(business, owner, email, lang, planKey, aRef.value, aVia.value, await sha256Hex(token), expires, nowIso, reuse.id).run();
+            await signupSaveAnswers(env, reuse.id, answersJson);
+            row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(reuse.id).first();
+            var refusedReuse = await signupSendCode(env, request, row);
+            if (refusedReuse) { return refusedReuse; }
+            return jsonOk(signupSendAnswer(token, e164));
+        }
+        var dayRows = await env.DB.prepare("SELECT COUNT(*) AS c FROM billing_signups WHERE created_at > ?").bind(new Date(Date.now() - 24 * 3600 * 1000).toISOString()).first();
+        if (dayRows && dayRows.c >= SIGNUP_ROWS_PER_DAY_MAX) { return signupTooMany(); }
         var id = crypto.randomUUID();
         await env.DB.prepare(
             "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, email, language, claim_token, claim_expires_at, " +
@@ -37887,8 +37980,9 @@ async function signupVerify(request, env, body) {
     var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id });
     if (match) { await signupMatchAlert(env, match, row); }
     if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
-    await env.DB.prepare("UPDATE billing_signups SET phone_verified_at = ?, state = 'verified', updated_at = ? WHERE id = ? AND state IN ('started', 'verified')")
-        .bind(new Date().toISOString(), new Date().toISOString(), row.id).run();
+    var fin = await env.DB.prepare("UPDATE billing_signups SET phone_verified_at = ?, state = 'verified', updated_at = ? WHERE id = ? AND state IN ('started', 'verified') AND phone_e164 = ? AND stytch_method_id = ?")
+        .bind(new Date().toISOString(), new Date().toISOString(), row.id, row.phone_e164, row.stytch_method_id).run();
+    if (!fin || !fin.meta || fin.meta.changes !== 1) { return signupRefuse("session_unknown"); }
     return jsonOk({ verified: true });
 }
 
@@ -37989,7 +38083,7 @@ async function signupCheckout(request, env, body) {
     if (typeof body.terms_version !== "string" || body.terms_version !== s.terms_version) { return signupRefuse("terms_changed"); }
     var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
     if (!plan) { return signupRefuse("plan_unknown"); }
-    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id });
+    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
     if (match) { await signupMatchAlert(env, match, row); }
     if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
     var agreement = {
@@ -38042,7 +38136,7 @@ async function billingFulfill(env, sessionId) {
     }
     try {
         if (row.kind === "signup") {
-            var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id });
+            var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
             if (match && match.kind === "account") {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'failed', last_error = 'phone_in_use', updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
                 await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });

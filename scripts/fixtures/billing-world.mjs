@@ -19,6 +19,10 @@ export async function newBilling(opts) {
     PASSKEY_LOGIN_ENABLED: "1", STYTCH_PROJECT_ID: "project-test-x", STYTCH_SECRET: "secret-x", STYTCH_ENV: "test"
   }, opts.env || {}) });
   const d = w.d;
+  // The Worker keeps the billing settings for a minute; a test that changes them by SQL must not wait for that.
+  const resetSettings = function () { if (w.W && typeof w.W.billingSettingsReset === "function") { w.W.billingSettingsReset(); } };
+  const rawX = d.x;
+  d.x = function (sql) { const r = rawX.apply(d, arguments); if (/billing_settings/i.test(String(sql))) { resetSettings(); } return r; };
   const calls = { stripe: [], stytch: [], push: [], other: [], apple: [] };
   const fake = { stripe: null, stytch: null, apple: null };
   w.calls = calls; w.fake = fake;

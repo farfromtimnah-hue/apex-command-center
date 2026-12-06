@@ -72,6 +72,7 @@ eval(slice(worker, "function gmReferralSlugValid(slug)", "async function gmPartn
   "\n; globalThis.gmReferralSlugValid = gmReferralSlugValid;");
 eval(slice(worker, "function gmReferralSlug()", "async function handleGetGmPartners(") +
   "\n; globalThis.gmReferralSlug = gmReferralSlug;");
+eval(slice(worker, "function ipRateKey(ip)", "function publicReadRateLimited(") + "\n; globalThis.ipRateKey = ipRateKey;");
 eval(slice(worker, "async function sellerCostsStartHidden(", "// ---------------------------------------------------------------------------\n// Auth middleware") + "\n; globalThis.sellerCostsStartHidden = sellerCostsStartHidden;");
 eval(slice(worker, "var APEX_PARTNER_STATUSES = [", "async function handlePostReferralLead(") +
   "\n; Object.assign(globalThis, { APEX_PARTNER_STATUSES, apexPartnerFields," +
@@ -228,6 +229,16 @@ asUser = ROLES.none;
   t("over the rate limit returns 429", r.status, 429);
   t("rate limiting uses its OWN ledger, not the gm one",
     /apex_referral_hits/.test(allSql()) && !/gm_referral_hits/.test(allSql()), true);
+}
+// The public website sends every visitor through one link: 60 an hour per link for origem website, 10 for anyone else.
+{
+  const hits = (slugC) => makeEnv({ first: (sql) => /FROM apex_partners/.test(sql) ? { id: "p1", name: "M" } : (/apex_referral_hits WHERE slug/.test(sql) ? { c: slugC } : { c: 0 }) });
+  const r59 = await handlePostApexReferralLead("abcdefghij", req({ nome: "", origem: "website", elapsed_ms: 30000 }), hits(59));
+  const r60 = await handlePostApexReferralLead("abcdefghij", req({ nome: "X", origem: "website", elapsed_ms: 30000 }), hits(60));
+  const r10 = await handlePostApexReferralLead("abcdefghij", req({ nome: "X", elapsed_ms: 30000 }), hits(10));
+  t("the website source may use 59 hits an hour on a link (reaches the form check, 400 for a missing name)", r59.status, 400);
+  t("the website source is stopped at 60 an hour (429)", r60.status, 429);
+  t("any other source is still stopped at 10 an hour (429)", r10.status, 429);
 }
 {
   const env = makeEnv({ first: (sql) => /FROM apex_partners/.test(sql) ? { id: "p1", name: "M" } : { c: 0 } });

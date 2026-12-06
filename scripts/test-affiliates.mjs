@@ -140,6 +140,21 @@ async function world(opts) {
   check("repeat: a different event for the same invoice is its own row (the event id is the key)", w.rows().length === 2);
 }
 
+// ---- a partial refund takes back the same share, not the whole commission ----
+{
+  const w = await world(); w.partner("ap1", "percent", 2000, null);
+  await w.hook(paid("in_p", 10000));
+  w.charges.ch_in_p = { id: "ch_in_p", customer: "cus_1" };
+  await w.hook(ev("charge.refunded", { id: "ch_in_p", customer: "cus_1", invoice: "in_p", amount_refunded: 2500, currency: "usd" }));
+  let rows = w.rows();
+  check("partial refund: a quarter refunded takes back a quarter of the 2000 earned (-500)", rows.length === 2 && rows[1].commission_cents === -500, JSON.stringify(rows[1]));
+  await w.hook(ev("charge.refunded", { id: "ch_in_p", customer: "cus_1", invoice: "in_p", amount_refunded: 2500 }));
+  check("partial refund: the same total again takes back nothing more", w.rows().length === 2);
+  await w.hook(ev("charge.refunded", { id: "ch_in_p", customer: "cus_1", invoice: "in_p", amount_refunded: 10000 }));
+  rows = w.rows();
+  const net = rows.reduce((a, r) => a + (r.commission_cents || 0), 0);
+  check("partial refund: a later full refund takes back only what is left, so the invoice nets to 0", net === 0 && rows.length === 3, JSON.stringify(rows.map((r) => r.commission_cents)));
+}
 // ---- refund and disputes ----
 {
   const w = await world(); w.partner("ap1", "percent", 2000, null);
@@ -277,6 +292,15 @@ async function routeDoors(w, method, path, body) {
   await routeDoors(w, "PUT", "/api/affiliates/partners/ap1/commission", BODY);
   await routeDoors(w, "PUT", "/api/affiliates/defaults", BODY);
   await routeDoors(w, "GET", "/api/affiliates/ap1/events");
+  // The partners page reads a page of businesses and sums made by the database, never every event.
+  for (let i = 0; i < 130; i++) { w.d.x("INSERT INTO clients (id, name, status, plan, referred_by_partner_id) VALUES (?, ?, 'active', 'business_system', 'ap1')", "pg" + i, "Biz " + String(1000 + i)); }
+  const pg1 = await w.req("GET", "/api/affiliates/partners", undefined, { who: "dev" });
+  const ap1 = pg1.json.partners.find((p) => p.id === "ap1");
+  check("partners: the first page holds 100 businesses and gives a cursor", pg1.status === 200 && ap1.businesses.length === 100 && pg1.json.next_cursor === "100", String(ap1 && ap1.businesses.length) + " " + pg1.json.next_cursor);
+  const pg2 = await w.req("GET", "/api/affiliates/partners?cursor=100", undefined, { who: "dev" });
+  check("partners: the next page holds the rest and no cursor", pg2.json.partners.find((p) => p.id === "ap1").businesses.length >= 30 && pg2.json.next_cursor === null);
+  const pgBad = await w.req("GET", "/api/affiliates/partners?limit=999999&cursor=-5", undefined, { who: "dev" });
+  check("partners: a limit or cursor out of range falls back to the defaults", pgBad.status === 200 && pgBad.json.partners.find((p) => p.id === "ap1").businesses.length === 100);
   const odd = await w.req("GET", "/api/affiliates/partners", undefined, { headers: { "X-Service-Key": "x" }, who: "support" });
   check("staff routes: a header cannot make a caller staff", odd.status === 403);
   for (const who of ["developer", "rafa", "alice"]) {

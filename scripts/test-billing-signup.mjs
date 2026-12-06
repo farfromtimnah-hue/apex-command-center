@@ -259,7 +259,8 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   const s = await w.start();
   const row = w.d.one("SELECT * FROM login_code_sends");
   check("limits: the send row has the person id of the sign up, the channel and a hashed phone, never the number", row.person_id === w.row().person_id && row.channel === "signup_sms" && row.phone_hash === sha(PHONE) && JSON.stringify(row).indexOf("4075550123") === -1);
-  check("limits: the monthly text counter counts the code", w.d.one("SELECT count FROM send_counters WHERE bucket = 'passkey_sms'").count === 1);
+  check("limits: the sign up has its own monthly text counter and counts the code", w.d.one("SELECT count FROM send_counters WHERE bucket = 'signup_sms'").count === 1);
+  check("limits: the sign in text counter is not touched by a sign up", !w.d.one("SELECT count FROM send_counters WHERE bucket = 'passkey_sms'"));
 }
 
 // ============ /checkout ============
@@ -273,6 +274,7 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   check("checkout: a terms version that is not the current one is refused with no Stripe call", stale.status === 400 && stale.json.code === "terms_changed" && w.calls.stripe.length === 0, stale.text);
   const none = await w.post("/api/signup/checkout", { token: t });
   check("checkout: a missing terms version is refused", none.status === 400 && w.calls.stripe.length === 0);
+  t = w.rotate();
   w.d.x("UPDATE billing_plans SET active = 0 WHERE plan_key = 'cleaning_month'");
   const noplan = await w.checkout(t);
   check("checkout: a plan that is no longer active is refused with no Stripe call", noplan.status === 400 && noplan.json.code === "plan_unknown" && w.calls.stripe.length === 0, noplan.text);
@@ -294,12 +296,14 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   const first = Object.keys(w.sessions)[0], second = Object.keys(w.sessions)[1];
   check("checkout: a second checkout first expires the open session, then makes a new one (attempt 2)", again.status === 200 && w.sessions[first].status === "expired" && !!second && w.row().checkout_attempt === 2 && w.row().checkout_session_id === second, again.text);
   check("checkout: the Portuguese agreement text is stored for a Portuguese sign up", w.row().agreed_text === "Eu concordo (texto de teste).");
+  t = w.rotate();
   w.stripeFail.expire = true;
   const before = Object.keys(w.sessions).length;
   const stuck = await w.checkout(t);
   check("checkout: if the open session cannot be expired it stops and creates nothing", stuck.status === 400 && Object.keys(w.sessions).length === before && stuck.json.error_en === SAVE_EN && stuck.json.error_pt === SAVE_PT, stuck.text);
   w.stripeFail.expire = false;
   w.pay(second);
+  t = w.rotate();
   const done = await w.checkout(t);
   check("checkout: an open session that is already complete creates nothing and runs fulfill", done.status === 200 && done.json.paid === true && Object.keys(w.sessions).length === before && w.clients(w.row().client_id).length === 1, done.text);
 }
@@ -653,6 +657,76 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   w.d.x("INSERT INTO billing_accounts (client_id, source, status) VALUES (?, 'apple', 'active')", w.CID);
   const apple = await w.req("POST", "/api/billing/admin/payment-link", { client_id: w.CID, plan_key: "cleaning_month" }, { who: "alice" });
   check("payment link: consulting, no owner row, a client not in sandbox_clients, and an Apple account are all refused (400 or 403) with no Stripe call", [c, noOwner, notListed, apple].every((r) => r.status === 400 || r.status === 403 || r.status === 409) && w.calls.stripe.length === 0, [c, noOwner, notListed, apple].map((r) => r.status).join());
+}
+
+// ============ stranger proofing: rows, limits, counters ============
+{
+  const w = await world();
+  check("ipRateKey: an IPv4 address is itself, IPv6 is keyed by its first 64 bits in every spelling",
+    w.W.ipRateKey("198.51.100.7") === "198.51.100.7" && w.W.ipRateKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd") === "2001:db8:1:2::/64" &&
+    w.W.ipRateKey("2001:0DB8:0001:0002::5") === "2001:db8:1:2::/64" && w.W.ipRateKey("2001:db8::1") === "2001:db8:0:0::/64" && w.W.ipRateKey("::ffff:198.51.100.7") === "198.51.100.7");
+  let over = null;
+  for (let i = 0; i < 16; i++) { over = await base0(w, "2001:db8:5:6:" + (1000 + i) + "::1"); }
+  check("ipRateKey: sixteen addresses of one /64 share one allowance (the 16th is 429)", over.status === 429, String(over.status));
+}
+async function base0(w, ip) { return w.req("POST", "/api/signup/start", { business_name: "X", owner_name: "Y", country: "1", phone: "(407) 555-0123", language: "en", plan_key: "cleaning_month", website: "", elapsed_ms: 9000 }, { ip: ip }); }
+{
+  const w = await world();
+  const a = await w.start(); w.coolOff(); const b = await w.start({}, { ip: "198.51.100.200" });
+  check("start: a second start for the same phone reuses the open row (one row, a new token)",
+    a.status === 200 && b.status === 200 && a.json.token !== b.json.token && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 1, a.status + " " + b.status);
+  const oldTok = await w.verify(a.json.token); const newTok = await w.verify(b.json.token);
+  check("start: after the reuse only the new token reaches the row", oldTok.status === 400 && newTok.status === 200, oldTok.text + " " + newTok.text);
+}
+{
+  const w = await world();
+  const d1 = new Date(Date.now() - 3600 * 1000).toISOString();
+  for (let i = 0; i < 300; i++) {
+    w.d.x("INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, phone_e164, created_at, updated_at) VALUES (?, 'signup', ?, ?, 0, 'expired', 'cleaning_month', ?, ?, ?)", "fill" + i, "c" + i, "p" + i, "+1999000" + String(1000 + i), d1, d1);
+  }
+  const r = await w.start();
+  check("start: with 300 rows made in the last 24 hours a new one is refused (429), nothing is saved or sent", r.status === 429 && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 300 && w.calls.stytch.length === 0, r.text);
+}
+{
+  const w = await world();
+  const old = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(), fresh = new Date().toISOString();
+  w.d.x("INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, phone_e164, created_at, updated_at) VALUES ('s-old', 'signup', 'c1', 'p1', 0, 'started', 'cleaning_month', '+19990001', ?, ?)", old, old);
+  w.d.x("INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, phone_e164, created_at, updated_at) VALUES ('s-new', 'signup', 'c2', 'p2', 0, 'started', 'cleaning_month', '+19990002', ?, ?)", fresh, fresh);
+  w.d.x("INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, phone_e164, created_at, updated_at) VALUES ('s-done', 'signup', 'c3', 'p3', 0, 'done', 'cleaning_month', '+19990003', ?, ?)", old, old);
+  await w.W.signupStartedCleanup(w.env);
+  const left = w.d.q("SELECT id FROM billing_signups ORDER BY id").map((r) => r.id).join();
+  check("tick: a 'started' row older than 2 days is deleted; a fresh one and an old finished one stay", left === "s-done,s-new", left);
+}
+{
+  const w = await world();
+  w.setting("signup_sms_monthly_cap", "1");
+  w.d.x("UPDATE billing_settings SET value = ? WHERE key = 'sandbox_phones'", JSON.stringify(["+14075550123", "+14075550124"]));
+  const a = await w.start();
+  const b = await w.start({ phone: "(407) 555-0124" });
+  check("monthly: sign up texts have their own counter and cap (signup_sms_monthly_cap); the second text of the month is refused (429)", a.status === 200 && b.status === 429, a.status + " " + b.status);
+  check("monthly: the counter named signup_sms counts, the sign in counter passkey_sms is untouched",
+    w.d.one("SELECT count FROM send_counters WHERE bucket = 'signup_sms'").count === 2 && !w.d.one("SELECT count FROM send_counters WHERE bucket = 'passkey_sms'"));
+  check("monthly: with no setting the placeholder (200) applies and a bad value is ignored", w.W.signupSmsMonthlyCap({}) === 200 && w.W.signupSmsMonthlyCap({ signup_sms_monthly_cap: "abc" }) === 200 && w.W.signupSmsMonthlyCap({ signup_sms_monthly_cap: "5" }) === 5);
+}
+{
+  const w = await world();
+  const s = await w.start(); const t = s.json.token;
+  // The phone method changes while Stytch is being asked: the verify must not mark the row verified.
+  w.fake.stytch = async function (rec) {
+    if (/\/otps\/authenticate$/.test(rec.path)) { w.d.x("UPDATE billing_signups SET stytch_method_id = 'swapped'"); return { status: 200, json: { user_id: "user-test-" + sha("+14075550123").slice(0, 8) } }; }
+    return { status: 200, json: { phone_id: "phone-test-" + sha("+14075550123").slice(0, 8), user_id: "user-test-" + sha("+14075550123").slice(0, 8) } };
+  };
+  const v = await w.verify(t);
+  check("verify: if the row changed meanwhile the final update changes nothing and the answer is a refusal, never 'verified'", v.status === 400 && w.row().state === "started" && !w.row().phone_verified_at, v.text);
+}
+{
+  const w = await world();
+  const s = await w.start(); const t = s.json.token;
+  await w.verify(t, "000000"); await w.verify(t, "000001");
+  check("verify: two wrong codes are counted", w.row().code_failures === 2);
+  w.coolOff();
+  await w.start({}, { ip: "198.51.100.77" });
+  check("start: a new code resets the failure count, so a stranger's wrong guesses cannot lock the owner out", w.row().code_failures === 0, String(w.row().code_failures));
 }
 
 // ============ the email is optional end to end ============

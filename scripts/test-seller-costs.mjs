@@ -155,6 +155,18 @@ console.log("--- the answer is no");
   const kept = row();
   const sneaky = await w.W.handleFetch(new Request("https://apex-api.test" + L, { method: "PUT", headers: { Authorization: "Bearer " + w.tokens["seller-sam"], "Content-Type": "text/plain" }, body: JSON.stringify({ material: 9 }) }), w.env, { waitUntil: () => {} });
   ok(sneaky.status === 403 && JSON.stringify(row()) === JSON.stringify(kept), "a cost sent as plain text is refused too (" + sneaky.status + ")");
+  for (const type of ["multipart/form-data; boundary=x", "text/plain; x=multipart/"]) {
+    const r = await w.W.handleFetch(new Request("https://apex-api.test" + L, { method: "PUT", headers: { Authorization: "Bearer " + w.tokens["seller-sam"], "Content-Type": type }, body: JSON.stringify({ material: 9, mao_de_obra: "" }) }), w.env, { waitUntil: () => {} });
+    ok(r.status === 403 && JSON.stringify(row()) === JSON.stringify(kept), "a cost behind a " + type + " header is refused too (" + r.status + ")");
+  }
+  // A read of the setting that fails for another reason must not open the costs.
+  const prepare = w.env.DB.prepare.bind(w.env.DB);
+  w.env.DB.prepare = (sql) => { if (sql.indexOf("SELECT seller_sees_costs AS v") === 0) { throw new Error("D1_ERROR: busy"); } return prepare(sql); };
+  const shaky = await w.call("GET", "/api/clients/" + w.CID + "/gm/leads", undefined, "seller-sam");
+  const shakyPut = await w.call("PUT", L, { material: 9 }, "seller-sam");
+  w.env.DB.prepare = prepare;
+  ok(shaky.status === 200 && keysOf(shaky.json).every((k) => COVERED.indexOf(k) === -1), "a failed read of the setting shows no cost (" + shaky.status + ")");
+  ok(shakyPut.status === 403 && JSON.stringify(row()) === JSON.stringify(kept), "a failed read of the setting saves no typed cost (" + shakyPut.status + ")");
   // A PDF link carries a render token. It must not be a way back to the costs.
   w.env.DOC_PDF_SECRET = "doc-secret-1234567890";
   const link = await w.call("POST", "/api/clients/" + w.CID + "/gm/pdf-link", { kind: "change-order", id: w.ids.co }, "seller-sam");

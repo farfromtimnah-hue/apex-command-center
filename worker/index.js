@@ -638,7 +638,7 @@ async function handleClientAccessSwitch(clientId, request, env) {
 // ---------------------------------------------------------------------------
 // WHETHER SALESPEOPLE SEE COSTS AND MARGINS (run B phase 12). Each business
 // chooses: clients.seller_sees_costs is NULL (not chosen: exactly the old
-// behaviour), 'yes' or 'no'. A missing column or a failed read is not chosen.
+// behaviour), 'yes' or 'no'. A missing column is not chosen; around a salesperson's request any other failed read counts as no.
 //
 // It is applied in ONE place, around the whole router, to every answer a real
 // salesperson session receives and every body it sends:
@@ -656,13 +656,14 @@ var SELLER_COST_KEYS = ["custo_total", "lucro", "margem_pct", "alvo_ok", "materi
     "target_margin", "target_margin_set_by", "target_margin_set_at"];
 var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents"];
 
-async function sellerCostsSetting(env, clientId) {
+async function sellerCostsSetting(env, clientId, onFailedRead) {
     try {
         var row = await env.DB.prepare("SELECT seller_sees_costs AS v FROM clients WHERE id = ?").bind(clientId).first();
         return row && (row.v === "yes" || row.v === "no") ? row.v : null;
     } catch (e) {
-        if (!/no such column/i.test(String((e && e.message) || ""))) { console.log("seller costs setting read failed"); }
-        return null;
+        if (/no such column/i.test(String((e && e.message) || ""))) { return null; }
+        console.log("seller costs setting read failed");
+        return onFailedRead || null;
     }
 }
 
@@ -721,11 +722,11 @@ async function handleFetch(request, env, ctx) {
     }
     // A real salesperson session. Staff previewing as one are not.
     if (!sessionSellerName(user)) { return handleFetchRoutes(request, env, ctx); }
-    var setting = await sellerCostsSetting(env, user.client_id);
+    var setting = await sellerCostsSetting(env, user.client_id, "no");
     var routed = request;
     // Whatever the request calls its body: the handlers read it as JSON anyway.
-    if (setting === "no" && method !== "GET" && method !== "HEAD" &&
-        String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("multipart/") === -1) {
+    // A real upload does not parse as JSON and passes through untouched.
+    if (setting === "no" && method !== "GET" && method !== "HEAD") {
         var body = null;
         try { body = await request.clone().json(); } catch (e) { body = null; }
         var cleaned = sellerCleanCostInput(body);

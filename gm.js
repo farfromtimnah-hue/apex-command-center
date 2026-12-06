@@ -1052,6 +1052,11 @@ function gmMetaCardHtml() {
   if (on === 0) {
     h += '<p class="gm-warn" style="margin:0 0 8px;">' + escHtml(gmT("Escolha as P\u00e1ginas que devem enviar os leads.", "Choose the Pages that should send their leads.")) + '</p>';
   }
+  if (ticks && pages.length) {
+    h += '<p class="muted" style="margin:0 0 8px;">' + escHtml(gmT(
+      "O Apex mant\u00e9m acesso a todas as P\u00e1ginas que voc\u00ea compartilhou com o Facebook. S\u00f3 as marcadas enviam leads.",
+      "Apex keeps access to all the Pages you shared with Facebook. Only the ones you tick send leads.")) + '</p>';
+  }
   h += gmMetaPagesHtml(st, ticks);
   if (ticks && pages.length) {
     h += '<p style="margin:8px 0 12px;"><button type="button" class="gm-btn-primary" onclick="gmMetaSavePages(this)">' + escHtml(gmT("Salvar P\u00e1ginas", "Save Pages")) + '</button></p>';

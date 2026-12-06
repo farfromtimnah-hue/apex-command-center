@@ -40275,6 +40275,9 @@ var META = {
     pages_fields: "id,name,access_token,tasks",
     subscribed_fields: "leadgen",
     lead_fields: "id,created_time,field_data,ad_id,ad_name,adset_name,campaign_id,campaign_name,form_id,platform,is_organic",
+    // Read a second time with this list when the full read is refused, so a
+    // lead is never lost over the ad and campaign names.
+    lead_fields_basic: "id,created_time,field_data,form_id,platform,is_organic",
     state_minutes: 15,
     raw_keep_days: 90,
     // How many events of one webhook call are read right away. The rest stay
@@ -40679,11 +40682,12 @@ async function handleGetMetaCallback(request, env) {
         });
         await env.DB.batch(stmts);
 
-        // One Page: subscribed at once. Several: the ones that were on before
-        // are turned on again with the new token; the rest wait for the owner.
+        // A first connect never subscribes a Page by itself: the owner always
+        // chooses. The ones that were on before are turned on again with the
+        // new token; the rest wait for the owner.
         var anyOn = false;
         for (var g2 = 0; g2 < granted.length; g2++) {
-            if (granted.length === 1 || before[granted[g2].id] === 1) {
+            if (before[granted[g2].id] === 1) {
                 if (await metaSubscribePage(env, clientId, granted[g2].id, true)) { anyOn = true; }
             }
         }
@@ -40893,9 +40897,17 @@ async function metaProcessEvent(env, leadgenId) {
         }
         var clientId = page.client_id;
         var lead = null;
+        var noAdNames = false;
         try {
             token = await tokenOpen(env, page.token_sealed);
-            lead = await metaGraph("GET", "/" + encodeURIComponent(leadgenId), { fields: META.lead_fields, access_token: token }, [token]);
+            try {
+                lead = await metaGraph("GET", "/" + encodeURIComponent(leadgenId), { fields: META.lead_fields, access_token: token }, [token]);
+            } catch (eFull) {
+                if (metaErrTransient(eFull)) { throw eFull; }
+                console.error("meta lead read with ad fields failed: " + metaScrub(eFull && eFull.message, [token]));
+                lead = await metaGraph("GET", "/" + encodeURIComponent(leadgenId), { fields: META.lead_fields_basic, access_token: token }, [token]);
+                noAdNames = true;
+            }
         } catch (eRead) {
             var again = metaErrTransient(eRead);
             var msg = metaScrub(eRead && eRead.message, [token]) || "The lead could not be read";
@@ -40923,7 +40935,7 @@ async function metaProcessEvent(env, leadgenId) {
             ).bind(leadgenId, f.platform, f.campaign_name, f.ad_name, f.form_id || ev.form_id || null, f.answers.length ? JSON.stringify(f.answers) : null, leadId, clientId).run();
         }
         await env.DB.batch([
-            env.DB.prepare("UPDATE gm_meta_events SET status = 'created', error = NULL, client_id = ?, lead_id = ?, raw_lead = ?, processed_at = datetime('now') WHERE leadgen_id = ?").bind(clientId, leadId, rawLead, leadgenId),
+            env.DB.prepare("UPDATE gm_meta_events SET status = 'created', error = ?, client_id = ?, lead_id = ?, raw_lead = ?, processed_at = datetime('now') WHERE leadgen_id = ?").bind(noAdNames ? "The ad names were not available" : null, clientId, leadId, rawLead, leadgenId),
             env.DB.prepare("UPDATE gm_meta_pages SET last_lead_at = datetime('now') WHERE id = ?").bind(page.id)
         ]);
         if (made) { return; }

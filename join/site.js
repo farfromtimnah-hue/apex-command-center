@@ -102,11 +102,11 @@
     q: function (n, m) { return 'Pergunta ' + n + ' de ' + m; }, last: 'Último passo', cont: 'Continuar',
     told: function (w, t, f) { return 'Você nos contou: ' + w + '. Equipe: ' + t + '. O que mais toma o seu tempo: ' + f + '.'; },
     eName: 'Diga o seu nome, por favor.', ePhone: 'Digite um telefone para ligarmos, com pelo menos 7 números.',
-    eBiz: 'Diga o nome do seu negócio, por favor.', eMail: 'Esse e-mail não parece certo. Você também pode deixar vazio.',
+    eBiz: 'Diga o nome do seu negócio, por favor.',
     saving: 'Guardando a sua vaga', join: 'Entrar na lista de espera',
     eAll: 'Não conseguimos guardar a sua vaga agora. Nada foi perdido nesta página. Tente de novo em instantes.',
     done: function (n) { return 'Tudo certo, ' + n + '. A sua vaga está guardada.'; },
-    nota: function (w, t, f) { return 'Veio da lista de espera do site Apex (página em português).\nTipo de serviço: ' + w + '\nTamanho da equipe: ' + t + '\nO que mais toma o tempo: ' + f; },
+    nota: function (w, t, f) { return 'Idioma da página: Português\nVeio da lista de espera do site Apex.\nTipo de serviço: ' + w + '\nTamanho da equipe: ' + t + '\nO que mais toma o tempo: ' + f; },
     forKind: 'Para ', title: 'Este é o Apex que combina com o seu serviço.',
     lead: function (k, t) { return 'Você nos contou: ' + k + ', ' + t + '.'; },
     tell: { 1: 'só você', 5: 'uma equipe de 2 a 5 pessoas', 10: 'uma equipe de 6 a 10 pessoas', 11: 'uma equipe de mais de 10 pessoas' }, yourTeam: 'a sua equipe',
@@ -115,11 +115,11 @@
     q: function (n, m) { return 'Question ' + n + ' of ' + m; }, last: 'Last step', cont: 'Continue',
     told: function (w, t, f) { return 'You told us: ' + w + '. Team: ' + t + '. Most of your time goes to: ' + f + '.'; },
     eName: 'Please tell us your name.', ePhone: 'Please enter a phone number we can call, with at least 7 digits.',
-    eBiz: 'Please tell us your business name.', eMail: 'That email does not look right. You can also leave it empty.',
+    eBiz: 'Please tell us your business name.',
     saving: 'Saving your place', join: 'Join the waitlist',
     eAll: 'We could not save your place just now. Nothing was lost on this page. Please try again in a moment.',
     done: function (n) { return 'Thank you, ' + n + '. Your place is saved.'; },
-    nota: function (w, t, f) { return 'Came from the Apex website waitlist (English page).\nKind of work: ' + w + '\nTeam size: ' + t + '\nWhat takes most of their time: ' + f; },
+    nota: function (w, t, f) { return 'Page language: English\nCame from the Apex website waitlist.\nKind of work: ' + w + '\nTeam size: ' + t + '\nWhat takes most of their time: ' + f; },
     forKind: 'For ', title: 'Here is the Apex that fits your work.',
     lead: function (k, t) { return 'You told us: ' + k + ', ' + t + '.'; },
     tell: { 1: 'just you', 5: 'a team of 2 to 5', 10: 'a team of 6 to 10', 11: 'a team of more than 10' }, yourTeam: 'your team',
@@ -173,20 +173,19 @@
       if (!v('f-name')) { mark('f-name', 'e-name', S.eName); }
       if (!/^[0-9+()\-.\s]{7,60}$/.test(v('f-phone'))) { mark('f-phone', 'e-phone', S.ePhone); }
       if (!v('f-biz')) { mark('f-biz', 'e-biz', S.eBiz); }
-      if (v('f-mail') && !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(v('f-mail'))) { mark('f-mail', 'e-mail', S.eMail); }
       return ok;
     };
     /* Field names are the partner intake's own. The trade goes to setor; everything else is readable lines in nota. */
     var payload = function () {
       var w = checked('work'), tm = checked('team'), f = checked('focus');
-      var mail = document.getElementById('f-mail').value.trim();
       return {
         nome: document.getElementById('f-name').value.trim(),
         telefone: document.getElementById('f-phone').value.trim(),
-        email: mail || null,
+        email: null,
         empresa: document.getElementById('f-biz').value.trim(),
         setor: labelOf(w),
         nota: S.nota(labelOf(w), labelOf(tm), labelOf(f)),
+        idioma: PT ? 'pt' : 'en',
         website: document.getElementById('f-web').value,
         elapsed_ms: Date.now() - openedAt
       };
@@ -200,10 +199,19 @@
       d.hidden = false; d.focus(); window.scrollTo(0, 0);
     };
     /* Whoever sent the visitor gets the credit. A slug the Worker does not know (404) falls back to the default link, so no lead is lost. */
-    var refSlug = function () {
-      var r = null;
-      try { r = window.sessionStorage.getItem('apexRef'); } catch (e) {}
-      return r && /^[a-z2-7]{10,40}$/.test(r) ? r : defaultSlug;
+    var stored = function (key, pattern) {
+      var v = null;
+      try { v = window.sessionStorage.getItem(key); } catch (e) {}
+      return v && pattern.test(v) ? v : null;
+    };
+    var refSlug = function () { return stored('apexRef', /^[a-z2-7]{10,40}$/) || defaultSlug; };
+    /* Where the visitor came from. Sent only when no affiliate is credited, so an affiliate's lead stays theirs. */
+    var origin = function (body) {
+      var o = {}, k;
+      for (k in body) { if (Object.prototype.hasOwnProperty.call(body, k)) { o[k] = body[k]; } }
+      o.origem = 'website';
+      o.origem_detalhe = stored('apexSrc', /^[a-z0-9-]{1,30}$/) === 'signin' ? 'app sign in page' : 'website';
+      return o;
     };
     var post = function (slug, body) {
       return window.fetch(api + slug, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -215,9 +223,9 @@
       if (sending || !valid()) { return; }
       sending = true; go.disabled = true; go.textContent = S.saving;
       fail('e-all', '');
-      var body = payload(), slug = refSlug();
-      post(slug, body)
-        .then(function (r) { return (r.status === 404 && slug !== defaultSlug) ? post(defaultSlug, body) : r; })
+      var body = payload(), slug = refSlug(), affiliate = slug !== defaultSlug;
+      post(slug, affiliate ? body : origin(body))
+        .then(function (r) { return (r.status === 404 && affiliate) ? post(defaultSlug, origin(body)) : r; })
         .then(function (r) { if (!r.ok) { throw new Error('status ' + r.status); } return r.json(); })
         .then(function () { finish(body.nome); })
         .catch(function () {

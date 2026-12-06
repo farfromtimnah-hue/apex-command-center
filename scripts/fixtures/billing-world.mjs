@@ -13,7 +13,7 @@ export const sha = function (s) { return createHash("sha256").update(s).digest("
 
 export async function newBilling(opts) {
   opts = opts || {};
-  const w = newWorld({ migrations: ["migrations/billing_core.sql"], env: Object.assign({
+  const w = newWorld({ migrations: ["migrations/2026-11-05_terms_acceptances.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_seller_costs_setting.sql", "migrations/billing_core.sql"], env: Object.assign({
     STRIPE_BILLING_SANDBOX_KEY: "sk_test_billing", STRIPE_BILLING_SANDBOX_WEBHOOK_SECRET: "whsec_sandbox",
     STRIPE_BILLING_KEY: "sk_live_billing", STRIPE_BILLING_WEBHOOK_SECRET: "whsec_live",
     PASSKEY_LOGIN_ENABLED: "1", STYTCH_PROJECT_ID: "project-test-x", STYTCH_SECRET: "secret-x", STYTCH_ENV: "test"
@@ -110,6 +110,59 @@ export async function newBilling(opts) {
     let json = null; try { json = JSON.parse(text); } catch (e) { json = null; }
     return { status: res.status, json: json, text: text, headers: res.headers, ip: ip };
   };
+
+  // ---- a fake Stripe for Checkout, subscriptions and charges (shapes written from the docs, UNPROVEN) ----
+  w.sessions = {}; w.subs = {}; w.charges = {}; w.stripeFail = {}; let sn = 0, subn = 0;
+  const byIdem = {};
+  w.stripeFake = function () {
+    fake.stripe = async function (rec) {
+      let m;
+      if (rec.method === "POST" && rec.path === "/v1/checkout/sessions") {
+        const idem = rec.headers["Idempotency-Key"];
+        if (w.stripeFail.create) { return { status: 400, json: { error: { message: "fail" } } }; }
+        if (idem && byIdem[idem]) { return { json: w.sessions[byIdem[idem]] }; }
+        const id = "cs_test_" + (++sn);
+        const p = rec.params;
+        const sess = { id: id, object: "checkout.session", status: "open", payment_status: "unpaid", mode: p.get("mode"), livemode: false,
+          client_reference_id: p.get("client_reference_id"), url: "https://checkout.stripe.test/c/" + id, subscription: null,
+          metadata: { signup_id: p.get("metadata[signup_id]"), client_id: p.get("metadata[client_id]") }, price: p.get("line_items[0][price]") };
+        w.sessions[id] = sess; if (idem) { byIdem[idem] = id; }
+        return { json: sess };
+      }
+      if ((m = rec.path.match(/^\/v1\/checkout\/sessions\/([^/]+)\/expire$/)) && rec.method === "POST") {
+        if (w.stripeFail.expire) { return { status: 400, json: { error: { message: "cannot expire" } } }; }
+        const sess = w.sessions[m[1]]; if (!sess) { return { status: 404, json: { error: { message: "No such session" } } }; }
+        if (sess.status === "complete") { return { status: 400, json: { error: { message: "already complete" } } }; }
+        sess.status = "expired"; return { json: sess };
+      }
+      if ((m = rec.path.match(/^\/v1\/checkout\/sessions\/([^/]+)$/)) && rec.method === "GET") {
+        if (w.stripeFail.readSession) { return { status: 500, json: { error: { message: "down" } } }; }
+        return w.sessions[m[1]] ? { json: w.sessions[m[1]] } : { status: 404, json: { error: { message: "No such session" } } };
+      }
+      if ((m = rec.path.match(/^\/v1\/subscriptions\/([^/]+)$/))) {
+        if (rec.method === "POST") { if (w.subs[m[1]]) { w.subs[m[1]].payment_settings = { save_default_payment_method: "on_subscription" }; } return { json: w.subs[m[1]] || {} }; }
+        if (w.stripeFail.subscription) { w.stripeFail.subscription--; return { status: 500, json: { error: { message: "down" } } }; }
+        return w.subs[m[1]] ? { json: w.subs[m[1]] } : { status: 404, json: { error: { message: "No such subscription" } } };
+      }
+      if ((m = rec.path.match(/^\/v1\/charges\/([^/]+)$/))) { return w.charges[m[1]] ? { json: w.charges[m[1]] } : { status: 404, json: { error: { message: "No such charge" } } }; }
+      return { json: {} };
+    };
+  };
+  // The person pays: the session completes and its subscription exists (active).
+  w.pay = function (sessionId, o) {
+    o = o || {};
+    const sess = w.sessions[sessionId]; const id = "sub_t" + (++subn);
+    sess.status = "complete"; sess.payment_status = o.paymentStatus || "paid"; sess.subscription = id;
+    const sg = d.one("SELECT * FROM billing_signups WHERE id = ?", sess.client_reference_id) || {};
+    w.subs[id] = { id: id, object: "subscription", livemode: !!sess.livemode, customer: "cus_t" + subn, status: "active", cancel_at: null, cancel_at_period_end: false,
+      metadata: { signup_id: sess.client_reference_id, client_id: sg.client_id }, cancellation_details: null, payment_settings: { save_default_payment_method: "on_subscription" },
+      items: { data: [{ price: { id: sess.price }, current_period_end: Math.floor(Date.now() / 1000) + 86400 * 30 }] } };
+    return id;
+  };
+  w.completedEvent = function (sessionId, type) {
+    return { id: "evt_" + Math.random().toString(36).slice(2, 12), object: "event", type: type || "checkout.session.completed", livemode: false, data: { object: w.sessions[sessionId] } };
+  };
+
   // Staff users (the push goes to developer and rafa) with a push address each, and their sessions.
   w.staff = async function () {
     const us = [["dev@apex.test", "developer", "dev"], ["rafa@apex.test", "rafa", "rafa"], ["alice@apex.test", "alice", "alice"], ["other@apex.test", "support", "support"]];

@@ -35888,6 +35888,1297 @@ async function stripeApiV2(env, method, path, body) {
     return data;
 }
 
+// ===========================================================================
+// APEX BILLING (runs S1 to S3). Plans are Stripe price ids held in rows; no
+// amount of money is written here. Nothing is open until every item in
+// billingReadiness is present, and with the three constants below false it can
+// never open in live mode. A missing billing table or a failed read of one
+// never locks anyone out: every read below answers "not available yet".
+// ===========================================================================
+var BILLING_CANCEL_BUILT = false;
+var BILLING_ACCESS_BUILT = false;
+var BILLING_AFTER_CANCEL_BUILT = false;
+// One constant, equal to the Accounts v2 version string used elsewhere.
+var BILLING_STRIPE_VERSION = STRIPE_V2_VERSION;
+var BILLING_TRADES = ["cleaning", "construction"];
+var BILLING_INTERVALS = ["month", "year"];
+
+async function billingSettings(env) {
+    var out = {};
+    try {
+        var rows = (await env.DB.prepare("SELECT key, value FROM billing_settings").all()).results || [];
+        rows.forEach(function(r) { out[String(r.key)] = r.value === null || r.value === undefined ? "" : String(r.value).trim(); });
+    } catch (e) {
+        console.log("billing settings read failed");
+    }
+    return out;
+}
+function billingMode(settings) {
+    var m = settings && settings.billing_mode;
+    return m === "live" || m === "sandbox" ? m : null;
+}
+function billingLivemode(mode) { return mode === "live" ? 1 : 0; }
+function billingKeyShapeOk(key, livemode) {
+    return (livemode ? /^(sk|rk)_live_\S+$/ : /^(sk|rk)_test_\S+$/).test(String(key || "").trim());
+}
+function billingKeyName(livemode) { return livemode ? "STRIPE_BILLING_KEY" : "STRIPE_BILLING_SANDBOX_KEY"; }
+function billingWebhookSecretName(livemode) { return livemode ? "STRIPE_BILLING_WEBHOOK_SECRET" : "STRIPE_BILLING_SANDBOX_WEBHOOK_SECRET"; }
+// A list setting: a JSON array or a comma / space separated list.
+function billingListSetting(raw) {
+    var s = String(raw || "").trim();
+    if (!s) { return []; }
+    var arr = null;
+    if (s.charAt(0) === "[") { try { arr = JSON.parse(s); } catch (e) { arr = null; } }
+    if (!Array.isArray(arr)) { arr = s.split(/[\s,;]+/); }
+    return arr.map(function(x) { return String(x == null ? "" : x).trim(); }).filter(Boolean);
+}
+function billingSandboxPhones(settings) {
+    var out = [];
+    billingListSetting(settings && settings.sandbox_phones).forEach(function(p) {
+        var n = passkeyNormalizePhone(p);
+        if (n.e164 && out.indexOf(n.e164) === -1) { out.push(n.e164); }
+    });
+    return out;
+}
+function billingSandboxClients(settings) { return billingListSetting(settings && settings.sandbox_clients); }
+
+// The plan rows that can be sold now in this mode: active, a price id, and a
+// team size from 1 to 500. A row without that number counts as missing.
+async function billingActivePlans(env, livemode) {
+    try {
+        var rows = (await env.DB.prepare(
+            "SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE livemode = ? AND active = 1 ORDER BY plan_key"
+        ).bind(livemode).all()).results || [];
+        return rows.filter(function(r) {
+            var n = Number(r.included_seats);
+            return r.stripe_price_id && String(r.stripe_price_id).trim() && Number.isInteger(n) && n >= 1 && n <= 500 &&
+                BILLING_TRADES.indexOf(r.trade) !== -1 && BILLING_INTERVALS.indexOf(r.interval) !== -1;
+        });
+    } catch (e) {
+        console.log("billing plans read failed");
+        return [];
+    }
+}
+
+// Everything that must be present before public sign up opens. Names only:
+// never a value, never a secret.
+async function billingReadiness(env, preloaded) {
+    var s = preloaded || await billingSettings(env);
+    var mode = billingMode(s);
+    var missing = [];
+    if (!mode) { missing.push("setting:billing_mode"); }
+    var live = mode === "live";
+    var lm = billingLivemode(mode);
+    var sandboxPhones = billingSandboxPhones(s);
+    if (mode === "sandbox" && !sandboxPhones.length) { missing.push("setting:sandbox_phones"); }
+    if (!/^https:\/\/[^\s/]+\S*$/i.test(s.signup_page_url || "")) { missing.push("setting:signup_page_url"); }
+    ["terms_version", "agreement_text_en", "agreement_text_pt", "terms_url", "privacy_url"].forEach(function(k) {
+        if (!s[k]) { missing.push("setting:" + k); }
+    });
+    var cap = Number(s.signup_sms_daily_cap);
+    if (!(Number.isInteger(cap) && cap >= 1)) { missing.push("setting:signup_sms_daily_cap"); }
+    var plans = [];
+    if (mode) {
+        plans = await billingActivePlans(env, lm);
+        if (!plans.length) { missing.push("plan:active_price_and_team_size"); }
+        if (!billingKeyShapeOk(env[billingKeyName(lm)], lm)) { missing.push("secret:" + billingKeyName(lm)); }
+        if (!String(env[billingWebhookSecretName(lm)] || "").trim()) { missing.push("secret:" + billingWebhookSecretName(lm)); }
+    }
+    if (String(env.PASSKEY_LOGIN_ENABLED || "") !== "1") { missing.push("secret:PASSKEY_LOGIN_ENABLED"); }
+    if (!String(env.STYTCH_PROJECT_ID || "").trim()) { missing.push("secret:STYTCH_PROJECT_ID"); }
+    if (!String(env.STYTCH_SECRET || "").trim()) { missing.push("secret:STYTCH_SECRET"); }
+    if (live) {
+        if (String(env.BILLING_OPEN || "").trim() !== "1") { missing.push("secret:BILLING_OPEN"); }
+        if (String(env.STYTCH_ENV || "").trim() !== "live") { missing.push("secret:STYTCH_ENV"); }
+        if (!/^\d{1,3}$/.test(s.grace_days || "")) { missing.push("setting:grace_days"); }
+        if (!s.portal_login_link) { missing.push("setting:portal_login_link"); }
+        if (!s.billing_support_address) { missing.push("setting:billing_support_address"); }
+        BILLING_TRADES.forEach(function(t) {
+            var has = plans.some(function(p) { return p.trade === t; });
+            if (has && !s["portal_config_" + t + "_live"]) { missing.push("setting:portal_config_" + t + "_live"); }
+        });
+        if (!BILLING_CANCEL_BUILT) { missing.push("BILLING_CANCEL_BUILT"); }
+        if (!BILLING_ACCESS_BUILT) { missing.push("BILLING_ACCESS_BUILT"); }
+        if (!BILLING_AFTER_CANCEL_BUILT) { missing.push("BILLING_AFTER_CANCEL_BUILT"); }
+    }
+    var ready = missing.length === 0;
+    return { mode: mode, livemode: lm, ready: ready, open: ready && live, missing: missing, plans: plans, sandbox_phones: sandboxPhones, settings: s };
+}
+
+// The only caller of Stripe for billing. Never STRIPE_SECRET_KEY. Refuses a key
+// whose prefix does not match the mode, before any request is made.
+async function billingStripe(env, livemode, method, path, params, opts) {
+    opts = opts || {};
+    var live = livemode === 1 || livemode === true;
+    var key = String((live ? env.STRIPE_BILLING_KEY : env.STRIPE_BILLING_SANDBOX_KEY) || "").trim();
+    if (!billingKeyShapeOk(key, live)) { throw new Error("billing key missing or not for this mode"); }
+    var m = String(method || "GET").toUpperCase();
+    var headers = { "Authorization": "Bearer " + key, "Stripe-Version": BILLING_STRIPE_VERSION };
+    var url = "https://api.stripe.com" + path;
+    var init = { method: m, headers: headers };
+    if (params && m === "GET") {
+        var q = stripeFormEncode(params).join("&");
+        if (q) { url += (path.indexOf("?") === -1 ? "?" : "&") + q; }
+    } else if (params) {
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+        init.body = stripeFormEncode(params).join("&");
+    }
+    if (opts.idempotencyKey) { headers["Idempotency-Key"] = String(opts.idempotencyKey); }
+    var res = await fetch(url, init);
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok) {
+        var err = new Error((data && data.error && data.error.message) || ("Stripe HTTP " + res.status));
+        err.stripeStatus = res.status;
+        err.stripeCode = data && data.error && data.error.code;
+        throw err;
+    }
+    return data;
+}
+
+// ---- Route: GET /api/signup/status (public, rate limited) ------------------
+function signupTooMany() {
+    return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429, { code: "too_many" });
+}
+async function handleGetSignupStatus(request, env) {
+    var r = await billingReadiness(env);
+    if (!r.open) { return jsonOk({ open: false }); }
+    var s = r.settings;
+    return jsonOk({
+        open: true,
+        terms_version: s.terms_version,
+        agreement_text_en: s.agreement_text_en,
+        agreement_text_pt: s.agreement_text_pt,
+        terms_url: s.terms_url,
+        privacy_url: s.privacy_url,
+        plans: r.plans.map(function(p) { return { plan_key: p.plan_key, trade: p.trade, size: p.size, interval: p.interval }; })
+    });
+}
+
+// Every /api/signup/* path. Not inside passkeyRoute: that answers 404 while the
+// passkey login is off, and /status must then answer open:false.
+// Every route is public and rate limited in memory (nothing is written to the
+// database for a limit): 15 per IP per 10 minutes, and 8 per signup token (per
+// phone on recover). /status has its own, larger, allowance.
+async function signupRoute(request, env, path, method) {
+    if (path === "/api/signup/status" && method === "GET") {
+        if (publicReadRateLimited(request, "signup-status", null, 60, 0)) { return signupTooMany(); }
+        return handleGetSignupStatus(request, env);
+    }
+    var routes = {
+        "/api/signup/start": signupStart, "/api/signup/verify": signupVerify, "/api/signup/checkout": signupCheckout,
+        "/api/signup/finish": signupFinish, "/api/signup/recover/start": signupRecoverStart, "/api/signup/recover/verify": signupRecoverVerify
+    };
+    var fn = Object.prototype.hasOwnProperty.call(routes, path) ? routes[path] : null;
+    if (!fn || method !== "POST") { return jsonErr("Not found", 404); }
+    if (publicReadRateLimited(request, "signup", null, 15, 0)) { return signupTooMany(); }
+    var body = await signupBody(request);
+    if (!body) { return signupRefuse("invalid"); }
+    var key = null;
+    if (path.indexOf("/api/signup/recover/") === 0) {
+        var typed = signupNormalizePhone(body.country, body.phone);
+        key = typed.e164 ? await sha256Hex(typed.e164) : null;
+    } else { key = await signupTokenHash(body.token); }
+    if (key && publicReadRateLimited(request, "signup", key, 0, 8)) { return signupTooMany(); }
+    return fn(request, env, body);
+}
+
+// ---- Route: GET /api/billing/admin/readiness (staff) -----------------------
+async function handleGetBillingReadiness(request, env) {
+    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
+    var r = await billingReadiness(env);
+    return jsonOk({ mode: r.mode, ready: r.ready, open: r.open, missing: r.missing });
+}
+async function billingAdminRoute(request, env, path, method) {
+    if (path === "/api/billing/admin/readiness" && method === "GET") { return handleGetBillingReadiness(request, env); }
+    if (path === "/api/billing/admin/alerts" && method === "GET") { return handleGetBillingAlerts(request, env); }
+    if (path === "/api/billing/admin/payment-link" && method === "POST") { return handlePostBillingPaymentLink(request, env); }
+    return null;
+}
+
+// ===========================================================================
+// BILLING, PHASE S2: the webhook, the status sync and the staff alerts.
+// billingSync is the only writer from Stripe. It reads the subscription itself
+// and never trusts the order or the content of an event.
+// ===========================================================================
+var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
+    "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
+    "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch"];
+var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
+var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
+var BILLING_EVENT_MAX_ATTEMPTS = 10;
+var BILLING_DAILY_SYNC_PER_TICK = 5;
+
+function billingIso(unixSeconds) {
+    var n = Number(unixSeconds);
+    return Number.isFinite(n) && n > 0 ? new Date(n * 1000).toISOString() : null;
+}
+
+// ---- alerts ----------------------------------------------------------------
+// Inserts once (subject, kind, ref are unique) and delivers by push to the
+// developer and rafa users ONLY. pushToUsers with an empty list pushes every
+// business, so it is never called without a checked, non empty list. An unsent
+// push is tried again on a later tick (billingAlertRetry).
+async function billingAlert(env, kind, o) {
+    o = o || {};
+    if (BILLING_ALERT_KINDS.indexOf(kind) === -1) { return false; }
+    var subject = String(o.subject_id || "").trim();
+    var ref = String(o.ref || "").trim();
+    if (!subject || !ref) { return false; }
+    var id = crypto.randomUUID();
+    var res = await env.DB.prepare(
+        "INSERT OR IGNORE INTO billing_alerts (id, subject_id, kind, ref, client_id, signup_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(id, subject, kind, ref, o.client_id || null, o.signup_id || null, new Date().toISOString()).run();
+    if (!res || !res.meta || res.meta.changes !== 1) { return false; }
+    if (kind === "signup_unfinished") { return true; }
+    try { await billingAlertPush(env, id, kind, o.client_id, o.name); }
+    catch (e) { console.log("billing alert push failed: " + (e && e.message)); }
+    return true;
+}
+async function billingAlertPush(env, alertId, kind, clientId, fallbackName) {
+    var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer', 'rafa')").all()).results || [])
+        .map(function(r) { return r.email; }).filter(Boolean);
+    if (!emails.length) { console.log("billing alert: no developer or rafa user to tell"); return false; }
+    var name = fallbackName || "";
+    if (clientId) {
+        var c = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(clientId).first();
+        if (c && c.name) { name = c.name; }
+    }
+    var out = await pushToUsers(env, emails, { title: "Apex billing", body: kind + (name ? ", " + name : ""), tag: "apex-billing" });
+    if (out && out.sent > 0) {
+        await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
+        return true;
+    }
+    return false;
+}
+// A push that did not go is tried again, for alerts of the last 3 days.
+async function billingAlertRetry(env) {
+    var since = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
+    var rows = (await env.DB.prepare(
+        "SELECT id, kind, client_id, signup_id FROM billing_alerts WHERE pushed_at IS NULL AND kind != 'signup_unfinished' AND created_at > ? ORDER BY created_at LIMIT 10"
+    ).bind(since).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        try {
+            var name = "";
+            if (!rows[i].client_id && rows[i].signup_id) {
+                var sg = await env.DB.prepare("SELECT business_name FROM billing_signups WHERE id = ?").bind(rows[i].signup_id).first();
+                name = (sg && sg.business_name) || "";
+            }
+            await billingAlertPush(env, rows[i].id, rows[i].kind, rows[i].client_id, name);
+        } catch (e) { console.log("billing alert retry failed: " + (e && e.message)); }
+    }
+}
+
+// ---- team size --------------------------------------------------------------
+// The included seats of the plan, written to login_seat_policy in notice mode
+// (set_by billing). A row set by anyone else is never changed. It never blocks.
+async function billingSeatApply(env, clientId) {
+    var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+    if (!c || c.plan !== "business_system") { return { written: false, why: "not_business_system" }; }
+    var st = await env.DB.prepare("SELECT status, price_id FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
+    var ac = await env.DB.prepare("SELECT livemode FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+    if (!st || st.status !== "active" || !ac) { return { written: false, why: "no_active_subscription" }; }
+    var plan = await env.DB.prepare("SELECT included_seats FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(st.price_id, ac.livemode ? 1 : 0).first();
+    var n = plan ? Number(plan.included_seats) : NaN;
+    if (!(Number.isInteger(n) && n >= 1 && n <= 500)) { return { written: false, why: "no_team_size" }; }
+    var res = await env.DB.prepare(
+        "INSERT INTO login_seat_policy (client_id, included_seats, mode, hard_limit, set_by, set_at) VALUES (?, ?, 'notice', NULL, 'billing', ?) " +
+        "ON CONFLICT (client_id) DO UPDATE SET included_seats = excluded.included_seats, mode = 'notice', hard_limit = NULL, set_at = excluded.set_at " +
+        "WHERE login_seat_policy.set_by = 'billing'"
+    ).bind(clientId, n, new Date().toISOString()).run();
+    var wrote = !!(res && res.meta && res.meta.changes >= 1);
+    return { written: wrote, why: wrote ? "ok" : "set_by_admin" };
+}
+
+// ---- the sync -----------------------------------------------------------------
+async function billingFindClientForSub(env, sub, lm) {
+    var byRow = await env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_subscription_id = ?").bind(sub.id).first();
+    if (byRow) { return { client_id: byRow.client_id, stored: true }; }
+    var meta = sub.metadata && typeof sub.metadata === "object" ? sub.metadata : {};
+    var sid = typeof meta.signup_id === "string" ? meta.signup_id.slice(0, 80) : "";
+    if (sid) {
+        var sg = await env.DB.prepare("SELECT client_id FROM billing_signups WHERE id = ? AND livemode = ?").bind(sid, lm).first();
+        if (sg) { return { client_id: sg.client_id, stored: false }; }
+    }
+    var custId = typeof sub.customer === "string" ? sub.customer : (sub.customer && sub.customer.id);
+    if (custId) {
+        var byCust = await env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_customer_id = ?").bind(custId).first();
+        if (byCust) { return { client_id: byCust.client_id, stored: false }; }
+    }
+    return null;
+}
+
+async function billingSync(env, subscriptionId, livemode) {
+    var lm = livemode ? 1 : 0;
+    var subId = String(subscriptionId || "");
+    if (!/^sub_[A-Za-z0-9_]{1,80}$/.test(subId)) { return { skipped: "bad_id" }; }
+    var sub = await billingStripe(env, lm, "GET", "/v1/subscriptions/" + subId);
+    if (!sub || sub.id !== subId) { throw new Error("subscription answer did not match"); }
+    if (typeof sub.livemode === "boolean" && sub.livemode !== !!lm) { return { skipped: "other_mode" }; }
+    var found = await billingFindClientForSub(env, sub, lm);
+    if (!found) { return { skipped: "no_client" }; }
+    var clientId = found.client_id;
+    var client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return { skipped: "no_client_row" }; }
+    var item = sub.items && sub.items.data && sub.items.data[0];
+    var priceId = item && item.price && item.price.id ? String(item.price.id) : null;
+    var plan = priceId ? await env.DB.prepare("SELECT plan_key FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(priceId, lm).first() : null;
+    if (!plan && !found.stored) { return { skipped: "price_not_listed" }; }
+    var status = String(sub.status || "");
+    var customerId = typeof sub.customer === "string" ? sub.customer : (sub.customer && sub.customer.id);
+    if (!customerId) { return { skipped: "no_customer" }; }
+    var acct = await env.DB.prepare("SELECT * FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+    if (acct && acct.source === "stripe" && acct.livemode !== null && acct.livemode !== undefined && Number(acct.livemode) !== lm) { return { skipped: "other_mode_row" }; }
+    var existing = await env.DB.prepare("SELECT * FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
+    if (existing && existing.stripe_subscription_id !== sub.id) {
+        var incomingAlive = BILLING_STATUS_ALIVE.indexOf(status) !== -1;
+        var incomingDead = BILLING_STATUS_DEAD.indexOf(status) !== -1;
+        var storedDead = BILLING_STATUS_DEAD.indexOf(existing.status) !== -1;
+        if (incomingDead) { return { skipped: "dead_never_overwrites" }; }
+        if (!(incomingAlive && storedDead)) {
+            if (!storedDead) {
+                await billingAlert(env, "sync_mismatch", { subject_id: clientId, ref: sub.id, client_id: clientId });
+            }
+            return { skipped: "two_subscriptions" };
+        }
+    }
+    var cancelReason = sub.cancellation_details && sub.cancellation_details.reason ? String(sub.cancellation_details.reason).slice(0, 80) : null;
+    try {
+        await env.DB.prepare(
+            "INSERT INTO billing_stripe (client_id, stripe_customer_id, stripe_subscription_id, price_id, status, cancel_reason) VALUES (?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT (client_id) DO UPDATE SET stripe_customer_id = excluded.stripe_customer_id, stripe_subscription_id = excluded.stripe_subscription_id, " +
+            "price_id = excluded.price_id, status = excluded.status, cancel_reason = excluded.cancel_reason"
+        ).bind(clientId, customerId, sub.id, priceId, status, cancelReason).run();
+    } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) {
+            await billingAlert(env, "sync_mismatch", { subject_id: clientId, ref: sub.id, client_id: clientId });
+            return { skipped: "id_held_by_other" };
+        }
+        throw e;
+    }
+    var periodEnd = billingIso(item && item.current_period_end);
+    var out = { ok: true, client_id: clientId, status: status, subscription_id: sub.id };
+    if (!acct || acct.source !== "apple") {
+        var nowIso = new Date().toISOString();
+        var pastDue = acct ? acct.past_due_since : null;
+        if (status === "past_due" || status === "unpaid") { if (!pastDue) { pastDue = nowIso; } }
+        else if (status === "active" || status === "trialing") { pastDue = null; }
+        var cancelAt = billingIso(sub.cancel_at) || (sub.cancel_at_period_end ? periodEnd : null);
+        await env.DB.prepare(
+            "INSERT INTO billing_accounts (client_id, plan_key, source, livemode, status, past_due_since, cancel_at, current_period_end, synced_at, created_at) " +
+            "VALUES (?, ?, 'stripe', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (client_id) DO UPDATE SET " +
+            "plan_key = COALESCE(excluded.plan_key, billing_accounts.plan_key), source = 'stripe', livemode = excluded.livemode, status = excluded.status, " +
+            "past_due_since = excluded.past_due_since, cancel_at = excluded.cancel_at, current_period_end = excluded.current_period_end, synced_at = excluded.synced_at"
+        ).bind(clientId, plan ? plan.plan_key : null, lm, status, pastDue, cancelAt, periodEnd, nowIso, nowIso).run();
+        var ref = sub.id + ":" + (periodEnd || "");
+        var base = { subject_id: clientId, client_id: clientId };
+        if (acct) {
+            if (!acct.cancel_at && cancelAt) { await billingAlert(env, "cancel_scheduled", Object.assign({ ref: ref }, base)); }
+            if (acct.cancel_at && !cancelAt && status !== "canceled") { await billingAlert(env, "cancel_reversed", Object.assign({ ref: ref }, base)); }
+            if (acct.past_due_since && !pastDue) { await billingAlert(env, "recovered", Object.assign({ ref: ref }, base)); }
+            if (acct.status && acct.status !== "canceled" && status === "canceled") { await billingAlert(env, "canceled", Object.assign({ ref: sub.id }, base)); }
+        }
+    }
+    // The subscription must save the card it was paid with, for later renewals.
+    if (BILLING_STATUS_DEAD.indexOf(status) === -1 && !(sub.payment_settings && sub.payment_settings.save_default_payment_method === "on_subscription")) {
+        try {
+            await billingStripe(env, lm, "POST", "/v1/subscriptions/" + sub.id, { payment_settings: { save_default_payment_method: "on_subscription" } });
+        } catch (e) {
+            console.log("billing: could not set save_default_payment_method: " + (e && e.message));
+        }
+    }
+    var seats = await billingSeatApply(env, clientId);
+    out.seats = seats;
+    return out;
+}
+
+// ---- the webhook ----------------------------------------------------------------
+function billingInvoiceSubId(inv) {
+    var p = inv && inv.parent && inv.parent.subscription_details && inv.parent.subscription_details.subscription;
+    var s = p || (inv && inv.subscription);
+    return typeof s === "string" ? s : (s && s.id) || null;
+}
+async function billingClientByCustomer(env, customerId) {
+    if (!customerId) { return null; }
+    return env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_customer_id = ?").bind(typeof customerId === "string" ? customerId : customerId.id).first();
+}
+
+async function billingProcessEvent(env, event, lm) {
+    var type = String(event.type || "");
+    var obj = event.data && event.data.object ? event.data.object : {};
+    var alertBase = function(row, ref) { return { subject_id: row.client_id, client_id: row.client_id, ref: ref }; };
+    if (/^customer\.subscription\.(created|updated|deleted|paused|resumed)$/.test(type)) {
+        await billingSync(env, obj.id, lm);
+        return "synced";
+    }
+    if (/^invoice\.(paid|payment_failed|payment_action_required|finalization_failed)$/.test(type)) {
+        var subId = billingInvoiceSubId(obj);
+        if (!subId) { return "ignored"; }
+        var r = await billingSync(env, subId, lm);
+        if (!r || !r.client_id) { return "ignored"; }
+        var row = { client_id: r.client_id };
+        if (type === "invoice.payment_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id)); }
+        if (type === "invoice.finalization_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id + ":finalization")); }
+        if (type === "invoice.payment_action_required" && obj.id) { await billingAlert(env, "bank_confirm_needed", alertBase(row, obj.id)); }
+        return "synced";
+    }
+    if (type === "invoice.upcoming") {
+        var upSub = billingInvoiceSubId(obj);
+        var st = upSub ? await env.DB.prepare("SELECT client_id, price_id FROM billing_stripe WHERE stripe_subscription_id = ?").bind(upSub).first() : null;
+        if (!st) { return "ignored"; }
+        var pl = await env.DB.prepare("SELECT interval FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(st.price_id, lm).first();
+        if (pl && pl.interval === "year") {
+            await billingAlert(env, "renewal_coming", alertBase(st, upSub + ":" + String(obj.period_end || obj.next_payment_attempt || new Date().getUTCFullYear())));
+        }
+        return "renewal checked";
+    }
+    if (type === "charge.refunded" || type === "charge.dispute.created" || type === "charge.dispute.closed" || type === "radar.early_fraud_warning.created") {
+        var customer = obj.customer;
+        var objRef = obj.id;
+        if (type !== "charge.refunded") {
+            var chargeId = typeof obj.charge === "string" ? obj.charge : (obj.charge && obj.charge.id);
+            if (!chargeId) { return "ignored"; }
+            var ch = await billingStripe(env, lm, "GET", "/v1/charges/" + encodeURIComponent(chargeId));
+            customer = ch && ch.customer;
+            if (type === "charge.dispute.closed") { objRef = obj.id + ":closed"; }
+        }
+        var bc = await billingClientByCustomer(env, customer);
+        if (!bc || !objRef) { return "ignored"; }
+        var kind = type === "charge.refunded" ? "refund" : (type === "radar.early_fraud_warning.created" ? "fraud_warning" : "dispute");
+        await billingAlert(env, kind, alertBase(bc, objRef));
+        return kind;
+    }
+    if (type === "checkout.session.async_payment_failed") {
+        var sidRef = obj.client_reference_id;
+        var sgRow = sidRef ? await env.DB.prepare("SELECT id, client_id, business_name FROM billing_signups WHERE id = ? AND livemode = ?").bind(String(sidRef), lm).first() : null;
+        if (sgRow && obj.id) { await billingAlert(env, "payment_failed", { subject_id: sgRow.client_id, client_id: sgRow.client_id, signup_id: sgRow.id, ref: obj.id, name: sgRow.business_name }); }
+        return "async failed";
+    }
+    if (typeof billingCheckoutEvent === "function") { return billingCheckoutEvent(env, event, lm); }
+    return "ignored";
+}
+
+async function handlePostBillingWebhook(request, env) {
+    var rawBody = await request.text();
+    var sig = request.headers.get("Stripe-Signature");
+    var liveOk = await stripeVerifySignature({ STRIPE_WEBHOOK_SECRET: env.STRIPE_BILLING_WEBHOOK_SECRET }, rawBody, sig);
+    var sandboxOk = liveOk ? false : await stripeVerifySignature({ STRIPE_WEBHOOK_SECRET: env.STRIPE_BILLING_SANDBOX_WEBHOOK_SECRET }, rawBody, sig);
+    if (!liveOk && !sandboxOk) { console.log("[billing webhook] bad signature"); return jsonErr("Invalid signature", 400); }
+    var event = null;
+    try { event = JSON.parse(rawBody); } catch (e) { return jsonErr("Invalid payload", 400); }
+    if (!event || typeof event !== "object" || typeof event.id !== "string" || !/^[A-Za-z0-9_]{3,100}$/.test(event.id) || typeof event.type !== "string" || event.type.length > 100) {
+        return jsonErr("Invalid payload", 400);
+    }
+    // The mode of the event must be the mode of the secret that signed it.
+    if (typeof event.livemode !== "boolean" || event.livemode !== liveOk) { console.log("[billing webhook] mode mismatch"); return jsonErr("Invalid payload", 400); }
+    if (event.account) { return jsonOk({ received: true, result: "ignored: connected account" }); }
+    var lm = liveOk ? 1 : 0;
+    var objId = event.data && event.data.object && typeof event.data.object.id === "string" ? event.data.object.id.slice(0, 100) : null;
+    await env.DB.prepare(
+        "INSERT OR IGNORE INTO billing_events (event_id, source, type, object_id, livemode, received_at, attempts) VALUES (?, 'stripe', ?, ?, ?, ?, 0)"
+    ).bind(event.id, event.type, objId, lm, new Date().toISOString()).run();
+    var row = await env.DB.prepare("SELECT processed_at, livemode FROM billing_events WHERE event_id = ?").bind(event.id).first();
+    if (row && row.processed_at) { return jsonOk({ received: true, result: "already processed" }); }
+    if (row && Number(row.livemode) !== lm) { return jsonErr("Invalid payload", 400); }
+    try {
+        var result = await billingProcessEvent(env, event, lm);
+        await env.DB.prepare("UPDATE billing_events SET processed_at = ?, last_error = NULL WHERE event_id = ?").bind(new Date().toISOString(), event.id).run();
+        return jsonOk({ received: true, result: result });
+    } catch (e) {
+        console.log("[billing webhook] " + event.type + " failed: " + (e && e.message));
+        try {
+            await env.DB.prepare("UPDATE billing_events SET attempts = attempts + 1, last_error = ? WHERE event_id = ?").bind(String((e && e.message) || "error").slice(0, 200), event.id).run();
+        } catch (e2) { console.log("[billing webhook] could not record the failure"); }
+        // 500 on purpose: Stripe sends it again.
+        return jsonErr("Webhook error", 500);
+    }
+}
+
+// Unprocessed events older than 10 minutes: read again from Stripe, in the row's
+// mode, and run. After 10 attempts: stop and alert.
+async function billingEventRetry(env) {
+    var cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    var rows = (await env.DB.prepare(
+        "SELECT event_id, livemode, attempts FROM billing_events WHERE processed_at IS NULL AND attempts < ? AND received_at < ? ORDER BY received_at LIMIT 5"
+    ).bind(BILLING_EVENT_MAX_ATTEMPTS, cutoff).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        try {
+            var ev = await billingStripe(env, r.livemode ? 1 : 0, "GET", "/v1/events/" + encodeURIComponent(r.event_id));
+            if (!ev || ev.id !== r.event_id) { throw new Error("event answer did not match"); }
+            await billingProcessEvent(env, ev, r.livemode ? 1 : 0);
+            await env.DB.prepare("UPDATE billing_events SET processed_at = ?, last_error = NULL WHERE event_id = ?").bind(new Date().toISOString(), r.event_id).run();
+        } catch (e) {
+            var n = (r.attempts || 0) + 1;
+            await env.DB.prepare("UPDATE billing_events SET attempts = ?, last_error = ? WHERE event_id = ?").bind(n, String((e && e.message) || "error").slice(0, 200), r.event_id).run();
+            console.log("billing event retry failed: " + r.event_id);
+            if (n >= BILLING_EVENT_MAX_ATTEMPTS) { await billingAlert(env, "sync_mismatch", { subject_id: r.event_id, ref: r.event_id }); }
+        }
+    }
+}
+
+// Once a day, on a tick that is not the 4 hour tick, resumable by a cursor,
+// at most 5 subscriptions per tick. The marker lives in login_maintenance.
+async function billingDailySync(env, tickAt) {
+    var t = tickAt instanceof Date ? tickAt : new Date();
+    if (t.getUTCHours() % 4 === 0 && t.getUTCMinutes() < 5) { return; }
+    var day = t.toISOString().slice(0, 10);
+    var key = "billing_daily";
+    var row = await env.DB.prepare("SELECT last_run FROM login_maintenance WHERE key = ?").bind(key).first();
+    var state = null;
+    if (row && row.last_run) { try { state = JSON.parse(row.last_run); } catch (e) { state = null; } }
+    if (state && state.day === day && state.done) { return; }
+    if (!state || state.day !== day) {
+        var fresh = JSON.stringify({ day: day, cursor: "", done: false });
+        var claim = row
+            ? await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ? AND last_run = ?").bind(fresh, key, row.last_run).run()
+            : await env.DB.prepare("INSERT OR IGNORE INTO login_maintenance (key, last_run) VALUES (?, ?)").bind(key, fresh).run();
+        if (!claim || !claim.meta || claim.meta.changes !== 1) { return; }
+        state = { day: day, cursor: "", done: false };
+        row = { last_run: fresh };
+    }
+    var subs = (await env.DB.prepare(
+        "SELECT s.client_id, s.stripe_subscription_id, a.livemode FROM billing_stripe s LEFT JOIN billing_accounts a ON a.client_id = s.client_id " +
+        "WHERE s.client_id > ? ORDER BY s.client_id LIMIT ?"
+    ).bind(state.cursor || "", BILLING_DAILY_SYNC_PER_TICK).all()).results || [];
+    var next = { day: day, cursor: state.cursor || "", done: false };
+    for (var i = 0; i < subs.length; i++) {
+        try { await billingSync(env, subs[i].stripe_subscription_id, subs[i].livemode ? 1 : 0); }
+        catch (e) { console.log("billing daily sync failed for one subscription"); }
+        next.cursor = subs[i].client_id;
+    }
+    if (subs.length < BILLING_DAILY_SYNC_PER_TICK) { next.done = true; }
+    await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ?").bind(JSON.stringify(next), key).run();
+    if (next.done && typeof billingSweep === "function") {
+        try { await billingSweep(env, { daily: true }); } catch (e) { console.log("billing daily sweep failed"); }
+    }
+}
+
+// What the 5 minute tick does for billing. Each part on its own, never throws.
+async function billingTick(env, tickAt) {
+    var parts = [
+        function() { return billingAlertRetry(env); },
+        function() { return billingEventRetry(env); },
+        function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
+        function() { return billingDailySync(env, tickAt); }
+    ];
+    for (var i = 0; i < parts.length; i++) {
+        try { await parts[i](); } catch (e) { console.log("billing tick part " + i + " failed: " + (e && e.message)); }
+    }
+}
+
+// ---- Route: GET /api/billing/admin/alerts (staff) ---------------------------
+async function handleGetBillingAlerts(request, env) {
+    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
+    try {
+        var rows = (await env.DB.prepare(
+            "SELECT a.id, a.kind, a.ref, a.client_id, a.signup_id, a.created_at, a.pushed_at, a.contacted_by, a.contacted_at, a.resolved_at, a.note, " +
+            "c.name AS client_name FROM billing_alerts a LEFT JOIN clients c ON c.id = a.client_id ORDER BY a.created_at DESC LIMIT 200"
+        ).all()).results || [];
+        return jsonOk({ alerts: rows });
+    } catch (e) {
+        if (/no such table/i.test(String(e && e.message))) { return jsonOk({ alerts: [] }); }
+        throw e;
+    }
+}
+
+// ===========================================================================
+// BILLING, PHASE S3: public sign up and account creation.
+// No cookies: the page keeps a random 32 byte token in sessionStorage and sends
+// it in the JSON body. Only its SHA-256 is stored. Every refusal is 400, 409 or
+// 429, never a 5xx for an expected case. Every message is one that already
+// exists in the app; every other situation is a short machine word in "code".
+// ===========================================================================
+// Placeholder, NOT DECIDED: a form sent faster than this is a bot.
+var SIGNUP_TOO_FAST_MS = 3000;
+var SIGNUP_TOKEN_MS = 24 * 3600 * 1000;
+var SIGNUP_CODES_PER_PHONE_DAY = 3;
+var SIGNUP_INVITES_PER_DAY = 3;
+var SIGNUP_FULFILL_MAX_ATTEMPTS = 10;
+var SIGNUP_CLAIM_STALE_MS = 2 * 60 * 1000;
+var SIGNUP_CHECKOUT_IDLE_MS = 10 * 60 * 1000;
+
+function signupRefuse(code, status) {
+    return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", status || 400, { code: code });
+}
+function signupCouldNotSave(code) {
+    return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 400, { code: code });
+}
+
+// The one origin allowed to call /api/signup/*: the origin of signup_page_url.
+async function signupAllowedOrigin(env) {
+    try {
+        var s = await billingSettings(env);
+        var u = new URL(s.signup_page_url || "");
+        if (u.protocol === "https:") { return u.origin; }
+    } catch (e) { /* falls through to the default */ }
+    return DEFAULT_ORIGIN;
+}
+// withCorsOrigin is NOT used for these paths: it would put the app's own origin back.
+async function signupCorsResponse(response, env) {
+    var origin = await signupAllowedOrigin(env);
+    var headers = new Headers(response.headers);
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Vary", "Origin");
+    var body = (response.status === 204 || response.status === 304) ? null : response.body;
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: headers });
+}
+
+async function signupBody(request) {
+    var text = "";
+    try { text = await request.text(); } catch (e) { return null; }
+    if (text.length > 20000) { return null; }
+    try {
+        var b = JSON.parse(text);
+        return b && typeof b === "object" && !Array.isArray(b) ? b : null;
+    } catch (e) { return null; }
+}
+async function signupTokenHash(token) {
+    return passkeyTokenShapeOk(token) ? sha256Hex(token) : null;
+}
+function signupText(v, max) {
+    if (typeof v !== "string") { return null; }
+    var s = v.trim();
+    if (!s || s.length > max || /[\u0000-\u001f\u007f]/.test(s)) { return null; }
+    return s;
+}
+function signupOptionalText(v, max) {
+    if (v === undefined || v === null || v === "") { return { ok: true, value: null }; }
+    var s = signupText(v, max);
+    return s && /^[A-Za-z0-9 _.:@\-]+$/.test(s) ? { ok: true, value: s } : { ok: false };
+}
+
+// country is "1" or "55" from the drop down; phone is what was typed beside it.
+// The server builds "+" + country + the digits and passes it as a sign in number.
+function signupNormalizePhone(country, phone) {
+    if (typeof country !== "string") { return { refuse: signupRefuse("invalid") }; }
+    if (country !== "1" && country !== "55") { return { refuse: passkeyPhoneError("country") }; }
+    var p = typeof phone === "string" ? phone.trim() : "";
+    if (!p || p.length > 40 || p.charAt(0) === "+" || p.indexOf("00") === 0 || !/^[0-9()\-.\s]+$/.test(p)) {
+        return { refuse: passkeyPhoneError("invalid") };
+    }
+    var n = passkeyNormalizePhone("+" + country + p.replace(/\D/g, ""), true);
+    if (n.error) { return { refuse: passkeyPhoneError(n.error) }; }
+    if (passkeyCountryCode(n.e164) !== country) { return { refuse: passkeyPhoneError("invalid") }; }
+    return { e164: n.e164 };
+}
+
+// The E.164 forms a stored number may have: for a Brazil mobile also the older
+// 10 digit form (no 9 after the area code).
+function signupPhoneVariants(e164) {
+    var out = [e164];
+    var m = /^\+55([1-9][1-9])9(\d{8})$/.exec(e164);
+    if (m) { out.push("+55" + m[1] + m[2]); }
+    return out;
+}
+function signupCollectPhones(value, out, depth) {
+    if (depth > 4 || value === null || value === undefined) { return; }
+    if (Array.isArray(value)) { value.forEach(function(v) { signupCollectPhones(v, out, depth + 1); }); return; }
+    if (typeof value !== "object") { return; }
+    Object.keys(value).forEach(function(k) {
+        var v = value[k];
+        if ((k === "phone" || k === "whatsapp") && typeof v === "string") { out.push(v); }
+        else if (v && typeof v === "object") { signupCollectPhones(v, out, depth + 1); }
+    });
+}
+function signupStoredPhoneMatches(raw, variants) {
+    var s = String(raw || "").trim();
+    if (!s) { return false; }
+    var n = passkeyNormalizePhone(s);
+    if (n.e164 && variants.indexOf(n.e164) !== -1) { return true; }
+    var digits = s.replace(/\D/g, "");
+    // An older Brazil number stored without the country code.
+    if (n.error && /^[1-9]\d{9,10}$/.test(digits)) {
+        var b = passkeyNormalizePhone("+55" + digits);
+        if (b.e164 && variants.indexOf(b.e164) !== -1) { return true; }
+    }
+    return false;
+}
+
+// Does this phone already belong to an account? own = the sign up's own client
+// and person (its own work never counts). Returns null, or
+// { kind: 'account' | 'lead', client_id, name, consulting_off }.
+async function signupOwnerMatch(env, e164, own) {
+    own = own || {};
+    var variants = signupPhoneVariants(e164);
+    var holderStmt = env.DB.prepare(
+        "SELECT p.client_id, p.id FROM login_people p WHERE p.role = 'client' AND p.phone_e164 IN (" + variants.map(function() { return "?"; }).join(",") + ") LIMIT 20"
+    );
+    var holders = (await holderStmt.bind.apply(holderStmt, variants).all()).results || [];
+    for (var h = 0; h < holders.length; h++) {
+        if (holders[h].client_id === own.clientId || holders[h].id === own.personId) { continue; }
+        return signupMatchDetail(env, holders[h].client_id, "account");
+    }
+    var rows = (await env.DB.prepare("SELECT id, phone, whatsapp, contacts, status FROM clients LIMIT 5000").all()).results || [];
+    var lead = null;
+    for (var i = 0; i < rows.length; i++) {
+        var c = rows[i];
+        if (c.id === own.clientId) { continue; }
+        var phones = [c.phone, c.whatsapp];
+        if (c.contacts) { try { signupCollectPhones(JSON.parse(c.contacts), phones, 0); } catch (e) { /* contacts that are not JSON hold no number to compare */ } }
+        var hit = phones.some(function(p) { return signupStoredPhoneMatches(p, variants); });
+        if (!hit) { continue; }
+        var isLead = c.status === "lead" || c.status === "lead_dormant";
+        var hasLogin = false;
+        if (isLead) {
+            hasLogin = !!(await env.DB.prepare("SELECT 1 AS x FROM client_logins WHERE client_id = ? LIMIT 1").bind(c.id).first()) ||
+                !!(await env.DB.prepare("SELECT 1 AS x FROM login_people WHERE client_id = ? LIMIT 1").bind(c.id).first());
+        }
+        if (!isLead || hasLogin) { return signupMatchDetail(env, c.id, "account"); }
+        if (!lead) { lead = c.id; }
+    }
+    return lead ? signupMatchDetail(env, lead, "lead") : null;
+}
+async function signupMatchDetail(env, clientId, kind) {
+    var c = await env.DB.prepare("SELECT name, plan FROM clients WHERE id = ?").bind(clientId).first();
+    var off = false;
+    if (kind === "account" && c && c.plan === "consulting") { off = await clientAccessIsOff(env, clientId); }
+    return { kind: kind, client_id: clientId, name: (c && c.name) || "", consulting_off: off };
+}
+async function signupMatchAlert(env, match, row) {
+    var kind = match.kind === "account" && match.consulting_off ? "wants_convert" : "duplicate_phone";
+    await billingAlert(env, kind, { subject_id: match.client_id, client_id: match.client_id, signup_id: row.id, ref: row.id });
+}
+
+// Can this phone use sign up right now? Closed unless everything is present;
+// sandbox mode accepts only the listed phones.
+async function signupGate(env, e164) {
+    var r = await billingReadiness(env);
+    if (!r.ready) { return { ok: false, readiness: r }; }
+    if (r.mode === "live") { return r.open ? { ok: true, readiness: r } : { ok: false, readiness: r }; }
+    return r.sandbox_phones.indexOf(e164) !== -1 ? { ok: true, readiness: r } : { ok: false, readiness: r };
+}
+
+async function signupRowByToken(env, token) {
+    var th = await signupTokenHash(token);
+    if (!th) { return null; }
+    var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE claim_token = ? AND kind = 'signup'").bind(th).first();
+    if (!row || !row.claim_expires_at || row.claim_expires_at <= new Date().toISOString()) { return null; }
+    return row;
+}
+function signupSendAnswer(token, e164) {
+    return {
+        token: token, sent: true, resend_in: PASSKEY_SEND_COOLDOWN_S, expires_in_minutes: PASSKEY_CODE_MINUTES,
+        channel: passkeyChannelFor(e164 || "+1"), masked_phone: passkeyMaskPhone(e164 || "")
+    };
+}
+
+// The sign up code. Counted BEFORE it goes out, like the invite code. Returns
+// null when it was sent, otherwise the Response to answer with.
+async function signupSendCode(env, request, row) {
+    var e164 = row.phone_e164;
+    if (!passkeyCountryAllowed(env, e164)) { return passkeyPhoneError("country"); }
+    if (!passkeyPhoneSendable(env, e164)) { return passkeyWhatsappSoonMsg(); }
+    var channel = passkeyChannelFor(e164);
+    var sendChannel = channel === "whatsapp" ? "signup_whatsapp" : "signup_sms";
+    var s = await billingSettings(env);
+    var cap = Number(s.signup_sms_daily_cap);
+    if (!(Number.isInteger(cap) && cap >= 1)) { return signupTooMany(); }
+    var now = passkeyNow().getTime();
+    var dayAgo = passkeyIso(now - 24 * 3600 * 1000);
+    var since = row.created_at && row.created_at > dayAgo ? row.created_at : dayAgo;
+    var mine = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE person_id = ? AND created_at >= ?").bind(row.person_id, since).first();
+    if (mine && mine.c >= PASSKEY_SENDS_PER_INVITE) { return signupTooMany(); }
+    if (row.last_send_at && (now - Date.parse(row.last_send_at)) < PASSKEY_SEND_COOLDOWN_S * 1000) { return signupTooMany(); }
+    var phoneHash = await sha256Hex(e164);
+    var byPhone = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE phone_hash = ? AND created_at > ?").bind(phoneHash, dayAgo).first();
+    if (byPhone && byPhone.c >= SIGNUP_CODES_PER_PHONE_DAY) { return signupTooMany(); }
+    var all = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE channel IN ('signup_sms', 'signup_whatsapp') AND created_at > ?").bind(dayAgo).first();
+    if (all && all.c >= cap) { return signupTooMany(); }
+    var ip = request.headers.get("CF-Connecting-IP") || "";
+    if (ip) {
+        var byIp = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE ip = ? AND created_at > ?").bind(ip, dayAgo).first();
+        if (byIp && byIp.c >= PASSKEY_SENDS_PER_IP) { return signupTooMany(); }
+    }
+    if (channel === "sms" && await sendCounterMonthlyBlocked(env, "passkey_sms", passkeySmsMonthlyCap(env))) { return signupTooMany(); }
+    await env.DB.prepare("DELETE FROM login_code_sends WHERE created_at < ?").bind(passkeyIso(now - 3 * 24 * 3600 * 1000)).run();
+    await env.DB.prepare("INSERT INTO login_code_sends (id, created_at, person_id, ip, channel, phone_hash) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), passkeyIso(now), row.person_id, ip || null, sendChannel, phoneHash).run();
+    await env.DB.prepare("UPDATE billing_signups SET code_sends = code_sends + 1, last_send_at = ?, updated_at = ? WHERE id = ?")
+        .bind(passkeyIso(now), passkeyIso(now), row.id).run();
+    if (channel === "sms") {
+        var monthly = await sendCounterIncrement(env, "passkey_sms", sendCounterMonthKey());
+        await sendCounterMaybeAlert(env, "passkey_sms", sendCounterMonthKey(), monthly, passkeySmsMonthlyCap(env), "passkey login SMS");
+    }
+    var r = channel === "whatsapp"
+        ? await stytchCall(env, "/v1/otps/whatsapp/login_or_create", { phone_number: e164, expiration_minutes: PASSKEY_CODE_MINUTES, locale: "pt-br" })
+        : await stytchCall(env, "/v1/otps/sms/login_or_create", { phone_number: e164, expiration_minutes: PASSKEY_CODE_MINUTES, locale: row.language === "en" ? "en" : "pt-br" });
+    if (!r.ok || !r.data.phone_id || !r.data.user_id) {
+        console.log("signup send-code failed for " + passkeyMaskPhone(e164));
+        return signupCouldNotSave("send_failed");
+    }
+    if (row.stytch_user_id && !passkeyConstantEq(row.stytch_user_id, r.data.user_id)) {
+        console.log("signup send-code: Stytch user mismatch for " + passkeyMaskPhone(e164));
+        return signupCouldNotSave("send_failed");
+    }
+    await env.DB.prepare("UPDATE billing_signups SET stytch_method_id = ?, stytch_user_id = ?, updated_at = ? WHERE id = ?")
+        .bind(String(r.data.phone_id), String(r.data.user_id), passkeyIso(now), row.id).run();
+    return null;
+}
+
+// One check of a code. The failure is counted BEFORE Stytch is asked, in one
+// conditional update, so parallel guesses cannot get past the limit; a good code
+// gives the attempt back. Returns { ok: true } or { response }.
+async function signupVerifyCode(env, row, code) {
+    if (!/^\d{6}$/.test(code) || !row.stytch_method_id || !row.stytch_user_id) { return { response: signupRefuse("code_wrong") }; }
+    var take = await env.DB.prepare("UPDATE billing_signups SET code_failures = code_failures + 1 WHERE id = ? AND code_failures < ?")
+        .bind(row.id, PASSKEY_VERIFY_FAILURES_MAX).run();
+    if (!take || !take.meta || take.meta.changes !== 1) { return { response: signupRefuse("code_locked", 429) }; }
+    var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
+    var good = r.ok && passkeyConstantEq(r.data.user_id, row.stytch_user_id);
+    if (good || r.status >= 500 || r.status === 0) {
+        await env.DB.prepare("UPDATE billing_signups SET code_failures = MAX(code_failures - 1, 0) WHERE id = ?").bind(row.id).run();
+    }
+    if (good) { return { ok: true }; }
+    if (r.status >= 500 || r.status === 0) { return { response: signupCouldNotSave("unavailable") }; }
+    return { response: signupRefuse("code_wrong") };
+}
+
+// ---- Route: POST /api/signup/start ------------------------------------------
+async function signupStart(request, env, body) {
+    var elapsed = typeof body.elapsed_ms === "number" ? body.elapsed_ms : null;
+    var honey = body.website !== undefined && body.website !== null && String(body.website).trim() !== "";
+    if (honey || (elapsed !== null && elapsed >= 0 && elapsed < SIGNUP_TOO_FAST_MS)) {
+        // A fake success: the same shape, a token that is never stored, no code.
+        var typed = signupNormalizePhone(body.country, body.phone);
+        return jsonOk(signupSendAnswer(passkeyNewToken(), typed.e164 || null));
+    }
+    var business = signupText(body.business_name, 120), owner = signupText(body.owner_name, 120);
+    var email = signupText(body.email, 200);
+    var lang = body.language === "pt" || body.language === "en" ? body.language : null;
+    var planKey = typeof body.plan_key === "string" && /^[a-z0-9_]{1,60}$/.test(body.plan_key) ? body.plan_key : null;
+    var aRef = signupOptionalText(body.affiliate_ref, 100), aVia = signupOptionalText(body.affiliate_via, 60);
+    if (!business || !owner || !email || !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email) || !lang || !planKey || !aRef.ok || !aVia.ok) { return signupRefuse("invalid"); }
+    var phone = signupNormalizePhone(body.country, body.phone);
+    if (phone.refuse) { return phone.refuse; }
+    var e164 = phone.e164;
+    if (passkeyChannelFor(e164) === "whatsapp" && !passkeyWhatsappEnabled(env)) { return passkeyWhatsappSoonMsg(); }
+    var gate = await signupGate(env, e164);
+    if (!gate.ok) { return signupRefuse("not_open"); }
+    var lm = gate.readiness.livemode;
+    if (!gate.readiness.plans.some(function(p) { return p.plan_key === planKey; })) { return signupRefuse("plan_unknown"); }
+    var nowIso = new Date().toISOString();
+    var expires = new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString();
+    var th = await signupTokenHash(body.token);
+    var row = th ? await env.DB.prepare("SELECT * FROM billing_signups WHERE claim_token = ? AND kind = 'signup'").bind(th).first() : null;
+    var token;
+    if (row && (row.state === "started" || row.state === "verified") && row.claim_expires_at > nowIso && Number(row.livemode) === lm) {
+        token = body.token;
+        var changed = row.phone_e164 !== e164;
+        await env.DB.prepare(
+            "UPDATE billing_signups SET business_name = ?, owner_name = ?, phone_e164 = ?, email = ?, language = ?, plan_key = ?, affiliate_ref = ?, affiliate_via = ?, " +
+            "claim_expires_at = ?, updated_at = ?" + (changed ? ", phone_verified_at = NULL, stytch_method_id = NULL, stytch_user_id = NULL, state = 'started', code_failures = 0" : "") +
+            " WHERE id = ? AND state IN ('started', 'verified')"
+        ).bind(business, owner, e164, email, lang, planKey, aRef.value, aVia.value, expires, nowIso, row.id).run();
+        row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(row.id).first();
+    } else {
+        token = passkeyNewToken();
+        var id = crypto.randomUUID();
+        await env.DB.prepare(
+            "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, email, language, claim_token, claim_expires_at, " +
+            "affiliate_ref, affiliate_via, created_at, updated_at) VALUES (?, 'signup', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(id, "su-" + crypto.randomUUID(), crypto.randomUUID(), lm, planKey, business, owner, e164, email, lang, await sha256Hex(token), expires, aRef.value, aVia.value, nowIso, nowIso).run();
+        row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(id).first();
+    }
+    // The ownership check does not run here: nothing it finds may change the answer
+    // or the code, so it runs where it can be told (verify, checkout, fulfill).
+    var refused = await signupSendCode(env, request, row);
+    if (refused) { return refused; }
+    return jsonOk(signupSendAnswer(token, e164));
+}
+
+// ---- Route: POST /api/signup/verify -----------------------------------------
+async function signupVerify(request, env, body) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || (row.state !== "started" && row.state !== "verified")) { return signupRefuse("session_unknown"); }
+    var gate = await signupGate(env, row.phone_e164);
+    if (!gate.ok) { return signupRefuse("not_open"); }
+    var code = String(body.code === undefined || body.code === null ? "" : body.code).replace(/\s/g, "");
+    var v = await signupVerifyCode(env, row, code);
+    if (!v.ok) { return v.response; }
+    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id });
+    if (match) { await signupMatchAlert(env, match, row); }
+    if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
+    await env.DB.prepare("UPDATE billing_signups SET phone_verified_at = ?, state = 'verified', updated_at = ? WHERE id = ? AND state IN ('started', 'verified')")
+        .bind(new Date().toISOString(), new Date().toISOString(), row.id).run();
+    return jsonOk({ verified: true });
+}
+
+// ---- Checkout (shared by /checkout and the staff payment link) ----------------
+// The open session rule: read from Stripe every stored open session of this
+// signup and of the same phone. A complete one: create nothing, fulfill it. An
+// open one: expire it (and stop if that fails). Returns { action }.
+async function billingOpenSessionRule(env, row, lm) {
+    var others = (await env.DB.prepare(
+        "SELECT id, state, checkout_session_id FROM billing_signups WHERE livemode = ? AND id != ? AND phone_e164 = ? AND state IN ('checkout', 'paid', 'fulfilling')"
+    ).bind(lm, row.id, row.phone_e164).all()).results || [];
+    for (var b = 0; b < others.length; b++) {
+        if (others[b].state !== "checkout") { return { action: "busy" }; }
+    }
+    var cands = others.filter(function(o) { return o.checkout_session_id; });
+    if (row.checkout_session_id && row.state === "checkout") { cands.unshift({ id: row.id, state: "checkout", checkout_session_id: row.checkout_session_id }); }
+    for (var i = 0; i < cands.length; i++) {
+        var s = await billingStripe(env, lm, "GET", "/v1/checkout/sessions/" + encodeURIComponent(cands[i].checkout_session_id));
+        if (s.status === "complete") { return { action: "complete", session_id: cands[i].checkout_session_id, own: cands[i].id === row.id }; }
+        if (s.status === "open") {
+            try { await billingStripe(env, lm, "POST", "/v1/checkout/sessions/" + encodeURIComponent(cands[i].checkout_session_id) + "/expire", {}); }
+            catch (e) { console.log("billing: could not expire an open session"); return { action: "fail" }; }
+        }
+        if (cands[i].id !== row.id) {
+            await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), cands[i].id).run();
+        }
+    }
+    return { action: "ok" };
+}
+
+// Creates the Checkout Session for a sign up row. agreement is given for a public
+// sign up only. Returns { url } or { code } (a code word to refuse with).
+async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, lang, affiliateRef) {
+    var rule = await billingOpenSessionRule(env, row, lm);
+    if (rule.action === "complete") {
+        var f = await billingFulfill(env, rule.session_id);
+        return rule.own ? { paid: true, session_id: rule.session_id } : { code: "account_exists", status: 409, fulfilled: f };
+    }
+    if (rule.action === "busy") { return { code: "in_progress", status: 409 }; }
+    if (rule.action === "fail") { return { code: "checkout_failed", saveFailed: true }; }
+    var nowIso = new Date().toISOString();
+    var up;
+    try {
+        up = agreement
+            ? await env.DB.prepare(
+                "UPDATE billing_signups SET checkout_attempt = checkout_attempt + 1, state = 'checkout', terms_version = ?, agreed_at = ?, agreed_ip = ?, agreed_device = ?, agreed_text = ?, updated_at = ? " +
+                "WHERE id = ? AND state IN ('verified', 'checkout', 'expired') RETURNING checkout_attempt"
+            ).bind(agreement.version, nowIso, agreement.ip, agreement.device, agreement.text, nowIso, row.id).all()
+            : await env.DB.prepare(
+                "UPDATE billing_signups SET checkout_attempt = checkout_attempt + 1, state = 'checkout', fulfill_attempts = 0, updated_at = ? " +
+                "WHERE id = ? AND state IN ('started', 'verified', 'checkout', 'expired', 'done', 'failed') RETURNING checkout_attempt"
+            ).bind(nowIso, row.id).all();
+    } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) { return { code: "in_progress", status: 409 }; }
+        throw e;
+    }
+    var attempt = up && up.results && up.results[0] && up.results[0].checkout_attempt;
+    if (!attempt) { return { code: "in_progress", status: 409 }; }
+    var base = settings.signup_page_url;
+    var sep = base.indexOf("?") === -1 ? "?" : "&";
+    var meta = { signup_id: row.id, client_id: row.client_id, language: lang === "pt" ? "pt" : "en" };
+    if (affiliateRef) { meta.affiliate_ref = affiliateRef; }
+    var params = {
+        mode: "subscription",
+        line_items: [{ price: plan.stripe_price_id, quantity: 1 }],
+        client_reference_id: row.id,
+        metadata: meta,
+        subscription_data: { metadata: meta },
+        payment_method_collection: "always",
+        success_url: base + sep + "paid=1&session_id={CHECKOUT_SESSION_ID}",
+        cancel_url: base + sep + "canceled=1"
+    };
+    var session;
+    try {
+        session = await billingStripe(env, lm, "POST", "/v1/checkout/sessions", params, { idempotencyKey: row.id + ":" + attempt });
+    } catch (e) {
+        console.log("billing: checkout session not created: " + (e && e.message));
+        await env.DB.prepare("UPDATE billing_signups SET state = 'verified', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), row.id).run();
+        return { code: "checkout_failed", saveFailed: true };
+    }
+    if (!session || typeof session.id !== "string" || typeof session.url !== "string") { return { code: "checkout_failed", saveFailed: true }; }
+    await env.DB.prepare("UPDATE billing_signups SET checkout_session_id = ?, updated_at = ? WHERE id = ? AND state = 'checkout'").bind(session.id, new Date().toISOString(), row.id).run();
+    return { url: session.url };
+}
+
+// ---- Route: POST /api/signup/checkout ---------------------------------------
+async function signupCheckout(request, env, body) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || ["started", "verified", "checkout", "expired"].indexOf(row.state) === -1) { return signupRefuse("session_unknown"); }
+    if (!row.phone_verified_at || row.state === "started") { return signupRefuse("phone_unverified"); }
+    var gate = await signupGate(env, row.phone_e164);
+    if (!gate.ok) { return signupRefuse("not_open"); }
+    var s = gate.readiness.settings, lm = gate.readiness.livemode;
+    if (Number(row.livemode) !== lm) { return signupRefuse("session_unknown"); }
+    if (typeof body.terms_version !== "string" || body.terms_version !== s.terms_version) { return signupRefuse("terms_changed"); }
+    var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
+    if (!plan) { return signupRefuse("plan_unknown"); }
+    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id });
+    if (match) { await signupMatchAlert(env, match, row); }
+    if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
+    var agreement = {
+        version: s.terms_version,
+        text: row.language === "pt" ? s.agreement_text_pt : s.agreement_text_en,
+        ip: (request.headers.get("CF-Connecting-IP") || "").slice(0, 64) || null,
+        device: (request.headers.get("User-Agent") || "").slice(0, 200) || null
+    };
+    var out;
+    try { out = await billingCheckoutCreate(env, row, lm, s, plan, agreement, row.language, row.affiliate_ref); }
+    catch (e) { console.log("signup checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
+    if (out.url) { return jsonOk({ checkout_url: out.url }); }
+    if (out.paid) { return jsonOk({ paid: true, session_id: out.session_id }); }
+    if (out.saveFailed) { return signupCouldNotSave(out.code); }
+    return signupRefuse(out.code, out.status || 400);
+}
+
+// ---- Fulfill ------------------------------------------------------------------
+async function billingFulfill(env, sessionId) {
+    var sid = String(sessionId || "");
+    if (!/^cs_[A-Za-z0-9_]{1,200}$/.test(sid)) { return { ok: false, code: "session_unknown" }; }
+    var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE checkout_session_id = ?").bind(sid).first();
+    if (!row) { return { ok: false, code: "session_unknown" }; }
+    if (row.state === "done") { return { ok: true, done: true, signup_id: row.id }; }
+    if (row.state === "failed") { return { ok: false, code: row.last_error === "phone_in_use" ? "account_exists" : "failed" }; }
+    var lm = row.livemode ? 1 : 0;
+    var s = await billingStripe(env, lm, "GET", "/v1/checkout/sessions/" + encodeURIComponent(sid));
+    if (!s || s.id !== sid || s.status !== "complete" || s.payment_status !== "paid") { return { ok: false, code: "not_paid" }; }
+    if (s.mode !== "subscription" || (typeof s.livemode === "boolean" && s.livemode !== !!lm) || s.client_reference_id !== row.id) { return { ok: false, code: "session_mismatch" }; }
+    var subId = typeof s.subscription === "string" ? s.subscription : (s.subscription && s.subscription.id);
+    if (!subId) { return { ok: false, code: "not_paid" }; }
+    var nowIso = new Date().toISOString();
+    var claim;
+    try {
+        claim = await env.DB.prepare(
+            "UPDATE billing_signups SET state = 'fulfilling', claimed_at = ?, fulfill_attempts = fulfill_attempts + 1, " +
+            "claim_expires_at = CASE WHEN state IN ('checkout', 'expired') THEN ? ELSE claim_expires_at END, updated_at = ? " +
+            "WHERE id = ? AND (state IN ('checkout', 'paid', 'expired') OR (state = 'fulfilling' AND claimed_at < ?))"
+        ).bind(nowIso, new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id, new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString()).run();
+    } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) {
+            await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
+            return { ok: false, code: "in_progress" };
+        }
+        throw e;
+    }
+    if (!claim || !claim.meta || claim.meta.changes !== 1) {
+        var now = await env.DB.prepare("SELECT state FROM billing_signups WHERE id = ?").bind(row.id).first();
+        return now && now.state === "done" ? { ok: true, done: true, signup_id: row.id } : { ok: false, code: "in_progress" };
+    }
+    try {
+        if (row.kind === "signup") {
+            var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id });
+            if (match && match.kind === "account") {
+                await env.DB.prepare("UPDATE billing_signups SET state = 'failed', last_error = 'phone_in_use', updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
+                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
+                return { ok: false, code: "account_exists" };
+            }
+            await billingCreateAccount(env, row);
+        }
+        var sync = await billingSync(env, subId, lm);
+        if (!sync || !sync.ok) { throw new Error("sync did not finish: " + ((sync && sync.skipped) || "unknown")); }
+        await env.DB.prepare("UPDATE billing_signups SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ? AND state = 'fulfilling'").bind(new Date().toISOString(), row.id).run();
+        return { ok: true, done: true, signup_id: row.id };
+    } catch (e) {
+        console.log("billing fulfill failed: " + (e && e.message));
+        var cur = await env.DB.prepare("SELECT fulfill_attempts FROM billing_signups WHERE id = ?").bind(row.id).first();
+        var dead = !!cur && cur.fulfill_attempts >= SIGNUP_FULFILL_MAX_ATTEMPTS;
+        await env.DB.prepare("UPDATE billing_signups SET state = ?, last_error = ?, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
+            .bind(dead ? "failed" : "paid", String((e && e.message) || "error").slice(0, 200), new Date().toISOString(), row.id).run();
+        if (dead) { await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name }); }
+        return { ok: false, code: dead ? "failed" : "in_progress" };
+    }
+}
+
+// The business, its settings and its owner. Every step can run again safely.
+// It never creates an invite, never writes terms_acceptances, never calls
+// handlePostClients and never creates a Zoho contact.
+async function billingCreateAccount(env, row) {
+    await env.DB.prepare(
+        "INSERT OR IGNORE INTO clients (id, name, owners, phone, email, status, lead_stage, language, plan) VALUES (?, ?, ?, ?, ?, 'lead', 'Lead', ?, 'business_system')"
+    ).bind(row.client_id, row.business_name, row.owner_name, row.phone_e164, row.email, row.language).run();
+    var c = await env.DB.prepare("SELECT id, plan FROM clients WHERE id = ?").bind(row.client_id).first();
+    if (!c || c.plan !== "business_system") { throw new Error("the business row is missing or not a Business System business"); }
+    var sys = { display_name: "system" };
+    await clientSetSwitchOff(env, row.client_id, "daily_log_enabled", sys);
+    await clientSetSwitchOff(env, row.client_id, "goals_enabled", sys);
+    await sellerCostsStartHidden(env, row.client_id);
+    var act = await bsActivateLead(env, row.client_id, { source: "payment", actor: "signup" });
+    if (!act || !act.ok) { throw new Error("the business could not be activated"); }
+    await bsTryLegacyCutover(env, null, row.client_id, "signup");
+    await env.DB.prepare(
+        "INSERT INTO login_business_meta (client_id, source, updated_at) VALUES (?, 'public_signup', ?) " +
+        "ON CONFLICT (client_id) DO UPDATE SET source = 'public_signup', updated_at = excluded.updated_at"
+    ).bind(row.client_id, new Date().toISOString()).run();
+    await env.DB.prepare(
+        "INSERT OR IGNORE INTO login_people (id, client_id, role, display_name, phone_e164, status, created_by, created_at) VALUES (?, ?, 'client', ?, ?, 'invited', 'signup', ?)"
+    ).bind(row.person_id, row.client_id, row.owner_name, row.phone_e164, new Date().toISOString()).run();
+    var p = await env.DB.prepare("SELECT id, client_id, role FROM login_people WHERE id = ?").bind(row.person_id).first();
+    if (!p || p.client_id !== row.client_id || p.role !== "client") { throw new Error("the owner row is missing"); }
+}
+
+// What a Checkout event does. A paid session becomes 'paid' (the token window is
+// reset to payment time plus 24 hours) and is fulfilled. An expired one changes a
+// row only when the session id is the row's own.
+async function billingCheckoutEvent(env, event, lm) {
+    var type = String(event.type || "");
+    if (!/^checkout\.session\.(completed|async_payment_succeeded|expired)$/.test(type)) { return "ignored"; }
+    var obj = event.data && event.data.object ? event.data.object : {};
+    var sid = typeof obj.id === "string" ? obj.id : "";
+    if (!/^cs_[A-Za-z0-9_]{1,200}$/.test(sid)) { return "ignored"; }
+    var row = await env.DB.prepare("SELECT id, state FROM billing_signups WHERE checkout_session_id = ? AND livemode = ?").bind(sid, lm).first();
+    if (!row) { return "ignored"; }
+    var nowIso = new Date().toISOString();
+    if (type === "checkout.session.expired") {
+        await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND checkout_session_id = ? AND state = 'checkout'").bind(nowIso, row.id, sid).run();
+        return "expired";
+    }
+    if (obj.payment_status !== "paid") { return "waiting for payment"; }
+    await env.DB.prepare("UPDATE billing_signups SET state = 'paid', claim_expires_at = ?, updated_at = ? WHERE id = ? AND state IN ('checkout', 'expired')")
+        .bind(new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id).run();
+    var f = await billingFulfill(env, sid);
+    return f.ok ? "fulfilled" : "fulfill: " + (f.code || "not finished");
+}
+
+// ---- The owner invite (finish and recover) --------------------------------------
+async function signupIssueInvite(env, personId) {
+    var p = await env.DB.prepare("SELECT id, status FROM login_people WHERE id = ?").bind(personId).first();
+    if (!p) { return signupRefuse("in_progress", 409); }
+    var pk = await env.DB.prepare("SELECT 1 AS x FROM login_passkeys WHERE person_id = ? LIMIT 1").bind(personId).first();
+    if (p.status !== "invited" || pk) { return signupRefuse("account_exists", 409); }
+    var n = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_invites WHERE person_id = ? AND created_at > ?")
+        .bind(personId, passkeyIso(passkeyNow().getTime() - 24 * 3600 * 1000)).first();
+    if (n && n.c >= SIGNUP_INVITES_PER_DAY) { return signupRefuse("invite_limit", 429); }
+    var inv = await passkeyCreateInvite(env, personId, "first");
+    return jsonOk({ invite_url: inv.invite_url, expires_at: inv.expires_at });
+}
+function signupFulfillRefusal(f) {
+    if (f.code === "in_progress") { return signupRefuse("in_progress", 409); }
+    if (f.code === "account_exists") { return signupRefuse("account_exists", 409); }
+    if (f.code === "not_paid") { return signupRefuse("not_paid"); }
+    return signupCouldNotSave(f.code === "failed" ? "fulfill_failed" : "session_unknown");
+}
+
+// ---- Route: POST /api/signup/finish -----------------------------------------
+async function signupFinish(request, env, body) {
+    var row = await signupRowByToken(env, body.token);
+    var sid = typeof body.session_id === "string" ? body.session_id : "";
+    if (!row || !sid || sid !== row.checkout_session_id) { return signupRefuse("session_unknown"); }
+    var f;
+    try { f = await billingFulfill(env, sid); }
+    catch (e) { console.log("signup finish: " + (e && e.message)); return signupCouldNotSave("unavailable"); }
+    if (!f.ok) { return signupFulfillRefusal(f); }
+    var now = await env.DB.prepare("SELECT state FROM billing_signups WHERE id = ?").bind(row.id).first();
+    if (!now || now.state !== "done") { return signupRefuse("in_progress", 409); }
+    return signupIssueInvite(env, row.person_id);
+}
+
+// ---- Recover ---------------------------------------------------------------------
+// A paid sign up of this phone whose owner has not set up a passkey yet.
+async function signupRecoverRow(env, e164) {
+    var row = await env.DB.prepare(
+        "SELECT * FROM billing_signups WHERE phone_e164 = ? AND kind = 'signup' AND state IN ('paid', 'fulfilling', 'done') ORDER BY created_at DESC LIMIT 1"
+    ).bind(e164).first();
+    if (!row) { return null; }
+    var p = await env.DB.prepare("SELECT id, status FROM login_people WHERE id = ?").bind(row.person_id).first();
+    if (!p) { return row.state === "done" ? null : row; }
+    var pk = await env.DB.prepare("SELECT 1 AS x FROM login_passkeys WHERE person_id = ? LIMIT 1").bind(p.id).first();
+    return p.status === "invited" && !pk ? row : null;
+}
+async function signupRecoverStart(request, env, body) {
+    var phone = signupNormalizePhone(body.country, body.phone);
+    if (phone.refuse) { return phone.refuse; }
+    if (passkeyChannelFor(phone.e164) === "whatsapp" && !passkeyWhatsappEnabled(env)) { return passkeyWhatsappSoonMsg(); }
+    var row = await signupRecoverRow(env, phone.e164);
+    // The answer is the same whether or not a code went.
+    if (row) { await signupSendCode(env, request, row); }
+    return jsonOk({ sent: true, resend_in: PASSKEY_SEND_COOLDOWN_S, expires_in_minutes: PASSKEY_CODE_MINUTES });
+}
+async function signupRecoverVerify(request, env, body) {
+    var phone = signupNormalizePhone(body.country, body.phone);
+    if (phone.refuse) { return phone.refuse; }
+    var row = await signupRecoverRow(env, phone.e164);
+    if (!row) { return signupRefuse("code_wrong"); }
+    var v = await signupVerifyCode(env, row, String(body.code === undefined || body.code === null ? "" : body.code).replace(/\s/g, ""));
+    if (!v.ok) { return v.response; }
+    if (row.state !== "done") {
+        var f;
+        try { f = row.checkout_session_id ? await billingFulfill(env, row.checkout_session_id) : { ok: false, code: "session_unknown" }; }
+        catch (e) { console.log("signup recover: " + (e && e.message)); return signupCouldNotSave("unavailable"); }
+        if (!f.ok) { return signupFulfillRefusal(f); }
+    }
+    return signupIssueInvite(env, row.person_id);
+}
+
+// ---- The sweep (5 minute tick, and the daily sync) ----------------------------------
+// Paid or stale 'fulfilling' sign ups, then 'checkout' rows idle for 10 minutes
+// (Stripe is asked; only paid ones are fulfilled). At most 2 of each per tick.
+async function billingSweep(env, opts) {
+    var limit = opts && opts.daily ? 5 : 2;
+    var stale = new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString();
+    var rows = (await env.DB.prepare(
+        "SELECT id, checkout_session_id FROM billing_signups WHERE checkout_session_id IS NOT NULL AND (state = 'paid' OR (state = 'fulfilling' AND claimed_at < ?)) ORDER BY updated_at LIMIT ?"
+    ).bind(stale, limit).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        try { await billingFulfill(env, rows[i].checkout_session_id); }
+        catch (e) { console.log("billing sweep fulfill failed: " + (e && e.message)); }
+        // A row that stays unfinished goes to the back of the line, so two stuck
+        // ones can never keep a good one from being picked.
+        await env.DB.prepare("UPDATE billing_signups SET updated_at = ? WHERE id = ? AND state IN ('paid', 'fulfilling')")
+            .bind(new Date().toISOString(), rows[i].id).run();
+    }
+    var idle = new Date(Date.now() - SIGNUP_CHECKOUT_IDLE_MS).toISOString();
+    var open = (await env.DB.prepare(
+        "SELECT id, livemode, checkout_session_id FROM billing_signups WHERE state = 'checkout' AND checkout_session_id IS NOT NULL AND updated_at < ? ORDER BY updated_at LIMIT ?"
+    ).bind(idle, limit).all()).results || [];
+    for (var j = 0; j < open.length; j++) {
+        try {
+            var s = await billingStripe(env, open[j].livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(open[j].checkout_session_id));
+            if (s && s.status === "complete" && s.payment_status === "paid") { await billingFulfill(env, open[j].checkout_session_id); }
+            else if (s && s.status === "expired") {
+                await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
+            } else {
+                await env.DB.prepare("UPDATE billing_signups SET updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
+            }
+        } catch (e) { console.log("billing sweep read failed: " + (e && e.message)); }
+    }
+}
+
+// ---- Route: POST /api/billing/admin/payment-link (staff) ---------------------------
+async function handlePostBillingPaymentLink(request, env) {
+    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
+    var body = await signupBody(request);
+    var clientId = body && typeof body.client_id === "string" && body.client_id.length <= 100 && body.client_id ? body.client_id : null;
+    var planKey = body && typeof body.plan_key === "string" && /^[a-z0-9_]{1,60}$/.test(body.plan_key) ? body.plan_key : null;
+    if (!clientId || !planKey) { return signupRefuse("invalid"); }
+    var r = await billingReadiness(env);
+    if (!r.ready) { return signupRefuse("not_open"); }
+    var plan = r.plans.filter(function(p) { return p.plan_key === planKey; })[0];
+    if (!plan) { return signupRefuse("plan_unknown"); }
+    var client = await env.DB.prepare("SELECT id, name, plan, language FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client || client.plan !== "business_system") { return signupRefuse("invalid"); }
+    if (r.mode === "sandbox" && billingSandboxClients(r.settings).indexOf(clientId) === -1) { return signupRefuse("not_listed", 403); }
+    var owner = await env.DB.prepare("SELECT id, phone_e164, display_name FROM login_people WHERE client_id = ? AND role = 'client' ORDER BY created_at LIMIT 1").bind(clientId).first();
+    if (!owner) { return signupRefuse("no_owner"); }
+    var st = await env.DB.prepare("SELECT status FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
+    var ac = await env.DB.prepare("SELECT source FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+    if ((st && BILLING_STATUS_DEAD.indexOf(st.status) === -1) || (ac && ac.source === "apple")) { return signupRefuse("has_subscription", 409); }
+    var lm = r.livemode;
+    var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'link' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
+    var nowIso = new Date().toISOString();
+    if (row && (row.state === "paid" || row.state === "fulfilling")) { return signupRefuse("in_progress", 409); }
+    if (!row) {
+        var id = crypto.randomUUID();
+        await env.DB.prepare(
+            "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, created_at, updated_at) " +
+            "VALUES (?, 'link', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(id, clientId, owner.id, lm, planKey, client.name, owner.display_name, owner.phone_e164, client.language || "pt", nowIso, nowIso).run();
+    } else {
+        await env.DB.prepare("UPDATE billing_signups SET plan_key = ?, person_id = ?, phone_e164 = ?, updated_at = ? WHERE id = ?").bind(planKey, owner.id, owner.phone_e164, nowIso, row.id).run();
+    }
+    row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'link' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
+    var out;
+    try { out = await billingCheckoutCreate(env, row, lm, r.settings, plan, null, client.language, null); }
+    catch (e) { console.log("payment link failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
+    if (out.url) { return jsonOk({ url: out.url }); }
+    if (out.paid) { return signupRefuse("in_progress", 409); }
+    if (out.saveFailed) { return signupCouldNotSave(out.code); }
+    return signupRefuse(out.code, out.status || 400);
+}
+
 async function gmStripeRow(env, clientId) {
     return env.DB.prepare("SELECT * FROM gm_stripe_accounts WHERE client_id = ?").bind(clientId).first();
 }
@@ -65806,587 +67097,6 @@ function installSendBlock(env) {
     };
 }
 
-// ===========================================================================
-// APEX BILLING (runs S1 to S3). Plans are Stripe price ids held in rows; no
-// amount of money is written here. Nothing is open until every item in
-// billingReadiness is present, and with the three constants below false it can
-// never open in live mode. A missing billing table or a failed read of one
-// never locks anyone out: every read below answers "not available yet".
-// ===========================================================================
-var BILLING_CANCEL_BUILT = false;
-var BILLING_ACCESS_BUILT = false;
-var BILLING_AFTER_CANCEL_BUILT = false;
-// One constant, equal to the Accounts v2 version string used elsewhere.
-var BILLING_STRIPE_VERSION = STRIPE_V2_VERSION;
-var BILLING_TRADES = ["cleaning", "construction"];
-var BILLING_INTERVALS = ["month", "year"];
-
-async function billingSettings(env) {
-    var out = {};
-    try {
-        var rows = (await env.DB.prepare("SELECT key, value FROM billing_settings").all()).results || [];
-        rows.forEach(function(r) { out[String(r.key)] = r.value === null || r.value === undefined ? "" : String(r.value).trim(); });
-    } catch (e) {
-        console.log("billing settings read failed");
-    }
-    return out;
-}
-function billingMode(settings) {
-    var m = settings && settings.billing_mode;
-    return m === "live" || m === "sandbox" ? m : null;
-}
-function billingLivemode(mode) { return mode === "live" ? 1 : 0; }
-function billingKeyShapeOk(key, livemode) {
-    return (livemode ? /^(sk|rk)_live_\S+$/ : /^(sk|rk)_test_\S+$/).test(String(key || "").trim());
-}
-function billingKeyName(livemode) { return livemode ? "STRIPE_BILLING_KEY" : "STRIPE_BILLING_SANDBOX_KEY"; }
-function billingWebhookSecretName(livemode) { return livemode ? "STRIPE_BILLING_WEBHOOK_SECRET" : "STRIPE_BILLING_SANDBOX_WEBHOOK_SECRET"; }
-// A list setting: a JSON array or a comma / space separated list.
-function billingListSetting(raw) {
-    var s = String(raw || "").trim();
-    if (!s) { return []; }
-    var arr = null;
-    if (s.charAt(0) === "[") { try { arr = JSON.parse(s); } catch (e) { arr = null; } }
-    if (!Array.isArray(arr)) { arr = s.split(/[\s,;]+/); }
-    return arr.map(function(x) { return String(x == null ? "" : x).trim(); }).filter(Boolean);
-}
-function billingSandboxPhones(settings) {
-    var out = [];
-    billingListSetting(settings && settings.sandbox_phones).forEach(function(p) {
-        var n = passkeyNormalizePhone(p);
-        if (n.e164 && out.indexOf(n.e164) === -1) { out.push(n.e164); }
-    });
-    return out;
-}
-function billingSandboxClients(settings) { return billingListSetting(settings && settings.sandbox_clients); }
-
-// The plan rows that can be sold now in this mode: active, a price id, and a
-// team size from 1 to 500. A row without that number counts as missing.
-async function billingActivePlans(env, livemode) {
-    try {
-        var rows = (await env.DB.prepare(
-            "SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE livemode = ? AND active = 1 ORDER BY plan_key"
-        ).bind(livemode).all()).results || [];
-        return rows.filter(function(r) {
-            var n = Number(r.included_seats);
-            return r.stripe_price_id && String(r.stripe_price_id).trim() && Number.isInteger(n) && n >= 1 && n <= 500 &&
-                BILLING_TRADES.indexOf(r.trade) !== -1 && BILLING_INTERVALS.indexOf(r.interval) !== -1;
-        });
-    } catch (e) {
-        console.log("billing plans read failed");
-        return [];
-    }
-}
-
-// Everything that must be present before public sign up opens. Names only:
-// never a value, never a secret.
-async function billingReadiness(env, preloaded) {
-    var s = preloaded || await billingSettings(env);
-    var mode = billingMode(s);
-    var missing = [];
-    if (!mode) { missing.push("setting:billing_mode"); }
-    var live = mode === "live";
-    var lm = billingLivemode(mode);
-    var sandboxPhones = billingSandboxPhones(s);
-    if (mode === "sandbox" && !sandboxPhones.length) { missing.push("setting:sandbox_phones"); }
-    if (!/^https:\/\/[^\s/]+\S*$/i.test(s.signup_page_url || "")) { missing.push("setting:signup_page_url"); }
-    ["terms_version", "agreement_text_en", "agreement_text_pt", "terms_url", "privacy_url"].forEach(function(k) {
-        if (!s[k]) { missing.push("setting:" + k); }
-    });
-    var cap = Number(s.signup_sms_daily_cap);
-    if (!(Number.isInteger(cap) && cap >= 1)) { missing.push("setting:signup_sms_daily_cap"); }
-    var plans = [];
-    if (mode) {
-        plans = await billingActivePlans(env, lm);
-        if (!plans.length) { missing.push("plan:active_price_and_team_size"); }
-        if (!billingKeyShapeOk(env[billingKeyName(lm)], lm)) { missing.push("secret:" + billingKeyName(lm)); }
-        if (!String(env[billingWebhookSecretName(lm)] || "").trim()) { missing.push("secret:" + billingWebhookSecretName(lm)); }
-    }
-    if (String(env.PASSKEY_LOGIN_ENABLED || "") !== "1") { missing.push("secret:PASSKEY_LOGIN_ENABLED"); }
-    if (!String(env.STYTCH_PROJECT_ID || "").trim()) { missing.push("secret:STYTCH_PROJECT_ID"); }
-    if (!String(env.STYTCH_SECRET || "").trim()) { missing.push("secret:STYTCH_SECRET"); }
-    if (live) {
-        if (String(env.BILLING_OPEN || "").trim() !== "1") { missing.push("secret:BILLING_OPEN"); }
-        if (String(env.STYTCH_ENV || "").trim() !== "live") { missing.push("secret:STYTCH_ENV"); }
-        if (!/^\d{1,3}$/.test(s.grace_days || "")) { missing.push("setting:grace_days"); }
-        if (!s.portal_login_link) { missing.push("setting:portal_login_link"); }
-        if (!s.billing_support_address) { missing.push("setting:billing_support_address"); }
-        BILLING_TRADES.forEach(function(t) {
-            var has = plans.some(function(p) { return p.trade === t; });
-            if (has && !s["portal_config_" + t + "_live"]) { missing.push("setting:portal_config_" + t + "_live"); }
-        });
-        if (!BILLING_CANCEL_BUILT) { missing.push("BILLING_CANCEL_BUILT"); }
-        if (!BILLING_ACCESS_BUILT) { missing.push("BILLING_ACCESS_BUILT"); }
-        if (!BILLING_AFTER_CANCEL_BUILT) { missing.push("BILLING_AFTER_CANCEL_BUILT"); }
-    }
-    var ready = missing.length === 0;
-    return { mode: mode, livemode: lm, ready: ready, open: ready && live, missing: missing, plans: plans, sandbox_phones: sandboxPhones, settings: s };
-}
-
-// The only caller of Stripe for billing. Never STRIPE_SECRET_KEY. Refuses a key
-// whose prefix does not match the mode, before any request is made.
-async function billingStripe(env, livemode, method, path, params, opts) {
-    opts = opts || {};
-    var live = livemode === 1 || livemode === true;
-    var key = String((live ? env.STRIPE_BILLING_KEY : env.STRIPE_BILLING_SANDBOX_KEY) || "").trim();
-    if (!billingKeyShapeOk(key, live)) { throw new Error("billing key missing or not for this mode"); }
-    var m = String(method || "GET").toUpperCase();
-    var headers = { "Authorization": "Bearer " + key, "Stripe-Version": BILLING_STRIPE_VERSION };
-    var url = "https://api.stripe.com" + path;
-    var init = { method: m, headers: headers };
-    if (params && m === "GET") {
-        var q = stripeFormEncode(params).join("&");
-        if (q) { url += (path.indexOf("?") === -1 ? "?" : "&") + q; }
-    } else if (params) {
-        headers["Content-Type"] = "application/x-www-form-urlencoded";
-        init.body = stripeFormEncode(params).join("&");
-    }
-    if (opts.idempotencyKey) { headers["Idempotency-Key"] = String(opts.idempotencyKey); }
-    var res = await fetch(url, init);
-    var data = null;
-    try { data = await res.json(); } catch (e) { data = null; }
-    if (!res.ok) {
-        var err = new Error((data && data.error && data.error.message) || ("Stripe HTTP " + res.status));
-        err.stripeStatus = res.status;
-        err.stripeCode = data && data.error && data.error.code;
-        throw err;
-    }
-    return data;
-}
-
-// ---- Route: GET /api/signup/status (public, rate limited) ------------------
-function signupTooMany() {
-    return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429, { code: "too_many" });
-}
-async function handleGetSignupStatus(request, env) {
-    var r = await billingReadiness(env);
-    if (!r.open) { return jsonOk({ open: false }); }
-    var s = r.settings;
-    return jsonOk({
-        open: true,
-        terms_version: s.terms_version,
-        agreement_text_en: s.agreement_text_en,
-        agreement_text_pt: s.agreement_text_pt,
-        terms_url: s.terms_url,
-        privacy_url: s.privacy_url,
-        plans: r.plans.map(function(p) { return { plan_key: p.plan_key, trade: p.trade, size: p.size, interval: p.interval }; })
-    });
-}
-
-// Every /api/signup/* path. Not inside passkeyRoute: that answers 404 while the
-// passkey login is off, and /status must then answer open:false.
-async function signupRoute(request, env, path, method) {
-    if (path === "/api/signup/status" && method === "GET") {
-        if (publicReadRateLimited(request, "signup-status", null, 60, 0)) { return signupTooMany(); }
-        return handleGetSignupStatus(request, env);
-    }
-    return jsonErr("Not found", 404);
-}
-
-// ---- Route: GET /api/billing/admin/readiness (staff) -----------------------
-async function handleGetBillingReadiness(request, env) {
-    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
-    var user = await authenticate(request, env);
-    if (!user) { return jsonErr("Unauthorized", 401); }
-    if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
-    var r = await billingReadiness(env);
-    return jsonOk({ mode: r.mode, ready: r.ready, open: r.open, missing: r.missing });
-}
-async function billingAdminRoute(request, env, path, method) {
-    if (path === "/api/billing/admin/readiness" && method === "GET") { return handleGetBillingReadiness(request, env); }
-    if (path === "/api/billing/admin/alerts" && method === "GET") { return handleGetBillingAlerts(request, env); }
-    return null;
-}
-
-// ===========================================================================
-// BILLING, PHASE S2: the webhook, the status sync and the staff alerts.
-// billingSync is the only writer from Stripe. It reads the subscription itself
-// and never trusts the order or the content of an event.
-// ===========================================================================
-var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
-    "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
-    "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch"];
-var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
-var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
-var BILLING_EVENT_MAX_ATTEMPTS = 10;
-var BILLING_DAILY_SYNC_PER_TICK = 5;
-
-function billingIso(unixSeconds) {
-    var n = Number(unixSeconds);
-    return Number.isFinite(n) && n > 0 ? new Date(n * 1000).toISOString() : null;
-}
-
-// ---- alerts ----------------------------------------------------------------
-// Inserts once (subject, kind, ref are unique) and delivers by push to the
-// developer and rafa users ONLY. pushToUsers with an empty list pushes every
-// business, so it is never called without a checked, non empty list. An unsent
-// push is tried again on a later tick (billingAlertRetry).
-async function billingAlert(env, kind, o) {
-    o = o || {};
-    if (BILLING_ALERT_KINDS.indexOf(kind) === -1) { return false; }
-    var subject = String(o.subject_id || "").trim();
-    var ref = String(o.ref || "").trim();
-    if (!subject || !ref) { return false; }
-    var id = crypto.randomUUID();
-    var res = await env.DB.prepare(
-        "INSERT OR IGNORE INTO billing_alerts (id, subject_id, kind, ref, client_id, signup_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).bind(id, subject, kind, ref, o.client_id || null, o.signup_id || null, new Date().toISOString()).run();
-    if (!res || !res.meta || res.meta.changes !== 1) { return false; }
-    if (kind === "signup_unfinished") { return true; }
-    try { await billingAlertPush(env, id, kind, o.client_id, o.name); }
-    catch (e) { console.log("billing alert push failed: " + (e && e.message)); }
-    return true;
-}
-async function billingAlertPush(env, alertId, kind, clientId, fallbackName) {
-    var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer', 'rafa')").all()).results || [])
-        .map(function(r) { return r.email; }).filter(Boolean);
-    if (!emails.length) { console.log("billing alert: no developer or rafa user to tell"); return false; }
-    var name = fallbackName || "";
-    if (clientId) {
-        var c = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(clientId).first();
-        if (c && c.name) { name = c.name; }
-    }
-    var out = await pushToUsers(env, emails, { title: "Apex billing", body: kind + (name ? ", " + name : ""), tag: "apex-billing" });
-    if (out && out.sent > 0) {
-        await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
-        return true;
-    }
-    return false;
-}
-// A push that did not go is tried again, for alerts of the last 3 days.
-async function billingAlertRetry(env) {
-    var since = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
-    var rows = (await env.DB.prepare(
-        "SELECT id, kind, client_id, signup_id FROM billing_alerts WHERE pushed_at IS NULL AND kind != 'signup_unfinished' AND created_at > ? ORDER BY created_at LIMIT 10"
-    ).bind(since).all()).results || [];
-    for (var i = 0; i < rows.length; i++) {
-        try {
-            var name = "";
-            if (!rows[i].client_id && rows[i].signup_id) {
-                var sg = await env.DB.prepare("SELECT business_name FROM billing_signups WHERE id = ?").bind(rows[i].signup_id).first();
-                name = (sg && sg.business_name) || "";
-            }
-            await billingAlertPush(env, rows[i].id, rows[i].kind, rows[i].client_id, name);
-        } catch (e) { console.log("billing alert retry failed: " + (e && e.message)); }
-    }
-}
-
-// ---- team size --------------------------------------------------------------
-// The included seats of the plan, written to login_seat_policy in notice mode
-// (set_by billing). A row set by anyone else is never changed. It never blocks.
-async function billingSeatApply(env, clientId) {
-    var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
-    if (!c || c.plan !== "business_system") { return { written: false, why: "not_business_system" }; }
-    var st = await env.DB.prepare("SELECT status, price_id FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
-    var ac = await env.DB.prepare("SELECT livemode FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
-    if (!st || st.status !== "active" || !ac) { return { written: false, why: "no_active_subscription" }; }
-    var plan = await env.DB.prepare("SELECT included_seats FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(st.price_id, ac.livemode ? 1 : 0).first();
-    var n = plan ? Number(plan.included_seats) : NaN;
-    if (!(Number.isInteger(n) && n >= 1 && n <= 500)) { return { written: false, why: "no_team_size" }; }
-    var res = await env.DB.prepare(
-        "INSERT INTO login_seat_policy (client_id, included_seats, mode, hard_limit, set_by, set_at) VALUES (?, ?, 'notice', NULL, 'billing', ?) " +
-        "ON CONFLICT (client_id) DO UPDATE SET included_seats = excluded.included_seats, mode = 'notice', hard_limit = NULL, set_at = excluded.set_at " +
-        "WHERE login_seat_policy.set_by = 'billing'"
-    ).bind(clientId, n, new Date().toISOString()).run();
-    var wrote = !!(res && res.meta && res.meta.changes >= 1);
-    return { written: wrote, why: wrote ? "ok" : "set_by_admin" };
-}
-
-// ---- the sync -----------------------------------------------------------------
-async function billingFindClientForSub(env, sub, lm) {
-    var byRow = await env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_subscription_id = ?").bind(sub.id).first();
-    if (byRow) { return { client_id: byRow.client_id, stored: true }; }
-    var meta = sub.metadata && typeof sub.metadata === "object" ? sub.metadata : {};
-    var sid = typeof meta.signup_id === "string" ? meta.signup_id.slice(0, 80) : "";
-    if (sid) {
-        var sg = await env.DB.prepare("SELECT client_id FROM billing_signups WHERE id = ? AND livemode = ?").bind(sid, lm).first();
-        if (sg) { return { client_id: sg.client_id, stored: false }; }
-    }
-    var custId = typeof sub.customer === "string" ? sub.customer : (sub.customer && sub.customer.id);
-    if (custId) {
-        var byCust = await env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_customer_id = ?").bind(custId).first();
-        if (byCust) { return { client_id: byCust.client_id, stored: false }; }
-    }
-    return null;
-}
-
-async function billingSync(env, subscriptionId, livemode) {
-    var lm = livemode ? 1 : 0;
-    var subId = String(subscriptionId || "");
-    if (!/^sub_[A-Za-z0-9_]{1,80}$/.test(subId)) { return { skipped: "bad_id" }; }
-    var sub = await billingStripe(env, lm, "GET", "/v1/subscriptions/" + subId);
-    if (!sub || sub.id !== subId) { throw new Error("subscription answer did not match"); }
-    if (typeof sub.livemode === "boolean" && sub.livemode !== !!lm) { return { skipped: "other_mode" }; }
-    var found = await billingFindClientForSub(env, sub, lm);
-    if (!found) { return { skipped: "no_client" }; }
-    var clientId = found.client_id;
-    var client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(clientId).first();
-    if (!client) { return { skipped: "no_client_row" }; }
-    var item = sub.items && sub.items.data && sub.items.data[0];
-    var priceId = item && item.price && item.price.id ? String(item.price.id) : null;
-    var plan = priceId ? await env.DB.prepare("SELECT plan_key FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(priceId, lm).first() : null;
-    if (!plan && !found.stored) { return { skipped: "price_not_listed" }; }
-    var status = String(sub.status || "");
-    var customerId = typeof sub.customer === "string" ? sub.customer : (sub.customer && sub.customer.id);
-    if (!customerId) { return { skipped: "no_customer" }; }
-    var acct = await env.DB.prepare("SELECT * FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
-    if (acct && acct.source === "stripe" && acct.livemode !== null && acct.livemode !== undefined && Number(acct.livemode) !== lm) { return { skipped: "other_mode_row" }; }
-    var existing = await env.DB.prepare("SELECT * FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
-    if (existing && existing.stripe_subscription_id !== sub.id) {
-        var incomingAlive = BILLING_STATUS_ALIVE.indexOf(status) !== -1;
-        var incomingDead = BILLING_STATUS_DEAD.indexOf(status) !== -1;
-        var storedDead = BILLING_STATUS_DEAD.indexOf(existing.status) !== -1;
-        if (incomingDead) { return { skipped: "dead_never_overwrites" }; }
-        if (!(incomingAlive && storedDead)) {
-            if (!storedDead) {
-                await billingAlert(env, "sync_mismatch", { subject_id: clientId, ref: sub.id, client_id: clientId });
-            }
-            return { skipped: "two_subscriptions" };
-        }
-    }
-    var cancelReason = sub.cancellation_details && sub.cancellation_details.reason ? String(sub.cancellation_details.reason).slice(0, 80) : null;
-    try {
-        await env.DB.prepare(
-            "INSERT INTO billing_stripe (client_id, stripe_customer_id, stripe_subscription_id, price_id, status, cancel_reason) VALUES (?, ?, ?, ?, ?, ?) " +
-            "ON CONFLICT (client_id) DO UPDATE SET stripe_customer_id = excluded.stripe_customer_id, stripe_subscription_id = excluded.stripe_subscription_id, " +
-            "price_id = excluded.price_id, status = excluded.status, cancel_reason = excluded.cancel_reason"
-        ).bind(clientId, customerId, sub.id, priceId, status, cancelReason).run();
-    } catch (e) {
-        if (/UNIQUE/i.test(String(e && e.message))) {
-            await billingAlert(env, "sync_mismatch", { subject_id: clientId, ref: sub.id, client_id: clientId });
-            return { skipped: "id_held_by_other" };
-        }
-        throw e;
-    }
-    var periodEnd = billingIso(item && item.current_period_end);
-    var out = { ok: true, client_id: clientId, status: status, subscription_id: sub.id };
-    if (!acct || acct.source !== "apple") {
-        var nowIso = new Date().toISOString();
-        var pastDue = acct ? acct.past_due_since : null;
-        if (status === "past_due" || status === "unpaid") { if (!pastDue) { pastDue = nowIso; } }
-        else if (status === "active" || status === "trialing") { pastDue = null; }
-        var cancelAt = billingIso(sub.cancel_at) || (sub.cancel_at_period_end ? periodEnd : null);
-        await env.DB.prepare(
-            "INSERT INTO billing_accounts (client_id, plan_key, source, livemode, status, past_due_since, cancel_at, current_period_end, synced_at, created_at) " +
-            "VALUES (?, ?, 'stripe', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (client_id) DO UPDATE SET " +
-            "plan_key = COALESCE(excluded.plan_key, billing_accounts.plan_key), source = 'stripe', livemode = excluded.livemode, status = excluded.status, " +
-            "past_due_since = excluded.past_due_since, cancel_at = excluded.cancel_at, current_period_end = excluded.current_period_end, synced_at = excluded.synced_at"
-        ).bind(clientId, plan ? plan.plan_key : null, lm, status, pastDue, cancelAt, periodEnd, nowIso, nowIso).run();
-        var ref = sub.id + ":" + (periodEnd || "");
-        var base = { subject_id: clientId, client_id: clientId };
-        if (acct) {
-            if (!acct.cancel_at && cancelAt) { await billingAlert(env, "cancel_scheduled", Object.assign({ ref: ref }, base)); }
-            if (acct.cancel_at && !cancelAt && status !== "canceled") { await billingAlert(env, "cancel_reversed", Object.assign({ ref: ref }, base)); }
-            if (acct.past_due_since && !pastDue) { await billingAlert(env, "recovered", Object.assign({ ref: ref }, base)); }
-            if (acct.status && acct.status !== "canceled" && status === "canceled") { await billingAlert(env, "canceled", Object.assign({ ref: sub.id }, base)); }
-        }
-    }
-    // The subscription must save the card it was paid with, for later renewals.
-    if (BILLING_STATUS_DEAD.indexOf(status) === -1 && !(sub.payment_settings && sub.payment_settings.save_default_payment_method === "on_subscription")) {
-        try {
-            await billingStripe(env, lm, "POST", "/v1/subscriptions/" + sub.id, { payment_settings: { save_default_payment_method: "on_subscription" } });
-        } catch (e) {
-            console.log("billing: could not set save_default_payment_method: " + (e && e.message));
-        }
-    }
-    var seats = await billingSeatApply(env, clientId);
-    out.seats = seats;
-    return out;
-}
-
-// ---- the webhook ----------------------------------------------------------------
-function billingInvoiceSubId(inv) {
-    var p = inv && inv.parent && inv.parent.subscription_details && inv.parent.subscription_details.subscription;
-    var s = p || (inv && inv.subscription);
-    return typeof s === "string" ? s : (s && s.id) || null;
-}
-async function billingClientByCustomer(env, customerId) {
-    if (!customerId) { return null; }
-    return env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_customer_id = ?").bind(typeof customerId === "string" ? customerId : customerId.id).first();
-}
-
-async function billingProcessEvent(env, event, lm) {
-    var type = String(event.type || "");
-    var obj = event.data && event.data.object ? event.data.object : {};
-    var alertBase = function(row, ref) { return { subject_id: row.client_id, client_id: row.client_id, ref: ref }; };
-    if (/^customer\.subscription\.(created|updated|deleted|paused|resumed)$/.test(type)) {
-        await billingSync(env, obj.id, lm);
-        return "synced";
-    }
-    if (/^invoice\.(paid|payment_failed|payment_action_required|finalization_failed)$/.test(type)) {
-        var subId = billingInvoiceSubId(obj);
-        if (!subId) { return "ignored"; }
-        var r = await billingSync(env, subId, lm);
-        if (!r || !r.client_id) { return "ignored"; }
-        var row = { client_id: r.client_id };
-        if (type === "invoice.payment_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id)); }
-        if (type === "invoice.finalization_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id + ":finalization")); }
-        if (type === "invoice.payment_action_required" && obj.id) { await billingAlert(env, "bank_confirm_needed", alertBase(row, obj.id)); }
-        return "synced";
-    }
-    if (type === "invoice.upcoming") {
-        var upSub = billingInvoiceSubId(obj);
-        var st = upSub ? await env.DB.prepare("SELECT client_id, price_id FROM billing_stripe WHERE stripe_subscription_id = ?").bind(upSub).first() : null;
-        if (!st) { return "ignored"; }
-        var pl = await env.DB.prepare("SELECT interval FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(st.price_id, lm).first();
-        if (pl && pl.interval === "year") {
-            await billingAlert(env, "renewal_coming", alertBase(st, upSub + ":" + String(obj.period_end || obj.next_payment_attempt || new Date().getUTCFullYear())));
-        }
-        return "renewal checked";
-    }
-    if (type === "charge.refunded" || type === "charge.dispute.created" || type === "charge.dispute.closed" || type === "radar.early_fraud_warning.created") {
-        var customer = obj.customer;
-        var objRef = obj.id;
-        if (type !== "charge.refunded") {
-            var chargeId = typeof obj.charge === "string" ? obj.charge : (obj.charge && obj.charge.id);
-            if (!chargeId) { return "ignored"; }
-            var ch = await billingStripe(env, lm, "GET", "/v1/charges/" + encodeURIComponent(chargeId));
-            customer = ch && ch.customer;
-            if (type === "charge.dispute.closed") { objRef = obj.id + ":closed"; }
-        }
-        var bc = await billingClientByCustomer(env, customer);
-        if (!bc || !objRef) { return "ignored"; }
-        var kind = type === "charge.refunded" ? "refund" : (type === "radar.early_fraud_warning.created" ? "fraud_warning" : "dispute");
-        await billingAlert(env, kind, alertBase(bc, objRef));
-        return kind;
-    }
-    if (type === "checkout.session.async_payment_failed") {
-        var sidRef = obj.client_reference_id;
-        var sgRow = sidRef ? await env.DB.prepare("SELECT id, client_id, business_name FROM billing_signups WHERE id = ? AND livemode = ?").bind(String(sidRef), lm).first() : null;
-        if (sgRow && obj.id) { await billingAlert(env, "payment_failed", { subject_id: sgRow.client_id, client_id: sgRow.client_id, signup_id: sgRow.id, ref: obj.id, name: sgRow.business_name }); }
-        return "async failed";
-    }
-    if (typeof billingCheckoutEvent === "function") { return billingCheckoutEvent(env, event, lm); }
-    return "ignored";
-}
-
-async function handlePostBillingWebhook(request, env) {
-    var rawBody = await request.text();
-    var sig = request.headers.get("Stripe-Signature");
-    var liveOk = await stripeVerifySignature({ STRIPE_WEBHOOK_SECRET: env.STRIPE_BILLING_WEBHOOK_SECRET }, rawBody, sig);
-    var sandboxOk = liveOk ? false : await stripeVerifySignature({ STRIPE_WEBHOOK_SECRET: env.STRIPE_BILLING_SANDBOX_WEBHOOK_SECRET }, rawBody, sig);
-    if (!liveOk && !sandboxOk) { console.log("[billing webhook] bad signature"); return jsonErr("Invalid signature", 400); }
-    var event = null;
-    try { event = JSON.parse(rawBody); } catch (e) { return jsonErr("Invalid payload", 400); }
-    if (!event || typeof event !== "object" || typeof event.id !== "string" || !/^[A-Za-z0-9_]{3,100}$/.test(event.id) || typeof event.type !== "string" || event.type.length > 100) {
-        return jsonErr("Invalid payload", 400);
-    }
-    // The mode of the event must be the mode of the secret that signed it.
-    if (typeof event.livemode !== "boolean" || event.livemode !== liveOk) { console.log("[billing webhook] mode mismatch"); return jsonErr("Invalid payload", 400); }
-    if (event.account) { return jsonOk({ received: true, result: "ignored: connected account" }); }
-    var lm = liveOk ? 1 : 0;
-    var objId = event.data && event.data.object && typeof event.data.object.id === "string" ? event.data.object.id.slice(0, 100) : null;
-    await env.DB.prepare(
-        "INSERT OR IGNORE INTO billing_events (event_id, source, type, object_id, livemode, received_at, attempts) VALUES (?, 'stripe', ?, ?, ?, ?, 0)"
-    ).bind(event.id, event.type, objId, lm, new Date().toISOString()).run();
-    var row = await env.DB.prepare("SELECT processed_at, livemode FROM billing_events WHERE event_id = ?").bind(event.id).first();
-    if (row && row.processed_at) { return jsonOk({ received: true, result: "already processed" }); }
-    if (row && Number(row.livemode) !== lm) { return jsonErr("Invalid payload", 400); }
-    try {
-        var result = await billingProcessEvent(env, event, lm);
-        await env.DB.prepare("UPDATE billing_events SET processed_at = ?, last_error = NULL WHERE event_id = ?").bind(new Date().toISOString(), event.id).run();
-        return jsonOk({ received: true, result: result });
-    } catch (e) {
-        console.log("[billing webhook] " + event.type + " failed: " + (e && e.message));
-        try {
-            await env.DB.prepare("UPDATE billing_events SET attempts = attempts + 1, last_error = ? WHERE event_id = ?").bind(String((e && e.message) || "error").slice(0, 200), event.id).run();
-        } catch (e2) { console.log("[billing webhook] could not record the failure"); }
-        // 500 on purpose: Stripe sends it again.
-        return jsonErr("Webhook error", 500);
-    }
-}
-
-// Unprocessed events older than 10 minutes: read again from Stripe, in the row's
-// mode, and run. After 10 attempts: stop and alert.
-async function billingEventRetry(env) {
-    var cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-    var rows = (await env.DB.prepare(
-        "SELECT event_id, livemode, attempts FROM billing_events WHERE processed_at IS NULL AND attempts < ? AND received_at < ? ORDER BY received_at LIMIT 5"
-    ).bind(BILLING_EVENT_MAX_ATTEMPTS, cutoff).all()).results || [];
-    for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
-        try {
-            var ev = await billingStripe(env, r.livemode ? 1 : 0, "GET", "/v1/events/" + encodeURIComponent(r.event_id));
-            if (!ev || ev.id !== r.event_id) { throw new Error("event answer did not match"); }
-            await billingProcessEvent(env, ev, r.livemode ? 1 : 0);
-            await env.DB.prepare("UPDATE billing_events SET processed_at = ?, last_error = NULL WHERE event_id = ?").bind(new Date().toISOString(), r.event_id).run();
-        } catch (e) {
-            var n = (r.attempts || 0) + 1;
-            await env.DB.prepare("UPDATE billing_events SET attempts = ?, last_error = ? WHERE event_id = ?").bind(n, String((e && e.message) || "error").slice(0, 200), r.event_id).run();
-            console.log("billing event retry failed: " + r.event_id);
-            if (n >= BILLING_EVENT_MAX_ATTEMPTS) { await billingAlert(env, "sync_mismatch", { subject_id: r.event_id, ref: r.event_id }); }
-        }
-    }
-}
-
-// Once a day, on a tick that is not the 4 hour tick, resumable by a cursor,
-// at most 5 subscriptions per tick. The marker lives in login_maintenance.
-async function billingDailySync(env, tickAt) {
-    var t = tickAt instanceof Date ? tickAt : new Date();
-    if (t.getUTCHours() % 4 === 0 && t.getUTCMinutes() < 5) { return; }
-    var day = t.toISOString().slice(0, 10);
-    var key = "billing_daily";
-    var row = await env.DB.prepare("SELECT last_run FROM login_maintenance WHERE key = ?").bind(key).first();
-    var state = null;
-    if (row && row.last_run) { try { state = JSON.parse(row.last_run); } catch (e) { state = null; } }
-    if (state && state.day === day && state.done) { return; }
-    if (!state || state.day !== day) {
-        var fresh = JSON.stringify({ day: day, cursor: "", done: false });
-        var claim = row
-            ? await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ? AND last_run = ?").bind(fresh, key, row.last_run).run()
-            : await env.DB.prepare("INSERT OR IGNORE INTO login_maintenance (key, last_run) VALUES (?, ?)").bind(key, fresh).run();
-        if (!claim || !claim.meta || claim.meta.changes !== 1) { return; }
-        state = { day: day, cursor: "", done: false };
-        row = { last_run: fresh };
-    }
-    var subs = (await env.DB.prepare(
-        "SELECT s.client_id, s.stripe_subscription_id, a.livemode FROM billing_stripe s LEFT JOIN billing_accounts a ON a.client_id = s.client_id " +
-        "WHERE s.client_id > ? ORDER BY s.client_id LIMIT ?"
-    ).bind(state.cursor || "", BILLING_DAILY_SYNC_PER_TICK).all()).results || [];
-    var next = { day: day, cursor: state.cursor || "", done: false };
-    for (var i = 0; i < subs.length; i++) {
-        try { await billingSync(env, subs[i].stripe_subscription_id, subs[i].livemode ? 1 : 0); }
-        catch (e) { console.log("billing daily sync failed for one subscription"); }
-        next.cursor = subs[i].client_id;
-    }
-    if (subs.length < BILLING_DAILY_SYNC_PER_TICK) { next.done = true; }
-    await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ?").bind(JSON.stringify(next), key).run();
-    if (next.done && typeof billingSweep === "function") {
-        try { await billingSweep(env, { daily: true }); } catch (e) { console.log("billing daily sweep failed"); }
-    }
-}
-
-// What the 5 minute tick does for billing. Each part on its own, never throws.
-async function billingTick(env, tickAt) {
-    var parts = [
-        function() { return billingAlertRetry(env); },
-        function() { return billingEventRetry(env); },
-        function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
-        function() { return billingDailySync(env, tickAt); }
-    ];
-    for (var i = 0; i < parts.length; i++) {
-        try { await parts[i](); } catch (e) { console.log("billing tick part " + i + " failed: " + (e && e.message)); }
-    }
-}
-
-// ---- Route: GET /api/billing/admin/alerts (staff) ---------------------------
-async function handleGetBillingAlerts(request, env) {
-    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
-    var user = await authenticate(request, env);
-    if (!user) { return jsonErr("Unauthorized", 401); }
-    if (ACCESS_SWITCH_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
-    try {
-        var rows = (await env.DB.prepare(
-            "SELECT a.id, a.kind, a.ref, a.client_id, a.signup_id, a.created_at, a.pushed_at, a.contacted_by, a.contacted_at, a.resolved_at, a.note, " +
-            "c.name AS client_name FROM billing_alerts a LEFT JOIN clients c ON c.id = a.client_id ORDER BY a.created_at DESC LIMIT 200"
-        ).all()).results || [];
-        return jsonOk({ alerts: rows });
-    } catch (e) {
-        if (/no such table/i.test(String(e && e.message))) { return jsonOk({ alerts: [] }); }
-        throw e;
-    }
-}
-
 export default {
     // Thin wrapper over the real handler. Every response leaving this Worker
     // passes through withCorsOrigin(), so the allowlisted Origin is echoed
@@ -66398,6 +67108,11 @@ export default {
     fetch: async function(request, env, ctx) {
         installSendBlock(env);
         apexEvidenceStart(request);
+        // The public sign up page is on another site: its answers (every one,
+        // the preflight and the error path included) carry the origin of
+        // signup_page_url, not the app's own. withCorsOrigin is not used there.
+        var signupPath = false;
+        try { signupPath = new URL(request.url).pathname.indexOf("/api/signup/") === 0; } catch (e) { signupPath = false; }
         try {
             if (new URL(request.url).hostname === "doc.resonateai.online") {
                 var docPath = new URL(request.url).pathname.toLowerCase();
@@ -66435,6 +67150,7 @@ export default {
                 });
                 if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(mainReport); } else { await mainReport; }
             }
+            if (signupPath) { return await signupCorsResponse(response, env); }
             return withCorsOrigin(publicDocHeaders(response, request), request);
         } catch (err) {
             // A rejected credential answers 401, never 500. Classified on the
@@ -66442,7 +67158,7 @@ export default {
             // certs-endpoint failure still surfaces as the 500 it is instead of
             // being mistaken for a bad token and hidden from monitoring.
             if (isAuthError(err)) {
-                return withCorsOrigin(authFailureResponse(err), request);
+                return signupPath ? await signupCorsResponse(authFailureResponse(err), env) : withCorsOrigin(authFailureResponse(err), request);
             }
             console.log("Unhandled error: " + (err && err.stack ? err.stack : err));
             // Server error alerts, call site (c): a thrown error that is NOT
@@ -66452,7 +67168,7 @@ export default {
                 var errReport = apexReportServerError(env, ctx, request.method, errPath, 500, err && err.message, apexEvidenceExtra(request, null, err));
                 if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(errReport); }
             } catch (e) { /* malformed request.url etc -- never let reporting break the error response */ }
-            return withCorsOrigin(jsonErr("Internal error", 500), request);
+            return signupPath ? await signupCorsResponse(jsonErr("Internal error", 500), env) : withCorsOrigin(jsonErr("Internal error", 500), request);
         }
     },
 

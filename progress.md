@@ -4572,3 +4572,12 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
 - Suite: 211 test files plus state riders (run in a temporary worktree). Only the two known failures (`test-help-private` 11 lines, `test-reminder-render` no playwright). `test-vault-readonly` not run.
 - Report with open questions and unproven items: ~/code-reports/apex-launch-fixes-2026-12-05.md
 - Deploy later by hand: a plain `wrangler deploy` from this repo would also publish a help text change still waiting for approval.
+
+## 2026-12-05 — Launch fixes, run B (main, NOT PUSHED, NOT DEPLOYED, NO MIGRATION APPLIED)
+- Phase 6 `1e3f9041` + `168bed90`: POST /api/me/deletion-request records one support ticket (Business System only); consulting keeps WhatsApp. Shared `account-access.js`.
+- Phase 11 `65f9d2a3` + `58be72a3`: access switch (`client_access_off`), GET/POST /api/clients/:id/access-switch (developer, rafa, alice), locked screens, `start.html`, `BS_LANDING_URL` in wrangler.toml. Staff control in `access-switch.js`.
+- Phase 12 `2daf99b0` + `7f2efbe3`: `clients.seller_sees_costs` (NULL, yes, no), applied around the whole router in `handleFetch`; monthly amount always removed for sellers; new businesses start with no.
+- Phase 16 `861c314b`: turned off people refused (password, Google, sessions, notifications); old salesperson logins can be turned off (`client_login_off`).
+- Migrations to apply by hand before or after deploy: 2026-12-05_client_access_switch.sql, 2026-12-05_seller_costs_setting.sql, 2026-12-05_client_login_off.sql.
+- Suite after run B: 217 test files, only the two known failures (help-private, reminder-render). test-vault-readonly not run.
+- Report: ~/code-reports/apex-launch-fixes-run-b-2026-12-05.md

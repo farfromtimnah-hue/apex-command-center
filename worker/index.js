@@ -18426,7 +18426,10 @@ function passkeyTokenShapeOk(t) {
 
 // E.164 for the two countries Apex serves. +1 assumed for 10 bare digits.
 // Returns { e164 } or { error: "invalid" | "country" }.
-function passkeyNormalizePhone(raw) {
+// signIn: a number typed to sign in. A Brazil one is then the area code plus a
+// nine digit mobile, for everyone. Customer numbers and incoming texts keep the
+// wider rule, and numbers already stored on a person are not touched.
+function passkeyNormalizePhone(raw, signIn) {
     var s = String(raw == null ? "" : raw).trim();
     if (!s) { return { error: "invalid" }; }
     var plus = s.charAt(0) === "+";
@@ -18446,7 +18449,7 @@ function passkeyNormalizePhone(raw) {
     }
     if (d.indexOf("55") === 0) {
         // Brazil: 2-digit area code (11-99) + 8 or 9 digit number.
-        if (!/^55[1-9][1-9]\d{8,9}$/.test(d)) { return { error: "invalid" }; }
+        if (!(signIn ? /^55[1-9][1-9]9\d{8}$/ : /^55[1-9][1-9]\d{8,9}$/).test(d)) { return { error: "invalid" }; }
         return { e164: "+" + d };
     }
     if (d.length < 8 || d.length > 15) { return { error: "invalid" }; }
@@ -19440,7 +19443,7 @@ async function handlePostGmPeople(request, env) {
         if (!passkeyMayManage(actor, role, "create")) { return passkeyForbidden(); }
         var name = gmStr(body.name, 80);
         if (!name) { return jsonErr2("Informe o nome.", "Enter the name.", 400); }
-        var ph = passkeyNormalizePhone(body.phone);
+        var ph = passkeyNormalizePhone(body.phone, true);
         if (ph.error) { return passkeyPhoneError(ph.error); }
         var client = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(actor.clientId).first();
         if (!client) { return passkeyForbidden(); }
@@ -19611,12 +19614,12 @@ async function handleGmOwnerInvite(clientId, request, env) {
         var person = await env.DB.prepare("SELECT * FROM login_people WHERE client_id = ? AND role = 'client'")
             .bind(clientId).first();
         var body = request.method === "POST" ? await request.json().catch(function() { return {}; }) : {};
-        var typed = body && body.phone ? passkeyNormalizePhone(body.phone) : null;
+        var typed = body && body.phone ? passkeyNormalizePhone(body.phone, true) : null;
         if (typed && typed.error) { return passkeyPhoneError(typed.error); }
         var stored = null;
         [client.whatsapp, client.phone].forEach(function(v) {
             if (stored || !v) { return; }
-            var n = passkeyNormalizePhone(v);
+            var n = passkeyNormalizePhone(v, true);
             if (n.e164) { stored = n.e164; }
         });
         var phone = (typed && typed.e164) || (person && person.phone_e164) || stored;

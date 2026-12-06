@@ -195,6 +195,24 @@ async function send(w, t, ip) { return w.F.passkeyRoute(rq("POST", "/api/passkey
   ok(info2.data.channel === "whatsapp", "info route: a +55 invite reports channel 'whatsapp'");
 }
 
+// ── A Brazil sign in number is the area code plus nine digits, for everyone ──
+{
+  const w = world({ PASSKEY_WHATSAPP_ENABLED: "1" });
+  for (const bad of ["+551133334444", "+551198765432", "+5511887654321"]) {
+    const r = await addPerson(w, bad, "Short BR");
+    ok(r.status === 400 && /phone number/i.test(r.error_en), "add person: " + bad + " is refused (" + r.status + ")");
+  }
+  ok((await addPerson(w, "+5511977776666", "Full BR")).status === 200, "add person: area code plus nine digits is accepted");
+  ok((await addPerson(w, "4075550144", "Full US")).status === 200, "add person: a United States number is unchanged");
+  w.state.user = { role: "developer", display_name: "Nicole" };
+  const typed = await w.F.passkeyRoute(rq("POST", "/api/gm/clients/c2/owner-invite", { phone: "+551133334444" }), w.env, "/api/gm/clients/c2/owner-invite", "POST");
+  ok(typed.status === 400 && /phone number/i.test(typed.error_en), "owner invite: a short Brazil number is refused (" + typed.status + ")");
+  w.d.raw.prepare("UPDATE clients SET whatsapp = '+551133334444', phone = NULL WHERE id = 'c2'").run();
+  w.d.raw.prepare("DELETE FROM login_people WHERE client_id = 'c2' AND role = 'client'").run();
+  const stored = await w.F.passkeyRoute(rq("POST", "/api/gm/clients/c2/owner-invite", {}), w.env, "/api/gm/clients/c2/owner-invite", "POST");
+  ok(stored.status === 400 && stored.need_phone === true, "owner invite: a short stored Brazil number asks for the number (" + stored.status + ")");
+}
+
 // ── 6. The two phone boxes: Brazil and United States, typed and pasted ──────
 // The real formatters from nav.js and the real submit functions from
 // portal.html (Add person) and client.html (owner invite).

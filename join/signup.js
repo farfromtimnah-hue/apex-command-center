@@ -146,6 +146,23 @@
   if (q.get('plan') && planKind) { ss('set', 'apexPlan', planKind); ss('set', 'apexCycle', cycle); }
   var refSlug = stored('apexRef', /^[a-z2-7]{10,40}$/);
   var viaWord = stored('apexSrc', /^[a-z0-9-]{1,30}$/) === 'signin' ? 'website:signin' : 'website';
+  /* The guided answers (codes) come from the price page link and are kept for the visit and for new tabs; they are sent as the labels this page shows. */
+  var LABELS = JSON.parse(root.getAttribute('data-answers') || '{}');
+  var answers = (function () {
+    var got = {}, saved = null, any = false;
+    try { saved = JSON.parse(window.localStorage.getItem('apexAnswers') || 'null'); } catch (e) {}
+    ['work', 'team', 'focus'].forEach(function (k) {
+      var v = q.get(k) || (saved && saved[k]) || null;
+      if (v && /^[a-z0-9]{1,20}$/.test(v) && LABELS[k] && Object.prototype.hasOwnProperty.call(LABELS[k], v)) { got[k] = v; any = true; }
+    });
+    if (any) { try { window.localStorage.setItem('apexAnswers', JSON.stringify(got)); } catch (e) {} }
+    return got;
+  })();
+  var answerLabels = function () {
+    var o = {}, any = false;
+    ['work', 'team', 'focus'].forEach(function (k) { if (answers[k]) { o[k] = LABELS[k][answers[k]]; any = true; } });
+    return any ? o : null;
+  };
   var openedAt = Date.now();
   var status = null;
 
@@ -178,6 +195,7 @@
     var body = { business_name: biz, owner_name: name, country: country.value, phone: num, language: PT ? 'pt' : 'en', plan_key: key,
       affiliate_via: viaWord, website: $('f-web').value, elapsed_ms: Date.now() - openedAt };
     if (refSlug) { body.affiliate_ref = refSlug; }
+    var al = answerLabels(); if (al) { body.answers = al; }
     var tok = tokGet(); if (tok) { body.token = tok; }
     run(btn, busyText, function (done) {
       /* The Worker fakes success for a form sent in under 3 seconds, so wait out the rest of that time first. */
@@ -188,6 +206,7 @@
           done();
           if (res.status !== 200 || !res.data.token) { say(errId, L.err[why(res)]); return; }
           tokSet(res.data.token);
+          try { window.localStorage.setItem('apexLang', PT ? 'pt' : 'en'); } catch (e) {}   /* a new tab opens in this language */
           say('su-code-text', (res.data.channel === 'whatsapp' ? L.sentWa : L.sent)(res.data.masked_phone || ''));
           say('e-code', ''); $('f-code').value = '';
           startCooldown(res.data.resend_in);
@@ -268,7 +287,7 @@
     if (!u) { say('e-fin', L.err.other); return; }
     $('su-invite').href = u; $('su-invite-wrap').hidden = false;
     var app = httpsUrl(root.getAttribute('data-app')); if (app) { $('su-signin').href = app; }
-    tokDel(); ['apexSignupSid', 'apexPlan', 'apexCycle'].forEach(function (k) { ss('del', k); });
+    tokDel(); try { window.localStorage.removeItem('apexAnswers'); } catch (e) {} ['apexSignupSid', 'apexPlan', 'apexCycle'].forEach(function (k) { ss('del', k); });
     show('su-done');
   };
   var finishWith = function (sid, tries) {

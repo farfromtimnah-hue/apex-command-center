@@ -525,7 +525,23 @@
       </p>
     </div>
     <div class="status-msg" id="statusMsg"></div>
+    <p class="join-line" style="text-align:center;font-size:13px;margin:14px 0 0;">
+      <span class="show-pt"><a href="https://apex.resonateai.online/join/pt/?src=signin&amp;lang=pt" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;" onclick="return apexJoinLinkOpen(this);">Novo no Apex? Entre na lista de espera</a></span>
+      <span class="show-en"><a href="https://apex.resonateai.online/join/?src=signin" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;" onclick="return apexJoinLinkOpen(this);">New to Apex? Join the waitlist</a></span>
+    </p>
   </main>
+
+  <script>
+    // In the iPhone app the link opens in the system browser, using the same
+    // helper the other external links use (native-bridge.js).
+    function apexJoinLinkOpen(a) {
+      if (typeof apexIsNative === "function" && apexIsNative() && typeof apexOpenExternal === "function") {
+        apexOpenExternal(a.href);
+        return false;
+      }
+      return true;
+    }
+  </script>
 
   <footer>
     <span class="show-pt">&copy; 2025 Apex Business &amp; Leadership. Todos os direitos reservados.</span>

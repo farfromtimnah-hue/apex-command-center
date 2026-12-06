@@ -28146,6 +28146,16 @@ async function handlePostApexReferralLead(slug, request, env) {
             leadStage = partner.start_stage;
         }
 
+        // The public website may label its own leads. Only the exact value
+        // "website", and only on a Business System link, changes the source;
+        // the partner row still gets the credit. Anything else stays 'partner'.
+        var leadSourceType = null; // null means the SQL default, 'partner'
+        var leadSourceDetail = null;
+        if (isBsLink && body.origem === "website") {
+            leadSourceType = "website";
+            leadSourceDetail = apexCleanText(body.origem_detalhe, 100, false);
+        }
+
         // Lands in the APEX-INTERNAL pipeline, with stage_changed_at stamped so
         // Task 1's "days in this stage" starts counting from arrival rather
         // than reading as unknown.
@@ -28160,9 +28170,9 @@ async function handlePostApexReferralLead(slug, request, env) {
             // language 'en' explicitly (the column DEFAULT is 'pt'; click-through fixes B2).
             // A lead that filled in a partner's link is warm (Nicole, 2026-09-29).
             // plan: the lead belongs to the same side as the partner's link.
-            "INSERT INTO clients (id, name, status, lead_stage, stage_changed_at, phone, email, referred_by_partner_id, source_type, language, lead_temperature, plan, industry, contacts) " +
-            "VALUES (?, ?, 'lead', ?, datetime('now'), ?, ?, ?, 'partner', 'en', 'warm', ?, ?, ?)"
-        ).bind(leadId, clientName, leadStage, telefone, email, partner.id, apexPartnerPlanOf(partner), setor, contactsJson).run();
+            "INSERT INTO clients (id, name, status, lead_stage, stage_changed_at, phone, email, referred_by_partner_id, source_type, source_detail, language, lead_temperature, plan, industry, contacts) " +
+            "VALUES (?, ?, 'lead', ?, datetime('now'), ?, ?, ?, COALESCE(?, 'partner'), ?, 'en', 'warm', ?, ?, ?)"
+        ).bind(leadId, clientName, leadStage, telefone, email, partner.id, leadSourceType, leadSourceDetail, apexPartnerPlanOf(partner), setor, contactsJson).run();
         await sellerCostsStartHidden(env, leadId);
         if (isBsLink) {
             // Entering Lista de espera is stamped the same way the stage-change

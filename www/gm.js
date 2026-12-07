@@ -1549,25 +1549,43 @@ function gmMetaQuestion(q) {
 }
 // On a lead that came from a lead ad: where it came from and every answer on
 // the form. Read-only, and never mixed into the lead's notes.
+// The lead's ad created time (an ISO instant) as MM/DD/YYYY h:mm AM or PM in
+// the device's own time. "" when it is not a date.
+function gmMetaWhen(iso) {
+  if (!iso) { return ""; }
+  var d = new Date(String(iso));
+  if (isNaN(d.getTime())) { return ""; }
+  var h = d.getHours();
+  var mm = d.getMonth() + 1;
+  var dd = d.getDate();
+  var mi = d.getMinutes();
+  return (mm < 10 ? "0" : "") + mm + "/" + (dd < 10 ? "0" : "") + dd + "/" + d.getFullYear() + " " +
+    (h % 12 === 0 ? 12 : h % 12) + ":" + (mi < 10 ? "0" : "") + mi + " " + (h < 12 ? "AM" : "PM");
+}
 function gmMetaLeadHtml(lead) {
   if (!lead || !lead.meta_leadgen_id) { return ""; }
+  var out = "";
   var rows = "";
   if (lead.meta_platform === "fb" || lead.meta_platform === "ig") {
-    rows += gmSheetRowHtml("compass", gmT("Veio de", "Came from"), escHtml(lead.meta_platform === "ig"
-      ? gmT("An\u00fancio do Instagram", "Instagram ad") : gmT("An\u00fancio do Facebook", "Facebook ad")));
+    rows += gmSheetRowHtml("compass", gmT("Plataforma", "Platform"), escHtml(lead.meta_platform === "ig" ? "Instagram" : "Facebook"));
   }
   if (lead.meta_campaign_name) { rows += gmSheetRowHtml("tag", gmT("Campanha", "Campaign"), escHtml(lead.meta_campaign_name)); }
+  if (lead.meta_adset_name) { rows += gmSheetRowHtml("tag", gmT("Conjunto de an\u00fancios", "Ad set"), escHtml(lead.meta_adset_name)); }
   if (lead.meta_ad_name) { rows += gmSheetRowHtml("tag", gmT("An\u00fancio", "Ad"), escHtml(lead.meta_ad_name)); }
-  if (lead.meta_form_id) { rows += gmSheetRowHtml("tag", gmT("ID do formul\u00e1rio", "Form ID"), escHtml(lead.meta_form_id)); }
+  if (lead.meta_form_name) { rows += gmSheetRowHtml("tag", gmT("Formul\u00e1rio", "Lead form"), escHtml(lead.meta_form_name)); }
+  var when = gmMetaWhen(lead.meta_lead_created_at);
+  if (when) { rows += gmSheetRowHtml("clock", gmT("Lead recebido em", "Lead received"), escHtml(when)); }
+  if (rows) { out += gmSheetSection(gmT("De onde veio este contato", "Where this customer came from"), rows); }
   var answers = [];
   try { answers = JSON.parse(lead.meta_answers_json || "[]") || []; } catch (e) { answers = []; }
   if (!Array.isArray(answers)) { answers = []; }
+  var ansRows = "";
   answers.forEach(function(a) {
     if (!a || !a.q || !a.a) { return; }
-    rows += gmSheetRowHtml("check", escHtml(gmMetaQuestion(a.q)), escHtml(String(a.a)));
+    ansRows += gmSheetRowHtml("check", escHtml(gmMetaQuestion(a.q)), escHtml(String(a.a)));
   });
-  if (!rows) { return ""; }
-  return gmSheetSection(gmT("Do formul\u00e1rio do Facebook", "From the Facebook form"), rows);
+  if (ansRows) { out += gmSheetSection(gmT("Do formul\u00e1rio do Facebook", "From the Facebook form"), ansRows); }
+  return out;
 }
 // A push for a new Facebook lead opens the pipeline with ?lead=<id>: that
 // lead's sheet opens once, and the id is taken out of the address.

@@ -44234,6 +44234,9 @@ var META = {
     // Read a second time with this list when the full read is refused, so a
     // lead is never lost over the ad and campaign names.
     lead_fields_basic: "id,created_time,field_data,form_id,platform,is_organic",
+    // Read after a new lead exists: the ad's own names, and the lead form's name.
+    ad_fields: "name,adset{name},campaign{name,objective}",
+    form_fields: "name",
     state_minutes: 15,
     raw_keep_days: 90,
     // How many events of one webhook call are read right away. The rest stay
@@ -44805,9 +44808,64 @@ function metaLeadFields(lead) {
         platform: platform === "fb" || platform === "ig" ? platform : null,
         campaign_name: gmStr(lead && lead.campaign_name, 300),
         ad_name: gmStr(lead && lead.ad_name, 300),
+        ad_id: lead && lead.ad_id !== undefined && lead.ad_id !== null && /^\d{1,40}$/.test(String(lead.ad_id)) ? String(lead.ad_id) : null,
+        adset_name: gmStr(lead && lead.adset_name, 300),
+        is_organic: !!(lead && lead.is_organic === true),
         form_id: lead && lead.form_id !== undefined && lead.form_id !== null ? String(lead.form_id).slice(0, 60) : null,
         created_time: (lead && lead.created_time) || null
     };
+}
+
+// After a NEW lead exists: the ad's own names and the lead form's name, read
+// with GET only. Never throws. A failure keeps what the lead came with, logs
+// one fixed word and the status, and never flags a reconnect.
+async function metaLeadAdRead(env, clientId, f, formId, pageToken) {
+    var out = { ad_id: f.ad_id, ad_name: f.ad_name, adset_name: f.adset_name, campaign_name: f.campaign_name, campaign_objective: null, form_name: null };
+    try {
+        if (f.ad_id && !f.is_organic) {
+            try {
+                var row = await env.DB.prepare("SELECT token_sealed FROM gm_meta_connections WHERE client_id = ? LIMIT 1").bind(clientId).first();
+                if (row && row.token_sealed) {
+                    var bizToken = await tokenOpen(env, row.token_sealed);
+                    if (bizToken) {
+                        var ad = await metaGraph("GET", "/" + f.ad_id, { fields: META.ad_fields, access_token: bizToken }, [bizToken]);
+                        out.ad_name = gmStr(ad && ad.name, 300) || out.ad_name;
+                        out.adset_name = gmStr(ad && ad.adset && ad.adset.name, 300) || out.adset_name;
+                        out.campaign_name = gmStr(ad && ad.campaign && ad.campaign.name, 300) || out.campaign_name;
+                        out.campaign_objective = gmStr(ad && ad.campaign && ad.campaign.objective, 60);
+                    }
+                }
+            } catch (eAd) {
+                console.error("meta_ad_read_failed " + (eAd && typeof eAd.metaStatus === "number" ? eAd.metaStatus : 0));
+            }
+        }
+        if (formId && /^\d{1,40}$/.test(String(formId)) && pageToken) {
+            try {
+                var form = await metaGraph("GET", "/" + String(formId), { fields: META.form_fields, access_token: pageToken }, [pageToken]);
+                out.form_name = gmStr(form && form.name, 300);
+            } catch (eForm) {
+                console.error("meta_form_read_failed " + (eForm && typeof eForm.metaStatus === "number" ? eForm.metaStatus : 0));
+            }
+        }
+    } catch (eAll) {
+        console.error("meta_ad_read_failed 0");
+    }
+    return out;
+}
+
+// Saves what metaLeadAdRead found on the lead, in ONE statement. Never throws.
+// The created time is Meta's instant in UTC, or NULL when it is not a date.
+async function metaLeadAdSave(env, clientId, leadId, ad, createdTime) {
+    try {
+        var d = createdTime ? new Date(String(createdTime).replace(/([+-]\d\d)(\d\d)$/, "$1:$2")) : null;
+        var iso = d && !isNaN(d.getTime()) ? d.toISOString() : null;
+        await env.DB.prepare(
+            "UPDATE gm_leads SET meta_ad_id = ?, meta_adset_name = ?, meta_campaign_objective = ?, meta_form_name = ?, meta_lead_created_at = ?, " +
+            "meta_campaign_name = COALESCE(?, meta_campaign_name), meta_ad_name = COALESCE(?, meta_ad_name) WHERE id = ? AND client_id = ?"
+        ).bind(ad.ad_id || null, ad.adset_name || null, ad.campaign_objective || null, ad.form_name || null, iso, ad.campaign_name || null, ad.ad_name || null, leadId, clientId).run();
+    } catch (e) {
+        console.error("meta_ad_save_failed");
+    }
 }
 
 // Meta refused the token: the card asks for a reconnect and the owner gets
@@ -44906,6 +44964,12 @@ async function metaProcessEvent(env, leadgenId) {
                 });
             }
         } catch (ePush) { console.error("meta lead push failed", ePush && ePush.message); }
+        // The lead, the created event and the push are done. The ad details
+        // are only a bonus: nothing here can change any of them.
+        try {
+            var adInfo = await metaLeadAdRead(env, clientId, f, f.form_id || ev.form_id, token);
+            await metaLeadAdSave(env, clientId, leadId, adInfo, f.created_time);
+        } catch (eAdStep) { console.error("meta_ad_step_failed"); }
     } catch (e) {
         // Anything unexpected: the event stays stored and is tried again.
         await env.DB.prepare("UPDATE gm_meta_events SET status = 'failed', error = ?, processed_at = datetime('now') WHERE leadgen_id = ?")

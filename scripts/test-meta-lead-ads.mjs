@@ -24,7 +24,7 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "metaStateUse", "metaStatusPayload", "metaSubscribePage", "metaRemoveConnection", "metaGrantedPages",
   "handleGetGmMetaStatus", "handlePostGmMetaConnect", "handlePostGmMetaPages", "handlePostGmMetaDisconnect", "metaAfter",
   "handleGetMetaCallback", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook",
-  "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent",
+  "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent", "metaLeadAdRead", "metaLeadAdSave",
   "contractFmtPhone", "metaCron", "metaParseSignedRequest", "metaClearRawCopies", "handlePostMetaDataDeletion", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
 const VARS = ["TZ_STATE_ZONES", "TZ_STATE_NAMES", "DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE",
   "GM_MONTH_NAMES_PT", "GM_LEAD_COST_FIELDS", "GM_LEAD_REASON_COLS", "GM_ORIGENS", "META", "META_LEAD_ORIGEM", "META_ACTOR", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];
@@ -655,14 +655,14 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
 
 // ── every Meta address is built from META, the one place to change it
 {
-  const body = fnSrc("metaFetch") + fnSrc("handleGetMetaCallback") + fnSrc("metaProcessEvent") + fnSrc("metaSubscribePage") + fnSrc("metaGrantedPages") + fnSrc("metaDialogUrl");
+  const body = fnSrc("metaFetch") + fnSrc("handleGetMetaCallback") + fnSrc("metaProcessEvent") + fnSrc("metaLeadAdRead") + fnSrc("metaLeadAdSave") + fnSrc("metaSubscribePage") + fnSrc("metaGrantedPages") + fnSrc("metaDialogUrl");
   ok(!/facebook\.com|v\d+\.\d+/.test(body), "no Meta host or version is written outside the META block");
 }
 
 // ── the page: the card and the lead block (cut out of gm.js)
 {
   const page = function (opts) {
-    const names = ["gmMetaPagesHtml", "gmMetaCardHtml", "gmMetaQuestion", "gmMetaLeadHtml"];
+    const names = ["gmMetaPagesHtml", "gmMetaCardHtml", "gmMetaQuestion", "gmMetaWhen", "gmMetaLeadHtml"];
     const src = "var gmMetaStatus = opts.status; var gmMetaNotice = opts.notice || \"\"; var gmMetaAwaiting = false; var gmMetaLoading = false;\n" +
       "var GM_META_Q_PT = { state: \"Estado\", zip_code: \"CEP\", post_code: \"CEP\", country: \"Pa\\u00eds\" };\n" +
       "function isEn() { return opts.en !== false; }\nfunction gmT(pt, en) { return isEn() ? en : pt; }\nfunction gmIsSeller() { return !!opts.seller; }\n" +
@@ -706,10 +706,10 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   const lead = { meta_leadgen_id: "5001", meta_platform: "ig", meta_campaign_name: "Fall pools 2026", meta_ad_name: "Pool ad A", meta_form_id: "123",
     meta_answers_json: JSON.stringify([{ q: "what_kind_of_pool_do_you_want?", a: "<b>Saltwater</b>" }, { q: "zip_code", a: "32801" }]) };
   const blk = page({}).gmMetaLeadHtml(lead);
-  ok(blk.indexOf("{From the Facebook form}") === 0 && blk.indexOf("[Came from: Instagram ad]") !== -1 && blk.indexOf("[Campaign: Fall pools 2026]") !== -1 && blk.indexOf("[Ad: Pool ad A]") !== -1 && blk.indexOf("[Form ID: 123]") !== -1, "lead: \"From the Facebook form\" shows Instagram ad, the campaign, the ad and the form id");
+  ok(blk.indexOf("{Where this customer came from}") === 0 && blk.indexOf("[Platform: Instagram]") !== -1 && blk.indexOf("[Campaign: Fall pools 2026]") !== -1 && blk.indexOf("[Ad: Pool ad A]") !== -1 && blk.indexOf("Form ID") === -1 && blk.indexOf("{From the Facebook form}") > 0, "lead: \"Where this customer came from\" shows Instagram, the campaign and the ad; the form id is no longer shown; the answers keep \"From the Facebook form\"");
   ok(blk.indexOf("[What kind of pool do you want?: &lt;b&gt;Saltwater&lt;/b&gt;]") !== -1, "lead: the custom question and its answer are shown (escaped)");
   const blkPt = page({ en: false }).gmMetaLeadHtml(Object.assign({}, lead, { meta_platform: "fb" }));
-  ok(blkPt.indexOf("{Do formulário do Facebook}") === 0 && blkPt.indexOf("[Veio de: Anúncio do Facebook]") !== -1 && blkPt.indexOf("[CEP: 32801]") !== -1, "lead in Portuguese: \"Do formulário do Facebook\", \"Anúncio do Facebook\"");
+  ok(blkPt.indexOf("{De onde veio este contato}") === 0 && blkPt.indexOf("[Plataforma: Facebook]") !== -1 && blkPt.indexOf("{Do formulário do Facebook}") > 0 && blkPt.indexOf("[CEP: 32801]") !== -1, "lead in Portuguese: \"De onde veio este contato\", \"Plataforma: Facebook\", answers under \"Do formulário do Facebook\"");
   ok(page({}).gmMetaLeadHtml({ id: "x", meta_leadgen_id: null }) === "", "lead: a lead that did not come from an ad shows no such block");
   ok(!/[^\x00-\x7F]/.test(fnSrc("gmMetaCardHtml", gmSrc) + fnSrc("gmMetaLeadHtml", gmSrc) + fnSrc("gmMetaDisconnect", gmSrc) + fnSrc("gmMetaPagesHtml", gmSrc)), "the new page code is plain ASCII (accents as \\u escapes)");
   ok(gmSrc === readFileSync(new URL("ios/App/App/public/gm.js", root), "utf8"), "the iOS copy of gm.js carries the same code");

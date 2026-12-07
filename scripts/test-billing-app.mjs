@@ -68,8 +68,8 @@ const call = async (w, fn, body, name) => {
   w.billing("canceled", "canceled"); w.d.x("UPDATE clients SET plan = 'consulting' WHERE id = ?", w.CID);
   await w.W.clientAccessSet(w.env, w.CID, true, { by: "rafa@apex.test", role: "rafa" }, "staff");
   const st = await w.W.billingAppState(w.env, w.CID);
-  // Changed by the owner's decision of December 7, 2026: this one case may now subscribe (test-billing-consulting.mjs).
-  check("a consulting business turned off by hand may subscribe once billing is live", st.kind === "subscribe" && !!st.consulting, JSON.stringify(st));
+  // With the move open it may subscribe: test-billing-consulting.mjs.
+  check("a consulting business turned off by hand is sold nothing while the move is not open", st.kind === "none" && st.why === "consulting_off", JSON.stringify(st));
   w.d.x("UPDATE clients SET plan = 'business_system' WHERE id = ?", w.CID);
   check("a Business System business turned off by hand is sold nothing", (await w.W.billingAppState(w.env, w.CID)).why === "staff_off");
 }

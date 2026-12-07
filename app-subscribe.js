@@ -270,7 +270,9 @@
     box.appendChild(el("p", "", us ? t.consultingUs : t.consultingOther));
     box.appendChild(el("h1", "", S[lang].kind));
     data.plans.forEach(function (plan) {
-      box.appendChild(button(S[lang][plan.trade] || plan.trade, "aps-btn", function () {
+      var several = data.plans.filter(function (p) { return p.trade === plan.trade; }).length > 1;
+      var label = (S[lang][plan.trade] || plan.trade) + (several ? (plan.interval === "year" ? (lang === "en" ? ", yearly" : ", anual") : (lang === "en" ? ", monthly" : ", mensal")) : "");
+      box.appendChild(button(label, "aps-btn", function () {
         var one = {};
         Object.keys(data).forEach(function (k) { one[k] = data[k]; });
         Object.keys(plan).forEach(function (k) { one[k] = plan[k]; });

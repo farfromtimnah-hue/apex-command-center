@@ -85,7 +85,7 @@
   <link rel="stylesheet" href="mobile.css">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="access-switch.js?v=1796684103"></script>
+  <script src="access-switch.js?v=1796685259"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
   <link rel="stylesheet" href="gm.css?v=1794885172">
@@ -4596,6 +4596,16 @@
       return parseInt(parts[0], 10) * 100 + cents;
     }
 
+    // A business that moved from consulting follows the side being viewed: on the consulting side every consulting
+    // card stays; on the Business System side its consulting invoices are not shown either.
+    function movedShowsConsulting() {
+      if (!clientData || !clientData.consulting_moved) { return false; }
+      if (!window.apexSide || window.apexSide() !== "business_system") { return true; }
+      var invoiceCard = document.getElementById("sec-invoices");
+      if (invoiceCard) { invoiceCard.hidden = true; }
+      return false;
+    }
+
     // Business System profile: the cards that belong to the consulting work are
     // hidden with the same hidden attribute the page uses for the Lead Pipeline
     // card (the group watcher below follows it, and a group with no card left,
@@ -4608,7 +4618,7 @@
       return !!(clientData && clientData.plan === "business_system");
     }
     function applyBsProfileCards() {
-      if (!clientIsBs()) { return; }
+      if (!clientIsBs() || movedShowsConsulting()) { return; }
       for (var i = 0; i < BS_HIDDEN_CARDS.length; i++) {
         var card = document.getElementById("sec-" + BS_HIDDEN_CARDS[i]);
         if (card) { card.hidden = true; }

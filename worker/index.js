@@ -548,6 +548,21 @@ async function clientAccessSet(env, clientId, off, actor, source) {
         catch (e) { console.log("access switch: held texts not marked at turn off"); }
         return;
     }
+    if (source === "move") {
+        // Only a paid consulting move passes this: it turns on a staff or billing off, and nothing else.
+        var mv = await clientAccessState(env, clientId);
+        if (!(mv.off && (mv.source === "staff" || mv.source === "billing"))) { return; }
+        try { await clientAccessSkipHeld(env, clientId); } catch (e5) { if (!clientAccessTableAbsent(e5)) { throw e5; } }
+        try { await clientAccessSkipReplies(env, clientId); } catch (e6) { if (!clientAccessTableAbsent(e6)) { throw e6; } }
+        await env.DB.batch([
+            env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source IN ('staff', 'billing'))")
+                .bind(crypto.randomUUID(), clientId, "on", at, actor.by, source, clientId),
+            env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source IN ('staff', 'billing'))")
+                .bind(clientId, clientId),
+            env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ? AND source IN ('staff', 'billing')").bind(clientId)
+        ]);
+        return;
+    }
     if (source === "billing") {
         // Billing turns on only a billing or ended off. It is conditional on those sources in every statement, and
         // nothing is written or skipped for a business that is on or was turned off by anyone else.
@@ -796,6 +811,7 @@ function sellerCleanCostInput(value) {
 
 async function handleFetch(request, env, ctx) {
     if (ctx) { REQUEST_CTX.set(request, ctx); }
+    await movesProbe(env);
     var path = new URL(request.url).pathname;
     var method = request.method;
     var user = null;
@@ -1618,14 +1634,53 @@ function planParamOptIn(request) {
 function planAnd(col, plan) {
     return plan === "all" ? "" : " AND " + col + " = '" + plan + "'";
 }
+// ---- consulting moves: one clients row, shown on both sides -----------------
+// Until migrations/consulting_moves.sql is applied CONSULTING_MOVES.ready is false and every query is as before.
+var CONSULTING_MOVES = { db: null, ready: false, at: 0 };
+async function movesProbe(env) {
+    var c = CONSULTING_MOVES;
+    if (c.db === env.DB && (c.ready || Date.now() - c.at < 60000)) { return c.ready; }
+    var ready = false;
+    try { ready = !!(await env.DB.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'consulting_moves'").first()); }
+    catch (e) { console.log("consulting moves not checked"); }
+    CONSULTING_MOVES = { db: env.DB, ready: ready, at: Date.now() };
+    return ready;
+}
+// A business counts as moved only when the record says moved AND it is a Business System business now.
+var MOVED_IDS_SQL = "(SELECT m.client_id FROM consulting_moves m JOIN clients mc ON mc.id = m.client_id WHERE m.state = 'moved' AND mc.plan = 'business_system')";
+function orMoved(col) { return CONSULTING_MOVES.ready ? " OR " + col + " IN " + MOVED_IDS_SQL : ""; }
+async function clientHasMoved(env, clientId) {
+    if (!(await movesProbe(env))) { return false; }
+    return !!(await env.DB.prepare("SELECT 1 AS x FROM consulting_moves WHERE state = 'moved' AND client_id = ? AND client_id IN " + MOVED_IDS_SQL).bind(clientId).first());
+}
+// What a moved business's owner portal may no longer show (the consulting items). Returns an answer, or null.
+async function movedPortalAnswer(env, user, path, method) {
+    if (!user || user.role !== "client" || !user.client_id || sessionSellerName(user)) { return null; }
+    var base = "/api/clients/" + user.client_id + "/";
+    var rest = path.indexOf(base) === 0 ? path.slice(base.length) : "";
+    var empty = null;
+    if (path === "/api/portal/next-meeting") { empty = { meetings: [], meeting: null }; }
+    else if (path === "/api/scheduling/client-state") { empty = { booking_token: null }; }
+    else if (rest === "tasks") { empty = { tasks: [] }; }
+    else if (rest === "invoices") { empty = { invoices: [], unpaid: [], paid: [] }; }
+    else if (rest === "documents" || rest === "documents/latest") { empty = { documents: [], document: null }; }
+    else if (rest === "assessments") { empty = { assessments: [] }; }
+    var consultingPath = !!empty || /^(tasks|documents|assessments|resources)(\/|$)/.test(rest);
+    if (!consultingPath || !(await clientHasMoved(env, user.client_id))) { return null; }
+    if (method === "GET" && empty) { return jsonOk(empty); }
+    return jsonErr("Forbidden", 403);
+}
+
 // For a table that only carries client_id. A row with no client belongs to the
 // consulting side (a spoken to-do, a personal meeting), never to Business System.
 function planClientAnd(clientCol, plan) {
     if (plan === "all") { return ""; }
     if (plan === "consulting") {
-        return " AND (" + clientCol + " IS NULL OR " + clientCol + " IN (SELECT id FROM clients WHERE plan = 'consulting'))";
+        return " AND (" + clientCol + " IS NULL OR " + clientCol + " IN (SELECT id FROM clients WHERE plan = 'consulting')" + orMoved(clientCol) + ")";
     }
-    return " AND " + clientCol + " IN (SELECT id FROM clients WHERE plan = '" + plan + "')";
+    // A moved business keeps its meetings and consulting tasks on the consulting side.
+    return " AND " + clientCol + " IN (SELECT id FROM clients WHERE plan = '" + plan + "')" +
+        (CONSULTING_MOVES.ready ? " AND " + clientCol + " NOT IN " + MOVED_IDS_SQL : "");
 }
 
 // Auto-advance a lead's stage as a side effect of a real action elsewhere
@@ -3586,17 +3641,25 @@ async function handleGetClients(request, env) {
         var listPlan = planParam(request);
         var listWhere = [];
         if (!includeArchived) { listWhere.push("COALESCE(archived, 0) = 0"); }
-        if (listPlan !== "all") { listWhere.push("plan = '" + listPlan + "'"); }
+        var withMoved = listPlan === "consulting" && await movesProbe(env);
+        if (listPlan !== "all") { listWhere.push(withMoved ? "(plan = 'consulting'" + orMoved("id") + ")" : "plan = '" + listPlan + "'"); }
         var res = await env.DB.prepare(
             "SELECT id, name, owners, owners_json, industry, location, location_state, location_city, logo_url, profile_pt, profile_en, " +
             "package, status, phone, email, whatsapp, payment_method, contacts, zoho_customer_id, consolidated, lead_stage, lead_temperature, created_at, " +
             "COALESCE(archived, 0) AS archived, archived_at, archived_by, plan, split_mode, monthly_amount_cents, " +
-            "bs_waitlist_at, bs_link_sent_at " +
+            "bs_waitlist_at, bs_link_sent_at " + (withMoved ? ", (id IN " + MOVED_IDS_SQL + ") AS consulting_moved " : "") +
             "FROM clients " +
             (listWhere.length ? "WHERE " + listWhere.join(" AND ") + " " : "") +
             "ORDER BY name ASC"
         ).all();
 
+        // On the consulting side a moved business is a closed one: tabs, counts and pickers follow. Never stored.
+        if (withMoved) {
+            (res.results || []).forEach(function(r) {
+                r.consulting_moved = !!r.consulting_moved;
+                if (r.consulting_moved) { r.status = "closed"; }
+            });
+        }
         return jsonOk({ clients: res.results });
     } catch (e) {
         return jsonErr("Error fetching clients: " + e.message, 500);
@@ -3897,6 +3960,7 @@ async function handleGetClient(id, request, env) {
         ).bind(id).first();
 
         if (!client) { return jsonErr("Client not found", 404); }
+        if (await clientHasMoved(env, id) && isAdminRole(user)) { client.consulting_moved = true; }
         return jsonOk({ client: client });
     } catch (e) {
         return jsonErr("Error fetching client: " + e.message, 500);
@@ -17803,6 +17867,7 @@ async function enforceClientRoleGate(request, env, path, method) {
     var refused = user ? null : ACCESS_REFUSED.get(request);
     if (refused) { return await accessOffRefusal(env, refused.clientId, refused, refused.state); }
     var result = await enforceClientRoleGateChecks(request, env, path, method, user);
+    if (!result) { result = await movedPortalAnswer(env, user, path, method); }
     // Change G.4: hooked HERE, the single central place authenticated client
     // requests are authorized -- a result of null means the request is about
     // to be let through, which is exactly the set the two bounded
@@ -27772,11 +27837,11 @@ async function handleGetApexPartners(request, env) {
         var listPartnerPlan = apexPartnerPlanParam(request);
         var rows = await env.DB.prepare(
             "SELECT p.*, " +
-            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND c.plan = p.plan) AS clientes_indicados, " +
+            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND " + (CONSULTING_MOVES.ready ? "(c.plan = p.plan OR (p.plan = 'consulting' AND c.id IN " + MOVED_IDS_SQL + "))" : "c.plan = p.plan") + ") AS clientes_indicados, " +
             // "Converted" means the referred lead actually became a paying
             // client — status='active'. A lead still in the pipeline counts as
             // referred but not yet converted.
-            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND c.plan = p.plan AND c.status = 'active') AS clientes_convertidos " +
+            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND " + (CONSULTING_MOVES.ready ? "(c.plan = p.plan OR (p.plan = 'consulting' AND c.id IN " + MOVED_IDS_SQL + "))" : "c.plan = p.plan") + " AND c.status = 'active') AS clientes_convertidos " +
             "FROM apex_partners p WHERE p.plan = ? ORDER BY p.name COLLATE NOCASE"
         ).bind(listPartnerPlan).all();
 
@@ -36567,8 +36632,8 @@ async function appleHandle(env, a) {
         if (m.status === "active") {
             var buyer = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
             if (buyer && buyer.plan !== "business_system") {
-                var converted = canWrite && await billingConvertConsulting(env, clientId, lm, Number(txn.purchaseDate));
-                if (!converted) {
+                var converted = canWrite && await billingConvertConsulting(env, clientId, lm, Number(txn.purchaseDate), plan.plan_key);
+                if (!converted && !(await billingMovePending(env, clientId))) {
                     var again = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
                     if (again && again.plan !== "business_system") { await billingAlert(env, "consulting_paid_not_converted", Object.assign({ ref: "apple:" + String(txn.originalTransactionId || "") }, base)); }
                 }
@@ -36810,21 +36875,38 @@ async function billingPlanPrice(env, lm, plan) {
     return text;
 }
 
+// The two choices a move needs. Unset or invalid means the move is NOT open. m2: what happens to consulting payments
+// still scheduled ('keep' or 'stop'); keys: the plans a moving business is offered. Nothing is chosen in code.
+async function billingMoveSettings(env, settings, lm) {
+    var s = settings || await billingSettings(env);
+    var keys = billingListSetting(s.move_plan_keys);
+    if ((s.move_m2 !== "keep" && s.move_m2 !== "stop") || !keys.length) { return null; }
+    for (var i = 0; i < keys.length; i++) {
+        if (!(await env.DB.prepare("SELECT 1 AS x FROM billing_plans WHERE plan_key = ? AND livemode = ?").bind(keys[i], lm).first())) { return null; }
+    }
+    return { m2: s.move_m2, keys: keys };
+}
+// With 'keep', a paused or closed business cannot move: becoming active would start billing it again.
+function billingMoveStatusAllows(move, status) { return !(move.m2 === "keep" && (status === "paused" || status === "closed")); }
+
 // A consulting business that Apex staff turned off by hand may buy the Business System once billing is live (in the
-// sandbox, only a listed test business). Never an archived one, never one with a billing lock or a live subscription.
-// Returns { plans, settings, lm } (the monthly plans) or null. It changes nothing.
+// sandbox, only a listed test business) and the move is open. Never an archived one, never one with a billing lock or
+// a live subscription. Returns { plans, settings, lm } or null. It changes nothing.
 async function billingConsultingOffer(env, clientId) {
     try {
-        var c = await env.DB.prepare("SELECT plan, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
+        if (!(await movesProbe(env))) { return null; }
+        var c = await env.DB.prepare("SELECT plan, status, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
         if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return null; }
         var access = await clientAccessState(env, clientId);
         if (!(access.off && access.source === "staff")) { return null; }
         var r = await billingReadiness(env);
         if (r.mode === "live" ? !r.open : !(r.ready && billingSandboxClients(r.settings).indexOf(clientId) !== -1)) { return null; }
+        var move = await billingMoveSettings(env, r.settings, r.livemode);
+        if (!move || !billingMoveStatusAllows(move, c.status)) { return null; }
         var a = await env.DB.prepare("SELECT source, status, override, livemode FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
         var testRow = !!a && r.mode === "live" && a.source === "apple" && Number(a.livemode) === 0 && a.status !== "active";
         if (a && (a.override === "lock" || (!testRow && a.source && a.source !== "none" && ["canceled", "incomplete", "incomplete_expired"].indexOf(a.status) === -1))) { return null; }
-        var plans = r.plans.filter(function(p) { return p.interval === "month"; });
+        var plans = r.plans.filter(function(p) { return move.keys.indexOf(p.plan_key) !== -1; });
         return plans.length ? { plans: plans, settings: r.settings, lm: r.livemode } : null;
     } catch (e) {
         console.log("billing: consulting offer not read: " + (e && e.message));
@@ -36832,37 +36914,87 @@ async function billingConsultingOffer(env, clientId) {
     }
 }
 
-// The one place billing turns a consulting business into a Business System business: only after a payment the server
-// verified, made AFTER staff turned it off. paidMs: when the person agreed (card) or bought (Apple). The staff off
-// becomes a billing off in the same batch, so the ordinary billing rules turn it on now and off later. Records stay.
-// Safe to run twice. Returns true only for the run that converted it.
-async function billingConvertConsulting(env, clientId, lm, paidMs) {
+// Called only after the server verified a payment. It records the paid move, made AFTER staff turned the business off,
+// and runs it. paidMs: when the person agreed (card) or bought (Apple). True only when the move finished.
+async function billingConvertConsulting(env, clientId, lm, paidMs, planKey) {
+    if (!(await movesProbe(env))) { return false; }
     var off = await env.DB.prepare("SELECT off_at FROM client_access_off WHERE client_id = ? AND source = 'staff'").bind(clientId).first();
     if (!off || !(paidMs >= Date.parse(off.off_at))) { return false; }
-    if (!lm && billingSandboxClients(await billingSettings(env)).indexOf(clientId) === -1) { return false; }
-    var lock = await env.DB.prepare("SELECT 1 AS x FROM billing_accounts WHERE client_id = ? AND override = 'lock'").bind(clientId).first();
-    if (lock) { return false; }
-    var done = await env.DB.batch([
-        env.DB.prepare(
-            "UPDATE clients SET plan = 'business_system', plan_changed_at = datetime('now'), plan_changed_by = 'billing' " +
-            "WHERE id = ? AND COALESCE(plan, 'consulting') != 'business_system' AND COALESCE(archived, 0) = 0 " +
-            "AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'staff')"
-        ).bind(clientId, clientId),
-        env.DB.prepare(
-            "UPDATE client_access_off SET source = 'billing', off_by = ?, off_by_role = ? WHERE client_id = ? AND source = 'staff' " +
-            "AND EXISTS (SELECT 1 FROM clients WHERE id = ? AND plan = 'business_system' AND plan_changed_by = 'billing')"
-        ).bind(BILLING_ACTOR.by, BILLING_ACTOR.role || null, clientId, clientId)
-    ]);
-    if (!done || !done[0] || !done[0].meta || done[0].meta.changes !== 1) { return false; }
-    await billingAlert(env, "consulting_converted", { subject_id: clientId, client_id: clientId, ref: "convert:" + off.off_at });
-    // The same follow up as a staff plan change. A failure here never undoes a paid conversion.
+    var settings = await billingSettings(env);
+    if (!lm && billingSandboxClients(settings).indexOf(clientId) === -1) { return false; }
+    var c = await env.DB.prepare("SELECT plan, status, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
+    if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return false; }
+    var move = await billingMoveSettings(env, settings, lm);
+    if (!move || !billingMoveStatusAllows(move, c.status)) { return false; }
+    if (await env.DB.prepare("SELECT 1 AS x FROM billing_accounts WHERE client_id = ? AND override = 'lock'").bind(clientId).first()) { return false; }
+    var now = new Date().toISOString();
+    // A 'moved' record here is an old one (staff moved the business back): it starts over.
+    await env.DB.prepare(
+        "INSERT INTO consulting_moves (client_id, state, source, plan_key, livemode, started_at, paid_at) VALUES (?, 'paid', 'move_page', ?, ?, ?, ?) " +
+        "ON CONFLICT (client_id) DO UPDATE SET prior_status = CASE WHEN consulting_moves.state = 'moved' THEN NULL ELSE consulting_moves.prior_status END, " +
+        "claimed_at = CASE WHEN consulting_moves.state = 'moved' THEN NULL ELSE consulting_moves.claimed_at END, " +
+        "fulfill_attempts = CASE WHEN consulting_moves.state = 'moved' THEN 0 ELSE consulting_moves.fulfill_attempts END, " +
+        "state = 'paid', plan_key = excluded.plan_key, livemode = excluded.livemode, paid_at = excluded.paid_at WHERE consulting_moves.state != 'fulfilling'"
+    ).bind(clientId, planKey || null, lm, now, now).run();
+    return billingMoveRun(env, clientId);
+}
+async function billingMovePending(env, clientId) {
+    if (!(await movesProbe(env))) { return false; }
+    return !!(await env.DB.prepare("SELECT 1 AS x FROM consulting_moves WHERE client_id = ? AND state IN ('paid', 'fulfilling')").bind(clientId).first());
+}
+
+// The move of one paid business. One clients row: nothing is copied or deleted, and no invoice is changed except for
+// the side it is on. Every step can run again. A failure leaves the record 'paid' for the 5 minute tick.
+async function billingMoveRun(env, clientId) {
+    var system = { by: "system", role: null, display_name: "system" };
+    var before = await env.DB.prepare("SELECT claimed_at FROM consulting_moves WHERE client_id = ?").bind(clientId).first();
+    var now = new Date().toISOString();
+    var claim = await env.DB.prepare(
+        "UPDATE consulting_moves SET state = 'fulfilling', claimed_at = ?, fulfill_attempts = fulfill_attempts + 1 " +
+        "WHERE client_id = ? AND (state = 'paid' OR (state = 'fulfilling' AND claimed_at < ?))"
+    ).bind(now, clientId, new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString()).run();
+    if (!claim || !claim.meta || claim.meta.changes !== 1) { return false; }
     try {
-        await clientSetSwitchOff(env, clientId, "daily_log_enabled", { display_name: "system" });
-        await clientSetSwitchOff(env, clientId, "goals_enabled", { display_name: "system" });
-        await bsActivateLead(env, clientId, { source: "payment", actor: "billing" });
-        await bsTryLegacyCutover(env, null, clientId, "billing");
-    } catch (e) { console.log("billing: conversion follow up failed: " + (e && e.message)); }
-    return true;
+        var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+        if (!c || (!(before && before.claimed_at) && c.plan === "business_system")) { throw new Error("not a consulting business"); }
+        await env.DB.prepare("UPDATE consulting_moves SET prior_status = COALESCE(prior_status, (SELECT status FROM clients WHERE id = ?)) WHERE client_id = ?").bind(clientId, clientId).run();
+        var m2 = (await billingSettings(env)).move_m2;
+        if (m2 !== "keep" && m2 !== "stop") { throw new Error("move_m2 is not set"); }
+        if (m2 === "stop") { await env.DB.prepare("UPDATE invoice_recurrence SET active = 0 WHERE client_id = ? AND active = 1").bind(clientId).run(); }
+        await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE client_id = ? AND side IS NULL AND EXISTS (SELECT 1 FROM clients WHERE id = ? AND plan != 'business_system')").bind(clientId, clientId).run();
+        if (c.plan !== "business_system") { await clientApplyPlanChange(env, clientId, "business_system", system); }
+        var act = await bsActivateLead(env, clientId, { source: "move", actor: "system" });
+        if (!act || !act.ok) { throw new Error("the business could not be activated"); }
+        await env.DB.prepare(
+            "INSERT INTO login_business_meta (client_id, source, updated_at) VALUES (?, 'consulting_move', ?) " +
+            "ON CONFLICT (client_id) DO UPDATE SET source = 'consulting_move', updated_at = excluded.updated_at"
+        ).bind(clientId, now).run();
+        var access = await clientAccessState(env, clientId);
+        if (access.off && (access.source === "staff" || access.source === "billing")) { await clientAccessSet(env, clientId, false, system, "move"); }
+        await billingAlert(env, "consulting_moved", { subject_id: clientId, client_id: clientId, ref: "move:" + clientId + ":" + now.slice(0, 10) });
+        await env.DB.prepare("UPDATE consulting_moves SET state = 'moved', moved_at = ?, moved_by = 'system', last_error = NULL WHERE client_id = ?").bind(new Date().toISOString(), clientId).run();
+        return true;
+    } catch (e) {
+        console.log("consulting move not finished: " + (e && e.message));
+        var row = await env.DB.prepare("SELECT fulfill_attempts FROM consulting_moves WHERE client_id = ?").bind(clientId).first();
+        var dead = !!row && row.fulfill_attempts >= SIGNUP_FULFILL_MAX_ATTEMPTS;
+        await env.DB.prepare("UPDATE consulting_moves SET state = ?, last_error = ? WHERE client_id = ? AND state = 'fulfilling'")
+            .bind(dead ? "failed" : "paid", String((e && e.message) || "error").slice(0, 200), clientId).run();
+        if (dead) { await billingAlert(env, "paid_no_account", { subject_id: clientId, client_id: clientId, ref: "move:" + clientId }); }
+        return false;
+    }
+}
+// The 5 minute tick: at most 2 paid moves that did not finish.
+async function billingMoveSweep(env) {
+    if (!(await movesProbe(env))) { return; }
+    var rows = (await env.DB.prepare("SELECT client_id FROM consulting_moves WHERE state = 'paid' OR (state = 'fulfilling' AND claimed_at < ?) ORDER BY claimed_at LIMIT 2")
+        .bind(new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString()).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        if (await billingMoveRun(env, rows[i].client_id)) {
+            await billingSeatApply(env, rows[i].client_id);
+            await billingApplyAccess(env, rows[i].client_id);
+        }
+    }
 }
 
 // What this business should be offered. kind: 'subscribe' (new or ended), 'payment_problem' or 'none'.
@@ -37087,7 +37219,8 @@ async function billingWebRoute(request, env, path, method) {
         if (offer.consultingOff) {
             choices = [];
             for (var c = 0; c < offer.choices.length; c++) {
-                choices.push({ plan_key: offer.choices[c].plan_key, trade: offer.choices[c].trade, price: await billingPlanPrice(env, offer.lm, offer.choices[c]) });
+                var ch = offer.choices[c];
+                choices.push({ plan_key: ch.plan_key, trade: ch.trade, interval: ch.interval, renewal_label: billingRenewalSentence(ch.interval, lang), price: await billingPlanPrice(env, offer.lm, ch) });
             }
         }
         return jsonOk({
@@ -37124,6 +37257,17 @@ async function billingWebRoute(request, env, path, method) {
             out = await billingStartCheckout(env, t.client_id, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, t.language, await billingPlanPrice(env, offer.lm, offer.plan)));
         }
     } catch (e3) { console.log("web checkout failed: " + (e3 && e3.message)); return signupCouldNotSave("checkout_failed"); }
+    if (out.url && offer.consultingOff) {
+        // The record of the move starts here: what was agreed and which payment page. No affiliate field is kept.
+        await env.DB.prepare(
+            "INSERT INTO consulting_moves (client_id, state, source, plan_key, livemode, checkout_session_id, checkout_attempt, terms_version, agreed_at, agreed_ip, agreed_device, agreed_text, started_at) " +
+            "SELECT client_id, 'checkout', 'move_page', plan_key, livemode, checkout_session_id, checkout_attempt, terms_version, agreed_at, agreed_ip, agreed_device, agreed_text, ? " +
+            "FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1 " +
+            "ON CONFLICT (client_id) DO UPDATE SET state = 'checkout', plan_key = excluded.plan_key, livemode = excluded.livemode, checkout_session_id = excluded.checkout_session_id, " +
+            "checkout_attempt = excluded.checkout_attempt, terms_version = excluded.terms_version, agreed_at = excluded.agreed_at, agreed_ip = excluded.agreed_ip, " +
+            "agreed_device = excluded.agreed_device, agreed_text = excluded.agreed_text WHERE consulting_moves.state IN ('checkout', 'failed', 'moved')"
+        ).bind(new Date().toISOString(), t.client_id, offer.lm).run();
+    }
     if (out.url) { return jsonOk({ url: out.url }); }
     if (out.paid) { return signupRefuse("in_progress", 409); }
     if (out.saveFailed) { return signupCouldNotSave(out.code); }
@@ -37240,7 +37384,7 @@ async function billingAdminRoute(request, env, path, method) {
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
     "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
-    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing", "consulting_converted", "consulting_paid_not_converted"];
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing", "consulting_moved", "consulting_paid_not_converted"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -37450,8 +37594,8 @@ async function billingSync(env, subscriptionId, livemode) {
         if (buyer && buyer.plan !== "business_system") {
             var signupId = sub.metadata && typeof sub.metadata.signup_id === "string" ? sub.metadata.signup_id.slice(0, 80) : "";
             var bought = signupId ? await env.DB.prepare("SELECT agreed_at FROM billing_signups WHERE id = ? AND client_id = ? AND livemode = ?").bind(signupId, clientId, lm).first() : null;
-            converted = !!(bought && bought.agreed_at) && await billingConvertConsulting(env, clientId, lm, Date.parse(bought.agreed_at));
-            if (!converted) {
+            converted = !!(bought && bought.agreed_at) && await billingConvertConsulting(env, clientId, lm, Date.parse(bought.agreed_at), plan && plan.plan_key);
+            if (!converted && !(await billingMovePending(env, clientId))) {
                 var again = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
                 if (again && again.plan !== "business_system") { await billingAlert(env, "consulting_paid_not_converted", { subject_id: clientId, client_id: clientId, ref: sub.id }); }
             }
@@ -38076,6 +38220,7 @@ async function signupStartedCleanup(env) {
     await env.DB.prepare("DELETE FROM billing_signups WHERE kind = 'signup' AND state = 'started' AND created_at < ?").bind(new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString()).run();
 }
 async function billingTick(env, tickAt) {
+    try { await billingMoveSweep(env); } catch (eMove) { console.log("consulting move sweep failed: " + (eMove && eMove.message)); }
     var parts = [
         function() { return billingAlertRetry(env); },
         function() { return billingEventRetry(env); },
@@ -61464,7 +61609,11 @@ async function handleGetFinanceNewInvoices(request, env) {
         var invPlan = planParamOptIn(request);
         var invWhere = [];
         if (!includeVoided) { invWhere.push("i.status != 'voided_mistake'"); }
-        if (invPlan !== "all") { invWhere.push("c.plan = '" + invPlan + "'"); }
+        if (invPlan !== "all") {
+            if (!(await movesProbe(env))) { invWhere.push("c.plan = '" + invPlan + "'"); }
+            else if (invPlan === "consulting") { invWhere.push("(c.plan = 'consulting' OR (i.side = 'consulting' AND i.client_id IN " + MOVED_IDS_SQL + "))"); }
+            else { invWhere.push("c.plan = 'business_system' AND NOT (COALESCE(i.side, '') = 'consulting' AND i.client_id IN " + MOVED_IDS_SQL + ")"); }
+        }
         if (invWhere.length) { sql += "WHERE " + invWhere.join(" AND ") + " "; }
         sql += "ORDER BY i.number DESC";
 
@@ -61552,7 +61701,8 @@ async function handlePostFinanceNewInvoice(request, env) {
                body.is_installment ? 1 : 0,
                (body.line_description ? String(body.line_description).trim().slice(0, 200) : null)).run();
 
-        if (body.satisfy_recurrence_id) {
+        // A new invoice of a moved business is a Business System one: it never covers a consulting installment.
+        if (body.satisfy_recurrence_id && !(await clientHasMoved(env, body.client_id))) {
             var rec = await env.DB.prepare(
                 "SELECT id, interval_n, interval_unit, next_due_at FROM invoice_recurrence WHERE id = ?"
             ).bind(body.satisfy_recurrence_id).first();
@@ -61597,6 +61747,7 @@ async function handleGetFinanceNewRecurrenceCheck(request, env) {
         var url = new URL(request.url);
         var clientId = url.searchParams.get("client_id");
         if (!clientId) { return jsonErr("client_id required", 400); }
+        if (await clientHasMoved(env, clientId)) { return jsonOk({ collision: false }); }
 
         var rec = await env.DB.prepare(
             "SELECT id, client_id, amount_cents, interval_n, interval_unit, next_due_at, last_satisfied_period " +
@@ -62167,14 +62318,14 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
             " WHERE sc2.status = 'succeeded' AND sc2.amount_refunded_cents < sc2.amount_cents " +
             "   AND COALESCE(sc2.metadata_client_id, scm2.client_id) = c.id" + billingLeaveOut("sc2") + ") AS stripe_paid_count, " +
             "(SELECT COALESCE(SUM(i4.amount_cents),0) FROM invoices i4 " +
-            " WHERE i4.client_id = c.id AND i4.status = 'sent') AS outstanding_cents " +
+            " WHERE i4.client_id = c.id AND i4.status = 'sent'" + (CONSULTING_MOVES.ready ? " AND (c.plan = 'consulting' OR i4.side = 'consulting')" : "") + ") AS outstanding_cents " +
             // LEFT JOIN, so a client with a NEGOTIATED total still appears with
             // what IS known (what they have paid) instead of vanishing from
             // the table. JN FREITAS is ADVANCED plus a marketing add-on priced
             // to what he needs -- a real paying client whose total only Rafa
             // knows. Hiding him would be worse than showing him with a blank.
             "FROM clients c LEFT JOIN client_package_terms t ON t.client_id = c.id " +
-            "WHERE COALESCE(c.archived,0) = 0 AND c.plan = 'consulting' " +
+            "WHERE COALESCE(c.archived,0) = 0 AND (c.plan = 'consulting'" + orMoved("c.id") + ") " +
             "AND (t.client_id IS NOT NULL OR COALESCE(c.custom_pricing,0) = 1) " +
             "AND COALESCE(c.status,'active') = 'active' " +
             // A joint venture, a pro-bono engagement or a client who paid in
@@ -66819,9 +66970,12 @@ async function runRecurringInvoices(env) {
         // Guard 2: an invoice already exists for this client and period,
         // however it was created. Covers manual invoices made without going
         // through the modal -- which is precisely how the Gator duplicate got in.
+        // A moved business: only a consulting side invoice can cover a consulting installment.
+        var moves = await movesProbe(env);
         var existing = await env.DB.prepare(
             "SELECT id FROM invoices WHERE client_id = ? AND status != 'voided_mistake' " +
-            "AND (period_key = ? OR (issued_at IS NOT NULL AND substr(issued_at, 1, ?) = ?))"
+            "AND (period_key = ? OR (issued_at IS NOT NULL AND substr(issued_at, 1, ?) = ?))" +
+            (moves ? " AND (side = 'consulting' OR client_id NOT IN " + MOVED_IDS_SQL + ")" : "")
         ).bind(rec.client_id, pk, pk.length, pk).first();
 
         if (existing) {
@@ -66855,6 +67009,7 @@ async function runRecurringInvoices(env) {
             invId, rec.client_id, number, totalAmount,
             rec.next_due_at, rec.next_due_at, rec.id, pk
         ).run();
+        if (moves) { await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE id = ? AND client_id IN " + MOVED_IDS_SQL).bind(invId).run(); }
 
         await env.DB.prepare(
             "INSERT INTO invoice_line_items (id, invoice_id, kind, label, amount_cents, client_vendor_terms_id) " +
@@ -68198,6 +68353,17 @@ async function clientApplyPlanChange(env, clientId, plan, user) {
 // of POST /api/gm/clients/:id/legacy-login). A business with no password login
 // at all passes at once. Returns { ok: true } or { ok: false, missing: [...] }.
 async function legacyCutoverApply(env, clientId, actor) {
+    // A moving or moved business keeps its old logins until the owner has a passkey. Nothing is written.
+    if (await movesProbe(env)) {
+        var moving = await env.DB.prepare("SELECT 1 AS x FROM consulting_moves WHERE client_id = ? AND state IN ('paid', 'fulfilling', 'moved')").bind(clientId).first();
+        if (moving) {
+            var ready = await env.DB.prepare("SELECT 1 AS x FROM login_people p JOIN login_passkeys k ON k.person_id = p.id WHERE p.client_id = ? AND p.role = 'client' AND p.status = 'active' AND k.revoked_at IS NULL LIMIT 1").bind(clientId).first();
+            if (!ready) {
+                var who = await env.DB.prepare("SELECT (SELECT display_name FROM login_people WHERE client_id = ? AND role = 'client' LIMIT 1) AS owner, (SELECT name FROM clients WHERE id = ?) AS business").bind(clientId, clientId).first();
+                return { ok: false, missing: [(who && (who.owner || who.business)) || clientId] };
+            }
+        }
+    }
     var logins = (await env.DB.prepare(
         "SELECT username, role, seller_name FROM client_logins WHERE client_id = ? AND password_hash != ?"
     ).bind(clientId, PASSKEY_ONLY_HASH).all()).results || [];
@@ -68248,13 +68414,43 @@ async function handlePostClientPlan(id, request, env) {
         if (CLIENT_PLANS.indexOf(plan) === -1) {
             return jsonErr2("Plano inválido.", "Invalid plan.", 400);
         }
-        var client = await env.DB.prepare("SELECT id, plan FROM clients WHERE id = ?").bind(id).first();
+        var client = await env.DB.prepare("SELECT id, plan, status FROM clients WHERE id = ?").bind(id).first();
         if (!client) { return jsonErr("Client not found", 404); }
         if (client.plan === plan) { return jsonOk({ plan: plan, changed: false }); }
+        var refused = function() { return jsonErr2("Plano inválido.", "Invalid plan.", 409); };
+        // Never back to consulting while a subscription could still charge (not decided what should happen then).
+        if (plan === "consulting") {
+            var billed = null;
+            try { billed = await env.DB.prepare("SELECT 1 AS x FROM billing_accounts WHERE client_id = ? AND source IN ('stripe', 'apple') AND COALESCE(status, '') NOT IN ('canceled', 'ended', 'incomplete_expired')").bind(id).first(); }
+            catch (eBill) { if (!clientAccessTableAbsent(eBill)) { throw eBill; } }
+            if (billed) { return refused(); }
+        }
+        var asMove = false;
+        if (plan === "business_system" && client.status !== "lead" && client.status !== "lead_dormant" && await movesProbe(env)) {
+            var settings = await billingSettings(env);
+            asMove = !!(await billingMoveSettings(env, settings, billingLivemode(billingMode(settings))));
+        }
+        if (asMove) {
+            var rec = await env.DB.prepare("SELECT state, livemode, checkout_session_id FROM consulting_moves WHERE client_id = ?").bind(id).first();
+            if (rec && (rec.state === "paid" || rec.state === "fulfilling")) { return refused(); }
+            if (rec && rec.state === "checkout" && rec.checkout_session_id) {
+                try {
+                    var open = await billingStripe(env, rec.livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(rec.checkout_session_id));
+                    if (open && open.status === "complete") { return refused(); }
+                    if (open && open.status === "open") { await billingStripe(env, rec.livemode ? 1 : 0, "POST", "/v1/checkout/sessions/" + encodeURIComponent(rec.checkout_session_id) + "/expire", {}); }
+                } catch (eOpen) { console.log("move session not expired: " + (eOpen && eOpen.message)); return refused(); }
+            }
+            await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE client_id = ? AND side IS NULL AND EXISTS (SELECT 1 FROM clients WHERE id = ? AND plan != 'business_system')").bind(id, id).run();
+            var at = new Date().toISOString();
+            await env.DB.prepare(
+                "INSERT INTO consulting_moves (client_id, state, source, prior_status, started_at, moved_at, moved_by) VALUES (?, 'moved', 'staff', ?, ?, ?, ?) " +
+                "ON CONFLICT (client_id) DO UPDATE SET state = 'moved', source = 'staff', prior_status = excluded.prior_status, checkout_session_id = NULL, moved_at = excluded.moved_at, moved_by = excluded.moved_by"
+            ).bind(id, client.status || null, at, at, actorName(user)).run();
+        }
         await clientApplyPlanChange(env, id, plan, user);
         var out = { plan: plan, changed: true };
         if (plan === "business_system") {
-            out.legacy_cutover = await bsTryLegacyCutover(env, request, id, actorName(user));
+            out.legacy_cutover = asMove ? "pending_passkey" : await bsTryLegacyCutover(env, request, id, actorName(user));
         }
         return jsonOk(out);
     } catch (e) {
@@ -69727,6 +69923,7 @@ export default {
             console.log("login activity purge failed: " + (e && e.message));
         }));
         var tickAt = new Date(event && event.scheduledTime ? event.scheduledTime : Date.now());
+        await movesProbe(env);
         // Billing: unsent alerts, unprocessed events, and the daily sync (which
         // skips the 4 hour tick by itself). One small read per tick when idle.
         ctx.waitUntil(billingTick(env, tickAt).catch(function(e) {
@@ -80561,7 +80758,7 @@ async function handleGetClientTermsForecast(request, env) {
         var rows = (await env.DB.prepare(
             "SELECT c.id AS client_id, t.answers_json, c.name, c.status FROM clients c " +
             "LEFT JOIN client_terms t ON t.client_id = c.id AND t.completed = 1 " +
-            "WHERE COALESCE(c.archived, 0) = 0 AND c.plan = 'consulting' AND c.status IN ('active','paused')"
+            "WHERE COALESCE(c.archived, 0) = 0 AND (c.plan = 'consulting'" + orMoved("c.id") + ") AND c.status IN ('active','paused')"
         ).all()).results || [];
 
         var today = gmEasternToday();

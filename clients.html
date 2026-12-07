@@ -1257,7 +1257,7 @@
     crossorigin="anonymous"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
-  <script src="access-switch.js?v=1796684103"></script>
+  <script src="access-switch.js?v=1796685259"></script>
   <script src="nav.js?v=1796676824"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
@@ -2599,6 +2599,12 @@
           link.setAttribute("data-help", "admin-clients-roster#roster#1");
           link.href        = "client.html?id=" + encodeURIComponent(c.id);
           link.textContent = c.name || "--";
+          if (c.consulting_moved) {
+            var moved = document.createElement("span");
+            moved.className = "bs-moved-tag";
+            moved.textContent = " \u00b7 Business System";
+            link.appendChild(moved);
+          }
           tdName.appendChild(link);
           tr.appendChild(tdName);
 

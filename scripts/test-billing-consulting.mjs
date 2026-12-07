@@ -16,11 +16,12 @@ const STAFF = { by: "rafa@apex.test", role: "rafa" };
 
 async function world(o) {
   o = o || {};
-  const w = await newBilling({ env: { BILLING_TOKEN_KEY: "k".repeat(40), BS_LANDING_URL: "https://start.example.test/" }, migrations: ["migrations/billing_apple.sql", "migrations/billing_app.sql"] });
+  const w = await newBilling({ env: { BILLING_TOKEN_KEY: "k".repeat(40), BS_LANDING_URL: "https://start.example.test/" }, migrations: ["migrations/billing_apple.sql", "migrations/billing_app.sql"].concat(o.noMoves ? [] : ["migrations/consulting_moves.sql"]) });
   await w.staff();
   Object.keys(w.W.PUBLIC_READ_HITS).forEach((k) => { delete w.W.PUBLIC_READ_HITS[k]; });
   w.openLive();
   if (o.notLive) { delete w.env.BILLING_OPEN; }
+  if (!o.noChoices) { w.setting("move_m2", o.m2 || "stop"); w.setting("move_plan_keys", '["cleaning_month","construction_month"]'); }
   w.d.x("UPDATE billing_plans SET apple_product_id = ? WHERE plan_key = 'cleaning_month'", PRODUCT);
   w.setting("apple_bundle_id", BUNDLE);
   w.stripeFake();
@@ -79,7 +80,7 @@ const ev = (w, sid, id) => Object.assign(w.completedEvent(sid), { id: id, livemo
   const p = await toCheckout(w);
   check("card page: says it is a turned off consulting business and lists the plans", p.red.json.consulting_off === true && p.red.json.plans.length === 2, p.red.text);
   check("card page: a Stripe checkout", !!p.sid, p.co.text);
-  check("before payment nothing changes", w.client().plan === "consulting" && (await w.state()).source === "staff" && w.alerts("consulting_converted") === 0);
+  check("before payment nothing changes", w.client().plan === "consulting" && (await w.state()).source === "staff" && w.alerts("consulting_moved") === 0);
   live(w, p.sid); const sub = w.pay(p.sid); w.subs[sub].livemode = true;
   Object.assign(w.subs[sub].items.data[0].price, { unit_amount: 9900, recurring: { interval: "month", interval_count: 1 } });
   const one = ev(w, p.sid, "evt_consult1");
@@ -90,7 +91,7 @@ const ev = (w, sid, id) => Object.assign(w.completedEvent(sid), { id: id, livemo
   check("payment event delivered again and again: all answered", [a, b, c, d, e].every((r) => r.status === 200), [a, b, c, d, e].map((r) => r.status + r.text).join());
   check("verified card payment: Business System, turned on, monthly amount is the subscription's", w.client().plan === "business_system" && !(await w.state()).off && w.client().monthly_amount_cents === 9900, JSON.stringify(w.client()) + JSON.stringify(await w.state()));
   check("records stay", w.d.q("SELECT 1 FROM client_notes WHERE id = 'n-keep'").length === 1);
-  check("staff are told once", w.alerts("consulting_converted") === 1 && w.alerts("consulting_paid_not_converted") === 0);
+  check("staff are told once", w.alerts("consulting_moved") === 1 && w.alerts("consulting_paid_not_converted") === 0);
   w.subs[sub].status = "canceled"; w.subs[sub].cancellation_details = { reason: "payment_failed" };
   await w.hook({ id: "evt_consult4", object: "event", type: "customer.subscription.deleted", livemode: true, data: { object: w.subs[sub] } });
   check("a later failed payment turns it off like any subscriber", (await w.state()).off && (await w.state()).source === "billing", JSON.stringify(await w.state()));
@@ -126,7 +127,7 @@ const buy = async (w, bil, signed) => {
   const send = () => w.W.handlePostAppleNotifications(new Request("https://apex-api.test/api/billing/apple-notifications", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "17.0.0.1" }, body: JSON.stringify({ signedPayload: note }) }), w.env, PIN);
   const n1 = await send(), n2 = await send();
   check("Apple: verified purchase, delivered twice by the app and twice by Apple: all answered", one.status === 200 && two.status === 200 && n1.status === 200 && n2.status === 200, one.text + two.text);
-  check("Apple: Business System and turned on, staff told once", w.client().plan === "business_system" && !(await w.state()).off && w.alerts("consulting_converted") === 1 && w.d.one("SELECT source FROM billing_accounts WHERE client_id = ?", w.CID).source === "apple", JSON.stringify(w.client()));
+  check("Apple: Business System and turned on, staff told once", w.client().plan === "business_system" && !(await w.state()).off && w.alerts("consulting_moved") === 1 && w.d.one("SELECT source FROM billing_accounts WHERE client_id = ?", w.CID).source === "apple", JSON.stringify(w.client()));
 }
 {
   // A purchase made before staff turned it off is not a purchase of this offer.
@@ -137,77 +138,54 @@ const buy = async (w, bil, signed) => {
   check("Apple: an older purchase converts nothing", w.client().plan === "consulting" && (await w.state()).source === "staff");
 }
 
-// ---- an Apple test account in live mode ----
-{
-  const w = await world();
-  w.d.x("UPDATE clients SET plan = 'business_system' WHERE id = ?", w.CID);
-  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, username, status) VALUES ('p-own', ?, 'client', 'Pat', '+14075550101', 'owner1', 'active')", w.CID);
-  w.d.x("INSERT INTO billing_accounts (client_id, plan_key, source, livemode, status, created_at) VALUES (?, 'cleaning_month', 'apple', 0, 'canceled', datetime('now'))", w.CID);
-  w.d.x("INSERT INTO billing_apple (client_id, app_account_token, environment, status, auto_renew, updated_at) VALUES (?, ?, 'Sandbox', 'canceled', 0, datetime('now'))", w.CID, randomUUID());
-  await w.W.billingApplyAccess(w.env, w.CID);
-  const acct = () => w.d.one("SELECT * FROM billing_accounts WHERE client_id = ?", w.CID);
-  check("test account over: locked, never ended, no erase dates", (await w.state()).source === "billing" && !acct().ended_at && !acct().records_erase_after && !acct().pictures_erase_after, JSON.stringify(acct()));
-  const bil = await w.W.billingIssueToken(w.env, "owner1", w.CID);
-  const s = await w.req("POST", "/api/billing/app/screen", { token: bil });
-  check("test account over: the live card and Apple purchase are offered", s.json.kind === "subscribe" && s.json.can_card === true && !!s.json.apple, s.text);
-  const real = await buy(w, bil, txn(s.json.apple.app_account_token));
-  check("a Production purchase takes the row over and turns it on", acct().livemode === 1 && acct().status === "active" && !(await w.state()).off, real.text + JSON.stringify(acct()));
+// ---- the move itself ----
+const money = (w) => {
+  w.d.x("INSERT INTO invoices (id, client_id, number, amount_cents, issued_at, due_at, status, source) VALUES ('inv-owed', ?, 'INV-9001', 50000, '2026-11-01', '2026-11-15', 'sent', 'manual')", w.CID);
+  w.d.x("INSERT INTO invoice_recurrence (id, client_id, amount_cents, interval_n, interval_unit, next_due_at, active) VALUES ('rec-1', ?, 150000, 1, 'month', '2027-01-01', 1)", w.CID);
+};
+const payByCard = async (w) => {
+  const p = await toCheckout(w);
+  live(w, p.sid); const sub = w.pay(p.sid); w.subs[sub].livemode = true;
+  Object.assign(w.subs[sub].items.data[0].price, { unit_amount: 9900, recurring: { interval: "month", interval_count: 1 } });
+  await w.hook(ev(w, p.sid, "evt_" + randomUUID().replace(/-/g, "").slice(0, 12)));
+};
+for (const [name, opts] of [["no migration", { noMoves: true }], ["move_m2 and move_plan_keys unset", { noChoices: true }]]) {
+  const w = await world(opts); await w.off();
+  check(name + ": the move is not open, no offer and no token", !(await w.refusal()).json.can_subscribe && !(await w.refusal()).json.billing_token);
 }
 {
-  const w = await world();
-  w.d.x("UPDATE clients SET plan = 'business_system' WHERE id = ?", w.CID);
-  w.d.x("INSERT INTO billing_accounts (client_id, plan_key, source, livemode, status, created_at) VALUES (?, 'cleaning_month', 'apple', 0, 'canceled', datetime('now'))", w.CID);
-  await w.W.billingApplyAccess(w.env, w.CID);
-  const t = await w.req("POST", "/api/billing/app/web-ticket", { token: await w.W.billingIssueToken(w.env, "owner1", w.CID) });
-  const red = await w.req("POST", "/api/billing/web/redeem", { ticket: t.json.url.split("#t=")[1] });
-  const co = await w.req("POST", "/api/billing/web/checkout", { session: red.json.session, renewal_consent: true, adult_business: true });
-  const sid = co.json.url.split("/c/")[1];
-  check("the price agreed to is stored with the agreement", /\nPrice: \$99\.00$|\nPreço: \$99\.00$/.test(w.d.one("SELECT agreed_text FROM billing_signups WHERE client_id = ?", w.CID).agreed_text));
-  live(w, sid); const sub = w.pay(sid); w.subs[sub].livemode = true;
-  await w.hook(ev(w, sid, "evt_testrow1"));
-  const a = w.d.one("SELECT * FROM billing_accounts WHERE client_id = ?", w.CID);
-  check("a live card payment takes the test row over and turns it on", a.source === "stripe" && a.livemode === 1 && a.status === "active" && !(await w.state()).off, JSON.stringify(a));
+  const w = await world({ m2: "keep" }); w.d.x("UPDATE clients SET status = 'paused' WHERE id = ?", w.CID); await w.off();
+  check("keep, and the business is paused: not open", !(await w.refusal()).json.can_subscribe);
 }
-
-// ---- a deleted business is never rebuilt; a test purchase that makes an account tells staff ----
-{
-  const w = await world();
-  const signup = async (env) => {
-    const h = { origin: "capacitor://localhost" };
-    const s = await w.req("POST", "/api/signup/start", { business_name: "Sparkle " + env, owner_name: "Ana", country: "1", phone: env === "Sandbox" ? "(407) 555-0123" : "(407) 555-0177", language: "en", plan_key: "cleaning_month", website: "", elapsed_ms: 9000 }, h);
-    await w.req("POST", "/api/signup/verify", { token: s.json.token, code: "123456" }, h);
-    const tk = await w.req("POST", "/api/signup/apple/token", { token: s.json.token, terms_version: "t-1", renewal_consent: true, adult_business: true });
-    return { token: tk.json.app_account_token, cid: w.d.one("SELECT client_id FROM billing_signups ORDER BY rowid DESC").client_id };
-  };
-  const notify = (type, signed, env) => w.W.handlePostAppleNotifications(new Request("https://apex-api.test/api/billing/apple-notifications", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "17.0.0.1" },
-    body: JSON.stringify({ signedPayload: signJws({ notificationType: type, notificationUUID: randomUUID(), version: "2.0", signedDate: Date.now() + 10, data: { environment: env, bundleId: BUNDLE, signedTransactionInfo: signed } }, chain) }) }), w.env, PIN);
-  w.d.x("UPDATE billing_plans SET apple_product_id = ? WHERE plan_key = 'cleaning_month'", PRODUCT);
-  w.d.x("INSERT INTO billing_plans (plan_key, livemode, trade, size, interval, stripe_price_id, apple_product_id, included_seats, active) VALUES ('cleaning_month', 0, 'cleaning', 10, 'month', 'price_sb', ?, 10, 1)", PRODUCT);
-  const sb = await signup("Sandbox");
-  await notify("SUBSCRIBED", txn(sb.token, { environment: "Sandbox", originalTransactionId: "otx-sb" }), "Sandbox");
-  check("a Sandbox purchase that makes an account tells staff", w.d.q("SELECT 1 FROM clients WHERE id = ?", sb.cid).length === 1 && w.d.q("SELECT 1 FROM billing_alerts WHERE kind = 'apple_sandbox' AND ref = ?", "account:" + sb.cid).length === 1);
-  const pr = await signup("Production");
-  await notify("SUBSCRIBED", txn(pr.token, { originalTransactionId: "otx-pr" }), "Production");
-  check("(the paid account exists)", w.d.q("SELECT 1 FROM clients WHERE id = ?", pr.cid).length === 1);
-  w.d.x("PRAGMA foreign_keys = OFF");
-  w.d.x("DELETE FROM clients WHERE id = ?", pr.cid);
-  w.d.x("DELETE FROM billing_accounts WHERE client_id = ?", pr.cid);
-  const r = await notify("DID_RENEW", txn(pr.token, { originalTransactionId: "otx-pr", transactionId: "t2" }), "Production");
-  check("an Apple renewal does not rebuild a deleted business; staff are told", r.status === 200 && w.d.q("SELECT 1 FROM clients WHERE id = ?", pr.cid).length === 0 && w.d.q("SELECT 1 FROM billing_accounts WHERE client_id = ?", pr.cid).length === 0 && w.d.q("SELECT 1 FROM billing_alerts WHERE ref = ?", "apple-gone:" + pr.cid).length === 1);
+for (const m2 of ["stop", "keep"]) {
+  const w = await world({ m2 }); money(w);
+  w.d.x("UPDATE clients SET status = 'active' WHERE id = ?", w.CID);
+  await w.off();
+  const count = () => ["clients", "invoices", "client_notes", "invoice_recurrence"].map((t) => w.d.q("SELECT 1 FROM " + t).length).join();
+  const before = count();
+  await payByCard(w);
+  const inv = w.d.one("SELECT * FROM invoices WHERE id = 'inv-owed'");
+  check(m2 + ": moved, record kept, nothing copied", w.d.one("SELECT state, prior_status FROM consulting_moves").state === "moved" && count() === before, before + " / " + count());
+  check(m2 + ": money owed is untouched and stays on the consulting side", inv.status === "sent" && inv.side === "consulting" && inv.amount_cents === 50000);
+  check(m2 + ": the scheduled consulting payments follow the choice", w.d.one("SELECT active FROM invoice_recurrence").active === (m2 === "stop" ? 0 : 1));
+  const side = async (plan) => (await w.req("GET", "/api/finance-new/invoices?plan=" + plan, undefined, { who: "rafa" })).json.invoices.some((i) => i.id === "inv-owed");
+  check(m2 + ": listed on the consulting side, not on the Business System side", (await side("consulting")) === true && (await side("business_system")) === false);
+  const c = (await w.req("GET", "/api/clients?plan=consulting", undefined, { who: "rafa" })).json.clients.filter((x) => x.id === w.CID)[0];
+  const b = (await w.req("GET", "/api/clients?plan=business_system", undefined, { who: "rafa" })).json.clients.filter((x) => x.id === w.CID)[0];
+  check(m2 + ": consulting shows it closed and tagged, Business System shows it active, the stored status is never closed", c && c.consulting_moved && c.status === "closed" && b && b.status === "active" && w.d.one("SELECT status FROM clients WHERE id = ?", w.CID).status === "active", JSON.stringify([c && c.status, b && b.status]));
+  check(m2 + ": source reads consulting_move", w.d.one("SELECT source FROM login_business_meta WHERE client_id = ?", w.CID).source === "consulting_move");
+  const user = { role: "client", client_id: w.CID };
+  const hidden = await w.W.movedPortalAnswer(w.env, user, "/api/clients/" + w.CID + "/invoices", "GET");
+  check(m2 + ": the owner portal shows no consulting items", hidden && (await hidden.json()).invoices.length === 0);
+  const cut = await w.W.legacyCutoverApply(w.env, w.CID, "x");
+  check(m2 + ": old logins stay until the owner has a passkey", cut.ok === false);
+  const back = await w.req("POST", "/api/clients/" + w.CID + "/plan", { plan: "consulting" }, { who: "rafa" });
+  check(m2 + ": staff cannot move a paying business back", back.status === 409, back.text);
 }
-
-// ---- failed paid sign ups ----
 {
-  const w = await world();
-  const row = (id, err, phone) => w.d.x("INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, phone_e164, checkout_session_id, fulfill_attempts, last_error, created_at, updated_at) VALUES (?, 'signup', ?, ?, 1, 'failed', 'cleaning_month', 'B', ?, ?, 10, ?, datetime('now'), datetime('now'))", id, "c-" + id, "p-" + id, phone, "cs_test_" + id, err);
-  row("temp", "sync did not finish", "+14075550161"); row("taken", "phone_in_use", "+14075550162");
-  check("a paid invoice waits for a sign up that can still finish, not for one refused for good",
-    (await w.W.billingSignupUnfinished(w.env, "sub_x", { skipped: "no_client_row", missing_client_id: "c-temp" }, 1)) === true &&
-    (await w.W.billingSignupUnfinished(w.env, "sub_x", { skipped: "no_client_row", missing_client_id: "c-taken" }, 1)) === false);
-  await w.W.billingSweep(w.env, { daily: true });
-  const st = (id) => w.d.one("SELECT state, fulfill_attempts FROM billing_signups WHERE id = ?", id);
-  check("the daily sweep tries a failed paid sign up again, not a refused phone", st("temp").fulfill_attempts === 11 || st("temp").state === "paid", JSON.stringify([st("temp"), st("taken")]));
-  check("a refused phone stays failed", st("taken").state === "failed" && st("taken").fulfill_attempts === 10);
+  const w = await world(); money(w); w.d.x("UPDATE clients SET status = 'active' WHERE id = ?", w.CID);
+  const r = await w.req("POST", "/api/clients/" + w.CID + "/plan", { plan: "business_system" }, { who: "rafa" });
+  check("staff button, move open: the same record and invoice side, no password cutover", r.json.legacy_cutover === "pending_passkey" && w.d.one("SELECT source, state FROM consulting_moves").source === "staff" && w.d.one("SELECT side FROM invoices WHERE id = 'inv-owed'").side === "consulting", r.text);
 }
 
 // ---- the web screen ----

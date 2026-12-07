@@ -130,9 +130,16 @@
           input.type = "radio";
           input.name = "kind";
           input.value = p.plan_key;
-          input.addEventListener("change", function () { picked = p.plan_key; say("price", p.price); say("error", ""); });
+          input.addEventListener("change", function () {
+            picked = p.plan_key;
+            say("price", p.price);
+            say("renews", T.every(p.interval === "year"));
+            say("renewalText", p.renewal_label);
+            say("error", "");
+          });
           var text = document.createElement("span");
-          text.textContent = T[p.trade] || p.trade;
+          var several = plans.filter(function (x) { return x.trade === p.trade; }).length > 1;
+          text.textContent = (T[p.trade] || p.trade) + (several ? (p.interval === "year" ? (lang === "en" ? ", yearly" : ", anual") : (lang === "en" ? ", monthly" : ", mensal")) : "");
           row.appendChild(input);
           row.appendChild(text);
           kinds.appendChild(row);

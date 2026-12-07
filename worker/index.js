@@ -37110,7 +37110,7 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
     }
     if (type === "charge.refunded") {
         var chId = typeof obj.id === "string" ? obj.id.slice(0, 100) : null;
-        var invId = typeof obj.invoice === "string" ? obj.invoice.slice(0, 100) : null;
+        var invId = await affiliateInvoiceOfCharge(env, lm, obj);
         var prior = await env.DB.prepare(
             "SELECT stripe_invoice_id, amount_cents, rate_mode, rate_value, rate_months, commission_cents FROM affiliate_events " +
             "WHERE client_id = ? AND kind = 'paid' AND (stripe_invoice_id = ? OR stripe_charge_id = ?) ORDER BY rowid LIMIT 1"
@@ -37144,7 +37144,7 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var paidRow = dCharge ? await env.DB.prepare(
             "SELECT stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_charge_id = ? ORDER BY rowid LIMIT 1"
         ).bind(clientId, dCharge).first() : null;
-        var dInv = (paidRow && paidRow.stripe_invoice_id) || (charge && typeof charge.invoice === "string" ? charge.invoice.slice(0, 100) : null);
+        var dInv = (paidRow && paidRow.stripe_invoice_id) || (await affiliateInvoiceOfCharge(env, lm, charge));
         var dAmount = typeof obj.amount === "number" && Number.isInteger(obj.amount) ? obj.amount : null;
         await env.DB.prepare(
             "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)"
@@ -37374,6 +37374,26 @@ async function affiliateRoute(request, env, path, method) {
     return null;
 }
 
+async function billingSignupUnfinished(env, subId, sync, lm) {
+    if (sync && sync.ok) {
+        var open = await env.DB.prepare("SELECT 1 AS x FROM billing_signups WHERE client_id = ? AND livemode = ? AND kind = 'signup' AND state IN ('checkout', 'paid', 'fulfilling')").bind(sync.client_id, lm).first();
+        return !!open;
+    }
+    return !!sync && sync.skipped === "no_client_row";
+}
+
+// The invoice a charge paid. Newer Stripe answers carry no invoice on a charge, so it is asked for by payment intent.
+async function affiliateInvoiceOfCharge(env, lm, charge) {
+    if (!charge) { return null; }
+    if (typeof charge.invoice === "string") { return charge.invoice.slice(0, 100); }
+    var pi = typeof charge.payment_intent === "string" ? charge.payment_intent : (charge.payment_intent && charge.payment_intent.id);
+    if (!pi) { return null; }
+    var list = await billingStripe(env, lm, "GET", "/v1/invoice_payments", { payment: { type: "payment_intent", payment_intent: pi }, limit: 1 });
+    var inv = list && list.data && list.data[0] && list.data[0].invoice;
+    inv = typeof inv === "string" ? inv : (inv && inv.id);
+    return typeof inv === "string" ? inv.slice(0, 100) : null;
+}
+
 async function billingProcessEvent(env, event, lm) {
     var type = String(event.type || "");
     var obj = event.data && event.data.object ? event.data.object : {};
@@ -37386,6 +37406,9 @@ async function billingProcessEvent(env, event, lm) {
         var subId = billingInvoiceSubId(obj);
         if (!subId) { return "ignored"; }
         var r = await billingSync(env, subId, lm);
+        // A paid invoice can arrive before the sign up's account is made. Dropping it would lose the affiliate's
+        // share of that money, so the event is left unprocessed and Stripe (and billingEventRetry) send it again.
+        if (type === "invoice.paid" && await billingSignupUnfinished(env, subId, r, lm)) { throw new Error("the paid sign up is not finished yet"); }
         if (!r || !r.client_id) { return "ignored"; }
         var row = { client_id: r.client_id };
         if (type === "invoice.payment_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id)); }
@@ -38102,6 +38125,8 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
         metadata: meta,
         subscription_data: { metadata: meta },
         payment_method_collection: "always",
+        // Stripe's own promo code box. Staff make the codes in Stripe; the Worker keeps none.
+        allow_promotion_codes: true,
         success_url: base + sep + "paid=1&session_id={CHECKOUT_SESSION_ID}",
         cancel_url: base + sep + "canceled=1"
     };
@@ -38158,7 +38183,7 @@ async function billingFulfill(env, sessionId) {
     if (row.state === "failed") { return { ok: false, code: row.last_error === "phone_in_use" ? "account_exists" : "failed" }; }
     var lm = row.livemode ? 1 : 0;
     var s = await billingStripe(env, lm, "GET", "/v1/checkout/sessions/" + encodeURIComponent(sid));
-    if (!s || s.id !== sid || s.status !== "complete" || s.payment_status !== "paid") { return { ok: false, code: "not_paid" }; }
+    if (!s || s.id !== sid || s.status !== "complete" || !billingSessionSettled(s)) { return { ok: false, code: "not_paid" }; }
     if (s.mode !== "subscription" || (typeof s.livemode === "boolean" && s.livemode !== !!lm) || s.client_reference_id !== row.id) { return { ok: false, code: "session_mismatch" }; }
     var subId = typeof s.subscription === "string" ? s.subscription : (s.subscription && s.subscription.id);
     if (!subId) { return { ok: false, code: "not_paid" }; }
@@ -38316,6 +38341,12 @@ async function billingCreateAccount(env, row) {
     if (!p || p.client_id !== row.client_id || p.role !== "client") { throw new Error("the owner row is missing"); }
 }
 
+// Nothing is left to collect today: paid, or a 100 percent promo code made the first invoice zero
+// (Stripe calls that no_payment_required). 'unpaid' is never enough.
+function billingSessionSettled(s) {
+    return !!s && (s.payment_status === "paid" || s.payment_status === "no_payment_required");
+}
+
 // What a Checkout event does. A paid session becomes 'paid' (the token window is
 // reset to payment time plus 24 hours) and is fulfilled. An expired one changes a
 // row only when the session id is the row's own.
@@ -38332,7 +38363,7 @@ async function billingCheckoutEvent(env, event, lm) {
         await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND checkout_session_id = ? AND state = 'checkout'").bind(nowIso, row.id, sid).run();
         return "expired";
     }
-    if (obj.payment_status !== "paid") { return "waiting for payment"; }
+    if (!billingSessionSettled(obj)) { return "waiting for payment"; }
     await env.DB.prepare("UPDATE billing_signups SET state = 'paid', claim_expires_at = ?, updated_at = ? WHERE id = ? AND state IN ('checkout', 'expired')")
         .bind(new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id).run();
     var f = await billingFulfill(env, sid);
@@ -38433,7 +38464,7 @@ async function billingSweep(env, opts) {
     for (var j = 0; j < open.length; j++) {
         try {
             var s = await billingStripe(env, open[j].livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(open[j].checkout_session_id));
-            if (s && s.status === "complete" && s.payment_status === "paid") { await billingFulfill(env, open[j].checkout_session_id); }
+            if (s && s.status === "complete" && billingSessionSettled(s)) { await billingFulfill(env, open[j].checkout_session_id); }
             else if (s && s.status === "expired") {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
             } else {

@@ -21,12 +21,12 @@ ok(!refused(() => db.exec(sql)), "the migration applies to an empty in-memory da
 ok(!refused(() => db.exec(sql)), "applying it a second time changes nothing and does not fail");
 
 const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").all();
-ok(JSON.stringify(tables.map((t) => t.name)) === JSON.stringify(["ai_action_log", "ai_auth_codes", "ai_auth_requests", "ai_connections", "ai_users"]),
-  "it creates exactly the five connector tables", tables.map((t) => t.name).join(","));
+ok(JSON.stringify(tables.map((t) => t.name)) === JSON.stringify(["ai_action_log", "ai_auth_requests", "ai_connections", "ai_users"]),
+  "it creates exactly the four connector tables (run 2 removed ai_auth_codes)", tables.map((t) => t.name).join(","));
 ok(tables.every((t) => /WITHOUT ROWID/i.test(t.sql)), "every table is WITHOUT ROWID");
 const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").all().map((r) => r.name);
-ok(JSON.stringify(indexes) === JSON.stringify(["idx_ai_auth_codes_expires", "idx_ai_auth_requests_expires", "idx_ai_connections_client", "idx_ai_users_client"]),
-  "only the four named indexes exist", indexes.join(","));
+ok(JSON.stringify(indexes) === JSON.stringify(["idx_ai_auth_requests_expires", "idx_ai_connections_client_gen", "idx_ai_connections_live", "idx_ai_users_client", "idx_ai_users_live"]),
+  "only the five named indexes exist", indexes.join(","));
 const triggers = db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all().map((r) => r.name);
 ok(triggers.length === 2, "exactly two triggers exist", triggers.join(","));
 
@@ -35,15 +35,20 @@ const code = sql.replace(/^\s*--[^\n]*$/gm, "");
 ok(!/datetime\s*\(/i.test(sql), "the file holds no datetime(");
 ok(!/CURRENT_TIMESTAMP/i.test(sql), "the file holds no CURRENT_TIMESTAMP");
 ok(!/\b(ALTER|DROP|INSERT|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i.test(code), "it changes no existing table and writes no row (no ALTER, DROP, INSERT, UPDATE or DELETE statement)");
-ok(/wrangler d1 execute/.test(sql) && /NOT applied/i.test(sql) && /Run 2 may still change/i.test(sql), "the header holds the apply command and says it is not applied and may still change");
+ok(/wrangler d1 execute/.test(sql) && /NOT applied/i.test(sql) && /Changed by run 2 \(still not applied\)/i.test(sql), "the header holds the apply command, says it is not applied and says what run 2 changed");
+ok(!/ai_auth_codes\b(?! and its index are gone)/.test(sql), "the file creates no ai_auth_codes table and no index on it");
+ok(!/raised on every rotation/i.test(sql) && /never on a refresh\s+-- rotation|never on a refresh\s*\n-- rotation/i.test(sql), "the comment on token_gen no longer says it is raised on every rotation");
+const indexSql = Object.fromEntries(db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL").all().map((r) => [r.name, r.sql.replace(/\s+/g, " ")]));
+ok(/ON ai_connections \(client_id, token_gen\)$/.test(indexSql.idx_ai_connections_client_gen || ""), "idx_ai_connections_client_gen is on (client_id, token_gen)", indexSql.idx_ai_connections_client_gen);
+ok(/ON ai_connections \(client_id\) WHERE revoked_at IS NULL$/.test(indexSql.idx_ai_connections_live || ""), "idx_ai_connections_live is a partial index on (client_id) WHERE revoked_at IS NULL", indexSql.idx_ai_connections_live);
+ok(/ON ai_users \(client_id\) WHERE status <> 'ended'$/.test(indexSql.idx_ai_users_live || ""), "idx_ai_users_live is a partial index on (client_id) WHERE status <> 'ended'", indexSql.idx_ai_users_live);
 const cols = (t) => db.prepare("PRAGMA table_info(" + t + ")").all();
 const names = (t) => cols(t).map((c) => c.name).join(",");
 ok(names("ai_users") === "id,client_id,app,display_name,leads_on,calendar_on,projects_on,estimates_on,prices_on,finances_on,status,created_at,updated_at", "ai_users has the named columns", names("ai_users"));
-ok(names("ai_connections") === "id,ai_user_id,client_id,approver_kind,approver_key,approver_person_id,approver_role,client_identity,redirect_uri,resource,approved_at,last_used_at,revoked_at,revoked_reason,token_gen,rotated_at", "ai_connections has the named columns", names("ai_connections"));
+ok(names("ai_connections") === "id,ai_user_id,client_id,approver_kind,approver_key,approver_person_id,approver_role,client_identity,redirect_uri,resource,approved_at,last_used_at,revoked_at,revoked_reason,token_gen,rotated_at,code_challenge,exchanged_at", "ai_connections has the named columns (run 2 added code_challenge and exchanged_at)", names("ai_connections"));
 ok(names("ai_auth_requests") === "id,client_identity,redirect_uri,state,code_challenge,resource,scope,cookie_hash,ticket_hash,client_id,created_at,expires_at,decided_at,decision,approver_kind,approver_key,approver_person_id,approver_role,approved_at,used_at", "ai_auth_requests has the named columns", names("ai_auth_requests"));
-ok(names("ai_auth_codes") === "code_hash,request_id,connection_id,client_id,code_challenge,redirect_uri,resource,expires_at,used_at", "ai_auth_codes has the named columns", names("ai_auth_codes"));
 ok(names("ai_action_log") === "client_id,seq,at,connection_id,ai_user_id,oauth_client,tool,arg_names,record_ids,result,error_code,result_bytes,rows_read,rows_written", "ai_action_log has the named columns", names("ai_action_log"));
-const allCols = ["ai_users", "ai_connections", "ai_auth_requests", "ai_auth_codes", "ai_action_log"].flatMap(cols);
+const allCols = ["ai_users", "ai_connections", "ai_auth_requests", "ai_action_log"].flatMap(cols);
 ok(allCols.every((c) => c.dflt_value === null || /^('[a-zA-Z]*'|0)$/.test(String(c.dflt_value))), "no column default makes a timestamp (defaults are 0 or a fixed word)",
   allCols.filter((c) => c.dflt_value !== null).map((c) => c.name + "=" + c.dflt_value).join(","));
 

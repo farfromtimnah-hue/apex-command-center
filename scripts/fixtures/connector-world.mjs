@@ -44,11 +44,13 @@ export const today = () => new RealDate(clock.now).toISOString().slice(0, 10);
 const i0 = workerSrc.indexOf("export class ClaudeBudget extends DurableObject {");
 const classSrc = workerSrc.slice(i0, workerSrc.indexOf("\n}\n", i0) + 3).replace(/^export /, "");
 const VARS = ["CLAUDE_DAILY_ASK_PER_LOGIN", "CLAUDE_DAILY_SUGGEST_PER_LOGIN", "CLAUDE_DAILY_OTHER_PER_LOGIN", "CLAUDE_DAILY_GLOBAL",
-  "CLAUDE_DAILY_MISS_PER_LOGIN", "CLAUDE_BUDGET_FAIL_CLOSED", "CLAUDE_BUDGET_LIMITS"];
+  "CLAUDE_DAILY_MISS_PER_LOGIN", "CLAUDE_BUDGET_FAIL_CLOSED", "CLAUDE_BUDGET_LIMITS", "MCP_LIMITS"];
 const ClaudeBudget = new Function("class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }\n" +
   VARS.map(function (v) { return varSrc(v); }).join("\n") + "\n" + classSrc + "\nreturn ClaudeBudget;")();
 
-// opts.broken: every call on an object throws. calls: every call, in order.
+// opts.broken: every call on an object throws. opts.brokenMethods: a list of
+// method names that throw. calls: every call, in order.
+export const BUDGET_METHODS = ["check", "mcpCount", "mcpSetGen", "mcpPause", "mcpBumpGen", "mcpUseOnce", "mcpStartFamily", "mcpRotate"];
 export function makeNamespace(opts) {
   opts = opts || {};
   const objects = new Map();
@@ -76,13 +78,20 @@ export function makeNamespace(opts) {
       return has ? st.db.prepare("SELECT kind, n FROM mcp_counts ORDER BY kind").all().map(function (r) { return Object.assign({}, r); }) : [];
     },
     direct: function (name) { return objectFor(name).instance; },
+    // The rows of the object's second table (refresh hashes and used names).
+    stateRows: function (name) {
+      const st = objectFor(name);
+      const has = st.db.prepare("SELECT name FROM sqlite_master WHERE name = 'mcp_state'").get();
+      return has ? st.db.prepare("SELECT name, v, at FROM mcp_state ORDER BY name").all().map(function (r) { return Object.assign({}, r); }) : [];
+    },
+    gen: function (name) { const r = ns.rows(name).filter(function (x) { return x.kind === "mcp_gen"; })[0]; return r ? r.n : null; },
     idFromName: function (n) { return n; },
     get: function (name) {
       const face = {};
-      ["check", "mcpCount", "mcpSetGen", "mcpPause"].forEach(function (method) {
+      BUDGET_METHODS.forEach(function (method) {
         face[method] = async function (...args) {
           calls.push({ name: name, method: method, args: args });
-          if (opts.broken) { throw new Error("DO down"); }
+          if (opts.broken || (opts.brokenMethods && opts.brokenMethods.indexOf(method) !== -1)) { throw new Error("DO down"); }
           const inst = objectFor(name).instance;
           if (typeof inst[method] !== "function") { throw new TypeError("no such method: " + method); }
           return inst[method](...args);

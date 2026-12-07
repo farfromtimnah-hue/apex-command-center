@@ -12,7 +12,7 @@ import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/valida
 import { MCP_TOOLS } from "./tools.mjs";
 
 // worker/index.js loads this one file: the helpers of the other files pass through it.
-export { mcpSign, mcpVerify, mcpGenerationOk } from "./credential.mjs";
+export { mcpSign, mcpVerify, mcpGenerationOk, mcpSignBlob, mcpVerifyBlob } from "./credential.mjs";
 export { mcpData, MCP_STATEMENTS } from "./data.mjs";
 export { MCP_TOOLS, AI_NEVER_GRANTABLE, AI_TOOL_AREAS, mcpBuildRegistry } from "./tools.mjs";
 export { wrapUntrusted } from "./untrusted.mjs";

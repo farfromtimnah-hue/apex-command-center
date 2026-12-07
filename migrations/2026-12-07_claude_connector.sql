@@ -2,7 +2,11 @@
 -- Add only: new tables, their two triggers and their own indexes. It changes
 -- no existing table and writes no row.
 -- NOT applied to any database by the build: apply by hand, later.
--- Run 2 may still change this file before anyone applies it.
+-- Changed by run 2 (still not applied): ai_connections gained code_challenge
+-- and exchanged_at; the table ai_auth_codes and its index are gone (a code is
+-- a signed credential and its single use is kept in the counter object of the
+-- business); the index of ai_connections is now on (client_id, token_gen), and
+-- two partial indexes were added (live connections, assistant rows not ended).
 --   npx wrangler d1 execute apex-command-center --remote --file migrations/2026-12-07_claude_connector.sql
 --
 -- Rules of these tables:
@@ -29,9 +33,12 @@ CREATE TABLE IF NOT EXISTS ai_users (
   updated_at   TEXT NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_ai_users_client ON ai_users (client_id);
+CREATE INDEX IF NOT EXISTS idx_ai_users_live ON ai_users (client_id) WHERE status <> 'ended';
 
--- One approved connection. token_gen is raised on every rotation: every
--- credential of an older generation stops working at once.
+-- One approved connection. Its id is the id of the request that made it.
+-- token_gen is the generation of the business: it is raised when a connection
+-- becomes live (the code exchange) and when one is revoked, never on a refresh
+-- rotation. Every credential of an older generation stops working at once.
 CREATE TABLE IF NOT EXISTS ai_connections (
   id                 TEXT PRIMARY KEY,
   ai_user_id         TEXT NOT NULL,
@@ -48,11 +55,16 @@ CREATE TABLE IF NOT EXISTS ai_connections (
   revoked_at         TEXT,
   revoked_reason     TEXT,
   token_gen          INTEGER NOT NULL DEFAULT 0,
-  rotated_at         TEXT
+  rotated_at         TEXT,
+  code_challenge     TEXT,
+  exchanged_at       TEXT
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_ai_connections_client ON ai_connections (client_id);
+CREATE INDEX IF NOT EXISTS idx_ai_connections_client_gen ON ai_connections (client_id, token_gen);
+CREATE INDEX IF NOT EXISTS idx_ai_connections_live ON ai_connections (client_id) WHERE revoked_at IS NULL;
 
--- A request to connect, waiting for the owner's answer (used from run 2).
+-- A request to connect, waiting for the owner's answer. client_identity is
+-- the app's own client id; client_id always means the business. Only SHA-256
+-- hashes of the cookie value and of the ticket are stored.
 CREATE TABLE IF NOT EXISTS ai_auth_requests (
   id                 TEXT PRIMARY KEY,
   client_identity    TEXT,
@@ -76,20 +88,6 @@ CREATE TABLE IF NOT EXISTS ai_auth_requests (
   used_at            TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_ai_auth_requests_expires ON ai_auth_requests (expires_at);
-
--- One time codes (used from run 2). Only the SHA-256 of a code is stored.
-CREATE TABLE IF NOT EXISTS ai_auth_codes (
-  code_hash      TEXT PRIMARY KEY,
-  request_id     TEXT NOT NULL,
-  connection_id  TEXT NOT NULL,
-  client_id      TEXT NOT NULL,
-  code_challenge TEXT,
-  redirect_uri   TEXT,
-  resource       TEXT,
-  expires_at     TEXT NOT NULL,
-  used_at        TEXT
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_ai_auth_codes_expires ON ai_auth_codes (expires_at);
 
 -- What the assistant did, one row per tool call. Add only: the two triggers
 -- refuse every change and every removal. Run 1 writes no row to it.

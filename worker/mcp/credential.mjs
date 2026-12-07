@@ -8,8 +8,8 @@
 //
 // This file touches nothing: no binding, no database, no log, no clock of its
 // own. The caller passes the keys and the time.
-// Run 1 issues no credential anywhere in the Worker: only tests and the proof
-// script call mcpSign.
+// Run 2 issues credentials in the sign in flow of worker/index.js (the
+// ticket, the code, the access token and the refresh token).
 
 const FORM = /^apxai_([A-Za-z0-9_-]{1,440})\.([A-Za-z0-9_-]{43})$/;
 // 32 bytes are 43 base64url characters and the last one carries 4 bits: only
@@ -107,6 +107,36 @@ export async function mcpVerify(text, keys, wantedKind, nowSeconds) {
         return { ok: true, kind: f[1], expiry: expiry, businessId: f[3], connectionId: f[4], generation: Number(f[5]) };
     } catch (e) {
         return no;
+    }
+}
+
+// The signed request blob of /oauth/authorize: text is the base64url blob,
+// the tag is HMAC-SHA-256 over "req:" + text (so a blob tag is never the tag
+// of a credential body), 43 base64url characters. Throws on a bad input.
+export async function mcpSignBlob(text, keyText) {
+    if (typeof text !== "string" || !text || !usableKey(keyText)) { throw new Error("mcpSignBlob: bad input"); }
+    const mac = await crypto.subtle.sign("HMAC", await hmacKey(keyText, "sign"), new TextEncoder().encode("req:" + text));
+    return toBase64Url(new Uint8Array(mac));
+}
+
+// keys: a list, the current key first. true only when the 43 character tag
+// is right under one of the keys. The bytes are checked by Web Crypto.
+export async function mcpVerifyBlob(text, tag, keys) {
+    try {
+        if ([text, tag].some(function (x) { return typeof x !== "string" || !x; }) || !RANDOM.test(tag) || !TAG_ENDING.test(tag)) { return false; }
+        const given = fromBase64Url(tag);
+        if (!given || given.length !== 32) { return false; }
+        const signedBytes = new TextEncoder().encode("req:" + text);
+        let signed = false;
+        const list = Array.isArray(keys) ? keys : [];
+        for (let i = 0; i < list.length; i++) {
+            if (!usableKey(list[i])) { continue; }
+            const right = await crypto.subtle.verify("HMAC", await hmacKey(list[i], "verify"), given, signedBytes);
+            if (right === true) { signed = true; }
+        }
+        return signed;
+    } catch (e) {
+        return false;
     }
 }
 

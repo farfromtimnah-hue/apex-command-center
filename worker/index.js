@@ -148,29 +148,38 @@ export class ClaudeBudget extends DurableObject {
     // ---- Apex connector for Claude: call counts. Their own table (mcp_counts),
     // never the counts table above, and check(kind) never reads it. Each method
     // is atomic: no await between the read and the write.
-    // mcpCount on a business object ("mcpb:" + business id, kind "mcp_calls:" +
-    // day) is given the generation of the credential: a missing or different
-    // mcp_gen row refuses and adds nothing. It keeps only today's rows and sets
-    // no delete alarm. On the global object of the day ("mcpg:" + day, kind
-    // "mcp_calls") no generation is passed and none is checked.
+    // mcpCount knows four kinds. "mcp_calls" is the global object of the day
+    // ("mcpg:" + day): it is the ONLY kind that sets the two day delete alarm.
+    // "mcp_calls:" + day, "mcp_owner:" + day and "mcp_requests:" + day are the
+    // kinds of a business object ("mcpb:" + business id): they clear the rows
+    // of older days and never set an alarm, because the object also keeps the
+    // generation, the refresh hashes and the used codes of the business.
+    // The generation is checked only when one is passed: a missing or different
+    // mcp_gen row refuses and adds nothing. The pause is checked for every
+    // "mcp_calls:" count and never for the other two.
     async mcpCount(kind, limit, gen) {
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
         if (typeof kind !== "string" || kind.indexOf("mcp_") !== 0 || !(limit > 0)) { return { ok: false, why: "bad" }; }
-        var perBusiness = gen !== undefined && gen !== null;
+        var perBusiness = kind !== "mcp_calls";
         var day = "";
         if (perBusiness) {
-            day = kind.slice(kind.indexOf(":") + 1);
-            if (kind !== "mcp_calls:" + day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { return { ok: false, why: "bad" }; }
-            var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
-            if (!stored.length || stored[0].n !== gen) { return { ok: false, why: "gen", stale: stored.length > 0 && gen < stored[0].n }; }
-            if (this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_paused:" + day).toArray().length) { return { ok: false, why: "paused" }; }
+            var cut = kind.indexOf(":");
+            var base = cut < 0 ? "" : kind.slice(0, cut + 1);
+            day = kind.slice(cut + 1);
+            if ((base !== "mcp_calls:" && base !== "mcp_owner:" && base !== "mcp_requests:") || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { return { ok: false, why: "bad" }; }
+            if (gen !== undefined && gen !== null) {
+                var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+                if (typeof gen !== "number" || !stored.length || stored[0].n !== gen) { return { ok: false, why: "gen", stale: typeof gen === "number" && stored.length > 0 && gen < stored[0].n }; }
+            }
+            if (base === "mcp_calls:" && this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_paused:" + day).toArray().length) { return { ok: false, why: "paused" }; }
         }
         var rows = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", kind).toArray();
         var n = rows.length ? rows[0].n : 0;
         if (n >= limit) { return { ok: false, why: "limit" }; }
         this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", kind);
         if (perBusiness) {
-            this.sql.exec("DELETE FROM mcp_counts WHERE (substr(kind, 1, 10) = 'mcp_calls:' AND kind < ?) OR (substr(kind, 1, 11) = 'mcp_paused:' AND kind < ?)", "mcp_calls:" + day, "mcp_paused:" + day);
+            this.sql.exec("DELETE FROM mcp_counts WHERE (substr(kind, 1, 10) = 'mcp_calls:' AND kind < ?) OR (substr(kind, 1, 11) = 'mcp_paused:' AND kind < ?) OR (substr(kind, 1, 10) = 'mcp_owner:' AND kind < ?) OR (substr(kind, 1, 13) = 'mcp_requests:' AND kind < ?)",
+                "mcp_calls:" + day, "mcp_paused:" + day, "mcp_owner:" + day, "mcp_requests:" + day);
         } else if ((await this.ctx.storage.getAlarm()) === null) {
             await this.ctx.storage.setAlarm(Date.now() + 2 * 86400000);
         }
@@ -191,6 +200,71 @@ export class ClaudeBudget extends DurableObject {
         if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { return { ok: false }; }
         this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO NOTHING", "mcp_paused:" + day);
         return { ok: true };
+    }
+    // ---- Run 2: the generation after a revoke, single use names and the
+    // refresh token family of a business object. A second table of their own
+    // (mcp_state: name, a text value, a time in ms). It holds only SHA-256
+    // hashes, never a credential. None of these awaits: each is atomic.
+    // mcp_gen = (stored or 0) + 1. Answers the new number.
+    async mcpBumpGen() {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+        var n = (stored.length ? stored[0].n : 0) + 1;
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_gen', ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", n);
+        return { ok: true, n: n };
+    }
+    // A name (a ticket or a code, by its hash) may be stored once until it
+    // expires. now is the caller's clock in ms. Expired rows are removed.
+    async mcpUseOnce(name, ttlSeconds, now) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
+        if (typeof name !== "string" || !name || name.length > 200 || typeof ttlSeconds !== "number" || !(ttlSeconds > 0) ||
+            typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
+        this.sql.exec("DELETE FROM mcp_state WHERE substr(name, 1, 8) = 'mcp_use:' AND at <= ?", now);
+        if (this.sql.exec("SELECT at FROM mcp_state WHERE name = ?", "mcp_use:" + name).toArray().length) { return { ok: false, why: "used" }; }
+        this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, '', ?)", "mcp_use:" + name, now + ttlSeconds * 1000);
+        return { ok: true };
+    }
+    // Raises mcp_gen to gen as mcpSetGen does. When the stored generation then
+    // equals gen, refreshHash becomes the current refresh hash and the previous
+    // one is cleared. Answers the stored generation.
+    async mcpStartFamily(gen, refreshHash, now) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
+        if (typeof gen !== "number" || !Number.isInteger(gen) || gen < 0 || typeof refreshHash !== "string" || !/^[0-9a-f]{64}$/.test(refreshHash) ||
+            typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
+        var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+        var have = stored.length ? stored[0].n : -1;
+        if (have < gen) {
+            this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_gen', ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", gen);
+            have = gen;
+        }
+        if (have === gen) {
+            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES ('mcp_refresh', ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", refreshHash, now);
+            this.sql.exec("DELETE FROM mcp_state WHERE name = 'mcp_refresh_prev'");
+        }
+        return { ok: true, n: have };
+    }
+    // One rotation of the refresh token. The current hash is replaced by
+    // newHash and becomes the previous one. The previous hash, offered again
+    // inside the window, changes nothing ("just_rotated"). Anything else is
+    // "old": the caller revokes the connection.
+    async mcpRotate(gen, presentedHash, newHash, now) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
+        var hex = /^[0-9a-f]{64}$/;
+        if (typeof presentedHash !== "string" || !hex.test(presentedHash) || typeof newHash !== "string" || !hex.test(newHash) ||
+            typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
+        var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+        if (typeof gen !== "number" || !stored.length || stored[0].n !== gen) { return { ok: false, why: "gen" }; }
+        var current = this.sql.exec("SELECT v FROM mcp_state WHERE name = 'mcp_refresh'").toArray();
+        if (current.length && current[0].v === presentedHash) {
+            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES ('mcp_refresh_prev', ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", presentedHash, now);
+            this.sql.exec("UPDATE mcp_state SET v = ?, at = ? WHERE name = 'mcp_refresh'", newHash, now);
+            return { ok: true };
+        }
+        var previous = this.sql.exec("SELECT v, at FROM mcp_state WHERE name = 'mcp_refresh_prev'").toArray();
+        if (previous.length && previous[0].v === presentedHash && now - previous[0].at < MCP_LIMITS.justRotatedSeconds * 1000) { return { ok: false, why: "just_rotated" }; }
+        return { ok: false, why: "old" };
     }
 }
 
@@ -273,12 +347,36 @@ var MCP_LIMITS = {
     callsPerBusinessPerDay: 300,
     rowsPerCall: 200,
     refusedMemoryMs: 600000,
-    bodyBytes: 65536
+    bodyBytes: 65536,
+    accessSeconds: 600,
+    refreshSeconds: 2592000,
+    codeSeconds: 90,
+    ticketSeconds: 600,
+    requestSeconds: 600,
+    justRotatedSeconds: 60,
+    ownerCallsPerBusinessPerDay: 200,
+    requestsPerBusinessPerDay: 10,
+    freshSignInSeconds: 900,
+    tokenBodyBytes: 8192,
+    statements: { mcp: 3, refresh: 3, revokeExtra: 1, card: 3, other: 10 },
+    rowCaps: { mcp: [45, 0], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [30, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12] }
 };
 // callsPerDay: calls per day across every business. callsPerBusinessPerDay:
-// calls per business per day. rowsPerCall: rows read by one call, at most.
-// refusedMemoryMs: how long a refused count is remembered in memory (10
-// minutes). bodyBytes: the largest request body (64 KB).
+// calls per business per day. rowsPerCall: rows read by one call, at most
+// (the net of /mcp and refresh). refusedMemoryMs: how long a refused count is
+// remembered in memory (10 minutes). bodyBytes: the largest /mcp body (64 KB).
+// accessSeconds: life of an access token (10 minutes). refreshSeconds: life of
+// a refresh token (30 days). codeSeconds: life of a code. ticketSeconds and
+// requestSeconds: life of an approval ticket and of a request to connect.
+// justRotatedSeconds: how long the refresh token just replaced answers 429 and
+// changes nothing. ownerCallsPerBusinessPerDay: owner route requests per
+// business per day. requestsPerBusinessPerDay: requests to connect a business
+// may create per day. freshSignInSeconds: how recent the owner's sign in must
+// be to approve. tokenBodyBytes: the largest /oauth/token body (8 KB).
+// statements: statements one request may run, per route (a batch counts each
+// one; revokeExtra is the one more a revoke may run on /mcp and refresh).
+// rowCaps: rows one request may read and write, per step, index rows
+// included. The local workerd proof fails the build over them.
 
 // Object name -> the time (ms) until which its refusal is answered from memory.
 var MCP_REFUSED = new Map();
@@ -297,6 +395,10 @@ function mcpBudget(env, name, method, args) {
     if (method === "mcpCount") { return stub.mcpCount(args[0], args[1], args[2]); }
     if (method === "mcpSetGen") { return stub.mcpSetGen(args[0]); }
     if (method === "mcpPause") { return stub.mcpPause(args[0]); }
+    if (method === "mcpBumpGen") { return stub.mcpBumpGen(); }
+    if (method === "mcpUseOnce") { return stub.mcpUseOnce(args[0], args[1], args[2]); }
+    if (method === "mcpStartFamily") { return stub.mcpStartFamily(args[0], args[1], args[2]); }
+    if (method === "mcpRotate") { return stub.mcpRotate(args[0], args[1], args[2], args[3]); }
     throw new Error("mcpBudget: unknown method");
 }
 

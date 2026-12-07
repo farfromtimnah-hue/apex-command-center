@@ -174,6 +174,46 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   clock.now = saved;
 }
 
+// ---- G4: business kinds never set the delete alarm, with or without a generation
+{
+  const ns = makeNamespace();
+  const o = ns.direct(BIZ("biz_7"));
+  await o.mcpSetGen(2);
+  let r = await o.mcpCount("mcp_calls:" + today(), 300);
+  ok(r.ok === true && (await ns.state(BIZ("biz_7")).instance.ctx.storage.getAlarm()) === null, "after a count without a generation, getAlarm() on a business object is null", r);
+  r = await o.mcpCount("mcp_owner:" + today(), 200);
+  ok(r.ok === true && r.n === 1, "mcp_owner:day is a business kind and counts", r);
+  r = await o.mcpCount("mcp_requests:" + today(), 10);
+  ok(r.ok === true && r.n === 1, "mcp_requests:day is a business kind and counts", r);
+  ok(ns.state(BIZ("biz_7")).alarm === null && ns.gen(BIZ("biz_7")) === 2, "still no alarm, and the generation is kept");
+  r = await o.mcpCount("mcp_calls:" + today(), 300, 9);
+  ok(r.ok === false && r.why === "gen", "a number that is not the stored generation is still refused", r);
+  await o.mcpPause(today());
+  r = await o.mcpCount("mcp_calls:" + today(), 300);
+  ok(r.ok === false && r.why === "paused", "the pause is checked for an mcp_calls count without a generation", r);
+  r = await o.mcpCount("mcp_calls:" + today(), 300, 2);
+  ok(r.ok === false && r.why === "paused", "and with a generation", r);
+  r = await o.mcpCount("mcp_owner:" + today(), 200);
+  const r2 = await o.mcpCount("mcp_requests:" + today(), 10);
+  ok(r.ok === true && r2.ok === true, "the pause is never checked for mcp_owner or mcp_requests", [r, r2]);
+  for (let i = 0; i < 8; i++) { await o.mcpCount("mcp_requests:" + today(), 10); }
+  r = await o.mcpCount("mcp_requests:" + today(), 10);
+  ok(r.ok === false && r.why === "limit", "the 11th request creation of a day is refused", r);
+  const day1 = today();
+  clock.now += 86400000;
+  r = await o.mcpCount("mcp_owner:" + today(), 200);
+  const kinds = ns.rows(BIZ("biz_7")).map((x) => x.kind);
+  ok(r.ok === true && kinds.every((k) => k.indexOf(day1) === -1) && kinds.indexOf("mcp_gen") !== -1, "the next day the older rows of every business kind are cleared and the generation stays", kinds);
+  clock.now -= 86400000;
+  for (const bad of ["mcp_other:" + today(), "mcp_owner", "mcp_calls:today", "mcp_gen", "mcp_paused:" + today()]) {
+    r = await o.mcpCount(bad, 5);
+    ok(r.ok === false && r.why === "bad", "mcpCount refuses the kind " + bad, r);
+  }
+  const g = ns.direct("mcpg:" + today());
+  r = await g.mcpCount("mcp_calls", 1500);
+  ok(r.ok === true && ns.state("mcpg:" + today()).alarm !== null, "only the kind mcp_calls (the global object) sets the alarm");
+}
+
 // ---- mcpSetGen never lowers
 {
   const ns = makeNamespace();
@@ -312,7 +352,13 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   ok(/\nfunction mcpBudget\(env, name, method, args\) \{/.test(workerSrc), "mcpBudget(env, name, method, args) exists");
   const limitsSrc = varSrc("MCP_LIMITS");
   const L = new Function(limitsSrc + "\nreturn MCP_LIMITS;")();
-  ok(JSON.stringify(Object.values(L).sort((a, b) => a - b)) === JSON.stringify([200, 300, 1500, 65536, 600000]), "MCP_LIMITS holds 1,500 calls a day, 300 per business, 200 rows per call, 10 minutes of memory and the 64 KB body limit", L);
+  ok(L.callsPerDay === 1500 && L.callsPerBusinessPerDay === 300 && L.rowsPerCall === 200 && L.refusedMemoryMs === 600000 && L.bodyBytes === 65536, "MCP_LIMITS still holds 1,500 calls a day, 300 per business, 200 rows per call, 10 minutes of memory and the 64 KB body limit", L);
+  ok(L.accessSeconds === 600 && L.refreshSeconds === 30 * 86400 && L.codeSeconds === 90 && L.ticketSeconds === 600 && L.requestSeconds === 600 && L.justRotatedSeconds === 60 &&
+    L.ownerCallsPerBusinessPerDay === 200 && L.requestsPerBusinessPerDay === 10 && L.freshSignInSeconds === 900 && L.tokenBodyBytes === 8192,
+    "run 2 added: access 600 s, refresh 30 days, code 90 s, ticket and request 600 s, the 60 s window, 200 owner requests and 10 request creations a day, 900 s fresh sign in, the 8 KB token body", L);
+  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [30, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12] }),
+    "the row caps per request (read, written) are the ones of the design", L.rowCaps);
+  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, refresh: 3, revokeExtra: 1, card: 3, other: 10 }), "the statement limits per route are 3 for /mcp and refresh (plus 1 for a revoke), 3 for the card and 10 for the others", L.statements);
   // What mcpCountCall passes as an object name and as a kind.
   const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("async function mcpNet("));
   const passed = (countSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));

@@ -334,12 +334,78 @@
     return true;
   }
 
+  // A consulting owner turned off by hand, once billing is live: the subscribe screen. Web: the card page opens with a
+  // single use ticket. iPhone app: the app's own subscribe screens, over the plain turned off screen.
+  var BUY = {
+    en: { title: "Business system", line: "Your consulting access is turned off. Your records stay with you.", go: "Subscribe", fail: "Could not open the page. Try again." },
+    pt: { title: "Sistema para empresas", line: "O seu acesso de consultoria est\u00e1 desativado. Os seus registros continuam com voc\u00ea.", go: "Assinar", fail: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente." }
+  };
+  function consultingBuyShow(data, o, native) {
+    var lang = o.lang === "en" ? "en" : "pt";
+    var t = OFF[lang], b = BUY[lang];
+    var name = data.business_name || "";
+    addStyle();
+    removeById("apxLocked");
+    var screen = el("div", "apx-locked");
+    screen.id = "apxLocked";
+    screen.setAttribute("role", "dialog");
+    screen.setAttribute("aria-modal", "true");
+    var box = el("div", "apx-locked-box");
+    function support() { whatsapp(PHONES.business, t.message + (name ? ": " + name : "")); }
+    function deletion() { consultingDeletionOpen(lang, name); }
+    function signOut() {
+      removeById("apxLocked");
+      removeById("apxDeletion");
+      if (o.onSignOut) { o.onSignOut(); }
+    }
+    function post(route, body) {
+      body.token = data.billing_token;
+      return fetch((o.apiBase || "") + "/api/billing/app/" + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    }
+    var note = el("p", "apx-error", b.fail);
+    note.hidden = true;
+    note.setAttribute("role", "alert");
+    if (native) {
+      box.appendChild(el("p", "apx-title", t.first));
+      box.appendChild(el("p", "apx-p", t.second));
+    } else {
+      box.appendChild(el("p", "apx-title", b.title));
+      box.appendChild(el("p", "apx-p", b.line));
+      var go = button(b.go, "apx-main", function () {
+        if (go.disabled) { return; }
+        go.disabled = true;
+        note.hidden = true;
+        function fail() { note.hidden = false; go.disabled = false; }
+        post("web-ticket", { language: lang }).then(function (res) {
+          return res.json().then(function (j) {
+            if (!res.ok || !j || typeof j.url !== "string" || j.url.indexOf("https://") !== 0) { fail(); return; }
+            window.location.href = j.url;
+          });
+        }).catch(fail);
+      });
+      box.appendChild(go);
+      box.appendChild(note);
+    }
+    box.appendChild(button(t.help, native ? "apx-main" : "apx-plain", support));
+    box.appendChild(button(t.out, "apx-plain", signOut));
+    box.appendChild(button(t.del, "apx-link", deletion));
+    screen.appendChild(box);
+    document.body.appendChild(screen);
+    if (native && window.apexSubscribeAvailable && window.apexSubscribeAvailable()) {
+      window.apexSubscribeShow({ lang: lang, consultingOff: true, request: post, onSignOut: signOut, onDelete: deletion, onSupport: support });
+    }
+    return true;
+  }
+
   function accountOffShow(data, o) {
     if (!data || data.code !== "account_off") { return false; }
     o = o || {};
     var native = (typeof apexIsNative === "function") && apexIsNative();
     if (data.screen === "billing") { return billingScreenShow(data, o, native); }
     var consulting = data.screen === "consulting_off";
+    if (consulting && data.can_subscribe === true && data.billing_owner === true && typeof data.billing_token === "string") {
+      return consultingBuyShow(data, o, native);
+    }
     var landing = String(data.landing_url || "");
     if (consulting && !native && landing.indexOf("https://") === 0) {
       if (o.onLeave) { o.onLeave(); }

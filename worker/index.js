@@ -627,13 +627,19 @@ async function accessOffRefusal(env, clientId, who, state) {
         code: "account_off", side: consulting ? "consulting" : "business_system", source: state.source,
         screen: consulting ? "consulting_off" : "bs_off", business_name: (client && client.name) || null
     };
+    // A consulting OWNER turned off by hand may subscribe once billing is live. The screen name stays, so a page
+    // that does not know the new fields behaves as before.
+    if (consulting && state.source === "staff" && who.role === "client" && await billingConsultingOffer(env, clientId)) {
+        var buyToken = await billingIssueToken(env, who.login, clientId);
+        if (buyToken) { extra.can_subscribe = true; extra.billing_owner = true; extra.billing_token = buyToken; }
+    }
     if (consulting && state.source === "staff") {
         var landing = String(env.BS_LANDING_URL || "").trim();
-        if (!landing) {
+        if (!landing && !extra.can_subscribe) {
             console.error("BS_LANDING_URL is not set: a turned off consulting sign in is answered as a failed sign in");
             return null;
         }
-        extra.landing_url = landing;
+        if (landing) { extra.landing_url = landing; }
     }
     if (!consulting && (state.source === "billing" || state.source === "ended")) {
         // Billing S5: the payment screen. Only after identity is proven (every caller proves it first).
@@ -36546,6 +36552,18 @@ async function appleHandle(env, a) {
                 else { canWrite = await appleRetireStripe(env, clientId, st, Number(acct.livemode) === 1 ? 1 : 0); }
             }
         }
+        // A consulting business turned off by hand becomes a Business System business on this verified purchase,
+        // before the account row is written. Any other consulting business is left as it is and staff are told.
+        if (m.status === "active") {
+            var buyer = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+            if (buyer && buyer.plan !== "business_system") {
+                var converted = canWrite && await billingConvertConsulting(env, clientId, lm, Number(txn.purchaseDate));
+                if (!converted) {
+                    var again = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+                    if (again && again.plan !== "business_system") { await billingAlert(env, "consulting_paid_not_converted", Object.assign({ ref: "apple:" + String(txn.originalTransactionId || "") }, base)); }
+                }
+            }
+        }
         if (canWrite) {
             var own = acct && acct.source === "apple" ? acct : null;
             var acctStatus = m.status !== null ? m.status : (own ? own.status : status);
@@ -36781,14 +36799,73 @@ async function billingPlanPrice(env, lm, plan) {
     return text;
 }
 
+// A consulting business that Apex staff turned off by hand may buy the Business System once billing is live (in the
+// sandbox, only a listed test business). Never an archived one, never one with a billing lock or a live subscription.
+// Returns { plans, settings, lm } (the monthly plans) or null. It changes nothing.
+async function billingConsultingOffer(env, clientId) {
+    try {
+        var c = await env.DB.prepare("SELECT plan, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
+        if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return null; }
+        var access = await clientAccessState(env, clientId);
+        if (!(access.off && access.source === "staff")) { return null; }
+        var r = await billingReadiness(env);
+        if (r.mode === "live" ? !r.open : !(r.ready && billingSandboxClients(r.settings).indexOf(clientId) !== -1)) { return null; }
+        var a = await env.DB.prepare("SELECT source, status, override FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+        if (a && (a.override === "lock" || (a.source && a.source !== "none" && ["canceled", "incomplete", "incomplete_expired"].indexOf(a.status) === -1))) { return null; }
+        var plans = r.plans.filter(function(p) { return p.interval === "month"; });
+        return plans.length ? { plans: plans, settings: r.settings, lm: r.livemode } : null;
+    } catch (e) {
+        console.log("billing: consulting offer not read: " + (e && e.message));
+        return null;
+    }
+}
+
+// The one place billing turns a consulting business into a Business System business: only after a payment the server
+// verified, made AFTER staff turned it off. paidMs: when the person agreed (card) or bought (Apple). The staff off
+// becomes a billing off in the same batch, so the ordinary billing rules turn it on now and off later. Records stay.
+// Safe to run twice. Returns true only for the run that converted it.
+async function billingConvertConsulting(env, clientId, lm, paidMs) {
+    var off = await env.DB.prepare("SELECT off_at FROM client_access_off WHERE client_id = ? AND source = 'staff'").bind(clientId).first();
+    if (!off || !(paidMs >= Date.parse(off.off_at))) { return false; }
+    if (!lm && billingSandboxClients(await billingSettings(env)).indexOf(clientId) === -1) { return false; }
+    var lock = await env.DB.prepare("SELECT 1 AS x FROM billing_accounts WHERE client_id = ? AND override = 'lock'").bind(clientId).first();
+    if (lock) { return false; }
+    var done = await env.DB.batch([
+        env.DB.prepare(
+            "UPDATE clients SET plan = 'business_system', plan_changed_at = datetime('now'), plan_changed_by = 'billing' " +
+            "WHERE id = ? AND COALESCE(plan, 'consulting') != 'business_system' AND COALESCE(archived, 0) = 0 " +
+            "AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'staff')"
+        ).bind(clientId, clientId),
+        env.DB.prepare(
+            "UPDATE client_access_off SET source = 'billing', off_by = ?, off_by_role = ? WHERE client_id = ? AND source = 'staff' " +
+            "AND EXISTS (SELECT 1 FROM clients WHERE id = ? AND plan = 'business_system' AND plan_changed_by = 'billing')"
+        ).bind(BILLING_ACTOR.by, BILLING_ACTOR.role || null, clientId, clientId)
+    ]);
+    if (!done || !done[0] || !done[0].meta || done[0].meta.changes !== 1) { return false; }
+    await billingAlert(env, "consulting_converted", { subject_id: clientId, client_id: clientId, ref: "convert:" + off.off_at });
+    // The same follow up as a staff plan change. A failure here never undoes a paid conversion.
+    try {
+        await clientSetSwitchOff(env, clientId, "daily_log_enabled", { display_name: "system" });
+        await clientSetSwitchOff(env, clientId, "goals_enabled", { display_name: "system" });
+        await bsActivateLead(env, clientId, { source: "payment", actor: "billing" });
+        await bsTryLegacyCutover(env, null, clientId, "billing");
+    } catch (e) { console.log("billing: conversion follow up failed: " + (e && e.message)); }
+    return true;
+}
+
 // What this business should be offered. kind: 'subscribe' (new or ended), 'payment_problem' or 'none'.
 async function billingAppState(env, clientId) {
     var none = function(why) { return { kind: "none", why: why }; };
     var client = await env.DB.prepare("SELECT plan, name, language FROM clients WHERE id = ?").bind(clientId).first();
     if (!client) { return none("no_business"); }
     var access = await clientAccessState(env, clientId);
-    // A consulting business is never sold to here: what a payment would do to it is not decided.
-    if (client.plan !== "business_system") { return none(access.off ? "consulting_off" : "consulting"); }
+    // A consulting business is sold to in one case only: staff turned it off by hand and billing is live.
+    if (client.plan !== "business_system") {
+        var offer = await billingConsultingOffer(env, clientId);
+        if (!offer) { return none(access.off ? "consulting_off" : "consulting"); }
+        var held = await billingRead(env, clientId);
+        return { kind: "subscribe", why: null, consulting: offer, billed_by: null, acct: null, stripe: held ? held.stripe : null, client: client };
+    }
     if (access.off && access.source === "staff") { return none("staff_off"); }
     var r = await billingRead(env, clientId);
     if (!r || (r.acct.source !== "stripe" && r.acct.source !== "apple")) { return none("no_billing"); }
@@ -36835,6 +36912,20 @@ async function billingAppScreen(env, clientId) {
         kind: st.kind, billed_by: st.billed_by, style: style, interval: p.plan ? p.plan.interval : "month",
         terms_url: p.settings.terms_url || null, privacy_url: p.settings.privacy_url || null, card_price: null, can_card: false, apple: null
     };
+    if (st.consulting) {
+        // No plan yet: every monthly plan, and the person says which kind of business it is.
+        var options = [];
+        for (var i = 0; i < st.consulting.plans.length; i++) {
+            var cp = st.consulting.plans[i];
+            var cardPrice = await billingPlanPrice(env, st.consulting.lm, cp);
+            options.push({ plan_key: cp.plan_key, trade: cp.trade, interval: cp.interval, card_price: cardPrice,
+                can_card: !!cardPrice && (!st.stripe || BILLING_STATUS_DEAD.indexOf(st.stripe.status) !== -1), apple: await billingAppApple(env, clientId, cp) });
+        }
+        out.consulting_off = true;
+        out.plans = options;
+        if (options.length === 1) { out.interval = options[0].interval; out.card_price = options[0].card_price; out.can_card = options[0].can_card; out.apple = options[0].apple; }
+        return out;
+    }
     // One live source: an Apple payment problem is fixed with Apple only.
     if (st.billed_by === "apple" && st.kind === "payment_problem") { return out; }
     if (p.plan) {
@@ -36920,7 +37011,7 @@ async function billingTicketIssue(env, clientId, signupId, language) {
 }
 
 // What the card page shows before the pay button, for one ticket.
-async function billingWebOffer(env, t) {
+async function billingWebOffer(env, t, planKey) {
     if (t.signup_id) {
         var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(t.signup_id).first();
         if (!row || ["verified", "checkout", "expired"].indexOf(row.state) === -1) { return { refuse: "session_unknown" }; }
@@ -36932,6 +37023,11 @@ async function billingWebOffer(env, t) {
     }
     var st = await billingAppState(env, t.client_id);
     if (st.kind === "none" || st.billed_by === "apple" && st.kind === "payment_problem") { return { refuse: "not_available" }; }
+    if (st.consulting) {
+        var c = st.consulting;
+        var picked = c.plans.length === 1 ? c.plans[0] : c.plans.filter(function(x) { return x.plan_key === planKey; })[0];
+        return { kind: "subscribe", stripe: st.stripe, plan: picked || c.plans[0], picked: !!picked, choices: c.plans, consultingOff: true, settings: c.settings, lm: c.lm, business_name: st.client.name };
+    }
     var p = await billingAppPlan(env, st);
     if (!p.plan) { return { refuse: "plan_unavailable" }; }
     return { kind: st.kind, stripe: st.stripe, plan: p.plan, settings: p.settings, lm: p.lm, business_name: st.client.name };
@@ -36965,12 +37061,20 @@ async function billingWebRoute(request, env, path, method) {
         throw e;
     }
     if (!t) { return signupRefuse("ticket_used", 401); }
-    var offer = await billingWebOffer(env, t);
+    var offer = await billingWebOffer(env, t, typeof body.plan_key === "string" ? body.plan_key : null);
     if (offer.refuse) { return signupRefuse(offer.refuse, 409); }
     var s = offer.settings;
     if (name === "redeem") {
         var lang = t.language === "en" ? "en" : "pt";
+        var choices;
+        if (offer.consultingOff) {
+            choices = [];
+            for (var c = 0; c < offer.choices.length; c++) {
+                choices.push({ plan_key: offer.choices[c].plan_key, trade: offer.choices[c].trade, price: await billingPlanPrice(env, offer.lm, offer.choices[c]) });
+            }
+        }
         return jsonOk({
+            consulting_off: offer.consultingOff || undefined, plans: choices,
             session: session, kind: offer.kind, language: lang, business_name: offer.business_name || null, interval: offer.plan.interval,
             price: await billingPlanPrice(env, offer.lm, offer.plan), terms_version: s.terms_version || null,
             agreement_text: (lang === "pt" ? s.agreement_text_pt : s.agreement_text_en) || null,
@@ -36989,6 +37093,7 @@ async function billingWebRoute(request, env, path, method) {
         if (typeof inv.hosted_invoice_url !== "string" || inv.hosted_invoice_url.indexOf("https://") !== 0) { return signupRefuse("unavailable", 409); }
         return jsonOk({ url: inv.hosted_invoice_url });
     }
+    if (offer.consultingOff && !offer.picked) { return signupRefuse("plan_unknown"); }
     if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
     var out;
     try {
@@ -37118,7 +37223,7 @@ async function billingAdminRoute(request, env, path, method) {
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
     "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
-    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing"];
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing", "consulting_converted", "consulting_paid_not_converted"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -37256,13 +37361,13 @@ function billingMonthlyCents(sub) {
 // column is empty or the subscription's price changed (a plan change). When the
 // amount cannot be read in one of those cases, the column is left as it is and
 // staff get an amount_unreadable alert.
-async function billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status) {
+async function billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status, replace) {
     if (BILLING_STATUS_ALIVE.indexOf(status) === -1) { return; }
     var cur = await env.DB.prepare("SELECT monthly_amount_cents AS m FROM clients WHERE id = ?").bind(clientId).first();
     if (!cur) { return; }
     var empty = cur.m === null || cur.m === undefined;
     var changed = !!(existing && existing.price_id && priceId && existing.price_id !== priceId);
-    if (!empty && !changed) { return; }
+    if (!empty && !changed && !replace) { return; }
     var cents = billingMonthlyCents(sub);
     if (cents === null) {
         await billingAlert(env, "amount_unreadable", { subject_id: clientId, client_id: clientId, ref: sub.id + ":" + (priceId || "") });
@@ -37320,11 +37425,27 @@ async function billingSync(env, subscriptionId, livemode) {
         }
         throw e;
     }
-    try { await billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status); }
+    // A consulting business turned off by hand becomes a Business System business once this subscription is paid.
+    // The proof is the agreement ticked after the turn off, carried by this subscription. Anything else changes no plan.
+    var converted = false;
+    if (status === "active") {
+        var buyer = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+        if (buyer && buyer.plan !== "business_system") {
+            var signupId = sub.metadata && typeof sub.metadata.signup_id === "string" ? sub.metadata.signup_id.slice(0, 80) : "";
+            var bought = signupId ? await env.DB.prepare("SELECT agreed_at FROM billing_signups WHERE id = ? AND client_id = ? AND livemode = ?").bind(signupId, clientId, lm).first() : null;
+            converted = !!(bought && bought.agreed_at) && await billingConvertConsulting(env, clientId, lm, Date.parse(bought.agreed_at));
+            if (!converted) {
+                var again = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+                if (again && again.plan !== "business_system") { await billingAlert(env, "consulting_paid_not_converted", { subject_id: clientId, client_id: clientId, ref: sub.id }); }
+            }
+        }
+    }
+    // The consulting monthly amount is replaced by the subscription's own.
+    try { await billingApplyMonthlyAmount(env, clientId, sub, priceId, converted ? null : existing, status, converted); }
     catch (eAmt) { console.log("billing: monthly amount not saved: " + (eAmt && eAmt.message)); }
     var periodEnd = billingIso(item && item.current_period_end);
     var out = { ok: true, client_id: clientId, status: status, subscription_id: sub.id };
-    if (!acct || acct.source !== "apple") {
+    if (!acct || acct.source !== "apple" || converted) {
         var nowIso = new Date().toISOString();
         var pastDue = acct ? acct.past_due_since : null;
         if (status === "past_due" || status === "unpaid") { if (!pastDue) { pastDue = nowIso; } }

@@ -248,7 +248,9 @@
     portal_failed: ["Payment page failed", "Página de pagamento falhou"], deletion_scheduled: ["Deletion: charges stopped", "Exclusão: cobranças paradas"],
     deletion_stop_failed: ["Deletion: could not stop charges", "Exclusão: não foi possível parar as cobranças"],
     deletion_open_invoice: ["Deletion: open invoice", "Exclusão: fatura em aberto"],
-    amount_unreadable: ["Monthly amount not read", "Valor mensal não lido"]
+    amount_unreadable: ["Monthly amount not read", "Valor mensal não lido"],
+    consulting_converted: ["Consulting became Business System", "Consultoria virou Sistema para empresas"],
+    consulting_paid_not_converted: ["Consulting paid, not converted", "Consultoria pagou, não convertida"]
   };
   var STATUS = {
     active: ["Active", "Ativa"], trialing: ["Trial", "Em teste"], past_due: ["Payment problem", "Problema de pagamento"], unpaid: ["Payment problem", "Problema de pagamento"],

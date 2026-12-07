@@ -230,7 +230,7 @@
         box.appendChild(button(t.support, "aps-btn aps-plain", function () { if (o.onSupport) { o.onSupport(); } }));
       }
     } else {
-      if (o.consultingOff) { box.appendChild(el("p", "", us ? t.consultingUs : t.consultingOther)); }
+      if (o.consultingOff || data.consulting_off) { box.appendChild(el("p", "", us ? t.consultingUs : t.consultingOther)); }
       box.appendChild(el("h1", "", t.title));
       box.appendChild(el("p", "", t.included));
       var card = us && data.can_card && data.card_price;
@@ -260,10 +260,37 @@
     if (o.onSignOut) { box.appendChild(button(t.out, "aps-btn aps-plain", function () { remove(); o.onSignOut(); })); }
   }
 
+  // A consulting business has no plan yet: the person says which kind of business it is, then sees that price.
+  function choose(o, data, us) {
+    var lang = o.lang === "en" ? "en" : "pt";
+    var t = T[lang];
+    var box = screen();
+    var note = el("p", "aps-err", "");
+    note.setAttribute("role", "status");
+    box.appendChild(el("p", "", us ? t.consultingUs : t.consultingOther));
+    box.appendChild(el("h1", "", S[lang].kind));
+    data.plans.forEach(function (plan) {
+      box.appendChild(button(S[lang][plan.trade] || plan.trade, "aps-btn", function () {
+        var one = {};
+        Object.keys(data).forEach(function (k) { one[k] = data[k]; });
+        Object.keys(plan).forEach(function (k) { one[k] = plan[k]; });
+        one.plans = null;
+        present(o, one).then(function (drawn) { if (!drawn) { note.textContent = t.fail; } });
+      }));
+    });
+    box.appendChild(note);
+    footer(box, o, t, data, note);
+  }
+
   // Resolves true when a screen was drawn.
   function present(o, data) {
     if (!data || (data.kind !== "subscribe" && data.kind !== "payment_problem")) { return Promise.resolve(false); }
     return storeCountry().then(function (country) {
+      if (data.plans && data.plans.length > 1) {
+        var sellable = data.plans.some(function (p) { return p.apple || (country === "USA" && p.can_card); });
+        if (sellable) { choose(o, data, country === "USA"); }
+        return sellable;
+      }
       var priced = data.apple ? applePrice(data.apple.product_id) : Promise.resolve(null);
       return priced.then(function (price) {
         var us = country === "USA";

@@ -27,6 +27,8 @@
   <p id="status" role="status">...</p>
   <div id="offer" hidden>
     <p id="business"></p>
+    <p id="consulting" hidden></p>
+    <div id="kinds" hidden></div>
     <p class="price" id="price"></p>
     <p id="renews"></p>
     <p class="small" id="cancel"></p>
@@ -48,14 +50,16 @@
   var lang = new URLSearchParams(window.location.search).get("lang") === "en" ? "en" : "pt";
   var T = {
     en: {
-      title: "Business system", pay: "Go to payment", payNow: "Pay now", wait: "One moment...", agree: "I have read this and I agree.",
+      title: "Business system", consulting: "Your consulting access is turned off. Your records stay with you.", kind: "Kind of business",
+      cleaning: "Cleaning", construction: "Building and remodeling", pick: "Choose the kind of business.", pay: "Go to payment", payNow: "Pay now", wait: "One moment...", agree: "I have read this and I agree.",
       problem: "Payment problem.", every: function (y) { return "Renews automatically every " + (y ? "year" : "month") + " until you cancel."; },
       cancel: "To cancel: sign in to Apex, open Settings, then Billing, and choose Cancel subscription.",
       used: "This link was already used or has expired. Go back to the Apex app and tap the button again.",
       fail: "That did not work. Go back to the Apex app and try again.", tick: "Tick all three boxes to continue.", terms: "Terms", privacy: "Privacy"
     },
     pt: {
-      title: "Sistema para empresas", pay: "Ir para o pagamento", payNow: "Pagar agora", wait: "Um momento...", agree: "Li e concordo.",
+      title: "Sistema para empresas", consulting: "O seu acesso de consultoria está desativado. Os seus registros continuam com você.", kind: "Tipo de negócio",
+      cleaning: "Limpeza", construction: "Construção e reformas", pick: "Escolha o tipo de negócio.", pay: "Ir para o pagamento", payNow: "Pagar agora", wait: "Um momento...", agree: "Li e concordo.",
       problem: "Problema no pagamento.", every: function (y) { return "Renova automaticamente " + (y ? "todo ano" : "todo mês") + " até você cancelar."; },
       cancel: "Para cancelar: entre no Apex, abra Ajustes, depois Faturamento, e escolha Cancelar assinatura.",
       used: "Este link já foi usado ou expirou. Volte ao aplicativo Apex e toque no botão de novo.",
@@ -108,9 +112,40 @@
       a.textContent = x[1];
       links.appendChild(a);
     });
+    var picked = null;
+    var consulting = $("consulting"), kinds = $("kinds");
+    if (d.consulting_off && consulting && kinds) {
+      consulting.textContent = T.consulting;
+      consulting.hidden = false;
+      var plans = d.plans || [];
+      if (plans.length > 1) {
+        say("price", "");
+        kinds.hidden = false;
+        var head = document.createElement("p");
+        head.textContent = T.kind;
+        kinds.appendChild(head);
+        plans.forEach(function (p) {
+          var row = document.createElement("label");
+          var input = document.createElement("input");
+          input.type = "radio";
+          input.name = "kind";
+          input.value = p.plan_key;
+          input.addEventListener("change", function () { picked = p.plan_key; say("price", p.price); say("error", ""); });
+          var text = document.createElement("span");
+          text.textContent = T[p.trade] || p.trade;
+          row.appendChild(input);
+          row.appendChild(text);
+          kinds.appendChild(row);
+        });
+      } else if (plans[0]) { picked = plans[0].plan_key; }
+    }
     pay.textContent = problem ? T.payNow : T.pay;
     pay.addEventListener("click", function () {
       var body = { session: d.session };
+      if (d.consulting_off) {
+        if (!picked) { say("error", T.pick); return; }
+        body.plan_key = picked;
+      }
       if (!problem) {
         var boxes = [$("agree"), $("renewal"), $("adult")];
         if (boxes.some(function (b) { return !b || !b.checked; })) { say("error", T.tick); return; }

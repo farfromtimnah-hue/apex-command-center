@@ -28,7 +28,7 @@ function make(o) {
     log.sent.push([name, body]);
     if (name === "screen") { return jres(200, data); }
     if (name === "web-ticket") { return jres(200, { url: "https://apex.resonateai.online/subscribe.html#t=abc" }); }
-    return jres(o.refuse ? 400 : 200, { ok: !o.refuse });
+    return jres(o.refuse ? 400 : 200, { ok: !o.refuse, result: o.result || (o.refuse ? undefined : "applied") });
   };
   return { p, log, request, show: (extra) => p.win.apexSubscribeShow(Object.assign({ lang: o.lang || "en", request, onSignOut() {}, onSupport() {} }, extra || {})) };
 }
@@ -80,6 +80,9 @@ for (const lang of ["en", "pt"]) {
   const no = make({ country: "BRA", refuse: true }); await no.show(); await wait(no.p);
   no.p.click("Subscribe with Apple"); await wait(no.p);
   check("purchase the server does not accept: never finished, never shown as active", no.log.finished.length === 0 && !has(no.p, "Your subscription is active") && has(no.p, "not confirmed yet"), no.p.text());
+  const sb = make({ country: "BRA", result: "sandbox_ignored" }); await sb.show(); await wait(sb.p);
+  sb.p.click("Subscribe with Apple"); await wait(sb.p);
+  check("a purchase the server ignored (200) is not finished and not shown as active", sb.log.finished.length === 0 && !has(sb.p, "Your subscription is active"), sb.p.text());
   const r = make({ country: "BRA" }); const n = await r.p.win.apexSubscribeRetry({ request: r.request });
   check("at start: an unfinished purchase is sent again and finished", n === 1 && r.log.finished.join() === "5", String(n));
 }

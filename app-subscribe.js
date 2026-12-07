@@ -124,7 +124,9 @@
   // Sends one signed purchase to the server and finishes it only when the server says yes.
   function confirmPurchase(send, purchase) {
     return send(purchase.signedTransaction).then(asJson).then(function (r) {
-      if (!r.ok) { return { ok: false, json: r.json }; }
+      // A 200 alone is not a yes: the server also answers 200 for a purchase it only noted or ignored (a test purchase).
+      var granted = !!r.json.invite_url || r.json.result === "applied" || r.json.result === "stale";
+      if (!r.ok || !granted) { return { ok: false, json: r.json }; }
       return store().finish({ transactionId: purchase.transactionId }).then(function () { return { ok: true, json: r.json }; });
     });
   }

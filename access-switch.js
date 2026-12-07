@@ -249,6 +249,7 @@
     deletion_stop_failed: ["Deletion: could not stop charges", "Exclusão: não foi possível parar as cobranças"],
     deletion_open_invoice: ["Deletion: open invoice", "Exclusão: fatura em aberto"],
     amount_unreadable: ["Monthly amount not read", "Valor mensal não lido"],
+    apple_sandbox: ["Apple test purchase", "Compra de teste da Apple"],
     consulting_converted: ["Consulting became Business System", "Consultoria virou Sistema para empresas"],
     consulting_paid_not_converted: ["Consulting paid, not converted", "Consultoria pagou, não convertida"]
   };

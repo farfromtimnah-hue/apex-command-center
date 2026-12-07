@@ -36515,15 +36515,21 @@ async function appleHandle(env, a) {
     }
     var signedIso = appleIso(a.signedMs);
     if (!signedIso) { return { result: "bad_date" }; }
-    if (a.type === "SUBSCRIBED" || a.type === "DID_RENEW") { await appleCreateSignupAccount(env, clientId); }
+    if (a.type === "SUBSCRIBED" || a.type === "DID_RENEW") {
+        var made = await appleCreateSignupAccount(env, clientId);
+        if (made === "created" && lm === 0) { await billingAlert(env, "apple_sandbox", Object.assign({ ref: "account:" + clientId }, base)); }
+    }
+    // No business (deleted, or its sign up could not make one): nothing is rebuilt and no account row is written.
+    var exists = !!(await env.DB.prepare("SELECT 1 AS x FROM clients WHERE id = ?").bind(clientId).first());
     if (a.row.last_signed_date && signedIso < a.row.last_signed_date) { return { result: "stale" }; }
     var m = appleMap(a.type, a.subtype, txn, a.renewal);
     if (m.alert && (m.logOnly || !m.known)) { await billingAlert(env, m.alert, Object.assign({ ref: a.ref }, base)); }
     if (m.logOnly) { return { result: m.known ? "logged" : "ignored" }; }
     var expiresIso = appleIso(txn.expiresDate);
     var status = m.status !== null ? m.status : a.row.status;
-    var grace = m.clearGrace ? null : (m.status === "past_due" ? m.graceUntil : a.row.grace_until);
-    var autoRenew = m.autoRenew !== null ? m.autoRenew : a.row.auto_renew;
+    var sameEnv = !a.row.environment || a.row.environment === txn.environment;
+    var grace = m.clearGrace ? null : (m.status === "past_due" ? m.graceUntil : (sameEnv ? a.row.grace_until : null));
+    var autoRenew = m.autoRenew !== null ? m.autoRenew : (sameEnv ? a.row.auto_renew : null);
     var nowIso = new Date().toISOString();
     try {
         await env.DB.prepare(
@@ -36541,6 +36547,10 @@ async function appleHandle(env, a) {
     // The account row: one live source. Stripe stays the source unless this is a Production purchase
     // and the Stripe subscription has ended or failed.
     var wrote = false;
+    if (!exists) {
+        if (m.status === "active") { await billingAlert(env, "paid_no_account", Object.assign({ ref: "apple-gone:" + clientId }, base)); }
+        return { result: "no_business" };
+    }
     if (m.status !== null || m.cancel) {
         var canWrite = true;
         if (acct && acct.source === "stripe") {
@@ -36565,7 +36575,8 @@ async function appleHandle(env, a) {
             }
         }
         if (canWrite) {
-            var own = acct && acct.source === "apple" ? acct : null;
+            // Nothing is carried over from a test row to a real one.
+            var own = acct && acct.source === "apple" && Number(acct.livemode) === lm ? acct : null;
             var acctStatus = m.status !== null ? m.status : (own ? own.status : status);
             var pastDue = own ? own.past_due_since : null;
             if (acctStatus === "past_due" || acctStatus === "unpaid") { if (!pastDue) { pastDue = nowIso; } }
@@ -36810,8 +36821,9 @@ async function billingConsultingOffer(env, clientId) {
         if (!(access.off && access.source === "staff")) { return null; }
         var r = await billingReadiness(env);
         if (r.mode === "live" ? !r.open : !(r.ready && billingSandboxClients(r.settings).indexOf(clientId) !== -1)) { return null; }
-        var a = await env.DB.prepare("SELECT source, status, override FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
-        if (a && (a.override === "lock" || (a.source && a.source !== "none" && ["canceled", "incomplete", "incomplete_expired"].indexOf(a.status) === -1))) { return null; }
+        var a = await env.DB.prepare("SELECT source, status, override, livemode FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+        var testRow = !!a && r.mode === "live" && a.source === "apple" && Number(a.livemode) === 0 && a.status !== "active";
+        if (a && (a.override === "lock" || (!testRow && a.source && a.source !== "none" && ["canceled", "incomplete", "incomplete_expired"].indexOf(a.status) === -1))) { return null; }
         var plans = r.plans.filter(function(p) { return p.interval === "month"; });
         return plans.length ? { plans: plans, settings: r.settings, lm: r.livemode } : null;
     } catch (e) {
@@ -36871,6 +36883,11 @@ async function billingAppState(env, clientId) {
     if (!r || (r.acct.source !== "stripe" && r.acct.source !== "apple")) { return none("no_billing"); }
     var a = r.acct, status = String(a.status || "");
     if (a.override === "comp") { return none("comp"); }
+    // An Apple TEST account (a Sandbox purchase) in live mode: once it is not active, the live card and Apple
+    // purchase are offered. It is never "fix it with Apple".
+    if (a.source === "apple" && Number(a.livemode) === 0 && status !== "active" && status !== "trialing" && billingMode(await billingSettings(env)) === "live") {
+        return { kind: "subscribe", why: null, test: true, billed_by: null, acct: a, stripe: r.stripe, client: client };
+    }
     var kind = "none";
     if (status === "canceled" || status === "incomplete_expired") { kind = "subscribe"; }
     else if (status === "past_due" || status === "unpaid" || status === "paused") { kind = "payment_problem"; }
@@ -36884,7 +36901,7 @@ async function billingAppPlan(env, st) {
     var lm = billingLivemode(mode);
     var plans = mode ? await billingActivePlans(env, lm) : [];
     var plan = plans.filter(function(p) { return st.acct && p.plan_key === st.acct.plan_key; })[0] || null;
-    var sameMode = !!st.acct && Number(st.acct.livemode) === lm;
+    var sameMode = !!st.acct && (st.test === true || Number(st.acct.livemode) === lm);
     return { settings: settings, mode: mode, lm: lm, plan: sameMode ? plan : null };
 }
 
@@ -37101,10 +37118,10 @@ async function billingWebRoute(request, env, path, method) {
             var match = await signupOwnerMatch(env, offer.row.phone_e164, { clientId: offer.row.client_id, personId: offer.row.person_id, noCache: true });
             if (match) { await signupMatchAlert(env, match, offer.row); }
             if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
-            out = await billingCheckoutCreate(env, offer.row, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, offer.row.language), offer.row.language, offer.row.affiliate_ref);
+            out = await billingCheckoutCreate(env, offer.row, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, offer.row.language, await billingPlanPrice(env, offer.lm, offer.plan)), offer.row.language, offer.row.affiliate_ref);
         } else {
             if (offer.stripe && BILLING_STATUS_DEAD.indexOf(offer.stripe.status) === -1) { return signupRefuse("has_subscription", 409); }
-            out = await billingStartCheckout(env, t.client_id, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, t.language));
+            out = await billingStartCheckout(env, t.client_id, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, t.language, await billingPlanPrice(env, offer.lm, offer.plan)));
         }
     } catch (e3) { console.log("web checkout failed: " + (e3 && e3.message)); return signupCouldNotSave("checkout_failed"); }
     if (out.url) { return jsonOk({ url: out.url }); }
@@ -37181,7 +37198,7 @@ async function signupAppleTransaction(request, env, body, pinned) {
 async function appleCreateSignupAccount(env, clientId) {
     if (await env.DB.prepare("SELECT 1 AS x FROM clients WHERE id = ?").bind(clientId).first()) { return true; }
     var row = await env.DB.prepare(
-        "SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'signup' AND agreed_at IS NOT NULL AND state IN ('verified', 'checkout', 'expired', 'done') ORDER BY created_at DESC LIMIT 1"
+        "SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'signup' AND agreed_at IS NOT NULL AND state IN ('verified', 'checkout', 'expired') ORDER BY created_at DESC LIMIT 1"
     ).bind(clientId).first();
     if (!row) { return false; }
     var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true, readAll: true });
@@ -37191,7 +37208,7 @@ async function appleCreateSignupAccount(env, clientId) {
     }
     await billingCreateAccount(env, row);
     await env.DB.prepare("UPDATE billing_signups SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
-    return true;
+    return "created";
 }
 
 // ---- Route: GET /api/billing/admin/readiness (staff) -----------------------
@@ -37388,7 +37405,7 @@ async function billingSync(env, subscriptionId, livemode) {
     if (!found) { return { skipped: "no_client" }; }
     var clientId = found.client_id;
     var client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(clientId).first();
-    if (!client) { return { skipped: "no_client_row" }; }
+    if (!client) { return { skipped: "no_client_row", missing_client_id: clientId }; }
     var item = sub.items && sub.items.data && sub.items.data[0];
     var priceId = item && item.price && item.price.id ? String(item.price.id) : null;
     var plan = priceId ? await env.DB.prepare("SELECT plan_key FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(priceId, lm).first() : null;
@@ -37445,7 +37462,8 @@ async function billingSync(env, subscriptionId, livemode) {
     catch (eAmt) { console.log("billing: monthly amount not saved: " + (eAmt && eAmt.message)); }
     var periodEnd = billingIso(item && item.current_period_end);
     var out = { ok: true, client_id: clientId, status: status, subscription_id: sub.id };
-    if (!acct || acct.source !== "apple" || converted) {
+    // A paid card subscription takes over an Apple row that is over, or a test row.
+    if (!acct || acct.source !== "apple" || converted || (status === "active" && (acct.status === "canceled" || (lm === 1 && Number(acct.livemode) === 0)))) {
         var nowIso = new Date().toISOString();
         var pastDue = acct ? acct.past_due_since : null;
         if (status === "past_due" || status === "unpaid") { if (!pastDue) { pastDue = nowIso; } }
@@ -37877,7 +37895,11 @@ async function billingSignupUnfinished(env, subId, sync, lm) {
         var open = await env.DB.prepare("SELECT 1 AS x FROM billing_signups WHERE client_id = ? AND livemode = ? AND kind = 'signup' AND state IN ('checkout', 'paid', 'fulfilling')").bind(sync.client_id, lm).first();
         return !!open;
     }
-    return !!sync && sync.skipped === "no_client_row";
+    if (!sync || sync.skipped !== "no_client_row") { return false; }
+    // Only a sign up that can still finish. One refused for good, or a deleted business, is not asked for again.
+    var waiting = await env.DB.prepare("SELECT 1 AS x FROM billing_signups WHERE client_id = ? AND livemode = ? AND (state IN ('checkout', 'paid', 'fulfilling') OR (state = 'failed' AND COALESCE(last_error, '') != 'phone_in_use'))")
+        .bind(sync.missing_client_id, lm).first();
+    return !!waiting;
 }
 
 // The invoice a charge paid. Newer Stripe answers carry no invoice on a charge, so it is asked for by payment intent.
@@ -38664,14 +38686,16 @@ function billingAdultSentence(lang) {
 function billingConsentGiven(body) {
     return !!body && body.renewal_consent === true && body.adult_business === true;
 }
-function billingAgreement(request, settings, plan, lang) {
+// price: the amount Stripe will charge, or null when it could not be read (then no price line is written).
+function billingAgreement(request, settings, plan, lang, price) {
     var l = lang === "pt" ? "pt" : "en";
     return {
         version: settings.terms_version,
         ip: (request.headers.get("CF-Connecting-IP") || "").slice(0, 64) || null,
         device: (request.headers.get("User-Agent") || "").slice(0, 200) || null,
         text: String((l === "pt" ? settings.agreement_text_pt : settings.agreement_text_en) || "") + "\n\n" +
-            billingRenewalSentence(plan.interval, l) + "\n" + billingAdultSentence(l)
+            billingRenewalSentence(plan.interval, l) + "\n" + billingAdultSentence(l) +
+            (price ? "\n" + (l === "pt" ? "Preço: " : "Price: ") + price : "")
     };
 }
 
@@ -38691,7 +38715,7 @@ async function signupCheckout(request, env, body) {
     var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
     if (match) { await signupMatchAlert(env, match, row); }
     if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
-    var agreement = billingAgreement(request, s, plan, row.language);
+    var agreement = billingAgreement(request, s, plan, row.language, await billingPlanPrice(env, lm, plan));
     var out;
     try { out = await billingCheckoutCreate(env, row, lm, s, plan, agreement, row.language, row.affiliate_ref); }
     catch (e) { console.log("signup checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
@@ -38973,6 +38997,17 @@ async function signupRecoverVerify(request, env, body) {
 // (Stripe is asked; only paid ones are fulfilled). At most 2 of each per tick.
 async function billingSweep(env, opts) {
     var limit = opts && opts.daily ? 5 : 2;
+    // Once a day, a paid sign up that failed for a passing reason gets one more try (20 more days at most).
+    // One refused because the phone already has an account stays failed.
+    if (opts && opts.daily) {
+        var failed = (await env.DB.prepare(
+            "SELECT id FROM billing_signups WHERE state = 'failed' AND checkout_session_id IS NOT NULL AND COALESCE(last_error, '') != 'phone_in_use' AND fulfill_attempts < ? ORDER BY updated_at LIMIT ?"
+        ).bind(SIGNUP_FULFILL_MAX_ATTEMPTS + 20, limit).all()).results || [];
+        for (var f = 0; f < failed.length; f++) {
+            try { await env.DB.prepare("UPDATE billing_signups SET state = 'paid', updated_at = ? WHERE id = ? AND state = 'failed'").bind(new Date().toISOString(), failed[f].id).run(); }
+            catch (eRetry) { console.log("billing sweep: failed sign up not reopened: " + (eRetry && eRetry.message)); }
+        }
+    }
     var stale = new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString();
     var rows = (await env.DB.prepare(
         "SELECT id, checkout_session_id FROM billing_signups WHERE checkout_session_id IS NOT NULL AND (state = 'paid' OR (state = 'fulfilling' AND claimed_at < ?)) ORDER BY updated_at LIMIT ?"
@@ -39392,6 +39427,8 @@ async function billingApplyAccess(env, clientId) {
         else if (st === "unpaid" || st === "paused" || st === "incomplete_expired" || st === "canceled") { want = "off"; }
         else { want = "leave"; }
     }
+    // A test account may lock, but never gets erase dates.
+    if (want === "ended" && a.source === "apple" && Number(a.livemode) === 0) { want = "off"; }
     if (want === "ended") {
         // The owner asked to cancel: that ends a staff turn on (billing S5), and the state is ended, not a payment lock.
         try { await env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId).run(); }
@@ -39570,7 +39607,7 @@ async function handlePostBillingRestart(request, env) {
     var out;
     try {
         var client = await env.DB.prepare("SELECT language FROM clients WHERE id = ?").bind(clientId).first();
-        out = await billingStartCheckout(env, clientId, lm, settings, plan, billingAgreement(request, settings, plan, client && client.language));
+        out = await billingStartCheckout(env, clientId, lm, settings, plan, billingAgreement(request, settings, plan, client && client.language, await billingPlanPrice(env, lm, plan)));
     } catch (e) { console.log("restart checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
     if (out.url) { return jsonOk({ url: out.url }); }
     if (out.paid) { return signupRefuse("in_progress", 409); }

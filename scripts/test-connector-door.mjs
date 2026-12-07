@@ -347,7 +347,8 @@ for (const [label, env] of offCases) {
   ok(H && typeof H === "object" && Object.keys(H).length === 0, "run 1 has no tool handler at all", H && Object.keys(H));
   H.list_price_list = explode;
   H.list_leads_needing_attention = async () => { await null; explode(); };
-  H.get_lead = async () => ({ secret: "must never be seen" });
+  let leadRuns = 0;
+  H.get_lead = async () => { leadRuns++; return { secret: "must never be seen" }; };
   let r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_price_list", arguments: {} } }, token: good });
   ok(isUnavailable(r), "a planted tool handler that throws: UNAVAILABLE (429)", { status: r.status, text: r.text });
   r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_leads_needing_attention", arguments: {} } }, token: good });
@@ -355,6 +356,15 @@ for (const [label, env] of offCases) {
   const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
   r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_price_list", arguments: {}, _meta: META } }, token: good, headers: { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "list_price_list" } });
   ok(isUnavailable(r), "the same under protocol 2026-07-28: UNAVAILABLE (429)", { status: r.status, text: r.text });
+  // get_lead is planted and called: arguments its schema refuses never reach the handler.
+  for (const [label, args] of [["no id", {}], ["an unknown argument", { id: "lead-1", extra: 1 }], ["an id that is not text", { id: 5 }]]) {
+    r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_lead", arguments: args } }, token: good });
+    ok(r.status === 200 && r.json && r.json.result && r.json.result.isError === true && r.json.result.structuredContent.error === "bad_argument" && leadRuns === 0,
+      "get_lead with " + label + ": bad_argument, and the planted handler never ran", { status: r.status, text: r.text.slice(0, 200), runs: leadRuns });
+  }
+  w.d.raw.prepare("UPDATE ai_users SET leads_on = 0").run();
+  r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_lead", arguments: { id: "lead-1" } } }, token: good });
+  ok(r.status === 200 && r.json && r.json.result && r.json.result.structuredContent.error === "area_off" && leadRuns === 0, "get_lead with its area off: area_off, and the planted handler never ran", { text: r.text.slice(0, 200), runs: leadRuns });
   delete H.list_price_list; delete H.list_leads_needing_attention; delete H.get_lead;
   // the last line of defence, on its own
   const safe = w.W.mcpSafeAnswer;
@@ -365,6 +375,60 @@ for (const [label, env] of offCases) {
   ok(statusOf(new Response("{}", { status: 200 })) === 200 && statusOf(new Response(null, { status: 202 })) === 202 && statusOf(new Response("{}", { status: 404 })) === 404, "200, 202 and 404 pass through");
   ok(statusOf(new Response("{}", { status: 406 })) === 400 && statusOf(new Response("{}", { status: 415 })) === 400 && statusOf(new Response(null, { status: 499 })) === 400, "any other refusal of the protocol library becomes 400");
   ok(safe(new Response("{}", { status: 200, headers: { "Mcp-Session-Id": "x", "Set-Cookie": "a=b" } })).headers.get("Mcp-Session-Id") === null, "no session id and no cookie ever leaves");
+}
+
+// ---- F5: the request's Content-Type, and what the protocol handler may answer
+{
+  const w = await doorWorld();
+  for (const [label, type] of [["text/plain", "text/plain"], ["a form", "application/x-www-form-urlencoded"], ["an empty type", ""], ["a type that only ends with json", "text/json"]]) {
+    const r = await w.send({ body: JSON.stringify(PING), token: good, headers: { "Content-Type": type } });
+    ok(r.status === 400 && untouched(w), "a request Content-Type of " + label + ": 400, nothing touched", r.status);
+  }
+  let r = await w.send({ body: JSON.stringify(PING), headers: { "Content-Type": "text/plain" } });
+  ok(r.status === 401, "the credential is checked before the request Content-Type (401, not 400)", r.status);
+  r = await w.send({ body: JSON.stringify(PING), token: good, headers: { "Content-Type": "application/json; charset=utf-8" } });
+  ok(r.status === 200, "application/json with a charset is accepted", r.status);
+  r = await w.send({ body: { jsonrpc: "2.0", method: "notifications/initialized" }, token: good });
+  ok(r.status === 202 && r.text === "", "a notification is still answered 202 with no body", { status: r.status, text: r.text });
+  const from = w.W.mcpProtocolAnswer;
+  ok(typeof from === "function", "mcpProtocolAnswer exists");
+  if (typeof from === "function") {
+    const isUn = async (x) => { const a = from(x); return a.status === 429 && (await a.text()) === '{"error":"unavailable"}'; };
+    ok(await isUn(new Response("<html>", { status: 200, headers: { "Content-Type": "text/html" } })), "a protocol answer that is not application/json is UNAVAILABLE");
+    ok(await isUn(new Response("data: x", { status: 200, headers: { "Content-Type": "text/event-stream" } })), "an event stream from the protocol handler is UNAVAILABLE");
+    ok(await isUn(new Response("{}", { status: 200 })), "a protocol answer with no JSON Content-Type is UNAVAILABLE");
+    ok(await isUn(new Response("accepted", { status: 202, headers: { "Content-Type": "text/plain" } })), "a 202 that carries a body that is not JSON is UNAVAILABLE");
+    ok(await isUn(undefined) && await isUn(null), "a missing protocol answer is UNAVAILABLE");
+    ok(from(new Response(null, { status: 202 })).status === 202, "a 202 with no body passes");
+    const nf = from(new Response('{"e":1}', { status: 404, headers: { "Content-Type": "application/json" } }));
+    ok(nf.status === 400 && (await nf.text()) === '{"e":1}', "a 404 from the library becomes 400: on /mcp a 404 means only off or a wrong host", nf.status);
+    const fine = from(new Response('{"a":1}', { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }));
+    ok(fine.status === 200 && (await fine.text()) === '{"a":1}', "a JSON answer passes unchanged");
+  }
+}
+
+// ---- the Worker's REAL entry (default.fetch) with a database and a counter that both throw
+{
+  const d = makeDb({ throws: true });
+  const w = makeWorld({ d: d, budget: { broken: true } });
+  const realFetch = globalThis.fetch;
+  let outbound = 0;
+  globalThis.fetch = async function () { outbound++; throw new Error("no network in tests"); };
+  const realLog = console.log, realErr = console.error;
+  console.log = function () { return undefined; };
+  console.error = function () { return undefined; };
+  let res = null, thrown = null;
+  const waits = [];
+  try {
+    res = await w.W.default.fetch(new Request(ORIGIN + "/mcp", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + good }, body: JSON.stringify(PING) }), w.env, { waitUntil: function (p) { waits.push(p); } });
+    await Promise.all(waits);
+  } catch (e) { thrown = e; }
+  console.log = realLog; console.error = realErr;
+  globalThis.fetch = realFetch;
+  ok(!thrown && res && res.status === 429, "through the Worker's real entry, with a database and a counter that throw: 429", { status: res && res.status, thrown: thrown && thrown.message });
+  ok(d.statements.every((q) => !/support_tickets/.test(q)), "no statement names support_tickets (no error report was written)", d.statements.filter((q) => /support_tickets/.test(q)));
+  ok(outbound === 0, "and no outbound request was made (no phone alert)", outbound);
+  seen.push({ status: res ? res.status : 0, thrown: thrown, text: res ? await res.text() : "" });
 }
 
 // ---- nothing above answered 5xx, threw, or logged more than a fixed word

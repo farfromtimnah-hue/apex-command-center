@@ -110,6 +110,70 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   ok(again.status === 401 && w.ns.calls.length === 2, "a generation refusal is never answered from memory: the object is asked again");
 }
 
+// ---- F1: a credential of an OLD generation is remembered; a higher or missing one never is
+{
+  const w = await world();
+  w.d.raw.prepare("UPDATE ai_connections SET token_gen = 2 WHERE id = 'aic_1'").run();
+  await w.ns.direct(BIZ("biz_1")).mcpSetGen(2);
+  const direct = w.ns.direct(BIZ("biz_1"));
+  let a = await direct.mcpCount("mcp_calls:" + today(), 300, 1);
+  ok(a.ok === false && a.why === "gen" && a.stale === true, "mcpCount marks a generation below the stored one as stale", a);
+  a = await direct.mcpCount("mcp_calls:" + today(), 300, 3);
+  ok(a.ok === false && a.why === "gen" && a.stale === false, "mcpCount does not mark a generation above the stored one as stale", a);
+  a = await w.ns.direct(BIZ("biz_never")).mcpCount("mcp_calls:" + today(), 300, 0);
+  ok(a.ok === false && a.why === "gen" && a.stale === false, "mcpCount does not mark a missing generation as stale", a);
+  const stale = await credential({ generation: 1 });
+  let r = await w.send({ body: PING, token: stale });
+  ok(r.status === 401 && w.ns.calls.length === 1 && w.d.statements.length === 0, "the first request of a stale credential asks the business object once and runs no statement", { status: r.status, calls: w.ns.calls.length });
+  r = await w.send({ body: PING, token: stale });
+  ok(r.status === 401 && r.headers.get("WWW-Authenticate") === CHALLENGE && w.ns.calls.length === 1 && w.d.statements.length === 0, "the second request of a stale credential makes no object call and no statement", { status: r.status, calls: w.ns.calls.length });
+  const ahead = await credential({ generation: 3 });
+  r = await w.send({ body: PING, token: ahead });
+  const afterFirst = w.ns.calls.length;
+  r = await w.send({ body: PING, token: ahead });
+  ok(r.status === 401 && afterFirst === 2 && w.ns.calls.length === 3, "a credential whose generation is ahead is never remembered: the object is asked each time", w.ns.calls.length);
+  w.d.raw.prepare("UPDATE ai_connections SET token_gen = 3 WHERE id = 'aic_1'").run();
+  await w.ns.direct(BIZ("biz_1")).mcpSetGen(3);
+  r = await w.send({ body: PING, token: ahead });
+  ok(r.status === 200, "a credential whose generation was ahead works at once after mcpSetGen", r);
+  const good = await w.send({ body: PING, token: await credential({ generation: 3 }) });
+  ok(good.status === 200, "the remembered stale generation does not block the current generation of the same business", good.status);
+}
+
+// ---- F2: the net remembers the business even when mcpPause throws
+{
+  const ns = makeNamespace();
+  const realGet = ns.get;
+  ns.get = function (name) { const face = realGet(name); face.mcpPause = async function () { ns.calls.push({ name: name, method: "mcpPause", args: [] }); throw new Error("pause down"); }; return face; };
+  const w = makeWorld({ ns: ns, db: { rowsRead: 201 } });
+  plant(w.d);
+  await ns.direct(BIZ("biz_1")).mcpSetGen(0);
+  let r = await w.send({ body: PING, token: tok1 });
+  ok(r.status === 200 && ns.calls.some((c) => c.method === "mcpPause"), "the call that read 201 rows is answered and the pause was tried", r.status);
+  ok(!ns.rows(BIZ("biz_1")).some((x) => /^mcp_paused:/.test(x.kind)), "the pause itself failed: no pause row was stored");
+  const before = ns.calls.length;
+  r = await w.send({ body: PING, token: tok1 });
+  ok(isBusy(r) && ns.calls.length === before, "when mcpPause throws the business is still remembered: the next call answers BUSY", { status: r.status, text: r.text });
+}
+
+// ---- F3: the day is part of the memory key
+{
+  const saved = clock.now;
+  clock.now = Date.parse("2026-12-07T23:55:00Z");
+  const w = await world();
+  setRow(w, BIZ("biz_1"), "mcp_calls:" + today(), 300);
+  const t = await credential();
+  let r = await w.send({ body: PING, token: t });
+  ok(isBusy(r), "a business at its limit at 23:55 UTC answers BUSY", r);
+  const calls = w.ns.calls.length;
+  r = await w.send({ body: PING, token: t });
+  ok(isBusy(r) && w.ns.calls.length === calls, "and the refusal is remembered for the rest of that UTC day");
+  clock.now += 6 * 60000;
+  r = await w.send({ body: PING, token: t });
+  ok(r.status === 200, "six minutes later, in the next UTC day, the refusal of yesterday does not block the business", { status: r.status, text: r.text });
+  clock.now = saved;
+}
+
 // ---- mcpSetGen never lowers
 {
   const ns = makeNamespace();

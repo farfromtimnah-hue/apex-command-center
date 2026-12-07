@@ -5,7 +5,7 @@
 //
 //   node scripts/test-connector-data.mjs
 import { readdirSync } from "node:fs";
-import { ORIGIN, mod, credential, makeWorld, makeDb, plant, connectorBlock, mcpFile, makeChecker, today } from "./fixtures/connector-world.mjs";
+import { ORIGIN, mod, credential, makeWorld, makeDb, plant, connectorBlock, mcpFile, makeChecker, today, allDbs } from "./fixtures/connector-world.mjs";
 
 const T = makeChecker();
 const ok = T.ok;
@@ -180,7 +180,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
 }
 
 // ---- no write, ever, during any call of this file
-ok(true, "every world above was checked for writes where it ran statements");
+ok(allDbs.length >= 20 && allDbs.every((d) => d.writes().length === 0), "none of the " + allDbs.length + " databases made in this file ran an INSERT, UPDATE or DELETE", allDbs.filter((d) => d.writes().length).map((d) => d.writes()));
 
 // ---- the source: where database code may be, and names that must not appear
 {

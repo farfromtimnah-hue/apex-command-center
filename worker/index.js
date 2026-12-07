@@ -162,7 +162,7 @@ export class ClaudeBudget extends DurableObject {
             day = kind.slice(kind.indexOf(":") + 1);
             if (kind !== "mcp_calls:" + day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { return { ok: false, why: "bad" }; }
             var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
-            if (!stored.length || stored[0].n !== gen) { return { ok: false, why: "gen" }; }
+            if (!stored.length || stored[0].n !== gen) { return { ok: false, why: "gen", stale: stored.length > 0 && gen < stored[0].n }; }
             if (this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_paused:" + day).toArray().length) { return { ok: false, why: "paused" }; }
         }
         var rows = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", kind).toArray();
@@ -322,17 +322,24 @@ function mcpRemember(name, now) {
 // they only name the object and are compared with its mcp_gen row. They never
 // scope data. Answers "ok", "gen" or "busy". Throws when the counter fails:
 // the caller answers UNAVAILABLE.
-// A refused limit or pause is remembered in memory. A wrong generation never is.
+// A refused limit or pause is remembered in memory, under the business and
+// the UTC day. A generation BELOW the stored one is remembered too (it can
+// never become valid: the stored number only rises). A higher or missing
+// generation never is.
 async function mcpCountCall(env, credential) {
     var now = Date.now();
     var day = new Date(now).toISOString().slice(0, 10);
     var mine = "mcpb:" + credential.businessId;
     var all = "mcpg:" + day;
-    if (mcpRefusedNow(mine, now) || mcpRefusedNow(all, now)) { return "busy"; }
+    if (mcpRefusedNow(mine + ":" + credential.generation + ":" + day, now)) { return "gen"; }
+    if (mcpRefusedNow(mine + ":" + day, now) || mcpRefusedNow(all, now)) { return "busy"; }
     var own = await mcpBudget(env, mine, "mcpCount", ["mcp_calls:" + day, MCP_LIMITS.callsPerBusinessPerDay, credential.generation]);
     if (!own || own.ok !== true) {
-        if (own && own.why === "gen") { return "gen"; }
-        if (own && (own.why === "limit" || own.why === "paused")) { mcpRemember(mine, now); return "busy"; }
+        if (own && own.why === "gen") {
+            if (own.stale === true) { mcpRemember(mine + ":" + credential.generation + ":" + day, now); }
+            return "gen";
+        }
+        if (own && (own.why === "limit" || own.why === "paused")) { mcpRemember(mine + ":" + day, now); return "busy"; }
         throw new Error("mcp count refused without a reason");
     }
     var total = await mcpBudget(env, all, "mcpCount", ["mcp_calls", MCP_LIMITS.callsPerDay]);
@@ -349,8 +356,10 @@ async function mcpNet(env, credential, tally) {
     if (!tally || !(tally.rowsRead > MCP_LIMITS.rowsPerCall)) { return; }
     try {
         var now = Date.now();
-        await mcpBudget(env, "mcpb:" + credential.businessId, "mcpPause", [new Date(now).toISOString().slice(0, 10)]);
-        mcpRemember("mcpb:" + credential.businessId, now);
+        var day = new Date(now).toISOString().slice(0, 10);
+        // Remembered first: the business answers BUSY even when the pause below throws.
+        mcpRemember("mcpb:" + credential.businessId + ":" + day, now);
+        await mcpBudget(env, "mcpb:" + credential.businessId, "mcpPause", [day]);
     } catch (e) {
         console.error("mcp_net " + (e && e.name));
     }
@@ -391,6 +400,17 @@ function mcpSafeAnswer(answer) {
     headers.delete("Set-Cookie");
     headers.set("Cache-Control", "no-store");
     return new Response(status === 202 ? null : answer.body, { status: status, headers: headers });
+}
+
+// What the protocol handler may answer on /mcp: JSON, or a 202 with no body.
+// Anything else is UNAVAILABLE. A 404 of the library becomes 400: on /mcp a
+// 404 means only "off" or "wrong host".
+function mcpProtocolAnswer(answer) {
+    if (!answer || typeof answer.status !== "number" || !answer.headers || typeof answer.headers.get !== "function") { return mcpUnavailable(); }
+    if (answer.status === 202 && answer.body === null) { return answer; }
+    if (String(answer.headers.get("Content-Type") || "").toLowerCase().indexOf("application/json") !== 0) { return mcpUnavailable(); }
+    if (answer.status === 404) { return new Response(answer.body, { status: 400, headers: answer.headers }); }
+    return answer;
 }
 
 // Reads the request body as text, at most MCP_LIMITS.bodyBytes bytes.
@@ -452,6 +472,9 @@ async function mcpDoor(request, env) {
     var auth = request.headers.get("Authorization") || "";
     var credential = auth.indexOf("Bearer ") === 0 ? await mod.mcpVerify(auth.slice(7), settings.keys, "a", Math.floor(Date.now() / 1000)) : null;
     if (!credential || credential.ok !== true) { return mcpUnauthorized(settings); }
+    // 6b. The request must say its body is JSON. Checked after the credential
+    // and before the body is read.
+    if (String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("application/json") !== 0) { return mcpPlain(400); }
     // 7. The body is one JSON object. A JSON array (a batch) is never processed.
     var message = null;
     try {
@@ -480,7 +503,7 @@ async function mcpDoor(request, env) {
             onfail: function(e) { failed = true; console.error("mcp_tool " + (e && e.name)); }
         });
         if (failed) { return mcpUnavailable(); }
-        return answer;
+        return mcpProtocolAnswer(answer);
     } catch (e) {
         console.error("mcp_call " + (e && e.name));
         return mcpUnavailable();

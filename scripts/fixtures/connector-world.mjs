@@ -97,6 +97,8 @@ export function makeNamespace(opts) {
 // ---- a D1 shaped database that records every statement
 // opts.noTables: the connector tables do not exist. opts.throws: every statement throws.
 // opts.noMeta: answers carry no meta. opts.before: called with the SQL before each statement.
+// Every database makeDb made in this process, so a test can check them all.
+export const allDbs = [];
 export function makeDb(opts) {
   opts = opts || {};
   const db = new DatabaseSync(":memory:");
@@ -127,12 +129,14 @@ export function makeDb(opts) {
       run: async function () { return run("run"); }
     };
   }
-  return {
+  const made = {
     DB: { prepare: function (sql) { return prepared(sql, []); }, batch: async function (list) { const out = []; for (const s of list) { out.push(await s.run()); } return out; } },
     raw: db, statements: statements,
     // Statements of the connector: everything except the entry's and the router's own reads.
     writes: function () { return statements.filter(function (s) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i.test(s); }); }
   };
+  allDbs.push(made);
+  return made;
 }
 
 // ---- a planted business with an ai_users row and a connection row

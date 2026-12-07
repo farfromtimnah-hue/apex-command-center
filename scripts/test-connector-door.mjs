@@ -115,7 +115,9 @@ ok(/subtle\.verify\(\s*"HMAC"/.test(credSrc), "credential.mjs checks the tag wit
 ok(!/\btag\w*\s*[!=]==?/i.test(credSrc) && !/[!=]==?\s*tag\w*/i.test(credSrc), "credential.mjs never compares the tag with == or ===");
 ok(/getRandomValues\(/.test(credSrc) && !/Date\.now|Math\.random|new Date/.test(credSrc), "the random part comes from crypto.getRandomValues, never Date.now or Math.random");
 ok(!/env\b|\.prepare\(|CLAUDE_BUDGET|console\.|fetch\(/.test(credSrc), "credential.mjs touches no binding, no database and no log");
-ok(!/MCP_TOKEN_KEY_PREVIOUS/.test(workerSrc) && !/PREVIOUS/.test(mcpFile("credential.mjs")), "no code names a previous key setting");
+// The name is put together here so that this file does not hold it either.
+const PREVIOUS_KEY_NAME = "MCP_TOKEN_KEY_" + "PREVIOUS";
+ok(workerSrc.indexOf(PREVIOUS_KEY_NAME) === -1 && !/PREVIOUS/.test(mcpFile("credential.mjs")) && ["data.mjs", "index.mjs", "tools.mjs", "untrusted.mjs"].every((f) => mcpFile(f).indexOf(PREVIOUS_KEY_NAME) === -1), "no code names a previous key setting");
 
 // ======================================================================
 // 2. The door refuses a bad credential with 401 and touches nothing

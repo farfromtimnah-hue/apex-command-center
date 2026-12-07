@@ -30,7 +30,8 @@ const names = Object.keys(S);
 // Run 2 changed this rule: data.mjs now also holds the owner checks and the
 // connector's own writes. The exact list of statement names is pinned here.
 const EXPECTED_NAMES = ["connectionFor", "ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "requestInsert", "requestRead", "requestAllow", "requestDeny",
-  "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse"];
+  "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse",
+  "connectionFull", "exchangeActivate", "exchangeRevokeOthers", "exchangeEndOthers", "exchangeFinish", "revokeOne"];
 ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 2", names);
 const dataSrc = mcpFile("data.mjs");
 // Every SQL text of the file is inside MCP_STATEMENTS (or the one guard it is built from).

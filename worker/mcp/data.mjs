@@ -24,6 +24,10 @@ const ROWS_WHEN_UNKNOWN = 50;
 // this business, with this cookie and this ticket, allowed, unused, not expired.
 const REQUEST_GUARD = "EXISTS (SELECT 1 FROM ai_auth_requests WHERE id = ? AND client_id = ? AND cookie_hash = ? AND ticket_hash = ? AND decision = 'allow' AND used_at IS NULL AND expires_at > ? LIMIT 1)";
 
+// The guard of the code exchange: the connection of this business, not
+// revoked and never exchanged.
+const EXCHANGE_GUARD = "EXISTS (SELECT 1 FROM ai_connections WHERE id = ? AND client_id = ? AND revoked_at IS NULL AND exchanged_at IS NULL LIMIT 1)";
+
 export const MCP_STATEMENTS = Object.freeze({
     connectionFor: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.revoked_at, u.id AS ai_user_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
     // ---- the owner checks (read only)
@@ -42,7 +46,16 @@ export const MCP_STATEMENTS = Object.freeze({
     completeConnection: "INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, approver_person_id, approver_role, client_identity, redirect_uri, resource, code_challenge, approved_at, token_gen) SELECT r.id, r.id, r.client_id, r.approver_kind, r.approver_key, r.approver_person_id, r.approver_role, r.client_identity, r.redirect_uri, r.resource, r.code_challenge, r.approved_at, 0 FROM ai_auth_requests r WHERE r.id = ? AND r.client_id = ? AND r.cookie_hash = ? AND r.ticket_hash = ? AND r.decision = 'allow' AND r.used_at IS NULL AND r.expires_at > ? LIMIT 1",
     completeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND exchanged_at IS NULL AND " + REQUEST_GUARD,
     completeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status = 'pending' AND status <> 'ended' AND client_id = ? AND id <> ? AND " + REQUEST_GUARD,
-    completeUse: "UPDATE ai_auth_requests SET used_at = ? WHERE id = ? AND client_id = ? AND cookie_hash = ? AND ticket_hash = ? AND decision = 'allow' AND used_at IS NULL AND expires_at > ? RETURNING state"
+    completeUse: "UPDATE ai_auth_requests SET used_at = ? WHERE id = ? AND client_id = ? AND cookie_hash = ? AND ticket_hash = ? AND decision = 'allow' AND used_at IS NULL AND expires_at > ? RETURNING state",
+    // ---- one connection with its assistant row, its business and the access switch
+    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
+    // ---- the code exchange: one batch, the connection update LAST
+    exchangeActivate: "UPDATE ai_users SET status = 'active', updated_at = ? WHERE id = ? AND client_id = ? AND " + EXCHANGE_GUARD,
+    exchangeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND " + EXCHANGE_GUARD,
+    exchangeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status <> 'ended' AND client_id = ? AND id <> ? AND " + EXCHANGE_GUARD,
+    exchangeFinish: "UPDATE ai_connections SET exchanged_at = ?, token_gen = (SELECT COALESCE(MAX(token_gen), 0) + 1 FROM ai_connections WHERE client_id = ? LIMIT 1) WHERE id = ? AND client_id = ? AND revoked_at IS NULL AND exchanged_at IS NULL RETURNING token_gen",
+    // ---- the revoke: writes only when something changes
+    revokeOne: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND revoked_at IS NULL AND id = ? RETURNING exchanged_at"
 });
 
 const SWITCH_COLUMNS = Object.freeze({ leads: "leads_on", calendar: "calendar_on", projects: "projects_on", estimates: "estimates_on", prices: "prices_on", finances: "finances_on" });
@@ -180,6 +193,82 @@ export function mcpData(env, who, origin, limits) {
         return { ok: true, state: typeof last.rows[0].state === "string" ? last.rows[0].state : "" };
     }
 
+    // The connection of the credential, with its business bound. One
+    // statement. null when there is no such row for this business.
+    async function connectionRow() {
+        const rows = await read(MCP_STATEMENTS.connectionFull, [businessId, businessId, credential.connectionId, businessId]);
+        return rows.length === 1 ? rows[0] : null;
+    }
+
+    // The owner checks b to e for a connection row. Two statements. A failed
+    // read throws. { ok: false } is a CONFIRMED refusal.
+    async function ownerOf(row) {
+        if (!("off_since" in row) || !("approver_kind" in row) || !("approver_key" in row)) { throw new Error("mcpData: owner column missing"); }
+        if (!empty(row.off_since)) { return { ok: false }; }
+        const kind = row.approver_kind;
+        const key = row.approver_key;
+        if ((kind !== "login" && kind !== "google") || typeof key !== "string" || !key) { return { ok: false }; }
+        const who2 = kind === "login"
+            ? await read(MCP_STATEMENTS.approverLogin, [key, businessId, key, businessId])
+            : await read(MCP_STATEMENTS.approverGoogle, [businessId, key, businessId]);
+        const people = kind === "login"
+            ? await read(MCP_STATEMENTS.peopleOfLogin, [businessId, key])
+            : await read(MCP_STATEMENTS.peopleOfOwner, [businessId]);
+        return ownerVerdict(kind, [row], who2, people).ok ? { ok: true } : { ok: false };
+    }
+
+    function switchesOf(row) {
+        const switches = {};
+        Object.keys(SWITCH_COLUMNS).forEach(function (area) {
+            // On only when the value is exactly 1. A missing column is a failed read.
+            if (!(SWITCH_COLUMNS[area] in row)) { throw new Error("mcpData: switch column missing"); }
+            switches[area] = row[SWITCH_COLUMNS[area]] === 1;
+        });
+        return Object.freeze(switches);
+    }
+
+    // THE FULL CHECK of a call that carries an access or a refresh token. At
+    // most three statements. A failed read throws: UNAVAILABLE, nothing is
+    // revoked. { ok: false } refuses. { ok: false, revoke: true } is a
+    // CONFIRMED refusal of the owner checks: the caller revokes.
+    async function fullCheck() {
+        const row = await connectionRow();
+        if (!row) { return { ok: false }; }
+        if (!("revoked_at" in row) || !("exchanged_at" in row)) { throw new Error("mcpData: connection column missing"); }
+        if (!empty(row.revoked_at) || empty(row.exchanged_at)) { return { ok: false }; }
+        if (row.resource !== origin + "/mcp") { return { ok: false }; }
+        if (row.status !== "active") { return { ok: false }; }
+        // The second generation check. (The first one is in the counter object.)
+        if (mcpGenerationOk(credential, row) !== true) { return { ok: false }; }
+        const owner = await ownerOf(row);
+        if (!owner.ok) { return { ok: false, revoke: true }; }
+        return { ok: true, switches: switchesOf(row) };
+    }
+
+    // The code exchange: one batch of four. { ok: true, generation } only
+    // when the LAST statement, the connection update, changed exactly one row.
+    async function exchange(nowIso) {
+        const id = credential.connectionId;
+        const guard = [id, businessId];
+        const done = await batch([
+            [MCP_STATEMENTS.exchangeActivate, [nowIso, id, businessId].concat(guard)],
+            [MCP_STATEMENTS.exchangeRevokeOthers, [nowIso, "replaced", businessId, id].concat(guard)],
+            [MCP_STATEMENTS.exchangeEndOthers, [nowIso, businessId, id].concat(guard)],
+            [MCP_STATEMENTS.exchangeFinish, [nowIso, businessId, id, businessId]]
+        ]);
+        const last = done[done.length - 1];
+        if (last.rows.length !== 1 || typeof last.rows[0].token_gen !== "number") { return { ok: false }; }
+        return { ok: true, generation: last.rows[0].token_gen };
+    }
+
+    // THE REVOKE of one connection, in D1. It writes only when the connection
+    // is not yet revoked. exchanged: a row was revoked that had been
+    // exchanged (only then does the caller raise the generation in the object).
+    async function revokeConnection(connectionId, reason, nowIso) {
+        const done = await run(MCP_STATEMENTS.revokeOne, [nowIso, reason, businessId, connectionId], true);
+        return { changed: done.rows.length, exchanged: done.rows.some(function (r) { return !empty(r.exchanged_at); }) };
+    }
+
     // The connection check: the first statement of every call. Throws when
     // the read fails (a missing table or column included): the caller answers
     // UNAVAILABLE. Otherwise { ok: false } or { ok: true, switches }.
@@ -211,7 +300,10 @@ export function mcpData(env, who, origin, limits) {
         return { statements: tally.statements, rowsRead: tally.rowsRead, rowsWritten: tally.rowsWritten };
     }
 
-    return { connectionFor: connectionFor, ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest, finish: finish };
+    return {
+        connectionFor: connectionFor, ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
+        connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection, finish: finish
+    };
 }
 
 // The owner checks on rows already read. business: the rows of ownerBusiness

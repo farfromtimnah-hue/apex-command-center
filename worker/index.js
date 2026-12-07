@@ -937,7 +937,153 @@ async function mcpToken(request, env) {
     } catch (e) {
         return mcpJson(400, { error: "invalid_request" });
     }
-    return mcpJson(400, { error: form.getAll("grant_type").length === 1 ? "unsupported_grant_type" : "invalid_request" });
+    var grant = form.getAll("grant_type");
+    if (grant.length !== 1) { return mcpJson(400, { error: "invalid_request" }); }
+    if (grant[0] === "authorization_code") { return mcpTokenFromCode(env, gate.settings, form); }
+    if (grant[0] === "refresh_token") { return mcpTokenFromRefresh(env, gate.settings, form); }
+    return mcpJson(400, { error: "unsupported_grant_type" });
+}
+
+function mcpInvalidGrant() {
+    return mcpJson(400, { error: "invalid_grant" });
+}
+
+// THE REVOKE of one connection, the one way a connection ends. D1 FIRST.
+// THEN the generation is raised in the business object, inside its own try
+// and catch, and only when the revoked connection had been exchanged: a
+// connection that was never exchanged never had its generation in the object,
+// so revoking it must not move the object. noBump: the caller asks for no
+// raise at all. If the object fails the revoke has still happened: the check
+// in D1 refuses every later call.
+async function mcpRevokeOne(env, data, businessId, connectionId, reason, nowIso, noBump) {
+    var revoked = await data.revokeConnection(connectionId, reason, nowIso);
+    if (noBump === true || revoked.exchanged !== true) { return; }
+    try {
+        await mcpBudget(env, "mcpb:" + businessId, "mcpBumpGen", []);
+    } catch (e) {
+        console.error("mcp_bump " + (e && e.name));
+    }
+}
+
+// The answer of both grants.
+function mcpTokenAnswer(access, refresh) {
+    return mcpJson(200, { access_token: access, token_type: "Bearer", expires_in: MCP_LIMITS.accessSeconds, refresh_token: refresh, scope: "read" });
+}
+
+// grant_type authorization_code: the code becomes a live connection, once.
+async function mcpTokenFromCode(env, settings, form) {
+    var one = function(name) { var all = form.getAll(name); return all.length === 1 && all[0] !== "" ? all[0] : null; };
+    var clientId = one("client_id"), redirect = one("redirect_uri"), codeText = one("code"), verifier = one("code_verifier");
+    if (clientId === null || redirect === null || codeText === null || verifier === null) { return mcpJson(400, { error: "invalid_request" }); }
+    // 1. No database and no object.
+    if (clientId !== MCP_CLIENT_ID || redirect !== MCP_REDIRECT_URI || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) { return mcpInvalidGrant(); }
+    var mod = await mcpModule();
+    var now = Date.now();
+    var nowIso = new Date(now).toISOString();
+    var code = await mod.mcpVerify(codeText, settings.keys, "c", Math.floor(now / 1000));
+    if (!code || code.ok !== true) { return mcpInvalidGrant(); }
+    // 2. The counts: the business without a generation, then the global one.
+    if ((await mcpCountCall(env, code)) !== "ok") { return mcpBusy(); }
+    var business = "mcpb:" + code.businessId;
+    var data = mod.mcpData(env, code, settings.origin, { statements: MCP_LIMITS.statements.other, extra: MCP_LIMITS.statements.revokeExtra });
+    try {
+        // 3. The connection and the owner checks. Nothing is changed before
+        //    these pass, except the revoke of a replay or of a confirmed refusal.
+        var row = await data.connectionRow();
+        if (!row || (row.revoked_at !== null && row.revoked_at !== "")) { return mcpInvalidGrant(); }
+        if (row.exchanged_at !== null && row.exchanged_at !== "") {
+            await mcpRevokeOne(env, data, code.businessId, code.connectionId, "code_replay", nowIso, false);
+            return mcpInvalidGrant();
+        }
+        if (!(await data.ownerOf(row)).ok) {
+            await mcpRevokeOne(env, data, code.businessId, code.connectionId, "owner_check", nowIso, false);
+            return mcpInvalidGrant();
+        }
+        if (row.redirect_uri !== MCP_REDIRECT_URI || row.resource !== settings.origin + "/mcp") { return mcpInvalidGrant(); }
+        var challenge = mcpBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+        if (typeof row.code_challenge !== "string" || row.code_challenge !== challenge) { return mcpInvalidGrant(); }
+        // 4. The code works once. The guard is here, in the business object.
+        var used = await mcpBudget(env, business, "mcpUseOnce", ["code:" + (await sha256Hex(codeText)), MCP_LIMITS.codeSeconds, now]);
+        if (!used || used.ok !== true) {
+            if (used && used.why === "used") {
+                await mcpRevokeOne(env, data, code.businessId, code.connectionId, "code_replay", nowIso, false);
+                return mcpInvalidGrant();
+            }
+            throw new Error("mcp use refused without a reason");
+        }
+        // 5. One batch, the connection update last.
+        var done = await data.exchange(nowIso);
+        if (!done.ok) { return mcpInvalidGrant(); }
+        // 6. The tokens, then the family in the business object.
+        var fields = { businessId: code.businessId, connectionId: code.connectionId, generation: done.generation };
+        var refresh = await mod.mcpSign(Object.assign({ kind: "r", expiry: Math.floor(now / 1000) + MCP_LIMITS.refreshSeconds }, fields), settings.keys[0]);
+        var access = await mod.mcpSign(Object.assign({ kind: "a", expiry: Math.floor(now / 1000) + MCP_LIMITS.accessSeconds }, fields), settings.keys[0]);
+        var family = null;
+        try {
+            family = await mcpBudget(env, business, "mcpStartFamily", [done.generation, await sha256Hex(refresh), now]);
+        } catch (e) {
+            console.error("mcp_family " + (e && e.name));
+        }
+        if (!family || family.ok !== true || family.n !== done.generation) {
+            // No token is returned. The owner connects again.
+            await mcpRevokeOne(env, data, code.businessId, code.connectionId, "family_failed", nowIso, true);
+            return mcpUnavailable();
+        }
+        // 7.
+        return mcpTokenAnswer(access, refresh);
+    } finally {
+        data.finish();
+    }
+}
+
+// grant_type refresh_token: a new access token and a new refresh token. No
+// D1 row is written. KNOWN LIMIT: a client whose answer was lost and that
+// tries the old token again after justRotatedSeconds is treated as "old":
+// the connection is revoked and the owner connects again.
+async function mcpTokenFromRefresh(env, settings, form) {
+    var one = function(name) { var all = form.getAll(name); return all.length === 1 && all[0] !== "" ? all[0] : null; };
+    var clientId = one("client_id"), text = one("refresh_token");
+    if (clientId === null || text === null) { return mcpJson(400, { error: "invalid_request" }); }
+    // 1. No database and no object. An access token fails here by its kind.
+    if (clientId !== MCP_CLIENT_ID) { return mcpInvalidGrant(); }
+    var mod = await mcpModule();
+    var now = Date.now();
+    var old = await mod.mcpVerify(text, settings.keys, "r", Math.floor(now / 1000));
+    if (!old || old.ok !== true) { return mcpInvalidGrant(); }
+    // 2. The new refresh token is signed now, so its hash can be passed in step 4.
+    var fields = { businessId: old.businessId, connectionId: old.connectionId, generation: old.generation };
+    var refresh = await mod.mcpSign(Object.assign({ kind: "r", expiry: Math.floor(now / 1000) + MCP_LIMITS.refreshSeconds }, fields), settings.keys[0]);
+    // 3. The counts WITH the generation, then the full check.
+    var counted = await mcpCountCall(env, old);
+    if (counted === "gen") { return mcpInvalidGrant(); }
+    if (counted !== "ok") { return mcpBusy(); }
+    var nowIso = new Date(now).toISOString();
+    var data = mod.mcpData(env, old, settings.origin, { statements: MCP_LIMITS.statements.refresh, extra: MCP_LIMITS.statements.revokeExtra });
+    try {
+        var check = await data.fullCheck();
+        if (!check.ok) {
+            if (check.revoke === true) { await mcpRevokeOne(env, data, old.businessId, old.connectionId, "owner_check", nowIso, false); }
+            return mcpInvalidGrant();
+        }
+        // 4. The rotation, in the business object.
+        var rotated = await mcpBudget(env, "mcpb:" + old.businessId, "mcpRotate", [old.generation, await sha256Hex(text), await sha256Hex(refresh), now]);
+        if (rotated && rotated.ok === true) {
+            var access = await mod.mcpSign(Object.assign({ kind: "a", expiry: Math.floor(now / 1000) + MCP_LIMITS.accessSeconds }, fields), settings.keys[0]);
+            return mcpTokenAnswer(access, refresh);
+        }
+        if (rotated && rotated.why === "just_rotated") {
+            // The loser of two refreshes sent at once, or a lost answer. It never revokes.
+            return new Response("{\"error\":\"temporarily_unavailable\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "5" } });
+        }
+        if (rotated && rotated.why === "old") {
+            await mcpRevokeOne(env, data, old.businessId, old.connectionId, "refresh_reuse", nowIso, false);
+            return mcpInvalidGrant();
+        }
+        if (rotated && rotated.why === "gen") { return mcpInvalidGrant(); }
+        throw new Error("mcp rotate refused without a reason");
+    } finally {
+        data.finish();
+    }
 }
 
 // What the protocol handler may answer on /mcp: JSON, or a 202 with no body.

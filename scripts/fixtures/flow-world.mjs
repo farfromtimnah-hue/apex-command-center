@@ -36,6 +36,14 @@ export function loadWorker() {
     if (base === "guides") { return "var " + name + " = __json(" + JSON.stringify(rel) + ");"; }
     return "var " + name + " = {};";
   });
+  // The connector's protocol module is loaded with a dynamic import. Inside new
+  // Function a relative path leads nowhere, so it becomes the file's own address.
+  let mcpSeen = 0;
+  src = src.replace(/import\("\.\/mcp\/index\.mjs"\)/g, function () {
+    mcpSeen++;
+    return "import(" + JSON.stringify(new URL("worker/mcp/index.mjs", root).href) + ")";
+  });
+  if (mcpSeen !== 1) { throw new Error("loadWorker: expected exactly one import of ./mcp/index.mjs in worker/index.js, found " + mcpSeen); }
   src = src.replace(/^export class /gm, "class ").replace(/^export default \{/m, "var __default = {");
   const names = ["handleFetch", "contractFill", "contractCompose", "gmEasternToday", "sha256Hex", "contractFillPass", "wizLawyerHtml",
     "pushToUsers", "billingStripe", "stripeApi", "clientTermsContractProgressRows", "handleGetStripeCharges", "billingReadiness", "billingSettings", "billingSettingsReset", "ipRateKey", "signupSmsMonthlyCap", "signupStartedCleanup", "signupOwnerMatchScan", "billingSync", "billingSeatApply", "billingAlert", "billingFulfill", "billingStampSource", "billingCreateAccount", "billingProcessEvent", "affiliateCalc", "affiliateTerms", "appleVerifyJws", "appleMap", "appleBuildJwt", "appleDailyCompare", "handlePostAppleToken", "handlePostAppleTransaction", "handlePostAppleNotifications", "appleRetireStripe", "billingCheckoutCreate", "billingAccessTick", "billingOwnerCancelled", "billingMonthlyCents", "billingEventRetry", "billingSweep", "billingDailySync", "billingTick", "billingApplyAccess", "accessOffRefusal", "billingIssueToken", "PUBLIC_READ_HITS", "billingStopForDeletion", "billingCancelIntentSweep", "billingRead", "clientAccessSet", "clientAccessState", "signupNormalizePhone", "signupOwnerMatch", "thumbtackProcessEvent", "reminderTextDispatch", "reminderTextQueueTick", "reminderTextRepliesRetry", "docPdfMintToken"];

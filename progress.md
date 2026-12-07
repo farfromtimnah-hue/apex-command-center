@@ -4616,3 +4616,9 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
 - Apply by hand later: `migrations/meta_lead_ad_fields.sql` (five ADD COLUMN, Worker safe before or after). Needs the Facebook Login configuration to grant ads_read and the business to reconnect; without it leads still arrive with the names on the lead.
 - Tests: new `test-meta-lead-ad-fields.mjs`; `test-meta-lead-ads.mjs` lists extended and two card assertions moved to the new section. Test only sample: `scripts/fixtures/test-client-ad-lead-sample.sql` (not run by anything).
 - Report: ~/code-reports/apex-customer-card-ad-fields-REPORT.md
+
+## 2026-12-07 — Claude connector, run 1 of 3 (branch connector-build-1, NOT PUSHED, NOT DEPLOYED, NO MIGRATION APPLIED, NOT SAFE TO MERGE)
+- Checkpoint 1, the package proof: `@modelcontextprotocol/server` 2.4.0, `@modelcontextprotocol/core` 2.4.0 (arrives with it) and `zod` 4.6.7, exact versions, no install scripts. The protocol answers inside local workerd (`scripts/connector-workerd-proof.mjs`, a temporary config, never the repo's wrangler.toml). The validator is the package's cf-worker one: it compiles no code.
+- `worker/mcp/index.mjs` is loaded only by `await import("./mcp/index.mjs")` inside `mcpRoute`. `loadWorker` in `scripts/fixtures/flow-world.mjs` turns that path into the file's address and throws if it is not found exactly once.
+- `/mcp` is routed in `handleFetchRoutes` before the OPTIONS block. `mcpSettings` is first: MCP_ENABLED is not set, so the route answers 404. One temporary proof tool (`proof_echo`), removed in checkpoint 4.
+- Bundle (dry run): 2332.29 KiB gzip before, 2474.23 KiB after. `.github/workflows/tests.yml` now runs `npm ci --ignore-scripts` before the tests.

@@ -186,6 +186,69 @@ async function claudeBudgetGate(env, user, kind) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Apex connector for Claude (connector run 1 of 3)
+//
+// A business owner connects Claude (claude.ai) to their own business. The
+// assistant reaches Apex only through POST /mcp with a signed apxai_
+// credential. It is its own identity (an ai_users row): never a login, never a
+// person, never a staff session.
+// Everything of the connector in this file is in this one block. The protocol,
+// the credential, the tool list and the only database code are in worker/mcp/.
+// MCP_ENABLED is "0" in wrangler.toml: every connector route answers 404.
+// NOT SAFE TO SWITCH ON after run 1: the owner checks, sign in and the real
+// tools arrive in runs 2 and 3.
+// ---------------------------------------------------------------------------
+
+// Called first on every connector route. On only when all three hold:
+// MCP_ENABLED is exactly "1", MCP_PUBLIC_ORIGIN is an https origin with no
+// path, and MCP_TOKEN_KEY is a string of 32 characters or more.
+function mcpSettings(env) {
+    var off = { on: false, origin: "", keys: [] };
+    if (!env || env.MCP_ENABLED !== "1") { return off; }
+    var origin = env.MCP_PUBLIC_ORIGIN;
+    var key = env.MCP_TOKEN_KEY;
+    if (typeof origin !== "string" || typeof key !== "string" || key.length < 32) { return off; }
+    var parsed = null;
+    try { parsed = new URL(origin); } catch (e) { return off; }
+    if (parsed.protocol !== "https:" || parsed.origin !== origin) { return off; }
+    return { on: true, origin: origin, keys: [key] };
+}
+
+function mcpPlain(status, extraHeaders) {
+    var headers = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
+    if (extraHeaders) { Object.assign(headers, extraHeaders); }
+    return new Response("", { status: status, headers: headers });
+}
+
+// The answer for a failed read, a missing table, a failed counter or any
+// caught throw. Never a 5xx: the Worker's entry turns every 5xx into a phone
+// alert and a stored copy of the request.
+function mcpUnavailable() {
+    return new Response("{\"error\":\"unavailable\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
+}
+
+// POST /mcp. Checkpoint 1: only the settings stand in front of the handler.
+async function mcpRoute(request, env) {
+    try {
+        var settings = mcpSettings(env);
+        if (!settings.on) { return mcpPlain(404); }
+        var message = null;
+        try { message = await request.json(); } catch (eBody) { return mcpPlain(400); }
+        if (!message || typeof message !== "object" || Array.isArray(message)) { return mcpPlain(400); }
+        var mod = await import("./mcp/index.mjs");
+        var answer = await mod.mcpProtocol(message, {
+            origin: settings.origin, headers: request.headers,
+            onerror: function(e) { console.error("mcp_protocol " + (e && e.name)); }
+        });
+        if (!answer || !(answer.status < 500)) { return mcpUnavailable(); }
+        return answer;
+    } catch (e) {
+        console.error("mcp_route " + (e && e.name));
+        return mcpUnavailable();
+    }
+}
+
 // Unanswered Ask questions: true while this login is under its small daily
 // number of help_gaps rows. If the counter fails, no row is written.
 async function claudeBudgetMissAllowed(env, user) {
@@ -69230,6 +69293,10 @@ async function handleFetchRoutes(request, env, ctx) {
         var url    = new URL(request.url);
         var path   = url.pathname;
         var method = request.method;
+
+        // Apex connector for Claude: ahead of everything, the preflight
+        // included. Answers 404 while MCP_ENABLED is not "1".
+        if (path === "/mcp") { return mcpRoute(request, env); }
 
         if (method === "OPTIONS") {
             // Built per-request rather than from the static CORS_HEADERS: the

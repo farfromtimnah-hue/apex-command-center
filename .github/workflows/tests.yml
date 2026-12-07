@@ -17,4 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # The Worker loads the connector's protocol packages (worker/mcp/), so the
+      # tests need node_modules. No install script of any package is run.
+      - run: npm ci --ignore-scripts
       - run: node scripts/run-tests.mjs

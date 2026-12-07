@@ -188,6 +188,27 @@ for (const m2 of ["stop", "keep"]) {
   check("staff button, move open: the same record and invoice side, no password cutover", r.json.legacy_cutover === "pending_passkey" && w.d.one("SELECT source, state FROM consulting_moves").source === "staff" && w.d.one("SELECT side FROM invoices WHERE id = 'inv-owed'").side === "consulting", r.text);
 }
 
+// ---- only a new purchase of an offered plan converts (raised by the second opinion) ----
+const appleOffer = async (w) => {
+  const bil = (await w.refusal()).json.billing_token;
+  const s = await w.req("POST", "/api/billing/app/screen", { token: bil });
+  return { bil, token: s.json.plans[0].apple.app_account_token };
+};
+{
+  const w = await world(); await w.off();
+  const o = await appleOffer(w);
+  w.setting("move_plan_keys", '["construction_month"]');
+  await buy(w, o.bil, txn(o.token));
+  check("Apple: a plan the move does not offer converts nothing", w.client().plan === "consulting" && (await w.state()).source === "staff", JSON.stringify(w.client()));
+}
+{
+  const w = await world(); await w.off();
+  const o = await appleOffer(w);
+  const note = signJws({ notificationType: "DID_RENEW", notificationUUID: randomUUID(), version: "2.0", signedDate: Date.now() + 5, data: { environment: "Production", bundleId: BUNDLE, signedTransactionInfo: txn(o.token) } }, chain);
+  await w.W.handlePostAppleNotifications(new Request("https://apex-api.test/api/billing/apple-notifications", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "17.0.0.1" }, body: JSON.stringify({ signedPayload: note }) }), w.env, PIN);
+  check("Apple: a renewal of an older subscription converts nothing, staff are told", w.client().plan === "consulting" && w.alerts("consulting_paid_not_converted") === 1, JSON.stringify(w.client()));
+}
+
 // ---- the web screen ----
 {
   const src = readFileSync(new URL("../account-access.js", import.meta.url), "utf8");

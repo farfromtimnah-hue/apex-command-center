@@ -36632,7 +36632,8 @@ async function appleHandle(env, a) {
         if (m.status === "active") {
             var buyer = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
             if (buyer && buyer.plan !== "business_system") {
-                var converted = canWrite && await billingConvertConsulting(env, clientId, lm, Number(txn.purchaseDate), plan.plan_key);
+                // A renewal is not a new purchase made for this move.
+                var converted = canWrite && a.type !== "DID_RENEW" && await billingConvertConsulting(env, clientId, lm, Number(txn.purchaseDate), plan.plan_key);
                 if (!converted && !(await billingMovePending(env, clientId))) {
                     var again = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
                     if (again && again.plan !== "business_system") { await billingAlert(env, "consulting_paid_not_converted", Object.assign({ ref: "apple:" + String(txn.originalTransactionId || "") }, base)); }
@@ -36925,7 +36926,7 @@ async function billingConvertConsulting(env, clientId, lm, paidMs, planKey) {
     var c = await env.DB.prepare("SELECT plan, status, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
     if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return false; }
     var move = await billingMoveSettings(env, settings, lm);
-    if (!move || !billingMoveStatusAllows(move, c.status)) { return false; }
+    if (!move || !billingMoveStatusAllows(move, c.status) || move.keys.indexOf(planKey) === -1) { return false; }
     if (await env.DB.prepare("SELECT 1 AS x FROM billing_accounts WHERE client_id = ? AND override = 'lock'").bind(clientId).first()) { return false; }
     var now = new Date().toISOString();
     // A 'moved' record here is an old one (staff moved the business back): it starts over.

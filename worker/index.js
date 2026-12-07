@@ -1873,6 +1873,8 @@ async function deletionRequestFile(env, who, body, allowedKeys, request) {
     var stop = body.scope === "business" ? await billingStopForDeletion(request, env, who.clientId) : {};
     var out = { ok: true, received_date: dates.received_date, deletion_date: dates.deletion_date };
     if (stop && stop.note) { out.billing_note = stop.note; }
+    // Apple's billing cannot be stopped from here: the app says so and opens Apple's own screen.
+    if (body.scope === "business" && await appleActiveFor(env, who.clientId)) { out.apple_billing = true; }
     return jsonOk(out);
 }
 
@@ -17193,6 +17195,8 @@ function clientRequestAllowed(path, method, clientId) {
     if ((path === "/api/billing/cancel" || path === "/api/billing/portal" || path === "/api/billing/restart") && method === "POST") { return true; }
     // Apple S7: the owner's app asks for its purchase token and reports a purchase. Also in LOGIN_ROLE_DENY_OWNER_ONLY.
     if ((path === "/api/billing/apple/token" || path === "/api/billing/apple/transaction") && method === "POST") { return true; }
+    // The app's subscribe screens (owner only, also in LOGIN_ROLE_DENY_OWNER_ONLY).
+    if ((path === "/api/billing/app/screen" || path === "/api/billing/app/web-ticket" || path === "/api/billing/app/transaction") && method === "POST") { return true; }
     // F18/F49: this device can receive the owner's pushes (login:<username>).
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     if (path === "/api/portal/next-meeting" && method === "GET") { return true; }
@@ -17772,9 +17776,11 @@ function sellerRequestAllowed(path, method, clientId) {
 // What an ended session may do (billing S6): a few writes, and reads except the ones that write or call a paid
 // service (Stripe, Meta, Thumbtack, ABC Supply, the wizard's license and logo lookups). It still has to pass the
 // ordinary owner list afterwards.
+var BILLING_APP_PATHS = ["/api/billing/app/screen", "/api/billing/app/web-ticket", "/api/billing/app/transaction"];
 function endedRequestAllowed(path, method, clientId) {
     if (method === "POST" && (path === "/api/auth/client-logout" || path === "/api/me/adult-confirm" ||
-        path === "/api/me/deletion-request" || path === "/api/billing/restart")) { return true; }
+        path === "/api/me/deletion-request" || path === "/api/billing/restart" ||
+        path === "/api/billing/app/screen" || path === "/api/billing/app/web-ticket" || path === "/api/billing/app/transaction")) { return true; }
     if (path.indexOf("/api/me/passkeys") === 0) { return true; }
     if (method !== "GET" && method !== "HEAD") { return false; }
     var base = "/api/clients/" + clientId + "/";
@@ -20595,6 +20601,9 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     { m: "POST", abs: "/api/billing/restart" },
     { m: "POST", abs: "/api/billing/apple/token" },
     { m: "POST", abs: "/api/billing/apple/transaction" },
+    { m: "POST", abs: "/api/billing/app/screen" },
+    { m: "POST", abs: "/api/billing/app/web-ticket" },
+    { m: "POST", abs: "/api/billing/app/transaction" },
     // Deleting, archiving or editing the business record.
     { m: "DELETE", base: /^$/ },
     { m: "PUT", base: /^$/ },
@@ -36079,7 +36088,7 @@ function billingSandboxClients(settings) { return billingListSetting(settings &&
 async function billingActivePlans(env, livemode) {
     try {
         var rows = (await env.DB.prepare(
-            "SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE livemode = ? AND active = 1 ORDER BY plan_key"
+            "SELECT plan_key, trade, size, interval, stripe_price_id, apple_product_id, included_seats FROM billing_plans WHERE livemode = ? AND active = 1 ORDER BY plan_key"
         ).bind(livemode).all()).results || [];
         return rows.filter(function(r) {
             var n = Number(r.included_seats);
@@ -36214,13 +36223,16 @@ async function handleGetSignupStatus(request, env) {
 // database for a limit): 15 per IP per 10 minutes, and 8 per signup token (per
 // phone on recover). /status has its own, larger, allowance.
 async function signupRoute(request, env, path, method) {
+    if (path === "/api/signup/app-offer" && method === "POST") { return signupAppOffer(request, env); }
     if (path === "/api/signup/status" && method === "GET") {
         if (publicReadRateLimited(request, "signup-status", null, 60, 0)) { return signupTooMany(); }
         return handleGetSignupStatus(request, env);
     }
     var routes = {
         "/api/signup/start": signupStart, "/api/signup/verify": signupVerify, "/api/signup/checkout": signupCheckout,
-        "/api/signup/finish": signupFinish, "/api/signup/recover/start": signupRecoverStart, "/api/signup/recover/verify": signupRecoverVerify
+        "/api/signup/finish": signupFinish, "/api/signup/recover/start": signupRecoverStart, "/api/signup/recover/verify": signupRecoverVerify,
+        "/api/signup/apple/token": signupAppleToken, "/api/signup/apple/transaction": signupAppleTransaction,
+        "/api/signup/web-ticket": signupWebTicket
     };
     var fn = Object.prototype.hasOwnProperty.call(routes, path) ? routes[path] : null;
     if (!fn || method !== "POST") { return jsonErr("Not found", 404); }
@@ -36492,6 +36504,7 @@ async function appleHandle(env, a) {
     }
     var signedIso = appleIso(a.signedMs);
     if (!signedIso) { return { result: "bad_date" }; }
+    if (a.type === "SUBSCRIBED" || a.type === "DID_RENEW") { await appleCreateSignupAccount(env, clientId); }
     if (a.row.last_signed_date && signedIso < a.row.last_signed_date) { return { result: "stale" }; }
     var m = appleMap(a.type, a.subtype, txn, a.renewal);
     if (m.alert && (m.logOnly || !m.known)) { await billingAlert(env, m.alert, Object.assign({ ref: a.ref }, base)); }
@@ -36594,11 +36607,18 @@ async function handlePostAppleTransaction(request, env, pinned) {
     var body = await signupBody(request);
     var keys = body ? Object.keys(body) : [];
     if (!body || keys.length !== 1 || keys[0] !== "signed_transaction" || typeof body.signed_transaction !== "string") { return signupRefuse("invalid"); }
+    return appleTransactionApply(env, g.who.clientId, body.signed_transaction, pinned);
+}
+// The one path that accepts a purchase: Apple's signature, the app, and this business's own token must all agree.
+async function appleTransactionApply(env, clientId, signed, pinned) {
+    var settings = await appleSettings(env);
+    if (!settings.bundleId) { return signupRefuse("not_ready", 409); }
+    if (typeof signed !== "string") { return signupRefuse("invalid"); }
     var row = null;
-    try { row = await appleRowByClient(env, g.who.clientId); }
+    try { row = await appleRowByClient(env, clientId); }
     catch (e) { if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); } throw e; }
     if (!row) { return signupRefuse("no_token", 409); }
-    var v = await appleVerifyJws(body.signed_transaction, pinned);
+    var v = await appleVerifyJws(signed, pinned);
     if (!v.ok) { return signupRefuse("invalid"); }
     var txn = v.payload;
     if (txn.bundleId !== settings.bundleId || typeof txn.appAccountToken !== "string" || txn.appAccountToken.toLowerCase() !== String(row.app_account_token).toLowerCase() || typeof txn.signedDate !== "number") {
@@ -36730,6 +36750,338 @@ async function appleDailyCompare(env, tickAt) {
     }
     if (rows.length < 5) { next.done = true; }
     await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ?").bind(JSON.stringify(next), key).run();
+}
+
+// ===========================================================================
+// THE SUBSCRIBE SCREENS (iPhone app and the card page it opens in Safari).
+// The app never takes a card and never grants access: a card is paid on Stripe's page, an Apple purchase counts only
+// when this Worker has checked Apple's signature. Only the OWNER gets any of this.
+// ===========================================================================
+var BILLING_TICKET_MINUTES = 10;
+var BILLING_WEB_SESSION_MINUTES = 30;
+var BILLING_PRICE_CACHE = {};
+
+// The real recurring price, read from the Stripe price of the plan row. null when it cannot be read: never a guess.
+async function billingPlanPrice(env, lm, plan) {
+    var key = lm + "|" + plan.stripe_price_id;
+    var hit = BILLING_PRICE_CACHE[key];
+    if (hit && Date.now() - hit.at < 600000) { return hit.text; }
+    var price = null;
+    try { price = await billingStripe(env, lm, "GET", "/v1/prices/" + encodeURIComponent(plan.stripe_price_id)); }
+    catch (e) { console.log("billing: price not read: " + (e && e.message)); return null; }
+    var cents = price && price.unit_amount;
+    if (typeof cents !== "number" || !Number.isInteger(cents) || cents <= 0 || (price.currency && price.currency !== "usd")) { return null; }
+    var text = "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    BILLING_PRICE_CACHE[key] = { at: Date.now(), text: text };
+    return text;
+}
+
+// What this business should be offered. kind: 'subscribe' (new or ended), 'payment_problem' or 'none'.
+async function billingAppState(env, clientId) {
+    var none = function(why) { return { kind: "none", why: why }; };
+    var client = await env.DB.prepare("SELECT plan, name, language FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return none("no_business"); }
+    var access = await clientAccessState(env, clientId);
+    // A consulting business is never sold to here: what a payment would do to it is not decided.
+    if (client.plan !== "business_system") { return none(access.off ? "consulting_off" : "consulting"); }
+    if (access.off && access.source === "staff") { return none("staff_off"); }
+    var r = await billingRead(env, clientId);
+    if (!r || (r.acct.source !== "stripe" && r.acct.source !== "apple")) { return none("no_billing"); }
+    var a = r.acct, status = String(a.status || "");
+    if (a.override === "comp") { return none("comp"); }
+    var kind = "none";
+    if (status === "canceled" || status === "incomplete_expired") { kind = "subscribe"; }
+    else if (status === "past_due" || status === "unpaid" || status === "paused") { kind = "payment_problem"; }
+    return { kind: kind, why: kind === "none" ? "active" : null, billed_by: a.source, acct: a, stripe: r.stripe, client: client };
+}
+
+// The plan row and mode an offer is made with.
+async function billingAppPlan(env, st) {
+    var settings = await billingSettings(env);
+    var mode = billingMode(settings);
+    var lm = billingLivemode(mode);
+    var plans = mode ? await billingActivePlans(env, lm) : [];
+    var plan = plans.filter(function(p) { return st.acct && p.plan_key === st.acct.plan_key; })[0] || null;
+    var sameMode = !!st.acct && Number(st.acct.livemode) === lm;
+    return { settings: settings, mode: mode, lm: lm, plan: sameMode ? plan : null };
+}
+
+// Apple's side of an offer: the product of the plan and this business's purchase token. null when Apple is not set up.
+async function billingAppApple(env, clientId, plan) {
+    var apple = await appleSettings(env);
+    if (!apple.bundleId || !plan || !plan.apple_product_id) { return null; }
+    try {
+        await env.DB.prepare("INSERT OR IGNORE INTO billing_apple (client_id, app_account_token, updated_at) VALUES (?, ?, ?)")
+            .bind(clientId, crypto.randomUUID(), new Date().toISOString()).run();
+        var row = await appleRowByClient(env, clientId);
+        return row ? { product_id: plan.apple_product_id, app_account_token: row.app_account_token } : null;
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return null; }
+        throw e;
+    }
+}
+
+async function billingAppScreen(env, clientId) {
+    var st = await billingAppState(env, clientId);
+    if (st.kind === "none") { return { kind: "none", why: st.why }; }
+    var p = await billingAppPlan(env, st);
+    var style = p.settings.apple_screen_style === "two_equal_buttons" ? "two_equal_buttons" : "web_first_with_link";
+    var out = {
+        kind: st.kind, billed_by: st.billed_by, style: style, interval: p.plan ? p.plan.interval : "month",
+        terms_url: p.settings.terms_url || null, privacy_url: p.settings.privacy_url || null, card_price: null, can_card: false, apple: null
+    };
+    // One live source: an Apple payment problem is fixed with Apple only.
+    if (st.billed_by === "apple" && st.kind === "payment_problem") { return out; }
+    if (p.plan) {
+        if (st.kind === "payment_problem") { out.can_card = !!st.stripe; }
+        else {
+            out.card_price = await billingPlanPrice(env, p.lm, p.plan);
+            out.can_card = !!out.card_price && (!st.stripe || BILLING_STATUS_DEAD.indexOf(st.stripe.status) !== -1);
+        }
+        out.apple = await billingAppApple(env, clientId, p.plan);
+    }
+    return out;
+}
+
+// A new subscription for a business that already exists (restart, or coming back from the app). It uses a
+// billing_signups row of kind 'restart' bound to the same client id. agreement: what the person ticked.
+async function billingStartCheckout(env, clientId, lm, settings, plan, agreement) {
+    var client = await env.DB.prepare("SELECT id, name, language FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return { code: "not_ended", status: 409 }; }
+    var owner = await env.DB.prepare("SELECT id, phone_e164, display_name FROM login_people WHERE client_id = ? AND role = 'client' ORDER BY created_at LIMIT 1").bind(clientId).first();
+    var personId = owner ? owner.id : clientId;
+    var phone = owner && owner.phone_e164 ? owner.phone_e164 : "restart:" + clientId;
+    var nowIso = new Date().toISOString();
+    var latest = "SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1";
+    var row = await env.DB.prepare(latest).bind(clientId, lm).first();
+    if (row && (row.state === "paid" || row.state === "fulfilling")) { return { code: "in_progress", status: 409 }; }
+    if (!row) {
+        await env.DB.prepare(
+            "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, created_at, updated_at) " +
+            "VALUES (?, 'restart', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), clientId, personId, lm, plan.plan_key, client.name, owner ? owner.display_name : null, phone, client.language || "pt", nowIso, nowIso).run();
+    } else {
+        await env.DB.prepare("UPDATE billing_signups SET plan_key = ?, person_id = ?, phone_e164 = ?, updated_at = ? WHERE id = ?").bind(plan.plan_key, personId, phone, nowIso, row.id).run();
+    }
+    row = await env.DB.prepare(latest).bind(clientId, lm).first();
+    await env.DB.prepare("UPDATE billing_signups SET terms_version = ?, agreed_at = ?, agreed_ip = ?, agreed_device = ?, agreed_text = ? WHERE id = ?")
+        .bind(agreement.version || null, nowIso, agreement.ip, agreement.device, agreement.text, row.id).run();
+    return billingCheckoutCreate(env, row, lm, settings, plan, null, client.language, null);
+}
+
+// ---- Who is asking: the owner's session, or the 15 minute token a locked owner was given -------------
+async function billingAppWho(request, env, body) {
+    if (body && typeof body.token === "string") {
+        if (!/^bil_[a-f0-9]{64}$/.test(body.token)) { return { res: signupRefuse("invalid") }; }
+        if (publicReadRateLimited(request, "bapp", null, 30, 0)) { return { res: signupTooMany() }; }
+        var hash = await sha256Hex(body.token);
+        var row = null;
+        try { row = await env.DB.prepare("SELECT client_id FROM billing_tokens WHERE token_hash = ? AND expires_at > ?").bind(hash, new Date().toISOString()).first(); }
+        catch (e) { row = null; }
+        if (!row) { return { res: jsonErr("Unauthorized", 401) }; }
+        return { clientId: row.client_id };
+    }
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return { res: g.res }; }
+    return { clientId: g.who.clientId };
+}
+
+// ---- Routes: POST /api/billing/app/screen, /web-ticket, /transaction (owner) --------------------------
+async function handleBillingApp(request, env, name, pinned) {
+    var body = await signupBody(request);
+    if (!body) { return signupRefuse("invalid"); }
+    var who = await billingAppWho(request, env, body);
+    if (who.res) { return who.res; }
+    if (name === "screen") { return jsonOk(await billingAppScreen(env, who.clientId)); }
+    if (name === "transaction") { return appleTransactionApply(env, who.clientId, body.signed_transaction, pinned); }
+    if (publicReadRateLimited(request, "bticket", who.clientId, 30, 6)) { return signupTooMany(); }
+    var st = await billingAppState(env, who.clientId);
+    if (st.kind === "none" || (st.billed_by === "apple" && st.kind === "payment_problem")) { return signupRefuse("not_available", 409); }
+    return billingTicketIssue(env, who.clientId, null, body.language);
+}
+
+async function billingTicketIssue(env, clientId, signupId, language) {
+    var ticket = passkeyNewToken();
+    var lang = language === "en" ? "en" : "pt";
+    try {
+        await env.DB.prepare("INSERT INTO billing_web_tickets (ticket_hash, client_id, signup_id, language, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(await sha256Hex(ticket), clientId, signupId, lang, new Date(Date.now() + BILLING_TICKET_MINUTES * 60000).toISOString(), new Date().toISOString()).run();
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); }
+        throw e;
+    }
+    // After the #, so the ticket is never sent to the web server or written in its logs.
+    return jsonOk({ url: DEFAULT_ORIGIN + "/subscribe.html?lang=" + lang + "#t=" + ticket });
+}
+
+// What the card page shows before the pay button, for one ticket.
+async function billingWebOffer(env, t) {
+    if (t.signup_id) {
+        var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(t.signup_id).first();
+        if (!row || ["verified", "checkout", "expired"].indexOf(row.state) === -1) { return { refuse: "session_unknown" }; }
+        var gate = await signupGate(env, row.phone_e164);
+        if (!gate.ok) { return { refuse: "not_open" }; }
+        var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
+        if (!plan) { return { refuse: "plan_unknown" }; }
+        return { kind: "subscribe", row: row, plan: plan, settings: gate.readiness.settings, lm: gate.readiness.livemode, business_name: row.business_name };
+    }
+    var st = await billingAppState(env, t.client_id);
+    if (st.kind === "none" || st.billed_by === "apple" && st.kind === "payment_problem") { return { refuse: "not_available" }; }
+    var p = await billingAppPlan(env, st);
+    if (!p.plan) { return { refuse: "plan_unavailable" }; }
+    return { kind: st.kind, stripe: st.stripe, plan: p.plan, settings: p.settings, lm: p.lm, business_name: st.client.name };
+}
+
+// ---- Routes: POST /api/billing/web/redeem, /api/billing/web/checkout (public; the ticket is the key) ---
+async function billingWebRoute(request, env, path, method) {
+    var name = path.slice("/api/billing/web/".length);
+    if ((name !== "redeem" && name !== "checkout") || method !== "POST") { return jsonErr("Not found", 404); }
+    if (publicReadRateLimited(request, "bweb", null, 20, 0)) { return signupTooMany(); }
+    var body = await signupBody(request);
+    var secret = body && (name === "redeem" ? body.ticket : body.session);
+    if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{20,200}$/.test(secret)) { return signupRefuse("invalid"); }
+    var hash = await sha256Hex(secret);
+    var now = new Date().toISOString();
+    var t, session = null;
+    try {
+        if (name === "redeem") {
+            session = passkeyNewToken();
+            var sessionHash = await sha256Hex(session);
+            // One statement decides who gets the ticket.
+            var claim = await env.DB.prepare("UPDATE billing_web_tickets SET used_at = ?, session_hash = ?, session_expires_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?")
+                .bind(now, sessionHash, new Date(Date.now() + BILLING_WEB_SESSION_MINUTES * 60000).toISOString(), hash, now).run();
+            if (!claim || !claim.meta || claim.meta.changes !== 1) { return signupRefuse("ticket_used", 401); }
+            t = await env.DB.prepare("SELECT * FROM billing_web_tickets WHERE ticket_hash = ?").bind(hash).first();
+        } else {
+            t = await env.DB.prepare("SELECT * FROM billing_web_tickets WHERE session_hash = ? AND session_expires_at > ?").bind(hash, now).first();
+        }
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); }
+        throw e;
+    }
+    if (!t) { return signupRefuse("ticket_used", 401); }
+    var offer = await billingWebOffer(env, t);
+    if (offer.refuse) { return signupRefuse(offer.refuse, 409); }
+    var s = offer.settings;
+    if (name === "redeem") {
+        var lang = t.language === "en" ? "en" : "pt";
+        return jsonOk({
+            session: session, kind: offer.kind, language: lang, business_name: offer.business_name || null, interval: offer.plan.interval,
+            price: await billingPlanPrice(env, offer.lm, offer.plan), terms_version: s.terms_version || null,
+            agreement_text: (lang === "pt" ? s.agreement_text_pt : s.agreement_text_en) || null,
+            terms_url: s.terms_url || null, privacy_url: s.privacy_url || null,
+            refund_rule: (lang === "pt" ? s.refund_rule_pt : s.refund_rule_en) || null,
+            renewal_label: billingRenewalSentence(offer.plan.interval, lang), adult_label: billingAdultSentence(lang)
+        });
+    }
+    // Paying an invoice that is already owed: Stripe's own invoice page.
+    if (offer.kind === "payment_problem") {
+        var list = null;
+        try { list = await billingStripe(env, offer.lm, "GET", "/v1/invoices", { subscription: offer.stripe.stripe_subscription_id, status: "open", limit: 1 }); }
+        catch (e2) { console.log("billing invoice lookup failed: " + (e2 && e2.message)); return signupRefuse("unavailable", 409); }
+        var inv = list && list.data && list.data[0];
+        if (!inv) { return signupRefuse("no_invoice", 409); }
+        if (typeof inv.hosted_invoice_url !== "string" || inv.hosted_invoice_url.indexOf("https://") !== 0) { return signupRefuse("unavailable", 409); }
+        return jsonOk({ url: inv.hosted_invoice_url });
+    }
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
+    var out;
+    try {
+        if (offer.row) {
+            var match = await signupOwnerMatch(env, offer.row.phone_e164, { clientId: offer.row.client_id, personId: offer.row.person_id, noCache: true });
+            if (match) { await signupMatchAlert(env, match, offer.row); }
+            if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
+            out = await billingCheckoutCreate(env, offer.row, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, offer.row.language), offer.row.language, offer.row.affiliate_ref);
+        } else {
+            if (offer.stripe && BILLING_STATUS_DEAD.indexOf(offer.stripe.status) === -1) { return signupRefuse("has_subscription", 409); }
+            out = await billingStartCheckout(env, t.client_id, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, t.language));
+        }
+    } catch (e3) { console.log("web checkout failed: " + (e3 && e3.message)); return signupCouldNotSave("checkout_failed"); }
+    if (out.url) { return jsonOk({ url: out.url }); }
+    if (out.paid) { return signupRefuse("in_progress", 409); }
+    if (out.saveFailed) { return signupCouldNotSave(out.code); }
+    return signupRefuse(out.code, out.status || 400);
+}
+
+async function signupWebTicket(request, env, body) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || ["verified", "checkout", "expired"].indexOf(row.state) === -1 || !row.phone_verified_at) { return signupRefuse("phone_unverified"); }
+    var o = await signupAppleOffer(env, row);
+    if (o.refuse) { return o.refuse; }
+    return billingTicketIssue(env, row.client_id, row.id, row.language);
+}
+
+// The offer screen of a new account in the app: the card price and Apple's product for the plan picked.
+async function signupAppOffer(request, env) {
+    if (publicReadRateLimited(request, "signup", null, 15, 0)) { return signupTooMany(); }
+    var body = await signupBody(request);
+    var row = body ? await signupRowByToken(env, body.token) : null;
+    if (!row || !row.phone_verified_at) { return signupRefuse("phone_unverified"); }
+    var o = await signupAppleOffer(env, row);
+    if (o.refuse) { return o.refuse; }
+    var apple = await appleSettings(env);
+    var s = o.settings;
+    return jsonOk({
+        kind: "subscribe", billed_by: null, interval: o.plan.interval, can_card: true,
+        style: s.apple_screen_style === "two_equal_buttons" ? "two_equal_buttons" : "web_first_with_link",
+        card_price: await billingPlanPrice(env, o.lm, o.plan), terms_url: s.terms_url, privacy_url: s.privacy_url, terms_version: s.terms_version,
+        apple: apple.bundleId && o.plan.apple_product_id ? { product_id: o.plan.apple_product_id } : null,
+        renewal_label: billingRenewalSentence(o.plan.interval, row.language), adult_label: billingAdultSentence(row.language)
+    });
+}
+
+// ---- New account inside the app: Apple instead of the card -------------------------------------------
+// The same phone first sign up. No account exists until Apple's signed purchase is checked: the purchase token is
+// kept under the client id the sign up row already holds.
+async function signupAppleOffer(env, row) {
+    var gate = await signupGate(env, row.phone_e164);
+    if (!gate.ok) { return { refuse: signupRefuse("not_open") }; }
+    var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
+    if (!plan) { return { refuse: signupRefuse("plan_unknown") }; }
+    return { plan: plan, settings: gate.readiness.settings, lm: gate.readiness.livemode };
+}
+async function signupAppleToken(request, env, body) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || ["verified", "checkout", "expired"].indexOf(row.state) === -1 || !row.phone_verified_at) { return signupRefuse("phone_unverified"); }
+    var o = await signupAppleOffer(env, row);
+    if (o.refuse) { return o.refuse; }
+    if (typeof body.terms_version !== "string" || body.terms_version !== o.settings.terms_version) { return signupRefuse("terms_changed"); }
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
+    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
+    if (match) { await signupMatchAlert(env, match, row); }
+    if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
+    var apple = await billingAppApple(env, row.client_id, o.plan);
+    if (!apple) { return signupRefuse("not_ready", 409); }
+    var a = billingAgreement(request, o.settings, o.plan, row.language);
+    await env.DB.prepare("UPDATE billing_signups SET terms_version = ?, agreed_at = ?, agreed_ip = ?, agreed_device = ?, agreed_text = ?, updated_at = ? WHERE id = ?")
+        .bind(a.version, new Date().toISOString(), a.ip, a.device, a.text, new Date().toISOString(), row.id).run();
+    return jsonOk(apple);
+}
+async function signupAppleTransaction(request, env, body, pinned) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || ["verified", "checkout", "expired", "done"].indexOf(row.state) === -1) { return signupRefuse("session_unknown"); }
+    var res = await appleTransactionApply(env, row.client_id, body.signed_transaction, pinned);
+    if (res.status !== 200) { return res; }
+    var now = await env.DB.prepare("SELECT state FROM billing_signups WHERE id = ?").bind(row.id).first();
+    if (!now || now.state !== "done") { return signupRefuse("in_progress", 409); }
+    return signupIssueInvite(env, row.person_id);
+}
+// A verified Apple subscription for a sign up whose account does not exist yet: make the account first.
+// billingCreateAccount can run twice safely (the app and Apple's notice may arrive together).
+async function appleCreateSignupAccount(env, clientId) {
+    if (await env.DB.prepare("SELECT 1 AS x FROM clients WHERE id = ?").bind(clientId).first()) { return true; }
+    var row = await env.DB.prepare(
+        "SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'signup' AND agreed_at IS NOT NULL AND state IN ('verified', 'checkout', 'expired', 'done') ORDER BY created_at DESC LIMIT 1"
+    ).bind(clientId).first();
+    if (!row) { return false; }
+    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true, readAll: true });
+    if (match && match.kind === "account") {
+        await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: "apple:" + row.id, name: row.business_name });
+        return false;
+    }
+    await billingCreateAccount(env, row);
+    await env.DB.prepare("UPDATE billing_signups SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
+    return true;
 }
 
 // ---- Route: GET /api/billing/admin/readiness (staff) -----------------------
@@ -37657,8 +38009,10 @@ async function signupAllowedOrigin(env) {
     return DEFAULT_ORIGIN;
 }
 // withCorsOrigin is NOT used for these paths: it would put the app's own origin back.
-async function signupCorsResponse(response, env) {
-    var origin = await signupAllowedOrigin(env);
+async function signupCorsResponse(response, env, request) {
+    // The iPhone app signs people up through these routes too.
+    var from = request ? request.headers.get("Origin") : "";
+    var origin = from === "capacitor://localhost" ? from : await signupAllowedOrigin(env);
     var headers = new Headers(response.headers);
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
@@ -38641,8 +38995,13 @@ async function handleGetBillingStatus(request, env) {
     var r = await billingRead(env, g.who.clientId);
     if (!r) { return jsonOk({ has_billing: false }); }
     var a = r.acct;
+    var price = null;
+    if (g.user.access_ended === true && a.source === "stripe" && a.plan_key) {
+        var pr = (await billingActivePlans(env, a.livemode ? 1 : 0)).filter(function(x) { return x.plan_key === a.plan_key; })[0];
+        if (pr) { price = await billingPlanPrice(env, a.livemode ? 1 : 0, pr); }
+    }
     return jsonOk({
-        has_billing: true, source: a.source || null, plan_key: a.plan_key || null,
+        has_billing: true, price: price, source: a.source || null, plan_key: a.plan_key || null,
         trade: r.plan ? r.plan.trade : null, interval: r.plan ? r.plan.interval : null,
         status: a.status || null, period_end: a.current_period_end || null, cancel_at: a.cancel_at || null,
         ended_at: a.ended_at || null, records_erase_after: a.records_erase_after || null, pictures_erase_after: a.pictures_erase_after || null,
@@ -39068,7 +39427,8 @@ async function handlePostBillingRestart(request, env) {
     var g = await billingOwnerGate(request, env);
     if (g.res) { return g.res; }
     var clientId = g.who.clientId;
-    if (!(await billingEmptyBody(request))) { return signupRefuse("invalid"); }
+    var body = await signupBody(request);
+    if (!body || Object.keys(body).some(function(k) { return k !== "renewal_consent" && k !== "adult_business"; })) { return signupRefuse("invalid"); }
     if (publicReadRateLimited(request, "brestart", clientId, 30, 6)) { return signupTooMany(); }
     var state = await clientAccessState(env, clientId);
     var r = await billingRead(env, clientId);
@@ -39079,26 +39439,12 @@ async function handlePostBillingRestart(request, env) {
     if (!mode || Number(r.acct.livemode) !== lm) { return signupRefuse("not_open", 409); }
     var plan = (await billingActivePlans(env, lm)).filter(function(p) { return p.plan_key === r.acct.plan_key; })[0];
     if (!plan) { return signupRefuse("plan_unavailable", 409); }
-    var client = await env.DB.prepare("SELECT id, name, language FROM clients WHERE id = ?").bind(clientId).first();
-    if (!client) { return signupRefuse("not_ended", 409); }
-    var owner = await env.DB.prepare("SELECT id, phone_e164, display_name FROM login_people WHERE client_id = ? AND role = 'client' ORDER BY created_at LIMIT 1").bind(clientId).first();
-    var personId = owner ? owner.id : clientId;
-    var phone = owner && owner.phone_e164 ? owner.phone_e164 : "restart:" + clientId;
-    var nowIso = new Date().toISOString();
-    var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
-    if (row && (row.state === "paid" || row.state === "fulfilling")) { return signupRefuse("in_progress", 409); }
-    if (!row) {
-        await env.DB.prepare(
-            "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, created_at, updated_at) " +
-            "VALUES (?, 'restart', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)"
-        ).bind(crypto.randomUUID(), clientId, personId, lm, r.acct.plan_key, client.name, owner ? owner.display_name : null, phone, client.language || "pt", nowIso, nowIso).run();
-    } else {
-        await env.DB.prepare("UPDATE billing_signups SET plan_key = ?, person_id = ?, phone_e164 = ?, updated_at = ? WHERE id = ?").bind(r.acct.plan_key, personId, phone, nowIso, row.id).run();
-    }
-    row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
     var out;
-    try { out = await billingCheckoutCreate(env, row, lm, settings, plan, null, client.language, null); }
-    catch (e) { console.log("restart checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
+    try {
+        var client = await env.DB.prepare("SELECT language FROM clients WHERE id = ?").bind(clientId).first();
+        out = await billingStartCheckout(env, clientId, lm, settings, plan, billingAgreement(request, settings, plan, client && client.language));
+    } catch (e) { console.log("restart checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
     if (out.url) { return jsonOk({ url: out.url }); }
     if (out.paid) { return signupRefuse("in_progress", 409); }
     if (out.saveFailed) { return signupCouldNotSave(out.code); }
@@ -69160,7 +69506,7 @@ export default {
                 });
                 if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(mainReport); } else { await mainReport; }
             }
-            if (signupPath) { return await signupCorsResponse(response, env); }
+            if (signupPath) { return await signupCorsResponse(response, env, request); }
             return withCorsOrigin(publicDocHeaders(response, request), request);
         } catch (err) {
             // A rejected credential answers 401, never 500. Classified on the
@@ -69168,7 +69514,7 @@ export default {
             // certs-endpoint failure still surfaces as the 500 it is instead of
             // being mistaken for a bad token and hidden from monitoring.
             if (isAuthError(err)) {
-                return signupPath ? await signupCorsResponse(authFailureResponse(err), env) : withCorsOrigin(authFailureResponse(err), request);
+                return signupPath ? await signupCorsResponse(authFailureResponse(err), env, request) : withCorsOrigin(authFailureResponse(err), request);
             }
             console.log("Unhandled error: " + (err && err.stack ? err.stack : err));
             // Server error alerts, call site (c): a thrown error that is NOT
@@ -69178,7 +69524,7 @@ export default {
                 var errReport = apexReportServerError(env, ctx, request.method, errPath, 500, err && err.message, apexEvidenceExtra(request, null, err));
                 if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(errReport); }
             } catch (e) { /* malformed request.url etc -- never let reporting break the error response */ }
-            return signupPath ? await signupCorsResponse(jsonErr("Internal error", 500), env) : withCorsOrigin(jsonErr("Internal error", 500), request);
+            return signupPath ? await signupCorsResponse(jsonErr("Internal error", 500), env, request) : withCorsOrigin(jsonErr("Internal error", 500), request);
         }
     },
 
@@ -69327,6 +69673,11 @@ async function handleFetchRoutes(request, env, ctx) {
         // Billing S5: the locked screen's own routes. Public, the token in the body is the key.
         if (path.indexOf("/api/billing/locked/") === 0) { return billingLockedRoute(request, env, path, method); }
         // Apple S7: the App Store notices. Public: the signature is the key, checked inside.
+        if (path.indexOf("/api/billing/web/") === 0) { return billingWebRoute(request, env, path, method); }
+        // A locked owner has no session, only the billing token: these are answered before the session gate.
+        if (BILLING_APP_PATHS.indexOf(path) !== -1 && method === "POST" && !request.headers.get("Authorization")) {
+            return handleBillingApp(request, env, path.slice("/api/billing/app/".length));
+        }
         if (path === "/api/billing/apple-notifications") { return method === "POST" ? handlePostAppleNotifications(request, env) : jsonErr("Not found", 404); }
 
         // Passkey login build: every passkey route, dark (404) unless
@@ -69646,6 +69997,7 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/billing/restart"            && method === "POST") { return handlePostBillingRestart(request, env); }
         if (path === "/api/billing/apple/token"        && method === "POST") { return handlePostAppleToken(request, env); }
         if (path === "/api/billing/apple/transaction"  && method === "POST") { return handlePostAppleTransaction(request, env); }
+        if (BILLING_APP_PATHS.indexOf(path) !== -1     && method === "POST") { return handleBillingApp(request, env, path.slice("/api/billing/app/".length)); }
         var accessSwitchMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/access-switch$/);
         if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
         var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);

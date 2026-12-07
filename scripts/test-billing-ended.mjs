@@ -147,18 +147,20 @@ function stripeFor(w) {
   check("restart: no sign in is 401", (await w.req("POST", "/api/billing/restart", {})).status === 401);
   for (const who of ["partner1", "money1", "staff1", "seller-sam", "dev", "rafa", "alice", "support"]) { check("restart: " + who + " is 403", (await w.go("POST", "/api/billing/restart", {}, who)).status === 403); }
   check("restart: a body with anything in it is 400", (await w.go("POST", "/api/billing/restart", { plan_key: "x" }, "owner1")).status === 400 && w.sessionsMade() === 0);
-  const r = await w.go("POST", "/api/billing/restart", {}, "owner1");
+  const unticked = await w.go("POST", "/api/billing/restart", {}, "owner1");
+  check("restart: without the renewal consent and the 18 or over tick it is refused with no checkout", unticked.status === 400 && unticked.json.code === "consent_required" && w.sessionsMade() === 0, unticked.text);
+  const r = await w.go("POST", "/api/billing/restart", { renewal_consent: true, adult_business: true }, "owner1");
   const s = Object.values(w.sessions)[0];
   check("restart: a Checkout session is made for the plan on the billing account", r.status === 200 && /^https:\/\//.test(r.json.url || "") && s && s.price === "price_clean_m", r.text);
   const row = w.d.one("SELECT * FROM billing_signups WHERE kind = 'restart'");
   check("restart: a billing_signups row of kind restart is bound to the same client id and the owner person", row && row.client_id === w.CID && row.person_id === "p-owner" && row.plan_key === "cleaning_month" && s.client_reference_id === row.id, JSON.stringify(row));
   let limited = null;
-  for (let i = 0; i < 12 && !limited; i++) { const x = await w.go("POST", "/api/billing/restart", {}, "owner1"); if (x.status === 429) { limited = x; } }
+  for (let i = 0; i < 12 && !limited; i++) { const x = await w.go("POST", "/api/billing/restart", { renewal_consent: true, adult_business: true }, "owner1"); if (x.status === 429) { limited = x; } }
   check("restart: too many presses is 429", !!limited);
 }
 {
   const n = await world(); n.acct({ status: "active", reason: null }); await n.apply(); stripeFor(n);
-  const r = await n.go("POST", "/api/billing/restart", {}, "owner1");
+  const r = await n.go("POST", "/api/billing/restart", { renewal_consent: true, adult_business: true }, "owner1");
   check("restart: a business that is not ended is 409 (not_ended)", r.status === 409 && r.json.code === "not_ended" && n.sessionsMade() === 0, r.text);
   const p = await world(); p.acct({ reason: "payment_failed" }); await p.apply(); stripeFor(p);
   const pr = await p.go("POST", "/api/billing/restart", {}, "owner1");
@@ -167,14 +169,14 @@ function stripeFor(w) {
   const ar = await a.go("POST", "/api/billing/restart", {}, "owner1");
   check("restart: a plan that is not on sale is 409 (plan_unavailable)", ar.status === 409 && ar.json.code === "plan_unavailable", ar.text);
   const f = await world(); f.acct(); await f.apply(); stripeFor(f); f.stripeFail.create = true;
-  const fr = await f.go("POST", "/api/billing/restart", {}, "owner1");
+  const fr = await f.go("POST", "/api/billing/restart", { renewal_consent: true, adult_business: true }, "owner1");
   check("restart: a Stripe failure is a plain refusal, never a 5xx", fr.status === 400 && fr.status < 500 && fr.json.code === "checkout_failed", fr.status + " " + fr.text);
 }
 {
   // The whole walk: ended, restart, pay, fulfil by the webhook, back on, dates cleared, nothing created.
   const w = await world(); w.acct(); await w.apply(); stripeFor(w);
   const clientsBefore = w.d.one("SELECT COUNT(*) n FROM clients").n, peopleBefore = w.d.one("SELECT COUNT(*) n FROM login_people").n, metaBefore = w.d.one("SELECT COUNT(*) n FROM login_business_meta").n;
-  const r = await w.go("POST", "/api/billing/restart", {}, "owner1");
+  const r = await w.go("POST", "/api/billing/restart", { renewal_consent: true, adult_business: true }, "owner1");
   const sid = Object.keys(w.sessions)[0];
   const subId = w.pay(sid);
   w.subs[subId].metadata = { signup_id: w.sessions[sid].client_reference_id, client_id: w.CID };

@@ -1,0 +1,245 @@
+// T3. Apex connector for Claude: the call counter. The real ClaudeBudget class
+// (cut from worker/index.js) runs behind a fake Durable Object namespace that
+// records every call. Requests go through the real router (handleFetch).
+// No network, no production data.
+//
+//   node scripts/test-connector-count.mjs
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { varSrc } from "./fixtures/d1-shim.mjs";
+import { ORIGIN, clock, today, credential, makeWorld, makeNamespace, plant, connectorBlock, mcpFile, stripComments, workerSrc, makeChecker } from "./fixtures/connector-world.mjs";
+
+const T = makeChecker();
+const ok = T.ok;
+const CHALLENGE = 'Bearer resource_metadata="' + ORIGIN + '/.well-known/oauth-protected-resource/mcp"';
+const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
+const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy"}' && r.headers.get("Retry-After") === "600" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
+const BIZ = (id) => "mcpb:" + id;
+const GLOBAL = () => "mcpg:" + today();
+const countOf = (w, name, kind) => { const r = w.ns.rows(name).filter((x) => x.kind === kind)[0]; return r ? r.n : 0; };
+const setRow = (w, name, kind, n) => w.ns.state(name).db.prepare("INSERT INTO mcp_counts (kind, n) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n").run(kind, n);
+async function world(o) {
+  const w = makeWorld(o);
+  plant(w.d);
+  plant(w.d, { biz: "biz_2", conn: "aic_2", user: "aiu_2" });
+  await w.ns.direct(BIZ("biz_1")).mcpSetGen(0);
+  await w.ns.direct(BIZ("biz_2")).mcpSetGen(0);
+  return w;
+}
+const tok1 = await credential();
+const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
+
+// ---- the order, the names and the numbers
+{
+  const w = await world();
+  const r = await w.send({ body: PING, token: tok1 });
+  ok(r.status === 200, "a good credential of the stored generation passes the count", r);
+  ok(w.ns.calls.length === 2 && w.ns.calls[0].name === BIZ("biz_1") && w.ns.calls[1].name === GLOBAL(), "the per business object is asked first, then the global object", w.ns.calls.map((c) => c.name));
+  ok(w.ns.calls.every((c) => c.method === "mcpCount"), "both calls are mcpCount, never check");
+  ok(JSON.stringify(w.ns.calls[0].args) === JSON.stringify(["mcp_calls:" + today(), 300, 0]), "the business count is kind mcp_calls:day, limit 300, with the generation of the credential", w.ns.calls[0].args);
+  ok(w.ns.calls[1].args[0] === "mcp_calls" && w.ns.calls[1].args[1] === 1500 && w.ns.calls[1].args[2] === undefined, "the global count is kind mcp_calls, limit 1500, with no generation", w.ns.calls[1].args);
+  ok(countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 1 && countOf(w, GLOBAL(), "mcp_calls") === 1, "each object counted one call");
+  ok(w.ns.state(BIZ("biz_1")).alarm === null, "the business object sets no delete alarm");
+  ok(w.ns.state(GLOBAL()).alarm === clock.now + 2 * 86400000, "the global object of the day sets the two day delete alarm");
+  ok(w.ns.names().every((n) => n.indexOf("g:") !== 0 && n.indexOf("u:") !== 0), "no object of the Claude API cap was touched", w.ns.names());
+}
+
+// ---- every authenticated POST is one call, whatever its method
+{
+  const w = await world();
+  const bodies = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    PING,
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_price_list", arguments: {} } }
+  ];
+  for (const b of bodies) { await w.send({ body: b, token: tok1 }); }
+  ok(countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 5 && countOf(w, GLOBAL(), "mcp_calls") === 5, "initialize, the notification, ping, tools/list and tools/call each count as one call",
+    [countOf(w, BIZ("biz_1"), "mcp_calls:" + today()), countOf(w, GLOBAL(), "mcp_calls")]);
+}
+
+// ---- the generation: wrong and missing
+{
+  const w = await world();
+  const newer = await credential({ generation: 1 });
+  let r = await w.send({ body: PING, token: newer });
+  ok(r.status === 401 && r.headers.get("WWW-Authenticate") === CHALLENGE && r.text === "", "a credential of another generation than the stored one: 401 with the header", r);
+  ok(w.d.statements.length === 0, "a wrong generation runs zero statements", w.d.statements);
+  ok(w.ns.calls.length === 1 && w.ns.calls[0].name === BIZ("biz_1") && countOf(w, GLOBAL(), "mcp_calls") === 0, "a wrong generation leaves the global count unchanged and asks the global object nothing");
+  ok(countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 0, "a wrong generation adds nothing to the business count");
+  // not remembered: raise the stored generation and the same credential works at once
+  await w.ns.direct(BIZ("biz_1")).mcpSetGen(1);
+  r = await w.send({ body: PING, token: newer });
+  ok(r.status === 200, "a generation refusal is not remembered: after mcpSetGen the same credential works at once", r);
+  r = await w.send({ body: PING, token: tok1 });
+  ok(r.status === 401 && w.d.statements.length === 0, "and the credential of the old generation is now refused with zero statements", r);
+}
+{
+  const w = makeWorld();
+  plant(w.d);
+  const r = await w.send({ body: PING, token: tok1 });
+  ok(r.status === 401 && r.headers.get("WWW-Authenticate") === CHALLENGE, "a business whose generation was never stored: 401 with the header", r);
+  ok(w.d.statements.length === 0 && countOf(w, GLOBAL(), "mcp_calls") === 0 && w.ns.calls.length === 1, "a missing generation runs zero statements and leaves the global count unchanged");
+  const again = await w.send({ body: PING, token: tok1 });
+  ok(again.status === 401 && w.ns.calls.length === 2, "a generation refusal is never answered from memory: the object is asked again");
+}
+
+// ---- mcpSetGen never lowers
+{
+  const ns = makeNamespace();
+  const o = ns.direct(BIZ("biz_9"));
+  await o.mcpSetGen(3);
+  await o.mcpSetGen(1);
+  ok(ns.rows(BIZ("biz_9")).filter((r) => r.kind === "mcp_gen")[0].n === 3, "mcpSetGen never lowers the stored number");
+  await o.mcpSetGen(3);
+  await o.mcpSetGen(5);
+  ok(ns.rows(BIZ("biz_9")).filter((r) => r.kind === "mcp_gen")[0].n === 5, "mcpSetGen stores a higher number");
+  for (const bad of [-1, 1.5, "7", null, undefined, NaN]) { await o.mcpSetGen(bad); }
+  ok(ns.rows(BIZ("biz_9")).filter((r) => r.kind === "mcp_gen")[0].n === 5, "mcpSetGen ignores a value that is not a whole number of 0 or more");
+  const fresh = ns.direct(BIZ("biz_8"));
+  await fresh.mcpSetGen(0);
+  ok(ns.rows(BIZ("biz_8")).filter((r) => r.kind === "mcp_gen")[0].n === 0, "mcpSetGen stores generation 0 when nothing is stored");
+  let r = await fresh.mcpCount("mcp_calls:" + today(), 300, "0");
+  ok(r.ok === false && r.why === "gen", "mcpCount refuses a generation that is not the stored number (the text 0 is not the number 0)", r);
+  r = await fresh.mcpCount("calls", 300, 0);
+  ok(r.ok === false, "mcpCount refuses a kind that does not start with mcp_", r);
+  r = await fresh.mcpCount("mcp_calls:" + today(), 0, 0);
+  ok(r.ok === false, "mcpCount refuses a limit that is not above 0", r);
+}
+
+// ---- the business object keeps only today's rows
+{
+  const w = await world();
+  await w.send({ body: PING, token: tok1 });
+  const day1 = today();
+  await w.ns.direct(BIZ("biz_1")).mcpPause(day1);
+  clock.now += 86400000;
+  const tokDay2 = await credential();
+  const r = await w.send({ body: PING, token: tokDay2 });
+  ok(r.status === 200, "the next UTC day the business is counted again from 0 (the pause of yesterday does not hold)", r);
+  const kinds = w.ns.rows(BIZ("biz_1")).map((x) => x.kind);
+  ok(JSON.stringify(kinds) === JSON.stringify(["mcp_calls:" + today(), "mcp_gen"]), "the business object dropped the rows of the older day and kept the generation", kinds);
+  ok(w.ns.state(BIZ("biz_1")).alarm === null, "and still has no delete alarm");
+  clock.now -= 86400000;
+}
+
+// ---- a business at its limit
+{
+  const w = await world();
+  setRow(w, BIZ("biz_1"), "mcp_calls:" + today(), 299);
+  let r = await w.send({ body: PING, token: tok1 });
+  ok(r.status === 200 && countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 300, "the 300th call of a business passes");
+  const globalBefore = countOf(w, GLOBAL(), "mcp_calls");
+  r = await w.send({ body: PING, token: tok1 });
+  ok(isBusy(r), "the 301st call of a business answers BUSY", r);
+  ok(countOf(w, GLOBAL(), "mcp_calls") === globalBefore && w.ns.calls.filter((c) => c.name === GLOBAL()).length === 1, "a business at 300 leaves the global counter unchanged and unasked");
+  ok(w.d.statements.length === 0 || w.d.statements.every((s) => !/INSERT|UPDATE|DELETE/i.test(s)), "a refused count writes nothing to the database");
+  const callsBefore = w.ns.calls.length;
+  r = await w.send({ body: PING, token: tok1 });
+  ok(isBusy(r) && w.ns.calls.length === callsBefore, "the next refusal is answered from memory with no further Durable Object call");
+  r = await w.send({ body: PING, token: tok2 });
+  ok(r.status === 200, "a second business still works", r);
+  clock.now += 10 * 60000 - 1000;
+  r = await w.send({ body: PING, token: await credential() });
+  ok(isBusy(r) && w.ns.calls.length === callsBefore + 2, "just under 10 minutes later the refusal still comes from memory");
+  clock.now += 2000;
+  r = await w.send({ body: PING, token: await credential() });
+  ok(isBusy(r) && w.ns.calls.length === callsBefore + 3 && w.ns.calls[w.ns.calls.length - 1].name === BIZ("biz_1"), "after 10 minutes the object is asked again (and still refuses)");
+  clock.now -= 10 * 60000 + 1000;
+}
+
+// ---- the limit across every business
+{
+  const w = await world();
+  await w.send({ body: PING, token: tok1 });
+  setRow(w, GLOBAL(), "mcp_calls", 1499);
+  let r = await w.send({ body: PING, token: tok1 });
+  ok(r.status === 200 && countOf(w, GLOBAL(), "mcp_calls") === 1500, "the 1,500th call across businesses passes");
+  r = await w.send({ body: PING, token: tok2 });
+  ok(isBusy(r) && countOf(w, GLOBAL(), "mcp_calls") === 1500, "the 1,501st call across businesses answers BUSY", r);
+  const callsBefore = w.ns.calls.length;
+  r = await w.send({ body: PING, token: tok1 });
+  ok(isBusy(r) && w.ns.calls.length === callsBefore, "while the global refusal is remembered no Durable Object is called at all");
+  const busyGlobal = r.text + "|" + r.headers.get("Retry-After");
+  const w2 = await world();
+  await w2.ns.direct(BIZ("biz_1")).mcpPause(today());
+  const paused = await w2.send({ body: PING, token: tok1 });
+  ok(isBusy(paused) && paused.text + "|" + paused.headers.get("Retry-After") === busyGlobal, "the BUSY answer is the same bytes for the business limit, the global limit and a pause");
+}
+
+// ---- a pause holds one business only
+{
+  const w = await world();
+  await w.ns.direct(BIZ("biz_1")).mcpPause(today());
+  let r = await w.send({ body: PING, token: tok1 });
+  ok(isBusy(r) && countOf(w, GLOBAL(), "mcp_calls") === 0, "a paused business answers BUSY and the global count is not taken", r);
+  r = await w.send({ body: PING, token: tok2 });
+  ok(r.status === 200, "a pause of one business leaves the other business working", r);
+  const before = w.ns.rows(BIZ("biz_2")).length;
+  await w.ns.direct(BIZ("biz_2")).mcpPause("not-a-day");
+  ok(w.ns.rows(BIZ("biz_2")).length === before, "mcpPause ignores a value that is not a day");
+}
+
+// ---- the counter fails closed
+{
+  const w = await world({ env: { CLAUDE_BUDGET: undefined } });
+  const r = await w.send({ body: PING, token: tok1 });
+  ok(isUnavailable(r), "a missing CLAUDE_BUDGET binding answers UNAVAILABLE", r);
+  ok(w.d.statements.length === 0, "and runs zero statements");
+  const w2 = makeWorld({ budget: { broken: true } });
+  plant(w2.d);
+  const r2 = await w2.send({ body: PING, token: tok1 });
+  ok(isUnavailable(r2) && w2.d.statements.length === 0, "a throwing counter object answers UNAVAILABLE with zero statements", r2);
+  const again = await w2.send({ body: PING, token: tok1 });
+  ok(isUnavailable(again) && w2.ns.calls.length === 2, "a failed counter is not remembered: the object is asked again");
+}
+
+// ---- the two counters never meet
+{
+  const w = await world();
+  await w.send({ body: PING, token: tok1 });
+  await w.ns.direct(BIZ("biz_1")).mcpPause(today());
+  const mcpSql = w.ns.state(BIZ("biz_1")).sqlLog.concat(w.ns.state(GLOBAL()).sqlLog).filter((q) => !/^CREATE TABLE IF NOT EXISTS counts /.test(q));
+  ok(mcpSql.length > 0 && mcpSql.every((q) => /\bmcp_counts\b/.test(q) && !/\bcounts\b(?<!mcp_counts)/.test(q)), "mcpCount, mcpSetGen and mcpPause never touch the counts table", mcpSql.filter((q) => !/\bmcp_counts\b/.test(q)));
+  const ns = makeNamespace();
+  await ns.direct("u:someone:" + today()).check("other");
+  await ns.direct("g:" + today()).check("global");
+  const checkSql = ns.state("u:someone:" + today()).sqlLog.concat(ns.state("g:" + today()).sqlLog);
+  ok(checkSql.length > 0 && checkSql.every((q) => !/mcp_counts/.test(q)), "check(kind) never sees mcp_counts", checkSql.filter((q) => /mcp_counts/.test(q)));
+  const r = await ns.direct("u:someone:" + today()).check("mcp_calls");
+  ok(r.ok === false && r.limit === 0, "check(kind) knows no connector kind", r);
+  const limits = new Function(["CLAUDE_DAILY_ASK_PER_LOGIN", "CLAUDE_DAILY_SUGGEST_PER_LOGIN", "CLAUDE_DAILY_OTHER_PER_LOGIN", "CLAUDE_DAILY_GLOBAL", "CLAUDE_DAILY_MISS_PER_LOGIN", "CLAUDE_BUDGET_FAIL_CLOSED", "CLAUDE_BUDGET_LIMITS"].map((n) => varSrc(n)).join("\n") + "\nreturn { limits: CLAUDE_BUDGET_LIMITS, closed: CLAUDE_BUDGET_FAIL_CLOSED };")();
+  ok(Object.keys(limits.limits).every((k) => k.indexOf("mcp_") !== 0) && Object.keys(limits.closed).every((k) => k.indexOf("mcp_") !== 0), "CLAUDE_BUDGET_LIMITS and CLAUDE_BUDGET_FAIL_CLOSED hold no name that starts with mcp_");
+  ok(limits.limits.global === 2000, "the Claude API cap is still 2,000 a day");
+}
+
+// ---- the source
+{
+  const block = stripComments(connectorBlock());
+  const files = ["index.mjs", "credential.mjs"].map((f) => stripComments(mcpFile(f))).join("\n");
+  ok(!/["'`]g:/.test(block) && !/["'`]g:/.test(files), "no connector code names the object \"g:\"");
+  ok(!/claudeBudgetGate|claudeBudgetCall/.test(block), "the connector never uses claudeBudgetGate or claudeBudgetCall");
+  ok(/\nfunction mcpBudget\(env, name, method, args\) \{/.test(workerSrc), "mcpBudget(env, name, method, args) exists");
+  const limitsSrc = varSrc("MCP_LIMITS");
+  const L = new Function(limitsSrc + "\nreturn MCP_LIMITS;")();
+  ok(JSON.stringify(Object.values(L).sort((a, b) => a - b)) === JSON.stringify([200, 300, 1500, 600000]), "MCP_LIMITS holds 1,500 calls a day, 300 per business, 200 rows per call and 10 minutes of memory", L);
+  // What mcpCountCall passes as an object name and as a kind.
+  const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("function mcpPlain("));
+  const passed = (countSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
+  ok(JSON.stringify(passed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_calls:"', '"mcp_calls"']), "the object names are mcpb: and mcpg: and the kinds are mcp_calls: and mcp_calls", passed);
+  // Every row key the three methods of the class read or write.
+  const classSrc = workerSrc.slice(workerSrc.indexOf("    async mcpCount(kind, limit, gen) {"), workerSrc.indexOf("\n}\n", workerSrc.indexOf("    async mcpPause(day) {")));
+  const rowKeys = (classSrc.match(/'[a-z_]+:?'|"[a-z_]+:" \+/g) || []).map((x) => x.replace(/['" +]/g, ""));
+  ok(rowKeys.length >= 6 && rowKeys.every((k) => k.indexOf("mcp_") === 0), "every row key of the three class methods starts with mcp_", rowKeys);
+  const budgetTest = fileURLToPath(new URL("./test-claude-budget.mjs", import.meta.url));
+  const run = spawnSync(process.execPath, [budgetTest], { encoding: "utf8" });
+  ok(run.status === 0 && /36 passed, 0 failed/.test(run.stdout), "scripts/test-claude-budget.mjs passes", run.stdout.slice(-200));
+  // The file as it was before the connector build. A later, deliberate change of that test updates this value.
+  ok(createHash("sha256").update(readFileSync(budgetTest)).digest("hex") === "7ee60708b8d6396d670717202852c165d541b551694ac8cd098bdb5cb7af2b35", "scripts/test-claude-budget.mjs is unchanged by the connector build");
+}
+
+T.done();

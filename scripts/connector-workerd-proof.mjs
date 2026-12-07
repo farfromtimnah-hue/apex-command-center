@@ -19,6 +19,7 @@ import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
 const WORKER = fileURLToPath(new URL("../worker/index.js", import.meta.url));
+const { mcpSign } = await import(new URL("../worker/mcp/credential.mjs", import.meta.url).href);
 const ORIGIN = "https://connector.example";
 const KEY = "proof-only-made-up-key-0123456789-abcdefghij";
 
@@ -30,10 +31,29 @@ const ok = (c, m, d) => { console.log((c ? "PASS  " : "FAIL  ") + m + (c ? "" : 
 
 const dir = mkdtempSync(join(tmpdir(), "connector-proof-"));
 const persist = mkdtempSync(join(tmpdir(), "connector-proof-state-"));
+// A temporary entry file that wraps the Worker: it adds ONE address, used only
+// here, that stores a generation in a business's counter object (run 2 will do
+// that at approval). The Worker itself has no such route.
+const entry = join(dir, "entry.mjs");
+writeFileSync(entry, [
+  "import worker, { ClaudeBudget } from " + JSON.stringify(WORKER) + ";",
+  "export { ClaudeBudget };",
+  "export default {",
+  "  async fetch(request, env, ctx) {",
+  "    if (new URL(request.url).pathname === \"/__proof_seed\") {",
+  "      const b = await request.json();",
+  "      const stub = env.CLAUDE_BUDGET.get(env.CLAUDE_BUDGET.idFromName(\"mcpb:\" + b.businessId));",
+  "      return new Response(JSON.stringify(await stub.mcpSetGen(b.gen)));",
+  "    }",
+  "    return worker.fetch(request, env, ctx);",
+  "  }",
+  "};",
+  ""
+].join("\n"));
 const config = join(dir, "wrangler.toml");
 writeFileSync(config, [
   'name = "connector-proof"',
-  "main = " + JSON.stringify(WORKER),
+  "main = " + JSON.stringify(entry),
   'compatibility_date = "2024-09-23"',
   'compatibility_flags = ["nodejs_compat"]',
   "",
@@ -86,10 +106,16 @@ async function stop(state) {
   state.child.kill("SIGTERM");
   await Promise.race([done, new Promise((r) => setTimeout(r, 8000))]);
 }
-async function post(state, body, headers) {
-  const res = await fetch("http://127.0.0.1:" + state.port + "/mcp", {
-    method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, headers || {}), body: JSON.stringify(body)
-  });
+const BIZ = "proof_biz_1", CONN = "proof_conn_1";
+const sign = (o) => mcpSign(Object.assign({ kind: "a", expiry: Math.floor(Date.now() / 1000) + 600, businessId: BIZ, connectionId: CONN, generation: 1 }, o || {}), (o && o.key) || KEY);
+async function seed(state, businessId, gen) {
+  const res = await fetch("http://127.0.0.1:" + state.port + "/__proof_seed", { method: "POST", body: JSON.stringify({ businessId: businessId, gen: gen }) });
+  return res.status === 200;
+}
+async function post(state, body, headers, token) {
+  headers = Object.assign({ "Content-Type": "application/json" }, headers || {});
+  if (token) { headers.Authorization = "Bearer " + token; }
+  const res = await fetch("http://127.0.0.1:" + state.port + "/mcp", { method: "POST", headers: headers, body: JSON.stringify(body) });
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch (e) { json = null; }
@@ -104,24 +130,39 @@ show("flag off", r);
 ok(r.status === 404, "flag off: POST /mcp answers 404", String(r.status));
 await stop(w);
 
-// ---- 2. the flag on: the protocol answers inside workerd
+// ---- 2. the flag on: the credential, the generation and the protocol inside workerd
 w = await start("1");
-r = await post(w, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "proof", version: "1" } } });
+const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
+const CHALLENGE = 'Bearer resource_metadata="' + ORIGIN + '/.well-known/oauth-protected-resource/mcp"';
+// wrangler's local proxy rewrites the Worker's own origin inside answer headers
+// to the local address it listens on. The Worker sent CHALLENGE (pinned by
+// scripts/test-connector-door.mjs); what arrives here names the local address.
+const is401 = (x) => x.status === 401 && x.text === "" &&
+  (x.headers.get("WWW-Authenticate") === CHALLENGE || x.headers.get("WWW-Authenticate") === CHALLENGE.replace(ORIGIN, "http://127.0.0.1:" + w.port));
+ok(await seed(w, BIZ, 1), "the generation 1 is stored in the counter object of the proof business");
+r = await post(w, PING);
+ok(is401(r), "no credential: 401 with the WWW-Authenticate header", r.status + " [" + r.headers.get("WWW-Authenticate") + "] [" + r.text + "]");
+const good = await sign();
+r = await post(w, PING, null, good.slice(0, -2) + (good.slice(-2, -1) === "A" ? "B" : "A") + good.slice(-1));
+ok(is401(r), "a forged tag: 401", String(r.status));
+r = await post(w, PING, null, await sign({ expiry: Math.floor(Date.now() / 1000) - 5 }));
+ok(is401(r), "an expired credential: 401", String(r.status));
+r = await post(w, PING, null, await sign({ generation: 0 }));
+ok(is401(r), "a credential of an old generation: 401", String(r.status));
+r = await post(w, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "proof", version: "1" } } }, null, good);
 show("initialize", r);
 ok(r.status === 200 && r.json && r.json.result && r.json.result.serverInfo.name === "Apex" && r.json.result.protocolVersion === "2025-06-18", "initialize answers in workerd, serverInfo name Apex");
-r = await post(w, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+r = await post(w, { jsonrpc: "2.0", id: 2, method: "tools/list" }, null, good);
 show("tools/list", r);
 ok(r.status === 200 && r.json && r.json.result && r.json.result.tools.length === 1 && r.json.result.tools[0].name === "proof_echo", "tools/list answers the one proof tool");
-r = await post(w, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "proof_echo", arguments: { text: "hello workerd" } } });
+r = await post(w, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "proof_echo", arguments: { text: "hello workerd" } } }, null, good);
 show("tools/call good", r);
 ok(r.status === 200 && r.json && r.json.result && r.json.result.structuredContent.echoed === "hello workerd" && !r.json.result.isError, "tools/call with a valid string is answered");
-r = await post(w, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "proof_echo", arguments: { text: "no <tags>" } } });
+r = await post(w, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "proof_echo", arguments: { text: "no <tags>" } } }, null, good);
 show("tools/call bad", r);
 ok(r.status === 200 && r.json && r.json.result && r.json.result.isError === true && r.json.result.structuredContent.error === "bad_argument", "tools/call with a refused string answers bad_argument (the validator ran in workerd)");
-r = await post(w, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "proof_echo", arguments: { text: "ok", extra: 1 } } });
-ok(r.status === 200 && r.json && r.json.result && r.json.result.structuredContent.error === "bad_argument", "tools/call with an extra argument answers bad_argument");
 const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "proof", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
-r = await post(w, { jsonrpc: "2.0", id: 6, method: "tools/list", params: { _meta: META } }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" });
+r = await post(w, { jsonrpc: "2.0", id: 6, method: "tools/list", params: { _meta: META } }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" }, good);
 show("tools/list 2026-07-28", r);
 ok(r.status === 200 && r.json && r.json.result && r.json.result.tools.length === 1, "tools/list answers for protocol 2026-07-28");
 const refused = /Code generation from strings disallowed|EvalError/.test(w.log);

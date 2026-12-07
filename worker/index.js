@@ -145,6 +145,53 @@ export class ClaudeBudget extends DurableObject {
         return { ok: true, n: n + 1, limit: limit };
     }
     async alarm() { await this.ctx.storage.deleteAll(); }
+    // ---- Apex connector for Claude: call counts. Their own table (mcp_counts),
+    // never the counts table above, and check(kind) never reads it. Each method
+    // is atomic: no await between the read and the write.
+    // mcpCount on a business object ("mcpb:" + business id, kind "mcp_calls:" +
+    // day) is given the generation of the credential: a missing or different
+    // mcp_gen row refuses and adds nothing. It keeps only today's rows and sets
+    // no delete alarm. On the global object of the day ("mcpg:" + day, kind
+    // "mcp_calls") no generation is passed and none is checked.
+    async mcpCount(kind, limit, gen) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        if (typeof kind !== "string" || kind.indexOf("mcp_") !== 0 || !(limit > 0)) { return { ok: false, why: "bad" }; }
+        var perBusiness = gen !== undefined && gen !== null;
+        var day = "";
+        if (perBusiness) {
+            day = kind.slice(kind.indexOf(":") + 1);
+            if (kind !== "mcp_calls:" + day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { return { ok: false, why: "bad" }; }
+            var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+            if (!stored.length || stored[0].n !== gen) { return { ok: false, why: "gen" }; }
+            if (this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_paused:" + day).toArray().length) { return { ok: false, why: "paused" }; }
+        }
+        var rows = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", kind).toArray();
+        var n = rows.length ? rows[0].n : 0;
+        if (n >= limit) { return { ok: false, why: "limit" }; }
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", kind);
+        if (perBusiness) {
+            this.sql.exec("DELETE FROM mcp_counts WHERE (substr(kind, 1, 10) = 'mcp_calls:' AND kind < ?) OR (substr(kind, 1, 11) = 'mcp_paused:' AND kind < ?)", "mcp_calls:" + day, "mcp_paused:" + day);
+        } else if ((await this.ctx.storage.getAlarm()) === null) {
+            await this.ctx.storage.setAlarm(Date.now() + 2 * 86400000);
+        }
+        return { ok: true, n: n + 1 };
+    }
+    // Stores n in the mcp_gen row only when it is higher than what is stored.
+    async mcpSetGen(n) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        if (typeof n !== "number" || !Number.isInteger(n) || n < 0) { return { ok: false }; }
+        var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+        if (stored.length && stored[0].n >= n) { return { ok: true, n: stored[0].n }; }
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_gen', ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", n);
+        return { ok: true, n: n };
+    }
+    // Writes the pause row of that UTC day: the business answers BUSY until the next day.
+    async mcpPause(day) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { return { ok: false }; }
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO NOTHING", "mcp_paused:" + day);
+        return { ok: true };
+    }
 }
 
 // A stable id of the VERIFIED person, never a request field.
@@ -215,6 +262,77 @@ function mcpSettings(env) {
     return { on: true, origin: origin, keys: [key] };
 }
 
+// Every number of the connector. The connector counts CALLS, in the counter
+// object, never in D1. Each call is bounded to rowsPerCall rows by construction.
+var MCP_LIMITS = {
+    callsPerDay: 1500,
+    callsPerBusinessPerDay: 300,
+    rowsPerCall: 200,
+    refusedMemoryMs: 600000
+};
+// callsPerDay: calls per day across every business. callsPerBusinessPerDay:
+// calls per business per day. rowsPerCall: rows read by one call, at most.
+// refusedMemoryMs: how long a refused count is remembered in memory (10 minutes).
+
+// Object name -> the time (ms) until which its refusal is answered from memory.
+var MCP_REFUSED = new Map();
+
+// The connector's own way to the counter object. Never claudeBudgetGate or
+// claudeBudgetCall: connector kinds are not in CLAUDE_BUDGET_LIMITS and the
+// limit travels with the call. Throws when the binding is missing.
+function mcpBudget(env, name, method, args) {
+    var ns = env && env.CLAUDE_BUDGET;
+    if (!ns) { throw new Error("CLAUDE_BUDGET binding missing"); }
+    var stub = ns.get(ns.idFromName(name));
+    if (method === "mcpCount") { return stub.mcpCount(args[0], args[1], args[2]); }
+    if (method === "mcpSetGen") { return stub.mcpSetGen(args[0]); }
+    if (method === "mcpPause") { return stub.mcpPause(args[0]); }
+    throw new Error("mcpBudget: unknown method");
+}
+
+function mcpRefusedNow(name, now) {
+    var until = MCP_REFUSED.get(name);
+    if (until === undefined) { return false; }
+    if (until > now) { return true; }
+    MCP_REFUSED.delete(name);
+    return false;
+}
+
+function mcpRemember(name, now) {
+    if (MCP_REFUSED.size >= 500) {
+        MCP_REFUSED.forEach(function(until, key) { if (!(until > now)) { MCP_REFUSED.delete(key); } });
+        if (MCP_REFUSED.size >= 500) { MCP_REFUSED.clear(); }
+    }
+    MCP_REFUSED.set(name, now + MCP_LIMITS.refusedMemoryMs);
+}
+
+// Step 8 of the door: one call is counted, first on the object of the business
+// (which also checks the generation), then on the global object of the UTC day.
+// The business id and the generation come from the verified credential; here
+// they only name the object and are compared with its mcp_gen row. They never
+// scope data. Answers "ok", "gen" or "busy". Throws when the counter fails:
+// the caller answers UNAVAILABLE.
+// A refused limit or pause is remembered in memory. A wrong generation never is.
+async function mcpCountCall(env, credential) {
+    var now = Date.now();
+    var day = new Date(now).toISOString().slice(0, 10);
+    var mine = "mcpb:" + credential.businessId;
+    var all = "mcpg:" + day;
+    if (mcpRefusedNow(mine, now) || mcpRefusedNow(all, now)) { return "busy"; }
+    var own = await mcpBudget(env, mine, "mcpCount", ["mcp_calls:" + day, MCP_LIMITS.callsPerBusinessPerDay, credential.generation]);
+    if (!own || own.ok !== true) {
+        if (own && own.why === "gen") { return "gen"; }
+        if (own && (own.why === "limit" || own.why === "paused")) { mcpRemember(mine, now); return "busy"; }
+        throw new Error("mcp count refused without a reason");
+    }
+    var total = await mcpBudget(env, all, "mcpCount", ["mcp_calls", MCP_LIMITS.callsPerDay]);
+    if (!total || total.ok !== true) {
+        if (total && total.why === "limit") { mcpRemember(all, now); return "busy"; }
+        throw new Error("mcp count refused without a reason");
+    }
+    return "ok";
+}
+
 function mcpPlain(status, extraHeaders) {
     var headers = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
     if (extraHeaders) { Object.assign(headers, extraHeaders); }
@@ -228,15 +346,34 @@ function mcpUnavailable() {
     return new Response("{\"error\":\"unavailable\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
 }
 
-// POST /mcp. Checkpoint 1: only the settings stand in front of the handler.
+// The same bytes for every limit and for a pause.
+function mcpBusy() {
+    return new Response("{\"error\":\"busy\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "600" } });
+}
+
+// A missing, forged, expired or old credential. No tool name, no data, no detail.
+function mcpUnauthorized(settings) {
+    return mcpPlain(401, { "WWW-Authenticate": "Bearer resource_metadata=\"" + settings.origin + "/.well-known/oauth-protected-resource/mcp\"" });
+}
+
+// POST /mcp. Checkpoint 3: the settings, the credential and the count stand in
+// front of the handler.
 async function mcpRoute(request, env) {
     try {
         var settings = mcpSettings(env);
         if (!settings.on) { return mcpPlain(404); }
+        var mod = await import("./mcp/index.mjs");
+        // The credential: only from the Authorization header, never from a
+        // query string or a body.
+        var auth = request.headers.get("Authorization") || "";
+        var credential = auth.indexOf("Bearer ") === 0 ? await mod.mcpVerify(auth.slice(7), settings.keys, "a", Math.floor(Date.now() / 1000)) : null;
+        if (!credential || credential.ok !== true) { return mcpUnauthorized(settings); }
         var message = null;
         try { message = await request.json(); } catch (eBody) { return mcpPlain(400); }
         if (!message || typeof message !== "object" || Array.isArray(message)) { return mcpPlain(400); }
-        var mod = await import("./mcp/index.mjs");
+        var counted = await mcpCountCall(env, credential);
+        if (counted === "gen") { return mcpUnauthorized(settings); }
+        if (counted !== "ok") { return mcpBusy(); }
         var answer = await mod.mcpProtocol(message, {
             origin: settings.origin, headers: request.headers,
             onerror: function(e) { console.error("mcp_protocol " + (e && e.name)); }
@@ -1151,6 +1288,9 @@ async function authenticateInner(request, env) {
     var token = auth.slice(7);
     // Opaque client-portal tokens (username/password logins) — Firebase JWTs
     // never start with this prefix, so the existing flow is untouched.
+    // A connector credential (Apex connector for Claude) is never a login: it
+    // works on POST /mcp only.
+    if (token.indexOf("apxai_") === 0) { return null; }
     if (token.indexOf("capt_") === 0) {
         return authenticateClientToken(token, env, request);
     }

@@ -284,6 +284,23 @@ const counterText = () => "Apex Claude connector: a counter object failed at UTC
   ok(w.sent.length === 1, "a second stop in the same hour sends nothing more", w.sent.length);
 }
 
+{
+  // I5: the purge failing (here: the delete trigger of run 2 is still in the database).
+  const w = world({ noBusiness: true });
+  const old = new Date(clock.now - 400 * 86400000).toISOString();
+  for (let i = 1; i <= 3; i++) { w.d.raw.prepare("INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES ('biz_gone', ?, ?, 'list_calendar', '[]', 'ok')").run(i, old); }
+  w.d.raw.exec("DROP TRIGGER ai_action_log_no_delete; CREATE TRIGGER ai_action_log_no_delete BEFORE DELETE ON ai_action_log BEGIN SELECT RAISE(ABORT, 'ai_action_log is add only'); END;");
+  await w.direct(() => w.W.mcpPurge(w.env));
+  ok(w.sent.length === 1 && w.sent[0] === "Apex Claude connector: the scheduled purge of the action log failed at UTC hour " + hourNow() + ". No log row was lost. Check the connector tables in the database.", "a purge that fails sends the purge_failed alert, with the fixed text", w.sent);
+  ok(w.d.all("SELECT COUNT(*) AS c FROM ai_action_log")[0].c === 3, "and no log row was lost");
+  await w.direct(() => w.W.mcpPurge(w.env));
+  ok(w.sent.length === 1, "a second failing purge in the same hour sends nothing more", w.sent.length);
+  const w2 = world({ noBusiness: true });
+  w2.d.raw.exec("DROP TABLE ai_action_log");
+  await w2.direct(() => w2.W.mcpPurge(w2.env));
+  ok(w2.sent.length === 0, "a purge that finds no connector table stays quiet");
+}
+
 // ======================================================================
 // 5. H1: the one function.
 // ======================================================================
@@ -294,7 +311,7 @@ const counterText = () => "Apex Claude connector: a counter object failed at UTC
   ok(notify.length === 1 && block.indexOf("notifyNicoleTelegram(") > a && block.indexOf("notifyNicoleTelegram(") < b, "the connector calls notifyNicoleTelegram in ONE place, inside the alert function", notify.length);
   ok(!/\bfetch\(/.test(block) && !/api\.telegram\.org|sendMessage|apexPush|support_tickets/.test(block), "the connector block makes no outbound request and names no alert channel of its own");
   const kinds = [...new Set((block.match(/mcpAlert\(env, [a-zA-Z]+, "[a-z_]+"/g) || []).map((x) => /"([a-z_]+)"/.exec(x)[1]))].sort();
-  ok(JSON.stringify(kinds) === JSON.stringify(["account", "breaker", "counter_down", "limit", "revoke_failed", "row_cap"]), "the kinds sent so far: account, breaker, counter_down, limit, revoke_failed and row_cap (purge_failed comes with the purge)", kinds);
+  ok(JSON.stringify(kinds) === JSON.stringify(["account", "breaker", "counter_down", "limit", "purge_failed", "revoke_failed", "row_cap"]), "the kinds the connector sends: account, breaker, counter_down, limit, purge_failed, revoke_failed and row_cap", kinds);
   ok(JSON.stringify(makeWorld().W.MCP_ALERT_HOURLY) === JSON.stringify(["counter_down", "revoke_failed", "row_cap", "purge_failed", "breaker"]), "the kinds held to one an hour");
   // It never throws and never changes an answer, whatever the alert path does.
   const w = world({ noBusiness: true });

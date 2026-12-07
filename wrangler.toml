@@ -39,7 +39,7 @@ bucket_name = "apex-task-files"
 # Telegram DM on failure, instead of finding out when a client hits a broken
 # button. See worker/index.js checkIntegrationHealth().
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "40 7 * * *"]
 
 # These vars are placeholders only.
 # Required Worker Secrets (set via `wrangler secret put <NAME>`, never commit real keys here):

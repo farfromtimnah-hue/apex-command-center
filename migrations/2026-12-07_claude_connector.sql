@@ -7,8 +7,11 @@
 -- a signed credential and its single use is kept in the counter object of the
 -- business); the index of ai_connections is now on (client_id, token_gen), and
 -- two partial indexes were added (live connections, assistant rows not ended).
--- Changed by run 3 (still not applied): the new table ai_alert_marks (one row
--- per kind of urgent alert, so an alert goes out at most once an hour).
+-- Changed by run 3 (still not applied): the delete trigger of ai_action_log
+-- (ai_action_log_no_delete) now lets ONE kind of row go: a row older than 30
+-- days whose business no longer exists (no clients row). Every other delete is
+-- still refused. And the new table ai_alert_marks (one row per kind of urgent
+-- alert, so an alert goes out at most once an hour).
 --
 -- BEFORE APPLYING, read only checks on the live database (each changes nothing):
 --   PRAGMA table_info(ai_connections);
@@ -133,8 +136,13 @@ BEGIN
   SELECT RAISE(ABORT, 'ai_action_log is add only');
 END;
 
+-- The log is add only. A delete is refused, except for a row older than 30
+-- days whose business no longer exists: the scheduled purge of the Worker
+-- removes those in small batches. This is the ONE place that compares with the
+-- clock of the database (every other time is written by the Worker).
 CREATE TRIGGER IF NOT EXISTS ai_action_log_no_delete
 BEFORE DELETE ON ai_action_log
+WHEN EXISTS (SELECT 1 FROM clients WHERE id = OLD.client_id LIMIT 1) OR OLD.at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')
 BEGIN
   SELECT RAISE(ABORT, 'ai_action_log is add only');
 END;

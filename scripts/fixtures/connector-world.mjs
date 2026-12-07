@@ -367,6 +367,9 @@ export function planProblems(plan) {
     // subselect itself and the walk over its own rows are not steps over a
     // table: the step that reads the table is listed on its own and is checked.
     if (/^CO-ROUTINE \(subquery-\d+\)$/.test(line) || /^SCAN \(subquery-\d+\)$/.test(line)) { return false; }
+    // Run 3: the purge deletes by a list of keys it selects first (seq IN (...)).
+    // The line names the list, not a step over a table.
+    if (/^LIST SUBQUERY \d+$/.test(line)) { return false; }
     return !/^SEARCH \w+ USING (PRIMARY KEY|(COVERING )?INDEX (idx_\w+|sqlite_autoindex_\w+_1)) \(/.test(line);
   });
 }

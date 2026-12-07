@@ -244,14 +244,28 @@ function subselects(q) {
   }
   return out;
 }
-// Run 3: 34 statements after checkpoint 1 (personById, activePeople, alertMark).
-ok(names.length === 34, "data.mjs holds " + names.length + " statements", names.length);
-// THE ONLY EXCEPTIONS of the rule "binds the business and ends with LIMIT 50 or less" (E6).
-const EXCEPTIONS = ["alertMark"];
+// Run 3: 34 statements after checkpoint 1 (personById, activePeople, alertMark),
+// 37 after checkpoint 3 (purgeNextBusiness, businessExists, purgeOld).
+ok(names.length === 37, "data.mjs holds " + names.length + " statements", names.length);
+// THE ONLY EXCEPTIONS of the rule "binds the business with client_id = ? and
+// ends with LIMIT 50 or less" (E6). Each carries its own fixed bound, checked
+// here by its exact text. businessExists is not an exception of the bound: it
+// binds the business as clients.id = ?, a form accepted for it alone.
+const EXCEPTIONS = ["purgeNextBusiness", "purgeOld", "alertMark"];
+const EXACT = {
+  purgeNextBusiness: "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1",
+  purgeOld: "DELETE FROM ai_action_log WHERE client_id = ? AND seq IN (SELECT seq FROM ai_action_log WHERE client_id = ? AND at < ? ORDER BY seq LIMIT 50)",
+  alertMark: "INSERT INTO ai_alert_marks (kind, sent_at) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET sent_at = excluded.sent_at WHERE ai_alert_marks.sent_at < ? RETURNING kind",
+  businessExists: "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1"
+};
 ok(EXCEPTIONS.every((n) => names.indexOf(n) !== -1), "every named exception is a real statement");
+ok(names.filter((n) => /\bDELETE\b/i.test(S[n])).join() === "purgeOld", "purgeOld is the ONE statement that deletes");
 for (const n of names) {
   const q = S[n];
-  if (EXCEPTIONS.indexOf(n) === -1) { ok(bindsBusiness(q), n + ": binds the business (client_id = ?, or the client_id column of an INSERT)"); }
+  if (EXACT[n] !== undefined) { ok(q === EXACT[n], n + ": a named exception (or the one accepted form), with its exact text and its own fixed bound", q); }
+  if (n === "businessExists") { ok(!bindsBusiness(q) && /^SELECT 1 AS here FROM clients WHERE id = \? LIMIT 1$/.test(q), n + ": binds the business as clients.id = ? (accepted for it alone)"); }
+  else if (n === "purgeOld") { ok(bindsBusiness(q) && (q.match(/client_id = \?/g) || []).length === 2, n + ": binds the business in the delete and in its inner SELECT"); }
+  else if (EXCEPTIONS.indexOf(n) === -1) { ok(bindsBusiness(q), n + ": binds the business (client_id = ?, or the client_id column of an INSERT)"); }
   else { ok(!bindsBusiness(q), n + ": a named exception (it has its own fixed bound)"); }
   if (/^SELECT\b/.test(q)) {
     const lim = /\bLIMIT (\d+)$/.exec(q);
@@ -260,10 +274,11 @@ for (const n of names) {
   const subs = subselects(q);
   // Run 3: the one subselect that is not LIMIT 1 is the bounded list the active
   // people count counts: its LIMIT is MCP_LIMITS.activePeopleMost, as a literal.
-  if (n === "activePeople") { ok(subs.length === 1 && new RegExp(" LIMIT " + LIMITS.activePeopleMost + "\\)$").test(subs[0]) && LIMITS.activePeopleMost === 16 && /client_id = \?/.test(subs[0]), n + ": its subselect binds the business and ends with LIMIT 16, which is MCP_LIMITS.activePeopleMost", subs); }
+  if (n === "purgeOld") { ok(subs.length === 1 && new RegExp(" LIMIT " + LIMITS.purgeRowsPerRun + "\\)$").test(subs[0]) && LIMITS.purgeRowsPerRun === 50 && /client_id = \?/.test(subs[0]), n + ": its subselect binds the business and ends with LIMIT 50, which is MCP_LIMITS.purgeRowsPerRun", subs); }
+  else if (n === "activePeople") { ok(subs.length === 1 && new RegExp(" LIMIT " + LIMITS.activePeopleMost + "\\)$").test(subs[0]) && LIMITS.activePeopleMost === 16 && /client_id = \?/.test(subs[0]), n + ": its subselect binds the business and ends with LIMIT 16, which is MCP_LIMITS.activePeopleMost", subs); }
   else { ok(subs.every((x) => / LIMIT 1\)$/.test(x) && /client_id = \?/.test(x)), n + ": every subselect (inside EXISTS, a MAX or a value) binds the business and ends with LIMIT 1", subs.filter((x) => !/ LIMIT 1\)$/.test(x))); }
   ok(ownValues(q).length === 0, n + ": no value of its own beyond the fixed state words", ownValues(q));
-  ok(!/datetime\(|CURRENT_TIMESTAMP|strftime\(|\bDELETE\b|\bDROP\b|\bALTER\b|\bREPLACE\b/i.test(q), n + ": no timestamp of its own, no delete, drop or alter");
+  ok(!/datetime\(|CURRENT_TIMESTAMP|strftime\(|\bDROP\b|\bALTER\b|\bREPLACE\b/i.test(q) && (n === "purgeOld" || !/\bDELETE\b/i.test(q)), n + ": no timestamp of its own, no drop or alter, and no delete (purgeOld apart)");
   const plan = planOf(plain, q);
   ok((plan.length > 0 || /^INSERT (OR IGNORE )?INTO \w+ \([^)]*\) VALUES \(/.test(q)) && planProblems(plan).length === 0, n + ": the plan is a SEARCH by primary key or a named index, no SCAN of a real table, no USE TEMP B-TREE", plan);
 }

@@ -99,6 +99,12 @@ export const MCP_STATEMENTS = Object.freeze({
     // ---- the log: add only
     logLast: "SELECT seq FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 1",
     logInsert: "INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES (?, ?, ?, ?, ?, ?)",
+    // ---- the purge of the action log (the scheduled job). These know no
+    // business of a request: they walk the log by its primary key, one
+    // business at a time, and each carries its own fixed bound.
+    purgeNextBusiness: "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1",
+    businessExists: "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1",
+    purgeOld: "DELETE FROM ai_action_log WHERE client_id = ? AND seq IN (SELECT seq FROM ai_action_log WHERE client_id = ? AND at < ? ORDER BY seq LIMIT 50)",
     // ---- the mark of an urgent alert: one row per kind. It changes a row only
     // when the last alert of that kind is older than the time bound last.
     // It binds no business: its bound is the primary key (one row).
@@ -122,7 +128,9 @@ function empty(value) {
 // who: the answer of mcpVerify (ok true), or, for the owner's routes and the
 //      revoke hooks, the business id of the verified session as text, or
 //      { alerts: true }: the form of the alert mark, which knows no business
-//      and whose only function is alertMark.
+//      and whose only function is alertMark, or
+//      { purge: true }: the form of the scheduled purge, whose only functions
+//      are purgeNextBusiness, businessExists and purgeOld.
 // origin: the connector's public origin (not needed in the other forms).
 // limits: { statements, extra, readCap }: how many statements this request
 //      may run, how many more a revoke may add, and the read cap: once the
@@ -132,17 +140,18 @@ function empty(value) {
 //      three from MCP_LIMITS.
 export function mcpData(env, who, origin, limits) {
     const alertForm = !!who && typeof who === "object" && who.alerts === true && Object.keys(who).length === 1;
+    const purgeForm = !!who && typeof who === "object" && who.purge === true && Object.keys(who).length === 1;
     const ownerForm = typeof who === "string";
-    const credential = ownerForm || alertForm ? null : who;
+    const credential = ownerForm || alertForm || purgeForm ? null : who;
     if (ownerForm) {
         if (!who) { throw new Error("mcpData: no business"); }
-    } else if (!alertForm && (!credential || credential.ok !== true || typeof credential.businessId !== "string" || !credential.businessId ||
+    } else if (!alertForm && !purgeForm && (!credential || credential.ok !== true || typeof credential.businessId !== "string" || !credential.businessId ||
         typeof credential.connectionId !== "string" || !credential.connectionId || typeof origin !== "string" || !origin)) {
         throw new Error("mcpData: no verified credential");
     }
     if (!limits || typeof limits.statements !== "number" || !(limits.statements > 0)) { throw new Error("mcpData: no statement limit"); }
     if (!("readCap" in limits) || (limits.readCap !== null && !(typeof limits.readCap === "number" && limits.readCap >= 0))) { throw new Error("mcpData: no read cap"); }
-    const businessId = alertForm ? "" : (ownerForm ? who : credential.businessId);
+    const businessId = alertForm || purgeForm ? "" : (ownerForm ? who : credential.businessId);
     const statementLimit = limits.statements;
     const extraLimit = typeof limits.extra === "number" && limits.extra > 0 ? limits.extra : 0;
     const readCap = limits.readCap;
@@ -441,10 +450,33 @@ export function mcpData(env, who, origin, limits) {
         return done.rows.length === 1;
     }
 
+    // THE PURGE (the scheduled job only). The first business of the log after
+    // the one given, by the primary key: its id, or null when there is none.
+    async function purgeNextBusiness(after) {
+        if (typeof after !== "string") { throw new Error("mcpData: bad purge cursor"); }
+        const rows = await read(MCP_STATEMENTS.purgeNextBusiness, [after]);
+        return rows.length && typeof rows[0].client_id === "string" && rows[0].client_id ? rows[0].client_id : null;
+    }
+    // true when the business still has its clients row.
+    async function businessExists(id) {
+        if (typeof id !== "string" || !id) { throw new Error("mcpData: bad purge business"); }
+        return (await read(MCP_STATEMENTS.businessExists, [id])).length === 1;
+    }
+    // Deletes the oldest log rows of ONE business that were written before
+    // cutoffIso, at most the fixed number of the statement. Answers how many.
+    // The delete trigger of the table refuses it unless the business is gone
+    // and the rows are older than the hold: that refusal throws.
+    async function purgeOld(id, cutoffIso) {
+        if (typeof id !== "string" || !id || typeof cutoffIso !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(cutoffIso)) { throw new Error("mcpData: bad purge"); }
+        return (await run(MCP_STATEMENTS.purgeOld, [id, id, cutoffIso])).changes;
+    }
+
     // The end of the call: writes the one allowed log line (the fixed word
     // mcp_rows, then statements, rows read, rows written) and answers the tally.
     function finish() {
-        if (!logged && tally.statements > 0) {
+        // The alert mark writes no line of its own: the request that sent the
+        // alert already wrote its one line.
+        if (!logged && tally.statements > 0 && !alertForm) {
             logged = true;
             console.log("mcp_rows " + tally.statements + " " + tally.rowsRead + " " + tally.rowsWritten);
         }
@@ -452,6 +484,7 @@ export function mcpData(env, who, origin, limits) {
     }
 
     if (alertForm) { return { alertMark: alertMark, finish: finish }; }
+    if (purgeForm) { return { purgeNextBusiness: purgeNextBusiness, businessExists: businessExists, purgeOld: purgeOld, finish: finish }; }
     return {
         ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
         connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection,

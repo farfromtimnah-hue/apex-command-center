@@ -417,6 +417,20 @@ export class ClaudeBudget extends DurableObject {
         if ((await this.ctx.storage.getAlarm()) === null) { await this.ctx.storage.setAlarm(Date.now() + 2 * 86400000); }
         return { ok: true, alert: alert };
     }
+    // The cursor of the scheduled purge, in the lasting object named
+    // mcp_purge (no day, no alarm): one text row, the last business id the
+    // purge finished with. Empty when nothing is stored.
+    async mcpCursorGet() {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
+        var rows = this.sql.exec("SELECT v FROM mcp_state WHERE name = 'mcp_purge_cursor'").toArray();
+        return { ok: true, v: rows.length && typeof rows[0].v === "string" ? rows[0].v : "" };
+    }
+    async mcpCursorSet(text) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
+        if (typeof text !== "string" || text.length > 200) { return { ok: false, why: "bad" }; }
+        this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES ('mcp_purge_cursor', ?, 0) ON CONFLICT(name) DO UPDATE SET v = excluded.v", text);
+        return { ok: true };
+    }
 }
 
 // A stable id of the VERIFIED person, never a request field.
@@ -649,6 +663,8 @@ function mcpBudgetCall(env, name, method, args) {
     if (method === "mcpSetPeople") { return stub.mcpSetPeople(args[0], args[1]); }
     if (method === "mcpAddRows") { return stub.mcpAddRows(args[0], args[1], args[2]); }
     if (method === "mcpAddRowsGlobal") { return stub.mcpAddRowsGlobal(args[0], args[1], args[2], args[3]); }
+    if (method === "mcpCursorGet") { return stub.mcpCursorGet(); }
+    if (method === "mcpCursorSet") { return stub.mcpCursorSet(args[0]); }
     throw new Error("mcpBudget: unknown method");
 }
 
@@ -723,6 +739,7 @@ async function mcpAlertSend(env, kind, text, hourly, now) {
 function mcpAlertText(kind, businessId) {
     var hour = new Date().toISOString().slice(0, 13);
     if (kind === "counter_down") { return "Apex Claude connector: a counter object failed at UTC hour " + hour + ". Connector requests may be answered unavailable until it works again."; }
+    if (kind === "purge_failed") { return "Apex Claude connector: the scheduled purge of the action log failed at UTC hour " + hour + ". No log row was lost. Check the connector tables in the database."; }
     if (kind === "breaker") { return "Apex Claude connector: the emergency breaker tripped at " + MCP_LIMITS.callsPerDay + " calls for UTC day " + hour.slice(0, 10) + ". Every business is refused until the next UTC day."; }
     if (kind === "revoke_failed") { return "Apex Claude connector: a revoke failed for business " + businessId + " at UTC hour " + hour + ". Its connection may still be live. Check the connector tables in the database."; }
     if (kind === "row_cap") { return "Apex Claude connector: a request of business " + businessId + " was stopped at its row cap at UTC hour " + hour + ". It was answered unavailable."; }
@@ -1779,6 +1796,52 @@ async function mcpDoor(request, env, ctx) {
         return mcpUnavailable();
     } finally {
         await mcpNet(env, credential, data.finish(), ctx);
+    }
+}
+
+// THE PURGE of the action log, from the scheduled handler on its own cron
+// (MCP_LIMITS.purgeCron). The log is add only: its delete trigger lets go only
+// rows older than logHoldDays whose business no longer exists. This walks the
+// log one business at a time (at most purgeBusinessesPerRun), from the cursor
+// kept in the lasting object mcp_purge, and deletes the old rows of a business
+// that is gone. It stops after the first delete that removed any row, so one
+// run deletes at most purgeRowsPerRun rows; that business is looked at again
+// on the next run, until it is empty. Off: nothing at all. A missing connector
+// table: quiet. Any other failure (the trigger refusing included): the fixed
+// word purge_failed and the urgent alert. It adds no rows to any counter and
+// never throws.
+async function mcpPurge(env) {
+    var data = null;
+    try {
+        var settings = mcpSettings(env);
+        if (!settings.on) { return; }
+        var cursor = "";
+        try {
+            var kept = await mcpBudget(env, "mcp_purge", "mcpCursorGet", []);
+            if (kept && typeof kept.v === "string") { cursor = kept.v; }
+        } catch (eGet) {
+            console.error("mcp_purge_cursor " + (eGet && eGet.name));
+        }
+        var mod = await mcpDataModule();
+        data = mod.mcpData(env, { purge: true }, "", { statements: MCP_LIMITS.statements.purge, readCap: MCP_LIMITS.rowCaps.purge[0] });
+        var cutoff = new Date(Date.now() - MCP_LIMITS.logHoldDays * 86400000).toISOString();
+        for (var i = 0; i < MCP_LIMITS.purgeBusinessesPerRun; i++) {
+            var next = await data.purgeNextBusiness(cursor);
+            if (next === null) { cursor = ""; break; }
+            if (!(await data.businessExists(next)) && (await data.purgeOld(next, cutoff)) > 0) { break; }
+            cursor = next;
+        }
+        try {
+            await mcpBudget(env, "mcp_purge", "mcpCursorSet", [cursor]);
+        } catch (eSet) {
+            console.error("mcp_purge_cursor " + (eSet && eSet.name));
+        }
+    } catch (e) {
+        if (/no such table/i.test(String((e && e.message) || ""))) { return; }
+        console.error("purge_failed " + (e && e.name));
+        await mcpAlert(env, null, "purge_failed", mcpAlertText("purge_failed", ""));
+    } finally {
+        if (data) { data.finish(); }
     }
 }
 
@@ -70758,6 +70821,13 @@ export default {
     // -------------------------------------------------------------------
     scheduled: async function(event, env, ctx) {
         installSendBlock(env);
+        // Apex connector for Claude: the purge of its action log has its own
+        // cron. On that tick nothing below runs, and the purge never runs on
+        // the five minute tick.
+        if (event && event.cron === MCP_LIMITS.purgeCron) {
+            if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(mcpPurge(env)); } else { await mcpPurge(env); }
+            return;
+        }
         // The cron now ticks every 5 minutes (appointment reminders need it). The
         // reminder job runs on EVERY tick; everything else below keeps its old
         // 4-hourly cadence (the tick at UTC 00:00, 04:00, 08:00 ...).

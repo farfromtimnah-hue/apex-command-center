@@ -34,18 +34,29 @@ const names = Object.keys(S);
 const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "personById", "activePeople", "requestInsert", "requestRead", "requestAllow", "requestDeny",
   "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse",
   "connectionFull", "exchangeActivate", "exchangeRevokeOthers", "exchangeEndOthers", "exchangeFinish", "revokeOne",
-  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert", "alertMark"];
+  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert",
+  "purgeNextBusiness", "businessExists", "purgeOld", "alertMark"];
 ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 3", names);
 // The statements that do not bind a business (E6): each has its own fixed bound.
-const NO_BUSINESS = ["alertMark"];
+// Run 3 (section I) added the purge: purgeNextBusiness walks the log by its
+// primary key (client_id > ?) and businessExists names the business as clients.id = ?.
+const NO_BUSINESS = ["alertMark", "purgeNextBusiness", "businessExists"];
+const NO_BUSINESS_TEXT = {
+  alertMark: /^INSERT INTO ai_alert_marks \(kind, sent_at\) VALUES \(\?, \?\) ON CONFLICT\(kind\) DO UPDATE SET sent_at = excluded\.sent_at WHERE ai_alert_marks\.sent_at < \? RETURNING kind$/,
+  purgeNextBusiness: /^SELECT client_id FROM ai_action_log WHERE client_id > \? ORDER BY client_id LIMIT 1$/,
+  businessExists: /^SELECT 1 AS here FROM clients WHERE id = \? LIMIT 1$/
+};
+// Run 3 (section I) changed the rule "never DELETE": the purge is the ONE
+// statement that deletes, and only from the action log, by this exact text.
+const PURGE_OLD = "DELETE FROM ai_action_log WHERE client_id = ? AND seq IN (SELECT seq FROM ai_action_log WHERE client_id = ? AND at < ? ORDER BY seq LIMIT 50)";
 const dataSrc = mcpFile("data.mjs");
 // Every SQL text of the file is inside MCP_STATEMENTS (or the one guard it is built from).
 const outside = dataSrc.slice(0, dataSrc.indexOf("const REQUEST_GUARD")) + dataSrc.slice(dataSrc.indexOf("\n});", dataSrc.indexOf("export const MCP_STATEMENTS")));
 ok(!/\b(SELECT\b[^\n]*\bFROM|INSERT (OR \w+ )?INTO|UPDATE \w+ SET|DELETE FROM|REPLACE INTO|CREATE TABLE|DROP TABLE|ALTER TABLE|PRAGMA )\b/.test(outside.replace(/^\s*\/\/[^\n]*$/gm, "")), "data.mjs holds no SQL text outside MCP_STATEMENTS");
-ok(Object.isFrozen(S) && names.every((n) => typeof S[n] === "string" && /^(SELECT|INSERT|UPDATE)\b/.test(S[n])), "every statement is fixed text that starts with SELECT, INSERT or UPDATE (never DELETE, DROP or ALTER)");
-ok(names.every((n) => !/\bDELETE\b|\bDROP\b|\bALTER\b|\bREPLACE\b|datetime\(|CURRENT_TIMESTAMP/i.test(S[n])), "no statement deletes, drops, alters or makes a timestamp of its own");
+ok(Object.isFrozen(S) && names.every((n) => typeof S[n] === "string" && (n === "purgeOld" ? S[n] === PURGE_OLD : /^(SELECT|INSERT|UPDATE)\b/.test(S[n]))), "every statement is fixed text that starts with SELECT, INSERT or UPDATE (never DROP or ALTER); the ONE DELETE is purgeOld, with its exact text");
+ok(names.every((n) => !/\bDROP\b|\bALTER\b|\bREPLACE\b|datetime\(|CURRENT_TIMESTAMP|strftime\(/i.test(S[n]) && (n === "purgeOld" || !/\bDELETE\b/i.test(S[n]))), "no statement drops, alters or makes a timestamp of its own, and none but purgeOld deletes");
 const writes = names.filter((n) => !/^SELECT\b/.test(S[n]));
-ok(writes.length > 0 && writes.every((n) => /^(INSERT (OR IGNORE )?INTO|UPDATE) ai_\w+\b/.test(S[n])), "every statement that writes names a table of the connector (ai_)", writes.filter((n) => !/^(INSERT (OR IGNORE )?INTO|UPDATE) ai_\w+\b/.test(S[n])));
+ok(writes.length > 0 && writes.every((n) => /^(INSERT (OR IGNORE )?INTO|UPDATE) ai_\w+\b/.test(S[n]) || (n === "purgeOld" && /^DELETE FROM ai_action_log\b/.test(S[n]))), "every statement that writes names a table of the connector (ai_)", writes.filter((n) => !/^(INSERT (OR IGNORE )?INTO|UPDATE|DELETE FROM) ai_\w+\b/.test(S[n])));
 // Run 2 changed this rule: the full check (I1) replaced the Run 1 connection
 // check. Its first statement still finds the row by its id AND its business,
 // and joins the assistant row on both keys.
@@ -57,7 +68,7 @@ const plain = makeDb({ full: true });
 for (const n of names) {
   const sql = S[n];
   if (NO_BUSINESS.indexOf(n) === -1) { ok(bindsBusiness(sql), n + ": the statement binds the business id (client_id = ?, or the client_id column of an INSERT)"); }
-  else { ok(!bindsBusiness(sql) && /^INSERT INTO ai_alert_marks \(kind, sent_at\) VALUES \(\?, \?\) ON CONFLICT\(kind\) DO UPDATE SET sent_at = excluded\.sent_at WHERE ai_alert_marks\.sent_at < \? RETURNING kind$/.test(sql), n + ": the named exception: one row per kind, by its primary key"); }
+  else { ok(!bindsBusiness(sql) && NO_BUSINESS_TEXT[n].test(sql), n + ": the named exception, with its exact text and its own fixed bound (one row, by a primary key)"); }
   if (/^SELECT\b/.test(sql)) {
     const lim = /\bLIMIT (\d+)\s*$/.exec(sql);
     ok(lim !== null && Number(lim[1]) >= 1 && Number(lim[1]) <= 50, n + ": the SELECT ends with a LIMIT of 50 or less", lim && lim[1]);

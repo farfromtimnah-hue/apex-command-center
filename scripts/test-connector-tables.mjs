@@ -84,7 +84,17 @@ ok(refused(() => db.prepare("UPDATE ai_connections SET token_gen = NULL WHERE id
 // ---- ai_action_log: add only
 db.prepare("INSERT INTO ai_action_log (client_id, seq, at, tool, result) VALUES ('biz_1', 1, ?, 'list_calendar', 'ok')").run(NOW);
 ok(refused(() => db.prepare("UPDATE ai_action_log SET result = 'changed' WHERE client_id = 'biz_1'").run()), "UPDATE on ai_action_log is rejected by the trigger");
-ok(refused(() => db.prepare("DELETE FROM ai_action_log WHERE client_id = 'biz_1'").run()), "DELETE on ai_action_log is rejected by the trigger");
+// Run 3 (I3) changed the delete trigger: it reads the clients table (a row
+// leaves only when it is older than 30 days AND its business is gone). The
+// live database has that table; here a small one stands in for it, so the
+// refusal below is the trigger's own and not a missing table.
+db.exec("CREATE TABLE clients (id TEXT PRIMARY KEY)");
+db.prepare("INSERT INTO clients (id) VALUES ('biz_1')").run();
+const whyNot = (fn) => { try { fn(); return ""; } catch (e) { return String(e.message); } };
+ok(/ai_action_log is add only/.test(whyNot(() => db.prepare("DELETE FROM ai_action_log WHERE client_id = 'biz_1'").run())), "DELETE on ai_action_log is rejected by the trigger, with its own message");
+ok(sql.indexOf("CREATE TRIGGER IF NOT EXISTS ai_action_log_no_delete\nBEFORE DELETE ON ai_action_log\nWHEN EXISTS (SELECT 1 FROM clients WHERE id = OLD.client_id LIMIT 1) OR OLD.at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')\nBEGIN\n  SELECT RAISE(ABORT, 'ai_action_log is add only');\nEND;") !== -1,
+  "the delete trigger is the decided text: it refuses unless the business is gone and the row is older than 30 days (T16 checks what it does)");
+ok(/Changed by run 3 \(still not applied\): the delete trigger of ai_action_log/.test(sql), "the header says run 3 changed the delete trigger");
 ok(db.prepare("SELECT result FROM ai_action_log WHERE client_id = 'biz_1' AND seq = 1").get().result === "ok", "the row is unchanged after both attempts");
 ok(refused(() => db.prepare("INSERT INTO ai_action_log (client_id, seq, at, tool, result) VALUES ('biz_1', 1, ?, 'x', 'ok')").run(NOW)), "the key of ai_action_log is (client_id, seq)");
 

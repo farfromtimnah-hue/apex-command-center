@@ -48,7 +48,8 @@ for (const k of Object.keys(all)) {
   if (isData) {
     const writes = src.match(/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+[A-Za-z_]+\s*(\(|SET\b)/g) || [];
     ok(writes.length > 0 && writes.every((x) => /\s(ai_users|ai_connections|ai_auth_requests|ai_action_log|ai_alert_marks)\s*(\(|SET)$/.test(x)), k + ": every statement that writes names one of the connector's own tables", writes.filter((x) => !/\sai_/.test(x)));
-    ok(!/\bDELETE\s+FROM\b/i.test(src), k + ": no DELETE at all");
+    // Run 3 (section I) changed this rule: the scheduled purge is the ONE delete, and only of the action log.
+    ok((src.match(/\bDELETE\s+FROM\b/gi) || []).length === 1 && /"DELETE FROM ai_action_log WHERE client_id = \? AND seq IN \(SELECT seq FROM ai_action_log WHERE client_id = \? AND at < \? ORDER BY seq LIMIT 50\)"/.test(src), k + ": ONE DELETE, the purge of the action log, and no other");
   } else {
     ok(!/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|REPLACE\s+INTO)\b/i.test(src), k + ": no statement that writes to D1 at all");
   }

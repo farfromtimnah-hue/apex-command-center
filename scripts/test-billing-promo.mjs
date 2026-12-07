@@ -19,7 +19,7 @@ async function world() {
     ? { json: { data: [{ invoice: w.invoiceOfPi[rec.params.get("payment[payment_intent]")] }] } } : base(rec);
   const s = await w.req("POST", "/api/signup/start", { business_name: "Sparkle Cleaning", owner_name: "Ana", country: "1", phone: "(407) 555-0123", language: "en", plan_key: "cleaning_month", website: "", elapsed_ms: 9000, affiliate_ref: "abcdefghijklmn", affiliate_via: "link" });
   await w.req("POST", "/api/signup/verify", { token: s.json.token, code: "123456" });
-  await w.req("POST", "/api/signup/checkout", { token: s.json.token, terms_version: "t-1" });
+  await w.req("POST", "/api/signup/checkout", { token: s.json.token, terms_version: "t-1", renewal_consent: true, adult_business: true });
   w.token = s.json.token; w.session = Object.keys(w.sessions).pop();
   w.create = w.calls.stripe.find((c) => c.method === "POST" && c.path === "/v1/checkout/sessions");
   w.row = () => w.d.one("SELECT * FROM billing_signups ORDER BY rowid DESC");

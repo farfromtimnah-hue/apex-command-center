@@ -16,7 +16,11 @@
     sent: function (m) { return 'We sent a 6 digit code by text message to ' + m + '. It can take a minute.'; },
     sentWa: function (m) { return 'We sent a 6 digit code on WhatsApp to ' + m + '. It can take a minute.'; },
     eName: 'Please type your name.', eBiz: 'Please type your business name.', ePhone: 'Type the number without the country code. The country is the one chosen on the left.',
-    eCode: 'Type the 6 numbers from the message.', eAgree: 'Tick the box to continue.',
+    eCode: 'Type the 6 numbers from the message.', eAgree: 'Tick all three boxes to continue.',
+    renews: function (price, y) { return 'Price: ' + price + '. It renews automatically every ' + (y ? 'year' : 'month') + ' until you cancel.'; },
+    howCancel: 'To cancel: sign in to Apex, open Settings, then Billing, and choose Cancel subscription.',
+    renewBox: function (y) { return 'I agree that the subscription renews automatically every ' + (y ? 'year' : 'month') + ' at the price shown until I cancel. I can cancel at any time in Apex: Settings, Billing, Cancel subscription.'; },
+    adultBox: 'I confirm that I am 18 or older and that I am signing up for a business.',
     canceled: 'The payment was canceled. Nothing was charged. You can try again when you are ready.',
     noDevice: 'We could not find your sign up on this device. Type your phone number and we will send you a code to get your setup link.',
     finishing: 'Setting up your account...', retry: 'Try again',
@@ -31,6 +35,7 @@
       unavailable: 'We could not do that right now. Please try again in a minute.',
       phone_unverified: 'Please confirm your phone number first.',
       terms_changed: 'Our terms were just updated. Please read them again and continue.',
+      consent_required: 'Tick all three boxes to continue.',
       account_exists: 'This phone number already has an Apex account. Open the Apex app and sign in.',
       in_progress: 'Almost there. We are still setting up your account. One moment.',
       checkout_failed: 'We could not open the payment page. Nothing was charged. Please try again.',
@@ -51,7 +56,11 @@
     sent: function (m) { return 'Enviamos um código de 6 dígitos por mensagem de texto para ' + m + '. Pode levar um minuto.'; },
     sentWa: function (m) { return 'Enviamos um código de 6 dígitos pelo WhatsApp para ' + m + '. Pode levar um minuto.'; },
     eName: 'Digite o seu nome.', eBiz: 'Digite o nome do seu negócio.', ePhone: 'Digite o número sem o código do país. O país é o escolhido à esquerda.',
-    eCode: 'Digite os 6 números da mensagem.', eAgree: 'Marque a caixa para continuar.',
+    eCode: 'Digite os 6 números da mensagem.', eAgree: 'Marque as três caixas para continuar.',
+    renews: function (price, y) { return 'Preço: ' + price + '. A assinatura se renova automaticamente ' + (y ? 'todo ano' : 'todo mês') + ' até você cancelar.'; },
+    howCancel: 'Para cancelar: entre no Apex, abra Ajustes, depois Faturamento, e escolha Cancelar assinatura.',
+    renewBox: function (y) { return 'Concordo que a assinatura se renova automaticamente ' + (y ? 'todo ano' : 'todo mês') + ' pelo preço mostrado até eu cancelar. Posso cancelar quando quiser no Apex: Ajustes, Faturamento, Cancelar assinatura.'; },
+    adultBox: 'Confirmo que tenho 18 anos ou mais e que estou assinando para um negócio.',
     canceled: 'O pagamento foi cancelado. Nada foi cobrado. Você pode tentar de novo quando quiser.',
     noDevice: 'Não encontramos o seu cadastro neste aparelho. Digite o seu celular e enviaremos um código para você receber o link de configuração.',
     finishing: 'Preparando a sua conta...', retry: 'Tentar de novo',
@@ -66,6 +75,7 @@
       unavailable: 'Não foi possível agora. Tente de novo em um minuto.',
       phone_unverified: 'Confirme primeiro o seu número de celular.',
       terms_changed: 'Os nossos termos acabaram de mudar. Leia de novo e continue.',
+      consent_required: 'Marque as três caixas para continuar.',
       account_exists: 'Esse número já tem uma conta no Apex. Abra o aplicativo Apex e entre.',
       in_progress: 'Quase lá. Ainda estamos criando a sua conta. Um momento.',
       checkout_failed: 'Não foi possível abrir o pagamento. Nada foi cobrado. Tente de novo.',
@@ -163,6 +173,9 @@
     ['work', 'team', 'focus'].forEach(function (k) { if (answers[k]) { o[k] = LABELS[k][answers[k]]; any = true; } });
     return any ? o : null;
   };
+  /* The sandbox preview word from the page address, kept for this tab only so coming back from the payment page still works. */
+  var previewWord = q.get('preview') || ss('get', 'apexPreview');
+  if (q.get('preview')) { ss('set', 'apexPreview', q.get('preview')); }
   var openedAt = Date.now();
   var status = null;
 
@@ -257,18 +270,25 @@
       var u = x[0] && httpsUrl(x[0]); if (!u) { return; }
       var a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.className = 'more'; a.textContent = x[1]; links.appendChild(a);
     });
-    $('f-agree').checked = false; say('e-agree', '');
+    var yearly = cycle === 'year';
+    say('su-renew', planKind ? L.renews(PLANS[planKind][cycle], yearly) : '');
+    say('su-cancel', L.howCancel);
+    /* The refund rule is shown only when Apex has written one in the billing settings. */
+    var refund = status && (PT ? status.refund_rule_pt : status.refund_rule_en);
+    say('su-refund', refund || '');
+    say('su-renew-label', L.renewBox(yearly)); say('su-adult-label', L.adultBox);
+    $('f-agree').checked = false; $('f-renew').checked = false; $('f-adult').checked = false; say('e-agree', '');
     show('su-agree');
   };
   var loadStatus = function () {
-    return window.fetch(API + 'status').then(function (r) { return r.json(); }).then(function (d) { status = d && d.open ? d : null; return status; }).catch(function () { status = null; return null; });
+    return window.fetch(API + 'status' + (previewWord ? '?preview=' + encodeURIComponent(previewWord) : '')).then(function (r) { return r.json(); }).then(function (d) { status = d && d.open ? d : null; return status; }).catch(function () { status = null; return null; });
   };
   $('su-agree').addEventListener('submit', function (e) {
     e.preventDefault();
-    if (!$('f-agree').checked) { say('e-agree', L.eAgree); return; }
+    if (!$('f-agree').checked || !$('f-renew').checked || !$('f-adult').checked) { say('e-agree', L.eAgree); return; }
     say('e-agree', '');
     run($('su-pay'), L.opening, function (done) {
-      call('checkout', { token: tokGet(), terms_version: status && status.terms_version }).then(function (res) {
+      call('checkout', { token: tokGet(), terms_version: status && status.terms_version, renewal_consent: $('f-renew').checked, adult_business: $('f-adult').checked }).then(function (res) {
         if (res.status === 200 && res.data.paid && res.data.session_id) { done(); finishWith(res.data.session_id); return; }
         var url = res.status === 200 ? httpsUrl(res.data.checkout_url, 'stripe.com') : null;
         if (url) { window.location.assign(url); return; }   /* the button stays off while the browser leaves */

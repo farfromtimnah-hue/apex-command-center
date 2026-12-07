@@ -12,7 +12,7 @@ const read = (f) => readFileSync(new URL(f, ROOT), "utf8");
 async function paidSignup(w) {
   const s = await w.req("POST", "/api/signup/start", { business_name: "Sparkle Cleaning", owner_name: "Ana Souza", country: "1", phone: "(407) 555-0123", language: "en", plan_key: "cleaning_month", website: "", elapsed_ms: 9000 });
   await w.req("POST", "/api/signup/verify", { token: s.json.token, code: "123456" });
-  await w.req("POST", "/api/signup/checkout", { token: s.json.token, terms_version: "t-1" });
+  await w.req("POST", "/api/signup/checkout", { token: s.json.token, terms_version: "t-1", renewal_consent: true, adult_business: true });
   const sessionId = Object.keys(w.sessions).pop();
   w.pay(sessionId);
   return { token: s.json.token, sessionId: sessionId };

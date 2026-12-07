@@ -36173,12 +36173,32 @@ async function billingStripe(env, livemode, method, path, params, opts) {
 function signupTooMany() {
     return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429, { code: "too_many" });
 }
+// A sandbox preview of the real page: the Worker secret SIGNUP_PREVIEW_WORD, sent as ?preview=. It only changes what
+// /status answers, and only when billing is fully set up in SANDBOX mode. Codes still go only to the sandbox phones.
+// With no secret set, or a short one, it does nothing. It can never open live mode.
+var SIGNUP_PREVIEW_MIN = 12;
+async function signupPreviewOk(env, readiness, word) {
+    var secret = String(env.SIGNUP_PREVIEW_WORD || "").trim();
+    if (secret.length < SIGNUP_PREVIEW_MIN || !word || word.length > 200) { return false; }
+    if (readiness.mode !== "sandbox" || !readiness.ready) { return false; }
+    // Compared as hashes, so the time taken says nothing about the word.
+    return passkeyConstantEq(await sha256Hex(word), await sha256Hex(secret));
+}
 async function handleGetSignupStatus(request, env) {
     var r = await billingReadiness(env);
-    if (!r.open) { return jsonOk({ open: false }); }
+    var preview = false;
+    var word = new URL(request.url).searchParams.get("preview");
+    if (!r.open && word) {
+        if (publicReadRateLimited(request, "signup-preview", null, 10, 0)) { return signupTooMany(); }
+        preview = await signupPreviewOk(env, r, word);
+    }
+    if (!r.open && !preview) { return jsonOk({ open: false }); }
     var s = r.settings;
     return jsonOk({
         open: true,
+        preview: preview || undefined,
+        refund_rule_en: s.refund_rule_en || undefined,
+        refund_rule_pt: s.refund_rule_pt || undefined,
         terms_version: s.terms_version,
         agreement_text_en: s.agreement_text_en,
         agreement_text_pt: s.agreement_text_pt,
@@ -38127,6 +38147,10 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
         payment_method_collection: "always",
         // Stripe's own promo code box. Staff make the codes in Stripe; the Worker keeps none.
         allow_promotion_codes: true,
+        // Renewal and how to cancel, on Stripe's own page too (a staff payment link goes straight there).
+        custom_text: { submit: { message: lang === "pt"
+            ? "A assinatura se renova automaticamente " + (plan.interval === "year" ? "todo ano" : "todo mês") + " até você cancelar. Cancele no Apex: Ajustes, Faturamento, Cancelar assinatura."
+            : "The subscription renews automatically every " + (plan.interval === "year" ? "year" : "month") + " until you cancel. Cancel in Apex: Settings, Billing, Cancel subscription." } },
         success_url: base + sep + "paid=1&session_id={CHECKOUT_SESSION_ID}",
         cancel_url: base + sep + "canceled=1"
     };
@@ -38143,6 +38167,34 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
     return { url: session.url };
 }
 
+// The two things a person ticks before the pay button, word for word as the page shows them. They are stored with the
+// agreement text, the terms version and the time.
+function billingRenewalSentence(interval, lang) {
+    if (lang === "pt") {
+        return "Concordo que a assinatura se renova automaticamente " + (interval === "year" ? "todo ano" : "todo mês") +
+            " pelo preço mostrado até eu cancelar. Posso cancelar quando quiser no Apex: Ajustes, Faturamento, Cancelar assinatura.";
+    }
+    return "I agree that the subscription renews automatically every " + (interval === "year" ? "year" : "month") +
+        " at the price shown until I cancel. I can cancel at any time in Apex: Settings, Billing, Cancel subscription.";
+}
+function billingAdultSentence(lang) {
+    return lang === "pt" ? "Confirmo que tenho 18 anos ou mais e que estou assinando para um negócio."
+        : "I confirm that I am 18 or older and that I am signing up for a business.";
+}
+function billingConsentGiven(body) {
+    return !!body && body.renewal_consent === true && body.adult_business === true;
+}
+function billingAgreement(request, settings, plan, lang) {
+    var l = lang === "pt" ? "pt" : "en";
+    return {
+        version: settings.terms_version,
+        ip: (request.headers.get("CF-Connecting-IP") || "").slice(0, 64) || null,
+        device: (request.headers.get("User-Agent") || "").slice(0, 200) || null,
+        text: String((l === "pt" ? settings.agreement_text_pt : settings.agreement_text_en) || "") + "\n\n" +
+            billingRenewalSentence(plan.interval, l) + "\n" + billingAdultSentence(l)
+    };
+}
+
 // ---- Route: POST /api/signup/checkout ---------------------------------------
 async function signupCheckout(request, env, body) {
     var row = await signupRowByToken(env, body.token);
@@ -38155,15 +38207,11 @@ async function signupCheckout(request, env, body) {
     if (typeof body.terms_version !== "string" || body.terms_version !== s.terms_version) { return signupRefuse("terms_changed"); }
     var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
     if (!plan) { return signupRefuse("plan_unknown"); }
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
     var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
     if (match) { await signupMatchAlert(env, match, row); }
     if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
-    var agreement = {
-        version: s.terms_version,
-        text: row.language === "pt" ? s.agreement_text_pt : s.agreement_text_en,
-        ip: (request.headers.get("CF-Connecting-IP") || "").slice(0, 64) || null,
-        device: (request.headers.get("User-Agent") || "").slice(0, 200) || null
-    };
+    var agreement = billingAgreement(request, s, plan, row.language);
     var out;
     try { out = await billingCheckoutCreate(env, row, lm, s, plan, agreement, row.language, row.affiliate_ref); }
     catch (e) { console.log("signup checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }

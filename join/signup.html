@@ -18,7 +18,7 @@
 <header class="top"><div class="wrap"><a class="brand" href="index.html"><img class="wordmark" src="img/apex-logo.png" alt="Apex" width="353" height="88"></a><nav aria-label="Main"><a href="index.html" class="dock-only"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7M6 10v10h12V10"/></svg><span>Home</span></a><a href="index.html#tools"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span>Tools</span></a><a href="faq.html"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.6 9.5a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1 .8-1 1.5v.3M12 16.8v.1"/></svg><span>Questions</span></a><a href="start.html" class="btn small"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span>Find your Apex</span></a></nav><span class="langs" role="group" aria-label="Language"><a href="signup.html?lang=en" hreflang="en" lang="en" aria-label="English" aria-current="true"><span class="full">English</span><span class="short" aria-hidden="true">EN</span></a><a href="pt/signup.html?lang=pt" hreflang="pt-BR" lang="pt-BR" aria-label="Português"><span class="full">Português</span><span class="short" aria-hidden="true">PT</span></a></span></div></header>
 <main id="main">
 
-<section class="startpage signup" id="signup" data-api="https://apex-api.farfromtimnah.workers.dev/api/signup/" data-app="https://apex.resonateai.online/" data-country="1" data-plans='{"cleaning":{"title":"Apex for cleaning","month":"$99 a month","year":"$999 a year"},"construction":{"title":"Apex for building and remodeling","month":"$249 a month"}}' data-answers='{"work":{"pools":"Pools","pavers":"Pavers","outdoor":"Outdoor living","tile":"Tile","wood":"Wood flooring","exteriors":"Home exteriors","drywall":"Drywall and interiors","stone":"Stone and marble","general":"General construction","cleaning":"Cleaning","systems":"Home systems","landscaping":"Landscaping and trees","services":"Home services","water":"Water filters","bakery":"Cakes and bakery","boutique":"Boutique and fashion","else":"Something else"},"team":{"1":"Just me","5":"2 to 5 people","10":"6 to 10 people","11":"More than 10 people"},"focus":{"leads":"Answering and tracking leads","estimates":"Writing estimates","signing":"Getting contracts signed","invoices":"Invoicing and knowing who owes me","all":"All of it"}}'>
+<section class="startpage signup" id="signup" data-api="https://apex-api.farfromtimnah.workers.dev/api/signup/" data-app="https://apex.resonateai.online/" data-country="1" data-plans='{"cleaning":{"title":"Apex for cleaning","month":"$99.00 a month","year":"$999.00 a year"},"construction":{"title":"Apex for building and remodeling","month":"$249.00 a month"}}' data-answers='{"work":{"pools":"Pools","pavers":"Pavers","outdoor":"Outdoor living","tile":"Tile","wood":"Wood flooring","exteriors":"Home exteriors","drywall":"Drywall and interiors","stone":"Stone and marble","general":"General construction","cleaning":"Cleaning","systems":"Home systems","landscaping":"Landscaping and trees","services":"Home services","water":"Water filters","bakery":"Cakes and bakery","boutique":"Boutique and fashion","else":"Something else"},"team":{"1":"Just me","5":"2 to 5 people","10":"6 to 10 people","11":"More than 10 people"},"focus":{"leads":"Answering and tracking leads","estimates":"Writing estimates","signing":"Getting contracts signed","invoices":"Invoicing and knowing who owes me","all":"All of it"}}'>
   <div class="wrap">
     <p class="eyebrow">Sign up</p>
     <h1 class="start-h">Create your Apex account.</h1>
@@ -67,7 +67,12 @@
       <p class="lead">Read and accept the terms. Then you go to Stripe to pay.</p>
       <div class="su-terms" id="su-terms" tabindex="0"></div>
       <p class="su-links" id="su-links"></p>
+      <p class="lead"><strong id="su-renew"></strong></p>
+      <p class="su-hint" id="su-cancel"></p>
+      <p class="su-hint" id="su-refund"></p>
       <p class="su-check"><input id="f-agree" type="checkbox"><label for="f-agree">I have read this and I agree.</label></p>
+      <p class="su-check"><input id="f-renew" type="checkbox"><label for="f-renew" id="su-renew-label"></label></p>
+      <p class="su-check"><input id="f-adult" type="checkbox"><label for="f-adult" id="su-adult-label"></label></p>
       <p class="err" id="e-agree" role="alert"></p>
       <p class="actions"><button class="btn" type="submit" id="su-pay">Go to payment</button></p>
     </form>
@@ -106,7 +111,7 @@
     </form>
   </div>
 </section>
-<script src="signup.js?v=1796678330"></script>
+<script src="signup.js?v=1796700000"></script>
 
 </main>
 <footer><div class="wrap">

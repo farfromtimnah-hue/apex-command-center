@@ -5,6 +5,7 @@
 // sends a request through the real router (handleFetch).
 // No network, no production data, no real key and no real host.
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { loadWorker } from "./flow-world.mjs";
 import { varSrc, workerSrc } from "./d1-shim.mjs";
@@ -106,25 +107,32 @@ export function makeNamespace(opts) {
 // ---- a D1 shaped database that records every statement
 // opts.noTables: the connector tables do not exist. opts.throws: every statement throws.
 // opts.noMeta: answers carry no meta. opts.before: called with the SQL before each statement.
+// opts.full: the whole schema of the app first (the fixture copy and the two
+// switch migrations), so the owner checks can read their tables.
+// opts.throwsOn: a RegExp; a statement whose text matches it throws.
+export const FULL_SCHEMA = ["scripts/fixtures/live-schema-2026-10-30.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_client_login_off.sql"];
 // Every database makeDb made in this process, so a test can check them all.
 export const allDbs = [];
 export function makeDb(opts) {
   opts = opts || {};
   const db = new DatabaseSync(":memory:");
-  // The one table the Worker's entry and router read outside the connector.
+  if (opts.full) { FULL_SCHEMA.forEach(function (f) { db.exec(readFileSync(new URL(f, root), "utf8")); }); }
   if (!opts.noTables) { db.exec(readFileSync(new URL(MIGRATION, root), "utf8")); }
   const statements = [];
+  const isWrite = function (sql) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql); };
   function prepared(sql, args) {
     function run(kind) {
       statements.push(sql);
       if (opts.before) { opts.before(sql); }
-      if (opts.throws) { throw new Error("D1 down"); }
+      if (opts.throws || (made.throwsOn && made.throwsOn.test(sql))) { throw new Error("D1 down"); }
       const st = db.prepare(sql);
       const meta = opts.noMeta ? undefined : { rows_read: 0, rows_written: 0, changes: 0 };
       if (kind === "first") { const r = st.get(...args); if (meta) { meta.rows_read = r === undefined ? 0 : 2; } return r === undefined ? null : Object.assign({}, r); }
       if (kind === "all") {
         const rows = st.all(...args).map(function (r) { return Object.assign({}, r); });
         if (meta) { meta.rows_read = opts.rowsRead === undefined ? rows.length * 2 : opts.rowsRead; }
+        // A write sent through all() (the connector does): what it changed.
+        if (meta && isWrite(sql)) { meta.changes = Number(db.prepare("SELECT changes() AS c").get().c); meta.rows_written = meta.changes; }
         return meta ? { results: rows, meta: meta } : { results: rows };
       }
       const r = st.run(...args);
@@ -139,8 +147,17 @@ export function makeDb(opts) {
     };
   }
   const made = {
-    DB: { prepare: function (sql) { return prepared(sql, []); }, batch: async function (list) { const out = []; for (const s of list) { out.push(await s.run()); } return out; } },
-    raw: db, statements: statements,
+    // A batch is one transaction, as in D1: a statement that throws undoes the others.
+    DB: { prepare: function (sql) { return prepared(sql, []); }, batch: async function (list) {
+      made.batches.push(list.length);
+      db.exec("BEGIN");
+      try { const out = []; for (const s of list) { out.push(await s.all()); } db.exec("COMMIT"); return out; }
+      catch (e) { db.exec("ROLLBACK"); throw e; }
+    } },
+    raw: db, statements: statements, batches: [], throwsOn: opts.throwsOn || null,
+    all: function (sql, ...args) { return db.prepare(sql).all(...args).map(function (r) { return Object.assign({}, r); }); },
+    // Writes on a table whose name does not start with ai_ (there must be none).
+    foreignWrites: function () { return statements.filter(function (s) { const m = /^\s*(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+([A-Za-z_]+)/i.exec(s); return m && m[1].indexOf("ai_") !== 0; }); },
     // Statements of the connector: everything except the entry's and the router's own reads.
     writes: function () { return statements.filter(function (s) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i.test(s); }); }
   };
@@ -155,8 +172,8 @@ export function plant(d, o) {
   const at = "2026-12-07T12:00:00.000Z";
   d.raw.prepare("INSERT INTO ai_users (id, client_id, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(o.user, o.biz, o.leads_on, o.calendar_on, o.projects_on, o.estimates_on, o.prices_on, o.finances_on, o.status, at, at);
-  d.raw.prepare("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, resource, approved_at, revoked_at, token_gen) VALUES (?, ?, ?, 'login', ?, ?, ?, ?)")
-    .run(o.conn, o.user, o.biz, o.resource, at, o.revoked, o.gen);
+  d.raw.prepare("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, resource, approved_at, revoked_at, token_gen, exchanged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(o.conn, o.user, o.biz, o.approverKind || "login", o.approverKey === undefined ? "owner1" : o.approverKey, o.resource, o.approvedAt || at, o.revoked, o.gen, o.exchanged === undefined ? at : o.exchanged);
   return o;
 }
 
@@ -183,6 +200,10 @@ export function makeWorld(opts) {
       o = Object.assign({ method: "POST", path: "/mcp", origin: ORIGIN, headers: {} }, o || {});
       const headers = Object.assign({}, o.headers);
       if (o.token !== undefined && o.token !== null) { headers.Authorization = "Bearer " + o.token; }
+      // o.session: a verified session planted for this one request (a Google
+      // sign in cannot be made in a test: its token is checked against Google).
+      if (o.session) { headers.Authorization = "Bearer planted-session"; }
+      if (o.cookie) { headers.Cookie = o.cookie; }
       if (o.body !== undefined && headers["Content-Type"] === undefined) { headers["Content-Type"] = "application/json"; }
       const init = { method: o.method, headers: headers };
       if (o.body !== undefined) { init.body = typeof o.body === "string" ? o.body : JSON.stringify(o.body); }
@@ -191,15 +212,20 @@ export function makeWorld(opts) {
       console.error = function (...a) { logs.push(a.join(" ")); };
       let res = null, thrown = null;
       const waits = [];
-      try { res = await W.handleFetch(new Request(o.origin + o.path, init), env, { waitUntil: function (p) { waits.push(p); } }); await Promise.all(waits); }
+      const req = new Request(o.origin + o.path, init);
+      if (o.session) { W.AUTH_CACHE.set(req, o.session); }
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = async function () { world.outbound++; throw new Error("no network in tests"); };
+      try { res = await (o.entry ? W.default.fetch(req, env, { waitUntil: function (p) { waits.push(p); } }) : W.handleFetch(req, env, { waitUntil: function (p) { waits.push(p); } })); await Promise.all(waits); }
       catch (e) { thrown = e; }
-      finally { console.log = realLog; console.error = realErr; }
+      finally { console.log = realLog; console.error = realErr; globalThis.fetch = realFetch; }
       if (thrown) { return { status: 0, thrown: thrown, text: "", json: null, headers: new Headers() }; }
       const text = await res.text();
       let json = null;
       try { json = JSON.parse(text); } catch (e) { json = null; }
-      return { status: res.status, text: text, json: json, headers: res.headers };
+      return { status: res.status, text: text, json: json, headers: res.headers, cookies: typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [] };
     },
+    outbound: 0,
     rpc: function (method, params, token, id) {
       const body = { jsonrpc: "2.0", method: method };
       if (id !== null) { body.id = id === undefined ? 1 : id; }
@@ -208,6 +234,104 @@ export function makeWorld(opts) {
     }
   };
   return world;
+}
+
+// ---- the owner's side: a business, its owner login, a session, a Google owner
+export const API = "https://apex-api.test";
+const sqlTime = (ms) => new RealDate(ms).toISOString().slice(0, 19).replace("T", " ");
+// o: { biz, name, username, email, ageSeconds (how old the session is) }
+export function plantBusiness(d, o) {
+  o = Object.assign({ biz: "biz_1", name: "Sunrise Builders", username: "owner1", email: "owner1@example.test", ageSeconds: 60 }, o || {});
+  d.raw.prepare("INSERT INTO clients (id, name, owners, status, language) VALUES (?, ?, 'Pat Owner', 'active', 'en')").run(o.biz, o.name);
+  d.raw.prepare("INSERT INTO client_logins (username, client_id, password_hash, must_change_password, role, seller_name) VALUES (?, ?, 'x', 0, 'client', NULL)").run(o.username, o.biz);
+  d.raw.prepare("INSERT INTO users (email, role, display_name, client_id) VALUES (?, 'client', 'Pat Owner', ?)").run(o.email, o.biz);
+  o.token = session(d, o.biz, o.username, o.ageSeconds);
+  o.google = function (ageSeconds) {
+    return { email: o.email, role: "client", display_name: "Pat Owner", avatar_url: null, client_id: o.biz, must_change_password: false, access_ended: false, auth_method: "google",
+      auth_time: Math.floor(clock.now / 1000) - (ageSeconds === undefined ? 60 : ageSeconds) };
+  };
+  return o;
+}
+// Another login of the same business. role: seller, partner, staff_finance, staff, or anything else.
+export function plantLogin(d, biz, username, role, sellerName) {
+  d.raw.prepare("INSERT INTO client_logins (username, client_id, password_hash, must_change_password, role, seller_name) VALUES (?, ?, 'x', 0, ?, ?)").run(username, biz, role, sellerName || null);
+  return session(d, biz, username, 60);
+}
+let sessionN = 0;
+export function session(d, biz, username, ageSeconds) {
+  const token = "capt_" + createHash("sha256").update("session-" + (++sessionN)).digest("hex").slice(0, 40);
+  d.raw.prepare("INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(createHash("sha256").update(token).digest("hex"), biz, username, new RealDate(clock.now + 3600000).toISOString(), sqlTime(clock.now - (ageSeconds === undefined ? 60 : ageSeconds) * 1000));
+  return token;
+}
+export const sha256 = (s) => createHash("sha256").update(s).digest("hex");
+export const CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+export const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+export const COOKIE = "__Host-apex_claude_req";
+export const CHALLENGE_OF = (verifier) => createHash("sha256").update(verifier).digest("base64url");
+export const VERIFIER = "v".repeat(43);
+// The query of a good GET /oauth/authorize, with any field replaced (undefined removes it).
+export function authorizePath(over) {
+  const q = Object.assign({ response_type: "code", client_id: CLIENT_ID, redirect_uri: REDIRECT, code_challenge: CHALLENGE_OF(VERIFIER), code_challenge_method: "S256", resource: ORIGIN + "/mcp", scope: "read", state: "state-1" }, over || {});
+  const parts = [];
+  Object.keys(q).forEach(function (k) { if (q[k] !== undefined) { parts.push(k + "=" + encodeURIComponent(q[k])); } });
+  return "/oauth/authorize?" + parts.join("&");
+}
+// Starts the flow in "a browser": answers { p, g, cookie (the header to send back), id, blob }.
+export async function startFlow(w, over) {
+  const r = await w.send({ method: "GET", path: authorizePath(over) });
+  const loc = r.headers.get("Location") || "";
+  const m = /#p=([A-Za-z0-9_-]+)&g=([A-Za-z0-9_-]+)$/.exec(loc);
+  if (r.status !== 302 || !m) { throw new Error("startFlow: authorize did not redirect to the approval page (" + r.status + ")"); }
+  const set = (r.cookies[0] || "").split(";")[0];
+  const blob = JSON.parse(Buffer.from(m[1], "base64url").toString("utf8"));
+  return { p: m[1], g: m[2], cookie: set, id: blob.id, blob: blob, answer: r };
+}
+// The owner creates the request and allows it: answers { complete (a path on ORIGIN), ticket }.
+export async function approve(w, flow, who) {
+  const auth = typeof who === "string" ? { token: who } : { session: who };
+  const made = await w.send(Object.assign({ origin: API, path: "/api/claude/requests", body: { p: flow.p, g: flow.g } }, auth));
+  if (made.status !== 200) { return { made: made }; }
+  const decided = await w.send(Object.assign({ origin: API, path: "/api/claude/requests/" + flow.id + "/decision", body: { allow: true } }, auth));
+  if (decided.status !== 200 || !decided.json || !decided.json.complete) { return { made: made, decided: decided }; }
+  const u = new URL(decided.json.complete);
+  return { made: made, decided: decided, complete: u.pathname + u.search, ticket: u.searchParams.get("t"), completeOrigin: u.origin };
+}
+// The whole way to a code: answers { code, state, connectionId } or the failing answer.
+export async function connectToCode(w, who, over) {
+  const flow = await startFlow(w, over);
+  const a = await approve(w, flow, who);
+  if (!a.complete) { return { flow: flow, approval: a }; }
+  const r = await w.send({ method: "GET", path: a.complete, cookie: flow.cookie });
+  const loc = r.headers.get("Location") || "";
+  const u = loc ? new URL(loc) : null;
+  return { flow: flow, approval: a, answer: r, code: u ? u.searchParams.get("code") : null, state: u ? u.searchParams.get("state") : null, connectionId: flow.id };
+}
+
+// ---- what every statement text of data.mjs must be
+// The business is bound: client_id = ?, or an INSERT whose columns hold client_id.
+export function bindsBusiness(sql) {
+  return /client_id = \?/.test(sql) || /^INSERT (OR IGNORE )?INTO \w+ \([^)]*\bclient_id\b[^)]*\) VALUES/.test(sql);
+}
+// The only words a statement may hold as a value of its own: states of the
+// connector's rows and of the owner's side. Everything else is a bound parameter.
+export const SQL_WORDS = ["'allow'", "'deny'", "'pending'", "'active'", "'ended'", "'client'", "'off'"];
+export function ownValues(sql) {
+  return (sql.replace(/LIMIT \d+/g, "").match(/'[^']*'|"[^"]*"|\d{3,}/g) || []).filter(function (v) { return SQL_WORDS.indexOf(v) === -1; });
+}
+// The query plan: every step is a SEARCH by primary key (also under its
+// automatic index name) or by a named index. A subquery marker and the
+// constant row of an INSERT ... SELECT are not steps over a table.
+export function planOf(d, sql) {
+  const marks = (sql.match(/\?/g) || []).length;
+  return d.raw.prepare("EXPLAIN QUERY PLAN " + sql).all(...new Array(marks).fill("x")).map(function (r) { return r.detail; });
+}
+export function planProblems(plan) {
+  return plan.filter(function (line) {
+    if (/USE TEMP B-TREE/.test(line)) { return true; }
+    if (/^(CORRELATED )?SCALAR SUBQUERY \d+$/.test(line) || line === "SCAN CONSTANT ROW") { return false; }
+    return !/^SEARCH \w+ USING (PRIMARY KEY|(COVERING )?INDEX (idx_\w+|sqlite_autoindex_\w+_1)) \(/.test(line);
+  });
 }
 
 export function makeChecker() {

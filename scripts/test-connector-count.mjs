@@ -360,9 +360,13 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
     "the row caps per request (read, written) are the ones of the design", L.rowCaps);
   ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, refresh: 3, revokeExtra: 1, card: 3, other: 10 }), "the statement limits per route are 3 for /mcp and refresh (plus 1 for a revoke), 3 for the card and 10 for the others", L.statements);
   // What mcpCountCall passes as an object name and as a kind.
-  const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("async function mcpNet("));
+  const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("async function mcpCountOwner("));
   const passed = (countSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
   ok(JSON.stringify(passed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_calls:"', '"mcp_calls"']), "the object names are mcpb: and mcpg: and the kinds are mcp_calls: and mcp_calls", passed);
+  // The same for the count of an owner's route (run 2).
+  const ownerSrc = block.slice(block.indexOf("async function mcpCountOwner("), block.indexOf("async function mcpNet("));
+  const ownerPassed = (ownerSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
+  ok(JSON.stringify(ownerPassed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_owner:"', '"mcp_requests:"', '"mcp_calls"']), "an owner's route counts on mcpb: and mcpg: with the kinds mcp_owner:, mcp_requests: and mcp_calls", ownerPassed);
   const netSrc = block.slice(block.indexOf("async function mcpNet("), block.indexOf("function mcpPlain("));
   const netNames = (netSrc.match(/"[a-z_]+:?" \+/g) || []).map((x) => x.replace(/[ +]/g, ""));
   ok(netNames.length === 2 && netNames.every((n) => n === '"mcpb:"') && /"mcpPause"/.test(netSrc), "the net pauses the object of the business itself and no other", netNames);

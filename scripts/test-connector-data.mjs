@@ -5,7 +5,9 @@
 //
 //   node scripts/test-connector-data.mjs
 import { readdirSync } from "node:fs";
-import { ORIGIN, mod, credential, makeWorld, makeDb, plant, connectorBlock, mcpFile, makeChecker, today, allDbs } from "./fixtures/connector-world.mjs";
+import { ORIGIN, mod, credential, makeWorld, makeDb, plant, connectorBlock, mcpFile, makeChecker, today, allDbs, bindsBusiness, ownValues, planOf, planProblems } from "./fixtures/connector-world.mjs";
+// What a call of /mcp may run: the limits the Worker passes (MCP_LIMITS.statements).
+const MCP_CALL = { statements: 3, extra: 1 };
 
 const T = makeChecker();
 const ok = T.ok;
@@ -25,23 +27,34 @@ const codeOf = (r) => r.json && r.json.result && r.json.result.structuredContent
 // ---- every statement text
 const S = mod.MCP_STATEMENTS;
 const names = Object.keys(S);
-ok(JSON.stringify(names) === '["connectionFor"]', "run 1 has exactly one read function, connectionFor", names);
+// Run 2 changed this rule: data.mjs now also holds the owner checks and the
+// connector's own writes. The exact list of statement names is pinned here.
+const EXPECTED_NAMES = ["connectionFor", "ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "requestInsert", "requestRead", "requestAllow", "requestDeny",
+  "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse"];
+ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 2", names);
 const dataSrc = mcpFile("data.mjs");
-const sqlInFile = dataSrc.match(/\b(SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|PRAGMA)\b[^"`']*\bFROM\b|\b(INSERT INTO|UPDATE \w+ SET|DELETE FROM|REPLACE INTO|CREATE TABLE|DROP TABLE|ALTER TABLE|PRAGMA )/g) || [];
-ok(sqlInFile.length === names.length && /^SELECT\b/.test(sqlInFile[0]), "data.mjs holds one SQL text per read function, and each is a SELECT", sqlInFile);
+// Every SQL text of the file is inside MCP_STATEMENTS (or the one guard it is built from).
+const outside = dataSrc.slice(0, dataSrc.indexOf("const REQUEST_GUARD")) + dataSrc.slice(dataSrc.indexOf("\n});", dataSrc.indexOf("export const MCP_STATEMENTS")));
+ok(!/\b(SELECT\b[^\n]*\bFROM|INSERT (OR \w+ )?INTO|UPDATE \w+ SET|DELETE FROM|REPLACE INTO|CREATE TABLE|DROP TABLE|ALTER TABLE|PRAGMA )\b/.test(outside.replace(/^\s*\/\/[^\n]*$/gm, "")), "data.mjs holds no SQL text outside MCP_STATEMENTS");
+ok(Object.isFrozen(S) && names.every((n) => typeof S[n] === "string" && /^(SELECT|INSERT|UPDATE)\b/.test(S[n])), "every statement is fixed text that starts with SELECT, INSERT or UPDATE (never DELETE, DROP or ALTER)");
+ok(names.every((n) => !/\bDELETE\b|\bDROP\b|\bALTER\b|\bREPLACE\b|datetime\(|CURRENT_TIMESTAMP/i.test(S[n])), "no statement deletes, drops, alters or makes a timestamp of its own");
+const writes = names.filter((n) => !/^SELECT\b/.test(S[n]));
+ok(writes.length > 0 && writes.every((n) => /^(INSERT (OR IGNORE )?INTO|UPDATE) ai_\w+\b/.test(S[n])), "every statement that writes names a table of the connector (ai_)", writes.filter((n) => !/^(INSERT (OR IGNORE )?INTO|UPDATE) ai_\w+\b/.test(S[n])));
 const expected = "SELECT c.id, c.client_id, c.token_gen, c.resource, c.revoked_at, u.id AS ai_user_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1";
 ok(S.connectionFor === expected, "connectionFor is the one statement of the design, word for word", S.connectionFor);
-const plain = makeDb();
+const plain = makeDb({ full: true });
 for (const n of names) {
   const sql = S[n];
-  ok(/client_id = \?/.test(sql), n + ": the statement binds the business id (client_id = ?)");
-  const lim = /\bLIMIT (\d+)\s*$/.exec(sql);
-  ok(lim !== null && Number(lim[1]) >= 1 && Number(lim[1]) <= 50, n + ": the statement ends with a LIMIT of 50 or less", lim && lim[1]);
-  ok(!/'[^']*'|"[^"]*"|\d{3,}/.test(sql.replace(/LIMIT \d+\s*$/, "")), n + ": the statement holds no value of its own, only bound parameters");
-  const marks = (sql.match(/\?/g) || []).length;
-  const plan = plain.raw.prepare("EXPLAIN QUERY PLAN " + sql).all(...new Array(marks).fill("x")).map((r) => r.detail);
-  ok(plan.length > 0 && plan.every((d) => /^SEARCH \w+ USING (PRIMARY KEY|(COVERING )?INDEX idx_\w+)/.test(d)), n + ": the plan is a SEARCH by primary key or a named index", plan);
-  ok(plan.every((d) => !/\bSCAN\b/.test(d) && !/USE TEMP B-TREE/.test(d)), n + ": no SCAN of a table and no USE TEMP B-TREE", plan);
+  ok(bindsBusiness(sql), n + ": the statement binds the business id (client_id = ?, or the client_id column of an INSERT)");
+  if (/^SELECT\b/.test(sql)) {
+    const lim = /\bLIMIT (\d+)\s*$/.exec(sql);
+    ok(lim !== null && Number(lim[1]) >= 1 && Number(lim[1]) <= 50, n + ": the SELECT ends with a LIMIT of 50 or less", lim && lim[1]);
+  }
+  // Run 2 changed this rule: a statement may hold one of a few fixed state
+  // words (the partial indexes need them as text). Everything else is bound.
+  ok(ownValues(sql).length === 0, n + ": the statement holds no value of its own beyond the fixed state words, only bound parameters", ownValues(sql));
+  const plan = planOf(plain, sql);
+  ok((plan.length > 0 || /^INSERT (OR IGNORE )?INTO \w+ \([^)]*\) VALUES \(/.test(sql)) && planProblems(plan).length === 0, n + ": the plan is a SEARCH by primary key or a named index, with no SCAN of a table and no USE TEMP B-TREE", plan);
 }
 
 // ---- a good connection passes, with one statement and no write
@@ -132,7 +145,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   const d = makeDb();
   plant(d);
   const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
-  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN);
+  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN, MCP_CALL);
   const first = await data.connectionFor();
   ok(first.ok === true && first.switches.leads === false && Object.keys(first.switches).sort().join() === "calendar,estimates,finances,leads,prices,projects", "connectionFor answers ok and the six switches", first);
   await data.connectionFor();
@@ -140,6 +153,14 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   let threw = false;
   try { await data.connectionFor(); } catch (e) { threw = true; }
   ok(threw && d.statements.length === 3, "a 4th statement in one call throws and is never sent to the database", d.statements.length);
+  let noLimit = false;
+  try { mod.mcpData({ DB: d.DB }, cred, ORIGIN); } catch (e) { noLimit = true; }
+  ok(noLimit, "the wrapper refuses to start without a statement limit (run 2: the limit is per route and comes from MCP_LIMITS)");
+  const ten = mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 10 });
+  for (let i = 0; i < 10; i++) { await ten.connectionFor(); }
+  let eleventh = false;
+  try { await ten.connectionFor(); } catch (e) { eleventh = true; }
+  ok(eleventh, "a route with a limit of 10 runs 10 statements and refuses the 11th");
   const t = data.finish();
   ok(t.statements === 3 && t.rowsRead === 6 && t.rowsWritten === 0, "the wrapper counted 3 statements and summed the rows read and written of each", t);
 }
@@ -147,17 +168,18 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   const d = makeDb({ noMeta: true });
   plant(d);
   const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
-  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN);
+  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN, MCP_CALL);
   await data.connectionFor();
   const t = data.finish();
   ok(t.statements === 1 && t.rowsRead === 50 && t.rowsWritten === 50, "a missing meta counts 50 rows for that statement", t);
   const d2 = makeDb({ rowsRead: "many" });
   plant(d2);
-  const data2 = mod.mcpData({ DB: d2.DB }, cred, ORIGIN);
+  const data2 = mod.mcpData({ DB: d2.DB }, cred, ORIGIN, MCP_CALL);
   await data2.connectionFor();
   ok(data2.finish().rowsRead === 50, "a meta value that is not a number counts 50 rows");
   const refusedInput = [null, { ok: false }, { ok: true, businessId: "biz_1" }];
-  ok(refusedInput.every((c) => { try { mod.mcpData({ DB: d.DB }, c, ORIGIN); return false; } catch (e) { return true; } }), "the wrapper refuses to start without a verified credential");
+  ok(refusedInput.every((c) => { try { mod.mcpData({ DB: d.DB }, c, ORIGIN, MCP_CALL); return false; } catch (e) { return true; } }), "the wrapper refuses to start without a verified credential");
+  ok([""].every((c) => { try { mod.mcpData({ DB: d.DB }, c, ORIGIN, MCP_CALL); return false; } catch (e) { return true; } }), "and without a business id in the owner form");
 }
 
 // ---- the net: a measured overrun pauses its own business only
@@ -199,9 +221,10 @@ ok(allDbs.length >= 20 && allDbs.every((d) => d.writes().length === 0), "none of
     ok(!/env\.DB\b/.test(all[k]) && all[k].indexOf(".prepare(") === -1 && all[k].indexOf(".batch(") === -1, k + " holds no env.DB, .prepare( or .batch(");
     ok(!/\b(SELECT|INSERT INTO|UPDATE \w+ SET|DELETE FROM)\b/.test(all[k]) && !/\bai_(users|connections|auth_requests|auth_codes|action_log)\b/.test(all[k]), k + " holds no SQL text and no table name");
   }
-  ok(/env\.DB\.prepare\(/.test(all["worker/mcp/data.mjs"]) && all["worker/mcp/data.mjs"].indexOf(".batch(") === -1, "data.mjs is the one place that prepares a statement, and it never batches");
+  // Run 2 changed this rule: data.mjs batches (complete and the code exchange are one transaction each).
+  ok(/env\.DB\.prepare\(/.test(all["worker/mcp/data.mjs"]) && (all["worker/mcp/data.mjs"].match(/env\.DB\.batch\(/g) || []).length === 1, "data.mjs is the one place that prepares a statement, and it batches in one place");
   ok(files.every((f) => !/from\s+["'][^"']*\.\.\/index\.js["']|import\(["'][^"']*\.\.\/index\.js["']\)/.test(mcpFile(f))), "no module of worker/mcp/ imports worker/index.js");
-  ok(/RUN 2 WILL ADD/i.test(all["worker/mcp/data.mjs"]) && /owner/i.test(all["worker/mcp/data.mjs"]), "data.mjs carries the comment that names the owner checks of run 2");
+  ok(!/RUN 2 WILL ADD/i.test(all["worker/mcp/data.mjs"]) && /It READS the owner's side/.test(all["worker/mcp/data.mjs"]) && /WRITES only the\s*\n\/\/ connector's own tables/.test(all["worker/mcp/data.mjs"]), "data.mjs says what it reads (the owner's side) and what it writes (only the connector's own tables)");
 }
 
 T.done();

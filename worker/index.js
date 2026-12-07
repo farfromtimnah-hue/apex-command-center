@@ -309,6 +309,8 @@ async function claudeBudgetGate(env, user, kind) {
 
 // ---------------------------------------------------------------------------
 // Apex connector for Claude (connector run 1 of 3)
+// (Run 2 of 3 added the sign in flow, the tokens, the owner's routes and the
+// revoke hooks. The marker line above is kept: the tests find the block by it.)
 //
 // A business owner connects Claude (claude.ai) to their own business. The
 // assistant reaches Apex only through POST /mcp with a signed connector
@@ -317,8 +319,8 @@ async function claudeBudgetGate(env, user, kind) {
 // Everything of the connector in this file is in this one block. The protocol,
 // the credential, the tool list and the only database code are in worker/mcp/.
 // MCP_ENABLED is "0" in wrangler.toml: every connector route answers 404.
-// NOT SAFE TO SWITCH ON after run 1: the owner checks, the approval and the
-// real tools arrive in runs 2 and 3.
+// NOT SAFE TO SWITCH ON after run 2: the approval page, the owner's card and
+// the six real tools arrive in run 3.
 // Rules of this block: a connector route never answers 5xx and never lets a
 // throw escape (the Worker's entry turns both into a phone alert and a stored
 // copy of the request). It logs only a fixed word and an error name, plus the
@@ -385,6 +387,25 @@ var MCP_REFUSED = new Map();
 // call answers not_available. Run 3 puts the six read tools here.
 var MCP_TOOL_HANDLERS = {};
 
+// The ONE app that may connect, as two constants compared exactly. Nothing is
+// fetched to check them and no client can register.
+// MCP_CLIENT_ID is UNPROVEN: it MUST be confirmed by the coordinator before the flag turns on.
+var MCP_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+// Read from Anthropic's public page by the coordinator on 2026-12-07. Verify
+// it again before the flag turns on. There is no second return address.
+var MCP_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
+// The cookie that binds an approval to the browser that started in Claude.
+var MCP_COOKIE = "__Host-apex_claude_req";
+// Every path that goes to mcpRoute.
+var MCP_PATHS = ["/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/complete", "/oauth/token"];
+
+// The two places a connector module is loaded. mcpModule brings the protocol
+// library with it. mcpDataModule is the data file alone: Disconnect, the
+// revoke hooks and the off answer of the owner's card use it, so the live app
+// never loads the protocol library while the flag is off.
+function mcpModule() { return import("./mcp/index.mjs"); }
+function mcpDataModule() { return import("./mcp/data.mjs"); }
+
 // The connector's own way to the counter object. It never goes through the
 // gate of the Claude API cap: connector kinds are not in CLAUDE_BUDGET_LIMITS
 // and the limit travels with the call. Throws when the binding is missing.
@@ -433,16 +454,47 @@ async function mcpCountCall(env, credential) {
     var day = new Date(now).toISOString().slice(0, 10);
     var mine = "mcpb:" + credential.businessId;
     var all = "mcpg:" + day;
-    if (mcpRefusedNow(mine + ":" + credential.generation + ":" + day, now)) { return "gen"; }
+    // A code and a ticket carry generation 0 and are counted without one.
+    var gen = credential.kind === "a" || credential.kind === "r" ? credential.generation : undefined;
+    if (gen !== undefined && mcpRefusedNow(mine + ":" + gen + ":" + day, now)) { return "gen"; }
     if (mcpRefusedNow(mine + ":" + day, now) || mcpRefusedNow(all, now)) { return "busy"; }
-    var own = await mcpBudget(env, mine, "mcpCount", ["mcp_calls:" + day, MCP_LIMITS.callsPerBusinessPerDay, credential.generation]);
+    var own = await mcpBudget(env, mine, "mcpCount", ["mcp_calls:" + day, MCP_LIMITS.callsPerBusinessPerDay, gen]);
     if (!own || own.ok !== true) {
         if (own && own.why === "gen") {
-            if (own.stale === true) { mcpRemember(mine + ":" + credential.generation + ":" + day, now); }
+            if (own.stale === true) { mcpRemember(mine + ":" + gen + ":" + day, now); }
             return "gen";
         }
         if (own && (own.why === "limit" || own.why === "paused")) { mcpRemember(mine + ":" + day, now); return "busy"; }
         throw new Error("mcp count refused without a reason");
+    }
+    var total = await mcpBudget(env, all, "mcpCount", ["mcp_calls", MCP_LIMITS.callsPerDay]);
+    if (!total || total.ok !== true) {
+        if (total && total.why === "limit") { mcpRemember(all, now); return "busy"; }
+        throw new Error("mcp count refused without a reason");
+    }
+    return "ok";
+}
+
+// The count of an owner's route: the owner count of the business (and, for a
+// new request to connect, its request count), then the global count. No
+// generation and no pause. Answers "ok" or "busy". Throws when the counter fails.
+async function mcpCountOwner(env, businessId, alsoRequest) {
+    var now = Date.now();
+    var day = new Date(now).toISOString().slice(0, 10);
+    var mine = "mcpb:" + businessId;
+    var all = "mcpg:" + day;
+    if (mcpRefusedNow(mine + ":owner:" + day, now) || mcpRefusedNow(all, now)) { return "busy"; }
+    var own = await mcpBudget(env, mine, "mcpCount", ["mcp_owner:" + day, MCP_LIMITS.ownerCallsPerBusinessPerDay]);
+    if (!own || own.ok !== true) {
+        if (own && own.why === "limit") { mcpRemember(mine + ":owner:" + day, now); return "busy"; }
+        throw new Error("mcp count refused without a reason");
+    }
+    if (alsoRequest === true) {
+        var asked = await mcpBudget(env, mine, "mcpCount", ["mcp_requests:" + day, MCP_LIMITS.requestsPerBusinessPerDay]);
+        if (!asked || asked.ok !== true) {
+            if (asked && asked.why === "limit") { return "busy"; }
+            throw new Error("mcp count refused without a reason");
+        }
     }
     var total = await mcpBudget(env, all, "mcpCount", ["mcp_calls", MCP_LIMITS.callsPerDay]);
     if (!total || total.ok !== true) {
@@ -492,16 +544,400 @@ function mcpUnauthorized(settings) {
 
 // What may leave a connector route. An answer of 500 or more, or no answer, is
 // thrown away: UNAVAILABLE. A refusal of the protocol library outside the
-// connector's own list becomes 400. No session id and no cookie ever leaves.
-function mcpSafeAnswer(answer) {
-    if (!answer || typeof answer.status !== "number" || !(answer.status >= 200) || !(answer.status < 500) || !answer.headers) { return mcpUnavailable(); }
+// connector's own list becomes 400. No session id ever leaves.
+// route: the path. Only /oauth/authorize and /oauth/complete may answer 302,
+// and only to the approval page of the app or to the one return address, and
+// may keep one Set-Cookie header, the connector's own. Their discarded answer
+// is the busy page. For /mcp nothing changes. Every other connector route
+// also carries Referrer-Policy: no-referrer and X-Content-Type-Options: nosniff.
+function mcpSafeAnswer(answer, route) {
+    var pages = route === "/oauth/authorize" || route === "/oauth/complete";
+    if (!answer || typeof answer.status !== "number" || !(answer.status >= 200) || !(answer.status < 500) || !answer.headers) {
+        return pages ? mcpSafeAnswer(mcpPage("busy"), route) : (typeof route === "string" && route !== "/mcp" ? mcpSafeAnswer(mcpUnavailable(), route) : mcpUnavailable());
+    }
     var allowed = [200, 202, 400, 401, 403, 404, 405, 413, 429];
     var status = allowed.indexOf(answer.status) === -1 ? 400 : answer.status;
     var headers = new Headers(answer.headers);
+    var cookies = [];
+    if (pages && answer.status === 302) {
+        var to = String(answer.headers.get("Location") || "");
+        if (to.indexOf(MCP_REDIRECT_URI + "?") !== 0 && to.indexOf(DEFAULT_ORIGIN + "/claude-approve.html#") !== 0) { return mcpSafeAnswer(mcpPage("busy"), route); }
+        status = 302;
+    }
+    if (pages && typeof answer.headers.getSetCookie === "function") {
+        cookies = answer.headers.getSetCookie().filter(function(c) { return String(c).indexOf(MCP_COOKIE + "=") === 0; });
+    }
     headers.delete("Mcp-Session-Id");
     headers.delete("Set-Cookie");
+    if (cookies.length === 1) { headers.set("Set-Cookie", cookies[0]); }
+    if (status !== 302) { headers.delete("Location"); }
     headers.set("Cache-Control", "no-store");
-    return new Response(status === 202 ? null : answer.body, { status: status, headers: headers });
+    if (typeof route === "string" && route !== "/mcp") {
+        headers.set("Referrer-Policy", "no-referrer");
+        headers.set("X-Content-Type-Options", "nosniff");
+    }
+    return new Response(status === 202 || status === 302 ? null : answer.body, { status: status, headers: headers });
+}
+
+// The local error pages of /oauth/authorize and /oauth/complete. Plain HTML,
+// no script, no outside file. Both languages, English first. They say nothing
+// about what failed beyond these fixed lines and echo nothing of the request.
+var MCP_PAGE_LINES = {
+    app: ["This app cannot connect to Apex.", "Este aplicativo n\u00e3o pode se conectar \u00e0 Apex."],
+    browser: ["This request was not started in this browser. Start again from Claude.", "Este pedido n\u00e3o foi iniciado neste navegador. Comece novamente pelo Claude."],
+    busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]
+};
+function mcpPage(kind) {
+    var lines = MCP_PAGE_LINES[kind] || MCP_PAGE_LINES.busy;
+    var html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><p>" +
+        lines[0] + "</p><p lang=\"pt-BR\">" + lines[1] + "</p></body></html>";
+    return new Response(html, { status: lines === MCP_PAGE_LINES.busy ? 429 : 400, headers: {
+        "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'", "X-Frame-Options": "DENY",
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"
+    } });
+}
+
+// A JSON answer of a connector route.
+function mcpJson(status, value) {
+    return new Response(JSON.stringify(value), { status: status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+}
+
+function mcpBase64Url(bytes) {
+    var s = "";
+    for (var i = 0; i < bytes.length; i++) { s += String.fromCharCode(bytes[i]); }
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// 32 random bytes as 43 base64url characters.
+function mcpRandom() {
+    return mcpBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+// The one return address with its parameters. It always carries iss, and the
+// client's own state when there is one. Nothing else ever builds a redirect
+// to the app that connects.
+function mcpBackUrl(settings, fields, state) {
+    var parts = [];
+    Object.keys(fields).forEach(function(k) { parts.push(k + "=" + encodeURIComponent(fields[k])); });
+    parts.push("iss=" + encodeURIComponent(settings.origin));
+    if (typeof state === "string" && state) { parts.push("state=" + encodeURIComponent(state)); }
+    return MCP_REDIRECT_URI + "?" + parts.join("&");
+}
+
+function mcpRedirect(location, cookie) {
+    var headers = new Headers({ "Location": location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    if (cookie) { headers.append("Set-Cookie", cookie); }
+    return new Response(null, { status: 302, headers: headers });
+}
+
+// The first steps of every connector route but /mcp: the settings (off: 404),
+// the host (the request is for the connector's own origin, else 404) and the
+// method (else 405). Answers { settings } or { answer }.
+function mcpGate(request, env, method) {
+    var settings = mcpSettings(env);
+    if (!settings.on) { return { answer: mcpPlain(404) }; }
+    if (new URL(request.url).origin !== settings.origin) { return { answer: mcpPlain(404) }; }
+    if (request.method !== method) { return { answer: mcpPlain(405, { "Allow": method }) }; }
+    return { settings: settings };
+}
+
+// GET /.well-known/oauth-protected-resource (and /mcp under it): static JSON.
+async function mcpResourceMetadata(request, env) {
+    var gate = mcpGate(request, env, "GET");
+    if (gate.answer) { return gate.answer; }
+    var origin = gate.settings.origin;
+    return mcpJson(200, { resource: origin + "/mcp", authorization_servers: [origin], bearer_methods_supported: ["header"], scopes_supported: ["read"] });
+}
+
+// GET /.well-known/oauth-authorization-server: static JSON. No registration.
+async function mcpServerMetadata(request, env) {
+    var gate = mcpGate(request, env, "GET");
+    if (gate.answer) { return gate.answer; }
+    var origin = gate.settings.origin;
+    return mcpJson(200, {
+        issuer: origin, authorization_endpoint: origin + "/oauth/authorize", token_endpoint: origin + "/oauth/token",
+        response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["read"],
+        client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true
+    });
+}
+
+// GET /oauth/authorize. Anonymous. It touches NOTHING: no counter object and
+// no database. A wrong app or return address gets the local page, never a
+// redirect. Anything else wrong redirects to the one return address. A valid
+// request gets a cookie and is sent to the approval page of the app with the
+// signed request blob in the URL FRAGMENT, which no server ever sees.
+async function mcpAuthorize(request, env) {
+    var gate = mcpGate(request, env, "GET");
+    if (gate.answer) { return gate.answer; }
+    var settings = gate.settings;
+    var q = new URL(request.url).searchParams;
+    // A parameter sent twice counts as not sent.
+    var one = function(name) { var all = q.getAll(name); return all.length === 1 ? all[0] : null; };
+    if (one("client_id") !== MCP_CLIENT_ID || one("redirect_uri") !== MCP_REDIRECT_URI) { return mcpPage("app"); }
+    var state = one("state");
+    if (state === null || state === "" || state.length > 512) { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, null)); }
+    var challenge = one("code_challenge");
+    if (one("response_type") !== "code" || challenge === null || !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
+        one("code_challenge_method") !== "S256" || one("resource") !== settings.origin + "/mcp") {
+        return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, state));
+    }
+    var scope = q.has("scope") ? one("scope") : "";
+    if (scope !== "" && scope !== "read") { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_scope" }, state)); }
+    var mod = await mcpModule();
+    var cookieValue = mcpRandom();
+    var blob = {
+        id: mcpRandom(), client_id: MCP_CLIENT_ID, redirect_uri: MCP_REDIRECT_URI, state: state, code_challenge: challenge,
+        resource: settings.origin + "/mcp", scope: scope, cookie_hash: await sha256Hex(cookieValue),
+        exp: new Date(Date.now() + MCP_LIMITS.requestSeconds * 1000).toISOString()
+    };
+    var p = mcpBase64Url(new TextEncoder().encode(JSON.stringify(blob)));
+    var g = await mod.mcpSignBlob(p, settings.keys[0]);
+    return mcpRedirect(DEFAULT_ORIGIN + "/claude-approve.html#p=" + p + "&g=" + g,
+        MCP_COOKIE + "=" + cookieValue + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=" + MCP_LIMITS.requestSeconds);
+}
+
+// The request blob the approval page sends back, checked again from nothing:
+// the tag, then every field. Answers the blob or null.
+async function mcpBlobRead(mod, settings, body, nowMs) {
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.p !== "string" || typeof body.g !== "string" || body.p.length > 6000) { return null; }
+    if ((await mod.mcpVerifyBlob(body.p, body.g, settings.keys)) !== true) { return null; }
+    var blob = null;
+    try {
+        var raw = atob(body.p.replace(/-/g, "+").replace(/_/g, "/"));
+        var bytes = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) { bytes[i] = raw.charCodeAt(i); }
+        blob = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch (e) {
+        return null;
+    }
+    if (!blob || typeof blob !== "object" || Array.isArray(blob)) { return null; }
+    var keys = ["id", "client_id", "redirect_uri", "state", "code_challenge", "resource", "scope", "cookie_hash", "exp"];
+    if (Object.keys(blob).length !== keys.length) { return null; }
+    for (var k = 0; k < keys.length; k++) { if (typeof blob[keys[k]] !== "string") { return null; } }
+    if (!/^[A-Za-z0-9_-]{43}$/.test(blob.id) || blob.client_id !== MCP_CLIENT_ID || blob.redirect_uri !== MCP_REDIRECT_URI ||
+        blob.state === "" || blob.state.length > 512 || !/^[A-Za-z0-9_-]{43}$/.test(blob.code_challenge) ||
+        blob.resource !== settings.origin + "/mcp" || (blob.scope !== "" && blob.scope !== "read") || !/^[0-9a-f]{64}$/.test(blob.cookie_hash)) { return null; }
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(blob.exp) || !(blob.exp > new Date(nowMs).toISOString())) { return null; }
+    return blob;
+}
+
+// THE OWNER CHECK of every signed in connector route, in the handler itself.
+// The verified session must be the business owner's own: role client, login
+// role client or none, no salesperson name, a business id (equal to the one
+// in the path when there is one), no document render token, no forced change
+// of the sign in secret, not an ended business, and no preview parameter.
+// Partner, staff, salesperson, an unknown role, a render token, a staff admin,
+// preview mode and manage mode get 403. Not signed in is 401. It runs no
+// connector statement. Answers { user } or { answer }.
+async function mcpOwner(request, env, clientId) {
+    var user = await authenticate(request, env);
+    if (!user) { return { answer: mcpJson(401, { error: "unauthorized" }) }; }
+    var q = new URL(request.url).searchParams;
+    var ownerSession = user.role === "client" && (!user.login_role || user.login_role === "client") && !user.seller_name &&
+        typeof user.client_id === "string" && !!user.client_id && (clientId === null || user.client_id === clientId) &&
+        (user.auth_method === "password" || user.auth_method === "google") &&
+        user.must_change_password === false && !user.access_ended && !q.has("previewAs") && !q.has("previewSeller");
+    if (!ownerSession) { return { answer: mcpJson(403, { error: "forbidden" }) }; }
+    return { user: user };
+}
+
+// Who approves, as the owner checks name them: the login by its username, or
+// the Google account by its email.
+function mcpApprover(user) {
+    if (user.auth_method === "google") { return { kind: "google", key: String(user.email || "") }; }
+    return { kind: "login", key: String(user.username || "") };
+}
+
+// A FRESH SIGN IN: the session was made within the last freshSignInSeconds.
+// A session row's time is UTC text "YYYY-MM-DD HH:MM:SS". A Google session
+// carries auth_time in seconds; without it the session counts as too old.
+function mcpFreshSignIn(user, nowMs) {
+    var at = NaN;
+    if (user.auth_method === "google") {
+        if (typeof user.auth_time === "number" && Number.isFinite(user.auth_time)) { at = user.auth_time * 1000; }
+    } else {
+        var m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(String(user.created_at || ""));
+        if (m) { at = Date.parse(m[1] + "T" + m[2] + "Z"); }
+    }
+    if (!Number.isFinite(at)) { return false; }
+    var age = nowMs - at;
+    return age <= MCP_LIMITS.freshSignInSeconds * 1000 && age > -60000;
+}
+
+// Every signed in connector route under /api/ runs inside this: no 5xx and
+// no throw ever leaves (the Worker's entry would turn either into an alert
+// and a stored copy of the request).
+async function mcpOwnerRoute(handler, request, env, arg) {
+    try {
+        var answer = await handler(request, env, arg);
+        if (!answer || typeof answer.status !== "number" || !(answer.status >= 200) || !(answer.status < 500)) { return mcpUnavailable(); }
+        return answer;
+    } catch (e) {
+        console.error("mcp_owner " + (e && e.name));
+        return mcpUnavailable();
+    }
+}
+
+// The JSON body of an owner's route: an object, or null.
+async function mcpReadJson(request) {
+    var body = null;
+    try {
+        var read = await mcpReadBody(request, MCP_LIMITS.tokenBodyBytes);
+        if (read.tooBig) { return null; }
+        body = JSON.parse(read.text);
+    } catch (e) {
+        return null;
+    }
+    return body;
+}
+
+// POST /api/claude/requests { p, g }: the signed in owner turns the request
+// blob of this browser into a request row of their own business.
+// Order: settings, the owner check, the fresh sign in, the blob (no count for
+// a bad one), the counts, and only then the database.
+async function mcpRequestCreate(request, env) {
+    var settings = mcpSettings(env);
+    if (!settings.on) { return mcpJson(404, { error: "not_found" }); }
+    var owner = await mcpOwner(request, env, null);
+    if (owner.answer) { return owner.answer; }
+    var user = owner.user;
+    var now = Date.now();
+    if (!mcpFreshSignIn(user, now)) { return mcpJson(401, { error: "sign_in_again", code: "sign_in_again" }); }
+    var mod = await mcpModule();
+    var blob = await mcpBlobRead(mod, settings, await mcpReadJson(request), now);
+    if (!blob) { return mcpJson(400, { error: "expired", code: "expired" }); }
+    if ((await mcpCountOwner(env, user.client_id, true)) !== "ok") { return mcpBusy(); }
+    var data = mod.mcpData(env, user.client_id, settings.origin, { statements: MCP_LIMITS.statements.other });
+    try {
+        var check = await data.ownerCheck(mcpApprover(user));
+        if (!check.ok) { return mcpJson(403, { error: "forbidden" }); }
+        var row = await data.requestCreate(blob, new Date(now).toISOString());
+        if (!row) { return mcpJson(400, { error: "expired", code: "expired" }); }
+        return mcpJson(200, {
+            id: row.id, business_name: check.businessName, signed_in_name: String(user.display_name || ""), requested_at: row.createdAt,
+            app_name: "Claude (claude.ai)", return_host: "claude.ai"
+        });
+    } finally {
+        data.finish();
+    }
+}
+
+// POST /api/claude/requests/:id/decision { allow: true | false }. One UPDATE
+// decides the request, once. Allow makes the ticket and stores only its hash;
+// it creates no connection and no code. Deny sends the browser back.
+async function mcpRequestDecision(request, env, requestId) {
+    var settings = mcpSettings(env);
+    if (!settings.on) { return mcpJson(404, { error: "not_found" }); }
+    var owner = await mcpOwner(request, env, null);
+    if (owner.answer) { return owner.answer; }
+    var user = owner.user;
+    var now = Date.now();
+    if (!mcpFreshSignIn(user, now)) { return mcpJson(401, { error: "sign_in_again", code: "sign_in_again" }); }
+    var body = await mcpReadJson(request);
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || typeof body.allow !== "boolean") {
+        return mcpJson(400, { error: "bad_request" });
+    }
+    if ((await mcpCountOwner(env, user.client_id, false)) !== "ok") { return mcpBusy(); }
+    var mod = await mcpModule();
+    var data = mod.mcpData(env, user.client_id, settings.origin, { statements: MCP_LIMITS.statements.other });
+    try {
+        var approver = mcpApprover(user);
+        var check = await data.ownerCheck(approver);
+        if (!check.ok) { return mcpJson(403, { error: "forbidden" }); }
+        var nowIso = new Date(now).toISOString();
+        if (body.allow !== true) {
+            var denied = await data.requestDecide(requestId, false, null, nowIso);
+            if (!denied.changed) { return mcpJson(400, { error: "expired", code: "expired" }); }
+            return mcpJson(200, { redirect: mcpBackUrl(settings, { error: "access_denied" }, denied.state) });
+        }
+        // The ticket is made before the statement. Only its hash is stored.
+        var ticket = await mod.mcpSign({
+            kind: "t", expiry: Math.floor(now / 1000) + MCP_LIMITS.ticketSeconds, businessId: user.client_id, connectionId: requestId, generation: 0
+        }, settings.keys[0]);
+        var allowed = await data.requestDecide(requestId, true, {
+            approverKind: approver.kind, approverKey: approver.key, approverPersonId: check.personId, ticketHash: await sha256Hex(ticket)
+        }, nowIso);
+        if (!allowed.changed) { return mcpJson(400, { error: "expired", code: "expired" }); }
+        return mcpJson(200, { complete: settings.origin + "/oauth/complete?req=" + requestId + "&t=" + ticket });
+    } finally {
+        data.finish();
+    }
+}
+
+// The value of the connector's cookie, or "" (missing, misshapen or sent twice).
+function mcpCookieValue(request) {
+    var found = [];
+    String(request.headers.get("Cookie") || "").split(";").forEach(function(part) {
+        var item = part.trim();
+        if (item.indexOf(MCP_COOKIE + "=") === 0) { found.push(item.slice(MCP_COOKIE.length + 1)); }
+    });
+    return found.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(found[0]) ? found[0] : "";
+}
+
+// GET /oauth/complete?req=ID&t=TICKET, on the connector's own origin so the
+// browser sends the cookie. BOTH proofs are needed: the cookie of the browser
+// that started in Claude, and the ticket of the owner who approved. With the
+// cookie alone an attacker could start the flow and send the owner the link;
+// with the ticket alone a leaked link would be enough.
+async function mcpComplete(request, env) {
+    var gate = mcpGate(request, env, "GET");
+    if (gate.answer) { return gate.answer; }
+    var settings = gate.settings;
+    var q = new URL(request.url).searchParams;
+    var req = q.getAll("req").length === 1 ? q.get("req") : "";
+    var text = q.getAll("t").length === 1 ? q.get("t") : "";
+    var mod = await mcpModule();
+    var now = Date.now();
+    // 1. The ticket, and it must be the ticket of this request.
+    var ticket = text ? await mod.mcpVerify(text, settings.keys, "t", Math.floor(now / 1000)) : null;
+    if (!ticket || ticket.ok !== true || !req || ticket.connectionId !== req) { return mcpPage("browser"); }
+    // 2. The cookie.
+    var cookieValue = mcpCookieValue(request);
+    if (!cookieValue) { return mcpPage("browser"); }
+    // 3. The counts: the business (no generation), then the global one.
+    if ((await mcpCountCall(env, ticket)) !== "ok") { return mcpPage("busy"); }
+    // 4. The ticket works once.
+    var ticketHash = await sha256Hex(text);
+    var used = await mcpBudget(env, "mcpb:" + ticket.businessId, "mcpUseOnce", ["ticket:" + ticketHash, MCP_LIMITS.ticketSeconds, now]);
+    if (!used || used.ok !== true) {
+        if (used && used.why === "used") { return mcpPage("browser"); }
+        throw new Error("mcp use refused without a reason");
+    }
+    // 5. The database: one batch under one guard.
+    var data = mod.mcpData(env, ticket, settings.origin, { statements: MCP_LIMITS.statements.other });
+    try {
+        var done = await data.completeRequest(req, await sha256Hex(cookieValue), ticketHash, new Date(now).toISOString());
+        if (!done.ok) { return mcpPage("browser"); }
+        // 6. The code, and the cookie is cleared.
+        var code = await mod.mcpSign({
+            kind: "c", expiry: Math.floor(now / 1000) + MCP_LIMITS.codeSeconds, businessId: ticket.businessId, connectionId: req, generation: 0
+        }, settings.keys[0]);
+        return mcpRedirect(mcpBackUrl(settings, { code: code }, done.state), MCP_COOKIE + "=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
+    } finally {
+        data.finish();
+    }
+}
+
+// POST /oauth/token. A form body of at most tokenBodyBytes. Answers are JSON.
+async function mcpToken(request, env) {
+    var gate = mcpGate(request, env, "POST");
+    if (gate.answer) { return gate.answer; }
+    if (String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("application/x-www-form-urlencoded") !== 0) { return mcpJson(400, { error: "invalid_request" }); }
+    var declared = request.headers.get("Content-Length");
+    if (declared !== null) {
+        if (!/^[0-9]{1,12}$/.test(declared)) { return mcpJson(400, { error: "invalid_request" }); }
+        if (Number(declared) > MCP_LIMITS.tokenBodyBytes) { return mcpJson(413, { error: "invalid_request" }); }
+    }
+    var form = null;
+    try {
+        var read = await mcpReadBody(request, MCP_LIMITS.tokenBodyBytes);
+        if (read.tooBig) { return mcpJson(413, { error: "invalid_request" }); }
+        form = new URLSearchParams(read.text);
+    } catch (e) {
+        return mcpJson(400, { error: "invalid_request" });
+    }
+    return mcpJson(400, { error: form.getAll("grant_type").length === 1 ? "unsupported_grant_type" : "invalid_request" });
 }
 
 // What the protocol handler may answer on /mcp: JSON, or a 202 with no body.
@@ -515,9 +951,11 @@ function mcpProtocolAnswer(answer) {
     return answer;
 }
 
-// Reads the request body as text, at most MCP_LIMITS.bodyBytes bytes.
-// Answers { tooBig: true } or { text }. A body that is not valid UTF-8 throws.
-async function mcpReadBody(request) {
+// Reads the request body as text, at most max bytes (MCP_LIMITS.bodyBytes
+// when none is given). Answers { tooBig: true } or { text }. A body that is
+// not valid UTF-8 throws.
+async function mcpReadBody(request, max) {
+    var most = typeof max === "number" && max > 0 ? max : MCP_LIMITS.bodyBytes;
     if (!request.body) { return { text: "" }; }
     var reader = request.body.getReader();
     var chunks = [];
@@ -526,7 +964,7 @@ async function mcpReadBody(request) {
         var step = await reader.read();
         if (step.done) { break; }
         size += step.value.byteLength;
-        if (size > MCP_LIMITS.bodyBytes) {
+        if (size > most) {
             try { await reader.cancel(); } catch (e) { console.error("mcp_body " + (e && e.name)); }
             return { tooBig: true };
         }
@@ -538,14 +976,23 @@ async function mcpReadBody(request) {
     return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
 }
 
-// POST /mcp, the only connector route of run 1. The whole body is inside one
-// try and catch: any throw answers UNAVAILABLE.
+// Every path of MCP_PATHS comes here. The handler is picked by the path and
+// the whole of it runs inside one try and catch: any throw answers
+// UNAVAILABLE (the busy page on /oauth/authorize and /oauth/complete).
 async function mcpRoute(request, env) {
+    var path = "";
     try {
-        return mcpSafeAnswer(await mcpDoor(request, env));
+        path = new URL(request.url).pathname;
+        var handler = mcpDoor;
+        if (path === "/oauth/authorize") { handler = mcpAuthorize; }
+        else if (path === "/oauth/complete") { handler = mcpComplete; }
+        else if (path === "/oauth/token") { handler = mcpToken; }
+        else if (path === "/.well-known/oauth-authorization-server") { handler = mcpServerMetadata; }
+        else if (path !== "/mcp") { handler = mcpResourceMetadata; }
+        return mcpSafeAnswer(await handler(request, env), path);
     } catch (e) {
         console.error("mcp_route " + (e && e.name));
-        return mcpUnavailable();
+        return mcpSafeAnswer(undefined, path);
     }
 }
 
@@ -570,7 +1017,7 @@ async function mcpDoor(request, env) {
     if (from !== null && from !== "https://claude.ai" && from !== settings.origin) { return mcpPlain(403); }
     // 6. The credential: only from the Authorization header, never from a
     // query string or a body. Any failure, expired included: 401.
-    var mod = await import("./mcp/index.mjs");
+    var mod = await mcpModule();
     var auth = request.headers.get("Authorization") || "";
     var credential = auth.indexOf("Bearer ") === 0 ? await mod.mcpVerify(auth.slice(7), settings.keys, "a", Math.floor(Date.now() / 1000)) : null;
     if (!credential || credential.ok !== true) { return mcpUnauthorized(settings); }
@@ -592,7 +1039,7 @@ async function mcpDoor(request, env) {
     if (counted === "gen") { return mcpUnauthorized(settings); }
     if (counted !== "ok") { return mcpBusy(); }
     // 9. The connection check: the first database statement of the call.
-    var data = mod.mcpData(env, credential, settings.origin);
+    var data = mod.mcpData(env, credential, settings.origin, { statements: MCP_LIMITS.statements.mcp, extra: MCP_LIMITS.statements.revokeExtra });
     try {
         var connection = await data.connectionFor();
         if (!connection || connection.ok !== true) { return mcpUnauthorized(settings); }
@@ -1573,7 +2020,10 @@ async function authenticateInner(request, env) {
         // Google-linked client accounts never go through the forced change
         must_change_password: false,
         access_ended: googleEnded,
-        auth_method: "google"
+        auth_method: "google",
+        // When this Google sign in was made (seconds). Read only by the
+        // connector's fresh sign in check; absent means too old there.
+        auth_time: payload.auth_time
     };
 }
 
@@ -1601,7 +2051,7 @@ async function authenticateClientToken(token, env, request) {
     // and role. username is the PRIMARY KEY and is what the token was minted
     // against, so it identifies exactly one login.
     var row = await env.DB.prepare(
-        "SELECT t.client_id, t.username, t.expires_at, l.must_change_password, " +
+        "SELECT t.client_id, t.username, t.expires_at, t.created_at, l.must_change_password, " +
         "l.role AS login_role, l.seller_name, c.name AS client_name " +
         "FROM client_auth_tokens t " +
         "JOIN client_logins l ON l.username = t.username " +
@@ -1654,7 +2104,9 @@ async function authenticateClientToken(token, env, request) {
         seller_name: isSeller ? row.seller_name : null,
         must_change_password: !!row.must_change_password,
         access_ended: endedOwner,
-        auth_method: "password", token_hash: tokenHash
+        auth_method: "password", token_hash: tokenHash,
+        // When this session was made (UTC text). Read only by the connector's fresh sign in check.
+        created_at: row.created_at
     };
 }
 
@@ -1743,6 +2195,8 @@ function staffManageBlockedRest(rest) {
     if (/^gm\/contracts\/[^\/]+\/company-sign$/.test(rest)) { return true; }
     if (/^gm\/change-orders\/[^\/]+\/company-sign$/.test(rest)) { return true; }
     if (rest === "login") { return true; }
+    // Apex connector for Claude: only the owner connects, sets the switches or disconnects.
+    if (/^claude(\/.*)?$/.test(rest)) { return true; }
     return false;
 }
 
@@ -17658,6 +18112,14 @@ function clientRequestAllowed(path, method, clientId) {
     // Run B phase 12: whether salespeople see costs (owner and partner; the
     // settings deny list keeps staff logins out).
     if (path === "/api/clients/" + clientId + "/seller-costs" && (method === "GET" || method === "PUT")) { return true; }
+    // Apex connector for Claude: the owner approves a connection, sets the six
+    // switches and disconnects. Also in LOGIN_ROLE_DENY_OWNER_ONLY; each handler
+    // checks the owner itself (mcpOwner).
+    if (path === "/api/claude/requests" && method === "POST") { return true; }
+    if (/^\/api\/claude\/requests\/[A-Za-z0-9_-]{43}\/decision$/.test(path) && method === "POST") { return true; }
+    if (path === "/api/clients/" + clientId + "/claude" && method === "GET") { return true; }
+    if (path === "/api/clients/" + clientId + "/claude/controls" && method === "PUT") { return true; }
+    if (path === "/api/clients/" + clientId + "/claude/connection" && method === "DELETE") { return true; }
     // Run B phase 6: ask for this sign in (or, owner only, the business) to be deleted.
     if (path === "/api/me/deletion-request" && method === "POST") { return true; }
     // Billing S4: the owner sees the plan, opens the Stripe payment page, asks to cancel.
@@ -21078,7 +21540,10 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     { m: "DELETE", base: /^$/ },
     { m: "PUT", base: /^$/ },
     { m: "PATCH", base: /^$/ },
-    { m: "PUT", base: /^archive$/ }
+    { m: "PUT", base: /^archive$/ },
+    // Apex connector for Claude: approving, the switches and Disconnect belong to the owner alone.
+    { m: "*", base: /^claude(\/.*)?$/ },
+    { m: "*", absRe: /^\/api\/claude\// }
 ];
 var LOGIN_ROLE_DENY_SETTINGS = [
     // Ajustes (Settings): working days, blocked periods, referral page and
@@ -69664,7 +70129,7 @@ async function handleFetchRoutes(request, env, ctx) {
 
         // Apex connector for Claude: ahead of everything, the preflight
         // included. Answers 404 while MCP_ENABLED is not "1".
-        if (path === "/mcp") { return mcpRoute(request, env); }
+        if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env); }
 
         if (method === "OPTIONS") {
             // Built per-request rather than from the static CORS_HEADERS: the
@@ -70007,6 +70472,12 @@ async function handleFetchRoutes(request, env, ctx) {
         if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
         var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);
         if (sellerCostsMatch && (method === "GET" || method === "PUT")) { return handleSellerCostsSetting(sellerCostsMatch[1], request, env); }
+
+        // Apex connector for Claude: the owner's approval routes. Owner only,
+        // checked inside (mcpOwner). 404 while MCP_ENABLED is not "1".
+        if (path === "/api/claude/requests" && method === "POST") { return mcpOwnerRoute(mcpRequestCreate, request, env, null); }
+        var claudeDecisionMatch = path.match(/^\/api\/claude\/requests\/([A-Za-z0-9_-]{43})\/decision$/);
+        if (claudeDecisionMatch && method === "POST") { return mcpOwnerRoute(mcpRequestDecision, request, env, claudeDecisionMatch[1]); }
         if (path === "/api/gm/sms-usage"                && method === "GET")  { return handleGetSmsUsage(request, env); }
         if (path === "/api/gm/dormant-logins"           && method === "GET")  { return handleGetGmDormantLogins(request, env); }
         if (path === "/api/me/outstanding-invoices"     && method === "GET")  { return handleGetMeOutstandingInvoices(request, env); }

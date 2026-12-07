@@ -276,14 +276,21 @@ for (const [m, p, b] of [["POST", "/api/billing/apple/token", {}], ["POST", "/ap
 // ---- Sandbox ----
 {
   const w = await world(); const tok = await w.token();
+  await w.send(tok, {});
+  const before = JSON.stringify(w.acct());
+  await w.send(tok, { env: "Sandbox" });
+  check("sandbox: never changes a Production Apple account", w.apple().environment === "Production" && JSON.stringify(w.acct()) === before, JSON.stringify(w.acct()));
+}
+{
+  const w = await world(); const tok = await w.token();
   const r = await w.send(tok, { env: "Sandbox" });
-  check("sandbox: for an ordinary business nothing changes, it is alerted", r.status === 200 && w.acct() === null && w.apple().status === null && w.alerts().some((x) => x.kind === "apple_sandbox"), r.text);
+  check("sandbox: an ordinary business is granted a test account (livemode 0) and staff are told", w.acct() && w.acct().livemode === 0 && w.acct().status === "active" && w.alerts().some((x) => x.kind === "apple_sandbox"), r.text);
   check("sandbox: nothing reached Stripe", w.calls.stripe.length === 0);
 }
 {
   const w = await world({ sandboxClients: ["someone-else"] }); const tok = await w.token();
   const r = await w.send(tok, { env: "Sandbox" });
-  check("sandbox: a list that does not hold this business changes nothing", w.acct() === null && w.alerts().some((x) => x.kind === "apple_sandbox"));
+  check("sandbox: a business not on the list is granted a test account and staff are told", w.acct() && w.acct().livemode === 0 && w.acct().status === "active" && w.alerts().some((x) => x.kind === "apple_sandbox"), r.text);
 }
 {
   const w = await world(); const tok = await w.token(); w.setting("apple_sandbox_clients", JSON.stringify([w.CID]));
@@ -392,7 +399,7 @@ function txnJws(token, o, c) {
 {
   const w = await world(); const tok = await w.token();
   const r = await w.ownerCall("handlePostAppleTransaction", { signed_transaction: txnJws(tok, { env: "Sandbox" }) });
-  check("transaction: a Sandbox purchase of an ordinary business changes nothing", w.acct() === null && w.alerts().some((x) => x.kind === "apple_sandbox"), r.text);
+  check("transaction: a Sandbox purchase of an ordinary business is a test account and staff are told", w.acct() && w.acct().livemode === 0 && w.acct().status === "active" && w.alerts().some((x) => x.kind === "apple_sandbox"), r.text);
 }
 
 // ---- the other parts keep working ----

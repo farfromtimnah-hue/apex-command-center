@@ -36405,8 +36405,8 @@ async function appleVerifyJwsRun(jws, pinned, nowMs) {
 // ---- APPLE VERIFIER END ----
 
 // ---- APPLE, PHASE S7: what the verified messages do -----------------------------------------
-// Server side only: no screen. Apple does nothing until apple_bundle_id is set, and a Sandbox
-// message grants access only to a business listed in apple_sandbox_clients.
+// Apple does nothing until apple_bundle_id is set. Sandbox messages are accepted as test accounts
+// (see appleHandle); apple_sandbox_clients only names the businesses that raise no alert.
 var APPLE_BODY_MAX = 100000;
 var APPLE_STRIPE_ENDED = ["past_due", "unpaid", "canceled", "incomplete_expired"];
 
@@ -36492,10 +36492,15 @@ async function appleHandle(env, a) {
     var lm = txn.environment === "Production" ? 1 : 0;
     var base = { subject_id: clientId, client_id: clientId };
     var acct = await env.DB.prepare("SELECT * FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
-    // A Sandbox message grants access only to a listed test business, and never touches a live row.
-    if (lm === 0 && (a.settings.sandboxClients.indexOf(clientId) === -1 || (acct && Number(acct.livemode) === 1))) {
-        await billingAlert(env, "apple_sandbox", Object.assign({ ref: a.ref }, base));
-        return { result: "sandbox_ignored" };
+    // Apple review buys in the test environment against the live server, so a Sandbox message is accepted
+    // (the account is stored with livemode 0, which marks it as a test) and staff are told when the business
+    // is not a listed test business. It never touches a live card row or a Production Apple row.
+    if (lm === 0) {
+        var liveRow = (acct && Number(acct.livemode) === 1) || a.row.environment === "Production";
+        if (liveRow || a.settings.sandboxClients.indexOf(clientId) === -1) {
+            await billingAlert(env, "apple_sandbox", Object.assign({ ref: a.ref }, base));
+        }
+        if (liveRow) { return { result: "sandbox_ignored" }; }
     }
     var plan = typeof txn.productId === "string" ? await env.DB.prepare("SELECT plan_key FROM billing_plans WHERE apple_product_id = ? AND livemode = ?").bind(txn.productId, lm).first() : null;
     if (!plan) {

@@ -18,7 +18,7 @@
 #   ?v= JS / CSS         immutable, 1 year        cache-first
 #   icons / fonts        immutable, 1 year        cache-first
 #
-# Rule count: 12 of the 100-rule limit (verified against the documented cap).
+# Rule count: 13 of the 100-rule limit (verified against the documented cap).
 
 # --- Always-fresh: the three files that control everything else -------------
 # sw.js (the update entry point — if it is cached, no fix can ever ship) and
@@ -97,3 +97,14 @@
 /help/img/*
   ! Cache-Control
   Cache-Control: public, max-age=300
+
+# --- The approval page of the Claude connector --------------------------------
+# It shows a one time request to connect and must never be drawn inside another
+# page, nor pass its address on. The page is /claude-approve.html, and Pages
+# sends that to the extensionless /claude-approve (see the note above), so ONE
+# rule with a splat covers both names.
+/claude-approve*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff

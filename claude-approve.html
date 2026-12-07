@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#1a1a1d">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <title data-title-pt="Conectar o Claude &agrave; Apex" data-title-en="Connect Claude to Apex">Connect Claude to Apex</title>
+  <!-- The same style files the portal links. No outside font, no outside script.
+       This page loads NO shared script on purpose: it carries a one time request
+       in its address, and nothing here may send the address anywhere. -->
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <link rel="stylesheet" href="mobile.css">
+  <link rel="stylesheet" href="gm.css?v=1794885172">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --surface : #f9f7f4;
+      --header  : #1a1a1d;
+      --gold    : #C9A43A;
+      --text    : #1a1a1d;
+      --muted   : #6b6660;
+      --border  : #e8e2d9;
+      --card    : #ffffff;
+      --radius  : 10px;
+      --shadow  : 0 2px 20px rgba(26,26,29,0.09);
+    }
+    body { font-family: 'Inter', sans-serif; background: var(--surface); color: var(--text); min-height: 100vh; }
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+    .ca-bar { background: var(--header); color: #fff; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; }
+    .ca-bar strong { font-size: 16px; font-weight: 700; letter-spacing: 0.02em; }
+    .ca-lang { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.35); border-radius: 8px; min-height: 44px; min-width: 52px; padding: 0 12px; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .ca-wrap { max-width: 480px; margin: 0 auto; padding: 24px 16px 48px; }
+    .ca-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px 20px; }
+    .ca-title { font-size: 20px; font-weight: 700; line-height: 1.3; margin-bottom: 14px; }
+    .ca-line { font-size: 15px; line-height: 1.55; margin-bottom: 14px; }
+    .ca-app { font-size: 16px; font-weight: 700; }
+    .ca-host { font-size: 14px; color: var(--muted); margin-bottom: 14px; }
+    .ca-row { border-top: 1px solid var(--border); padding: 10px 0; }
+    .ca-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .ca-value { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+    .ca-note { font-size: 14px; line-height: 1.55; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+    .ca-buttons { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+    .btn-gold { background: var(--gold); color: #fff; border: none; border-radius: 8px; padding: 11px 20px; font-family: 'Inter', sans-serif; font-size: 15px; font-weight: 600; cursor: pointer; transition: opacity 0.15s; }
+    .btn-gold:hover { opacity: 0.88; }
+    .btn-gold:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px 18px; font-family: 'Inter', sans-serif; font-size: 15px; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; display: block; }
+    .btn-outline:hover { border-color: var(--gold); color: var(--gold); }
+    .btn-outline:disabled { opacity: 0.42; cursor: not-allowed; }
+    .ca-buttons .btn-gold, .ca-buttons .btn-outline { min-height: 44px; width: 100%; }
+  </style>
+</head>
+<body class="lang-en">
+  <div id="claudeApprove"></div>
+  <script>
+    (function () {
+      // A framed copy of this page shows nothing and does nothing.
+      if (window.top !== window.self) { return; }
+
+      var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+      var BLOB_KEY = "apex_claude_blob";
+      var root = document.getElementById("claudeApprove");
+
+      // The words. English first, then Portuguese.
+      var WORDS = {
+        title: ["Connect Claude to Apex", "Conectar o Claude \u00e0 Apex"],
+        ask: ["Claude (claude.ai) is asking to connect to your business.", "O Claude (claude.ai) est\u00e1 pedindo para se conectar \u00e0 sua empresa."],
+        business: ["Business", "Empresa"],
+        signedIn: ["Signed in as", "Conectado como"],
+        askedAt: ["Asked at", "Pedido \u00e0s"],
+        readOnly: ["Claude can only read. It cannot change, send or delete anything.", "O Claude s\u00f3 pode ler. Ele n\u00e3o pode alterar, enviar nem apagar nada."],
+        areas: ["Claude sees nothing until you turn areas on in Settings.", "O Claude n\u00e3o v\u00ea nada at\u00e9 voc\u00ea liberar as \u00e1reas nos Ajustes."],
+        forward: ["Never forward or share the address of this page or of the next one.", "Nunca encaminhe nem compartilhe o endere\u00e7o desta p\u00e1gina nem o da pr\u00f3xima."],
+        allow: ["Allow", "Permitir"],
+        deny: ["Deny", "Recusar"],
+        again: ["Try again", "Tentar de novo"],
+        open: ["Open Apex", "Abrir a Apex"],
+        signIn: ["Sign in to Apex in a new tab, then come back to this tab and press Try again.", "Entre na Apex em uma nova aba, depois volte para esta aba e toque em Tentar de novo."],
+        expired: ["This request has expired. Start again from Claude.", "Este pedido expirou. Comece novamente pelo Claude."],
+        owner: ["Only the owner of the business can connect Claude.", "Somente quem \u00e9 dono ou dona da empresa pode conectar o Claude."],
+        app: ["This app cannot connect to Apex.", "Este aplicativo n\u00e3o pode se conectar \u00e0 Apex."],
+        browser: ["This request was not started in this browser. Start again from Claude.", "Este pedido n\u00e3o foi iniciado neste navegador. Comece novamente pelo Claude."],
+        busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]
+      };
+
+      // ---- storage that never throws
+      function sessionGet(key) { try { return sessionStorage.getItem(key); } catch (e) { return null; } }
+      function sessionSet(key, value) { try { sessionStorage.setItem(key, value); return true; } catch (e) { return false; } }
+      function tokenNow() { try { return localStorage.getItem("apex_client_token") || ""; } catch (e) { return ""; } }
+
+      // ---- the language: the choice the Apex pages keep for this tab, else the device's own
+      function startLanguage() {
+        var kept = sessionGet("apex_lang");
+        if (kept !== "en" && kept !== "pt") {
+          var device = "";
+          try { device = String(navigator.language || ""); } catch (e) { device = ""; }
+          kept = device.toLowerCase().indexOf("pt") === 0 ? "pt" : "en";
+        }
+        setLanguage(kept, false);
+      }
+      // keep: true only for the person's own press of the switch.
+      function setLanguage(lang, keep) {
+        document.body.className = lang === "pt" ? "lang-pt" : "lang-en";
+        document.title = WORDS.title[lang === "pt" ? 1 : 0];
+        if (keep) { sessionSet("apex_lang", lang === "pt" ? "pt" : "en"); }
+      }
+      function isPortuguese() { return document.body.className === "lang-pt"; }
+
+      // ---- building the page: text only ever goes in through textContent
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) { node.className = className; }
+        if (text !== undefined && text !== null) { node.textContent = String(text); }
+        return node;
+      }
+      // One line in both languages; the page's language class shows one of them.
+      function both(tag, className, pair) {
+        var node = el(tag, className);
+        node.appendChild(el("span", "show-en", pair[0]));
+        node.appendChild(el("span", "show-pt", pair[1]));
+        return node;
+      }
+      function button(className, pair, onPress) {
+        var b = both("button", className, pair);
+        b.setAttribute("type", "button");
+        b.onclick = onPress;
+        return b;
+      }
+      function clear() {
+        while (root.children.length) { root.removeChild(root.children[0]); }
+      }
+      function frame() {
+        clear();
+        var bar = el("div", "ca-bar");
+        bar.appendChild(el("strong", "", "Apex"));
+        var toggle = el("button", "ca-lang");
+        toggle.setAttribute("type", "button");
+        toggle.appendChild(el("span", "show-pt", "EN"));
+        toggle.appendChild(el("span", "show-en", "PT"));
+        toggle.onclick = function () { setLanguage(isPortuguese() ? "en" : "pt", true); };
+        bar.appendChild(toggle);
+        root.appendChild(bar);
+        var wrap = el("div", "ca-wrap");
+        var card = el("div", "ca-card");
+        card.appendChild(both("h1", "ca-title", WORDS.title));
+        wrap.appendChild(card);
+        root.appendChild(wrap);
+        return card;
+      }
+      // A page that only says one line.
+      function showLine(name) {
+        var card = frame();
+        card.appendChild(both("p", "ca-line", WORDS[name]));
+        return card;
+      }
+      function showSignIn(blob) {
+        var card = showLine("signIn");
+        var buttons = el("div", "ca-buttons");
+        var open = both("a", "btn-outline", WORDS.open);
+        open.setAttribute("href", "index.html");
+        open.setAttribute("target", "_blank");
+        open.setAttribute("rel", "noopener");
+        buttons.appendChild(open);
+        buttons.appendChild(button("btn-gold", WORDS.again, function () { ask(blob); }));
+        card.appendChild(buttons);
+      }
+
+      // ---- the request that came in the address
+      function fromBase64Url(text) {
+        var s = String(text).replace(/-/g, "+").replace(/_/g, "/");
+        while (s.length % 4) { s += "="; }
+        return atob(s);
+      }
+      // { p, g, id, redirect } or null.
+      function readBlob() {
+        var p = "", g = "";
+        var hash = String(location.hash || "");
+        if (hash.length > 1) {
+          hash.slice(1).split("&").forEach(function (part) {
+            var at = part.indexOf("=");
+            if (at < 1) { return; }
+            var name = part.slice(0, at), value = part.slice(at + 1);
+            if (name === "p") { p = value; }
+            if (name === "g") { g = value; }
+          });
+          if (p && g) { sessionSet(BLOB_KEY, JSON.stringify({ p: p, g: g })); }
+          // The request leaves the address bar at once.
+          try { history.replaceState(null, "", location.pathname); } catch (e) { /* an old browser keeps the address: the server still decides */ void e; }
+        }
+        if (!p || !g) {
+          try {
+            var kept = JSON.parse(sessionGet(BLOB_KEY) || "null");
+            if (kept && typeof kept.p === "string" && typeof kept.g === "string") { p = kept.p; g = kept.g; }
+          } catch (e) { p = ""; g = ""; }
+        }
+        if (!p || !g || !/^[A-Za-z0-9_-]+$/.test(p) || !/^[A-Za-z0-9_-]+$/.test(g)) { return null; }
+        try {
+          var inner = JSON.parse(fromBase64Url(p));
+          if (!inner || typeof inner.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(inner.id) || typeof inner.redirect_uri !== "string") { return null; }
+          return { p: p, g: g, id: inner.id, redirect: inner.redirect_uri };
+        } catch (e) {
+          return null;
+        }
+      }
+
+      // ---- the server
+      function post(path, body) {
+        return fetch(WORKER_URL + path, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + tokenNow(), "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          referrerPolicy: "no-referrer"
+        }).then(function (res) {
+          return res.json().then(function (data) { return { status: res.status, data: data }; }, function () { return { status: res.status, data: null }; });
+        });
+      }
+      // The line for an answer the page did not hope for.
+      function lineFor(status) {
+        if (status === 401) { return "signIn"; }
+        if (status === 400) { return "expired"; }
+        if (status === 403) { return "owner"; }
+        return "busy";
+      }
+      function refused(status, blob) {
+        if (lineFor(status) === "signIn") { showSignIn(blob); } else { showLine(lineFor(status)); }
+      }
+
+      // ---- asking: the request is posted ONCE per blob
+      var asking = false;
+      function ask(blob) {
+        var kept = null;
+        try { kept = JSON.parse(sessionGet("apex_claude_req:" + blob.id) || "null"); } catch (e) { kept = null; }
+        if (kept && typeof kept.id === "string") { showAsk(blob, kept); return; }
+        if (!tokenNow()) { showSignIn(blob); return; }
+        if (asking) { return; }
+        asking = true;
+        post("/api/claude/requests", { p: blob.p, g: blob.g }).then(function (answer) {
+          asking = false;
+          var d = answer.data;
+          if (answer.status !== 200 || !d || typeof d.id !== "string") { refused(answer.status === 200 ? 0 : answer.status, blob); return; }
+          var keep = { id: d.id, business_name: d.business_name, signed_in_name: d.signed_in_name, requested_at: d.requested_at, app_name: d.app_name, return_host: d.return_host };
+          sessionSet("apex_claude_req:" + blob.id, JSON.stringify(keep));
+          showAsk(blob, keep);
+        }, function () {
+          asking = false;
+          showLine("busy");
+        });
+      }
+
+      // The time of the request: 12 hour clock, the device's own time zone.
+      function when(iso, locale) {
+        try {
+          var d = new Date(String(iso));
+          if (isNaN(d.getTime())) { return ""; }
+          return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+        } catch (e) {
+          return "";
+        }
+      }
+      function row(card, pair, value) {
+        var r = el("div", "ca-row");
+        r.appendChild(both("div", "ca-label", pair));
+        r.appendChild(value);
+        card.appendChild(r);
+      }
+
+      function showAsk(blob, request) {
+        var card = frame();
+        card.appendChild(both("p", "ca-line", WORDS.ask));
+        card.appendChild(el("div", "ca-app", request.app_name || ""));
+        card.appendChild(el("div", "ca-host", request.return_host || ""));
+        row(card, WORDS.business, el("div", "ca-value", request.business_name || ""));
+        row(card, WORDS.signedIn, el("div", "ca-value", request.signed_in_name || ""));
+        row(card, WORDS.askedAt, both("div", "ca-value", [when(request.requested_at, "en-US"), when(request.requested_at, "pt-BR")]));
+        card.appendChild(both("p", "ca-note", WORDS.readOnly));
+        card.appendChild(both("p", "ca-note", WORDS.areas));
+        card.appendChild(both("p", "ca-note", WORDS.forward));
+        var buttons = el("div", "ca-buttons");
+        var allow = null, deny = null;
+        function decide(yes) {
+          if (allow.disabled || deny.disabled) { return; }
+          allow.disabled = true;
+          deny.disabled = true;
+          // Decided: a reload of this tab sends nothing more.
+          sessionSet("apex_claude_done:" + blob.id, "1");
+          post("/api/claude/requests/" + encodeURIComponent(request.id) + "/decision", { allow: yes }).then(function (answer) {
+            var d = answer.data;
+            if (answer.status !== 200 || !d) { refused(answer.status === 200 ? 0 : answer.status, blob); return; }
+            var next = yes ? goodComplete(d.complete) : goodDenied(d.redirect);
+            if (!next) { showLine("busy"); return; }
+            location.replace(next);
+          }, function () {
+            showLine("busy");
+          });
+        }
+        allow = button("btn-gold", WORDS.allow, function () { decide(true); });
+        deny = button("btn-outline", WORDS.deny, function () { decide(false); });
+        buttons.appendChild(allow);
+        buttons.appendChild(deny);
+        card.appendChild(buttons);
+      }
+      // Allow: only an https address whose path is exactly /oauth/complete.
+      function goodComplete(address) {
+        try {
+          if (typeof address !== "string") { return ""; }
+          var u = new URL(address);
+          return u.protocol === "https:" && u.pathname === "/oauth/complete" ? address : "";
+        } catch (e) {
+          return "";
+        }
+      }
+      // Deny: only Claude's own return address.
+      function goodDenied(address) {
+        return typeof address === "string" && address.indexOf("https://claude.ai/api/mcp/auth_callback?") === 0 ? address : "";
+      }
+
+      // ---- on load
+      startLanguage();
+      var blob = readBlob();
+      if (!blob) { showLine("browser"); return; }
+      if (blob.redirect.indexOf("https://claude.ai/") !== 0) { showLine("app"); return; }
+      if (sessionGet("apex_claude_done:" + blob.id)) { showLine("expired"); return; }
+      ask(blob);
+    })();
+  </script>
+</body>
+</html>

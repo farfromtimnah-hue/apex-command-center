@@ -1498,8 +1498,8 @@
           </h2>
         </div>
         <p class="muted" style="font-size:12px;margin:0 0 10px;">
-          <span class="show-pt"><strong>Aprovar cria um login real</strong> e mostra a senha tempor&aacute;ria uma &uacute;nica vez. O vendedor v&ecirc; apenas o Pipeline e, dentro dele, somente os leads que ele criar ou que levem o nome dele &mdash; nunca o restante dos dados do cliente e nunca os leads de outro vendedor.</span>
-          <span class="show-en"><strong>Approving creates a real login</strong> and shows the temporary password once. The salesperson sees only the Pipeline, and within it only the leads they create or that carry their name &mdash; never the rest of the client's data and never another salesperson's leads.</span>
+          <span class="show-pt"><strong>Aprovar cria um convite com passkey</strong> para o celular do vendedor. O vendedor v&ecirc; apenas o Pipeline e, dentro dele, somente os leads que ele criar ou que levem o nome dele &mdash; nunca o restante dos dados do cliente e nunca os leads de outro vendedor.</span>
+          <span class="show-en"><strong>Approving creates a passkey invite</strong> for the salesperson's phone. The salesperson sees only the Pipeline, and within it only the leads they create or that carry their name &mdash; never the rest of the client's data and never another salesperson's leads.</span>
         </p>
         <div id="sellerLoginRequestsList"></div>
       </div>
@@ -1664,7 +1664,7 @@
   <span id="greetPtEvening"   hidden aria-hidden="true">Boa noite</span>
 
   <!-- ═══════════════ FIREBASE + SCRIPT ════════════════════════════════════ -->
-  <script src="nav.js?v=1796519098"></script>
+  <script src="nav.js?v=1796676808"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -2609,18 +2609,12 @@
     // ══════════════════════════════════════════════════════════════════════
     // SALESPERSON LOGIN REQUESTS
     //
-    // A client asking for a portal login for one of their salespeople. This
-    // queue RECORDS decisions and provisions nothing: approving stamps the row
-    // and stops there. Actual salesperson seats are a separate future build.
+    // A client asking for a portal login for one of their salespeople.
+    // Approving makes the salesperson's passkey invite.
     // ══════════════════════════════════════════════════════════════════════
 
-    // Credentials from the most recent approval — shown once, never refetched.
-    var pendingSellerCreds = null;
-
-    // Pre-fetched at load so the WhatsApp button can call window.open()
-    // SYNCHRONOUSLY in its click handler. Any await before window.open lets
-    // the popup blocker fire — on iOS it yields a blank about:blank tab.
-    // Same rule and same reason as client.html's sends.
+    // Message templates, pre-fetched so a WhatsApp button can call
+    // window.open() synchronously in its click handler.
     var dashMessageTemplates = null;
     function loadDashMessageTemplates() {
       apiFetch("/api/settings/templates")
@@ -2633,75 +2627,6 @@
         })
         .catch(function() { dashMessageTemplates = null; });
     }
-
-    // Replaces the old alert box. An alert gives one option — Close — and on a
-    // phone the password cannot be selected out of it, so approving on mobile
-    // produced a live seat whose credential nobody held.
-    function showSellerCredsModal(c) {
-      var en = document.body.classList.contains("lang-en");
-      var ov = document.getElementById("sellerCredsOverlay");
-      if (!ov) { return; }
-      document.getElementById("scmSeller").textContent = c.seller_name;
-      document.getElementById("scmUser").textContent = c.username;
-      document.getElementById("scmPass").textContent = c.temp_password;
-      document.getElementById("scmTitle").textContent = en
-        ? "Salesperson login created" : "Login de vendedor criado";
-      document.getElementById("scmWarn").textContent = en
-        ? "Save or send this now — the password cannot be shown again."
-        : "Anote ou envie agora — a senha não poderá ser vista novamente.";
-      document.getElementById("scmSend").textContent = en
-        ? "Send on WhatsApp" : "Enviar no WhatsApp";
-      document.getElementById("scmCopy").textContent = en ? "Copy" : "Copiar";
-      document.getElementById("scmClose").textContent = en ? "Close" : "Fechar";
-      ov.style.display = "flex";
-    }
-
-    window.closeSellerCredsModal = function () {
-      var ov = document.getElementById("sellerCredsOverlay");
-      if (ov) { ov.style.display = "none"; }
-    };
-
-    window.copySellerCreds = function (btn) {
-      if (!pendingSellerCreds) { return; }
-      var en = document.body.classList.contains("lang-en");
-      var txt = (en ? "Username: " : "Usuário: ") + pendingSellerCreds.username +
-                "\n" + (en ? "Temp password: " : "Senha temporária: ") +
-                pendingSellerCreds.temp_password;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(txt).then(function () {
-          if (btn) { btn.textContent = en ? "Copied" : "Copiado"; }
-        }).catch(function () {});
-      }
-    };
-
-    // No phone number is used or needed. Rafa sends into WhatsApp groups and
-    // chooses the recipient there, so this opens WhatsApp with the message
-    // pre-filled and no recipient — the same bare wa.me/?text= fallback
-    // client.html already uses whenever a client has no number on file.
-    window.sendSellerCredsWhatsapp = function () {
-      if (!pendingSellerCreds) { return; }
-      var loginUrl = "https://apex.resonateai.online/index.html";
-      var tpl = (dashMessageTemplates && dashMessageTemplates.seller_login) ||
-        "Olá! O acesso de vendedor para {sellerName} está pronto.\n\n" +
-        "Repasse estes dados para {sellerName}:\n\n" +
-        "Link (web): {loginUrl}\n" +
-        "App para iPhone: {appUrl}\n" +
-        "Usuário: {username}\n" +
-        "Senha temporária: {tempPassword}\n\n" +
-        "No primeiro acesso ele(a) vai criar uma senha nova.\n\n" +
-        "Importante: {sellerName} verá os leads em que estiver como vendedor(a), principal ou secundário(a), e os projetos desses leads. Nesses clientes, poderá criar e enviar orçamentos, contratos e faturas, e os pagamentos que registrar ficam aguardando a sua verificação. Também verá a tabela de preços (sem custos nem margens), a agenda (os compromissos dos outros vendedores aparecem só como horário ocupado) e os materiais de vendas em Documentos. Não terá acesso a metas, registro diário, financeiro, analytics, ajustes nem aos leads dos outros vendedores.";
-      var msg = tpl
-        .split("{loginUrl}").join(loginUrl)
-        // Same App Store link as client.html's APEX_APP_STORE_URL.
-        .split("{appUrl}").join("https://apps.apple.com/us/app/apex-business-leadership/id6808500506")
-        .split("{sellerName}").join(pendingSellerCreds.seller_name || "")
-        .split("{username}").join(pendingSellerCreds.username)
-        .split("{tempPassword}").join(pendingSellerCreds.temp_password);
-      var waTab = window.open("https://wa.me/?text=" + encodeURIComponent(msg), "_blank");
-      if (!waTab) {
-        pageNotice("Popup bloqueado — permita popups e tente novamente. / Popup blocked — allow popups and try again.");
-      }
-    };
 
     // The build queue. Shows the SHAPE he drew and what he actually typed into
     // it -- the answers are what turn a vague request into a spec.
@@ -3070,33 +2995,18 @@
     }
 
     function decideSellerLoginRequest(reqId, decision, btn) {
+      if (decision === "approve") {
+        var row = btn && btn.parentNode && btn.parentNode.parentNode;
+        var nameEl = row && row.querySelector("div > div");
+        var label = nameEl ? nameEl.textContent : "";
+        window.apexSellerInvite({ id: reqId, name: label.split("\u00b7").pop().trim(), apiFetch: apiFetch, onDone: loadSellerLoginRequests });
+        return;
+      }
       if (btn) { btn.disabled = true; }
       apiFetch("/api/gm/seller-login-requests/" + encodeURIComponent(reqId) + "/" + decision, { method: "POST" })
         .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, data: d }; }); })
         .then(function(r) {
           if (!r.ok) { throw new Error(r.data.error || "Error"); }
-          // Approving provisions a real login and returns the temp password
-          // ONCE — only its hash is stored, so it is unrecoverable after this.
-          // It MUST be surfaced here rather than silently dropped.
-          //
-          // This used to be a bare alert box that told the approver to go open
-          // the client's page to send it, on the reasoning that this queue
-          // spans every client so no phone number is in scope. That reasoning
-          // was wrong: NO WhatsApp send in this app depends on having a
-          // number. Rafa sends into groups and picks the recipient inside
-          // WhatsApp, so client.html's sends already fall back to a bare
-          // "https://wa.me/?text=..." whenever digits are missing. The number
-          // was never the blocker, and the alert stranded the credential on a
-          // phone where it could not be copied — seats were approved and the
-          // password never reached anyone.
-          if (r.data.provisioned && r.data.temp_password) {
-            pendingSellerCreds = {
-              seller_name: r.data.seller_name || "",
-              username: r.data.username,
-              temp_password: r.data.temp_password
-            };
-            showSellerCredsModal(pendingSellerCreds);
-          }
           loadSellerLoginRequests();
         })
         .catch(function(e) {
@@ -5666,26 +5576,5 @@ function supportKindLabel(kind) {
   <div id="mobile-tab-bar"></div>
   <div id="mobile-more-menu"></div>
 
-  <!-- Seller credentials, shown once after an approval. Replaces an alert box
-       whose only option was Close: on a phone the temp password could not be
-       selected out of it, so seats got approved and the credential never
-       reached anyone. The WhatsApp button opens wa.me with NO recipient —
-       Rafa sends into groups and picks the person inside WhatsApp. -->
-  <div id="sellerCredsOverlay" style="display:none;position:fixed;inset:0;z-index:1200;background:rgba(0,0,0,0.55);align-items:center;justify-content:center;padding:18px;">
-    <div style="background:#fff;border-radius:14px;max-width:420px;width:100%;padding:22px 20px;font-family:'Inter',sans-serif;box-shadow:0 18px 50px rgba(0,0,0,0.3);">
-      <div id="scmTitle" style="font-size:17px;font-weight:800;color:#1a1a1d;margin-bottom:14px;"></div>
-      <div style="background:#f6f4ef;border-radius:9px;padding:13px 14px;margin-bottom:14px;line-height:1.85;font-size:14px;color:#1a1a1d;">
-        <div><span style="color:#6b6660;"><span class="show-pt">Vendedor:</span><span class="show-en">Salesperson:</span></span> <strong id="scmSeller"></strong></div>
-        <div><span style="color:#6b6660;"><span class="show-pt">Usuário:</span><span class="show-en">Username:</span></span> <strong id="scmUser" style="user-select:all;"></strong></div>
-        <div><span style="color:#6b6660;"><span class="show-pt">Senha:</span><span class="show-en">Password:</span></span> <strong id="scmPass" style="user-select:all;font-family:ui-monospace,Menlo,monospace;"></strong></div>
-      </div>
-      <div id="scmWarn" style="font-size:12.5px;color:#8a6d1f;background:rgba(201,164,58,0.13);border-radius:8px;padding:9px 11px;margin-bottom:16px;line-height:1.5;"></div>
-      <button id="scmSend" type="button" onclick="sendSellerCredsWhatsapp()" style="display:block;width:100%;background:#25D366;border:none;color:#fff;border-radius:9px;padding:13px;font-family:'Inter',sans-serif;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:9px;"></button>
-      <div style="display:flex;gap:9px;">
-        <button id="scmCopy" type="button" onclick="copySellerCreds(this)" style="flex:1;background:transparent;border:1px solid #d8d2c8;color:#1a1a1d;border-radius:9px;padding:11px;font-family:'Inter',sans-serif;font-size:14px;font-weight:600;cursor:pointer;"></button>
-        <button id="scmClose" type="button" onclick="closeSellerCredsModal()" style="flex:1;background:transparent;border:1px solid #d8d2c8;color:#6b6660;border-radius:9px;padding:11px;font-family:'Inter',sans-serif;font-size:14px;font-weight:600;cursor:pointer;"></button>
-      </div>
-    </div>
-  </div>
 </body>
 </html>

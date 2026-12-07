@@ -17516,8 +17516,8 @@
             {
               "n": 1,
               "text": {
-                "pt": "O cartão Portal do Cliente mostra o nome do login, se há senha definida e o último acesso. Ver portal do cliente (1) abre o portal exatamente como o cliente vê, só para ler. Redefinir Senha (2) cria uma senha temporária nova. Enviar link do app (3) envia o link para instalar o app. Enviar novo login (link) (4) envia ao cliente um link de login novo pelo WhatsApp. Editar Campos (5) fica ao lado. As chaves (6) ligam ou desligam o Registro diário e as Metas para este cliente.",
-                "en": "The Client Portal card shows the login name, whether a password is set and the last login. View client portal (1) opens the portal exactly as the client sees it, read only. Reset Password (2) makes a new temporary password. Send app link (3) sends the link to install the app. Send new login (link) (4) sends the client a fresh login link on WhatsApp. Edit Fields (5) is next to it. The switches (6) turn the Daily log and Goals on or off for this client."
+                "pt": "O cartão Portal do Cliente mostra o nome do login, se há senha definida e o último acesso. Ver portal do cliente (1) abre o portal exatamente como o cliente vê, só para ler. Redefinir Senha (2), que só aparece para quem já tem usuário e senha, cria uma senha temporária nova. Enviar link do app (3) envia o link para instalar o app. Enviar novo login (link) (4) envia ao cliente um link de login novo pelo WhatsApp. Editar Campos (5) fica ao lado. As chaves (6) ligam ou desligam o Registro diário e as Metas para este cliente.",
+                "en": "The Client Portal card shows the login name, whether a password is set and the last login. View client portal (1) opens the portal exactly as the client sees it, read only. Reset Password (2), shown only for someone who already has a username and password, makes a new temporary password. Send app link (3) sends the link to install the app. Send new login (link) (4) sends the client a fresh login link on WhatsApp. Edit Fields (5) is next to it. The switches (6) turn the Daily log and Goals on or off for this client."
               },
               "image": {
                 "pt": "help/img/guides/admin-client-record/portal-01.pt.jpg",
@@ -26163,8 +26163,8 @@
             {
               "n": 1,
               "text": {
-                "pt": "Na ficha do cliente, o cartão Portal do Cliente mostra o login que foi criado e a última vez que o cliente entrou. Os botões são Redefinir Senha (1), Enviar link do app (2), Enviar novo login (link) (3) e Editar Campos (4). Embaixo há duas chaves, Registro diário e Metas. Quando uma está desligada, ela deixa de aparecer no login e vai para o fim de Mais, mas o cliente ainda consegue chegar nela.",
-                "en": "On a client record, the card Client Portal shows the login that was created and the last time the client signed in. The buttons are Reset Password (1), Send app link (2), Send new login (link) (3) and Edit Fields (4). Under them are two switches, Daily log and Goals. When one is off, it is no longer shown at login and goes to the end of More, but the client can still reach it."
+                "pt": "Na ficha do cliente, o cartão Portal do Cliente mostra o login que foi criado e a última vez que o cliente entrou. Os botões são Redefinir Senha (1), que só aparece para quem já tem usuário e senha, Enviar link do app (2), Enviar novo login (link) (3) e Editar Campos (4). Embaixo há duas chaves, Registro diário e Metas. Quando uma está desligada, ela deixa de aparecer no login e vai para o fim de Mais, mas o cliente ainda consegue chegar nela.",
+                "en": "On a client record, the card Client Portal shows the login that was created and the last time the client signed in. The buttons are Reset Password (1), shown only for someone who already has a username and password, Send app link (2), Send new login (link) (3) and Edit Fields (4). Under them are two switches, Daily log and Goals. When one is off, it is no longer shown at login and goes to the end of More, but the client can still reach it."
               },
               "image": {
                 "pt": "help/img/guides/admin-client-login-access/access-01.pt.jpg",
@@ -26185,8 +26185,8 @@
             {
               "n": 3,
               "text": {
-                "pt": "O cartão Logins de Vendedor lista o que o cliente pediu. Solicitações pendentes (1) espera por você: aprovar uma solicitação cria um login de verdade e mostra a senha temporária uma única vez. Logins ativos (2) lista todos os logins de vendedor, com Revogar para tirar um. Diagnóstico de vendedores (3) abre a página de coaching, veja o guia sobre ela.",
-                "en": "The card Salesperson Logins lists what the client asked for. Pending requests (1) waits for you: approving a request creates a real login and shows the temporary password only once. Active logins (2) lists every salesperson login, with Revoke to take one away. Seller diagnostics (3) opens the coaching page, see the guide about it."
+                "pt": "O cartão Logins de Vendedor lista o que o cliente pediu. Solicitações pendentes (1) espera por você: aprovar uma solicitação pede o celular do vendedor e cria um convite com passkey. Logins ativos (2) lista todos os logins de vendedor, com Revogar para tirar um. Diagnóstico de vendedores (3) abre a página de coaching, veja o guia sobre ela.",
+                "en": "The card Salesperson Logins lists what the client asked for. Pending requests (1) waits for you: approving a request asks for the salesperson's mobile number and creates a passkey invite. Active logins (2) lists every salesperson login, with Revoke to take one away. Seller diagnostics (3) opens the coaching page, see the guide about it."
               },
               "image": {
                 "pt": "help/img/guides/admin-client-login-access/access-03.pt.jpg",

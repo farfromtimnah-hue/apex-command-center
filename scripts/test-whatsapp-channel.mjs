@@ -314,7 +314,7 @@ for (const on of ["1", ""]) {
   const madeSms = card({ result: { masked_phone: "***0101", channel: "sms", invite_url: "u" } });
   ok(madeSms.indexOf("The code is texted to ***0101") !== -1, "owner card, link created by text: unchanged");
   ok(client.indexOf("recebe um c&oacute;digo por SMS") === -1 && client.indexOf("gets a code by text") === -1 && (client.match(/recebe um c&oacute;digo no celular/g) || []).length === 3 && (client.match(/gets a code on their phone/g) || []).length === 3, "the three intro lines say a code on their phone");
-  ok(client.indexOf("c&oacute;digo no celular e passkey.") !== -1 && client.indexOf("a code on their phone and a passkey.") !== -1 && worker.indexOf("(text code and passkey)") === -1 && worker.indexOf("(código no celular e passkey).") !== -1 && worker.indexOf("(a code on their phone and passkey).") !== -1, "the Business System note says a code on their phone, on the page and from the Worker");
+  ok(client.indexOf("c&oacute;digo no celular e passkey.") !== -1 && client.indexOf("a code on their phone and a passkey.") !== -1 && worker.indexOf("(text code and passkey)") === -1, "the Business System note says a code on their phone, and the Worker has no older wording");
   for (const f of ["invite-login.html", "client.html"]) { ok(file(f) === file("ios/App/App/public/" + f), "the iOS copy of " + f + " carries the same code"); }
 }
 

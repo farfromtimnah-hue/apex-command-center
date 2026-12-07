@@ -4135,6 +4135,13 @@ async function handleGetLeadPipeline(id, request, env) {
             "SELECT COUNT(*) AS n FROM lead_contact_log WHERE client_id = ?"
         ).bind(id).first();
 
+        // An owner invite counts as access made: the login row itself appears
+        // only when the owner accepts.
+        if (!login) {
+            try { login = await env.DB.prepare("SELECT id FROM login_people WHERE client_id = ? AND role = 'client'").bind(id).first(); }
+            catch (e2) { console.log("lead pipeline: people table not read"); }
+        }
+
         return jsonOk({
             checklist: {
                 login_created:    !!login,
@@ -17161,55 +17168,6 @@ function generateClientToken() {
     return out;
 }
 
-// Username from business name: lowercased, diacritics stripped, only [a-z0-9].
-function usernameFromBusinessName(name) {
-    var base = (name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase().replace(/[^a-z0-9]/g, "");
-    return base || "cliente";
-}
-
-// ---------------------------------------------------------------------------
-// Salesperson seat provisioning \u2014 the ONE path that creates a role='seller'
-// row in client_logins. Used by the approval route.
-//
-// Deliberately reuses generateTempPassword() and hashPassword() (the same
-// PBKDF2 helper POST /api/clients/:id/login uses: pbkdf2$<iterations>$<b64
-// salt>$<b64 hash>, 100000 iterations). Password hashing is never hand-rolled
-// a second time.
-//
-// Returns { username, temp_password }. The plaintext password is returned
-// exactly once and never stored \u2014 only the hash goes to the database.
-// ---------------------------------------------------------------------------
-
-async function createSellerLogin(env, clientId, clientName, sellerName, createdBy) {
-    // Username derives from business + salesperson so it reads as a real
-    // identity rather than a random string. username is the PRIMARY KEY and is
-    // global across every business, so a collision is not merely possible, it
-    // is expected the moment two clients both employ a "Joao" \u2014 hence the
-    // numeric suffix loop, mirroring the client-login generator.
-    var base = usernameFromBusinessName(clientName) + "." + usernameFromBusinessName(sellerName);
-    var username = base;
-    for (var n = 2; n < 1000; n++) {
-        var taken = await env.DB.prepare("SELECT username FROM client_logins WHERE username = ?")
-            .bind(username).first();
-        if (!taken) { break; }
-        username = base + n;
-    }
-
-    var tempPassword = generateTempPassword();
-    var passwordHash = await hashPassword(tempPassword);
-
-    // tracking_start is left NULL: it drives the OWNER's daily-log tracking
-    // window, and a salesperson has no daily log. must_change_password=1 forces
-    // the same first-login password change every client gets.
-    await env.DB.prepare(
-        "INSERT INTO client_logins (username, client_id, password_hash, must_change_password, created_by, role, seller_name) " +
-        "VALUES (?, ?, ?, 1, ?, 'seller', ?)"
-    ).bind(username, clientId, passwordHash, createdBy || null, sellerName).run();
-
-    return { username: username, temp_password: tempPassword };
-}
-
 // ---------------------------------------------------------------------------
 // Central client-role gate — runs in fetch() before any route dispatch.
 // A client-role user can ONLY reach the whitelist below, and parameterized
@@ -17909,12 +17867,14 @@ async function handleGetClientLoginStatus(id, request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!isAdminRole(user)) { return jsonErr("Forbidden", 403); }
         var row = await env.DB.prepare(
-            "SELECT username, must_change_password, tracking_start, last_login_at, password_changed_at, created_at " +
+            "SELECT username, password_hash, must_change_password, tracking_start, last_login_at, password_changed_at, created_at " +
             "FROM client_logins WHERE client_id = ? AND role = 'client'"
         ).bind(id).first();
         if (!row) { return jsonOk({ exists: false }); }
         return jsonOk({
             exists: true, username: row.username,
+            // false = a passkey only row: there is no password to reset.
+            password_login: row.password_hash !== PASSKEY_ONLY_HASH,
             must_change_password: !!row.must_change_password,
             tracking_start: row.tracking_start,
             last_login_at: row.last_login_at,
@@ -17927,9 +17887,11 @@ async function handleGetClientLoginStatus(id, request, env) {
 }
 
 // ---------------------------------------------------------------------------
-// Route: POST /api/clients/:id/login — admin: create login (or reset password)
-// Username derived from business name, numeric suffix on collision.
-// Returns the temp password ONCE (only a hash is stored).
+// Route: POST /api/clients/:id/login — admin: the owner's access.
+// Owner's rule: NO NEW old style (username and password) login is ever made.
+// A consulting owner who already has a password login gets the same password
+// reset as before (people are still moving over). Everyone else, on every
+// plan, gets the owner passkey invite, through handleGmOwnerInvite.
 // ---------------------------------------------------------------------------
 
 async function handlePostClientLoginCreate(id, request, env) {
@@ -17940,43 +17902,22 @@ async function handlePostClientLoginCreate(id, request, env) {
 
         var client = await env.DB.prepare("SELECT id, name, email, plan FROM clients WHERE id = ?").bind(id).first();
         if (!client) { return jsonErr("Client not found", 404); }
-        // Business System clients sign in only with the text code and a passkey
-        // (owner invite link). No legacy username or password is ever issued.
-        if (client.plan === "business_system") {
-            return jsonErr2("Clientes do Business System entram só com o link de acesso (código no celular e passkey).",
-                "Business System clients sign in only with the access link (a code on their phone and passkey).", 403);
+
+        var existing = await env.DB.prepare("SELECT username, password_hash FROM client_logins WHERE client_id = ? AND role = 'client'").bind(id).first();
+        if (!existing || existing.password_hash === PASSKEY_ONLY_HASH || client.plan === "business_system") {
+            if (!passkeyEnabled(env)) { return passkeyOffForNewAccess(); }
+            return handleGmOwnerInvite(id, request, env);
         }
 
+        // Reset: keep the username, issue a new temp password, re-force change,
+        // and revoke any live sessions. created_by is not touched.
         var tempPassword = generateTempPassword();
         var passwordHash = await hashPassword(tempPassword);
-        var existing = await env.DB.prepare("SELECT username FROM client_logins WHERE client_id = ? AND role = 'client'").bind(id).first();
-        var username;
-
-        if (existing) {
-            // Reset: keep the username, issue a new temp password, re-force change,
-            // and revoke any live sessions.
-            username = existing.username;
-            await env.DB.prepare(
-                "UPDATE client_logins SET password_hash = ?, must_change_password = 1 WHERE client_id = ? AND role = 'client'"
-            ).bind(passwordHash, id).run();
-            await env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND username = ?").bind(id, username).run();
-        } else {
-            var base = usernameFromBusinessName(client.name);
-            username = base;
-            for (var n = 2; n < 100; n++) {
-                var taken = await env.DB.prepare("SELECT username FROM client_logins WHERE username = ?").bind(username).first();
-                if (!taken) { break; }
-                username = base + n;
-            }
-            // created_by is stamped on CREATION only. The reset branch above
-            // deliberately does not touch it: this column answers "who let
-            // this client in", and a later password reset by someone else
-            // does not change who did.
-            await env.DB.prepare(
-                "INSERT INTO client_logins (username, client_id, password_hash, must_change_password, tracking_start, created_by, role, seller_name) " +
-                "VALUES (?, ?, ?, 1, date('now'), ?, 'client', NULL)"
-            ).bind(username, id, passwordHash, actorName(user)).run();
-        }
+        var username = existing.username;
+        await env.DB.prepare(
+            "UPDATE client_logins SET password_hash = ?, must_change_password = 1 WHERE client_id = ? AND role = 'client'"
+        ).bind(passwordHash, id).run();
+        await env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND username = ?").bind(id, username).run();
 
         // Google sign-in link: if the client has an email on file and it isn't
         // already a user (never overwrite an existing admin row), register it
@@ -18000,7 +17941,7 @@ async function handlePostClientLoginCreate(id, request, env) {
         return jsonOk({
             username: username,
             temp_password: tempPassword,
-            reset: !!existing,
+            reset: true,
             linked_google_email: linkedEmail
         });
     } catch (e) {
@@ -19239,6 +19180,12 @@ async function handlePostPasskeyInviteRegister(request, env) {
         }
         var nowIso = passkeyNow().toISOString();
         var username = await passkeyEnsureLogin(env, row);
+        // The daily log counts from the day the owner's login starts, as the
+        // old password login did.
+        if (row.role === "client") {
+            await env.DB.prepare("UPDATE client_logins SET tracking_start = date('now') WHERE username = ? AND client_id = ? AND password_hash = ? AND tracking_start IS NULL")
+                .bind(username, row.client_id, PASSKEY_ONLY_HASH).run();
+        }
         var keyId = crypto.randomUUID();
         var ua = String((request && request.headers && request.headers.get("User-Agent")) || "").slice(0, 200);
         var label = passkeyDeviceLabelOrDefault(ua, null);
@@ -19359,6 +19306,11 @@ async function passkeyInviteResponse(env, actor, user, person, invite, lang) {
         message_pt: passkeyInviteMessage("pt", o, appReady),
         message_en: passkeyInviteMessage("en", o, appReady)
     };
+}
+
+function passkeyOffForNewAccess() {
+    return jsonErr2("O login por link está desligado no momento. Nenhum acesso foi criado.",
+        "Login by link is switched off right now. No access was created.", 503);
 }
 
 function passkeyForbidden() {
@@ -52287,8 +52239,10 @@ async function handleGetGmSellerLoginRequests(request, env) {
     }
 }
 
-// Approving PROVISIONS A REAL LOGIN: a role='seller' row in client_logins with
-// a generated username and a temporary password, returned here exactly once.
+// Approving makes the salesperson PASSKEY INVITE, never a username and
+// password. It needs the salesperson's mobile number ({ phone }); without one
+// it answers need_phone and the request stays pending. The invite itself is
+// made by handlePostGmPeople, so the same limits and checks apply.
 // Rejecting stamps status and creates nothing, as it always has.
 async function handlePostGmSellerLoginDecision(reqId, decision, request, env) {
     try {
@@ -52302,46 +52256,64 @@ async function handlePostGmSellerLoginDecision(reqId, decision, request, env) {
         ).bind(reqId).first();
         if (!row) { return jsonErr("Not found", 404); }
 
-        var status = decision === "approve" ? "approved" : "rejected";
-        var credentials = null;
-
-        if (decision === "approve") {
-            var client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?")
-                .bind(row.client_id).first();
-            if (!client) { return jsonErr("Client not found", 404); }
-
-            // Re-approving a request that already has a live seat must not mint
-            // a second login for the same person — UNIQUE (client_id,
-            // seller_name) would reject it anyway, but a clear message beats a
-            // constraint error.
-            var seat = await env.DB.prepare(
-                "SELECT username FROM client_logins WHERE client_id = ? AND role = 'seller' AND seller_name = ?"
-            ).bind(row.client_id, row.seller_name).first();
-            if (seat) {
-                return jsonOk({
-                    saved: true, status: "approved", provisioned: false,
-                    already: true, username: seat.username
-                });
-            }
-
-            credentials = await createSellerLogin(
-                env, row.client_id, client.name, row.seller_name, actorName(user)
-            );
+        var by = user.username || user.email || "admin";
+        var stamp = function(status) {
+            return env.DB.prepare(
+                "UPDATE gm_seller_login_requests SET status = ?, resolved_at = datetime('now'), resolved_by = ? WHERE id = ?"
+            ).bind(status, by, reqId).run();
+        };
+        if (decision === "reject") {
+            await stamp("rejected");
+            return jsonOk({ saved: true, status: "rejected", provisioned: false, seller_name: row.seller_name });
         }
 
-        await env.DB.prepare(
-            "UPDATE gm_seller_login_requests SET status = ?, resolved_at = datetime('now'), resolved_by = ? WHERE id = ?"
-        ).bind(status, user.username || user.email || "admin", reqId).run();
+        var client = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(row.client_id).first();
+        if (!client) { return jsonErr("Client not found", 404); }
+        var already = { saved: true, status: "approved", provisioned: false, already: true, seller_name: row.seller_name };
 
-        // temp_password travels back to the admin UI ONCE. Only its hash was
-        // stored, so it is unrecoverable after this response.
-        return jsonOk({
-            saved: true, status: status,
-            provisioned: !!credentials,
-            seller_name: row.seller_name,
-            username: credentials ? credentials.username : null,
-            temp_password: credentials ? credentials.temp_password : null
-        });
+        // Someone who already has a login, or already has an invite, gets no
+        // second one.
+        var seat = await env.DB.prepare(
+            "SELECT username FROM client_logins WHERE client_id = ? AND role = 'seller' AND seller_name = ?"
+        ).bind(row.client_id, row.seller_name).first();
+        var person = seat ? null : await env.DB.prepare(
+            "SELECT id FROM login_people WHERE client_id = ? AND role = 'seller' AND LOWER(TRIM(display_name)) = LOWER(TRIM(?))"
+        ).bind(row.client_id, row.seller_name).first();
+        if (seat || person) {
+            await stamp("approved");
+            if (seat) { already.username = seat.username; }
+            return jsonOk(already);
+        }
+
+        if (!passkeyEnabled(env)) { return passkeyOffForNewAccess(); }
+        var body = await request.json().catch(function() { return {}; });
+        var phone = body && body.phone ? String(body.phone) : "";
+        if (!phone) {
+            return jsonErr2("Digite o celular do vendedor (+1 ou +55) para criar o convite.",
+                "Type the salesperson's mobile number (+1 or +55) to create the invite.", 400, { need_phone: true });
+        }
+
+        // Claim the request first, so two approvals at once make one invite.
+        var claim = await env.DB.prepare(
+            "UPDATE gm_seller_login_requests SET status = 'approved', resolved_at = datetime('now'), resolved_by = ? WHERE id = ? AND status = ?"
+        ).bind(by, reqId, row.status).run();
+        if (row.status === "approved" || !claim.meta.changes) { return jsonOk(already); }
+
+        var made = null;
+        try {
+            made = await handlePostGmPeople({
+                method: "POST", url: request.url, headers: request.headers, cf: request.cf,
+                json: async function() { return { client_id: row.client_id, name: row.seller_name, role: "seller", phone: phone }; }
+            }, env);
+        } finally {
+            if (!made || made.status !== 200) {
+                await env.DB.prepare("UPDATE gm_seller_login_requests SET status = ?, resolved_at = NULL, resolved_by = NULL WHERE id = ?")
+                    .bind(row.status, reqId).run();
+            }
+        }
+        if (made.status !== 200) { return made; }
+        var invite = await made.json();
+        return jsonOk(Object.assign(invite, { saved: true, status: "approved", provisioned: true, seller_name: row.seller_name }));
     } catch (e) {
         return jsonErr("Error resolving salesperson login request: " + e.message, 500);
     }

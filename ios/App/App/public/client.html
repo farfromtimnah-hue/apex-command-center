@@ -2784,8 +2784,8 @@
           </div>
           <div id="sellerLoginClientBody" style="padding:16px 20px;">
             <p class="muted" style="font-size:12px;margin:0 0 10px;">
-              <span class="show-pt">Solicita&ccedil;&otilde;es deste cliente para dar login do portal a um vendedor. <strong>Aprovar cria o login de verdade</strong> e mostra a senha tempor&aacute;ria uma &uacute;nica vez. O vendedor ver&aacute; apenas o Pipeline, e dentro dele apenas os leads que ele criar ou que estiverem no nome dele &mdash; nunca o restante dos dados do cliente nem os leads dos outros vendedores.</span>
-              <span class="show-en">This client's requests to give a salesperson a portal login. <strong>Approving creates a real login</strong> and shows the temporary password once. The salesperson sees only the Pipeline, and within it only the leads they create or that carry their name &mdash; never the rest of the client's data and never another salesperson's leads.</span>
+              <span class="show-pt">Solicita&ccedil;&otilde;es deste cliente para dar login do portal a um vendedor. <strong>Aprovar cria um convite com passkey</strong> para o celular do vendedor. O vendedor ver&aacute; apenas o Pipeline, e dentro dele apenas os leads que ele criar ou que estiverem no nome dele &mdash; nunca o restante dos dados do cliente nem os leads dos outros vendedores.</span>
+              <span class="show-en">This client's requests to give a salesperson a portal login. <strong>Approving creates a passkey invite</strong> for the salesperson's phone. The salesperson sees only the Pipeline, and within it only the leads they create or that carry their name &mdash; never the rest of the client's data and never another salesperson's leads.</span>
             </p>
             <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">
               <span class="show-pt">Solicita&ccedil;&otilde;es pendentes</span><span class="show-en">Pending requests</span>
@@ -3738,53 +3738,12 @@
       </div>
       <div class="modal-body">
         <p style="font-size:13px;color:var(--muted);margin-bottom:14px;" id="ownerInviteNote">
-          <span class="show-pt">O dono abre o link, recebe um c&oacute;digo no celular e cria uma passkey. O login com usu&aacute;rio e senha continua funcionando.</span>
-          <span class="show-en">The owner opens the link, gets a code on their phone and creates a passkey. The username and password login keeps working.</span>
+          <span class="show-pt">O dono abre o link, recebe um c&oacute;digo no celular e cria uma passkey.</span>
+          <span class="show-en">The owner opens the link, gets a code on their phone and creates a passkey.</span>
         </p>
         <div id="ownerInviteBody"></div>
         <div style="text-align:center;margin-top:8px;">
           <button onclick="closeModalById('modalOwnerInvite')" style="background:none;border:none;color:var(--muted);font-family:'Inter',sans-serif;font-size:13px;cursor:pointer;text-decoration:underline;">
-            <span class="show-pt">Fechar</span>
-            <span class="show-en">Close</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Salesperson credentials — deliberately the SAME shape as
-       #modalClientLogin above: same one-time warning, same code blocks, same
-       synchronous WhatsApp handoff. A second visual pattern for the same job
-       (here is a password you can never see again) would be a trap. -->
-  <div id="modalSellerLogin" class="modal-overlay" hidden>
-    <div class="modal-box" onclick="event.stopPropagation()">
-      <div class="modal-header">
-        <h3>
-          <span class="show-pt">Login de Vendedor</span>
-          <span class="show-en">Salesperson Login</span>
-        </h3>
-        <button class="modal-close" onclick="closeModalById('modalSellerLogin')">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p style="font-size:13px;color:var(--muted);margin-bottom:14px;">
-          <span class="show-pt">Anote ou envie estas credenciais agora &mdash; a senha tempor&aacute;ria n&atilde;o poder&aacute; ser vista novamente. No primeiro acesso o vendedor ser&aacute; obrigado a criar uma senha nova.</span>
-          <span class="show-en">Save or send these credentials now &mdash; the temporary password cannot be viewed again. On first login the salesperson must create a new password.</span>
-        </p>
-        <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px;font-size:14px;">
-          <div style="margin-bottom:8px;"><strong><span class="show-pt">Vendedor:</span><span class="show-en">Salesperson:</span></strong> <span id="slLoginSeller"></span></div>
-          <div style="margin-bottom:8px;"><strong><span class="show-pt">Usu&aacute;rio:</span><span class="show-en">Username:</span></strong> <code id="slLoginUsername" style="font-size:14px;"></code></div>
-          <div><strong><span class="show-pt">Senha tempor&aacute;ria:</span><span class="show-en">Temp password:</span></strong> <code id="slLoginPassword" style="font-size:14px;"></code></div>
-        </div>
-        <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">
-          <span class="show-pt">O WhatsApp vai para o <strong>dono do neg&oacute;cio</strong>, que repassa os dados ao vendedor.</span>
-          <span class="show-en">The WhatsApp message goes to the <strong>business owner</strong>, who passes the credentials on to the salesperson.</span>
-        </p>
-        <button class="btn-primary" id="btnSendSellerLoginWhatsapp" onclick="sendSellerLoginViaWhatsapp()" style="width:100%;">
-          <span class="show-pt">Enviar via WhatsApp</span>
-          <span class="show-en">Send via WhatsApp</span>
-        </button>
-        <div style="text-align:center;margin-top:8px;">
-          <button onclick="closeModalById('modalSellerLogin')" style="background:none;border:none;color:var(--muted);font-family:'Inter',sans-serif;font-size:13px;cursor:pointer;text-decoration:underline;">
             <span class="show-pt">Fechar</span>
             <span class="show-en">Close</span>
           </button>
@@ -3819,7 +3778,7 @@
   </div>
 
   <!-- ═══════════════ FIREBASE + SCRIPT ════════════════════════════════════ -->
-  <script src="nav.js?v=1796519098"></script>
+  <script src="nav.js?v=1796676808"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -3885,9 +3844,8 @@
     // the only place he can actually write them.
     function applyDeepModal() {
       // ?modal=login lands here from the calendar's quick-add, straight after a
-      // lead was created mid-booking. It reuses createClientLogin, the ONE
-      // implementation of a one-time password that can never be shown again --
-      // a second one would be a second chance to get it wrong.
+      // lead was created mid-booking. It reuses createClientLogin, which opens
+      // the passkey invite window for a lead with no password login.
       // Both dialogs belong to the Client Portal card (login + field config),
       // so its group is the one left on screen behind them. ?section= wins
       // when a link carries both.
@@ -4411,8 +4369,6 @@
 
     var portalLoginStatus = null;
     var generatedCredentials = null;   // { username, temp_password } — shown once
-    // { seller_name, username, temp_password } — shown once, same rule.
-    var generatedSellerCredentials = null;
 
     // Pre-fetched at page load (see loadMessageTemplates) so sendLoginViaWhatsapp()
     // can build the wa.me URL and call window.open() synchronously in the click
@@ -4448,8 +4404,7 @@
         messageTemplates[saved.template_key] = saved.template_text;
       }
       var pairs = [
-        { id: "btnSendLoginWhatsapp",       key: "client_login" },
-        { id: "btnSendSellerLoginWhatsapp", key: "seller_login" }
+        { id: "btnSendLoginWhatsapp",       key: "client_login" }
       ];
       for (var i = 0; i < pairs.length; i++) {
         var btn = document.getElementById(pairs[i].id);
@@ -4520,75 +4475,27 @@
         });
     }
 
-    // Approving PROVISIONS a real seat and returns the temp password once.
-    // The credentials are stashed BEFORE the modal opens so that the WhatsApp
-    // button, when tapped, has everything it needs synchronously — see
-    // sendSellerLoginViaWhatsapp().
+    // Approving opens the shared invite window (nav.js): the salesperson's
+    // number, then the passkey invite link. Rejecting creates nothing.
     function decideSellerLoginForClient(reqId, decision, btn) {
+      var reload = function() { loadSellerLoginRequestsForClient(); loadSellerSeats(); };
+      if (decision === "approve") {
+        var row = btn && btn.parentNode && btn.parentNode.parentNode;
+        var nameEl = row && row.querySelector("div > div");
+        window.apexSellerInvite({ id: reqId, name: nameEl ? nameEl.textContent : "", apiFetch: apiFetch, onDone: reload });
+        return;
+      }
       if (btn) { btn.disabled = true; }
       apiFetch("/api/gm/seller-login-requests/" + encodeURIComponent(reqId) + "/" + decision, { method: "POST" })
         .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, data: d }; }); })
         .then(function(r) {
           if (!r.ok) { throw new Error(r.data.error || "Error"); }
-          if (r.data.provisioned && r.data.temp_password) {
-            generatedSellerCredentials = {
-              seller_name: r.data.seller_name,
-              username: r.data.username,
-              temp_password: r.data.temp_password
-            };
-            document.getElementById("slLoginSeller").textContent = r.data.seller_name || "";
-            document.getElementById("slLoginUsername").textContent = r.data.username;
-            document.getElementById("slLoginPassword").textContent = r.data.temp_password;
-            document.getElementById("modalSellerLogin").hidden = false;
-          }
-          loadSellerLoginRequestsForClient();
-          loadSellerSeats();
+          reload();
         })
         .catch(function(e) {
           if (btn) { btn.disabled = false; }
           pageNotice("Erro: " + e.message);
         });
-    }
-
-    // Modelled on sendLoginViaWhatsapp() — same synchronous-open rule, same
-    // popup-blocked fallback, same template-with-inline-fallback source.
-    //
-    // RECIPIENT: the BUSINESS OWNER, not the salesperson. Rafa has no
-    // relationship with these companies' employees and no salesperson phone
-    // number is captured anywhere in this feature (the request is name-only).
-    // The owner asked for the seat and the owner hands the credentials to
-    // their own staff, so the number read here is the client's own — exactly
-    // the clientData.whatsapp/phone precedence the client_login send uses.
-    function sendSellerLoginViaWhatsapp() {
-      if (!generatedSellerCredentials) { return; }
-      // window.open must run synchronously in the click handler — any await
-      // gap before it lets the popup blocker fire (confirmed project lesson:
-      // on iOS an async gap yields a blank about:blank tab). The credentials
-      // were fetched at approval time, before this button was shown, so
-      // nothing needs awaiting here.
-      var loginUrl = "https://apex.resonateai.online/index.html";
-      var tpl = (messageTemplates && messageTemplates.seller_login) ||
-        "Olá! O acesso de vendedor para {sellerName} está pronto.\n\n" +
-        "Repasse estes dados para {sellerName}:\n\n" +
-        "Link (web): {loginUrl}\n" +
-        "App para iPhone: {appUrl}\n" +
-        "Usuário: {username}\n" +
-        "Senha temporária: {tempPassword}\n\n" +
-        "No primeiro acesso ele(a) vai criar uma senha nova.\n\n" +
-        "Importante: {sellerName} verá os leads em que estiver como vendedor(a), principal ou secundário(a), e os projetos desses leads. Nesses clientes, poderá criar e enviar orçamentos, contratos e faturas, e os pagamentos que registrar ficam aguardando a sua verificação. Também verá a tabela de preços (sem custos nem margens), a agenda (os compromissos dos outros vendedores aparecem só como horário ocupado) e os materiais de vendas em Documentos. Não terá acesso a metas, registro diário, financeiro, analytics, ajustes nem aos leads dos outros vendedores.";
-      var msg = tpl
-        .split("{loginUrl}").join(loginUrl)
-        .split("{appUrl}").join(APEX_APP_STORE_URL)
-        .split("{sellerName}").join(generatedSellerCredentials.seller_name || "")
-        .split("{username}").join(generatedSellerCredentials.username)
-        .split("{tempPassword}").join(generatedSellerCredentials.temp_password);
-      var digits = apexDialDigits((clientData && (clientData.whatsapp || clientData.phone)) || "");
-      var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
-                  "?text=" + encodeURIComponent(msg);
-      var waTab = window.open(waUrl, "_blank");
-      if (!waTab) {
-        pageNotice(t("Popup bloqueado — permita popups e tente novamente.", "Popup blocked — allow popups and try again."));
-      }
     }
 
     // Active seats: who at this business currently HAS a login, as opposed to
@@ -4625,7 +4532,7 @@
               '<div style="flex:1;min-width:180px;">' +
               '<div style="font-size:14px;font-weight:600;">' + escHtml(x.seller_name || "") + '</div>' +
               '<div style="font-size:12px;color:var(--muted);margin-top:2px;">' +
-              '<code>' + escHtml(x.username) + '</code> &middot; ' + escHtml(last) +
+              (String(x.username).indexOf("pk-") === 0 ? 'passkey' : '<code>' + escHtml(x.username) + '</code>') + ' &middot; ' + escHtml(last) +
               (x.must_change_password
                 ? ' &middot; <span class="show-pt">senha tempor&aacute;ria pendente</span><span class="show-en">temp password pending</span>'
                 : '') +
@@ -4836,7 +4743,8 @@
         ownerInviteCheckEnabled().then(function(on) { if (on) { loadLoginSecurity(); } });
         return;
       }
-      if (s.exists) {
+      var hasPassword = !!(s.exists && s.password_login !== false);
+      if (hasPassword) {
         html += '<div style="font-size:13px;margin-bottom:10px;">' +
           '<span class="show-pt">Login criado:</span><span class="show-en">Login created:</span> ' +
           '<strong>' + escHtml(s.username) + '</strong>' +
@@ -4847,23 +4755,27 @@
             ? '<div style="color:var(--muted);font-size:12px;margin-top:3px;"><span class="show-pt">&Uacute;ltimo acesso:</span><span class="show-en">Last login:</span> ' + formatDateTimeUTC(s.last_login_at) + '</div>'
             : '') +
           '</div>';
+      } else if (s.exists) {
+        html += '<div style="font-size:13px;color:var(--muted);margin-bottom:10px;">' +
+          '<span class="show-pt">Este cliente entra com passkey.</span>' +
+          '<span class="show-en">This client signs in with a passkey.</span></div>';
       } else {
         html += '<div style="font-size:13px;color:var(--muted);margin-bottom:10px;">' +
           '<span class="show-pt">Este cliente ainda n&atilde;o tem login no portal.</span>' +
           '<span class="show-en">This client has no portal login yet.</span></div>';
       }
       html += '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-        '<button class="btn-add" data-help="admin-client-login-access#access#1" onclick="createClientLogin()">' +
-        (s.exists
-          ? '<span class="show-pt">Redefinir Senha</span><span class="show-en">Reset Password</span>'
-          : '<span class="show-pt">Criar Login</span><span class="show-en">Create Login</span>') +
-        '</button>' +
+        // Only an existing password login can be reset. No new one is made.
+        (hasPassword
+          ? '<button class="btn-add" data-help="admin-client-login-access#access#1" onclick="createClientLogin()">' +
+            '<span class="show-pt">Redefinir Senha</span><span class="show-en">Reset Password</span></button>'
+          : '') +
         '<button class="btn-add" id="btnSendAppLink" onclick="sendAppLinkViaWhatsapp()">' +
         '<span class="show-pt">Enviar link do app</span><span class="show-en">Send app link</span>' +
         '</button>' +
         // Passkey login build: the owner's invite LINK. Shown only when the
         // Worker says the passkey login is on (ownerInviteCheckEnabled).
-        '<button class="btn-add" id="btnOwnerInvite" hidden onclick="openOwnerInvite()">' +
+        '<button class="btn-add" id="btnOwnerInvite" data-help="admin-client-login-access#access#1" hidden onclick="openOwnerInvite()">' +
         '<span class="show-pt">Enviar novo login (link)</span><span class="show-en">Send new login (link)</span>' +
         '</button>' +
         '<button class="btn-add" onclick="openFieldConfigModal()">' +
@@ -4918,7 +4830,8 @@
       // Business System: this is the ONLY way in, so the old-login sentence goes.
       var inviteNote = document.getElementById("ownerInviteNote");
       if (inviteNote) {
-        inviteNote.innerHTML = (clientData && clientData.plan === "business_system")
+        var oldPassword = !!(portalLoginStatus && portalLoginStatus.exists && portalLoginStatus.password_login !== false);
+        inviteNote.innerHTML = (!oldPassword || (clientData && clientData.plan === "business_system"))
           ? '<span class="show-pt">O dono abre o link, recebe um c&oacute;digo no celular e cria uma passkey. Este cliente n&atilde;o usa usu&aacute;rio e senha.</span>' +
             '<span class="show-en">The owner opens the link, gets a code on their phone and creates a passkey. This client does not use a username and password.</span>'
           : '<span class="show-pt">O dono abre o link, recebe um c&oacute;digo no celular e cria uma passkey. O login com usu&aacute;rio e senha continua funcionando.</span>' +
@@ -5356,10 +5269,19 @@
         });
     }
 
+    // Resets an EXISTING password login. Anyone without one gets the passkey
+    // invite window instead (also the calendar's ?modal=login link).
     function createClientLogin() {
-      apiFetch("/api/clients/" + CLIENT_ID + "/login", { method: "POST" })
+      apiFetch("/api/clients/" + CLIENT_ID + "/login")
         .then(function(res) { return res.json(); })
+        .then(function(s) {
+          portalLoginStatus = s;
+          var isBs = !!(clientData && clientData.plan === "business_system");
+          if (isBs || !(s.exists && s.password_login !== false)) { openOwnerInvite(); return null; }
+          return apiFetch("/api/clients/" + CLIENT_ID + "/login", { method: "POST" }).then(function(res) { return res.json(); });
+        })
         .then(function(data) {
+          if (!data) { return; }
           if (data.error) { throw new Error(data.error); }
           generatedCredentials = data;
           document.getElementById("clLoginUsername").textContent = data.username;
@@ -5381,7 +5303,7 @@
     function sendAppLinkViaWhatsapp() {
       var tpl = (messageTemplates && messageTemplates.app_download) ||
         "Olá! O app da Apex para iPhone está disponível na App Store:\n{appUrl}\n\n" +
-        "Entre com o mesmo usuário e senha que você usa no portal.";
+        "Entre do mesmo jeito que você já entra no portal.";
       var msg = tpl.split("{appUrl}").join(APEX_APP_STORE_URL);
       var digits = apexDialDigits((clientData && (clientData.whatsapp || clientData.phone)) || "");
       var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +

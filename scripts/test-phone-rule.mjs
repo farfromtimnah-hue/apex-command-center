@@ -105,7 +105,7 @@ for (const page of ["client.html", "clients.html", "portal.html"]) {
   const s = file(page);
   ok(!/digits\.length === 10 \? "1" \+ digits/.test(s) && !/digits\.length === 10\) \{ digits = "1"/.test(s), page + " keeps no old copy of the digit rule");
 }
-ok((file("client.html").match(/"https:\/\/wa\.me\/" \+ digits : "https:\/\/wa\.me\/"/g) || []).length === 4 && (file("client.html").match(/var digits = apexDialDigits\(/g) || []).length === 4, "all four client.html builders use the one rule");
+ok((file("client.html").match(/"https:\/\/wa\.me\/" \+ digits : "https:\/\/wa\.me\/"/g) || []).length === 3 && (file("client.html").match(/var digits = apexDialDigits\(/g) || []).length === 3, "all three client.html builders use the one rule");
 
 // ── the Worker rules that feed other services ──
 const W = build(["thumbtackE164", "normalizeUsPhone"], [], {});

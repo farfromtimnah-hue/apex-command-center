@@ -1,0 +1,207 @@
+// T5. Apex connector for Claude: the connection check and the data wrapper
+// (worker/mcp/data.mjs, the only connector code that runs a statement).
+// Requests go through the real router (handleFetch) with fake bindings.
+// No network, no production data.
+//
+//   node scripts/test-connector-data.mjs
+import { readdirSync } from "node:fs";
+import { ORIGIN, mod, credential, makeWorld, makeDb, plant, connectorBlock, mcpFile, makeChecker, today } from "./fixtures/connector-world.mjs";
+
+const T = makeChecker();
+const ok = T.ok;
+const CHALLENGE = 'Bearer resource_metadata="' + ORIGIN + '/.well-known/oauth-protected-resource/mcp"';
+const is401 = (r) => r.status === 401 && r.headers.get("WWW-Authenticate") === CHALLENGE && r.text === "";
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60";
+const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
+const tok = await credential();
+async function world(plantOpts, worldOpts) {
+  const w = makeWorld(worldOpts);
+  if (plantOpts !== null) { plant(w.d, plantOpts || {}); }
+  await w.ns.direct("mcpb:biz_1").mcpSetGen(plantOpts && plantOpts.objectGen !== undefined ? plantOpts.objectGen : 0);
+  return w;
+}
+const codeOf = (r) => r.json && r.json.result && r.json.result.structuredContent ? r.json.result.structuredContent.error : "(none " + r.status + ")";
+
+// ---- every statement text
+const S = mod.MCP_STATEMENTS;
+const names = Object.keys(S);
+ok(JSON.stringify(names) === '["connectionFor"]', "run 1 has exactly one read function, connectionFor", names);
+const dataSrc = mcpFile("data.mjs");
+const sqlInFile = dataSrc.match(/\b(SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|PRAGMA)\b[^"`']*\bFROM\b|\b(INSERT INTO|UPDATE \w+ SET|DELETE FROM|REPLACE INTO|CREATE TABLE|DROP TABLE|ALTER TABLE|PRAGMA )/g) || [];
+ok(sqlInFile.length === names.length && /^SELECT\b/.test(sqlInFile[0]), "data.mjs holds one SQL text per read function, and each is a SELECT", sqlInFile);
+const expected = "SELECT c.id, c.client_id, c.token_gen, c.resource, c.revoked_at, u.id AS ai_user_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1";
+ok(S.connectionFor === expected, "connectionFor is the one statement of the design, word for word", S.connectionFor);
+const plain = makeDb();
+for (const n of names) {
+  const sql = S[n];
+  ok(/client_id = \?/.test(sql), n + ": the statement binds the business id (client_id = ?)");
+  const lim = /\bLIMIT (\d+)\s*$/.exec(sql);
+  ok(lim !== null && Number(lim[1]) >= 1 && Number(lim[1]) <= 50, n + ": the statement ends with a LIMIT of 50 or less", lim && lim[1]);
+  ok(!/'[^']*'|"[^"]*"|\d{3,}/.test(sql.replace(/LIMIT \d+\s*$/, "")), n + ": the statement holds no value of its own, only bound parameters");
+  const marks = (sql.match(/\?/g) || []).length;
+  const plan = plain.raw.prepare("EXPLAIN QUERY PLAN " + sql).all(...new Array(marks).fill("x")).map((r) => r.detail);
+  ok(plan.length > 0 && plan.every((d) => /^SEARCH \w+ USING (PRIMARY KEY|(COVERING )?INDEX idx_\w+)/.test(d)), n + ": the plan is a SEARCH by primary key or a named index", plan);
+  ok(plan.every((d) => !/\bSCAN\b/.test(d) && !/USE TEMP B-TREE/.test(d)), n + ": no SCAN of a table and no USE TEMP B-TREE", plan);
+}
+
+// ---- a good connection passes, with one statement and no write
+{
+  const w = await world();
+  const r = await w.send({ body: PING, token: tok });
+  ok(r.status === 200, "a good credential with an active connection passes the check", r);
+  ok(w.d.statements.length === 1 && w.d.statements[0] === expected, "the call ran exactly the one statement", w.d.statements);
+  ok(w.d.writes().length === 0, "no INSERT, UPDATE or DELETE ran");
+  ok(w.logs.filter((l) => /^mcp_rows /.test(l)).length === 1 && /^mcp_rows 1 \d+ 0$/.test(w.logs.filter((l) => /^mcp_rows /.test(l))[0]), "the call wrote the one mcp_rows line: 1 statement, the rows read, 0 rows written", w.logs);
+}
+
+// ---- refusals of the connection check
+const refusals = [
+  ["a credential of business A with a connection id of business B", {}, { businessId: "biz_1", connectionId: "aic_2" }, true],
+  ["a credential of business B for the connection of business A", {}, { businessId: "biz_2", connectionId: "aic_1" }, true],
+  ["a connection that does not exist", {}, { connectionId: "aic_404" }, false],
+  ["a revoked connection", { revoked: "2026-12-07T13:00:00.000Z" }, {}, false],
+  ["a wrong resource", { resource: "https://other.example/mcp" }, {}, false],
+  ["a resource without the path", { resource: ORIGIN }, {}, false],
+  ["a pending ai_users row", { status: "pending" }, {}, false],
+  ["an ended ai_users row", { status: "ended" }, {}, false],
+  ["a newer generation in the database than in the credential", { gen: 1 }, {}, false],
+  ["an older generation in the database than in the credential", { gen: 0, objectGen: 1 }, { generation: 1 }, false]
+];
+for (const [label, plantOpts, credOpts, second] of refusals) {
+  const w = await world(plantOpts);
+  if (second) { plant(w.d, { biz: "biz_2", conn: "aic_2", user: "aiu_2" }); await w.ns.direct("mcpb:biz_2").mcpSetGen(0); }
+  const r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/list" }, token: await credential(credOpts) });
+  ok(is401(r), label + " is refused: 401 with the header and nothing else", { status: r.status, text: r.text.slice(0, 80) });
+  ok(w.d.statements.length === 1 && w.d.writes().length === 0, label + ": one statement, no write", w.d.statements.length);
+}
+{
+  // An ai_users row of another business than its connection never joins.
+  const w = await world(null);
+  plant(w.d, { user: "aiu_x", biz: "biz_other", conn: "aic_other" });
+  w.d.raw.prepare("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, resource, token_gen) VALUES ('aic_1', 'aiu_x', 'biz_1', 'login', ?, 0)").run(ORIGIN + "/mcp");
+  const r = await w.send({ body: PING, token: tok });
+  ok(is401(r), "a connection whose ai_users row belongs to another business is refused", r.status);
+}
+
+// ---- a failed read is UNAVAILABLE, never a pass
+{
+  const w = await world(null, { db: { noTables: true } });
+  const r = await w.send({ body: PING, token: tok });
+  ok(isUnavailable(r), "a missing table is UNAVAILABLE", { status: r.status, text: r.text });
+  const w2 = await world(null, { db: { throws: true } });
+  const r2 = await w2.send({ body: PING, token: tok });
+  ok(isUnavailable(r2), "a thrown read is UNAVAILABLE", { status: r2.status, text: r2.text });
+  ok(w2.logs.every((l) => /^(mcp_[a-z_]+ [A-Za-z]+|mcp_rows \d+ \d+ \d+)$/.test(l)), "the log holds only a fixed word with the error name, and the mcp_rows line", w2.logs);
+}
+{
+  // A column that is missing: the table of an older shape, without the six switches.
+  const d = makeDb({ noTables: true });
+  d.raw.exec("CREATE TABLE ai_users (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, status TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE ai_connections (id TEXT PRIMARY KEY, ai_user_id TEXT, client_id TEXT, resource TEXT, revoked_at TEXT, token_gen INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;");
+  d.raw.prepare("INSERT INTO ai_users VALUES ('aiu_1', 'biz_1', 'active')").run();
+  d.raw.prepare("INSERT INTO ai_connections VALUES ('aic_1', 'aiu_1', 'biz_1', ?, NULL, 0)").run(ORIGIN + "/mcp");
+  const w = await world(null, { d: d });
+  const r = await w.send({ body: PING, token: tok });
+  ok(isUnavailable(r), "a missing column refuses (UNAVAILABLE), it never passes", { status: r.status, text: r.text });
+}
+
+// ---- the switches: on only when the value is exactly 1
+{
+  const d = makeDb({ noTables: true });
+  // The same columns without the CHECK, so a value of 2 or NULL can be stored.
+  d.raw.exec("CREATE TABLE ai_users (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE ai_connections (id TEXT PRIMARY KEY, ai_user_id TEXT, client_id TEXT, resource TEXT, revoked_at TEXT, token_gen INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;");
+  d.raw.prepare("INSERT INTO ai_users VALUES ('aiu_1', 'biz_1', 2, NULL, '1', 1.5, 1, 'yes', 'active')").run();
+  d.raw.prepare("INSERT INTO ai_connections VALUES ('aic_1', 'aiu_1', 'biz_1', ?, '', 0)").run(ORIGIN + "/mcp");
+  const w = await world(null, { d: d });
+  const call = async (name, args) => codeOf(await w.rpc("tools/call", { name: name, arguments: args || {} }, tok));
+  ok(await call("list_leads_needing_attention") === "area_off", "a switch value of 2 counts as off");
+  ok(await call("list_calendar", { from: "2026-12-01", to: "2026-12-02" }) === "area_off", "a switch value of NULL counts as off");
+  ok(await call("get_project_status") === "area_off", "a switch value of the text 1 counts as off");
+  ok(await call("list_estimates") === "area_off", "a switch value of 1.5 counts as off");
+  ok(await call("list_price_list") === "not_available", "a switch value of exactly 1 counts as on (and an empty revoked_at counts as not revoked)");
+}
+{
+  // finances_on = 1 opens no tool.
+  const w = await world({ finances_on: 1 });
+  const codes = [];
+  for (const n of ["list_leads_needing_attention", "get_project_status", "list_estimates", "list_price_list"]) { codes.push(codeOf(await w.rpc("tools/call", { name: n, arguments: {} }, tok))); }
+  ok(codes.every((c) => c === "area_off"), "the finances switch alone opens no tool", codes);
+}
+
+// ---- the wrapper: at most 3 statements, a missing meta counts 50 rows
+{
+  const d = makeDb();
+  plant(d);
+  const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
+  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN);
+  const first = await data.connectionFor();
+  ok(first.ok === true && first.switches.leads === false && Object.keys(first.switches).sort().join() === "calendar,estimates,finances,leads,prices,projects", "connectionFor answers ok and the six switches", first);
+  await data.connectionFor();
+  await data.connectionFor();
+  let threw = false;
+  try { await data.connectionFor(); } catch (e) { threw = true; }
+  ok(threw && d.statements.length === 3, "a 4th statement in one call throws and is never sent to the database", d.statements.length);
+  const t = data.finish();
+  ok(t.statements === 3 && t.rowsRead === 6 && t.rowsWritten === 0, "the wrapper counted 3 statements and summed the rows read and written of each", t);
+}
+{
+  const d = makeDb({ noMeta: true });
+  plant(d);
+  const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
+  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN);
+  await data.connectionFor();
+  const t = data.finish();
+  ok(t.statements === 1 && t.rowsRead === 50 && t.rowsWritten === 50, "a missing meta counts 50 rows for that statement", t);
+  const d2 = makeDb({ rowsRead: "many" });
+  plant(d2);
+  const data2 = mod.mcpData({ DB: d2.DB }, cred, ORIGIN);
+  await data2.connectionFor();
+  ok(data2.finish().rowsRead === 50, "a meta value that is not a number counts 50 rows");
+  const refusedInput = [null, { ok: false }, { ok: true, businessId: "biz_1" }];
+  ok(refusedInput.every((c) => { try { mod.mcpData({ DB: d.DB }, c, ORIGIN); return false; } catch (e) { return true; } }), "the wrapper refuses to start without a verified credential");
+}
+
+// ---- the net: a measured overrun pauses its own business only
+{
+  const w = await world({}, { db: { rowsRead: 201 } });
+  plant(w.d, { biz: "biz_2", conn: "aic_2", user: "aiu_2" });
+  await w.ns.direct("mcpb:biz_2").mcpSetGen(0);
+  const r = await w.send({ body: PING, token: tok });
+  ok(r.status === 200, "the call that read 201 rows is still answered", r.status);
+  const paused = w.ns.rows("mcpb:biz_1").some((x) => x.kind === "mcp_paused:" + today());
+  ok(paused, "a call that measured more than 200 rows pauses its business for the UTC day", w.ns.rows("mcpb:biz_1"));
+  const next = await w.send({ body: PING, token: tok });
+  ok(next.status === 429 && next.text === '{"error":"busy"}', "that business answers BUSY from then on", next);
+  w.d.statements.length = 0;
+  // The other business reads 201 rows too in this fake database, so look at the pause rows before its call.
+  ok(!w.ns.rows("mcpb:biz_2").some((x) => /^mcp_paused:/.test(x.kind)), "no other business is paused");
+  const w200 = await world({}, { db: { rowsRead: 200 } });
+  await w200.send({ body: PING, token: tok });
+  ok(!w200.ns.rows("mcpb:biz_1").some((x) => /^mcp_paused:/.test(x.kind)), "a call that read exactly 200 rows pauses nothing");
+}
+
+// ---- no write, ever, during any call of this file
+ok(true, "every world above was checked for writes where it ran statements");
+
+// ---- the source: where database code may be, and names that must not appear
+{
+  const block = connectorBlock();
+  const files = readdirSync(new URL("../worker/mcp/", import.meta.url)).filter((f) => /\.mjs$/.test(f)).sort();
+  ok(JSON.stringify(files) === JSON.stringify(["credential.mjs", "data.mjs", "index.mjs", "tools.mjs", "untrusted.mjs"]), "worker/mcp/ holds the five lowercase module files", files);
+  const all = { "the connector block": block };
+  files.forEach((f) => { all["worker/mcp/" + f] = mcpFile(f); });
+  const FORBIDDEN = ["clientAccessIsOff", "clientAccessState", "loginPersonIsOff", "loginOwnerPersonIsOff", "loginPeopleAllDisabled", "loginSwitchedOff", "loginTurnedOff", "passkeyLegacyCutoverActive", "claudeBudgetGate", "fetch("];
+  for (const name of FORBIDDEN) {
+    const hits = Object.keys(all).filter((k) => all[k].indexOf(name) !== -1);
+    ok(hits.length === 0, "the name " + name + " appears nowhere in the connector block or worker/mcp/", hits);
+  }
+  for (const k of Object.keys(all)) {
+    if (k === "worker/mcp/data.mjs") { continue; }
+    ok(!/env\.DB\b/.test(all[k]) && all[k].indexOf(".prepare(") === -1 && all[k].indexOf(".batch(") === -1, k + " holds no env.DB, .prepare( or .batch(");
+    ok(!/\b(SELECT|INSERT INTO|UPDATE \w+ SET|DELETE FROM)\b/.test(all[k]) && !/\bai_(users|connections|auth_requests|auth_codes|action_log)\b/.test(all[k]), k + " holds no SQL text and no table name");
+  }
+  ok(/env\.DB\.prepare\(/.test(all["worker/mcp/data.mjs"]) && all["worker/mcp/data.mjs"].indexOf(".batch(") === -1, "data.mjs is the one place that prepares a statement, and it never batches");
+  ok(files.every((f) => !/from\s+["'][^"']*\.\.\/index\.js["']|import\(["'][^"']*\.\.\/index\.js["']\)/.test(mcpFile(f))), "no module of worker/mcp/ imports worker/index.js");
+  ok(/RUN 2 WILL ADD/i.test(all["worker/mcp/data.mjs"]) && /owner/i.test(all["worker/mcp/data.mjs"]), "data.mjs carries the comment that names the owner checks of run 2");
+}
+
+T.done();

@@ -82,6 +82,9 @@ new_sqlite_classes = ["ClaudeBudget"]
 
 [vars]
 FIREBASE_PROJECT_ID          = "apex-command-center-4b038"
+# Apex connector for Claude: the kill switch. "0" means every connector route
+# answers 404. It stays "0" until the connector is finished and reviewed.
+MCP_ENABLED = "0"
 # Run B phase 11: where a consulting business that staff turned off is sent
 # after signing in on the web. The address is written HERE ONLY: change this
 # line to move the page.

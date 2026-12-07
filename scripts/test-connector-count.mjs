@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { varSrc } from "./fixtures/d1-shim.mjs";
-import { ORIGIN, clock, today, credential, makeWorld, makeNamespace, plant, connectorBlock, mcpFile, stripComments, workerSrc, makeChecker } from "./fixtures/connector-world.mjs";
+import { ORIGIN, clock, today, credential, makeWorld, makeNamespace, makeDb, plant, connectorBlock, mcpFile, stripComments, workerSrc, makeChecker } from "./fixtures/connector-world.mjs";
 
 const T = makeChecker();
 const ok = T.ok;
@@ -47,6 +47,25 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   ok(w.ns.names().every((n) => n.indexOf("g:") !== 0 && n.indexOf("u:") !== 0), "no object of the Claude API cap was touched", w.ns.names());
 }
 
+// ---- both counts come before any statement
+{
+  const ns = makeNamespace();
+  let early = 0, touched = 0;
+  const d = makeDb({ before: function () {
+    touched++;
+    const counted = ns.calls.filter((c) => c.method === "mcpCount").map((c) => c.name);
+    if (!(counted.length === 2 && counted[0] === BIZ("biz_1") && counted[1] === GLOBAL())) { early++; throw new Error("the database was touched before both counts were recorded"); }
+  } });
+  const w = makeWorld({ d: d, ns: ns });
+  plant(w.d);
+  await ns.direct(BIZ("biz_1")).mcpSetGen(0);
+  const r = await w.send({ body: PING, token: tok1 });
+  ok(r.status === 200 && touched === 1 && early === 0, "the database is touched only after the business count and the global count were both recorded", { status: r.status, touched: touched, early: early });
+  const before = touched;
+  const wrong = await w.send({ body: PING, token: await credential({ generation: 4 }) });
+  ok(wrong.status === 401 && touched === before, "a wrong generation never reaches the database");
+}
+
 // ---- every authenticated POST is one call, whatever its method
 {
   const w = await world();
@@ -71,12 +90,15 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   ok(w.d.statements.length === 0, "a wrong generation runs zero statements", w.d.statements);
   ok(w.ns.calls.length === 1 && w.ns.calls[0].name === BIZ("biz_1") && countOf(w, GLOBAL(), "mcp_calls") === 0, "a wrong generation leaves the global count unchanged and asks the global object nothing");
   ok(countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 0, "a wrong generation adds nothing to the business count");
-  // not remembered: raise the stored generation and the same credential works at once
+  // not remembered: raise the generation (the database first, then the object,
+  // as run 2 will) and the same credential works at once
+  w.d.raw.prepare("UPDATE ai_connections SET token_gen = 1 WHERE id = 'aic_1'").run();
   await w.ns.direct(BIZ("biz_1")).mcpSetGen(1);
   r = await w.send({ body: PING, token: newer });
   ok(r.status === 200, "a generation refusal is not remembered: after mcpSetGen the same credential works at once", r);
+  const statementsBefore = w.d.statements.length;
   r = await w.send({ body: PING, token: tok1 });
-  ok(r.status === 401 && w.d.statements.length === 0, "and the credential of the old generation is now refused with zero statements", r);
+  ok(r.status === 401 && w.d.statements.length === statementsBefore, "and the credential of the old generation is now refused with zero statements", r);
 }
 {
   const w = makeWorld();
@@ -220,17 +242,20 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
 // ---- the source
 {
   const block = stripComments(connectorBlock());
-  const files = ["index.mjs", "credential.mjs"].map((f) => stripComments(mcpFile(f))).join("\n");
+  const files = ["index.mjs", "credential.mjs", "data.mjs", "tools.mjs", "untrusted.mjs"].map((f) => stripComments(mcpFile(f))).join("\n");
   ok(!/["'`]g:/.test(block) && !/["'`]g:/.test(files), "no connector code names the object \"g:\"");
   ok(!/claudeBudgetGate|claudeBudgetCall/.test(block), "the connector never uses claudeBudgetGate or claudeBudgetCall");
   ok(/\nfunction mcpBudget\(env, name, method, args\) \{/.test(workerSrc), "mcpBudget(env, name, method, args) exists");
   const limitsSrc = varSrc("MCP_LIMITS");
   const L = new Function(limitsSrc + "\nreturn MCP_LIMITS;")();
-  ok(JSON.stringify(Object.values(L).sort((a, b) => a - b)) === JSON.stringify([200, 300, 1500, 600000]), "MCP_LIMITS holds 1,500 calls a day, 300 per business, 200 rows per call and 10 minutes of memory", L);
+  ok(JSON.stringify(Object.values(L).sort((a, b) => a - b)) === JSON.stringify([200, 300, 1500, 65536, 600000]), "MCP_LIMITS holds 1,500 calls a day, 300 per business, 200 rows per call, 10 minutes of memory and the 64 KB body limit", L);
   // What mcpCountCall passes as an object name and as a kind.
-  const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("function mcpPlain("));
+  const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("async function mcpNet("));
   const passed = (countSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
   ok(JSON.stringify(passed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_calls:"', '"mcp_calls"']), "the object names are mcpb: and mcpg: and the kinds are mcp_calls: and mcp_calls", passed);
+  const netSrc = block.slice(block.indexOf("async function mcpNet("), block.indexOf("function mcpPlain("));
+  const netNames = (netSrc.match(/"[a-z_]+:?" \+/g) || []).map((x) => x.replace(/[ +]/g, ""));
+  ok(netNames.length === 2 && netNames.every((n) => n === '"mcpb:"') && /"mcpPause"/.test(netSrc), "the net pauses the object of the business itself and no other", netNames);
   // Every row key the three methods of the class read or write.
   const classSrc = workerSrc.slice(workerSrc.indexOf("    async mcpCount(kind, limit, gen) {"), workerSrc.indexOf("\n}\n", workerSrc.indexOf("    async mcpPause(day) {")));
   const rowKeys = (classSrc.match(/'[a-z_]+:?'|"[a-z_]+:" \+/g) || []).map((x) => x.replace(/['" +]/g, ""));

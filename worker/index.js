@@ -237,14 +237,18 @@ async function claudeBudgetGate(env, user, kind) {
 // Apex connector for Claude (connector run 1 of 3)
 //
 // A business owner connects Claude (claude.ai) to their own business. The
-// assistant reaches Apex only through POST /mcp with a signed apxai_
-// credential. It is its own identity (an ai_users row): never a login, never a
-// person, never a staff session.
+// assistant reaches Apex only through POST /mcp with a signed connector
+// credential. It is its own identity, with its own row in the connector's
+// tables: never a sign in of a person, never a staff session.
 // Everything of the connector in this file is in this one block. The protocol,
 // the credential, the tool list and the only database code are in worker/mcp/.
 // MCP_ENABLED is "0" in wrangler.toml: every connector route answers 404.
-// NOT SAFE TO SWITCH ON after run 1: the owner checks, sign in and the real
-// tools arrive in runs 2 and 3.
+// NOT SAFE TO SWITCH ON after run 1: the owner checks, the approval and the
+// real tools arrive in runs 2 and 3.
+// Rules of this block: a connector route never answers 5xx and never lets a
+// throw escape (the Worker's entry turns both into a phone alert and a stored
+// copy of the request). It logs only a fixed word and an error name, plus the
+// one mcp_rows line of the data wrapper. It makes no outbound request.
 // ---------------------------------------------------------------------------
 
 // Called first on every connector route. On only when all three hold:
@@ -268,18 +272,24 @@ var MCP_LIMITS = {
     callsPerDay: 1500,
     callsPerBusinessPerDay: 300,
     rowsPerCall: 200,
-    refusedMemoryMs: 600000
+    refusedMemoryMs: 600000,
+    bodyBytes: 65536
 };
 // callsPerDay: calls per day across every business. callsPerBusinessPerDay:
 // calls per business per day. rowsPerCall: rows read by one call, at most.
-// refusedMemoryMs: how long a refused count is remembered in memory (10 minutes).
+// refusedMemoryMs: how long a refused count is remembered in memory (10
+// minutes). bodyBytes: the largest request body (64 KB).
 
 // Object name -> the time (ms) until which its refusal is answered from memory.
 var MCP_REFUSED = new Map();
 
-// The connector's own way to the counter object. Never claudeBudgetGate or
-// claudeBudgetCall: connector kinds are not in CLAUDE_BUDGET_LIMITS and the
-// limit travels with the call. Throws when the binding is missing.
+// Tool name -> the function that answers it. EMPTY in run 1: every allowed
+// call answers not_available. Run 3 puts the six read tools here.
+var MCP_TOOL_HANDLERS = {};
+
+// The connector's own way to the counter object. It never goes through the
+// gate of the Claude API cap: connector kinds are not in CLAUDE_BUDGET_LIMITS
+// and the limit travels with the call. Throws when the binding is missing.
 function mcpBudget(env, name, method, args) {
     var ns = env && env.CLAUDE_BUDGET;
     if (!ns) { throw new Error("CLAUDE_BUDGET binding missing"); }
@@ -333,6 +343,19 @@ async function mcpCountCall(env, credential) {
     return "ok";
 }
 
+// The net: a call that measured more rows than one call may read pauses its
+// own business until the next UTC day. No other business is touched.
+async function mcpNet(env, credential, tally) {
+    if (!tally || !(tally.rowsRead > MCP_LIMITS.rowsPerCall)) { return; }
+    try {
+        var now = Date.now();
+        await mcpBudget(env, "mcpb:" + credential.businessId, "mcpPause", [new Date(now).toISOString().slice(0, 10)]);
+        mcpRemember("mcpb:" + credential.businessId, now);
+    } catch (e) {
+        console.error("mcp_net " + (e && e.name));
+    }
+}
+
 function mcpPlain(status, extraHeaders) {
     var headers = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
     if (extraHeaders) { Object.assign(headers, extraHeaders); }
@@ -340,8 +363,7 @@ function mcpPlain(status, extraHeaders) {
 }
 
 // The answer for a failed read, a missing table, a failed counter or any
-// caught throw. Never a 5xx: the Worker's entry turns every 5xx into a phone
-// alert and a stored copy of the request.
+// caught throw. Never a 5xx.
 function mcpUnavailable() {
     return new Response("{\"error\":\"unavailable\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
 }
@@ -351,38 +373,119 @@ function mcpBusy() {
     return new Response("{\"error\":\"busy\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "600" } });
 }
 
-// A missing, forged, expired or old credential. No tool name, no data, no detail.
+// A missing, forged, expired or old credential, or a refused connection. No
+// tool name, no data, no detail.
 function mcpUnauthorized(settings) {
     return mcpPlain(401, { "WWW-Authenticate": "Bearer resource_metadata=\"" + settings.origin + "/.well-known/oauth-protected-resource/mcp\"" });
 }
 
-// POST /mcp. Checkpoint 3: the settings, the credential and the count stand in
-// front of the handler.
+// What may leave a connector route. An answer of 500 or more, or no answer, is
+// thrown away: UNAVAILABLE. A refusal of the protocol library outside the
+// connector's own list becomes 400. No session id and no cookie ever leaves.
+function mcpSafeAnswer(answer) {
+    if (!answer || typeof answer.status !== "number" || !(answer.status >= 200) || !(answer.status < 500) || !answer.headers) { return mcpUnavailable(); }
+    var allowed = [200, 202, 400, 401, 403, 404, 405, 413, 429];
+    var status = allowed.indexOf(answer.status) === -1 ? 400 : answer.status;
+    var headers = new Headers(answer.headers);
+    headers.delete("Mcp-Session-Id");
+    headers.delete("Set-Cookie");
+    headers.set("Cache-Control", "no-store");
+    return new Response(status === 202 ? null : answer.body, { status: status, headers: headers });
+}
+
+// Reads the request body as text, at most MCP_LIMITS.bodyBytes bytes.
+// Answers { tooBig: true } or { text }. A body that is not valid UTF-8 throws.
+async function mcpReadBody(request) {
+    if (!request.body) { return { text: "" }; }
+    var reader = request.body.getReader();
+    var chunks = [];
+    var size = 0;
+    for (;;) {
+        var step = await reader.read();
+        if (step.done) { break; }
+        size += step.value.byteLength;
+        if (size > MCP_LIMITS.bodyBytes) {
+            try { await reader.cancel(); } catch (e) { console.error("mcp_body " + (e && e.name)); }
+            return { tooBig: true };
+        }
+        chunks.push(step.value);
+    }
+    var bytes = new Uint8Array(size);
+    var at = 0;
+    for (var i = 0; i < chunks.length; i++) { bytes.set(chunks[i], at); at += chunks[i].byteLength; }
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+}
+
+// POST /mcp, the only connector route of run 1. The whole body is inside one
+// try and catch: any throw answers UNAVAILABLE.
 async function mcpRoute(request, env) {
     try {
-        var settings = mcpSettings(env);
-        if (!settings.on) { return mcpPlain(404); }
-        var mod = await import("./mcp/index.mjs");
-        // The credential: only from the Authorization header, never from a
-        // query string or a body.
-        var auth = request.headers.get("Authorization") || "";
-        var credential = auth.indexOf("Bearer ") === 0 ? await mod.mcpVerify(auth.slice(7), settings.keys, "a", Math.floor(Date.now() / 1000)) : null;
-        if (!credential || credential.ok !== true) { return mcpUnauthorized(settings); }
-        var message = null;
-        try { message = await request.json(); } catch (eBody) { return mcpPlain(400); }
-        if (!message || typeof message !== "object" || Array.isArray(message)) { return mcpPlain(400); }
-        var counted = await mcpCountCall(env, credential);
-        if (counted === "gen") { return mcpUnauthorized(settings); }
-        if (counted !== "ok") { return mcpBusy(); }
-        var answer = await mod.mcpProtocol(message, {
-            origin: settings.origin, headers: request.headers,
-            onerror: function(e) { console.error("mcp_protocol " + (e && e.name)); }
-        });
-        if (!answer || !(answer.status < 500)) { return mcpUnavailable(); }
-        return answer;
+        return mcpSafeAnswer(await mcpDoor(request, env));
     } catch (e) {
         console.error("mcp_route " + (e && e.name));
         return mcpUnavailable();
+    }
+}
+
+// The door, in this exact order. Steps 1 to 7 touch no counter object and no
+// database. Step 8 touches no database. Step 9 is the first statement.
+async function mcpDoor(request, env) {
+    // 1. The settings. Off: 404.
+    var settings = mcpSettings(env);
+    if (!settings.on) { return mcpPlain(404); }
+    // 2. The request must be for the connector's own origin.
+    if (new URL(request.url).origin !== settings.origin) { return mcpPlain(404); }
+    // 3. POST only.
+    if (request.method !== "POST") { return mcpPlain(405, { "Allow": "POST" }); }
+    // 4. The body limit, from Content-Length here and again while reading (step 7).
+    var declared = request.headers.get("Content-Length");
+    if (declared !== null) {
+        if (!/^[0-9]{1,12}$/.test(declared)) { return mcpPlain(400); }
+        if (Number(declared) > MCP_LIMITS.bodyBytes) { return mcpPlain(413); }
+    }
+    // 5. An Origin header, when present, must be claude.ai or the connector itself.
+    var from = request.headers.get("Origin");
+    if (from !== null && from !== "https://claude.ai" && from !== settings.origin) { return mcpPlain(403); }
+    // 6. The credential: only from the Authorization header, never from a
+    // query string or a body. Any failure, expired included: 401.
+    var mod = await import("./mcp/index.mjs");
+    var auth = request.headers.get("Authorization") || "";
+    var credential = auth.indexOf("Bearer ") === 0 ? await mod.mcpVerify(auth.slice(7), settings.keys, "a", Math.floor(Date.now() / 1000)) : null;
+    if (!credential || credential.ok !== true) { return mcpUnauthorized(settings); }
+    // 7. The body is one JSON object. A JSON array (a batch) is never processed.
+    var message = null;
+    try {
+        var body = await mcpReadBody(request);
+        if (body.tooBig) { return mcpPlain(413); }
+        message = JSON.parse(body.text);
+    } catch (eBody) {
+        return mcpPlain(400);
+    }
+    if (!message || typeof message !== "object" || Array.isArray(message)) { return mcpPlain(400); }
+    // 8. The count: the business object (with the generation), then the global one.
+    var counted = await mcpCountCall(env, credential);
+    if (counted === "gen") { return mcpUnauthorized(settings); }
+    if (counted !== "ok") { return mcpBusy(); }
+    // 9. The connection check: the first database statement of the call.
+    var data = mod.mcpData(env, credential, settings.origin);
+    try {
+        var connection = await data.connectionFor();
+        if (!connection || connection.ok !== true) { return mcpUnauthorized(settings); }
+        // 10. The protocol.
+        var failed = false;
+        var answer = await mod.mcpProtocol(message, {
+            origin: settings.origin, headers: request.headers,
+            switches: connection.switches, handlers: MCP_TOOL_HANDLERS,
+            onerror: function(e) { console.error("mcp_protocol " + (e && e.name)); },
+            onfail: function(e) { failed = true; console.error("mcp_tool " + (e && e.name)); }
+        });
+        if (failed) { return mcpUnavailable(); }
+        return answer;
+    } catch (e) {
+        console.error("mcp_call " + (e && e.name));
+        return mcpUnavailable();
+    } finally {
+        await mcpNet(env, credential, data.finish());
     }
 }
 

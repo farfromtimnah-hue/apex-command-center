@@ -180,4 +180,198 @@ for (const [label, token] of badTokens) {
   globalThis.fetch = realFetch;
 }
 
+// ======================================================================
+// 4. The door, step by step. Every answer below is collected: none may be 5xx.
+// ======================================================================
+const seen = [];
+const allLogs = [];
+async function doorWorld(o) {
+  const w = makeWorld(o);
+  if (!(o && o.db && o.db.noTables)) { plant(w.d); }
+  if (!(o && o.budget && o.budget.broken) && w.env.CLAUDE_BUDGET) { await w.ns.direct("mcpb:biz_1").mcpSetGen(0); w.ns.calls.length = 0; }
+  const send = w.send;
+  w.send = async function (x) { const r = await send(x); seen.push(r); w.logs.forEach((l) => allLogs.push(l)); w.logs.length = 0; return r; };
+  return w;
+}
+const untouched = (w) => w.ns.calls.length === 0 && w.d.statements.length === 0;
+const is404 = (r) => r.status === 404 && r.text === "" && r.headers.get("WWW-Authenticate") === null;
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
+
+// ---- step 1: the settings. Off means a plain 404, even with a good credential.
+const offCases = [
+  ["MCP_ENABLED is \"0\"", { MCP_ENABLED: "0" }],
+  ["MCP_ENABLED is not set", { MCP_ENABLED: undefined }],
+  ["MCP_ENABLED is \"true\"", { MCP_ENABLED: "true" }],
+  ["MCP_ENABLED is the number 1", { MCP_ENABLED: 1 }],
+  ["MCP_ENABLED is \" 1\"", { MCP_ENABLED: " 1" }],
+  ["the origin setting is missing", { MCP_PUBLIC_ORIGIN: undefined }],
+  ["the origin setting is empty", { MCP_PUBLIC_ORIGIN: "" }],
+  ["the origin setting is http", { MCP_PUBLIC_ORIGIN: "http://connector.example" }],
+  ["the origin setting has a path", { MCP_PUBLIC_ORIGIN: ORIGIN + "/mcp" }],
+  ["the origin setting ends with a slash", { MCP_PUBLIC_ORIGIN: ORIGIN + "/" }],
+  ["the origin setting has a query", { MCP_PUBLIC_ORIGIN: ORIGIN + "?x=1" }],
+  ["the origin setting is not an address", { MCP_PUBLIC_ORIGIN: "connector.example" }],
+  ["the key is missing", { MCP_TOKEN_KEY: undefined }],
+  ["the key is 31 characters", { MCP_TOKEN_KEY: KEY.slice(0, 31) }],
+  ["the key is empty", { MCP_TOKEN_KEY: "" }],
+  ["the key is not a string", { MCP_TOKEN_KEY: 12345678901234567890123456789012345 }]
+];
+for (const [label, env] of offCases) {
+  const w = await doorWorld({ env: env });
+  const r = await w.send({ body: PING, token: good });
+  ok(is404(r) && untouched(w), "off when " + label + ": a plain 404, nothing touched", { status: r.status, text: r.text });
+}
+{
+  const w = await doorWorld({ env: { MCP_TOKEN_KEY: KEY.slice(0, 32) } });
+  const r = await w.send({ body: PING, token: await credential({ key: KEY.slice(0, 32) }) });
+  ok(r.status === 200, "a key of exactly 32 characters is long enough", r.status);
+}
+
+// ---- step 2: the host
+{
+  const w = await doorWorld();
+  for (const [label, origin] of [["another host", "https://other.example"], ["the host over http", "http://connector.example"], ["the host on another port", "https://connector.example:8443"], ["a host that only starts the same", "https://connector.example.evil.test"]]) {
+    const r = await w.send({ body: PING, token: good, origin: origin });
+    ok(is404(r) && untouched(w), "a wrong host (" + label + "): 404, nothing touched", r.status);
+  }
+  const r = await w.send({ method: "GET", origin: "https://other.example" });
+  ok(is404(r), "the host is checked before the method (404, not 405)");
+}
+
+// ---- step 3: the method
+{
+  const w = await doorWorld();
+  for (const method of ["GET", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
+    const r = await w.send({ method: method, token: good });
+    ok(r.status === 405 && untouched(w), method + " /mcp: 405, nothing touched", r.status);
+  }
+  const r = await w.send({ method: "GET" });
+  ok(r.status === 405, "the method is checked before the credential (405, not 401)");
+  const other = await w.send({ path: "/mcp/", body: PING, token: good });
+  ok(other.status === 404 && untouched(w), "run 1 adds no other path: /mcp/ is not the connector", other.status);
+}
+
+// ---- step 4: the body limit, 64 KB
+{
+  const w = await doorWorld();
+  const big = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { pad: "x".repeat(65536) } });
+  let r = await w.send({ body: big, token: good });
+  ok(r.status === 413 && untouched(w), "a body over 64 KB with no Content-Length: 413 while reading, nothing touched", r.status);
+  r = await w.send({ body: big, token: good, headers: { "Content-Length": String(Buffer.byteLength(big)) } });
+  ok(r.status === 413 && untouched(w), "a body over 64 KB by its Content-Length: 413, nothing touched", r.status);
+  r = await w.send({ body: JSON.stringify(PING), token: good, headers: { "Content-Length": "65537" } });
+  ok(r.status === 413 && untouched(w), "a Content-Length of 65537: 413 before the body is read", r.status);
+  r = await w.send({ body: big, headers: { "Content-Length": String(Buffer.byteLength(big)) } });
+  ok(r.status === 413, "the declared size is checked before the credential (413, not 401)", r.status);
+  r = await w.send({ body: big });
+  ok(r.status === 401 && untouched(w), "without a credential the body is never read at all (401)", r.status);
+  r = await w.send({ body: JSON.stringify(PING), token: good, headers: { "Content-Length": "lots" } });
+  ok(r.status === 400 && untouched(w), "a Content-Length that is not a number: 400", r.status);
+  const fits = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { pad: "" } });
+  const exact = fits.replace('"pad":""', '"pad":"' + "x".repeat(65536 - Buffer.byteLength(fits)) + '"');
+  r = await w.send({ body: exact, token: good, headers: { "Content-Length": "65536" } });
+  ok(Buffer.byteLength(exact) === 65536 && r.status !== 413, "a body of exactly 64 KB is not refused for its size (" + r.status + ")", r.status);
+  const wide = '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"' + "é".repeat(33000) + '"}}';
+  r = await w.send({ body: wide, token: good });
+  ok(wide.length < 65536 && r.status === 413, "the limit counts bytes, not characters", r.status);
+}
+
+// ---- step 5: the Origin header
+{
+  const w = await doorWorld();
+  for (const o of ["https://evil.example", "https://claude.ai.evil.example", "http://claude.ai", "https://claude.ai:444", "null", "https://CLAUDE.ai/"]) {
+    const r = await w.send({ body: PING, token: good, headers: { Origin: o } });
+    ok(r.status === 403 && untouched(w), "a foreign Origin header (" + o + "): 403, nothing touched", r.status);
+  }
+  let r = await w.send({ body: PING, headers: { Origin: "https://evil.example" } });
+  ok(r.status === 403, "the Origin header is checked before the credential (403, not 401)");
+  r = await w.send({ body: PING, token: good, headers: { Origin: "https://claude.ai" } });
+  ok(r.status === 200, "Origin https://claude.ai is allowed", r.status);
+  r = await w.send({ body: PING, token: good, headers: { Origin: ORIGIN } });
+  ok(r.status === 200, "the connector's own origin is allowed", r.status);
+  r = await w.send({ body: PING, token: good });
+  ok(r.status === 200, "no Origin header is allowed", r.status);
+}
+
+// ---- step 7: the body is one JSON object
+{
+  const w = await doorWorld();
+  const batch = [{ jsonrpc: "2.0", id: 1, method: "tools/list" }, { jsonrpc: "2.0", id: 2, method: "ping" }];
+  let r = await w.send({ body: JSON.stringify(batch), token: good });
+  ok(r.status === 400 && untouched(w), "a batch (a JSON array): 400, never processed, not even counted", { status: r.status, calls: w.ns.calls.length });
+  r = await w.send({ body: JSON.stringify([PING]), token: good });
+  ok(r.status === 400 && untouched(w), "a batch of one: 400");
+  for (const [label, body] of [["bad JSON", "{not json"], ["an empty body", ""], ["a JSON string", '"ping"'], ["a JSON number", "5"], ["JSON null", "null"], ["bytes that are not text", "￾\u0000{"]]) {
+    r = await w.send({ body: body, token: good });
+    ok(r.status === 400 && untouched(w), label + ": 400, nothing touched", r.status);
+  }
+  r = await w.send({ body: "{not json" });
+  ok(r.status === 401, "the credential is checked before the body is parsed (401, not 400)", r.status);
+}
+
+// ---- steps 8 to 10 in a good call, and the log
+{
+  const w = await doorWorld();
+  const r = await w.send({ body: PING, token: good });
+  ok(r.status === 200 && r.json && JSON.stringify(r.json.result) === "{}", "a good call passes every step and is answered", r);
+  ok(w.ns.calls.length === 2 && w.d.statements.length === 1, "it made two counter calls and one statement");
+  ok(r.headers.get("Cache-Control") === "no-store" && r.headers.get("Content-Type").indexOf("application/json") === 0, "the answer is application/json and no-store");
+}
+
+// ---- every dependency throwing in turn: 429, never 5xx, never a throw
+{
+  const explode = () => { throw new Error("planted failure with a secret word: " + KEY); };
+  const cases = [];
+  cases.push(["the counter binding is missing", { env: { CLAUDE_BUDGET: undefined } }]);
+  cases.push(["the counter object throws", { budget: { broken: true } }]);
+  cases.push(["idFromName throws", { ns: Object.assign(makeNamespace(), { idFromName: explode }) }]);
+  cases.push(["get of the namespace throws", { ns: Object.assign(makeNamespace(), { get: explode }) }]);
+  cases.push(["the counter answers nothing", { ns: Object.assign(makeNamespace(), { get: () => ({ mcpCount: async () => undefined }) }) }]);
+  cases.push(["the counter answers an unknown refusal", { ns: Object.assign(makeNamespace(), { get: () => ({ mcpCount: async () => ({ ok: false, why: "other" }) }) }) }]);
+  cases.push(["the database binding is missing", { env: { DB: undefined } }]);
+  cases.push(["prepare throws", { env: { DB: { prepare: explode } } }]);
+  cases.push(["bind throws", { env: { DB: { prepare: () => ({ bind: explode }) } } }]);
+  cases.push(["the statement rejects", { env: { DB: { prepare: () => ({ bind: () => ({ all: async () => explode() }) }) } } }]);
+  cases.push(["the statement answers nothing", { env: { DB: { prepare: () => ({ bind: () => ({ all: async () => undefined }) }) } } }]);
+  cases.push(["the statement answers no list", { env: { DB: { prepare: () => ({ bind: () => ({ all: async () => ({ results: "x" }) }) }) } } }]);
+  cases.push(["the connector tables do not exist", { db: { noTables: true } }]);
+  for (const [label, o] of cases) {
+    const w = await doorWorld(o);
+    const r = await w.send({ body: PING, token: good });
+    ok(isUnavailable(r) && !r.thrown, "when " + label + ": UNAVAILABLE (429), never 5xx", { status: r.status, text: r.text, thrown: r.thrown && r.thrown.message });
+  }
+  // a tool handler that throws, planted where run 3 will put the real tools
+  const w = await doorWorld();
+  w.d.raw.prepare("UPDATE ai_users SET prices_on = 1, leads_on = 1").run();
+  const H = w.W.MCP_TOOL_HANDLERS;
+  ok(H && typeof H === "object" && Object.keys(H).length === 0, "run 1 has no tool handler at all", H && Object.keys(H));
+  H.list_price_list = explode;
+  H.list_leads_needing_attention = async () => { await null; explode(); };
+  H.get_lead = async () => ({ secret: "must never be seen" });
+  let r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_price_list", arguments: {} } }, token: good });
+  ok(isUnavailable(r), "a planted tool handler that throws: UNAVAILABLE (429)", { status: r.status, text: r.text });
+  r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_leads_needing_attention", arguments: {} } }, token: good });
+  ok(isUnavailable(r), "a planted tool handler that rejects later: UNAVAILABLE (429)", { status: r.status, text: r.text });
+  const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
+  r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_price_list", arguments: {}, _meta: META } }, token: good, headers: { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "list_price_list" } });
+  ok(isUnavailable(r), "the same under protocol 2026-07-28: UNAVAILABLE (429)", { status: r.status, text: r.text });
+  delete H.list_price_list; delete H.list_leads_needing_attention; delete H.get_lead;
+  // the last line of defence, on its own
+  const safe = w.W.mcpSafeAnswer;
+  const statusOf = (x) => safe(x).status;
+  ok(statusOf(new Response("boom", { status: 500 })) === 429 && statusOf(new Response("boom", { status: 503 })) === 429 && statusOf(new Response("x", { status: 599 })) === 429, "an answer of 500 or more is discarded: 429");
+  ok(statusOf(undefined) === 429 && statusOf(null) === 429 && statusOf({ status: "200" }) === 429 && statusOf({}) === 429, "a missing or misshapen answer is discarded: 429");
+  ok(await safe(new Response("stack trace here", { status: 500 })).text() === '{"error":"unavailable"}', "the discarded answer's body is not passed on");
+  ok(statusOf(new Response("{}", { status: 200 })) === 200 && statusOf(new Response(null, { status: 202 })) === 202 && statusOf(new Response("{}", { status: 404 })) === 404, "200, 202 and 404 pass through");
+  ok(statusOf(new Response("{}", { status: 406 })) === 400 && statusOf(new Response("{}", { status: 415 })) === 400 && statusOf(new Response(null, { status: 499 })) === 400, "any other refusal of the protocol library becomes 400");
+  ok(safe(new Response("{}", { status: 200, headers: { "Mcp-Session-Id": "x", "Set-Cookie": "a=b" } })).headers.get("Mcp-Session-Id") === null, "no session id and no cookie ever leaves");
+}
+
+// ---- nothing above answered 5xx, threw, or logged more than a fixed word
+ok(seen.length > 70 && seen.every((r) => r.status >= 200 && r.status < 500 && !r.thrown), "none of the " + seen.length + " answers above is 5xx and no throw escaped", seen.filter((r) => !(r.status < 500)).map((r) => r.status));
+ok(seen.every((r) => [200, 202, 400, 401, 403, 404, 405, 413, 429].indexOf(r.status) !== -1), "every status is one of 200, 202, 400, 401, 403, 404, 405, 413, 429", [...new Set(seen.map((r) => r.status))]);
+ok(allLogs.length > 0 && allLogs.every((l) => /^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)), "every log line is a fixed word with an error name, or the mcp_rows line", allLogs.filter((l) => !/^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)).slice(0, 5));
+ok(allLogs.every((l) => l.indexOf(KEY) === -1 && l.indexOf("apxai_") === -1 && l.indexOf("planted") === -1), "no log line holds the key, a credential or an error message");
+ok(seen.every((r) => r.text.indexOf(KEY) === -1 && r.text.indexOf("planted") === -1 && r.text.indexOf("must never be seen") === -1), "no answer holds the key or an error message");
+
 T.done();

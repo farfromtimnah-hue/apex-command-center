@@ -1,0 +1,23 @@
+-- Apex connector for Claude, connector run 3 of 3: ONE new index on login_people.
+-- Add only: one index. No column, no row and no other index of login_people is
+-- changed, and no other table is touched.
+-- NOT applied to any database by the build: apply by hand, later, after the
+-- connector migration (migrations/2026-12-07_claude_connector.sql).
+--
+-- What the index serves:
+--   * The active people count of a business, read once when its owner approves
+--     a connection (client_id = ? AND status = 'active', at most 16 entries).
+--     The count sets the daily allowance of the business.
+--   * The business prefix of the two people reads of the owner checks (the
+--     people of one login, the owner people of one business). The status
+--     column does not narrow those two reads.
+-- It is a composite index on the business column and the status column, NOT a
+-- partial index: ending a connection when a person is turned off reads a
+-- disabled row too.
+--
+-- BEFORE APPLYING, a read only check on the live database (it changes nothing):
+--   PRAGMA index_list(login_people);
+-- The apply command, with the account id in front:
+--   CLOUDFLARE_ACCOUNT_ID=b52dcd8983e33e42355f98649193e20c npx wrangler d1 execute apex-command-center --remote --file migrations/2026-12-07_login_people_client_status.sql
+
+CREATE INDEX IF NOT EXISTS idx_login_people_client_status ON login_people (client_id, status);

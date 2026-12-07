@@ -4,7 +4,7 @@
 // that records every statement, a clock the test can move, and a helper that
 // sends a request through the real router (handleFetch).
 // No network, no production data, no real key and no real host.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { loadWorker } from "./flow-world.mjs";
@@ -51,7 +51,8 @@ const ClaudeBudget = new Function("class DurableObject { constructor(ctx, env) {
 
 // opts.broken: every call on an object throws. opts.brokenMethods: a list of
 // method names that throw. calls: every call, in order.
-export const BUDGET_METHODS = ["check", "mcpCount", "mcpSetGen", "mcpPause", "mcpBumpGen", "mcpUseOnce", "mcpStartFamily", "mcpRotate"];
+export const BUDGET_METHODS = ["check", "mcpCount", "mcpSetGen", "mcpPause", "mcpBumpGen", "mcpUseOnce", "mcpStartFamily", "mcpRotate",
+  "mcpCountRequest", "mcpSetPeople", "mcpCall", "mcpAddRows", "mcpAddRowsGlobal", "mcpCursorGet", "mcpCursorSet"];
 export function makeNamespace(opts) {
   opts = opts || {};
   const objects = new Map();
@@ -110,7 +111,10 @@ export function makeNamespace(opts) {
 // opts.full: the whole schema of the app first (the fixture copy and the two
 // switch migrations), so the owner checks can read their tables.
 // opts.throwsOn: a RegExp; a statement whose text matches it throws.
-export const FULL_SCHEMA = ["scripts/fixtures/live-schema-2026-10-30.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_client_login_off.sql"];
+// Run 3: the one new index on login_people has its own migration file (its
+// date is the day it was made, so the file is found by its ending).
+export const INDEX_MIGRATION = "migrations/" + readdirSync(new URL("migrations/", root)).filter(function (f) { return /^\d{4}-\d{2}-\d{2}_login_people_client_status\.sql$/.test(f); })[0];
+export const FULL_SCHEMA = ["scripts/fixtures/live-schema-2026-10-30.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_client_login_off.sql", INDEX_MIGRATION];
 // Every database makeDb made in this process, so a test can check them all.
 export const allDbs = [];
 export function makeDb(opts) {
@@ -131,7 +135,9 @@ export function makeDb(opts) {
       if (kind === "first") { const r = st.get(...args); if (meta) { meta.rows_read = r === undefined ? 0 : 2; } return r === undefined ? null : Object.assign({}, r); }
       if (kind === "all") {
         const rows = st.all(...args).map(function (r) { return Object.assign({}, r); });
-        if (meta) { meta.rows_read = opts.rowsRead === undefined ? rows.length * 2 : (typeof opts.rowsRead === "function" ? opts.rowsRead(sql) : opts.rowsRead); }
+        // opts.rowsRead: a number, or a function of the SQL text; undefined means the usual number.
+        const custom = typeof opts.rowsRead === "function" ? opts.rowsRead(sql) : opts.rowsRead;
+        if (meta) { meta.rows_read = custom === undefined ? rows.length * 2 : custom; }
         // A write sent through all() (the connector does): what it changed.
         if (meta && isWrite(sql)) { meta.changes = Number(db.prepare("SELECT changes() AS c").get().c); meta.rows_written = meta.changes; }
         return meta ? { results: rows, meta: meta } : { results: rows };
@@ -159,6 +165,16 @@ export function makeDb(opts) {
     all: function (sql, ...args) { return db.prepare(sql).all(...args).map(function (r) { return Object.assign({}, r); }); },
     // Writes on a table whose name does not start with ai_ (there must be none).
     foreignWrites: function () { return statements.filter(function (s) { const m = /^\s*(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+([A-Za-z_]+)/i.exec(s); return m && m[1].indexOf("ai_") !== 0; }); },
+    // The connector's urgent alerts that reached the app's alert path: the text
+    // of each support_tickets row it wrote (notifyNicoleTelegram), oldest first.
+    // (The app sends alerts of its own through the same path: they are not these.)
+    alerts: function () {
+      if (!db.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'support_tickets'").get()) { return []; }
+      return db.prepare("SELECT original_words FROM support_tickets WHERE page = 'telegram-alert' ORDER BY rowid").all().map(function (r) { return r.original_words; })
+        .filter(function (t) { return String(t).indexOf("Apex Claude connector:") === 0; });
+    },
+    // Writes on a table that is not the connector's, the alert path's one ticket insert left out.
+    foreignWritesButAlerts: function () { return made.foreignWrites().filter(function (s) { return !/^\s*INSERT OR IGNORE INTO support_tickets \(/.test(s); }); },
     // Statements of the connector: everything except the entry's and the router's own reads.
     writes: function () { return statements.filter(function (s) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i.test(s); }); }
   };
@@ -200,6 +216,7 @@ export function makeWorld(opts) {
   const env = Object.assign({ DB: d.DB, CLAUDE_BUDGET: ns, FIREBASE_PROJECT_ID: "test", MCP_ENABLED: "1", MCP_PUBLIC_ORIGIN: ORIGIN, MCP_TOKEN_KEY: KEY }, opts.env || {});
   Object.keys(env).forEach(function (k) { if (env[k] === undefined) { delete env[k]; } });
   if (W.MCP_REFUSED && typeof W.MCP_REFUSED.clear === "function") { W.MCP_REFUSED.clear(); }
+  if (W.MCP_ALERTED && typeof W.MCP_ALERTED.clear === "function") { W.MCP_ALERTED.clear(); }
   const logs = [];
   const world = {
     W: W, env: env, d: d, ns: ns, logs: logs,
@@ -338,6 +355,10 @@ export function planProblems(plan) {
   return plan.filter(function (line) {
     if (/USE TEMP B-TREE/.test(line)) { return true; }
     if (/^(CORRELATED )?SCALAR SUBQUERY \d+$/.test(line) || line === "SCAN CONSTANT ROW") { return false; }
+    // Run 3: a count over a bounded subselect (the active people count). The
+    // subselect itself and the walk over its own rows are not steps over a
+    // table: the step that reads the table is listed on its own and is checked.
+    if (/^CO-ROUTINE \(subquery-\d+\)$/.test(line) || /^SCAN \(subquery-\d+\)$/.test(line)) { return false; }
     return !/^SEARCH \w+ USING (PRIMARY KEY|(COVERING )?INDEX (idx_\w+|sqlite_autoindex_\w+_1)) \(/.test(line);
   });
 }

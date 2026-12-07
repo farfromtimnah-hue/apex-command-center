@@ -47,7 +47,9 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
   ok(rows.length === 1 && rows[0].id === flow.id && rows[0].client_id === "biz_1" && rows[0].client_identity === flow.blob.client_id && rows[0].redirect_uri === REDIRECT && rows[0].state === "state-1" &&
     rows[0].code_challenge === flow.blob.code_challenge && rows[0].resource === ORIGIN + "/mcp" && rows[0].scope === "read" && rows[0].cookie_hash === flow.blob.cookie_hash && rows[0].expires_at === flow.blob.exp && rows[0].decided_at === null,
     "one row: client_id is the session's business, client_identity is the app, expires_at is the blob's own exp", rows[0]);
-  ok(JSON.stringify(w.ns.calls.map((c) => c.name + " " + c.args[0])) === JSON.stringify(["mcpb:biz_1 mcp_owner:" + today(), "mcpb:biz_1 mcp_requests:" + today(), "mcpg:" + today() + " mcp_calls"]), "the counts: the owner count, the request count, then the global count", w.ns.calls.map((c) => c.name + " " + c.args[0]));
+  // Run 3 (F4): the request count is mcpCountRequest, by the blob id.
+  ok(JSON.stringify(w.ns.calls.map((c) => c.name + " " + c.method + " " + c.args[0])) === JSON.stringify(["mcpb:biz_1 mcpCount mcp_owner:" + today(), "mcpb:biz_1 mcpCountRequest " + today(), "mcpg:" + today() + " mcpCount mcp_calls"]) && w.ns.calls[1].args[1] === flow.id,
+    "the counts: the owner count, the request count by the blob id, then the global count", w.ns.calls.map((c) => c.name + " " + c.method + " " + c.args[0]));
   ok(w.logs.filter((l) => /^mcp_rows /.test(l)).length === 1, "one mcp_rows line", w.logs);
   const again = await create(w, flow, w.A.token);
   ok(again.status === 200 && requests(w).length === 1 && again.json.requested_at === r.json.requested_at, "the same blob twice writes one row", requests(w).length);
@@ -65,6 +67,7 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
   const signed = async (o) => { const p = b64(o); return { p: p, g: await mod.mcpSignBlob(p, KEY) }; };
   const cases = [
     ["a changed blob", { p: tampered, g: flow.g }],
+    ["a forged blob id under the old tag", { p: b64(Object.assign({}, flow.blob, { id: "Z".repeat(43) })), g: flow.g }],
     ["a wrong tag", { p: flow.p, g: flow.g.slice(0, -2) + (flow.g.slice(-2, -1) === "A" ? "B" : "A") + flow.g.slice(-1) }],
     ["a tag made with another key", { p: flow.p, g: await mod.mcpSignBlob(flow.p, "another-key-another-key-another-key-0000") }],
     ["a blob with an old exp and its old tag", { p: expired, g: flow.g }],
@@ -161,15 +164,39 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
   ok(r3.status === 200, "an owner with one disabled and one active person row passes", r3.status);
 }
 {
-  // The 11th request creation of one day.
+  // Run 3 (F4) changed this rule: 5 DIFFERENT blobs a day, and a repeat of a blob counts nothing.
   const w = world();
-  for (let i = 0; i < 10; i++) { const r = await create(w, await startFlow(w), w.A.token); if (r.status !== 200) { ok(false, "request creation " + (i + 1) + " of the day passes", r); } }
-  ok(requests(w).length === 10, "ten request creations of one day pass");
+  ok(w.W.MCP_LIMITS.requestsPerBusinessPerDay === 5, "the limit is 5 requests to connect per business per day", w.W.MCP_LIMITS.requestsPerBusinessPerDay);
+  const first = await startFlow(w);
+  const answers = [];
+  for (let i = 0; i < 10; i++) { answers.push(await create(w, first, w.A.token)); }
+  const counted = () => (w.ns.rows("mcpb:biz_1").filter((x) => x.kind === "mcp_requests:" + today())[0] || { n: 0 }).n;
+  ok(answers.every((r) => r.status === 200 && r.text === answers[0].text) && requests(w).length === 1, "the same blob sent 10 times in one day: every answer is the same row", answers.map((r) => r.status));
+  ok(counted() === 1, "and it counts once", counted());
+  for (let i = 0; i < 4; i++) { const r = await create(w, await startFlow(w), w.A.token); if (r.status !== 200) { ok(false, "different blob " + (i + 2) + " of the day passes", r); } }
+  ok(requests(w).length === 5 && counted() === 5, "five different blobs of one day pass", [requests(w).length, counted()]);
   const before = w.d.statements.length;
   const r = await create(w, await startFlow(w), w.A.token);
-  ok(isBusy(r) && requests(w).length === 10 && connectorStatements({ d: { statements: w.d.statements.slice(before) } }).length === 0, "the 11th request creation of one day answers BUSY and writes no row", r);
+  ok(isBusy(r) && requests(w).length === 5 && connectorStatements({ d: { statements: w.d.statements.slice(before) } }).length === 0, "the 6th DIFFERENT blob of one day answers BUSY and writes no row", r);
+  const repeat = await create(w, first, w.A.token);
+  ok(repeat.status === 200 && repeat.text === answers[0].text && counted() === 5, "the first blob still answers its row after the limit (a repeat is never counted)", repeat.status);
   const other = await create(w, await startFlow(w), w.B.token);
   ok(other.status === 200, "another business still creates its request", other.status);
+  // The seen row lasts as long as the request: after it, the day's count is what refuses.
+  const seen = w.ns.stateRows("mcpb:biz_1").filter((x) => /^mcp_req_seen:/.test(x.name));
+  ok(seen.length === 5 && seen.every((x) => x.at === clock.now + 600000), "the object keeps one seen row per blob id, until the request expires", seen.length);
+  // The object method itself.
+  const o = w.ns.direct("mcpb:biz_9");
+  const day = today();
+  ok(JSON.stringify(await o.mcpCountRequest(day, "blob-a", 2, 600, clock.now)) === '{"ok":true}' && JSON.stringify(await o.mcpCountRequest(day, "blob-a", 2, 600, clock.now)) === '{"ok":true,"repeat":true}', "mcpCountRequest: a new blob id is counted, the same id again is a repeat");
+  await o.mcpCountRequest(day, "blob-b", 2, 600, clock.now);
+  const third = await o.mcpCountRequest(day, "blob-c", 2, 600, clock.now), fourth = await o.mcpCountRequest(day, "blob-d", 2, 600, clock.now);
+  ok(third.ok === false && third.why === "limit" && third.limit === "requests" && third.alert === true && fourth.ok === false && fourth.alert === false, "mcpCountRequest: over the limit refuses, and alert is true the first time only", [third, fourth]);
+  ok((await o.mcpCountRequest(day, "blob-a", 2, 600, clock.now + 601000)).ok === false, "a seen row past its expiry is no repeat any more");
+  for (const a of [[day, "", 2, 600, clock.now], ["2026-1-1", "x", 2, 600, clock.now], [day, "x", 0, 600, clock.now], [day, "x", 2, 0, clock.now], [day, "x", 2, 600, "now"]]) {
+    const bad = await o.mcpCountRequest(...a);
+    ok(bad.ok === false && bad.why === "bad", "mcpCountRequest refuses a bad input: " + JSON.stringify(a.slice(0, 4)), bad);
+  }
 }
 
 // ======================================================================
@@ -237,7 +264,14 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
 // ======================================================================
 // 4. The ticket AND the cookie
 // ======================================================================
+// Run 3 (F4) changed the rule these cases lean on: a business creates 5
+// requests to connect a day. The cases below need more than 5 in one world,
+// so the day's request count of the object is put back to zero first.
+function newRequestDay(w) {
+  w.ns.names().filter((n) => /^mcpb:/.test(n)).forEach((n) => { if (w.ns.rows(n).length) { w.ns.state(n).db.exec("DELETE FROM mcp_counts WHERE kind LIKE 'mcp_requests:%'"); } });
+}
 async function approved(w, who) {
+  newRequestDay(w);
   const flow = await startFlow(w);
   const a = await approve(w, flow, who || w.A.token);
   if (!a.complete) { throw new Error("approval failed: " + JSON.stringify([a.made && a.made.status, a.decided && a.decided.status])); }

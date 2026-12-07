@@ -3,7 +3,7 @@
 // file is applied nowhere else by this build.
 //
 //   node scripts/test-connector-tables.mjs
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 const FILE = "migrations/2026-12-07_claude_connector.sql";
@@ -21,8 +21,9 @@ ok(!refused(() => db.exec(sql)), "the migration applies to an empty in-memory da
 ok(!refused(() => db.exec(sql)), "applying it a second time changes nothing and does not fail");
 
 const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").all();
-ok(JSON.stringify(tables.map((t) => t.name)) === JSON.stringify(["ai_action_log", "ai_auth_requests", "ai_connections", "ai_users"]),
-  "it creates exactly the four connector tables (run 2 removed ai_auth_codes)", tables.map((t) => t.name).join(","));
+// Run 3 changed this rule: ai_alert_marks (one row per kind of urgent alert) is the fifth table.
+ok(JSON.stringify(tables.map((t) => t.name)) === JSON.stringify(["ai_action_log", "ai_alert_marks", "ai_auth_requests", "ai_connections", "ai_users"]),
+  "it creates exactly the five connector tables (run 2 removed ai_auth_codes, run 3 added ai_alert_marks)", tables.map((t) => t.name).join(","));
 ok(tables.every((t) => /WITHOUT ROWID/i.test(t.sql)), "every table is WITHOUT ROWID");
 const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").all().map((r) => r.name);
 ok(JSON.stringify(indexes) === JSON.stringify(["idx_ai_auth_requests_expires", "idx_ai_connections_client_gen", "idx_ai_connections_live", "idx_ai_users_client", "idx_ai_users_live"]),
@@ -36,6 +37,11 @@ ok(!/datetime\s*\(/i.test(sql), "the file holds no datetime(");
 ok(!/CURRENT_TIMESTAMP/i.test(sql), "the file holds no CURRENT_TIMESTAMP");
 ok(!/\b(ALTER|DROP|INSERT|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i.test(code), "it changes no existing table and writes no row (no ALTER, DROP, INSERT, UPDATE or DELETE statement)");
 ok(/wrangler d1 execute/.test(sql) && /NOT applied/i.test(sql) && /Changed by run 2 \(still not applied\)/i.test(sql), "the header holds the apply command, says it is not applied and says what run 2 changed");
+// Run 3 (F1): the pre checks for the coordinator, as comments.
+ok(/BEFORE APPLYING, read only checks on the live database/.test(sql) && /^--\s+PRAGMA table_info\(ai_connections\);$/m.test(sql) && /^--\s+SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'ai_action_log_no_delete';$/m.test(sql), "the header holds the two read only pre checks");
+ok(/^--\s+ALTER TABLE ai_connections ADD COLUMN code_challenge TEXT;$/m.test(sql) && /^--\s+ALTER TABLE ai_connections ADD COLUMN exchanged_at TEXT;$/m.test(sql) && /^--\s+DROP TRIGGER ai_action_log_no_delete;/m.test(sql), "the header says how to add a missing column and replace an old trigger by hand");
+ok(/^--\s+CLOUDFLARE_ACCOUNT_ID=b52dcd8983e33e42355f98649193e20c npx wrangler d1 execute apex-command-center --remote --file migrations\/2026-12-07_claude_connector\.sql$/m.test(sql), "the apply command carries the account id in front");
+ok(/Changed by run 3 \(still not applied\)/i.test(sql), "the header says what run 3 changed");
 ok(!/ai_auth_codes\b(?! and its index are gone)/.test(sql), "the file creates no ai_auth_codes table and no index on it");
 ok(!/raised on every rotation/i.test(sql) && /never on a refresh\s+-- rotation|never on a refresh\s*\n-- rotation/i.test(sql), "the comment on token_gen no longer says it is raised on every rotation");
 const indexSql = Object.fromEntries(db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL").all().map((r) => [r.name, r.sql.replace(/\s+/g, " ")]));
@@ -48,7 +54,8 @@ ok(names("ai_users") === "id,client_id,app,display_name,leads_on,calendar_on,pro
 ok(names("ai_connections") === "id,ai_user_id,client_id,approver_kind,approver_key,approver_person_id,approver_role,client_identity,redirect_uri,resource,approved_at,last_used_at,revoked_at,revoked_reason,token_gen,rotated_at,code_challenge,exchanged_at", "ai_connections has the named columns (run 2 added code_challenge and exchanged_at)", names("ai_connections"));
 ok(names("ai_auth_requests") === "id,client_identity,redirect_uri,state,code_challenge,resource,scope,cookie_hash,ticket_hash,client_id,created_at,expires_at,decided_at,decision,approver_kind,approver_key,approver_person_id,approver_role,approved_at,used_at", "ai_auth_requests has the named columns", names("ai_auth_requests"));
 ok(names("ai_action_log") === "client_id,seq,at,connection_id,ai_user_id,oauth_client,tool,arg_names,record_ids,result,error_code,result_bytes,rows_read,rows_written", "ai_action_log has the named columns", names("ai_action_log"));
-const allCols = ["ai_users", "ai_connections", "ai_auth_requests", "ai_action_log"].flatMap(cols);
+ok(names("ai_alert_marks") === "kind,sent_at" && cols("ai_alert_marks")[0].pk === 1 && cols("ai_alert_marks")[1].notnull === 1, "ai_alert_marks has kind (the primary key) and sent_at (not null)", names("ai_alert_marks"));
+const allCols = ["ai_users", "ai_connections", "ai_auth_requests", "ai_action_log", "ai_alert_marks"].flatMap(cols);
 ok(allCols.every((c) => c.dflt_value === null || /^('[a-zA-Z]*'|0)$/.test(String(c.dflt_value))), "no column default makes a timestamp (defaults are 0 or a fixed word)",
   allCols.filter((c) => c.dflt_value !== null).map((c) => c.name + "=" + c.dflt_value).join(","));
 
@@ -80,6 +87,37 @@ ok(refused(() => db.prepare("UPDATE ai_action_log SET result = 'changed' WHERE c
 ok(refused(() => db.prepare("DELETE FROM ai_action_log WHERE client_id = 'biz_1'").run()), "DELETE on ai_action_log is rejected by the trigger");
 ok(db.prepare("SELECT result FROM ai_action_log WHERE client_id = 'biz_1' AND seq = 1").get().result === "ok", "the row is unchanged after both attempts");
 ok(refused(() => db.prepare("INSERT INTO ai_action_log (client_id, seq, at, tool, result) VALUES ('biz_1', 1, ?, 'x', 'ok')").run(NOW)), "the key of ai_action_log is (client_id, seq)");
+
+// ---- ai_alert_marks: one row per kind, never more
+db.prepare("INSERT INTO ai_alert_marks (kind, sent_at) VALUES ('counter_down', ?)").run(NOW);
+ok(refused(() => db.prepare("INSERT INTO ai_alert_marks (kind, sent_at) VALUES ('counter_down', ?)").run(NOW)), "ai_alert_marks holds one row per kind");
+ok(refused(() => db.prepare("INSERT INTO ai_alert_marks (kind, sent_at) VALUES ('row_cap', NULL)").run()), "sent_at cannot be NULL");
+
+// ---- Run 3 (F3a): the ONE new index on login_people, in its own migration file
+{
+  const dir = new URL("../migrations/", import.meta.url);
+  const found = readdirSync(dir).filter((f) => /_login_people_client_status\.sql$/.test(f));
+  ok(found.length === 1 && /^\d{4}-\d{2}-\d{2}_login_people_client_status\.sql$/.test(found[0]), "there is exactly one index migration file, named by its date", found.join(","));
+  const text = found.length === 1 ? readFileSync(new URL(found[0], dir), "utf8") : "";
+  const body = text.replace(/^\s*--[^\n]*$/gm, "").trim();
+  ok(body === "CREATE INDEX IF NOT EXISTS idx_login_people_client_status ON login_people (client_id, status);", "it holds exactly one statement: the composite index on (client_id, status), with no partial WHERE", body);
+  ok(/add only/i.test(text) && /NOT applied/i.test(text) && /PRAGMA index_list\(login_people\);/.test(text) && /CLOUDFLARE_ACCOUNT_ID=b52dcd8983e33e42355f98649193e20c npx wrangler d1 execute apex-command-center --remote --file migrations\//.test(text) && /active people count/i.test(text),
+    "its header says add only, what the index serves, not applied, the read only pre check and the apply command");
+  ok(!/idx_login_people_client_status/.test(code), "the connector migration does NOT hold this index");
+  const live = new DatabaseSync(":memory:");
+  live.exec(readFileSync(new URL("../scripts/fixtures/live-schema-2026-10-30.sql", import.meta.url), "utf8"));
+  const shape = () => JSON.stringify(live.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'idx_login_people_client_status' ORDER BY type, name").all());
+  const peopleCols = () => JSON.stringify(live.prepare("PRAGMA table_info(login_people)").all());
+  const peopleIdx = () => live.prepare("PRAGMA index_list(login_people)").all().map((r) => r.name).sort();
+  live.prepare("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status) VALUES ('p1', 'biz_1', 'client', 'Pat', '+15550000001', 'disabled')").run();
+  const before = { shape: shape(), cols: peopleCols(), idx: peopleIdx(), rows: JSON.stringify(live.prepare("SELECT * FROM login_people").all()) };
+  ok(!refused(() => live.exec(text)) && !refused(() => live.exec(text)), "the index file applies to a copy of the live schema, twice");
+  ok(peopleCols() === before.cols && JSON.stringify(live.prepare("SELECT * FROM login_people").all()) === before.rows, "login_people has the same columns and the same rows after it");
+  ok(JSON.stringify(peopleIdx()) === JSON.stringify(before.idx.concat(["idx_login_people_client_status"]).sort()), "login_people has the same indexes plus exactly idx_login_people_client_status", peopleIdx().join(","));
+  const made = live.prepare("SELECT sql FROM sqlite_master WHERE name = 'idx_login_people_client_status'").get();
+  ok(made && /ON login_people \(client_id, status\)$/.test(made.sql) && !/WHERE/i.test(made.sql) && JSON.stringify(live.prepare("PRAGMA index_info(idx_login_people_client_status)").all().map((r) => r.name)) === '["client_id","status"]', "it is on (client_id, status), not partial", made && made.sql);
+  ok(shape() === before.shape, "no other table, index or trigger of the schema changed");
+}
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

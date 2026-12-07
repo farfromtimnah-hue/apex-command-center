@@ -7,7 +7,25 @@
 -- a signed credential and its single use is kept in the counter object of the
 -- business); the index of ai_connections is now on (client_id, token_gen), and
 -- two partial indexes were added (live connections, assistant rows not ended).
---   npx wrangler d1 execute apex-command-center --remote --file migrations/2026-12-07_claude_connector.sql
+-- Changed by run 3 (still not applied): the new table ai_alert_marks (one row
+-- per kind of urgent alert, so an alert goes out at most once an hour).
+--
+-- BEFORE APPLYING, read only checks on the live database (each changes nothing):
+--   PRAGMA table_info(ai_connections);
+--   SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'ai_action_log_no_delete';
+-- If ai_connections already exists and lacks a column, add it by hand first,
+-- one line per missing column:
+--   ALTER TABLE ai_connections ADD COLUMN code_challenge TEXT;
+--   ALTER TABLE ai_connections ADD COLUMN exchanged_at TEXT;
+-- If the trigger already exists and its text is not the text in this file,
+-- replace it by hand (the file's CREATE TRIGGER IF NOT EXISTS would keep the
+-- old one):
+--   DROP TRIGGER ai_action_log_no_delete;   then run the CREATE TRIGGER of this file.
+-- The apply command, with the account id in front:
+--   CLOUDFLARE_ACCOUNT_ID=b52dcd8983e33e42355f98649193e20c npx wrangler d1 execute apex-command-center --remote --file migrations/2026-12-07_claude_connector.sql
+-- Why the checks matter: every statement here is CREATE ... IF NOT EXISTS. A
+-- table or trigger of an earlier apply is kept as it is and the apply reports
+-- no error. A missing column then makes every revoke fail.
 --
 -- Rules of these tables:
 --   * Every timestamp is written by the Worker as an ISO string in UTC. No
@@ -120,3 +138,11 @@ BEFORE DELETE ON ai_action_log
 BEGIN
   SELECT RAISE(ABORT, 'ai_action_log is add only');
 END;
+
+-- The time each kind of urgent alert was last sent. One row per kind: the
+-- table never grows. The Worker writes it with one statement that changes the
+-- row only when the last alert of that kind is more than an hour old.
+CREATE TABLE IF NOT EXISTS ai_alert_marks (
+  kind    TEXT PRIMARY KEY,
+  sent_at TEXT NOT NULL
+) WITHOUT ROWID;

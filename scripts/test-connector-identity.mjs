@@ -47,7 +47,7 @@ for (const k of Object.keys(all)) {
   ok(src.indexOf("capt_") === -1, k + ": the string capt_ does not appear");
   if (isData) {
     const writes = src.match(/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+[A-Za-z_]+\s*(\(|SET\b)/g) || [];
-    ok(writes.length > 0 && writes.every((x) => /\s(ai_users|ai_connections|ai_auth_requests|ai_action_log)\s*(\(|SET)$/.test(x)), k + ": every statement that writes names one of the connector's own tables", writes.filter((x) => !/\sai_/.test(x)));
+    ok(writes.length > 0 && writes.every((x) => /\s(ai_users|ai_connections|ai_auth_requests|ai_action_log|ai_alert_marks)\s*(\(|SET)$/.test(x)), k + ": every statement that writes names one of the connector's own tables", writes.filter((x) => !/\sai_/.test(x)));
     ok(!/\bDELETE\s+FROM\b/i.test(src), k + ": no DELETE at all");
   } else {
     ok(!/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|REPLACE\s+INTO)\b/i.test(src), k + ": no statement that writes to D1 at all");
@@ -71,8 +71,9 @@ ok(pathsLine === 'var MCP_PATHS = ["/mcp", "/.well-known/oauth-protected-resourc
   "the connector's paths are exactly /mcp, the three metadata paths, /oauth/authorize, /oauth/complete and /oauth/token", pathsLine);
 ok(!/\/oauth\/register|registration_endpoint/.test(block), "there is no client registration route");
 const routeLines = workerSrc.split("\n").filter((l) => /mcpRoute\(/.test(l) && !/^(async )?function /.test(l));
-ok(routeLines.length === 1 && routeLines[0].trim() === 'if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env); }', "mcpRoute is reached from one place, for the paths of MCP_PATHS only", routeLines);
-const iRoute = workerSrc.indexOf('if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env); }');
+// Run 3 (H1) changed this line: mcpRoute receives ctx, so an alert can run after the answer.
+ok(routeLines.length === 1 && routeLines[0].trim() === 'if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env, ctx); }', "mcpRoute is reached from one place, for the paths of MCP_PATHS only", routeLines);
+const iRoute = workerSrc.indexOf('if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env, ctx); }');
 const iRoutes = workerSrc.indexOf("\nasync function handleFetchRoutes(");
 const iOptions = workerSrc.indexOf('if (method === "OPTIONS") {', iRoutes);
 ok(iRoutes > 0 && iRoute > iRoutes && iRoute < iOptions, "the connector's routes stand in handleFetchRoutes before the OPTIONS block");

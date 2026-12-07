@@ -443,6 +443,30 @@ await named("refresh_after_revoke_refused", async (say) => {
   say(isGrant(r2) && row.revoked_at !== null && row.revoked_reason === "owner_check" && other.w.ns.gen("mcpb:biz_1") === 2, "a refresh whose owner check is refused revokes the connection and raises the generation", row);
 });
 
+// Run 3 (F2): the refresh grant goes through the net too.
+await named("refresh_over_net_pauses_business", async (say) => {
+  const knob = { rows: undefined };
+  const { w, tokens } = await connected({ db: { rowsRead: (sql) => (sql === mod.MCP_STATEMENTS.peopleOfLogin ? knob.rows : undefined) } });
+  const cb = await connectToCode(w, w.B.token);
+  const tb = (await exchange(w, cb.code)).json;
+  say(w.W.MCP_LIMITS.rowsPerCall === 200, "(the net is 200 rows for one call)");
+  knob.rows = 201;
+  const r = await refresh(w, tokens.refresh_token);
+  knob.rows = undefined;
+  say(r.status === 200, "the refresh that measured 201 rows is still answered", r.status);
+  say(w.ns.rows("mcpb:biz_1").some((x) => x.kind === "mcp_paused:" + today()), "a refresh whose measured rows read is over rowsPerCall pauses the business", w.ns.rows("mcpb:biz_1"));
+  const isBusy = (x) => x.status === 429 && x.text === '{"error":"busy"}';
+  say(isBusy(await refresh(w, r.json.refresh_token)) && isBusy(await mcp(w, r.json.access_token)), "the next refresh and the next /mcp call of that business answer BUSY");
+  w.W.MCP_REFUSED.clear();
+  say(isBusy(await refresh(w, r.json.refresh_token)) && isBusy(await mcp(w, r.json.access_token)), "also when the memory of this running copy is empty (the object holds the pause)");
+  say(!w.ns.rows("mcpb:biz_2").some((x) => /^mcp_paused:/.test(x.kind)) && (await mcp(w, tb.access_token)).status === 200 && (await refresh(w, tb.refresh_token)).status === 200, "another business is not touched: its call and its refresh work");
+  const knob2 = { on: false };
+  const w2 = await connected({ db: { rowsRead: (sql) => (knob2.on ? (sql === mod.MCP_STATEMENTS.peopleOfLogin ? 200 : 0) : undefined) } });
+  knob2.on = true;
+  say((await refresh(w2.w, w2.tokens.refresh_token)).status === 200, "(a refresh that read exactly 200 rows is answered)");
+  say(!w2.w.ns.rows("mcpb:biz_1").some((x) => /^mcp_paused:/.test(x.kind)), "a refresh that read exactly 200 rows pauses nothing");
+});
+
 await named("refresh_stale_generation_no_database", async (say) => {
   const { w, c, tokens } = await connected();
   const second = await connectToCode(w, w.A.token);

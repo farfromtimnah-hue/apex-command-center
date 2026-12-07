@@ -145,7 +145,9 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const ns = makeNamespace();
   const realGet = ns.get;
   ns.get = function (name) { const face = realGet(name); face.mcpPause = async function () { ns.calls.push({ name: name, method: "mcpPause", args: [] }); throw new Error("pause down"); }; return face; };
-  const w = makeWorld({ ns: ns, db: { rowsRead: (sql) => (/FROM ai_connections c /.test(sql) ? 201 : 0) } });
+  // Run 3 (F3c) changed this rule: the overrun is on the LAST statement of the
+  // call (an overrun before it stops the call at its read cap instead).
+  const w = makeWorld({ ns: ns, db: { rowsRead: (sql) => (/^SELECT id, status FROM login_people /.test(sql) ? 201 : 0) } });
   plant(w.d);
   await ns.direct(BIZ("biz_1")).mcpSetGen(0);
   let r = await w.send({ body: PING, token: tok1 });
@@ -354,11 +356,11 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const L = new Function(limitsSrc + "\nreturn MCP_LIMITS;")();
   ok(L.callsPerDay === 1500 && L.callsPerBusinessPerDay === 300 && L.rowsPerCall === 200 && L.refusedMemoryMs === 600000 && L.bodyBytes === 65536, "MCP_LIMITS still holds 1,500 calls a day, 300 per business, 200 rows per call, 10 minutes of memory and the 64 KB body limit", L);
   ok(L.accessSeconds === 600 && L.refreshSeconds === 30 * 86400 && L.codeSeconds === 90 && L.ticketSeconds === 600 && L.requestSeconds === 600 && L.justRotatedSeconds === 60 &&
-    L.ownerCallsPerBusinessPerDay === 200 && L.requestsPerBusinessPerDay === 10 && L.freshSignInSeconds === 900 && L.tokenBodyBytes === 8192,
-    "run 2 added: access 600 s, refresh 30 days, code 90 s, ticket and request 600 s, the 60 s window, 200 owner requests and 10 request creations a day, 900 s fresh sign in, the 8 KB token body", L);
-  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [30, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12] }),
-    "the row caps per request (read, written) are the ones of the design", L.rowCaps);
-  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, refresh: 3, revokeExtra: 1, card: 3, other: 10 }), "the statement limits per route are 3 for /mcp and refresh (plus 1 for a revoke), 3 for the card and 10 for the others", L.statements);
+    L.ownerCallsPerBusinessPerDay === 200 && L.requestsPerBusinessPerDay === 5 && L.freshSignInSeconds === 900 && L.tokenBodyBytes === 8192,
+    "run 2 added: access 600 s, refresh 30 days, code 90 s, ticket and request 600 s, the 60 s window, 200 owner requests, 900 s fresh sign in, the 8 KB token body; run 3 (F4): 5 request creations a day", L);
+  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [30, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], alertMark: [2, 2] }),
+    "the row caps per request (read, written) are the ones of the design (run 3 added alertMark)", L.rowCaps);
+  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, refresh: 3, revokeExtra: 1, card: 3, other: 10, alert: 1 }), "the statement limits per route are 3 for /mcp and refresh (plus 1 for a revoke), 3 for the card, 10 for the others and (run 3) 1 for an alert mark", L.statements);
   // What mcpCountCall passes as an object name and as a kind.
   const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("async function mcpCountOwner("));
   const passed = (countSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
@@ -366,7 +368,8 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   // The same for the count of an owner's route (run 2).
   const ownerSrc = block.slice(block.indexOf("async function mcpCountOwner("), block.indexOf("async function mcpNet("));
   const ownerPassed = (ownerSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
-  ok(JSON.stringify(ownerPassed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_owner:"', '"mcp_requests:"', '"mcp_calls"']), "an owner's route counts on mcpb: and mcpg: with the kinds mcp_owner:, mcp_requests: and mcp_calls", ownerPassed);
+  // Run 3 (F4) changed this rule: the request count is mcpCountRequest of the object, which names its own kind.
+  ok(JSON.stringify(ownerPassed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_owner:"', '"mcp_calls"']) && /"mcpCountRequest", \[day, blobId, MCP_LIMITS\.requestsPerBusinessPerDay, MCP_LIMITS\.requestSeconds, now\]/.test(ownerSrc), "an owner's route counts on mcpb: and mcpg: with the kinds mcp_owner: and mcp_calls, and the request count by the blob id", ownerPassed);
   const netSrc = block.slice(block.indexOf("async function mcpNet("), block.indexOf("function mcpPlain("));
   const netNames = (netSrc.match(/"[a-z_]+:?" \+/g) || []).map((x) => x.replace(/[ +]/g, ""));
   ok(netNames.length === 2 && netNames.every((n) => n === '"mcpb:"') && /"mcpPause"/.test(netSrc), "the net pauses the object of the business itself and no other", netNames);

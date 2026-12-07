@@ -196,10 +196,24 @@ ok(TEN.every((n) => proved.has(n) || n === "handlePostGmPersonRole" || n === "ha
     const r = await run(w, () => w.W.handlePostGmPersonStatus("p_owner", "disable", request(w, ADMIN), w.env));
     ok(r.status === 200 && r.text === answers["the owner person is disabled"][1] && !r.thrown, "when " + label + ": the caller's answer is unchanged", [r.status, r.text && r.text.slice(0, 100)]);
     ok(r.lines.filter((l) => /^mcp_/.test(l)).join("|").indexOf(word) !== -1, "when " + label + ": the log holds the fixed word and the error name", r.lines.filter((l) => /^mcp_/.test(l)));
-    if (word === "mcp_bump Error") { ok(revoked(w) === "c_google,c_login", "when " + label + ": the revoke has still happened in D1", revoked(w)); }
+    if (word === "mcp_bump Error") { ok(revoked(w) === "c_google,c_login" && w.d.alerts().length === 0, "when " + label + ": the revoke has still happened in D1, and no alert is sent", revoked(w)); }
+    // Run 3 (F1): a revoke that failed is not silent.
+    else { ok(w.d.alerts().length === 1 && /^Apex Claude connector: a revoke failed for business biz_1 at UTC hour /.test(w.d.alerts()[0]), "when " + label + ": one alert of kind revoke_failed is sent", w.d.alerts()); }
     const r2 = await run(w, () => w.W.clientAccessSet(w.env, "biz_1", true, { by: "alice", role: "alice" }, "staff"));
     ok(!r2.thrown && w.d.all("SELECT 1 AS x FROM client_access_off WHERE client_id = 'biz_1'").length === 1, "when " + label + ": turning the business off still works");
   }
+}
+// ---- Run 3 (F1) changed this rule: a missing COLUMN is a failure of the hook, never quiet
+{
+  const w = world();
+  await w.genReady;
+  w.d.raw.exec("ALTER TABLE ai_connections DROP COLUMN exchanged_at");
+  const r = await run(w, () => w.W.handlePostGmPersonStatus("p_owner", "disable", request(w, ADMIN), w.env));
+  ok(r.status === 200 && r.text === answers["the owner person is disabled"][1] && !r.thrown, "ai_connections lacks exchanged_at: the hook's caller answers as before", [r.status, r.text && r.text.slice(0, 100)]);
+  ok(r.lines.filter((l) => /^mcp_/.test(l)).indexOf("mcp_hook Error") !== -1, "the missing column logs the fixed word mcp_hook and the error name", r.lines.filter((l) => /^mcp_/.test(l)));
+  ok(w.d.alerts().length === 1 && /^Apex Claude connector: a revoke failed for business biz_1 at UTC hour /.test(w.d.alerts()[0]), "the missing column sends one alert of kind revoke_failed", w.d.alerts());
+  const r2 = await run(w, () => w.W.clientAccessSet(w.env, "biz_1", true, { by: "alice", role: "alice" }, "staff"));
+  ok(!r2.thrown && w.d.alerts().length === 1, "a second failing hook in the same hour does not break its caller and sends no second alert", w.d.alerts().length);
 }
 // ---- the connector's tables are missing: nothing changes, the caller's answer is the same, quietly
 for (const [label, fnName, go] of CASES.filter((c) => c[3] !== "" || c[1] === "handlePostGmPersonRole" || c[1] === "handlePostGmOldLoginStatus")) {
@@ -212,6 +226,7 @@ for (const [label, fnName, go] of CASES.filter((c) => c[3] !== "" || c[1] === "h
   const same = (text) => String(text).replace(/[A-Za-z0-9_-]{20,}/g, "~").replace(/\d{4}-\d{2}-\d{2}T[0-9:.]+Z/g, "~").replace(/"temp_password":"[^"]*"/g, "~");
   ok(!r.thrown && same(r.text === null ? JSON.stringify(r.out) : r.text) === same(answers[label][1]) && r.status === answers[label][0], "tables missing, " + label + " (" + fnName + "): the caller's answer is unchanged", [r.status, r.text && r.text.slice(0, 120)]);
   ok(JSON.stringify(w.d.all("SELECT * FROM gone_connections ORDER BY id")) === before && w.ns.calls.length === 0 && r.lines.every((l) => !/^mcp_/.test(l)), "tables missing, " + label + ": it changes nothing, touches no object and logs nothing", r.lines.filter((l) => /^mcp_/.test(l)));
+  ok(w.d.alerts().length === 0, "tables missing, " + label + ": the missing table sends no alert", w.d.alerts());
 }
 
 ok(allLogs.every((l) => /^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l) && l.indexOf(KEY) === -1), "every connector log line is a fixed word with an error name, or the mcp_rows line", allLogs.filter((l) => !/^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)).slice(0, 4));

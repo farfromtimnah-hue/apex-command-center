@@ -123,6 +123,49 @@ for (const kind of ["login", "google"]) {
   w.d.raw.exec("INSERT INTO login_legacy_cutover (client_id, disabled_at, disabled_by) VALUES ('biz_1', 'x', 'x')");
   ok((await w.call()).status === 200, "the legacy cutover row refuses only a Google approved connection, not a login approved one");
 }
+// ---- Run 3 (F3b): the person the connection row names is read by its id, never by a scan of the business's people
+{
+  const set = (w, id) => w.d.raw.prepare("UPDATE ai_connections SET approver_person_id = ? WHERE id = 'aic_1'").run(id);
+  for (const kind of ["login", "google"]) {
+    const approverRead = kind === "login" ? S.approverLogin : S.approverGoogle;
+    let w = await world(kind);
+    person(w, "p1", "client", "owner1", "active"); person(w, "p2", "client", "owner1", "disabled"); set(w, "p1");
+    let r = await w.call();
+    ok(r.status === 200 && JSON.stringify(w.d.statements) === JSON.stringify([S.connectionFull, approverRead, S.personById]), kind + ": approver_person_id set and that person active: the call works with no peopleOfLogin or peopleOfOwner statement run", w.d.statements.map((q) => q.slice(0, 50)));
+    w = await world(kind);
+    person(w, "p1", "client", "owner1", "disabled"); person(w, "p2", "client", "owner1", "active"); set(w, "p1");
+    r = await w.call();
+    ok(is401(r) && conn(w).revoked_at !== null && conn(w).revoked_reason === "owner_check" && w.ns.gen("mcpb:biz_1") === 2, kind + ": approver_person_id set and that person disabled: refused and revoked (also when another person of the login is active)", [r.status, conn(w).revoked_reason]);
+    w = await world(kind);
+    person(w, "p2", "client", "owner1", "active"); set(w, "p_gone");
+    r = await w.call();
+    ok(is401(r) && conn(w).revoked_at !== null && conn(w).revoked_reason === "owner_check", kind + ": approver_person_id set and the row missing: refused and revoked", [r.status, conn(w).revoked_reason]);
+    w = await world(kind);
+    person(w, "p1", "client", "owner1", "active", "biz_2"); set(w, "p1");
+    r = await w.call();
+    ok(is401(r) && conn(w).revoked_at !== null, kind + ": a person id of another business is a missing row: refused and revoked", r.status);
+    w = await world(kind);
+    person(w, "p1", "client", "owner1", "invited"); set(w, "p1");
+    ok((await w.call()).status === 200, kind + ": an invited person is not disabled: the call works");
+    w = await world(kind);
+    person(w, "p1", "client", "owner1", "active");
+    r = await w.call();
+    ok(r.status === 200 && w.d.statements[2] === (kind === "login" ? S.peopleOfLogin : S.peopleOfOwner) && w.d.statements.indexOf(S.personById) === -1, kind + ": approver_person_id empty: the Run 2 read runs", w.d.statements.map((q) => q.slice(0, 50)));
+    w = await world(kind);
+    person(w, "p1", "client", "owner1", "active"); set(w, "");
+    ok((await w.call()).status === 200 && w.d.statements.indexOf(S.personById) === -1, kind + ": an empty text counts as empty too");
+  }
+  let w = await world("login");
+  person(w, "p1", "client", "someone-else", "active"); set(w, "p1");
+  ok(is401(await w.call()) && conn(w).revoked_at !== null, "login: a person whose username is not the approver's is a mismatch: refused and revoked");
+  w = await world("google");
+  person(w, "p1", "staff", "owner1", "active"); set(w, "p1");
+  ok(is401(await w.call()) && conn(w).revoked_at !== null, "google: a person whose role is not client is a mismatch: refused and revoked");
+  w = await world("login");
+  person(w, "p1", "client", "owner1", "active"); set(w, "p1");
+  w.d.throwsOn = { test: (q) => q === S.personById };
+  ok(isUnavailable(await w.call()) && conn(w).revoked_at === null, "the person read throwing is UNAVAILABLE and revokes nothing");
+}
 // ---- an approver the connection row does not name refuses, and revokes
 for (const [label, change] of [["no approver key", "UPDATE ai_connections SET approver_key = NULL WHERE id = 'aic_1'"], ["an empty approver key", "UPDATE ai_connections SET approver_key = '' WHERE id = 'aic_1'"]]) {
   const w = await world("login");
@@ -186,6 +229,7 @@ for (const kind of ["login", "google"]) {
 // 4. Every statement text of data.mjs.
 // ======================================================================
 const plain = makeDb();
+const LIMITS = (await world("login")).W.MCP_LIMITS;
 // Every subselect, cut out with its brackets.
 function subselects(q) {
   const out = [];
@@ -200,20 +244,41 @@ function subselects(q) {
   }
   return out;
 }
-ok(names.length === 31, "data.mjs holds " + names.length + " statements", names.length);
+// Run 3: 34 statements after checkpoint 1 (personById, activePeople, alertMark).
+ok(names.length === 34, "data.mjs holds " + names.length + " statements", names.length);
+// THE ONLY EXCEPTIONS of the rule "binds the business and ends with LIMIT 50 or less" (E6).
+const EXCEPTIONS = ["alertMark"];
+ok(EXCEPTIONS.every((n) => names.indexOf(n) !== -1), "every named exception is a real statement");
 for (const n of names) {
   const q = S[n];
-  ok(bindsBusiness(q), n + ": binds the business (client_id = ?, or the client_id column of an INSERT)");
+  if (EXCEPTIONS.indexOf(n) === -1) { ok(bindsBusiness(q), n + ": binds the business (client_id = ?, or the client_id column of an INSERT)"); }
+  else { ok(!bindsBusiness(q), n + ": a named exception (it has its own fixed bound)"); }
   if (/^SELECT\b/.test(q)) {
     const lim = /\bLIMIT (\d+)$/.exec(q);
     ok(lim !== null && Number(lim[1]) >= 1 && Number(lim[1]) <= 50, n + ": the SELECT ends with LIMIT 50 or less", lim && lim[1]);
   }
   const subs = subselects(q);
-  ok(subs.every((x) => / LIMIT 1\)$/.test(x) && /client_id = \?/.test(x)), n + ": every subselect (inside EXISTS, a MAX or a value) binds the business and ends with LIMIT 1", subs.filter((x) => !/ LIMIT 1\)$/.test(x)));
+  // Run 3: the one subselect that is not LIMIT 1 is the bounded list the active
+  // people count counts: its LIMIT is MCP_LIMITS.activePeopleMost, as a literal.
+  if (n === "activePeople") { ok(subs.length === 1 && new RegExp(" LIMIT " + LIMITS.activePeopleMost + "\\)$").test(subs[0]) && LIMITS.activePeopleMost === 16 && /client_id = \?/.test(subs[0]), n + ": its subselect binds the business and ends with LIMIT 16, which is MCP_LIMITS.activePeopleMost", subs); }
+  else { ok(subs.every((x) => / LIMIT 1\)$/.test(x) && /client_id = \?/.test(x)), n + ": every subselect (inside EXISTS, a MAX or a value) binds the business and ends with LIMIT 1", subs.filter((x) => !/ LIMIT 1\)$/.test(x))); }
   ok(ownValues(q).length === 0, n + ": no value of its own beyond the fixed state words", ownValues(q));
   ok(!/datetime\(|CURRENT_TIMESTAMP|strftime\(|\bDELETE\b|\bDROP\b|\bALTER\b|\bREPLACE\b/i.test(q), n + ": no timestamp of its own, no delete, drop or alter");
   const plan = planOf(plain, q);
   ok((plan.length > 0 || /^INSERT (OR IGNORE )?INTO \w+ \([^)]*\) VALUES \(/.test(q)) && planProblems(plan).length === 0, n + ": the plan is a SEARCH by primary key or a named index, no SCAN of a real table, no USE TEMP B-TREE", plan);
+}
+// ---- Run 3 (F3): the plans of the people reads
+{
+  const planText = (n) => planOf(plain, S[n]).join(" | ");
+  ok(/^SEARCH login_people USING (COVERING )?INDEX idx_login_people_client_status \(client_id=\? AND status=\?\)/.test(planOf(plain, S.activePeople).filter((l) => /login_people/.test(l))[0] || ""), "the active people count uses idx_login_people_client_status on both of its columns", planText("activePeople"));
+  ok(/LIMIT 16\) LIMIT 1$/.test(S.activePeople) && /status = 'active'/.test(S.activePeople), "the active people count reads at most 16 entries and counts only status 'active'", S.activePeople);
+  for (const n of ["peopleOfLogin", "peopleOfOwner"]) {
+    const plan = planOf(plain, S[n]);
+    console.log("PLAN  " + n + ": " + plan.join(" | "));
+    ok(plan.length === 1 && /^SEARCH login_people USING INDEX idx_login_people_client(_status)? \(client_id=\?\)$/.test(plan[0]) && !/SCAN/.test(plan.join(" ")), n + ": a SEARCH of login_people by an index on client_id, no SCAN (the status column does not narrow this read)", plan);
+  }
+  ok(JSON.stringify(planOf(plain, S.personById)) === JSON.stringify(["SEARCH login_people USING INDEX sqlite_autoindex_login_people_1 (id=?)"]), "personById is a SEARCH by primary key", planOf(plain, S.personById));
+  ok(/^SELECT id, username, role, status FROM login_people WHERE id = \? AND client_id = \? LIMIT 1$/.test(S.personById) && /c\.approver_person_id/.test(S.connectionFull), "personById reads one row by its id AND its business; the connection row carries approver_person_id");
 }
 ok(planProblems(["SCAN ai_connections"]).length === 1 && planProblems(["SEARCH ai_users USING INDEX idx_x (a=?)", "USE TEMP B-TREE FOR ORDER BY"]).length === 1 && planProblems(["SCAN u"]).length === 1, "(the plan check itself fails on a SCAN and on a TEMP B-TREE)");
 ok(subselects("a (SELECT 1 FROM t WHERE client_id = ?) b").length === 1 && !/ LIMIT 1\)$/.test(subselects("a (SELECT 1 FROM t WHERE client_id = ?) b")[0]), "(the subselect check itself fails on a subselect without LIMIT 1)");

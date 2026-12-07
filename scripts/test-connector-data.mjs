@@ -5,9 +5,10 @@
 //
 //   node scripts/test-connector-data.mjs
 import { readdirSync } from "node:fs";
-import { ORIGIN, mod, credential, makeWorld, makeDb, plant, connectorBlock, mcpFile, makeChecker, today, allDbs, bindsBusiness, ownValues, planOf, planProblems } from "./fixtures/connector-world.mjs";
+import { ORIGIN, mod, credential, makeWorld, makeDb, plant, plantBusiness, connectorBlock, mcpFile, makeChecker, today, allDbs, bindsBusiness, ownValues, planOf, planProblems } from "./fixtures/connector-world.mjs";
 // What a call of /mcp may run: the limits the Worker passes (MCP_LIMITS.statements).
-const MCP_CALL = { statements: 3, extra: 1 };
+// Run 3 (F3c): the read cap of the route travels with them (rowCaps.mcp).
+const MCP_CALL = { statements: 3, extra: 1, readCap: 45 };
 
 const T = makeChecker();
 const ok = T.ok;
@@ -29,11 +30,14 @@ const S = mod.MCP_STATEMENTS;
 const names = Object.keys(S);
 // Run 2 changed this rule: data.mjs now also holds the owner checks and the
 // connector's own writes. The exact list of statement names is pinned here.
-const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "requestInsert", "requestRead", "requestAllow", "requestDeny",
+// Run 3 pinned the list again (checkpoint 1: personById, activePeople, alertMark).
+const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "personById", "activePeople", "requestInsert", "requestRead", "requestAllow", "requestDeny",
   "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse",
   "connectionFull", "exchangeActivate", "exchangeRevokeOthers", "exchangeEndOthers", "exchangeFinish", "revokeOne",
-  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert"];
-ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 2", names);
+  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert", "alertMark"];
+ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 3", names);
+// The statements that do not bind a business (E6): each has its own fixed bound.
+const NO_BUSINESS = ["alertMark"];
 const dataSrc = mcpFile("data.mjs");
 // Every SQL text of the file is inside MCP_STATEMENTS (or the one guard it is built from).
 const outside = dataSrc.slice(0, dataSrc.indexOf("const REQUEST_GUARD")) + dataSrc.slice(dataSrc.indexOf("\n});", dataSrc.indexOf("export const MCP_STATEMENTS")));
@@ -52,7 +56,8 @@ const FULL_CHECK = [S.connectionFull, S.approverLogin, S.peopleOfLogin];
 const plain = makeDb({ full: true });
 for (const n of names) {
   const sql = S[n];
-  ok(bindsBusiness(sql), n + ": the statement binds the business id (client_id = ?, or the client_id column of an INSERT)");
+  if (NO_BUSINESS.indexOf(n) === -1) { ok(bindsBusiness(sql), n + ": the statement binds the business id (client_id = ?, or the client_id column of an INSERT)"); }
+  else { ok(!bindsBusiness(sql) && /^INSERT INTO ai_alert_marks \(kind, sent_at\) VALUES \(\?, \?\) ON CONFLICT\(kind\) DO UPDATE SET sent_at = excluded\.sent_at WHERE ai_alert_marks\.sent_at < \? RETURNING kind$/.test(sql), n + ": the named exception: one row per kind, by its primary key"); }
   if (/^SELECT\b/.test(sql)) {
     const lim = /\bLIMIT (\d+)\s*$/.exec(sql);
     ok(lim !== null && Number(lim[1]) >= 1 && Number(lim[1]) <= 50, n + ": the SELECT ends with a LIMIT of 50 or less", lim && lim[1]);
@@ -162,7 +167,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   let noLimit = false;
   try { mod.mcpData({ DB: d.DB }, cred, ORIGIN); } catch (e) { noLimit = true; }
   ok(noLimit, "the wrapper refuses to start without a statement limit (run 2: the limit is per route and comes from MCP_LIMITS)");
-  const ten = mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 10 });
+  const ten = mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 10, readCap: null });
   const before = d.statements.length;
   for (let i = 0; i < 3; i++) { await ten.fullCheck(); }
   let eleventh = false;
@@ -175,13 +180,19 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   const d = makeDb({ noMeta: true });
   plant(d);
   const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
-  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN, MCP_CALL);
+  // Run 3 (F3c): with the read cap of /mcp the unknown rows stop the call at
+  // its second statement, so the count of 50 is measured with no cap.
+  const capped = mod.mcpData({ DB: d.DB }, cred, ORIGIN, MCP_CALL);
+  let stopped = "";
+  try { await capped.fullCheck(); } catch (e) { stopped = e.message; }
+  ok(stopped === "mcpData: row cap" && capped.finish().statements === 1, "with the read cap of /mcp, a statement that does not say what it read (50 rows counted) stops the call before its next statement", stopped);
+  const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 3, extra: 1, readCap: null });
   await data.fullCheck();
   const t = data.finish();
   ok(t.statements === 3 && t.rowsRead === 150 && t.rowsWritten === 150, "a missing meta counts 50 rows for each statement", t);
   const d2 = makeDb({ rowsRead: "many" });
   plant(d2);
-  const data2 = mod.mcpData({ DB: d2.DB }, cred, ORIGIN, MCP_CALL);
+  const data2 = mod.mcpData({ DB: d2.DB }, cred, ORIGIN, { statements: 3, extra: 1, readCap: null });
   await data2.fullCheck();
   ok(data2.finish().rowsRead === 150, "a meta value that is not a number counts 50 rows for each statement");
   const refusedInput = [null, { ok: false }, { ok: true, businessId: "biz_1" }];
@@ -191,7 +202,9 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
 
 // ---- the net: a measured overrun pauses its own business only
 {
-  const w = await world({}, { db: { rowsRead: (sql) => (/FROM ai_connections c /.test(sql) ? 201 : 0) } });
+  // Run 3 (F3c) changed this rule: the overrun is measured on the LAST statement
+  // of the call. An overrun before it stops the call at its read cap (below).
+  const w = await world({}, { db: { rowsRead: (sql) => (sql === S.peopleOfLogin ? 201 : 0) } });
   plant(w.d, { biz: "biz_2", conn: "aic_2", user: "aiu_2" });
   await w.ns.direct("mcpb:biz_2").mcpSetGen(0);
   const r = await w.send({ body: PING, token: tok });
@@ -203,13 +216,58 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   w.d.statements.length = 0;
   // The other business reads 201 rows too in this fake database, so look at the pause rows before its call.
   ok(!w.ns.rows("mcpb:biz_2").some((x) => /^mcp_paused:/.test(x.kind)), "no other business is paused");
-  const w200 = await world({}, { db: { rowsRead: (sql) => (/FROM ai_connections c /.test(sql) ? 200 : 0) } });
+  const w200 = await world({}, { db: { rowsRead: (sql) => (sql === S.peopleOfLogin ? 200 : 0) } });
   await w200.send({ body: PING, token: tok });
   ok(!w200.ns.rows("mcpb:biz_1").some((x) => /^mcp_paused:/.test(x.kind)), "a call that read exactly 200 rows pauses nothing");
 }
 
-// ---- no write, ever, during any call of this file
-ok(allDbs.length >= 20 && allDbs.every((d) => d.writes().length === 0), "none of the " + allDbs.length + " databases made in this file ran an INSERT, UPDATE or DELETE", allDbs.filter((d) => d.writes().length).map((d) => d.writes()));
+// ---- Run 3 (F3c): the read cap at run time
+const capDbs = [];
+{
+  // The first statement of a /mcp call measures 46 rows: over the cap of 45.
+  const w = await world({}, { db: { rowsRead: (sql) => (sql === S.connectionFull ? 46 : 0) } });
+  capDbs.push(w.d);
+  ok(w.W.MCP_LIMITS.rowCaps.mcp[0] === 45, "(the read cap of /mcp is 45 rows)");
+  const r = await w.send({ body: PING, token: tok });
+  ok(isUnavailable(r), "a request whose rows read go over its read cap before its last statement answers UNAVAILABLE", { status: r.status, text: r.text });
+  ok(JSON.stringify(w.d.statements.filter((q) => Object.values(S).indexOf(q) !== -1 && q !== S.alertMark)) === JSON.stringify([S.connectionFull]), "it runs no further statement of the request", w.d.statements.map((q) => q.slice(0, 40)));
+  const sent = w.d.alerts();
+  ok(sent.length === 1 && /^Apex Claude connector: a request of business biz_1 was stopped at its row cap at UTC hour \d{4}-\d{2}-\d{2}T\d{2}\./.test(sent[0]), "and sends one row_cap alert", sent);
+  await w.send({ body: PING, token: tok });
+  ok(w.d.alerts().length === 1, "a second capped request in the same hour sends no second alert", w.d.alerts().length);
+  const at45 = await world({}, { db: { rowsRead: (sql) => (sql === S.connectionFull ? 45 : 0) } });
+  ok((await at45.send({ body: PING, token: tok })).status === 200 && at45.d.alerts().length === 0, "exactly 45 rows read is not over the cap: the call is answered");
+  // The wrapper itself.
+  const d = makeDb({ rowsRead: 30 });
+  capDbs.push(d);
+  plant(d);
+  const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
+  const capped = mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 10, readCap: 45 });
+  await capped.connectionRow(); await capped.connectionRow();
+  let message = "", business = "";
+  try { await capped.connectionRow(); } catch (e) { message = e.message; business = e.mcpRowCap; }
+  ok(message === "mcpData: row cap" && business === "biz_1" && d.statements.length === 2, "the wrapper throws its row cap error, with the business, before the statement is sent", [message, d.statements.length]);
+  const done = await capped.revokeConnection("aic_1", "test", "2026-12-07T15:00:00.000Z");
+  ok(done.changed === 1 && d.all("SELECT revoked_at FROM ai_connections WHERE id = 'aic_1'")[0].revoked_at !== null, "a revoke statement still runs over the cap");
+  const free = mod.mcpData({ DB: d.DB }, "biz_1", "", { statements: 10, readCap: null });
+  for (let i = 0; i < 5; i++) { await free.card(); }
+  ok(free.finish().rowsRead >= 150, "a read cap of null is no cap at all (Disconnect, an off only save, the hooks)");
+  let noCap = false;
+  try { mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 3, extra: 1 }); } catch (e) { noCap = true; }
+  ok(noCap, "the wrapper refuses to start when no read cap is passed: a cap is a number, or null said on purpose");
+  // Disconnect with the same fixture still revokes.
+  const w2 = makeWorld({ db: { rowsRead: 500 } });
+  capDbs.push(w2.d);
+  const A = plantBusiness(w2.d);
+  plant(w2.d, { gen: 1, noOwner: true });
+  const out = await w2.send({ origin: "https://apex-api.test", method: "DELETE", path: "/api/clients/biz_1/claude/connection", token: A.token });
+  ok(out.status === 200 && out.text === '{"ok":true}' && w2.d.all("SELECT revoked_at FROM ai_connections WHERE id = 'aic_1'")[0].revoked_at !== null && w2.d.alerts().length === 0, "Disconnect with every statement reading 500 rows still revokes, and sends no alert", [out.status, out.text]);
+}
+
+// ---- no write, ever, during any call of this file (the read cap cases above apart: an alert and a revoke write)
+const quiet = allDbs.filter((d) => capDbs.indexOf(d) === -1);
+ok(quiet.length >= 20 && quiet.every((d) => d.writes().length === 0), "none of the " + quiet.length + " other databases made in this file ran an INSERT, UPDATE or DELETE", quiet.filter((d) => d.writes().length).map((d) => d.writes()));
+ok(capDbs.every((d) => d.foreignWritesButAlerts().length === 0), "the read cap cases wrote only connector tables and the alert ticket");
 
 // ---- the source: where database code may be, and names that must not appear
 {

@@ -13,12 +13,19 @@
 //
 // The wrapper counts the statements of one request (a batch counts each one)
 // and sums the rows each one read and wrote, as D1 reports them. The caller
-// passes how many statements the route may run.
+// passes how many statements the route may run and how many rows the request
+// may have read before its next statement (the read cap).
 
 import { mcpGenerationOk } from "./credential.mjs";
 
 // Counted for a statement whose answer does not say how many rows it touched.
 const ROWS_WHEN_UNKNOWN = 50;
+// Counted for a statement that was refused by a key conflict (the log writer
+// tries the next seq): the database looked at the one key and wrote nothing.
+// A conflict is a known outcome, so it does not count as an unknown read and
+// the retry still fits under the read cap of its route.
+const ROWS_ON_CONFLICT = 2;
+const CONFLICT = /UNIQUE|PRIMARY KEY|constraint/i;
 
 // The guard every statement of the complete batch carries: the request of
 // this business, with this cookie and this ticket, allowed, unused, not expired.
@@ -53,6 +60,11 @@ export const MCP_STATEMENTS = Object.freeze({
     approverGoogle: "SELECT u.email, u.role, (SELECT 1 FROM login_legacy_cutover WHERE client_id = ? LIMIT 1) AS cutover FROM users u WHERE u.email = ? AND u.client_id = ? LIMIT 1",
     peopleOfLogin: "SELECT id, status FROM login_people WHERE client_id = ? AND username = ? LIMIT 50",
     peopleOfOwner: "SELECT id, status FROM login_people WHERE client_id = ? AND role = 'client' LIMIT 50",
+    // The one person a connection row names, by primary key: one row, whatever the size of the business.
+    personById: "SELECT id, username, role, status FROM login_people WHERE id = ? AND client_id = ? LIMIT 1",
+    // The ACTIVE people of a business, read once when its owner approves a
+    // connection. At most 16 index entries (MCP_LIMITS.activePeopleMost).
+    activePeople: "SELECT COUNT(*) AS n FROM (SELECT 1 FROM login_people WHERE client_id = ? AND status = 'active' LIMIT 16) LIMIT 1",
     // ---- a request to connect
     requestInsert: "INSERT OR IGNORE INTO ai_auth_requests (id, client_identity, redirect_uri, state, code_challenge, resource, scope, cookie_hash, client_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     requestRead: "SELECT id, client_id, created_at, expires_at, decided_at FROM ai_auth_requests WHERE id = ? AND client_id = ? LIMIT 1",
@@ -65,7 +77,7 @@ export const MCP_STATEMENTS = Object.freeze({
     completeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status = 'pending' AND status <> 'ended' AND client_id = ? AND id <> ? AND " + REQUEST_GUARD,
     completeUse: "UPDATE ai_auth_requests SET used_at = ? WHERE id = ? AND client_id = ? AND cookie_hash = ? AND ticket_hash = ? AND decision = 'allow' AND used_at IS NULL AND expires_at > ? RETURNING state",
     // ---- one connection with its assistant row, its business and the access switch
-    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
+    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, c.approver_person_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
     // ---- the code exchange: one batch, the connection update LAST
     exchangeActivate: "UPDATE ai_users SET status = 'active', updated_at = ? WHERE id = ? AND client_id = ? AND " + EXCHANGE_GUARD,
     exchangeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND " + EXCHANGE_GUARD,
@@ -86,8 +98,16 @@ export const MCP_STATEMENTS = Object.freeze({
     cardLog: "SELECT at, tool, result FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 20",
     // ---- the log: add only
     logLast: "SELECT seq FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 1",
-    logInsert: "INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES (?, ?, ?, ?, ?, ?)"
+    logInsert: "INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES (?, ?, ?, ?, ?, ?)",
+    // ---- the mark of an urgent alert: one row per kind. It changes a row only
+    // when the last alert of that kind is older than the time bound last.
+    // It binds no business: its bound is the primary key (one row).
+    alertMark: "INSERT INTO ai_alert_marks (kind, sent_at) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET sent_at = excluded.sent_at WHERE ai_alert_marks.sent_at < ? RETURNING kind"
 });
+
+// The statements that run whatever the request has read so far: ending a
+// connection and marking an alert are never stopped by the read cap.
+const NO_READ_CAP = Object.freeze([MCP_STATEMENTS.revokeOne, MCP_STATEMENTS.revokeAll, MCP_STATEMENTS.revokeByKey, MCP_STATEMENTS.revokeByPerson, MCP_STATEMENTS.revokeByKind, MCP_STATEMENTS.alertMark]);
 
 function rowsOf(meta, key) {
     const n = meta ? meta[key] : undefined;
@@ -100,25 +120,42 @@ function empty(value) {
 
 // env: the Worker's bindings.
 // who: the answer of mcpVerify (ok true), or, for the owner's routes and the
-//      revoke hooks, the business id of the verified session as text.
-// origin: the connector's public origin (not needed in the owner form).
-// limits: { statements, extra }: how many statements this request may run,
-//      and how many more a revoke may add. The caller takes them from MCP_LIMITS.
+//      revoke hooks, the business id of the verified session as text, or
+//      { alerts: true }: the form of the alert mark, which knows no business
+//      and whose only function is alertMark.
+// origin: the connector's public origin (not needed in the other forms).
+// limits: { statements, extra, readCap }: how many statements this request
+//      may run, how many more a revoke may add, and the read cap: once the
+//      request has read MORE rows than readCap, its next statement does not
+//      run. readCap null means no cap, said on purpose (Disconnect, a save
+//      that only turns areas off, the revoke hooks). The caller takes all
+//      three from MCP_LIMITS.
 export function mcpData(env, who, origin, limits) {
+    const alertForm = !!who && typeof who === "object" && who.alerts === true && Object.keys(who).length === 1;
     const ownerForm = typeof who === "string";
-    const credential = ownerForm ? null : who;
+    const credential = ownerForm || alertForm ? null : who;
     if (ownerForm) {
         if (!who) { throw new Error("mcpData: no business"); }
-    } else if (!credential || credential.ok !== true || typeof credential.businessId !== "string" || !credential.businessId ||
-        typeof credential.connectionId !== "string" || !credential.connectionId || typeof origin !== "string" || !origin) {
+    } else if (!alertForm && (!credential || credential.ok !== true || typeof credential.businessId !== "string" || !credential.businessId ||
+        typeof credential.connectionId !== "string" || !credential.connectionId || typeof origin !== "string" || !origin)) {
         throw new Error("mcpData: no verified credential");
     }
     if (!limits || typeof limits.statements !== "number" || !(limits.statements > 0)) { throw new Error("mcpData: no statement limit"); }
-    const businessId = ownerForm ? who : credential.businessId;
+    if (!("readCap" in limits) || (limits.readCap !== null && !(typeof limits.readCap === "number" && limits.readCap >= 0))) { throw new Error("mcpData: no read cap"); }
+    const businessId = alertForm ? "" : (ownerForm ? who : credential.businessId);
     const statementLimit = limits.statements;
     const extraLimit = typeof limits.extra === "number" && limits.extra > 0 ? limits.extra : 0;
+    const readCap = limits.readCap;
     const tally = { statements: 0, rowsRead: 0, rowsWritten: 0 };
     let logged = false;
+
+    // THE READ CAP at run time. The error carries the business, for the alert.
+    function underCap(sql) {
+        if (readCap === null || !(tally.rowsRead > readCap) || NO_READ_CAP.indexOf(sql) !== -1) { return; }
+        const e = new Error("mcpData: row cap");
+        e.mcpRowCap = businessId;
+        throw e;
+    }
 
     function count(answer) {
         const meta = answer && typeof answer === "object" ? answer.meta : undefined;
@@ -133,12 +170,13 @@ export function mcpData(env, who, origin, limits) {
     // the unknown number of rows added. extra: this statement is a revoke.
     async function run(sql, binds, extra) {
         if (tally.statements >= statementLimit + (extra === true ? extraLimit : 0)) { throw new Error("mcpData: statement limit"); }
+        underCap(sql);
         tally.statements++;
         let answer = null;
         try {
             answer = await env.DB.prepare(sql).bind(...binds).all();
         } catch (e) {
-            tally.rowsRead += ROWS_WHEN_UNKNOWN;
+            tally.rowsRead += CONFLICT.test(String((e && e.message) || "")) ? ROWS_ON_CONFLICT : ROWS_WHEN_UNKNOWN;
             throw e;
         }
         return count(answer);
@@ -150,6 +188,7 @@ export function mcpData(env, who, origin, limits) {
     // Several statements as one transaction. Each one counts as a statement.
     async function batch(items) {
         if (tally.statements + items.length > statementLimit) { throw new Error("mcpData: statement limit"); }
+        items.forEach(function (item) { underCap(item[0]); });
         tally.statements += items.length;
         let answers = null;
         try {
@@ -231,8 +270,13 @@ export function mcpData(env, who, origin, limits) {
 
     // The owner checks b to e for a connection row. Two statements. A failed
     // read throws. { ok: false } is a CONFIRMED refusal.
+    // When the row names the person who approved (approver_person_id), that
+    // ONE person is read by its id, never the people of the business: the row
+    // must exist for this business, must not be disabled, and must still be
+    // the approver's (the same username for a login, the owner role for a
+    // Google account). When it names nobody, the people rows are read.
     async function ownerOf(row) {
-        if (!("off_since" in row) || !("approver_kind" in row) || !("approver_key" in row)) { throw new Error("mcpData: owner column missing"); }
+        if (!("off_since" in row) || !("approver_kind" in row) || !("approver_key" in row) || !("approver_person_id" in row)) { throw new Error("mcpData: owner column missing"); }
         if (!empty(row.off_since)) { return { ok: false }; }
         const kind = row.approver_kind;
         const key = row.approver_key;
@@ -240,6 +284,15 @@ export function mcpData(env, who, origin, limits) {
         const who2 = kind === "login"
             ? await read(MCP_STATEMENTS.approverLogin, [key, businessId, key, businessId])
             : await read(MCP_STATEMENTS.approverGoogle, [businessId, key, businessId]);
+        if (!empty(row.approver_person_id)) {
+            if (typeof row.approver_person_id !== "string") { return { ok: false }; }
+            const named = await read(MCP_STATEMENTS.personById, [row.approver_person_id, businessId]);
+            if (named.length !== 1) { return { ok: false }; }
+            const p = named[0];
+            if (!("status" in p) || !("username" in p) || !("role" in p)) { throw new Error("mcpData: owner column missing"); }
+            if (p.status === "disabled" || (kind === "login" ? p.username !== key : p.role !== "client")) { return { ok: false }; }
+            return ownerVerdict(kind, [row], who2, []).ok ? { ok: true } : { ok: false };
+        }
         const people = kind === "login"
             ? await read(MCP_STATEMENTS.peopleOfLogin, [businessId, key])
             : await read(MCP_STATEMENTS.peopleOfOwner, [businessId]);
@@ -365,10 +418,27 @@ export function mcpData(env, who, origin, limits) {
                 await run(MCP_STATEMENTS.logInsert, [businessId, seq, new Date().toISOString(), tool, Array.isArray(argNames) ? JSON.stringify(argNames) : null, result]);
                 return true;
             } catch (e) {
-                if (attempt === 3 || !/UNIQUE|PRIMARY KEY|constraint/i.test(String((e && e.message) || ""))) { throw e; }
+                if (attempt === 3 || !CONFLICT.test(String((e && e.message) || ""))) { throw e; }
             }
         }
         return false;
+    }
+
+    // The active people of the business, 0 to 16. One statement. Throws when
+    // the answer is not that number.
+    async function activePeople() {
+        const rows = await read(MCP_STATEMENTS.activePeople, [businessId]);
+        const n = rows.length === 1 ? rows[0].n : null;
+        if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 16) { throw new Error("mcpData: no people count"); }
+        return n;
+    }
+
+    // THE MARK OF AN URGENT ALERT. One statement. true only when this call
+    // took the mark: the kind had no row, or its last alert is older than
+    // beforeIso. The table holds one row per kind and never grows.
+    async function alertMark(kind, nowIso, beforeIso) {
+        const done = await run(MCP_STATEMENTS.alertMark, [kind, nowIso, beforeIso]);
+        return done.rows.length === 1;
     }
 
     // The end of the call: writes the one allowed log line (the fixed word
@@ -381,10 +451,11 @@ export function mcpData(env, who, origin, limits) {
         return { statements: tally.statements, rowsRead: tally.rowsRead, rowsWritten: tally.rowsWritten };
     }
 
+    if (alertForm) { return { alertMark: alertMark, finish: finish }; }
     return {
         ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
         connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection,
-        revokeFor: revokeFor, controlsSave: controlsSave, card: card, logAppend: logAppend, finish: finish
+        revokeFor: revokeFor, controlsSave: controlsSave, card: card, activePeople: activePeople, logAppend: logAppend, finish: finish
     };
 }
 

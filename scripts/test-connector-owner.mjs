@@ -279,6 +279,30 @@ for (const [label, opts] of [["the object throws", { budget: { broken: true } }]
   ok(isUnavailable(await save(w, w.A.token, { leads: false })) && isUnavailable(await card(w, w.A.token)), "the switches and the card are UNAVAILABLE then, never a 5xx");
 }
 
+{
+  // Run 3 (F1) changed this rule: a missing COLUMN is a failure, never a quiet ok.
+  const w = world();
+  w.A = plantBusiness(w.d);
+  plant(w.d, { gen: 1, noOwner: true });
+  w.d.raw.exec("ALTER TABLE ai_connections DROP COLUMN exchanged_at");
+  let r = await disconnect(w, w.A.token);
+  ok(isUnavailable(r), "Disconnect on a database where ai_connections lacks exchanged_at answers 429 UNAVAILABLE, not ok", [r.status, r.text]);
+  ok(w.d.all("SELECT revoked_at FROM ai_connections WHERE id = 'aic_1'")[0].revoked_at === null, "(nothing was revoked there)");
+  const sent = w.d.alerts();
+  ok(sent.length === 1 && /^Apex Claude connector: a revoke failed for business biz_1 at UTC hour \d{4}-\d{2}-\d{2}T\d{2}\./.test(sent[0]), "one alert of kind revoke_failed is sent, with the business id", sent);
+  r = await disconnect(w, w.A.token);
+  ok(isUnavailable(r) && w.d.alerts().length === 1, "a second failing Disconnect in the same hour is UNAVAILABLE again and sends no second alert", w.d.alerts().length);
+  ok(w.d.foreignWritesButAlerts().length === 0 && w.d.foreignWrites().length === 1, "the only write outside the connector's tables is the one alert ticket", w.d.foreignWrites().length);
+  w.alertsExpected = 1;
+  // No connector table at all: still ok, and silent.
+  const none = world();
+  none.noConnectorTables = true;
+  none.A = plantBusiness(none.d);
+  none.d.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ai!_%' ESCAPE '!'").forEach((t) => none.d.raw.exec("DROP TABLE " + t.name));
+  r = await disconnect(none, none.A.token);
+  ok(isOk(r) && none.d.alerts().length === 0, "Disconnect on a database with no connector tables at all still answers { ok: true } and sends no alert", [r.status, r.text, none.d.alerts()]);
+}
+
 // ======================================================================
 // 6. The flag is off.
 // ======================================================================
@@ -306,8 +330,8 @@ for (const flag of ["0", undefined, "true"]) {
 // 7. Across every call of this file.
 // ======================================================================
 ok(seen.length > 150 && seen.every((r) => r.status >= 200 && r.status < 500 && !r.thrown && r.cookies.length === 0), "none of the " + seen.length + " answers is a 5xx, a throw or carries a cookie", [...new Set(seen.map((r) => r.status))]);
-ok(worlds.every((w) => w.d.foreignWrites().length === 0), "no INSERT, UPDATE or DELETE on a table that does not start with ai_");
-ok(worlds.every((w) => w.d.all("SELECT * FROM ai_action_log").every((x) => ["controls", "disconnect"].indexOf(x.tool) !== -1 && x.result === "ok" && x.record_ids === null && x.error_code === null &&
+ok(worlds.every((w) => w.d.foreignWritesButAlerts().length === 0 && w.d.alerts().length === (w.alertsExpected || 0)), "no INSERT, UPDATE or DELETE on a table that does not start with ai_ (the alert ticket of the one failing Disconnect apart), and no other world sent an alert");
+ok(worlds.filter((w) => !w.noConnectorTables).every((w) => w.d.all("SELECT * FROM ai_action_log").every((x) => ["controls", "disconnect"].indexOf(x.tool) !== -1 && x.result === "ok" && x.record_ids === null && x.error_code === null &&
   (x.arg_names === null || JSON.parse(x.arg_names).every((k) => AREAS.indexOf(k) !== -1)))), "no log row holds a value, a credential or anything but the fixed words and key names");
 ok(allLogs.every((l) => /^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)) && allLogs.every((l) => l.indexOf("apxai_") === -1 && l.indexOf(KEY) === -1), "every log line is a fixed word with an error name or the mcp_rows line", allLogs.filter((l) => !/^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)).slice(0, 4));
 ok(worlds.every((w) => w.outbound === 0), "no outbound request was made");

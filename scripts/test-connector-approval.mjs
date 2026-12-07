@@ -47,9 +47,10 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
   ok(rows.length === 1 && rows[0].id === flow.id && rows[0].client_id === "biz_1" && rows[0].client_identity === flow.blob.client_id && rows[0].redirect_uri === REDIRECT && rows[0].state === "state-1" &&
     rows[0].code_challenge === flow.blob.code_challenge && rows[0].resource === ORIGIN + "/mcp" && rows[0].scope === "read" && rows[0].cookie_hash === flow.blob.cookie_hash && rows[0].expires_at === flow.blob.exp && rows[0].decided_at === null,
     "one row: client_id is the session's business, client_identity is the app, expires_at is the blob's own exp", rows[0]);
-  // Run 3 (F4): the request count is mcpCountRequest, by the blob id.
-  ok(JSON.stringify(w.ns.calls.map((c) => c.name + " " + c.method + " " + c.args[0])) === JSON.stringify(["mcpb:biz_1 mcpCount mcp_owner:" + today(), "mcpb:biz_1 mcpCountRequest " + today(), "mcpg:" + today() + " mcpCount mcp_calls"]) && w.ns.calls[1].args[1] === flow.id,
-    "the counts: the owner count, the request count by the blob id, then the global count", w.ns.calls.map((c) => c.name + " " + c.method + " " + c.args[0]));
+  // Run 3 (F4): the request count is mcpCountRequest, by the blob id. Run 3 (G5): the rows of the request are added afterwards.
+  ok(JSON.stringify(w.ns.calls.map((c) => c.name + " " + c.method + " " + c.args[0])) === JSON.stringify(["mcpb:biz_1 mcpCount mcp_owner:" + today(), "mcpb:biz_1 mcpCountRequest " + today(), "mcpg:" + today() + " mcpCount mcp_calls",
+    "mcpb:biz_1 mcpAddRows " + today(), "mcpg:" + today() + " mcpAddRowsGlobal biz_1"]) && w.ns.calls[1].args[1] === flow.id,
+    "the counts: the owner count, the request count by the blob id, then the global count; then the rows are added", w.ns.calls.map((c) => c.name + " " + c.method + " " + c.args[0]));
   ok(w.logs.filter((l) => /^mcp_rows /.test(l)).length === 1, "one mcp_rows line", w.logs);
   const again = await create(w, flow, w.A.token);
   ok(again.status === 200 && requests(w).length === 1 && again.json.requested_at === r.json.requested_at, "the same blob twice writes one row", requests(w).length);
@@ -223,7 +224,9 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
   ok(v.ok === true && v.businessId === "biz_1" && v.connectionId === flow.id && v.generation === 0 && v.expiry === nowSeconds() + 600, "the ticket is kind t, for the business, with the request id, generation 0, 600 seconds", v);
   ok(row.decision === "allow" && row.decided_at === new Date(clock.now).toISOString() && row.approved_at === row.decided_at && row.ticket_hash === sha256(ticket) && row.approver_kind === "login" && row.approver_key === "owner1" && row.approver_role === "client" && row.approver_person_id === "",
     "the row holds the decision, the approver (login, the username, role client) and only the hash of the ticket", row);
-  ok(JSON.stringify(w.ns.calls.slice(callsBefore).map((c) => c.args[0])) === JSON.stringify(["mcp_owner:" + today(), "mcp_calls"]), "the decision takes the owner count and the global count, not the request count", w.ns.calls.slice(callsBefore).map((c) => c.args[0]));
+  // Run 3 (G4, G5): Allow also stores the count of active people, and the rows of the request are added.
+  ok(JSON.stringify(w.ns.calls.slice(callsBefore).map((c) => c.method + " " + c.args[0])) === JSON.stringify(["mcpCount mcp_owner:" + today(), "mcpCount mcp_calls", "mcpSetPeople 0", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]),
+    "the decision takes the owner count and the global count, not the request count; Allow stores the people count; then the rows are added", w.ns.calls.slice(callsBefore).map((c) => c.method + " " + c.args[0]));
   ok(connections(w).length === 0 && aiUsers(w).length === 0, "Allow creates no connection and no code: no connection row exists before complete succeeds");
   r = await decide(w, flow.id, true, w.A.token);
   ok(isExpired(r) && requests(w)[0].ticket_hash === sha256(ticket), "a decision sent twice changes one row: the second is refused and the ticket hash stays", r);
@@ -333,7 +336,8 @@ const complete = (w, path, cookie) => w.send({ method: "GET", path: path, cookie
   ok(users.length === 1 && users[0].id === a.flow.id && users[0].client_id === "biz_1" && users[0].status === "pending" && ["leads_on", "calendar_on", "projects_on", "estimates_on", "prices_on", "finances_on"].every((k) => users[0][k] === 0), "one ai_users row, pending, every switch 0", users[0]);
   ok(requests(w)[0].used_at === new Date(clock.now).toISOString(), "the request is marked used");
   const names = w.ns.calls.slice(callsBefore).map((x) => x.name + " " + x.method + " " + String(x.args[0]).split(":")[0]);
-  ok(JSON.stringify(names) === JSON.stringify(["mcpb:biz_1 mcpCount mcp_calls", "mcpg:" + today() + " mcpCount mcp_calls", "mcpb:biz_1 mcpUseOnce ticket"]) && w.ns.calls[callsBefore].args[2] === undefined, "complete: the business count without a generation, the global count, then the ticket is used once", names);
+  // Run 3 (G5): the business count is mcpCall (day, minute, generation, time), and the rows are added afterwards.
+  ok(JSON.stringify(names) === JSON.stringify(["mcpb:biz_1 mcpCall " + today(), "mcpg:" + today() + " mcpCount mcp_calls", "mcpb:biz_1 mcpUseOnce ticket", "mcpb:biz_1 mcpAddRows " + today(), "mcpg:" + today() + " mcpAddRowsGlobal biz_1"]) && w.ns.calls[callsBefore].args[2] === undefined, "complete: the business count without a generation, the global count, then the ticket is used once; then the rows are added", names);
   ok(w.d.batches.length === 1 && w.d.batches[0] === 5, "the database work of complete is ONE batch of five statements", w.d.batches);
   ok(w.ns.gen("mcpb:biz_1") === null, "complete does not touch the generation of the business object");
   ok(w.ns.stateRows("mcpb:biz_1").every((x) => x.name.indexOf("apxai_") === -1 && String(x.v).indexOf("apxai_") === -1), "the object holds the hash of the ticket, never the ticket");

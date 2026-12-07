@@ -75,7 +75,8 @@ const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
   ok(JSON.stringify(r.json.switches) === JSON.stringify({ leads: false, calendar: false, projects: false, estimates: false, prices: false, finances: false }) && Array.isArray(r.json.log) && r.json.log.length === 0, "the card shows the six switches off and an empty log", r.json.switches);
   ok(JSON.stringify(Object.keys(r.json)) === JSON.stringify(["enabled", "address", "connected", "connected_at", "approver_name", "last_used_at", "switches", "log"]), "the card has exactly its named fields", Object.keys(r.json));
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
-  ok(JSON.stringify(names) === JSON.stringify(["mcpCount mcp_owner", "mcpCount mcp_calls"]) && ours(w, st).length <= 3 && ours(w, st).every((q) => /^SELECT/.test(q)), "the card takes the owner count and the global count, then at most three SELECT statements", [names, ours(w, st).length]);
+  // Run 3 (G5): the rows of a counted request are added afterwards.
+  ok(JSON.stringify(names) === JSON.stringify(["mcpCount mcp_owner", "mcpCount mcp_calls", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]) && ours(w, st).length <= 3 && ours(w, st).every((q) => /^SELECT/.test(q)), "the card takes the owner count and the global count, then at most three SELECT statements; then its rows are added", [names, ours(w, st).length]);
   r = await save(w, w.A.token, { leads: true });
   ok(isOk(r) && switches(w, c.id) === "100000", "the owner saves a switch", [r.text, switches(w, c.id)]);
   r = await disconnect(w, w.A.token);
@@ -171,7 +172,7 @@ const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
   ok(ran.filter((q) => q === S.controlsOff).length === 1 && ran.filter((q) => q === S.controlsOn).length === 1 && ran.filter((q) => /^UPDATE/.test(q)).length === 2, "all the offs are ONE statement and all the ons are ONE statement", ran.map((q) => q.slice(0, 30)));
   ok(ran.indexOf(S.controlsOff) < ran.indexOf(S.controlsOn), "the offs run before the ons");
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
-  ok(JSON.stringify(names) === JSON.stringify(["mcpCount mcp_owner", "mcpCount mcp_calls"]), "a save with any on takes the owner count and the global count", names);
+  ok(JSON.stringify(names) === JSON.stringify(["mcpCount mcp_owner", "mcpCount mcp_calls", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]), "a save with any on takes the owner count and the global count; then its rows are added (run 3, G5)", names);
   ok(logRows(w).length === logs + 1, "the changing save appended exactly one log row", logRows(w).length - logs);
   const last = logRows(w).slice(-1)[0];
   ok(last.tool === "controls" && last.result === "ok" && last.arg_names === JSON.stringify(["leads", "calendar", "estimates", "prices"]) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(last.at) && last.record_ids === null,
@@ -330,7 +331,10 @@ for (const flag of ["0", undefined, "true"]) {
 // 7. Across every call of this file.
 // ======================================================================
 ok(seen.length > 150 && seen.every((r) => r.status >= 200 && r.status < 500 && !r.thrown && r.cookies.length === 0), "none of the " + seen.length + " answers is a 5xx, a throw or carries a cookie", [...new Set(seen.map((r) => r.status))]);
-ok(worlds.every((w) => w.d.foreignWritesButAlerts().length === 0 && w.d.alerts().length === (w.alertsExpected || 0)), "no INSERT, UPDATE or DELETE on a table that does not start with ai_ (the alert ticket of the one failing Disconnect apart), and no other world sent an alert");
+// Run 3 (H3) changed this rule: a failed counter on a save with ons also sends one counter_down alert.
+const counterDown = /^Apex Claude connector: a counter object failed at UTC hour \d{4}-\d{2}-\d{2}T\d{2}\. Connector requests may be answered unavailable until it works again\.$/;
+ok(worlds.every((w) => w.d.foreignWritesButAlerts().length === 0 && w.d.alerts().filter((t) => !counterDown.test(t)).length === (w.alertsExpected || 0) && w.d.alerts().filter((t) => counterDown.test(t)).length <= 1),
+  "no INSERT, UPDATE or DELETE on a table that does not start with ai_ (the ticket of an urgent alert apart): one revoke_failed alert in the one failing Disconnect, at most one counter_down alert where the counter failed, and no other alert", worlds.map((w) => w.d.alerts()).filter((a) => a.length));
 ok(worlds.filter((w) => !w.noConnectorTables).every((w) => w.d.all("SELECT * FROM ai_action_log").every((x) => ["controls", "disconnect"].indexOf(x.tool) !== -1 && x.result === "ok" && x.record_ids === null && x.error_code === null &&
   (x.arg_names === null || JSON.parse(x.arg_names).every((k) => AREAS.indexOf(k) !== -1)))), "no log row holds a value, a credential or anything but the fixed words and key names");
 ok(allLogs.every((l) => /^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)) && allLogs.every((l) => l.indexOf("apxai_") === -1 && l.indexOf(KEY) === -1), "every log line is a fixed word with an error name or the mcp_rows line", allLogs.filter((l) => !/^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)).slice(0, 4));

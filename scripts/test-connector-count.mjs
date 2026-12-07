@@ -9,10 +9,11 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { varSrc } from "./fixtures/d1-shim.mjs";
-import { ORIGIN, clock, today, credential, makeWorld, makeNamespace, makeDb, plant, connectorBlock, mcpFile, stripComments, workerSrc, makeChecker } from "./fixtures/connector-world.mjs";
+import { mod, ORIGIN, clock, today, credential, makeWorld, makeNamespace, makeDb, plant, connectorBlock, mcpFile, stripComments, workerSrc, makeChecker } from "./fixtures/connector-world.mjs";
 
 const T = makeChecker();
 const ok = T.ok;
+const S = mod.MCP_STATEMENTS;
 const CHALLENGE = 'Bearer resource_metadata="' + ORIGIN + '/.well-known/oauth-protected-resource/mcp"';
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
 const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy"}' && r.headers.get("Retry-After") === "600" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
@@ -29,6 +30,9 @@ async function world(o) {
   await w.ns.direct(BIZ("biz_2")).mcpSetGen(0);
   return w;
 }
+const minuteNow = () => new Date(clock.now).toISOString().slice(0, 16);
+// The connector statements only (an urgent alert writes its ticket through the app's own path).
+const connectorStatements = (w) => w.d.statements.filter((q) => !/support_tickets|push_subscriptions|device_tokens|FROM users|FROM login_people WHERE role/.test(q) || /ai_/.test(q));
 const tok1 = await credential();
 const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
 
@@ -37,10 +41,13 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const w = await world();
   const r = await w.send({ body: PING, token: tok1 });
   ok(r.status === 200, "a good credential of the stored generation passes the count", r);
-  ok(w.ns.calls.length === 2 && w.ns.calls[0].name === BIZ("biz_1") && w.ns.calls[1].name === GLOBAL(), "the per business object is asked first, then the global object", w.ns.calls.map((c) => c.name));
-  ok(w.ns.calls.every((c) => c.method === "mcpCount"), "both calls are mcpCount, never check");
-  ok(JSON.stringify(w.ns.calls[0].args) === JSON.stringify(["mcp_calls:" + today(), 300, 0]), "the business count is kind mcp_calls:day, limit 300, with the generation of the credential", w.ns.calls[0].args);
-  ok(w.ns.calls[1].args[0] === "mcp_calls" && w.ns.calls[1].args[1] === 1500 && w.ns.calls[1].args[2] === undefined, "the global count is kind mcp_calls, limit 1500, with no generation", w.ns.calls[1].args);
+  // Run 3 (G5) changed these rules: the business count is mcpCall (the limits
+  // live in the object), the global count is only the breaker at callsPerDay
+  // (100,000, was 1,500), and the rows of the request are added afterwards.
+  ok(w.ns.calls.length === 4 && w.ns.calls[0].name === BIZ("biz_1") && w.ns.calls[1].name === GLOBAL() && w.ns.calls[2].name === BIZ("biz_1") && w.ns.calls[3].name === GLOBAL(), "the per business object is asked first, then the global object; the rows are added to both afterwards", w.ns.calls.map((c) => c.name));
+  ok(w.ns.calls.map((c) => c.method).join() === "mcpCall,mcpCount,mcpAddRows,mcpAddRowsGlobal", "the calls are mcpCall, mcpCount, mcpAddRows and mcpAddRowsGlobal, never check", w.ns.calls.map((c) => c.method));
+  ok(JSON.stringify(w.ns.calls[0].args) === JSON.stringify([today(), minuteNow(), 0, clock.now]), "the business count is mcpCall with the day, the minute, the generation of the credential and the time", w.ns.calls[0].args);
+  ok(w.ns.calls[1].args[0] === "mcp_calls" && w.ns.calls[1].args[1] === 100000 && w.ns.calls[1].args[2] === undefined, "the global count is kind mcp_calls, limit 100000 (the breaker), with no generation", w.ns.calls[1].args);
   ok(countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 1 && countOf(w, GLOBAL(), "mcp_calls") === 1, "each object counted one call");
   ok(w.ns.state(BIZ("biz_1")).alarm === null, "the business object sets no delete alarm");
   ok(w.ns.state(GLOBAL()).alarm === clock.now + 2 * 86400000, "the global object of the day sets the two day delete alarm");
@@ -53,7 +60,7 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   let early = 0, touched = 0;
   const d = makeDb({ before: function () {
     touched++;
-    const counted = ns.calls.filter((c) => c.method === "mcpCount").map((c) => c.name);
+    const counted = ns.calls.filter((c) => c.method === "mcpCount" || c.method === "mcpCall").map((c) => c.name);
     if (!(counted.length === 2 && counted[0] === BIZ("biz_1") && counted[1] === GLOBAL())) { early++; throw new Error("the database was touched before both counts were recorded"); }
   } });
   const w = makeWorld({ d: d, ns: ns });
@@ -163,7 +170,7 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const saved = clock.now;
   clock.now = Date.parse("2026-12-07T23:55:00Z");
   const w = await world();
-  setRow(w, BIZ("biz_1"), "mcp_calls:" + today(), 300);
+  setRow(w, BIZ("biz_1"), "mcp_calls:" + today(), 250);
   const t = await credential();
   let r = await w.send({ body: PING, token: t });
   ok(isBusy(r), "a business at its limit at 23:55 UTC answers BUSY", r);
@@ -250,7 +257,8 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const r = await w.send({ body: PING, token: tokDay2 });
   ok(r.status === 200, "the next UTC day the business is counted again from 0 (the pause of yesterday does not hold)", r);
   const kinds = w.ns.rows(BIZ("biz_1")).map((x) => x.kind);
-  ok(JSON.stringify(kinds) === JSON.stringify(["mcp_calls:" + today(), "mcp_gen"]), "the business object dropped the rows of the older day and kept the generation", kinds);
+  // Run 3 (G5): the day also has its minute count and its rows read and written.
+  ok(JSON.stringify(kinds) === JSON.stringify(["mcp_calls:" + today(), "mcp_gen", "mcp_min:" + minuteNow(), "mcp_rows_read:" + today(), "mcp_rows_written:" + today()]), "the business object dropped the rows of the older day and kept the generation", kinds);
   ok(w.ns.state(BIZ("biz_1")).alarm === null, "and still has no delete alarm");
   clock.now -= 86400000;
 }
@@ -258,14 +266,18 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
 // ---- a business at its limit
 {
   const w = await world();
-  setRow(w, BIZ("biz_1"), "mcp_calls:" + today(), 299);
+  // Run 3 (G3) changed this rule: a business with no stored people count may make 250 calls a day (was 300).
+  setRow(w, BIZ("biz_1"), "mcp_calls:" + today(), 249);
   let r = await w.send({ body: PING, token: tok1 });
-  ok(r.status === 200 && countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 300, "the 300th call of a business passes");
+  ok(r.status === 200 && countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 250, "the 250th call of a business passes");
   const globalBefore = countOf(w, GLOBAL(), "mcp_calls");
+  const globalAsked = w.ns.calls.filter((c) => c.name === GLOBAL()).length;
+  const statementsBefore = connectorStatements(w).length;
   r = await w.send({ body: PING, token: tok1 });
-  ok(isBusy(r), "the 301st call of a business answers BUSY", r);
-  ok(countOf(w, GLOBAL(), "mcp_calls") === globalBefore && w.ns.calls.filter((c) => c.name === GLOBAL()).length === 1, "a business at 300 leaves the global counter unchanged and unasked");
-  ok(w.d.statements.length === 0 || w.d.statements.every((s) => !/INSERT|UPDATE|DELETE/i.test(s)), "a refused count writes nothing to the database");
+  ok(isBusy(r), "the 251st call of a business answers BUSY", r);
+  ok(countOf(w, GLOBAL(), "mcp_calls") === globalBefore && w.ns.calls.filter((c) => c.name === GLOBAL()).length === globalAsked, "a business at 250 leaves the global counter unchanged and unasked");
+  // Run 3 (H1): the first refusal of a day sends the business alert, through the app's alert path.
+  ok(connectorStatements(w).length === statementsBefore && w.d.alerts().length === 1, "a refused count runs no connector statement; it sends the one business alert", w.d.alerts());
   const callsBefore = w.ns.calls.length;
   r = await w.send({ body: PING, token: tok1 });
   ok(isBusy(r) && w.ns.calls.length === callsBefore, "the next refusal is answered from memory with no further Durable Object call");
@@ -273,10 +285,10 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   ok(r.status === 200, "a second business still works", r);
   clock.now += 10 * 60000 - 1000;
   r = await w.send({ body: PING, token: await credential() });
-  ok(isBusy(r) && w.ns.calls.length === callsBefore + 2, "just under 10 minutes later the refusal still comes from memory");
+  ok(isBusy(r) && w.ns.calls.length === callsBefore + 4, "just under 10 minutes later the refusal still comes from memory (the 4 calls between are the second business's)");
   clock.now += 2000;
   r = await w.send({ body: PING, token: await credential() });
-  ok(isBusy(r) && w.ns.calls.length === callsBefore + 3 && w.ns.calls[w.ns.calls.length - 1].name === BIZ("biz_1"), "after 10 minutes the object is asked again (and still refuses)");
+  ok(isBusy(r) && w.ns.calls.length === callsBefore + 5 && w.ns.calls[w.ns.calls.length - 1].name === BIZ("biz_1") && w.d.alerts().length === 1, "after 10 minutes the object is asked again (and still refuses, with no second alert)");
   clock.now -= 10 * 60000 + 1000;
 }
 
@@ -284,11 +296,12 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
 {
   const w = await world();
   await w.send({ body: PING, token: tok1 });
-  setRow(w, GLOBAL(), "mcp_calls", 1499);
+  // Run 3 (G2) changed this number: callsPerDay is 100,000 (was 1,500) and is only the emergency breaker.
+  setRow(w, GLOBAL(), "mcp_calls", 99999);
   let r = await w.send({ body: PING, token: tok1 });
-  ok(r.status === 200 && countOf(w, GLOBAL(), "mcp_calls") === 1500, "the 1,500th call across businesses passes");
+  ok(r.status === 200 && countOf(w, GLOBAL(), "mcp_calls") === 100000, "the 100,000th call across businesses passes");
   r = await w.send({ body: PING, token: tok2 });
-  ok(isBusy(r) && countOf(w, GLOBAL(), "mcp_calls") === 1500, "the 1,501st call across businesses answers BUSY", r);
+  ok(isBusy(r) && countOf(w, GLOBAL(), "mcp_calls") === 100000, "the 100,001st call across businesses answers BUSY", r);
   const callsBefore = w.ns.calls.length;
   r = await w.send({ body: PING, token: tok1 });
   ok(isBusy(r) && w.ns.calls.length === callsBefore, "while the global refusal is remembered no Durable Object is called at all");
@@ -317,11 +330,12 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const w = await world({ env: { CLAUDE_BUDGET: undefined } });
   const r = await w.send({ body: PING, token: tok1 });
   ok(isUnavailable(r), "a missing CLAUDE_BUDGET binding answers UNAVAILABLE", r);
-  ok(w.d.statements.length === 0, "and runs zero statements");
+  // Run 3 (H3) changed this rule: a counter that is down is not silent. The one alert goes through the app's alert path.
+  ok(w.d.statements.every((q) => Object.values(S).indexOf(q) === -1 || q === S.alertMark) && w.d.alerts().length === 1 && /^Apex Claude connector: a counter object failed at UTC hour /.test(w.d.alerts()[0]), "and runs no connector statement but the mark of its one counter_down alert", w.d.alerts());
   const w2 = makeWorld({ budget: { broken: true } });
   plant(w2.d);
   const r2 = await w2.send({ body: PING, token: tok1 });
-  ok(isUnavailable(r2) && w2.d.statements.length === 0, "a throwing counter object answers UNAVAILABLE with zero statements", r2);
+  ok(isUnavailable(r2) && w2.d.statements.every((q) => Object.values(S).indexOf(q) === -1 || q === S.alertMark), "a throwing counter object answers UNAVAILABLE with no connector statement but the alert mark", r2);
   const again = await w2.send({ body: PING, token: tok1 });
   ok(isUnavailable(again) && w2.ns.calls.length === 2, "a failed counter is not remembered: the object is asked again");
 }
@@ -354,17 +368,20 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   ok(/\nfunction mcpBudget\(env, name, method, args\) \{/.test(workerSrc), "mcpBudget(env, name, method, args) exists");
   const limitsSrc = varSrc("MCP_LIMITS");
   const L = new Function(limitsSrc + "\nreturn MCP_LIMITS;")();
-  ok(L.callsPerDay === 1500 && L.callsPerBusinessPerDay === 300 && L.rowsPerCall === 200 && L.refusedMemoryMs === 600000 && L.bodyBytes === 65536, "MCP_LIMITS still holds 1,500 calls a day, 300 per business, 200 rows per call, 10 minutes of memory and the 64 KB body limit", L);
+  // Run 3 (G2) changed these numbers: 100,000 calls a day as the breaker (was 1,500), and callsPerBusinessPerDay (300) is gone: 250 plus 50 per extra active person, at most 1,000.
+  ok(L.callsPerDay === 100000 && L.callsPerBusinessPerDay === undefined && L.callsBasePerBusinessPerDay === 250 && L.callsPerExtraActivePerson === 50 && L.callsCeilingPerBusinessPerDay === 1000 &&
+    L.rowsPerCall === 200 && L.refusedMemoryMs === 600000 && L.bodyBytes === 65536, "MCP_LIMITS holds 100,000 calls a day (the breaker), 250 to 1,000 per business, 200 rows per call, 10 minutes of memory and the 64 KB body limit", L);
   ok(L.accessSeconds === 600 && L.refreshSeconds === 30 * 86400 && L.codeSeconds === 90 && L.ticketSeconds === 600 && L.requestSeconds === 600 && L.justRotatedSeconds === 60 &&
     L.ownerCallsPerBusinessPerDay === 200 && L.requestsPerBusinessPerDay === 5 && L.freshSignInSeconds === 900 && L.tokenBodyBytes === 8192,
     "run 2 added: access 600 s, refresh 30 days, code 90 s, ticket and request 600 s, the 60 s window, 200 owner requests, 900 s fresh sign in, the 8 KB token body; run 3 (F4): 5 request creations a day", L);
-  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [30, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], alertMark: [2, 2] }),
-    "the row caps per request (read, written) are the ones of the design (run 3 added alertMark)", L.rowCaps);
-  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, refresh: 3, revokeExtra: 1, card: 3, other: 10, alert: 1 }), "the statement limits per route are 3 for /mcp and refresh (plus 1 for a revoke), 3 for the card, 10 for the others and (run 3) 1 for an alert mark", L.statements);
+  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [120, 50], alertMark: [2, 2] }),
+    "the row caps per request (read, written) are the ones of the design (run 3, G2: toolCall, purge and alertMark added, decision 50 read)", L.rowCaps);
+  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, toolCall: 8, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 }), "the statement limits per route are 3 for /mcp and refresh (plus 1 for a revoke), 3 for the card, 10 for the others and (run 3, G2) 8 for a tool call, 30 for the purge and 1 for an alert mark", L.statements);
   // What mcpCountCall passes as an object name and as a kind.
   const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("async function mcpCountOwner("));
   const passed = (countSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
-  ok(JSON.stringify(passed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_calls:"', '"mcp_calls"']), "the object names are mcpb: and mcpg: and the kinds are mcp_calls: and mcp_calls", passed);
+  // Run 3 (G5) changed this rule: the business count is mcpCall, which names its own kinds inside the object.
+  ok(JSON.stringify(passed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_calls"']) && /"mcpCall", \[day, minute, gen, now\]/.test(countSrc), "the object names are mcpb: and mcpg:, the business count is mcpCall and the global kind is mcp_calls", passed);
   // The same for the count of an owner's route (run 2).
   const ownerSrc = block.slice(block.indexOf("async function mcpCountOwner("), block.indexOf("async function mcpNet("));
   const ownerPassed = (ownerSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));

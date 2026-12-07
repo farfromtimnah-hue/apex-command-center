@@ -124,7 +124,8 @@ const H1 = sha("one"), H2 = sha("two"), H3 = sha("three");
 {
   // The source of the four methods: atomic (no await), and no call of check(kind).
   const a = workerSrc.indexOf("    async mcpBumpGen() {");
-  const b = workerSrc.indexOf("\n}\n", a);
+  // Run 3 added more methods after these four: the slice ends where they start.
+  const b = workerSrc.indexOf("    mcpFirstRefusal(name, day) {", a);
   const src = stripComments(workerSrc.slice(a, b));
   ok(a > 0 && ["async mcpBumpGen()", "async mcpUseOnce(name, ttlSeconds, now)", "async mcpStartFamily(gen, refreshHash, now)", "async mcpRotate(gen, presentedHash, newHash, now)"].every((n) => src.indexOf(n) !== -1), "the class holds mcpBumpGen, mcpUseOnce, mcpStartFamily and mcpRotate");
   ok(!/\bawait\b/.test(src), "none of the four methods awaits between its read and its write (each is atomic)");
@@ -208,7 +209,8 @@ await named("code_exchange_ok", async (say) => {
   say(row.exchanged_at === new Date(clock.now).toISOString() && row.token_gen === 1 && row.revoked_at === null && aiUser(w, c.connectionId).status === "active", "the connection is exchanged with generation 1 and its assistant row is active", row);
   say(w.ns.gen("mcpb:biz_1") === 1 && w.ns.stateRows("mcpb:biz_1").some((x) => x.name === "mcp_refresh" && x.v === sha256(r.json.refresh_token)), "the object holds generation 1 and the hash of the refresh token");
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
-  say(JSON.stringify(names) === JSON.stringify(["mcpCount mcp_calls", "mcpCount mcp_calls", "mcpUseOnce code", "mcpStartFamily 1"]) && w.ns.calls[calls].args[2] === undefined, "object calls in order: the business count without a generation, the global count, the single use, the family", names);
+  // Run 3 (G5): the business count is mcpCall, and the rows are added afterwards.
+  say(JSON.stringify(names) === JSON.stringify(["mcpCall " + today(), "mcpCount mcp_calls", "mcpUseOnce code", "mcpStartFamily 1", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]) && w.ns.calls[calls].args[2] === undefined, "object calls in order: the business count without a generation, the global count, the single use, the family; then the rows are added", names);
   say((await mcp(w, r.json.access_token)).status === 200, "the access token works on /mcp");
   say(["leads_on", "calendar_on", "projects_on", "estimates_on", "prices_on", "finances_on"].every((k) => aiUser(w, c.connectionId)[k] === 0), "every switch of the new connection is 0");
   const g = world();
@@ -372,7 +374,8 @@ await named("refresh_rotates", async (say) => {
   const rows = Object.fromEntries(w.ns.stateRows("mcpb:biz_1").map((x) => [x.name, x.v]));
   say(rows.mcp_refresh === sha256(r.json.refresh_token) && rows.mcp_refresh_prev === sha256(tokens.refresh_token), "the object holds the hash of the new token as current and of the old one as previous");
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
-  say(JSON.stringify(names) === JSON.stringify(["mcpCount mcp_calls", "mcpCount mcp_calls", "mcpRotate 1"]) && w.ns.calls[calls].args[2] === 1, "object calls: the business count WITH the generation, the global count, the rotation", names);
+  // Run 3 (G5): the business count is mcpCall, and the rows are added afterwards.
+  say(JSON.stringify(names) === JSON.stringify(["mcpCall " + today(), "mcpCount mcp_calls", "mcpRotate 1", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]) && w.ns.calls[calls].args[2] === 1, "object calls: the business count WITH the generation, the global count, the rotation; then the rows are added", names);
   say((await mcp(w, r.json.access_token)).status === 200 && (await mcp(w, tokens.access_token)).status === 200, "the new access token works, and the old one until it expires");
   const next = await refresh(w, r.json.refresh_token);
   say(next.status === 200, "the new refresh token rotates again", next.status);
@@ -577,7 +580,11 @@ await named("generation_is_raised_d1_first_then_the_object", async (say) => {
     }
   }
   ok(values > 2000 && found.length === 0, "the object and D1 hold only hashes: a scan of " + values + " stored values finds no apxai_", found.slice(0, 5));
-  ok(worlds.every((w) => w.d.foreignWrites().length === 0), "no INSERT, UPDATE or DELETE on a table that does not start with ai_");
+  // Run 3 (H1, H3) changed this rule: a failed counter and the first refusal of
+  // a paused business each send one urgent alert, through the app's alert
+  // path (one support_tickets insert). Nothing else writes outside ai_ tables.
+  const fixedAlert = /^Apex Claude connector: (a counter object failed at UTC hour \d{4}-\d{2}-\d{2}T\d{2}\. Connector requests may be answered unavailable until it works again\.|business biz_[12] reached its daily pause \(more than 200 rows read in one call\) limit for \d{4}-\d{2}-\d{2}\. Only this business is refused until the limit resets\.)$/;
+  ok(worlds.every((w) => w.d.foreignWritesButAlerts().length === 0 && w.d.alerts().length <= 1 && w.d.alerts().every((t) => fixedAlert.test(t))), "no INSERT, UPDATE or DELETE on a table that does not start with ai_, the one ticket of a fixed urgent alert apart", worlds.map((w) => w.d.alerts()).filter((a) => a.length));
 }
 ok(seen.length > 60 && seen.every((r) => r.status >= 200 && r.status < 500 && !r.thrown && r.status !== 302 && r.cookies.length === 0), "none of the " + seen.length + " token answers is 5xx, a redirect or carries a cookie", [...new Set(seen.map((r) => r.status))]);
 ok(seen.every((r) => [200, 400, 413, 429].indexOf(r.status) !== -1 && r.headers.get("Cache-Control") === "no-store"), "every token answer is 200, 400, 413 or 429 and no-store", [...new Set(seen.map((r) => r.status))]);

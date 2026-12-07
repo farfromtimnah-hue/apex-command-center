@@ -175,11 +175,14 @@ export class ClaudeBudget extends DurableObject {
         }
         var rows = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", kind).toArray();
         var n = rows.length ? rows[0].n : 0;
-        if (n >= limit) { return { ok: false, why: "limit" }; }
+        if (n >= limit) {
+            // Run 3: the owner count says whether this is its first refusal of the day.
+            if (perBusiness && kind.indexOf("mcp_owner:") === 0) { return { ok: false, why: "limit", limit: "owner", alert: this.mcpFirstRefusal("owner", day) }; }
+            return { ok: false, why: "limit" };
+        }
         this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", kind);
         if (perBusiness) {
-            this.sql.exec("DELETE FROM mcp_counts WHERE (substr(kind, 1, 10) = 'mcp_calls:' AND kind < ?) OR (substr(kind, 1, 11) = 'mcp_paused:' AND kind < ?) OR (substr(kind, 1, 10) = 'mcp_owner:' AND kind < ?) OR (substr(kind, 1, 13) = 'mcp_requests:' AND kind < ?)",
-                "mcp_calls:" + day, "mcp_paused:" + day, "mcp_owner:" + day, "mcp_requests:" + day);
+            this.mcpSweep(day, null);
         } else if ((await this.ctx.storage.getAlarm()) === null) {
             await this.ctx.storage.setAlarm(Date.now() + 2 * 86400000);
         }
@@ -221,7 +224,7 @@ export class ClaudeBudget extends DurableObject {
             typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
         this.sql.exec("DELETE FROM mcp_state WHERE substr(name, 1, 8) = 'mcp_use:' AND at <= ?", now);
         if (this.sql.exec("SELECT at FROM mcp_state WHERE name = ?", "mcp_use:" + name).toArray().length) { return { ok: false, why: "used" }; }
-        this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, '', ?)", "mcp_use:" + name, now + ttlSeconds * 1000);
+        this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, '', ?)", "mcp_use:" + name, now + ttlSeconds * MCP_MS_PER_SECOND);
         return { ok: true };
     }
     // Raises mcp_gen to gen as mcpSetGen does. When the stored generation then
@@ -263,7 +266,7 @@ export class ClaudeBudget extends DurableObject {
             return { ok: true };
         }
         var previous = this.sql.exec("SELECT v, at FROM mcp_state WHERE name = 'mcp_refresh_prev'").toArray();
-        if (previous.length && previous[0].v === presentedHash && now - previous[0].at < MCP_LIMITS.justRotatedSeconds * 1000) { return { ok: false, why: "just_rotated" }; }
+        if (previous.length && previous[0].v === presentedHash && now - previous[0].at < MCP_LIMITS.justRotatedSeconds * MCP_MS_PER_SECOND) { return { ok: false, why: "just_rotated" }; }
         return { ok: false, why: "old" };
     }
     // ---- Run 3. true only the FIRST time this limit (or the pause) refuses
@@ -290,10 +293,129 @@ export class ClaudeBudget extends DurableObject {
         var rows = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", kind).toArray();
         if ((rows.length ? rows[0].n : 0) >= limit) { return { ok: false, why: "limit", limit: "requests", alert: this.mcpFirstRefusal("requests", day) }; }
         this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", kind);
-        this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, '', ?) ON CONFLICT(name) DO UPDATE SET at = excluded.at", "mcp_req_seen:" + blobId, now + ttlSeconds * 1000);
+        this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, '', ?) ON CONFLICT(name) DO UPDATE SET at = excluded.at", "mcp_req_seen:" + blobId, now + ttlSeconds * MCP_MS_PER_SECOND);
         this.sql.exec("DELETE FROM mcp_state WHERE substr(name, 1, 13) = 'mcp_req_seen:' AND at <= ?", now);
         this.sql.exec("DELETE FROM mcp_counts WHERE substr(kind, 1, 13) = 'mcp_requests:' AND kind < ?", kind);
         return { ok: true };
+    }
+    // Removes the rows of a business object that belong to an older UTC day
+    // (every kind that ends with a day, except the next people count) and,
+    // when a minute is given, the call counts of every other minute.
+    mcpSweep(day, minute) {
+        this.sql.exec("DELETE FROM mcp_counts WHERE kind GLOB '*:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND substr(kind, 1, 15) <> 'mcp_people_next' AND substr(kind, -10) < ?", day);
+        if (minute) { this.sql.exec("DELETE FROM mcp_counts WHERE substr(kind, 1, 8) = 'mcp_min:' AND kind <> ?", "mcp_min:" + minute); }
+    }
+    // A next people count that was read on an EARLIER UTC day becomes the
+    // active count. One read on this day waits for the next day.
+    mcpPromotePeople(day) {
+        var next = this.sql.exec("SELECT kind, n FROM mcp_counts WHERE substr(kind, 1, 15) = 'mcp_people_next' AND substr(kind, -10) < ? ORDER BY kind DESC LIMIT 1", day).toArray();
+        if (!next.length) { return; }
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_people', ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", next[0].n);
+        this.sql.exec("DELETE FROM mcp_counts WHERE substr(kind, 1, 15) = 'mcp_people_next' AND substr(kind, -10) < ?", day);
+    }
+    // The calls this business may make in one UTC day: the base, plus a step
+    // for every active person after the first, never over the ceiling. With no
+    // stored count the business counts as one person.
+    mcpAllowance() {
+        var rows = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_people'").toArray();
+        var people = rows.length ? rows[0].n : 1;
+        return Math.min(MCP_LIMITS.callsCeilingPerBusinessPerDay, MCP_LIMITS.callsBasePerBusinessPerDay + MCP_LIMITS.callsPerExtraActivePerson * Math.max(0, people - 1));
+    }
+    // The count of active people, read once at an approval. The first count
+    // of a business is its active count at once. A later one waits as the next
+    // count, with the day it was read, and the first mcpCall of a later UTC day
+    // makes it the active count. Throws on a bad input. Never awaits.
+    async mcpSetPeople(n, day) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > MCP_LIMITS.activePeopleMost) { throw new Error("mcpSetPeople: bad count"); }
+        if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { throw new Error("mcpSetPeople: bad day"); }
+        if (!this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_people'").toArray().length) {
+            this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_people', ?)", n);
+            return { ok: true };
+        }
+        this.mcpPromotePeople(day);
+        this.sql.exec("DELETE FROM mcp_counts WHERE substr(kind, 1, 15) = 'mcp_people_next'");
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, ?)", "mcp_people_next:" + day, n);
+        return { ok: true };
+    }
+    // One call of a business. In this order: the rows of older days and of
+    // other minutes are removed and a waiting people count is promoted; the
+    // generation (when one is passed); the pause of the day; the limits
+    // (burst, calls, rows read, rows written); then the call is counted for the
+    // day and for the minute. A refused call counts nothing. alert is true only
+    // the first time that limit (or the pause) refuses on this UTC day.
+    // Atomic: no await between the reads and the writes.
+    async mcpCall(day, minute, gen, now) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof minute !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(minute) ||
+            minute.indexOf(day) !== 0 || typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
+        this.mcpSweep(day, minute);
+        this.mcpPromotePeople(day);
+        if (gen !== undefined && gen !== null) {
+            var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+            if (typeof gen !== "number" || !stored.length || stored[0].n !== gen) { return { ok: false, why: "gen", stale: typeof gen === "number" && stored.length > 0 && gen < stored[0].n }; }
+        }
+        if (this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_paused:" + day).toArray().length) { return { ok: false, why: "paused", alert: this.mcpFirstRefusal("paused", day) }; }
+        var self = this;
+        var have = function(kind) { var rows = self.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", kind).toArray(); return rows.length ? rows[0].n : 0; };
+        var allowed = this.mcpAllowance();
+        var reached = null;
+        if (have("mcp_min:" + minute) >= MCP_LIMITS.burstPerMinute) { reached = "burst"; }
+        else if (have("mcp_calls:" + day) >= allowed) { reached = "calls"; }
+        else if (have("mcp_rows_read:" + day) >= MCP_LIMITS.rowsReadPerAllowedCall * allowed) { reached = "rows_read"; }
+        else if (have("mcp_rows_written:" + day) >= Math.floor(allowed * MCP_LIMITS.rowsWrittenTenthsPerAllowedCall / 10)) { reached = "rows_written"; }
+        if (reached !== null) { return { ok: false, why: "limit", limit: reached, alert: this.mcpFirstRefusal(reached, day) }; }
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", "mcp_calls:" + day);
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", "mcp_min:" + minute);
+        return { ok: true };
+    }
+    // Adds the rows one request read and wrote to the day's totals of the
+    // business. A check before a call can let one call finish over the budget:
+    // the next call is refused. Atomic.
+    async mcpAddRows(day, read, written) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof read !== "number" || !Number.isInteger(read) || read < 0 ||
+            typeof written !== "number" || !Number.isInteger(written) || written < 0) { return { ok: false, why: "bad" }; }
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET n = n + excluded.n", "mcp_rows_read:" + day, read);
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET n = n + excluded.n", "mcp_rows_written:" + day, written);
+        return { ok: true };
+    }
+    // For the global object of a UTC day (named mcpg: and the day). Adds the rows of one
+    // request to the day's totals and to the totals of its business. The
+    // account alert: only when a budget of MCP_LIMITS is above 0, the day's
+    // total of that measure has reached two thirds of it and this object has
+    // not alerted yet. It then answers the total, the budget and the five
+    // businesses with the most rows of that measure. Otherwise { alert: null }.
+    // Its only awaits are the two of the delete alarm, after every read and write.
+    async mcpAddRowsGlobal(businessId, read, written, now) {
+        this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+        if (typeof businessId !== "string" || !businessId || businessId.length > 200 || typeof read !== "number" || !Number.isInteger(read) || read < 0 ||
+            typeof written !== "number" || !Number.isInteger(written) || written < 0 || typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad", alert: null }; }
+        var self = this;
+        var add = function(kind, n) { self.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET n = n + excluded.n", kind, n); };
+        add("mcp_rows_read", read);
+        add("mcp_rows_written", written);
+        add("mcp_biz_read:" + businessId, read);
+        add("mcp_biz_written:" + businessId, written);
+        var alert = null;
+        var measures = [["read", MCP_LIMITS.accountRowsReadBudget], ["written", MCP_LIMITS.accountRowsWrittenBudget]];
+        for (var i = 0; i < measures.length && alert === null; i++) {
+            var measure = measures[i][0];
+            var budget = measures[i][1];
+            if (!(budget > 0)) { continue; }
+            var total = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_rows_" + measure).toArray()[0].n;
+            if (total * MCP_LIMITS.accountAlertDenominator < budget * MCP_LIMITS.accountAlertNumerator) { continue; }
+            if (this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_account_alerted'").toArray().length) { continue; }
+            this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_account_alerted', 1)");
+            var prefix = "mcp_biz_" + measure + ":";
+            var top = this.sql.exec("SELECT kind, n FROM mcp_counts WHERE substr(kind, 1, ?) = ? ORDER BY n DESC, kind LIMIT 5", prefix.length, prefix).toArray();
+            alert = {
+                measure: measure, total: total, budget: budget,
+                top: top.map(function(row) { return { id: row.kind.slice(prefix.length), rows: row.n, share: Math.round(row.n * 100 / total) }; })
+            };
+        }
+        if ((await this.ctx.storage.getAlarm()) === null) { await this.ctx.storage.setAlarm(Date.now() + 2 * 86400000); }
+        return { ok: true, alert: alert };
     }
 }
 
@@ -359,6 +481,14 @@ async function claudeBudgetGate(env, user, kind) {
 // Called first on every connector route. On only when all three hold:
 // MCP_ENABLED is exactly "1", MCP_PUBLIC_ORIGIN is an https origin with no
 // path, and MCP_TOKEN_KEY is a string of 32 characters or more.
+// THE PUBLIC ADDRESS is https://mcp.resonateai.online (decided 2026-12-07; the
+// coordinator sets MCP_PUBLIC_ORIGIN to it when the flag turns on; it is set
+// in no file).
+// keys: every verify (credentials, blobs, cursors) takes the whole list;
+// every sign uses ONLY keys[0], the current key. MCP_TOKEN_KEY_PREVIOUS is the
+// key before a change of key: it is added when it is a string of 32
+// characters or more that differs from the current one. Missing, short or
+// equal, it is ignored and is never an error.
 function mcpSettings(env) {
     var off = { on: false, origin: "", keys: [] };
     if (!env || env.MCP_ENABLED !== "1") { return off; }
@@ -368,15 +498,46 @@ function mcpSettings(env) {
     var parsed = null;
     try { parsed = new URL(origin); } catch (e) { return off; }
     if (parsed.protocol !== "https:" || parsed.origin !== origin) { return off; }
-    return { on: true, origin: origin, keys: [key] };
+    var previous = env.MCP_TOKEN_KEY_PREVIOUS;
+    var keys = typeof previous === "string" && previous.length >= 32 && previous !== key ? [key, previous] : [key];
+    return { on: true, origin: origin, keys: keys };
 }
 
-// Every number of the connector. The connector counts CALLS, in the counter
-// object, never in D1. Each call is bounded to rowsPerCall rows by construction.
+// Milliseconds in one second: a unit, not a limit. The counter class holds no
+// number of its own.
+var MCP_MS_PER_SECOND = 1000;
+
+// Every number of the connector. Nothing about a limit is written anywhere
+// else: the counter class reads these by name. Counts live in the counter
+// objects, never in D1.
 var MCP_LIMITS = {
-    callsPerDay: 1500,
-    callsPerBusinessPerDay: 300,
+    callsPerDay: 100000,
+    callsBasePerBusinessPerDay: 250,
+    callsPerExtraActivePerson: 50,
+    callsCeilingPerBusinessPerDay: 1000,
+    activePeopleMost: 16,
+    burstPerMinute: 20,
+    rowsReadPerAllowedCall: 40,
+    rowsWrittenTenthsPerAllowedCall: 12,
     rowsPerCall: 200,
+    ownerCallsPerBusinessPerDay: 200,
+    requestsPerBusinessPerDay: 5,
+    accountRowsReadBudget: 0,
+    accountRowsWrittenBudget: 0,
+    accountAlertNumerator: 2,
+    accountAlertDenominator: 3,
+    unavailableAlertSeconds: 3600,
+    logHoldDays: 30,
+    purgeRowsPerRun: 50,
+    purgeBusinessesPerRun: 10,
+    purgeCron: "40 7 * * *",
+    toolPageDefault: 25,
+    toolPageMost: 50,
+    estimatesPageMost: 15,
+    notesMost: 50,
+    contactsMost: 50,
+    calendarDaysMost: 62,
+    answerBytesMost: 102400,
     refusedMemoryMs: 600000,
     bodyBytes: 65536,
     accessSeconds: 600,
@@ -385,37 +546,45 @@ var MCP_LIMITS = {
     ticketSeconds: 600,
     requestSeconds: 600,
     justRotatedSeconds: 60,
-    ownerCallsPerBusinessPerDay: 200,
-    requestsPerBusinessPerDay: 5,
-    activePeopleMost: 16,
-    unavailableAlertSeconds: 3600,
     freshSignInSeconds: 900,
     tokenBodyBytes: 8192,
-    statements: { mcp: 3, refresh: 3, revokeExtra: 1, card: 3, other: 10, alert: 1 },
-    rowCaps: { mcp: [45, 0], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [30, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], alertMark: [2, 2] }
+    statements: { mcp: 3, toolCall: 8, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 },
+    rowCaps: { mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [120, 50], alertMark: [2, 2] }
 };
-// callsPerDay: calls per day across every business. callsPerBusinessPerDay:
-// calls per business per day. rowsPerCall: rows read by one call, at most
-// (the net of /mcp and refresh). refusedMemoryMs: how long a refused count is
-// remembered in memory (10 minutes). bodyBytes: the largest /mcp body (64 KB).
-// accessSeconds: life of an access token (10 minutes). refreshSeconds: life of
-// a refresh token (30 days). codeSeconds: life of a code. ticketSeconds and
-// requestSeconds: life of an approval ticket and of a request to connect.
-// justRotatedSeconds: how long the refresh token just replaced answers 429 and
-// changes nothing. ownerCallsPerBusinessPerDay: owner route requests per
-// business per day. requestsPerBusinessPerDay: different requests to connect
-// a business may create per day (a repeat of the same one counts nothing).
-// activePeopleMost: the most active people the count of a business reads.
-// unavailableAlertSeconds: the least time between two urgent alerts of the
-// same kind (one hour). freshSignInSeconds: how recent the owner's sign in must
-// be to approve. tokenBodyBytes: the largest /oauth/token body (8 KB).
-// statements: statements one request may run, per route (a batch counts each
-// one; revokeExtra is the one more a revoke may run on /mcp and refresh).
-// rowCaps: rows one request may read and write, per step, index rows
-// included. The local workerd proof fails the build over them. The first
-// number is also the READ CAP at run time: a request that has read more does
-// not run its next statement (Disconnect, a save that only turns areas off
-// and the revoke hooks have no cap at run time).
+// callsPerDay: calls per UTC day across every business. It is ONLY an emergency breaker for the whole connector, never a share between businesses. A setting, not a measurement.
+// callsBasePerBusinessPerDay: calls a business with one active person may make per UTC day.
+// callsPerExtraActivePerson: calls added per day for every active person after the first.
+// callsCeilingPerBusinessPerDay: the most calls any business may make per day.
+// activePeopleMost: the most active people the count of a business reads (250 + 50 x 15 = 1000).
+// burstPerMinute: the most calls a business may make in one UTC minute.
+// rowsReadPerAllowedCall: rows a business may read per day, for each call it is allowed.
+// rowsWrittenTenthsPerAllowedCall: rows a business may write per day for each allowed call, in tenths (12 is 1.2 rows).
+// rowsPerCall: rows read by one call, at most (the net of /mcp and refresh).
+// ownerCallsPerBusinessPerDay: owner route requests per business per day.
+// requestsPerBusinessPerDay: different requests to connect a business may create per day (a repeat of the same one counts nothing).
+// accountRowsReadBudget and accountRowsWrittenBudget: the daily budget of connector rows the account alert measures against. 0 means that alert is off; the number is not decided.
+// accountAlertNumerator and accountAlertDenominator: the part of a budget at which the account alert is sent (two thirds).
+// unavailableAlertSeconds: the least time between two urgent alerts of the same kind (one hour).
+// logHoldDays: days a row of the action log is kept before the purge may delete it.
+// purgeRowsPerRun: log rows the purge deletes for one business in one run, at most.
+// purgeBusinessesPerRun: businesses the purge visits in one run, at most.
+// purgeCron: when the purge runs (07:40 UTC, 2:40 AM Eastern).
+// toolPageDefault and toolPageMost: records on one page of a tool answer, by default and at most.
+// estimatesPageMost: estimates on one page, at most.
+// notesMost and contactsMost: notes and contacts in one answer, at most.
+// calendarDaysMost: days one calendar question may span, at most.
+// answerBytesMost: the largest tool answer, in bytes.
+// refusedMemoryMs: how long a refused count is remembered in memory (10 minutes).
+// bodyBytes: the largest /mcp body (64 KB).
+// accessSeconds: life of an access token (10 minutes).
+// refreshSeconds: life of a refresh token (30 days).
+// codeSeconds: life of a code.
+// ticketSeconds and requestSeconds: life of an approval ticket and of a request to connect.
+// justRotatedSeconds: how long the refresh token just replaced answers 429 and changes nothing.
+// freshSignInSeconds: how recent the owner's sign in must be to approve.
+// tokenBodyBytes: the largest /oauth/token body (8 KB).
+// statements: statements one request may run, per route (a batch counts each one; revokeExtra is the one more a revoke may run on /mcp and refresh).
+// rowCaps: rows one request may read and write, per step, index rows included. The local workerd proof fails the build over them. The first number is also the READ CAP at run time: a request that has read more does not run its next statement (Disconnect, a save that only turns areas off and the revoke hooks have no cap at run time).
 
 // Object name -> the time (ms) until which its refusal is answered from memory.
 var MCP_REFUSED = new Map();
@@ -453,6 +622,18 @@ function mcpDataModule() { return import("./mcp/data.mjs"); }
 // gate of the Claude API cap: connector kinds are not in CLAUDE_BUDGET_LIMITS
 // and the limit travels with the call. Throws when the binding is missing.
 function mcpBudget(env, name, method, args) {
+    var call = null;
+    try {
+        call = Promise.resolve(mcpBudgetCall(env, name, method, args));
+    } catch (e) {
+        call = Promise.reject(e);
+    }
+    // A failed counter is marked, so the catch that answers UNAVAILABLE for it
+    // also sends the counter_down alert (mcpCaught).
+    return call.then(function(answer) { return answer; }, function(e) { throw mcpCounterError(e); });
+}
+
+function mcpBudgetCall(env, name, method, args) {
     var ns = env && env.CLAUDE_BUDGET;
     if (!ns) { throw new Error("CLAUDE_BUDGET binding missing"); }
     var stub = ns.get(ns.idFromName(name));
@@ -464,7 +645,19 @@ function mcpBudget(env, name, method, args) {
     if (method === "mcpStartFamily") { return stub.mcpStartFamily(args[0], args[1], args[2]); }
     if (method === "mcpRotate") { return stub.mcpRotate(args[0], args[1], args[2], args[3]); }
     if (method === "mcpCountRequest") { return stub.mcpCountRequest(args[0], args[1], args[2], args[3], args[4]); }
+    if (method === "mcpCall") { return stub.mcpCall(args[0], args[1], args[2], args[3]); }
+    if (method === "mcpSetPeople") { return stub.mcpSetPeople(args[0], args[1]); }
+    if (method === "mcpAddRows") { return stub.mcpAddRows(args[0], args[1], args[2]); }
+    if (method === "mcpAddRowsGlobal") { return stub.mcpAddRowsGlobal(args[0], args[1], args[2], args[3]); }
     throw new Error("mcpBudget: unknown method");
+}
+
+// An error that says the counter object failed (it threw, or it answered
+// without a reason). e: the error caught, or a fixed text.
+function mcpCounterError(e) {
+    var marked = e && typeof e === "object" ? e : new Error(typeof e === "string" ? e : "mcp counter failed");
+    try { marked.mcpCounter = true; } catch (eMark) { marked = new Error("mcp counter failed"); marked.mcpCounter = true; }
+    return marked;
 }
 
 // THE URGENT ALERT of the connector. Every alert goes through the app's own
@@ -529,6 +722,8 @@ async function mcpAlertSend(env, kind, text, hourly, now) {
 // The fixed text of the alerts that name at most a business.
 function mcpAlertText(kind, businessId) {
     var hour = new Date().toISOString().slice(0, 13);
+    if (kind === "counter_down") { return "Apex Claude connector: a counter object failed at UTC hour " + hour + ". Connector requests may be answered unavailable until it works again."; }
+    if (kind === "breaker") { return "Apex Claude connector: the emergency breaker tripped at " + MCP_LIMITS.callsPerDay + " calls for UTC day " + hour.slice(0, 10) + ". Every business is refused until the next UTC day."; }
     if (kind === "revoke_failed") { return "Apex Claude connector: a revoke failed for business " + businessId + " at UTC hour " + hour + ". Its connection may still be live. Check the connector tables in the database."; }
     if (kind === "row_cap") { return "Apex Claude connector: a request of business " + businessId + " was stopped at its row cap at UTC hour " + hour + ". It was answered unavailable."; }
     return "Apex Claude connector: alert " + kind + " at UTC hour " + hour + ".";
@@ -538,7 +733,63 @@ function mcpAlertText(kind, businessId) {
 // its own answer: a request stopped at its read cap sends the row_cap alert.
 function mcpCaught(env, ctx, e) {
     if (e && typeof e.mcpRowCap === "string") { return mcpAlert(env, ctx, "row_cap", mcpAlertText("row_cap", e.mcpRowCap)); }
+    if (e && e.mcpCounter === true) { return mcpAlert(env, ctx, "counter_down", mcpAlertText("counter_down", "")); }
     return Promise.resolve();
+}
+
+// The words of each limit of a business, as the business alert names it.
+var MCP_LIMIT_WORDS = {
+    burst: "one minute burst", calls: "daily calls", rows_read: "daily rows read", rows_written: "daily rows written",
+    requests: "daily connection requests", owner: "daily owner requests"
+};
+
+// THE BUSINESS ALERT: sent when the counter object says this is the first
+// time that limit (or the pause) refuses this business on this UTC day.
+function mcpLimitAlert(env, ctx, businessId, name, day) {
+    var words = name === "paused" ? "daily pause (more than " + MCP_LIMITS.rowsPerCall + " rows read in one call)" : MCP_LIMIT_WORDS[name];
+    if (!words) { return Promise.resolve(); }
+    return mcpAlert(env, ctx, "limit", "Apex Claude connector: business " + businessId + " reached its " + words + " limit for " + day + ". Only this business is refused until the limit resets.");
+}
+
+// THE ACCOUNT ALERT: the day's connector rows reached two thirds of a budget.
+// found: what mcpAddRowsGlobal answered ({ measure, total, budget, top }).
+function mcpAccountAlert(env, ctx, found, day) {
+    var top = Array.isArray(found.top) ? found.top.slice(0, 5) : [];
+    var firstTwo = 0;
+    for (var i = 0; i < top.length && i < 2; i++) { firstTwo += top[i].rows; }
+    var spread = firstTwo * 2 < found.total;
+    var text = "Apex Claude connector: today's connector rows " + (found.measure === "written" ? "written" : "read") + " reached two thirds of the daily budget (" + found.total + " of " + found.budget +
+        ", UTC day " + day + "). Top five businesses: " + top.map(function(one) { return one.id + " " + one.share + "%"; }).join(", ") +
+        ". Verdict: " + (spread ? "SPREAD OUT. Normal growth, consider raising the Cloudflare plan." : "CONCENTRATED. Look at those accounts first.");
+    return mcpAlert(env, ctx, "account", text);
+}
+
+// AFTER EVERY COUNTED REQUEST, once its tally is known: the rows it read and
+// wrote are added to the business object, then to the global object of the
+// day. Each in its own try and catch: a throw logs a fixed word and sends the
+// counter_down alert. It never changes the answer already decided. A request
+// that ran no statement adds nothing.
+async function mcpAddRows(env, ctx, businessId, tally) {
+    var read = tally && tally.rowsRead > 0 ? Math.round(tally.rowsRead) : 0;
+    var written = tally && tally.rowsWritten > 0 ? Math.round(tally.rowsWritten) : 0;
+    if (!tally || !(tally.statements > 0) || (read === 0 && written === 0)) { return; }
+    var now = Date.now();
+    var day = new Date(now).toISOString().slice(0, 10);
+    var failed = false;
+    try {
+        await mcpBudget(env, "mcpb:" + businessId, "mcpAddRows", [day, read, written]);
+    } catch (e) {
+        failed = true;
+        console.error("mcp_rows_add " + (e && e.name));
+    }
+    try {
+        var total = await mcpBudget(env, "mcpg:" + day, "mcpAddRowsGlobal", [businessId, read, written, now]);
+        if (total && total.alert) { await mcpAccountAlert(env, ctx, total.alert, day); }
+    } catch (e2) {
+        failed = true;
+        console.error("mcp_rows_add " + (e2 && e2.name));
+    }
+    if (failed) { await mcpAlert(env, ctx, "counter_down", mcpAlertText("counter_down", "")); }
 }
 
 function mcpRefusedNow(name, now) {
@@ -549,46 +800,62 @@ function mcpRefusedNow(name, now) {
     return false;
 }
 
-function mcpRemember(name, now) {
+// until: optional, the time (ms) the refusal is remembered to (a burst
+// refusal: the start of the next UTC minute). Without one: refusedMemoryMs.
+function mcpRemember(name, now, until) {
     if (MCP_REFUSED.size >= 500) {
         MCP_REFUSED.forEach(function(until, key) { if (!(until > now)) { MCP_REFUSED.delete(key); } });
         if (MCP_REFUSED.size >= 500) { MCP_REFUSED.clear(); }
     }
-    MCP_REFUSED.set(name, now + MCP_LIMITS.refusedMemoryMs);
+    MCP_REFUSED.set(name, typeof until === "number" ? until : now + MCP_LIMITS.refusedMemoryMs);
 }
 
 // Step 8 of the door: one call is counted, first on the object of the business
-// (which also checks the generation), then on the global object of the UTC day.
+// (mcpCall: the generation, the pause and the limits of that business), then
+// on the global object of the UTC day, which is only the emergency breaker.
 // The business id and the generation come from the verified credential; here
 // they only name the object and are compared with its mcp_gen row. They never
-// scope data. Answers "ok", "gen" or "busy". Throws when the counter fails:
-// the caller answers UNAVAILABLE.
+// scope data. Answers "ok", "gen", "busy" or "burst". Throws when the counter
+// fails: the caller answers UNAVAILABLE.
 // A refused limit or pause is remembered in memory, under the business and
-// the UTC day. A generation BELOW the stored one is remembered too (it can
-// never become valid: the stored number only rises). A higher or missing
-// generation never is.
-async function mcpCountCall(env, credential) {
+// the UTC day; a burst refusal only until the start of the next UTC minute.
+// A generation BELOW the stored one is remembered too (it can never become
+// valid: the stored number only rises). A higher or missing one never is.
+// The first refusal of a limit on a day sends the business alert.
+async function mcpCountCall(env, credential, ctx) {
     var now = Date.now();
     var day = new Date(now).toISOString().slice(0, 10);
+    var minute = new Date(now).toISOString().slice(0, 16);
     var mine = "mcpb:" + credential.businessId;
     var all = "mcpg:" + day;
     // A code and a ticket carry generation 0 and are counted without one.
     var gen = credential.kind === "a" || credential.kind === "r" ? credential.generation : undefined;
     if (gen !== undefined && mcpRefusedNow(mine + ":" + gen + ":" + day, now)) { return "gen"; }
     if (mcpRefusedNow(mine + ":" + day, now) || mcpRefusedNow(all, now)) { return "busy"; }
-    var own = await mcpBudget(env, mine, "mcpCount", ["mcp_calls:" + day, MCP_LIMITS.callsPerBusinessPerDay, gen]);
+    if (mcpRefusedNow(mine + ":burst", now)) { return "burst"; }
+    var own = await mcpBudget(env, mine, "mcpCall", [day, minute, gen, now]);
     if (!own || own.ok !== true) {
         if (own && own.why === "gen") {
             if (own.stale === true) { mcpRemember(mine + ":" + gen + ":" + day, now); }
             return "gen";
         }
-        if (own && (own.why === "limit" || own.why === "paused")) { mcpRemember(mine + ":" + day, now); return "busy"; }
-        throw new Error("mcp count refused without a reason");
+        if (own && (own.why === "paused" || (own.why === "limit" && typeof own.limit === "string"))) {
+            var name = own.why === "paused" ? "paused" : own.limit;
+            if (name === "burst") { mcpRemember(mine + ":burst", now, Math.floor(now / 60000) * 60000 + 60000); }
+            else { mcpRemember(mine + ":" + day, now); }
+            if (own.alert === true) { await mcpLimitAlert(env, ctx, credential.businessId, name, day); }
+            return name === "burst" ? "burst" : "busy";
+        }
+        throw mcpCounterError("mcp count refused without a reason");
     }
     var total = await mcpBudget(env, all, "mcpCount", ["mcp_calls", MCP_LIMITS.callsPerDay]);
     if (!total || total.ok !== true) {
-        if (total && total.why === "limit") { mcpRemember(all, now); return "busy"; }
-        throw new Error("mcp count refused without a reason");
+        if (total && total.why === "limit") {
+            mcpRemember(all, now);
+            await mcpAlert(env, ctx, "breaker", mcpAlertText("breaker", ""));
+            return "busy";
+        }
+        throw mcpCounterError("mcp count refused without a reason");
     }
     return "ok";
 }
@@ -596,8 +863,9 @@ async function mcpCountCall(env, credential) {
 // The count of an owner's route: the owner count of the business (and, for a
 // request to connect, its request count by the blob id: a repeat of the same
 // blob counts nothing there, the owner count is still taken), then the global
-// count. No generation and no pause. Answers "ok" or "busy". Throws when the
-// counter fails.
+// count (the breaker). No generation and no pause. Answers "ok" or "busy".
+// Throws when the counter fails. The first refusal of a day sends the
+// business alert (awaited: an owner's route has no ctx).
 async function mcpCountOwner(env, businessId, blobId) {
     var now = Date.now();
     var day = new Date(now).toISOString().slice(0, 10);
@@ -606,27 +874,40 @@ async function mcpCountOwner(env, businessId, blobId) {
     if (mcpRefusedNow(mine + ":owner:" + day, now) || mcpRefusedNow(all, now)) { return "busy"; }
     var own = await mcpBudget(env, mine, "mcpCount", ["mcp_owner:" + day, MCP_LIMITS.ownerCallsPerBusinessPerDay]);
     if (!own || own.ok !== true) {
-        if (own && own.why === "limit") { mcpRemember(mine + ":owner:" + day, now); return "busy"; }
-        throw new Error("mcp count refused without a reason");
+        if (own && own.why === "limit") {
+            mcpRemember(mine + ":owner:" + day, now);
+            if (own.alert === true) { await mcpLimitAlert(env, null, businessId, "owner", day); }
+            return "busy";
+        }
+        throw mcpCounterError("mcp count refused without a reason");
     }
     if (typeof blobId === "string" && blobId) {
         var asked = await mcpBudget(env, mine, "mcpCountRequest", [day, blobId, MCP_LIMITS.requestsPerBusinessPerDay, MCP_LIMITS.requestSeconds, now]);
         if (!asked || asked.ok !== true) {
-            if (asked && asked.why === "limit") { return "busy"; }
-            throw new Error("mcp count refused without a reason");
+            if (asked && asked.why === "limit") {
+                if (asked.alert === true) { await mcpLimitAlert(env, null, businessId, "requests", day); }
+                return "busy";
+            }
+            throw mcpCounterError("mcp count refused without a reason");
         }
     }
     var total = await mcpBudget(env, all, "mcpCount", ["mcp_calls", MCP_LIMITS.callsPerDay]);
     if (!total || total.ok !== true) {
-        if (total && total.why === "limit") { mcpRemember(all, now); return "busy"; }
-        throw new Error("mcp count refused without a reason");
+        if (total && total.why === "limit") {
+            mcpRemember(all, now);
+            await mcpAlert(env, null, "breaker", mcpAlertText("breaker", ""));
+            return "busy";
+        }
+        throw mcpCounterError("mcp count refused without a reason");
     }
     return "ok";
 }
 
-// The net: a call that measured more rows than one call may read pauses its
+// After a call of /mcp or a refresh: its rows go to the counters, and then
+// the net: a call that measured more rows than one call may read pauses its
 // own business until the next UTC day. No other business is touched.
-async function mcpNet(env, credential, tally) {
+async function mcpNet(env, credential, tally, ctx) {
+    await mcpAddRows(env, ctx, credential.businessId, tally);
     if (!tally || !(tally.rowsRead > MCP_LIMITS.rowsPerCall)) { return; }
     try {
         var now = Date.now();
@@ -651,9 +932,10 @@ function mcpUnavailable() {
     return new Response("{\"error\":\"unavailable\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
 }
 
-// The same bytes for every limit and for a pause.
-function mcpBusy() {
-    return new Response("{\"error\":\"busy\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "600" } });
+// The same bytes for every limit and for a pause. counted: what the count
+// answered; only a burst refusal asks to try again after one minute.
+function mcpBusy(counted) {
+    return new Response("{\"error\":\"busy\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": counted === "burst" ? "60" : "600" } });
 }
 
 // A missing, forged, expired or old credential, or a refused connection. No
@@ -940,7 +1222,7 @@ async function mcpRequestCreate(request, env) {
             app_name: "Claude (claude.ai)", return_host: "claude.ai"
         });
     } finally {
-        data.finish();
+        await mcpAddRows(env, null, user.client_id, data.finish());
     }
 }
 
@@ -972,6 +1254,11 @@ async function mcpRequestDecision(request, env, requestId) {
             if (!denied.changed) { return mcpJson(400, { error: "expired", code: "expired" }); }
             return mcpJson(200, { redirect: mcpBackUrl(settings, { error: "access_denied" }, denied.state) });
         }
+        // The count of ACTIVE people is read here, once, and never on a call.
+        // It goes to the business object before the request is decided: if
+        // either throws, the answer is UNAVAILABLE and the request stays undecided.
+        var people = await data.activePeople();
+        await mcpBudget(env, "mcpb:" + user.client_id, "mcpSetPeople", [people, nowIso.slice(0, 10)]);
         // The ticket is made before the statement. Only its hash is stored.
         var ticket = await mod.mcpSign({
             kind: "t", expiry: Math.floor(now / 1000) + MCP_LIMITS.ticketSeconds, businessId: user.client_id, connectionId: requestId, generation: 0
@@ -982,7 +1269,7 @@ async function mcpRequestDecision(request, env, requestId) {
         if (!allowed.changed) { return mcpJson(400, { error: "expired", code: "expired" }); }
         return mcpJson(200, { complete: settings.origin + "/oauth/complete?req=" + requestId + "&t=" + ticket });
     } finally {
-        data.finish();
+        await mcpAddRows(env, null, user.client_id, data.finish());
     }
 }
 
@@ -1001,7 +1288,7 @@ function mcpCookieValue(request) {
 // that started in Claude, and the ticket of the owner who approved. With the
 // cookie alone an attacker could start the flow and send the owner the link;
 // with the ticket alone a leaked link would be enough.
-async function mcpComplete(request, env) {
+async function mcpComplete(request, env, ctx) {
     var gate = mcpGate(request, env, "GET");
     if (gate.answer) { return gate.answer; }
     var settings = gate.settings;
@@ -1017,13 +1304,13 @@ async function mcpComplete(request, env) {
     var cookieValue = mcpCookieValue(request);
     if (!cookieValue) { return mcpPage("browser"); }
     // 3. The counts: the business (no generation), then the global one.
-    if ((await mcpCountCall(env, ticket)) !== "ok") { return mcpPage("busy"); }
+    if ((await mcpCountCall(env, ticket, ctx)) !== "ok") { return mcpPage("busy"); }
     // 4. The ticket works once.
     var ticketHash = await sha256Hex(text);
     var used = await mcpBudget(env, "mcpb:" + ticket.businessId, "mcpUseOnce", ["ticket:" + ticketHash, MCP_LIMITS.ticketSeconds, now]);
     if (!used || used.ok !== true) {
         if (used && used.why === "used") { return mcpPage("browser"); }
-        throw new Error("mcp use refused without a reason");
+        throw mcpCounterError("mcp use refused without a reason");
     }
     // 5. The database: one batch under one guard.
     var data = mod.mcpData(env, ticket, settings.origin, { statements: MCP_LIMITS.statements.other, readCap: MCP_LIMITS.rowCaps.complete[0] });
@@ -1036,12 +1323,12 @@ async function mcpComplete(request, env) {
         }, settings.keys[0]);
         return mcpRedirect(mcpBackUrl(settings, { code: code }, done.state), MCP_COOKIE + "=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
     } finally {
-        data.finish();
+        await mcpAddRows(env, ctx, ticket.businessId, data.finish());
     }
 }
 
 // POST /oauth/token. A form body of at most tokenBodyBytes. Answers are JSON.
-async function mcpToken(request, env) {
+async function mcpToken(request, env, ctx) {
     var gate = mcpGate(request, env, "POST");
     if (gate.answer) { return gate.answer; }
     if (String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("application/x-www-form-urlencoded") !== 0) { return mcpJson(400, { error: "invalid_request" }); }
@@ -1060,8 +1347,8 @@ async function mcpToken(request, env) {
     }
     var grant = form.getAll("grant_type");
     if (grant.length !== 1) { return mcpJson(400, { error: "invalid_request" }); }
-    if (grant[0] === "authorization_code") { return mcpTokenFromCode(env, gate.settings, form); }
-    if (grant[0] === "refresh_token") { return mcpTokenFromRefresh(env, gate.settings, form); }
+    if (grant[0] === "authorization_code") { return mcpTokenFromCode(env, gate.settings, form, ctx); }
+    if (grant[0] === "refresh_token") { return mcpTokenFromRefresh(env, gate.settings, form, ctx); }
     return mcpJson(400, { error: "unsupported_grant_type" });
 }
 
@@ -1183,6 +1470,8 @@ async function mcpControls(request, env, clientId) {
         } catch (e) {
             console.error("mcp_count " + (e && e.name));
             counted = "failed";
+            // The offs below are still applied; the failed counter is not silent.
+            await mcpCaught(env, null, e);
         }
     }
     var mod = await mcpDataModule();
@@ -1196,7 +1485,9 @@ async function mcpControls(request, env, clientId) {
         if (counted !== "ok") { return mcpUnavailable(); }
         return mcpJson(200, { ok: true });
     } finally {
-        data.finish();
+        // Only a save with ons that was counted adds its rows (A10).
+        var tally = data.finish();
+        if (anyOn && counted === "ok") { await mcpAddRows(env, null, clientId, tally); }
     }
 }
 
@@ -1224,7 +1515,7 @@ async function mcpCard(request, env, clientId) {
         }
         return mcpJson(200, answer);
     } finally {
-        data.finish();
+        await mcpAddRows(env, null, clientId, data.finish());
     }
 }
 
@@ -1234,7 +1525,7 @@ function mcpTokenAnswer(access, refresh) {
 }
 
 // grant_type authorization_code: the code becomes a live connection, once.
-async function mcpTokenFromCode(env, settings, form) {
+async function mcpTokenFromCode(env, settings, form, ctx) {
     var one = function(name) { var all = form.getAll(name); return all.length === 1 && all[0] !== "" ? all[0] : null; };
     var clientId = one("client_id"), redirect = one("redirect_uri"), codeText = one("code"), verifier = one("code_verifier");
     if (clientId === null || redirect === null || codeText === null || verifier === null) { return mcpJson(400, { error: "invalid_request" }); }
@@ -1246,7 +1537,8 @@ async function mcpTokenFromCode(env, settings, form) {
     var code = await mod.mcpVerify(codeText, settings.keys, "c", Math.floor(now / 1000));
     if (!code || code.ok !== true) { return mcpInvalidGrant(); }
     // 2. The counts: the business without a generation, then the global one.
-    if ((await mcpCountCall(env, code)) !== "ok") { return mcpBusy(); }
+    var counted = await mcpCountCall(env, code, ctx);
+    if (counted !== "ok") { return mcpBusy(counted); }
     var business = "mcpb:" + code.businessId;
     var data = mod.mcpData(env, code, settings.origin, { statements: MCP_LIMITS.statements.other, extra: MCP_LIMITS.statements.revokeExtra, readCap: MCP_LIMITS.rowCaps.exchange[0] });
     try {
@@ -1272,7 +1564,7 @@ async function mcpTokenFromCode(env, settings, form) {
                 await mcpRevokeOne(env, data, code.businessId, code.connectionId, "code_replay", nowIso, false);
                 return mcpInvalidGrant();
             }
-            throw new Error("mcp use refused without a reason");
+            throw mcpCounterError("mcp use refused without a reason");
         }
         // 5. One batch, the connection update last.
         var done = await data.exchange(nowIso);
@@ -1288,14 +1580,16 @@ async function mcpTokenFromCode(env, settings, form) {
             console.error("mcp_family " + (e && e.name));
         }
         if (!family || family.ok !== true || family.n !== done.generation) {
-            // No token is returned. The owner connects again.
+            // No token is returned. The owner connects again. The counter
+            // object failed or answered without a reason: not silent.
             await mcpRevokeOne(env, data, code.businessId, code.connectionId, "family_failed", nowIso, true);
+            await mcpAlert(env, ctx, "counter_down", mcpAlertText("counter_down", ""));
             return mcpUnavailable();
         }
         // 7.
         return mcpTokenAnswer(access, refresh);
     } finally {
-        data.finish();
+        await mcpAddRows(env, ctx, code.businessId, data.finish());
     }
 }
 
@@ -1303,7 +1597,7 @@ async function mcpTokenFromCode(env, settings, form) {
 // D1 row is written. KNOWN LIMIT: a client whose answer was lost and that
 // tries the old token again after justRotatedSeconds is treated as "old":
 // the connection is revoked and the owner connects again.
-async function mcpTokenFromRefresh(env, settings, form) {
+async function mcpTokenFromRefresh(env, settings, form, ctx) {
     var one = function(name) { var all = form.getAll(name); return all.length === 1 && all[0] !== "" ? all[0] : null; };
     var clientId = one("client_id"), text = one("refresh_token");
     if (clientId === null || text === null) { return mcpJson(400, { error: "invalid_request" }); }
@@ -1317,9 +1611,9 @@ async function mcpTokenFromRefresh(env, settings, form) {
     var fields = { businessId: old.businessId, connectionId: old.connectionId, generation: old.generation };
     var refresh = await mod.mcpSign(Object.assign({ kind: "r", expiry: Math.floor(now / 1000) + MCP_LIMITS.refreshSeconds }, fields), settings.keys[0]);
     // 3. The counts WITH the generation, then the full check.
-    var counted = await mcpCountCall(env, old);
+    var counted = await mcpCountCall(env, old, ctx);
     if (counted === "gen") { return mcpInvalidGrant(); }
-    if (counted !== "ok") { return mcpBusy(); }
+    if (counted !== "ok") { return mcpBusy(counted); }
     var nowIso = new Date(now).toISOString();
     var data = mod.mcpData(env, old, settings.origin, { statements: MCP_LIMITS.statements.refresh, extra: MCP_LIMITS.statements.revokeExtra, readCap: MCP_LIMITS.rowCaps.refresh[0] });
     try {
@@ -1343,10 +1637,10 @@ async function mcpTokenFromRefresh(env, settings, form) {
             return mcpInvalidGrant();
         }
         if (rotated && rotated.why === "gen") { return mcpInvalidGrant(); }
-        throw new Error("mcp rotate refused without a reason");
+        throw mcpCounterError("mcp rotate refused without a reason");
     } finally {
-        // The net, as on /mcp: a refresh that measured too many rows pauses its business.
-        await mcpNet(env, old, data.finish());
+        // The rows and the net, as on /mcp: a refresh that measured too many rows pauses its business.
+        await mcpNet(env, old, data.finish(), ctx);
     }
 }
 
@@ -1446,9 +1740,17 @@ async function mcpDoor(request, env, ctx) {
     }
     if (!message || typeof message !== "object" || Array.isArray(message)) { return mcpPlain(400); }
     // 8. The count: the business object (with the generation), then the global one.
-    var counted = await mcpCountCall(env, credential);
+    var counted = await mcpCountCall(env, credential, ctx);
     if (counted === "gen") { return mcpUnauthorized(settings); }
-    if (counted !== "ok") { return mcpBusy(); }
+    if (counted !== "ok") { return mcpBusy(counted); }
+    // 8b. Two methods are answered here, counted as calls, with no statement
+    // and no row read: the client asking what the server is, and the client
+    // saying it gave up on a request.
+    if (message.method === "server/discover") {
+        var askedId = typeof message.id === "string" || (typeof message.id === "number" && Number.isFinite(message.id)) ? message.id : null;
+        return mcpJson(200, { jsonrpc: "2.0", id: askedId, result: {} });
+    }
+    if (message.method === "notifications/cancelled") { return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } }); }
     // 9. The full check: the connection, then the owner checks. At most three
     //    statements, and one more only for a revoke.
     var data = mod.mcpData(env, credential, settings.origin, { statements: MCP_LIMITS.statements.mcp, extra: MCP_LIMITS.statements.revokeExtra, readCap: MCP_LIMITS.rowCaps.mcp[0] });
@@ -1476,7 +1778,7 @@ async function mcpDoor(request, env, ctx) {
         await mcpCaught(env, ctx, e);
         return mcpUnavailable();
     } finally {
-        await mcpNet(env, credential, data.finish());
+        await mcpNet(env, credential, data.finish(), ctx);
     }
 }
 

@@ -115,9 +115,15 @@ ok(/subtle\.verify\(\s*"HMAC"/.test(credSrc), "credential.mjs checks the tag wit
 ok(!/\btag\w*\s*[!=]==?/i.test(credSrc) && !/[!=]==?\s*tag\w*/i.test(credSrc), "credential.mjs never compares the tag with == or ===");
 ok(/getRandomValues\(/.test(credSrc) && !/Date\.now|Math\.random|new Date/.test(credSrc), "the random part comes from crypto.getRandomValues, never Date.now or Math.random");
 ok(!/env\b|\.prepare\(|CLAUDE_BUDGET|console\.|fetch\(/.test(credSrc), "credential.mjs touches no binding, no database and no log");
-// The name is put together here so that this file does not hold it either.
+// Run 3 (G8) changed this rule: a previous key is read, in ONE place, mcpSettings
+// (T15 checks what it does). No module under worker/mcp/ names it.
 const PREVIOUS_KEY_NAME = "MCP_TOKEN_KEY_" + "PREVIOUS";
-ok(workerSrc.indexOf(PREVIOUS_KEY_NAME) === -1 && !/PREVIOUS/.test(mcpFile("credential.mjs")) && ["data.mjs", "index.mjs", "tools.mjs", "untrusted.mjs"].every((f) => mcpFile(f).indexOf(PREVIOUS_KEY_NAME) === -1), "no code names a previous key setting");
+{
+  const src = stripComments(workerSrc);
+  const a = src.indexOf("\nfunction mcpSettings(env) {"), b = src.indexOf("\n}\n", a);
+  ok(a > 0 && src.split(PREVIOUS_KEY_NAME).length === 2 && src.indexOf(PREVIOUS_KEY_NAME) > a && src.indexOf(PREVIOUS_KEY_NAME) < b &&
+    !/PREVIOUS/.test(mcpFile("credential.mjs")) && ["data.mjs", "index.mjs", "tools.mjs", "untrusted.mjs"].every((f) => mcpFile(f).indexOf(PREVIOUS_KEY_NAME) === -1), "the previous key setting is read once, in mcpSettings, and no connector module names it");
+}
 
 // ======================================================================
 // 2. The door refuses a bad credential with 401 and touches nothing
@@ -316,7 +322,8 @@ for (const [label, env] of offCases) {
   const w = await doorWorld();
   const r = await w.send({ body: PING, token: good });
   ok(r.status === 200 && r.json && JSON.stringify(r.json.result) === "{}", "a good call passes every step and is answered", r);
-  ok(w.ns.calls.length === 2 && w.d.statements.length === 3 && w.d.writes().length === 0, "it made two counter calls and the three statements of the full check (run 2), and wrote nothing", w.d.statements.length);
+  // Run 3 (G5): after the two counts, the rows of the call are added to both objects.
+  ok(w.ns.calls.map((c) => c.method).join() === "mcpCall,mcpCount,mcpAddRows,mcpAddRowsGlobal" && w.d.statements.length === 3 && w.d.writes().length === 0, "it made two counter calls, the three statements of the full check (run 2) and the two calls that add its rows, and wrote nothing", w.ns.calls.map((c) => c.method));
   ok(r.headers.get("Cache-Control") === "no-store" && r.headers.get("Content-Type").indexOf("application/json") === 0, "the answer is application/json and no-store");
 }
 
@@ -409,13 +416,45 @@ for (const [label, env] of offCases) {
   }
 }
 
+// ---- G7 (run 3): server/discover and notifications/cancelled are answered at the door
+{
+  const w = await doorWorld();
+  const callsOf = () => (w.ns.rows("mcpb:biz_1").filter((x) => /^mcp_calls:/.test(x.kind))[0] || { n: 0 }).n;
+  let r = await w.send({ body: { jsonrpc: "2.0", id: 41, method: "server/discover" }, token: good });
+  ok(r.status === 200 && r.text === '{"jsonrpc":"2.0","id":41,"result":{}}' && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store", "server/discover answers 200 with an empty result and the id of the request", { status: r.status, text: r.text });
+  ok(w.d.statements.length === 0 && callsOf() === 1 && w.ns.calls.map((c) => c.method).join() === "mcpCall,mcpCount", "it ran zero statements and took one business count (and the global one)", [w.d.statements.length, w.ns.calls.map((c) => c.method)]);
+  r = await w.send({ body: { jsonrpc: "2.0", id: "abc", method: "server/discover", params: { anything: [1, 2] } }, token: good });
+  ok(r.status === 200 && r.text === '{"jsonrpc":"2.0","id":"abc","result":{}}', "an id that is text comes back as it was sent, and params change nothing", r.text);
+  r = await w.send({ body: { jsonrpc: "2.0", id: { a: 1 }, method: "server/discover" }, token: good });
+  ok(r.status === 200 && r.text === '{"jsonrpc":"2.0","id":null,"result":{}}', "an id that is neither text nor a number is answered as null", r.text);
+  w.ns.calls.length = 0;
+  r = await w.send({ body: { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 41, reason: "gave up" } }, token: good });
+  ok(r.status === 202 && r.text === "" && r.headers.get("Cache-Control") === "no-store", "notifications/cancelled answers 202 with no body", { status: r.status, text: r.text });
+  ok(w.d.statements.length === 0 && callsOf() === 4 && w.ns.calls.map((c) => c.method).join() === "mcpCall,mcpCount", "it ran zero statements and took one business count (and the global one)", [w.d.statements.length, callsOf()]);
+  r = await w.send({ body: { jsonrpc: "2.0", id: 42, method: "server/unknown" }, token: good });
+  ok(r.status === 400 && r.json && r.json.error && r.json.error.code === -32601 && w.d.statements.length === 3, "a third unknown method is still refused as in run 2 (400, method not found), after the full check", { status: r.status, text: r.text.slice(0, 120) });
+  // Both come after the count: a credential of an old generation gets neither.
+  const w2 = await doorWorld();
+  await w2.ns.direct("mcpb:biz_1").mcpSetGen(3);
+  r = await w2.send({ body: { jsonrpc: "2.0", id: 1, method: "server/discover" }, token: good });
+  ok(r.status === 401 && w2.d.statements.length === 0, "server/discover with a credential of an old generation: 401, as every other method", r.status);
+  // And after the limits: a business over its burst gets BUSY, not an answer.
+  const w3 = await doorWorld();
+  w3.ns.state("mcpb:biz_1").db.prepare("INSERT INTO mcp_counts (kind, n) VALUES (?, 20)").run("mcp_min:" + new Date(clock.now).toISOString().slice(0, 16));
+  r = await w3.send({ body: { jsonrpc: "2.0", id: 1, method: "server/discover" }, token: good });
+  ok(r.status === 429 && r.text === '{"error":"busy"}' && r.headers.get("Retry-After") === "60", "server/discover of a business over its burst: BUSY", { status: r.status, text: r.text });
+}
+
 // ---- the Worker's REAL entry (default.fetch) with a database and a counter that both throw
 {
   const d = makeDb({ throws: true });
   const w = makeWorld({ d: d, budget: { broken: true } });
+  // Test values only: the alert path sends nothing real (the fetch below is a fake).
+  w.env.TELEGRAM_BOT_TOKEN = "test-bot-token";
+  w.env.TELEGRAM_ALERT_CHAT_ID = "test-chat";
   const realFetch = globalThis.fetch;
-  let outbound = 0;
-  globalThis.fetch = async function () { outbound++; throw new Error("no network in tests"); };
+  const outbound = [];
+  globalThis.fetch = async function (url, init) { outbound.push({ url: String(url), body: String((init && init.body) || "") }); return new Response("{}", { status: 200 }); };
   const realLog = console.log, realErr = console.error;
   console.log = function () { return undefined; };
   console.error = function () { return undefined; };
@@ -428,8 +467,18 @@ for (const [label, env] of offCases) {
   console.log = realLog; console.error = realErr;
   globalThis.fetch = realFetch;
   ok(!thrown && res && res.status === 429, "through the Worker's real entry, with a database and a counter that throw: 429", { status: res && res.status, thrown: thrown && thrown.message });
-  ok(d.statements.every((q) => !/support_tickets/.test(q)), "no statement names support_tickets (no error report was written)", d.statements.filter((q) => /support_tickets/.test(q)));
-  ok(outbound === 0, "and no outbound request was made (no phone alert)", outbound);
+  // Run 3 (H3, H4) changed this rule: a counter that is down is not silent.
+  // The one counter_down alert goes through notifyNicoleTelegram: one Telegram
+  // message with the fixed text and one support_tickets insert. No error
+  // report of the request is written and nothing stores its body.
+  const tickets = d.statements.filter((q) => /support_tickets/.test(q));
+  ok(tickets.length === 1 && /^INSERT OR IGNORE INTO support_tickets \(id, created_at, reporter_email, reporter_name, language, kind, page, transcript_json, original_words, summary_en, guidance, status\) VALUES \(\?, \?, 'system', 'System \(auto\)', 'en', 'broken', 'telegram-alert', '\[\]', \?, \?, NULL, 'open'\)$/.test(tickets[0]),
+    "the only support_tickets statement is the alert path's own insert of one alert", tickets);
+  const sentText = outbound.length === 1 ? new URLSearchParams(outbound[0].body).get("text") : "";
+  ok(outbound.length === 1 && outbound[0].url === "https://api.telegram.org/bottest-bot-token/sendMessage" && /^Apex Claude connector: a counter object failed at UTC hour \d{4}-\d{2}-\d{2}T\d{2}\. Connector requests may be answered unavailable until it works again\.$/.test(sentText),
+    "the only outbound request goes to api.telegram.org, with the fixed text of one counter_down alert", outbound.map((o) => o.url.replace(/bot[^/]+/, "bot(token)")));
+  ok(d.statements.every((q) => q.indexOf("ping") === -1 && q.indexOf("apxai_") === -1 && !/error_reports|request_body|body_json/.test(q)) && outbound.every((o) => o.body.indexOf("apxai_") === -1 && o.body.indexOf("jsonrpc") === -1),
+    "no statement and no outbound request holds the request body or the credential");
   seen.push({ status: res ? res.status : 0, thrown: thrown, text: res ? await res.text() : "" });
 }
 

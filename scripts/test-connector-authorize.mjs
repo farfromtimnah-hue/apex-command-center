@@ -153,6 +153,22 @@ const isPage = (r, line) => r.status === (line === BUSY_LINE ? 429 : 400) && Str
   ok(r.text.indexOf("registration_endpoint") === -1, "there is no registration_endpoint");
   ok(untouched(w), "the metadata reads no database and calls no Durable Object");
 }
+{
+  // Run 3 (G6): the decided public address, as a TEST value only (it is set in no file).
+  const PUBLIC = "https://mcp.resonateai.online";
+  const w = world({ env: { MCP_PUBLIC_ORIGIN: PUBLIC } });
+  const at = (path) => w.send({ method: "GET", path: path, origin: PUBLIC });
+  for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
+    const r = await at(path);
+    ok(r.status === 200 && r.json && r.json.resource === "https://mcp.resonateai.online/mcp" && JSON.stringify(r.json.authorization_servers) === JSON.stringify(["https://mcp.resonateai.online"]), "with the decided public address, " + path + " names the resource https://mcp.resonateai.online/mcp", r.text);
+  }
+  const r = await at("/.well-known/oauth-authorization-server");
+  ok(r.status === 200 && r.json && r.json.issuer === "https://mcp.resonateai.online" && r.json.authorization_endpoint === "https://mcp.resonateai.online/oauth/authorize" && r.json.token_endpoint === "https://mcp.resonateai.online/oauth/token",
+    "the issuer is https://mcp.resonateai.online and the endpoints sit under it", r.text);
+  const all = [r.json.issuer, r.json.authorization_endpoint, r.json.token_endpoint];
+  ok(all.every((u) => u === PUBLIC || u.indexOf(PUBLIC + "/") === 0), "the three endpoints sit under the public address", all);
+  ok((await w.send({ method: "GET", path: "/.well-known/oauth-authorization-server" })).status === 404, "the same path on another host is 404");
+}
 
 // ======================================================================
 // 5. Off, a wrong host, a wrong method, and every dependency throwing

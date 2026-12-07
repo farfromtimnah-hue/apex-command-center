@@ -45,9 +45,13 @@ export const today = () => new RealDate(clock.now).toISOString().slice(0, 10);
 const i0 = workerSrc.indexOf("export class ClaudeBudget extends DurableObject {");
 const classSrc = workerSrc.slice(i0, workerSrc.indexOf("\n}\n", i0) + 3).replace(/^export /, "");
 const VARS = ["CLAUDE_DAILY_ASK_PER_LOGIN", "CLAUDE_DAILY_SUGGEST_PER_LOGIN", "CLAUDE_DAILY_OTHER_PER_LOGIN", "CLAUDE_DAILY_GLOBAL",
-  "CLAUDE_DAILY_MISS_PER_LOGIN", "CLAUDE_BUDGET_FAIL_CLOSED", "CLAUDE_BUDGET_LIMITS", "MCP_LIMITS"];
-const ClaudeBudget = new Function("class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }\n" +
-  VARS.map(function (v) { return varSrc(v); }).join("\n") + "\n" + classSrc + "\nreturn ClaudeBudget;")();
+  "CLAUDE_DAILY_MISS_PER_LOGIN", "CLAUDE_BUDGET_FAIL_CLOSED", "CLAUDE_BUDGET_LIMITS", "MCP_LIMITS", "MCP_MS_PER_SECOND"];
+const built = new Function("class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }\n" +
+  VARS.map(function (v) { return varSrc(v); }).join("\n") + "\n" + classSrc + "\nreturn { ClaudeBudget: ClaudeBudget, MCP_LIMITS: MCP_LIMITS };")();
+const ClaudeBudget = built.ClaudeBudget;
+// The MCP_LIMITS the class reads (its own copy in this fixture). A test may
+// set a number on it for one case and must put it back.
+export const OBJECT_LIMITS = built.MCP_LIMITS;
 
 // opts.broken: every call on an object throws. opts.brokenMethods: a list of
 // method names that throw. calls: every call, in order.
@@ -208,6 +212,8 @@ export async function credential(o) {
 }
 
 // ---- one world: env with fakes, and a call through the real router
+// How many requests of makeWorld().send are in flight, and what they replaced.
+const sending = { n: 0, log: null, err: null, fetch: null };
 export function makeWorld(opts) {
   opts = opts || {};
   const W = loadWorker();
@@ -232,25 +238,27 @@ export function makeWorld(opts) {
       if (o.body !== undefined && headers["Content-Type"] === undefined) { headers["Content-Type"] = "application/json"; }
       const init = { method: o.method, headers: headers };
       if (o.body !== undefined) { init.body = typeof o.body === "string" ? o.body : JSON.stringify(o.body); }
-      const realLog = console.log, realErr = console.error;
+      // Two requests may be sent at once (Promise.all): the real console and the
+      // real fetch are saved by the first one in and put back by the last one out.
+      if (sending.n++ === 0) { sending.log = console.log; sending.err = console.error; sending.fetch = globalThis.fetch; }
       console.log = function (...a) { logs.push(a.join(" ")); };
       console.error = function (...a) { logs.push(a.join(" ")); };
       let res = null, thrown = null;
       const waits = [];
       const req = new Request(o.origin + o.path, init);
       if (o.session) { W.AUTH_CACHE.set(req, o.session); }
-      const realFetch = globalThis.fetch;
-      globalThis.fetch = async function () { world.outbound++; throw new Error("no network in tests"); };
+      // world.fetch: a fake a test plants to see what would leave (an alert to Telegram).
+      globalThis.fetch = world.fetch ? world.fetch : async function () { world.outbound++; throw new Error("no network in tests"); };
       try { res = await (o.entry ? W.default.fetch(req, env, { waitUntil: function (p) { waits.push(p); } }) : W.handleFetch(req, env, { waitUntil: function (p) { waits.push(p); } })); await Promise.all(waits); }
       catch (e) { thrown = e; }
-      finally { console.log = realLog; console.error = realErr; globalThis.fetch = realFetch; }
+      finally { if (--sending.n === 0) { console.log = sending.log; console.error = sending.err; globalThis.fetch = sending.fetch; } }
       if (thrown) { return { status: 0, thrown: thrown, text: "", json: null, headers: new Headers() }; }
       const text = await res.text();
       let json = null;
       try { json = JSON.parse(text); } catch (e) { json = null; }
       return { status: res.status, text: text, json: json, headers: res.headers, cookies: typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [] };
     },
-    outbound: 0,
+    outbound: 0, fetch: null,
     rpc: function (method, params, token, id) {
       const body = { jsonrpc: "2.0", method: method };
       if (id !== null) { body.id = id === undefined ? 1 : id; }

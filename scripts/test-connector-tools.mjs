@@ -16,6 +16,12 @@ async function world(switches) {
   const w = makeWorld();
   plant(w.d, switches || {});
   await w.ns.direct("mcpb:biz_1").mcpSetGen(0);
+  // Run 3 (G5) added limits per business (20 calls in one minute, 250 a day).
+  // This file checks the tools, not the limits (T13 does), and every case
+  // runs in the same fake minute: the call counts of the business are put
+  // back to zero before each request. No tool check is changed.
+  const send = w.send;
+  w.send = function (o) { w.ns.state("mcpb:biz_1").db.exec("DELETE FROM mcp_counts WHERE kind LIKE 'mcp_min:%' OR kind LIKE 'mcp_calls:%' OR kind LIKE 'mcp_rows_%'"); return send(o); };
   return w;
 }
 const call = async (w, name, args) => (await w.rpc("tools/call", args === undefined ? { name: name } : { name: name, arguments: args }, tok));
@@ -156,7 +162,9 @@ ok(NAMES.concat(Object.keys(AREAS)).every((n) => !/write|create|update|delete|se
   ok(ping.status === 200 && JSON.stringify(ping.json.result) === "{}", "ping answers an empty result");
   const note = await w.rpc("notifications/initialized", undefined, tok, null);
   ok(note.status === 202 && note.text === "", "notifications/initialized is accepted with 202 and no body", note);
-  for (const m of ["resources/list", "prompts/list", "server/discover", "subscriptions/listen", "logging/setLevel", "completion/complete", "tasks/list", "notifications/cancelled"]) {
+  // Run 3 (G7) changed this rule: server/discover and notifications/cancelled
+  // are now answered at the door (T1 checks them), so they left this list.
+  for (const m of ["resources/list", "prompts/list", "subscriptions/listen", "logging/setLevel", "completion/complete", "tasks/list"]) {
     const r = await w.rpc(m, {}, tok);
     ok(r.status === 400 && r.json && r.json.error && r.json.error.code === -32601, "the method " + m + " is not served (400, method not found)", r.text.slice(0, 120));
   }

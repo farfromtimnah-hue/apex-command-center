@@ -37742,6 +37742,23 @@ async function signupClientCandidates(env, e164, cols) {
     if (rows.length > SIGNUP_CANDIDATES_MAX * 4) { return { ambiguous: true, rows: [] }; }
     return { rows: rows };
 }
+// Every business that stores any number, read in pages. Used only for the retry of a paid sign up.
+var SIGNUP_READ_ALL_PAGE = 500;
+var SIGNUP_READ_ALL_PAGES = 100;
+async function signupClientCandidatesAll(env) {
+    var out = [];
+    var after = 0;
+    for (var p = 0; p < SIGNUP_READ_ALL_PAGES; p++) {
+        var rows = (await env.DB.prepare(
+            "SELECT rowid AS rid, id, phone, whatsapp, contacts, status FROM clients WHERE rowid > ? " +
+            "AND (coalesce(phone, '') != '' OR coalesce(whatsapp, '') != '' OR coalesce(contacts, '') != '') ORDER BY rowid LIMIT " + SIGNUP_READ_ALL_PAGE
+        ).bind(after).all()).results || [];
+        out = out.concat(rows);
+        if (rows.length < SIGNUP_READ_ALL_PAGE) { return { rows: out }; }
+        after = rows[rows.length - 1].rid;
+    }
+    return { ambiguous: true, rows: [] };
+}
 function signupLastDigits(e164, n) {
     var d = String(e164 || "").replace(/\D/g, "");
     return d.slice(-n);
@@ -37758,6 +37775,8 @@ async function signupOwnerMatchScan(env, e164, own) {
         return signupMatchDetail(env, holders[h].client_id, "account");
     }
     var cand = await signupClientCandidates(env, e164, "id, phone, whatsapp, contacts, status");
+    // own.readAll: the retry of a PAID sign up that could not tell. It reads every business instead of giving up.
+    if (cand.ambiguous && own.readAll) { cand = await signupClientCandidatesAll(env); }
     if (cand.ambiguous) { return { kind: "account", client_id: null, name: "", consulting_off: false, ambiguous: true }; }
     var rows = cand.rows;
     var lead = null;
@@ -38164,7 +38183,15 @@ async function billingFulfill(env, sessionId) {
     }
     try {
         if (row.kind === "signup") {
-            var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
+            var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true, readAll: row.last_error === "phone_ambiguous" });
+            // Too many phone candidates to tell is NOT "this phone has an account": the person has paid. The row stays 'paid',
+            // staff are told, and the next try (the 5 minute sweep, or the person's own page) reads every business.
+            if (match && match.ambiguous) {
+                await env.DB.prepare("UPDATE billing_signups SET state = 'paid', last_error = 'phone_ambiguous', fulfill_attempts = fulfill_attempts - 1, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
+                    .bind(new Date().toISOString(), row.id).run();
+                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid + ":phones", name: row.business_name });
+                return { ok: false, code: "in_progress" };
+            }
             if (match && match.kind === "account") {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'failed', last_error = 'phone_in_use', updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
                 await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
@@ -38181,7 +38208,7 @@ async function billingFulfill(env, sessionId) {
         var cur = await env.DB.prepare("SELECT fulfill_attempts FROM billing_signups WHERE id = ?").bind(row.id).first();
         var dead = !!cur && cur.fulfill_attempts >= SIGNUP_FULFILL_MAX_ATTEMPTS;
         await env.DB.prepare("UPDATE billing_signups SET state = ?, last_error = ?, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
-            .bind(dead ? "failed" : "paid", String((e && e.message) || "error").slice(0, 200), new Date().toISOString(), row.id).run();
+            .bind(dead ? "failed" : "paid", row.last_error === "phone_ambiguous" && !dead ? "phone_ambiguous" : String((e && e.message) || "error").slice(0, 200), new Date().toISOString(), row.id).run();
         if (dead) { await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name }); }
         return { ok: false, code: dead ? "failed" : "in_progress" };
     }

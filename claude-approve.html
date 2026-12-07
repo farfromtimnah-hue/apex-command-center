@@ -188,7 +188,7 @@
           });
           if (p && g) { sessionSet(BLOB_KEY, JSON.stringify({ p: p, g: g })); }
           // The request leaves the address bar at once.
-          try { history.replaceState(null, "", location.pathname); } catch (e) { /* an old browser keeps the address: the server still decides */ void e; }
+          try { history.replaceState(null, "", location.pathname); } catch (e) { location.hash = ""; }
         }
         if (!p || !g) {
           try {

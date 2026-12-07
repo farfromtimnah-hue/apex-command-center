@@ -142,7 +142,7 @@ const purgeStatements = (w, from) => w.d.statements.slice(from || 0).filter((q) 
   const left = [];
   for (let i = 0; i < 3; i++) { await w.purge(); left.push(rowsOf(w, "biz_gone")); }
   ok(JSON.stringify(left) === JSON.stringify([70, 20, 0]), "a business with 120 old rows is emptied in three runs: 50, 50, then 20", left);
-  ok(L.purgeRowsPerRun === 50 && / LIMIT 50\)$/.test(S.purgeOld), "the 50 of the statement is MCP_LIMITS.purgeRowsPerRun");
+  ok(L.purgeRowsPerRun === 50 && /AND seq < \(SELECT seq \+ 50 FROM /.test(S.purgeOld), "the 50 of the statement is MCP_LIMITS.purgeRowsPerRun");
   const oldest = w.d.raw.prepare("SELECT COUNT(*) AS c FROM ai_action_log").get().c;
   ok(oldest === 0, "nothing is left");
   // Two businesses that are gone, with many rows: still at most 50 a run.
@@ -279,13 +279,13 @@ const purgeStatements = (w, from) => w.d.statements.slice(from || 0).filter((q) 
   const next = planOf(d, S.purgeNextBusiness);
   ok(next.length === 1 && next[0] === "SEARCH ai_action_log USING PRIMARY KEY (client_id>?)", "purgeNextBusiness is a SEARCH on the primary key, no SCAN", next);
   const old = planOf(d, S.purgeOld);
-  ok(JSON.stringify(old) === JSON.stringify(["SEARCH ai_action_log USING PRIMARY KEY (client_id=? AND seq=?)", "LIST SUBQUERY 1", "SEARCH ai_action_log USING PRIMARY KEY (client_id=?)"]), "purgeOld: the delete and its inner SELECT are both a SEARCH on the primary key, no SCAN", old);
+  ok(JSON.stringify(old) === JSON.stringify(["SEARCH ai_action_log USING PRIMARY KEY (client_id=? AND seq<?)", "SCALAR SUBQUERY 1", "SEARCH ai_action_log USING PRIMARY KEY (client_id=?)"]), "purgeOld: the delete and its inner SELECT are both a SEARCH on the primary key, no SCAN", old);
   console.log("PLAN  purgeNextBusiness: " + next.join(" | "));
   console.log("PLAN  purgeOld: " + old.join(" | "));
   const exists = planOf(d, S.businessExists);
   ok(exists.length === 1 && /^SEARCH clients USING (COVERING INDEX|INDEX|PRIMARY KEY) \S+ \(id=\?\)$/.test(exists[0]), "businessExists is a SEARCH of clients by its primary key", exists);
   ok(S.purgeNextBusiness === "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1" && S.businessExists === "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1" &&
-    S.purgeOld === "DELETE FROM ai_action_log WHERE client_id = ? AND seq IN (SELECT seq FROM ai_action_log WHERE client_id = ? AND at < ? ORDER BY seq LIMIT 50)", "the three statements are the decided text");
+    S.purgeOld === "DELETE FROM ai_action_log WHERE client_id = ? AND at < ? AND seq < (SELECT seq + 50 FROM ai_action_log WHERE client_id = ? ORDER BY seq LIMIT 1)", "the three statements are the decided text");
   const form = mod.mcpData({ DB: d.DB }, { purge: true }, "", { statements: 30, readCap: 120 });
   ok(JSON.stringify(Object.keys(form).sort()) === JSON.stringify(["businessExists", "finish", "purgeNextBusiness", "purgeOld"]), "the purge form of mcpData has only purgeNextBusiness, businessExists and purgeOld (and finish)", Object.keys(form));
   for (const bad of [{ purge: true, alerts: true }, { purge: 1 }, { purge: true, businessId: "biz_1" }]) {

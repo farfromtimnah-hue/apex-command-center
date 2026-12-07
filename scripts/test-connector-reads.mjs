@@ -160,6 +160,29 @@ const argsFor = (x) => ({ list_leads_needing_attention: {}, get_lead: { id: x.le
     ok(r.code === "not_found" && r.r.text.indexOf("Customer") === -1, n + " with the id of a record of another business (or of no record) answers not_found and no data", r.code);
   }
   ok((await call(w, tok2, "get_lead", { id: A.lead.id })).code === "not_found", "and B cannot read A's lead by its id");
+  // The same wall with finances OFF for both businesses. A tool with money
+  // columns has two statements, one for each setting: the checks above ran the
+  // one with finances on, these run the other. (Found by breaking the business
+  // bind of the lead read on purpose: nothing above noticed.)
+  {
+    const w2 = await world({ one: NO_MONEY, two: NO_MONEY });
+    const A2 = fill(w2, "biz_1", "A"), B2 = fill(w2, "biz_2", "B");
+    for (const [tok, mine, theirs, tag] of [[tok1, A2, B2, "A"], [tok2, B2, A2, "B"]]) {
+      const got = {};
+      for (const n of NAMES) { got[n] = await call(w2, tok, n, argsFor(mine)[n]); }
+      const text = NAMES.map((n) => got[n].r.text).join("\n");
+      ok(NAMES.every((n) => got[n].code === "ok") && got.list_leads_needing_attention.out.items.length === 1 && got.list_leads_needing_attention.out.items[0].id === mine.lead.id && got.get_lead.out.lead.id === mine.lead.id &&
+        got.list_calendar.out.items[0].id === mine.event.id && got.get_project_status.out.items.length === 1 && got.get_project_status.out.items[0].id === mine.job.id && got.list_estimates.out.items[0].id === mine.estimate.id &&
+        got.list_price_list.out.items.length === 1 && got.list_price_list.out.items[0].id === mine.price.id, "finances off: business " + tag + " gets its own records from the six tools", NAMES.map((n) => got[n].code));
+      ok([theirs.lead.id, theirs.note.id, theirs.event.id, theirs.job.id, theirs.estimate.id, theirs.price.id].every((id) => text.indexOf(id) === -1), "finances off: no record of the other business is in the answers of business " + tag);
+      for (const [n, a] of [["get_lead", { id: theirs.lead.id }], ["get_project_status", { id: theirs.job.id }]]) {
+        const r = await call(w2, tok, n, a);
+        ok(r.code === "not_found" && r.r.text.indexOf("Customer") === -1 && r.r.text.indexOf(theirs.lead.id) === -1, "finances off: " + n + " of business " + tag + " with an id of the other business answers not_found and no data", r.code);
+      }
+      const own = await call(w2, tok, "get_project_status", { id: mine.job.id });
+      ok(own.code === "ok" && own.r.text.indexOf(mine.job.id) !== -1, "finances off: get_project_status of business " + tag + " by its own id answers its project", own.code);
+    }
+  }
   // Through the arguments.
   for (const [n, a] of [["list_leads_needing_attention", { client_id: "biz_2" }], ["get_lead", { id: A.lead.id, client_id: "biz_2" }], ["list_calendar", Object.assign({ business_id: "biz_2" }, CAL)], ["get_project_status", { businessId: "biz_2" }],
     ["list_estimates", { client_id: "biz_2" }], ["list_price_list", { business: "biz_2" }]]) {
@@ -685,6 +708,31 @@ const argsFor = (x) => ({ list_leads_needing_attention: {}, get_lead: { id: x.le
   const ownerData = mod.mcpData({ DB: {} }, "biz_1", "", { statements: 3, readCap: null });
   ok(ownerData.tools === null, "(the owner's form of the data scope has no tool read)");
   ok(Object.keys(mod.MCP_RECORDS).join() === "lead_item,lead,note,contact,event,project,estimate,price", "the eight record shapes are the ones of shape.mjs");
+}
+
+// ======================================================================
+// The second page of the price list, with two businesses whose items sort
+// between each other. (Found by removing each business bind of each tool
+// statement in turn: the two statements of this page were the ones no test
+// above noticed.)
+// ======================================================================
+for (const [label, switches] of [["finances on", ALL_ON], ["finances off", NO_MONEY]]) {
+  const w = await world({ one: switches, two: switches });
+  const mineIds = new Set(), theirIds = new Set();
+  for (let i = 0; i < 30; i++) {
+    mineIds.add(price(w.d, "biz_1", { item: "Item " + String(i).padStart(2, "0") + " A", sort_order: i }).id);
+    theirIds.add(price(w.d, "biz_2", { item: "Item " + String(i).padStart(2, "0") + " B", sort_order: i }).id);
+  }
+  const first = await call(w, tok1, "list_price_list", {});
+  const second = await call(w, tok1, "list_price_list", { cursor: first.out.next_cursor });
+  const seen = ids(first.out.items).concat(second.code === "ok" ? ids(second.out.items) : []);
+  ok(first.code === "ok" && first.out.items.length === 25 && first.out.more === true && second.code === "ok" && second.out.items.length === 5 && second.out.more === false, label + ": the price list of a business with 30 items is two pages, 25 and 5", [first.code, second.code, second.out && second.out.items.length]);
+  ok(seen.length === 30 && new Set(seen).size === 30 && seen.every((id) => mineIds.has(id)) && second.r.text.indexOf(" B") === -1, label + ": the second page holds only this business's items, though the other business's items sort between them", seen.filter((id) => !mineIds.has(id)).length + " foreign");
+  // A cursor that names a price row of ANOTHER business (it cannot be made without the key; the statement is the second wall).
+  const foreignRow = w.d.all("SELECT rowid AS r FROM gm_pricing WHERE client_id = ? ORDER BY sort_order LIMIT 1 OFFSET 9", "biz_2")[0].r;
+  const forged = await mod.mcpCursorMake(KEY, "biz_1", "list_price_list", foreignRow, "");
+  const after = await call(w, tok1, "list_price_list", { cursor: forged });
+  ok(after.code === "ok" && after.out.items.length === 0, label + ": a cursor of this business that names a price row of another business answers an empty page: the row is looked up with the business bound", after.code + " " + (after.out ? after.out.items.length : ""));
 }
 
 T.done();

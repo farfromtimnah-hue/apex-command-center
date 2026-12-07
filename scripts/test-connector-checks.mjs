@@ -255,7 +255,7 @@ ok(names.length === 55, "data.mjs holds " + names.length + " statements", names.
 const EXCEPTIONS = ["purgeNextBusiness", "purgeOld", "alertMark"];
 const EXACT = {
   purgeNextBusiness: "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1",
-  purgeOld: "DELETE FROM ai_action_log WHERE client_id = ? AND seq IN (SELECT seq FROM ai_action_log WHERE client_id = ? AND at < ? ORDER BY seq LIMIT 50)",
+  purgeOld: "DELETE FROM ai_action_log WHERE client_id = ? AND at < ? AND seq < (SELECT seq + 50 FROM ai_action_log WHERE client_id = ? ORDER BY seq LIMIT 1)",
   alertMark: "INSERT INTO ai_alert_marks (kind, sent_at) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET sent_at = excluded.sent_at WHERE ai_alert_marks.sent_at < ? RETURNING kind",
   businessExists: "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1"
 };
@@ -275,7 +275,7 @@ for (const n of names) {
   const subs = subselects(q);
   // Run 3: the one subselect that is not LIMIT 1 is the bounded list the active
   // people count counts: its LIMIT is MCP_LIMITS.activePeopleMost, as a literal.
-  if (n === "purgeOld") { ok(subs.length === 1 && new RegExp(" LIMIT " + LIMITS.purgeRowsPerRun + "\\)$").test(subs[0]) && LIMITS.purgeRowsPerRun === 50 && /client_id = \?/.test(subs[0]), n + ": its subselect binds the business and ends with LIMIT 50, which is MCP_LIMITS.purgeRowsPerRun", subs); }
+  if (n === "purgeOld") { ok(subs.length === 1 && subs[0] === "(SELECT seq + " + LIMITS.purgeRowsPerRun + " FROM ai_action_log WHERE client_id = ? ORDER BY seq LIMIT 1)" && LIMITS.purgeRowsPerRun === 50 && /AND seq < \(SELECT seq \+ 50 /.test(q), n + ": its subselect binds the business, ends with LIMIT 1, and bounds the delete to 50 sequence numbers, which is MCP_LIMITS.purgeRowsPerRun", subs); }
   else if (n === "activePeople") { ok(subs.length === 1 && new RegExp(" LIMIT " + LIMITS.activePeopleMost + "\\)$").test(subs[0]) && LIMITS.activePeopleMost === 16 && /client_id = \?/.test(subs[0]), n + ": its subselect binds the business and ends with LIMIT 16, which is MCP_LIMITS.activePeopleMost", subs); }
   else { ok(subs.every((x) => / LIMIT 1\)$/.test(x) && /client_id = \?/.test(x)), n + ": every subselect (inside EXISTS, a MAX or a value) binds the business and ends with LIMIT 1", subs.filter((x) => !/ LIMIT 1\)$/.test(x))); }
   ok(ownValues(q).length === 0, n + ": no value of its own beyond the fixed state words", ownValues(q));

@@ -95,7 +95,7 @@ function open(o) {
   const sent = [], replaced = [];
   const answers = (o.answers || []).slice();
   const location = { hash: o.hash === undefined ? "" : o.hash, pathname: "/claude-approve.html", replace: (v) => { replaced.push(String(v)); } };
-  const history = { calls: [], replaceState: function (a, b, c) { history.calls.push([a, b, c]); location.hash = ""; } };
+  const history = { calls: [], replaceState: function (a, b, c) { if (o.noReplaceState) { throw new Error("not allowed"); } history.calls.push([a, b, c]); location.hash = ""; } };
   const fetch = function (url, init) {
     sent.push({ url: String(url), method: init.method, body: JSON.parse(init.body), auth: init.headers.Authorization, type: init.headers["Content-Type"] });
     if (o.failFetch) { return Promise.reject(new Error("offline")); }
@@ -161,6 +161,12 @@ const ALLOW = "Allow Permitir", DENY = "Deny Recusar", AGAIN = "Try again Tentar
   const after = open({ session: p.session, hash: HASH, answers: [[200, ASK]] });
   await after.settle();
   ok(after.sent.length === 0 && says(after, "expired") && !after.visibleButton(ALLOW), "a decided blob posts nothing on reload and shows the expired line", after.sent.length);
+}
+{
+  // A browser that refuses history.replaceState: the request still leaves the address.
+  const p = open({ hash: HASH, answers: [[200, ASK]], noReplaceState: true });
+  await p.settle();
+  ok(p.location.hash === "" && p.history.calls.length === 0 && p.visibleButton(ALLOW) && p.sent.length === 1, "when history.replaceState is refused the fragment is emptied another way, and the page still works", p.location.hash);
 }
 {
   // Deny.

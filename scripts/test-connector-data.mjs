@@ -51,7 +51,7 @@ const NO_BUSINESS_TEXT = {
 };
 // Run 3 (section I) changed the rule "never DELETE": the purge is the ONE
 // statement that deletes, and only from the action log, by this exact text.
-const PURGE_OLD = "DELETE FROM ai_action_log WHERE client_id = ? AND seq IN (SELECT seq FROM ai_action_log WHERE client_id = ? AND at < ? ORDER BY seq LIMIT 50)";
+const PURGE_OLD = "DELETE FROM ai_action_log WHERE client_id = ? AND at < ? AND seq < (SELECT seq + 50 FROM ai_action_log WHERE client_id = ? ORDER BY seq LIMIT 1)";
 const dataSrc = mcpFile("data.mjs");
 // Every SQL text of the file is inside MCP_STATEMENTS (or the one guard it is built from).
 const outside = dataSrc.slice(0, dataSrc.indexOf("const REQUEST_GUARD")) + dataSrc.slice(dataSrc.indexOf("\n});", dataSrc.indexOf("export const MCP_STATEMENTS")));

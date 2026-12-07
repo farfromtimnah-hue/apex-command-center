@@ -128,7 +128,11 @@ export const MCP_STATEMENTS = Object.freeze({
     // business at a time, and each carries its own fixed bound.
     purgeNextBusiness: "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1",
     businessExists: "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1",
-    purgeOld: "DELETE FROM ai_action_log WHERE client_id = ? AND seq IN (SELECT seq FROM ai_action_log WHERE client_id = ? AND at < ? ORDER BY seq LIMIT 50)",
+    // purgeOld removes the old rows among the 50 lowest sequence numbers that are
+    // left for that business (the log is written in order, so the lowest are the
+    // oldest). Measured in local D1 through a Worker: this range form reads 2
+    // rows for each row it deletes; the form "seq IN (SELECT ... LIMIT 50)" read 4.
+    purgeOld: "DELETE FROM ai_action_log WHERE client_id = ? AND at < ? AND seq < (SELECT seq + 50 FROM ai_action_log WHERE client_id = ? ORDER BY seq LIMIT 1)",
     // ---- the mark of an urgent alert: one row per kind. It changes a row only
     // when the last alert of that kind is older than the time bound last.
     // It binds no business: its bound is the primary key (one row).
@@ -503,7 +507,7 @@ export function mcpData(env, who, origin, limits) {
     // and the rows are older than the hold: that refusal throws.
     async function purgeOld(id, cutoffIso) {
         if (typeof id !== "string" || !id || typeof cutoffIso !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(cutoffIso)) { throw new Error("mcpData: bad purge"); }
-        return (await run(MCP_STATEMENTS.purgeOld, [id, id, cutoffIso])).changes;
+        return (await run(MCP_STATEMENTS.purgeOld, [id, cutoffIso, id])).changes;
     }
 
     // ---- THE READS OF THE SIX TOOLS. A tool handler gets these functions and

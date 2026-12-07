@@ -103,7 +103,12 @@ export const baseStubs = {
   jsonOk: function (data) { return { status: 200, data: data }; },
   jsonErr: function (message, status) { return { status: status || 400, error: message }; },
   actorName: function (user) { return (user && user.display_name) || "test"; },
-  authenticate: async function () { return { role: "developer", display_name: "test" }; }
+  authenticate: async function () { return { role: "developer", display_name: "test" }; },
+  // The revoke hook of the Apex connector for Claude (connector run 2). Ten
+  // functions of the app call it. A test that builds one of them on its own
+  // gets this stand in; the real hook is proved in test-connector-hooks.mjs,
+  // which calls all ten through the whole Worker.
+  mcpRevokeFor: async function () {}
 };
 export function req(body, url) {
   return { url: url || "https://x.test/", headers: { get: function () { return null; } }, json: async function () { return body || {}; } };

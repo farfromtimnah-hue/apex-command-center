@@ -314,7 +314,7 @@ for (const [label, env] of offCases) {
   const w = await doorWorld();
   const r = await w.send({ body: PING, token: good });
   ok(r.status === 200 && r.json && JSON.stringify(r.json.result) === "{}", "a good call passes every step and is answered", r);
-  ok(w.ns.calls.length === 2 && w.d.statements.length === 1, "it made two counter calls and one statement");
+  ok(w.ns.calls.length === 2 && w.d.statements.length === 3 && w.d.writes().length === 0, "it made two counter calls and the three statements of the full check (run 2), and wrote nothing", w.d.statements.length);
   ok(r.headers.get("Cache-Control") === "no-store" && r.headers.get("Content-Type").indexOf("application/json") === 0, "the answer is application/json and no-store");
 }
 

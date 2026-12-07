@@ -116,7 +116,8 @@ export const allDbs = [];
 export function makeDb(opts) {
   opts = opts || {};
   const db = new DatabaseSync(":memory:");
-  if (opts.full) { FULL_SCHEMA.forEach(function (f) { db.exec(readFileSync(new URL(f, root), "utf8")); }); }
+  // The app's own tables are there unless a test asks for the connector's alone (plain) or for none (noTables).
+  if (!opts.plain && !opts.noTables) { FULL_SCHEMA.forEach(function (f) { db.exec(readFileSync(new URL(f, root), "utf8")); }); }
   if (!opts.noTables) { db.exec(readFileSync(new URL(MIGRATION, root), "utf8")); }
   const statements = [];
   const isWrite = function (sql) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql); };
@@ -130,7 +131,7 @@ export function makeDb(opts) {
       if (kind === "first") { const r = st.get(...args); if (meta) { meta.rows_read = r === undefined ? 0 : 2; } return r === undefined ? null : Object.assign({}, r); }
       if (kind === "all") {
         const rows = st.all(...args).map(function (r) { return Object.assign({}, r); });
-        if (meta) { meta.rows_read = opts.rowsRead === undefined ? rows.length * 2 : opts.rowsRead; }
+        if (meta) { meta.rows_read = opts.rowsRead === undefined ? rows.length * 2 : (typeof opts.rowsRead === "function" ? opts.rowsRead(sql) : opts.rowsRead); }
         // A write sent through all() (the connector does): what it changed.
         if (meta && isWrite(sql)) { meta.changes = Number(db.prepare("SELECT changes() AS c").get().c); meta.rows_written = meta.changes; }
         return meta ? { results: rows, meta: meta } : { results: rows };
@@ -170,10 +171,17 @@ export function plant(d, o) {
   o = Object.assign({ biz: "biz_1", conn: "aic_1", user: "aiu_1", status: "active", gen: 0, resource: ORIGIN + "/mcp", revoked: null,
     leads_on: 0, calendar_on: 0, projects_on: 0, estimates_on: 0, prices_on: 0, finances_on: 0 }, o || {});
   const at = "2026-12-07T12:00:00.000Z";
+  if (o.approverKey === undefined) { o.approverKey = o.biz === "biz_1" ? "owner1" : "owner_" + o.biz; }
+  // The owner's side the full check reads: the business and the login that approved.
+  if (!o.noOwner && d.raw.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'clients'").get()) {
+    d.raw.prepare("INSERT OR IGNORE INTO clients (id, name, owners, status, language) VALUES (?, ?, 'Pat Owner', 'active', 'en')").run(o.biz, "Business " + o.biz);
+    if ((o.approverKind || "login") === "login") { d.raw.prepare("INSERT OR IGNORE INTO client_logins (username, client_id, password_hash, must_change_password, role, seller_name) VALUES (?, ?, 'x', 0, 'client', NULL)").run(o.approverKey, o.biz); }
+    else { d.raw.prepare("INSERT OR IGNORE INTO users (email, role, display_name, client_id) VALUES (?, 'client', 'Pat Owner', ?)").run(o.approverKey, o.biz); }
+  }
   d.raw.prepare("INSERT INTO ai_users (id, client_id, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(o.user, o.biz, o.leads_on, o.calendar_on, o.projects_on, o.estimates_on, o.prices_on, o.finances_on, o.status, at, at);
   d.raw.prepare("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, resource, approved_at, revoked_at, token_gen, exchanged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(o.conn, o.user, o.biz, o.approverKind || "login", o.approverKey === undefined ? "owner1" : o.approverKey, o.resource, o.approvedAt || at, o.revoked, o.gen, o.exchanged === undefined ? at : o.exchanged);
+    .run(o.conn, o.user, o.biz, o.approverKind || "login", o.approverKey, o.resource, o.approvedAt || at, o.revoked, o.gen, o.exchanged === undefined ? at : o.exchanged);
   return o;
 }
 

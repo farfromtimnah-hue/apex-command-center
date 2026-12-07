@@ -28,7 +28,7 @@ ok(listOff.status === 200 && JSON.stringify(listOff.json.result.tools.map((t) =>
 const on = await world(ALL_ON);
 const listOn = await on.rpc("tools/list", undefined, tok);
 ok(listOn.status === 200 && JSON.stringify(listOn.json.result.tools) === JSON.stringify(listOff.json.result.tools), "tools/list is the same six definitions with every switch on");
-ok(off.d.statements.length === 1 && on.d.statements.length === 1, "tools/list runs the connection check and no other statement", off.d.statements);
+ok(off.d.statements.length === 3 && on.d.statements.length === 3 && off.d.writes().length === 0 && on.d.writes().length === 0, "tools/list runs the three statements of the full check (run 2) and no other statement", off.d.statements);
 const tools = listOff.json.result.tools;
 const HASH = createHash("sha256").update(JSON.stringify(tools)).digest("hex");
 ok(HASH === "e78790766b875ca8f40c524f0e4d3759b92086e7e66de4d4944afe2e566a84ab", "the SHA-256 of the full tool objects (names, titles, descriptions, schemas, annotations) is the pinned one", HASH);

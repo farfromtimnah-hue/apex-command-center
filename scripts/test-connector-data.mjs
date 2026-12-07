@@ -29,9 +29,10 @@ const S = mod.MCP_STATEMENTS;
 const names = Object.keys(S);
 // Run 2 changed this rule: data.mjs now also holds the owner checks and the
 // connector's own writes. The exact list of statement names is pinned here.
-const EXPECTED_NAMES = ["connectionFor", "ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "requestInsert", "requestRead", "requestAllow", "requestDeny",
+const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "requestInsert", "requestRead", "requestAllow", "requestDeny",
   "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse",
-  "connectionFull", "exchangeActivate", "exchangeRevokeOthers", "exchangeEndOthers", "exchangeFinish", "revokeOne"];
+  "connectionFull", "exchangeActivate", "exchangeRevokeOthers", "exchangeEndOthers", "exchangeFinish", "revokeOne",
+  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert"];
 ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 2", names);
 const dataSrc = mcpFile("data.mjs");
 // Every SQL text of the file is inside MCP_STATEMENTS (or the one guard it is built from).
@@ -41,8 +42,13 @@ ok(Object.isFrozen(S) && names.every((n) => typeof S[n] === "string" && /^(SELEC
 ok(names.every((n) => !/\bDELETE\b|\bDROP\b|\bALTER\b|\bREPLACE\b|datetime\(|CURRENT_TIMESTAMP/i.test(S[n])), "no statement deletes, drops, alters or makes a timestamp of its own");
 const writes = names.filter((n) => !/^SELECT\b/.test(S[n]));
 ok(writes.length > 0 && writes.every((n) => /^(INSERT (OR IGNORE )?INTO|UPDATE) ai_\w+\b/.test(S[n])), "every statement that writes names a table of the connector (ai_)", writes.filter((n) => !/^(INSERT (OR IGNORE )?INTO|UPDATE) ai_\w+\b/.test(S[n])));
-const expected = "SELECT c.id, c.client_id, c.token_gen, c.resource, c.revoked_at, u.id AS ai_user_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1";
-ok(S.connectionFor === expected, "connectionFor is the one statement of the design, word for word", S.connectionFor);
+// Run 2 changed this rule: the full check (I1) replaced the Run 1 connection
+// check. Its first statement still finds the row by its id AND its business,
+// and joins the assistant row on both keys.
+const expected = S.connectionFull;
+ok(/ FROM ai_connections c JOIN ai_users u ON u\.id = c\.ai_user_id AND u\.client_id = c\.client_id LEFT JOIN clients b ON b\.id = c\.client_id WHERE c\.id = \? AND c\.client_id = \? LIMIT 1$/.test(expected) && S.connectionFor === undefined,
+  "the connection is read by its id AND its business, with the assistant row joined on both keys; the Run 1 statement is gone", expected);
+const FULL_CHECK = [S.connectionFull, S.approverLogin, S.peopleOfLogin];
 const plain = makeDb({ full: true });
 for (const n of names) {
   const sql = S[n];
@@ -63,9 +69,9 @@ for (const n of names) {
   const w = await world();
   const r = await w.send({ body: PING, token: tok });
   ok(r.status === 200, "a good credential with an active connection passes the check", r);
-  ok(w.d.statements.length === 1 && w.d.statements[0] === expected, "the call ran exactly the one statement", w.d.statements);
+  ok(JSON.stringify(w.d.statements) === JSON.stringify(FULL_CHECK), "the call ran exactly the three statements of the full check, in order", w.d.statements);
   ok(w.d.writes().length === 0, "no INSERT, UPDATE or DELETE ran");
-  ok(w.logs.filter((l) => /^mcp_rows /.test(l)).length === 1 && /^mcp_rows 1 \d+ 0$/.test(w.logs.filter((l) => /^mcp_rows /.test(l))[0]), "the call wrote the one mcp_rows line: 1 statement, the rows read, 0 rows written", w.logs);
+  ok(w.logs.filter((l) => /^mcp_rows /.test(l)).length === 1 && /^mcp_rows 3 \d+ 0$/.test(w.logs.filter((l) => /^mcp_rows /.test(l))[0]), "the call wrote the one mcp_rows line: 3 statements, the rows read, 0 rows written", w.logs);
 }
 
 // ---- refusals of the connection check
@@ -120,11 +126,12 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
 
 // ---- the switches: on only when the value is exactly 1
 {
-  const d = makeDb({ noTables: true });
-  // The same columns without the CHECK, so a value of 2 or NULL can be stored.
-  d.raw.exec("CREATE TABLE ai_users (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE ai_connections (id TEXT PRIMARY KEY, ai_user_id TEXT, client_id TEXT, resource TEXT, revoked_at TEXT, token_gen INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;");
+  const d = makeDb();
+  plant(d);
+  // The same table without the CHECK, so a value of 2 or NULL can be stored (in this in memory database only).
+  d.raw.exec("ALTER TABLE ai_users RENAME TO ai_users_checked; CREATE TABLE ai_users (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status TEXT NOT NULL) WITHOUT ROWID;");
   d.raw.prepare("INSERT INTO ai_users VALUES ('aiu_1', 'biz_1', 2, NULL, '1', 1.5, 1, 'yes', 'active')").run();
-  d.raw.prepare("INSERT INTO ai_connections VALUES ('aic_1', 'aiu_1', 'biz_1', ?, '', 0)").run(ORIGIN + "/mcp");
+  d.raw.prepare("UPDATE ai_connections SET revoked_at = '' WHERE id = 'aic_1'").run();
   const w = await world(null, { d: d });
   const call = async (name, args) => codeOf(await w.rpc("tools/call", { name: name, arguments: args || {} }, tok));
   ok(await call("list_leads_needing_attention") === "area_off", "a switch value of 2 counts as off");
@@ -147,37 +154,36 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   plant(d);
   const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
   const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN, MCP_CALL);
-  const first = await data.connectionFor();
-  ok(first.ok === true && first.switches.leads === false && Object.keys(first.switches).sort().join() === "calendar,estimates,finances,leads,prices,projects", "connectionFor answers ok and the six switches", first);
-  await data.connectionFor();
-  await data.connectionFor();
+  const first = await data.fullCheck();
+  ok(first.ok === true && first.switches.leads === false && Object.keys(first.switches).sort().join() === "calendar,estimates,finances,leads,prices,projects", "the full check answers ok and the six switches", first);
   let threw = false;
-  try { await data.connectionFor(); } catch (e) { threw = true; }
+  try { await data.fullCheck(); } catch (e) { threw = true; }
   ok(threw && d.statements.length === 3, "a 4th statement in one call throws and is never sent to the database", d.statements.length);
   let noLimit = false;
   try { mod.mcpData({ DB: d.DB }, cred, ORIGIN); } catch (e) { noLimit = true; }
   ok(noLimit, "the wrapper refuses to start without a statement limit (run 2: the limit is per route and comes from MCP_LIMITS)");
   const ten = mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 10 });
-  for (let i = 0; i < 10; i++) { await ten.connectionFor(); }
+  const before = d.statements.length;
+  for (let i = 0; i < 3; i++) { await ten.fullCheck(); }
   let eleventh = false;
-  try { await ten.connectionFor(); } catch (e) { eleventh = true; }
-  ok(eleventh, "a route with a limit of 10 runs 10 statements and refuses the 11th");
+  try { await ten.fullCheck(); } catch (e) { eleventh = true; }
+  ok(eleventh && d.statements.length - before === 10, "a route with a limit of 10 runs 10 statements and refuses the 11th", d.statements.length - before);
   const t = data.finish();
-  ok(t.statements === 3 && t.rowsRead === 6 && t.rowsWritten === 0, "the wrapper counted 3 statements and summed the rows read and written of each", t);
+  ok(t.statements === 3 && t.rowsRead === 4 && t.rowsWritten === 0, "the wrapper counted 3 statements and summed the rows read and written of each", t);
 }
 {
   const d = makeDb({ noMeta: true });
   plant(d);
   const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
   const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN, MCP_CALL);
-  await data.connectionFor();
+  await data.fullCheck();
   const t = data.finish();
-  ok(t.statements === 1 && t.rowsRead === 50 && t.rowsWritten === 50, "a missing meta counts 50 rows for that statement", t);
+  ok(t.statements === 3 && t.rowsRead === 150 && t.rowsWritten === 150, "a missing meta counts 50 rows for each statement", t);
   const d2 = makeDb({ rowsRead: "many" });
   plant(d2);
   const data2 = mod.mcpData({ DB: d2.DB }, cred, ORIGIN, MCP_CALL);
-  await data2.connectionFor();
-  ok(data2.finish().rowsRead === 50, "a meta value that is not a number counts 50 rows");
+  await data2.fullCheck();
+  ok(data2.finish().rowsRead === 150, "a meta value that is not a number counts 50 rows for each statement");
   const refusedInput = [null, { ok: false }, { ok: true, businessId: "biz_1" }];
   ok(refusedInput.every((c) => { try { mod.mcpData({ DB: d.DB }, c, ORIGIN, MCP_CALL); return false; } catch (e) { return true; } }), "the wrapper refuses to start without a verified credential");
   ok([""].every((c) => { try { mod.mcpData({ DB: d.DB }, c, ORIGIN, MCP_CALL); return false; } catch (e) { return true; } }), "and without a business id in the owner form");
@@ -185,7 +191,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
 
 // ---- the net: a measured overrun pauses its own business only
 {
-  const w = await world({}, { db: { rowsRead: 201 } });
+  const w = await world({}, { db: { rowsRead: (sql) => (/FROM ai_connections c /.test(sql) ? 201 : 0) } });
   plant(w.d, { biz: "biz_2", conn: "aic_2", user: "aiu_2" });
   await w.ns.direct("mcpb:biz_2").mcpSetGen(0);
   const r = await w.send({ body: PING, token: tok });
@@ -197,7 +203,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   w.d.statements.length = 0;
   // The other business reads 201 rows too in this fake database, so look at the pause rows before its call.
   ok(!w.ns.rows("mcpb:biz_2").some((x) => /^mcp_paused:/.test(x.kind)), "no other business is paused");
-  const w200 = await world({}, { db: { rowsRead: 200 } });
+  const w200 = await world({}, { db: { rowsRead: (sql) => (/FROM ai_connections c /.test(sql) ? 200 : 0) } });
   await w200.send({ body: PING, token: tok });
   ok(!w200.ns.rows("mcpb:biz_1").some((x) => /^mcp_paused:/.test(x.kind)), "a call that read exactly 200 rows pauses nothing");
 }

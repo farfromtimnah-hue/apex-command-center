@@ -28,8 +28,25 @@ const REQUEST_GUARD = "EXISTS (SELECT 1 FROM ai_auth_requests WHERE id = ? AND c
 // revoked and never exchanged.
 const EXCHANGE_GUARD = "EXISTS (SELECT 1 FROM ai_connections WHERE id = ? AND client_id = ? AND revoked_at IS NULL AND exchanged_at IS NULL LIMIT 1)";
 
+// The six switches, by area name. In code the price list area is prices.
+const SWITCH_COLUMNS = Object.freeze({ leads: "leads_on", calendar: "calendar_on", projects: "projects_on", estimates: "estimates_on", prices: "prices_on", finances: "finances_on" });
+const AREAS = Object.freeze(Object.keys(SWITCH_COLUMNS));
+
+// The one statement of a save of the switches, for all the offs (to = 0) or
+// all the ons (to = 1). Six flags pick the columns to set; the row is the
+// assistant row of the LIVE connection, never picked by status alone; the last
+// condition makes a repeat match no row.
+function controlsText(to) {
+    const from = to === 1 ? 0 : 1;
+    return "UPDATE ai_users SET " + AREAS.map(function (a) { return SWITCH_COLUMNS[a] + " = CASE WHEN ? = 1 THEN " + to + " ELSE " + SWITCH_COLUMNS[a] + " END"; }).join(", ") +
+        " WHERE client_id = ? AND id = (SELECT ai_user_id FROM ai_connections WHERE client_id = ? AND revoked_at IS NULL AND exchanged_at IS NOT NULL LIMIT 1) AND (" +
+        AREAS.map(function (a) { return "(? = 1 AND " + SWITCH_COLUMNS[a] + " = " + from + ")"; }).join(" OR ") + ")";
+}
+
+// The revoke of J3, with the condition its caller adds.
+const REVOKE = "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND revoked_at IS NULL";
+
 export const MCP_STATEMENTS = Object.freeze({
-    connectionFor: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.revoked_at, u.id AS ai_user_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
     // ---- the owner checks (read only)
     ownerBusiness: "SELECT b.id, b.name, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off FROM clients b WHERE b.id = ? LIMIT 1",
     approverLogin: "SELECT l.username, l.role, l.seller_name, (SELECT 1 FROM client_login_off WHERE username = ? AND client_id = ? LIMIT 1) AS login_off FROM client_logins l WHERE l.username = ? AND l.client_id = ? LIMIT 1",
@@ -55,10 +72,22 @@ export const MCP_STATEMENTS = Object.freeze({
     exchangeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status <> 'ended' AND client_id = ? AND id <> ? AND " + EXCHANGE_GUARD,
     exchangeFinish: "UPDATE ai_connections SET exchanged_at = ?, token_gen = (SELECT COALESCE(MAX(token_gen), 0) + 1 FROM ai_connections WHERE client_id = ? LIMIT 1) WHERE id = ? AND client_id = ? AND revoked_at IS NULL AND exchanged_at IS NULL RETURNING token_gen",
     // ---- the revoke: writes only when something changes
-    revokeOne: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND revoked_at IS NULL AND id = ? RETURNING exchanged_at"
+    revokeOne: REVOKE + " AND id = ? RETURNING exchanged_at",
+    revokeAll: REVOKE + " RETURNING exchanged_at",
+    revokeByKey: REVOKE + " AND approver_key = ? AND approver_kind = ? RETURNING exchanged_at",
+    revokeByPerson: REVOKE + " AND approver_person_id = ? RETURNING exchanged_at",
+    revokeByKind: REVOKE + " AND approver_kind = ? RETURNING exchanged_at",
+    // ---- the owner's switches: all the offs are one statement, all the ons are one
+    controlsOff: controlsText(0),
+    controlsOn: controlsText(1),
+    // ---- the owner's card (read only)
+    cardConnection: "SELECT c.id, c.exchanged_at, c.last_used_at, c.approver_person_id, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.client_id = ? AND c.revoked_at IS NULL AND c.exchanged_at IS NOT NULL LIMIT 1",
+    cardPerson: "SELECT display_name FROM login_people WHERE id = ? AND client_id = ? LIMIT 1",
+    cardLog: "SELECT at, tool, result FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 20",
+    // ---- the log: add only
+    logLast: "SELECT seq FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 1",
+    logInsert: "INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES (?, ?, ?, ?, ?, ?)"
 });
-
-const SWITCH_COLUMNS = Object.freeze({ leads: "leads_on", calendar: "calendar_on", projects: "projects_on", estimates: "estimates_on", prices: "prices_on", finances: "finances_on" });
 
 function rowsOf(meta, key) {
     const n = meta ? meta[key] : undefined;
@@ -269,25 +298,77 @@ export function mcpData(env, who, origin, limits) {
         return { changed: done.rows.length, exchanged: done.rows.some(function (r) { return !empty(r.exchanged_at); }) };
     }
 
-    // The connection check: the first statement of every call. Throws when
-    // the read fails (a missing table or column included): the caller answers
-    // UNAVAILABLE. Otherwise { ok: false } or { ok: true, switches }.
-    async function connectionFor() {
-        const rows = await read(MCP_STATEMENTS.connectionFor, [credential.connectionId, credential.businessId]);
-        if (rows.length !== 1) { return { ok: false }; }
+    // THE REVOKE for a hook or for Disconnect. who:
+    //   { all: true }                    every unrevoked connection of the business
+    //   { login, personId, owner }       only those that this login or this
+    //                                    person approved; for the owner person
+    //                                    also the Google approved ones
+    //   { google: true }                 only the Google approved ones
+    // Each statement writes only when something changes: a repeat changes no row.
+    async function revokeFor(who, reason, nowIso) {
+        const sets = [];
+        if (who && who.all === true) {
+            sets.push([MCP_STATEMENTS.revokeAll, [nowIso, reason, businessId]]);
+        } else if (who) {
+            if (typeof who.login === "string" && who.login) { sets.push([MCP_STATEMENTS.revokeByKey, [nowIso, reason, businessId, who.login, "login"]]); }
+            if (typeof who.personId === "string" && who.personId) { sets.push([MCP_STATEMENTS.revokeByPerson, [nowIso, reason, businessId, who.personId]]); }
+            if (who.google === true || who.owner === true) { sets.push([MCP_STATEMENTS.revokeByKind, [nowIso, reason, businessId, "google"]]); }
+        }
+        let changed = 0;
+        let exchanged = false;
+        for (let i = 0; i < sets.length; i++) {
+            const done = await run(sets[i][0], sets[i][1]);
+            changed += done.rows.length;
+            if (done.rows.some(function (r) { return !empty(r.exchanged_at); })) { exchanged = true; }
+        }
+        return { changed: changed, exchanged: exchanged };
+    }
+
+    // A save of the switches. flags: { area: true | false } for the areas the
+    // owner sent. to: 0 applies every false of the save, 1 every true. One
+    // statement. Answers how many rows changed (0 or 1).
+    async function controlsSave(flags, to) {
+        const picked = AREAS.map(function (a) { return flags[a] === (to === 1) ? 1 : 0; });
+        if (picked.indexOf(1) === -1) { return 0; }
+        const done = await run(to === 1 ? MCP_STATEMENTS.controlsOn : MCP_STATEMENTS.controlsOff, picked.concat([businessId, businessId], picked));
+        return done.changes;
+    }
+
+    // The owner's card: at most three statements.
+    async function card() {
+        const rows = await read(MCP_STATEMENTS.cardConnection, [businessId]);
+        if (rows.length !== 1) { return { connected: false }; }
         const row = rows[0];
-        if (row.revoked_at !== null && row.revoked_at !== undefined && row.revoked_at !== "") { return { ok: false }; }
-        if (row.resource !== origin + "/mcp") { return { ok: false }; }
-        if (row.status !== "active") { return { ok: false }; }
-        // The second generation check. (The first one is in the counter object.)
-        if (mcpGenerationOk(credential, row) !== true) { return { ok: false }; }
-        const switches = {};
-        Object.keys(SWITCH_COLUMNS).forEach(function (area) {
-            // On only when the value is exactly 1. A missing column is a failed read.
-            if (!(SWITCH_COLUMNS[area] in row)) { throw new Error("mcpData: switch column missing"); }
-            switches[area] = row[SWITCH_COLUMNS[area]] === 1;
-        });
-        return { ok: true, switches: Object.freeze(switches) };
+        let name = "";
+        if (typeof row.approver_person_id === "string" && row.approver_person_id) {
+            const people = await read(MCP_STATEMENTS.cardPerson, [row.approver_person_id, businessId]);
+            if (people.length === 1 && typeof people[0].display_name === "string") { name = people[0].display_name; }
+        }
+        const log = await read(MCP_STATEMENTS.cardLog, [businessId]);
+        return {
+            connected: true, connectedAt: row.exchanged_at, lastUsedAt: empty(row.last_used_at) ? "" : row.last_used_at, approverName: name, switches: switchesOf(row),
+            log: log.map(function (r) { return { at: r.at, tool: r.tool, result: r.result }; })
+        };
+    }
+
+    // THE LOG WRITER: the only code that writes ai_action_log, and it can only
+    // append. It reads the highest seq of the business and inserts seq + 1. A
+    // primary key conflict (another writer took that seq) is tried again, up
+    // to 3 times in all. tool and result are fixed words of the caller;
+    // argNames is a list of the connector's own key names or null. Never an
+    // argument value, a credential or record text.
+    async function logAppend(tool, result, argNames) {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            const last = await read(MCP_STATEMENTS.logLast, [businessId]);
+            const seq = last.length === 1 && typeof last[0].seq === "number" ? last[0].seq + 1 : 1;
+            try {
+                await run(MCP_STATEMENTS.logInsert, [businessId, seq, new Date().toISOString(), tool, Array.isArray(argNames) ? JSON.stringify(argNames) : null, result]);
+                return true;
+            } catch (e) {
+                if (attempt === 3 || !/UNIQUE|PRIMARY KEY|constraint/i.test(String((e && e.message) || ""))) { throw e; }
+            }
+        }
+        return false;
     }
 
     // The end of the call: writes the one allowed log line (the fixed word
@@ -301,8 +382,9 @@ export function mcpData(env, who, origin, limits) {
     }
 
     return {
-        connectionFor: connectionFor, ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
-        connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection, finish: finish
+        ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
+        connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection,
+        revokeFor: revokeFor, controlsSave: controlsSave, card: card, logAppend: logAppend, finish: finish
     };
 }
 

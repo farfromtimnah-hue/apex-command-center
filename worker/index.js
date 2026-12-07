@@ -965,6 +965,138 @@ async function mcpRevokeOne(env, data, businessId, connectionId, reason, nowIso,
     }
 }
 
+// THE REVOKE HOOK. Called by the app's own code when a person, a login or a
+// business loses access: the connections that person or login approved end
+// with it (who is described at revokeFor in worker/mcp/data.mjs). It runs
+// whatever MCP_ENABLED says and takes no count. It loads the data file alone,
+// never the protocol library. A missing connector table is ignored quietly.
+// A failure in here never breaks the action that called it. Revocation is
+// permanent: turning a person or a business back on brings nothing back.
+async function mcpRevokeFor(env, clientId, who, reason) {
+    try {
+        if (typeof clientId !== "string" || !clientId || !who) { return; }
+        var mod = await mcpDataModule();
+        var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other });
+        var revoked = await data.revokeFor(who, reason, new Date().toISOString());
+        if (revoked.changed > 0) { data.finish(); }
+        if (revoked.exchanged === true) {
+            try {
+                await mcpBudget(env, "mcpb:" + clientId, "mcpBumpGen", []);
+            } catch (e) {
+                console.error("mcp_bump " + (e && e.name));
+            }
+        }
+    } catch (e) {
+        if (/no such table|no such column/i.test(String((e && e.message) || ""))) { return; }
+        console.error("mcp_hook " + (e && e.name));
+    }
+}
+
+// DELETE /api/clients/:id/claude/connection: Disconnect. The owner check,
+// then the revoke. No count is taken and it runs when the flag is off. It
+// answers ok whether or not a row changed, also when the connector's tables
+// are missing, and never fails because of the counter object.
+async function mcpDisconnect(request, env, clientId) {
+    var owner = await mcpOwner(request, env, clientId);
+    if (owner.answer) { return owner.answer; }
+    var mod = await mcpDataModule();
+    var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other });
+    var revoked = null;
+    try {
+        revoked = await data.revokeFor({ all: true }, "disconnect", new Date().toISOString());
+    } catch (e) {
+        if (/no such table|no such column/i.test(String((e && e.message) || ""))) { return mcpJson(200, { ok: true }); }
+        throw e;
+    }
+    try {
+        if (revoked.exchanged === true) {
+            try {
+                await mcpBudget(env, "mcpb:" + clientId, "mcpBumpGen", []);
+            } catch (e) {
+                console.error("mcp_bump " + (e && e.name));
+            }
+        }
+        if (revoked.changed > 0) {
+            try {
+                await data.logAppend("disconnect", "ok", null);
+            } catch (e) {
+                // The connection is already ended. The owner's Disconnect does not fail for the log.
+                console.error("mcp_log " + (e && e.name));
+            }
+        }
+        return mcpJson(200, { ok: true });
+    } finally {
+        data.finish();
+    }
+}
+
+// PUT /api/clients/:id/claude/controls: the six switches. All the offs of a
+// save are one statement and take NO count. Any on takes the owner count and
+// the global count first: if the count refuses or throws, the offs are still
+// applied, no on is, and the answer is BUSY or UNAVAILABLE.
+async function mcpControls(request, env, clientId) {
+    var settings = mcpSettings(env);
+    if (!settings.on) { return mcpJson(404, { error: "not_found" }); }
+    var owner = await mcpOwner(request, env, clientId);
+    if (owner.answer) { return owner.answer; }
+    var body = await mcpReadJson(request);
+    var areas = ["leads", "calendar", "projects", "estimates", "prices", "finances"];
+    var keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+    if (keys.length === 0 || keys.some(function(k) { return areas.indexOf(k) === -1 || typeof body[k] !== "boolean"; })) { return mcpJson(400, { error: "bad_request" }); }
+    var flags = {};
+    keys.forEach(function(k) { flags[k] = body[k]; });
+    var anyOn = keys.some(function(k) { return flags[k] === true; });
+    var counted = "ok";
+    if (anyOn) {
+        try {
+            counted = await mcpCountOwner(env, clientId, false);
+        } catch (e) {
+            console.error("mcp_count " + (e && e.name));
+            counted = "failed";
+        }
+    }
+    var mod = await mcpDataModule();
+    var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other });
+    try {
+        var changed = await data.controlsSave(flags, 0);
+        if (anyOn && counted === "ok") { changed += await data.controlsSave(flags, 1); }
+        if (changed > 0) { await data.logAppend("controls", "ok", keys); }
+        if (counted === "busy") { return mcpBusy(); }
+        if (counted !== "ok") { return mcpUnavailable(); }
+        return mcpJson(200, { ok: true });
+    } finally {
+        data.finish();
+    }
+}
+
+// GET /api/clients/:id/claude: what the owner's card shows (run 3 builds the
+// card). Off: { enabled: false }, after the owner check, reading no
+// connector table and loading no connector module.
+async function mcpCard(request, env, clientId) {
+    var owner = await mcpOwner(request, env, clientId);
+    if (owner.answer) { return owner.answer; }
+    var settings = mcpSettings(env);
+    if (!settings.on) { return mcpJson(200, { enabled: false }); }
+    if ((await mcpCountOwner(env, clientId, false)) !== "ok") { return mcpBusy(); }
+    var mod = await mcpDataModule();
+    var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.card });
+    try {
+        var card = await data.card();
+        var answer = { enabled: true, address: settings.origin + "/mcp", connected: card.connected };
+        if (card.connected) {
+            answer.connected_at = card.connectedAt;
+            answer.approver_name = card.approverName;
+            // Empty in run 2: nothing writes it until run 3.
+            answer.last_used_at = card.lastUsedAt;
+            answer.switches = card.switches;
+            answer.log = card.log;
+        }
+        return mcpJson(200, answer);
+    } finally {
+        data.finish();
+    }
+}
+
 // The answer of both grants.
 function mcpTokenAnswer(access, refresh) {
     return mcpJson(200, { access_token: access, token_type: "Bearer", expires_in: MCP_LIMITS.accessSeconds, refresh_token: refresh, scope: "read" });
@@ -1184,11 +1316,18 @@ async function mcpDoor(request, env) {
     var counted = await mcpCountCall(env, credential);
     if (counted === "gen") { return mcpUnauthorized(settings); }
     if (counted !== "ok") { return mcpBusy(); }
-    // 9. The connection check: the first database statement of the call.
+    // 9. The full check: the connection, then the owner checks. At most three
+    //    statements, and one more only for a revoke.
     var data = mod.mcpData(env, credential, settings.origin, { statements: MCP_LIMITS.statements.mcp, extra: MCP_LIMITS.statements.revokeExtra });
     try {
-        var connection = await data.connectionFor();
-        if (!connection || connection.ok !== true) { return mcpUnauthorized(settings); }
+        var connection = await data.fullCheck();
+        if (!connection || connection.ok !== true) {
+            // A CONFIRMED refusal of the owner checks ends the connection.
+            if (connection && connection.revoke === true) {
+                await mcpRevokeOne(env, data, credential.businessId, credential.connectionId, "owner_check", new Date().toISOString(), false);
+            }
+            return mcpUnauthorized(settings);
+        }
         // 10. The protocol.
         var failed = false;
         var answer = await mod.mcpProtocol(message, {
@@ -1563,6 +1702,8 @@ async function clientAccessSet(env, clientId, off, actor, source) {
             );
         }
         await clientAccessBatch(env, offStatements, clearStaffOn ? [clearStaffOn] : []);
+        // Apex connector for Claude: a business that is off has no connection.
+        await mcpRevokeFor(env, clientId, { all: true }, "access_off");
         // The senders refuse an off business anyway, so a failure here cannot
         // let a message out; turning on runs the same cleanup again.
         try { await clientAccessSkipHeld(env, clientId); }
@@ -1975,6 +2116,8 @@ async function loginStopLostPassword(env, p) {
     if (!passkeyCountryAllowed(env, p.phone_e164) || !passkeyPhoneSendable(env, p.phone_e164)) { return { stopped: false, kept: true }; }
     await env.DB.prepare("UPDATE client_logins SET password_hash = ? WHERE username = ? AND client_id = ?")
         .bind(PASSKEY_ONLY_HASH, p.username, p.client_id).run();
+    // Apex connector for Claude: what this login approved ends with its password.
+    await mcpRevokeFor(env, p.client_id, { personId: p.id, login: p.username, owner: p.role === "client" }, "password_stopped");
     return { stopped: true, kept: false };
 }
 
@@ -2011,6 +2154,8 @@ async function handlePostGmOldLoginStatus(username, action, request, env) {
                 .bind(username, row.client_id, new Date().toISOString(), actorName(user)).run();
             await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ? AND client_id = ?").bind(username, row.client_id).run();
             await loginDropRegistrations(env, row.client_id, username, false);
+            // Apex connector for Claude: what this login approved ends with it.
+            await mcpRevokeFor(env, row.client_id, { login: username }, "login_off");
         } else {
             await env.DB.prepare("DELETE FROM client_login_off WHERE username = ? AND client_id = ?").bind(username, row.client_id).run();
         }
@@ -19036,6 +19181,9 @@ async function handlePostClientLoginCreate(id, request, env) {
             }
         }
 
+        // Apex connector for Claude: an admin reset of the owner's login ends what that login approved.
+        if (existing) { await mcpRevokeFor(env, id, { login: username }, "credential_reset"); }
+
         return jsonOk({
             username: username,
             temp_password: tempPassword,
@@ -19172,6 +19320,8 @@ async function handlePostClientChangePassword(request, env) {
         ).bind(passwordHash, user.username).run();
         await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ? AND token_hash != ?")
             .bind(user.username, user.token_hash).run();
+        // Apex connector for Claude: what this login approved ends with its old password.
+        await mcpRevokeFor(env, user.client_id, { login: user.username }, "password_changed");
 
         return jsonOk({ changed: true });
     } catch (e) {
@@ -20716,6 +20866,8 @@ async function handlePostGmPersonPasskeyRevoke(personId, keyId, request, env) {
             client_id: got.person.client_id, person_id: personId, role: got.person.role,
             kind: "passkey_removed", detail: { device_label: key.label || null }, device_label: key.label || null
         });
+        // Apex connector for Claude: what this person approved ends with it.
+        await mcpRevokeFor(env, got.person.client_id, { personId: got.person.id, login: got.person.username, owner: got.person.role === "client" }, "passkey_removed");
         return jsonOk({ revoked: true });
     } catch (e) {
         return jsonErr("Error revoking passkey: " + e.message, 500);
@@ -20741,6 +20893,8 @@ async function handlePostGmPersonStatus(personId, action, request, env) {
             await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
             p.status = "disabled";
             await loginActivityRecord(env, request, { client_id: p.client_id, person_id: p.id, role: p.role, kind: "person_disabled", detail: {} });
+            // Apex connector for Claude: what this person approved ends with it.
+            await mcpRevokeFor(env, p.client_id, { personId: p.id, login: p.username, owner: p.role === "client" }, "person_disabled");
         } else {
             // A person who never accepted goes back to 'invited' (where they were
             // before being disabled), not to 'active'. Refusing here left a
@@ -21032,6 +21186,8 @@ async function handlePostGmPersonRole(personId, request, env) {
             client_id: p.client_id, person_id: p.id, role: newRole,
             kind: "role_changed", detail: { from: p.role, to: newRole }
         });
+        // Apex connector for Claude: what this person approved ends with it.
+        await mcpRevokeFor(env, p.client_id, { personId: p.id, login: p.username, owner: false }, "role_changed");
         return jsonOk({ person: passkeyPublicPerson(Object.assign({}, p, { role: newRole }), null) });
     } catch (e) {
         return jsonErr("Error updating role: " + e.message, 500);
@@ -21170,6 +21326,8 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
             }
             await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
             await passkeySeatUsageBump(env, p.client_id);
+            // Apex connector for Claude: what this person approved ends with it.
+            await mcpRevokeFor(env, p.client_id, { personId: p.id, login: p.username, owner: p.role === "client" }, "device_left");
             return jsonOk({ done: true, reason: "left" });
         }
         if (reason === "new_phone") {
@@ -21177,6 +21335,8 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
                 await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
             }
             await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
+            // Apex connector for Claude: what this person approved ends with the old phone.
+            await mcpRevokeFor(env, p.client_id, { personId: p.id, login: p.username, owner: p.role === "client" }, "device_new_phone");
             var invite = await passkeyCreateInvite(env, personId, "replace");
             var resp = await passkeyInviteResponse(env, got.actor, user, p, invite, null);
             resp.reason = "new_phone";
@@ -21191,6 +21351,8 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
             await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
         }
         await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
+        // Apex connector for Claude: what this person approved ends with the lost device.
+        await mcpRevokeFor(env, p.client_id, { personId: p.id, login: p.username, owner: p.role === "client" }, "device_lost");
         await passkeyRunLossReview(env, eventId, p, reportedLossAt, nowIso);
         var lostInvite = await passkeyCreateInvite(env, personId, "replace");
         // The lost device may know the password: it stops working too, but only
@@ -68671,6 +68833,9 @@ async function legacyCutoverApply(env, clientId, actor) {
         "ON CONFLICT (client_id) DO UPDATE SET disabled_at = excluded.disabled_at, disabled_by = excluded.disabled_by"
     ).bind(clientId, new Date().toISOString(), actor || null).run();
     await env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ?").bind(clientId).run();
+    // Apex connector for Claude: the Google approved connections end with the
+    // old sign in. This runs again and again: a repeat changes no row.
+    await mcpRevokeFor(env, clientId, { google: true }, "legacy_cutover");
     return { ok: true };
 }
 
@@ -70624,6 +70789,10 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/claude/requests" && method === "POST") { return mcpOwnerRoute(mcpRequestCreate, request, env, null); }
         var claudeDecisionMatch = path.match(/^\/api\/claude\/requests\/([A-Za-z0-9_-]{43})\/decision$/);
         if (claudeDecisionMatch && method === "POST") { return mcpOwnerRoute(mcpRequestDecision, request, env, claudeDecisionMatch[1]); }
+        var claudeCardMatch = path.match(/^\/api\/clients\/([A-Za-z0-9_-]+)\/claude(\/controls|\/connection)?$/);
+        if (claudeCardMatch && !claudeCardMatch[2] && method === "GET") { return mcpOwnerRoute(mcpCard, request, env, claudeCardMatch[1]); }
+        if (claudeCardMatch && claudeCardMatch[2] === "/controls" && method === "PUT") { return mcpOwnerRoute(mcpControls, request, env, claudeCardMatch[1]); }
+        if (claudeCardMatch && claudeCardMatch[2] === "/connection" && method === "DELETE") { return mcpOwnerRoute(mcpDisconnect, request, env, claudeCardMatch[1]); }
         if (path === "/api/gm/sms-usage"                && method === "GET")  { return handleGetSmsUsage(request, env); }
         if (path === "/api/gm/dormant-logins"           && method === "GET")  { return handleGetGmDormantLogins(request, env); }
         if (path === "/api/me/outstanding-invoices"     && method === "GET")  { return handleGetMeOutstandingInvoices(request, env); }

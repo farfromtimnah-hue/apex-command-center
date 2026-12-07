@@ -87,6 +87,7 @@ export async function newBilling(opts) {
     w.setting("terms_url", "https://example.test/terms");
     w.setting("privacy_url", "https://example.test/privacy");
     w.setting("signup_sms_daily_cap", "50");
+    w.setting("signup_sms_monthly_cap", "500");
     w.plan("cleaning_month", "cleaning", 10, "month", 10, "price_clean_m", false);
     w.plan("cleaning_year", "cleaning", 10, "year", 10, "price_clean_y", false);
     w.plan("construction_month", "construction", 5, "month", 5, "price_cons_m", false);

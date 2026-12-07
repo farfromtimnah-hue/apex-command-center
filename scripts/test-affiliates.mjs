@@ -301,6 +301,12 @@ async function routeDoors(w, method, path, body) {
   check("partners: the next page holds the rest and no cursor", pg2.json.partners.find((p) => p.id === "ap1").businesses.length >= 30 && pg2.json.next_cursor === null);
   const pgBad = await w.req("GET", "/api/affiliates/partners?limit=999999&cursor=-5", undefined, { who: "dev" });
   check("partners: a limit or cursor out of range falls back to the defaults", pgBad.status === 200 && pgBad.json.partners.find((p) => p.id === "ap1").businesses.length === 100);
+  // The staff screen asks for every page: both copies of clients.html read next_cursor and offer the button.
+  const fsm = await import("node:fs");
+  for (const f of ["clients.html", "ios/App/App/public/clients.html", "www/clients.html"]) {
+    const src = fsm.readFileSync(new URL("../" + f, import.meta.url), "utf8");
+    check("pager: " + f + " reads next_cursor and has the 'Load more businesses' button in both languages", /next_cursor/.test(src) && /Load more businesses/.test(src) && /Carregar mais empresas/.test(src) && /cursor=/.test(src));
+  }
   const odd = await w.req("GET", "/api/affiliates/partners", undefined, { headers: { "X-Service-Key": "x" }, who: "support" });
   check("staff routes: a header cannot make a caller staff", odd.status === 403);
   for (const who of ["developer", "rafa", "alice"]) {

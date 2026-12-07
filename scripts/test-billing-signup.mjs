@@ -129,7 +129,7 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   const c = await w.start({ token: t1, country: "55", phone: "(11) 98765-4321" });
   check("start: changing the phone on a verified row clears phone_verified_at and goes back to started", c.status === 200 && w.row(row1).phone_verified_at === null && w.row(row1).state === "started" && w.row(row1).phone_e164 === "+5511987654321" && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 1, c.text);
   const d2 = await w.start({ token: "A".repeat(43) });
-  check("start: an unknown token inserts a new row instead", d2.status === 200 && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 2);
+  check("start: an unknown token inserts a new row instead", d2.status === 200 && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 2, d2.text + " " + w.d.q("SELECT phone_hash, channel FROM login_code_sends").length);
 }
 
 // ============ /verify ============
@@ -706,7 +706,14 @@ async function base0(w, ip) { return w.req("POST", "/api/signup/start", { busine
   check("monthly: sign up texts have their own counter and cap (signup_sms_monthly_cap); the second text of the month is refused (429)", a.status === 200 && b.status === 429, a.status + " " + b.status);
   check("monthly: the counter named signup_sms counts, the sign in counter passkey_sms is untouched",
     w.d.one("SELECT count FROM send_counters WHERE bucket = 'signup_sms'").count === 2 && !w.d.one("SELECT count FROM send_counters WHERE bucket = 'passkey_sms'"));
-  check("monthly: with no setting the placeholder (200) applies and a bad value is ignored", w.W.signupSmsMonthlyCap({}) === 200 && w.W.signupSmsMonthlyCap({ signup_sms_monthly_cap: "abc" }) === 200 && w.W.signupSmsMonthlyCap({ signup_sms_monthly_cap: "5" }) === 5);
+  check("monthly: with no setting, or a bad value, there is no cap number at all (null), a good value is used", w.W.signupSmsMonthlyCap({}) === null && w.W.signupSmsMonthlyCap({ signup_sms_monthly_cap: "abc" }) === null && w.W.signupSmsMonthlyCap({ signup_sms_monthly_cap: "5" }) === 5);
+  w.d.x("DELETE FROM billing_settings WHERE key = 'signup_sms_monthly_cap'"); w.d.x("DELETE FROM login_code_sends"); w.d.x("DELETE FROM billing_signups");
+  const calls0 = w.calls.stytch.length;
+  const noCap = await w.start({}, { ip: "198.51.100.150" });
+  check("monthly: with no monthly cap set sign up is not open (400 not_open, caught at the first step like the daily cap): nothing sent, no ledger row, no sign up row",
+    noCap.status === 400 && noCap.json.code === "not_open" && w.calls.stytch.length === calls0 && count(w, "SELECT COUNT(*) AS c FROM login_code_sends") === 0 && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 0, noCap.text);
+  const rd = await w.W.billingReadiness(w.env);
+  check("monthly: readiness lists setting:signup_sms_monthly_cap as missing", rd.missing.indexOf("setting:signup_sms_monthly_cap") !== -1, rd.missing.join());
 }
 {
   const w = await world();
@@ -727,6 +734,78 @@ async function base0(w, ip) { return w.req("POST", "/api/signup/start", { busine
   w.coolOff();
   await w.start({}, { ip: "198.51.100.77" });
   check("start: a new code resets the failure count, so a stranger's wrong guesses cannot lock the owner out", w.row().code_failures === 0, String(w.row().code_failures));
+}
+
+// ============ round two: indexes, who may create rows, order of writes ============
+{
+  const w = await world();
+  const fs = await import("node:fs");
+  const mig = fs.readFileSync(new URL("../migrations/billing_signups_indexes.sql", import.meta.url), "utf8").split(";").map((x) => x.replace(/--.*$/gm, "").trim()).filter(Boolean);
+  for (const st of mig) { try { w.d.x(st); } catch (e) { /* the affiliate index needs a table this world does not have */ } }
+  const plan = (sql, ...a) => w.d.q("EXPLAIN QUERY PLAN " + sql, ...a).map((r) => r.detail).join(" | ");
+  const p1 = plan("SELECT COUNT(*) AS c FROM (SELECT 1 FROM billing_signups WHERE created_at > ? LIMIT 300)", "2026-01-01");
+  const p2 = plan("SELECT * FROM billing_signups WHERE phone_e164 = ? AND state = 'started' AND kind = 'signup' AND livemode = ? AND claim_expires_at > ? ORDER BY created_at DESC LIMIT 1", "+1", 0, "2026-01-01");
+  const p3 = plan("DELETE FROM billing_signups WHERE kind = 'signup' AND state = 'started' AND created_at < ?", "2026-01-01");
+  check("indexes: the 24 hour row count is served by an index (no table scan)", /USING (COVERING )?INDEX/.test(p1) && !/SCAN billing_signups(?! USING)/.test(p1.replace(/USING[^|]*/g, "USING")), p1);
+  check("indexes: the open row of a phone is served by an index", /USING INDEX idx_billing_signups_phone_state|USING INDEX idx_billing_signups_phone_live/.test(p2), p2);
+  check("indexes: the old started row cleanup is served by an index", /USING (COVERING )?INDEX/.test(p3), p3);
+}
+{
+  // One address cannot fill the table: a row exists only for a code that was allowed, so ten rows at most from one address.
+  const w = await world();
+  const phones = []; for (let i = 0; i < 14; i++) { phones.push("+1407555" + String(1000 + i)); }
+  w.d.x("UPDATE billing_settings SET value = ? WHERE key = 'sandbox_phones'", JSON.stringify(phones));
+  w.d.x("UPDATE billing_settings SET value = '100' WHERE key = 'signup_sms_daily_cap'"); w.W.billingSettingsReset();
+  let refused = 0;
+  for (let i = 0; i < 14; i++) {
+    const r = await w.post("/api/signup/start", { business_name: "B" + i, owner_name: "O", country: "1", phone: String(4075551000 + i), language: "en", plan_key: "cleaning_month", website: "", elapsed_ms: 9000 }, { ip: "203.0.113.9" });
+    if (r.status === 429) { refused++; }
+  }
+  check("rows: one address makes at most 10 rows (the 11th to 14th are refused and leave no row behind)", count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 10 && refused === 4, count(w, "SELECT COUNT(*) AS c FROM billing_signups") + " rows, " + refused + " refused");
+}
+{
+  // A start that the send limit refuses must not take a token away or change a field.
+  const w = await world();
+  const a = await w.start(); const tokenA = a.json.token;
+  const before = w.row();
+  const b = await w.start({ business_name: "Stranger Name" }, { ip: "198.51.100.222" });
+  const after = w.row();
+  check("reuse: a refused second start (cooldown) writes nothing: same token hash, same business name, same row count",
+    b.status === 429 && after.claim_token === before.claim_token && after.business_name === before.business_name && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 1, b.text);
+  const v = await w.verify(tokenA);
+  check("reuse: the honest person's token still works after the refused start", v.status === 200, v.text);
+}
+{
+  // The same race through the send step: the phone changes while the code is being sent.
+  const w = await world();
+  w.fake.stytch = async function (rec) {
+    if (/login_or_create$/.test(rec.path)) { w.d.x("UPDATE billing_signups SET phone_e164 = '+14075550199'"); return { status: 200, json: { phone_id: "phone-race", user_id: "user-race" } }; }
+    return { status: 200, json: {} };
+  };
+  const r = await w.start();
+  check("send: if the phone changed while the code was sent, the method ids are not written and the answer is a refusal",
+    r.status === 400 && w.row().stytch_method_id === null && w.row().stytch_user_id === null, r.text + " " + JSON.stringify(w.row()));
+}
+{
+  // The per token checkout limit, and the owner match cache, for real.
+  const w = await world();
+  const s = await w.start(); const t = s.json.token; await w.verify(t);
+  const r1 = await w.checkout(t), r2 = await w.checkout(t), r3 = await w.checkout(t), r4 = await w.checkout(t);
+  check("checkout: the fourth checkout with one token inside 10 minutes is 429 (three are allowed)", r1.status !== 429 && r2.status !== 429 && r3.status !== 429 && r4.status === 429, [r1, r2, r3, r4].map((x) => x.status).join());
+  const log = []; const orig = w.env.DB.prepare.bind(w.env.DB);
+  w.env.DB.prepare = function (sql) { log.push(sql); return orig(sql); };
+  const scans = () => log.filter((q) => /FROM clients WHERE phone LIKE/.test(q)).length;
+  await w.W.signupOwnerMatch(w.env, "+14075559999", { clientId: "x1" });
+  await w.W.signupOwnerMatch(w.env, "+14075559999", { clientId: "x1" });
+  check("match cache: a second 'no match' answer inside 20 seconds does no new scan", scans() === 1, String(scans()));
+  await w.W.signupOwnerMatch(w.env, "+14075559999", { clientId: "x1", noCache: true });
+  check("match cache: checkout and fulfill (noCache) always look again", scans() === 2, String(scans()));
+  const q = log.find((x) => /FROM clients WHERE phone LIKE/.test(x));
+  check("match scan: the clients query is bounded (LIKE on the last four digits, LIMIT 200), never the whole table", /LIMIT 200/.test(q) && !/LIMIT 5000/.test(q), q);
+  w.d.x("INSERT INTO clients (id, name, status, plan, phone) VALUES ('fmt1', 'Formatted', 'active', 'consulting', '+1 (407) 555-4242')");
+  w.d.x("INSERT INTO clients (id, name, status, plan, phone) VALUES ('fmt2', 'Same tail only', 'active', 'consulting', '(407) 555-0000 / 4242')");
+  const m = await w.W.signupOwnerMatch(w.env, "+14075554242", { clientId: "x2", noCache: true });
+  check("match scan: a number stored with spaces, brackets and dashes is still found, and it is the right business", m && m.kind === "account" && m.client_id === "fmt1", JSON.stringify(m));
 }
 
 // ============ the email is optional end to end ============

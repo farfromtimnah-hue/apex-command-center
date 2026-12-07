@@ -72,6 +72,7 @@ eval(slice(worker, "function gmReferralSlugValid(slug)", "async function gmPartn
   "\n; globalThis.gmReferralSlugValid = gmReferralSlugValid;");
 eval(slice(worker, "function gmReferralSlug()", "async function handleGetGmPartners(") +
   "\n; globalThis.gmReferralSlug = gmReferralSlug;");
+eval(slice(worker, "var BILLING_SETTINGS_CACHE", "function billingMode(") + "\n; globalThis.billingSettings = billingSettings; globalThis.billingSettingsReset = billingSettingsReset;");
 eval(slice(worker, "function ipRateKey(ip)", "function publicReadRateLimited(") + "\n; globalThis.ipRateKey = ipRateKey;");
 eval(slice(worker, "async function sellerCostsStartHidden(", "// ---------------------------------------------------------------------------\n// Auth middleware") + "\n; globalThis.sellerCostsStartHidden = sellerCostsStartHidden;");
 eval(slice(worker, "var APEX_PARTNER_STATUSES = [", "async function handlePostReferralLead(") +
@@ -230,15 +231,29 @@ asUser = ROLES.none;
   t("rate limiting uses its OWN ledger, not the gm one",
     /apex_referral_hits/.test(allSql()) && !/gm_referral_hits/.test(allSql()), true);
 }
-// The public website sends every visitor through one link: 60 an hour per link for origem website, 10 for anyone else.
+// The public website sends every visitor through one link: 60 an hour for the link the SERVER names (billing_settings.website_waitlist_slug),
+// 10 for every other link, whatever the caller writes in its own body.
 {
-  const hits = (slugC) => makeEnv({ first: (sql) => /FROM apex_partners/.test(sql) ? { id: "p1", name: "M" } : (/apex_referral_hits WHERE slug/.test(sql) ? { c: slugC } : { c: 0 }) });
-  const r59 = await handlePostApexReferralLead("abcdefghij", req({ nome: "", origem: "website", elapsed_ms: 30000 }), hits(59));
-  const r60 = await handlePostApexReferralLead("abcdefghij", req({ nome: "X", origem: "website", elapsed_ms: 30000 }), hits(60));
-  const r10 = await handlePostApexReferralLead("abcdefghij", req({ nome: "X", elapsed_ms: 30000 }), hits(10));
-  t("the website source may use 59 hits an hour on a link (reaches the form check, 400 for a missing name)", r59.status, 400);
-  t("the website source is stopped at 60 an hour (429)", r60.status, 429);
-  t("any other source is still stopped at 10 an hour (429)", r10.status, 429);
+  const mk = (slugC, setting) => makeEnv({
+    first: (sql) => /FROM apex_partners/.test(sql) ? { id: "p1", name: "M" } : (/apex_referral_hits WHERE slug/.test(sql) ? { c: slugC } : { c: 0 }),
+    all: setting ? [{ key: "website_waitlist_slug", value: setting }] : []
+  });
+  const call = (slug, body, env) => handlePostApexReferralLead(slug, req(Object.assign({ nome: "", elapsed_ms: 30000 }, body)), env);
+  billingSettingsReset();
+  const named59 = await call("abcdefghij", {}, mk(59, "abcdefghij"));
+  billingSettingsReset();
+  const named60 = await call("abcdefghij", {}, mk(60, "abcdefghij"));
+  billingSettingsReset();
+  const other10 = await call("zzzzzzzzzz", { origem: "website" }, mk(10, "abcdefghij"));
+  billingSettingsReset();
+  const unset10 = await call("abcdefghij", { origem: "website" }, mk(10, null));
+  billingSettingsReset();
+  const unset9 = await call("abcdefghij", { origem: "website" }, mk(9, null));
+  t("the link the server names as the website's may have 59 hits an hour (reaches the form check: 400 for the empty name)", named59.status, 400);
+  t("the website link is stopped at 60 an hour (429)", named60.status, 429);
+  t("another link is stopped at 10 an hour even when the body says origem website (429)", other10.status, 429);
+  t("with no website link named every link is stopped at 10 an hour, whatever the body says (429)", unset10.status, 429);
+  t("and 9 hits are still fine for an ordinary link (400 for the empty name)", unset9.status, 400);
 }
 {
   const env = makeEnv({ first: (sql) => /FROM apex_partners/.test(sql) ? { id: "p1", name: "M" } : { c: 0 } });

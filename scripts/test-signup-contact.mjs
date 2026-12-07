@@ -18,7 +18,7 @@ async function world(withColumn) {
   w.row = () => w.d.one("SELECT * FROM billing_signups ORDER BY created_at DESC, rowid DESC");
   w.client = (id) => w.d.one("SELECT contacts, industry, owners, phone, email FROM clients WHERE id = ?", id);
   w.notes = (id) => w.d.q("SELECT content, created_by FROM client_notes WHERE client_id = ?", id);
-  w.make = async function (extra) { const s = await w.start(extra); const row = w.row(); await w.W.billingCreateAccount(w.env, row); w.d.x("UPDATE billing_signups SET state = 'done' WHERE id = ?", row.id); return { s, row }; };
+  w.make = async function (extra) { w.d.x("DELETE FROM login_code_sends"); const s = await w.start(extra); const row = w.row(); await w.W.billingCreateAccount(w.env, row); w.d.x("UPDATE billing_signups SET state = 'done' WHERE id = ?", row.id); return { s, row }; };
   return w;
 }
 const parse = (c) => { try { return JSON.parse(c.contacts); } catch (e) { return null; } };

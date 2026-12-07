@@ -2226,9 +2226,33 @@
     }
     function apexCommissionMount(container) {
       if (!onBusinessSide()) { return Promise.resolve(); }
-      return apexApi("/api/affiliates/partners").then(function (d) {
-        apexCommissionPaint(container, d, { t: t, api: apexApi });
-      }).catch(function () { /* a role without access, or not set up: the slots stay empty */ });
+      // The Worker answers a page of businesses at a time (100) and a cursor for the next page. The pages are added together here, and a
+      // button at the end of the list asks for the next one, so staff always reach every business.
+      var acc = null;
+      function more(cursor) {
+        return apexApi("/api/affiliates/partners" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "")).then(function (d) {
+          if (!acc) { acc = d; }
+          else {
+            for (var i = 0; i < (d.partners || []).length; i++) {
+              for (var j = 0; j < acc.partners.length; j++) {
+                if (acc.partners[j].id === d.partners[i].id) { acc.partners[j].businesses = acc.partners[j].businesses.concat(d.partners[i].businesses || []); }
+              }
+            }
+            acc.next_cursor = d.next_cursor;
+          }
+          apexCommissionPaint(container, acc, { t: t, api: apexApi });
+          var old = document.getElementById("apexCommMore");
+          if (old && old.parentNode) { old.parentNode.removeChild(old); }
+          if (acc.next_cursor) {
+            var b = document.createElement("button");
+            b.type = "button"; b.id = "apexCommMore"; b.className = "ap-add";
+            b.textContent = t("Carregar mais empresas", "Load more businesses");
+            b.onclick = function () { b.disabled = true; more(acc.next_cursor).catch(function () { b.disabled = false; }); };
+            container.appendChild(b);
+          }
+        });
+      }
+      return more(null).catch(function () { /* a role without access, or not set up: the slots stay empty */ });
     }
     // ---- AFFILIATE COMMISSION (S9) END ----
 

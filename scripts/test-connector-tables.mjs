@@ -144,5 +144,19 @@ ok(refused(() => db.prepare("INSERT INTO ai_alert_marks (kind, sent_at) VALUES (
   ok(readFileSync(new URL("../worker/mcp/data.mjs", import.meta.url), "utf8").indexOf('peopleOfLogin: "SELECT id, status FROM login_people WHERE client_id = ? AND username = ? LIMIT 50"') !== -1, "and that is the Worker's own statement");
 }
 
+// ---- the (client_id, role) index: the owner read of a Google sign in.
+{
+  const dir = new URL("../migrations/", import.meta.url);
+  const found = readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}_login_people_client_role\.sql$/.test(f));
+  const text = found.length === 1 ? readFileSync(new URL(found[0], dir), "utf8") : "";
+  ok(text.replace(/^\s*--[^\n]*$/gm, "").trim() === "CREATE INDEX IF NOT EXISTS idx_login_people_client_role ON login_people (client_id, role);", "the role index file holds exactly one add only statement", found.join(","));
+  const live = new DatabaseSync(":memory:");
+  live.exec(readFileSync(new URL("../scripts/fixtures/live-schema-2026-10-30.sql", import.meta.url), "utf8"));
+  for (const f of readdirSync(dir).filter((n) => /_login_people_client_(status|username|role)\.sql$/.test(n))) { live.exec(readFileSync(new URL(f, dir), "utf8")); }
+  const plan = live.prepare("EXPLAIN QUERY PLAN SELECT id, status FROM login_people WHERE client_id = ? AND role = 'client' LIMIT 50").all("b").map((r) => r.detail).join(" | ");
+  ok(plan === "SEARCH login_people USING INDEX idx_login_people_client_role (client_id=? AND role=?)", "the owner read by role searches on both columns", plan);
+  ok(readFileSync(new URL("../worker/mcp/data.mjs", import.meta.url), "utf8").indexOf("peopleOfOwner: \"SELECT id, status FROM login_people WHERE client_id = ? AND role = 'client' LIMIT 50\"") !== -1, "and that is the Worker's own statement");
+}
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

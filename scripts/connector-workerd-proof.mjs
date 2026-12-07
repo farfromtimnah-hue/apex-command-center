@@ -25,7 +25,7 @@
 // 20 calls in one minute, so the script waits for the next minute when needed.
 // Not named test-*: the suite runner skips it.
 import { writeFileSync, readFileSync, mkdtempSync, rmSync, readdirSync } from "node:fs";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, generateKeyPairSync, createSign } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -40,6 +40,18 @@ const ACCESS_MIGRATIONS = [["client_access_off", "../migrations/2026-12-05_clien
 const INDEX_MIGRATION = fileURLToPath(new URL("../migrations/" + readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => /^\d{4}-\d{2}-\d{2}_login_people_client_status\.sql$/.test(f))[0], import.meta.url));
 // The (client_id, username) index of the owner check's people read.
 const NAME_INDEX_MIGRATIONS = readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => /^\d{4}-\d{2}-\d{2}_login_people_client_username\.sql$/.test(f)).map((f) => fileURLToPath(new URL("../migrations/" + f, import.meta.url)));
+// The (client_id, role) index of the owner read of a Google sign in.
+const ROLE_INDEX_MIGRATIONS = readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => /^\d{4}-\d{2}-\d{2}_login_people_client_role\.sql$/.test(f)).map((f) => fileURLToPath(new URL("../migrations/" + f, import.meta.url)));
+// A made up Google sign in: a key pair of this run only. The wrapper answers
+// the Worker's certificate read with its public half; nothing goes to Google.
+const GOOGLE = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const GOOGLE_JWKS = { keys: [Object.assign(GOOGLE.publicKey.export({ format: "jwk" }), { kid: "proof-kid" })] };
+function googleToken(email) {
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const head = part({ alg: "RS256", kid: "proof-kid" }) + "." + part({ iss: "https://securetoken.google.com/proof-project", aud: "proof-project", sub: "proof-sub", email: email, auth_time: now, iat: now, exp: now + 3600 });
+  return head + "." + createSign("RSA-SHA256").update(head).sign(GOOGLE.privateKey).toString("base64url");
+}
 // Columns the tools read that were added after the schema fixture was taken:
 // each file is applied to the temporary local database only when the fixture
 // lacks its column.
@@ -86,6 +98,8 @@ const entry = join(dir, "entry.mjs");
 writeFileSync(entry, [
   "import worker, { ClaudeBudget } from " + JSON.stringify(WORKER) + ";",
   "export { ClaudeBudget };",
+  "const realFetch = globalThis.fetch;",
+  "globalThis.fetch = (input, init) => String(input && input.url ? input.url : input).startsWith(\"https://www.googleapis.com/service_accounts/\") ? Promise.resolve(new Response(" + JSON.stringify(JSON.stringify(GOOGLE_JWKS)) + ")) : realFetch(input, init);",
   "export default {",
   "  async fetch(request, env, ctx) {",
   "    if (new URL(request.url).pathname === \"/__proof_seed\") {",
@@ -134,6 +148,7 @@ writeFileSync(config, [
   "",
   "[vars]",
   'MCP_ENABLED = "0"',
+  'FIREBASE_PROJECT_ID = "proof-project"',
   ""
 ].join("\n"));
 
@@ -281,6 +296,10 @@ x = d1(["--file", MIGRATION]);
 ok(x.ok, "the connector's migration applies to the temporary local database", x.text.slice(-400));
 x = d1(["--file", INDEX_MIGRATION]);
 ok(x.ok, "the new index file applies to the temporary local database", x.text.slice(-400));
+for (const file of ROLE_INDEX_MIGRATIONS) {
+  x = d1(["--file", file]);
+  ok(x.ok, "the role index file applies to the temporary local database", x.text.slice(-400));
+}
 for (const file of NAME_INDEX_MIGRATIONS) {
   x = d1(["--file", file]);
   ok(x.ok, "the username index file applies to the temporary local database", x.text.slice(-400));
@@ -368,6 +387,8 @@ plantSql.push("INSERT INTO client_auth_tokens (token_hash, client_id, username, 
 plantSql.push("INSERT INTO ai_users (id, client_id, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status, created_at, updated_at) VALUES (" + [q(AIU_BIG), q(BIG), 1, 1, 1, 1, 1, 1, "'active'", q(AT), q(AT)].join(", ") + ");");
 plantSql.push("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, approver_person_id, resource, redirect_uri, approved_at, exchanged_at, token_gen) VALUES (" +
   [q(CONN_BIG), q(AIU_BIG), q(BIG), "'login'", q(OWNER_BIG), q(BIG + "_person_1"), q(ORIGIN + "/mcp"), q(REDIRECT), q(AT), q(AT), 1].join(", ") + ");");
+const GOOGLE_BIG = "owner-big@proof.test";
+plantSql.push("INSERT INTO users (email, role, display_name, client_id) VALUES (" + [q(GOOGLE_BIG), "'client'", "'Proof Owner'", q(BIG)].join(", ") + ");");
 // The second business. Every record id of the app is a primary key of its
 // table, so two businesses cannot hold the same id: this one has its own
 // records, and it ASKS for the large business's ids and cursors. Its finances
@@ -657,6 +678,19 @@ let peopleRow = null;
 try { peopleRow = JSON.parse(x.text.slice(x.text.indexOf("[")))[0].results[0]; } catch (e) { peopleRow = null; }
 console.log("      the large business: " + JSON.stringify(peopleRow));
 ok(peopleRow && peopleRow.people === 30 && peopleRow.active > 1 && peopleRow.active < 30 && peopleRow.requests === 1, "the large business has 30 people rows of mixed status, and its one request row", JSON.stringify(peopleRow));
+// The same business, its owner signed in with Google: the owner is found by
+// role, not by username.
+{
+  const a = await http(w, "GET", "/oauth/authorize" + authorizeQuery("proof-state-google"));
+  const to = String(a.headers.get("location") || "");
+  const frag = new URLSearchParams(to.slice(to.indexOf("#") + 1));
+  const token = googleToken(GOOGLE_BIG);
+  const created = await step("the large business, Google sign in: POST /api/claude/requests", CAPS.request, () => http(w, "POST", "/api/claude/requests", { json: { p: frag.get("p"), g: frag.get("g") }, token: token }));
+  ok(created.status === 200 && created.json && created.json.business_name === "Proof " + BIG, "Google sign in, 30 people rows: the owner's request is created", created.status + " " + created.text.slice(0, 200));
+  const id = created.json ? created.json.id : "";
+  const allowed = await step("the large business, Google sign in: POST /api/claude/requests/:id/decision (Allow)", CAPS.decision, () => http(w, "POST", "/api/claude/requests/" + id + "/decision", { json: { allow: true }, token: token }));
+  ok(allowed.status === 200 && allowed.json && String(allowed.json.complete).indexOf(ORIGIN + "/oauth/complete?req=") === 0, "Google sign in: Allow answers the address to complete", String(allowed.status));
+}
 // One more round of business 1, kept for the key change of step 16.
 const six = await toCode(6, false);
 const tokensSix = await exchange(6, six.code);

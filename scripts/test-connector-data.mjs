@@ -34,7 +34,10 @@ const names = Object.keys(S);
 const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "personById", "activePeople", "requestInsert", "requestRead", "requestAllow", "requestDeny",
   "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse",
   "connectionFull", "exchangeActivate", "exchangeRevokeOthers", "exchangeEndOthers", "exchangeFinish", "revokeOne",
-  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert",
+  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert", "logInsertCall",
+  // Run 3 (section J): the reads of the six tools.
+  "leadsPage", "leadsPageFinance", "leadOne", "leadOneFinance", "leadNotes", "leadContacts", "eventsPage", "jobOne", "jobOneFinance", "jobsPage", "jobsPageFinance",
+  "estimatesPage", "estimateOptions", "pricesFirst", "pricesFirstFinance", "pricesAfter", "pricesAfterFinance",
   "purgeNextBusiness", "businessExists", "purgeOld", "alertMark"];
 ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 3", names);
 // The statements that do not bind a business (E6): each has its own fixed bound.
@@ -154,7 +157,9 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   ok(await call("list_calendar", { from: "2026-12-01", to: "2026-12-02" }) === "area_off", "a switch value of NULL counts as off");
   ok(await call("get_project_status") === "area_off", "a switch value of the text 1 counts as off");
   ok(await call("list_estimates") === "area_off", "a switch value of 1.5 counts as off");
-  ok(await call("list_price_list") === "not_available", "a switch value of exactly 1 counts as on (and an empty revoked_at counts as not revoked)");
+  // Run 3 (J7) changed this rule: the tool is real, so an area that is on answers a page, not not_available.
+  const priced = await w.rpc("tools/call", { name: "list_price_list", arguments: {} }, tok);
+  ok(priced.status === 200 && priced.json && priced.json.result && priced.json.result.isError === undefined && Array.isArray(priced.json.result.structuredContent.items), "a switch value of exactly 1 counts as on (and an empty revoked_at counts as not revoked)");
 }
 {
   // finances_on = 1 opens no tool.
@@ -277,14 +282,15 @@ const capDbs = [];
 
 // ---- no write, ever, during any call of this file (the read cap cases above apart: an alert and a revoke write)
 const quiet = allDbs.filter((d) => capDbs.indexOf(d) === -1);
-ok(quiet.length >= 20 && quiet.every((d) => d.writes().length === 0), "none of the " + quiet.length + " other databases made in this file ran an INSERT, UPDATE or DELETE", quiet.filter((d) => d.writes().length).map((d) => d.writes()));
+// Run 3 (J9) changed this rule: a tools/call writes its one row of the action log. Nothing else is ever written.
+ok(quiet.length >= 20 && quiet.every((d) => d.writes().every((q) => q === S.logInsertCall)), "none of the " + quiet.length + " other databases made in this file ran an INSERT, UPDATE or DELETE, the log row of a tool call apart", quiet.filter((d) => d.writes().some((q) => q !== S.logInsertCall)).map((d) => d.writes()));
 ok(capDbs.every((d) => d.foreignWritesButAlerts().length === 0), "the read cap cases wrote only connector tables and the alert ticket");
 
 // ---- the source: where database code may be, and names that must not appear
 {
   const block = connectorBlock();
   const files = readdirSync(new URL("../worker/mcp/", import.meta.url)).filter((f) => /\.mjs$/.test(f)).sort();
-  ok(JSON.stringify(files) === JSON.stringify(["credential.mjs", "data.mjs", "index.mjs", "tools.mjs", "untrusted.mjs"]), "worker/mcp/ holds the five lowercase module files", files);
+  ok(JSON.stringify(files) === JSON.stringify(["credential.mjs", "data.mjs", "index.mjs", "shape.mjs", "tools.mjs", "untrusted.mjs"]), "worker/mcp/ holds the six lowercase module files (run 3 added shape.mjs)", files);
   const all = { "the connector block": block };
   files.forEach((f) => { all["worker/mcp/" + f] = mcpFile(f); });
   const FORBIDDEN = ["clientAccessIsOff", "clientAccessState", "loginPersonIsOff", "loginOwnerPersonIsOff", "loginPeopleAllDisabled", "loginSwitchedOff", "loginTurnedOff", "passkeyLegacyCutoverActive", "claudeBudgetGate", "fetch("];

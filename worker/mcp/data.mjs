@@ -99,6 +99,30 @@ export const MCP_STATEMENTS = Object.freeze({
     // ---- the log: add only
     logLast: "SELECT seq FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 1",
     logInsert: "INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES (?, ?, ?, ?, ?, ?)",
+    // The row of a tool call: the same writer, with the connection and the sizes.
+    logInsertCall: "INSERT INTO ai_action_log (client_id, seq, at, connection_id, ai_user_id, oauth_client, tool, arg_names, result, error_code, result_bytes, rows_read, rows_written) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    // ---- THE READS OF THE SIX TOOLS. Each binds the business. Each names its
+    // columns: never every column, never a token, a link, a commission or a
+    // location. A statement whose name ends in Finance is the same read with
+    // the money columns: it runs only when the owner switched finances on.
+    leadsPage: "SELECT rowid AS pos, id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, paused_until, cliente, servico, origem, proxima_acao, vendedor, city FROM gm_leads WHERE client_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 50",
+    leadsPageFinance: "SELECT rowid AS pos, id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, valor FROM gm_leads WHERE client_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 50",
+    leadOne: "SELECT id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, data_estimate, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, telefone, email, address, addr_city, addr_state, addr_zip, servico_desc, observacao, lost_reason FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
+    leadOneFinance: "SELECT id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, data_estimate, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, telefone, email, address, addr_city, addr_state, addr_zip, servico_desc, observacao, lost_reason, valor, contract_price_cents, final_total_cents, material, mao_de_obra, outros, custo_administrativo, status_financiamento, finance_status FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
+    leadNotes: "SELECT rowid AS pos, created_at, body, created_by FROM gm_notes WHERE parent_type = ? AND parent_id = ? AND client_id = ? AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT 50",
+    leadContacts: "SELECT rowid AS pos, method, result, logged_at, notes, objection, logged_by FROM gm_lead_contacts WHERE lead_id = ? AND client_id = ? AND (logged_at, rowid) < (?, ?) ORDER BY logged_at DESC, rowid DESC LIMIT 50",
+    eventsPage: "SELECT rowid AS pos, id, event_type, event_date, start_time, end_time, all_day, job_id, lead_id, title, location, assigned_to FROM gm_events WHERE client_id = ? AND event_date >= ? AND event_date <= ? AND (event_date > ? OR rowid > ?) ORDER BY event_date, rowid LIMIT 26",
+    jobOne: "SELECT id, status, inicio, prazo_previsto, entrega_real, mes_entrega, lead_id, obra, job_name, addr_city FROM gm_jobs WHERE id = ? AND client_id = ? LIMIT 1",
+    jobOneFinance: "SELECT id, status, inicio, prazo_previsto, entrega_real, mes_entrega, lead_id, obra, job_name, addr_city, valor, contract_price_cents, final_total_cents, material, mao_de_obra, outros, custo_administrativo FROM gm_jobs WHERE id = ? AND client_id = ? LIMIT 1",
+    jobsPage: "SELECT rowid AS pos, id, status, inicio, prazo_previsto, entrega_real, mes_entrega, lead_id, obra, job_name, addr_city FROM gm_jobs WHERE client_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 50",
+    jobsPageFinance: "SELECT rowid AS pos, id, status, inicio, prazo_previsto, entrega_real, mes_entrega, lead_id, obra, job_name, addr_city, valor, contract_price_cents, final_total_cents, material, mao_de_obra, outros, custo_administrativo FROM gm_jobs WHERE client_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 50",
+    estimatesPage: "SELECT rowid AS pos, id, number, revision, status, mode, accepted_option_id, lead_id, valid_until, sent_at, first_viewed_at, last_viewed_at, responded_at, accepted_at, created_at, job_name, customer_name, change_request_text, decline_reason FROM gm_estimates WHERE client_id = ? AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT 16",
+    // Only with finances on: the options of the estimates of one page (15 ids at most).
+    estimateOptions: "SELECT o.id, o.estimate_id, o.tier, o.total_cents FROM gm_estimate_options o CROSS JOIN gm_estimates e ON e.id = o.estimate_id AND e.client_id = ? WHERE o.estimate_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ORDER BY o.estimate_id, o.sort_order LIMIT 50",
+    pricesFirst: "SELECT rowid AS pos, id, unit, kind, item, category, description FROM gm_pricing WHERE client_id = ? ORDER BY sort_order, item, rowid LIMIT 26",
+    pricesFirstFinance: "SELECT rowid AS pos, id, unit, kind, item, category, description, price, cost_breakdown FROM gm_pricing WHERE client_id = ? ORDER BY sort_order, item, rowid LIMIT 26",
+    pricesAfter: "SELECT rowid AS pos, id, unit, kind, item, category, description FROM gm_pricing WHERE client_id = ? AND (sort_order, item, rowid) > (SELECT sort_order, item, rowid FROM gm_pricing WHERE rowid = ? AND client_id = ? LIMIT 1) ORDER BY sort_order, item, rowid LIMIT 26",
+    pricesAfterFinance: "SELECT rowid AS pos, id, unit, kind, item, category, description, price, cost_breakdown FROM gm_pricing WHERE client_id = ? AND (sort_order, item, rowid) > (SELECT sort_order, item, rowid FROM gm_pricing WHERE rowid = ? AND client_id = ? LIMIT 1) ORDER BY sort_order, item, rowid LIMIT 26",
     // ---- the purge of the action log (the scheduled job). These know no
     // business of a request: they walk the log by its primary key, one
     // business at a time, and each carries its own fixed bound.
@@ -418,13 +442,24 @@ export function mcpData(env, who, origin, limits) {
     // primary key conflict (another writer took that seq) is tried again, up
     // to 3 times in all. tool and result are fixed words of the caller;
     // argNames is a list of the connector's own key names or null. Never an
-    // argument value, a credential or record text.
-    async function logAppend(tool, result, argNames) {
+    // argument value, a credential or record text. call: only for a tool call,
+    // { oauthClient, errorCode, resultBytes }: the row then also holds the
+    // connection, those three and the rows this request has read and written
+    // up to this moment.
+    async function logAppend(tool, result, argNames, call) {
+        if (call !== undefined && (!credential || !call || typeof call.oauthClient !== "string" || !call.oauthClient || !(call.errorCode === null || typeof call.errorCode === "string") ||
+            !Number.isInteger(call.resultBytes) || call.resultBytes < 0)) { throw new Error("mcpData: bad log row"); }
         for (let attempt = 1; attempt <= 3; attempt++) {
             const last = await read(MCP_STATEMENTS.logLast, [businessId]);
             const seq = last.length === 1 && typeof last[0].seq === "number" ? last[0].seq + 1 : 1;
             try {
-                await run(MCP_STATEMENTS.logInsert, [businessId, seq, new Date().toISOString(), tool, Array.isArray(argNames) ? JSON.stringify(argNames) : null, result]);
+                const names = Array.isArray(argNames) ? JSON.stringify(argNames) : null;
+                if (call === undefined) {
+                    await run(MCP_STATEMENTS.logInsert, [businessId, seq, new Date().toISOString(), tool, names, result]);
+                } else {
+                    await run(MCP_STATEMENTS.logInsertCall, [businessId, seq, new Date().toISOString(), credential.connectionId, credential.connectionId, call.oauthClient, tool, names,
+                        result, call.errorCode, call.resultBytes, tally.rowsRead, tally.rowsWritten]);
+                }
                 return true;
             } catch (e) {
                 if (attempt === 3 || !CONFLICT.test(String((e && e.message) || ""))) { throw e; }
@@ -471,6 +506,64 @@ export function mcpData(env, who, origin, limits) {
         return (await run(MCP_STATEMENTS.purgeOld, [id, id, cutoffIso])).changes;
     }
 
+    // ---- THE READS OF THE SIX TOOLS. A tool handler gets these functions and
+    // nothing else of this file: no statement text, no table name, no database
+    // object. Each one binds the business itself. A bad argument throws.
+    const ROW_MOST = 9007199254740991;
+    function rowOk(n) { return Number.isInteger(n) && n >= -1 && n <= ROW_MOST; }
+    function textOk(t, most) { return typeof t === "string" && t.length <= most; }
+    function idOk(t) { return typeof t === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(t); }
+    const tools = {
+        leadsPage: async function (beforeRow, finances) {
+            if (!rowOk(beforeRow)) { throw new Error("mcpData: bad position"); }
+            return read(finances === true ? MCP_STATEMENTS.leadsPageFinance : MCP_STATEMENTS.leadsPage, [businessId, beforeRow]);
+        },
+        leadOne: async function (id, finances) {
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            const rows = await read(finances === true ? MCP_STATEMENTS.leadOneFinance : MCP_STATEMENTS.leadOne, [id, businessId]);
+            return rows.length === 1 ? rows[0] : null;
+        },
+        leadNotes: async function (leadId, beforeText, beforeRow) {
+            if (!idOk(leadId) || !textOk(beforeText, 60) || !rowOk(beforeRow)) { throw new Error("mcpData: bad position"); }
+            return read(MCP_STATEMENTS.leadNotes, ["lead", leadId, businessId, beforeText, beforeRow]);
+        },
+        leadContacts: async function (leadId, beforeText, beforeRow) {
+            if (!idOk(leadId) || !textOk(beforeText, 60) || !rowOk(beforeRow)) { throw new Error("mcpData: bad position"); }
+            return read(MCP_STATEMENTS.leadContacts, [leadId, businessId, beforeText, beforeRow]);
+        },
+        eventsPage: async function (fromDay, toDay, afterRow) {
+            if (!textOk(fromDay, 10) || !textOk(toDay, 10) || !fromDay || !toDay || !rowOk(afterRow)) { throw new Error("mcpData: bad position"); }
+            return read(MCP_STATEMENTS.eventsPage, [businessId, fromDay, toDay, fromDay, afterRow]);
+        },
+        jobOne: async function (id, finances) {
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            const rows = await read(finances === true ? MCP_STATEMENTS.jobOneFinance : MCP_STATEMENTS.jobOne, [id, businessId]);
+            return rows.length === 1 ? rows[0] : null;
+        },
+        jobsPage: async function (beforeRow, finances) {
+            if (!rowOk(beforeRow)) { throw new Error("mcpData: bad position"); }
+            return read(finances === true ? MCP_STATEMENTS.jobsPageFinance : MCP_STATEMENTS.jobsPage, [businessId, beforeRow]);
+        },
+        estimatesPage: async function (beforeText, beforeRow) {
+            if (!textOk(beforeText, 60) || !rowOk(beforeRow)) { throw new Error("mcpData: bad position"); }
+            return read(MCP_STATEMENTS.estimatesPage, [businessId, beforeText, beforeRow]);
+        },
+        // ids: the estimates of one page, 15 at most. The empty places are bound
+        // as the empty text, which is no estimate.
+        estimateOptions: async function (ids) {
+            if (!Array.isArray(ids) || ids.length < 1 || ids.length > 15 || !ids.every(function (x) { return typeof x === "string" && !!x && x.length <= 64; })) { throw new Error("mcpData: bad ids"); }
+            const binds = [businessId];
+            for (let i = 0; i < 15; i++) { binds.push(i < ids.length ? ids[i] : ""); }
+            return read(MCP_STATEMENTS.estimateOptions, binds);
+        },
+        // afterRow: null for the first page, else the row of the last item of the page before.
+        pricesPage: async function (afterRow, finances) {
+            if (afterRow === null) { return read(finances === true ? MCP_STATEMENTS.pricesFirstFinance : MCP_STATEMENTS.pricesFirst, [businessId]); }
+            if (!rowOk(afterRow)) { throw new Error("mcpData: bad position"); }
+            return read(finances === true ? MCP_STATEMENTS.pricesAfterFinance : MCP_STATEMENTS.pricesAfter, [businessId, afterRow, businessId]);
+        }
+    };
+
     // The end of the call: writes the one allowed log line (the fixed word
     // mcp_rows, then statements, rows read, rows written) and answers the tally.
     function finish() {
@@ -488,7 +581,9 @@ export function mcpData(env, who, origin, limits) {
     return {
         ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
         connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection,
-        revokeFor: revokeFor, controlsSave: controlsSave, card: card, activePeople: activePeople, logAppend: logAppend, finish: finish
+        revokeFor: revokeFor, controlsSave: controlsSave, card: card, activePeople: activePeople, logAppend: logAppend, finish: finish,
+        // The reads of the tools exist only for a verified credential.
+        tools: credential ? Object.freeze(tools) : null
     };
 }
 

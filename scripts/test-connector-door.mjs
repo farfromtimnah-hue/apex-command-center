@@ -353,7 +353,9 @@ for (const [label, env] of offCases) {
   const w = await doorWorld();
   w.d.raw.prepare("UPDATE ai_users SET prices_on = 1, leads_on = 1").run();
   const H = w.W.MCP_TOOL_HANDLERS;
-  ok(H && typeof H === "object" && Object.keys(H).length === 0, "run 1 has no tool handler at all", H && Object.keys(H));
+  // Run 3 (J2) changed this rule: the six read tools have their handlers. They are put back at the end.
+  ok(H && typeof H === "object" && JSON.stringify(Object.keys(H)) === JSON.stringify(["list_leads_needing_attention", "get_lead", "list_calendar", "get_project_status", "list_estimates", "list_price_list"]) && Object.values(H).every((f) => typeof f === "function"), "the handlers are the six read tools and nothing else", H && Object.keys(H));
+  const realHandlers = Object.assign({}, H);
   H.list_price_list = explode;
   H.list_leads_needing_attention = async () => { await null; explode(); };
   let leadRuns = 0;
@@ -374,7 +376,7 @@ for (const [label, env] of offCases) {
   w.d.raw.prepare("UPDATE ai_users SET leads_on = 0").run();
   r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_lead", arguments: { id: "lead-1" } } }, token: good });
   ok(r.status === 200 && r.json && r.json.result && r.json.result.structuredContent.error === "area_off" && leadRuns === 0, "get_lead with its area off: area_off, and the planted handler never ran", { text: r.text.slice(0, 200), runs: leadRuns });
-  delete H.list_price_list; delete H.list_leads_needing_attention; delete H.get_lead;
+  Object.assign(H, realHandlers);
   // the last line of defence, on its own
   const safe = w.W.mcpSafeAnswer;
   const statusOf = (x) => safe(x).status;

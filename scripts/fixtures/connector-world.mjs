@@ -118,7 +118,9 @@ export function makeNamespace(opts) {
 // Run 3: the one new index on login_people has its own migration file (its
 // date is the day it was made, so the file is found by its ending).
 export const INDEX_MIGRATION = "migrations/" + readdirSync(new URL("migrations/", root)).filter(function (f) { return /^\d{4}-\d{2}-\d{2}_login_people_client_status\.sql$/.test(f); })[0];
-export const FULL_SCHEMA = ["scripts/fixtures/live-schema-2026-10-30.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_client_login_off.sql", INDEX_MIGRATION];
+export const FULL_SCHEMA = ["scripts/fixtures/live-schema-2026-10-30.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_client_login_off.sql", INDEX_MIGRATION,
+  // Run 3: the columns the tools read that were added after the schema file was taken.
+  "migrations/2026-11-05_job_address.sql", "migrations/2026-11-13_lead_reason_pause_finance.sql"];
 // Every database makeDb made in this process, so a test can check them all.
 export const allDbs = [];
 export function makeDb(opts) {
@@ -141,7 +143,8 @@ export function makeDb(opts) {
         const rows = st.all(...args).map(function (r) { return Object.assign({}, r); });
         // opts.rowsRead: a number, or a function of the SQL text; undefined means the usual number.
         const custom = typeof opts.rowsRead === "function" ? opts.rowsRead(sql) : opts.rowsRead;
-        if (meta) { meta.rows_read = custom === undefined ? rows.length * 2 : custom; }
+        // opts.rowsPer: rows read for each row returned (2 when not given).
+        if (meta) { meta.rows_read = custom === undefined ? rows.length * (typeof opts.rowsPer === "number" ? opts.rowsPer : 2) : custom; }
         // A write sent through all() (the connector does): what it changed.
         if (meta && isWrite(sql)) { meta.changes = Number(db.prepare("SELECT changes() AS c").get().c); meta.rows_written = meta.changes; }
         return meta ? { results: rows, meta: meta } : { results: rows };
@@ -370,6 +373,9 @@ export function planProblems(plan) {
     // Run 3: the purge deletes by a list of keys it selects first (seq IN (...)).
     // The line names the list, not a step over a table.
     if (/^LIST SUBQUERY \d+$/.test(line)) { return false; }
+    // Run 3: the price list finds the position of its cursor row by its row
+    // number (one row, by the table's own key), once.
+    if (/^SEARCH \w+ USING INTEGER PRIMARY KEY \(rowid=\?\)$/.test(line) || /^REUSE SUBQUERY \d+$/.test(line)) { return false; }
     return !/^SEARCH \w+ USING (PRIMARY KEY|(COVERING )?INDEX (idx_\w+|sqlite_autoindex_\w+_1)) \(/.test(line);
   });
 }

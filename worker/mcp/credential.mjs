@@ -149,3 +149,83 @@ export function mcpGenerationOk(credential, connectionRow) {
         credential.connectionId === connectionRow.id &&
         credential.businessId === connectionRow.client_id;
 }
+
+// ---- CURSORS of the tools. A cursor is opaque: base64url of the position
+// plus a 16 byte tag, the first half of HMAC-SHA-256 over
+// "cur:" + businessId + ":" + tool + ":" + position, made with ONE key (the
+// current one: a cursor made with the previous key is refused). The position
+// is text: the row number in base 36, a dot, then a short text (a date or a
+// time, or nothing). The row number is first XORed with 48 bits of
+// HMAC-SHA-256 over "row:" + businessId, so a raw row number never shows how
+// many records the platform holds.
+const CURSOR_TAG_BYTES = 16;
+const CURSOR_POSITION = /^[0-9a-z]{0,13}\.[ -~]{0,60}$/;
+const CURSOR_POSITION_MAX = 80;
+const CURSOR_ROW_MAX = 281474976710655; // 48 bits
+
+async function cursorMask(keyText, businessId) {
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(keyText, "sign"), new TextEncoder().encode("row:" + businessId)));
+    let mask = 0n;
+    for (let i = 0; i < 6; i++) { mask = (mask << 8n) | BigInt(mac[i]); }
+    return mask;
+}
+
+async function cursorTag(keyText, businessId, tool, position) {
+    const mac = await crypto.subtle.sign("HMAC", await hmacKey(keyText, "sign"), new TextEncoder().encode("cur:" + businessId + ":" + tool + ":" + position));
+    return new Uint8Array(mac).slice(0, CURSOR_TAG_BYTES);
+}
+
+function cursorInputOk(keyText, businessId, tool) {
+    return usableKey(keyText) && typeof businessId === "string" && !!businessId && typeof tool === "string" && !!tool;
+}
+
+// row: a whole number from 0 to 48 bits, or null. text: short printable text.
+// Throws on a bad input: a cursor is never made half right.
+export async function mcpCursorMake(keyText, businessId, tool, row, text) {
+    const hasRow = row !== null && row !== undefined;
+    if (!cursorInputOk(keyText, businessId, tool) || typeof text !== "string" || (hasRow && !(Number.isInteger(row) && row >= 0 && row <= CURSOR_ROW_MAX))) { throw new Error("mcpCursorMake: bad input"); }
+    const position = (hasRow ? (BigInt(row) ^ await cursorMask(keyText, businessId)).toString(36) : "") + "." + text;
+    if (position.length > CURSOR_POSITION_MAX || !CURSOR_POSITION.test(position)) { throw new Error("mcpCursorMake: bad position"); }
+    const body = new TextEncoder().encode(position);
+    const tag = await cursorTag(keyText, businessId, tool, position);
+    const all = new Uint8Array(body.length + tag.length);
+    all.set(body, 0);
+    all.set(tag, body.length);
+    return toBase64Url(all);
+}
+
+// Answers { row, text } (row null when the cursor holds none), or null for
+// anything that is not a cursor of this key, this business and this tool.
+// The tag is compared by Web Crypto: both halves are signed again with the
+// key and crypto.subtle.verify compares the two results.
+export async function mcpCursorRead(cursor, keyText, businessId, tool) {
+    try {
+        if (!cursorInputOk(keyText, businessId, tool) || typeof cursor !== "string" || !cursor || cursor.length > 200) { return null; }
+        const all = fromBase64Url(cursor);
+        if (!all || all.length <= CURSOR_TAG_BYTES || all.length > CURSOR_POSITION_MAX + CURSOR_TAG_BYTES) { return null; }
+        if (toBase64Url(all) !== cursor) { return null; }
+        const body = all.slice(0, all.length - CURSOR_TAG_BYTES);
+        const given = all.slice(all.length - CURSOR_TAG_BYTES);
+        let position = "";
+        for (let i = 0; i < body.length; i++) { position += String.fromCharCode(body[i]); }
+        if (!CURSOR_POSITION.test(position)) { return null; }
+        const wanted = await cursorTag(keyText, businessId, tool, position);
+        const key = await hmacKey(keyText, "sign");
+        const proof = await crypto.subtle.sign("HMAC", key, wanted);
+        const right = await crypto.subtle.verify("HMAC", await hmacKey(keyText, "verify"), proof, given);
+        if (right !== true) { return null; }
+        const dot = position.indexOf(".");
+        const rowText = position.slice(0, dot);
+        let row = null;
+        if (rowText) {
+            let masked = 0n;
+            for (let i = 0; i < rowText.length; i++) { masked = masked * 36n + BigInt(parseInt(rowText[i], 36)); }
+            const plain = masked ^ await cursorMask(keyText, businessId);
+            if (plain > BigInt(CURSOR_ROW_MAX)) { return null; }
+            row = Number(plain);
+        }
+        return { row: row, text: position.slice(dot + 1) };
+    } catch (e) {
+        return null;
+    }
+}

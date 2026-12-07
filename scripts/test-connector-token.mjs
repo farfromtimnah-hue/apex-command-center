@@ -35,7 +35,7 @@ const H1 = sha("one"), H2 = sha("two"), H3 = sha("three");
   try { await mod.mcpSignBlob(text, "short"); } catch (e) { threw = true; }
   ok(threw, "mcpSignBlob refuses a key shorter than 32 characters");
   const credSrc = stripComments(mcpFile("credential.mjs"));
-  ok((credSrc.match(/subtle\.verify\(\s*"HMAC"/g) || []).length === 2, "credential.mjs checks both kinds of tag with crypto.subtle.verify");
+  ok((credSrc.match(/subtle\.verify\(\s*"HMAC"/g) || []).length === 3, "credential.mjs checks its three kinds of tag (a credential, a request blob and, since run 3, a cursor) with crypto.subtle.verify");
   ok(!/\btag\w*\s*[!=]==?/i.test(credSrc) && !/[!=]==?\s*tag\w*/i.test(credSrc), "credential.mjs never compares tag text");
 }
 

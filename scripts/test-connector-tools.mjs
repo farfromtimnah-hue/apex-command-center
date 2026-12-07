@@ -89,20 +89,25 @@ ok(NAMES.concat(Object.keys(AREAS)).every((n) => !/write|create|update|delete|se
   ok(codeOf(await call(w, "__proto__", {})) === "not_found" && codeOf(await call(w, "constructor", {})) === "not_found" && codeOf(await call(w, "proof_echo", { text: "hi" })) === "not_found", "__proto__, constructor and the old proof tool answer not_found");
   for (const n of NAMES) { ok(codeOf(await call(w, n, n === "get_lead" ? { id: "lead-1" } : n === "list_calendar" ? { from: "2026-12-01", to: "2026-12-31" } : {})) === "area_off", n + " with its area off answers area_off"); }
   ok(codeOf(await call(w, "get_lead", { nonsense: true })) === "area_off", "area_off comes before the argument check");
-  ok(w.d.writes().length === 0, "no call wrote to the database");
+  // Run 3 (J9) changed this rule: every tools/call writes its one row of the action log, and nothing else.
+  ok(w.d.writes().length > 0 && w.d.writes().every((q) => /^INSERT INTO ai_action_log \(/.test(q)), "the only thing a call wrote is its row of the action log", [...new Set(w.d.writes())]);
 }
 {
   const w = await world(ALL_ON);
   const goodArgs = { list_leads_needing_attention: {}, get_lead: { id: "lead-1" }, list_calendar: { from: "2026-12-01", to: "2026-12-31" }, get_project_status: {}, list_estimates: {}, list_price_list: {} };
   for (const n of NAMES) {
     const r = await call(w, n, goodArgs[n]);
-    ok(codeOf(r) === "not_available", n + " with its area on answers not_available", codeOf(r));
-    ok(JSON.stringify(r.json.result.structuredContent) === '{"error":"not_available"}' && r.json.result.content.length === 1 && r.json.result.content[0].type === "text" && r.json.result.content[0].text === '{"error":"not_available"}',
+    // Run 3 (J7) changed this rule: the six tools are real, so not_available is gone.
+    // This business has no record: a list answers an empty page and get_lead answers not_found.
+    const res = r.json && r.json.result;
+    if (n === "get_lead") { ok(codeOf(r) === "not_found", n + " with its area on answers not_found for a lead that does not exist", codeOf(r)); }
+    else { ok(r.status === 200 && res && res.isError === undefined && Array.isArray(res.structuredContent.items) && res.structuredContent.items.length === 0 && res.structuredContent.more === false, n + " with its area on answers an empty page", r.text.slice(0, 160)); }
+    ok(res && res.content.length === 1 && res.content[0].type === "text" && res.content[0].text === JSON.stringify(res.structuredContent) && r.text.indexOf("not_available") === -1,
       n + ": the answer is one JSON object, as structuredContent and as the same JSON in one text item");
   }
-  ok(codeOf(await call(w, "list_estimates")) === "not_available", "no arguments at all is accepted where nothing is required");
-  ok(codeOf(await call(w, "list_estimates", { cursor: "abc_DEF-123" })) === "not_available", "a base64url cursor is accepted");
-  ok(codeOf(await call(w, "get_project_status", { id: "p_1" })) === "not_available", "get_project_status accepts an id");
+  ok((await call(w, "list_estimates")).json.result.isError === undefined, "no arguments at all is accepted where nothing is required");
+  ok(codeOf(await call(w, "list_estimates", { cursor: "abc_DEF-123" })) === "bad_argument", "a base64url text that is not a cursor of this business is bad_argument (run 3: cursors are signed)");
+  ok(codeOf(await call(w, "get_project_status", { id: "p_1" })) === "not_found", "get_project_status accepts an id (no such project: not_found)");
   const bad = [
     ["an extra argument", "list_estimates", { cursor: "abc", extra: 1 }],
     ["a business id in the arguments", "list_estimates", { client_id: "biz_2" }],
@@ -132,13 +137,14 @@ ok(NAMES.concat(Object.keys(AREAS)).every((n) => !/write|create|update|delete|se
     const r = await w.rpc("tools/call", params, tok);
     ok(r.status === 400 && r.json && r.json.error && r.json.error.message === "Invalid params", label + " are refused with a fixed protocol error", r.text.slice(0, 120));
   }
-  const CODES = ["not_found", "area_off", "bad_argument", "not_available"];
+  const CODES = ["not_found", "area_off", "bad_argument"];
   const results = [];
   for (const n of ["nope", "get_lead", "list_estimates"]) { results.push((await call(w, n, { zzz: 1 })).json.result); }
-  results.push((await call(w, "list_estimates", {})).json.result);
+  results.push((await call(w, "get_lead", { id: "lead-1" })).json.result);
   ok(results.every((x) => JSON.stringify(Object.keys(x).sort()) === '["content","isError","structuredContent"]' && Object.keys(x.structuredContent).join() === "error" && CODES.indexOf(x.structuredContent.error) !== -1 &&
     x.content.length === 1 && x.content[0].text === JSON.stringify(x.structuredContent)), "an error answer holds one fixed code and nothing else: no sentence, no advice, no stack trace", results);
-  ok(w.d.writes().length === 0, "no call wrote to the database");
+  // Run 3 (J9) changed this rule: every tools/call writes its one row of the action log, and nothing else.
+  ok(w.d.writes().length > 0 && w.d.writes().every((q) => /^INSERT INTO ai_action_log \(/.test(q)), "the only thing a call wrote is its row of the action log", [...new Set(w.d.writes())]);
 }
 
 // ---- the protocol's own answers

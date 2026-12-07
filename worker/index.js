@@ -609,9 +609,278 @@ var MCP_ALERTED = new Map();
 // The kinds that go out at most once an hour (MCP_LIMITS.unavailableAlertSeconds).
 var MCP_ALERT_HOURLY = ["counter_down", "revoke_failed", "row_cap", "purge_failed", "breaker"];
 
-// Tool name -> the function that answers it. EMPTY in run 1: every allowed
-// call answers not_available. Run 3 puts the six read tools here.
-var MCP_TOOL_HANDLERS = {};
+// Tool name -> the function that answers it: function(args, scope). The six
+// read tools. A handler sees only its scope (mcpToolScope): never env, the
+// database, a table name or statement text.
+var MCP_TOOL_HANDLERS = {
+    list_leads_needing_attention: mcpToolLeads,
+    get_lead: mcpToolLead,
+    list_calendar: mcpToolCalendar,
+    get_project_status: mcpToolProjects,
+    list_estimates: mcpToolEstimates,
+    list_price_list: mcpToolPrices
+};
+// The app the log row of a tool call names.
+var MCP_LOG_CLIENT = "claude.ai";
+// The largest row number a cursor holds (48 bits): the position before the first page.
+var MCP_ROW_MOST = 281474976710655;
+// A text that sorts after every stored date or timestamp: the first page of a newest first list.
+var MCP_TEXT_MOST = "~";
+// Bytes of a tool answer kept free for its own few fields (more, next_cursor, scanned).
+var MCP_ANSWER_RESERVE = 1024;
+// FINANCES OFF: these keys are removed from every answer, with the app's own
+// SELLER_COST_KEYS and SELLER_ALWAYS_HIDDEN_KEYS.
+var MCP_FINANCE_KEYS = ["valor", "contract_price_cents", "final_total_cents", "signed_final_cents", "estimate_price_cents", "price", "total_cents", "subtotal_cents",
+    "rate_cents", "amount_cents", "contract_amount_cents", "status_financiamento", "finance_status"];
+
+// THE SCOPE of one tool call: everything a handler may use. read: the read
+// functions of this business. switches and finances: the owner's switches.
+// today: the Eastern date. shape: the shaping functions. cursorRead and
+// cursorMake: the cursors, with the current key and the business bound.
+// fail(code): the fixed error of this call. The app helpers are passed in.
+function mcpToolScope(mod, data, settings, credential, switches) {
+    var state = { code: null };
+    var scope = {
+        read: data.tools, switches: switches, finances: switches.finances === true, today: gmEasternToday(), shape: mod, limits: MCP_LIMITS,
+        budget: { left: MCP_LIMITS.answerBytesMost - MCP_ANSWER_RESERVE },
+        gmEstDerivedStatus: gmEstDerivedStatus, gmEstHeadlineOption: gmEstHeadlineOption, gmPricingComputed: gmPricingComputed,
+        sellerStripKeys: sellerStripKeys, SELLER_COST_KEYS: SELLER_COST_KEYS, SELLER_ALWAYS_HIDDEN_KEYS: SELLER_ALWAYS_HIDDEN_KEYS,
+        // { first: true } when no cursor was sent, { row, text } for a good one, null for a bad one.
+        cursorRead: async function(tool, text) {
+            if (text === undefined || text === "") { return { first: true, row: null, text: "" }; }
+            return mod.mcpCursorRead(text, settings.keys[0], credential.businessId, tool);
+        },
+        // null when the position cannot be a cursor (a stored value that is not short plain text).
+        cursorMake: async function(tool, row, text) {
+            try {
+                return await mod.mcpCursorMake(settings.keys[0], credential.businessId, tool, row, text);
+            } catch (e) {
+                return null;
+            }
+        },
+        fail: function(code) { state.code = code; return { error: code }; }
+    };
+    var handlers = {};
+    Object.keys(MCP_TOOL_HANDLERS).forEach(function(name) {
+        handlers[name] = function(args) { return MCP_TOOL_HANDLERS[name](args, scope); };
+    });
+    return { handlers: handlers, state: state };
+}
+
+// The end of every tool answer. FINANCES OFF: the money keys are removed at
+// any depth. An answer over the size limit is a failure, never sent.
+function mcpToolDone(scope, answer) {
+    if (!scope.finances) { scope.sellerStripKeys(answer, scope.SELLER_COST_KEYS.concat(scope.SELLER_ALWAYS_HIDDEN_KEYS, MCP_FINANCE_KEYS)); }
+    if (scope.shape.mcpBytes(answer) > scope.limits.answerBytesMost) { throw new Error("mcp tool: answer too large"); }
+    return answer;
+}
+
+// One page of a list. rows: what the statement answered, in its own order,
+// each with pos (its row number). pageMost: records on a page. full: the
+// number of rows that means "there may be more". textOf: the text half of the
+// position of a row, and textKind what it must be (a day or a timestamp): a
+// stored value that is not one never goes into a cursor, so the cursor is
+// null and the list cannot be followed past that record. Records that do not
+// fit in the answer are left for the next page.
+async function mcpToolPage(scope, tool, rows, pageMost, full, makeRecord, textOf, textKind) {
+    var page = rows.slice(0, pageMost);
+    var taken = scope.shape.mcpTake(page.map(makeRecord), scope.budget, true);
+    var kept = taken.items.length;
+    var more = taken.cut || rows.length >= full;
+    var last = kept > 0 ? page[kept - 1] : null;
+    var text = last ? textOf(last) : "";
+    var next = more && last && (!textKind || scope.shape.mcpPlainOk(textKind, text)) ? await scope.cursorMake(tool, last.pos, text) : null;
+    return { items: taken.items, more: more, next_cursor: next };
+}
+
+function mcpToolNoText() { return ""; }
+
+// The record of a lead, with the days since the last logged contact (the
+// contact date, or the day the lead was created when there is none).
+function mcpToolLeadRecord(kind, row, scope) {
+    var last = scope.shape.mcpPlainOk("day", row.data_contato) ? row.data_contato : scope.shape.mcpEasternDay(row.created_at);
+    return scope.shape.mcpRecord(kind, row, scope.finances, { days_without_contact: scope.shape.mcpDaysBetween(last, scope.today) });
+}
+
+// 1. Open leads that need attention: a window of 50 leads, newest first by
+// row; the closed, lost and paused ones are left out in code; the page is
+// sorted longest without contact first.
+async function mcpToolLeads(args, scope) {
+    var tool = "list_leads_needing_attention";
+    var at = await scope.cursorRead(tool, args.cursor);
+    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument"); }
+    var rows = await scope.read.leadsPage(at.first ? MCP_ROW_MOST : at.row, scope.finances);
+    var items = [];
+    var scanned = 0;
+    var cut = false;
+    for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var paused = scope.shape.mcpPlainOk("day", row.paused_until) && row.paused_until >= scope.today;
+        if (row.estagio !== "fechado" && row.estagio !== "perdido" && !paused) {
+            var taken = scope.shape.mcpTake([mcpToolLeadRecord("lead_item", row, scope)], scope.budget, items.length === 0);
+            if (taken.cut) { cut = true; break; }
+            items.push(taken.items[0]);
+        }
+        scanned++;
+    }
+    items.sort(function(a, b) {
+        var x = a.days_without_contact === null ? -1 : a.days_without_contact;
+        var y = b.days_without_contact === null ? -1 : b.days_without_contact;
+        return y - x;
+    });
+    var more = cut || rows.length >= scope.limits.toolPageMost;
+    var next = more && scanned > 0 ? await scope.cursorMake(tool, rows[scanned - 1].pos, "") : null;
+    return mcpToolDone(scope, { items: items, scanned: scanned, more: more, next_cursor: next });
+}
+
+// 2. One lead, with its notes and its contact records, newest first.
+async function mcpToolLead(args, scope) {
+    var notesAt = await scope.cursorRead("get_lead:notes", args.notes_cursor);
+    var contactsAt = await scope.cursorRead("get_lead:contacts", args.contacts_cursor);
+    if (!notesAt || !contactsAt || (!notesAt.first && (notesAt.row === null || !scope.shape.mcpPlainOk("stamp", notesAt.text))) ||
+        (!contactsAt.first && (contactsAt.row === null || !scope.shape.mcpPlainOk("stamp", contactsAt.text)))) { return scope.fail("bad_argument"); }
+    var row = await scope.read.leadOne(args.id, scope.finances);
+    if (!row) { return scope.fail("not_found"); }
+    var notes = await scope.read.leadNotes(args.id, notesAt.first ? MCP_TEXT_MOST : notesAt.text, notesAt.first ? MCP_ROW_MOST : notesAt.row);
+    var contacts = await scope.read.leadContacts(args.id, contactsAt.first ? MCP_TEXT_MOST : contactsAt.text, contactsAt.first ? MCP_ROW_MOST : contactsAt.row);
+    var lead = scope.shape.mcpTake([mcpToolLeadRecord("lead", row, scope)], scope.budget, true).items[0];
+    // The notes may fill half of what is left: the contacts always keep their half.
+    var whole = scope.budget;
+    var half = { left: Math.floor(whole.left / 2) };
+    whole.left -= half.left;
+    scope.budget = half;
+    var notePage = await mcpToolPage(scope, "get_lead:notes", notes, scope.limits.notesMost, scope.limits.notesMost,
+        function(n) { return scope.shape.mcpRecord("note", n, false); }, function(n) { return n.created_at; }, "stamp");
+    scope.budget = whole;
+    var contactPage = await mcpToolPage(scope, "get_lead:contacts", contacts, scope.limits.contactsMost, scope.limits.contactsMost,
+        function(c) { return scope.shape.mcpRecord("contact", c, false); }, function(c) { return c.logged_at; }, "stamp");
+    return mcpToolDone(scope, {
+        lead: lead,
+        notes: notePage.items, notes_more: notePage.more, notes_next_cursor: notePage.next_cursor,
+        contacts: contactPage.items, contacts_more: contactPage.more, contacts_next_cursor: contactPage.next_cursor
+    });
+}
+
+// 3. The calendar between two days, in the order of the day and then the row.
+async function mcpToolCalendar(args, scope) {
+    var tool = "list_calendar";
+    var a = scope.shape.mcpDayNumber(args.from);
+    var b = scope.shape.mcpDayNumber(args.to);
+    if (a === null || b === null || b < a || b - a > scope.limits.calendarDaysMost) { return scope.fail("bad_argument"); }
+    var at = await scope.cursorRead(tool, args.cursor);
+    if (!at) { return scope.fail("bad_argument"); }
+    var low = args.from;
+    var after = -1;
+    if (!at.first) {
+        if (at.row === null || scope.shape.mcpDayNumber(at.text) === null || at.text < args.from || at.text > args.to) { return scope.fail("bad_argument"); }
+        low = at.text;
+        after = at.row;
+    }
+    var rows = await scope.read.eventsPage(low, args.to, after);
+    var page = await mcpToolPage(scope, tool, rows, scope.limits.toolPageDefault, scope.limits.toolPageDefault + 1,
+        function(e) { return scope.shape.mcpRecord("event", e, false); }, function(e) { return e.event_date; }, "day");
+    return mcpToolDone(scope, page);
+}
+
+// 4. One project by its id, or a window of 50 projects, newest first by row.
+async function mcpToolProjects(args, scope) {
+    var tool = "get_project_status";
+    var at = await scope.cursorRead(tool, args.cursor);
+    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument"); }
+    function record(j) { return scope.shape.mcpRecord("project", j, scope.finances); }
+    if (args.id !== undefined) {
+        var one = await scope.read.jobOne(args.id, scope.finances);
+        if (!one) { return scope.fail("not_found"); }
+        return mcpToolDone(scope, { project: scope.shape.mcpTake([record(one)], scope.budget, true).items[0] });
+    }
+    var rows = await scope.read.jobsPage(at.first ? MCP_ROW_MOST : at.row, scope.finances);
+    return mcpToolDone(scope, await mcpToolPage(scope, tool, rows, scope.limits.toolPageMost, scope.limits.toolPageMost, record, mcpToolNoText));
+}
+
+// 5. Estimates, newest first. The status is the one the owner's list shows.
+// FINANCES ON adds the headline total, chosen as the owner's list chooses it.
+async function mcpToolEstimates(args, scope) {
+    var tool = "list_estimates";
+    var at = await scope.cursorRead(tool, args.cursor);
+    if (!at || (!at.first && (at.row === null || !scope.shape.mcpPlainOk("stamp", at.text)))) { return scope.fail("bad_argument"); }
+    var rows = await scope.read.estimatesPage(at.first ? MCP_TEXT_MOST : at.text, at.first ? MCP_ROW_MOST : at.row);
+    var most = scope.limits.estimatesPageMost;
+    var shown = rows.slice(0, most);
+    var optionsOf = {};
+    var lastSeen = null;
+    // Only an id of the plain short shape is asked for: any other estimate gets no total.
+    function askable(e) { return typeof e.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(e.id); }
+    var asked = shown.filter(askable).map(function(e) { return e.id; });
+    if (scope.finances && asked.length) {
+        var options = await scope.read.estimateOptions(asked);
+        options.forEach(function(o) { (optionsOf[o.estimate_id] = optionsOf[o.estimate_id] || []).push(o); });
+        // A full answer may have left options out: from its last estimate on, a total cannot be trusted.
+        if (options.length >= scope.limits.toolPageMost) { lastSeen = String(options[options.length - 1].estimate_id); }
+    }
+    function record(e) {
+        var row = Object.assign({}, e, { status: scope.gmEstDerivedStatus(e) });
+        if (!scope.finances) { return scope.shape.mcpRecord("estimate", row, false); }
+        if (!askable(e) || (lastSeen !== null && !(/^[A-Za-z0-9_-]{1,64}$/.test(lastSeen) && e.id < lastSeen))) {
+            return scope.shape.mcpRecord("estimate", row, true, { total_cents: null, total_incomplete: true });
+        }
+        var headline = scope.gmEstHeadlineOption(e, optionsOf[e.id] || []);
+        var total = headline ? headline.total_cents : 0;
+        return scope.shape.mcpRecord("estimate", row, true, { total_cents: typeof total === "number" && Number.isFinite(total) ? total : null, total_incomplete: false });
+    }
+    return mcpToolDone(scope, await mcpToolPage(scope, tool, rows, most, most + 1, record, function(e) { return e.created_at; }, "stamp"));
+}
+
+// 6. The price list, in its own order. FINANCES ON adds the sale price and
+// the total of the item's own breakdown.
+async function mcpToolPrices(args, scope) {
+    var tool = "list_price_list";
+    var at = await scope.cursorRead(tool, args.cursor);
+    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument"); }
+    var rows = await scope.read.pricesPage(at.first ? null : at.row, scope.finances);
+    function record(p) {
+        if (!scope.finances) { return scope.shape.mcpRecord("price", p, false); }
+        return scope.shape.mcpRecord("price", Object.assign({}, p, { cost_total: scope.gmPricingComputed(p).cost_total }), true);
+    }
+    return mcpToolDone(scope, await mcpToolPage(scope, tool, rows, scope.limits.toolPageDefault, scope.limits.toolPageDefault + 1, record, mcpToolNoText));
+}
+
+// THE LOG ROW OF A TOOL CALL, and its answer. Every tools/call that passed the
+// full check writes exactly one row: the tool (one of the six, else the fixed
+// word unknown), the NAMES of the arguments the tool knows (any other name is
+// the fixed word other), the result (ok, area_off, not_found or bad_argument)
+// and the sizes. A row that cannot be written throws: the call then answers
+// UNAVAILABLE and returns no data.
+async function mcpToolLog(mod, data, message, answer, state) {
+    var safe = mcpProtocolAnswer(answer);
+    var text = safe.status === 429 ? null : (safe.body === null ? "" : await safe.text());
+    if (text === null) { throw new Error("mcp tool: no answer"); }
+    var parsed = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch (eParse) { parsed = null; }
+    var result = parsed && parsed.result && typeof parsed.result === "object" ? parsed.result : null;
+    var code = state.code;
+    if (!code) {
+        var said = result && result.isError === true && result.structuredContent ? result.structuredContent.error : null;
+        code = result && result.isError !== true ? "ok" : (said === "area_off" || said === "not_found" ? said : "bad_argument");
+    } else if (result) {
+        // The handler answered a fixed error: the answer says so.
+        result.isError = true;
+        text = JSON.stringify(parsed);
+    }
+    var params = message.params && typeof message.params === "object" && !Array.isArray(message.params) ? message.params : {};
+    var tool = typeof params.name === "string" && mod.MCP_TOOLS.has(params.name) ? params.name : "unknown";
+    var known = tool === "unknown" ? {} : (mod.MCP_TOOLS.schemaOf(tool).properties || {});
+    var names = [];
+    if (params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)) {
+        Object.keys(params.arguments).forEach(function(k) {
+            var word = Object.prototype.hasOwnProperty.call(known, k) ? k : "other";
+            if (names.indexOf(word) === -1) { names.push(word); }
+        });
+    }
+    var bytes = new TextEncoder().encode(text).length;
+    await data.logAppend(tool, code, names, { oauthClient: MCP_LOG_CLIENT, errorCode: code === "ok" ? null : code, resultBytes: bytes });
+    if (safe.body === null && !text) { return new Response(null, { status: safe.status, headers: safe.headers }); }
+    return new Response(text, { status: safe.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+}
 
 // The ONE app that may connect, as two constants compared exactly. Nothing is
 // fetched to check them and no client can register.
@@ -1770,7 +2039,12 @@ async function mcpDoor(request, env, ctx) {
     if (message.method === "notifications/cancelled") { return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } }); }
     // 9. The full check: the connection, then the owner checks. At most three
     //    statements, and one more only for a revoke.
-    var data = mod.mcpData(env, credential, settings.origin, { statements: MCP_LIMITS.statements.mcp, extra: MCP_LIMITS.statements.revokeExtra, readCap: MCP_LIMITS.rowCaps.mcp[0] });
+    //    A tool call may run more: three for the check, three for the tool, two for its log row.
+    var isCall = message.method === "tools/call";
+    var data = mod.mcpData(env, credential, settings.origin, {
+        statements: isCall ? MCP_LIMITS.statements.toolCall : MCP_LIMITS.statements.mcp, extra: MCP_LIMITS.statements.revokeExtra,
+        readCap: isCall ? MCP_LIMITS.rowCaps.toolCall[0] : MCP_LIMITS.rowCaps.mcp[0]
+    });
     try {
         var connection = await data.fullCheck();
         if (!connection || connection.ok !== true) {
@@ -1780,15 +2054,23 @@ async function mcpDoor(request, env, ctx) {
             }
             return mcpUnauthorized(settings);
         }
-        // 10. The protocol.
-        var failed = false;
+        // 10. The protocol. A tool call gets its scope: the six handlers, bound to
+        //     this business and this call. Any other method gets no handler.
+        var failed = null;
+        var call = isCall ? mcpToolScope(mod, data, settings, credential, connection.switches) : null;
         var answer = await mod.mcpProtocol(message, {
             origin: settings.origin, headers: request.headers,
-            switches: connection.switches, handlers: MCP_TOOL_HANDLERS,
+            switches: connection.switches, handlers: call ? call.handlers : {},
             onerror: function(e) { console.error("mcp_protocol " + (e && e.name)); },
-            onfail: function(e) { failed = true; console.error("mcp_tool " + (e && e.name)); }
+            onfail: function(e) { failed = e || new Error("mcp tool"); console.error("mcp_tool " + (e && e.name)); }
         });
-        if (failed) { return mcpUnavailable(); }
+        // A tool that threw (a failed read, the read cap): UNAVAILABLE, no data, no log row.
+        if (failed) {
+            await mcpCaught(env, ctx, failed);
+            return mcpUnavailable();
+        }
+        // 11. A tool call writes its one log row before it answers.
+        if (call) { return await mcpToolLog(mod, data, message, answer, call.state); }
         return mcpProtocolAnswer(answer);
     } catch (e) {
         console.error("mcp_call " + (e && e.name));
@@ -35485,6 +35767,18 @@ async function gmEstSellerGuard(env, user, clientId, leadId) {
     return gmSellerLeadGuard(env, user, clientId, leadId);
 }
 
+// The option whose total stands for an estimate in a list: the accepted one,
+// else the "better" tier of a tiered estimate, else the first. null when the
+// estimate has no option. Used by the owner's estimate list and by the
+// connector's list_estimates tool.
+function gmEstHeadlineOption(est, opts) {
+    var headline = null;
+    if (est.accepted_option_id) { opts.forEach(function(o) { if (o.id === est.accepted_option_id) { headline = o; } }); }
+    if (!headline && est.mode === "tiered") { opts.forEach(function(o) { if (o.tier === "better") { headline = o; } }); }
+    if (!headline) { headline = opts[0] || null; }
+    return headline;
+}
+
 async function handleGetGmEstimates(id, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -35508,10 +35802,7 @@ async function handleGetGmEstimates(id, request, env) {
         (optRows.results || []).forEach(function(o) { (optsBy[o.estimate_id] = optsBy[o.estimate_id] || []).push(o); });
         var out = ests.map(function(e) {
             var opts = optsBy[e.id] || [];
-            var headline = null;
-            if (e.accepted_option_id) { opts.forEach(function(o) { if (o.id === e.accepted_option_id) { headline = o; } }); }
-            if (!headline && e.mode === "tiered") { opts.forEach(function(o) { if (o.tier === "better") { headline = o; } }); }
-            if (!headline) { headline = opts[0] || null; }
+            var headline = gmEstHeadlineOption(e, opts);
             return {
                 id: e.id, lead_id: e.lead_id, job_id: e.job_id, number: e.number, revision: e.revision,
                 display_number: e.number + (e.revision > 1 ? "-R" + e.revision : ""),

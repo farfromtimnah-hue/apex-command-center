@@ -252,4 +252,154 @@ for (const [status, body, line] of [[401, { error: "sign_in_again", code: "sign_
   ok(x.text().indexOf("<img src=x onerror=1> & Co") !== -1 && x.all().every((n) => n.tagName !== "IMG"), "a business name is shown as plain text, never as markup");
 }
 
+// ======================================================================
+// 3. The owner's card in portal.html and in its iOS copy: the source.
+// ======================================================================
+const portal = read("portal.html");
+const iosPortal = read("ios/App/App/public/portal.html");
+const cutCard = (src) => { const a = src.indexOf("    // BEGIN CLAUDE CARD\n"), b = src.indexOf("    // END CLAUDE CARD\n"); return a !== -1 && b > a ? src.slice(a, b) : ""; };
+const cardScript = cutCard(portal);
+const CARD_MARKUP = '        <div id="claudeCardWrap"></div>\n      </div>\n\n      <div id="tabXray" hidden>';
+{
+  ok(cardScript.length > 2000 && cutCard(iosPortal) === cardScript, "the card's script exists in both portal.html copies, the same text in each");
+  ok(portal.split("// BEGIN CLAUDE CARD").length === 2 && iosPortal.split("// BEGIN CLAUDE CARD").length === 2, "once in each");
+  for (const [label, src] of [["portal.html", portal], ["the iOS copy", iosPortal]]) {
+    ok(src.split('id="claudeCardWrap"').length === 2 && src.indexOf(CARD_MARKUP) !== -1, label + ": the card's place is the last thing in the Settings section, after its last card");
+    const settings = src.slice(src.indexOf('<div id="tabWorksched" hidden>'), src.indexOf('<div id="tabXray" hidden>'));
+    ok(settings.indexOf('id="claudeCardWrap"') > settings.lastIndexOf('class="content-card"') && settings.indexOf('id="claudeCardWrap"') > settings.indexOf("supportOpen()"), label + ": it comes after the support card");
+    ok(src.split('if (tab === "worksched") { loadWorkSettings(); claudeCardMount(); }').length === 2 && src.split("claudeCardMount(").length === 4, label + ": the card is asked for when the Settings tab opens, and from nowhere else but its own redraw", src.split("claudeCardMount(").length);
+  }
+  scan("the card's script", cardScript);
+  scan("the card's markup", '<div id="claudeCardWrap"></div>');
+  ok(!/[^\x00-\x7f]/.test(cardScript), "the card's script is plain ASCII: accents are \\u escapes");
+  const K2 = [["Claude", "Claude"], ["Connected", "Conectado"], ["Not connected", "Não conectado"], ["Connected on", "Conectado em"], ["Approved by", "Aprovado por"], ["What Claude can see", "O que o Claude pode ver"], ["Yes", "Sim"], ["No", "Não"],
+    ["Claude sees nothing until you turn areas on here.", "O Claude não vê nada até você liberar as áreas aqui."], ["To connect, add this address in Claude:", "Para conectar, adicione este endereço no Claude:"],
+    ["Disconnect", "Desconectar"], ["Press again to disconnect", "Toque de novo para desconectar"], ["Cancel", "Cancelar"], ["Disconnected.", "Desconectado."], ["Saved.", "Salvo."],
+    ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]];
+  for (const [en, pt] of K2) {
+    ok(cardScript.indexOf('["' + js(en) + '", "' + js(pt) + '"]') !== -1, "the card holds the line, English then Portuguese, exactly: " + en);
+  }
+  // The six labels are the labels of the app's own menu.
+  for (const [key, en, pt, tab] of [["leads", "Pipeline", "Pipeline", "gmcrm"], ["calendar", "Calendar", "Agenda", "gmcalendar"], ["projects", "Projects", "Projetos", "gmjobs"], ["estimates", "Estimates", "Orçamentos", "gmestimates"], ["prices", "Pricing", "Preços", "gmpricing"], ["finances", "Finances", "Financeiro", "gmfinance"]]) {
+    const menu = new RegExp('\\{ tab: "' + tab + '",\\s+icon: "[a-z-]+",\\s+labelPt: "' + js(pt).replace(/\\/g, "\\\\") + '",\\s+labelEn: "' + en + '"').test(portal);
+    ok(menu && cardScript.indexOf('{ key: "' + key + '", label: ["' + en + '", "' + js(pt) + '"] }') !== -1, "the area " + key + " carries the menu's own label: " + en + " | " + pt);
+  }
+  ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(cardScript), "the card puts text in only through textContent");
+  ok(!/\bfetch\(/.test(cardScript.replace(/apiFetch\(/g, "")) && (cardScript.match(/apiFetch\(/g) || []).length === 3, "the card talks to the server only through the portal's apiFetch, in three places (read, save, disconnect)");
+  ok(/hour12: true/.test(cardScript) && !/timeZone/.test(cardScript), "the connected time is on a 12 hour clock in the device's own time zone");
+}
+
+// ======================================================================
+// 4. The owner's card: behaviour (the real script text, a fake apiFetch).
+// ======================================================================
+const CONNECTED = { enabled: true, address: "https://connector.example/mcp", connected: true, connected_at: "2026-12-07T15:00:00.000Z", approver_name: "Pat Owner", last_used_at: null,
+  switches: { leads: false, calendar: false, projects: false, estimates: false, prices: false, finances: false }, log: [] };
+const NOT_CONNECTED = { enabled: true, address: "https://connector.example/mcp", connected: false };
+// answers: in order, [status, json] or "throw".
+function openCard(answers) {
+  const sent = [];
+  const left = answers.slice();
+  const apiFetch = function (path, opts) {
+    sent.push({ path: path, method: (opts && opts.method) || "GET", body: opts && opts.body });
+    const a = left.length ? left.shift() : [500, null];
+    if (a === "throw") { return Promise.reject(new Error("offline")); }
+    return Promise.resolve({ status: a[0], ok: a[0] >= 200 && a[0] < 300, json: () => (a[1] === undefined ? Promise.reject(new Error("no json")) : Promise.resolve(a[1])) });
+  };
+  const p = loadPage(['var w = document.createElement("div"); w.id = "claudeCardWrap"; document.body.appendChild(w);', cardScript + "\nwindow.claudeCardMount = claudeCardMount;"], { apiFetch: apiFetch, clientId: "client-1", Intl: Intl, Date: Date });
+  return Object.assign(p, { sent: sent, mount: () => p.win.claudeCardMount() });
+}
+const YES = "Yes Sim", NO = "No Não", DISCONNECT = "Disconnect Desconectar", AGAIN_D = "Press again to disconnect Toque de novo para desconectar", CANCEL = "Cancel Cancelar";
+const BUSY = "Too busy right now. Try again in a few minutes. Muito movimento agora. Tente de novo em alguns minutos.";
+const area = (p, key, label) => p.buttons().filter((b) => b.getAttribute("data-claude-area") === key && b.textContent === label)[0];
+const pressed = (p) => ["leads", "calendar", "projects", "estimates", "prices", "finances"].map((k) => (area(p, k, YES).getAttribute("aria-pressed") === "true" ? "1" : "0") + (area(p, k, NO).getAttribute("aria-pressed") === "true" ? "1" : "0")).join(" ");
+
+// Not drawn.
+for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [401, { error: "x" }]], ["404", [404, { error: "not_found" }]], ["429", [429, { error: "busy" }]], ["503", [503, null]], ["200 enabled false", [200, { enabled: false }]],
+  ["200 with no enabled", [200, { connected: true, switches: {} }]], ["200 enabled \"true\" as text", [200, { enabled: "true", connected: true }]], ["200 with no body", [200, null]], ["200 that is not JSON", [200, undefined]], ["a request that fails", "throw"]]) {
+  const p = openCard([answer]);
+  await p.mount();
+  await p.settle();
+  ok(p.text() === "" && p.buttons().length === 0 && p.doc.getElementById("claudeCard") === null && p.sent.length === 1, "the card is not drawn for " + label + ": nothing is shown", p.text().slice(0, 80));
+}
+{
+  // Connected.
+  const p = openCard([[200, CONNECTED], [200, { ok: true }], [429, { error: "busy" }], "throw", [200, { ok: true }]]);
+  await p.mount();
+  await p.settle();
+  ok(p.sent.length === 1 && p.sent[0].path === "/api/clients/client-1/claude" && p.sent[0].method === "GET", "the card asks GET /api/clients/<the portal's client id>/claude");
+  const text = p.text();
+  ok(["Claude", "Connected", "Conectado", "Connected on", "Conectado em", "Approved by", "Aprovado por", "Pat Owner", "What Claude can see", "O que o Claude pode ver", "Pipeline", "Calendar", "Agenda", "Projects", "Projetos", "Estimates", "Orçamentos", "Pricing", "Preços", "Finances", "Financeiro",
+    "Claude sees nothing until you turn areas on here.", "O Claude não vê nada até você liberar as áreas aqui."].every((t) => text.indexOf(t) !== -1) && text.indexOf("Not connected") === -1 && text.indexOf("To connect, add this address") === -1 && text.indexOf("connector.example") === -1,
+    "connected: the status, the connected time, the approver, the six areas, the line about areas; not the address line", text.slice(0, 200));
+  ok(/Dec 7, 2026/.test(text) && /\b(AM|PM)\b/.test(text) && text.indexOf("2026-12-07T15") === -1, "the connected time is on a 12 hour clock, not the stored text");
+  ok(p.buttons().length === 13 && pressed(p) === "01 01 01 01 01 01" && p.visibleButton(DISCONNECT), "six switches with Yes and No, all No for a new connection, and Disconnect", pressed(p));
+  // A switch press.
+  area(p, "calendar", NO).click();
+  await p.settle();
+  ok(p.sent.length === 1, "pressing the value a switch already has sends nothing");
+  area(p, "calendar", YES).click();
+  area(p, "leads", YES).click();
+  await p.settle();
+  ok(p.sent.length === 2 && p.sent[1].path === "/api/clients/client-1/claude/controls" && p.sent[1].method === "PUT" && JSON.stringify(p.sent[1].body) === '{"calendar":true}', "a switch press sends PUT .../claude/controls with ONE key (an object: apiFetch makes the text), and a second press while it is sent sends nothing", p.sent.slice(1));
+  ok(pressed(p) === "01 10 01 01 01 01" && p.text().indexOf("Saved. Salvo.") !== -1, "200: the switch stays and the card says Saved.", pressed(p));
+  area(p, "finances", YES).click();
+  await p.settle();
+  ok(JSON.stringify(p.sent[2].body) === '{"finances":true}' && pressed(p) === "01 10 01 01 01 01" && p.text().indexOf(BUSY) !== -1 && p.text().indexOf("Saved.") === -1, "429: the switch is put back and the busy line is shown", pressed(p));
+  area(p, "calendar", NO).click();
+  await p.settle();
+  ok(JSON.stringify(p.sent[3].body) === '{"calendar":false}' && pressed(p) === "01 10 01 01 01 01" && p.text().indexOf(BUSY) !== -1, "a save that cannot be sent: the switch is put back and the busy line is shown");
+  area(p, "calendar", NO).click();
+  await p.settle();
+  ok(JSON.stringify(p.sent[4].body) === '{"calendar":false}' && pressed(p) === "01 01 01 01 01 01" && p.text().indexOf("Saved. Salvo.") !== -1 && p.text().indexOf(BUSY) === -1, "turning an area off sends that ONE key as false");
+}
+{
+  // The switches as the server sent them; an approver with no name.
+  const p = openCard([[200, Object.assign({}, CONNECTED, { approver_name: "", switches: { leads: true, calendar: false, projects: true, estimates: false, prices: 1, finances: "true" } })]]);
+  await p.mount();
+  await p.settle();
+  ok(pressed(p) === "10 01 10 01 01 01", "the switches are shown as the server sent them (only a real true is Yes)", pressed(p));
+  ok(p.text().indexOf("Approved by") === -1 && p.text().indexOf("Aprovado por") === -1, "the approver line is left out when the name is empty");
+  const x = openCard([[200, Object.assign({}, CONNECTED, { approver_name: "<b>Pat</b> & Co" })]]);
+  await x.mount();
+  await x.settle();
+  ok(x.text().indexOf("<b>Pat</b> & Co") !== -1 && x.all().every((n) => n.tagName !== "B"), "a name is shown as plain text, never as markup");
+}
+{
+  // Not connected.
+  const p = openCard([[200, NOT_CONNECTED]]);
+  await p.mount();
+  await p.settle();
+  const text = p.text();
+  ok(text.indexOf("Not connected") !== -1 && text.indexOf("Não conectado") !== -1 && text.indexOf("To connect, add this address in Claude: Para conectar, adicione este endereço no Claude:") !== -1 && text.indexOf("https://connector.example/mcp") !== -1, "not connected: the status and the line with the address from the answer", text);
+  ok(p.buttons().length === 0 && text.indexOf("What Claude can see") === -1, "and no switches, no Disconnect");
+}
+{
+  // Disconnect: two presses.
+  const p = openCard([[200, CONNECTED], [200, { ok: true }], [200, NOT_CONNECTED]]);
+  await p.mount();
+  await p.settle();
+  p.click(DISCONNECT);
+  await p.settle();
+  ok(p.sent.length === 1 && p.visibleButton(AGAIN_D) && p.visibleButton(CANCEL) && !p.visibleButton(DISCONNECT), "the first press of Disconnect sends nothing: it shows Press again to disconnect and Cancel");
+  p.click(CANCEL);
+  await p.settle();
+  ok(p.sent.length === 1 && p.visibleButton(DISCONNECT) && !p.visibleButton(AGAIN_D) && !p.visibleButton(CANCEL), "Cancel sends nothing and puts the Disconnect button back");
+  p.click(DISCONNECT);
+  const second = p.click(AGAIN_D);
+  second.click();
+  await p.settle();
+  ok(p.sent.length === 3 && p.sent[1].path === "/api/clients/client-1/claude/connection" && p.sent[1].method === "DELETE" && p.sent[1].body === undefined, "the second press sends DELETE .../claude/connection once (a third press while it is sent sends nothing)", p.sent.slice(1));
+  ok(p.sent[2].path === "/api/clients/client-1/claude" && p.sent[2].method === "GET" && p.text().indexOf("Disconnected. Desconectado.") !== -1 && p.text().indexOf("Not connected") !== -1 && p.buttons().length === 0, "200: the card says Disconnected. and is drawn again from a new GET", p.text());
+  // A disconnect that fails.
+  for (const answer of [[429, { error: "busy" }], [403, { error: "forbidden" }], "throw"]) {
+    const q = openCard([[200, CONNECTED], answer]);
+    await q.mount();
+    await q.settle();
+    q.click(DISCONNECT);
+    q.click(AGAIN_D);
+    await q.settle();
+    ok(q.sent.length === 2 && q.text().indexOf(BUSY) !== -1 && q.visibleButton(DISCONNECT) && q.text().indexOf("Connected Conectado") !== -1, "a disconnect answered " + (answer === "throw" ? "by a failure" : answer[0]) + " shows the busy line and the card stays");
+  }
+}
+
 T.done();

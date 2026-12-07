@@ -1807,6 +1807,9 @@
             <span class="show-en">Contact support</span>
           </button>
         </div>
+        <!-- The owner's card for the Claude connector. Empty until the
+             Worker says this person is the owner and the connector is on. -->
+        <div id="claudeCardWrap"></div>
       </div>
 
       <div id="tabXray" hidden>
@@ -3396,6 +3399,208 @@
       wrap.appendChild(card);
     }
     // END SELLER COSTS CARD
+
+    // BEGIN CLAUDE CARD
+    // The owner's card for the Claude connector (connector run 3). It is drawn
+    // ONLY after GET /api/clients/<id>/claude answers 200 with enabled true.
+    // Any other answer, or a failure, draws nothing: a salesperson, staff or
+    // an admin never sees it. Every text goes in through textContent.
+    var CLAUDE_CARD_WORDS = {
+      title: ["Claude", "Claude"],
+      connected: ["Connected", "Conectado"],
+      notConnected: ["Not connected", "N\u00e3o conectado"],
+      connectedOn: ["Connected on", "Conectado em"],
+      approvedBy: ["Approved by", "Aprovado por"],
+      canSee: ["What Claude can see", "O que o Claude pode ver"],
+      yes: ["Yes", "Sim"],
+      no: ["No", "N\u00e3o"],
+      areas: ["Claude sees nothing until you turn areas on here.", "O Claude n\u00e3o v\u00ea nada at\u00e9 voc\u00ea liberar as \u00e1reas aqui."],
+      address: ["To connect, add this address in Claude:", "Para conectar, adicione este endere\u00e7o no Claude:"],
+      disconnect: ["Disconnect", "Desconectar"],
+      again: ["Press again to disconnect", "Toque de novo para desconectar"],
+      cancel: ["Cancel", "Cancelar"],
+      disconnected: ["Disconnected.", "Desconectado."],
+      saved: ["Saved.", "Salvo."],
+      busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]
+    };
+    // The six areas, with the labels the menu of this app already uses.
+    var CLAUDE_CARD_AREAS = [
+      { key: "leads", label: ["Pipeline", "Pipeline"] },
+      { key: "calendar", label: ["Calendar", "Agenda"] },
+      { key: "projects", label: ["Projects", "Projetos"] },
+      { key: "estimates", label: ["Estimates", "Or\u00e7amentos"] },
+      { key: "prices", label: ["Pricing", "Pre\u00e7os"] },
+      { key: "finances", label: ["Finances", "Financeiro"] }
+    ];
+    function claudeCardEl(tag, className, text) {
+      var node = document.createElement(tag);
+      if (className) { node.className = className; }
+      if (text !== undefined && text !== null) { node.textContent = String(text); }
+      return node;
+    }
+    // One line in both languages; the page's language class shows one of them.
+    function claudeCardBoth(tag, className, pair) {
+      var node = claudeCardEl(tag, className);
+      node.appendChild(claudeCardEl("span", "show-en", pair[0]));
+      node.appendChild(claudeCardEl("span", "show-pt", pair[1]));
+      return node;
+    }
+    function claudeCardButton(className, pair, onPress) {
+      var b = claudeCardBoth("button", className, pair);
+      b.setAttribute("type", "button");
+      b.setAttribute("style", "min-height:44px;");
+      b.onclick = onPress;
+      return b;
+    }
+    function claudeCardEmpty(node) {
+      while (node.children.length) { node.removeChild(node.children[0]); }
+    }
+    // 12 hour clock, the device's own time zone.
+    function claudeCardWhen(iso, locale) {
+      try {
+        var d = new Date(String(iso));
+        if (isNaN(d.getTime())) { return ""; }
+        return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+      } catch (e) {
+        return "";
+      }
+    }
+    // note: the name of a line of CLAUDE_CARD_WORDS to show under the card, or none.
+    function claudeCardMount(note) {
+      var wrap = document.getElementById("claudeCardWrap");
+      if (!wrap) { return Promise.resolve(); }
+      return apiFetch("/api/clients/" + clientId + "/claude")
+        .then(function(res) { return res.status === 200 ? res.json() : null; })
+        .then(function(d) {
+          var w = document.getElementById("claudeCardWrap");
+          if (!w) { return; }
+          claudeCardEmpty(w);
+          if (!d || d.enabled !== true) { return; }
+          claudeCardDraw(w, d, note);
+        })
+        .catch(function() {
+          var w = document.getElementById("claudeCardWrap");
+          if (w) { claudeCardEmpty(w); }
+        });
+    }
+    function claudeCardDraw(wrap, d, note) {
+      var card = claudeCardEl("div", "content-card");
+      card.id = "claudeCard";
+      card.appendChild(claudeCardBoth("div", "card-title", CLAUDE_CARD_WORDS.title));
+      var noteLine = claudeCardEl("p", "muted");
+      noteLine.id = "claudeCardNote";
+      noteLine.setAttribute("style", "margin-top:12px;");
+      function say(name) {
+        claudeCardEmpty(noteLine);
+        if (!name) { return; }
+        noteLine.appendChild(claudeCardEl("span", "show-en", CLAUDE_CARD_WORDS[name][0]));
+        noteLine.appendChild(claudeCardEl("span", "show-pt", CLAUDE_CARD_WORDS[name][1]));
+      }
+      var status = claudeCardBoth("p", "toggle-state", d.connected === true ? CLAUDE_CARD_WORDS.connected : CLAUDE_CARD_WORDS.notConnected);
+      status.setAttribute("style", "margin-bottom:10px;");
+      card.appendChild(status);
+      if (d.connected !== true) {
+        card.appendChild(claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.address));
+        var address = claudeCardEl("p", "", typeof d.address === "string" ? d.address : "");
+        address.setAttribute("style", "font-size:14px;font-weight:600;overflow-wrap:anywhere;margin-top:4px;");
+        card.appendChild(address);
+        card.appendChild(noteLine);
+        say(note);
+        wrap.appendChild(card);
+        return;
+      }
+      var on = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.connectedOn);
+      on.appendChild(claudeCardEl("span", "show-en", " " + claudeCardWhen(d.connected_at, "en-US")));
+      on.appendChild(claudeCardEl("span", "show-pt", " " + claudeCardWhen(d.connected_at, "pt-BR")));
+      card.appendChild(on);
+      if (typeof d.approver_name === "string" && d.approver_name) {
+        var by = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.approvedBy);
+        by.appendChild(claudeCardEl("span", "", " " + d.approver_name));
+        card.appendChild(by);
+      }
+      var heading = claudeCardBoth("div", "card-title", CLAUDE_CARD_WORDS.canSee);
+      heading.setAttribute("style", "margin-top:16px;");
+      card.appendChild(heading);
+      var switches = d.switches && typeof d.switches === "object" ? d.switches : {};
+      var sending = false;
+      CLAUDE_CARD_AREAS.forEach(function(area) {
+        var value = switches[area.key] === true;
+        var row = claudeCardEl("div", "toggle-row");
+        row.setAttribute("style", "justify-content:space-between;padding:6px 0;border-top:1px solid var(--border);");
+        row.appendChild(claudeCardBoth("span", "", area.label));
+        var pair = claudeCardEl("span", "");
+        pair.setAttribute("style", "display:flex;gap:8px;");
+        var yes = null, no = null;
+        function paint() {
+          yes.className = value ? "btn-gold" : "btn-outline";
+          no.className = value ? "btn-outline" : "btn-gold";
+          yes.setAttribute("aria-pressed", value ? "true" : "false");
+          no.setAttribute("aria-pressed", value ? "false" : "true");
+        }
+        function press(next) {
+          if (sending || next === value) { return; }
+          sending = true;
+          var before = value;
+          value = next;
+          paint();
+          say("");
+          var body = {};
+          body[area.key] = next;
+          apiFetch("/api/clients/" + clientId + "/claude/controls", { method: "PUT", body: body })
+            .then(function(res) { return res.status === 200; }, function() { return false; })
+            .then(function(saved) {
+              sending = false;
+              if (saved) { say("saved"); return; }
+              value = before;
+              paint();
+              say("busy");
+            });
+        }
+        yes = claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.yes, function() { press(true); });
+        no = claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.no, function() { press(false); });
+        yes.setAttribute("data-claude-area", area.key);
+        no.setAttribute("data-claude-area", area.key);
+        paint();
+        pair.appendChild(yes);
+        pair.appendChild(no);
+        row.appendChild(pair);
+        card.appendChild(row);
+      });
+      var areasLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.areas);
+      areasLine.setAttribute("style", "margin-top:12px;");
+      card.appendChild(areasLine);
+      // Disconnect: two presses on the page, never a pop up.
+      var actions = claudeCardEl("div", "");
+      actions.setAttribute("style", "display:flex;flex-direction:column;gap:8px;margin-top:14px;");
+      var leaving = false;
+      function firstStep() {
+        claudeCardEmpty(actions);
+        actions.appendChild(claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.disconnect, secondStep));
+      }
+      function secondStep() {
+        claudeCardEmpty(actions);
+        say("");
+        actions.appendChild(claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.again, function() {
+          if (leaving) { return; }
+          leaving = true;
+          apiFetch("/api/clients/" + clientId + "/claude/connection", { method: "DELETE" })
+            .then(function(res) { return res.status === 200; }, function() { return false; })
+            .then(function(gone) {
+              leaving = false;
+              if (gone) { return claudeCardMount("disconnected"); }
+              firstStep();
+              say("busy");
+            });
+        }));
+        actions.appendChild(claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.cancel, firstStep));
+      }
+      firstStep();
+      card.appendChild(actions);
+      card.appendChild(noteLine);
+      say(note);
+      wrap.appendChild(card);
+    }
+    // END CLAUDE CARD
 
     // "Meus aparelhos" card on the Ajustes page (passkey login). Only shown
     // when the passkey login is on and the person has a login record; the
@@ -6634,7 +6839,7 @@
         if (tab === "xray") { loadXray(); }
         if (spaConf(tab)) { loadSinglePageAssessment(tab); }
         if (tab === "assigned") { loadAssigned(); }
-        if (tab === "worksched") { loadWorkSettings(); }
+        if (tab === "worksched") { loadWorkSettings(); claudeCardMount(); }
         // One entry point for all three Pipeline sub-sections: it loads
         // whichever section is currently selected (and only that one).
         if (tab === "gmcrm") { gmLoadPipeline(); }

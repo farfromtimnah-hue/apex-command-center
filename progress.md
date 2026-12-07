@@ -4616,3 +4616,6 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
 - Apply by hand later: `migrations/meta_lead_ad_fields.sql` (five ADD COLUMN, Worker safe before or after). Needs the Facebook Login configuration to grant ads_read and the business to reconnect; without it leads still arrive with the names on the lead.
 - Tests: new `test-meta-lead-ad-fields.mjs`; `test-meta-lead-ads.mjs` lists extended and two card assertions moved to the new section. Test only sample: `scripts/fixtures/test-client-ad-lead-sample.sql` (not run by anything).
 - Report: ~/code-reports/apex-customer-card-ad-fields-REPORT.md
+
+## 2026-12-07 signup-ready (branch signup-ready, not merged, not deployed)
+Phone index drops every non digit, promo code box, sandbox preview switch, consent before pay, old login hidden for Business System, app subscribe screens with StoreKit plugin. Report: ~/code-reports/apex-signup-ready-REPORT.md

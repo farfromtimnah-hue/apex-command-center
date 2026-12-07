@@ -672,11 +672,16 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
 async function base0(w, ip) { return w.req("POST", "/api/signup/start", { business_name: "X", owner_name: "Y", country: "1", phone: "(407) 555-0123", language: "en", plan_key: "cleaning_month", website: "", elapsed_ms: 9000 }, { ip: ip }); }
 {
   const w = await world();
-  const a = await w.start(); w.coolOff(); const b = await w.start({}, { ip: "198.51.100.200" });
-  check("start: a second start for the same phone reuses the open row (one row, a new token)",
-    a.status === 200 && b.status === 200 && a.json.token !== b.json.token && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 1, a.status + " " + b.status);
-  const oldTok = await w.verify(a.json.token); const newTok = await w.verify(b.json.token);
-  check("start: after the reuse only the new token reaches the row", oldTok.status === 400 && newTok.status === 200, oldTok.text + " " + newTok.text);
+  const a = await w.start(); w.coolOff(); const before = w.row();
+  const b = await w.start({ business_name: "Stranger Name", owner_name: "Stranger" }, { ip: "198.51.100.200" });
+  const rowA = w.d.one("SELECT * FROM billing_signups WHERE claim_token = ?", sha(a.json.token));
+  check("own row: a start without the token makes its own row and never touches the existing one (same token hash, same names)",
+    a.status === 200 && b.status === 200 && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 2 && rowA && rowA.business_name === "Sparkle Cleaning" && rowA.owner_name === "Ana Souza" && rowA.claim_token === before.claim_token, a.status + " " + b.status);
+  w.coolOff();
+  const c3 = await w.start({}, { ip: "198.51.100.201" });
+  check("own row: at most two open rows per phone in a day, so a third start is refused (429) and leaves no row", c3.status === 429 && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 2, c3.text);
+  const okA = await w.verify(a.json.token);
+  check("own row: the honest person's token still works", okA.status === 200, okA.text);
 }
 {
   const w = await world();
@@ -751,7 +756,7 @@ async function base0(w, ip) { return w.req("POST", "/api/signup/start", { busine
   check("indexes: the old started row cleanup is served by an index", /USING (COVERING )?INDEX/.test(p3), p3);
 }
 {
-  // One address cannot fill the table: a row exists only for a code that was allowed, so ten rows at most from one address.
+  // One address cannot fill the table or use the daily cap: a row exists only for a code that was allowed, and one address gets 3 sign up codes a day.
   const w = await world();
   const phones = []; for (let i = 0; i < 14; i++) { phones.push("+1407555" + String(1000 + i)); }
   w.d.x("UPDATE billing_settings SET value = ? WHERE key = 'sandbox_phones'", JSON.stringify(phones));
@@ -761,17 +766,18 @@ async function base0(w, ip) { return w.req("POST", "/api/signup/start", { busine
     const r = await w.post("/api/signup/start", { business_name: "B" + i, owner_name: "O", country: "1", phone: String(4075551000 + i), language: "en", plan_key: "cleaning_month", website: "", elapsed_ms: 9000 }, { ip: "203.0.113.9" });
     if (r.status === 429) { refused++; }
   }
-  check("rows: one address makes at most 10 rows (the 11th to 14th are refused and leave no row behind)", count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 10 && refused === 4, count(w, "SELECT COUNT(*) AS c FROM billing_signups") + " rows, " + refused + " refused");
+  check("rows: one address makes at most 3 sign up rows a day (the 4th to 14th are refused and leave no row behind), well under the daily cap", count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 3 && refused === 11, count(w, "SELECT COUNT(*) AS c FROM billing_signups") + " rows, " + refused + " refused");
 }
 {
-  // A start that the send limit refuses must not take a token away or change a field.
+  // A stranger's start for a known phone must not take a token away or change a name.
   const w = await world();
   const a = await w.start(); const tokenA = a.json.token;
   const before = w.row();
+  w.coolOff();
   const b = await w.start({ business_name: "Stranger Name" }, { ip: "198.51.100.222" });
-  const after = w.row();
-  check("reuse: a refused second start (cooldown) writes nothing: same token hash, same business name, same row count",
-    b.status === 429 && after.claim_token === before.claim_token && after.business_name === before.business_name && count(w, "SELECT COUNT(*) AS c FROM billing_signups") === 1, b.text);
+  const rowA2 = w.d.one("SELECT * FROM billing_signups WHERE claim_token = ?", sha(tokenA));
+  check("stranger: a second start writes nothing to the first row: same token hash, same business name",
+    b.status === 200 && rowA2 && rowA2.claim_token === before.claim_token && rowA2.business_name === before.business_name, b.text);
   const v = await w.verify(tokenA);
   check("reuse: the honest person's token still works after the refused start", v.status === 200, v.text);
 }
@@ -801,7 +807,7 @@ async function base0(w, ip) { return w.req("POST", "/api/signup/start", { busine
   await w.W.signupOwnerMatch(w.env, "+14075559999", { clientId: "x1", noCache: true });
   check("match cache: checkout and fulfill (noCache) always look again", scans() === 2, String(scans()));
   const q = log.find((x) => /FROM clients WHERE phone LIKE/.test(x));
-  check("match scan: the clients query is bounded (LIKE on the last four digits, LIMIT 200), never the whole table", /LIMIT 200/.test(q) && !/LIMIT 5000/.test(q), q);
+  check("match scan: the clients query is bounded (LIKE on the last four digits, LIMIT 201), never the whole table", /LIKE/.test(q) && /LIMIT 201/.test(q) && !/LIMIT 5000/.test(q), q);
   w.d.x("INSERT INTO clients (id, name, status, plan, phone) VALUES ('fmt1', 'Formatted', 'active', 'consulting', '+1 (407) 555-4242')");
   w.d.x("INSERT INTO clients (id, name, status, plan, phone) VALUES ('fmt2', 'Same tail only', 'active', 'consulting', '(407) 555-0000 / 4242')");
   const m = await w.W.signupOwnerMatch(w.env, "+14075554242", { clientId: "x2", noCache: true });

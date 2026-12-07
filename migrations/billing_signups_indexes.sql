@@ -3,4 +3,4 @@
 -- the cleanup of old 'started' rows (the created_at index), and the affiliate sums (partner_id, client_id, occurred_at).
 CREATE INDEX IF NOT EXISTS idx_billing_signups_created ON billing_signups (created_at);
 CREATE INDEX IF NOT EXISTS idx_billing_signups_phone_state ON billing_signups (phone_e164, state, kind, livemode, claim_expires_at);
-CREATE INDEX IF NOT EXISTS idx_affiliate_events_partner ON affiliate_events (partner_id, client_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_affiliate_events_partner_client_time ON affiliate_events (partner_id, client_id, occurred_at);

@@ -299,6 +299,16 @@ async function routeDoors(w, method, path, body) {
   check("partners: the first page holds 100 businesses and gives a cursor", pg1.status === 200 && ap1.businesses.length === 100 && pg1.json.next_cursor === "100", String(ap1 && ap1.businesses.length) + " " + pg1.json.next_cursor);
   const pg2 = await w.req("GET", "/api/affiliates/partners?cursor=100", undefined, { who: "dev" });
   check("partners: the next page holds the rest and no cursor", pg2.json.partners.find((p) => p.id === "ap1").businesses.length >= 30 && pg2.json.next_cursor === null);
+  const pg150 = await w.req("GET", "/api/affiliates/partners?limit=150", undefined, { who: "dev" });
+  const pg30 = await w.req("GET", "/api/affiliates/partners?limit=30", undefined, { who: "dev" });
+  check("partners: the page size is at most 100 (D1 allows 100 bound values), 150 asked gives 100", pg150.json.partners.find((p) => p.id === "ap1").businesses.length === 100);
+  check("partners: a smaller limit is respected and the cursor moves by it", pg30.json.partners.find((p) => p.id === "ap1").businesses.length === 30 && pg30.json.next_cursor === "30");
+  const seen = []; const rawPrep = w.env.DB.prepare.bind(w.env.DB);
+  w.env.DB.prepare = function (sql) { seen.push(sql); return rawPrep(sql); };
+  await w.req("GET", "/api/affiliates/partners", undefined, { who: "dev" });
+  w.env.DB.prepare = rawPrep;
+  const hourly = seen.find((q) => /FROM affiliate_events GROUP BY partner_id/.test(q));
+  check("partners: the hourly sums are newest first and bounded to 5000 rows", hourly && /ORDER BY MIN\(occurred_at\) DESC LIMIT 5000/.test(hourly), hourly);
   const pgBad = await w.req("GET", "/api/affiliates/partners?limit=999999&cursor=-5", undefined, { who: "dev" });
   check("partners: a limit or cursor out of range falls back to the defaults", pgBad.status === 200 && pgBad.json.partners.find((p) => p.id === "ap1").businesses.length === 100);
   // The staff screen asks for every page: both copies of clients.html read next_cursor and offer the button.

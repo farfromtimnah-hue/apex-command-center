@@ -37214,10 +37214,9 @@ async function affiliatePhoneIsConsulting(env, row) {
     );
     var person = await st.bind.apply(st, variants.concat([row.client_id])).first();
     if (person) { return true; }
-    var likeTail = "%" + signupLastDigits(e164, 4) + "%";
-    var rows = (await env.DB.prepare(
-        "SELECT id, phone, whatsapp, contacts FROM clients WHERE COALESCE(plan, 'consulting') != 'business_system' AND id != ? AND (phone LIKE ? OR whatsapp LIKE ? OR contacts LIKE ?) LIMIT 200"
-    ).bind(row.client_id, likeTail, likeTail, likeTail).all()).results || [];
+    var candA = await signupClientCandidates(env, e164, "id, phone, whatsapp, contacts, plan");
+    if (candA.ambiguous) { return true; }
+    var rows = candA.rows.filter(function(r) { return r.id !== row.client_id && String(r.plan || "consulting") !== "business_system"; });
     for (var i = 0; i < rows.length; i++) {
         var phones = [rows[i].phone, rows[i].whatsapp];
         if (rows[i].contacts) { try { signupCollectPhones(JSON.parse(rows[i].contacts), phones, 0); } catch (e) { console.log("affiliate phone check: contacts are not JSON"); } }
@@ -37283,10 +37282,10 @@ async function handleGetAffiliatePartners(request, env) {
             "SELECT id, name, status, referral_slug FROM apex_partners WHERE plan = 'business_system' AND referral_slug IS NOT NULL AND referral_slug != '' ORDER BY name"
         ).all()).results || []).map(function(p) { return Object.assign({ commission_mode: null, commission_value: null, commission_months: null }, p); });
     }
-    // Businesses come a page at a time (limit 1 to 200, default 100; cursor is the offset the last answer gave).
+    // Businesses come a page at a time (limit 1 to 100, default 100, the most D1 lets one statement bind; cursor is the offset the last answer gave).
     var url = new URL(request.url);
     var pageLimit = parseInt(url.searchParams.get("limit") || "", 10);
-    if (!(pageLimit >= 1 && pageLimit <= 200)) { pageLimit = 100; }
+    if (!(pageLimit >= 1 && pageLimit <= 100)) { pageLimit = 100; }
     var pageStart = parseInt(url.searchParams.get("cursor") || "", 10);
     if (!(pageStart >= 0 && pageStart <= 1000000)) { pageStart = 0; }
     var businessRows = (await env.DB.prepare(
@@ -37310,7 +37309,7 @@ async function handleGetAffiliatePartners(request, env) {
             }
             events = (await env.DB.prepare(
                 "SELECT partner_id, MIN(occurred_at) AS occurred_at, SUM(commission_cents) AS commission_cents FROM affiliate_events " +
-                "GROUP BY partner_id, substr(occurred_at, 1, 13) ORDER BY MIN(occurred_at) LIMIT 5000"
+                "GROUP BY partner_id, substr(occurred_at, 1, 13) ORDER BY MIN(occurred_at) DESC LIMIT 5000"
             ).all()).results || [];
         } catch (e2) {
             if (!affiliateMissingTable(e2)) { throw e2; }
@@ -37634,6 +37633,13 @@ function signupSmsMonthlyCap(settings) {
 }
 // A ceiling on sign up rows created in 24 hours, so a stranger cannot fill the table before any text limit applies.
 var SIGNUP_ROWS_PER_DAY_MAX = 300;
+// Sign up codes one address (an IPv6 /64) may ask for in 24 hours, counting only the sign up channels, so one address cannot use the
+// whole daily cap. billing_settings.signup_codes_per_address_day may change it; without a valid value it is 3.
+var SIGNUP_CODES_PER_IP_DAY_DEFAULT = 3;
+function signupCodesPerAddress(settings) {
+    var n = Number(settings && settings.signup_codes_per_address_day);
+    return Number.isInteger(n) && n >= 1 ? n : SIGNUP_CODES_PER_IP_DAY_DEFAULT;
+}
 var SIGNUP_INVITES_PER_DAY = 3;
 var SIGNUP_FULFILL_MAX_ATTEMPTS = 10;
 var SIGNUP_CLAIM_STALE_MS = 2 * 60 * 1000;
@@ -37753,6 +37759,37 @@ async function signupOwnerMatch(env, e164, own) {
     if (keys.length > 200) { SIGNUP_MATCH_CACHE = {}; }
     return found;
 }
+// The businesses that may hold this phone. With billing_settings.client_phone_index_ready = '1' (set by hand after the backfill) the
+// answer comes from the exact index client_phone_index (migrations/clients_phone_index.sql); until then, or if that table is missing,
+// from a bounded look at the last four digits. When there are too many candidates the answer is "ambiguous" and the caller REFUSES:
+// it never assumes there is no match.
+var SIGNUP_CANDIDATES_MAX = 50;
+function signupPhoneTails(variants) {
+    var out = [];
+    variants.forEach(function(v) { var t = String(v).replace(/\D/g, "").slice(-10); if (t && out.indexOf(t) === -1) { out.push(t); } });
+    return out;
+}
+async function signupClientCandidates(env, e164, cols) {
+    var variants = signupPhoneVariants(e164);
+    var s = await billingSettings(env);
+    if (s.client_phone_index_ready === "1") {
+        try {
+            var tails = signupPhoneTails(variants);
+            var tailStmt = env.DB.prepare("SELECT DISTINCT client_id FROM client_phone_index WHERE tail IN (" + tails.map(function() { return "?"; }).join(",") + ") LIMIT " + (SIGNUP_CANDIDATES_MAX + 1));
+            var ids = ((await tailStmt.bind.apply(tailStmt, tails).all()).results || []).map(function(r) { return r.client_id; });
+            if (ids.length > SIGNUP_CANDIDATES_MAX) { return { ambiguous: true, rows: [] }; }
+            if (!ids.length) { return { rows: [] }; }
+            var rowStmt = env.DB.prepare("SELECT " + cols + " FROM clients WHERE id IN (" + ids.map(function() { return "?"; }).join(",") + ")");
+            return { rows: (await rowStmt.bind.apply(rowStmt, ids).all()).results || [] };
+        } catch (e) {
+            console.log("client phone index not usable, using the bounded look: " + String(e && e.message).slice(0, 80));
+        }
+    }
+    var like = "%" + signupLastDigits(e164, 4) + "%";
+    var rows = (await env.DB.prepare("SELECT " + cols + " FROM clients WHERE phone LIKE ? OR whatsapp LIKE ? OR contacts LIKE ? LIMIT " + (SIGNUP_CANDIDATES_MAX * 4 + 1)).bind(like, like, like).all()).results || [];
+    if (rows.length > SIGNUP_CANDIDATES_MAX * 4) { return { ambiguous: true, rows: [] }; }
+    return { rows: rows };
+}
 function signupLastDigits(e164, n) {
     var d = String(e164 || "").replace(/\D/g, "");
     return d.slice(-n);
@@ -37768,11 +37805,9 @@ async function signupOwnerMatchScan(env, e164, own) {
         if (holders[h].client_id === own.clientId || holders[h].id === own.personId) { continue; }
         return signupMatchDetail(env, holders[h].client_id, "account");
     }
-    // Only the businesses that hold the last four digits somewhere (any spelling keeps those four together), at most 200 rows; each is
-    // still compared exactly below. This keeps the answer and the work small; the table is read once per call, never copied into memory.
-    var tail = signupLastDigits(e164, 4);
-    var like = "%" + tail + "%";
-    var rows = (await env.DB.prepare("SELECT id, phone, whatsapp, contacts, status FROM clients WHERE phone LIKE ? OR whatsapp LIKE ? OR contacts LIKE ? LIMIT 200").bind(like, like, like).all()).results || [];
+    var cand = await signupClientCandidates(env, e164, "id, phone, whatsapp, contacts, status");
+    if (cand.ambiguous) { return { kind: "account", client_id: null, name: "", consulting_off: false, ambiguous: true }; }
+    var rows = cand.rows;
     var lead = null;
     for (var i = 0; i < rows.length; i++) {
         var c = rows[i];
@@ -37854,9 +37889,11 @@ async function signupSendClaim(env, request, who) {
         "(SELECT COUNT(*) FROM login_code_sends WHERE person_id = ? AND created_at >= ?) < ? AND " +
         "(SELECT COUNT(*) FROM login_code_sends WHERE phone_hash = ? AND created_at > ?) < ? AND " +
         "(SELECT COUNT(*) FROM login_code_sends WHERE channel IN ('signup_sms', 'signup_whatsapp') AND created_at > ?) < ? AND " +
-        "(? = '' OR (SELECT COUNT(*) FROM login_code_sends WHERE ip = ? AND created_at > ?) < ?)"
+        "(? = '' OR (SELECT COUNT(*) FROM login_code_sends WHERE ip = ? AND created_at > ?) < ?) AND " +
+        "(? = '' OR (SELECT COUNT(*) FROM login_code_sends WHERE ip = ? AND channel IN ('signup_sms', 'signup_whatsapp') AND created_at > ?) < ?)"
     ).bind(crypto.randomUUID(), passkeyIso(now), who.person_id, ip || null, sendChannel, phoneHash,
-        who.person_id, since, PASSKEY_SENDS_PER_INVITE, phoneHash, dayAgo, SIGNUP_CODES_PER_PHONE_DAY, dayAgo, cap, ip, ip, dayAgo, PASSKEY_SENDS_PER_IP).run();
+        who.person_id, since, PASSKEY_SENDS_PER_INVITE, phoneHash, dayAgo, SIGNUP_CODES_PER_PHONE_DAY, dayAgo, cap, ip, ip, dayAgo, PASSKEY_SENDS_PER_IP,
+        ip, ip, dayAgo, signupCodesPerAddress(s)).run();
     if (!ins || !ins.meta || ins.meta.changes !== 1) { return { refuse: signupTooMany() }; }
     if (channel === "sms") {
         // Sign up texts have their own monthly counter, apart from the sign in texts of every business.
@@ -37968,11 +38005,12 @@ async function signupStart(request, env, body) {
         if (claimA.refuse) { return claimA.refuse; }
         token = body.token;
         var changed = row.phone_e164 !== e164;
-        await env.DB.prepare(
+        var upA = await env.DB.prepare(
             "UPDATE billing_signups SET business_name = ?, owner_name = ?, phone_e164 = ?, email = ?, language = ?, plan_key = ?, affiliate_ref = ?, affiliate_via = ?, " +
             "claim_expires_at = ?, updated_at = ?" + (changed ? ", phone_verified_at = NULL, stytch_method_id = NULL, stytch_user_id = NULL, state = 'started', code_failures = 0" : "") +
-            " WHERE id = ? AND state IN ('started', 'verified')"
-        ).bind(business, owner, e164, email, lang, planKey, aRef.value, aVia.value, expires, nowIso, row.id).run();
+            " WHERE id = ? AND state IN ('started', 'verified') AND phone_e164 = ?"
+        ).bind(business, owner, e164, email, lang, planKey, aRef.value, aVia.value, expires, nowIso, row.id, row.phone_e164).run();
+        if (!upA || !upA.meta || upA.meta.changes !== 1) { return signupRefuse("session_unknown"); }
         await signupSaveAnswers(env, row.id, answersJson);
         row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(row.id).first();
         var sentA = await signupSendDeliver(env, row, claimA);
@@ -37980,25 +38018,13 @@ async function signupStart(request, env, body) {
         return jsonOk(signupSendAnswer(token, e164));
     }
     token = passkeyNewToken();
-    // One open 'started' row per phone (served by the index on phone_e164 and state): a second start for the same phone reuses it.
-    var reuse = await env.DB.prepare(
-        "SELECT * FROM billing_signups WHERE phone_e164 = ? AND state = 'started' AND kind = 'signup' AND livemode = ? AND claim_expires_at > ? ORDER BY created_at DESC LIMIT 1"
-    ).bind(e164, lm, nowIso).first();
-    if (reuse) {
-        // The send limits come first, and the old token is replaced only after the code was accepted: a stranger who knows a phone
-        // cannot take the honest person's token away without a code going to that phone.
-        var claimB = await signupSendClaim(env, request, reuse);
-        if (claimB.refuse) { return claimB.refuse; }
-        var rot = await env.DB.prepare(
-            "UPDATE billing_signups SET business_name = ?, owner_name = ?, email = ?, language = ?, plan_key = ?, affiliate_ref = ?, affiliate_via = ?, claim_token = ?, claim_expires_at = ?, updated_at = ? WHERE id = ? AND state = 'started' AND phone_e164 = ?"
-        ).bind(business, owner, email, lang, planKey, aRef.value, aVia.value, await sha256Hex(token), expires, nowIso, reuse.id, e164).run();
-        if (!rot || !rot.meta || rot.meta.changes !== 1) { return signupRefuse("session_unknown"); }
-        await signupSaveAnswers(env, reuse.id, answersJson);
-        row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(reuse.id).first();
-        var sentB = await signupSendDeliver(env, row, claimB);
-        if (sentB) { return sentB; }
-        return jsonOk(signupSendAnswer(token, e164));
-    }
+    // A start that does not carry the existing token never changes an existing row, its token or its names: it makes its own row. At most
+    // two 'started' rows per phone in 24 hours (served by the index on phone_e164 and state), so strangers can add at most one more row for a
+    // phone that already has one, and the honest person's own token keeps working and keeps its resends.
+    var openRows = await env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM (SELECT 1 FROM billing_signups WHERE phone_e164 = ? AND state = 'started' AND kind = 'signup' AND livemode = ? AND created_at > ? LIMIT 2)"
+    ).bind(e164, lm, new Date(Date.now() - 24 * 3600 * 1000).toISOString()).first();
+    if (openRows && openRows.c >= 2) { return signupTooMany(); }
     // A new row: the send ledger is claimed BEFORE the row exists, so one address or one phone can make only as many rows as it can
     // send codes for, and the daily ceiling (counted from the index on created_at, at most 300 rows read) cannot be filled by one caller.
     var newId = crypto.randomUUID(), newClient = "su-" + crypto.randomUUID(), newPerson = crypto.randomUUID();

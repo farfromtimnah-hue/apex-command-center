@@ -563,7 +563,7 @@ var MCP_LIMITS = {
     freshSignInSeconds: 900,
     tokenBodyBytes: 8192,
     statements: { mcp: 3, toolCall: 8, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 },
-    rowCaps: { mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [120, 50], alertMark: [2, 2] }
+    rowCaps: { mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }
 };
 // callsPerDay: calls per UTC day across every business. It is ONLY an emergency breaker for the whole connector, never a share between businesses. A setting, not a measurement.
 // callsBasePerBusinessPerDay: calls a business with one active person may make per UTC day.

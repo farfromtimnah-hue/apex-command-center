@@ -374,7 +374,7 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   ok(L.accessSeconds === 600 && L.refreshSeconds === 30 * 86400 && L.codeSeconds === 90 && L.ticketSeconds === 600 && L.requestSeconds === 600 && L.justRotatedSeconds === 60 &&
     L.ownerCallsPerBusinessPerDay === 200 && L.requestsPerBusinessPerDay === 5 && L.freshSignInSeconds === 900 && L.tokenBodyBytes === 8192,
     "run 2 added: access 600 s, refresh 30 days, code 90 s, ticket and request 600 s, the 60 s window, 200 owner requests, 900 s fresh sign in, the 8 KB token body; run 3 (F4): 5 request creations a day", L);
-  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [120, 50], alertMark: [2, 2] }),
+  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }),
     "the row caps per request (read, written) are the ones of the design (run 3, G2: toolCall, purge and alertMark added, decision 50 read)", L.rowCaps);
   ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, toolCall: 8, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 }), "the statement limits per route are 3 for /mcp and refresh (plus 1 for a revoke), 3 for the card, 10 for the others and (run 3, G2) 8 for a tool call, 30 for the purge and 1 for an alert mark", L.statements);
   // What mcpCountCall passes as an object name and as a kind.

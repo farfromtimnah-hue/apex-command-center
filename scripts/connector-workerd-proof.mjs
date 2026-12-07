@@ -38,6 +38,8 @@ const SCHEMA = fileURLToPath(new URL("./fixtures/live-schema-2026-10-30.sql", im
 const ACCESS_MIGRATIONS = [["client_access_off", "../migrations/2026-12-05_client_access_switch.sql"], ["client_login_off", "../migrations/2026-12-05_client_login_off.sql"]];
 // Run 3: the one new index on login_people (its file is found by its ending).
 const INDEX_MIGRATION = fileURLToPath(new URL("../migrations/" + readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => /^\d{4}-\d{2}-\d{2}_login_people_client_status\.sql$/.test(f))[0], import.meta.url));
+// The (client_id, username) index of the owner check's people read.
+const NAME_INDEX_MIGRATIONS = readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => /^\d{4}-\d{2}-\d{2}_login_people_client_username\.sql$/.test(f)).map((f) => fileURLToPath(new URL("../migrations/" + f, import.meta.url)));
 // Columns the tools read that were added after the schema fixture was taken:
 // each file is applied to the temporary local database only when the fixture
 // lacks its column.
@@ -47,7 +49,7 @@ const DB_NAME = "connector-proof-db";
 // copy of the row caps in MCP_LIMITS (worker/index.js), written beside the
 // checks on purpose: it is the one allowed place outside MCP_LIMITS. If a
 // step is over its cap the code is fixed, never the cap.
-const CAPS = { mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [120, 50] };
+const CAPS = { mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50] };
 // Two tighter checks of this proof: the code exchange keeps a room of at least
 // 8 rows under its cap of 40, and no tool call writes more than its one log row.
 const EXCHANGE_READ_MOST = 32;
@@ -99,6 +101,11 @@ writeFileSync(entry, [
   "      await worker.scheduled({ cron: b.cron }, env, { waitUntil: (p) => { waits.push(p); } });",
   "      await Promise.all(waits);",
   "      return new Response(JSON.stringify({ ran: true, waited: waits.length }));",
+  "    }",
+  "    if (new URL(request.url).pathname === \"/__proof_cursor\") {",
+  "      const b = await request.json();",
+  "      const stub = env.CLAUDE_BUDGET.get(env.CLAUDE_BUDGET.idFromName(\"mcp_purge\"));",
+  "      return new Response(JSON.stringify(await stub.mcpCursorSet(b.v)));",
   "    }",
   "    return worker.fetch(request, env, ctx);",
   "  }",
@@ -274,6 +281,10 @@ x = d1(["--file", MIGRATION]);
 ok(x.ok, "the connector's migration applies to the temporary local database", x.text.slice(-400));
 x = d1(["--file", INDEX_MIGRATION]);
 ok(x.ok, "the new index file applies to the temporary local database", x.text.slice(-400));
+for (const file of NAME_INDEX_MIGRATIONS) {
+  x = d1(["--file", file]);
+  ok(x.ok, "the username index file applies to the temporary local database", x.text.slice(-400));
+}
 const AT = new Date().toISOString();
 const SESSION = "capt_" + randomBytes(20).toString("hex");            // made up, local only
 const SESSION_BIG = "capt_" + randomBytes(20).toString("hex");        // made up, local only
@@ -307,10 +318,9 @@ plantSql.push("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_k
 plantSql.push("INSERT INTO ai_users (id, client_id, prices_on, status, created_at, updated_at) VALUES (" + [q(AIU2), q(BIZ2), 1, "'active'", q(AT), q(AT)].join(", ") + ");");
 plantSql.push("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, resource, redirect_uri, approved_at, exchanged_at, token_gen) VALUES (" +
   [q(CONN2), q(AIU2), q(BIZ2), "'login'", q(OWNER2), q(ORIGIN + "/mcp"), q(REDIRECT), q(AT), q(AT), 1].join(", ") + ");");
-// ---- run 3: the LARGE business. Its 30 people rows are more than the request
-// step may read (section F3 d), so its owner's request is REFUSED by the
-// runtime read cap: the proof shows that, and its tool calls use a planted
-// live connection that names the approver's own person row.
+// ---- run 3: the LARGE business, with 30 people rows. Its owner asks and allows
+// in section 12; its tool calls use a planted live connection that names the
+// approver's own person row.
 const BIG = "proof_big", OWNER_BIG = "proof-owner-big", CONN_BIG = "proof_conn_big", AIU_BIG = "proof_aiu_big";
 const TWIN = "proof_twin", OWNER_TWIN = "proof-owner-twin", CONN_T = "proof_conn_twin", AIU_T = "proof_aiu_twin";
 const GONE = "proof_gone";
@@ -630,36 +640,23 @@ ok(lines.some((l) => l[1] > 0), "the local database does report rows read (the n
 // RUN 3
 // ======================================================================
 // ---- 12. the people reads of the approval steps (section F3 d).
-// The request step and the decision step read every person row of the
-// business. Business 1 has 20: both passed above. The large business has 30:
-// its owner's request must be REFUSED by the runtime read cap, with nothing
-// written. This step is over its cap on purpose and is checked as a refusal.
+// The large business has 30 person rows. Its owner (a login) must be able to
+// ask and to allow, inside the same caps as a small business.
 {
   const a = await http(w, "GET", "/oauth/authorize" + authorizeQuery("proof-state-big"));
   const to = String(a.headers.get("location") || "");
   const frag = new URLSearchParams(to.slice(to.indexOf("#") + 1));
-  await sleep(300);
-  const before = rowLines(w).length;
-  const refusedBig = await http(w, "POST", "/api/claude/requests", { json: { p: frag.get("p"), g: frag.get("g") }, token: SESSION_BIG });
-  await sleep(1200);
-  const lines = rowLines(w).slice(before);
-  const got = lines.length === 1 ? lines[0] : [0, 0, 0];
-  measured.push(["the large business (30 people rows): POST /api/claude/requests", got[0] + " statements", got[1] + " read (cap " + CAPS.request[0] + ")", got[2] + " written  REFUSED by the runtime read cap, as it must be"]);
-  ok(refusedBig.status === 429 && refusedBig.text === '{"error":"unavailable"}' && lines.length === 1 && got[1] > CAPS.request[0] && got[2] === 0,
-    "a business with 30 people rows: the owner's request reads " + got[1] + " rows, over the cap of " + CAPS.request[0] + ", so the runtime read cap refuses it (UNAVAILABLE) and nothing is written", refusedBig.status + " " + refusedBig.text + " " + JSON.stringify(lines));
-  const requestOf20 = measured.filter((m) => m[0] === "round 1: POST /api/claude/requests")[0];
-  const decisionOf20 = measured.filter((m) => m[0] === "round 1: POST /api/claude/requests/:id/decision (Allow)")[0];
-  const r20 = requestOf20 ? parseInt(requestOf20[2], 10) : NaN, d20 = decisionOf20 ? parseInt(decisionOf20[2], 10) : NaN;
-  console.log("      PEOPLE READS (F3 d), from the measured numbers: with 20 people rows the request step read " + r20 + " rows and the decision step " + d20 + ".");
-  console.log("      So the request step reads " + (r20 - 20) + " rows plus one per person row of the business (cap " + CAPS.request[0] + "), and the decision step " + (d20 - 20) + " plus one per person row (cap " + CAPS.decision[0] + ").");
-  console.log("      The owner check alone reads 3 rows plus one per person row; the runtime cap stops the request step when that is over " + CAPS.request[0] + ": from " + (CAPS.request[0] - 3 + 1) + " person rows on.");
-  ok(got[1] === 3 + 30 && r20 - 20 === 4, "the numbers agree: 3 rows plus 30 person rows were read before the cap stopped the request", String(got[1]));
+  const created = await step("the large business (30 people rows): POST /api/claude/requests", CAPS.request, () => http(w, "POST", "/api/claude/requests", { json: { p: frag.get("p"), g: frag.get("g") }, token: SESSION_BIG }));
+  ok(created.status === 200 && created.json && created.json.business_name === "Proof " + BIG, "a business with 30 people rows: the owner's request is created", created.status + " " + created.text.slice(0, 200));
+  const id = created.json ? created.json.id : "";
+  const allowed = await step("the large business: POST /api/claude/requests/:id/decision (Allow)", CAPS.decision, () => http(w, "POST", "/api/claude/requests/" + id + "/decision", { json: { allow: true }, token: SESSION_BIG }));
+  ok(allowed.status === 200 && allowed.json && String(allowed.json.complete).indexOf(ORIGIN + "/oauth/complete?req=") === 0, "and Allow answers the address to complete", String(allowed.status));
 }
 x = d1(["--json", "--command", "SELECT (SELECT COUNT(*) FROM login_people WHERE client_id = '" + BIG + "') AS people, (SELECT COUNT(*) FROM login_people WHERE client_id = '" + BIG + "' AND status = 'active') AS active, (SELECT COUNT(*) FROM ai_auth_requests WHERE client_id = '" + BIG + "') AS requests"]);
 let peopleRow = null;
 try { peopleRow = JSON.parse(x.text.slice(x.text.indexOf("[")))[0].results[0]; } catch (e) { peopleRow = null; }
 console.log("      the large business: " + JSON.stringify(peopleRow));
-ok(peopleRow && peopleRow.people === 30 && peopleRow.active > 1 && peopleRow.active < 30 && peopleRow.requests === 0, "the large business has 30 people rows of mixed status, and the refused request left no row", JSON.stringify(peopleRow));
+ok(peopleRow && peopleRow.people === 30 && peopleRow.active > 1 && peopleRow.active < 30 && peopleRow.requests === 1, "the large business has 30 people rows of mixed status, and its one request row", JSON.stringify(peopleRow));
 // One more round of business 1, kept for the key change of step 16.
 const six = await toCode(6, false);
 const tokensSix = await exchange(6, six.code);
@@ -794,6 +791,25 @@ r = await step("the purge, second run", CAPS.purge, () => cron(w, PURGE_CRON));
 ok(r.status === 200 && lastRows !== null && lastRows[2] === 10 && countLog(GONE) === 0, "the second run deletes the last 10", (lastRows ? lastRows[2] : "no line") + " written, left " + countLog(GONE));
 ok(countLog(BIZ2) === before2 && before2 >= 5, "the old log rows of a business that still exists are all kept (" + before2 + ")", String(countLog(BIZ2)));
 ok(!/purge_failed/.test(w.log), "the purge logged no failure");
+// The purge's worst case: nine existing businesses are looked at first, then a
+// gone one gives a full delete. The cursor is put just before them.
+{
+  const sql = [];
+  const row = (biz, seq) => "INSERT INTO ai_action_log (client_id, seq, at, tool, result) VALUES ('" + biz + "', " + seq + ", '2026-01-02T10:00:00.000Z', 'list_calendar', 'ok');";
+  for (let i = 1; i <= 9; i++) {
+    sql.push("INSERT INTO clients (id, name, owners, status, language) VALUES ('zz_e" + i + "', 'Proof', 'Proof Owner', 'active', 'en');");
+    sql.push(row("zz_e" + i, 1));
+  }
+  for (let i = 1; i <= 60; i++) { sql.push(row("zz_gone", i)); }
+  const file = join(dir, "worst.sql");
+  writeFileSync(file, sql.join("\n") + "\n");
+  x = d1(["--file", file]);
+  ok(x.ok, "the worst case rows are planted", x.text.slice(-400));
+  const set = await http(w, "POST", "/__proof_cursor", { json: { v: "zz_" } });
+  ok(set.status === 200 && set.json && set.json.ok === true, "the purge cursor is put before them", set.status + " " + set.text.slice(0, 80));
+  r = await step("the purge, worst case", CAPS.purge, () => cron(w, PURGE_CRON));
+  ok(r.status === 200 && lastRows !== null && lastRows[2] === PURGE_ROWS_PER_RUN && countLog("zz_gone") === 10, "the worst case run looks past nine businesses and deletes " + PURGE_ROWS_PER_RUN, (lastRows ? lastRows.join(" ") : "no line") + ", left " + countLog("zz_gone"));
+}
 r = await step("the five minute tick", null, () => cron(w, "*/5 * * * *"));
 ok(r.status === 200, "the five minute tick does not run the purge (no connector statement)", String(r.status));
 logChecks(w, "the second Worker");

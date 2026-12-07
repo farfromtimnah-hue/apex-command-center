@@ -129,5 +129,20 @@ ok(refused(() => db.prepare("INSERT INTO ai_alert_marks (kind, sent_at) VALUES (
   ok(shape() === before.shape, "no other table, index or trigger of the schema changed");
 }
 
+// ---- the (client_id, username) index: the owner check reads ONE login's people,
+// not every person of the business (a large business could not connect).
+{
+  const dir = new URL("../migrations/", import.meta.url);
+  const found = readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}_login_people_client_username\.sql$/.test(f));
+  const text = found.length === 1 ? readFileSync(new URL(found[0], dir), "utf8") : "";
+  ok(text.replace(/^\s*--[^\n]*$/gm, "").trim() === "CREATE INDEX IF NOT EXISTS idx_login_people_client_username ON login_people (client_id, username);", "the username index file holds exactly one add only statement", found.join(","));
+  const live = new DatabaseSync(":memory:");
+  live.exec(readFileSync(new URL("../scripts/fixtures/live-schema-2026-10-30.sql", import.meta.url), "utf8"));
+  for (const f of readdirSync(dir).filter((n) => /_login_people_client_(status|username)\.sql$/.test(n))) { live.exec(readFileSync(new URL(f, dir), "utf8")); }
+  const plan = live.prepare("EXPLAIN QUERY PLAN SELECT id, status FROM login_people WHERE client_id = ? AND username = ? LIMIT 50").all("b", "u").map((r) => r.detail).join(" | ");
+  ok(plan === "SEARCH login_people USING INDEX idx_login_people_client_username (client_id=? AND username=?)", "the people read of one login searches on both columns", plan);
+  ok(readFileSync(new URL("../worker/mcp/data.mjs", import.meta.url), "utf8").indexOf('peopleOfLogin: "SELECT id, status FROM login_people WHERE client_id = ? AND username = ? LIMIT 50"') !== -1, "and that is the Worker's own statement");
+}
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

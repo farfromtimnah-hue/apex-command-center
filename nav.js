@@ -1477,10 +1477,10 @@ function navSvg(type) {
         (st.copied ? t("Copiado", "Copied") : t("Copiar convite", "Copy invite")) + '</button></div>';
     } else {
       html += '<p style="font-size:13px;color:#6b6660;margin:0 0 10px;">' + t("Escolha o país e digite o celular do vendedor.", "Select the country and enter the salesperson's mobile number.") + '</p>' +
-        '<div style="display:flex;gap:8px;margin-bottom:10px;"><select data-si="cc" style="' + FIELD + 'flex:0 0 auto;">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"><select data-si="cc" style="' + FIELD + 'flex:1 1 100%;">' +
         '<option value="1"' + (st.cc === "55" ? "" : " selected") + '>' + t("Estados Unidos (+1)", "United States (+1)") + '</option>' +
         '<option value="55"' + (st.cc === "55" ? " selected" : "") + '>' + t("Brasil (+55)", "Brazil (+55)") + '</option></select>' +
-        '<input type="tel" inputmode="tel" data-si="phone" value="' + esc(st.typed) + '" placeholder="' + (st.cc === "55" ? "(11) 98765-4321" : "(407) 555-0123") + '" style="' + FIELD + 'flex:1;min-width:0;"></div>' +
+        '<input type="tel" inputmode="tel" data-si="phone" value="' + esc(st.typed) + '" placeholder="' + (st.cc === "55" ? "(11) 98765-4321" : "(407) 555-0123") + '" style="' + FIELD + 'flex:1 1 100%;min-width:0;"></div>' +
         (st.err ? '<div style="color:#b44040;font-size:13px;margin-bottom:10px;">' + esc(st.err) + '</div>' : '') +
         '<button type="button" data-si="go" style="' + MAIN + 'margin-bottom:9px;"' + (st.busy ? " disabled" : "") + '>' + t("Aprovar e criar convite", "Approve and create invite") + '</button>';
     }

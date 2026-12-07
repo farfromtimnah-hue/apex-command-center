@@ -75,7 +75,8 @@
   })();
   </script>
   <script src="native-bridge.js?v=1796522131"></script>
-  <script src="account-access.js?v=1796590342"></script>
+  <script src="account-access.js?v=1796681714"></script>
+  <script src="app-subscribe.js?v=1796700000"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -525,6 +526,11 @@
       </p>
     </div>
     <div class="status-msg" id="statusMsg"></div>
+    <!-- A new account inside the iPhone app. Shown only in the app, and only while sign up is open. -->
+    <button type="button" class="btn-client-login" id="appSignUpBtn" hidden onclick="indexAppSignUp()">
+      <span class="show-pt">Criar uma conta</span>
+      <span class="show-en">Create an account</span>
+    </button>
     <p class="join-line" style="text-align:center;font-size:13px;margin:14px 0 0;">
       <span class="show-pt"><a href="https://apex.resonateai.online/join/pt/?src=signin&amp;lang=pt" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;" onclick="return apexJoinLinkOpen(this);">Novo no Apex? Entre na lista de espera</a></span>
       <span class="show-en"><a href="https://apex.resonateai.online/join/?src=signin" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;" onclick="return apexJoinLinkOpen(this);">New to Apex? Join the waitlist</a></span>
@@ -776,6 +782,18 @@
             ? "Error: " : "Erro: ") + e.message, true);
         });
     }
+
+    function indexAppSignUp() {
+      if (!window.apexSubscribeSignUp) { return; }
+      window.apexSubscribeSignUp({ lang: document.body.classList.contains("lang-en") ? "en" : "pt", apiBase: WORKER_URL });
+    }
+    (function() {
+      var btn = document.getElementById("appSignUpBtn");
+      if (!btn || !window.apexSubscribeAvailable || !window.apexSubscribeAvailable()) { return; }
+      fetch(WORKER_URL + "/api/signup/status").then(function(r) { return r.json(); })
+        .then(function(d) { btn.hidden = !(d && d.open); })
+        .catch(function(e) { console.log("sign up status not read: " + e); });
+    })();
 
     // ── Account turned off (run B phase 11) ─────────────────────────────────
     // Shown only for a refusal that carries the reason, which the server gives

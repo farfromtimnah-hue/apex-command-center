@@ -107,6 +107,9 @@ class ApexBridgeViewController: CAPBridgeViewController {
         // registration pattern; NOT in packageClassList either.
         bridge?.registerPluginInstance(ApexPasskeyPlugin())
 
+        // Apple in app purchase for the subscription screens. Same app-target pattern; NOT in packageClassList.
+        bridge?.registerPluginInstance(ApexStorePlugin())
+
         ApexLockCover.shared.trace("BRIDGE capacitorDidLoad - plugins registered, WebView about to load")
     }
 

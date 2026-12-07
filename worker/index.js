@@ -39000,8 +39000,9 @@ async function handleGetBillingStatus(request, env) {
         var pr = (await billingActivePlans(env, a.livemode ? 1 : 0)).filter(function(x) { return x.plan_key === a.plan_key; })[0];
         if (pr) { price = await billingPlanPrice(env, a.livemode ? 1 : 0, pr); }
     }
+    var bs = g.user.access_ended === true ? await billingSettings(env) : {};
     return jsonOk({
-        has_billing: true, price: price, source: a.source || null, plan_key: a.plan_key || null,
+        has_billing: true, price: price, terms_url: bs.terms_url, privacy_url: bs.privacy_url, refund_rule_en: bs.refund_rule_en, refund_rule_pt: bs.refund_rule_pt, source: a.source || null, plan_key: a.plan_key || null,
         trade: r.plan ? r.plan.trade : null, interval: r.plan ? r.plan.interval : null,
         status: a.status || null, period_end: a.current_period_end || null, cancel_at: a.cancel_at || null,
         ended_at: a.ended_at || null, records_erase_after: a.records_erase_after || null, pictures_erase_after: a.pictures_erase_after || null,

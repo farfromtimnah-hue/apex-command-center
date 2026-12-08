@@ -56128,6 +56128,8 @@ async function handleGetGmConditionPhotoFile(id, jobId, photoId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        // Security pass 2026-12-07: a salesperson only opens photos of a project that is theirs (the list and the upload already check).
+        var gPhoto = await dJobGuard(env, user, id, jobId); if (gPhoto) { return gPhoto; }
         var row = await env.DB.prepare("SELECT r2_key FROM gm_job_condition_photos WHERE id = ? AND job_id = ? AND client_id = ?").bind(photoId, jobId, id).first();
         if (!row) { return jsonErr("Not found", 404); }
         return await dServeR2(env, row.r2_key, "condition-photos/");
@@ -56383,8 +56385,11 @@ async function handleGetGmPunchPhoto(id, itemId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
-        var it = await env.DB.prepare("SELECT photo_r2_key FROM gm_job_punch_items WHERE id = ? AND client_id = ?").bind(itemId, id).first();
-        return await dServeR2(env, it && it.photo_r2_key, "punch-photos/");
+        var it = await env.DB.prepare("SELECT photo_r2_key, job_id FROM gm_job_punch_items WHERE id = ? AND client_id = ?").bind(itemId, id).first();
+        if (!it) { return jsonErr("Not found", 404); }
+        // Security pass 2026-12-07: the same project check handlePutGmPunch makes.
+        var gPunch = await dJobGuard(env, user, id, it.job_id); if (gPunch) { return gPunch; }
+        return await dServeR2(env, it.photo_r2_key, "punch-photos/");
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
 
@@ -69610,6 +69615,9 @@ async function handlePostSchedulingNone(token, request, env) {
     try {
         var req = await env.DB.prepare("SELECT * FROM scheduling_requests WHERE token = ?").bind(token).first();
         if (!req) { return jsonErr("Link not found", 404); }
+        // Security pass 2026-12-07: a link that staff skipped, or that ran out, is dead on purpose
+        // (handlePostSchedulingSuggest and Reopen already refuse it); this route did not.
+        if (req.status !== "waiting" && req.status !== "none_work") { return jsonErr("This link is no longer active", 409); }
         await env.DB.prepare(
             "INSERT INTO scheduling_feedback (id, request_id, client_id, kind) VALUES (?, ?, ?, 'none_work')"
         ).bind(crypto.randomUUID(), req.id, req.client_id).run();
@@ -69873,6 +69881,9 @@ async function handlePostSchedulingBook(token, request, env) {
         var req = await env.DB.prepare("SELECT * FROM scheduling_requests WHERE token = ?").bind(token).first();
         if (!req) { return jsonErr("Link not found", 404); }
         if (req.status === "booked") { return jsonErr("This meeting is already scheduled", 409); }
+        // Security pass 2026-12-07: a link that staff skipped, or that ran out, is dead on purpose
+        // (handlePostSchedulingSuggest and Reopen already refuse it); this route did not.
+        if (req.status !== "waiting" && req.status !== "none_work") { return jsonErr("This link is no longer active", 409); }
 
         var body = await request.json();
         if (!body.date || !body.time) { return jsonErr("date and time are required", 400); }

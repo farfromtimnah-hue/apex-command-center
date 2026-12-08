@@ -74,6 +74,7 @@ t = "SCAN TO JOIN"
 tw = sum(d.textlength(ch, font=g) for ch in t) + 6 * (len(t) - 1) + 96
 d.rounded_rectangle([(W - tw) / 2, 688, (W + tw) / 2, 772], 42, fill=G)
 spaced(730, t, g, K, 6)
+spaced(1440, "apex.resonateai.online", f(40, 7), (190, 190, 195), 2)
 
 os.makedirs(os.path.join(OUT, "bg"), exist_ok=True)
 for suffix, k in (("", 1), ("@2x", 2), ("@3x", 3)):

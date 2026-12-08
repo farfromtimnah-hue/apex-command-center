@@ -856,7 +856,7 @@
       var contacts = el("div", "gm-contact-row");
       var tel = String(p.phone || "").replace(/[^\d+]/g, ""), wa = pWaDigits(p.whatsapp);
       contacts.appendChild(pContactButton("gm-call", ICON_PHONE, t("Ligar", "Call"), tel ? "tel:" + tel : ""));
-      var waBtn = pContactButton("gm-wa", ICON_WA, "WhatsApp", wa ? "https://wa.me/" + wa : "");
+      var waBtn = pContactButton("gm-wa", ICON_WA, "WhatsApp", wa ? "https://wa.me/" + wa + "?text=" + encodeURIComponent(pIsEn() ? pMe.share_en : pMe.share_pt) : "");
       waBtn.target = "_blank"; waBtn.rel = "noopener";
       contacts.appendChild(waBtn);
       box.appendChild(contacts);

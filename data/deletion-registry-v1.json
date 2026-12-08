@@ -384,6 +384,10 @@
    "action": "keep",
    "reason": "Apex's own billing and tax records of that business"
   },
+  "billing_alert_deliveries": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
   "billing_alerts": {
    "action": "keep",
    "reason": "Apex's own billing and tax records of that business"

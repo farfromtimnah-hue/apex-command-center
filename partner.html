@@ -164,6 +164,12 @@
     .ap-pill-green { background: rgba(63,125,78,0.14);  color: #2f6b3e; }
     .ap-pill-muted { background: rgba(107,102,96,0.13); color: #575249; }
 
+    /* Sub tabs (clients.html .inv-subtab-bar, as on affiliates.html). */
+    .inv-subtab-bar { display: flex; gap: 0; border-bottom: 1px solid var(--border); padding: 0 6px; }
+    .inv-subtab { background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--muted); font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 600; letter-spacing: 0.4px; padding: 10px 14px 9px; cursor: pointer; transition: color 0.15s, border-color 0.15s; margin-bottom: -1px; white-space: nowrap; }
+    .inv-subtab:hover { color: var(--text); }
+    .inv-subtab.active { color: var(--gold); border-bottom-color: var(--gold); }
+
     /* Cards in a grid (clients.html .ap-card) for stories, posts and promos */
     .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
@@ -354,13 +360,12 @@
         </div>
 
         <div class="content-card">
-          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Novidades da Apex no Instagram</span><span class="show-en">New from Apex on Instagram</span></h2></div>
-          <div class="content-card-body" id="igBox"></div>
-        </div>
-
-        <div class="content-card">
-          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Materiais de divulgação</span><span class="show-en">Promo materials</span></h2></div>
-          <div class="content-card-body" id="promoBox"></div>
+          <div class="inv-subtab-bar m-scroll-tabs" role="tablist">
+            <button type="button" class="inv-subtab active" id="subtabFeed" role="tab" aria-selected="true" aria-controls="panelFeed" onclick="pSelectTab('feed')"><span class="show-pt">Feed do Instagram</span><span class="show-en">Instagram feed</span></button>
+            <button type="button" class="inv-subtab" id="subtabVideos" role="tab" aria-selected="false" aria-controls="panelVideos" onclick="pSelectTab('videos')"><span class="show-pt">Vídeos para postar</span><span class="show-en">Videos to post</span></button>
+          </div>
+          <div class="content-card-body" id="panelFeed" role="tabpanel" aria-labelledby="subtabFeed"><div id="igBox"></div></div>
+          <div class="content-card-body" id="panelVideos" role="tabpanel" aria-labelledby="subtabVideos" hidden><div id="promoBox"></div></div>
         </div>
       </div>
     </div>
@@ -688,11 +693,25 @@
       return (text ? text + "\n\n" : "") + link + "\n" + t("Sou parceiro(a) da Apex.", "I am an Apex partner.");
     }
     function pNotReady(box) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Ainda não disponível.", "Not available yet."))); }
+    function pSelectTab(tab) {
+      [["feed", "subtabFeed", "panelFeed"], ["videos", "subtabVideos", "panelVideos"]].forEach(function (x) {
+        var b = document.getElementById(x[1]);
+        b.classList.toggle("active", x[0] === tab);
+        b.setAttribute("aria-selected", x[0] === tab ? "true" : "false");
+        document.getElementById(x[2]).hidden = x[0] !== tab;
+      });
+      // A video left playing on the hidden tab would still be heard.
+      if (tab !== "videos") {
+        var vids = document.querySelectorAll("#panelVideos video");
+        for (var i = 0; i < vids.length; i++) { vids[i].pause(); }
+      }
+    }
     function pLoadInstagram() {
       var box = document.getElementById("igBox");
       pCall("GET", "instagram", undefined, true).then(function (r) {
-        if (!r.ok || !r.data.ready || !r.data.posts.length) { pNotReady(box); return; }
+        if (!r.ok || !r.data.ready) { pNotReady(box); return; }
         box.textContent = "";
+        if (!r.data.posts || !r.data.posts.length) { box.appendChild(el("p", "card-note", t("Ainda não há publicações.", "No posts yet."))); return; }
         if (r.data.profile_url) {
           var top = el("div", "ap-actions"); top.style.margin = "0 0 14px";
           var a = el("a", "ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"));

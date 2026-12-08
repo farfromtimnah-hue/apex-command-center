@@ -174,7 +174,8 @@ async function world(opts) {
   await w.W.billingProcessEvent(w.env, e, 0);
   check("repeat: the event run again directly (retry path) still writes one row", w.rows().length === 1, JSON.stringify(w.rows()));
   await w.hook(paid("in_r", 9900, { id: "evt_other_id" }));
-  check("repeat: a different event for the same invoice is its own row (the event id is the key)", w.rows().length === 2);
+  // Security pass 2026-12-07 changed this rule: one commission per Stripe invoice, whatever the event id.
+  check("repeat: a different event for the same invoice earns nothing more (one commission per invoice)", w.rows().length === 1);
 }
 
 // ---- a partial refund takes back the same share, not the whole commission ----
@@ -227,8 +228,45 @@ async function world(opts) {
   await w.hook(ev("charge.dispute.closed", { id: "dp_1", charge: "ch_in_h", amount: 9900, currency: "usd", status: "lost" }));
   const k = w.rows().map((r) => r.kind);
   check("dispute: a dispute created and a dispute closed each write an event", k.join(",") === "paid,disputed,dispute_closed", k.join(","));
-  check("dispute: they record the charge and the amount and change no commission", w.rows()[1].stripe_charge_id === "ch_in_h" && w.rows()[1].amount_cents === 9900 && w.rows()[1].commission_cents === null && w.rows()[2].commission_cents === null, JSON.stringify(w.rows()[1]));
+  // Security pass 2026-12-07 changed this rule: a LOST dispute takes the commission back, like a refund.
+  check("dispute: opening one records the charge and the amount and changes no commission", w.rows()[1].stripe_charge_id === "ch_in_h" && w.rows()[1].amount_cents === 9900 && w.rows()[1].commission_cents === null, JSON.stringify(w.rows()[1]));
+  check("dispute lost: the commission of that invoice is taken back", w.rows()[2].commission_cents === -1980 && w.rows()[2].stripe_invoice_id === "in_h", JSON.stringify(w.rows()[2]));
+  check("dispute lost: the invoice nets to 0", w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 0);
   check("dispute: the staff alerts still happen", w.alerts().some((a) => a.kind === "dispute"));
+  await w.hook(ev("charge.dispute.closed", { id: "dp_1", charge: "ch_in_h", amount: 9900, currency: "usd", status: "lost" }));
+  check("dispute lost: a second closed event does not take it back twice", w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 0, JSON.stringify(w.rows().map((r) => r.commission_cents)));
+  await w.hook(ev("charge.refunded", { id: "ch_in_h", customer: "cus_1", invoice: "in_h", amount_refunded: 9900, currency: "usd" }));
+  check("dispute lost then refunded: nothing more is taken back", w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 0, JSON.stringify(w.rows().map((r) => r.kind + ":" + r.commission_cents)));
+}
+{
+  const w = await world(); w.partner("ap1", "percent", 2000, null);
+  await w.hook(paid("in_w", 9900));
+  w.charges.ch_in_w = { id: "ch_in_w", customer: "cus_1" };
+  await w.hook(ev("charge.dispute.closed", { id: "dp_2", charge: "ch_in_w", amount: 9900, currency: "usd", status: "won" }));
+  check("dispute won: the commission stays", w.rows()[1].kind === "dispute_closed" && w.rows()[1].commission_cents === null && w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 1980, JSON.stringify(w.rows()[1]));
+}
+{
+  const w = await world(); w.partner("ap1", "percent", 2000, null);
+  await w.hook(paid("in_p", 9900));
+  w.charges.ch_in_p = { id: "ch_in_p", customer: "cus_1" };
+  await w.hook(ev("charge.refunded", { id: "ch_in_p", customer: "cus_1", invoice: "in_p", amount_refunded: 4950, currency: "usd" }));
+  await w.hook(ev("charge.dispute.closed", { id: "dp_3", charge: "ch_in_p", amount: 4950, currency: "usd", status: "lost" }));
+  const c = w.rows().map((r) => r.commission_cents);
+  check("half refunded, then the dispute is lost: only the rest is taken back", c.join(",") === "1980,-990,-990", c.join(","));
+}
+// ---- one commission per Stripe invoice ----
+for (const withIndex of [false, true]) {
+  const w = await world(); w.partner("ap1", "percent", 2000, null);
+  if (withIndex) { w.d.raw.exec((await import("node:fs")).readFileSync(new URL("../migrations/2026-12-07_affiliate_one_commission_per_invoice.sql", import.meta.url), "utf8")); }
+  await w.hook(paid("in_dup", 9900));
+  const second = await w.hook(paid("in_dup", 9900));
+  const both = await Promise.all([w.hook(paid("in_dup2", 9900)), w.hook(paid("in_dup2", 9900))]);
+  const n = w.rows().filter((r) => r.kind === "paid");
+  check("one commission per invoice" + (withIndex ? " (with the unique index)" : " (code alone)") + ": two different events for one invoice earn once", n.length === 2 && second.status === 200 && both[0].status === 200 && both[1].status === 200, n.length + " paid rows, " + second.status);
+  w.charges.ch_in_dup = { id: "ch_in_dup", customer: "cus_1" };
+  await Promise.all([w.hook(ev("charge.refunded", { id: "ch_in_dup", customer: "cus_1", invoice: "in_dup", amount_refunded: 9900 })), w.hook(ev("charge.refunded", { id: "ch_in_dup", customer: "cus_1", invoice: "in_dup", amount_refunded: 9900 }))]);
+  const net = w.rows().filter((r) => r.stripe_invoice_id === "in_dup").reduce((a, r) => a + (r.commission_cents || 0), 0);
+  check("one refund per charge and amount" + (withIndex ? " (with the unique index)" : " (code alone)") + ": two refund events at once take back once", net === 0, String(net));
 }
 
 // ---- no attribution, other side, table not applied ----

@@ -39994,16 +39994,20 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var base = t ? affiliateCalc(t.mode, t.value, amount) : null;
         var months = t ? t.months : null;
         var chargeId = typeof obj.charge === "string" ? obj.charge.slice(0, 100) : null;
+        var paidInvId = typeof obj.id === "string" ? obj.id.slice(0, 100) : null;
         // The month limit is decided by the database in the same statement that writes the row.
         await env.DB.prepare(
-            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
+            // Security pass 2026-12-07: one commission per Stripe invoice. Two different events
+            // for the same invoice wrote two rows; the row is now written only when that invoice has none.
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
             "CASE WHEN ? IS NULL THEN NULL WHEN ? IS NULL THEN ? WHEN (SELECT COUNT(*) FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' " +
             // A payment that was given back in full does not use up one of the N.
             "AND NOT EXISTS (SELECT 1 FROM affiliate_events r WHERE r.stripe_invoice_id = p.stripe_invoice_id AND r.client_id = p.client_id " +
-            "AND r.kind = 'refunded' AND r.amount_cents >= p.amount_cents)) < ? THEN ? ELSE 0 END, ?, ?, ?)"
-        ).bind(crypto.randomUUID(), clientId, partner.id, typeof obj.id === "string" ? obj.id.slice(0, 100) : null, chargeId, amount, cur,
+            "AND r.kind = 'refunded' AND r.amount_cents >= p.amount_cents)) < ? THEN ? ELSE 0 END, ?, ?, ? " +
+            "WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'paid' AND x.stripe_invoice_id = ?)"
+        ).bind(crypto.randomUUID(), clientId, partner.id, paidInvId, chargeId, amount, cur,
             t ? t.mode : null, t ? t.value : null, months,
-            base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id).run();
+            base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id, paidInvId, paidInvId).run();
         return;
     }
     if (type === "charge.refunded") {
@@ -40015,7 +40019,7 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         ).bind(clientId, invId, chId).first();
         var useInv = (prior && prior.stripe_invoice_id) || invId;
         var reversedRow = await env.DB.prepare(
-            "SELECT COALESCE(SUM(commission_cents), 0) AS s, COUNT(*) AS n FROM affiliate_events WHERE client_id = ? AND kind = 'refunded' AND (stripe_invoice_id = ? OR stripe_charge_id = ?)"
+            "SELECT COALESCE(SUM(commission_cents), 0) AS s, COUNT(*) AS n FROM affiliate_events WHERE client_id = ? AND kind IN ('refunded', 'dispute_closed') AND commission_cents IS NOT NULL AND (stripe_invoice_id = ? OR stripe_charge_id = ?)"
         ).bind(clientId, useInv, chId).first();
         var earned = prior && typeof prior.commission_cents === "number" ? prior.commission_cents : null;
         var refunded = typeof obj.amount_refunded === "number" && Number.isInteger(obj.amount_refunded) ? obj.amount_refunded : null;
@@ -40030,10 +40034,13 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var delta = reverseTotal === null ? null : reverseTotal - already;
         if (delta !== null && delta <= 0 && reversedRow && reversedRow.n > 0) { return; }
         await env.DB.prepare(
-            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            // Two refund events for one charge arriving together both worked out the same amount: the
+            // second is not written when a refund row for this charge and refunded total is already there.
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? " +
+            "WHERE ? IS NULL OR ? IS NULL OR NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'refunded' AND x.stripe_charge_id = ? AND x.amount_cents = ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, useInv, chId, refunded, cur,
             prior ? prior.rate_mode : null, prior ? prior.rate_value : null, prior ? prior.rate_months : null,
-            delta === null ? null : (delta === 0 ? 0 : 0 - delta), lm ? 1 : 0, when, event.id).run();
+            delta === null ? null : (delta === 0 ? 0 : 0 - delta), lm ? 1 : 0, when, event.id, chId, refunded, chId, refunded).run();
         return;
     }
     if (type === "charge.dispute.created" || type === "charge.dispute.closed") {
@@ -40044,6 +40051,25 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         ).bind(clientId, dCharge).first() : null;
         var dInv = (paidRow && paidRow.stripe_invoice_id) || (await affiliateInvoiceOfCharge(env, lm, charge));
         var dAmount = typeof obj.amount === "number" && Number.isInteger(obj.amount) ? obj.amount : null;
+        // Security pass 2026-12-07: a LOST dispute (chargeback) takes the commission of that
+        // invoice back, like a refund: what it earned less what refunds already took back.
+        // The amount is worked out inside the INSERT, and only one lost row per charge is written,
+        // so a second closed event cannot subtract twice. A dispute that is won, or only opened, changes nothing.
+        if (type === "charge.dispute.closed" && obj.status === "lost" && dCharge) {
+            await env.DB.prepare(
+                "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'dispute_closed', ?, ?, ?, ?, " +
+                "(SELECT p.rate_mode FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
+                "(SELECT p.rate_value FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
+                "(SELECT p.rate_months FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
+                "(SELECT CASE WHEN p.commission_cents IS NULL THEN NULL ELSE 0 - MAX(0, p.commission_cents + " +
+                "(SELECT COALESCE(SUM(r.commission_cents), 0) FROM affiliate_events r WHERE r.client_id = p.client_id AND r.kind IN ('refunded', 'dispute_closed') " +
+                "AND r.commission_cents IS NOT NULL AND (r.stripe_charge_id = p.stripe_charge_id OR (p.stripe_invoice_id IS NOT NULL AND r.stripe_invoice_id = p.stripe_invoice_id)))) END " +
+                "FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), ?, ?, ? " +
+                "WHERE NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'dispute_closed' AND x.commission_cents IS NOT NULL AND x.stripe_charge_id = ?)"
+            ).bind(crypto.randomUUID(), clientId, partner.id, dInv, dCharge, dAmount, cur,
+                clientId, dCharge, clientId, dCharge, clientId, dCharge, clientId, dCharge, lm ? 1 : 0, when, event.id, dCharge).run();
+            return;
+        }
         await env.DB.prepare(
             "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, type === "charge.dispute.created" ? "disputed" : "dispute_closed",

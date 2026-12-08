@@ -227,6 +227,7 @@
     .aff-link { font-size: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; word-break: break-all; }
     .aff-comm { display: flex; flex-direction: column; gap: 8px; }
     .aff-msg { min-height: 18px; }
+    .aff-access, .aff-invite { display: flex; flex-direction: column; gap: 8px; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -620,6 +621,68 @@ function escHtml(str) {
       wrap.appendChild(msg);
       state.msgs[a.id] = "";
       return wrap;
+    }
+
+    /* ── Partner area access (affiliate login) ─────────────────────────────
+       Staff makes the invite; the server sends nothing. Staff sends the link
+       on WhatsApp with the green button (or copies it). */
+    function accessPanel(a, msg) {
+      var box = el("div", "aff-access");
+      box.appendChild(el("div", "aff-h", t("Área do parceiro", "Partner area")));
+      if (!state.data.access_ready) {
+        box.appendChild(el("div", "muted", t("Ainda não disponível.", "Not available yet.")));
+        return box;
+      }
+      var info = a.access;
+      if (info) {
+        var line = accessText(a) + " · " + info.masked_phone + (info.last_login_at ? " · " + t("Último acesso ", "Last sign in ") + fmtDate(info.last_login_at) : "");
+        box.appendChild(el("div", "muted aff-sub", line));
+      } else {
+        box.appendChild(el("div", "muted aff-sub", t("Ainda sem acesso. Digite o celular do afiliado e crie o convite.", "No access yet. Type the affiliate's mobile number and make the invite.")));
+      }
+      var grid = el("div", "form-grid");
+      var l = el("label"); l.appendChild(el("span", "", t("Celular (+1 ou +55)", "Mobile number (+1 or +55)")));
+      var phone = el("input"); phone.type = "tel"; phone.autocomplete = "off"; phone.maxLength = 30;
+      l.appendChild(phone); grid.appendChild(l); box.appendChild(grid);
+      var out = el("div", "aff-invite");
+      var row = el("div", "aff-row");
+      var go = el("button", "btn-gold", info ? t("Criar novo convite", "Make a new invite") : t("Criar convite", "Make the invite")); go.type = "button";
+      go.onclick = function () {
+        if (!phone.value.trim()) { msg.textContent = t("Digite o celular.", "Type the mobile number."); return; }
+        go.disabled = true; msg.textContent = t("Criando…", "Making…");
+        api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access", "POST", { phone: phone.value.trim() }).then(function (d) {
+          go.disabled = false; msg.textContent = t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours.");
+          out.textContent = "";
+          out.appendChild(el("code", "aff-link", d.invite_url));
+          var r2 = el("div", "aff-row");
+          var wa = el("a", "btn-gold", t("Enviar no WhatsApp", "Send on WhatsApp")); wa.href = d.whatsapp_url; wa.target = "_blank"; wa.rel = "noopener";
+          wa.style.textDecoration = "none"; wa.style.display = "inline-flex"; wa.style.alignItems = "center";
+          var cp = el("button", "btn-line", t("Copiar convite", "Copy invite")); cp.type = "button";
+          cp.onclick = function () { copyText(isEn() ? d.message_en : d.message_pt, msg); };
+          r2.appendChild(wa); r2.appendChild(cp); out.appendChild(r2);
+          api("/api/affiliates/dashboard").then(function (dd) { state.data = dd; renderTiles(); });
+        }).catch(function (e) { go.disabled = false; msg.textContent = e.message; });
+      };
+      row.appendChild(go);
+      if (info && info.status !== "disabled") {
+        var off = el("button", "btn-line danger", t("Desligar acesso", "Turn off access")); off.type = "button";
+        off.onclick = function () {
+          if (off.getAttribute("data-sure") !== "1") {
+            off.setAttribute("data-sure", "1");
+            off.textContent = t("Toque de novo para desligar", "Tap again to turn off");
+            return;
+          }
+          off.disabled = true;
+          api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access-off", "POST", {}).then(function () {
+            state.msgs[a.id] = t("Acesso desligado.", "Access turned off.");
+            return load();
+          }).catch(function (e) { off.disabled = false; msg.textContent = e.message; });
+        };
+        row.appendChild(off);
+      }
+      box.appendChild(row);
+      box.appendChild(out);
+      return box;
     }
 
     /* ── Commission (moved here from the Clients page partner tab; S9) ─────

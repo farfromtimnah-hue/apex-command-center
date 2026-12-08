@@ -1,0 +1,336 @@
+// Affiliate (partner) login and partner area (2026-12-07). Security first: the
+// REAL Worker through its default export fetch, on the in-memory live schema,
+// with a fake Stytch. Proves through the real gates that an affiliate sees only
+// its own people (name and state) and that its token opens nothing else.
+// The Wallet signature is checked with the openssl command line (cms -verify)
+// against a throwaway certificate made here; no real key is used or read.
+//
+//   node scripts/test-affiliate-portal.mjs
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { newBilling, check } from "./fixtures/billing-world.mjs";
+
+const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
+console.error = function () {};
+const root = new URL("../", import.meta.url);
+const MIG = ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql", "migrations/bs_promo_multi.sql"];
+const PHONE_A = "+14075550201", PHONE_B = "+14075550202";
+
+async function world(opts) {
+  opts = opts || {};
+  const w = await newBilling({ migrations: opts.noMig ? [] : MIG, env: opts.env || {} });
+  await w.staff();
+  const d = w.d;
+  d.x("INSERT INTO apex_partners (id, name, referral_slug, plan, status) VALUES ('ap1', 'Carla Contadora', 'abcdefghijklmn', 'business_system', 'Ativo')");
+  d.x("INSERT INTO apex_partners (id, name, referral_slug, plan) VALUES ('ap2', 'Bruno Indica', 'bbbbbbbbbbbbbb', 'business_system')");
+  d.x("INSERT INTO apex_partners (id, name, referral_slug, plan) VALUES ('ap3', 'Consulting Partner', 'cccccccccccccc', 'consulting')");
+  const c = (id, name, status, partner, plan, archived, phone, email) => d.x(
+    "INSERT INTO clients (id, name, status, plan, referred_by_partner_id, archived, phone, email, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2026-11-03 10:00:00')",
+    id, name, status, plan || "business_system", partner, archived ? 1 : 0, phone || "8135559999", email || "secret@example.test");
+  c("b1", "Limpeza Carla Um", "active", "ap1");
+  c("b2", "Limpeza Carla Dois", "inactive", "ap1");
+  c("l1", "Espera Carla", "lead", "ap1");
+  c("l2", "Desistiu Carla", "lead", "ap1", "business_system", true);
+  c("b9", "Negocio Do Bruno", "active", "ap2");
+  c("x1", "Consultoria Da Carla", "active", "ap1", "consulting");
+  // Stytch: codes from the billing world (123456 works); WebAuthn here.
+  const base = w.fake.stytch;
+  w.fake.stytch = async (rec) => {
+    if (/\/webauthn\/register\/start$/.test(rec.path)) {
+      return { json: { public_key_credential_creation_options: JSON.stringify({ challenge: "Y2hhbA", user: { id: "dXNlcg", name: rec.body.override_name, displayName: rec.body.override_display_name }, rp: { id: "apex.resonateai.online" } }) } };
+    }
+    if (/\/webauthn\/register$/.test(rec.path)) {
+      const cr = JSON.parse(rec.body.public_key_credential);
+      return { json: { webauthn_registration_id: cr.reg, user_id: rec.body.user_id } };
+    }
+    if (/\/webauthn\/authenticate\/start$/.test(rec.path)) {
+      return { json: { public_key_credential_request_options: JSON.stringify({ challenge: "Y2hhbA", rpId: "apex.resonateai.online" }) } };
+    }
+    if (/\/webauthn\/authenticate$/.test(rec.path)) {
+      const cr = JSON.parse(rec.body.public_key_credential);
+      return { json: { webauthn_registration_id: cr.reg, user_id: cr.user } };
+    }
+    return base(rec);
+  };
+  w.as = (token) => ({ headers: { Authorization: "Bearer " + token } });
+  // Staff invites a partner; the person goes through every step; answers the session token.
+  w.onboard = async (pid, phone, reg) => {
+    const inv = await w.req("POST", "/api/affiliates/partners/" + pid + "/access", { phone: phone }, { who: "dev" });
+    const t = decodeURIComponent((/[?&]t=([^&]+)/.exec((inv.json || {}).invite_url || "") || [])[1] || "");
+    await w.req("POST", "/api/affiliate-portal/send-code", { t: t });
+    await w.req("POST", "/api/affiliate-portal/verify-code", { t: t, code: "123456" });
+    const r = await w.req("POST", "/api/affiliate-portal/register", { t: t, adult_confirmed: true, credential: JSON.stringify({ reg: reg }) });
+    return { inv: inv, t: t, token: (r.json || {}).token, reg: r };
+  };
+  return w;
+}
+
+// ---- staff: who may make an invite ----
+{
+  const w = await world();
+  const path = "/api/affiliates/partners/ap1/access";
+  check("invite: not signed in is 401", (await w.req("POST", path, { phone: PHONE_A })).status === 401);
+  check("invite: a staff role outside the access roles is 403", (await w.req("POST", path, { phone: PHONE_A }, { who: "support" })).status === 403);
+  const own = await w.req("POST", path, { phone: PHONE_A }, { who: "owner1" });
+  check("invite: a business owner session is refused", own.status === 401 || own.status === 403, String(own.status));
+  check("invite: a consulting partner is not an affiliate (404)", (await w.req("POST", "/api/affiliates/partners/ap3/access", { phone: PHONE_A }, { who: "dev" })).status === 404);
+  check("invite: a bad number is refused", (await w.req("POST", path, { phone: "12" }, { who: "dev" })).status === 400);
+  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status) VALUES ('lp1', 'client-1', 'client', 'Pat Owner', ?, 'active')", PHONE_B);
+  const used = await w.req("POST", path, { phone: PHONE_B }, { who: "dev" });
+  check("invite: a number that already signs in to a business is refused, with a reason", used.status === 409 && used.json.code === "phone_in_use" && /another mobile/.test(used.json.error_en), used.text);
+  const ok = await w.req("POST", path, { phone: "(407) 555-0201" }, { who: "rafa" });
+  const j = ok.json || {};
+  check("invite: staff gets the link, both messages and a WhatsApp address (nothing is sent by the server)",
+    ok.status === 200 && /^https:\/\/apex\.resonateai\.online\/partner\.html\?t=[A-Za-z0-9_-]{43}$/.test(j.invite_url) && /^https:\/\/wa\.me\/14075550201\?text=/.test(j.whatsapp_url) && /Olá Carla/.test(j.message_pt) && /Hi Carla/.test(j.message_en), ok.text);
+  check("invite: no code was sent by making the invite", w.calls.stytch.length === 0);
+  check("invite: the text has no long dashes", !/[—–]/.test(j.message_pt + j.message_en));
+  const other = await w.req("POST", "/api/affiliates/partners/ap2/access", { phone: PHONE_A }, { who: "dev" });
+  check("invite: one number cannot belong to two affiliates", other.status === 409, other.text);
+  const again = await w.req("POST", path, { phone: PHONE_A }, { who: "dev" });
+  const old = await w.req("GET", "/api/affiliate-portal/invite-info?t=" + encodeURIComponent(/t=(.*)$/.exec(j.invite_url)[1]));
+  check("invite: a new invite makes the older link stop working", again.status === 200 && old.status === 404, old.text);
+}
+
+// ---- the invite steps and the session ----
+{
+  const w = await world();
+  const inv = await w.req("POST", "/api/affiliates/partners/ap1/access", { phone: PHONE_A }, { who: "dev" });
+  const t = /t=(.*)$/.exec(inv.json.invite_url)[1];
+  const info = await w.req("GET", "/api/affiliate-portal/invite-info?t=" + t);
+  check("steps: the invite info shows a first name and a masked number only", info.status === 200 && info.json.name === "Carla" && /0201$/.test(info.json.masked_phone) && info.text.indexOf("4075550201") === -1, info.text);
+  check("steps: a made up token is 404", (await w.req("GET", "/api/affiliate-portal/invite-info?t=" + "A".repeat(43))).status === 404);
+  const sent = await w.req("POST", "/api/affiliate-portal/send-code", { t: t });
+  check("steps: the code goes to the stored number by text (+1)", sent.status === 200 && w.calls.stytch.some((c) => /otps\/sms/.test(c.path) && c.body.phone_number === PHONE_A), sent.text);
+  const bad = await w.req("POST", "/api/affiliate-portal/verify-code", { t: t, code: "000000" });
+  check("steps: a wrong code is refused", bad.status === 400);
+  const good = await w.req("POST", "/api/affiliate-portal/verify-code", { t: t, code: "123456" });
+  check("steps: the right code opens the passkey step with an Apex Partner label", good.status === 200 && /Apex Partner/.test(JSON.stringify(good.json.options)), good.text);
+  const noAdult = await w.req("POST", "/api/affiliate-portal/register", { t: t, credential: JSON.stringify({ reg: "reg-a" }) });
+  check("steps: no passkey without the adults only confirmation", noAdult.status === 400);
+  const reg = await w.req("POST", "/api/affiliate-portal/register", { t: t, adult_confirmed: true, credential: JSON.stringify({ reg: "reg-a" }) });
+  const tok = (reg.json || {}).token || "";
+  check("steps: the passkey is saved and an affiliate session starts (afp_ token)", reg.status === 200 && /^afp_[A-Za-z0-9_-]{43}$/.test(tok), reg.text);
+  check("steps: no client login and no client session were made", w.d.q("SELECT username FROM client_logins WHERE username LIKE 'pk-%'").length === 0 && w.d.q("SELECT 1 FROM client_auth_tokens WHERE client_id IS NULL").length === 0);
+  check("steps: the used link cannot be used again", (await w.req("GET", "/api/affiliate-portal/invite-info?t=" + t)).status === 404);
+
+  // ---- what the affiliate sees ----
+  const me = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok));
+  const m = me.json || {};
+  const names = (m.people || []).map((p) => p.name).sort();
+  check("me: only this affiliate's own Business System people", JSON.stringify(names) === JSON.stringify(["Desistiu Carla", "Espera Carla", "Limpeza Carla Dois", "Limpeza Carla Um"]), JSON.stringify(names));
+  check("me: another affiliate's people never appear", me.text.indexOf("Bruno") === -1);
+  check("me: a consulting client of the same partner never appears", me.text.indexOf("Consultoria") === -1);
+  check("me: each person is a name, a state and a date only", (m.people || []).every((p) => JSON.stringify(Object.keys(p).sort()) === '["name","since","state"]'), JSON.stringify(m.people));
+  check("me: no phone, email or business id leaves the server", !/8135559999|secret@example|"b1"|"l1"|client-1/.test(me.text));
+  const st = {}; (m.people || []).forEach((p) => { st[p.name] = p.state; });
+  check("me: states are active, not active, waitlist and did not join", st["Limpeza Carla Um"] === "active" && st["Limpeza Carla Dois"] === "not_active" && st["Espera Carla"] === "waitlist" && st["Desistiu Carla"] === "not_joined", JSON.stringify(st));
+  check("me: tiles are enrolled to date 2, active 1, waitlist 1", m.tiles && m.tiles.enrolled === 2 && m.tiles.active === 1 && m.tiles.waitlist === 1, JSON.stringify(m.tiles));
+  check("me: the link is the partner link with this affiliate's code", m.link === "https://apex.resonateai.online/apex-referral.html?p=abcdefghijklmn" && m.link_en === "https://apex.resonateai.online/join/?ref=abcdefghijklmn");
+  check("me: the share text carries the link", m.share_pt.indexOf(m.link) !== -1 && m.share_en.indexOf(m.link_en) !== -1);
+  check("me: without the Wallet secrets the card is not available yet", m.wallet && m.wallet.ready === false);
+  check("me: dates are kept as the stored day (the page shows MM/DD/YYYY)", (m.people || []).every((p) => p.since === "2026-11-03"));
+  const q = await w.req("GET", "/api/affiliate-portal/me?partner=ap2&partner_id=ap2", undefined, w.as(tok));
+  check("me: a partner id in the request is ignored", q.text.indexOf("Bruno") === -1 && q.status === 200);
+
+  // ---- the affiliate token opens nothing else ----
+  const paths = ["/api/clients", "/api/clients/client-1", "/api/clients/client-1/gm/leads", "/api/affiliates/dashboard", "/api/affiliates/partners",
+    "/api/apex-partners?plan=business_system", "/api/role", "/api/bs/promos", "/api/billing/admin/alerts", "/api/me/passkeys"];
+  for (const p of paths) {
+    const r = await w.req("GET", p, undefined, w.as(tok));
+    check("wall: the affiliate token is refused by " + p, r.status === 401 || r.status === 403 || r.status === 404, r.status + " " + r.text.slice(0, 120));
+    check("wall: and nothing of a business comes back from " + p, !/Limpeza|Sunrise|Negocio/.test(r.text));
+  }
+  const put = await w.req("PUT", "/api/affiliates/partners/ap1/commission", { mode: "flat", value: 100 }, w.as(tok));
+  check("wall: the affiliate cannot change its own commission", put.status === 401 || put.status === 403, String(put.status));
+  const own = await w.req("POST", "/api/affiliates/partners/ap1/access", { phone: PHONE_B }, w.as(tok));
+  check("wall: the affiliate cannot make invites", own.status === 401 || own.status === 403, String(own.status));
+  // and the other way: no other session opens the partner area
+  check("wall: a business owner session cannot read the partner area", (await w.req("GET", "/api/affiliate-portal/me", undefined, { who: "owner1" })).status === 401);
+  check("wall: a staff session cannot read the partner area", (await w.req("GET", "/api/affiliate-portal/me", undefined, { who: "dev" })).status === 401);
+  check("wall: no session is 401", (await w.req("GET", "/api/affiliate-portal/me")).status === 401);
+  check("wall: a made up afp_ token is 401", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as("afp_" + "B".repeat(43)))).status === 401);
+  check("wall: the same token with capt_ in front is not a client session", (await w.req("GET", "/api/clients", undefined, w.as("capt_" + tok.slice(4)))).status === 401);
+
+  // ---- sign in again with the passkey ----
+  const s1 = await w.req("POST", "/api/affiliate-portal/signin-start", {});
+  check("signin: start answers the passkey options", s1.status === 200 && s1.json.options && s1.json.options.challenge, s1.text);
+  const s2 = await w.req("POST", "/api/affiliate-portal/signin-finish", { credential: JSON.stringify({ reg: "reg-a", user: w.d.one("SELECT stytch_user_id AS u FROM affiliate_people WHERE partner_id = 'ap1'").u }) });
+  check("signin: the affiliate's passkey signs in", s2.status === 200 && /^afp_/.test(s2.json.token), s2.text);
+  w.d.x("INSERT INTO login_passkeys (id, person_id, webauthn_registration_id, created_at) VALUES ('k1', 'lp9', 'reg-owner', datetime('now'))");
+  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status, stytch_user_id, username) VALUES ('lp9', 'client-1', 'client', 'Pat', '+14075550299', 'active', 'user-owner', 'owner1')");
+  const s3 = await w.req("POST", "/api/affiliate-portal/signin-finish", { credential: JSON.stringify({ reg: "reg-owner", user: "user-owner" }) });
+  check("signin: an owner's passkey never opens the partner area", s3.status === 401, s3.text);
+  const s4 = await w.req("POST", "/api/affiliate-portal/signin-finish", { credential: JSON.stringify({ reg: "reg-a", user: "user-someone-else" }) });
+  check("signin: a passkey with another Stytch user is refused", s4.status === 401);
+  const s5 = await w.req("POST", "/api/passkey-login/finish", { credential: JSON.stringify({ reg: "reg-a", user: w.d.one("SELECT stytch_user_id AS u FROM affiliate_people WHERE partner_id = 'ap1'").u }) });
+  check("signin: the affiliate's passkey never opens a business (owner sign in refuses it)", s5.status === 401 && !s5.json.token, s5.text);
+
+  // ---- sign out, expiry, access off, side change ----
+  const out = await w.req("POST", "/api/affiliate-portal/logout", {}, w.as(s2.json.token));
+  check("logout: the session ends", out.status === 200 && (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(s2.json.token))).status === 401);
+  w.d.x("UPDATE affiliate_sessions SET expires_at = '2000-01-01T00:00:00.000Z'");
+  check("expiry: an expired session is refused", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok))).status === 401);
+}
+{
+  const w = await world();
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  check("onboard helper: signed in", !!a.token, JSON.stringify(a.reg && a.reg.json));
+  const off = await w.req("POST", "/api/affiliates/partners/ap1/access-off", {}, { who: "alice" });
+  check("access off: staff turns it off", off.status === 200);
+  check("access off: the session stops at once", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token))).status === 401);
+  const uid = w.d.one("SELECT stytch_user_id AS u FROM affiliate_people WHERE partner_id = 'ap1'").u;
+  check("access off: the passkey no longer signs in", (await w.req("POST", "/api/affiliate-portal/signin-finish", { credential: JSON.stringify({ reg: "reg-a", user: uid }) })).status === 401);
+  const dash = await w.req("GET", "/api/affiliates/dashboard", undefined, { who: "dev" });
+  const ap1 = (dash.json.affiliates || []).filter((x) => x.id === "ap1")[0];
+  check("access off: the staff tab shows it turned off, with a masked number only", dash.json.access_ready === true && ap1.access.status === "disabled" && /0201$/.test(ap1.access.masked_phone) && dash.text.indexOf("4075550201") === -1, JSON.stringify(ap1 && ap1.access));
+  const b = await w.onboard("ap1", PHONE_A, "reg-b");
+  check("access back on: a new invite works and the old passkey stays revoked", !!b.token && w.d.one("SELECT revoked_at FROM affiliate_passkeys WHERE webauthn_registration_id = 'reg-a'").revoked_at !== null);
+  w.d.x("UPDATE apex_partners SET plan = 'consulting' WHERE id = 'ap1'");
+  check("side change: a partner moved to Consulting loses the partner area", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(b.token))).status === 401);
+}
+
+// ---- two affiliates side by side ----
+{
+  const w = await world();
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  const b = await w.onboard("ap2", PHONE_B, "reg-b");
+  const ma = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token));
+  const mb = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(b.token));
+  check("two affiliates: each sees only its own people", ma.text.indexOf("Bruno") === -1 && mb.text.indexOf("Carla") === -1 && mb.json.people.length === 1 && mb.json.people[0].name === "Negocio Do Bruno", mb.text);
+  w.d.x("UPDATE affiliate_sessions SET partner_id = 'ap2' WHERE person_id = (SELECT id FROM affiliate_people WHERE partner_id = 'ap1')");
+  check("two affiliates: a session row pointing at another partner is refused", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token))).status === 401);
+}
+
+// ---- before the migration ----
+{
+  const w = await world({ noMig: true });
+  const r = await w.req("POST", "/api/affiliates/partners/ap1/access", { phone: PHONE_A }, { who: "dev" });
+  check("not set up: the staff invite says not available yet", r.status === 409 && r.json.code === "not_ready", r.text);
+  const i = await w.req("GET", "/api/affiliate-portal/invite-info?t=" + "A".repeat(43));
+  check("not set up: the partner area answers not available yet", i.status === 409, i.text);
+  const me = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as("afp_" + "A".repeat(43)));
+  check("not set up: a session read answers not available yet, never a crash", me.status === 409, me.text);
+}
+{
+  const w = await world({ env: { PASSKEY_LOGIN_ENABLED: "0" } });
+  check("switch off: the partner area is dark (404) while the passkey login is off", (await w.req("POST", "/api/affiliate-portal/signin-start", {})).status === 404);
+}
+
+// ---- promo materials and Instagram ----
+{
+  const w = await world();
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  w.d.x("INSERT INTO bs_promos (id, slug, name_pt, name_en) VALUES ('pr1', 'abertura', 'Abertura', 'Opening')");
+  w.d.x("INSERT INTO bs_promo_entries (id, promo_id, lang, video_url, poster_url, post_text) VALUES ('e1', 'pr1', 'pt', '', '', 'Texto do post')");
+  const p = await w.req("GET", "/api/affiliate-portal/promos", undefined, w.as(a.token));
+  check("promos: the affiliate reads the promo list (read only)", p.status === 200 && p.json.promos.filter((x) => x.slug === "abertura")[0].entries.pt.post_text === "Texto do post", p.text);
+  check("promos: no staff name in the answer", !/updated_by|@apex/.test(p.text));
+  check("promos: the affiliate cannot change a promo", [401, 403].indexOf((await w.req("PUT", "/api/bs/promos/abertura/pt", { post_text: "x" }, w.as(a.token))).status) !== -1);
+  const ig = await w.req("GET", "/api/affiliate-portal/instagram", undefined, w.as(a.token));
+  check("instagram: without the token it is not available yet", ig.status === 200 && ig.json.ready === false);
+  w.env.INSTAGRAM_ACCESS_TOKEN = "ig-test";
+  const prev = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.indexOf("https://graph.instagram.com/me?") === 0) { return new Response(JSON.stringify({ username: "apex.test" }), { status: 200 }); }
+    if (u.indexOf("https://graph.instagram.com/me/media?") === 0) {
+      return new Response(JSON.stringify({ data: [
+        { id: "1", media_type: "IMAGE", permalink: "https://www.instagram.com/p/AAA/", media_url: "https://cdn.test/a.jpg", caption: "Nova função", timestamp: "2026-12-01T10:00:00+0000" },
+        { id: "2", media_type: "VIDEO", permalink: "javascript:alert(1)", thumbnail_url: "https://cdn.test/b.jpg" }
+      ] }), { status: 200 });
+    }
+    return prev(url, init);
+  };
+  const ig2 = await w.req("GET", "/api/affiliate-portal/instagram", undefined, w.as(a.token));
+  globalThis.fetch = prev;
+  check("instagram: with the token the newest posts come back with a repost link", ig2.json.ready === true && ig2.json.posts.length === 1 && ig2.json.posts[0].permalink === "https://www.instagram.com/p/AAA/" && ig2.json.profile_url === "https://www.instagram.com/apex.test/", ig2.text);
+  check("instagram: a post whose link is not an Instagram address is dropped", ig2.text.indexOf("javascript") === -1);
+}
+
+// ---- Apple Wallet card ----
+let ssl = true;
+try { execFileSync("openssl", ["version"], { stdio: "ignore" }); } catch (e) { ssl = false; }
+if (!ssl) {
+  check("wallet: openssl is needed for the signature test", false, "openssl not found");
+} else {
+  const dir = mkdtempSync(join(tmpdir(), "apex-wallet-test-"));
+  const sh = (args) => execFileSync("openssl", args, { cwd: dir, stdio: "pipe" });
+  sh(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=Test WWDR"]);
+  sh(["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "pass.key", "-out", "pass.csr", "-subj", "/CN=Test Pass/UID=pass.test"]);
+  sh(["x509", "-req", "-in", "pass.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "pass.pem", "-days", "2"]);
+  const env = { WALLET_PASS_CERT: readFileSync(join(dir, "pass.pem"), "utf8"), WALLET_PASS_KEY: readFileSync(join(dir, "pass.key"), "utf8"), WALLET_WWDR_CERT: readFileSync(join(dir, "ca.pem"), "utf8") };
+  const w = await world();
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  const pid = "afp-x";
+  check("wallet: no secrets means not available yet", (await w.req("POST", "/api/affiliate-portal/wallet-link", {}, w.as(a.token))).status === 409);
+  Object.assign(w.env, env);
+  w.env.ASSETS.head = async (k) => (w.env.ASSETS.m.has(k) ? { size: 1 } : null);
+  check("wallet: secrets but no card picture yet is still not available", (await w.req("POST", "/api/affiliate-portal/wallet-link", {}, w.as(a.token))).status === 409);
+  const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+  await w.env.ASSETS.put("wallet/icon.png", png);
+  await w.env.ASSETS.put("wallet/bg/ap1@3x.png", png);
+  const me = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token));
+  check("wallet: with secrets and pictures the card is ready", me.json.wallet.ready === true);
+  const l = await w.req("POST", "/api/affiliate-portal/wallet-link", {}, w.as(a.token));
+  check("wallet: a short signed link is given", l.status === 200 && /\/api\/affiliate-portal\/wallet-pass\?k=/.test(l.json.url), l.text);
+  const k = decodeURIComponent(/k=(.*)$/.exec(l.json.url)[1]);
+  const res = await w.W.default.fetch(new Request("https://apex-api.test/api/affiliate-portal/wallet-pass?k=" + encodeURIComponent(k)), w.env, { waitUntil() {} });
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  check("wallet: the pass is served as a .pkpass", res.status === 200 && res.headers.get("Content-Type") === "application/vnd.apple.pkpass" && bytes[0] === 0x50 && bytes[1] === 0x4b);
+  writeFileSync(join(dir, "card.pkpass"), bytes);
+  let listing = "";
+  try { listing = execFileSync("unzip", ["-l", "card.pkpass"], { cwd: dir }).toString(); execFileSync("unzip", ["-o", "-q", "card.pkpass", "-d", "x"], { cwd: dir }); } catch (e) { listing = "unzip failed " + e.message; }
+  check("wallet: the zip holds pass.json, icon, background, manifest and signature", ["pass.json", "icon.png", "background@3x.png", "manifest.json", "signature"].every((f) => listing.indexOf(f) !== -1), listing);
+  let verified = false, why = "";
+  try {
+    execFileSync("openssl", ["cms", "-verify", "-inform", "DER", "-in", "x/signature", "-content", "x/manifest.json", "-binary", "-CAfile", "ca.pem", "-purpose", "any", "-out", "/dev/null"], { cwd: dir, stdio: "pipe" });
+    verified = true;
+  } catch (e) { why = String(e.stderr || e.message); }
+  check("wallet: openssl verifies the detached signature over manifest.json with the signer and intermediate certificates", verified, why);
+  const manifest = JSON.parse(readFileSync(join(dir, "x/manifest.json"), "utf8"));
+  const passJson = readFileSync(join(dir, "x/pass.json"));
+  const sha1 = execFileSync("openssl", ["dgst", "-sha1", "-r", "x/pass.json"], { cwd: dir }).toString().split(" ")[0];
+  check("wallet: the manifest holds the SHA-1 of each file", manifest["pass.json"] === sha1 && manifest["icon.png"] && manifest["background@3x.png"]);
+  const pj = JSON.parse(passJson.toString());
+  check("wallet: the card carries the approved identifiers, this affiliate's link in the QR and the name only",
+    pj.passTypeIdentifier === "pass.online.resonateai.apex" && pj.teamIdentifier === "9W5WP66A7Z" && pj.barcodes[0].message === "https://apex.resonateai.online/apex-referral.html?p=abcdefghijklmn" &&
+    pj.storeCard.secondaryFields[0].value === "Carla Contadora" && !/Affiliate/.test(JSON.stringify(pj.storeCard.secondaryFields)) && pj.posterGeneric && pj.labelColor === "rgb(10,10,12)", JSON.stringify(pj).slice(0, 300));
+  const bad = await w.req("GET", "/api/affiliate-portal/wallet-pass?k=" + encodeURIComponent(k.replace(/.$/, k.slice(-1) === "0" ? "1" : "0")));
+  check("wallet: a changed link is 404", bad.status === 404);
+  const other = await w.req("GET", "/api/affiliate-portal/wallet-pass?k=" + encodeURIComponent(k.replace(/^[^.]+/, pid)));
+  check("wallet: the link cannot be pointed at another person", other.status === 404);
+  const oldK = k.split("."); oldK[1] = String(Math.floor(Date.now() / 1000) - 10);
+  check("wallet: an expired link is 404", (await w.req("GET", "/api/affiliate-portal/wallet-pass?k=" + encodeURIComponent(oldK.join(".")))).status === 404);
+  // A PKCS#1 key (BEGIN RSA PRIVATE KEY) signs too.
+  sh(["rsa", "-in", "pass.key", "-traditional", "-out", "pass1.key"]);
+  const pkcs1 = readFileSync(join(dir, "pass1.key"), "utf8");
+  if (/BEGIN RSA PRIVATE KEY/.test(pkcs1)) {
+    const z = await w.W.walletBuildPkpass([["pass.json", new TextEncoder().encode("{}")]], env.WALLET_PASS_CERT, pkcs1, env.WALLET_WWDR_CERT);
+    writeFileSync(join(dir, "p1.pkpass"), z);
+    execFileSync("unzip", ["-o", "-q", "p1.pkpass", "-d", "y"], { cwd: dir });
+    let ok1 = false;
+    try { execFileSync("openssl", ["cms", "-verify", "-inform", "DER", "-in", "y/signature", "-content", "y/manifest.json", "-binary", "-CAfile", "ca.pem", "-purpose", "any", "-out", "/dev/null"], { cwd: dir, stdio: "pipe" }); ok1 = true; } catch (e) { ok1 = false; }
+    check("wallet: a PKCS#1 RSA key signs a valid pass too", ok1);
+  }
+  check("wallet: crc32 of 'hello' is 3610a686", w.W.walletCrc32(new TextEncoder().encode("hello")).toString(16) === "3610a686");
+}
+
+// ---- the partner page ----
+{
+  const copies = ["partner.html", "www/partner.html", "ios/App/App/public/partner.html"];
+  copies.forEach((f) => check("page: " + f + " exists", existsSync(new URL(f, root))));
+  const page = readFileSync(new URL("partner.html", root), "utf8");
+  check("page: talks only to the partner area routes", !/\/api\/(clients|affiliates\/|apex-partners|passkey-login|passkey-invite)/.test(page));
+  check("page: keeps its own token, never the client or staff one", page.indexOf("apex_partner_token") !== -1 && page.indexOf('setItem("apex_client_token"') === -1);
+  check("page: no browser pop ups", !/(^|[^A-Za-z0-9_.$])(window\.)?(confirm|alert|prompt)\(/m.test(page.replace(/^\s*\/\/.*$/gm, "")));
+  check("page: names are drawn as text", page.indexOf("textContent") !== -1 && !/innerHTML\s*=\s*[^"']*\b(p|person|post)\.(name|caption)/.test(page));
+  check("page: has Share on WhatsApp, Add to Apple Wallet and promo materials", /wa\.me/.test(page) && /Apple Wallet/.test(page) && /promos/.test(page));
+  check("page: dates as MM/DD/YYYY", /slice\(5, 7\) \+ "\/" \+ .*slice\(8, 10\) \+ "\/" \+ .*slice\(0, 4\)/.test(page));
+  check("page: no long dashes and never the word cost in what people read", !/[—–]/.test(page) && !/\bcost\b|\bcusto\b/i.test(page.replace(/<script[\s\S]*?<\/script>/g, "")));
+  const blocks = page.match(/<script>([\s\S]*?)<\/script>/g) || [];
+  let parsed = true;
+  blocks.forEach((b) => { try { new Function(b.replace(/^<script>|<\/script>$/g, "")); } catch (e) { parsed = false; } });
+  check("page: its script parses", blocks.length > 0 && parsed);
+}

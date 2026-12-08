@@ -373,7 +373,7 @@
     .ap-link-box { font-size: 13px; background: var(--fill); border-radius: 14px; padding: 11px 12px; overflow-wrap: anywhere; }
     .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .ap-btn { flex: 1 1 0; min-width: 120px; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 999px; background: var(--fill); font-family: inherit; font-size: 14px; font-weight: 700; color: var(--tint); cursor: pointer; text-decoration: none; padding: 6px 16px; text-align: center; }
-    .modal-body > .ap-btn, .ap-card > .ap-btn, .ap-section > .ap-btn { flex: none; }
+    .modal-body > .ap-btn, .ap-card > .ap-btn, .ap-section > .ap-btn, .pop-col > .ap-btn { flex: none; }
     .ap-btn.danger { color: var(--red); background: rgba(196,48,43,.09); }
     .ap-btn.btn-whatsapp-send { background: #1a7f43; color: #fff; }
     .confirm-row { background: rgba(196,48,43,.07); border-radius: 16px; padding: 12px 14px; font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; gap: 10px; }
@@ -383,8 +383,8 @@
     .pop-col { display: contents; }
     .modal-sections { display: flex; flex-direction: column; gap: 12px; }
 
-    /* ── Desktop: pop ups are centred, wide and in columns (little or no scrolling) */
-    @media (min-width: 1000px) {
+    /* ── Anything wider than a phone: pop ups are centred, wide and in columns */
+    @media (min-width: 761px) {
       #modalAddAffiliate, #modalAffiliate, #modalStory { justify-content: center; align-items: center; }
       #modalAddAffiliate .modal-box, #modalStory .modal-box { max-width: 820px; }
       #modalAffiliate .modal-box { max-width: 1360px; position: relative; }
@@ -417,8 +417,19 @@
       #modalAffiliate .phone-pick { flex-wrap: wrap; }
       #modalAffiliate .phone-pick select { flex: 1 1 100%; }
     }
+    /* A narrower window (761 to 999): three equal columns, the payout in one of
+       them, so the record still fits without scrolling. */
+    @media (min-width: 761px) and (max-width: 999px) {
+      #modalAffiliate .modal-sections { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #modalAffiliate .pop-col { grid-row: 2; }
+      #modalAffiliate .pop-col + .pop-col { grid-row: 2 / span 2; }
+      #modalAffiliate .pop-pay { grid-column: 3; grid-row: 2 / span 2; }
+      #modalAffiliate .pop-del { grid-column: 1; grid-row: 3; }
+      #modalAffiliate .pop-pay .pop-col { grid-row: auto; }
+      #modalAffiliate .pop-pay > .ap-card { grid-template-columns: minmax(0, 1fr); }
+    }
     /* A laptop height window (1280x800, 1440x900): slightly tighter, so it still fits. */
-    @media (min-width: 1000px) and (max-height: 920px) {
+    @media (min-width: 761px) and (max-height: 920px) {
       #modalAffiliate { padding: 8px; }
       #modalAffiliate .modal-body { padding: 8px 12px 10px; }
       #modalAffiliate .modal-sections, #modalAffiliate .pop-col { gap: 8px; }
@@ -429,6 +440,7 @@
       #modalAffiliate .field-group input, #modalAffiliate .field-group select { min-height: 38px; padding-top: 7px; padding-bottom: 7px; }
       #modalAffiliate .btn-primary, #modalAffiliate .ap-btn { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
       #modalAffiliate .ap-comm-total { font-size: 22px; line-height: 1.2; }
+      #modalAffiliate .ap-comm-line, #modalAffiliate .money .ap-comm-line { padding: 4px 0; }
     }
 
     /* Default commission and default payout. */

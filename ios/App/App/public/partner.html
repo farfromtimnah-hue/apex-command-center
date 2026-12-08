@@ -283,13 +283,21 @@
 
     /* One person: three groups that are not boxes until the screen is wide. */
     .pop-col { display: contents; }
-    @media (min-width: 1000px) {
-      #personSheet { justify-content: center; align-items: center; }
+    @media (min-width: 761px) {
+      #personSheet { justify-content: center; align-items: center; padding: 16px; }
+      #personSheet .grab { display: none; }
+      #personSheet .sheet { height: auto; border-radius: 28px; }
       #personSheet .sheet { max-width: 1100px; max-height: 100%; padding: 8px 20px 24px; }
       #personBody { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; align-items: start; padding-top: 48px; }
       #personSheet .pop-col { display: block; min-width: 0; }
       #personSheet .ph { padding: 0 8px; }
       #personSheet .pop-col > .sh:first-child { margin-top: 0; }
+    }
+    @media (min-width: 761px) and (max-width: 999px) {
+      #personBody { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; }
+      #personSheet .pop-col:first-child { grid-row: 1 / span 2; }
+      #personSheet .pop-col:nth-child(2), #personSheet .pop-col:nth-child(3) { grid-column: 2; }
+      #personSheet .pop-col:nth-child(3) > .sh:first-child { margin-top: 22px; }
     }
 
     /* Rounded pills with the app's own icons (gm.js gmIcon). The icon is drawn

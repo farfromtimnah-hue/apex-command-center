@@ -94,8 +94,8 @@
   <link rel="stylesheet" href="doc-hero.css?v=1790541646">
   <script src="doc-hero.js?v=1790547506"></script>
   <script src="gm-labels.js?v=1796509382"></script>
-  <script src="gm-measure.js?v=1796701825"></script>
-  <script src="gm.js?v=1796721638"></script>
+  <script src="gm-measure.js?v=1796704226"></script>
+  <script src="gm.js?v=1796721671"></script>
   <script src="data/us-br-states.js?v=1791950001"></script>
   <script src="client-places.js?v=1791950001"></script>
   <script src="apex-contract.js?v=1794253764"></script>
@@ -118,6 +118,24 @@
       --radius   : 10px;
       --shadow   : 0 2px 16px rgba(26,26,29,0.08);
     }
+
+    /* The two buttons gm.js draws in its sheets and cards. portal.html defines
+       them for the owner; without these the staff record shows browser grey. */
+    .btn-gold {
+      background: var(--gold); color: #fff; border: none;
+      border-radius: 8px; padding: 11px 20px;
+      font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600;
+      cursor: pointer; transition: opacity 0.15s;
+    }
+    .btn-gold:hover { opacity: 0.88; }
+    .btn-gold:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-outline {
+      background: transparent; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 18px; font-family: 'Inter', sans-serif;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .btn-outline:hover { border-color: var(--gold); color: var(--gold); }
 
     body {
       font-family: 'Inter', sans-serif;

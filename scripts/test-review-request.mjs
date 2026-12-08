@@ -14,7 +14,7 @@ const gmSrc = readFileSync(new URL("gm.js", root), "utf8");
 const migration = readFileSync(new URL("migrations/google_review_link.sql", root), "utf8");
 
 const FNS = ["gmReviewLinkParse", "gmReviewMessage", "gmReviewLinkColumnReady", "gmReviewLinkRead", "gmReviewLast", "gmReviewJobFor", "gmReviewPayload",
-  "handleGetGmJobReviewRequest", "handlePostGmJobReviewRequest", "gmDocSendEmail", "gmOwnedRow", "gmInvSellerGuardJob", "gmSellerLeadGuard", "sellerCanActOnLead", "sessionSellerName",
+  "handleGetGmJobReviewRequest", "handlePostGmJobReviewRequest", "gmDocSendEmail", "gmOwnedRow", "gmInvSellerGuardJob", "gmSellerLeadGuard", "gmSellerRunsLead", "sellerCanActOnLead", "sessionSellerName",
   "gmStr", "gmNum", "gmRunUpdate", "gmDocHexColor", "gmDocParseLicenses", "gmDocParsePaymentMethods", "gmDocParseLateFeePct", "gmDocParseSchedulePresets", "gmDocScheduleStepsError",
   "gmDocSettingsOwnerOnly", "handlePutGmDocSettings", "gmTermsColumnsReady", "gmTermsDefaultsRead", "gmTermsText", "gmEstApplyDefaultTerms", "clientRequestAllowed", "sellerRequestAllowed",
   // Job 40: the settings save also reads the license-not-required columns.
@@ -35,7 +35,7 @@ function world(opts) {
   d.raw.exec("CREATE TABLE gm_doc_settings_history (id TEXT PRIMARY KEY, client_id TEXT, field TEXT, old_value TEXT, new_value TEXT, actor TEXT, created_at TEXT DEFAULT (datetime('now')))");
   d.raw.exec("CREATE TABLE gm_config (client_id TEXT PRIMARY KEY, target_margin REAL)");
   d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT, cliente TEXT, telefone TEXT, vendedor TEXT, vendedor_secundario TEXT)");
-  d.raw.exec("CREATE TABLE gm_jobs (id TEXT PRIMARY KEY, client_id TEXT, obra TEXT, lead_id TEXT)");
+  d.raw.exec("CREATE TABLE gm_jobs (id TEXT PRIMARY KEY, client_id TEXT, obra TEXT, lead_id TEXT, run_by TEXT)");
   if (opts.migrated !== false) {
     migration.replace(/^\s*--[^\n]*$/gm, "").split(";").forEach((stmt) => { if (stmt.trim()) { d.raw.exec(stmt); } });
   }

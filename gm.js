@@ -17169,10 +17169,11 @@ function gmEstOptionSummaryHtml(o, est) {
   h += gmSheetSection(gmT("Interno (não impresso)", "Internal (never printed)"),
     (unknown.length ? '<p class="gm-warn" style="margin:0;padding:8px 12px;">⚠ ' + gmT("Linhas avulsas sem custo (contam como $0.00 na margem): ", "Custom lines without a cost (counted as $0.00 in the margin): ") + escHtml(unknown.join(", ")) + '</p>' : "") +
     gmSheetRowHtml("tag", gmT("Custo", "Cost"), gmMoney(c.total_cents) + ' <span class="muted">(' + gmT("mat. ", "mat. ") + gmMoney(c.material_cents) + ' · ' + gmT("m.o. ", "labor ") + gmMoney(c.labor_cents) + ' · ' + gmT("outros ", "other ") + gmMoney(c.other_cents) + ')</span>') +
-    gmSheetRowHtml("users", gmT("Comissão", "Commission"), i.commission_cents === null || i.commission_cents === undefined ? "" : gmMoney(i.commission_cents)) +
+    // Absent (not zero) for a salesperson running someone else's sale.
+    (i.margin_cents === undefined ? "" : gmSheetRowHtml("users", gmT("Comissão", "Commission"), i.commission_cents === null || i.commission_cents === undefined ? "" : gmMoney(i.commission_cents)) +
     gmSheetRowHtml("compass", gmT("Margem", "Margin"),
       (i.below_min_margin ? '<span class="gm-warn">⚠ ' : '<span>') + gmMoney(i.margin_cents) + (i.margin_pct !== null && i.margin_pct !== undefined ? " · " + fmtNum(i.margin_pct, "percent") : "") + '</span>',
-      null, null, i.below_min_margin ? gmT("abaixo da margem mínima de ", "below the minimum margin of ") + fmtNum(est.min_margin_pct, "percent") : "") +
+      null, null, i.below_min_margin ? gmT("abaixo da margem mínima de ", "below the minimum margin of ") + fmtNum(est.min_margin_pct, "percent") : "")) +
     ((i.overrides || []).length ? gmSheetRowHtml("tag", gmT("Preços alterados", "Rate overrides"), (i.overrides || []).map(function(ov) {
       return escHtml(ov.item_name) + ": " + gmMoney(ov.preset_rate_cents) + " → " + gmMoney(ov.rate_cents) + (ov.reason ? " (" + escHtml(ov.reason) + ")" : "");
     }).join("<br>")) : ""),

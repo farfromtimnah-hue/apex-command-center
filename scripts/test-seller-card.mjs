@@ -54,6 +54,14 @@ function sha(v) { return createHash("sha256").update(v).digest("hex"); }
 {
   const w = await world(true);
   const me = await sessionFor(w, "João Silva");
+  // The page opens My card with role.seller_name: a real salesperson's is their own.
+  const role = await w.req("GET", "/api/role", undefined, me);
+  check("a real seller's role carries their own salesperson name", role.status === 200 && role.json.seller_name === "João Silva", role.text);
+  // In a staff preview it is the previewed salesperson, never the staff name.
+  const line = /window\.PORTAL_SELLER_NAME = (isSellerSession \?[^;]+);/.exec(readFileSync("portal.html", "utf8"))[1];
+  const pick = new Function("isSellerSession", "PREVIEW_AS", "PREVIEW_SELLER", "role", "return " + line);
+  check("a staff preview uses the previewed salesperson", pick(true, "c1", "Ana Costa", { display_name: "Nicole" }) === "Ana Costa");
+  check("a real seller keeps their own name", pick(true, null, null, role.json) === "João Silva" && pick(true, null, "Ana Costa", role.json) === "João Silva");
   const none = await w.req("GET", path("João Silva"), undefined, me);
   check("a seller sees no card until one is made", none.status === 200 && none.json.available === true && none.json.card_link === null, none.text);
   const made = await w.req("POST", path("João Silva"), {}, me);

@@ -60950,12 +60950,11 @@ function billEmailIsGmailForwardConfirmation(subject) {
 // X-Forwarded-For header contains one of her addresses, OR the From address
 // IS one of them. Anything else is rejected before it ever reaches Claude.
 function billEmailIsAllowed(fromAddress, forwardedForHeader) {
-    var from = String(fromAddress || "").toLowerCase();
-    var xff  = String(forwardedForHeader || "").toLowerCase();
-    for (var i = 0; i < BILL_ALLOWED_SENDERS.length; i++) {
-        var addr = BILL_ALLOWED_SENDERS[i];
-        if (from.indexOf(addr) !== -1) { return true; }
-        if (xff.indexOf(addr) !== -1) { return true; }
+    // Security pass 2026-12-08: a whole address must EQUAL one of hers. "Contains" also
+    // accepted her address with another domain glued on, or a longer address ending in hers.
+    var found = (String(fromAddress || "") + " " + String(forwardedForHeader || "")).toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+/g) || [];
+    for (var i = 0; i < found.length; i++) {
+        if (BILL_ALLOWED_SENDERS.indexOf(found[i].replace(/\.+$/, "")) !== -1) { return true; }
     }
     return false;
 }

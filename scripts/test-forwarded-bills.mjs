@@ -100,6 +100,11 @@ const T = (ch) => ch.repeat(48);
   ok(w.F.billEmailIsAllowed("someone-else@gmail.com", "for alicecorsino12@gmail.com") === true, "accepted with X-Forwarded-For alicecorsino12@gmail.com");
   ok(w.F.billEmailIsAllowed("alicecorsinoprata@gmail.com", "") === true, "accepted when the From address itself is Alice's");
   ok(w.F.billEmailIsAllowed("stranger@example.com", "") === false, "rejected for a stranger with no forwarding header");
+  // Security pass 2026-12-08: the address must BE one of hers, not merely contain it.
+  ok(w.F.billEmailIsAllowed("alicecorsinoprata@gmail.com.evil.example", "") === false, "ATTACK a look-alike sender (her address with another domain glued on) is rejected");
+  ok(w.F.billEmailIsAllowed("notalicecorsinoprata@gmail.com", "") === false, "ATTACK a longer address ending in hers is rejected");
+  ok(w.F.billEmailIsAllowed("stranger@example.com", "for xalicecorsino12@gmail.com.evil.example") === false, "ATTACK a look-alike in the forwarding header is rejected");
+  ok(w.F.billEmailIsAllowed("Alice Prata <AliceCorsinoPrata@gmail.com>", "") === true, "her address inside a display name, any letter case, is accepted");
   ok(w.F.billEmailIsGmailForwardConfirmation("Confirmação de encaminhamento") === true, "Gmail's PT forwarding confirmation is recognized");
   ok(w.F.billEmailIsGmailForwardConfirmation("Forwarding Confirmation") === true, "Gmail's EN forwarding confirmation is recognized");
   ok(w.F.billEmailIsGmailForwardConfirmation("Your water bill is ready") === false, "a real bill subject is not mistaken for the confirmation");

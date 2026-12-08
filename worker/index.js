@@ -27035,6 +27035,13 @@ async function handlePutGmConfig(id, request, env) {
         // A name taken off the salesperson list loses its card link.
         var keptSellers = typeof body.vendedores === "undefined" ? null : listOfStrings(body.vendedores);
         if (keptSellers) { await gmSellerCardRevokeUnlisted(env, id, keptSellers); }
+        // And stops running any project handed to them.
+        if (keptSellers) {
+            try {
+                await env.DB.prepare("UPDATE gm_jobs SET run_by = NULL WHERE client_id = ? AND run_by IS NOT NULL AND TRIM(run_by) NOT IN (SELECT value FROM json_each(?))")
+                    .bind(id, JSON.stringify(keptSellers)).run();
+            } catch (eRun) { console.log("run_by clear failed: " + (eRun && eRun.message)); }
+        }
         if (newServicos && newServicos.length) {
             var svcActor = actorName(user);
             await env.DB.batch(newServicos.map(function(nm, si) {
@@ -28282,6 +28289,14 @@ async function handlePutGmLead(id, leadId, request, env) {
         var putActor = actor;
         rules.otherLog.forEach(function(o) { leadBatch.push(gmOtherLogStmt(env, id, leadId, o, putActor)); });
         await env.DB.batch(leadBatch);
+        // Reassigning the lead ends an earlier handover of its project.
+        var reassigned = ["vendedor", "vendedor_secundario"].some(function(k) {
+            return f[k] !== undefined && String(f[k] || "") !== String(existing[k] || "");
+        });
+        if (reassigned) {
+            try { await env.DB.prepare("UPDATE gm_jobs SET run_by = NULL WHERE client_id = ? AND lead_id = ?").bind(id, leadId).run(); }
+            catch (eRun) { console.log("run_by clear failed: " + (eRun && eRun.message)); }
+        }
         // A value typed on a lead with a signed contract did not change it:
         // the event must not say it did.
         if (f.valor !== undefined) {
@@ -32183,9 +32198,16 @@ async function handleDeleteGmLeadFile(id, leadId, fileId, request, env) {
         if (sellerBlock) { return sellerBlock; }
 
         var row = await env.DB.prepare(
-            "SELECT r2_key FROM gm_lead_files WHERE id = ? AND lead_id = ? AND client_id = ?"
+            "SELECT r2_key, uploaded_by FROM gm_lead_files WHERE id = ? AND lead_id = ? AND client_id = ?"
         ).bind(fileId, leadId, id).first();
         if (!row) { return jsonErr("File not found", 404); }
+
+        // A salesperson who only runs the project removes only their own uploads.
+        var delSeller = sessionSellerName(user);
+        if (delSeller && !(user.display_name && row.uploaded_by === user.display_name)) {
+            var delLead = await env.DB.prepare("SELECT vendedor, vendedor_secundario FROM gm_leads WHERE id = ? AND client_id = ?").bind(leadId, id).first();
+            if (!sellerCanActOnLead(delLead, delSeller)) { return jsonErr("Forbidden", 403); }
+        }
 
         if (!/^lead-files\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+\.[a-z0-9]+$/.test(row.r2_key)) {
             return jsonErr("File not found", 404);

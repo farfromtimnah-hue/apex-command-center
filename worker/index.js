@@ -38177,7 +38177,76 @@ async function handleGetAffiliateEvents(request, env, id) {
     return jsonOk({ events: events, businesses: businesses, commission_ready: ready });
 }
 
+// ---------------------------------------------------------------------------
+// Route: GET /api/affiliates/dashboard -- staff only (ACCESS_SWITCH_ROLES).
+// The Business System Affiliates tab: how many affiliates, how many businesses
+// each one brought, and how many of those are still active (retention).
+//
+// Counted from clients.referred_by_partner_id at read time, never stored (the
+// same rule as the partner list). Only Business System clients count.
+//   waitlist  = a lead (status 'lead') that is not archived
+//   enrolled  = every business that became a client (status is not 'lead'),
+//               to date, whatever happened to it later
+//   active    = enrolled AND status 'active' AND not archived AND access on
+//               (no client_access_off row)
+// ---------------------------------------------------------------------------
+async function affiliateCountsByPartner(env) {
+    var base = "SELECT referred_by_partner_id AS pid, " +
+        "SUM(CASE WHEN status = 'lead' AND COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS waitlist, " +
+        "SUM(CASE WHEN status != 'lead' THEN 1 ELSE 0 END) AS enrolled, " +
+        "SUM(CASE WHEN status = 'active' AND COALESCE(archived, 0) = 0 %OFF% THEN 1 ELSE 0 END) AS active " +
+        "FROM clients WHERE plan = 'business_system' AND referred_by_partner_id IS NOT NULL GROUP BY referred_by_partner_id";
+    var rows;
+    try {
+        rows = (await env.DB.prepare(base.replace("%OFF%", "AND id NOT IN (SELECT client_id FROM client_access_off)")).all()).results || [];
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        rows = (await env.DB.prepare(base.replace("%OFF%", "")).all()).results || [];
+    }
+    var out = {};
+    rows.forEach(function(r) { out[r.pid] = { waitlist: r.waitlist || 0, enrolled: r.enrolled || 0, active: r.active || 0 }; });
+    return out;
+}
+// Who has a partner area login, keyed by partner id. ready false = the
+// affiliate_login migration is not applied yet.
+async function affiliateAccessByPartner(env) {
+    try {
+        var rows = (await env.DB.prepare("SELECT partner_id, status, phone_e164, last_login_at FROM affiliate_people").all()).results || [];
+        var out = {};
+        rows.forEach(function(r) {
+            out[r.partner_id] = { status: r.status, masked_phone: passkeyMaskPhone(r.phone_e164), last_login_at: r.last_login_at || null };
+        });
+        return { ready: true, byPartner: out };
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return { ready: false, byPartner: {} };
+    }
+}
+async function handleGetAffiliateDashboard(request, env) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    var partners = (await env.DB.prepare(
+        "SELECT id, name, tipo, contato, status, proxima_acao, referral_slug, created_at FROM apex_partners " +
+        "WHERE plan = 'business_system' ORDER BY name COLLATE NOCASE LIMIT 2000"
+    ).all()).results || [];
+    var counts = await affiliateCountsByPartner(env);
+    var access = await affiliateAccessByPartner(env);
+    var totals = { affiliates: partners.length, waitlist: 0, enrolled: 0, active: 0 };
+    var out = partners.map(function(p) {
+        var c = counts[p.id] || { waitlist: 0, enrolled: 0, active: 0 };
+        totals.waitlist += c.waitlist; totals.enrolled += c.enrolled; totals.active += c.active;
+        return {
+            id: p.id, name: p.name, tipo: p.tipo || null, contato: p.contato || null, status: p.status,
+            proxima_acao: p.proxima_acao || null, referral_slug: p.referral_slug || null, created_at: p.created_at || null,
+            waitlist: c.waitlist, enrolled: c.enrolled, active: c.active,
+            access: access.byPartner[p.id] || null
+        };
+    });
+    return jsonOk({ affiliates: out, totals: totals, statuses: APEX_PARTNER_STATUSES, access_ready: access.ready });
+}
+
 async function affiliateRoute(request, env, path, method) {
+    if (path === "/api/affiliates/dashboard" && method === "GET") { return handleGetAffiliateDashboard(request, env); }
     if (path === "/api/affiliates/partners" && method === "GET") { return handleGetAffiliatePartners(request, env); }
     if (path === "/api/affiliates/defaults" && method === "PUT") { return handlePutAffiliateDefaults(request, env); }
     var c = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/commission$/);

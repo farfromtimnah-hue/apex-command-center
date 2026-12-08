@@ -904,6 +904,8 @@
   
     /* Business System side: no consulting packages. nav.js puts apex-side-bs on the body. */
     body.apex-side-bs .cons-only { display: none !important; }
+    /* Business System affiliates have their own tab (affiliates.html), not one inside the CRM. */
+    body.apex-side-bs #subtabClientsParceiros { display: none !important; }
   .sms-consent-note { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; line-height: 1.4; color: var(--muted); margin: 6px 0 0; }
   .sms-consent-note svg { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 1px; }
 </style>
@@ -1258,7 +1260,7 @@
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
   <script src="access-switch.js?v=1796685259"></script>
-  <script src="nav.js?v=1796676824"></script>
+  <script src="nav.js?v=1796691302"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -1415,6 +1417,12 @@
       if (params.get("tab") !== "parceiros") { return; }
 
       var partnerId = params.get("partner") || "";
+      // Business System affiliates have their own tab (affiliates.html), not a
+      // tab inside the CRM (Nicole, 2026-12-07).
+      if (onBusinessSide()) {
+        window.location.replace("affiliates.html" + (partnerId ? "?partner=" + encodeURIComponent(partnerId) : ""));
+        return;
+      }
       var result = switchClientsTab("parceiros");
       if (!partnerId) { return; }
 
@@ -1789,6 +1797,8 @@
     }
 
     function switchClientsTab(tab) {
+      // Business System affiliates live in their own tab, not in the CRM.
+      if (tab === "parceiros" && onBusinessSide()) { window.location.href = "affiliates.html"; return; }
       currentClientsTab = tab;
       var btnLeads        = document.getElementById("subtabClientsLeads");
       var btnActive       = document.getElementById("subtabClientsActive");

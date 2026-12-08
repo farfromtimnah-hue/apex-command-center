@@ -163,6 +163,10 @@
     { key: "clients",   href: "clients.html",   icon: "users",
       labelPt: "Clientes",                     labelEn: "Clients",
       tipPt: "Clientes",                       tipEn: "Clients" },
+    // Business System affiliates: their own tab, not part of the CRM (Nicole, 2026-12-07).
+    { key: "affiliates", href: "affiliates.html", icon: "user-plus",
+      labelPt: "Afiliados",                    labelEn: "Affiliates",
+      tipPt: "Afiliados",                      tipEn: "Affiliates" },
     { key: "bsfinancials", href: "bs-financials.html", icon: "finance",
       labelPt: "Financeiro",                   labelEn: "Financials",
       tipPt: "Financeiro",                     tipEn: "Financials" },
@@ -1059,7 +1063,7 @@ function navSvg(type) {
   // phone never offers a page the desktop does not.
   function getMobileNavConfig(navRole, opts) {
     if (opts && opts.side === "business_system") {
-      var bsBiz = [MTAB_VENDAS];
+      var bsBiz = [MTAB_VENDAS, mobileTabDef("affiliates", "affiliates.html", "user-plus", "Afiliados", "Affiliates")];
       if (opts.learn) { bsBiz = [learnEntry()].concat(bsBiz); }
       return {
         spots: [

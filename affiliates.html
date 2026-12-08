@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
+       native-bridge.js?v=1788495974, so it is installed before anything that can throw.
+
+       WHY: the log showed "⚡️ JS Eval error A JavaScript exception occurred"
+       with no detail, and every downstream symptom (no WIRE-INIT, no WIRE-POLL,
+       no replay block, hasListeners=false forever) is consistent with a script
+       dying early. Capacitor only prints that generic string, so the actual
+       message, file, line and stack have to be captured here.
+
+       Buffers into a cookie as well as the console, because the native log is
+       only reachable once the Capacitor plugin exists -- which is exactly what
+       may not have happened yet when the error fires. native-bridge.js?v=1788495974 replays
+       this buffer into the native log once the plugin appears. -->
+  <script>
+  (function () {
+    var P = String(window.location.protocol || "").toLowerCase();
+    if (P !== "capacitor:" && P !== "ionic:" && P !== "file:") { return; }
+
+    function stash(kind, detail) {
+      var line = "[" + kind + "] " + detail;
+      try { if (window.console && console.log) { console.log("[APEXERR] " + line); } } catch (e) {}
+      // Same cookie the trace buffer uses, so one replay surfaces both.
+      try {
+        var name = "apextrace=";
+        var parts = String(document.cookie || "").split(";");
+        var buf = "";
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i];
+          while (p.charAt(0) === " ") { p = p.substring(1); }
+          if (p.indexOf(name) === 0) { buf = decodeURIComponent(p.substring(name.length)); break; }
+        }
+        buf = buf + (buf ? "\n" : "") + "ERR " + line;
+        if (buf.length > 7000) { buf = buf.slice(buf.length - 7000); }
+        document.cookie = "apextrace=" + encodeURIComponent(buf) + "; max-age=86400; path=/";
+      } catch (e) {}
+      // And straight to native if the plugin is already up.
+      try {
+        var C = window.Capacitor;
+        if (C && C.Plugins && C.Plugins.ApexLockCover && C.Plugins.ApexLockCover.trace) {
+          C.Plugins.ApexLockCover.trace({ message: "JSERROR " + line });
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener("error", function (ev) {
+      // Resource load failures (img/script 404) surface here with no ev.error;
+      // they are worth seeing too, since a failed script tag would explain a
+      // missing function just as well as a thrown exception.
+      if (ev && ev.target && ev.target !== window && ev.target.tagName) {
+        stash("RESOURCE", ev.target.tagName + " failed to load: " +
+          (ev.target.src || ev.target.href || "?"));
+        return;
+      }
+      var e = ev && ev.error;
+      stash("ERROR",
+        (ev && ev.message ? ev.message : "?") +
+        " @ " + (ev && ev.filename ? ev.filename : "?") +
+        ":" + (ev && ev.lineno !== undefined ? ev.lineno : "?") +
+        ":" + (ev && ev.colno !== undefined ? ev.colno : "?") +
+        " | stack=" + (e && e.stack ? String(e.stack).slice(0, 400) : "none"));
+    }, true);
+
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      stash("REJECTION",
+        (r && r.message ? r.message : String(r)) +
+        " | stack=" + (r && r.stack ? String(r.stack).slice(0, 400) : "none"));
+    });
+
+    window.__apexErrHookInstalled = true;
+  })();
+  </script>
+  <script src="native-bridge.js?v=1796522131"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a1a1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
+  <link rel="stylesheet" href="mobile.css">
+  <script src="pwa.js" defer></script>
+  <title data-title-pt="Apex · Afiliados" data-title-en="Apex · Affiliates">Apex · Afiliados</title>
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --surface:  #f9f7f4;
+      --header:   #1a1a1d;
+      --gold:     #C9A43A;
+      --gold-dim: rgba(201,164,58,0.14);
+      --brown:    #7a5c2e;
+      --text:     #1a1a1d;
+      --muted:    #6b6660;
+      --border:   #e8e2d9;
+      --card:     #ffffff;
+      --radius:   10px;
+      --shadow:   0 2px 16px rgba(26,26,29,0.08);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--surface);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Bilingual ───────────────────────────────────────────────────────── */
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+    #appHeader {
+      background: var(--header);
+      height: 64px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      gap: 16px;
+    }
+    .header-right { display: flex; align-items: center; gap: 14px; }
+    .user-pill { display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.7); font-size: 13px; }
+    .role-badge {
+      background: var(--gold-dim); border: 1px solid rgba(201,164,58,0.4); color: var(--gold);
+      font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;
+      padding: 2px 8px; border-radius: 10px;
+    }
+    .btn-header {
+      background: transparent; border: 1.5px solid rgba(255,255,255,0.18);
+      color: rgba(255,255,255,0.75); font-family: 'Inter', sans-serif; font-size: 12px;
+      font-weight: 500; padding: 5px 13px; border-radius: 20px; cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .btn-header:hover { border-color: rgba(255,255,255,0.45); color: #fff; }
+    .lang-btn {
+      background: transparent; border: 1.5px solid var(--gold); color: var(--gold);
+      font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+      padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s;
+    }
+    .lang-btn:hover { background: var(--gold-dim); }
+
+    /* ── Loading screen ──────────────────────────────────────────────────── */
+    #loadingScreen {
+      flex: 1; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px; color: var(--muted); font-size: 14px;
+    }
+    #loadingScreen[hidden] { display: none !important; }
+    .spinner {
+      width: 32px; height: 32px; border: 3px solid var(--border);
+      border-top-color: var(--gold); border-radius: 50%; animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── App main ────────────────────────────────────────────────────────── */
+    #appMain {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .page-wrap { padding: 28px 32px; display: flex; flex-direction: column; gap: 22px; max-width: 1100px; }
+    .page-title { font-size: 22px; font-weight: 700; }
+    .section-title { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+    .section-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .content-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+    .card-pad { padding: 18px 20px; }
+    table.bs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.bs-table th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    table.bs-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    table.bs-table tr:last-child td { border-bottom: none; }
+    table.bs-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    table.bs-table th.num { text-align: right; }
+    table.bs-table tr.total td { font-weight: 700; background: var(--surface); }
+    table.bs-table a { color: inherit; text-decoration: none; font-weight: 600; }
+    table.bs-table a:hover { color: var(--brown); }
+    .muted { color: var(--muted); }
+    .empty-state { padding: 28px 20px; text-align: center; color: var(--muted); font-size: 14px; }
+    .error-msg { padding: 14px 20px; color: #b44040; font-size: 13px; }
+    .ok-msg { color: #3f7d4e; font-size: 13px; }
+    .btn-gold { background: var(--gold); color: #fff; border: none; border-radius: 8px; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 600; padding: 10px 18px; cursor: pointer; min-height: 40px; }
+    .btn-gold:disabled { opacity: 0.55; cursor: default; }
+    .btn-line { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 8px; font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 600; padding: 7px 12px; cursor: pointer; min-height: 34px; }
+    .btn-line:hover { border-color: var(--gold); color: var(--brown); }
+    .btn-line.danger:hover { border-color: #b44040; color: #b44040; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .form-grid input, .form-grid select, .form-grid textarea { font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px; width: 100%; }
+    .form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus { outline: none; border-color: var(--gold); }
+    .form-wide { grid-column: 1 / -1; }
+    .kind-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 20px 8px; }
+    .kind-head h3 { font-size: 14px; font-weight: 700; }
+    .entry-row { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+    .entry-main { flex: 1; min-width: 180px; }
+    .entry-desc { font-size: 14px; font-weight: 600; }
+    .entry-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .entry-amt { font-size: 14px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .entry-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .confirm-row { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .fig { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .fig-label { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+    .fig-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .fig-value.neg { color: #b44040; }
+    .fig-value.pos { color: #3f7d4e; }
+    .fig-sub { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+    @media (max-width: 720px) {
+      .page-wrap { padding: 16px; }
+      .table-scroll { overflow-x: auto; }
+      table.bs-table { min-width: 620px; }
+    }
+    .aff-name { font-weight: 600; }
+    .aff-sub { font-size: 12px; margin-top: 2px; }
+    .aff-detail-row td { background: var(--surface); }
+    .aff-detail { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px 10px; }
+    .aff-h { font-size: 13px; font-weight: 700; margin-top: 8px; }
+    .aff-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .aff-link { font-size: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; word-break: break-all; }
+    .aff-comm { display: flex; flex-direction: column; gap: 8px; }
+    .aff-msg { min-height: 18px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="lang-pt">
+
+  <header id="appHeader">
+    <div class="header-right">
+      <div class="user-pill">
+        <span id="headerEmail"></span>
+        <span class="role-badge" id="headerRole"></span>
+      </div>
+      <button class="lang-btn" data-help="admin-menu-language-learn#menu#2" onclick="apexNavToggleLang()">
+        <span class="show-pt">EN</span>
+        <span class="show-en">PT</span>
+      </button>
+      <button class="btn-header" onclick="handleSignOut()">
+        <span class="show-pt">Sair</span>
+        <span class="show-en">Sign out</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="pageWrapper">
+    <div id="navSidebar"></div>
+    <div id="contentArea">
+      <div id="loadingScreen">
+        <div class="spinner"></div>
+        <span class="show-pt">Carregando...</span>
+        <span class="show-en">Loading...</span>
+      </div>
+      
+      <main id="appMain" hidden>
+        <div class="page-wrap">
+          <h1 class="page-title">
+            <span class="show-pt">Afiliados</span>
+            <span class="show-en">Affiliates</span>
+          </h1>
+          <p class="section-note">
+            <span class="show-pt">Afiliados do Business System. Trazidos: todo neg&oacute;cio que virou cliente pelo link do afiliado, at&eacute; hoje. Ativos: desses, os que est&atilde;o ativos, n&atilde;o arquivados e com o acesso ligado. Lista de espera: pessoas que entraram pelo link e ainda n&atilde;o s&atilde;o clientes.</span>
+            <span class="show-en">Business System affiliates. Brought: every business that became a client through the affiliate's link, to date. Active: of those, the ones that are active, not archived and with access on. Waitlist: people who came through the link and are not clients yet.</span>
+          </p>
+
+          <section>
+            <div id="tilesBox" class="fig-grid"></div>
+          </section>
+
+          <section>
+            <div class="section-title"><span class="show-pt">Adicionar afiliado</span><span class="show-en">Add an affiliate</span></div>
+            <div class="content-card" style="margin-top:10px;">
+              <div class="card-pad">
+                <div class="form-grid">
+                  <label><span><span class="show-pt">Nome</span><span class="show-en">Name</span></span>
+                    <input type="text" id="nName" maxlength="200" autocomplete="off"></label>
+                  <label><span><span class="show-pt">Contato (opcional)</span><span class="show-en">Contact (optional)</span></span>
+                    <input type="text" id="nContact" maxlength="200" autocomplete="off"></label>
+                  <label><span><span class="show-pt">Tipo (opcional)</span><span class="show-en">Type (optional)</span></span>
+                    <input type="text" id="nType" maxlength="100" autocomplete="off"></label>
+                  <label><span><span class="show-pt">Situa&ccedil;&atilde;o</span><span class="show-en">Status</span></span>
+                    <select id="nStatus"></select></label>
+                </div>
+                <div style="display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap;">
+                  <button type="button" class="btn-gold" id="nSave" onclick="addAffiliate()"><span class="show-pt">Adicionar</span><span class="show-en">Add</span></button>
+                  <span id="nMsg" class="ok-msg" aria-live="polite"></span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <div class="section-title"><span class="show-pt">Afiliados</span><span class="show-en">Affiliates</span></div>
+            <div class="content-card" style="margin-top:10px;">
+              <div id="listBox" class="table-scroll"><div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div></div>
+            </div>
+          </section>
+
+          <section>
+            <div class="section-title"><span class="show-pt">Comiss&atilde;o padr&atilde;o</span><span class="show-en">Default commission</span></div>
+            <div class="content-card" style="margin-top:10px;"><div class="card-pad" id="defaultsBox"></div></div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
+    integrity="sha384-5y/1XyjXGriVPCsfTI3ap84Bg9Db2y/GiQjR3nbrVJE03bworx9G08uSJEMme/mI"
+    crossorigin="anonymous"></script>
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
+    integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
+    crossorigin="anonymous"></script>
+  <script src="nav.js?v=1796691302"></script>
+  <script src="help-config.js"></script>
+  <script src="help-core.js"></script>
+  <script src="help-widget.js"></script>
+
+  <script>
+    var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+
+    var FIREBASE_CONFIG = {
+      apiKey:            "AIzaSyB_OFg5ouKAu61vObNsHJaGQO0TikaIhy8",
+      authDomain:        "apex-command-center-4b038.firebaseapp.com",
+      projectId:         "apex-command-center-4b038",
+      storageBucket:     "apex-command-center-4b038.firebasestorage.app",
+      messagingSenderId: "894743550437",
+      appId:             "1:894743550437:web:45041f841f7e8196db770c"
+    };
+
+    var auth        = null;
+    var currentUser = null;
+
+    function handleSignOut() {
+      if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      auth.signOut().then(function () {
+        sessionStorage.removeItem("apex_role");
+        sessionStorage.removeItem("apex_email");
+        sessionStorage.removeItem("apex_display_name");
+        sessionStorage.removeItem("apex_avatar_url");
+        window.location.href = "index.html";
+      });
+    }
+
+    function getToken() {
+      if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
+      return currentUser.getIdToken();
+    }
+
+    function apiFetch(path, opts) {
+      path = window.apexSidePath ? window.apexSidePath(path, opts) : path;
+      return getToken().then(function (token) {
+        var method = (opts && opts.method) || "GET";
+        var headers = { "Authorization": "Bearer " + token };
+        var fetchOpts = { method: method, headers: headers };
+        if (opts && opts.body) {
+          headers["Content-Type"] = "application/json";
+          fetchOpts.body = JSON.stringify(opts.body);
+        }
+        return fetch(WORKER_URL + path, fetchOpts);
+      });
+    }
+
+        function isEn() {
+      return window.apexIsEn ? window.apexIsEn() : document.body.classList.contains("lang-en");
+    }
+    function t(pt, en) { return isEn() ? en : pt; }
+
+function escHtml(str) {
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function populateHeaderUser(email, displayName, avatarUrl) {
+      var emailEl = document.getElementById("headerEmail");
+      if (!emailEl) { return; }
+      var firstName;
+      if (displayName && displayName.trim()) {
+        var dn = displayName.trim();
+        firstName = dn.indexOf(" ") > -1 ? dn.split(" ")[0] : dn;
+      } else {
+        var atIdx = email ? email.indexOf("@") : -1;
+        firstName = atIdx > -1 ? email.slice(0, atIdx) : (email || "");
+      }
+      var label = firstName || email;
+      var imgHtml = "";
+      if (avatarUrl) {
+        var src = WORKER_URL + "/api/users/" + encodeURIComponent(email) + "/avatar-image";
+        imgHtml = "<img src=\"" + src + "\" alt=\"\" style=\"width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;\">";
+      } else {
+        var initial = (label.charAt(0) || "?").toUpperCase();
+        imgHtml = "<span style=\"display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(201,164,58,0.25);color:#c9a43a;font-size:13px;font-weight:700;vertical-align:middle;margin-right:6px;\">" + escHtml(initial) + "</span>";
+      }
+      emailEl.innerHTML = imgHtml + "<span style=\"vertical-align:middle;\">" + escHtml(firstName) + "</span>";
+    }
+
+    /* ── Money, dates, labels ─────────────────────────────────────────────── */
+
+    /* ── Affiliates tab (Business System) ─────────────────────────────────
+       Everything is drawn with createElement and textContent, so nothing a
+       person typed can become markup. No browser pop ups: confirmations are
+       in-page rows. */
+    var REF_BASE = "https://apex.resonateai.online/apex-referral.html?p=";
+    var state = { data: null, comm: null, open: null, confirmDelete: null, msgs: {} };
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) { n.className = cls; }
+      if (text !== undefined && text !== null) { n.textContent = text; }
+      return n;
+    }
+    function api(path, method, body) {
+      return apiFetch(path, { method: method || "GET", body: body }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (d) {
+          if (!res.ok || (d && d.error)) {
+            var e = new Error(t((d && d.error_pt) || (d && d.error) || "Algo deu errado.", (d && d.error_en) || (d && d.error) || "Something went wrong."));
+            e.status = res.status; e.data = d;
+            throw e;
+          }
+          return d;
+        });
+      });
+    }
+    function fmtMoney(cents) {
+      var neg = cents < 0, abs = Math.abs(cents);
+      var d = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      var r = abs % 100;
+      return (neg ? "-$" : "$") + d + "." + (r < 10 ? "0" : "") + r;
+    }
+    function fmtDate(iso) {
+      if (!iso || String(iso).length < 10) { return ""; }
+      iso = String(iso);
+      return iso.slice(5, 7) + "/" + iso.slice(8, 10) + "/" + iso.slice(0, 4);
+    }
+    function retention(a) {
+      return a.enrolled > 0 ? Math.round(a.active * 100 / a.enrolled) + "%" : t("Sem dados", "No data yet");
+    }
+    function statusLabel(s) {
+      if (s === "Ativo") { return t("Ativo", "Active"); }
+      if (s === "Inativo") { return t("Inativo", "Inactive"); }
+      return t("Prospectando", "Prospecting");
+    }
+    function fillStatusSelect(sel, value) {
+      sel.textContent = "";
+      var list = (state.data && state.data.statuses) || ["Prospectando", "Ativo", "Inativo"];
+      list.forEach(function (s) {
+        var o = el("option", "", statusLabel(s)); o.value = s; sel.appendChild(o);
+      });
+      sel.value = value || "Prospectando";
+    }
+    function copyText(text, msgEl) {
+      function done(ok) { if (msgEl) { msgEl.textContent = ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar.", "It could not be copied."); } }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      } else { done(false); }
+    }
+
+    /* ── Tiles ─────────────────────────────────────────────────────────── */
+    function figHtml(box, label, value, sub) {
+      var f = el("div", "fig");
+      f.appendChild(el("div", "fig-label", label));
+      f.appendChild(el("div", "fig-value", value));
+      if (sub) { f.appendChild(el("div", "fig-sub", sub)); }
+      box.appendChild(f);
+    }
+    function renderTiles() {
+      var box = document.getElementById("tilesBox");
+      if (!box || !state.data) { return; }
+      var tt = state.data.totals;
+      box.textContent = "";
+      figHtml(box, t("Afiliados", "Affiliates"), String(tt.affiliates));
+      figHtml(box, t("Negócios trazidos", "Businesses brought"), String(tt.enrolled), t("Até hoje", "To date"));
+      figHtml(box, t("Ainda ativos", "Still active"), String(tt.active), t("Retenção: ", "Retention: ") + retention(tt));
+      figHtml(box, t("Lista de espera", "Waitlist"), String(tt.waitlist));
+    }
+
+    /* ── The list ──────────────────────────────────────────────────────── */
+    function th(row, text, num) { var c = el("th", num ? "num" : "", text); row.appendChild(c); }
+    function td(row, text, num) { var c = el("td", num ? "num" : "", text); row.appendChild(c); return c; }
+    function renderList() {
+      var box = document.getElementById("listBox");
+      if (!box || !state.data) { return; }
+      box.textContent = "";
+      var list = state.data.affiliates || [];
+      if (!list.length) {
+        box.appendChild(el("div", "empty-state", t("Nenhum afiliado ainda. Adicione o primeiro acima.", "No affiliates yet. Add the first one above.")));
+        return;
+      }
+      var table = el("table", "bs-table");
+      var head = el("tr");
+      th(head, t("Afiliado", "Affiliate")); th(head, t("Situação", "Status"));
+      th(head, t("Lista de espera", "Waitlist"), true); th(head, t("Trazidos", "Brought"), true);
+      th(head, t("Ativos", "Active"), true); th(head, t("Retenção", "Retention"), true);
+      th(head, accessHeader()); th(head, "");
+      var thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
+      var tbody = el("tbody");
+      list.forEach(function (a) {
+        var tr = el("tr");
+        var nameCell = td(tr, "");
+        nameCell.appendChild(el("div", "aff-name", a.name || ""));
+        if (a.tipo) { nameCell.appendChild(el("div", "muted aff-sub", a.tipo)); }
+        td(tr, statusLabel(a.status));
+        td(tr, String(a.waitlist), true); td(tr, String(a.enrolled), true);
+        td(tr, String(a.active), true); td(tr, retention(a), true);
+        td(tr, accessText(a));
+        var act = td(tr, "");
+        var b = el("button", "btn-line", state.open === a.id ? t("Fechar", "Close") : t("Detalhes", "Details"));
+        b.type = "button";
+        b.onclick = function () { state.open = state.open === a.id ? null : a.id; state.confirmDelete = null; renderList(); };
+        act.appendChild(b);
+        tbody.appendChild(tr);
+        if (state.open === a.id) {
+          var dr = el("tr", "aff-detail-row");
+          var dc = el("td"); dc.colSpan = 8;
+          dc.appendChild(detailPanel(a));
+          dr.appendChild(dc);
+          tbody.appendChild(dr);
+        }
+      });
+      table.appendChild(tbody);
+      box.appendChild(table);
+    }
+
+    /* Partner area access column (filled in by the partner login build). */
+    function accessHeader() { return t("Área do parceiro", "Partner area"); }
+    function accessText(a) {
+      if (!state.data.access_ready) { return t("Ainda não disponível", "Not available yet"); }
+      if (!a.access) { return t("Sem acesso", "No access"); }
+      if (a.access.status === "active") { return t("Ativo", "Active"); }
+      if (a.access.status === "disabled") { return t("Desligado", "Turned off"); }
+      return t("Convidado", "Invited");
+    }
+
+    function detailPanel(a) {
+      var wrap = el("div", "aff-detail");
+      var msg = el("div", "ok-msg aff-msg", state.msgs[a.id] || "");
+      msg.setAttribute("aria-live", "polite");
+
+      // The link
+      wrap.appendChild(el("div", "aff-h", t("Link do afiliado", "Affiliate link")));
+      if (a.referral_slug) {
+        var link = REF_BASE + a.referral_slug;
+        var lr = el("div", "aff-row");
+        lr.appendChild(el("code", "aff-link", link));
+        var cb = el("button", "btn-line", t("Copiar link", "Copy link")); cb.type = "button";
+        cb.onclick = function () { copyText(link, msg); };
+        lr.appendChild(cb);
+        wrap.appendChild(lr);
+      } else {
+        wrap.appendChild(el("div", "muted", t("O link aparece depois de abrir a lista de parceiros uma vez.", "The link appears after the partner list is opened once.")));
+      }
+
+      // Edit
+      wrap.appendChild(el("div", "aff-h", t("Dados", "Details")));
+      var grid = el("div", "form-grid");
+      function field(labelPt, labelEn, input) {
+        var l = el("label"); l.appendChild(el("span", "", t(labelPt, labelEn))); l.appendChild(input); grid.appendChild(l); return input;
+      }
+      var iName = field("Nome", "Name", el("input")); iName.type = "text"; iName.maxLength = 200; iName.value = a.name || "";
+      var iContact = field("Contato", "Contact", el("input")); iContact.type = "text"; iContact.maxLength = 200; iContact.value = a.contato || "";
+      var iType = field("Tipo", "Type", el("input")); iType.type = "text"; iType.maxLength = 100; iType.value = a.tipo || "";
+      var iStatus = field("Situação", "Status", el("select")); fillStatusSelect(iStatus, a.status);
+      var iNext = field("Próxima ação", "Next action", el("input")); iNext.type = "text"; iNext.maxLength = 500; iNext.value = a.proxima_acao || "";
+      wrap.appendChild(grid);
+      var row = el("div", "aff-row");
+      var save = el("button", "btn-gold", t("Salvar", "Save")); save.type = "button";
+      save.onclick = function () {
+        var name = iName.value.trim();
+        if (!name) { msg.textContent = t("O nome é obrigatório.", "The name is required."); return; }
+        save.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+        api("/api/apex-partners/" + encodeURIComponent(a.id), "PUT", {
+          name: name, contato: iContact.value.trim() || null, tipo: iType.value.trim() || null,
+          status: iStatus.value, proxima_acao: iNext.value.trim() || null
+        }).then(function () {
+          state.msgs[a.id] = t("Salvo.", "Saved.");
+          return load();
+        }).catch(function (e) { save.disabled = false; msg.textContent = e.message; });
+      };
+      row.appendChild(save);
+      wrap.appendChild(row);
+
+      // Partner area access (partner login build)
+      if (typeof accessPanel === "function") { wrap.appendChild(accessPanel(a, msg)); }
+
+      // Commission
+      var commBox = el("div", "aff-comm");
+      wrap.appendChild(commBox);
+      var terms = commissionFor(a.id);
+      if (terms) { commissionDraw(commBox, "partner", terms); }
+
+      // Remove, with an in-page confirmation
+      wrap.appendChild(el("div", "aff-h", t("Remover", "Remove")));
+      if (state.confirmDelete === a.id) {
+        var cr = el("div", "confirm-row");
+        cr.appendChild(el("span", "", t("Remover este afiliado? Os negócios que ele trouxe continuam, mas perdem o vínculo com ele. Isto não pode ser desfeito.",
+          "Remove this affiliate? The businesses it brought stay, but lose their link to it. This cannot be undone.")));
+        var yes = el("button", "btn-line danger", t("Sim, remover", "Yes, remove")); yes.type = "button";
+        yes.onclick = function () {
+          yes.disabled = true;
+          api("/api/apex-partners/" + encodeURIComponent(a.id), "DELETE").then(function () {
+            state.open = null; state.confirmDelete = null; return load();
+          }).catch(function (e) { yes.disabled = false; msg.textContent = e.message; });
+        };
+        var no = el("button", "btn-line", t("Cancelar", "Cancel")); no.type = "button";
+        no.onclick = function () { state.confirmDelete = null; renderList(); };
+        cr.appendChild(yes); cr.appendChild(no);
+        wrap.appendChild(cr);
+      } else {
+        var del = el("button", "btn-line danger", t("Remover afiliado", "Remove affiliate")); del.type = "button";
+        del.onclick = function () { state.confirmDelete = a.id; renderList(); };
+        wrap.appendChild(del);
+      }
+      wrap.appendChild(msg);
+      state.msgs[a.id] = "";
+      return wrap;
+    }
+
+    /* ── Commission (moved here from the Clients page partner tab; S9) ─────
+       Apex does the math: the person types 20 for 20 percent or 49.00 for
+       dollars and the Worker gets basis points or cents. */
+    function commissionFor(id) {
+      if (!state.comm || state.comm.commission_ready !== true) { return null; }
+      for (var i = 0; i < state.comm.partners.length; i++) {
+        var p = state.comm.partners[i];
+        if (p.id === id) { return { id: p.id, mode: p.commission_mode, value: p.commission_value, months: p.commission_months, total_cents: p.total_cents, by_month: p.by_month || [] }; }
+      }
+      return null;
+    }
+    function amountText(mode, value) {
+      if (typeof value !== "number") { return ""; }
+      var whole = Math.floor(value / 100), frac = value % 100;
+      var f = String(frac); if (f.length < 2) { f = "0" + f; }
+      if (mode === "flat") { return whole + "." + f; }
+      if (frac === 0) { return String(whole); }
+      return whole + "." + (frac % 10 === 0 ? f.charAt(0) : f);
+    }
+    function amountParse(mode, text) {
+      var s = String(text || "").trim().replace(",", ".");
+      var rx = mode === "percent" ? /^\d{1,3}(\.\d{1,2})?$/ : /^\d{1,5}(\.\d{1,2})?$/;
+      if (!rx.test(s)) { return null; }
+      var v = Math.round(parseFloat(s) * 100);
+      if (mode === "percent" && v > 10000) { return null; }
+      if (mode === "flat" && v > 1000000) { return null; }
+      return v;
+    }
+    function commissionDraw(box, kind, data) {
+      function notSet() { return t("Não definido", "Not set"); }
+      box.textContent = "";
+      box.appendChild(el("div", "aff-h", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
+      if (kind === "defaults") {
+        box.appendChild(el("div", "muted aff-sub", t("A comissão própria do afiliado vale mais que esta.", "An affiliate's own commission wins over this one.")));
+        if (data.enabled === false) { box.appendChild(el("div", "muted aff-sub", t("O registro está desligado. Nada é registrado ainda.", "Recording is off. Nothing is recorded yet."))); }
+      }
+      var grid = el("div", "form-grid");
+      var typeLabel = el("label");
+      typeLabel.appendChild(el("span", "", t("Tipo de comissão", "Commission type")));
+      var sel = el("select");
+      [["", notSet()], ["percent", t("Porcentagem de cada pagamento", "Percent of each payment")], ["flat", t("Valor fixo por pagamento", "Fixed amount per payment")]].forEach(function (o) {
+        var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op);
+      });
+      sel.value = data.mode || "";
+      typeLabel.appendChild(sel); grid.appendChild(typeLabel);
+      var amtLabel = el("label");
+      var amtHead = el("span", "", "");
+      var amt = el("input"); amt.type = "text"; amt.setAttribute("inputmode", "decimal"); amt.autocomplete = "off";
+      amt.value = amountText(data.mode, data.value);
+      amtLabel.appendChild(amtHead); amtLabel.appendChild(amt); grid.appendChild(amtLabel);
+      var monLabel = el("label");
+      monLabel.appendChild(el("span", "", t("Número de pagamentos, vazio significa todos", "Number of payments, empty means all")));
+      var mon = el("input"); mon.type = "text"; mon.setAttribute("inputmode", "numeric"); mon.autocomplete = "off";
+      mon.placeholder = t("Todos", "All");
+      mon.value = typeof data.months === "number" ? String(data.months) : "";
+      monLabel.appendChild(mon); grid.appendChild(monLabel);
+      box.appendChild(grid);
+      function sync() {
+        var on = sel.value === "percent" || sel.value === "flat";
+        amtLabel.hidden = !on; monLabel.hidden = !on;
+        amtHead.textContent = sel.value === "percent" ? t("Valor (%)", "Amount (%)") : t("Valor ($)", "Amount ($)");
+      }
+      sel.addEventListener("change", function () { amt.value = ""; sync(); });
+      sync();
+      var msg = el("span", "ok-msg", "");
+      msg.setAttribute("aria-live", "polite");
+      var row = el("div", "aff-row");
+      var save = el("button", "btn-gold", t("Salvar comissão", "Save commission")); save.type = "button";
+      save.onclick = function () {
+        var body = { mode: null };
+        if (sel.value === "percent" || sel.value === "flat") {
+          var v = amountParse(sel.value, amt.value);
+          var mtxt = mon.value.trim(), m = null;
+          if (mtxt) { m = /^\d{1,3}$/.test(mtxt) ? Number(mtxt) : -1; }
+          if (v === null || (m !== null && (m < 1 || m > 120))) { msg.textContent = t("Confira o valor.", "Check the amount."); return; }
+          body = { mode: sel.value, value: v, months: m };
+        }
+        var path = kind === "defaults" ? "/api/affiliates/defaults" : "/api/affiliates/partners/" + encodeURIComponent(data.id) + "/commission";
+        save.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+        api(path, "PUT", body).then(function () {
+          save.disabled = false; msg.textContent = t("Salvo.", "Saved.");
+          return loadCommission();
+        }).catch(function () { save.disabled = false; msg.textContent = t("Não foi possível salvar.", "It could not be saved."); });
+      };
+      row.appendChild(save); row.appendChild(msg);
+      box.appendChild(row);
+      if (kind === "partner") {
+        box.appendChild(el("div", "aff-h", t("Comissão até agora", "Commission so far")));
+        box.appendChild(el("div", "fig-value", typeof data.total_cents === "number" ? fmtMoney(data.total_cents) : notSet()));
+        (data.by_month || []).forEach(function (m) { box.appendChild(el("div", "aff-sub", m.month + ": " + fmtMoney(m.cents))); });
+      }
+    }
+    function renderDefaults() {
+      var box = document.getElementById("defaultsBox");
+      if (!box) { return; }
+      if (!state.comm || state.comm.commission_ready !== true) {
+        box.textContent = "";
+        box.appendChild(el("div", "muted", t("Ainda não disponível.", "Not available yet.")));
+        return;
+      }
+      var d = state.comm.defaults || {};
+      commissionDraw(box, "defaults", { mode: d.mode, value: d.value, months: d.months, enabled: state.comm.enabled });
+    }
+
+    /* ── Add ───────────────────────────────────────────────────────────── */
+    function addAffiliate() {
+      var msg = document.getElementById("nMsg");
+      var name = document.getElementById("nName").value.trim();
+      if (!name) { msg.textContent = t("O nome é obrigatório.", "The name is required."); return; }
+      var btn = document.getElementById("nSave");
+      btn.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+      api("/api/apex-partners", "POST", {
+        plan: "business_system", name: name,
+        contato: document.getElementById("nContact").value.trim() || null,
+        tipo: document.getElementById("nType").value.trim() || null,
+        status: document.getElementById("nStatus").value
+      }).then(function (d) {
+        btn.disabled = false;
+        ["nName", "nContact", "nType"].forEach(function (id) { document.getElementById(id).value = ""; });
+        msg.textContent = t("Adicionado.", "Added.");
+        if (d && d.partner && d.partner.id) { state.open = d.partner.id; }
+        return load();
+      }).catch(function (e) { btn.disabled = false; msg.textContent = e.message; });
+    }
+
+    /* ── Loading ───────────────────────────────────────────────────────── */
+    function renderAll() {
+      renderTiles(); renderList(); renderDefaults();
+      fillStatusSelect(document.getElementById("nStatus"), document.getElementById("nStatus").value || "Prospectando");
+    }
+    function loadCommission() {
+      return api("/api/affiliates/partners?limit=1").then(function (d) { state.comm = d; renderList(); renderDefaults(); })
+        .catch(function () { state.comm = null; renderDefaults(); });
+    }
+    function load() {
+      return api("/api/affiliates/dashboard").then(function (d) {
+        state.data = d;
+        renderAll();
+      }).catch(function (e) {
+        var box = document.getElementById("listBox");
+        if (box) { box.textContent = ""; box.appendChild(el("div", "error-msg", e.message)); }
+      });
+    }
+    function pageReady() {
+      var m = /[?&]partner=([^&#]+)/.exec(window.location.search || "");
+      if (m) { state.open = decodeURIComponent(m[1]); }
+      document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); } });
+      load().then(loadCommission);
+    }
+
+    function setupPage(role) {
+      var roleEl  = document.getElementById("headerRole");
+      var email = sessionStorage.getItem("apex_email") || (currentUser ? currentUser.email : "");
+      var displayName = sessionStorage.getItem("apex_display_name") || null;
+      var avatarUrl = sessionStorage.getItem("apex_avatar_url") || null;
+      populateHeaderUser(email, displayName, avatarUrl);
+      if (roleEl)  { roleEl.textContent  = role; }
+
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden       = false;
+
+      window.initNav && window.initNav();
+      pageReady();
+    }
+
+    function fetchAndApplyRole() {
+      return getToken().then(function(token) {
+        return fetch(WORKER_URL + "/api/role", {
+          headers: { "Authorization": "Bearer " + token },
+          cache: "no-store"
+        });
+      }).then(function(res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      }).then(function(data) {
+        sessionStorage.setItem("apex_role",         data.role);
+        sessionStorage.setItem("apex_email",        data.email);
+        sessionStorage.setItem("apex_display_name", data.display_name || "");
+        sessionStorage.setItem("apex_avatar_url",   data.avatar_url   || "");
+        if (window.apexApplyRoleLanguage) { window.apexApplyRoleLanguage(data); }
+        var roleEl = document.getElementById("headerRole");
+        if (roleEl) { roleEl.textContent = data.role; }
+        populateHeaderUser(data.email, data.display_name || null, data.avatar_url || null);
+        return data;
+      });
+    }
+
+    function init() {
+      firebase.initializeApp(FIREBASE_CONFIG);
+      auth = firebase.auth();
+      auth.onAuthStateChanged(function (user) {
+        if (!user) {
+          var hadCachedRole = sessionStorage.getItem("apex_role");
+          if (hadCachedRole) {
+            // WAIT, THEN EITHER BOOT OR BAIL -- never neither.
+            //
+            // Firebase reports a momentary null user during a token refresh
+            // and then restores the session. The old code only handled the bad
+            // outcome: if the user came back within the second it did NOTHING,
+            // and because this branch returns, setupPage() had already been
+            // skipped. The page sat on "Carregando..." with no navigation,
+            // forever, and a refresh replayed the same race -- only retyping
+            // the URL and logging in again cleared it.
+            //
+            // Seen live 2026-08-30, on every page at once, right after a
+            // worker deploy forced exactly that token refresh.
+            setTimeout(function () {
+              if (!auth.currentUser) { window.location.href = "index.html"; return; }
+              // Session came back. Boot the page the callback skipped.
+              currentUser = auth.currentUser;
+              try { setupPage(hadCachedRole); } catch (e) {}
+              if (typeof fetchAndApplyRole === "function") {
+                fetchAndApplyRole().catch(function () {});
+              }
+            }, 1000);
+            return;
+          }
+          window.location.href = "index.html";
+          return;
+        }
+        currentUser = user;
+        var cached = sessionStorage.getItem("apex_role");
+        if (cached) {
+          setupPage(cached);
+        }
+
+        fetchAndApplyRole().then(function(data) {
+          if (!cached) {
+            setupPage(data.role);
+          }
+        }).catch(function () {
+          if (!cached) { window.location.href = "index.html"; }
+        });
+      });
+
+      window.addEventListener("pageshow", function(evt) {
+        if (evt.persisted && currentUser) {
+          fetchAndApplyRole().catch(function() {});
+        }
+      });
+    }
+
+    window.onload = function () { init(); };
+  </script>
+  <!-- Mobile nav containers: static HTML on purpose. A previous runtime-
+       injected fixed-position nav broke the desktop flex layout, so these
+       must exist in the markup from page load. nav.js only fills them in;
+       mobile.css alone controls their visibility and positioning. -->
+  <div id="mobile-tab-bar"></div>
+  <div id="mobile-more-menu"></div>
+</body>
+</html>

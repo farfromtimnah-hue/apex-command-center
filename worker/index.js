@@ -5656,6 +5656,20 @@ async function handleGetClient(id, request, env) {
 
         if (!client) { return jsonErr("Client not found", 404); }
         if (await clientHasMoved(env, id) && isAdminRole(user)) { client.consulting_moved = true; }
+        // Security pass 2026-12-08: this route had no check of its own (only the central gate),
+        // and a business's logins received Apex's internal sales notes about that business.
+        // A business session gets its own record only, without those; and only the owner and
+        // the partner get the owner's contact list and what the business pays.
+        if (!isAdminRole(user)) {
+            if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+            var CLIENT_RECORD_STAFF_ONLY_KEYS = ["lead_stage", "stage_changed_at", "stage_changed_by", "stage_change_source", "next_step", "next_step_set_by", "next_step_set_at",
+                "source_type", "source_detail", "referred_by_partner_id", "referred_by_partner_name", "lead_temperature", "plan_changed_by",
+                "daily_log_enabled_set_by", "goals_enabled_set_by", "consolidated"];
+            var CLIENT_RECORD_OWNER_ONLY_KEYS = ["contacts", "payment_method", "monthly_amount_cents", "split_mode"];
+            CLIENT_RECORD_STAFF_ONLY_KEYS.forEach(function(k) { delete client[k]; });
+            var lr = user.login_role || "client";
+            if (lr !== "client" && lr !== "partner") { CLIENT_RECORD_OWNER_ONLY_KEYS.forEach(function(k) { delete client[k]; }); }
+        }
         return jsonOk({ client: client });
     } catch (e) {
         return jsonErr("Error fetching client: " + e.message, 500);
@@ -8026,6 +8040,12 @@ async function handleGetClientTasks(id, request, env) {
 
         var url = new URL(request.url);
         var typeFilter = url.searchParams.get("type");
+        // Security pass 2026-12-08: a business session gets its own business's CLIENT tasks
+        // only. The consultant's own list (type consultant) is Apex staff's.
+        if (!isAdminRole(user)) {
+            if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+            typeFilter = "client";
+        }
 
         var stmt;
         if (typeFilter) {

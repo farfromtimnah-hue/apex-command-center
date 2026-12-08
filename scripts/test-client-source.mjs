@@ -107,6 +107,9 @@ const ROLES = {
 };
 let asUser = ROLES.alice;
 globalThis.authenticate = async () => asUser;
+// handleGetClient now also checks the caller itself (security pass 2026-12-08); the same two rules as the Worker's.
+globalThis.isAdminRole = (u) => !!u && (u.role === "alice" || u.role === "rafa" || u.role === "developer");
+globalThis.requireClientAccess = (u, id) => !!u && (globalThis.isAdminRole(u) || (u.role === "client" && !!u.client_id && u.client_id === id));
 
 // ── The vocabulary ────────────────────────────────────────────────────────
 t("source types are a constrained set, not free text",

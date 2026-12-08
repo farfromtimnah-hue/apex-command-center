@@ -21073,6 +21073,15 @@ function passkeyPeopleActor(user, requestedClientId) {
     if (user.login_role === "partner") { return { kind: "partner", clientId: user.client_id }; }
     return null;
 }
+// Security pass 2026-12-07: who may READ a person's sign in history and lost device review.
+// The same line passkeyMayManage draws for changes: a partner sees staff and salespeople (and
+// their own), never the owner or another partner. The owner and Apex staff see everyone.
+function passkeyMayView(actor, user, person) {
+    if (!actor || !person) { return false; }
+    if (actor.kind === "admin" || actor.kind === "owner") { return true; }
+    if (person.role !== "client" && person.role !== "partner") { return true; }
+    return !!(user && user.username && person.username && user.username === person.username);
+}
 // Only the owner and the admin roles may create, re-invite, disable or enable
 // a partner, and only an admin may touch the owner's own login from here
 // (the owner may re-invite themself).
@@ -22088,6 +22097,7 @@ async function handleGetGmPersonLossReview(personId, request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         var got = await passkeyLoadPersonFor(env, user, personId, request);
         if (got.error) { return got.error; }
+        if (!passkeyMayView(got.actor, user, got.person)) { return passkeyForbidden(); }
         var row = await env.DB.prepare(
             "SELECT * FROM login_loss_reviews WHERE person_id = ? ORDER BY created_at DESC LIMIT 1"
         ).bind(personId).first();
@@ -22158,6 +22168,7 @@ async function handleGetGmActivity(request, env) {
         if (!personId) { return jsonErr2("Informe a pessoa.", "Specify the person.", 400); }
         var got = await passkeyLoadPersonFor(env, user, personId, request);
         if (got.error) { return got.error; }
+        if (!passkeyMayView(got.actor, user, got.person)) { return passkeyForbidden(); }
         var sql = "SELECT kind, at, country, device_label, detail FROM login_activity WHERE person_id = ?";
         var args = [personId];
         if (since) { sql += " AND at > ?"; args.push(since); }

@@ -84,6 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
+  <script src="view-switch.js?v=1796710000"></script>
   <script src="account-access.js?v=1796698292"></script>
   <script src="app-subscribe.js?v=1796800000"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
@@ -2433,6 +2434,7 @@
     }
 
     function portalSignOutLocked() {
+      if (window.apexViewSignOut && !PREVIEW_AS) { window.apexViewSignOut("business"); }
       portalForget();
       var done = function() { window.location.href = "index.html"; };
       if (auth) { auth.signOut().then(done).catch(done); } else { done(); }
@@ -2462,6 +2464,7 @@
 
     function handleSignOut() {
       if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      if (window.apexViewSignOut && !PREVIEW_AS) { window.apexViewSignOut("business"); }
       var done = function() { goToLogin(); };
       if (clientToken) {
         apiFetch("/api/auth/client-logout", { method: "POST" }).then(done).catch(done);
@@ -8610,6 +8613,7 @@
           window.PORTAL_SELLER_COSTS = me.seller_costs || null;
           helpRequestTemplate = me.help_request_template || null;
           document.getElementById("headerClientName").textContent = clientName;
+          if (window.apexViewSwitch && clientToken && !PREVIEW_AS) { window.apexViewSwitch("business", clientToken); }
           PREVIEW_MANAGE = !!(PREVIEW_AS && !PREVIEW_SELLER && me.staff_manage === true);
           if (PREVIEW_AS) {
             document.getElementById("previewClientLabel").textContent = clientName;

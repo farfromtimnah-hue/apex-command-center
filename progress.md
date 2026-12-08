@@ -4619,3 +4619,6 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
 
 ## 2026-12-07 signup-ready (branch signup-ready, not merged, not deployed)
 Phone index drops every non digit, promo code box, sandbox preview switch, consent before pay, old login hidden for Business System, app subscribe screens with StoreKit plugin. Report: ~/code-reports/apex-signup-ready-REPORT.md
+
+## 2026-12-07: two views on one passkey (branch two-views, NOT deployed)
+A number that already signs in to a business can be invited as an affiliate (and an affiliate can become a client) with the same passkey and Stytch user; header view switcher (view-switch.js) on portal.html and partner.html. No schema change. Worker block "TWO VIEWS, ONE PASSKEY"; test scripts/test-two-views.mjs. Not click tested on a real device.

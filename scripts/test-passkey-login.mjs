@@ -18,7 +18,7 @@ const FNS = [
   "handleGetPasskeyStatus", "handlePostPasskeyLoginStart", "handlePostPasskeyLoginFinish", "passkeyCreateInvite",
   "passkeyLoadInvite", "passkeyInviteUsable", "passkeyInviteMessage", "passkeyInviteMessageFor",
   "handleGetPasskeyInviteInfo", "passkeyMaybeAlert", "passkeySmsMonthlyCap", "sendCounterMonthlyCap", "sendCounterRead", "sendCounterIncrement", "sendCounterMonthKey", "sendCounterMaybeAlert", "sendCounterMonthlyBlocked", "easternDateStr", "adultConfirmRecord", "handlePostPasskeyInviteSendCode",
-  "handlePostPasskeyInviteVerifyCode", "passkeyEnsureLogin", "handlePostPasskeyInviteRegister",
+  "handlePostPasskeyInviteVerifyCode", "passkeyEnsureLogin", "twoViewsUsePasskeyMsg", "twoViewsNoMatch", "twoViewsBusinessUsesPasskey", "twoViewsProve", "twoViewsMirror", "twoViewsCloseDevices", "affiliateMissingTable", "handlePostPasskeyInviteRegister",
   "passkeyPeopleActor", "passkeyMayManage", "passkeyPublicPerson", "passkeyInviterName", "passkeyInviteResponse",
   "passkeyForbidden", "handleGetGmPeople", "handlePostGmPeople", "passkeyLoadPersonFor", "handlePostGmPersonInvite",
   "handlePostGmPersonStatus", "handleGmOwnerInvite", "passkeyIsRoutePath", "passkeyRoute",

@@ -20,6 +20,7 @@
        the home uses the app pages (dark header, photo hero with glass tiles,
        white cards below). -->
   <script src="native-bridge.js?v=1796522131"></script>
+  <script src="view-switch.js?v=1796710000"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -321,6 +322,12 @@
         <p><span class="show-pt">Seu aparelho vai pedir Face ID, digital ou a senha do aparelho. É assim que você vai entrar daqui para frente, sem senha.</span><span class="show-en">Your device will ask for Face ID, fingerprint or the device passcode. That is how you will sign in from now on, with no password.</span></p>
         <button class="btn btn-gold ic ic-key" type="button" id="passkeyBtn" onclick="pCreatePasskey()"><span class="show-pt">Criar sua passkey</span><span class="show-en">Create your passkey</span></button>
       </div>
+      <div id="stepUse" hidden>
+        <p><span class="show-pt">Você já entra no Apex com uma passkey. Use a mesma: a área do parceiro é adicionada a ela.</span><span class="show-en">You already sign in to Apex with a passkey. Use the same one: the partner area is added to it.</span></p>
+        <div class="adult-card"><p><span class="show-pt">Confirmo que tenho 18 anos ou mais.</span><span class="show-en">I confirm that I am 18 or older.</span> <a href="terms.html" target="_blank" rel="noopener"><span class="show-pt">Termos</span><span class="show-en">Terms</span></a></p></div>
+        <button class="btn btn-gold ic ic-key" type="button" id="useBtn" onclick="pUsePasskey()"><span class="show-pt">Confirmar com minha passkey</span><span class="show-en">Confirm with my passkey</span></button>
+        <button class="link-btn" type="button" onclick="pShow('viewUnder18')"><span class="show-pt">Tenho menos de 18 anos</span><span class="show-en">I am under 18</span></button>
+      </div>
       <div class="status" id="inviteStatus" role="status" aria-live="polite"></div>
     </div>
     </div>
@@ -544,7 +551,7 @@
       }, 1000);
     }
     function pStep(id) {
-      ["stepSend", "stepCode", "stepAdult", "stepPasskey"].forEach(function (s) { document.getElementById(s).hidden = (s !== id); });
+      ["stepSend", "stepCode", "stepAdult", "stepPasskey", "stepUse"].forEach(function (s) { document.getElementById(s).hidden = (s !== id); });
     }
     function pSendCode() {
       if (pCooldownLeft > 0 || pSending) { return; }
@@ -617,6 +624,32 @@
       });
     }
 
+    // This number already has a passkey: confirming with it accepts the invite.
+    function pUsePasskey() {
+      var b = document.getElementById("useBtn");
+      if (b.disabled) { return; }
+      b.disabled = true;
+      pStatus("inviteStatus", "Siga as instruções do seu aparelho…", "Follow your device's prompt…");
+      pCall("POST", "signin-start", {}).then(function (r) {
+        if (!r.ok || !r.data.options) { throw r; }
+        var o = r.data.options;
+        if (!o.rpId && r.data.rp_id) { o.rpId = r.data.rp_id; }
+        return apexPasskeyGetAssertion(o);
+      }).then(function (cred) {
+        return pCall("POST", "register", { t: pInviteToken, existing: true, adult_confirmed: true, credential: JSON.stringify(cred) });
+      }).then(function (r) {
+        b.disabled = false;
+        if (!r.ok || !r.data.token) { pErr("inviteStatus", r); return; }
+        pSaveToken(r.data.token);
+        try { window.history.replaceState(null, "", "partner.html"); } catch (e) { /* old browser */ }
+        pLoadHome();
+      }).catch(function (e) {
+        b.disabled = false;
+        if (e && e.data) { pErr("inviteStatus", e); return; }
+        pStatus("inviteStatus", "Não foi possível confirmar. Abra o link no celular em que você já entra no Apex e toque de novo.", "Could not confirm. Open the link on the phone where you already sign in to Apex and tap again.", true);
+      });
+    }
+
     /* ── Sign in ─────────────────────────────────────────────────────── */
     function pShowSignin() { pShow("viewSignin"); }
     function pSignin() {
@@ -644,6 +677,7 @@
     }
     function pSessionEnded() {
       pToken = ""; pMe = null; pHideSheet();
+      apexViewSwitchRemove();
       try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* nothing saved */ }
       pStatus("signinStatus", "", "");
       pShow("viewSignin");
@@ -651,6 +685,7 @@
     function pSaveToken(tok) { pToken = tok; try { localStorage.setItem(TOKEN_KEY, tok); } catch (e) { /* session only */ } }
     function pSignOut() {
       if (PREVIEW_AS) { return; }
+      apexViewSignOut("partner");
       pCall("POST", "logout", {}, true).catch(function () {}).then(pSessionEnded);
     }
 
@@ -669,6 +704,7 @@
         }
         pRenderHome();
         pShow("viewHome");
+        if (!PREVIEW_AS) { apexViewSwitch("partner", pToken); }
         pLoadInstagram();
         pLoadPromos();
         pLoadProof();
@@ -1066,6 +1102,7 @@
             (wa ? "Vamos enviar um código pelo WhatsApp para " : "Vamos enviar um código por SMS para ") + info.masked_phone,
             (wa ? "We will send a code on WhatsApp to " : "We will text a code to ") + info.masked_phone);
           pShow("viewInvite");
+          if (info.use_passkey) { pStep("stepUse"); return; }
           pStep(info.code_sent ? "stepCode" : "stepSend");
           pCooldown(info.resend_in || 0);
         })

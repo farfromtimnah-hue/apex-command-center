@@ -79,8 +79,8 @@ async function world(opts) {
   check("invite: a consulting partner is not an affiliate (404)", (await w.req("POST", "/api/affiliates/partners/ap3/access", { phone: PHONE_A }, { who: "dev" })).status === 404);
   check("invite: a bad number is refused", (await w.req("POST", path, { phone: "12" }, { who: "dev" })).status === 400);
   w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status) VALUES ('lp1', 'client-1', 'client', 'Pat Owner', ?, 'active')", PHONE_B);
-  const used = await w.req("POST", path, { phone: PHONE_B }, { who: "dev" });
-  check("invite: a number that already signs in to a business is refused, with a reason", used.status === 409 && used.json.code === "phone_in_use" && /another mobile/.test(used.json.error_en), used.text);
+  const used = await w.req("POST", "/api/affiliates/partners/ap2/access", { phone: PHONE_B }, { who: "dev" });
+  check("invite: a number that already signs in to a business can be invited", used.status === 200 && /invite_url/.test(used.text), used.text);
   const ok = await w.req("POST", path, { phone: "(407) 555-0201" }, { who: "rafa" });
   const j = ok.json || {};
   check("invite: staff gets the link, both messages and a WhatsApp address (nothing is sent by the server)",

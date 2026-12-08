@@ -18,7 +18,7 @@ const FNS = [
   "passkeyParseOptions", "passkeyCredentialString", "passkeyMintSession", "passkeySigninRateLimited",
   "handleGetPasskeyStatus", "handlePostPasskeyLoginStart", "handlePostPasskeyLoginFinish", "passkeyCreateInvite",
   "passkeyLoadInvite", "passkeyInviteUsable", "passkeyInviteMessage", "passkeyInviteMessageFor",
-  "handleGetPasskeyInviteInfo", "passkeyMaybeAlert", "handlePostPasskeyInviteSendCode",
+  "handleGetPasskeyInviteInfo", "passkeyMaybeAlert", "handlePostPasskeyInviteSendCode", "twoViewsUsePasskeyMsg", "twoViewsNoMatch", "twoViewsBusinessUsesPasskey", "twoViewsProve", "twoViewsMirror", "twoViewsCloseDevices", "affiliateMissingTable",
   "handlePostPasskeyInviteVerifyCode", "passkeyEnsureLogin", "handlePostPasskeyInviteRegister",
   "sendCounterRead", "sendCounterIncrement", "sendCounterDayKey", "sendCounterMonthKey", "sendCounterMaybeAlert", "sendCounterMonthlyCap", "sendCounterMonthlyBlocked", "passkeySmsMonthlyCap", "reminderSmsDailyCap", "reminderSmsMonthlyCap", "easternDateStr",
   "adultConfirmEnabled", "adultConfirmUserKey", "adultConfirmNeeded", "adultConfirmRecord", "handlePostMeAdultConfirm", "handleGetRole", "meLanguageResolve",

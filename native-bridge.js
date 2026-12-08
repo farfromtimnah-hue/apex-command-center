@@ -1984,6 +1984,8 @@ function apexPushPlugin() {
 // the same credential every other authenticated call uses.
 function apexRegisterApnsToken(token) {
   if (!token) { return; }
+  // Kept for the update screen's one reminder, which has no session to ask.
+  try { window.localStorage.setItem("apex_apns_token", token); } catch (e) {}
   // A Google session registers with its Firebase ID token. A username /
   // password portal login (a business owner or a salesperson) has none, so it
   // registers with its own portal token and the Worker files the device under
@@ -3141,4 +3143,178 @@ apexTrace("FILE-END", "native-bridge.js finished executing on doc=" + apexTraceD
     } catch (e) { /* never interferes with the page's own request */ }
     return p;
   };
+}());
+
+// FORCED APP UPDATE (iPhone app only; a browser never runs past the native check).
+// The server holds a minimum and a recommended build number (/api/app-version).
+// Any failure (offline, timeout, odd answer, no build number) lets the person in.
+(function () {
+  // Two levels. Below the minimum build: urgent, no delay. Below the recommended
+  // build: the person may put it off ONCE (the server says for how long), gets a
+  // push when that ends, and from then on there is no Later.
+  var VERSION_URL = "https://apex-api.farfromtimnah.workers.dev/api/app-version";
+  var STORE_URL = "https://apps.apple.com/app/id6808500506";
+  var REMIND_URL = "https://apex-api.farfromtimnah.workers.dev/api/app-update/remind";
+  var LATER_KEY = "apex_update_later";
+  var TIMEOUT_MS = 5000;
+  var TEXT = {
+    en: {
+      requiredTitle: "Update required",
+      requiredBody: "This version of the app is no longer supported. Update to keep using it.",
+      usedBody: "You already put this off once. Update to keep using the app.",
+      softTitle: "Update available",
+      softBody: "You can put this off ONE time only, for {m} minutes. After that you must update to keep using the app.",
+      update: "Update now",
+      laterRemind: "I am doing something urgent now. Remind me to update.",
+      later: "I am doing something urgent now. I will update after."
+    },
+    pt: {
+      requiredTitle: "Atualização obrigatória",
+      requiredBody: "Esta versão do aplicativo não é mais compatível. Atualize para continuar usando.",
+      usedBody: "Você já adiou uma vez. Atualize para continuar usando o aplicativo.",
+      softTitle: "Atualização disponível",
+      softBody: "Você pode adiar só UMA vez, por {m} minutos. Depois disso, é preciso atualizar para continuar usando o aplicativo.",
+      update: "Atualizar agora",
+      laterRemind: "Estou fazendo algo urgente agora. Me lembre de atualizar.",
+      later: "Estou fazendo algo urgente agora. Vou atualizar depois."
+    }
+  };
+  var checking = false;
+
+  function words() {
+    var l = "";
+    try { l = sessionStorage.getItem("apex_lang") || ""; } catch (e) { l = ""; }
+    if (!l) { l = (window.navigator && window.navigator.language) || "pt"; }
+    return String(l).toLowerCase().indexOf("en") === 0 ? TEXT.en : TEXT.pt;
+  }
+
+  // The used delay lives in native storage so a restart cannot bring Later back.
+  function prefs() {
+    return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences) || null;
+  }
+  function readLater() {
+    var p = prefs();
+    var raw = p ? p.get({ key: LATER_KEY }).then(function (r) { return r && r.value; })
+                : Promise.resolve(window.localStorage.getItem(LATER_KEY));
+    return Promise.resolve(raw).then(function (v) { return v ? JSON.parse(v) : null; }).catch(function () { return null; });
+  }
+  function writeLater(value) {
+    try {
+      var p = prefs();
+      if (p) { p.set({ key: LATER_KEY, value: JSON.stringify(value) }); }
+      else { window.localStorage.setItem(LATER_KEY, JSON.stringify(value)); }
+    } catch (e) {}
+  }
+
+  function deviceToken() {
+    try { return window.localStorage.getItem("apex_apns_token"); } catch (e) { return null; }
+  }
+  function tellServer(extra) {
+    var token = deviceToken();
+    if (!token) { return; }
+    extra.token = token;
+    window.fetch(REMIND_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(extra) })
+      .catch(function () {});
+  }
+
+  function close() {
+    var old = document.getElementById("apex-update-screen");
+    if (old && old.parentNode) { old.parentNode.removeChild(old); }
+  }
+
+  function button(label, css, onClick) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.style.cssText = "display:block;width:100%;max-width:320px;margin:12px auto 0;padding:14px;border-radius:10px;font-size:17px;font-weight:600;" + css;
+    b.onclick = onClick;
+    return b;
+  }
+
+  // kind: "urgent", "used" (the one delay is spent) or "soft".
+  function show(kind, minutes, recommended) {
+    close();
+    var t = words();
+    var required = kind !== "soft";
+    var screen = document.createElement("div");
+    screen.id = "apex-update-screen";
+    screen.setAttribute("role", "dialog");
+    screen.setAttribute("aria-modal", "true");
+    screen.setAttribute("data-required", required ? "1" : "0");
+    screen.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;display:flex;flex-direction:column;justify-content:center;padding:32px 24px;text-align:center;background:#0b0b0c;color:#fff;";
+    var title = document.createElement("h2");
+    title.textContent = required ? t.requiredTitle : t.softTitle;
+    title.style.cssText = "margin:0 0 12px;font-size:24px;color:#fff;";
+    var body = document.createElement("p");
+    body.textContent = kind === "urgent" ? t.requiredBody : (kind === "used" ? t.usedBody : t.softBody.replace("{m}", String(minutes)));
+    body.style.cssText = "margin:0 auto 16px;max-width:320px;font-size:16px;line-height:1.5;color:#fff;";
+    screen.appendChild(title);
+    screen.appendChild(body);
+    screen.appendChild(button(t.update, "background:#c9a227;border:0;color:#0b0b0c;", function () {
+      window.open(STORE_URL, "_blank");
+    }));
+    if (!required) {
+      screen.appendChild(button(deviceToken() ? t.laterRemind : t.later, "background:transparent;border:1px solid #777;color:#fff;", function () {
+        writeLater({ build: recommended, until: Date.now() + minutes * 60000 });
+        tellServer({ lang: t === TEXT.en ? "en" : "pt" });
+        close();
+      }));
+    }
+    document.body.appendChild(screen);
+  }
+
+  function apply(build, data) {
+    var min = Number(data && data.min_build) || 0;
+    var recommended = Number(data && data.recommended_build) || 0;
+    var minutes = Number(data && data.delay_minutes) || 45;
+    if (build < min) { show("urgent"); return null; }
+    return readLater().then(function (later) {
+      if (build < recommended) {
+        // A newer recommended build earns its own single delay.
+        if (!later || later.build < recommended) { show("soft", minutes, recommended); }
+        else if (Date.now() < later.until) { close(); }
+        else { show("used"); }
+        return;
+      }
+      close();
+      if (later && later.until && build >= later.build) {
+        tellServer({ cancel: true });
+        writeLater({ build: later.build, until: 0 });
+      }
+    });
+  }
+
+  function fetchNumbers() {
+    return new Promise(function (resolve, reject) {
+      var timer = window.setTimeout(function () { reject(new Error("timeout")); }, TIMEOUT_MS);
+      window.fetch(VERSION_URL, { cache: "no-store" }).then(function (res) {
+        if (!res.ok) { throw new Error("status"); }
+        return res.json();
+      }).then(function (data) {
+        window.clearTimeout(timer);
+        resolve(data);
+      }, function (e) {
+        window.clearTimeout(timer);
+        reject(e);
+      });
+    });
+  }
+
+  function check() {
+    if (checking || !apexIsNative()) { return; }
+    var app = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (!app || !app.getInfo) { return; }
+    checking = true;
+    Promise.resolve(app.getInfo()).then(function (info) {
+      var build = Number(info && info.build);
+      if (!build) { return null; }
+      return fetchNumbers().then(function (data) { return apply(build, data); });
+    }).catch(function () {}).then(function () { checking = false; });
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { check(); }
+  });
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", check); }
+  else { check(); }
 }());

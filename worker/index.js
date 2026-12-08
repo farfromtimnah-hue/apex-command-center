@@ -318,6 +318,71 @@ function gmDisplayActor(name) {
     return (typeof name === "string" && GM_HIDDEN_ACTORS[name.trim()]) ? null : (name || null);
 }
 
+// Minutes the one "Later" lasts; the reminder push goes out when it ends (the
+// cron ticks every 5 minutes). Change this one value to change both.
+var APP_UPDATE_DELAY_MINUTES = 45;
+
+// Forced app update. Both numbers are iOS build numbers held as Worker
+// settings (APP_MIN_BUILD, APP_RECOMMENDED_BUILD). Unset or not a whole
+// number means null, and the app then shows nothing.
+function appBuildSetting(value) {
+    var text = String(value === undefined || value === null ? "" : value).trim();
+    return /^[0-9]+$/.test(text) && Number(text) > 0 ? Number(text) : null;
+}
+function handleGetAppVersion(env) {
+    return jsonOk({ min_build: appBuildSetting(env.APP_MIN_BUILD), recommended_build: appBuildSetting(env.APP_RECOMMENDED_BUILD), delay_minutes: APP_UPDATE_DELAY_MINUTES });
+}
+
+// POST /api/app-update/remind. Public, because the screen can appear before
+// anyone signs in: it only acts on a device already registered for pushes, with
+// fixed wording, once per device per recommended build. cancel drops a reminder
+// that is still waiting (the app was updated).
+async function handlePostAppUpdateRemind(request, env) {
+    var body = {};
+    try { body = await request.json(); } catch (e) { body = {}; }
+    var token = String(body.token || "");
+    if (!/^[0-9a-fA-F]{64}$/.test(token)) { return jsonErr("A valid device token is required", 400); }
+    if (body.cancel === true) {
+        await env.DB.prepare("DELETE FROM app_update_reminders WHERE token = ? AND sent_at IS NULL").bind(token).run();
+        return jsonOk({ scheduled: false });
+    }
+    var build = appBuildSetting(env.APP_RECOMMENDED_BUILD);
+    var device = build ? await env.DB.prepare("SELECT token FROM apns_device_tokens WHERE token = ?").bind(token).first() : null;
+    if (!device) { return jsonOk({ scheduled: false }); }
+    await env.DB.prepare(
+        "INSERT INTO app_update_reminders (token, build, lang, due_at) VALUES (?, ?, ?, datetime('now', ?)) " +
+        "ON CONFLICT(token) DO UPDATE SET build = excluded.build, lang = excluded.lang, due_at = excluded.due_at, sent_at = NULL " +
+        "WHERE app_update_reminders.build < excluded.build"
+    ).bind(token, build, body.lang === "en" ? "en" : "pt", "+" + APP_UPDATE_DELAY_MINUTES + " minutes").run();
+    return jsonOk({ scheduled: true });
+}
+
+// Cron. Does not touch the database while no recommended build is set.
+async function runAppUpdateReminders(env) {
+    if (!appBuildSetting(env.APP_RECOMMENDED_BUILD)) { return 0; }
+    var due = (await env.DB.prepare(
+        "SELECT r.lang AS lang, t.token AS token, t.environment AS environment, t.bundle_id AS bundle_id, t.user_email AS user_email " +
+        "FROM app_update_reminders r JOIN apns_device_tokens t ON t.token = r.token " +
+        "WHERE r.sent_at IS NULL AND r.due_at <= datetime('now') LIMIT 50"
+    ).all()).results || [];
+    if (!due.length) { return 0; }
+    var blocked = await pushBlockedAddresses(env);
+    var sent = 0;
+    for (var i = 0; i < due.length; i++) {
+        // Marked first: a failed send is not retried, a reminder never repeats.
+        await env.DB.prepare("UPDATE app_update_reminders SET sent_at = datetime('now') WHERE token = ?").bind(due[i].token).run();
+        if (blocked.has(due[i].user_email)) { continue; }
+        var en = due[i].lang === "en";
+        var result = await sendApns(env, due[i], {
+            title: en ? "Time to update Apex" : "Hora de atualizar o Apex",
+            body: en ? "You asked us to remind you. Update the app to keep using it."
+                     : "Você pediu um lembrete. Atualize o aplicativo para continuar usando."
+        });
+        if (result.ok) { sent++; }
+    }
+    return sent;
+}
+
 function jsonOk(data) {
     var headers = Object.assign({}, CORS_HEADERS, { "Content-Type": "application/json" });
     return new Response(JSON.stringify(data, gmActorReplacer), { status: 200, headers: headers });
@@ -70066,6 +70131,9 @@ export default {
         // The cron now ticks every 5 minutes (appointment reminders need it). The
         // reminder job runs on EVERY tick; everything else below keeps its old
         // 4-hourly cadence (the tick at UTC 00:00, 04:00, 08:00 ...).
+        ctx.waitUntil(runAppUpdateReminders(env).catch(function(e) {
+            console.log("app update reminders failed: " + (e && e.message));
+        }));
         ctx.waitUntil(runAppointmentReminders(env).catch(function(e) {
             console.log("appointment reminders failed: " + (e && e.message));
         }));
@@ -70191,6 +70259,10 @@ async function handleFetchRoutes(request, env, ctx) {
             });
             return new Response(null, { status: 204, headers: preflight });
         }
+
+        // Forced app update: the iPhone app asks before anyone signs in. Public.
+        if (path === "/api/app-version" && method === "GET") { return handleGetAppVersion(env); }
+        if (path === "/api/app-update/remind" && method === "POST") { return handlePostAppUpdateRemind(request, env); }
 
         // Public sign up routes (billing). Not inside passkeyRoute, which is
         // dark (404) while the passkey login is off: /status must answer then.

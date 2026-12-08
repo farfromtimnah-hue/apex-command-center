@@ -40994,10 +40994,19 @@ async function handlePostAffVerifyCode(request, env) {
     if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     var code = String(body.code || "").replace(/\s/g, "");
     if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
+    // Security pass 2026-12-07: the try is counted BEFORE the code is checked, in one guarded
+    // statement (as signupVerifyCode does), so guesses sent together cannot all pass the limit
+    // on a count read earlier. A right code, or Stytch being down, gives the try back.
+    var take = await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ? AND code_verify_failures < ?")
+        .bind(row.id, PASSKEY_VERIFY_FAILURES_MAX).run();
+    if (!take || !take.meta || take.meta.changes !== 1) { return passkeyFail("link"); }
     var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
-    if (!r.ok || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) {
+    var codeGood = r.ok && passkeyConstantEq(r.data.user_id, row.stytch_user_id);
+    if (codeGood || r.status >= 500 || r.status === 0) {
+        await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = MAX(code_verify_failures - 1, 0) WHERE id = ?").bind(row.id).run();
+    }
+    if (!codeGood) {
         if (r.status >= 500 || r.status === 0) { return passkeyFail("unavailable"); }
-        await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ?").bind(row.id).run();
         if ((row.code_verify_failures || 0) + 1 >= PASSKEY_VERIFY_FAILURES_MAX) { return passkeyFail("link"); }
         return passkeyFail("code");
     }

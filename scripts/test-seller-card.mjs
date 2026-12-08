@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { build } from "./fixtures/d1-shim.mjs";
 import { newBilling, check } from "./fixtures/billing-world.mjs";
 
 const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
@@ -23,6 +24,10 @@ const pem = (f) => readFileSync(join(dir, f), "utf8");
 async function world(migrated) {
   const w = await newBilling({ migrations: ["migrations/2026-12-05_client_login_off.sql"].concat(migrated ? ["migrations/seller_card.sql"] : []) });
   await w.staff();
+  const counts = {};
+  w.counts = counts;
+  w.env.CLAUDE_BUDGET = { idFromName: (n) => n, get: (n) => ({ check: async (kind) => { counts[n] = (counts[n] || 0) + 1; return { ok: counts[n] <= (w.cap[kind] || 1e9) }; } }) };
+  w.cap = {};
   w.d.x("INSERT INTO clients (id, name, status, language) VALUES ('c1', 'Marlow Roofing', 'active', 'pt')");
   w.d.x("INSERT INTO gm_config (client_id, vendedores_json) VALUES ('c1', ?)", JSON.stringify(["João Silva", "Ana Costa"]));
   w.d.x("INSERT INTO gm_seller_profiles (client_id, seller_name, phone, title) VALUES ('c1', 'João Silva', '8135550101', 'Estimator')");
@@ -114,4 +119,66 @@ function sha(v) { return createHash("sha256").update(v).digest("hex"); }
   }
   w.d.x("UPDATE clients SET archived = 1 WHERE id = 'c1'");
   await is("archived business: 404", OFF);
+}
+
+// ---- security pass: removal, limits, roles, no leaks, fail closed ----
+{
+  const w = await world(true);
+  const me = await sessionFor(w, "João Silva");
+  const make = async () => /\?s=([a-f0-9]{48})$/.exec((await w.req("POST", path("João Silva"), {}, me)).json.card_link)[1];
+  const open = async (t) => (await raw(w, "/api/public/seller-card/" + t)).status;
+  const token = await make();
+  const hits = () => w.d.q("SELECT COUNT(*) AS n FROM gm_referral_hits")[0].n;
+  const before = hits();
+  check("an unknown token is 404 and counts nothing", (await open("b".repeat(48))) === 404 && Object.keys(w.counts).length === 0 && hits() === before);
+  check("a card view writes nothing to D1 and counts in the object", (await open(token)) === 200 && hits() === before && Object.keys(w.counts).some((k) => k.startsWith("card_token:")));
+  w.cap = { card_token: 1 };
+  check("over the card limit is 429", (await open(token)) === 429);
+  w.cap = {};
+
+  const staff = async (role) => {
+    const t = "capt_" + sha("tok-" + role).slice(0, 40);
+    w.d.x("INSERT INTO client_logins (username, client_id, password_hash, must_change_password, role, seller_name) VALUES (?, 'c1', 'x', 0, ?, ?)", role, role, role);
+    w.d.x("INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at) VALUES (?, 'c1', ?, ?)", sha(t), role, new Date(Date.now() + 3600000).toISOString());
+    return (await w.req("POST", path("João Silva"), {}, { headers: { Authorization: "Bearer " + t } })).status;
+  };
+  check("the owner and a partner may open a card; other staff may not",
+    (await staff("client")) === 200 && (await staff("partner")) === 200 && (await staff("staff")) === 403 && (await staff("staff_finance")) === 403);
+
+  const realPrepare = w.env.DB.prepare.bind(w.env.DB);
+  for (const table of ["client_access_off", "client_login_off", "login_people"]) {
+    w.env.DB.prepare = (sql) => { if (new RegExp("FROM " + table).test(sql)) { throw new Error("D1_ERROR: secret detail " + table); } return realPrepare(sql); };
+    const r = await w.req("GET", "/api/public/seller-card/" + token);
+    check("a failed " + table + " read shows no card and no error detail", r.status === 500 && !/secret detail|D1_ERROR/.test(r.text), r.status + " " + r.text);
+  }
+  w.env.DB.prepare = realPrepare;
+
+  const owner = { headers: { Authorization: "Bearer capt_" + sha("tok-client").slice(0, 40) } };
+  const putList = (list) => w.req("PUT", "/api/clients/c1/gm/config", { vendedores: list }, owner);
+  const p1 = await putList(["Ana Costa"]);
+  await putList(["Ana Costa", "João Silva"]);
+  check("taken off the list and added again: the old link stays dead", p1.status === 200 && (await open(token)) === 404, p1.text);
+
+  const second = await make();
+  const del = await w.req("DELETE", "/api/clients/c1/seller-logins/uJooSilva", undefined, { who: "dev" });
+  check("removing an old salesperson login turns the card off", del.status === 200 && (await open(second)) === 404, del.status + " " + del.text);
+  const refused = await w.req("POST", path("João Silva"), {}, owner);
+  check("while off, no card is made or sent", refused.status === 409, refused.text);
+  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status) VALUES ('p-re', 'c1', 'seller', 'João Silva', '+18135550111', 'invited')");
+  const back = await w.req("POST", path("João Silva"), {}, owner);
+  check("invited again: the same link works", (await open(second)) === 200 && back.json.card_link.endsWith("?s=" + second), back.text);
+  w.d.x("UPDATE login_people SET status = 'disabled' WHERE id = 'p-re'");
+  check("turned off again: 404", (await open(second)) === 404);
+  await putList(["Ana Costa"]);
+  check("off the list: the token is cleared for good", w.d.q("SELECT card_token FROM gm_seller_profiles WHERE seller_name = 'João Silva'")[0].card_token === null);
+}
+{
+  // The self removal route needs a closure setup of its own, so the real
+  // removal function is run alone against a database that records its SQL.
+  const F = build(["deletionRemovePerson", "gmSellerCardRevoke", "clientAccessTableAbsent"]);
+  const ran = [];
+  const stmt = (sql) => { const st = { sql, args: [], bind: (...a) => { st.args = a; return st; }, run: async () => { ran.push(st); }, first: async () => ({ seller_name: "João Silva" }) }; return st; };
+  await F.deletionRemovePerson({ DB: { prepare: stmt, batch: async (l) => { ran.push(...l); } } }, "c1", "ujoao", null, "seller");
+  const cut = ran.find((s) => /SET card_token = NULL/.test(s.sql));
+  check("a salesperson removing their own account kills the card", !!cut && cut.args[0] === "c1" && cut.args[1] === "João Silva");
 }

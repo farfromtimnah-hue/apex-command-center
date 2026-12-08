@@ -32,7 +32,8 @@ const w = await newBilling({ migrations: ["migrations/affiliates_core.sql", "mig
 await w.staff();
 w.d.x("INSERT INTO apex_partners (id, name, referral_slug, plan) VALUES ('ap1', 'Carla Contadora', 'abcdefghijklmn', 'business_system')");
 w.d.x("INSERT INTO clients (id, name, plan) VALUES ('c1', 'Negocio', 'business_system')");
-w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status, created_by, created_at) VALUES ('lp1', 'c1', 'client', 'Dona', '+14075550199', 'active', 't', '2026-01-01')");
+w.d.x("INSERT INTO apex_partners (id, name, referral_slug, plan) VALUES ('ap9', 'Outra', 'zzzzzzzzzzzzzz', 'business_system')");
+w.d.x("INSERT INTO affiliate_people (id, partner_id, display_name, phone_e164, status, created_at) VALUES ('afp-9', 'ap9', 'Outra', '+14075550199', 'invited', '2026-01-01')");
 
 function panel(lang) {
   const sent = [], scrolled = [];
@@ -78,7 +79,7 @@ for (const lang of ["en", "pt"]) {
   const s = panel(lang);
   s.type("4075550199"); await s.go();
   const a = s.answer();
-  check(lang + " refused number (already signs in to a business): reason right under the button", !!a && /(already signs in|já entra)/.test(a.textContent) && /is-error/.test(a.className), a && a.textContent);
+  check(lang + " refused number (another affiliate): reason right under the button", !!a && /(another affiliate|outro afiliado)/.test(a.textContent) && /is-error/.test(a.className), a && a.textContent);
   check(lang + " refused number: no WhatsApp button", !s.p.visibleButton(lang === "en" ? "Send on WhatsApp" : "Enviar no WhatsApp"));
 }
 for (const [cc, typed, digits] of [["1", "4075550201", "14075550201"], ["55", "11987654321", "5511987654321"]]) {

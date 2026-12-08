@@ -15,9 +15,9 @@
 -- then a passkey. Never a password.
 
 -- One person per affiliate (apex_partners.id). phone_e164 is unique across
--- affiliates; the Worker also refuses a number that already signs in to a
--- business (login_people), because one phone number is one Stytch user and the
--- two passkeys would collide on the same device.
+-- affiliates. A number that also signs in to a business (login_people) is one
+-- Stytch user with one passkey: the same registration id is then listed in both
+-- allow lists (TWO VIEWS in worker/index.js).
 CREATE TABLE IF NOT EXISTS affiliate_people (
   id              TEXT PRIMARY KEY,
   partner_id      TEXT NOT NULL UNIQUE,

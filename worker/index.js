@@ -6,6 +6,7 @@ import HERO_GALLERY_V1 from "../data/hero-gallery-v1.json";
 import WIZARD_V1 from "../data/wizard-v1.json";
 import LICENSE_TABLE_V1 from "../data/license-table-v1.json";
 import LICENSE_NOTES_PT_V1 from "../data/license-notes-pt-v1.json";
+import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
@@ -38726,7 +38727,7 @@ async function handleGetAffMe(request, env, s) {
         link: links.link, link_en: links.link_en,
         share_pt: affShareText("pt", links.link), share_en: affShareText("en", links.link_en),
         tiles: data.tiles, people: data.people,
-        wallet: { ready: await affWalletReady(env, s.partner_id) },
+        wallet: { ready: affWalletReady(env, s) },
         instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
     });
 }
@@ -38803,22 +38804,18 @@ async function handleGetAffInstagram(request, env) {
 //   WALLET_PASS_CERT  the Pass Type ID certificate (PEM)
 //   WALLET_PASS_KEY   its private key (PEM, PKCS#8 or PKCS#1 RSA)
 //   WALLET_WWDR_CERT  Apple's WWDR intermediate certificate (PEM)
-// Pictures come from the R2 bucket: wallet/icon.png, wallet/icon@2x.png,
-// wallet/icon@3x.png and the card face with the person's name,
-// wallet/bg/<partner id>.png, @2x.png, @3x.png (made by
-// scripts/wallet-card-assets.py). Until all of it is there the button says
-// "Not available yet".
+// Pictures: nothing is made or uploaded per affiliate. The shared art (face
+// without a name, letters, icons) is data/wallet-card-art-v1.json, built by
+// scripts/wallet-card-art.py; the name is drawn onto the face below.
 // ---------------------------------------------------------------------------
 function affWalletConfigured(env) {
     return !!(env && env.WALLET_PASS_CERT && env.WALLET_PASS_KEY && env.WALLET_WWDR_CERT);
 }
-async function affWalletReady(env, partnerId) {
-    if (!affWalletConfigured(env) || !env.ASSETS || typeof env.ASSETS.head !== "function") { return false; }
-    try {
-        var a = await env.ASSETS.head("wallet/icon.png");
-        var b = await env.ASSETS.head("wallet/bg/" + partnerId + "@3x.png");
-        return !!(a && b);
-    } catch (e) { return false; }
+function affCardName(row) {
+    return String(row.display_name || row.partner_name || "").slice(0, 60);
+}
+function affWalletReady(env, row) {
+    return affWalletConfigured(env) && !!WALLET_ART_V1.faces && walletNameLetters(affCardName(row)).length > 0;
 }
 async function affHmacHex(keyText, msg) {
     var key = await crypto.subtle.importKey("raw", new TextEncoder().encode(await sha256Hex("affiliate-wallet-link:" + keyText)),
@@ -38829,7 +38826,7 @@ async function affHmacHex(keyText, msg) {
     return out;
 }
 async function handlePostAffWalletLink(request, env, s) {
-    if (!(await affWalletReady(env, s.partner_id))) { return affNotReady(); }
+    if (!affWalletReady(env, s)) { return affNotReady(); }
     var exp = Math.floor(passkeyNow().getTime() / 1000) + AFF_WALLET_LINK_SECONDS;
     var msg = s.person_id + "." + exp;
     var k = msg + "." + await affHmacHex(env.WALLET_PASS_KEY, msg);
@@ -38850,9 +38847,8 @@ async function handleGetAffWalletPass(request, env) {
         "SELECT p.id, p.partner_id, p.display_name, p.status, ap.name AS partner_name, ap.referral_slug, ap.plan FROM affiliate_people p " +
         "JOIN apex_partners ap ON ap.id = p.partner_id WHERE p.id = ?"
     ).bind(m[1]).first();
-    if (!row || row.status !== "active" || row.plan !== "business_system" || !row.referral_slug) { return jsonErr("Not found", 404); }
-    var files = await affWalletFiles(env, row);
-    if (!files) { return jsonErr("Not found", 404); }
+    if (!row || row.status !== "active" || row.plan !== "business_system" || !row.referral_slug || !affWalletReady(env, row)) { return jsonErr("Not found", 404); }
+    var files = await affWalletFiles(row);
     var bytes = await walletBuildPkpass(files, env.WALLET_PASS_CERT, env.WALLET_PASS_KEY, env.WALLET_WWDR_CERT);
     return new Response(bytes, { status: 200, headers: Object.assign({}, CORS_HEADERS, {
         "Content-Type": "application/vnd.apple.pkpass",
@@ -38862,7 +38858,7 @@ async function handleGetAffWalletPass(request, env) {
 }
 function affPassJson(row) {
     var links = affLinks(row.referral_slug);
-    var name = String(row.display_name || row.partner_name || "").slice(0, 60);
+    var name = affCardName(row);
     var wa = "https://wa.me/?text=" + encodeURIComponent(affShareText("pt", links.link));
     var back = [
         { key: "wa", label: "Share on WhatsApp", value: wa, attributedValue: "<a href='" + wa + "'>Send my link on WhatsApp</a>" },
@@ -38880,19 +38876,122 @@ function affPassJson(row) {
         posterGeneric: { backFields: back }
     };
 }
-async function affWalletFiles(env, row) {
-    var want = [
-        ["icon.png", "wallet/icon.png", true], ["icon@2x.png", "wallet/icon@2x.png", false], ["icon@3x.png", "wallet/icon@3x.png", false],
-        ["background.png", "wallet/bg/" + row.partner_id + ".png", false], ["background@2x.png", "wallet/bg/" + row.partner_id + "@2x.png", false],
-        ["background@3x.png", "wallet/bg/" + row.partner_id + "@3x.png", true]
-    ];
+async function affWalletFiles(row) {
     var files = [["pass.json", new TextEncoder().encode(JSON.stringify(affPassJson(row)))]];
-    for (var i = 0; i < want.length; i++) {
-        var obj = await env.ASSETS.get(want[i][1]);
-        if (!obj) { if (want[i][2]) { return null; } continue; }
-        files.push([want[i][0], new Uint8Array(await obj.arrayBuffer())]);
+    Object.keys(WALLET_ART_V1.icons).forEach(function(n) { files.push([n, walletBase64(WALLET_ART_V1.icons[n])]); });
+    var faces = await walletCardFaces(affCardName(row));
+    return files.concat(faces);
+}
+
+// ---- The card face: the approved picture with this person's name ----------
+function walletBase64(text) {
+    var bin = atob(text), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+    return out;
+}
+async function walletInflate(bytes) {
+    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+}
+// The name as letters the art holds. A letter it lacks loses its accent, and
+// is left out when even the plain letter is not there.
+function walletNameLetters(name) {
+    var glyphs = WALLET_ART_V1.glyphs || {}, out = [];
+    Array.from(String(name || "").normalize("NFC").replace(/\s+/g, " ").trim()).forEach(function(ch) {
+        if (!Object.prototype.hasOwnProperty.call(glyphs, ch)) { ch = ch.normalize("NFD").charAt(0); }
+        if (Object.prototype.hasOwnProperty.call(glyphs, ch)) { out.push(ch); }
+    });
+    return out.join("").trim() ? out : [];
+}
+// Same layout as the approved drawing: centred, 1 px between letters, the
+// size stepped down only when a long name would not fit. Returns the letters
+// as one coverage mask at the full size, plus the factor to shrink it by.
+function walletNameMask(letters, pixels) {
+    var art = WALLET_ART_V1, full = art.nameSize;
+    var advance = letters.reduce(function(n, ch) { return n + art.glyphs[ch][0]; }, 0);
+    var size = full;
+    while (size > 48 && advance * size / full + letters.length > 1125 - 120) { size -= 4; }
+    var shrink = Math.min(size / full, (1125 - 40 - letters.length) / advance);
+    var gap = 1 / shrink, total = advance + gap * (letters.length - 1);
+    var width = Math.ceil(total) + 80, top = -100, height = 200;
+    var mask = new Uint8Array(width * height), x = (width - total) / 2;
+    letters.forEach(function(ch) {
+        var g = art.glyphs[ch], left = Math.round(x) + g[1];
+        for (var row = 0; row < g[4]; row++) {
+            for (var col = 0; col < g[3]; col++) {
+                var at = (row + g[2] - top) * width + left + col, v = pixels[g[5] + row * g[3] + col];
+                if (v > mask[at]) { mask[at] = v; }
+            }
+        }
+        x += g[0] + gap;
+    });
+    return { mask: mask, width: width, height: height, top: top, shrink: shrink };
+}
+// Paints the mask in white onto the face's name rows (RGB), averaging the
+// source area each output pixel covers.
+function walletPaintName(band, face, name) {
+    var f = name.shrink * face.scale / 3;
+    var midY = WALLET_ART_V1.nameMid * face.scale / 3 - face.y0;
+    var rows = face.y1 - face.y0;
+    function spans(count, origin, limit) {
+        var out = [];
+        for (var o = 0; o < count; o++) {
+            var a = (o - origin) / f, b = (o + 1 - origin) / f, list = [];
+            for (var i = Math.max(0, Math.floor(a)); i < Math.min(limit, Math.ceil(b)); i++) {
+                list.push(i, (Math.min(b, i + 1) - Math.max(a, i)) * f);
+            }
+            out.push(list);
+        }
+        return out;
     }
-    return files;
+    var xs = spans(face.width, face.width / 2 - f * name.width / 2, name.width);
+    var ys = spans(rows, midY + f * name.top, name.height);
+    for (var y = 0; y < rows; y++) {
+        for (var x = 0; x < face.width; x++) {
+            var cover = 0, xl = xs[x], yl = ys[y];
+            for (var j = 0; j < yl.length; j += 2) {
+                var line = yl[j] * name.width;
+                for (var i = 0; i < xl.length; i += 2) { cover += name.mask[line + xl[i]] * xl[i + 1] * yl[j + 1]; }
+            }
+            if (cover < 0.5) { continue; }
+            var p = (y * face.width + x) * 3, a = Math.min(1, cover / 255);
+            for (var c = 0; c < 3; c++) { band[p + c] = Math.round(band[p + c] + (255 - band[p + c]) * a); }
+        }
+    }
+}
+function walletU32be(v) { return new Uint8Array([(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]); }
+function walletPngChunk(type, body) {
+    var tagged = walletConcat([new TextEncoder().encode(type), body]);
+    return walletConcat([walletU32be(body.length), tagged, walletU32be(walletCrc32(tagged))]);
+}
+function walletFacePng(face, band) {
+    var stride = face.width * 3, raw = new Uint8Array((face.y1 - face.y0) * (stride + 1)), o = 0;
+    for (var start = 0; start < band.length; start += stride) {
+        raw[o++] = 1; // PNG "Sub" filter, like the ready made rows around it
+        for (var i = 0; i < stride; i++) { raw[o++] = (band[start + i] - (i >= 3 ? band[start + i - 3] : 0)) & 255; }
+    }
+    var a = face.preAdler & 0xffff, b = face.preAdler >>> 16;
+    for (var n = 0; n < raw.length; n++) { a = (a + raw[n]) % 65521; b = (b + a) % 65521; }
+    var a2 = face.postAdler & 0xffff, b2 = face.postAdler >>> 16;
+    b = (b + b2 + (face.postLength % 65521) * ((a + 65520) % 65521)) % 65521;
+    a = (a + a2 + 65520) % 65521;
+    var blocks = [];
+    for (var at = 0; at < raw.length; at += 65535) {
+        var part = raw.subarray(at, at + 65535), len = part.length;
+        blocks.push(new Uint8Array([0, len & 255, len >>> 8, ~len & 255, (~len >>> 8) & 255]), part);
+    }
+    var zlib = walletConcat([new Uint8Array([0x78, 0x01]), walletBase64(face.pre)].concat(blocks, [walletBase64(face.post), walletU32be(((b << 16) | a) >>> 0)]));
+    var header = walletConcat([walletU32be(face.width), walletU32be(face.height), new Uint8Array([8, 2, 0, 0, 0])]);
+    return walletConcat([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), walletPngChunk("IHDR", header), walletPngChunk("IDAT", zlib), walletPngChunk("IEND", new Uint8Array(0))]);
+}
+async function walletCardFaces(text) {
+    var name = walletNameMask(walletNameLetters(text), await walletInflate(walletBase64(WALLET_ART_V1.glyphPixels)));
+    var out = [];
+    for (var i = 0; i < WALLET_ART_V1.faces.length; i++) {
+        var face = WALLET_ART_V1.faces[i], band = await walletInflate(walletBase64(face.band));
+        walletPaintName(band, face, name);
+        out.push(["background" + face.suffix + ".png", walletFacePng(face, band)]);
+    }
+    return out;
 }
 
 // ---- .pkpass building: manifest, PKCS#7 detached signature, zip ----------

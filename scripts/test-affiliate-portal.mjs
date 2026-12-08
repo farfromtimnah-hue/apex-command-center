@@ -79,8 +79,8 @@ async function world(opts) {
   check("invite: a consulting partner is not an affiliate (404)", (await w.req("POST", "/api/affiliates/partners/ap3/access", { phone: PHONE_A }, { who: "dev" })).status === 404);
   check("invite: a bad number is refused", (await w.req("POST", path, { phone: "12" }, { who: "dev" })).status === 400);
   w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status) VALUES ('lp1', 'client-1', 'client', 'Pat Owner', ?, 'active')", PHONE_B);
-  const used = await w.req("POST", path, { phone: PHONE_B }, { who: "dev" });
-  check("invite: a number that already signs in to a business is refused, with a reason", used.status === 409 && used.json.code === "phone_in_use" && /another mobile/.test(used.json.error_en), used.text);
+  const used = await w.req("POST", "/api/affiliates/partners/ap2/access", { phone: PHONE_B }, { who: "dev" });
+  check("invite: a number that already signs in to a business can be invited", used.status === 200 && /invite_url/.test(used.text), used.text);
   const ok = await w.req("POST", path, { phone: "(407) 555-0201" }, { who: "rafa" });
   const j = ok.json || {};
   check("invite: staff gets the link, both messages and a WhatsApp address (nothing is sent by the server)",
@@ -469,7 +469,14 @@ if (!ssl) {
   check("deleted business: not listed, still counted as enrolled to date", after.people.length === before.people.length - 1 && !after.people.some((p) => p.ref === two.ref) && after.tiles.enrolled === before.tiles.enrolled, JSON.stringify(after.tiles));
   const note = await w.req("POST", "/api/affiliate-portal/follow-note", { ref: two.ref, body: "x" }, w.as(a.token));
   check("deleted business: takes no new note", note.status === 404 && w.d.one("SELECT COUNT(*) AS n FROM affiliate_notes").n === 0, String(note.status));
+  w.d.x("INSERT INTO affiliate_notes (id, partner_id, client_id, content, created_at) VALUES ('n1', 'ap1', 'b1', 'x', '2026-12-07'), ('n2', 'ap2', 'b9', 'y', '2026-12-07')");
+  w.d.x("INSERT INTO affiliate_contacted (partner_id, client_id, contacted_at) VALUES ('ap1', 'b1', '2026-12-07')");
+  const one = before.people.find((p) => p.name === "Limpeza Carla Um");
+  let limited = 0;
+  for (let i = 0; i < 61; i++) { limited = (await w.req("POST", "/api/affiliate-portal/follow-contacted", { ref: one.ref }, w.as(a.token))).status; }
+  check("follow: too many writes are refused", limited === 429, String(limited));
   const del = await w.req("DELETE", "/api/apex-partners/ap1", undefined, { who: "dev" });
+  check("removed affiliate: only its notes and contacted marks go", w.d.one("SELECT COUNT(*) AS n FROM affiliate_notes").n === 1 && w.d.one("SELECT COUNT(*) AS n FROM affiliate_contacted").n === 0);
   check("removed affiliate: its session ends and its login rows go", del.status === 200 && (await me()).status === 401 && w.d.one("SELECT COUNT(*) AS n FROM affiliate_people").n === 0, del.text);
   const again = await w.req("POST", "/api/affiliates/partners/ap2/access", { phone: PHONE_A }, { who: "dev" });
   check("removed affiliate: the number can be invited again", again.status === 200, again.text);

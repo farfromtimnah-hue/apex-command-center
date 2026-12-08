@@ -22458,6 +22458,19 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "POST", base: /^gm\/stripe\/tap\/(enable|disable)$/ },
     // Social integration (Facebook Page) connect / choose / disconnect.
     { m: "POST", base: /^gm\/meta\/(connect|pages|disconnect)$/ },
+    // Security pass 2026-12-07: the owner's supplier and lead source
+    // connections were missing here. ABC Supply (connect, account, prices,
+    // order drafts, orders: every change) and Thumbtack connect / disconnect /
+    // phones / test lead, the standard extra material, and a salesperson's
+    // profile. The handlers say "owner only" but only refused salespeople.
+    { m: "POST", base: /^gm\/abc\// },
+    { m: "PUT", base: /^gm\/abc\// },
+    { m: "DELETE", base: /^gm\/abc\// },
+    { m: "POST", base: /^gm\/pricing\/[A-Za-z0-9-]+\/abc-(link|unlink)$/ },
+    { m: "POST", base: /^gm\/thumbtack\/(connect|disconnect|phones|test-lead)$/ },
+    { m: "PUT", base: /^gm\/material-settings$/ },
+    { m: "POST", base: /^gm\/material-settings\/apply$/ },
+    { m: "PUT", base: /^gm\/seller-profiles\/[^\/]+$/ },
     // People: the old salesperson login requests and the seat roster, and
     // every new people route.
     { m: "POST", abs: "/api/gm/seller-login-requests" },
@@ -22486,6 +22499,11 @@ var LOGIN_ROLE_DENY_MONEY = [
     { m: "GET", base: /^gm\/(jobs|leads)\/[A-Za-z0-9-]+\/value-history$/ },
     { m: "GET", base: /^invoices$/ },
     { m: "GET", base: /^(entries|entries-summary|indicator-history|goal-state)$/ },
+    // Security pass 2026-12-07: the same day's revenue, spending and open
+    // pipeline value came back through the daily log helpers, and the ABC
+    // account prices through the order drafts.
+    { m: "GET", base: /^(entry-suggestions|entry-state)$/ },
+    { m: "GET", base: /^gm\/abc\// },
     { m: "PUT", base: /^goals$/ },
     { m: "PUT", base: /^entries\/\d{4}-\d{2}-\d{2}\/sections\/[a-z_]+$/ },
     { m: "POST", base: /^entries\/\d{4}-\d{2}-\d{2}\/day-off$/ }
@@ -36884,11 +36902,16 @@ async function handlePostPublicEstimateAccept(token, request, env) {
         if (est.mode === "tiered") {
             if (!optionId || !est.options.some(function(o) { return o.id === optionId; })) { return jsonErr("Please choose an option", 400); }
         } else { optionId = est.options[0] ? est.options[0].id : null; }
+        // Security pass 2026-12-07: nothing is stored unless the estimate can
+        // still be accepted. Before, the drawing was written first, so anyone
+        // holding the link could replace the signature of a signed estimate.
+        if (["sent", "viewed", "changes_requested"].indexOf(est.status) === -1) { return jsonErr("This estimate can no longer be accepted.", 409); }
         var sigKey = null;
         if (kind === "drawn") {
             var dataUrl = typeof body.signature_png === "string" ? body.signature_png : "";
             var m = dataUrl.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
             if (!m) { return jsonErr("Please draw your signature", 400); }
+            if (m[1].length > 560000) { return jsonErr("Signature image too large", 400); }
             var bin = atob(m[1]);
             if (bin.length > 400000) { return jsonErr("Signature image too large", 400); }
             var bytes = new Uint8Array(bin.length);
@@ -75839,7 +75862,7 @@ async function handleGoogleDriveOAuthCallback(request, env) {
 
         if (errParam) {
             return new Response(
-                "<h2>Google Drive connection failed</h2><p>" + errParam +
+                "<h2>Google Drive connection failed</h2><p>" + docLinkEsc(errParam) +
                 "</p><p>If this says the scope is not allowed, the OAuth app needs " +
                 "drive.metadata.readonly added to its consent screen.</p>",
                 { status: 400, headers: { "Content-Type": "text/html" } }
@@ -75869,7 +75892,7 @@ async function handleGoogleDriveOAuthCallback(request, env) {
         if (!tokenRes.ok || !tokenData.refresh_token) {
             return new Response(
                 "<h2>Google Drive connection failed</h2><p>" +
-                (tokenData.error_description || tokenData.error || "no refresh_token returned") + "</p>",
+                docLinkEsc(tokenData.error_description || tokenData.error || "no refresh_token returned") + "</p>",
                 { status: 400, headers: { "Content-Type": "text/html" } }
             );
         }

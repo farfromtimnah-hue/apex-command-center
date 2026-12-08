@@ -81602,6 +81602,15 @@ function helpComingSoonMatch(rows, question) {
 
 function helpComingSoonText(row, lang) { return lang === "en" ? row.text_en : row.text_pt; }
 
+// ABC Supply is live and its guides are for the owner only, so the other logins of
+// a business have nothing in their index or APP FEATURES that says Apex does it.
+// Without this the model could offer to send ABC in as a new feature.
+function helpAbcOwnerOnly(role, question) {
+    if (["partner", "staff_finance", "staff", "seller"].indexOf(role) === -1) { return false; }
+    var q = helpSoonNormalize(question);
+    return /(?<![a-z0-9])abc ?(supply|supplies|roofing)?(?![a-z0-9])/.test(q) && !/curva abc|abc curve|abcs? of(?![a-z])/.test(q);
+}
+
 // staff true adds the other side list and the other_side field. For anyone else
 // the other side is never put into the prompt. The feature guide is the one the
 // support chat uses, chosen by the audience the route computed: the staff app
@@ -81738,6 +81747,14 @@ async function handlePostHelpAsk(request, env) {
         var soonHit = helpComingSoonMatch(soon, question);
         if (soonHit) {
             return jsonOk({ found: false, kind: "coming_soon", guide_ids: [], best: null, reply: helpComingSoonText(soonHit, language), coming_soon_id: soonHit.id, logged: false, audience: audience, other_side: [] });
+        }
+
+        // Sent as "coming_soon" only because every installed widget shows that kind as
+        // one plain paragraph; owner_only says what it really is. No model call, no write.
+        if (audience === "client" && helpAbcOwnerOnly(viewerRole, question)) {
+            return jsonOk({ found: false, kind: "coming_soon", owner_only: true, guide_ids: [], best: null, logged: false, audience: audience, other_side: [],
+                reply: language === "en" ? "ABC Supply is already in Apex. Its guides are for the business owner, so ask the owner of your business about it."
+                    : "A ABC Supply já está no Apex. Os guias dela são para o dono do negócio, então fale com o dono do seu negócio." });
         }
 
         // log_gap true: the person chose "Aprender" after an unclear question. No model

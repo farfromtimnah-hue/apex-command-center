@@ -23,7 +23,7 @@ class FakeDate extends Date { constructor(...a) { if (a.length) { super(...a); }
 const FNS = ["helpGuideAudience", "helpViewerRoleToken", "helpGuideVisibleTo", "helpFilterGuides", "helpViewerRole", "helpIndexFor", "helpBuildIndex",
   "helpBuildOtherList", "helpClampResult", "helpGuideMap", "helpFileGuideMap", "helpFileOwner", "helpFileOwners", "helpB64hex", "helpLinkSig", "helpSameText", "helpMintLink", "helpPickLang",
   "helpUrlPath", "helpBuildPayload", "helpNoStoreJson", "helpNotFound", "helpParseRange", "handleGetHelpFile", "handleGetHelpGuides", "handleGetHelpPublic",
-  "publicReadRateLimited", "handlePostHelpAsk", "validateHelpReply", "supportStaffAuthed", "helpSystemText", "helpPageKey", "supportFeatureGuideFor", "supportPageIsPortal", "helpSoonNormalize", "helpComingSoonClean", "helpComingSoonList", "helpComingSoonMatch", "helpComingSoonText"];
+  "publicReadRateLimited", "handlePostHelpAsk", "validateHelpReply", "supportStaffAuthed", "helpSystemText", "helpPageKey", "supportFeatureGuideFor", "supportPageIsPortal", "helpSoonNormalize", "helpComingSoonClean", "helpComingSoonList", "helpComingSoonMatch", "helpComingSoonText", "helpAbcOwnerOnly"];
 const VARS = ["HELP_ADMIN_TOKENS", "HELP_CLIENT_TOKENS", "HELP_ROLE_SET", "HELP_DEFAULT_WHO", "HELP_LINK_TTL_SEC", "HELP_FILE_IP_LIMIT", "HELP_LINK_KEY_CACHE",
   "HELP_TYPES", "HELP_ROLE_INDEXES", "HELP_GUIDE_BY_ID", "HELP_FILE_GUIDES", "HELP_INDEXES", "HELP_OTHERS", "PUBLIC_READ_HITS", "PUBLIC_READ_HITS_SWEPT", "HELP_AI_MODEL",
   "SUPPORT_FEATURE_GUIDE_STAFF_PT", "SUPPORT_FEATURE_GUIDE_STAFF_EN", "SUPPORT_FEATURE_GUIDE_PORTAL_PT", "SUPPORT_FEATURE_GUIDE_PORTAL_EN", "HELP_COMING_SOON_FALLBACK", "HELP_COMING_SOON_CACHE", "HELP_COMING_SOON_TTL_MS", "HELP_COMING_SOON_FAIL_TTL_MS"];
@@ -97,7 +97,7 @@ const publicIds = REAL.guides.filter((g) => (g.who || []).includes("public")).ma
 
 // ================================================================ A. every role against every guide
 {
-  const counts = { owner: 83, partner: 83, staff_finance: 65, staff: 56, seller: 39, lead: 14, alice: 144, rafa: 144, developer: 144, none: 2 };
+  const counts = { owner: 88, partner: 83, staff_finance: 65, staff: 56, seller: 39, lead: 14, alice: 149, rafa: 149, developer: 149, none: 2 };
   TOKENS.forEach((r) => {
     const got = idsFor(r);
     const core2 = allIds.filter((id) => core.guideVisibleTo(REAL.guides.find((g) => g.id === id), REAL.groups, r));
@@ -140,7 +140,7 @@ const publicIds = REAL.guides.filter((g) => (g.who || []).includes("public")).ma
   const f = W.helpFilterGuides(REAL, "seller", "admin");
   ok(f.guides.length === 39 && !("groups" in f) && f.guides.every((g) => !("who" in g)), "filterGuides for a seller: 39 guides, no groups, no who lists");
   ok(Object.keys(f.pages).every((k) => f.pages[k].guides.every((id) => f.guides.some((g) => g.id === id))), "the screen overviews list only visible guides");
-  ok(W.helpFilterGuides(REAL, "alice", "client").guides.length === 86 && W.helpFilterGuides(REAL, "alice", "admin").guides.length === 58, "staff pick a side: 86 client guides or 58 admin guides");
+  ok(W.helpFilterGuides(REAL, "alice", "client").guides.length === 91 && W.helpFilterGuides(REAL, "alice", "admin").guides.length === 58, "staff pick a side: 91 client guides or 58 admin guides");
   ok(JSON.stringify(W.helpFilterGuides(REAL, "staff", "x").guides.map((g) => g.id)) === JSON.stringify(core.filterGuides(REAL, "staff", "x").guides.map((g) => g.id)), "parity: filterGuides agrees between the Worker and HelpCore");
 }
 
@@ -166,7 +166,7 @@ async function payload(key, query, extraHeaders, status, secret) {
   const o = await payload("owner", "?lang=pt");
   ok(o.res.headers.get("Cache-Control") === "private, no-store", "guide list: Cache-Control is private, no-store");
   ok(!o.res.headers.get("Set-Cookie"), "guide list: no Set-Cookie");
-  ok(o.json.guides.length === 83 && o.json.audience === "client" && o.json.lang === "pt", "an owner gets 83 client guides in Portuguese");
+  ok(o.json.guides.length === 88 && o.json.audience === "client" && o.json.lang === "pt", "an owner gets 88 client guides in Portuguese");
   const text = JSON.stringify(o.json);
   ok(!/"who"|"groups"/.test(text), "the answer carries no who list and no groups object");
   ok(!/apex\.resonateai\.online\/help\//.test(text) && !/"help\/img\//.test(text), "no public static address of any picture or video is in the answer");
@@ -196,7 +196,7 @@ async function payload(key, query, extraHeaders, status, secret) {
   // staff
   const a = await payload("alice", "?lang=pt&audience=admin");
   const c = await payload("rafa", "?lang=pt&audience=client");
-  ok(a.json.audience === "admin" && a.json.guides.length === 58 && c.json.audience === "client" && c.json.guides.length === 86, "staff may ask for either side");
+  ok(a.json.audience === "admin" && a.json.guides.length === 58 && c.json.audience === "client" && c.json.guides.length === 91, "staff may ask for either side");
   const d = await payload("developer", "?lang=pt");
   ok(d.json.audience === "admin", "staff with no audience field start on the admin side");
   const sf = await payload("staff", "?lang=pt&audience=admin");
@@ -495,12 +495,28 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
   };
   const fb = W.helpComingSoonList ? null : null;
   void fb;
-  const direct = await askSoon(USERS.seller, "connect my ABC Supply account so I can order materials", { kind: "answer", guide_ids: ["estimate"], reply: "x" }, "en");
-  ok(direct.res.status === 200 && direct.res.data.kind === "coming_soon" && direct.res.data.coming_soon_id === "abc-supply" && direct.calls === 0 && direct.res.data.reply.indexOf("ABC Supply is coming soon to Apex.") === 0, "a seller asking about ABC Supply gets coming_soon from the saved text and the model is never called");
+  const direct = await askSoon(USERS.seller, "connect my SRS account so I can order materials", { kind: "answer", guide_ids: ["estimate"], reply: "x" }, "en");
+  ok(direct.res.status === 200 && direct.res.data.kind === "coming_soon" && direct.res.data.coming_soon_id === "srs" && direct.calls === 0 && direct.res.data.reply.indexOf("SRS Distribution is coming soon to Apex.") === 0, "a seller asking about SRS gets coming_soon from the saved text and the model is never called");
   ok(direct.res.data.guide_ids.length === 0 && direct.res.data.best === null && direct.res.data.found === false && direct.res.data.logged === false, "the coming soon answer carries no guide, no best and nothing logged");
-  const viaModel = await askSoon(USERS.seller, "quero ver os precos do fornecedor de telhas", { kind: "coming_soon", coming_soon_id: "abc-supply", guide_ids: ["finances"], reply: "Texto do modelo que nao pode aparecer" }, "pt");
-  ok(viaModel.res.data.kind === "coming_soon" && viaModel.res.data.reply.indexOf("A ABC Supply está chegando ao Apex.") === 0 && viaModel.res.data.reply.indexOf("modelo") === -1 && viaModel.res.data.guide_ids.length === 0, "a model coming_soon answer is replaced by the saved Portuguese text and carries no forged guide id");
-  ok(viaModel.sys.indexOf("COMING SOON") !== -1 && viaModel.sys.indexOf("abc-supply: ABC Supply.") !== -1, "the system text sent to the model lists the coming soon features");
+  const viaModel = await askSoon(USERS.seller, "quero ver os precos do fornecedor de telhas", { kind: "coming_soon", coming_soon_id: "srs", guide_ids: ["finances"], reply: "Texto do modelo que nao pode aparecer" }, "pt");
+  ok(viaModel.res.data.kind === "coming_soon" && viaModel.res.data.reply.indexOf("A SRS Distribution está chegando ao Apex.") === 0 && viaModel.res.data.reply.indexOf("modelo") === -1 && viaModel.res.data.guide_ids.length === 0, "a model coming_soon answer is replaced by the saved Portuguese text and carries no forged guide id");
+  ok(viaModel.sys.indexOf("COMING SOON") !== -1 && viaModel.sys.indexOf("srs: SRS Distribution.") !== -1, "the system text sent to the model lists the coming soon features");
+
+  // ABC Supply is live: never coming soon again, and only the owner has its guides
+  const abcIds = ["abc-connect", "abc-price-list", "abc-extra-material", "abc-order", "abc-batch"];
+  ok(abcIds.every((id) => W.helpIndexFor("owner", "client").ids[id]), "an owner's index holds the five ABC guides");
+  ok(["partner", "staff_finance", "staff", "seller", "lead"].every((r) => abcIds.every((id) => !W.helpIndexFor(r, "client").ids[id])), "no other login's index holds an ABC guide");
+  const abcQ = "connect my ABC Supply account so I can order materials";
+  const own = await askSoon(USERS.owner, abcQ, { kind: "answer", guide_ids: ["abc-connect"], reply: "ok" }, "en");
+  ok(own.calls === 1 && own.res.data.kind === "answer" && own.res.data.guide_ids.join() === "abc-connect" && own.res.data.owner_only === undefined, "an owner asking about ABC goes to the model and gets the ABC guide");
+  ok(own.sys.indexOf("abc-supply") === -1, "the system text no longer lists ABC Supply as coming soon");
+  for (const r of ["partner", "staff_finance", "staff", "seller"]) {
+    const x = await askSoon(USERS[r], abcQ, { kind: "new_feature" }, "en");
+    const y = await askSoon(USERS[r], "como faço um pedido na ABC?", { kind: "new_feature" }, "pt");
+    ok(x.calls === 0 && y.calls === 0 && x.res.data.owner_only === true && x.res.data.logged === false && x.res.data.guide_ids.length === 0 && x.res.data.reply.indexOf("ABC Supply is already in Apex.") === 0 && y.res.data.reply.indexOf("A ABC Supply já está no Apex.") === 0, r + " asking about ABC is told to ask the owner, with no model call and no new feature offer");
+  }
+  const curve = await askSoon(USERS.staff, "como faço a curva ABC?", { kind: "unclear" }, "pt");
+  ok(curve.calls === 1 && curve.res.data.owner_only === undefined, "an ABC curve question is not taken for ABC Supply");
   const bad = await askSoon(USERS.seller, "quero ver os precos do fornecedor de telhas", { kind: "coming_soon", coming_soon_id: "nao-existe", reply: "x" }, "pt");
   ok(bad.res.data.kind === "unclear" && bad.res.data.reply === "" && bad.res.data.coming_soon_id === undefined, "a model coming_soon with an unknown id is unclear");
   ok(JSON.stringify(W.validateHelpReply(JSON.stringify({ kind: "coming_soon", coming_soon_id: "srs" }), { ids: {} }, [{ id: "srs" }])) === JSON.stringify({ found: false, guide_ids: [], best: null, reply: "", other_side: [], kind: "coming_soon", coming_soon_id: "srs" }), "validateHelpReply accepts coming_soon for an id in the list");

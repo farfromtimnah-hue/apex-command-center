@@ -10722,8 +10722,8 @@
             {
               "n": 21,
               "text": {
-                "pt": "Solicitar Login (passo 6) pede ao Apex um login com usuário e senha, depois que o Apex analisa. O outro jeito é o cartão Pessoas e acessos (1) nos Ajustes.",
-                "en": "Request Login (step 6) asks Apex to create a login with a username and a password, after Apex reviews it. The other way is the card People and access (1) in Settings."
+                "pt": "Solicitar Login (passo 6) pede ao Apex um acesso ao portal. Depois que o Apex aprova, é criado um link de convite: o vendedor abre o link, recebe um código por SMS e cria uma passkey, sem senha. O outro jeito é o cartão Pessoas e acessos (1) nos Ajustes.",
+                "en": "Request Login (step 6) asks Apex for a portal login. After Apex approves it, an invite link is made: the salesperson opens it, gets a code by text and creates a passkey, with no password. The other way is the card People and access (1) in Settings."
               },
               "image": {
                 "pt": "help/img/guides/salespeople-and-lists/lists-s21.pt.jpg",
@@ -18969,12 +18969,12 @@
         "public"
       ],
       "title": {
-        "pt": "Entre na Apex: passkey, senha ou Google",
-        "en": "Sign in to Apex: passkey, password or Google"
+        "pt": "Entre na Apex: passkey, Google ou senha",
+        "en": "Sign in to Apex: passkey, Google or password"
       },
       "summary": {
-        "pt": "Entre com uma passkey, com usuário e senha ou com o Google.",
-        "en": "Sign in with a passkey, a username and password, or Google."
+        "pt": "Entre com uma passkey ou com o Google. Se você já tem usuário e senha, eles continuam funcionando.",
+        "en": "Sign in with a passkey or Google. If you already have a username and password, they still work."
       },
       "keywords": {
         "pt": [
@@ -19055,8 +19055,8 @@
             {
               "n": 5,
               "text": {
-                "pt": "Entre com usuário e senha. Se você recebeu um usuário e uma senha, digite nas caixas Usuário (1) e Senha (2). A figura mostra as caixas sem nada digitado.",
-                "en": "Sign in with a username and password. If you were given a username and a password, type them in the boxes Username (1) and Password (2). The picture shows the boxes with nothing typed."
+                "pt": "Se você já tem usuário e senha, digite nas caixas Usuário (1) e Senha (2). Quem é novo no Apex Business System não recebe senha: usa um link de convite, um código por SMS e uma passkey. A figura mostra as caixas sem nada digitado.",
+                "en": "If you already have a username and password, type them in the boxes Username (1) and Password (2). New people on Apex Business System do not get one: they use an invite link, a code by text and a passkey. The picture shows the boxes with nothing typed."
               },
               "image": {
                 "pt": "help/img/guides/sign-in-screens/signin-05.pt.jpg",
@@ -19099,8 +19099,8 @@
             {
               "n": 9,
               "text": {
-                "pt": "Na primeira vez que você entra com uma senha temporária, a página pede Defina sua nova senha. Por segurança, você precisa criar uma senha pessoal de pelo menos 10 caracteres. Digite a senha nova duas vezes e toque em Salvar nova senha. Esta tela só aparece uma vez.",
-                "en": "The first time you sign in with a temporary password, the page asks you to Set your new password. For security, you must create a personal password of at least 10 characters. Type the new password twice and tap Save new password. This screen only shows once."
+                "pt": "Só para quem usa usuário e senha: na primeira vez que você entra com uma senha temporária, a página pede Defina sua nova senha. Por segurança, você precisa criar uma senha pessoal de pelo menos 10 caracteres. Digite a senha nova duas vezes e toque em Salvar nova senha. Esta tela só aparece uma vez.",
+                "en": "Only for a username and password: the first time you sign in with a temporary password, the page asks you to Set your new password. For security, you must create a personal password of at least 10 characters. Type the new password twice and tap Save new password. This screen only shows once."
               },
               "image": null
             },
@@ -23221,8 +23221,8 @@
             {
               "n": 7,
               "text": {
-                "pt": "No alto, à direita, ficam Ajuda (1) e Ajustes (2). Os Ajustes têm o seu idioma e a sua senha. Os ajustes do negócio, o financeiro e a lista de pessoas não aparecem para um vendedor.",
-                "en": "At the top right are Help (1) and Settings (2). Settings has your language and your password. The business settings, the finances and the list of people are not there for a salesperson."
+                "pt": "No alto, à direita, ficam Ajuda (1) e Ajustes (2). Os Ajustes têm o seu idioma. Os ajustes do negócio, o financeiro e a lista de pessoas não aparecem para um vendedor.",
+                "en": "At the top right are Help (1) and Settings (2). Settings has your language. The business settings, the finances and the list of people are not there for a salesperson."
               },
               "image": {
                 "pt": "help/img/guides/seller-your-portal/tour-06.pt.jpg",
@@ -24827,8 +24827,8 @@
             {
               "n": 2,
               "text": {
-                "pt": "Abra o app. Na tela de entrada, digite o usuário (1) que você já usa no site.",
-                "en": "Open the app. On the sign in screen, type the username (1) you already use on the website."
+                "pt": "Abra o app. Se você recebeu um link de convite, crie primeiro a sua passkey pelo link (veja o guia Você recebeu um link de convite) e vá para o passo 5. Se você já tem usuário e senha, digite o usuário (1) que você usa no site.",
+                "en": "Open the app. If you got an invite link, set up your passkey from the link first (see the guide You got an invite link), then go to step 5. If you already have a username and password, type the username (1) you use on the website."
               },
               "image": {
                 "pt": "help/img/guides/install-the-app/install-s02.pt.jpg",
@@ -24838,8 +24838,8 @@
             {
               "n": 3,
               "text": {
-                "pt": "Digite a sua senha (1), a mesma que você usa no site. O app não tem cadastro: a Apex cria as contas dos seus clientes.",
-                "en": "Type your password (1), the same one you use on the website. The app has no sign up: Apex creates the accounts for its clients."
+                "pt": "Só para quem tem usuário e senha: digite a sua senha (1), a mesma que você usa no site. O app não tem cadastro.",
+                "en": "Only with a username and password: type your password (1), the same one you use on the website. The app has no sign up."
               },
               "image": {
                 "pt": "help/img/guides/install-the-app/install-s03.pt.jpg",
@@ -24849,8 +24849,8 @@
             {
               "n": 4,
               "text": {
-                "pt": "Toque em Entrar (1) para entrar. Veja o guia Entrar no Apex.",
-                "en": "Tap Entrar (1), which means Sign in. See the guide Sign in to Apex."
+                "pt": "Só para quem tem usuário e senha: toque em Entrar (1) para entrar. Veja o guia Entrar no Apex.",
+                "en": "Only with a username and password: tap Entrar (1), which means Sign in. See the guide Sign in to Apex."
               },
               "image": {
                 "pt": "help/img/guides/install-the-app/install-s04.pt.jpg",
@@ -24860,8 +24860,8 @@
             {
               "n": 5,
               "text": {
-                "pt": "Ou entre com a sua passkey, ou toque em Entrar com Google (1).",
-                "en": "Or sign in with your passkey, or tap Entrar com Google (1), which means Sign in with Google."
+                "pt": "Com a passkey, toque em Entrar com passkey. Você também pode tocar em Entrar com Google (1).",
+                "en": "With a passkey, tap Sign in with passkey. You can also tap Entrar com Google (1), which means Sign in with Google."
               },
               "image": {
                 "pt": "help/img/guides/install-the-app/install-s05.pt.jpg",

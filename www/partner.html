@@ -712,7 +712,8 @@
       if (!pIg) { return; }
       if (pIg.offline) { pNoConnection(box); return; }
       var r = pIg.r;
-      if (!r.ok || !r.data.ready || !r.data.posts.length) { pNotReady(box); return; }
+      if (!r.ok || !r.data.ready) { pNotReady(box); return; }
+        if (!r.data.posts.length) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Ainda não há publicações.", "No posts yet."))); return; }
       box.textContent = "";
       if (r.data.profile_url) {
         var top = el("div", "ap-actions"); top.style.margin = "0 0 14px";

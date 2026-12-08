@@ -4242,7 +4242,11 @@
           "sócio",
           "vendedor",
           "vendedor ver custos",
-          "custos e margens"
+          "custos e margens",
+          "vendedor saiu",
+          "quem fica com os leads",
+          "transferir leads",
+          "transferir trabalho em aberto"
         ],
         "en": [
           "access",
@@ -4265,7 +4269,11 @@
           "staff",
           "team",
           "salesperson see costs",
-          "costs and margins"
+          "costs and margins",
+          "salesperson left",
+          "who gets the leads",
+          "move leads",
+          "hand over open work"
         ]
       },
       "video": null,
@@ -4541,6 +4549,59 @@
           ]
         },
         {
+          "id": "handover",
+          "title": {
+            "pt": "Quando um vendedor sai",
+            "en": "When a salesperson leaves"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Primeiro desligue o acesso: toque em Desativar na linha do vendedor, ou em Aparelho perdido, trocado ou saída e depois Saiu da empresa. Se ele tiver trabalho em aberto, o Apex abre a pergunta de quem assume.",
+                "en": "First turn the access off: tap Disable on the salesperson's row, or Lost, replaced or leaving and then Left the company. If they have open work, Apex opens the question of who takes over."
+              },
+              "image": {
+                "pt": "help/img/guides/people-and-access/people-22.pt.jpg",
+                "en": "help/img/guides/people-and-access/people-22.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Para decidir depois, a linha do vendedor desativado mostra Transferir trabalho em aberto (1). Em Logins de vendedor com senha, toque em Desativar e o mesmo botão aparece. Ele só aparece quando há trabalho em aberto.",
+                "en": "To decide later, the disabled salesperson's row shows Hand over open work (1). Under Salesperson password logins, tap Turn off and the same button shows. It shows only when there is open work."
+              },
+              "image": {
+                "pt": "help/img/guides/people-and-access/handover-02.pt.jpg",
+                "en": "help/img/guides/people-and-access/handover-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "A caixa Quem assume o trabalho em aberto (1) lista os leads em aberto, os projetos não concluídos e os próximos compromissos. Negócios já fechados continuam com quem saiu no crédito da venda e na comissão.",
+                "en": "The box Who takes over the open work (1) lists the open leads, unfinished projects and upcoming appointments. Deals already closed keep the sales credit and commission of the person who left."
+              },
+              "image": {
+                "pt": "help/img/guides/people-and-access/handover-03.pt.jpg",
+                "en": "help/img/guides/people-and-access/handover-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Escolha o Novo vendedor (1) e toque em Transferir (2). Tudo o que está na lista vai para essa pessoa; quem fechar um lead em aberto fica com a comissão. Agora não (3) fecha sem mudar nada. Se não houver outro vendedor, adicione um à sua lista primeiro. Depois você pode mover leads um a um.",
+                "en": "Choose the New salesperson (1) and tap Hand over (2). Everything listed goes to that person, and whoever closes an open lead gets the commission. Not now (3) closes without changing anything. If there is no other salesperson, add one to your list first. You can move single leads later."
+              },
+              "image": {
+                "pt": "help/img/guides/people-and-access/handover-04.pt.jpg",
+                "en": "help/img/guides/people-and-access/handover-04.en.jpg"
+              }
+            }
+          ]
+        },
+        {
           "id": "seller-costs",
           "title": {
             "pt": "Vendedores e os custos",
@@ -4686,6 +4747,30 @@
           },
           "section": "people",
           "step": 21
+        },
+        {
+          "labels": {
+            "pt": [
+              "Transferir trabalho em aberto"
+            ],
+            "en": [
+              "Hand over open work"
+            ]
+          },
+          "section": "handover",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Transferir"
+            ],
+            "en": [
+              "Hand over"
+            ]
+          },
+          "section": "handover",
+          "step": 4
         }
       ]
     },
@@ -11909,7 +11994,11 @@
           "icloud",
           "windows",
           "celular novo",
-          "face id"
+          "face id",
+          "trocar de área",
+          "área do parceiro",
+          "afiliado",
+          "meu negócio"
         ],
         "en": [
           "devices",
@@ -11923,7 +12012,11 @@
           "icloud",
           "windows",
           "new phone",
-          "face id"
+          "face id",
+          "switch view",
+          "partner area",
+          "affiliate",
+          "my business"
         ]
       },
       "video": null,
@@ -12033,6 +12126,45 @@
                 "pt": "help/img/guides/my-devices/devices-s09.pt.jpg",
                 "en": "help/img/guides/my-devices/devices-s09.en.jpg"
               }
+            }
+          ]
+        },
+        {
+          "id": "views",
+          "title": {
+            "pt": "Meu negócio e área do parceiro",
+            "en": "My business and partner area"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Se a mesma passkey abre o seu negócio e a área do parceiro (afiliado), aparece no alto o botão Meu negócio (1). Toque nele e escolha Área do parceiro (2). Quem tem só uma área não vê o botão.",
+                "en": "If the same passkey opens your business and the partner (affiliate) area, the button My business (1) shows at the top. Tap it and choose Partner area (2). A person with only one area does not see the button."
+              },
+              "image": {
+                "pt": "help/img/guides/my-devices/views-01.pt.jpg",
+                "en": "help/img/guides/my-devices/views-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Na área do parceiro o botão diz Parceiro (1). Toque nele e escolha Meu negócio (2) para voltar. O sinal de certo mostra onde você está. Não precisa entrar de novo.",
+                "en": "In the partner area the button says Partner (1). Tap it and choose My business (2) to go back. The check mark shows where you are. You do not have to sign in again."
+              },
+              "image": {
+                "pt": "help/img/guides/my-devices/views-02.pt.jpg",
+                "en": "help/img/guides/my-devices/views-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Para ter as duas áreas, o convite novo precisa ser para o mesmo celular: abra o link no aparelho em que você já entra no Apex e confirme com a passkey que você já tem.",
+                "en": "To get both areas, the new invite must be for the same mobile number: open the link on the device where you already sign in to Apex and confirm with the passkey you already have."
+              },
+              "image": null
             }
           ]
         }
@@ -23486,7 +23618,10 @@
                 "pt": "No portal, toque em Ajustes, no alto, e depois em Meu cartão.",
                 "en": "In the portal, tap Settings, at the top, and then My card."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/seller-my-card/card-01.pt.jpg",
+                "en": "help/img/guides/seller-my-card/card-01.en.jpg"
+              }
             },
             {
               "n": 2,
@@ -23494,7 +23629,10 @@
                 "pt": "Na primeira vez, toque em Criar cartão.",
                 "en": "The first time, tap Create card."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/seller-my-card/card-02.pt.jpg",
+                "en": "help/img/guides/seller-my-card/card-02.en.jpg"
+              }
             },
             {
               "n": 3,
@@ -23502,7 +23640,10 @@
                 "pt": "Para enviar, toque em Mensagem de texto ou WhatsApp e escolha o cliente. A mensagem já vem com o link do cartão.",
                 "en": "To send it, tap Text message or WhatsApp and choose the customer. The message already has the card link."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/seller-my-card/card-03.pt.jpg",
+                "en": "help/img/guides/seller-my-card/card-03.en.jpg"
+              }
             },
             {
               "n": 4,
@@ -23510,7 +23651,10 @@
                 "pt": "Copiar mensagem copia o texto para você colar onde quiser. Ver o cartão mostra o que o cliente vê.",
                 "en": "Copy message copies the text so you can paste it anywhere. View the card shows what the customer sees."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/seller-my-card/card-04.pt.jpg",
+                "en": "help/img/guides/seller-my-card/card-04.en.jpg"
+              }
             },
             {
               "n": 5,
@@ -23518,7 +23662,10 @@
                 "pt": "Para guardar no iPhone, toque em Adicionar à Apple Wallet. Se aparecer Apple Wallet: ainda não disponível, use o link.",
                 "en": "To keep it on an iPhone, tap Add to Apple Wallet. If it says Apple Wallet: not available yet, use the link."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/seller-my-card/card-05.pt.jpg",
+                "en": "help/img/guides/seller-my-card/card-05.en.jpg"
+              }
             }
           ]
         },
@@ -25796,7 +25943,11 @@
           "convite",
           "cofre de provas",
           "história",
-          "comissão padrão"
+          "comissão padrão",
+          "pagamento ao afiliado",
+          "pagamento padrão",
+          "marcar como pago",
+          "prazo de espera"
         ],
         "en": [
           "affiliate",
@@ -25809,7 +25960,11 @@
           "invite",
           "proof vault",
           "story",
-          "default commission"
+          "default commission",
+          "affiliate payout",
+          "default payout",
+          "mark as paid",
+          "payout delay"
         ]
       },
       "video": null,
@@ -25827,15 +25982,21 @@
                 "pt": "Passe para o lado Business System e toque em Afiliados no menu. No alto você vê quantos afiliados existem, quantos negócios eles trouxeram, quantos continuam ativos e quantas pessoas estão na lista de espera.",
                 "en": "Switch to the Business System side and tap Affiliates in the menu. At the top you see how many affiliates there are, how many businesses they brought, how many are still active and how many people are on the waitlist."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/affiliates-01.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/affiliates-01.en.jpg"
+              }
             },
             {
               "n": 2,
               "text": {
-                "pt": "Toque em + Novo afiliado. Escreva o Nome. Contato e Tipo são opcionais. Escolha a Situação e toque em Adicionar afiliado.",
-                "en": "Tap + Add affiliate. Type the Name. Contact and Type are optional. Choose the Status and tap Add affiliate."
+                "pt": "Toque em + Novo afiliado. Escreva o Nome (1). Contato e Tipo são opcionais. Escolha a Situação e a Comissão (2) e toque em Adicionar afiliado (3).",
+                "en": "Tap + Add affiliate. Type the Name (1). Contact and Type are optional. Choose the Status and the Commission (2), then tap Add affiliate (3)."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/affiliates-02.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/affiliates-02.en.jpg"
+              }
             },
             {
               "n": 3,
@@ -25843,7 +26004,10 @@
                 "pt": "A lista mostra, para cada afiliado, a situação, os negócios trazidos, os ativos com a retenção, a lista de espera e a área do parceiro. Toque no nome para abrir.",
                 "en": "The list shows, for each affiliate, the status, the businesses brought, the active ones with retention, the waitlist and the partner area. Tap the name to open one."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/affiliates-03.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/affiliates-03.en.jpg"
+              }
             },
             {
               "n": 4,
@@ -25851,7 +26015,10 @@
                 "pt": "Em Link do afiliado, toque em Copiar link. Em Dados, altere o que precisar e toque em Salvar.",
                 "en": "Under Affiliate link, tap Copy link. Under Details, change what you need and tap Save."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/affiliates-04.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/affiliates-04.en.jpg"
+              }
             },
             {
               "n": 5,
@@ -25859,7 +26026,10 @@
                 "pt": "Remover afiliado pede confirmação. Os negócios que ele trouxe continuam, mas perdem o vínculo com ele. Isso não pode ser desfeito.",
                 "en": "Remove affiliate asks you to confirm. The businesses they brought stay, but lose the link to them. This cannot be undone."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/affiliates-05.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/affiliates-05.en.jpg"
+              }
             }
           ]
         },
@@ -25876,7 +26046,10 @@
                 "pt": "Abra o afiliado e vá até Área do parceiro. Escolha o país, digite o celular dele e toque em Criar convite. Para o Brasil, o convite ainda não está disponível.",
                 "en": "Open the affiliate and go to Partner area. Choose the country, type their mobile number and tap Make the invite. For Brazil, the invite is not available yet."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/invite-01.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/invite-01.en.jpg"
+              }
             },
             {
               "n": 2,
@@ -25884,7 +26057,10 @@
                 "pt": "Toque em Enviar no WhatsApp ou em Copiar convite e mande a mensagem. O convite vale por 72 horas. Se vencer, toque em Criar novo convite.",
                 "en": "Tap Send on WhatsApp or Copy invite and send the message. The invite is valid for 72 hours. If it expires, tap Make a new invite."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/invite-02.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/invite-02.en.jpg"
+              }
             },
             {
               "n": 3,
@@ -25892,7 +26068,10 @@
                 "pt": "O afiliado abre o link, recebe um código no celular, confirma que tem 18 anos ou mais e cria a passkey. Quem já entra no Apex com passkey confirma com a mesma.",
                 "en": "The affiliate opens the link, gets a code on their phone, confirms they are 18 or older and creates a passkey. Someone who already signs in to Apex with a passkey confirms with the same one."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/invite-03.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/invite-03.en.jpg"
+              }
             },
             {
               "n": 4,
@@ -25900,7 +26079,10 @@
                 "pt": "A linha mostra a situação: Sem acesso, Convidado, Ativo ou Desligado. Para tirar o acesso, toque em Desligar acesso e toque de novo para confirmar.",
                 "en": "The line shows the status: No access, Invited, Active or Turned off. To take access away, tap Turn off access and tap again to confirm."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/invite-04.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/invite-04.en.jpg"
+              }
             }
           ]
         },
@@ -25914,34 +26096,90 @@
             {
               "n": 1,
               "text": {
-                "pt": "No alto da área do parceiro ficam as pessoas inscritas, os membros ativos e a lista de espera.",
-                "en": "At the top of the partner area are the people enrolled, the active members and the waitlist."
+                "pt": "Ao entrar, as três ações vêm primeiro, sobre a foto: Compartilhar no WhatsApp (1), Copiar link (2) e Adicionar à Apple Wallet (3).",
+                "en": "After sign in, the three actions come first, on the photo: Share on WhatsApp (1), Copy link (2) and Add to Apple Wallet (3)."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-01.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-01.en.jpg"
+              }
             },
             {
               "n": 2,
               "text": {
-                "pt": "Em Seu link, o afiliado usa Copiar link, Compartilhar no WhatsApp ou Adicionar à Apple Wallet.",
-                "en": "Under Your link, the affiliate uses Copy link, Share on WhatsApp or Add to Apple Wallet."
+                "pt": "Logo abaixo, o cartão de ganhos (1) mostra Ganho até hoje, Próximo pagamento com a data, No prazo de espera, a taxa dele e quando é pago. Os valores são definidos pela Apex. Embaixo do cartão aparece o que já foi pago a ele.",
+                "en": "Below, the earnings card (1) shows Earned to date, Next payout with its date, On hold, their rate and when they are paid. The terms are set by Apex. Under the card is what has been paid to them so far."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-02.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-02.en.jpg"
+              }
             },
             {
               "n": 3,
               "text": {
-                "pt": "Em Suas pessoas, ele toca em um nome para Ligar ou abrir o WhatsApp, marcar como Contatado e escrever notas. Ele vê o telefone de quem veio pelo link dele.",
-                "en": "Under Your people, they tap a name to Call or open WhatsApp, mark the person as Contacted and write notes. They see the phone number of the people who came through their link."
+                "pt": "Em Suas pessoas (1) ficam os Ativos, os que ele precisa contatar, os que saíram e a Retenção. Em Precisam de você (2) ficam as pessoas da lista de espera ainda não contatadas e quem saiu nos últimos 30 dias. Mais abaixo está Ganhos por mês.",
+                "en": "Your people (1) shows Active, To contact, Left Apex and Retention. Needs you (2) lists people on the waiting list not contacted yet and people who left in the last 30 days. Further down is Earned by month."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-03.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-03.en.jpg"
+              }
             },
             {
               "n": 4,
               "text": {
-                "pt": "Mais abaixo ficam o Cofre de provas, o Feed do Instagram e os Vídeos para postar, com texto pronto que leva o link dele.",
-                "en": "Further down are the Proof Vault, the Instagram feed and the Videos to post, with ready text that carries their link."
+                "pt": "Na barra de baixo, Pessoas (4) abre a lista. Dá para buscar por nome, empresa ou telefone (1), ordenar e agrupar (2) e filtrar por etapa (3).",
+                "en": "In the bottom bar, People (4) opens the list. They can search by name, business or phone (1), sort and group (2) and filter by stage (3)."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-04.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Ao tocar em um nome, ele usa WhatsApp, Ligar ou Copiar link (1). A Mensagem do WhatsApp (2) já vem escrita e pode ser mudada antes do envio. Marcar como contatado (3) registra o contato. Ele vê o telefone de quem veio pelo link dele.",
+                "en": "Tapping a name gives WhatsApp, Call or Copy link (1). The WhatsApp message (2) is already written and can be changed before sending. Mark as contacted (3) records the contact. They see the phone number of the people who came through their link."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-05.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Mais abaixo, na mesma ficha, ficam os ganhos com aquele cadastro, os detalhes e as Notas. Para anotar, ele escreve (1) e toca em Adicionar (2).",
+                "en": "Further down the same sheet are the earnings from that sign up, the details and the Notes. To add a note, they type it (1) and tap Add (2)."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-06.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Divulgar (3), na barra de baixo, tem o Feed do Instagram, os Vídeos para postar e o Cofre de provas (1). Copiar texto com meu link (2) copia o texto já com o link dele.",
+                "en": "Share kit (3), in the bottom bar, has the Instagram feed, Videos to post and the Proof Vault (1). Copy text with my link (2) copies the text with their link in it."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-07.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "O botão da conta (1) abre os Termos e Sair (2). O botão de idioma (3) troca entre português e inglês.",
+                "en": "The account button (1) opens Terms and Sign out (2). The language button (3) switches between Portuguese and English."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-08.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-08.en.jpg"
+              }
             }
           ]
         },
@@ -25958,7 +26196,10 @@
                 "pt": "Na aba Cofre de provas, toque em + Nova história.",
                 "en": "On the Proof Vault tab, tap + Add story."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/proof-01.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/proof-01.en.jpg"
+              }
             },
             {
               "n": 2,
@@ -25966,7 +26207,10 @@
                 "pt": "Preencha o Nome da pessoa, o Negócio e o que ela disse, nas palavras dela. Antes e Depois com números são opcionais.",
                 "en": "Fill in the Person's name, the Business and what they said, in their words. Before and After with numbers are optional."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/proof-02.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/proof-02.en.jpg"
+              }
             },
             {
               "n": 3,
@@ -25974,7 +26218,10 @@
                 "pt": "Marque Esta pessoa deu permissão para aparecer somente se ela deu. Sem a marcação, os afiliados não veem a história. Toque em Salvar história.",
                 "en": "Tick This person gave permission to be shown only if they did. Without the tick, affiliates do not see the story. Tap Save story."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/proof-03.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/proof-03.en.jpg"
+              }
             }
           ]
         },
@@ -25991,7 +26238,10 @@
                 "pt": "Para valer para todos, abra a aba Comissão padrão. Para um só afiliado, abra o afiliado e vá até Comissão. A comissão própria do afiliado vale mais que o padrão.",
                 "en": "For everyone, open the Default commission tab. For one affiliate, open the affiliate and go to Commission. An affiliate's own commission wins over the default."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/commission-01.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/commission-01.en.jpg"
+              }
             },
             {
               "n": 2,
@@ -25999,15 +26249,93 @@
                 "pt": "Escolha o Tipo de comissão (Porcentagem ou Valor fixo), o valor e Com que frequência: Uma vez, Em todo pagamento ou Um número de pagamentos. Toque em Salvar comissão.",
                 "en": "Choose the Commission type (Percent or Fixed amount), the amount and How often: One time, Every payment or A set number of payments. Tap Save commission."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/commission-02.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/commission-02.en.jpg"
+              }
             },
             {
               "n": 3,
               "text": {
-                "pt": "O Apex só registra e calcula, não paga ninguém. Se aparecer O registro está desligado, nada é registrado ainda.",
-                "en": "Apex only records and calculates, it pays no one. If it says Recording is off, nothing is recorded yet."
+                "pt": "O Apex só registra e calcula, não paga ninguém. Pague por fora e marque o pagamento na ficha do afiliado (veja Pagamento ao afiliado). Pagamentos de teste não contam.",
+                "en": "Apex only records and calculates, it pays no one. Pay outside Apex, then mark the payout in the affiliate's sheet (see Affiliate payouts). Test payments are not counted."
               },
               "image": null
+            }
+          ]
+        },
+        {
+          "id": "payouts",
+          "title": {
+            "pt": "Pagamento ao afiliado",
+            "en": "Affiliate payouts"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Para definir quando todos recebem, abra a aba Pagamento padrão (1). Escolha Toda semana ou Todo mês, o dia, e os Dias de espera depois do pagamento do cliente (2). Toque em Salvar pagamento.",
+                "en": "To set when everyone is paid, open the Default payout tab (1). Choose Every week or Every month, the day, and the Days of delay after the customer pays (2). Tap Save payout."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/payouts-01.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/payouts-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Para um só afiliado, abra o afiliado e vá até Pagamento. Escolha a Frequência de pagamento (1) e toque em Salvar pagamento (2). O pagamento próprio vale mais que o padrão. Não definido quer dizer que vale o padrão.",
+                "en": "For one affiliate, open the affiliate and go to Payout. Choose the Payout schedule (1) and tap Save payout (2). Their own payout wins over the default. Not set means the default applies."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/payouts-02.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/payouts-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Veja os valores: Pronto para pagar hoje (1) já passou do prazo de espera, Ainda no prazo de espera (2) ainda não, e Próximo pagamento (3) é a data. Uma contestação aberta segura o valor. Na área do parceiro, o afiliado vê os valores calculados para a data do próximo pagamento.",
+                "en": "Read the figures: Ready to pay today (1) is past the delay, Still in the delay (2) is not yet, and Next payout date (3) is the date. An open chargeback holds the money. In the partner area, the affiliate sees the amounts as of the next payout date."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/payouts-03.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/payouts-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "O Apex não envia dinheiro. Pague por fora. Depois, se quiser, escreva uma Anotação (1), como a forma de pagamento, e toque em Marcar como pago (2). O botão aparece só quando há valor pronto para pagar.",
+                "en": "Apex sends no money. Pay outside Apex first. Then, if you like, type a Note (1), such as how you paid, and tap Mark as paid (2). The button shows only when money is ready to pay."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/payouts-04.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/payouts-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Para confirmar, toque de novo no mesmo botão (1), que agora diz Toque de novo para marcar como pago. Se o valor mudou nesse meio tempo, o Apex avisa e nada é marcado: confira e marque de novo.",
+                "en": "To confirm, tap the same button again (1), which now says Tap again to mark as paid. If the amount changed in the meantime, Apex says so and nothing is marked: check it and mark it again."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/payouts-05.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/payouts-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "O registro fica em Pagamentos marcados (1), com a data, a anotação e o valor.",
+                "en": "The record stays under Payouts marked paid (1), with the date, the note and the amount."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/payouts-06.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/payouts-06.en.jpg"
+              }
             }
           ]
         }

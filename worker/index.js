@@ -43750,10 +43750,21 @@ async function gmStripeRecordCardPayment(env, request, eventId, clientId, invId,
     if (dup) { return "already recorded"; }
     var pid = crypto.randomUUID();
     var now = new Date().toISOString().slice(0, 19).replace("T", " ");
-    await env.DB.prepare(
-        "INSERT INTO gm_invoice_payments (id, invoice_id, client_id, amount_cents, paid_date, method, reference, note, state, recorded_by, recorded_by_role, verified_by, verified_at) " +
-        "VALUES (?, ?, ?, ?, ?, 'card', ?, ?, 'verified', 'Stripe', 'system', 'Stripe', ?)"
-    ).bind(pid, invId, clientId, amount, gmEasternToday(), ref, noteText, now).run();
+    // Security pass 2026-12-07: the claim row above is written before the
+    // payment. When the payment write failed, Stripe's retry met the claim and
+    // was answered "already recorded": the customer had paid and the invoice
+    // never showed it. A failed write now gives the claim back, so the retry
+    // records the payment (the reference check above still stops a double).
+    try {
+        await env.DB.prepare(
+            "INSERT INTO gm_invoice_payments (id, invoice_id, client_id, amount_cents, paid_date, method, reference, note, state, recorded_by, recorded_by_role, verified_by, verified_at) " +
+            "VALUES (?, ?, ?, ?, ?, 'card', ?, ?, 'verified', 'Stripe', 'system', 'Stripe', ?)"
+        ).bind(pid, invId, clientId, amount, gmEasternToday(), ref, noteText, now).run();
+    } catch (payErr) {
+        try { await env.DB.prepare("DELETE FROM gm_stripe_events WHERE event_id = ? AND client_id = ? AND invoice_id = ?").bind(eventId, clientId, invId).run(); }
+        catch (claimErr) { console.error("card payment: the claim could not be given back", claimErr && claimErr.message); }
+        throw payErr;
+    }
     await gmInvIssueReceipt(env, clientId, pid, request);
     await gmFinancePostPayment(env, clientId, pid, "payment");
     if (inv.lead_id) {

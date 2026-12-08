@@ -30,4 +30,9 @@ ok(seen >= STRICT.length, "helpers found and run: " + seen);
 // script string first and for the attribute second, so an apostrophe neither breaks nor escapes it.
 const gm = readFileSync(new URL("gm.js", root), "utf8");
 ok(!/escHtml\(stage\)\.replace\(\/'\/g/.test(gm) && (gm.match(/escHtml\(String\(stage\)\.replace\(\/\\\\\/g, "\\\\\\\\"\)\.replace\(\/'\/g, "\\\\'"\)\)/g) || []).length === 2, "gm.js stage handlers escape for script, then for the attribute");
+// The pages' own headers file carries the three safe headers on every path.
+const hdr = readFileSync(new URL("_headers", root), "utf8");
+const all = hdr.slice(hdr.indexOf("\n/*\n"), hdr.indexOf("\n\n", hdr.indexOf("\n/*\n") + 4));
+ok(/X-Content-Type-Options: nosniff/.test(all) && /Strict-Transport-Security: max-age=31536000\s*$/m.test(all) && /Referrer-Policy: strict-origin-when-cross-origin/.test(all), "_headers: nosniff, HSTS (this host only) and the referrer policy are on every path");
+ok(!/includeSubDomains|preload/.test(hdr), "_headers: HSTS does not reach other subdomains");
 process.exit(bad ? 1 : 0);

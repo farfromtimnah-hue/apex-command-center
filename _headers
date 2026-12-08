@@ -38,8 +38,19 @@
 # below re-opts into caching. Because overlapping rules COMBINE their headers,
 # those rules must first `! Cache-Control` to drop the inherited no-store —
 # otherwise they would emit "no-store, ..., immutable" and cache nothing.
+# Security pass 2026-12-08: three headers that change nothing a page does today.
+# nosniff: a file is never run as a page because of what is inside it.
+# HSTS: this host is only ever opened over https (this host only, no subdomains).
+# Referrer-Policy: the browsers' own default, written down, so a link token in a
+# page address is never sent to another site in full.
+# NOT here yet, on purpose: frame protection (X-Frame-Options / frame-ancestors).
+# The iPhone app frames https://apex.resonateai.online/templates/... from
+# capacitor://localhost, so it must be tried on a phone first (see the report).
 /*
   Cache-Control: no-cache, no-store, must-revalidate
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000
+  Referrer-Policy: strict-origin-when-cross-origin
 
 # --- Immutable: URLs that change identity when their content changes --------
 # JS/CSS are requested with ?v=<stamp>, so a new build is a new URL. The URL

@@ -459,7 +459,7 @@ async function step(label, cap, go) {
 }
 const VERIFIER = randomBytes(32).toString("base64url");
 const authorizeQuery = (state) => "?response_type=code&client_id=" + encodeURIComponent(CLIENT_ID) + "&redirect_uri=" + encodeURIComponent(REDIRECT) + "&state=" + state +
-  "&code_challenge=" + createHash("sha256").update(VERIFIER).digest("base64url") + "&code_challenge_method=S256&resource=" + encodeURIComponent(ORIGIN + "/mcp") + "&scope=read";
+  "&code_challenge=" + createHash("sha256").update(VERIFIER).digest("base64url") + "&code_challenge_method=S256&resource=" + encodeURIComponent(ORIGIN + "/mcp") + "&scope=apex";
 const cookieOf = (res) => { const m = new RegExp(COOKIE + "=([A-Za-z0-9_-]{43})").exec(String(res.headers.get("set-cookie") || "")); return m ? m[1] : ""; };
 const pathOf = (url) => { const u = new URL(url); return u.pathname + u.search; };
 const tokenForm = (code) => ({ grant_type: "authorization_code", client_id: CLIENT_ID, redirect_uri: REDIRECT, code: code, code_verifier: VERIFIER });

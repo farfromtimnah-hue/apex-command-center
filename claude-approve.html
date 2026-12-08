@@ -71,7 +71,8 @@
         business: ["Business", "Empresa"],
         signedIn: ["Signed in as", "Conectado como"],
         askedAt: ["Asked at", "Pedido \u00e0s"],
-        readOnly: ["Claude can only read. It cannot change, send or delete anything.", "O Claude s\u00f3 pode ler. Ele n\u00e3o pode alterar, enviar nem apagar nada."],
+        can: ["Claude can look, and it can add or change things only in the areas where you choose that in Settings. Claude never sends, charges, signs or deletes anything.", "O Claude pode ver, e s\u00f3 pode criar ou alterar nas \u00e1reas em que voc\u00ea escolher isso nos Ajustes. O Claude nunca envia, cobra, assina nem apaga nada."],
+        started: ["Only allow this if you started it in Claude just now.", "S\u00f3 permita se voc\u00ea acabou de iniciar isto no Claude."],
         areas: ["Claude sees nothing until you turn areas on in Settings.", "O Claude n\u00e3o v\u00ea nada at\u00e9 voc\u00ea liberar as \u00e1reas nos Ajustes."],
         forward: ["Never forward or share the address of this page or of the next one.", "Nunca encaminhe nem compartilhe o endere\u00e7o desta p\u00e1gina nem o da pr\u00f3xima."],
         allow: ["Allow", "Permitir"],
@@ -275,7 +276,8 @@
         row(card, WORDS.business, el("div", "ca-value", request.business_name || ""));
         row(card, WORDS.signedIn, el("div", "ca-value", request.signed_in_name || ""));
         row(card, WORDS.askedAt, both("div", "ca-value", [when(request.requested_at, "en-US"), when(request.requested_at, "pt-BR")]));
-        card.appendChild(both("p", "ca-note", WORDS.readOnly));
+        card.appendChild(both("p", "ca-note", WORDS.started));
+        card.appendChild(both("p", "ca-note", WORDS.can));
         card.appendChild(both("p", "ca-note", WORDS.areas));
         card.appendChild(both("p", "ca-note", WORDS.forward));
         var buttons = el("div", "ca-buttons");

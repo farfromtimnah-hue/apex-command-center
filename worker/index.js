@@ -1326,6 +1326,10 @@ var MCP_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 // it again before the flag turns on. There is no second return address.
 var MCP_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
 // The cookie that binds an approval to the browser that started in Claude.
+// The ONE scope. It is the access the owner gives area by area in Settings: looking, and, where the owner chose
+// it, drafting. It is never named "read" (security review 2026-12-07: the connection can write once the owner
+// turns a draft switch on, so a scope called read would not be true).
+var MCP_SCOPE = "apex";
 var MCP_COOKIE = "__Host-apex_claude_req";
 // Every path that goes to mcpRoute.
 var MCP_PATHS = ["/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/complete", "/oauth/token"];
@@ -1773,7 +1777,7 @@ async function mcpResourceMetadata(request, env) {
     var gate = mcpGate(request, env, "GET");
     if (gate.answer) { return gate.answer; }
     var origin = gate.settings.origin;
-    return mcpJson(200, { resource: origin + "/mcp", authorization_servers: [origin], bearer_methods_supported: ["header"], scopes_supported: ["read"] });
+    return mcpJson(200, { resource: origin + "/mcp", authorization_servers: [origin], bearer_methods_supported: ["header"], scopes_supported: [MCP_SCOPE] });
 }
 
 // GET /.well-known/oauth-authorization-server: static JSON. No registration.
@@ -1784,7 +1788,7 @@ async function mcpServerMetadata(request, env) {
     return mcpJson(200, {
         issuer: origin, authorization_endpoint: origin + "/oauth/authorize", token_endpoint: origin + "/oauth/token",
         response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
-        code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["read"],
+        code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], scopes_supported: [MCP_SCOPE],
         client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true
     });
 }
@@ -1810,7 +1814,7 @@ async function mcpAuthorize(request, env) {
         return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, state));
     }
     var scope = q.has("scope") ? one("scope") : "";
-    if (scope !== "" && scope !== "read") { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_scope" }, state)); }
+    if (scope !== "" && scope !== MCP_SCOPE) { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_scope" }, state)); }
     var mod = await mcpModule();
     var cookieValue = mcpRandom();
     var blob = {
@@ -1844,7 +1848,7 @@ async function mcpBlobRead(mod, settings, body, nowMs) {
     for (var k = 0; k < keys.length; k++) { if (typeof blob[keys[k]] !== "string") { return null; } }
     if (!/^[A-Za-z0-9_-]{43}$/.test(blob.id) || blob.client_id !== MCP_CLIENT_ID || blob.redirect_uri !== MCP_REDIRECT_URI ||
         blob.state === "" || blob.state.length > 512 || !/^[A-Za-z0-9_-]{43}$/.test(blob.code_challenge) ||
-        blob.resource !== settings.origin + "/mcp" || (blob.scope !== "" && blob.scope !== "read") || !/^[0-9a-f]{64}$/.test(blob.cookie_hash)) { return null; }
+        blob.resource !== settings.origin + "/mcp" || (blob.scope !== "" && blob.scope !== MCP_SCOPE) || !/^[0-9a-f]{64}$/.test(blob.cookie_hash)) { return null; }
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(blob.exp) || !(blob.exp > new Date(nowMs).toISOString())) { return null; }
     return blob;
 }
@@ -2200,8 +2204,12 @@ async function mcpControls(request, env, clientId) {
     var sentKeys = keys;
     keys = Object.keys(flags);
     var anyOn = keys.some(function(k) { return flags[k] === true; });
+    // SECURITY (review 2026-12-07): letting Claude WRITE needs a fresh sign in, as approving the connection did.
+    // A save that turns a draft switch on with an older session applies its offs, applies no on, and answers
+    // the app's own "sign in again" refusal (403, code fresh_signin). It takes no count.
+    var stale = drafted.some(function(a) { return flags[a + "_draft"] === true; }) && !mcpFreshSignIn(owner.user, Date.now());
     var counted = "ok";
-    if (anyOn) {
+    if (anyOn && !stale) {
         try {
             counted = await mcpCountOwner(env, clientId, null);
         } catch (e) {
@@ -2213,18 +2221,19 @@ async function mcpControls(request, env, clientId) {
     }
     var mod = await mcpDataModule();
     // A save that only turns areas off has no read cap at run time.
-    var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other, readCap: anyOn ? MCP_LIMITS.rowCaps.controls[0] : null });
+    var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other, readCap: anyOn && !stale ? MCP_LIMITS.rowCaps.controls[0] : null });
     try {
         var changed = await data.controlsSave(flags, 0);
-        if (anyOn && counted === "ok") { changed += await data.controlsSave(flags, 1); }
+        if (anyOn && counted === "ok" && !stale) { changed += await data.controlsSave(flags, 1); }
         if (changed > 0) { await data.logAppend("controls", "ok", sentKeys); }
+        if (stale) { return mcpJson(403, { error: "forbidden", code: "fresh_signin" }); }
         if (counted === "busy") { return mcpBusy(); }
         if (counted !== "ok") { return mcpUnavailable(); }
         return mcpJson(200, { ok: true });
     } finally {
         // Only a save with ons that was counted adds its rows (A10).
         var tally = data.finish();
-        if (anyOn && counted === "ok") { await mcpAddRows(env, null, clientId, tally); }
+        if (anyOn && counted === "ok" && !stale) { await mcpAddRows(env, null, clientId, tally); }
     }
 }
 
@@ -2258,7 +2267,7 @@ async function mcpCard(request, env, clientId) {
 
 // The answer of both grants.
 function mcpTokenAnswer(access, refresh) {
-    return mcpJson(200, { access_token: access, token_type: "Bearer", expires_in: MCP_LIMITS.accessSeconds, refresh_token: refresh, scope: "read" });
+    return mcpJson(200, { access_token: access, token_type: "Bearer", expires_in: MCP_LIMITS.accessSeconds, refresh_token: refresh, scope: MCP_SCOPE });
 }
 
 // grant_type authorization_code: the code becomes a live connection, once.

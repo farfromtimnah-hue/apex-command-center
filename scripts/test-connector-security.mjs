@@ -204,4 +204,45 @@ function slow(w) {
   ok(other.code === "ok", "the limit of one business does not touch another business", other.code);
 }
 
+// ---- ATTACK 1. The owner approved "Claude can only read", and the same
+// connection wrote once a draft switch was on. Turning a draft switch on
+// asked for no fresh sign in (an unlocked phone or a left open tab was enough),
+// and the token and the metadata called the access "read".
+{
+  const w = makeWorld();
+  plant(w.d, { leads_on: 1 });
+  const old = session(w.d, "biz_1", "owner1", 3600);
+  const fresh = session(w.d, "biz_1", "owner1", 60);
+  const save = (token, body) => w.send({ origin: API, method: "PUT", path: "/api/clients/biz_1/claude/controls", body: body, token: token });
+  const sw = () => w.d.all("SELECT * FROM ai_users WHERE id = 'aiu_1'")[0];
+  let r = await save(old, { leads_draft: true });
+  ok(r.status === 403 && r.json && r.json.code === "fresh_signin" && sw().leads_draft === 0, "a sign in older than 15 minutes cannot turn a draft switch on: 403 with the app's code fresh_signin, nothing changed", { status: r.status, text: r.text, draft: sw().leads_draft });
+  r = await save(old, { calendar: true, calendar_draft: true, leads: false });
+  ok(r.status === 403 && sw().calendar_draft === 0 && sw().calendar_on === 0 && sw().leads_on === 0, "in a mixed save the offs are still applied, no on is", { status: r.status, row: [sw().calendar_draft, sw().calendar_on, sw().leads_on] });
+  r = await save(old, { leads: true });
+  ok(r.status === 200 && sw().leads_on === 1, "an older sign in can still turn Look on", r.status);
+  r = await save(old, { leads: true, leads_draft: false });
+  ok(r.status === 200, "and can turn a draft switch off", r.status);
+  r = await save(fresh, { leads_draft: true });
+  ok(r.status === 200 && sw().leads_draft === 1 && sw().leads_on === 1, "a fresh sign in turns the draft switch on", { status: r.status, draft: sw().leads_draft });
+  // The name of the access: never "read".
+  const pr = await w.send({ method: "GET", path: "/.well-known/oauth-protected-resource" });
+  const as = await w.send({ method: "GET", path: "/.well-known/oauth-authorization-server" });
+  ok(JSON.stringify(pr.json.scopes_supported) === '["apex"]' && JSON.stringify(as.json.scopes_supported) === '["apex"]', "the metadata names the scope apex, not read", [pr.json.scopes_supported, as.json.scopes_supported]);
+  const q = (scope) => "/oauth/authorize?response_type=code&client_id=" + encodeURIComponent("https://claude.ai/oauth/mcp-oauth-client-metadata") + "&redirect_uri=" + encodeURIComponent("https://claude.ai/api/mcp/auth_callback") +
+    "&code_challenge=" + "c".repeat(43) + "&code_challenge_method=S256&resource=" + encodeURIComponent("https://connector.example/mcp") + "&state=s1" + (scope === null ? "" : "&scope=" + scope);
+  const asRead = await w.send({ method: "GET", path: q("read") });
+  const asApex = await w.send({ method: "GET", path: q("apex") });
+  const asNone = await w.send({ method: "GET", path: q(null) });
+  ok(/error=invalid_scope/.test(asRead.headers.get("Location") || "") && /claude-approve\.html#p=/.test(asApex.headers.get("Location") || "") && /claude-approve\.html#p=/.test(asNone.headers.get("Location") || ""),
+    "a request for the scope read is refused (invalid_scope); apex, or no scope, goes to the approval page", [asRead.headers.get("Location"), asApex.status, asNone.status]);
+  const worker = (await import("node:fs")).readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  ok(!/scope: "read"/.test(worker) && /return mcpJson\(200, \{ access_token: access, token_type: "Bearer", expires_in: MCP_LIMITS\.accessSeconds, refresh_token: refresh, scope: MCP_SCOPE \}\);/.test(worker), "the token answer names the scope by the one constant");
+  // The approval page says what the connection can really do.
+  const page = (await import("node:fs")).readFileSync(new URL("../claude-approve.html", import.meta.url), "utf8");
+  ok(page.indexOf("Claude can only read") === -1 && page.indexOf("s\\u00f3 pode ler") === -1, "the approval page no longer says Claude can only read");
+  ok(page.indexOf("Claude never sends, charges, signs or deletes anything.") !== -1 && page.indexOf("add or change things only in the areas where you choose that in Settings") !== -1, "it says Claude can add or change things where the owner chooses, and never sends, charges, signs or deletes");
+  ok(page.indexOf("Only allow this if you started it in Claude just now.") !== -1 && page.indexOf("S\\u00f3 permita se voc\\u00ea acabou de iniciar isto no Claude.") !== -1, "it warns: only allow this if you started it in Claude just now (both languages)");
+}
+
 T.done();

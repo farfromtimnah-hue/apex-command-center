@@ -199,7 +199,7 @@ await named("code_exchange_ok", async (say) => {
   const c = await connectToCode(w, w.A.token);
   const calls = w.ns.calls.length;
   const r = await exchange(w, c.code);
-  say(r.status === 200 && JSON.stringify(Object.keys(r.json)) === JSON.stringify(["access_token", "token_type", "expires_in", "refresh_token", "scope"]) && r.json.token_type === "Bearer" && r.json.expires_in === 600 && r.json.scope === "read",
+  say(r.status === 200 && JSON.stringify(Object.keys(r.json)) === JSON.stringify(["access_token", "token_type", "expires_in", "refresh_token", "scope"]) && r.json.token_type === "Bearer" && r.json.expires_in === 600 && r.json.scope === "apex",
     "200 with access_token, token_type Bearer, expires_in 600, refresh_token and scope read", r.text.slice(0, 120));
   say(r.headers.get("Cache-Control") === "no-store" && String(r.headers.get("Content-Type")).indexOf("application/json") === 0 && r.headers.get("Referrer-Policy") === "no-referrer" && r.cookies.length === 0, "the answer is JSON, no-store, with no cookie");
   const a = await mod.mcpVerify(r.json.access_token, [KEY], "a", nowSeconds()), f = await mod.mcpVerify(r.json.refresh_token, [KEY], "r", nowSeconds());
@@ -366,7 +366,7 @@ await named("refresh_rotates", async (say) => {
   clock.now += 5000;
   const calls = w.ns.calls.length;
   const r = await refresh(w, tokens.refresh_token);
-  say(r.status === 200 && JSON.stringify(Object.keys(r.json)) === JSON.stringify(["access_token", "token_type", "expires_in", "refresh_token", "scope"]) && r.json.expires_in === 600 && r.json.token_type === "Bearer" && r.json.scope === "read", "200 with a new access token and a new refresh token", r.text.slice(0, 100));
+  say(r.status === 200 && JSON.stringify(Object.keys(r.json)) === JSON.stringify(["access_token", "token_type", "expires_in", "refresh_token", "scope"]) && r.json.expires_in === 600 && r.json.token_type === "Bearer" && r.json.scope === "apex", "200 with a new access token and a new refresh token", r.text.slice(0, 100));
   say(r.json.refresh_token !== tokens.refresh_token && r.json.access_token !== tokens.access_token, "both are new");
   const f = await mod.mcpVerify(r.json.refresh_token, [KEY], "r", nowSeconds()), a = await mod.mcpVerify(r.json.access_token, [KEY], "a", nowSeconds());
   say(f.ok && f.generation === 1 && f.connectionId === c.connectionId && f.expiry === nowSeconds() + 30 * 86400 && a.ok && a.generation === 1 && a.expiry === nowSeconds() + 600, "the same connection and the SAME generation: a rotation does not raise it", [f, a]);

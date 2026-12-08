@@ -314,7 +314,7 @@ export const CHALLENGE_OF = (verifier) => createHash("sha256").update(verifier).
 export const VERIFIER = "v".repeat(43);
 // The query of a good GET /oauth/authorize, with any field replaced (undefined removes it).
 export function authorizePath(over) {
-  const q = Object.assign({ response_type: "code", client_id: CLIENT_ID, redirect_uri: REDIRECT, code_challenge: CHALLENGE_OF(VERIFIER), code_challenge_method: "S256", resource: ORIGIN + "/mcp", scope: "read", state: "state-1" }, over || {});
+  const q = Object.assign({ response_type: "code", client_id: CLIENT_ID, redirect_uri: REDIRECT, code_challenge: CHALLENGE_OF(VERIFIER), code_challenge_method: "S256", resource: ORIGIN + "/mcp", scope: "apex", state: "state-1" }, over || {});
   const parts = [];
   Object.keys(q).forEach(function (k) { if (q[k] !== undefined) { parts.push(k + "=" + encodeURIComponent(q[k])); } });
   return "/oauth/authorize?" + parts.join("&");

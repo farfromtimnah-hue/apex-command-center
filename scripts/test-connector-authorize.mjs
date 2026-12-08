@@ -81,7 +81,9 @@ const isPage = (r, line) => r.status === (line === BUSY_LINE ? 429 : 400) && Str
     ["a wrong response type", { response_type: "token" }, "invalid_request"],
     ["no response type", { response_type: undefined }, "invalid_request"],
     ["a wrong scope", { scope: "write" }, "invalid_scope"],
-    ["two scopes", { scope: "read write" }, "invalid_scope"]
+    ["two scopes", { scope: "apex write" }, "invalid_scope"],
+    // Security review 2026-12-07: the scope is named apex; the old name read is refused like any other.
+    ["the old scope name read", { scope: "read" }, "invalid_scope"]
   ];
   for (const [label, over, error] of cases) {
     const r = await get(w, authorizePath(Object.assign({ state: "s t&a=te/" + MARK }, over)));
@@ -122,7 +124,7 @@ const isPage = (r, line) => r.status === (line === BUSY_LINE ? 429 : 400) && Str
   ok(!/Domain=/i.test(c), "the cookie names no domain");
   const blob = m ? JSON.parse(Buffer.from(m[1], "base64url").toString("utf8")) : {};
   ok(JSON.stringify(Object.keys(blob)) === JSON.stringify(["id", "client_id", "redirect_uri", "state", "code_challenge", "resource", "scope", "cookie_hash", "exp"]), "the blob holds exactly id, client_id, redirect_uri, state, code_challenge, resource, scope, cookie_hash and exp", Object.keys(blob));
-  ok(/^[A-Za-z0-9_-]{43}$/.test(blob.id) && blob.client_id === CLIENT_ID && blob.redirect_uri === REDIRECT && blob.state === "my state/1" && blob.code_challenge === CHALLENGE_OF(VERIFIER) && blob.resource === ORIGIN + "/mcp" && blob.scope === "read", "its fields are the request's own", blob);
+  ok(/^[A-Za-z0-9_-]{43}$/.test(blob.id) && blob.client_id === CLIENT_ID && blob.redirect_uri === REDIRECT && blob.state === "my state/1" && blob.code_challenge === CHALLENGE_OF(VERIFIER) && blob.resource === ORIGIN + "/mcp" && blob.scope === "apex", "its fields are the request's own", blob);
   ok(cm !== null && blob.cookie_hash === sha256(cm[1]), "cookie_hash is the SHA-256 of the cookie value, and the value itself is not in the blob");
   ok(m !== null && cm !== null && loc.indexOf(cm[1]) === -1, "the cookie value is nowhere in the address");
   ok(blob.exp === new Date(clock.now + 600000).toISOString(), "exp is 600 seconds ahead, as an ISO time", blob.exp);
@@ -141,14 +143,14 @@ const isPage = (r, line) => r.status === (line === BUSY_LINE ? 429 : 400) && Str
 // ======================================================================
 {
   const w = world();
-  const pr = { resource: ORIGIN + "/mcp", authorization_servers: [ORIGIN], bearer_methods_supported: ["header"], scopes_supported: ["read"] };
+  const pr = { resource: ORIGIN + "/mcp", authorization_servers: [ORIGIN], bearer_methods_supported: ["header"], scopes_supported: ["apex"] };
   for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
     const r = await get(w, path);
     ok(r.status === 200 && JSON.stringify(r.json) === JSON.stringify(pr) && String(r.headers.get("Content-Type")).indexOf("application/json") === 0, path + " is exactly the protected resource metadata", r.text);
   }
   const r = await get(w, "/.well-known/oauth-authorization-server");
   const as = { issuer: ORIGIN, authorization_endpoint: ORIGIN + "/oauth/authorize", token_endpoint: ORIGIN + "/oauth/token", response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
-    code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["read"], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true };
+    code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["apex"], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true };
   ok(r.status === 200 && JSON.stringify(r.json) === JSON.stringify(as), "/.well-known/oauth-authorization-server is exactly the authorization server metadata", r.text);
   ok(r.text.indexOf("registration_endpoint") === -1, "there is no registration_endpoint");
   ok(untouched(w), "the metadata reads no database and calls no Durable Object");

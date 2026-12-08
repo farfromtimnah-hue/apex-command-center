@@ -3452,7 +3452,9 @@
       cancel: ["Cancel", "Cancelar"],
       disconnected: ["Disconnected.", "Desconectado."],
       saved: ["Saved.", "Salvo."],
-      busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]
+      busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."],
+      // The app's own words for a fresh sign in (the same the Delete my account screen uses).
+      fresh: ["To confirm it is you, sign out, sign in again, and return here.", "Para confirmar que \u00e9 voc\u00ea, saia, entre de novo e volte aqui."]
     };
     // The areas, with the labels the menu of this app already uses, and the
     // levels the owner can choose for each (actions build): off, look, and
@@ -3600,13 +3602,18 @@
           paint();
           say("");
           apiFetch("/api/clients/" + clientId + "/claude/controls", { method: "PUT", body: claudeCardSave(area.key, next === "draftOnly" ? "draft" : next) })
-            .then(function(res) { return res.status === 200; }, function() { return false; })
-            .then(function(saved) {
+            .then(function(res) {
+              if (res.status === 200) { return "saved"; }
+              // Letting Claude draft needs a fresh sign in: the server says so with the app's code.
+              if (res.status !== 403) { return "busy"; }
+              return res.json().then(function(d) { return d && d.code === "fresh_signin" ? "fresh" : "busy"; }, function() { return "busy"; });
+            }, function() { return "busy"; })
+            .then(function(how) {
               sending = false;
-              if (saved) { say("saved"); return; }
+              if (how === "saved") { say("saved"); return; }
               value = before;
               paint();
-              say("busy");
+              say(how);
             });
         }
         area.levels.forEach(function(level) {

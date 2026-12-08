@@ -37,7 +37,10 @@ const pageScript = /<script>([\s\S]*?)<\/script>/.exec(page)[1];
     ["Connect Claude to Apex", "Conectar o Claude à Apex"],
     ["Claude (claude.ai) is asking to connect to your business.", "O Claude (claude.ai) está pedindo para se conectar à sua empresa."],
     ["Business", "Empresa"], ["Signed in as", "Conectado como"], ["Asked at", "Pedido às"],
-    ["Claude can only read. It cannot change, send or delete anything.", "O Claude só pode ler. Ele não pode alterar, enviar nem apagar nada."],
+    // Security review 2026-12-07: the page no longer says "Claude can only read" (the connection can draft where the owner
+    // turns that on), and it carries the warning the research asked for.
+    ["Claude can look, and it can add or change things only in the areas where you choose that in Settings. Claude never sends, charges, signs or deletes anything.", "O Claude pode ver, e só pode criar ou alterar nas áreas em que você escolher isso nos Ajustes. O Claude nunca envia, cobra, assina nem apaga nada."],
+    ["Only allow this if you started it in Claude just now.", "Só permita se você acabou de iniciar isto no Claude."],
     ["Claude sees nothing until you turn areas on in Settings.", "O Claude não vê nada até você liberar as áreas nos Ajustes."],
     ["Never forward or share the address of this page or of the next one.", "Nunca encaminhe nem compartilhe o endereço desta página nem o da próxima."],
     ["Allow", "Permitir"], ["Deny", "Recusar"], ["Try again", "Tentar de novo"], ["Open Apex", "Abrir a Apex"],
@@ -132,7 +135,8 @@ const ALLOW = "Allow Permitir", DENY = "Deny Recusar", AGAIN = "Try again Tentar
   ok(JSON.stringify(Object.keys(kept)) === JSON.stringify(["id", "business_name", "signed_in_name", "requested_at", "app_name", "return_host"]), "it keeps only id, business_name, signed_in_name, requested_at, app_name and return_host of the answer", Object.keys(kept));
   const text = p.text();
   ok(["Claude (claude.ai) is asking to connect to your business.", "O Claude (claude.ai) está pedindo para se conectar à sua empresa.", "Claude (claude.ai)", "claude.ai", "Business", "Empresa", "Pat's Roofing", "Signed in as", "Conectado como", "Pat Owner", "Asked at", "Pedido às",
-    "Claude can only read. It cannot change, send or delete anything.", "O Claude só pode ler. Ele não pode alterar, enviar nem apagar nada.", "Claude sees nothing until you turn areas on in Settings.", "O Claude não vê nada até você liberar as áreas nos Ajustes.",
+    "Claude can look, and it can add or change things only in the areas where you choose that in Settings. Claude never sends, charges, signs or deletes anything.", "O Claude pode ver, e só pode criar ou alterar nas áreas em que você escolher isso nos Ajustes. O Claude nunca envia, cobra, assina nem apaga nada.",
+    "Only allow this if you started it in Claude just now.", "Só permita se você acabou de iniciar isto no Claude.", "Claude sees nothing until you turn areas on in Settings.", "O Claude não vê nada até você liberar as áreas nos Ajustes.",
     "Never forward or share the address of this page or of the next one.", "Nunca encaminhe nem compartilhe o endereço desta página nem o da próxima."].every((t) => text.indexOf(t) !== -1), "the ask shows the app, the return host, the business, the signed in name, the three lines, in both languages", text.slice(0, 300));
   ok(/\b(AM|PM)\b/.test(text) && /Dec 7, 2026/.test(text) && text.indexOf("2026-12-07T15") === -1, "the request time is shown on a 12 hour clock, not as the stored text", (text.match(/Dec[^P]*[AP]M/) || [])[0]);
   ok(p.visibleButton(ALLOW) && p.visibleButton(DENY) && p.buttons().length === 3, "with two buttons, Allow and Deny (and the language switch)", p.buttons().map((b) => b.textContent));

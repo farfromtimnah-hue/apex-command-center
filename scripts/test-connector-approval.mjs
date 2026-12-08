@@ -45,7 +45,7 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
   ok(r.json && r.json.id === flow.id && r.json.business_name === "Sunrise Builders" && r.json.app_name === "Claude (claude.ai)" && r.json.return_host === "claude.ai" && r.json.requested_at === new Date(clock.now).toISOString(), "with the right values", r.json);
   const rows = requests(w);
   ok(rows.length === 1 && rows[0].id === flow.id && rows[0].client_id === "biz_1" && rows[0].client_identity === flow.blob.client_id && rows[0].redirect_uri === REDIRECT && rows[0].state === "state-1" &&
-    rows[0].code_challenge === flow.blob.code_challenge && rows[0].resource === ORIGIN + "/mcp" && rows[0].scope === "read" && rows[0].cookie_hash === flow.blob.cookie_hash && rows[0].expires_at === flow.blob.exp && rows[0].decided_at === null,
+    rows[0].code_challenge === flow.blob.code_challenge && rows[0].resource === ORIGIN + "/mcp" && rows[0].scope === "apex" && rows[0].cookie_hash === flow.blob.cookie_hash && rows[0].expires_at === flow.blob.exp && rows[0].decided_at === null,
     "one row: client_id is the session's business, client_identity is the app, expires_at is the blob's own exp", rows[0]);
   // Run 3 (F4): the request count is mcpCountRequest, by the blob id. Run 3 (G5): the rows of the request are added afterwards.
   ok(JSON.stringify(w.ns.calls.map((c) => c.name + " " + c.method + " " + c.args[0])) === JSON.stringify(["mcpb:biz_1 mcpCount mcp_owner:" + today(), "mcpb:biz_1 mcpCountRequest " + today(), "mcpg:" + today() + " mcpCount mcp_calls",

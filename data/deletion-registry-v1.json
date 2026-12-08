@@ -338,6 +338,16 @@
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"
   },
+  "affiliate_contacted": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "affiliate_notes": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
   "affiliate_events": {
    "action": "keep",
    "reason": "Apex's own billing and tax records of that business"

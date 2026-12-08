@@ -40067,8 +40067,9 @@ async function affiliateRoute(request, env, path, method) {
 // never accepts that token, so it is refused by every route outside
 // /api/affiliate-portal/*. Every partner area read is filtered by the partner id
 // of the session, read from the database, never from the request. The people
-// list carries a name, a state and a date only: no phone, email, address,
-// money or id of a business.
+// list carries what is needed to follow up (name, business, phone, WhatsApp,
+// state, date) and the affiliate's own marks and notes: no email, address,
+// money, staff stage or note, or id of a business.
 //
 // Until the migration is applied every route here answers "Not available yet".
 // The whole group is dark (404) while PASSKEY_LOGIN_ENABLED is not "1".
@@ -40412,11 +40413,43 @@ function affEasternDay(value) {
     if (s.length <= 10 || isNaN(d.getTime())) { return s.slice(0, 10); }
     return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
-async function affPeople(env, partnerId) {
+// The referred people of ONE affiliate (partnerId always comes from the
+// session). ref is how the page names a person: no business id leaves.
+async function affRows(env, partnerId) {
     var rows = (await env.DB.prepare(
-        "SELECT id, name, status, COALESCE(archived, 0) AS archived, created_at FROM clients " +
+        "SELECT id, name, status, phone, whatsapp, contacts, COALESCE(archived, 0) AS archived, created_at FROM clients " +
         "WHERE referred_by_partner_id = ? AND plan = 'business_system' ORDER BY created_at DESC LIMIT 2000"
     ).bind(partnerId).all()).results || [];
+    for (var i = 0; i < rows.length; i++) { rows[i].ref = (await sha256Hex(partnerId + ":" + rows[i].id)).slice(0, 32); }
+    return rows;
+}
+// What is needed to follow up, and nothing else: the person (the business's
+// first contact), the business, the phone and the WhatsApp number.
+function affContact(c) {
+    var first = null;
+    try { var list = JSON.parse(c.contacts || "null"); if (Array.isArray(list) && list[0] && typeof list[0] === "object") { first = list[0]; } } catch (e) { first = null; }
+    function text(v) { return typeof v === "string" ? v.trim().slice(0, 200) : ""; }
+    var business = text(c.name);
+    var name = text(first && first.name) || business;
+    var phone = text(first && first.phone) || text(c.phone);
+    return { name: name, business: business === name ? "" : business, phone: phone, whatsapp: text(first && first.whatsapp) || text(c.whatsapp) || phone };
+}
+// The affiliate's own marks and notes (migrations/affiliate_followups.sql).
+async function affFollowUps(env, partnerId) {
+    var out = { ready: true, contacted: {}, notes: {} };
+    try {
+        ((await env.DB.prepare("SELECT client_id, contacted_at FROM affiliate_contacted WHERE partner_id = ?").bind(partnerId).all()).results || [])
+            .forEach(function(r) { out.contacted[r.client_id] = r.contacted_at; });
+        ((await env.DB.prepare("SELECT id, client_id, content, created_at FROM affiliate_notes WHERE partner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 5000").bind(partnerId).all()).results || [])
+            .forEach(function(r) { (out.notes[r.client_id] = out.notes[r.client_id] || []).push({ id: r.id, body: r.content, created_at: r.created_at }); });
+    } catch (e) {
+        if (!affMissing(e)) { throw e; }
+        out.ready = false;
+    }
+    return out;
+}
+async function affPeople(env, partnerId) {
+    var rows = await affRows(env, partnerId);
     var offSet = {};
     if (rows.length) {
         try {
@@ -40426,16 +40459,45 @@ async function affPeople(env, partnerId) {
             offRows.forEach(function(r) { offSet[r.client_id] = true; });
         } catch (e) { if (!affMissing(e)) { throw e; } }
     }
+    var follow = await affFollowUps(env, partnerId);
     var tiles = { enrolled: 0, active: 0, waitlist: 0 };
     var people = rows.map(function(c) {
         var st = affPersonState(c, offSet);
         if (c.status !== "lead") { tiles.enrolled++; }
         if (st === "active") { tiles.active++; }
         if (st === "waitlist") { tiles.waitlist++; }
-        // Name, state and the date only. Nothing else about the business leaves.
-        return { name: String(c.name || ""), state: st, since: affEasternDay(c.created_at) };
+        var who = affContact(c);
+        // No email, address, money, staff stage or staff note ever.
+        return { ref: c.ref, name: who.name, business: who.business, phone: who.phone, whatsapp: who.whatsapp, state: st, since: affEasternDay(c.created_at),
+            contacted_at: follow.contacted[c.id] || null, notes: follow.notes[c.id] || [] };
     });
-    return { tiles: tiles, people: people };
+    return { tiles: tiles, people: people, follow_ready: follow.ready };
+}
+// POST follow-contacted { ref } and follow-note { ref, body }. The person is
+// looked up only among this session's own people.
+async function handlePostAffFollow(request, env, s, sub) {
+    var body = await affiliateReadBody(request);
+    var ref = body && typeof body.ref === "string" ? body.ref : "";
+    var row = ref ? (await affRows(env, s.partner_id)).filter(function(c) { return c.ref === ref; })[0] : null;
+    if (!row) { return affiliateNotFound(); }
+    var now = new Date().toISOString();
+    try {
+        if (sub === "follow-contacted") {
+            await env.DB.prepare("INSERT OR IGNORE INTO affiliate_contacted (partner_id, client_id, contacted_at) VALUES (?, ?, ?)").bind(s.partner_id, row.id, now).run();
+            var saved = await env.DB.prepare("SELECT contacted_at FROM affiliate_contacted WHERE partner_id = ? AND client_id = ?").bind(s.partner_id, row.id).first();
+            return jsonOk({ contacted_at: saved.contacted_at });
+        }
+        var text = apexCleanText(body.body, 1000, true);
+        if (!text) { return affiliateBadInput(); }
+        var have = await env.DB.prepare("SELECT COUNT(*) AS n FROM affiliate_notes WHERE partner_id = ? AND client_id = ?").bind(s.partner_id, row.id).first();
+        if (have && have.n >= 100) { return affiliateBadInput(); }
+        var note = { id: crypto.randomUUID(), body: text, created_at: now };
+        await env.DB.prepare("INSERT INTO affiliate_notes (id, partner_id, client_id, content, created_at) VALUES (?, ?, ?, ?, ?)").bind(note.id, s.partner_id, row.id, text, now).run();
+        return jsonOk({ note: note });
+    } catch (e) {
+        if (affMissing(e)) { return affNotReady(); }
+        throw e;
+    }
 }
 async function handleGetAffMe(request, env, s) {
     var data = await affPeople(env, s.partner_id);
@@ -40444,7 +40506,7 @@ async function handleGetAffMe(request, env, s) {
         name: s.display_name || s.partner_name || "", first_name: passkeyFirstName(s.display_name || s.partner_name),
         link: links.link, link_en: links.link_en,
         share_pt: affShareText("pt", links.link), share_en: affShareText("en", links.link_en),
-        tiles: data.tiles, people: data.people,
+        tiles: data.tiles, people: data.people, follow_ready: data.follow_ready,
         wallet: { ready: affWalletReady(env, s) },
         instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
     });
@@ -40912,7 +40974,7 @@ async function affiliatePortalRoute(request, env, path, method) {
         if (sub === "signin-start" && method === "POST") { return await handlePostAffSigninStart(request, env); }
         if (sub === "signin-finish" && method === "POST") { return await handlePostAffSigninFinish(request, env); }
         if (sub === "wallet-pass" && method === "GET") { return await handleGetAffWalletPass(request, env); }
-        var known = ["me", "logout", "promos", "proof", "instagram", "wallet-link"];
+        var known = ["me", "logout", "promos", "proof", "instagram", "wallet-link", "follow-contacted", "follow-note"];
         if (known.indexOf(sub) === -1) { return jsonErr("Not found", 404); }
         var s = await affSession(request, env);
         if (!s) { return affUnauthorized(); }
@@ -40925,6 +40987,7 @@ async function affiliatePortalRoute(request, env, path, method) {
         if (sub === "proof" && method === "GET") { return await handleGetAffProof(request, env); }
         if (sub === "instagram" && method === "GET") { return await handleGetAffInstagram(request, env); }
         if (sub === "wallet-link" && method === "POST") { return await handlePostAffWalletLink(request, env, s); }
+        if ((sub === "follow-contacted" || sub === "follow-note") && method === "POST") { return await handlePostAffFollow(request, env, s, sub); }
         return jsonErr("Not found", 404);
     } catch (e) {
         if (affMissing(e)) { return affNotReady(); }

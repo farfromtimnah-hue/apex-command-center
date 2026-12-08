@@ -142,6 +142,8 @@ export const MCP_STATEMENTS = Object.freeze({
     // ---- small reads a draft action needs before it calls the app
     estimateState: "SELECT id, status, lead_id FROM gm_estimates WHERE id = ? AND client_id = ? LIMIT 1",
     leadExists: "SELECT id FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
+    // The phone and the email a lead holds now (security review: an action never replaces one that is set).
+    leadContact: "SELECT telefone, email FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
     priceRates: "SELECT id, price FROM gm_pricing WHERE client_id = ? AND id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) LIMIT 30",
     purgeNextBusiness: "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1",
     businessExists: "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1",
@@ -640,6 +642,11 @@ export function mcpData(env, who, origin, limits) {
         leadExists: async function (id) {
             if (!idOk(id)) { throw new Error("mcpData: bad id"); }
             return (await read(MCP_STATEMENTS.leadExists, [id, businessId])).length === 1;
+        },
+        leadContact: async function (id) {
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            const rows = await read(MCP_STATEMENTS.leadContact, [id, businessId]);
+            return rows.length === 1 ? rows[0] : null;
         },
         priceRates: async function (ids) {
             if (!Array.isArray(ids) || ids.length < 1 || ids.length > 30 || !ids.every(idOk)) { throw new Error("mcpData: bad ids"); }

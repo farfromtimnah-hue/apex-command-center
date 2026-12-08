@@ -43,7 +43,7 @@ const tools = allTools.slice(0, 6);
 const HASH = createHash("sha256").update(JSON.stringify(tools)).digest("hex");
 ok(HASH === "e78790766b875ca8f40c524f0e4d3759b92086e7e66de4d4944afe2e566a84ab", "the SHA-256 of the six read tool objects (names, titles, descriptions, schemas, annotations) is the pinned one of run 3", HASH);
 const HASH_ALL = createHash("sha256").update(JSON.stringify(allTools)).digest("hex");
-ok(HASH_ALL === "6f1697055a29857df40b7fbe107c743b143afabeee37980bb395869291f46165", "the SHA-256 of the whole list with the actions is the pinned one of the actions build", HASH_ALL);
+ok(HASH_ALL === "cb2498486bec559d1e8d65b583a7c43f4aab0cbec1613071b50b23e720baf479", "the SHA-256 of the whole list with the actions is the pinned one (security review 2026-12-07: update_lead says a set phone or email is never replaced)", HASH_ALL);
 const actionTools = allTools.slice(6);
 ok(actionTools.every((t) => t.name === "get_estimate_drafts" ? (t.annotations.readOnlyHint === true && Object.keys(t.annotations).length === 2) : JSON.stringify(t.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false })),
   "every action declares readOnlyHint false, destructiveHint false, idempotentHint false, openWorldHint false; the drafts read is read only");

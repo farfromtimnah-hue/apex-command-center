@@ -39,7 +39,7 @@ const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peo
   "leadsPage", "leadsPageFinance", "leadOne", "leadOneFinance", "leadNotes", "leadContacts", "eventsPage", "jobOne", "jobOneFinance", "jobsPage", "jobsPageFinance",
   "estimatesPage", "estimateOptions", "pricesFirst", "pricesFirstFinance", "pricesAfter", "pricesAfterFinance",
   // Actions build: the action log row with record ids, the estimate drafts built with the owner, three small checks.
-  "logInsertWrite", "estDraftInsert", "estDraftUpdate", "estDraftOne", "estDraftsOpen", "estDraftPlaced", "estimateState", "leadExists", "priceRates",
+  "logInsertWrite", "estDraftInsert", "estDraftUpdate", "estDraftOne", "estDraftsOpen", "estDraftPlaced", "estimateState", "leadExists", "leadContact", "priceRates",
   "purgeNextBusiness", "businessExists", "purgeOld", "alertMark"];
 ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of the actions build", names);
 // The statements that do not bind a business (E6): each has its own fixed bound.

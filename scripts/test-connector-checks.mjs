@@ -248,7 +248,7 @@ function subselects(q) {
 // 37 after checkpoint 3 (purgeNextBusiness, businessExists, purgeOld),
 // 55 after checkpoint 4 (the log row of a tool call and the 17 reads of the six tools).
 // Actions build changed this rule: 9 more (the action log row with record ids, the five of the estimate drafts table, three small checks).
-ok(names.length === 64, "data.mjs holds " + names.length + " statements", names.length);
+ok(names.length === 65, "data.mjs holds " + names.length + " statements", names.length);
 // THE ONLY EXCEPTIONS of the rule "binds the business with client_id = ? and
 // ends with LIMIT 50 or less" (E6). Each carries its own fixed bound, checked
 // here by its exact text. businessExists is not an exception of the bound: it

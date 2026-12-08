@@ -125,7 +125,7 @@ const DEFINITIONS = [
         name: "update_lead",
         title: "Change a lead",
         area: "leads", effects: ["change"],
-        description: "Changes contact details, notes, the next action or an open stage of one lead of the connected business, by its id. Money, costs, the salesperson and the Closed and Lost stages stay with the owner. Every change is in the lead's history as made by Claude (AI). Nothing is sent to the customer.",
+        description: "Changes contact details, notes, the next action or an open stage of one lead of the connected business, by its id. A phone number or an email the lead already has is never replaced (a blank one can be filled in): the owner changes those in Apex. Money, costs, the salesperson and the Closed and Lost stages stay with the owner. Every change is in the lead's history as made by Claude (AI). Nothing is sent to the customer.",
         inputSchema: { type: "object", properties: Object.assign({ id: RECORD_ID, estagio: { type: "string", enum: OPEN_STAGES } }, LEAD_FIELDS), required: ["id"], minProperties: 2, additionalProperties: false },
         annotations: ACTION
     },

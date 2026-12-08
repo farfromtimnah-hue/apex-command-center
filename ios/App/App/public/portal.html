@@ -1516,6 +1516,9 @@
         <button class="portal-tab" data-tab="documents" onclick="switchTab('documents')">
           <span class="show-pt">Documentos</span><span class="show-en">Documents</span>
         </button>
+        <button class="portal-tab" data-tab="terms" onclick="switchTab('terms')">
+          <span class="show-pt">Termos</span><span class="show-en">Terms</span>
+        </button>
         <!-- APEX's invoices to the client (Zoho-backed). Renamed "Faturas
              Apex" and HIDDEN from clients and sellers since the estimates &
              invoices build (2026-09-26): "Faturas" now means the client's own
@@ -1726,6 +1729,26 @@
             <span class="show-en">Your documents</span>
           </div>
           <div id="documentsBody"></div>
+        </div>
+      </div>
+
+      <div id="tabTerms" hidden>
+        <div class="content-card">
+          <div class="card-title">
+            <span class="show-pt">Termos</span>
+            <span class="show-en">Terms</span>
+          </div>
+          <div class="list-row">
+            <div class="list-main">
+              <div class="list-title">
+                <span class="show-pt">Termos de Uso e Pol&iacute;tica de Privacidade</span>
+                <span class="show-en">Terms of Use and Privacy Policy</span>
+              </div>
+            </div>
+            <button type="button" class="btn-outline" onclick="portalTermsPdf()">
+              <span class="show-pt">Baixar PDF</span><span class="show-en">Download PDF</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -5754,6 +5777,7 @@
       // living at a hardcoded index that a future reorder could strand.
       { tab: "tasks",      icon: "check-square", labelPt: "Tarefas",                labelEn: "Tasks",      apexOwned: true },
       { tab: "documents",  icon: "file",         labelPt: "Documentos",             labelEn: "Documents",  apexOwned: true },
+      { tab: "terms",      icon: "file",         labelPt: "Termos",                 labelEn: "Terms",      apexOwned: true },
       // "invoices" (Apex's bills to the client) left this list 2026-09-26 --
       // see the hidden strip button. It comes back in separate work.
       { tab: "worksched",  icon: "settings",     labelPt: "Ajustes",                labelEn: "Settings" }
@@ -5818,7 +5842,7 @@
     // gm/jobs or gm/pricing, and the handlers trim what a seller is sent.
     // "gmcontracts" (2026-09-29): the contracts on their own jobs, the same
     // rows handleGetGmContracts already filters to vendedor / secundario.
-    var SELLER_TABS = ["gmcrm", "gmjobs", "gmpricing", "gmestimates", "gmcontracts", "gmcalendar", "documents"];
+    var SELLER_TABS = ["gmcrm", "gmjobs", "gmpricing", "gmestimates", "gmcontracts", "gmcalendar", "documents", "terms"];
 
     // ── Passkey login build: partner and staff sessions ────────────────────
     // login_role from /api/role: 'client' (owner), 'seller', or one of the
@@ -5898,7 +5922,7 @@
       { key: "grp-negocio",   icon: "store",     labelPt: "Neg\u00f3cio",  labelEn: "Business",  tabs: ["gmcrm", "gmestimates", "gmcontracts", "gmjobs", "gminvoices", "gmfinance", "gmpricing"] },
       { key: "grp-agenda",    icon: "calendar",  labelPt: "Agenda",       labelEn: "Calendar",  tabs: ["gmcalendar"] },
       { key: "grp-analytics", icon: "bar-chart", labelPt: "Analytics",    labelEn: "Analytics", tabs: ["analytics"] },
-      { key: "grp-apex",      icon: "peak",      labelPt: "Apex",         labelEn: "Apex",      tabs: ["learn", "assigned", "goals", "gmroadmap", "tasks", "documents"] }
+      { key: "grp-apex",      icon: "peak",      labelPt: "Apex",         labelEn: "Apex",      tabs: ["learn", "assigned", "terms", "goals", "gmroadmap", "tasks", "documents"] }
     ];
     var PORTAL_GEAR_TABS = ["worksched"];
 
@@ -5959,6 +5983,8 @@
       try { last = localStorage.getItem("apex_nav_last_" + g.tab); } catch (e) { last = null; }
       // A link is not a place to land: only real tabs count here.
       var real = g.tabs.filter(function(t) { return !t.link; });
+      // Terms sits next to Learn but is never what a group opens on first.
+      if (real.length > 1) { real = real.filter(function(t) { return t.tab !== "terms"; }).concat(real.filter(function(t) { return t.tab === "terms"; })); }
       var hit = real.filter(function(t) { return t.tab === last; })[0];
       return (hit || real[0] || { tab: "home" }).tab;
     }
@@ -6620,7 +6646,7 @@
       // #tabGmbase / #tabGmpartners elements any more, only the sub-section
       // bodies inside #tabGmcrm. Both ids reach that container through
       // GM_PIPELINE_ALIASES above.
-      ["Home", "Analytics", "Goals", "Tasks", "Documents", "Invoices", "Xray", "Worksched",
+      ["Home", "Analytics", "Goals", "Tasks", "Documents", "Terms", "Invoices", "Xray", "Worksched",
        "Gmcrm", "Gmroadmap", "Gmfinance", "Gmjobs", "Gmpricing", "Gmcalendar",
        "Gmestimates", "Gmcontracts", "Gminvoices",
        "Assigned", "LockedPreview"]
@@ -8366,6 +8392,20 @@
       }
       tabsLoaded.documents = false;
       refreshAssignedEntryPoint();
+    }
+
+    // Terms: a signed https link to the PDF (Share and Save work in the iPhone's own
+    // viewer). On the web the window is taken on the tap, before the request.
+    function portalTermsPdf() {
+      var native = !!(window.apexIsNative && apexIsNative());
+      var w = native ? null : window.open("", "_blank");
+      apiFetch("/api/terms/link?lang=" + (isEn() ? "en" : "pt"))
+        .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.json(); })
+        .then(function(d) {
+          if (native) { apexOpenExternal(d.url); return; }
+          if (w) { w.location.href = d.url; } else { window.location.href = d.url; }
+        })
+        .catch(function(e) { if (w) { w.close(); } gmToast(gmT("N\u00e3o foi poss\u00edvel abrir o arquivo.", "Could not open the file.")); console.error(e); });
     }
 
     function openDocument(i) {

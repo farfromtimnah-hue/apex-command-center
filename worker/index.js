@@ -832,7 +832,11 @@ var SELLER_COST_KEYS = ["custo_total", "lucro", "margem_pct", "alvo_ok", "materi
     "material_cost_cents", "labor_cost_cents", "other_cost_cents", "material_cents", "labor_cents", "other_cents",
     "margin", "margin_cents", "margin_pct", "below_min_margin", "min_margin_pct",
     "target_margin", "target_margin_set_by", "target_margin_set_at"];
-var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents", "extra_missing", "extra_priced"];
+var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents", "extra_missing", "extra_priced",
+    // Security pass 2026-12-08: the business's opening cash balance (Finance) rode along in gm/config.
+    "opening_balance_cents", "opening_balance_month"];
+// A "staff" login (no money) never gets these either, whatever route carries them.
+var STAFF_NO_MONEY_HIDDEN_KEYS = ["opening_balance_cents", "opening_balance_month"];
 
 async function sellerCostsSetting(env, clientId, onFailedRead) {
     try {
@@ -908,6 +912,9 @@ async function handleFetch(request, env, ctx) {
             if (goneLang) { return deletionLinkGoneAnswer(goneLang); }
         }
         return pubRes;
+    }
+    if (user && user.role === "client" && user.login_role === "staff") {
+        return sellerFilterAnswer(await handleFetchRoutes(request, env, ctx), STAFF_NO_MONEY_HIDDEN_KEYS, false);
     }
     // A real salesperson session. Staff previewing as one are not.
     if (!sessionSellerName(user)) { return handleFetchRoutes(request, env, ctx); }

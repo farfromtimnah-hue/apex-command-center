@@ -548,6 +548,21 @@ async function clientAccessSet(env, clientId, off, actor, source) {
         catch (e) { console.log("access switch: held texts not marked at turn off"); }
         return;
     }
+    if (source === "move") {
+        // Only a paid consulting move passes this: it turns on a staff or billing off, and nothing else.
+        var mv = await clientAccessState(env, clientId);
+        if (!(mv.off && (mv.source === "staff" || mv.source === "billing"))) { return; }
+        try { await clientAccessSkipHeld(env, clientId); } catch (e5) { if (!clientAccessTableAbsent(e5)) { throw e5; } }
+        try { await clientAccessSkipReplies(env, clientId); } catch (e6) { if (!clientAccessTableAbsent(e6)) { throw e6; } }
+        await env.DB.batch([
+            env.DB.prepare(history + "EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source IN ('staff', 'billing'))")
+                .bind(crypto.randomUUID(), clientId, "on", at, actor.by, source, clientId),
+            env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source IN ('staff', 'billing'))")
+                .bind(clientId, clientId),
+            env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ? AND source IN ('staff', 'billing')").bind(clientId)
+        ]);
+        return;
+    }
     if (source === "billing") {
         // Billing turns on only a billing or ended off. It is conditional on those sources in every statement, and
         // nothing is written or skipped for a business that is on or was turned off by anyone else.
@@ -627,13 +642,24 @@ async function accessOffRefusal(env, clientId, who, state) {
         code: "account_off", side: consulting ? "consulting" : "business_system", source: state.source,
         screen: consulting ? "consulting_off" : "bs_off", business_name: (client && client.name) || null
     };
+    // A consulting OWNER turned off by hand may subscribe once billing is live. The screen name stays, so a page
+    // that does not know the new fields behaves as before.
+    if (consulting && state.source === "staff" && who.role === "client" && await billingConsultingOffer(env, clientId)) {
+        var buyToken = await billingIssueToken(env, who.login, clientId);
+        if (buyToken) { extra.can_subscribe = true; extra.billing_owner = true; extra.billing_token = buyToken; }
+    }
     if (consulting && state.source === "staff") {
         var landing = String(env.BS_LANDING_URL || "").trim();
-        if (!landing) {
+        if (!landing && !extra.can_subscribe) {
             console.error("BS_LANDING_URL is not set: a turned off consulting sign in is answered as a failed sign in");
             return null;
         }
-        extra.landing_url = landing;
+        if (landing) { extra.landing_url = landing; }
+        // The owner's own move link: only while the move is open for this business. The token is after the #, so it is
+        // never sent to the web server.
+        var page = extra.can_subscribe ? await billingMovePageUrl(env) : "";
+        var moveToken = page ? await billingMoveToken(env, who.login, clientId) : null;
+        if (moveToken) { extra.landing_url = page + "#m=" + moveToken; }
     }
     if (!consulting && (state.source === "billing" || state.source === "ended")) {
         // Billing S5: the payment screen. Only after identity is proven (every caller proves it first).
@@ -790,6 +816,7 @@ function sellerCleanCostInput(value) {
 
 async function handleFetch(request, env, ctx) {
     if (ctx) { REQUEST_CTX.set(request, ctx); }
+    await movesProbe(env);
     var path = new URL(request.url).pathname;
     var method = request.method;
     var user = null;
@@ -1612,14 +1639,58 @@ function planParamOptIn(request) {
 function planAnd(col, plan) {
     return plan === "all" ? "" : " AND " + col + " = '" + plan + "'";
 }
+// ---- consulting moves: one clients row, shown on both sides -----------------
+// Until migrations/consulting_moves.sql is applied CONSULTING_MOVES.ready is false and every query is as before.
+var CONSULTING_MOVES = { db: null, ready: false, at: 0 };
+async function movesProbe(env) {
+    var c = CONSULTING_MOVES;
+    if (c.db === env.DB && (c.ready || Date.now() - c.at < 60000)) { return c.ready; }
+    var ready = false;
+    try { ready = !!(await env.DB.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'consulting_moves'").first()); }
+    catch (e) { console.log("consulting moves not checked"); }
+    CONSULTING_MOVES = { db: env.DB, ready: ready, at: Date.now() };
+    return ready;
+}
+// A business counts as moved only when the record says moved AND it is a Business System business now.
+var MOVED_IDS_SQL = "(SELECT m.client_id FROM consulting_moves m JOIN clients mc ON mc.id = m.client_id WHERE m.state = 'moved' AND mc.plan = 'business_system')";
+function orMoved(col) { return CONSULTING_MOVES.ready ? " OR " + col + " IN " + MOVED_IDS_SQL : ""; }
+async function clientHasMoved(env, clientId) {
+    if (!(await movesProbe(env))) { return false; }
+    return !!(await env.DB.prepare("SELECT 1 AS x FROM consulting_moves WHERE state = 'moved' AND client_id = ? AND client_id IN " + MOVED_IDS_SQL).bind(clientId).first());
+}
+// For a query on invoices of ONE business: a moved business counts only its consulting side invoices as consulting money.
+// p is the table alias with its dot, or "". Empty until the migration is applied.
+function movedSideAnd(p) {
+    return CONSULTING_MOVES.ready ? " AND (" + p + "side = 'consulting' OR " + p + "client_id NOT IN " + MOVED_IDS_SQL + ")" : "";
+}
+// What a moved business's owner portal may no longer show (the consulting items). Returns an answer, or null.
+async function movedPortalAnswer(env, user, path, method) {
+    if (!user || user.role !== "client" || !user.client_id || sessionSellerName(user)) { return null; }
+    var base = "/api/clients/" + user.client_id + "/";
+    var rest = path.indexOf(base) === 0 ? path.slice(base.length) : "";
+    var empty = null;
+    if (path === "/api/portal/next-meeting") { empty = { meetings: [], meeting: null }; }
+    else if (path === "/api/scheduling/client-state") { empty = { booking_token: null }; }
+    else if (rest === "tasks") { empty = { tasks: [] }; }
+    else if (rest === "invoices") { empty = { invoices: [], unpaid: [], paid: [] }; }
+    else if (rest === "documents" || rest === "documents/latest") { empty = { documents: [], document: null }; }
+    else if (rest === "assessments") { empty = { assessments: [] }; }
+    var consultingPath = !!empty || /^(tasks|documents|assessments|resources)(\/|$)/.test(rest);
+    if (!consultingPath || !(await clientHasMoved(env, user.client_id))) { return null; }
+    if (method === "GET" && empty) { return jsonOk(empty); }
+    return jsonErr("Forbidden", 403);
+}
+
 // For a table that only carries client_id. A row with no client belongs to the
 // consulting side (a spoken to-do, a personal meeting), never to Business System.
 function planClientAnd(clientCol, plan) {
     if (plan === "all") { return ""; }
     if (plan === "consulting") {
-        return " AND (" + clientCol + " IS NULL OR " + clientCol + " IN (SELECT id FROM clients WHERE plan = 'consulting'))";
+        return " AND (" + clientCol + " IS NULL OR " + clientCol + " IN (SELECT id FROM clients WHERE plan = 'consulting')" + orMoved(clientCol) + ")";
     }
-    return " AND " + clientCol + " IN (SELECT id FROM clients WHERE plan = '" + plan + "')";
+    // A moved business keeps its meetings and consulting tasks on the consulting side.
+    return " AND " + clientCol + " IN (SELECT id FROM clients WHERE plan = '" + plan + "')" +
+        (CONSULTING_MOVES.ready ? " AND " + clientCol + " NOT IN " + MOVED_IDS_SQL : "");
 }
 
 // Auto-advance a lead's stage as a side effect of a real action elsewhere
@@ -1873,6 +1944,8 @@ async function deletionRequestFile(env, who, body, allowedKeys, request) {
     var stop = body.scope === "business" ? await billingStopForDeletion(request, env, who.clientId) : {};
     var out = { ok: true, received_date: dates.received_date, deletion_date: dates.deletion_date };
     if (stop && stop.note) { out.billing_note = stop.note; }
+    // Apple's billing cannot be stopped from here: the app says so and opens Apple's own screen.
+    if (body.scope === "business" && await appleActiveFor(env, who.clientId)) { out.apple_billing = true; }
     return jsonOk(out);
 }
 
@@ -3578,17 +3651,25 @@ async function handleGetClients(request, env) {
         var listPlan = planParam(request);
         var listWhere = [];
         if (!includeArchived) { listWhere.push("COALESCE(archived, 0) = 0"); }
-        if (listPlan !== "all") { listWhere.push("plan = '" + listPlan + "'"); }
+        var withMoved = listPlan === "consulting" && await movesProbe(env);
+        if (listPlan !== "all") { listWhere.push(withMoved ? "(plan = 'consulting'" + orMoved("id") + ")" : "plan = '" + listPlan + "'"); }
         var res = await env.DB.prepare(
             "SELECT id, name, owners, owners_json, industry, location, location_state, location_city, logo_url, profile_pt, profile_en, " +
             "package, status, phone, email, whatsapp, payment_method, contacts, zoho_customer_id, consolidated, lead_stage, lead_temperature, created_at, " +
             "COALESCE(archived, 0) AS archived, archived_at, archived_by, plan, split_mode, monthly_amount_cents, " +
-            "bs_waitlist_at, bs_link_sent_at " +
+            "bs_waitlist_at, bs_link_sent_at " + (withMoved ? ", (id IN " + MOVED_IDS_SQL + ") AS consulting_moved " : "") +
             "FROM clients " +
             (listWhere.length ? "WHERE " + listWhere.join(" AND ") + " " : "") +
             "ORDER BY name ASC"
         ).all();
 
+        // On the consulting side a moved business is a closed one: tabs, counts and pickers follow. Never stored.
+        if (withMoved) {
+            (res.results || []).forEach(function(r) {
+                r.consulting_moved = !!r.consulting_moved;
+                if (r.consulting_moved) { r.status = "closed"; }
+            });
+        }
         return jsonOk({ clients: res.results });
     } catch (e) {
         return jsonErr("Error fetching clients: " + e.message, 500);
@@ -3633,7 +3714,7 @@ async function handleGetClientEngagementDates(request, env) {
             "            AND s.status NOT IN ('discarded','cancelled')) AS first_session_on_file " +
             "FROM clients c " +
             "LEFT JOIN packages p ON p.short_name = c.package " +
-            "WHERE COALESCE(c.archived, 0) = 0" + planAnd("c.plan", planParam(request)) + " " +
+            "WHERE COALESCE(c.archived, 0) = 0" + planClientAnd("c.id", planParam(request)) + " " +
             "ORDER BY c.name ASC"
         ).all();
 
@@ -3889,6 +3970,7 @@ async function handleGetClient(id, request, env) {
         ).bind(id).first();
 
         if (!client) { return jsonErr("Client not found", 404); }
+        if (await clientHasMoved(env, id) && isAdminRole(user)) { client.consulting_moved = true; }
         return jsonOk({ client: client });
     } catch (e) {
         return jsonErr("Error fetching client: " + e.message, 500);
@@ -4999,7 +5081,7 @@ async function handleGetVaultClients(request, env) {
             "legal_entity_address, legal_entity_filed_at, legal_entity_status, " +
             "legal_entity_officers, legal_entity_dba, legal_entity_dba_number, " +
             "duns_number, legal_entity_source, legal_entity_verified_at " +
-            "FROM clients WHERE COALESCE(archived,0) = 0" + planAnd("plan", planParam(request)) + " ORDER BY name"
+            "FROM clients WHERE COALESCE(archived,0) = 0" + planClientAnd("id", planParam(request)) + " ORDER BY name"
         ).all();
         var clients = (rows.results || []).map(function(c) {
             // officers is stored as JSON text; hand it back parsed so it does
@@ -6815,7 +6897,7 @@ async function handlePostSessionsVoice(request, env) {
         // than the business name, so a roster without owners cannot resolve
         // what he actually says.
         var rosterRes = await env.DB.prepare(
-            "SELECT id, name, owners FROM clients WHERE archived = 0 AND plan = 'consulting' ORDER BY name"
+            "SELECT id, name, owners FROM clients WHERE archived = 0 AND (plan = 'consulting'" + orMoved("id") + ") ORDER BY name"
         ).all();
         var roster = rosterRes.results || [];
         var rosterText = roster.map(function(c) {
@@ -13299,7 +13381,7 @@ async function handleGetClientResourcesPending(request, env) {
             "FROM client_resources cr " +
             "JOIN resources r ON r.id = cr.resource_id " +
             "JOIN clients c ON c.id = cr.client_id " +
-            "WHERE cr.whatsapp_sent_at IS NULL" + planAnd("c.plan", planParam(request)) + " " +
+            "WHERE cr.whatsapp_sent_at IS NULL" + planClientAnd("c.id", planParam(request)) + " " +
             "ORDER BY cr.assigned_at ASC"
         ).all();
 
@@ -13609,7 +13691,7 @@ async function computePlanProgress(clientId, row, customInstallments, env) {
 
     var paidRow = await env.DB.prepare(
         "SELECT COUNT(*) AS n FROM invoices " +
-        "WHERE client_id = ? AND is_installment = 1 AND status = 'paid'"
+        "WHERE client_id = ? AND is_installment = 1 AND status = 'paid'" + movedSideAnd("")
     ).bind(clientId).first();
     var madeInApex = (paidRow && paidRow.n) ? paidRow.n : 0;
 
@@ -17193,6 +17275,8 @@ function clientRequestAllowed(path, method, clientId) {
     if ((path === "/api/billing/cancel" || path === "/api/billing/portal" || path === "/api/billing/restart") && method === "POST") { return true; }
     // Apple S7: the owner's app asks for its purchase token and reports a purchase. Also in LOGIN_ROLE_DENY_OWNER_ONLY.
     if ((path === "/api/billing/apple/token" || path === "/api/billing/apple/transaction") && method === "POST") { return true; }
+    // The app's subscribe screens (owner only, also in LOGIN_ROLE_DENY_OWNER_ONLY).
+    if ((path === "/api/billing/app/screen" || path === "/api/billing/app/web-ticket" || path === "/api/billing/app/transaction") && method === "POST") { return true; }
     // F18/F49: this device can receive the owner's pushes (login:<username>).
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     if (path === "/api/portal/next-meeting" && method === "GET") { return true; }
@@ -17772,9 +17856,11 @@ function sellerRequestAllowed(path, method, clientId) {
 // What an ended session may do (billing S6): a few writes, and reads except the ones that write or call a paid
 // service (Stripe, Meta, Thumbtack, ABC Supply, the wizard's license and logo lookups). It still has to pass the
 // ordinary owner list afterwards.
+var BILLING_APP_PATHS = ["/api/billing/app/screen", "/api/billing/app/web-ticket", "/api/billing/app/transaction"];
 function endedRequestAllowed(path, method, clientId) {
     if (method === "POST" && (path === "/api/auth/client-logout" || path === "/api/me/adult-confirm" ||
-        path === "/api/me/deletion-request" || path === "/api/billing/restart")) { return true; }
+        path === "/api/me/deletion-request" || path === "/api/billing/restart" ||
+        path === "/api/billing/app/screen" || path === "/api/billing/app/web-ticket" || path === "/api/billing/app/transaction")) { return true; }
     if (path.indexOf("/api/me/passkeys") === 0) { return true; }
     if (method !== "GET" && method !== "HEAD") { return false; }
     var base = "/api/clients/" + clientId + "/";
@@ -17791,6 +17877,7 @@ async function enforceClientRoleGate(request, env, path, method) {
     var refused = user ? null : ACCESS_REFUSED.get(request);
     if (refused) { return await accessOffRefusal(env, refused.clientId, refused, refused.state); }
     var result = await enforceClientRoleGateChecks(request, env, path, method, user);
+    if (!result) { result = await movedPortalAnswer(env, user, path, method); }
     // Change G.4: hooked HERE, the single central place authenticated client
     // requests are authorized -- a result of null means the request is about
     // to be let through, which is exactly the set the two bounded
@@ -20595,6 +20682,9 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     { m: "POST", abs: "/api/billing/restart" },
     { m: "POST", abs: "/api/billing/apple/token" },
     { m: "POST", abs: "/api/billing/apple/transaction" },
+    { m: "POST", abs: "/api/billing/app/screen" },
+    { m: "POST", abs: "/api/billing/app/web-ticket" },
+    { m: "POST", abs: "/api/billing/app/transaction" },
     // Deleting, archiving or editing the business record.
     { m: "DELETE", base: /^$/ },
     { m: "PUT", base: /^$/ },
@@ -27757,11 +27847,11 @@ async function handleGetApexPartners(request, env) {
         var listPartnerPlan = apexPartnerPlanParam(request);
         var rows = await env.DB.prepare(
             "SELECT p.*, " +
-            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND c.plan = p.plan) AS clientes_indicados, " +
+            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND " + (CONSULTING_MOVES.ready ? "(c.plan = p.plan OR (p.plan = 'consulting' AND c.id IN " + MOVED_IDS_SQL + "))" : "c.plan = p.plan") + ") AS clientes_indicados, " +
             // "Converted" means the referred lead actually became a paying
             // client — status='active'. A lead still in the pipeline counts as
             // referred but not yet converted.
-            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND c.plan = p.plan AND c.status = 'active') AS clientes_convertidos " +
+            "(SELECT COUNT(*) FROM clients c WHERE c.referred_by_partner_id = p.id AND " + (CONSULTING_MOVES.ready ? "(c.plan = p.plan OR (p.plan = 'consulting' AND c.id IN " + MOVED_IDS_SQL + "))" : "c.plan = p.plan") + " AND c.status = 'active') AS clientes_convertidos " +
             "FROM apex_partners p WHERE p.plan = ? ORDER BY p.name COLLATE NOCASE"
         ).bind(listPartnerPlan).all();
 
@@ -36079,7 +36169,7 @@ function billingSandboxClients(settings) { return billingListSetting(settings &&
 async function billingActivePlans(env, livemode) {
     try {
         var rows = (await env.DB.prepare(
-            "SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE livemode = ? AND active = 1 ORDER BY plan_key"
+            "SELECT plan_key, trade, size, interval, stripe_price_id, apple_product_id, included_seats FROM billing_plans WHERE livemode = ? AND active = 1 ORDER BY plan_key"
         ).bind(livemode).all()).results || [];
         return rows.filter(function(r) {
             var n = Number(r.included_seats);
@@ -36173,12 +36263,32 @@ async function billingStripe(env, livemode, method, path, params, opts) {
 function signupTooMany() {
     return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429, { code: "too_many" });
 }
+// A sandbox preview of the real page: the Worker secret SIGNUP_PREVIEW_WORD, sent as ?preview=. It only changes what
+// /status answers, and only when billing is fully set up in SANDBOX mode. Codes still go only to the sandbox phones.
+// With no secret set, or a short one, it does nothing. It can never open live mode.
+var SIGNUP_PREVIEW_MIN = 12;
+async function signupPreviewOk(env, readiness, word) {
+    var secret = String(env.SIGNUP_PREVIEW_WORD || "").trim();
+    if (secret.length < SIGNUP_PREVIEW_MIN || !word || word.length > 200) { return false; }
+    if (readiness.mode !== "sandbox" || !readiness.ready) { return false; }
+    // Compared as hashes, so the time taken says nothing about the word.
+    return passkeyConstantEq(await sha256Hex(word), await sha256Hex(secret));
+}
 async function handleGetSignupStatus(request, env) {
     var r = await billingReadiness(env);
-    if (!r.open) { return jsonOk({ open: false }); }
+    var preview = false;
+    var word = new URL(request.url).searchParams.get("preview");
+    if (!r.open && word) {
+        if (publicReadRateLimited(request, "signup-preview", null, 10, 0)) { return signupTooMany(); }
+        preview = await signupPreviewOk(env, r, word);
+    }
+    if (!r.open && !preview) { return jsonOk({ open: false }); }
     var s = r.settings;
     return jsonOk({
         open: true,
+        preview: preview || undefined,
+        refund_rule_en: s.refund_rule_en || undefined,
+        refund_rule_pt: s.refund_rule_pt || undefined,
         terms_version: s.terms_version,
         agreement_text_en: s.agreement_text_en,
         agreement_text_pt: s.agreement_text_pt,
@@ -36194,13 +36304,16 @@ async function handleGetSignupStatus(request, env) {
 // database for a limit): 15 per IP per 10 minutes, and 8 per signup token (per
 // phone on recover). /status has its own, larger, allowance.
 async function signupRoute(request, env, path, method) {
+    if (path === "/api/signup/app-offer" && method === "POST") { return signupAppOffer(request, env); }
     if (path === "/api/signup/status" && method === "GET") {
         if (publicReadRateLimited(request, "signup-status", null, 60, 0)) { return signupTooMany(); }
         return handleGetSignupStatus(request, env);
     }
     var routes = {
         "/api/signup/start": signupStart, "/api/signup/verify": signupVerify, "/api/signup/checkout": signupCheckout,
-        "/api/signup/finish": signupFinish, "/api/signup/recover/start": signupRecoverStart, "/api/signup/recover/verify": signupRecoverVerify
+        "/api/signup/finish": signupFinish, "/api/signup/recover/start": signupRecoverStart, "/api/signup/recover/verify": signupRecoverVerify,
+        "/api/signup/apple/token": signupAppleToken, "/api/signup/apple/transaction": signupAppleTransaction,
+        "/api/signup/web-ticket": signupWebTicket
     };
     var fn = Object.prototype.hasOwnProperty.call(routes, path) ? routes[path] : null;
     if (!fn || method !== "POST") { return jsonErr("Not found", 404); }
@@ -36373,8 +36486,8 @@ async function appleVerifyJwsRun(jws, pinned, nowMs) {
 // ---- APPLE VERIFIER END ----
 
 // ---- APPLE, PHASE S7: what the verified messages do -----------------------------------------
-// Server side only: no screen. Apple does nothing until apple_bundle_id is set, and a Sandbox
-// message grants access only to a business listed in apple_sandbox_clients.
+// Apple does nothing until apple_bundle_id is set. Sandbox messages are accepted as test accounts
+// (see appleHandle); apple_sandbox_clients only names the businesses that raise no alert.
 var APPLE_BODY_MAX = 100000;
 var APPLE_STRIPE_ENDED = ["past_due", "unpaid", "canceled", "incomplete_expired"];
 
@@ -36460,10 +36573,15 @@ async function appleHandle(env, a) {
     var lm = txn.environment === "Production" ? 1 : 0;
     var base = { subject_id: clientId, client_id: clientId };
     var acct = await env.DB.prepare("SELECT * FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
-    // A Sandbox message grants access only to a listed test business, and never touches a live row.
-    if (lm === 0 && (a.settings.sandboxClients.indexOf(clientId) === -1 || (acct && Number(acct.livemode) === 1))) {
-        await billingAlert(env, "apple_sandbox", Object.assign({ ref: a.ref }, base));
-        return { result: "sandbox_ignored" };
+    // Apple review buys in the test environment against the live server, so a Sandbox message is accepted
+    // (the account is stored with livemode 0, which marks it as a test) and staff are told when the business
+    // is not a listed test business. It never touches a live card row or a Production Apple row.
+    if (lm === 0) {
+        var liveRow = (acct && Number(acct.livemode) === 1) || a.row.environment === "Production";
+        if (liveRow || a.settings.sandboxClients.indexOf(clientId) === -1) {
+            await billingAlert(env, "apple_sandbox", Object.assign({ ref: a.ref }, base));
+        }
+        if (liveRow) { return { result: "sandbox_ignored" }; }
     }
     var plan = typeof txn.productId === "string" ? await env.DB.prepare("SELECT plan_key FROM billing_plans WHERE apple_product_id = ? AND livemode = ?").bind(txn.productId, lm).first() : null;
     if (!plan) {
@@ -36472,14 +36590,21 @@ async function appleHandle(env, a) {
     }
     var signedIso = appleIso(a.signedMs);
     if (!signedIso) { return { result: "bad_date" }; }
+    if (a.type === "SUBSCRIBED" || a.type === "DID_RENEW") {
+        var made = await appleCreateSignupAccount(env, clientId);
+        if (made === "created" && lm === 0) { await billingAlert(env, "apple_sandbox", Object.assign({ ref: "account:" + clientId }, base)); }
+    }
+    // No business (deleted, or its sign up could not make one): nothing is rebuilt and no account row is written.
+    var exists = !!(await env.DB.prepare("SELECT 1 AS x FROM clients WHERE id = ?").bind(clientId).first());
     if (a.row.last_signed_date && signedIso < a.row.last_signed_date) { return { result: "stale" }; }
     var m = appleMap(a.type, a.subtype, txn, a.renewal);
     if (m.alert && (m.logOnly || !m.known)) { await billingAlert(env, m.alert, Object.assign({ ref: a.ref }, base)); }
     if (m.logOnly) { return { result: m.known ? "logged" : "ignored" }; }
     var expiresIso = appleIso(txn.expiresDate);
     var status = m.status !== null ? m.status : a.row.status;
-    var grace = m.clearGrace ? null : (m.status === "past_due" ? m.graceUntil : a.row.grace_until);
-    var autoRenew = m.autoRenew !== null ? m.autoRenew : a.row.auto_renew;
+    var sameEnv = !a.row.environment || a.row.environment === txn.environment;
+    var grace = m.clearGrace ? null : (m.status === "past_due" ? m.graceUntil : (sameEnv ? a.row.grace_until : null));
+    var autoRenew = m.autoRenew !== null ? m.autoRenew : (sameEnv ? a.row.auto_renew : null);
     var nowIso = new Date().toISOString();
     try {
         await env.DB.prepare(
@@ -36497,6 +36622,10 @@ async function appleHandle(env, a) {
     // The account row: one live source. Stripe stays the source unless this is a Production purchase
     // and the Stripe subscription has ended or failed.
     var wrote = false;
+    if (!exists) {
+        if (m.status === "active") { await billingAlert(env, "paid_no_account", Object.assign({ ref: "apple-gone:" + clientId }, base)); }
+        return { result: "no_business" };
+    }
     if (m.status !== null || m.cancel) {
         var canWrite = true;
         if (acct && acct.source === "stripe") {
@@ -36508,8 +36637,22 @@ async function appleHandle(env, a) {
                 else { canWrite = await appleRetireStripe(env, clientId, st, Number(acct.livemode) === 1 ? 1 : 0); }
             }
         }
+        // A consulting business turned off by hand becomes a Business System business on this verified purchase,
+        // before the account row is written. Any other consulting business is left as it is and staff are told.
+        if (m.status === "active") {
+            var buyer = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+            if (buyer && buyer.plan !== "business_system") {
+                // A renewal is not a new purchase made for this move.
+                var converted = canWrite && a.type !== "DID_RENEW" && await billingConvertConsulting(env, clientId, lm, Number(txn.purchaseDate), plan.plan_key);
+                if (!converted && !(await billingMovePending(env, clientId))) {
+                    var again = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+                    if (again && again.plan !== "business_system") { await billingAlert(env, "consulting_paid_not_converted", Object.assign({ ref: "apple:" + String(txn.originalTransactionId || "") }, base)); }
+                }
+            }
+        }
         if (canWrite) {
-            var own = acct && acct.source === "apple" ? acct : null;
+            // Nothing is carried over from a test row to a real one.
+            var own = acct && acct.source === "apple" && Number(acct.livemode) === lm ? acct : null;
             var acctStatus = m.status !== null ? m.status : (own ? own.status : status);
             var pastDue = own ? own.past_due_since : null;
             if (acctStatus === "past_due" || acctStatus === "unpaid") { if (!pastDue) { pastDue = nowIso; } }
@@ -36574,11 +36717,18 @@ async function handlePostAppleTransaction(request, env, pinned) {
     var body = await signupBody(request);
     var keys = body ? Object.keys(body) : [];
     if (!body || keys.length !== 1 || keys[0] !== "signed_transaction" || typeof body.signed_transaction !== "string") { return signupRefuse("invalid"); }
+    return appleTransactionApply(env, g.who.clientId, body.signed_transaction, pinned);
+}
+// The one path that accepts a purchase: Apple's signature, the app, and this business's own token must all agree.
+async function appleTransactionApply(env, clientId, signed, pinned) {
+    var settings = await appleSettings(env);
+    if (!settings.bundleId) { return signupRefuse("not_ready", 409); }
+    if (typeof signed !== "string") { return signupRefuse("invalid"); }
     var row = null;
-    try { row = await appleRowByClient(env, g.who.clientId); }
+    try { row = await appleRowByClient(env, clientId); }
     catch (e) { if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); } throw e; }
     if (!row) { return signupRefuse("no_token", 409); }
-    var v = await appleVerifyJws(body.signed_transaction, pinned);
+    var v = await appleVerifyJws(signed, pinned);
     if (!v.ok) { return signupRefuse("invalid"); }
     var txn = v.payload;
     if (txn.bundleId !== settings.bundleId || typeof txn.appAccountToken !== "string" || txn.appAccountToken.toLowerCase() !== String(row.app_account_token).toLowerCase() || typeof txn.signedDate !== "number") {
@@ -36712,6 +36862,644 @@ async function appleDailyCompare(env, tickAt) {
     await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ?").bind(JSON.stringify(next), key).run();
 }
 
+// ===========================================================================
+// THE SUBSCRIBE SCREENS (iPhone app and the card page it opens in Safari).
+// The app never takes a card and never grants access: a card is paid on Stripe's page, an Apple purchase counts only
+// when this Worker has checked Apple's signature. Only the OWNER gets any of this.
+// ===========================================================================
+var BILLING_TICKET_MINUTES = 10;
+var BILLING_WEB_SESSION_MINUTES = 30;
+var BILLING_PRICE_CACHE = {};
+
+// The real recurring price, read from the Stripe price of the plan row. null when it cannot be read: never a guess.
+async function billingPlanPrice(env, lm, plan) {
+    var key = lm + "|" + plan.stripe_price_id;
+    var hit = BILLING_PRICE_CACHE[key];
+    if (hit && Date.now() - hit.at < 600000) { return hit.text; }
+    var price = null;
+    try { price = await billingStripe(env, lm, "GET", "/v1/prices/" + encodeURIComponent(plan.stripe_price_id)); }
+    catch (e) { console.log("billing: price not read: " + (e && e.message)); return null; }
+    var cents = price && price.unit_amount;
+    if (typeof cents !== "number" || !Number.isInteger(cents) || cents <= 0 || (price.currency && price.currency !== "usd")) { return null; }
+    var text = "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    BILLING_PRICE_CACHE[key] = { at: Date.now(), text: text };
+    return text;
+}
+
+// The two choices a move needs. Unset or invalid means the move is NOT open. m2: what happens to consulting payments
+// still scheduled ('keep' or 'stop'); keys: the plans a moving business is offered. Nothing is chosen in code.
+async function billingMoveSettings(env, settings, lm) {
+    var s = settings || await billingSettings(env);
+    var keys = billingListSetting(s.move_plan_keys);
+    if ((s.move_m2 !== "keep" && s.move_m2 !== "stop") || !keys.length) { return null; }
+    for (var i = 0; i < keys.length; i++) {
+        if (!(await env.DB.prepare("SELECT 1 AS x FROM billing_plans WHERE plan_key = ? AND livemode = ?").bind(keys[i], lm).first())) { return null; }
+    }
+    return { m2: s.move_m2, keys: keys };
+}
+// With 'keep', a paused or closed business cannot move: becoming active would start billing it again.
+function billingMoveStatusAllows(move, status) { return !(move.m2 === "keep" && (status === "paused" || status === "closed")); }
+
+// A consulting business that Apex staff turned off by hand may buy the Business System once billing is live (in the
+// sandbox, only a listed test business) and the move is open. Never an archived one, never one with a billing lock or
+// a live subscription. Returns { plans, settings, lm } or null. It changes nothing.
+async function billingConsultingOffer(env, clientId) {
+    try {
+        if (!(await movesProbe(env))) { return null; }
+        var c = await env.DB.prepare("SELECT plan, status, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
+        if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return null; }
+        var access = await clientAccessState(env, clientId);
+        if (!(access.off && access.source === "staff")) { return null; }
+        var r = await billingReadiness(env);
+        if (r.mode === "live" ? !r.open : !(r.ready && billingSandboxClients(r.settings).indexOf(clientId) !== -1)) { return null; }
+        var move = await billingMoveSettings(env, r.settings, r.livemode);
+        if (!move || !billingMoveStatusAllows(move, c.status)) { return null; }
+        var a = await env.DB.prepare("SELECT source, status, override, livemode FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+        var testRow = !!a && r.mode === "live" && a.source === "apple" && Number(a.livemode) === 0 && a.status !== "active";
+        if (a && (a.override === "lock" || (!testRow && a.source && a.source !== "none" && ["canceled", "incomplete", "incomplete_expired"].indexOf(a.status) === -1))) { return null; }
+        var plans = r.plans.filter(function(p) { return move.keys.indexOf(p.plan_key) !== -1; });
+        return plans.length ? { plans: plans, settings: r.settings, lm: r.livemode } : null;
+    } catch (e) {
+        console.log("billing: consulting offer not read: " + (e && e.message));
+        return null;
+    }
+}
+
+// Called only after the server verified a payment. It records the paid move, made AFTER staff turned the business off,
+// and runs it. paidMs: when the person agreed (card) or bought (Apple). True only when the move finished.
+async function billingConvertConsulting(env, clientId, lm, paidMs, planKey) {
+    if (!(await movesProbe(env))) { return false; }
+    var off = await env.DB.prepare("SELECT off_at FROM client_access_off WHERE client_id = ? AND source = 'staff'").bind(clientId).first();
+    if (!off || !(paidMs >= Date.parse(off.off_at))) { return false; }
+    var settings = await billingSettings(env);
+    if (!lm && billingSandboxClients(settings).indexOf(clientId) === -1) { return false; }
+    var c = await env.DB.prepare("SELECT plan, status, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
+    if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return false; }
+    var move = await billingMoveSettings(env, settings, lm);
+    if (!move || !billingMoveStatusAllows(move, c.status) || move.keys.indexOf(planKey) === -1) { return false; }
+    if (await env.DB.prepare("SELECT 1 AS x FROM billing_accounts WHERE client_id = ? AND override = 'lock'").bind(clientId).first()) { return false; }
+    var now = new Date().toISOString();
+    // A 'moved' record here is an old one (staff moved the business back): it starts over.
+    await env.DB.prepare(
+        "INSERT INTO consulting_moves (client_id, state, source, plan_key, livemode, started_at, paid_at) VALUES (?, 'paid', 'move_page', ?, ?, ?, ?) " +
+        "ON CONFLICT (client_id) DO UPDATE SET prior_status = CASE WHEN consulting_moves.state = 'moved' THEN NULL ELSE consulting_moves.prior_status END, " +
+        "claimed_at = CASE WHEN consulting_moves.state = 'moved' THEN NULL ELSE consulting_moves.claimed_at END, " +
+        "fulfill_attempts = CASE WHEN consulting_moves.state = 'moved' THEN 0 ELSE consulting_moves.fulfill_attempts END, " +
+        "state = 'paid', plan_key = excluded.plan_key, livemode = excluded.livemode, paid_at = excluded.paid_at WHERE consulting_moves.state != 'fulfilling'"
+    ).bind(clientId, planKey || null, lm, now, now).run();
+    return billingMoveRun(env, clientId);
+}
+async function billingMovePending(env, clientId) {
+    if (!(await movesProbe(env))) { return false; }
+    return !!(await env.DB.prepare("SELECT 1 AS x FROM consulting_moves WHERE client_id = ? AND state IN ('paid', 'fulfilling')").bind(clientId).first());
+}
+
+// The move of one paid business. One clients row: nothing is copied or deleted, and no invoice is changed except for
+// the side it is on. Every step can run again. A failure leaves the record 'paid' for the 5 minute tick.
+async function billingMoveRun(env, clientId) {
+    var system = { by: "system", role: null, display_name: "system" };
+    var before = await env.DB.prepare("SELECT claimed_at FROM consulting_moves WHERE client_id = ?").bind(clientId).first();
+    var now = new Date().toISOString();
+    var claim = await env.DB.prepare(
+        "UPDATE consulting_moves SET state = 'fulfilling', claimed_at = ?, fulfill_attempts = fulfill_attempts + 1 " +
+        "WHERE client_id = ? AND (state = 'paid' OR (state = 'fulfilling' AND claimed_at < ?))"
+    ).bind(now, clientId, new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString()).run();
+    if (!claim || !claim.meta || claim.meta.changes !== 1) { return false; }
+    try {
+        var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+        if (!c || (!(before && before.claimed_at) && c.plan === "business_system")) { throw new Error("not a consulting business"); }
+        await env.DB.prepare("UPDATE consulting_moves SET prior_status = COALESCE(prior_status, (SELECT status FROM clients WHERE id = ?)) WHERE client_id = ?").bind(clientId, clientId).run();
+        var m2 = (await billingSettings(env)).move_m2;
+        if (m2 !== "keep" && m2 !== "stop") { throw new Error("move_m2 is not set"); }
+        if (m2 === "stop") { await env.DB.prepare("UPDATE invoice_recurrence SET active = 0 WHERE client_id = ? AND active = 1").bind(clientId).run(); }
+        await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE client_id = ? AND side IS NULL AND EXISTS (SELECT 1 FROM clients WHERE id = ? AND plan != 'business_system')").bind(clientId, clientId).run();
+        if (c.plan !== "business_system") { await clientApplyPlanChange(env, clientId, "business_system", system); }
+        var act = await bsActivateLead(env, clientId, { source: "move", actor: "system" });
+        if (!act || !act.ok) { throw new Error("the business could not be activated"); }
+        await env.DB.prepare(
+            "INSERT INTO login_business_meta (client_id, source, updated_at) VALUES (?, 'consulting_move', ?) " +
+            "ON CONFLICT (client_id) DO UPDATE SET source = 'consulting_move', updated_at = excluded.updated_at"
+        ).bind(clientId, now).run();
+        var access = await clientAccessState(env, clientId);
+        if (access.off && (access.source === "staff" || access.source === "billing")) { await clientAccessSet(env, clientId, false, system, "move"); }
+        await billingAlert(env, "consulting_moved", { subject_id: clientId, client_id: clientId, ref: "move:" + clientId + ":" + now.slice(0, 10) });
+        await env.DB.prepare("UPDATE consulting_moves SET state = 'moved', moved_at = ?, moved_by = 'system', last_error = NULL WHERE client_id = ?").bind(new Date().toISOString(), clientId).run();
+        return true;
+    } catch (e) {
+        console.log("consulting move not finished: " + (e && e.message));
+        var row = await env.DB.prepare("SELECT fulfill_attempts FROM consulting_moves WHERE client_id = ?").bind(clientId).first();
+        var dead = !!row && row.fulfill_attempts >= SIGNUP_FULFILL_MAX_ATTEMPTS;
+        await env.DB.prepare("UPDATE consulting_moves SET state = ?, last_error = ? WHERE client_id = ? AND state = 'fulfilling'")
+            .bind(dead ? "failed" : "paid", String((e && e.message) || "error").slice(0, 200), clientId).run();
+        if (dead) { await billingAlert(env, "paid_no_account", { subject_id: clientId, client_id: clientId, ref: "move:" + clientId }); }
+        return false;
+    }
+}
+// The 5 minute tick: at most 2 paid moves that did not finish, and at most 2 payment pages left for 10 minutes (Stripe
+// is asked; only paid ones are fulfilled).
+async function billingMoveSweep(env) {
+    if (!(await movesProbe(env))) { return; }
+    var left = (await env.DB.prepare("SELECT client_id, livemode, checkout_session_id FROM consulting_moves WHERE state = 'checkout' AND checkout_session_id IS NOT NULL AND started_at < ? ORDER BY started_at LIMIT 2")
+        .bind(new Date(Date.now() - SIGNUP_CHECKOUT_IDLE_MS).toISOString()).all()).results || [];
+    for (var j = 0; j < left.length; j++) {
+        try {
+            // To the back of the line first, so two unpaid pages never keep a paid one waiting.
+            await env.DB.prepare("UPDATE consulting_moves SET started_at = ? WHERE client_id = ? AND state = 'checkout'").bind(new Date().toISOString(), left[j].client_id).run();
+            var s = await billingStripe(env, left[j].livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(left[j].checkout_session_id));
+            if (s && s.status === "complete" && billingSessionSettled(s)) { await billingFulfill(env, left[j].checkout_session_id); }
+        } catch (e) { console.log("consulting move page not checked: " + (e && e.message)); }
+    }
+    var rows = (await env.DB.prepare("SELECT client_id FROM consulting_moves WHERE state = 'paid' OR (state = 'fulfilling' AND claimed_at < ?) ORDER BY claimed_at LIMIT 2")
+        .bind(new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString()).all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        if (await billingMoveRun(env, rows[i].client_id)) {
+            await billingSeatApply(env, rows[i].client_id);
+            await billingApplyAccess(env, rows[i].client_id);
+        }
+    }
+}
+
+// ---- The consulting move page and its link ----------------------------------------------------------------------
+// The record of the move starts at the payment page: what was agreed and which page. No affiliate field is kept.
+async function billingMoveRecord(env, clientId, lm) {
+    await env.DB.prepare(
+        "INSERT INTO consulting_moves (client_id, state, source, plan_key, livemode, checkout_session_id, checkout_attempt, terms_version, agreed_at, agreed_ip, agreed_device, agreed_text, started_at) " +
+        "SELECT client_id, 'checkout', 'move_page', plan_key, livemode, checkout_session_id, checkout_attempt, terms_version, agreed_at, agreed_ip, agreed_device, agreed_text, ? " +
+        "FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1 " +
+        "ON CONFLICT (client_id) DO UPDATE SET state = 'checkout', plan_key = excluded.plan_key, livemode = excluded.livemode, checkout_session_id = excluded.checkout_session_id, " +
+        "checkout_attempt = excluded.checkout_attempt, terms_version = excluded.terms_version, agreed_at = excluded.agreed_at, agreed_ip = excluded.agreed_ip, " +
+        "agreed_device = excluded.agreed_device, agreed_text = excluded.agreed_text WHERE consulting_moves.state IN ('checkout', 'failed', 'moved')"
+    ).bind(new Date().toISOString(), clientId, lm).run();
+}
+// The move page is the BS_LANDING_URL setting, and only when it is a move.html page (the only page that reads the link)
+// and is not the public sign up page. "" means there is no move page.
+async function billingMovePageUrl(env) {
+    var page = String(env.BS_LANDING_URL || "").trim();
+    if (!/^https:\/\/[^\s?#]+\/move\.html$/.test(page)) { return ""; }
+    var s = await billingSettings(env);
+    return page === String(s.signup_page_url || "").trim() ? "" : page;
+}
+var BILLING_MOVE_SLOT_MS = 60 * 60 * 1000;
+// The owner's key to the move page: valid to the end of the next hour. Only its hash is stored.
+async function billingMoveToken(env, loginKey, clientId) {
+    var secret = String(env.BILLING_TOKEN_KEY || "").trim();
+    if (!secret || !loginKey || !clientId) { return null; }
+    try {
+        var slot = Math.floor(Date.now() / BILLING_MOVE_SLOT_MS);
+        var key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        var mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("move|" + loginKey + "|" + clientId + "|" + slot)));
+        var hex = "";
+        for (var i = 0; i < mac.length; i++) { hex += mac[i].toString(16).padStart(2, "0"); }
+        var token = "mov_" + hex;
+        await env.DB.prepare("INSERT OR IGNORE INTO consulting_move_tokens (token_hash, client_id, login_key, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
+            .bind(await sha256Hex(token), clientId, String(loginKey).slice(0, 200), new Date((slot + 2) * BILLING_MOVE_SLOT_MS).toISOString(), new Date().toISOString()).run();
+        return token;
+    } catch (e) {
+        console.log("move token not issued");
+        return null;
+    }
+}
+// A move page payment names the business, not the sign up row, and says so in both places.
+function billingMoveSessionOf(s, row) {
+    var m = (s && s.metadata) || {};
+    return row.kind === "restart" && s.client_reference_id === row.client_id && m.move_client_id === row.client_id && m.signup_id === row.id;
+}
+
+// ---- Routes: POST /api/move/status | checkout | finish (public; the token in the body is the key) ---------------
+async function billingMoveRoute(request, env, path, method) {
+    var name = path.slice("/api/move/".length);
+    if (["status", "checkout", "finish"].indexOf(name) === -1 || method !== "POST") { return jsonErr("Not found", 404); }
+    if (publicReadRateLimited(request, "move", null, 15, 0)) { return signupTooMany(); }
+    var body = await signupBody(request);
+    if (!body || typeof body.token !== "string" || !/^mov_[a-f0-9]{64}$/.test(body.token)) { return signupRefuse("invalid"); }
+    var hash = await sha256Hex(body.token);
+    if (publicReadRateLimited(request, "move", hash, 0, 8)) { return signupTooMany(); }
+    var page = (await movesProbe(env)) ? await billingMovePageUrl(env) : "";
+    if (!page) { return signupRefuse("not_open", 409); }
+    var t = null;
+    try { t = await env.DB.prepare("SELECT client_id FROM consulting_move_tokens WHERE token_hash = ? AND expires_at > ?").bind(hash, new Date().toISOString()).first(); }
+    catch (e) { console.log("move token not read"); return signupRefuse("not_open", 409); }
+    if (!t) { return signupRefuse("link_expired", 403); }
+    var clientId = t.client_id;
+    if (name === "finish") { return billingMoveFinish(env, clientId, body); }
+    if (await clientHasMoved(env, clientId)) { return signupRefuse("moved", 409); }
+    var offer = await billingConsultingOffer(env, clientId);
+    if (!offer) { return signupRefuse("not_open", 409); }
+    var client = await env.DB.prepare("SELECT name, language FROM clients WHERE id = ?").bind(clientId).first();
+    var lang = client.language === "en" ? "en" : "pt";
+    var s = offer.settings;
+    if (name === "status") {
+        var plans = [];
+        for (var i = 0; i < offer.plans.length; i++) {
+            var p = offer.plans[i];
+            plans.push({ plan_key: p.plan_key, trade: p.trade, interval: p.interval, price: await billingPlanPrice(env, offer.lm, p) });
+        }
+        return jsonOk({
+            business_name: client.name, language: lang, plans: plans, terms_version: s.terms_version,
+            agreement_text_en: s.agreement_text_en, agreement_text_pt: s.agreement_text_pt, terms_url: s.terms_url, privacy_url: s.privacy_url,
+            refund_rule_en: s.refund_rule_en || undefined, refund_rule_pt: s.refund_rule_pt || undefined
+        });
+    }
+    if (typeof body.terms_version !== "string" || body.terms_version !== s.terms_version) { return signupRefuse("terms_changed"); }
+    var plan = offer.plans.filter(function(x) { return x.plan_key === body.plan_key; })[0];
+    if (!plan) { return signupRefuse("plan_unknown"); }
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
+    // The language the person read and ticked in.
+    var read = body.language === "en" || body.language === "pt" ? body.language : lang;
+    var out;
+    try {
+        var held = await billingRead(env, clientId);
+        if (held && held.stripe && held.stripe.status && BILLING_STATUS_DEAD.indexOf(held.stripe.status) === -1) { return signupRefuse("has_subscription", 409); }
+        out = await billingStartCheckout(env, clientId, offer.lm, s, plan, billingAgreement(request, s, plan, read, await billingPlanPrice(env, offer.lm, plan)), page);
+        if (out.url) { await billingMoveRecord(env, clientId, offer.lm); }
+    } catch (e2) { console.log("move checkout failed: " + (e2 && e2.message)); return signupCouldNotSave("checkout_failed"); }
+    if (out.url) { return jsonOk({ url: out.url }); }
+    if (out.paid) { return signupRefuse("in_progress", 409); }
+    if (out.saveFailed) { return signupCouldNotSave(out.code); }
+    return signupRefuse(out.code, out.status || 400);
+}
+
+// The person is back from the payment page. Only the page of this business's own move record is looked at.
+async function billingMoveFinish(env, clientId, body) {
+    var sid = typeof body.session_id === "string" ? body.session_id : "";
+    var rec = await env.DB.prepare("SELECT state, livemode, checkout_session_id FROM consulting_moves WHERE client_id = ?").bind(clientId).first();
+    if (!sid || !rec || rec.checkout_session_id !== sid) { return signupRefuse("session_unknown"); }
+    if (await clientHasMoved(env, clientId)) { return jsonOk({ moved: true }); }
+    var r = await billingReadiness(env);
+    var open = r.mode === "live" ? r.open : r.ready && billingSandboxClients(r.settings).indexOf(clientId) !== -1;
+    if (!open || Number(rec.livemode) !== r.livemode) { return signupRefuse("not_open", 409); }
+    try {
+        var f = await billingFulfill(env, sid);
+        if (!f.ok) { return signupFulfillRefusal(f); }
+        if (await billingMovePending(env, clientId) && await billingMoveRun(env, clientId)) {
+            await billingSeatApply(env, clientId);
+            await billingApplyAccess(env, clientId);
+        }
+    } catch (e) { console.log("move finish: " + (e && e.message)); return signupCouldNotSave("unavailable"); }
+    return (await clientHasMoved(env, clientId)) ? jsonOk({ moved: true }) : signupRefuse("in_progress", 409);
+}
+// The move page is another site: its answers, the preflight and errors included, carry the origin of BS_LANDING_URL.
+function moveCorsResponse(response, env) {
+    var origin = DEFAULT_ORIGIN;
+    try { var u = new URL(String(env.BS_LANDING_URL || "").trim()); if (u.protocol === "https:") { origin = u.origin; } }
+    catch (e) { console.log("BS_LANDING_URL is not an address"); }
+    var headers = new Headers(response.headers);
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Vary", "Origin");
+    var body = (response.status === 204 || response.status === 304) ? null : response.body;
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: headers });
+}
+
+// What this business should be offered. kind: 'subscribe' (new or ended), 'payment_problem' or 'none'.
+async function billingAppState(env, clientId) {
+    var none = function(why) { return { kind: "none", why: why }; };
+    var client = await env.DB.prepare("SELECT plan, name, language FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return none("no_business"); }
+    var access = await clientAccessState(env, clientId);
+    // A consulting business is sold to in one case only: staff turned it off by hand and billing is live.
+    if (client.plan !== "business_system") {
+        var offer = await billingConsultingOffer(env, clientId);
+        if (!offer) { return none(access.off ? "consulting_off" : "consulting"); }
+        var held = await billingRead(env, clientId);
+        return { kind: "subscribe", why: null, consulting: offer, billed_by: null, acct: null, stripe: held ? held.stripe : null, client: client };
+    }
+    if (access.off && access.source === "staff") { return none("staff_off"); }
+    var r = await billingRead(env, clientId);
+    if (!r || (r.acct.source !== "stripe" && r.acct.source !== "apple")) { return none("no_billing"); }
+    var a = r.acct, status = String(a.status || "");
+    if (a.override === "comp") { return none("comp"); }
+    // An Apple TEST account (a Sandbox purchase) in live mode: once it is not active, the live card and Apple
+    // purchase are offered. It is never "fix it with Apple".
+    if (a.source === "apple" && Number(a.livemode) === 0 && status !== "active" && status !== "trialing" && billingMode(await billingSettings(env)) === "live") {
+        return { kind: "subscribe", why: null, test: true, billed_by: null, acct: a, stripe: r.stripe, client: client };
+    }
+    var kind = "none";
+    if (status === "canceled" || status === "incomplete_expired") { kind = "subscribe"; }
+    else if (status === "past_due" || status === "unpaid" || status === "paused") { kind = "payment_problem"; }
+    return { kind: kind, why: kind === "none" ? "active" : null, billed_by: a.source, acct: a, stripe: r.stripe, client: client };
+}
+
+// The plan row and mode an offer is made with.
+async function billingAppPlan(env, st) {
+    var settings = await billingSettings(env);
+    var mode = billingMode(settings);
+    var lm = billingLivemode(mode);
+    var plans = mode ? await billingActivePlans(env, lm) : [];
+    var plan = plans.filter(function(p) { return st.acct && p.plan_key === st.acct.plan_key; })[0] || null;
+    var sameMode = !!st.acct && (st.test === true || Number(st.acct.livemode) === lm);
+    return { settings: settings, mode: mode, lm: lm, plan: sameMode ? plan : null };
+}
+
+// Apple's side of an offer: the product of the plan and this business's purchase token. null when Apple is not set up.
+async function billingAppApple(env, clientId, plan) {
+    var apple = await appleSettings(env);
+    if (!apple.bundleId || !plan || !plan.apple_product_id) { return null; }
+    try {
+        await env.DB.prepare("INSERT OR IGNORE INTO billing_apple (client_id, app_account_token, updated_at) VALUES (?, ?, ?)")
+            .bind(clientId, crypto.randomUUID(), new Date().toISOString()).run();
+        var row = await appleRowByClient(env, clientId);
+        return row ? { product_id: plan.apple_product_id, app_account_token: row.app_account_token } : null;
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return null; }
+        throw e;
+    }
+}
+
+async function billingAppScreen(env, clientId) {
+    var st = await billingAppState(env, clientId);
+    if (st.kind === "none") { return { kind: "none", why: st.why }; }
+    var p = await billingAppPlan(env, st);
+    var style = p.settings.apple_screen_style === "two_equal_buttons" ? "two_equal_buttons" : "web_first_with_link";
+    var out = {
+        kind: st.kind, billed_by: st.billed_by, style: style, interval: p.plan ? p.plan.interval : "month",
+        terms_url: p.settings.terms_url || null, privacy_url: p.settings.privacy_url || null, card_price: null, can_card: false, apple: null
+    };
+    if (st.consulting) {
+        // No plan yet: every monthly plan, and the person says which kind of business it is.
+        var options = [];
+        for (var i = 0; i < st.consulting.plans.length; i++) {
+            var cp = st.consulting.plans[i];
+            var cardPrice = await billingPlanPrice(env, st.consulting.lm, cp);
+            options.push({ plan_key: cp.plan_key, trade: cp.trade, interval: cp.interval, card_price: cardPrice,
+                can_card: !!cardPrice && (!st.stripe || BILLING_STATUS_DEAD.indexOf(st.stripe.status) !== -1), apple: await billingAppApple(env, clientId, cp) });
+        }
+        out.consulting_off = true;
+        out.plans = options;
+        if (options.length === 1) { out.interval = options[0].interval; out.card_price = options[0].card_price; out.can_card = options[0].can_card; out.apple = options[0].apple; }
+        return out;
+    }
+    // One live source: an Apple payment problem is fixed with Apple only.
+    if (st.billed_by === "apple" && st.kind === "payment_problem") { return out; }
+    if (p.plan) {
+        if (st.kind === "payment_problem") { out.can_card = !!st.stripe; }
+        else {
+            out.card_price = await billingPlanPrice(env, p.lm, p.plan);
+            out.can_card = !!out.card_price && (!st.stripe || BILLING_STATUS_DEAD.indexOf(st.stripe.status) !== -1);
+        }
+        out.apple = await billingAppApple(env, clientId, p.plan);
+    }
+    return out;
+}
+
+// A new subscription for a business that already exists (restart, or coming back from the app). It uses a
+// billing_signups row of kind 'restart' bound to the same client id. agreement: what the person ticked.
+async function billingStartCheckout(env, clientId, lm, settings, plan, agreement, movePage) {
+    var client = await env.DB.prepare("SELECT id, name, language FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client) { return { code: "not_ended", status: 409 }; }
+    var owner = await env.DB.prepare("SELECT id, phone_e164, display_name FROM login_people WHERE client_id = ? AND role = 'client' ORDER BY created_at LIMIT 1").bind(clientId).first();
+    var personId = owner ? owner.id : clientId;
+    var phone = owner && owner.phone_e164 ? owner.phone_e164 : "restart:" + clientId;
+    var nowIso = new Date().toISOString();
+    var latest = "SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1";
+    var row = await env.DB.prepare(latest).bind(clientId, lm).first();
+    if (row && (row.state === "paid" || row.state === "fulfilling")) { return { code: "in_progress", status: 409 }; }
+    if (!row) {
+        await env.DB.prepare(
+            "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, created_at, updated_at) " +
+            "VALUES (?, 'restart', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), clientId, personId, lm, plan.plan_key, client.name, owner ? owner.display_name : null, phone, client.language || "pt", nowIso, nowIso).run();
+    } else {
+        await env.DB.prepare("UPDATE billing_signups SET plan_key = ?, person_id = ?, phone_e164 = ?, updated_at = ? WHERE id = ?").bind(plan.plan_key, personId, phone, nowIso, row.id).run();
+    }
+    row = await env.DB.prepare(latest).bind(clientId, lm).first();
+    await env.DB.prepare("UPDATE billing_signups SET terms_version = ?, agreed_at = ?, agreed_ip = ?, agreed_device = ?, agreed_text = ? WHERE id = ?")
+        .bind(agreement.version || null, nowIso, agreement.ip, agreement.device, agreement.text, row.id).run();
+    return billingCheckoutCreate(env, row, lm, settings, plan, null, client.language, null, movePage);
+}
+
+// ---- Who is asking: the owner's session, or the 15 minute token a locked owner was given -------------
+async function billingAppWho(request, env, body) {
+    if (body && typeof body.token === "string") {
+        if (!/^bil_[a-f0-9]{64}$/.test(body.token)) { return { res: signupRefuse("invalid") }; }
+        if (publicReadRateLimited(request, "bapp", null, 30, 0)) { return { res: signupTooMany() }; }
+        var hash = await sha256Hex(body.token);
+        var row = null;
+        try { row = await env.DB.prepare("SELECT client_id FROM billing_tokens WHERE token_hash = ? AND expires_at > ?").bind(hash, new Date().toISOString()).first(); }
+        catch (e) { row = null; }
+        if (!row) { return { res: jsonErr("Unauthorized", 401) }; }
+        return { clientId: row.client_id };
+    }
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return { res: g.res }; }
+    return { clientId: g.who.clientId };
+}
+
+// ---- Routes: POST /api/billing/app/screen, /web-ticket, /transaction (owner) --------------------------
+async function handleBillingApp(request, env, name, pinned) {
+    var body = await signupBody(request);
+    if (!body) { return signupRefuse("invalid"); }
+    var who = await billingAppWho(request, env, body);
+    if (who.res) { return who.res; }
+    if (name === "screen") { return jsonOk(await billingAppScreen(env, who.clientId)); }
+    if (name === "transaction") { return appleTransactionApply(env, who.clientId, body.signed_transaction, pinned); }
+    if (publicReadRateLimited(request, "bticket", who.clientId, 30, 6)) { return signupTooMany(); }
+    var st = await billingAppState(env, who.clientId);
+    if (st.kind === "none" || (st.billed_by === "apple" && st.kind === "payment_problem")) { return signupRefuse("not_available", 409); }
+    return billingTicketIssue(env, who.clientId, null, body.language);
+}
+
+async function billingTicketIssue(env, clientId, signupId, language) {
+    var ticket = passkeyNewToken();
+    var lang = language === "en" ? "en" : "pt";
+    try {
+        await env.DB.prepare("INSERT INTO billing_web_tickets (ticket_hash, client_id, signup_id, language, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(await sha256Hex(ticket), clientId, signupId, lang, new Date(Date.now() + BILLING_TICKET_MINUTES * 60000).toISOString(), new Date().toISOString()).run();
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); }
+        throw e;
+    }
+    // After the #, so the ticket is never sent to the web server or written in its logs.
+    return jsonOk({ url: DEFAULT_ORIGIN + "/subscribe.html?lang=" + lang + "#t=" + ticket });
+}
+
+// What the card page shows before the pay button, for one ticket.
+async function billingWebOffer(env, t, planKey) {
+    if (t.signup_id) {
+        var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(t.signup_id).first();
+        if (!row || ["verified", "checkout", "expired"].indexOf(row.state) === -1) { return { refuse: "session_unknown" }; }
+        var gate = await signupGate(env, row.phone_e164);
+        if (!gate.ok) { return { refuse: "not_open" }; }
+        var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
+        if (!plan) { return { refuse: "plan_unknown" }; }
+        return { kind: "subscribe", row: row, plan: plan, settings: gate.readiness.settings, lm: gate.readiness.livemode, business_name: row.business_name };
+    }
+    var st = await billingAppState(env, t.client_id);
+    if (st.kind === "none" || st.billed_by === "apple" && st.kind === "payment_problem") { return { refuse: "not_available" }; }
+    if (st.consulting) {
+        var c = st.consulting;
+        var picked = c.plans.length === 1 ? c.plans[0] : c.plans.filter(function(x) { return x.plan_key === planKey; })[0];
+        return { kind: "subscribe", stripe: st.stripe, plan: picked || c.plans[0], picked: !!picked, choices: c.plans, consultingOff: true, settings: c.settings, lm: c.lm, business_name: st.client.name };
+    }
+    var p = await billingAppPlan(env, st);
+    if (!p.plan) { return { refuse: "plan_unavailable" }; }
+    return { kind: st.kind, stripe: st.stripe, plan: p.plan, settings: p.settings, lm: p.lm, business_name: st.client.name };
+}
+
+// ---- Routes: POST /api/billing/web/redeem, /api/billing/web/checkout (public; the ticket is the key) ---
+async function billingWebRoute(request, env, path, method) {
+    var name = path.slice("/api/billing/web/".length);
+    if ((name !== "redeem" && name !== "checkout") || method !== "POST") { return jsonErr("Not found", 404); }
+    if (publicReadRateLimited(request, "bweb", null, 20, 0)) { return signupTooMany(); }
+    var body = await signupBody(request);
+    var secret = body && (name === "redeem" ? body.ticket : body.session);
+    if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{20,200}$/.test(secret)) { return signupRefuse("invalid"); }
+    var hash = await sha256Hex(secret);
+    var now = new Date().toISOString();
+    var t, session = null;
+    try {
+        if (name === "redeem") {
+            session = passkeyNewToken();
+            var sessionHash = await sha256Hex(session);
+            // One statement decides who gets the ticket.
+            var claim = await env.DB.prepare("UPDATE billing_web_tickets SET used_at = ?, session_hash = ?, session_expires_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?")
+                .bind(now, sessionHash, new Date(Date.now() + BILLING_WEB_SESSION_MINUTES * 60000).toISOString(), hash, now).run();
+            if (!claim || !claim.meta || claim.meta.changes !== 1) { return signupRefuse("ticket_used", 401); }
+            t = await env.DB.prepare("SELECT * FROM billing_web_tickets WHERE ticket_hash = ?").bind(hash).first();
+        } else {
+            t = await env.DB.prepare("SELECT * FROM billing_web_tickets WHERE session_hash = ? AND session_expires_at > ?").bind(hash, now).first();
+        }
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return signupRefuse("not_ready", 409); }
+        throw e;
+    }
+    if (!t) { return signupRefuse("ticket_used", 401); }
+    var offer = await billingWebOffer(env, t, typeof body.plan_key === "string" ? body.plan_key : null);
+    if (offer.refuse) { return signupRefuse(offer.refuse, 409); }
+    var s = offer.settings;
+    if (name === "redeem") {
+        var lang = t.language === "en" ? "en" : "pt";
+        var choices;
+        if (offer.consultingOff) {
+            choices = [];
+            for (var c = 0; c < offer.choices.length; c++) {
+                var ch = offer.choices[c];
+                choices.push({ plan_key: ch.plan_key, trade: ch.trade, interval: ch.interval, renewal_label: billingRenewalSentence(ch.interval, lang), price: await billingPlanPrice(env, offer.lm, ch) });
+            }
+        }
+        return jsonOk({
+            consulting_off: offer.consultingOff || undefined, plans: choices,
+            session: session, kind: offer.kind, language: lang, business_name: offer.business_name || null, interval: offer.plan.interval,
+            price: await billingPlanPrice(env, offer.lm, offer.plan), terms_version: s.terms_version || null,
+            agreement_text: (lang === "pt" ? s.agreement_text_pt : s.agreement_text_en) || null,
+            terms_url: s.terms_url || null, privacy_url: s.privacy_url || null,
+            refund_rule: (lang === "pt" ? s.refund_rule_pt : s.refund_rule_en) || null,
+            renewal_label: billingRenewalSentence(offer.plan.interval, lang), adult_label: billingAdultSentence(lang)
+        });
+    }
+    // Paying an invoice that is already owed: Stripe's own invoice page.
+    if (offer.kind === "payment_problem") {
+        var list = null;
+        try { list = await billingStripe(env, offer.lm, "GET", "/v1/invoices", { subscription: offer.stripe.stripe_subscription_id, status: "open", limit: 1 }); }
+        catch (e2) { console.log("billing invoice lookup failed: " + (e2 && e2.message)); return signupRefuse("unavailable", 409); }
+        var inv = list && list.data && list.data[0];
+        if (!inv) { return signupRefuse("no_invoice", 409); }
+        if (typeof inv.hosted_invoice_url !== "string" || inv.hosted_invoice_url.indexOf("https://") !== 0) { return signupRefuse("unavailable", 409); }
+        return jsonOk({ url: inv.hosted_invoice_url });
+    }
+    if (offer.consultingOff && !offer.picked) { return signupRefuse("plan_unknown"); }
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
+    var out;
+    try {
+        if (offer.row) {
+            var match = await signupOwnerMatch(env, offer.row.phone_e164, { clientId: offer.row.client_id, personId: offer.row.person_id, noCache: true });
+            if (match) { await signupMatchAlert(env, match, offer.row); }
+            if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
+            out = await billingCheckoutCreate(env, offer.row, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, offer.row.language, await billingPlanPrice(env, offer.lm, offer.plan)), offer.row.language, offer.row.affiliate_ref);
+        } else {
+            if (offer.stripe && BILLING_STATUS_DEAD.indexOf(offer.stripe.status) === -1) { return signupRefuse("has_subscription", 409); }
+            out = await billingStartCheckout(env, t.client_id, offer.lm, s, offer.plan, billingAgreement(request, s, offer.plan, t.language, await billingPlanPrice(env, offer.lm, offer.plan)));
+        }
+    } catch (e3) { console.log("web checkout failed: " + (e3 && e3.message)); return signupCouldNotSave("checkout_failed"); }
+    if (out.url && offer.consultingOff) {
+        await billingMoveRecord(env, t.client_id, offer.lm);
+    }
+    if (out.url) { return jsonOk({ url: out.url }); }
+    if (out.paid) { return signupRefuse("in_progress", 409); }
+    if (out.saveFailed) { return signupCouldNotSave(out.code); }
+    return signupRefuse(out.code, out.status || 400);
+}
+
+async function signupWebTicket(request, env, body) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || ["verified", "checkout", "expired"].indexOf(row.state) === -1 || !row.phone_verified_at) { return signupRefuse("phone_unverified"); }
+    var o = await signupAppleOffer(env, row);
+    if (o.refuse) { return o.refuse; }
+    return billingTicketIssue(env, row.client_id, row.id, row.language);
+}
+
+// The offer screen of a new account in the app: the card price and Apple's product for the plan picked.
+async function signupAppOffer(request, env) {
+    if (publicReadRateLimited(request, "signup", null, 15, 0)) { return signupTooMany(); }
+    var body = await signupBody(request);
+    var row = body ? await signupRowByToken(env, body.token) : null;
+    if (!row || !row.phone_verified_at) { return signupRefuse("phone_unverified"); }
+    var o = await signupAppleOffer(env, row);
+    if (o.refuse) { return o.refuse; }
+    var apple = await appleSettings(env);
+    var s = o.settings;
+    return jsonOk({
+        kind: "subscribe", billed_by: null, interval: o.plan.interval, can_card: true,
+        style: s.apple_screen_style === "two_equal_buttons" ? "two_equal_buttons" : "web_first_with_link",
+        card_price: await billingPlanPrice(env, o.lm, o.plan), terms_url: s.terms_url, privacy_url: s.privacy_url, terms_version: s.terms_version,
+        apple: apple.bundleId && o.plan.apple_product_id ? { product_id: o.plan.apple_product_id } : null,
+        renewal_label: billingRenewalSentence(o.plan.interval, row.language), adult_label: billingAdultSentence(row.language)
+    });
+}
+
+// ---- New account inside the app: Apple instead of the card -------------------------------------------
+// The same phone first sign up. No account exists until Apple's signed purchase is checked: the purchase token is
+// kept under the client id the sign up row already holds.
+async function signupAppleOffer(env, row) {
+    var gate = await signupGate(env, row.phone_e164);
+    if (!gate.ok) { return { refuse: signupRefuse("not_open") }; }
+    var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
+    if (!plan) { return { refuse: signupRefuse("plan_unknown") }; }
+    return { plan: plan, settings: gate.readiness.settings, lm: gate.readiness.livemode };
+}
+async function signupAppleToken(request, env, body) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || ["verified", "checkout", "expired"].indexOf(row.state) === -1 || !row.phone_verified_at) { return signupRefuse("phone_unverified"); }
+    var o = await signupAppleOffer(env, row);
+    if (o.refuse) { return o.refuse; }
+    if (typeof body.terms_version !== "string" || body.terms_version !== o.settings.terms_version) { return signupRefuse("terms_changed"); }
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
+    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
+    if (match) { await signupMatchAlert(env, match, row); }
+    if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
+    var apple = await billingAppApple(env, row.client_id, o.plan);
+    if (!apple) { return signupRefuse("not_ready", 409); }
+    var a = billingAgreement(request, o.settings, o.plan, row.language);
+    await env.DB.prepare("UPDATE billing_signups SET terms_version = ?, agreed_at = ?, agreed_ip = ?, agreed_device = ?, agreed_text = ?, updated_at = ? WHERE id = ?")
+        .bind(a.version, new Date().toISOString(), a.ip, a.device, a.text, new Date().toISOString(), row.id).run();
+    return jsonOk(apple);
+}
+async function signupAppleTransaction(request, env, body, pinned) {
+    var row = await signupRowByToken(env, body.token);
+    if (!row || ["verified", "checkout", "expired", "done"].indexOf(row.state) === -1) { return signupRefuse("session_unknown"); }
+    var res = await appleTransactionApply(env, row.client_id, body.signed_transaction, pinned);
+    if (res.status !== 200) { return res; }
+    var now = await env.DB.prepare("SELECT state FROM billing_signups WHERE id = ?").bind(row.id).first();
+    if (!now || now.state !== "done") { return signupRefuse("in_progress", 409); }
+    return signupIssueInvite(env, row.person_id);
+}
+// A verified Apple subscription for a sign up whose account does not exist yet: make the account first.
+// billingCreateAccount can run twice safely (the app and Apple's notice may arrive together).
+async function appleCreateSignupAccount(env, clientId) {
+    if (await env.DB.prepare("SELECT 1 AS x FROM clients WHERE id = ?").bind(clientId).first()) { return true; }
+    var row = await env.DB.prepare(
+        "SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'signup' AND agreed_at IS NOT NULL AND state IN ('verified', 'checkout', 'expired') ORDER BY created_at DESC LIMIT 1"
+    ).bind(clientId).first();
+    if (!row) { return false; }
+    var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true, readAll: true });
+    if (match && match.kind === "account") {
+        await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: "apple:" + row.id, name: row.business_name });
+        return false;
+    }
+    await billingCreateAccount(env, row);
+    await env.DB.prepare("UPDATE billing_signups SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
+    return "created";
+}
+
 // ---- Route: GET /api/billing/admin/readiness (staff) -----------------------
 async function handleGetBillingReadiness(request, env) {
     if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
@@ -36741,7 +37529,7 @@ async function billingAdminRoute(request, env, path, method) {
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
     "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
-    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing"];
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing", "consulting_moved", "consulting_paid_not_converted"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -36843,6 +37631,12 @@ async function billingFindClientForSub(env, sub, lm) {
     var byRow = await env.DB.prepare("SELECT client_id FROM billing_stripe WHERE stripe_subscription_id = ?").bind(sub.id).first();
     if (byRow) { return { client_id: byRow.client_id, stored: true }; }
     var meta = sub.metadata && typeof sub.metadata === "object" ? sub.metadata : {};
+    // A subscription bought on the move page counts only while the move record of that business has a payment page.
+    if (typeof meta.move_client_id === "string") {
+        if (!(await movesProbe(env))) { return null; }
+        var mv = await env.DB.prepare("SELECT client_id FROM consulting_moves WHERE client_id = ? AND livemode = ? AND checkout_session_id IS NOT NULL").bind(meta.move_client_id.slice(0, 100), lm).first();
+        return mv ? { client_id: mv.client_id, stored: false } : null;
+    }
     var sid = typeof meta.signup_id === "string" ? meta.signup_id.slice(0, 80) : "";
     if (sid) {
         var sg = await env.DB.prepare("SELECT client_id FROM billing_signups WHERE id = ? AND livemode = ?").bind(sid, lm).first();
@@ -36879,13 +37673,13 @@ function billingMonthlyCents(sub) {
 // column is empty or the subscription's price changed (a plan change). When the
 // amount cannot be read in one of those cases, the column is left as it is and
 // staff get an amount_unreadable alert.
-async function billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status) {
+async function billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status, replace) {
     if (BILLING_STATUS_ALIVE.indexOf(status) === -1) { return; }
     var cur = await env.DB.prepare("SELECT monthly_amount_cents AS m FROM clients WHERE id = ?").bind(clientId).first();
     if (!cur) { return; }
     var empty = cur.m === null || cur.m === undefined;
     var changed = !!(existing && existing.price_id && priceId && existing.price_id !== priceId);
-    if (!empty && !changed) { return; }
+    if (!empty && !changed && !replace) { return; }
     var cents = billingMonthlyCents(sub);
     if (cents === null) {
         await billingAlert(env, "amount_unreadable", { subject_id: clientId, client_id: clientId, ref: sub.id + ":" + (priceId || "") });
@@ -36906,7 +37700,7 @@ async function billingSync(env, subscriptionId, livemode) {
     if (!found) { return { skipped: "no_client" }; }
     var clientId = found.client_id;
     var client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(clientId).first();
-    if (!client) { return { skipped: "no_client_row" }; }
+    if (!client) { return { skipped: "no_client_row", missing_client_id: clientId }; }
     var item = sub.items && sub.items.data && sub.items.data[0];
     var priceId = item && item.price && item.price.id ? String(item.price.id) : null;
     var plan = priceId ? await env.DB.prepare("SELECT plan_key FROM billing_plans WHERE stripe_price_id = ? AND livemode = ?").bind(priceId, lm).first() : null;
@@ -36943,11 +37737,28 @@ async function billingSync(env, subscriptionId, livemode) {
         }
         throw e;
     }
-    try { await billingApplyMonthlyAmount(env, clientId, sub, priceId, existing, status); }
+    // A consulting business turned off by hand becomes a Business System business once this subscription is paid.
+    // The proof is the agreement ticked after the turn off, carried by this subscription. Anything else changes no plan.
+    var converted = false;
+    if (status === "active") {
+        var buyer = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+        if (buyer && buyer.plan !== "business_system") {
+            var signupId = sub.metadata && typeof sub.metadata.signup_id === "string" ? sub.metadata.signup_id.slice(0, 80) : "";
+            var bought = signupId ? await env.DB.prepare("SELECT agreed_at FROM billing_signups WHERE id = ? AND client_id = ? AND livemode = ?").bind(signupId, clientId, lm).first() : null;
+            converted = !!(bought && bought.agreed_at) && await billingConvertConsulting(env, clientId, lm, Date.parse(bought.agreed_at), plan && plan.plan_key);
+            if (!converted && !(await billingMovePending(env, clientId))) {
+                var again = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+                if (again && again.plan !== "business_system") { await billingAlert(env, "consulting_paid_not_converted", { subject_id: clientId, client_id: clientId, ref: sub.id }); }
+            }
+        }
+    }
+    // The consulting monthly amount is replaced by the subscription's own.
+    try { await billingApplyMonthlyAmount(env, clientId, sub, priceId, converted ? null : existing, status, converted); }
     catch (eAmt) { console.log("billing: monthly amount not saved: " + (eAmt && eAmt.message)); }
     var periodEnd = billingIso(item && item.current_period_end);
     var out = { ok: true, client_id: clientId, status: status, subscription_id: sub.id };
-    if (!acct || acct.source !== "apple") {
+    // A paid card subscription takes over an Apple row that is over, or a test row.
+    if (!acct || acct.source !== "apple" || converted || (status === "active" && (acct.status === "canceled" || (lm === 1 && Number(acct.livemode) === 0)))) {
         var nowIso = new Date().toISOString();
         var pastDue = acct ? acct.past_due_since : null;
         if (status === "past_due" || status === "unpaid") { if (!pastDue) { pastDue = nowIso; } }
@@ -37110,7 +37921,7 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
     }
     if (type === "charge.refunded") {
         var chId = typeof obj.id === "string" ? obj.id.slice(0, 100) : null;
-        var invId = typeof obj.invoice === "string" ? obj.invoice.slice(0, 100) : null;
+        var invId = await affiliateInvoiceOfCharge(env, lm, obj);
         var prior = await env.DB.prepare(
             "SELECT stripe_invoice_id, amount_cents, rate_mode, rate_value, rate_months, commission_cents FROM affiliate_events " +
             "WHERE client_id = ? AND kind = 'paid' AND (stripe_invoice_id = ? OR stripe_charge_id = ?) ORDER BY rowid LIMIT 1"
@@ -37144,7 +37955,7 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var paidRow = dCharge ? await env.DB.prepare(
             "SELECT stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_charge_id = ? ORDER BY rowid LIMIT 1"
         ).bind(clientId, dCharge).first() : null;
-        var dInv = (paidRow && paidRow.stripe_invoice_id) || (charge && typeof charge.invoice === "string" ? charge.invoice.slice(0, 100) : null);
+        var dInv = (paidRow && paidRow.stripe_invoice_id) || (await affiliateInvoiceOfCharge(env, lm, charge));
         var dAmount = typeof obj.amount === "number" && Number.isInteger(obj.amount) ? obj.amount : null;
         await env.DB.prepare(
             "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)"
@@ -37374,6 +38185,30 @@ async function affiliateRoute(request, env, path, method) {
     return null;
 }
 
+async function billingSignupUnfinished(env, subId, sync, lm) {
+    if (sync && sync.ok) {
+        var open = await env.DB.prepare("SELECT 1 AS x FROM billing_signups WHERE client_id = ? AND livemode = ? AND kind = 'signup' AND state IN ('checkout', 'paid', 'fulfilling')").bind(sync.client_id, lm).first();
+        return !!open;
+    }
+    if (!sync || sync.skipped !== "no_client_row") { return false; }
+    // Only a sign up that can still finish. One refused for good, or a deleted business, is not asked for again.
+    var waiting = await env.DB.prepare("SELECT 1 AS x FROM billing_signups WHERE client_id = ? AND livemode = ? AND (state IN ('checkout', 'paid', 'fulfilling') OR (state = 'failed' AND COALESCE(last_error, '') != 'phone_in_use'))")
+        .bind(sync.missing_client_id, lm).first();
+    return !!waiting;
+}
+
+// The invoice a charge paid. Newer Stripe answers carry no invoice on a charge, so it is asked for by payment intent.
+async function affiliateInvoiceOfCharge(env, lm, charge) {
+    if (!charge) { return null; }
+    if (typeof charge.invoice === "string") { return charge.invoice.slice(0, 100); }
+    var pi = typeof charge.payment_intent === "string" ? charge.payment_intent : (charge.payment_intent && charge.payment_intent.id);
+    if (!pi) { return null; }
+    var list = await billingStripe(env, lm, "GET", "/v1/invoice_payments", { payment: { type: "payment_intent", payment_intent: pi }, limit: 1 });
+    var inv = list && list.data && list.data[0] && list.data[0].invoice;
+    inv = typeof inv === "string" ? inv : (inv && inv.id);
+    return typeof inv === "string" ? inv.slice(0, 100) : null;
+}
+
 async function billingProcessEvent(env, event, lm) {
     var type = String(event.type || "");
     var obj = event.data && event.data.object ? event.data.object : {};
@@ -37386,6 +38221,9 @@ async function billingProcessEvent(env, event, lm) {
         var subId = billingInvoiceSubId(obj);
         if (!subId) { return "ignored"; }
         var r = await billingSync(env, subId, lm);
+        // A paid invoice can arrive before the sign up's account is made. Dropping it would lose the affiliate's
+        // share of that money, so the event is left unprocessed and Stripe (and billingEventRetry) send it again.
+        if (type === "invoice.paid" && await billingSignupUnfinished(env, subId, r, lm)) { throw new Error("the paid sign up is not finished yet"); }
         if (!r || !r.client_id) { return "ignored"; }
         var row = { client_id: r.client_id };
         if (type === "invoice.payment_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id)); }
@@ -37533,6 +38371,7 @@ async function signupStartedCleanup(env) {
     await env.DB.prepare("DELETE FROM billing_signups WHERE kind = 'signup' AND state = 'started' AND created_at < ?").bind(new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString()).run();
 }
 async function billingTick(env, tickAt) {
+    try { await billingMoveSweep(env); } catch (eMove) { console.log("consulting move sweep failed: " + (eMove && eMove.message)); }
     var parts = [
         function() { return billingAlertRetry(env); },
         function() { return billingEventRetry(env); },
@@ -37614,8 +38453,10 @@ async function signupAllowedOrigin(env) {
     return DEFAULT_ORIGIN;
 }
 // withCorsOrigin is NOT used for these paths: it would put the app's own origin back.
-async function signupCorsResponse(response, env) {
-    var origin = await signupAllowedOrigin(env);
+async function signupCorsResponse(response, env, request) {
+    // The iPhone app signs people up through these routes too.
+    var from = request ? request.headers.get("Origin") : "";
+    var origin = from === "capacitor://localhost" ? from : await signupAllowedOrigin(env);
     var headers = new Headers(response.headers);
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
@@ -37742,6 +38583,23 @@ async function signupClientCandidates(env, e164, cols) {
     if (rows.length > SIGNUP_CANDIDATES_MAX * 4) { return { ambiguous: true, rows: [] }; }
     return { rows: rows };
 }
+// Every business that stores any number, read in pages. Used only for the retry of a paid sign up.
+var SIGNUP_READ_ALL_PAGE = 500;
+var SIGNUP_READ_ALL_PAGES = 100;
+async function signupClientCandidatesAll(env) {
+    var out = [];
+    var after = 0;
+    for (var p = 0; p < SIGNUP_READ_ALL_PAGES; p++) {
+        var rows = (await env.DB.prepare(
+            "SELECT rowid AS rid, id, phone, whatsapp, contacts, status FROM clients WHERE rowid > ? " +
+            "AND (coalesce(phone, '') != '' OR coalesce(whatsapp, '') != '' OR coalesce(contacts, '') != '') ORDER BY rowid LIMIT " + SIGNUP_READ_ALL_PAGE
+        ).bind(after).all()).results || [];
+        out = out.concat(rows);
+        if (rows.length < SIGNUP_READ_ALL_PAGE) { return { rows: out }; }
+        after = rows[rows.length - 1].rid;
+    }
+    return { ambiguous: true, rows: [] };
+}
 function signupLastDigits(e164, n) {
     var d = String(e164 || "").replace(/\D/g, "");
     return d.slice(-n);
@@ -37758,6 +38616,8 @@ async function signupOwnerMatchScan(env, e164, own) {
         return signupMatchDetail(env, holders[h].client_id, "account");
     }
     var cand = await signupClientCandidates(env, e164, "id, phone, whatsapp, contacts, status");
+    // own.readAll: the retry of a PAID sign up that could not tell. It reads every business instead of giving up.
+    if (cand.ambiguous && own.readAll) { cand = await signupClientCandidatesAll(env); }
     if (cand.ambiguous) { return { kind: "account", client_id: null, name: "", consulting_off: false, ambiguous: true }; }
     var rows = cand.rows;
     var lead = null;
@@ -38043,7 +38903,8 @@ async function billingOpenSessionRule(env, row, lm) {
 
 // Creates the Checkout Session for a sign up row. agreement is given for a public
 // sign up only. Returns { url } or { code } (a code word to refuse with).
-async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, lang, affiliateRef) {
+// movePage: set only for the consulting move page. The payment page then names the business itself, and comes back there.
+async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, lang, affiliateRef, movePage) {
     // One live source: web checkout is refused for a business whose Apple subscription is active.
     if (await appleActiveFor(env, row.client_id)) { return { code: "apple_active", status: 409 }; }
     var rule = await billingOpenSessionRule(env, row, lm);
@@ -38072,17 +38933,24 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
     var attempt = up && up.results && up.results[0] && up.results[0].checkout_attempt;
     if (!attempt) { return { code: "in_progress", status: 409 }; }
     // A restart comes back to the app itself; a sign up or a staff link, to the sign up page.
-    var base = row.kind === "restart" ? DEFAULT_ORIGIN + "/portal.html" : settings.signup_page_url;
+    var base = movePage || (row.kind === "restart" ? DEFAULT_ORIGIN + "/portal.html" : settings.signup_page_url);
     var sep = base.indexOf("?") === -1 ? "?" : "&";
     var meta = { signup_id: row.id, client_id: row.client_id, language: lang === "pt" ? "pt" : "en" };
     if (affiliateRef) { meta.affiliate_ref = affiliateRef; }
+    if (movePage) { meta.move_client_id = row.client_id; }
     var params = {
         mode: "subscription",
         line_items: [{ price: plan.stripe_price_id, quantity: 1 }],
-        client_reference_id: row.id,
+        client_reference_id: movePage ? row.client_id : row.id,
         metadata: meta,
         subscription_data: { metadata: meta },
         payment_method_collection: "always",
+        // Stripe's own promo code box. Staff make the codes in Stripe; the Worker keeps none.
+        allow_promotion_codes: true,
+        // Renewal and how to cancel, on Stripe's own page too (a staff payment link goes straight there).
+        custom_text: { submit: { message: lang === "pt"
+            ? "A assinatura se renova automaticamente " + (plan.interval === "year" ? "todo ano" : "todo mês") + " até você cancelar. Cancele no Apex: Ajustes, Faturamento, Cancelar assinatura."
+            : "The subscription renews automatically every " + (plan.interval === "year" ? "year" : "month") + " until you cancel. Cancel in Apex: Settings, Billing, Cancel subscription." } },
         success_url: base + sep + "paid=1&session_id={CHECKOUT_SESSION_ID}",
         cancel_url: base + sep + "canceled=1"
     };
@@ -38099,6 +38967,36 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
     return { url: session.url };
 }
 
+// The two things a person ticks before the pay button, word for word as the page shows them. They are stored with the
+// agreement text, the terms version and the time.
+function billingRenewalSentence(interval, lang) {
+    if (lang === "pt") {
+        return "Concordo que a assinatura se renova automaticamente " + (interval === "year" ? "todo ano" : "todo mês") +
+            " pelo preço mostrado até eu cancelar. Posso cancelar quando quiser no Apex: Ajustes, Faturamento, Cancelar assinatura.";
+    }
+    return "I agree that the subscription renews automatically every " + (interval === "year" ? "year" : "month") +
+        " at the price shown until I cancel. I can cancel at any time in Apex: Settings, Billing, Cancel subscription.";
+}
+function billingAdultSentence(lang) {
+    return lang === "pt" ? "Confirmo que tenho 18 anos ou mais e que estou assinando para um negócio."
+        : "I confirm that I am 18 or older and that I am signing up for a business.";
+}
+function billingConsentGiven(body) {
+    return !!body && body.renewal_consent === true && body.adult_business === true;
+}
+// price: the amount Stripe will charge, or null when it could not be read (then no price line is written).
+function billingAgreement(request, settings, plan, lang, price) {
+    var l = lang === "pt" ? "pt" : "en";
+    return {
+        version: settings.terms_version,
+        ip: (request.headers.get("CF-Connecting-IP") || "").slice(0, 64) || null,
+        device: (request.headers.get("User-Agent") || "").slice(0, 200) || null,
+        text: String((l === "pt" ? settings.agreement_text_pt : settings.agreement_text_en) || "") + "\n\n" +
+            billingRenewalSentence(plan.interval, l) + "\n" + billingAdultSentence(l) +
+            (price ? "\n" + (l === "pt" ? "Preço: " : "Price: ") + price : "")
+    };
+}
+
 // ---- Route: POST /api/signup/checkout ---------------------------------------
 async function signupCheckout(request, env, body) {
     var row = await signupRowByToken(env, body.token);
@@ -38111,15 +39009,11 @@ async function signupCheckout(request, env, body) {
     if (typeof body.terms_version !== "string" || body.terms_version !== s.terms_version) { return signupRefuse("terms_changed"); }
     var plan = gate.readiness.plans.filter(function(p) { return p.plan_key === row.plan_key; })[0];
     if (!plan) { return signupRefuse("plan_unknown"); }
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
     var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
     if (match) { await signupMatchAlert(env, match, row); }
     if (match && match.kind === "account") { return signupRefuse("account_exists", 409); }
-    var agreement = {
-        version: s.terms_version,
-        text: row.language === "pt" ? s.agreement_text_pt : s.agreement_text_en,
-        ip: (request.headers.get("CF-Connecting-IP") || "").slice(0, 64) || null,
-        device: (request.headers.get("User-Agent") || "").slice(0, 200) || null
-    };
+    var agreement = billingAgreement(request, s, plan, row.language, await billingPlanPrice(env, lm, plan));
     var out;
     try { out = await billingCheckoutCreate(env, row, lm, s, plan, agreement, row.language, row.affiliate_ref); }
     catch (e) { console.log("signup checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
@@ -38139,8 +39033,8 @@ async function billingFulfill(env, sessionId) {
     if (row.state === "failed") { return { ok: false, code: row.last_error === "phone_in_use" ? "account_exists" : "failed" }; }
     var lm = row.livemode ? 1 : 0;
     var s = await billingStripe(env, lm, "GET", "/v1/checkout/sessions/" + encodeURIComponent(sid));
-    if (!s || s.id !== sid || s.status !== "complete" || s.payment_status !== "paid") { return { ok: false, code: "not_paid" }; }
-    if (s.mode !== "subscription" || (typeof s.livemode === "boolean" && s.livemode !== !!lm) || s.client_reference_id !== row.id) { return { ok: false, code: "session_mismatch" }; }
+    if (!s || s.id !== sid || s.status !== "complete" || !billingSessionSettled(s)) { return { ok: false, code: "not_paid" }; }
+    if (s.mode !== "subscription" || (typeof s.livemode === "boolean" && s.livemode !== !!lm) || (s.client_reference_id !== row.id && !billingMoveSessionOf(s, row))) { return { ok: false, code: "session_mismatch" }; }
     var subId = typeof s.subscription === "string" ? s.subscription : (s.subscription && s.subscription.id);
     if (!subId) { return { ok: false, code: "not_paid" }; }
     var nowIso = new Date().toISOString();
@@ -38164,7 +39058,15 @@ async function billingFulfill(env, sessionId) {
     }
     try {
         if (row.kind === "signup") {
-            var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
+            var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true, readAll: row.last_error === "phone_ambiguous" });
+            // Too many phone candidates to tell is NOT "this phone has an account": the person has paid. The row stays 'paid',
+            // staff are told, and the next try (the 5 minute sweep, or the person's own page) reads every business.
+            if (match && match.ambiguous) {
+                await env.DB.prepare("UPDATE billing_signups SET state = 'paid', last_error = 'phone_ambiguous', fulfill_attempts = fulfill_attempts - 1, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
+                    .bind(new Date().toISOString(), row.id).run();
+                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid + ":phones", name: row.business_name });
+                return { ok: false, code: "in_progress" };
+            }
             if (match && match.kind === "account") {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'failed', last_error = 'phone_in_use', updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
                 await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
@@ -38181,7 +39083,7 @@ async function billingFulfill(env, sessionId) {
         var cur = await env.DB.prepare("SELECT fulfill_attempts FROM billing_signups WHERE id = ?").bind(row.id).first();
         var dead = !!cur && cur.fulfill_attempts >= SIGNUP_FULFILL_MAX_ATTEMPTS;
         await env.DB.prepare("UPDATE billing_signups SET state = ?, last_error = ?, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
-            .bind(dead ? "failed" : "paid", String((e && e.message) || "error").slice(0, 200), new Date().toISOString(), row.id).run();
+            .bind(dead ? "failed" : "paid", row.last_error === "phone_ambiguous" && !dead ? "phone_ambiguous" : String((e && e.message) || "error").slice(0, 200), new Date().toISOString(), row.id).run();
         if (dead) { await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name }); }
         return { ok: false, code: dead ? "failed" : "in_progress" };
     }
@@ -38289,6 +39191,12 @@ async function billingCreateAccount(env, row) {
     if (!p || p.client_id !== row.client_id || p.role !== "client") { throw new Error("the owner row is missing"); }
 }
 
+// Nothing is left to collect today: paid, or a 100 percent promo code made the first invoice zero
+// (Stripe calls that no_payment_required). 'unpaid' is never enough.
+function billingSessionSettled(s) {
+    return !!s && (s.payment_status === "paid" || s.payment_status === "no_payment_required");
+}
+
 // What a Checkout event does. A paid session becomes 'paid' (the token window is
 // reset to payment time plus 24 hours) and is fulfilled. An expired one changes a
 // row only when the session id is the row's own.
@@ -38305,7 +39213,7 @@ async function billingCheckoutEvent(env, event, lm) {
         await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND checkout_session_id = ? AND state = 'checkout'").bind(nowIso, row.id, sid).run();
         return "expired";
     }
-    if (obj.payment_status !== "paid") { return "waiting for payment"; }
+    if (!billingSessionSettled(obj)) { return "waiting for payment"; }
     await env.DB.prepare("UPDATE billing_signups SET state = 'paid', claim_expires_at = ?, updated_at = ? WHERE id = ? AND state IN ('checkout', 'expired')")
         .bind(new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id).run();
     var f = await billingFulfill(env, sid);
@@ -38387,6 +39295,17 @@ async function signupRecoverVerify(request, env, body) {
 // (Stripe is asked; only paid ones are fulfilled). At most 2 of each per tick.
 async function billingSweep(env, opts) {
     var limit = opts && opts.daily ? 5 : 2;
+    // Once a day, a paid sign up that failed for a passing reason gets one more try (20 more days at most).
+    // One refused because the phone already has an account stays failed.
+    if (opts && opts.daily) {
+        var failed = (await env.DB.prepare(
+            "SELECT id FROM billing_signups WHERE state = 'failed' AND checkout_session_id IS NOT NULL AND COALESCE(last_error, '') != 'phone_in_use' AND fulfill_attempts < ? ORDER BY updated_at LIMIT ?"
+        ).bind(SIGNUP_FULFILL_MAX_ATTEMPTS + 20, limit).all()).results || [];
+        for (var f = 0; f < failed.length; f++) {
+            try { await env.DB.prepare("UPDATE billing_signups SET state = 'paid', updated_at = ? WHERE id = ? AND state = 'failed'").bind(new Date().toISOString(), failed[f].id).run(); }
+            catch (eRetry) { console.log("billing sweep: failed sign up not reopened: " + (eRetry && eRetry.message)); }
+        }
+    }
     var stale = new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString();
     var rows = (await env.DB.prepare(
         "SELECT id, checkout_session_id FROM billing_signups WHERE checkout_session_id IS NOT NULL AND (state = 'paid' OR (state = 'fulfilling' AND claimed_at < ?)) ORDER BY updated_at LIMIT ?"
@@ -38406,7 +39325,7 @@ async function billingSweep(env, opts) {
     for (var j = 0; j < open.length; j++) {
         try {
             var s = await billingStripe(env, open[j].livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(open[j].checkout_session_id));
-            if (s && s.status === "complete" && s.payment_status === "paid") { await billingFulfill(env, open[j].checkout_session_id); }
+            if (s && s.status === "complete" && billingSessionSettled(s)) { await billingFulfill(env, open[j].checkout_session_id); }
             else if (s && s.status === "expired") {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
             } else {
@@ -38535,8 +39454,14 @@ async function handleGetBillingStatus(request, env) {
     var r = await billingRead(env, g.who.clientId);
     if (!r) { return jsonOk({ has_billing: false }); }
     var a = r.acct;
+    var price = null;
+    if (g.user.access_ended === true && a.source === "stripe" && a.plan_key) {
+        var pr = (await billingActivePlans(env, a.livemode ? 1 : 0)).filter(function(x) { return x.plan_key === a.plan_key; })[0];
+        if (pr) { price = await billingPlanPrice(env, a.livemode ? 1 : 0, pr); }
+    }
+    var bs = g.user.access_ended === true ? await billingSettings(env) : {};
     return jsonOk({
-        has_billing: true, source: a.source || null, plan_key: a.plan_key || null,
+        has_billing: true, price: price, terms_url: bs.terms_url, privacy_url: bs.privacy_url, refund_rule_en: bs.refund_rule_en, refund_rule_pt: bs.refund_rule_pt, source: a.source || null, plan_key: a.plan_key || null,
         trade: r.plan ? r.plan.trade : null, interval: r.plan ? r.plan.interval : null,
         status: a.status || null, period_end: a.current_period_end || null, cancel_at: a.cancel_at || null,
         ended_at: a.ended_at || null, records_erase_after: a.records_erase_after || null, pictures_erase_after: a.pictures_erase_after || null,
@@ -38800,6 +39725,8 @@ async function billingApplyAccess(env, clientId) {
         else if (st === "unpaid" || st === "paused" || st === "incomplete_expired" || st === "canceled") { want = "off"; }
         else { want = "leave"; }
     }
+    // A test account may lock, but never gets erase dates.
+    if (want === "ended" && a.source === "apple" && Number(a.livemode) === 0) { want = "off"; }
     if (want === "ended") {
         // The owner asked to cancel: that ends a staff turn on (billing S5), and the state is ended, not a payment lock.
         try { await env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId).run(); }
@@ -38962,7 +39889,8 @@ async function handlePostBillingRestart(request, env) {
     var g = await billingOwnerGate(request, env);
     if (g.res) { return g.res; }
     var clientId = g.who.clientId;
-    if (!(await billingEmptyBody(request))) { return signupRefuse("invalid"); }
+    var body = await signupBody(request);
+    if (!body || Object.keys(body).some(function(k) { return k !== "renewal_consent" && k !== "adult_business"; })) { return signupRefuse("invalid"); }
     if (publicReadRateLimited(request, "brestart", clientId, 30, 6)) { return signupTooMany(); }
     var state = await clientAccessState(env, clientId);
     var r = await billingRead(env, clientId);
@@ -38973,26 +39901,12 @@ async function handlePostBillingRestart(request, env) {
     if (!mode || Number(r.acct.livemode) !== lm) { return signupRefuse("not_open", 409); }
     var plan = (await billingActivePlans(env, lm)).filter(function(p) { return p.plan_key === r.acct.plan_key; })[0];
     if (!plan) { return signupRefuse("plan_unavailable", 409); }
-    var client = await env.DB.prepare("SELECT id, name, language FROM clients WHERE id = ?").bind(clientId).first();
-    if (!client) { return signupRefuse("not_ended", 409); }
-    var owner = await env.DB.prepare("SELECT id, phone_e164, display_name FROM login_people WHERE client_id = ? AND role = 'client' ORDER BY created_at LIMIT 1").bind(clientId).first();
-    var personId = owner ? owner.id : clientId;
-    var phone = owner && owner.phone_e164 ? owner.phone_e164 : "restart:" + clientId;
-    var nowIso = new Date().toISOString();
-    var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
-    if (row && (row.state === "paid" || row.state === "fulfilling")) { return signupRefuse("in_progress", 409); }
-    if (!row) {
-        await env.DB.prepare(
-            "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, created_at, updated_at) " +
-            "VALUES (?, 'restart', ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)"
-        ).bind(crypto.randomUUID(), clientId, personId, lm, r.acct.plan_key, client.name, owner ? owner.display_name : null, phone, client.language || "pt", nowIso, nowIso).run();
-    } else {
-        await env.DB.prepare("UPDATE billing_signups SET plan_key = ?, person_id = ?, phone_e164 = ?, updated_at = ? WHERE id = ?").bind(r.acct.plan_key, personId, phone, nowIso, row.id).run();
-    }
-    row = await env.DB.prepare("SELECT * FROM billing_signups WHERE client_id = ? AND kind = 'restart' AND livemode = ? ORDER BY created_at DESC LIMIT 1").bind(clientId, lm).first();
+    if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
     var out;
-    try { out = await billingCheckoutCreate(env, row, lm, settings, plan, null, client.language, null); }
-    catch (e) { console.log("restart checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
+    try {
+        var client = await env.DB.prepare("SELECT language FROM clients WHERE id = ?").bind(clientId).first();
+        out = await billingStartCheckout(env, clientId, lm, settings, plan, billingAgreement(request, settings, plan, client && client.language, await billingPlanPrice(env, lm, plan)));
+    } catch (e) { console.log("restart checkout failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
     if (out.url) { return jsonOk({ url: out.url }); }
     if (out.paid) { return signupRefuse("in_progress", 409); }
     if (out.saveFailed) { return signupCouldNotSave(out.code); }
@@ -56165,7 +57079,7 @@ async function handleGetFinanceNewBillsOverdue(request, env) {
             if (rec.last_satisfied_period === recPeriod) { continue; }   // already covered by a real invoice
             var alreadyInvoiced = await env.DB.prepare(
                 "SELECT id FROM invoices WHERE client_id = ? AND status != 'voided_mistake' " +
-                "AND (period_key = ? OR (issued_at IS NOT NULL AND substr(issued_at, 1, ?) = ?))"
+                "AND (period_key = ? OR (issued_at IS NOT NULL AND substr(issued_at, 1, ?) = ?))" + movedSideAnd("")
             ).bind(rec.client_id, recPeriod, recPeriod.length, recPeriod).first();
             if (alreadyInvoiced) { continue; }
             futureInvoices.push({
@@ -57014,7 +57928,9 @@ async function projectExpectedIncome(env, fromIso, toIso) {
     var invRes = await env.DB.prepare(
         "SELECT i.id, i.number, i.amount_cents, i.due_at, c.name AS client_name, " +
         "COALESCE((SELECT SUM(p.amount_cents) FROM invoice_payments p " +
-        " WHERE p.invoice_id = i.id AND p.undone_at IS NULL), 0) AS paid_cents " +
+        " WHERE p.invoice_id = i.id AND p.undone_at IS NULL), 0) AS paid_cents, " +
+        // A moved business's Business System invoice does not stand in for its consulting installment.
+        (CONSULTING_MOVES.ready ? "(CASE WHEN COALESCE(i.side, '') != 'consulting' AND i.client_id IN " + MOVED_IDS_SQL + " THEN 0 ELSE 1 END)" : "1") + " AS covers_terms " +
         "FROM invoices i LEFT JOIN clients c ON c.id = i.client_id " +
         "WHERE i.status = 'sent'"
     ).all();
@@ -57050,7 +57966,7 @@ async function projectExpectedIncome(env, fromIso, toIso) {
     // fresh term instalment on the same day.
     var invoicedClients = {};
     (invRes.results || []).forEach(function(inv) {
-        if (inv.client_name) { invoicedClients[inv.client_name] = true; }
+        if (inv.client_name && inv.covers_terms) { invoicedClients[inv.client_name] = true; }
     });
 
     (termRes.results || []).forEach(function(t) {
@@ -60848,7 +61764,11 @@ async function handleGetFinanceNewInvoices(request, env) {
         var invPlan = planParamOptIn(request);
         var invWhere = [];
         if (!includeVoided) { invWhere.push("i.status != 'voided_mistake'"); }
-        if (invPlan !== "all") { invWhere.push("c.plan = '" + invPlan + "'"); }
+        if (invPlan !== "all") {
+            if (!(await movesProbe(env))) { invWhere.push("c.plan = '" + invPlan + "'"); }
+            else if (invPlan === "consulting") { invWhere.push("(c.plan = 'consulting' OR (i.side = 'consulting' AND i.client_id IN " + MOVED_IDS_SQL + "))"); }
+            else { invWhere.push("c.plan = 'business_system' AND NOT (COALESCE(i.side, '') = 'consulting' AND i.client_id IN " + MOVED_IDS_SQL + ")"); }
+        }
         if (invWhere.length) { sql += "WHERE " + invWhere.join(" AND ") + " "; }
         sql += "ORDER BY i.number DESC";
 
@@ -60936,7 +61856,8 @@ async function handlePostFinanceNewInvoice(request, env) {
                body.is_installment ? 1 : 0,
                (body.line_description ? String(body.line_description).trim().slice(0, 200) : null)).run();
 
-        if (body.satisfy_recurrence_id) {
+        // A new invoice of a moved business is a Business System one: it never covers a consulting installment.
+        if (body.satisfy_recurrence_id && !(await clientHasMoved(env, body.client_id))) {
             var rec = await env.DB.prepare(
                 "SELECT id, interval_n, interval_unit, next_due_at FROM invoice_recurrence WHERE id = ?"
             ).bind(body.satisfy_recurrence_id).first();
@@ -60981,6 +61902,7 @@ async function handleGetFinanceNewRecurrenceCheck(request, env) {
         var url = new URL(request.url);
         var clientId = url.searchParams.get("client_id");
         if (!clientId) { return jsonErr("client_id required", 400); }
+        if (await clientHasMoved(env, clientId)) { return jsonOk({ collision: false }); }
 
         var rec = await env.DB.prepare(
             "SELECT id, client_id, amount_cents, interval_n, interval_unit, next_due_at, last_satisfied_period " +
@@ -61486,6 +62408,11 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
             return withBillingFilter ? " AND NOT EXISTS (SELECT 1 FROM billing_stripe bsx WHERE bsx.stripe_customer_id = " + alias + ".customer_id)" : "";
         };
         var withBillingFilter = true;
+        // A bank payment matched to a moved business's Business System invoice is not consulting money.
+        var bankSide = CONSULTING_MOVES.ready
+            ? " AND NOT EXISTS (SELECT 1 FROM invoice_payments p3 JOIN invoices i5 ON i5.id = p3.invoice_id WHERE p3.transaction_id = tx.id AND p3.undone_at IS NULL " +
+              "AND i5.client_id = c.id AND COALESCE(i5.side, '') != 'consulting' AND c.id IN " + MOVED_IDS_SQL + ") "
+            : "";
         var buildSql = function() {
         return "" +
             "SELECT c.id, c.name, " +
@@ -61494,12 +62421,12 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
             // Voided invoices are excluded from BOTH sums: a void is not a
             // payment and not an obligation.
             "(SELECT COALESCE(SUM(i.amount_cents),0) FROM invoices i " +
-            " WHERE i.client_id = c.id AND i.status = 'paid') AS paid_status_cents, " +
+            " WHERE i.client_id = c.id AND i.status = 'paid'" + movedSideAnd("i.") + ") AS paid_status_cents, " +
             "(SELECT COALESCE(SUM(p.amount_cents),0) FROM invoice_payments p " +
             " JOIN invoices i2 ON i2.id = p.invoice_id " +
             " WHERE i2.client_id = c.id AND p.undone_at IS NULL " +
-            "   AND i2.status NOT IN ('void','voided_mistake')) AS paid_matched_cents, " +
-            "(SELECT COUNT(*) FROM invoices i3 WHERE i3.client_id = c.id AND i3.status = 'paid') AS paid_invoice_count, " +
+            "   AND i2.status NOT IN ('void','voided_mistake')" + movedSideAnd("i2.") + ") AS paid_matched_cents, " +
+            "(SELECT COUNT(*) FROM invoices i3 WHERE i3.client_id = c.id AND i3.status = 'paid'" + movedSideAnd("i3.") + ") AS paid_invoice_count, " +
             "c.custom_pricing, " +
             // MONEY THE BANK SAW, via the payer aliases Alice approved.
             //
@@ -61537,8 +62464,8 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
             // for client c when it is matched to c's invoice, or when it is
             // c's alias AND not matched to someone else's invoice. EXISTS, not a
             // JOIN, so two overlapping aliases can never count one row twice.
-            "(SELECT COALESCE(SUM(tx.amount_cents),0) FROM transactions tx " + BANK_PAID_WHERE + ") AS bank_paid_cents, " +
-            "(SELECT COUNT(*) FROM transactions tx " + BANK_PAID_WHERE + ") AS bank_paid_count, " +
+            "(SELECT COALESCE(SUM(tx.amount_cents),0) FROM transactions tx " + BANK_PAID_WHERE + bankSide + ") AS bank_paid_cents, " +
+            "(SELECT COUNT(*) FROM transactions tx " + BANK_PAID_WHERE + bankSide + ") AS bank_paid_count, " +
             // CARD MONEY, per Stripe itself. Gross (what the client paid), less
             // refunds; the processing fee is Apex's cost, not the client's
             // shortfall. Resolved by metadata first, then the customer map --
@@ -61551,14 +62478,14 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
             " WHERE sc2.status = 'succeeded' AND sc2.amount_refunded_cents < sc2.amount_cents " +
             "   AND COALESCE(sc2.metadata_client_id, scm2.client_id) = c.id" + billingLeaveOut("sc2") + ") AS stripe_paid_count, " +
             "(SELECT COALESCE(SUM(i4.amount_cents),0) FROM invoices i4 " +
-            " WHERE i4.client_id = c.id AND i4.status = 'sent') AS outstanding_cents " +
+            " WHERE i4.client_id = c.id AND i4.status = 'sent'" + (CONSULTING_MOVES.ready ? " AND (c.plan = 'consulting' OR i4.side = 'consulting')" : "") + ") AS outstanding_cents " +
             // LEFT JOIN, so a client with a NEGOTIATED total still appears with
             // what IS known (what they have paid) instead of vanishing from
             // the table. JN FREITAS is ADVANCED plus a marketing add-on priced
             // to what he needs -- a real paying client whose total only Rafa
             // knows. Hiding him would be worse than showing him with a blank.
             "FROM clients c LEFT JOIN client_package_terms t ON t.client_id = c.id " +
-            "WHERE COALESCE(c.archived,0) = 0 AND c.plan = 'consulting' " +
+            "WHERE COALESCE(c.archived,0) = 0 AND (c.plan = 'consulting'" + orMoved("c.id") + ") " +
             "AND (t.client_id IS NOT NULL OR COALESCE(c.custom_pricing,0) = 1) " +
             "AND COALESCE(c.status,'active') = 'active' " +
             // A joint venture, a pro-bono engagement or a client who paid in
@@ -66203,9 +67130,12 @@ async function runRecurringInvoices(env) {
         // Guard 2: an invoice already exists for this client and period,
         // however it was created. Covers manual invoices made without going
         // through the modal -- which is precisely how the Gator duplicate got in.
+        // A moved business: only a consulting side invoice can cover a consulting installment.
+        var moves = await movesProbe(env);
         var existing = await env.DB.prepare(
             "SELECT id FROM invoices WHERE client_id = ? AND status != 'voided_mistake' " +
-            "AND (period_key = ? OR (issued_at IS NOT NULL AND substr(issued_at, 1, ?) = ?))"
+            "AND (period_key = ? OR (issued_at IS NOT NULL AND substr(issued_at, 1, ?) = ?))" +
+            (moves ? " AND (side = 'consulting' OR client_id NOT IN " + MOVED_IDS_SQL + ")" : "")
         ).bind(rec.client_id, pk, pk.length, pk).first();
 
         if (existing) {
@@ -66239,6 +67169,7 @@ async function runRecurringInvoices(env) {
             invId, rec.client_id, number, totalAmount,
             rec.next_due_at, rec.next_due_at, rec.id, pk
         ).run();
+        if (moves) { await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE id = ? AND client_id IN " + MOVED_IDS_SQL).bind(invId).run(); }
 
         await env.DB.prepare(
             "INSERT INTO invoice_line_items (id, invoice_id, kind, label, amount_cents, client_vendor_terms_id) " +
@@ -67582,6 +68513,17 @@ async function clientApplyPlanChange(env, clientId, plan, user) {
 // of POST /api/gm/clients/:id/legacy-login). A business with no password login
 // at all passes at once. Returns { ok: true } or { ok: false, missing: [...] }.
 async function legacyCutoverApply(env, clientId, actor) {
+    // A moving or moved business keeps its old logins until the owner has a passkey. Nothing is written.
+    if (await movesProbe(env)) {
+        var moving = await env.DB.prepare("SELECT 1 AS x FROM consulting_moves WHERE client_id = ? AND state IN ('paid', 'fulfilling', 'moved')").bind(clientId).first();
+        if (moving) {
+            var ready = await env.DB.prepare("SELECT 1 AS x FROM login_people p JOIN login_passkeys k ON k.person_id = p.id WHERE p.client_id = ? AND p.role = 'client' AND p.status = 'active' AND k.revoked_at IS NULL LIMIT 1").bind(clientId).first();
+            if (!ready) {
+                var who = await env.DB.prepare("SELECT (SELECT display_name FROM login_people WHERE client_id = ? AND role = 'client' LIMIT 1) AS owner, (SELECT name FROM clients WHERE id = ?) AS business").bind(clientId, clientId).first();
+                return { ok: false, missing: [(who && (who.owner || who.business)) || clientId] };
+            }
+        }
+    }
     var logins = (await env.DB.prepare(
         "SELECT username, role, seller_name FROM client_logins WHERE client_id = ? AND password_hash != ?"
     ).bind(clientId, PASSKEY_ONLY_HASH).all()).results || [];
@@ -67632,13 +68574,43 @@ async function handlePostClientPlan(id, request, env) {
         if (CLIENT_PLANS.indexOf(plan) === -1) {
             return jsonErr2("Plano inválido.", "Invalid plan.", 400);
         }
-        var client = await env.DB.prepare("SELECT id, plan FROM clients WHERE id = ?").bind(id).first();
+        var client = await env.DB.prepare("SELECT id, plan, status FROM clients WHERE id = ?").bind(id).first();
         if (!client) { return jsonErr("Client not found", 404); }
         if (client.plan === plan) { return jsonOk({ plan: plan, changed: false }); }
+        var refused = function() { return jsonErr2("Plano inválido.", "Invalid plan.", 409); };
+        // Never back to consulting while a subscription could still charge (not decided what should happen then).
+        if (plan === "consulting") {
+            var billed = null;
+            try { billed = await env.DB.prepare("SELECT 1 AS x FROM billing_accounts WHERE client_id = ? AND source IN ('stripe', 'apple') AND COALESCE(status, '') NOT IN ('canceled', 'ended', 'incomplete_expired')").bind(id).first(); }
+            catch (eBill) { if (!clientAccessTableAbsent(eBill)) { throw eBill; } }
+            if (billed) { return refused(); }
+        }
+        var asMove = false;
+        if (plan === "business_system" && client.status !== "lead" && client.status !== "lead_dormant" && await movesProbe(env)) {
+            var settings = await billingSettings(env);
+            asMove = !!(await billingMoveSettings(env, settings, billingLivemode(billingMode(settings))));
+        }
+        if (asMove) {
+            var rec = await env.DB.prepare("SELECT state, livemode, checkout_session_id FROM consulting_moves WHERE client_id = ?").bind(id).first();
+            if (rec && (rec.state === "paid" || rec.state === "fulfilling")) { return refused(); }
+            if (rec && rec.state === "checkout" && rec.checkout_session_id) {
+                try {
+                    var open = await billingStripe(env, rec.livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(rec.checkout_session_id));
+                    if (open && open.status === "complete") { return refused(); }
+                    if (open && open.status === "open") { await billingStripe(env, rec.livemode ? 1 : 0, "POST", "/v1/checkout/sessions/" + encodeURIComponent(rec.checkout_session_id) + "/expire", {}); }
+                } catch (eOpen) { console.log("move session not expired: " + (eOpen && eOpen.message)); return refused(); }
+            }
+            await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE client_id = ? AND side IS NULL AND EXISTS (SELECT 1 FROM clients WHERE id = ? AND plan != 'business_system')").bind(id, id).run();
+            var at = new Date().toISOString();
+            await env.DB.prepare(
+                "INSERT INTO consulting_moves (client_id, state, source, prior_status, started_at, moved_at, moved_by) VALUES (?, 'moved', 'staff', ?, ?, ?, ?) " +
+                "ON CONFLICT (client_id) DO UPDATE SET state = 'moved', source = 'staff', prior_status = excluded.prior_status, checkout_session_id = NULL, moved_at = excluded.moved_at, moved_by = excluded.moved_by"
+            ).bind(id, client.status || null, at, at, actorName(user)).run();
+        }
         await clientApplyPlanChange(env, id, plan, user);
         var out = { plan: plan, changed: true };
         if (plan === "business_system") {
-            out.legacy_cutover = await bsTryLegacyCutover(env, request, id, actorName(user));
+            out.legacy_cutover = asMove ? "pending_passkey" : await bsTryLegacyCutover(env, request, id, actorName(user));
         }
         return jsonOk(out);
     } catch (e) {
@@ -69017,6 +69989,8 @@ export default {
         // signup_page_url, not the app's own. withCorsOrigin is not used there.
         var signupPath = false;
         try { signupPath = new URL(request.url).pathname.indexOf("/api/signup/") === 0; } catch (e) { signupPath = false; }
+        var movePath = false;
+        try { movePath = new URL(request.url).pathname.indexOf("/api/move/") === 0; } catch (e) { movePath = false; }
         try {
             if (new URL(request.url).hostname === "doc.resonateai.online") {
                 var docPath = new URL(request.url).pathname.toLowerCase();
@@ -69054,7 +70028,8 @@ export default {
                 });
                 if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(mainReport); } else { await mainReport; }
             }
-            if (signupPath) { return await signupCorsResponse(response, env); }
+            if (signupPath) { return await signupCorsResponse(response, env, request); }
+            if (movePath) { return moveCorsResponse(response, env); }
             return withCorsOrigin(publicDocHeaders(response, request), request);
         } catch (err) {
             // A rejected credential answers 401, never 500. Classified on the
@@ -69062,7 +70037,7 @@ export default {
             // certs-endpoint failure still surfaces as the 500 it is instead of
             // being mistaken for a bad token and hidden from monitoring.
             if (isAuthError(err)) {
-                return signupPath ? await signupCorsResponse(authFailureResponse(err), env) : withCorsOrigin(authFailureResponse(err), request);
+                return signupPath ? await signupCorsResponse(authFailureResponse(err), env, request) : withCorsOrigin(authFailureResponse(err), request);
             }
             console.log("Unhandled error: " + (err && err.stack ? err.stack : err));
             // Server error alerts, call site (c): a thrown error that is NOT
@@ -69072,7 +70047,8 @@ export default {
                 var errReport = apexReportServerError(env, ctx, request.method, errPath, 500, err && err.message, apexEvidenceExtra(request, null, err));
                 if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(errReport); }
             } catch (e) { /* malformed request.url etc -- never let reporting break the error response */ }
-            return signupPath ? await signupCorsResponse(jsonErr("Internal error", 500), env) : withCorsOrigin(jsonErr("Internal error", 500), request);
+            if (movePath) { return moveCorsResponse(jsonErr("Internal error", 500), env); }
+            return signupPath ? await signupCorsResponse(jsonErr("Internal error", 500), env, request) : withCorsOrigin(jsonErr("Internal error", 500), request);
         }
     },
 
@@ -69111,6 +70087,7 @@ export default {
             console.log("login activity purge failed: " + (e && e.message));
         }));
         var tickAt = new Date(event && event.scheduledTime ? event.scheduledTime : Date.now());
+        await movesProbe(env);
         // Billing: unsent alerts, unprocessed events, and the daily sync (which
         // skips the 4 hour tick by itself). One small read per tick when idle.
         ctx.waitUntil(billingTick(env, tickAt).catch(function(e) {
@@ -69218,9 +70195,15 @@ async function handleFetchRoutes(request, env, ctx) {
         // Public sign up routes (billing). Not inside passkeyRoute, which is
         // dark (404) while the passkey login is off: /status must answer then.
         if (path.indexOf("/api/signup/") === 0) { return signupRoute(request, env, path, method); }
+        if (path.indexOf("/api/move/") === 0) { return billingMoveRoute(request, env, path, method); }
         // Billing S5: the locked screen's own routes. Public, the token in the body is the key.
         if (path.indexOf("/api/billing/locked/") === 0) { return billingLockedRoute(request, env, path, method); }
         // Apple S7: the App Store notices. Public: the signature is the key, checked inside.
+        if (path.indexOf("/api/billing/web/") === 0) { return billingWebRoute(request, env, path, method); }
+        // A locked owner has no session, only the billing token: these are answered before the session gate.
+        if (BILLING_APP_PATHS.indexOf(path) !== -1 && method === "POST" && !request.headers.get("Authorization")) {
+            return handleBillingApp(request, env, path.slice("/api/billing/app/".length));
+        }
         if (path === "/api/billing/apple-notifications") { return method === "POST" ? handlePostAppleNotifications(request, env) : jsonErr("Not found", 404); }
 
         // Passkey login build: every passkey route, dark (404) unless
@@ -69540,6 +70523,7 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/billing/restart"            && method === "POST") { return handlePostBillingRestart(request, env); }
         if (path === "/api/billing/apple/token"        && method === "POST") { return handlePostAppleToken(request, env); }
         if (path === "/api/billing/apple/transaction"  && method === "POST") { return handlePostAppleTransaction(request, env); }
+        if (BILLING_APP_PATHS.indexOf(path) !== -1     && method === "POST") { return handleBillingApp(request, env, path.slice("/api/billing/app/".length)); }
         var accessSwitchMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/access-switch$/);
         if (accessSwitchMatch && (method === "GET" || method === "POST")) { return handleClientAccessSwitch(accessSwitchMatch[1], request, env); }
         var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);
@@ -79207,10 +80191,10 @@ async function deriveTermsFromHistory(env, clientId) {
     var payments = (await env.DB.prepare(
         "SELECT t.date AS date, p.amount_cents AS amount_cents, t.description AS description, t.merchant_normalized AS merchant FROM invoice_payments p " +
         "JOIN invoices i ON i.id = p.invoice_id JOIN transactions t ON t.id = p.transaction_id " +
-        "WHERE i.client_id = ? AND p.undone_at IS NULL ORDER BY t.date ASC"
+        "WHERE i.client_id = ? AND p.undone_at IS NULL" + movedSideAnd("i.") + " ORDER BY t.date ASC"
     ).bind(clientId).all()).results || [];
     var invoices = (await env.DB.prepare(
-        "SELECT issued_at, due_at, amount_cents AS total_cents, status FROM invoices WHERE client_id = ?"
+        "SELECT issued_at, due_at, amount_cents AS total_cents, status FROM invoices WHERE client_id = ?" + movedSideAnd("")
     ).bind(clientId).all()).results || [];
     return clientTermsDeriveFromHistory(payments, invoices);
 }
@@ -79939,7 +80923,7 @@ async function handleGetClientTermsForecast(request, env) {
         var rows = (await env.DB.prepare(
             "SELECT c.id AS client_id, t.answers_json, c.name, c.status FROM clients c " +
             "LEFT JOIN client_terms t ON t.client_id = c.id AND t.completed = 1 " +
-            "WHERE COALESCE(c.archived, 0) = 0 AND c.plan = 'consulting' AND c.status IN ('active','paused')"
+            "WHERE COALESCE(c.archived, 0) = 0 AND (c.plan = 'consulting'" + orMoved("c.id") + ") AND c.status IN ('active','paused')"
         ).all()).results || [];
 
         var today = gmEasternToday();

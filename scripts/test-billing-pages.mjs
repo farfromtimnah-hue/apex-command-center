@@ -228,6 +228,11 @@ for (const dir of ["", "ios/App/App/public/"]) {
 }
 
 // ---- S6: the ended card ----
+// Ticks every checkbox of a drawn card.
+function tick(node) {
+  if (node.type === "checkbox") { node.checked = true; }
+  Array.from(node.children || []).forEach(tick);
+}
 function endedCardPage(lang, native, data, answers) {
   const calls = [];
   const p = loadPage([shared], { apexIsNative: () => native });
@@ -246,12 +251,15 @@ for (const lang of ["en", "pt"]) {
   ok(c.box.hidden === false && [T.title, T.line, T.kept].every((x) => c.p.text().indexOf(x) !== -1), "ended card, web, " + lang + ": the sentences and both dates (MM/DD/YYYY): " + c.p.text());
   ok(c.p.buttons().map((b) => b.textContent).join("|") === T.restart && !NAMES.test(c.p.text()) && !DASH.test(c.p.text()), "ended card, web, " + lang + ": one button, " + T.restart + ", no staff name, no long dash");
   c.p.click(T.restart); await c.p.settle();
+  ok(!c.calls.some((x) => x[0] === "/api/billing/restart"), "ended card, " + lang + ": without the two ticks nothing is asked of the server");
+  tick(c.box);
+  c.p.click(T.restart); await c.p.settle();
   ok(c.calls.some((x) => x[0] === "/api/billing/restart" && x[1] === "POST") && c.p.navigated.join() === "https://checkout.stripe.test/c/r1", "ended card, " + lang + ": Restart goes to the checkout address the server returned");
   const bad = endedCardPage(lang, false, ENDED, { "/api/billing/restart": () => jres(409, { code: "not_ended" }) });
-  await bad.done; bad.p.click(T.restart); await bad.p.settle();
+  await bad.done; tick(bad.box); bad.p.click(T.restart); await bad.p.settle();
   ok(bad.p.text().indexOf(T.failed) !== -1 && bad.p.navigated.length === 0, "ended card, " + lang + ": a refusal shows one plain sentence");
   const http = endedCardPage(lang, false, ENDED, { "/api/billing/restart": () => jres(200, { url: "http://evil.test" }) });
-  await http.done; http.p.click(T.restart); await http.p.settle();
+  await http.done; tick(http.box); http.p.click(T.restart); await http.p.settle();
   ok(http.p.navigated.length === 0, "ended card, " + lang + ": an address that is not https is never opened");
   const n = endedCardPage(lang, true, ENDED);
   await n.done;

@@ -21,6 +21,7 @@
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		A1E5F0011000000000000002 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = A1E5F0011000000000000001 /* GoogleService-Info.plist */; };
 		A1E5F0021000000000000002 /* ApexUptimePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0021000000000000001 /* ApexUptimePlugin.swift */; };
+		A1E5F0091000000000000002 /* ApexStorePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0091000000000000001 /* ApexStorePlugin.swift */; };
 		A1E5F0041000000000000002 /* ApexAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0041000000000000001 /* ApexAppIntents.swift */; };
 		A1E5F0031000000000000002 /* ApexLockCoverPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0031000000000000001 /* ApexLockCoverPlugin.swift */; };
 		A1E5F0051000000000000002 /* ApexTapToPayPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0051000000000000001 /* ApexTapToPayPlugin.swift */; };
@@ -45,6 +46,7 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A1E5F0011000000000000001 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		A1E5F0021000000000000001 /* ApexUptimePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexUptimePlugin.swift; sourceTree = "<group>"; };
+		A1E5F0091000000000000001 /* ApexStorePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexStorePlugin.swift; sourceTree = "<group>"; };
 		A1E5F0041000000000000001 /* ApexAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexAppIntents.swift; sourceTree = "<group>"; };
 		A1E5F0031000000000000001 /* ApexLockCoverPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexLockCoverPlugin.swift; sourceTree = "<group>"; };
 		A1E5F0051000000000000001 /* ApexTapToPayPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexTapToPayPlugin.swift; sourceTree = "<group>"; };
@@ -90,6 +92,7 @@
 				A1E5F0061000000000000001 /* App.Debug.entitlements */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				A1E5F0021000000000000001 /* ApexUptimePlugin.swift */,
+				A1E5F0091000000000000001 /* ApexStorePlugin.swift */,
 				A1E5F0041000000000000001 /* ApexAppIntents.swift */,
 				A1E5F0031000000000000001 /* ApexLockCoverPlugin.swift */,
 				A1E5F0051000000000000001 /* ApexTapToPayPlugin.swift */,
@@ -199,6 +202,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A1E5F0021000000000000002 /* ApexUptimePlugin.swift in Sources */,
+				A1E5F0091000000000000002 /* ApexStorePlugin.swift in Sources */,
 				A1E5F0041000000000000002 /* ApexAppIntents.swift in Sources */,
 				A1E5F0031000000000000002 /* ApexLockCoverPlugin.swift in Sources */,
 				A1E5F0051000000000000002 /* ApexTapToPayPlugin.swift in Sources */,

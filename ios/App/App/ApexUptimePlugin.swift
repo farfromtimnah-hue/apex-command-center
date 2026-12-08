@@ -110,6 +110,9 @@ class ApexBridgeViewController: CAPBridgeViewController {
         // Promo videos: save to Photos and the share menu (ApexMediaPlugin.swift).
         bridge?.registerPluginInstance(ApexMediaPlugin())
 
+        // Apple in app purchase for the subscription screens. Same app-target pattern; NOT in packageClassList.
+        bridge?.registerPluginInstance(ApexStorePlugin())
+
         ApexLockCover.shared.trace("BRIDGE capacitorDidLoad - plugins registered, WebView about to load")
     }
 

@@ -22,7 +22,9 @@
       cancel: "Cancel",
       close: "Close",
       done: "Received {received}. Deletion date {due}. We will confirm in writing when it is done.",
-      failed: "Could not send your request. Try again."
+      failed: "Could not send your request. Try again.",
+      apple: "You subscribed through Apple. Apple keeps billing you until you cancel the subscription in your Apple account.",
+      manage: "Manage Apple subscription"
     },
     pt: {
       title: "Excluir minha conta",
@@ -33,7 +35,9 @@
       cancel: "Cancelar",
       close: "Fechar",
       done: "Recebido em {received}. Data da exclusão: {due}. Vamos confirmar por escrito quando estiver concluído.",
-      failed: "Não foi possível enviar o seu pedido. Tente novamente."
+      failed: "Não foi possível enviar o seu pedido. Tente novamente.",
+      apple: "Você assinou pela Apple. A Apple continua cobrando até você cancelar a assinatura na sua conta Apple.",
+      manage: "Gerenciar assinatura da Apple"
     }
   };
 
@@ -120,6 +124,16 @@
           if (!received || !due) { fail(); return; }
           first.textContent = t.done.replace("{received}", received).replace("{due}", due);
           second.hidden = true;
+          if (data.apple_billing === true) {
+            // Apple's billing is not ours to stop: say so, and open Apple's own subscription screen.
+            box.insertBefore(el("p", "apx-p", t.apple), cancel);
+            var plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApexStore;
+            if (plugin) {
+              var manage = button(t.manage, "apx-main", function () { plugin.manageSubscriptions().catch(function (e) { console.log("manage: " + e); }); });
+              box.insertBefore(manage, cancel);
+              manage.click();
+            }
+          }
           send.hidden = true;
           cancel.textContent = t.close;
         });
@@ -198,6 +212,25 @@
       fail: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente.", message: "[Apex] Problema de cobran\u00e7a"
     }
   };
+
+  // The app's subscribe screens, when the store is there. The plain locked screen below stays underneath, so anything
+  // that cannot be offered leaves the person where they were before.
+  function appSubscribeOver(data, o, onDelete) {
+    if (!window.apexSubscribeAvailable || !window.apexSubscribeAvailable()) { return; }
+    var token = typeof data.billing_token === "string" ? data.billing_token : "";
+    var owner = data.billing_owner === true;
+    if (owner && !token) { return; }
+    window.apexSubscribeShow({
+      lang: o.lang === "en" ? "en" : "pt", notOwner: !owner,
+      request: function (name, body) {
+        body.token = token;
+        return fetch((o.apiBase || "") + "/api/billing/app/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      },
+      onSignOut: function () { removeById("apxLocked"); removeById("apxDeletion"); if (o.onSignOut) { o.onSignOut(); } },
+      onDelete: onDelete,
+      onSupport: function () { whatsapp(PHONES.technical, BS[o.lang === "en" ? "en" : "pt"].message + (data.business_name ? ": " + data.business_name : "")); }
+    });
+  }
 
   function billingScreenShow(data, o, native) {
     var lang = o.lang === "en" ? "en" : "pt";
@@ -297,6 +330,77 @@
     }
     screen.appendChild(box);
     document.body.appendChild(screen);
+    if (native) { appSubscribeOver(data, o, deletion); }
+    return true;
+  }
+
+  // A consulting owner turned off by hand, once billing is live: the subscribe screen. Web: the card page opens with a
+  // single use ticket. iPhone app: the app's own subscribe screens, over the plain turned off screen.
+  var BUY = {
+    en: { title: "Business system", line: "Your consulting access is turned off. Your records stay with you.", go: "Subscribe", fail: "Could not open the page. Try again." },
+    pt: { title: "Sistema para empresas", line: "O seu acesso de consultoria est\u00e1 desativado. Os seus registros continuam com voc\u00ea.", go: "Assinar", fail: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente." }
+  };
+  function consultingBuyShow(data, o, native) {
+    var lang = o.lang === "en" ? "en" : "pt";
+    var t = OFF[lang], b = BUY[lang];
+    var name = data.business_name || "";
+    addStyle();
+    removeById("apxLocked");
+    var screen = el("div", "apx-locked");
+    screen.id = "apxLocked";
+    screen.setAttribute("role", "dialog");
+    screen.setAttribute("aria-modal", "true");
+    var box = el("div", "apx-locked-box");
+    function support() { whatsapp(PHONES.business, t.message + (name ? ": " + name : "")); }
+    function deletion() { consultingDeletionOpen(lang, name); }
+    function signOut() {
+      removeById("apxLocked");
+      removeById("apxDeletion");
+      if (o.onSignOut) { o.onSignOut(); }
+    }
+    function post(route, body) {
+      body.token = data.billing_token;
+      return fetch((o.apiBase || "") + "/api/billing/app/" + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    }
+    var note = el("p", "apx-error", b.fail);
+    note.hidden = true;
+    note.setAttribute("role", "alert");
+    if (native) {
+      box.appendChild(el("p", "apx-title", t.first));
+      box.appendChild(el("p", "apx-p", t.second));
+    } else {
+      box.appendChild(el("p", "apx-title", b.title));
+      box.appendChild(el("p", "apx-p", b.line));
+      var go = button(b.go, "apx-main", function () {
+        if (go.disabled) { return; }
+        go.disabled = true;
+        note.hidden = true;
+        function fail() { note.hidden = false; go.disabled = false; }
+        // The owner's own move page, when the server gave its link.
+        var move = String(data.landing_url || "");
+        if (move.indexOf("https://") === 0 && move.indexOf("#m=") !== -1) {
+          if (o.onLeave) { o.onLeave(); }
+          window.location.href = move;
+          return;
+        }
+        post("web-ticket", { language: lang }).then(function (res) {
+          return res.json().then(function (j) {
+            if (!res.ok || !j || typeof j.url !== "string" || j.url.indexOf("https://") !== 0) { fail(); return; }
+            window.location.href = j.url;
+          });
+        }).catch(fail);
+      });
+      box.appendChild(go);
+      box.appendChild(note);
+    }
+    box.appendChild(button(t.help, native ? "apx-main" : "apx-plain", support));
+    box.appendChild(button(t.out, "apx-plain", signOut));
+    box.appendChild(button(t.del, "apx-link", deletion));
+    screen.appendChild(box);
+    document.body.appendChild(screen);
+    if (native && window.apexSubscribeAvailable && window.apexSubscribeAvailable()) {
+      window.apexSubscribeShow({ lang: lang, consultingOff: true, request: post, onSignOut: signOut, onDelete: deletion, onSupport: support });
+    }
     return true;
   }
 
@@ -306,6 +410,9 @@
     var native = (typeof apexIsNative === "function") && apexIsNative();
     if (data.screen === "billing") { return billingScreenShow(data, o, native); }
     var consulting = data.screen === "consulting_off";
+    if (consulting && data.can_subscribe === true && data.billing_owner === true && typeof data.billing_token === "string") {
+      return consultingBuyShow(data, o, native);
+    }
     var landing = String(data.landing_url || "");
     if (consulting && !native && landing.indexOf("https://") === 0) {
       if (o.onLeave) { o.onLeave(); }
@@ -470,12 +577,20 @@
     en: {
       title: "Your subscription ended.", line: "You can still view and download your records.",
       kept: "Your records are kept until {records}. Your pictures are kept until {pictures}.",
-      restart: "Restart subscription", failed: "Could not open the page. Try again."
+      restart: "Restart subscription", failed: "Could not open the page. Try again.",
+      price: "Price: {price}.", renews: "It renews automatically every {period} until you cancel.", month: "month", year: "year",
+      cancelHow: "To cancel: open Settings, then Billing, and choose Cancel subscription.",
+      renewBox: "I agree that the subscription renews automatically every {period} at the price shown until I cancel. I can cancel at any time in Apex: Settings, Billing, Cancel subscription.",
+      adultBox: "I confirm that I am 18 or older and that I am signing up for a business.", tick: "Tick both boxes to continue.", terms: "Terms", privacy: "Privacy"
     },
     pt: {
       title: "A sua assinatura terminou.", line: "Voc\u00ea ainda pode ver e baixar os seus registros.",
       kept: "Seus registros ficam guardados at\u00e9 {records}. Suas fotos ficam guardadas at\u00e9 {pictures}.",
-      restart: "Reiniciar assinatura", failed: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente."
+      restart: "Reiniciar assinatura", failed: "N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente.",
+      price: "Pre\u00e7o: {price}.", renews: "A assinatura se renova automaticamente todo {period} at\u00e9 voc\u00ea cancelar.", month: "m\u00eas", year: "ano",
+      cancelHow: "Para cancelar: abra Ajustes, depois Faturamento, e escolha Cancelar assinatura.",
+      renewBox: "Concordo que a assinatura se renova automaticamente todo {period} pelo pre\u00e7o mostrado at\u00e9 eu cancelar. Posso cancelar quando quiser no Apex: Ajustes, Faturamento, Cancelar assinatura.",
+      adultBox: "Confirmo que tenho 18 anos ou mais e que estou assinando para um neg\u00f3cio.", tick: "Marque as duas caixas para continuar.", terms: "Termos", privacy: "Privacidade"
     }
   };
   var endedState = null;
@@ -500,12 +615,37 @@
     var note = el("p", "apx-p", t.failed);
     note.hidden = true;
     note.setAttribute("role", "status");
+    // Before the pay button: the price, when it renews, how to cancel, and two ticks.
+    var period = d.interval === "year" ? t.year : t.month;
+    if (d.price) { box.appendChild(el("p", "apx-title", t.price.replace("{price}", String(d.price)))); }
+    box.appendChild(el("p", "apx-p", t.renews.replace("{period}", period)));
+    box.appendChild(el("p", "apx-muted", t.cancelHow));
+    if (d.refund_rule_en || d.refund_rule_pt) { box.appendChild(el("p", "apx-muted", (lang === "en" ? d.refund_rule_en : d.refund_rule_pt) || "")); }
+    [[d.terms_url, t.terms], [d.privacy_url, t.privacy]].forEach(function (x) {
+      if (typeof x[0] !== "string" || x[0].indexOf("https://") !== 0) { return; }
+      var a = el("a", "apx-link", x[1]);
+      a.setAttribute("href", x[0]);
+      a.setAttribute("rel", "noopener");
+      box.appendChild(a);
+    });
+    function tickRow(label) {
+      var row = el("label", "apx-p", "");
+      var input = el("input", "", "");
+      input.type = "checkbox";
+      row.appendChild(input);
+      row.appendChild(el("span", "", " " + label));
+      box.appendChild(row);
+      return input;
+    }
+    var renewTick = tickRow(t.renewBox.replace("{period}", period));
+    var adultTick = tickRow(t.adultBox);
     var go = button(t.restart, "apx-main", function () {
       if (go.disabled) { return; }
-      go.disabled = true;
       note.hidden = true;
-      function fail() { note.hidden = false; go.disabled = false; }
-      o.api("/api/billing/restart", { method: "POST", body: {} }).then(function (res) {
+      if (!renewTick.checked || !adultTick.checked) { note.textContent = t.tick; note.hidden = false; return; }
+      go.disabled = true;
+      function fail() { note.textContent = t.failed; note.hidden = false; go.disabled = false; }
+      o.api("/api/billing/restart", { method: "POST", body: { renewal_consent: true, adult_business: true } }).then(function (res) {
         return res.json().then(function (j) {
           if (!res.ok || !j || typeof j.url !== "string" || j.url.indexOf("https://") !== 0) { fail(); return; }
           window.location.href = j.url;
@@ -520,7 +660,18 @@
   function endedCard(box, o) {
     if (!box || !o) { return Promise.resolve(false); }
     endedState = { box: box, o: o, data: null };
-    if (o.native) { endedCardDraw(); return Promise.resolve(true); }
+    if (o.native) {
+      endedCardDraw();
+      // With the store available the owner also gets the subscribe screen; without it, the one plain sentence stays.
+      if (window.apexSubscribeAvailable && window.apexSubscribeAvailable()) {
+        window.apexSubscribeShow({
+          lang: o.lang === "en" ? "en" : "pt",
+          request: function (name, body) { return o.api("/api/billing/app/" + name, { method: "POST", body: body }); },
+          onSignOut: o.onSignOut, onDelete: o.onDelete
+        });
+      }
+      return Promise.resolve(true);
+    }
     return o.api("/api/billing/status").then(function (res) {
       if (!res.ok) { return false; }
       return res.json().then(function (j) { endedState.data = j || {}; endedCardDraw(); return true; });

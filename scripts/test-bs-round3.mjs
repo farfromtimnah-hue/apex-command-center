@@ -6,6 +6,7 @@
 // Nothing here touches the network or a real database.
 //
 //   node scripts/test-bs-round3.mjs
+import { movesOff } from "./fixtures/moves-off.mjs";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { DatabaseSync } from "node:sqlite";
@@ -17,6 +18,7 @@ const migPartners = readFileSync(here("migrations/apex_partners_plan.sql"), "utf
 const migPipeline = readFileSync(here("migrations/bs_lead_pipeline.sql"), "utf8");
 const migStartStage = readFileSync(here("migrations/apex_partners_start_stage.sql"), "utf8");
 
+Object.assign(globalThis, movesOff);
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + (i < 0 ? a : b)); }
@@ -382,6 +384,9 @@ const nextIp = () => "203.0.113." + (ipCounter++);
   const fn = clientHtml.slice(clientHtml.indexOf("function applyBsProfileCards"), clientHtml.indexOf("function renderBsPlanCard"));
   t("client.html: none of the kept cards is touched by the cleanup", keep.filter((k) => fn.indexOf(k) >= 0), []);
   t("client.html: the cleanup reads the client's own plan, not the side switch", /apexSide/.test(fn) || /apexSide/.test(clientHtml.slice(clientHtml.indexOf("function clientIsBs"), clientHtml.indexOf("function applyBsProfileCards"))), false);
+  // Added December 7 (consulting moves): ONLY a business that moved from consulting follows the side being viewed.
+  const movedFn = clientHtml.slice(clientHtml.indexOf("function movedShowsConsulting"), clientHtml.indexOf("var BS_HIDDEN_CARDS"));
+  t("client.html: the side switch is read only for a business that moved from consulting", movedFn.indexOf("!clientData.consulting_moved) { return false; }") > 0 && movedFn.indexOf("consulting_moved") < movedFn.indexOf("apexSide"), true);
   t("clients.html: the partner Start stage uses the shared stage list", /stageList = leadStagesForSide\(\)/.test(clientsHtml), true);
   t("clients.html: the Add New Client Stage control exists", /id="ncStage"/.test(clientsHtml) && /payload\.lead_stage = ncStageSel\.value/.test(clientsHtml), true);
   t("apex-referral.html: the three labels are exactly Nome da empresa, Setor, Nota",

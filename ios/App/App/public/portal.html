@@ -84,7 +84,8 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="account-access.js?v=1796590342"></script>
+  <script src="account-access.js?v=1796690807"></script>
+  <script src="app-subscribe.js?v=1796700000"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
   <script src="calendar-grid.js?v=1794238445"></script>
@@ -6322,9 +6323,13 @@
     // the payment page or cancel. Not for staff, partners, salespeople or a preview,
     // and not in the iPhone app. The shared script draws it (account-access.js).
     function billingCardStart() {
+      // In the app: any Apple purchase the server has not confirmed yet is sent again at every start.
+      if (!PREVIEW_AS && portalLoginRole === "client" && window.apexSubscribeRetry) {
+        window.apexSubscribeRetry({ request: function(name, body) { return apiFetch("/api/billing/app/" + name, { method: "POST", body: body }); } });
+      }
       var ended = document.getElementById("endedCard");
       if (window.PORTAL_ENDED && ended && window.apexEndedCard && !PREVIEW_AS) {
-        window.apexEndedCard(ended, { lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch });
+        window.apexEndedCard(ended, { lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch, onSignOut: handleSignOut, onDelete: startDeleteAccount });
         return;
       }
       var box = document.getElementById("billingCard");

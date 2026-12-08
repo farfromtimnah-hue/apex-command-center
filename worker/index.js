@@ -56728,9 +56728,12 @@ async function handlePostPublicChangeOrderSign(token, request, env) {
             return jsonErr("This change order can no longer be signed.", 409);
         }
         co.homeowner_signer_name = signer;
-        var applied = await coApply(env, co, request);
+        await coApply(env, co, request);
         docPdfAfterFinal(request, env, "change-order", token);
-        return jsonOk({ signed: true, applied: applied });
+        // Security pass 2026-12-08: the customer gets "signed" only. What was applied (the
+        // project's material, labor and other cost changes, invoice numbers) stays on the
+        // business side: it is saved on the change order (applied_json) for the owner's view.
+        return jsonOk({ signed: true });
     } catch (e) {
         return jsonErr("Error signing change order: " + e.message, 500);
     }

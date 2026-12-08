@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#1a1a1d">
+  <title>Apex · Área do parceiro</title>
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <!-- The affiliate (partner) area, 2026-12-07. Three ways in: the invite link
+       staff sent (?t=), a passkey sign in, or a saved partner session. It talks
+       only to /api/affiliate-portal/* and keeps its own token
+       (apex_partner_token), never a business or staff session.
+       native-bridge.js is loaded only for its passkey helpers. -->
+  <script src="native-bridge.js?v=1796522131"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --header: #1a1a1d; --gold: #C9A43A; --radius: 10px; --line: rgba(255,255,255,0.14); }
+    body { font-family: 'Inter', sans-serif; background: var(--header); color: #fff; min-height: 100vh; }
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+    header { height: 64px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .logo-img { height: 30px; width: auto; display: block; }
+    .head-btns { display: flex; gap: 8px; align-items: center; }
+    .lang-btn, .out-btn { background: transparent; border: 1.5px solid var(--gold); color: var(--gold); font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; padding: 5px 14px; border-radius: 20px; cursor: pointer; min-height: 32px; }
+    .out-btn { border-color: rgba(255,255,255,0.3); color: rgba(255,255,255,0.8); }
+    #bg-scrim { position: fixed; inset: 0; z-index: -1; background: radial-gradient(circle at 30% 20%, #2b2a26 0%, #1a1a1d 70%); }
+    main { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; }
+    .panel { background: rgba(26, 26, 24, 0.62); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px 22px; margin-bottom: 16px; }
+    .narrow { max-width: 420px; margin: 24px auto; }
+    .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: var(--gold); margin-bottom: 12px; }
+    h1 { font-size: 24px; font-weight: 700; margin-bottom: 8px; line-height: 1.25; }
+    h2 { font-size: 16px; font-weight: 700; margin-bottom: 12px; }
+    p { font-size: 15px; line-height: 1.5; color: rgba(255,255,255,0.82); margin-bottom: 12px; }
+    .muted { color: rgba(255,255,255,0.6); font-size: 13px; }
+    .step { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: rgba(255,255,255,0.55); margin: 16px 0 8px; }
+    .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; border-radius: var(--radius); padding: 12px 18px; font-family: 'Inter', sans-serif; font-size: 15px; font-weight: 600; cursor: pointer; min-height: 48px; text-decoration: none; border: none; }
+    .btn-gold { background: var(--gold); color: #fff; }
+    .btn-outline { background: transparent; color: var(--gold); border: 1.5px solid var(--gold); }
+    .btn-wa { background: #1f8f4e; color: #fff; }
+    .btn-wallet { background: #000; color: #fff; border: 1px solid rgba(255,255,255,0.35); }
+    .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+    .btn-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
+    .code-input { width: 100%; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; color: #fff; font-family: 'Inter', sans-serif; font-size: 24px; letter-spacing: 8px; text-align: center; padding: 12px 14px; margin-bottom: 12px; outline: none; }
+    .code-input:focus { border-color: var(--gold); }
+    .status { min-height: 20px; font-size: 13px; margin-top: 10px; color: rgba(255,255,255,0.7); }
+    .status.is-error { color: #e08585; }
+    .adult-card { display: flex; gap: 12px; align-items: flex-start; background: rgba(201,164,58,0.08); border: 1px solid rgba(201,164,58,0.35); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
+    .adult-card p { margin: 0; color: #fff; }
+    .adult-card a { color: var(--gold); font-weight: 600; }
+    .link-btn { display: block; margin: 8px auto 0; background: transparent; border: none; color: rgba(255,255,255,0.72); font-family: 'Inter', sans-serif; font-size: 14px; text-decoration: underline; cursor: pointer; min-height: 44px; padding: 8px 12px; }
+    .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+    .tile { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; background: rgba(255,255,255,0.04); }
+    .tile-label { font-size: 12px; color: rgba(255,255,255,0.65); font-weight: 600; }
+    .tile-value { font-size: 34px; font-weight: 700; color: var(--gold); margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .tile-sub { font-size: 11px; color: rgba(255,255,255,0.5); margin-top: 2px; }
+    .link-box { font-size: 13px; background: rgba(255,255,255,0.06); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; word-break: break-all; color: #fff; }
+    .people { list-style: none; }
+    .people li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 0; border-top: 1px solid var(--line); }
+    .people li:first-child { border-top: none; }
+    .people li > div { flex: 1; min-width: 0; }
+    .p-name { font-size: 15px; font-weight: 600; }
+    .p-date { font-size: 12px; color: rgba(255,255,255,0.55); margin-top: 2px; }
+    .pill { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+    .pill-active { background: rgba(63,160,96,0.18); color: #7fd19b; }
+    .pill-wait { background: rgba(201,164,58,0.18); color: var(--gold); }
+    .pill-off { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.6); }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+    .card { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: rgba(255,255,255,0.04); display: flex; flex-direction: column; }
+    .card img, .card video { width: 100%; display: block; background: #000; aspect-ratio: 4 / 5; object-fit: cover; }
+    .card-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .card-title { font-size: 14px; font-weight: 700; }
+    .card-text { font-size: 13px; color: rgba(255,255,255,0.75); line-height: 1.45; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
+    .card .btn { min-height: 40px; font-size: 13px; padding: 9px 12px; }
+    .btn:focus-visible, .link-btn:focus-visible, .lang-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 420px) { .tile-value { font-size: 28px; } }
+  </style>
+</head>
+<body class="lang-pt">
+  <div id="bg-scrim" aria-hidden="true"></div>
+  <header>
+    <img src="https://apexbusiness.pro/wp-content/uploads/2025/12/LogoApex.png" alt="Apex" class="logo-img">
+    <div class="head-btns">
+      <button class="lang-btn" type="button" onclick="pToggleLang()"><span class="show-pt">EN</span><span class="show-en">PT</span></button>
+      <button class="out-btn" type="button" id="outBtn" onclick="pSignOut()" hidden><span class="show-pt">Sair</span><span class="show-en">Sign out</span></button>
+    </div>
+  </header>
+
+  <main>
+    <div id="viewLoading" class="panel narrow"><p><span class="show-pt">Carregando…</span><span class="show-en">Loading…</span></p></div>
+
+    <div id="viewInvalid" class="panel narrow" hidden>
+      <h1><span class="show-pt">Link indisponível</span><span class="show-en">Link unavailable</span></h1>
+      <p><span class="show-pt">Este link expirou ou já foi usado. Peça um novo link para a Apex.</span><span class="show-en">This link has expired or was already used. Ask Apex for a new link.</span></p>
+      <button class="btn btn-outline" type="button" onclick="pShowSignin()"><span class="show-pt">Já tenho passkey: entrar</span><span class="show-en">I already have a passkey: sign in</span></button>
+    </div>
+
+    <div id="viewNotReady" class="panel narrow" hidden>
+      <h1><span class="show-pt">Ainda não disponível</span><span class="show-en">Not available yet</span></h1>
+      <p><span class="show-pt">A área do parceiro ainda não foi ligada. Tente mais tarde.</span><span class="show-en">The partner area is not switched on yet. Try again later.</span></p>
+    </div>
+
+    <div id="viewUnsupported" class="panel narrow" hidden>
+      <h1><span class="show-pt">Este navegador não aceita passkeys</span><span class="show-en">This browser does not support passkeys</span></h1>
+      <p><span class="show-pt">Abra este mesmo link no Safari ou no Chrome, em um celular ou computador.</span><span class="show-en">Open this same link in Safari or Chrome, on a phone or laptop.</span></p>
+    </div>
+
+    <div id="viewUnder18" class="panel narrow" hidden>
+      <div class="adult-card" role="status"><p><span class="show-pt">A área do parceiro é para adultos. Fale com a Apex.</span><span class="show-en">The partner area is for adults. Please contact Apex.</span></p></div>
+    </div>
+
+    <div id="viewSignin" class="panel narrow" hidden>
+      <p class="eyebrow"><span class="show-pt">Área do parceiro</span><span class="show-en">Partner area</span></p>
+      <h1><span class="show-pt">Entrar</span><span class="show-en">Sign in</span></h1>
+      <p><span class="show-pt">Use a passkey que você criou com o link de convite. Seu aparelho vai pedir Face ID, digital ou a senha do aparelho.</span><span class="show-en">Use the passkey you made with your invite link. Your device will ask for Face ID, fingerprint or the device passcode.</span></p>
+      <button class="btn btn-gold" type="button" id="signinBtn" onclick="pSignin()"><span class="show-pt">Entrar com passkey</span><span class="show-en">Sign in with passkey</span></button>
+      <p class="muted" style="margin-top:14px;"><span class="show-pt">Ainda não tem acesso? Peça o seu link de convite para a Apex.</span><span class="show-en">No access yet? Ask Apex for your invite link.</span></p>
+      <div class="status" id="signinStatus" role="status" aria-live="polite"></div>
+    </div>
+
+    <div id="viewInvite" class="panel narrow" hidden>
+      <p class="eyebrow"><span class="show-pt">Convite da área do parceiro</span><span class="show-en">Partner area invite</span></p>
+      <h1 id="greeting"></h1>
+      <p><span class="show-pt">Aqui você vê as pessoas que indicou para a Apex e compartilha o seu link.</span><span class="show-en">Here you see the people you brought to Apex and share your link.</span></p>
+      <div id="stepSend">
+        <div class="step" id="sendStepLabel"></div>
+        <p id="maskedLine"></p>
+        <button class="btn btn-gold" type="button" id="sendBtn" onclick="pSendCode()"><span class="show-pt">Enviar código</span><span class="show-en">Send code</span></button>
+      </div>
+      <div id="stepCode" hidden>
+        <div class="step"><span class="show-pt">2 · Digite o código</span><span class="show-en">2 · Enter the code</span></div>
+        <p class="muted"><span class="show-pt">O código vale por 5 minutos.</span><span class="show-en">The code is valid for 5 minutes.</span></p>
+        <input class="code-input" id="codeInput" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" aria-label="Código / Code">
+        <button class="btn btn-gold" type="button" id="verifyBtn" onclick="pVerifyCode()"><span class="show-pt">Confirmar código</span><span class="show-en">Confirm code</span></button>
+        <button class="btn btn-outline" type="button" id="resendBtn" style="margin-top:10px;" onclick="pSendCode()"></button>
+      </div>
+      <div id="stepAdult" hidden>
+        <div class="adult-card"><p><span class="show-pt">Confirmo que tenho 18 anos ou mais.</span><span class="show-en">I confirm that I am 18 or older.</span> <a href="terms.html" target="_blank" rel="noopener"><span class="show-pt">Termos</span><span class="show-en">Terms</span></a></p></div>
+        <button class="btn btn-gold" type="button" onclick="pConfirmAdult()"><span class="show-pt">Confirmar e continuar</span><span class="show-en">Confirm and continue</span></button>
+        <button class="link-btn" type="button" onclick="pShow('viewUnder18')"><span class="show-pt">Tenho menos de 18 anos</span><span class="show-en">I am under 18</span></button>
+      </div>
+      <div id="stepPasskey" hidden>
+        <div class="step"><span class="show-pt">3 · Criar sua passkey</span><span class="show-en">3 · Create your passkey</span></div>
+        <p><span class="show-pt">Seu aparelho vai pedir Face ID, digital ou a senha do aparelho. É assim que você vai entrar daqui para frente, sem senha.</span><span class="show-en">Your device will ask for Face ID, fingerprint or the device passcode. That is how you will sign in from now on, with no password.</span></p>
+        <button class="btn btn-gold" type="button" id="passkeyBtn" onclick="pCreatePasskey()"><span class="show-pt">Criar sua passkey</span><span class="show-en">Create your passkey</span></button>
+      </div>
+      <div class="status" id="inviteStatus" role="status" aria-live="polite"></div>
+    </div>
+
+    <div id="viewHome" hidden>
+      <div class="panel">
+        <p class="eyebrow"><span class="show-pt">Área do parceiro</span><span class="show-en">Partner area</span></p>
+        <h1 id="homeHello"></h1>
+        <div class="tiles">
+          <div class="tile">
+            <div class="tile-label"><span class="show-pt">Pessoas inscritas</span><span class="show-en">People enrolled</span></div>
+            <div class="tile-value" id="tileEnrolled">0</div>
+            <div class="tile-sub"><span class="show-pt">Até hoje</span><span class="show-en">To date</span></div>
+          </div>
+          <div class="tile">
+            <div class="tile-label"><span class="show-pt">Membros ativos</span><span class="show-en">Active members</span></div>
+            <div class="tile-value" id="tileActive">0</div>
+            <div class="tile-sub"><span class="show-pt">Hoje</span><span class="show-en">Today</span></div>
+          </div>
+        </div>
+        <p class="muted" id="waitLine" style="margin-top:12px;"></p>
+      </div>
+
+      <div class="panel">
+        <h2><span class="show-pt">Seu link</span><span class="show-en">Your link</span></h2>
+        <div class="link-box" id="myLink"></div>
+        <div class="btn-row">
+          <button class="btn btn-outline" type="button" onclick="pCopyLink()"><span class="show-pt">Copiar link</span><span class="show-en">Copy link</span></button>
+          <a class="btn btn-wa" id="waBtn" href="#" target="_blank" rel="noopener"><span class="show-pt">Compartilhar no WhatsApp</span><span class="show-en">Share on WhatsApp</span></a>
+          <button class="btn btn-wallet" type="button" id="walletBtn" onclick="pWallet()"><span class="show-pt">Adicionar à Apple Wallet</span><span class="show-en">Add to Apple Wallet</span></button>
+        </div>
+        <div class="status" id="linkStatus" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="panel">
+        <h2><span class="show-pt">Suas pessoas</span><span class="show-en">Your people</span></h2>
+        <ul class="people" id="peopleList"></ul>
+      </div>
+
+      <div class="panel">
+        <h2><span class="show-pt">Novidades da Apex no Instagram</span><span class="show-en">New from Apex on Instagram</span></h2>
+        <div id="igBox"></div>
+      </div>
+
+      <div class="panel">
+        <h2><span class="show-pt">Materiais de divulgação</span><span class="show-en">Promo materials</span></h2>
+        <div id="promoBox"></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+    var TOKEN_KEY = "apex_partner_token";
+    var pToken = "";
+    var pInviteToken = "";
+    var pOptions = null;
+    var pAdult = false;
+    var pMe = null;
+    var pCooldownLeft = 0;
+    var pCooldownTimer = null;
+
+    function pIsEn() { return document.body.classList.contains("lang-en"); }
+    function t(pt, en) { return pIsEn() ? en : pt; }
+    function pSetLang(lang) {
+      document.body.classList.remove("lang-pt", "lang-en");
+      document.body.classList.add(lang === "en" ? "lang-en" : "lang-pt");
+      document.documentElement.lang = lang === "en" ? "en" : "pt";
+      try { localStorage.setItem("apex_partner_lang", lang); } catch (e) { /* storage blocked */ }
+      pRenderResend();
+      if (pMe) { pRenderHome(); }
+    }
+    function pToggleLang() { pSetLang(pIsEn() ? "pt" : "en"); }
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) { n.className = cls; }
+      if (text !== undefined && text !== null) { n.textContent = text; }
+      return n;
+    }
+    function bi(node, pt, en) {
+      node.textContent = "";
+      node.appendChild(el("span", "show-pt", pt));
+      node.appendChild(el("span", "show-en", en));
+      return node;
+    }
+    function fmtDate(iso) {
+      if (!iso || String(iso).length < 10) { return ""; }
+      iso = String(iso);
+      return iso.slice(5, 7) + "/" + iso.slice(8, 10) + "/" + iso.slice(0, 4);
+    }
+    function pShow(id) {
+      ["viewLoading", "viewInvalid", "viewNotReady", "viewUnsupported", "viewUnder18", "viewSignin", "viewInvite", "viewHome"].forEach(function (v) {
+        var n = document.getElementById(v); if (n) { n.hidden = (v !== id); }
+      });
+      document.getElementById("outBtn").hidden = (id !== "viewHome");
+    }
+    function pStatus(id, pt, en, isError) {
+      var n = document.getElementById(id);
+      if (!n) { return; }
+      n.className = "status" + (isError ? " is-error" : "");
+      if (!pt && !en) { n.textContent = ""; return; }
+      bi(n, pt, en);
+    }
+    function pErr(id, r) {
+      var d = (r && r.data) || {};
+      if (r && r.status === 409 && d.code === "not_ready") { pShow("viewNotReady"); return; }
+      if (d.restart) { pShow("viewInvalid"); return; }
+      pStatus(id, d.error_pt || "Algo deu errado. Tente novamente.", d.error_en || "Something went wrong. Try again.", true);
+    }
+    function pCall(method, path, body, auth) {
+      var headers = { "Content-Type": "application/json" };
+      if (auth && pToken) { headers.Authorization = "Bearer " + pToken; }
+      return fetch(WORKER_URL + "/api/affiliate-portal/" + path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body) })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (d) { return { ok: res.ok, status: res.status, data: d || {} }; });
+        });
+    }
+
+    /* ── Invite steps ────────────────────────────────────────────────── */
+    function pRenderResend() {
+      var b = document.getElementById("resendBtn");
+      if (!b) { return; }
+      b.disabled = pCooldownLeft > 0;
+      if (pCooldownLeft > 0) { bi(b, "Reenviar em " + pCooldownLeft + " s", "Resend in " + pCooldownLeft + " s"); }
+      else { bi(b, "Reenviar código", "Resend code"); }
+      var s = document.getElementById("sendBtn"); if (s) { s.disabled = pCooldownLeft > 0; }
+    }
+    function pCooldown(sec) {
+      pCooldownLeft = Math.max(0, sec || 0);
+      if (pCooldownTimer) { clearInterval(pCooldownTimer); pCooldownTimer = null; }
+      pRenderResend();
+      if (!pCooldownLeft) { return; }
+      pCooldownTimer = setInterval(function () {
+        pCooldownLeft -= 1;
+        if (pCooldownLeft <= 0) { pCooldownLeft = 0; clearInterval(pCooldownTimer); pCooldownTimer = null; }
+        pRenderResend();
+      }, 1000);
+    }
+    function pStep(id) {
+      ["stepSend", "stepCode", "stepAdult", "stepPasskey"].forEach(function (s) { document.getElementById(s).hidden = (s !== id); });
+    }
+    function pSendCode() {
+      if (pCooldownLeft > 0) { return; }
+      pStatus("inviteStatus", "Enviando…", "Sending…");
+      pCall("POST", "send-code", { t: pInviteToken }).then(function (r) {
+        if (!r.ok) { pErr("inviteStatus", r); return; }
+        pStep("stepCode"); pCooldown(r.data.resend_in || 60);
+        pStatus("inviteStatus", "Código enviado.", "Code sent.");
+        document.getElementById("codeInput").focus();
+      }).catch(function () { pStatus("inviteStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
+    }
+    function pVerifyCode() {
+      var code = String(document.getElementById("codeInput").value || "").replace(/\D/g, "");
+      if (code.length !== 6) { pStatus("inviteStatus", "Digite os 6 números do código.", "Enter the 6 digits of the code.", true); return; }
+      var b = document.getElementById("verifyBtn"); b.disabled = true;
+      pStatus("inviteStatus", "Confirmando…", "Confirming…");
+      pCall("POST", "verify-code", { t: pInviteToken, code: code }).then(function (r) {
+        b.disabled = false;
+        if (!r.ok) { pErr("inviteStatus", r); return; }
+        pOptions = r.data.options;
+        pStep(pAdult ? "stepPasskey" : "stepAdult");
+        pStatus("inviteStatus", "", "");
+      }).catch(function () { b.disabled = false; pStatus("inviteStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
+    }
+    function pConfirmAdult() { pAdult = true; pStep("stepPasskey"); pStatus("inviteStatus", "", ""); }
+    function pCreationOptions(o) {
+      var pk = {};
+      Object.keys(o || {}).forEach(function (k) { pk[k] = o[k]; });
+      pk.challenge = apexB64urlToBuf(o.challenge);
+      pk.user = { id: apexB64urlToBuf(o.user.id), name: o.user.name, displayName: o.user.displayName };
+      if (o.excludeCredentials) {
+        pk.excludeCredentials = o.excludeCredentials.map(function (c) { return { type: c.type || "public-key", id: apexB64urlToBuf(c.id), transports: c.transports }; });
+      }
+      return pk;
+    }
+    function pCredentialJson(cred) {
+      var resp = cred.response || {};
+      var out = { id: cred.id, rawId: apexBufToB64url(cred.rawId), type: cred.type || "public-key",
+        response: { clientDataJSON: apexBufToB64url(resp.clientDataJSON), attestationObject: apexBufToB64url(resp.attestationObject) },
+        clientExtensionResults: typeof cred.getClientExtensionResults === "function" ? cred.getClientExtensionResults() : {} };
+      if (typeof resp.getTransports === "function") { out.response.transports = resp.getTransports(); }
+      if (cred.authenticatorAttachment) { out.authenticatorAttachment = cred.authenticatorAttachment; }
+      return out;
+    }
+    function pCreatePasskey() {
+      if (!pOptions || !pAdult) { pStep(pOptions ? "stepAdult" : "stepSend"); return; }
+      var b = document.getElementById("passkeyBtn"); b.disabled = true;
+      pStatus("inviteStatus", "Siga as instruções do seu aparelho…", "Follow your device's prompt…");
+      var created;
+      try { created = navigator.credentials.create({ publicKey: pCreationOptions(pOptions) }); } catch (e) { created = Promise.reject(e); }
+      Promise.resolve(created).then(function (cred) {
+        if (!cred) { throw new Error("no credential"); }
+        return pCall("POST", "register", { t: pInviteToken, adult_confirmed: true, credential: JSON.stringify(pCredentialJson(cred)) });
+      }).then(function (r) {
+        b.disabled = false;
+        if (!r.ok || !r.data.token) { pErr("inviteStatus", r); return; }
+        pSaveToken(r.data.token);
+        try { window.history.replaceState(null, "", "partner.html"); } catch (e) { /* old browser */ }
+        pLoadHome();
+      }).catch(function (e) {
+        b.disabled = false;
+        if (e && e.name === "NotAllowedError") { pStatus("inviteStatus", "A criação da passkey foi cancelada. Toque de novo para tentar.", "Passkey creation was cancelled. Tap again to retry.", true); return; }
+        if (e && e.name === "InvalidStateError") { pStatus("inviteStatus", "Este aparelho já tem uma passkey para este número. Fale com a Apex.", "This device already has a passkey for this number. Please contact Apex.", true); return; }
+        pStatus("inviteStatus", "Não foi possível criar a passkey. Tente novamente.", "Could not create the passkey. Try again.", true);
+      });
+    }
+
+    /* ── Sign in ─────────────────────────────────────────────────────── */
+    function pShowSignin() { pShow("viewSignin"); }
+    function pSignin() {
+      var b = document.getElementById("signinBtn");
+      if (b.disabled) { return; }
+      b.disabled = true;
+      pStatus("signinStatus", "Entrando…", "Signing in…");
+      pCall("POST", "signin-start", {}).then(function (r) {
+        if (!r.ok || !r.data.options) { throw r; }
+        var o = r.data.options;
+        if (!o.rpId && r.data.rp_id) { o.rpId = r.data.rp_id; }
+        return apexPasskeyGetAssertion(o);
+      }).then(function (cred) {
+        return pCall("POST", "signin-finish", { credential: JSON.stringify(cred) });
+      }).then(function (r) {
+        b.disabled = false;
+        if (!r.ok || !r.data.token) { pErr("signinStatus", r); return; }
+        pSaveToken(r.data.token);
+        pLoadHome();
+      }).catch(function (e) {
+        b.disabled = false;
+        if (e && e.data) { pErr("signinStatus", e); return; }
+        pStatus("signinStatus", "Não foi possível entrar com passkey. Tente de novo ou peça um link de convite para a Apex.", "Could not sign in with a passkey. Try again or ask Apex for an invite link.", true);
+      });
+    }
+    function pSaveToken(tok) { pToken = tok; try { localStorage.setItem(TOKEN_KEY, tok); } catch (e) { /* session only */ } }
+    function pSignOut() {
+      pCall("POST", "logout", {}, true).catch(function () {}).then(function () {
+        pToken = ""; pMe = null;
+        try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* nothing saved */ }
+        pShow("viewSignin");
+      });
+    }
+
+    /* ── Home ────────────────────────────────────────────────────────── */
+    function pLoadHome() {
+      pShow("viewLoading");
+      return pCall("GET", "me", undefined, true).then(function (r) {
+        if (r.status === 401) { pToken = ""; try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} pShow("viewSignin"); return; }
+        if (!r.ok) { if (r.status === 409) { pShow("viewNotReady"); } else { pShow("viewSignin"); pErr("signinStatus", r); } return; }
+        pMe = r.data;
+        pRenderHome();
+        pShow("viewHome");
+        pLoadInstagram();
+        pLoadPromos();
+      }).catch(function () { pShow("viewSignin"); pStatus("signinStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
+    }
+    function pStateLabel(s) {
+      if (s === "active") { return [t("Ativo", "Active"), "pill pill-active"]; }
+      if (s === "waitlist") { return [t("Lista de espera", "Waitlist"), "pill pill-wait"]; }
+      if (s === "not_joined") { return [t("Não entrou", "Did not join"), "pill pill-off"]; }
+      return [t("Não ativo", "Not active"), "pill pill-off"];
+    }
+    function pRenderHome() {
+      var m = pMe;
+      bi(document.getElementById("homeHello"), "Olá, " + (m.first_name || "") + "!", "Hi, " + (m.first_name || "") + "!");
+      document.getElementById("tileEnrolled").textContent = String(m.tiles.enrolled);
+      document.getElementById("tileActive").textContent = String(m.tiles.active);
+      bi(document.getElementById("waitLine"), "Na lista de espera agora: " + m.tiles.waitlist, "On the waitlist now: " + m.tiles.waitlist);
+      document.getElementById("myLink").textContent = pIsEn() ? m.link_en : m.link;
+      document.getElementById("waBtn").href = "https://wa.me/?text=" + encodeURIComponent(pIsEn() ? m.share_en : m.share_pt);
+      var wb = document.getElementById("walletBtn");
+      wb.disabled = !(m.wallet && m.wallet.ready);
+      if (wb.disabled) { bi(wb, "Apple Wallet: ainda não disponível", "Apple Wallet: not available yet"); }
+      else { bi(wb, "Adicionar à Apple Wallet", "Add to Apple Wallet"); }
+      var list = document.getElementById("peopleList");
+      list.textContent = "";
+      if (!m.people.length) {
+        list.appendChild(el("li", "muted", t("Ninguém ainda. Compartilhe o seu link para começar.", "Nobody yet. Share your link to start.")));
+      }
+      m.people.forEach(function (p) {
+        var li = el("li");
+        var left = el("div");
+        left.appendChild(el("div", "p-name", p.name));
+        if (p.since) { left.appendChild(el("div", "p-date", t("Desde ", "Since ") + fmtDate(p.since))); }
+        var lab = pStateLabel(p.state);
+        li.appendChild(left);
+        li.appendChild(el("span", lab[1], lab[0]));
+        list.appendChild(li);
+      });
+    }
+    function pCopy(text, statusId) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { pStatus(statusId, "Copiado.", "Copied."); },
+          function () { pStatus(statusId, "Não foi possível copiar.", "It could not be copied.", true); });
+      } else { pStatus(statusId, "Não foi possível copiar.", "It could not be copied.", true); }
+    }
+    function pCopyLink() { if (pMe) { pCopy(pIsEn() ? pMe.link_en : pMe.link, "linkStatus"); } }
+    function pWallet() {
+      var wb = document.getElementById("walletBtn");
+      if (wb.disabled) { return; }
+      wb.disabled = true;
+      pCall("POST", "wallet-link", {}, true).then(function (r) {
+        wb.disabled = false;
+        if (!r.ok || !r.data.url) { pStatus("linkStatus", "Apple Wallet: ainda não disponível.", "Apple Wallet: not available yet.", true); return; }
+        window.location.href = r.data.url;
+      }).catch(function () { wb.disabled = false; pStatus("linkStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
+    }
+    // A ready caption: the post text, the person's own link and the partner line.
+    function pCaption(text) {
+      var link = pIsEn() ? pMe.link_en : pMe.link;
+      return (text ? text + "\n\n" : "") + link + "\n" + t("Sou parceiro(a) da Apex.", "I am an Apex partner.");
+    }
+    function pNotReady(box) { box.textContent = ""; box.appendChild(el("p", "muted", t("Ainda não disponível.", "Not available yet."))); }
+    function pLoadInstagram() {
+      var box = document.getElementById("igBox");
+      pCall("GET", "instagram", undefined, true).then(function (r) {
+        if (!r.ok || !r.data.ready || !r.data.posts.length) { pNotReady(box); return; }
+        box.textContent = "";
+        if (r.data.profile_url) {
+          var a = el("a", "btn btn-outline", t("Abrir o Instagram da Apex", "Open Apex on Instagram"));
+          a.href = r.data.profile_url; a.target = "_blank"; a.rel = "noopener"; a.style.marginBottom = "12px";
+          box.appendChild(a);
+        }
+        var cards = el("div", "cards");
+        r.data.posts.forEach(function (p) {
+          var c = el("div", "card");
+          if (p.image) { var img = el("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
+          var body = el("div", "card-body");
+          if (p.date) { body.appendChild(el("div", "p-date", fmtDate(p.date))); }
+          if (p.caption) { body.appendChild(el("div", "card-text", p.caption)); }
+          var go = el("a", "btn btn-gold", t("Repostar no Instagram", "Repost on Instagram"));
+          go.href = p.permalink; go.target = "_blank"; go.rel = "noopener";
+          body.appendChild(go);
+          var cp = el("button", "btn btn-outline", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
+          var st = el("div", "status"); st.id = "igs-" + p.id;
+          cp.onclick = function () { pCopy(pCaption(p.caption), st.id); };
+          body.appendChild(cp); body.appendChild(st);
+          c.appendChild(body); cards.appendChild(c);
+        });
+        box.appendChild(cards);
+      }).catch(function () { pNotReady(box); });
+    }
+    function pLoadPromos() {
+      var box = document.getElementById("promoBox");
+      pCall("GET", "promos", undefined, true).then(function (r) {
+        var list = (r.ok && r.data.promos) || [];
+        if (!list.length) { pNotReady(box); return; }
+        box.textContent = "";
+        var cards = el("div", "cards");
+        list.forEach(function (p, i) {
+          var lang = pIsEn() ? "en" : "pt";
+          var e = (p.entries && (p.entries[lang] || p.entries.pt || p.entries.en)) || null;
+          if (!e) { return; }
+          var c = el("div", "card");
+          if (e.video_src) {
+            var v = el("video"); v.src = e.video_src; v.controls = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
+            if (e.poster_src) { v.poster = e.poster_src; }
+            c.appendChild(v);
+          } else if (e.poster_src) { var im = el("img"); im.src = e.poster_src; im.alt = ""; c.appendChild(im); }
+          var body = el("div", "card-body");
+          body.appendChild(el("div", "card-title", pIsEn() ? (p.name_en || p.name_pt) : (p.name_pt || p.name_en)));
+          if (e.post_text) { body.appendChild(el("div", "card-text", e.post_text)); }
+          var st = el("div", "status"); st.id = "prs-" + i;
+          var cp = el("button", "btn btn-outline", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
+          cp.onclick = function () { pCopy(pCaption(e.post_text), st.id); };
+          body.appendChild(cp);
+          if (e.download_src) {
+            var dl = el("a", "btn btn-gold", t("Baixar o vídeo", "Download the video"));
+            dl.href = e.download_src; dl.rel = "noopener";
+            body.appendChild(dl);
+          }
+          body.appendChild(st);
+          c.appendChild(body); cards.appendChild(c);
+        });
+        box.appendChild(cards);
+      }).catch(function () { pNotReady(box); });
+    }
+
+    /* ── Start ───────────────────────────────────────────────────────── */
+    function pInit() {
+      var lang = "pt";
+      try { lang = localStorage.getItem("apex_partner_lang") === "en" ? "en" : "pt"; } catch (e) { lang = "pt"; }
+      pSetLang(lang);
+      var m = /[?&]t=([^&#]+)/.exec(window.location.search || "");
+      pInviteToken = m ? decodeURIComponent(m[1]) : "";
+      try { pToken = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { pToken = ""; }
+      if (!pInviteToken) {
+        if (pToken) { pLoadHome(); } else { pShow("viewSignin"); }
+        return;
+      }
+      fetch(WORKER_URL + "/api/affiliate-portal/invite-info?t=" + encodeURIComponent(pInviteToken))
+        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (d) { return { status: res.status, ok: res.ok, data: d }; }); })
+        .then(function (r) {
+          if (r.status === 409) { pShow("viewNotReady"); return; }
+          if (!r.ok || !r.data.masked_phone) { pShow("viewInvalid"); return; }
+          if (!(window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.create === "function")) { pShow("viewUnsupported"); return; }
+          var info = r.data;
+          bi(document.getElementById("greeting"), "Olá, " + info.name + "!", "Hi, " + info.name + "!");
+          var wa = info.channel === "whatsapp";
+          bi(document.getElementById("sendStepLabel"), wa ? "1 · Código no WhatsApp" : "1 · Código por SMS", wa ? "1 · Code on WhatsApp" : "1 · Code by text");
+          bi(document.getElementById("maskedLine"),
+            (wa ? "Vamos enviar um código pelo WhatsApp para " : "Vamos enviar um código por SMS para ") + info.masked_phone,
+            (wa ? "We will send a code on WhatsApp to " : "We will text a code to ") + info.masked_phone);
+          pShow("viewInvite");
+          pStep(info.code_sent ? "stepCode" : "stepSend");
+          pCooldown(info.resend_in || 0);
+        })
+        .catch(function () { pShow("viewInvalid"); });
+    }
+    window.onload = pInit;
+  </script>
+</body>
+</html>

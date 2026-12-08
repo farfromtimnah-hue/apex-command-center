@@ -38263,14 +38263,803 @@ async function handleGetAffiliateEvents(request, env, id) {
     return jsonOk({ events: events, businesses: businesses, commission_ready: ready });
 }
 
+// ---------------------------------------------------------------------------
+// Route: GET /api/affiliates/dashboard -- staff only (ACCESS_SWITCH_ROLES).
+// The Business System Affiliates tab: how many affiliates, how many businesses
+// each one brought, and how many of those are still active (retention).
+//
+// Counted from clients.referred_by_partner_id at read time, never stored (the
+// same rule as the partner list). Only Business System clients count.
+//   waitlist  = a lead (status 'lead') that is not archived
+//   enrolled  = every business that became a client (status is not 'lead'),
+//               to date, whatever happened to it later
+//   active    = enrolled AND status 'active' AND not archived AND access on
+//               (no client_access_off row)
+// ---------------------------------------------------------------------------
+async function affiliateCountsByPartner(env) {
+    var base = "SELECT referred_by_partner_id AS pid, " +
+        "SUM(CASE WHEN status = 'lead' AND COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS waitlist, " +
+        "SUM(CASE WHEN status != 'lead' THEN 1 ELSE 0 END) AS enrolled, " +
+        "SUM(CASE WHEN status = 'active' AND COALESCE(archived, 0) = 0 %OFF% THEN 1 ELSE 0 END) AS active " +
+        "FROM clients WHERE plan = 'business_system' AND referred_by_partner_id IS NOT NULL GROUP BY referred_by_partner_id";
+    var rows;
+    try {
+        rows = (await env.DB.prepare(base.replace("%OFF%", "AND id NOT IN (SELECT client_id FROM client_access_off)")).all()).results || [];
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        rows = (await env.DB.prepare(base.replace("%OFF%", "")).all()).results || [];
+    }
+    var out = {};
+    rows.forEach(function(r) { out[r.pid] = { waitlist: r.waitlist || 0, enrolled: r.enrolled || 0, active: r.active || 0 }; });
+    return out;
+}
+// Who has a partner area login, keyed by partner id. ready false = the
+// affiliate_login migration is not applied yet.
+async function affiliateAccessByPartner(env) {
+    try {
+        var rows = (await env.DB.prepare("SELECT partner_id, status, phone_e164, last_login_at FROM affiliate_people").all()).results || [];
+        var out = {};
+        rows.forEach(function(r) {
+            out[r.partner_id] = { status: r.status, masked_phone: passkeyMaskPhone(r.phone_e164), last_login_at: r.last_login_at || null };
+        });
+        return { ready: true, byPartner: out };
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return { ready: false, byPartner: {} };
+    }
+}
+async function handleGetAffiliateDashboard(request, env) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    var partners = (await env.DB.prepare(
+        "SELECT id, name, tipo, contato, status, proxima_acao, referral_slug, created_at FROM apex_partners " +
+        "WHERE plan = 'business_system' ORDER BY name COLLATE NOCASE LIMIT 2000"
+    ).all()).results || [];
+    var counts = await affiliateCountsByPartner(env);
+    var access = await affiliateAccessByPartner(env);
+    var totals = { affiliates: partners.length, waitlist: 0, enrolled: 0, active: 0 };
+    var out = partners.map(function(p) {
+        var c = counts[p.id] || { waitlist: 0, enrolled: 0, active: 0 };
+        totals.waitlist += c.waitlist; totals.enrolled += c.enrolled; totals.active += c.active;
+        return {
+            id: p.id, name: p.name, tipo: p.tipo || null, contato: p.contato || null, status: p.status,
+            proxima_acao: p.proxima_acao || null, referral_slug: p.referral_slug || null, created_at: p.created_at || null,
+            waitlist: c.waitlist, enrolled: c.enrolled, active: c.active,
+            access: access.byPartner[p.id] || null
+        };
+    });
+    return jsonOk({ affiliates: out, totals: totals, statuses: APEX_PARTNER_STATUSES, access_ready: access.ready });
+}
+
 async function affiliateRoute(request, env, path, method) {
+    if (path === "/api/affiliates/dashboard" && method === "GET") { return handleGetAffiliateDashboard(request, env); }
     if (path === "/api/affiliates/partners" && method === "GET") { return handleGetAffiliatePartners(request, env); }
     if (path === "/api/affiliates/defaults" && method === "PUT") { return handlePutAffiliateDefaults(request, env); }
     var c = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/commission$/);
     if (c && method === "PUT") { return handlePutAffiliateCommission(request, env, c[1]); }
     var e = path.match(/^\/api\/affiliates\/([^/]+)\/events$/);
     if (e && method === "GET") { return handleGetAffiliateEvents(request, env, e[1]); }
+    var acc = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/(access|access-off)$/);
+    if (acc && method === "POST") { return acc[2] === "access" ? handlePostAffiliateAccess(request, env, acc[1]) : handlePostAffiliateAccessOff(request, env, acc[1]); }
     return null;
+}
+
+// ===========================================================================
+// AFFILIATE (PARTNER) LOGIN AND PARTNER AREA, 2026-12-07.
+//
+// An affiliate is a Business System apex_partners row. Its person signs in the
+// same way an owner does: an invite link made by staff, a one time code to the
+// stored mobile number (Stytch: SMS for +1, WhatsApp for +55), then a passkey.
+// Never a password.
+//
+// SECURITY WALL. The affiliate has its OWN tables (migrations/affiliate_login.sql)
+// and its OWN session (affiliate_sessions, token prefix "afp_"). authenticate()
+// never accepts that token, so it is refused by every route outside
+// /api/affiliate-portal/*. Every partner area read is filtered by the partner id
+// of the session, read from the database, never from the request. The people
+// list carries a name, a state and a date only: no phone, email, address,
+// money or id of a business.
+//
+// Until the migration is applied every route here answers "Not available yet".
+// The whole group is dark (404) while PASSKEY_LOGIN_ENABLED is not "1".
+// ===========================================================================
+var AFF_INVITE_URL = "https://apex.resonateai.online/partner.html?t=";
+var AFF_LINK_BASE = "https://apex.resonateai.online/apex-referral.html?p=";
+var AFF_JOIN_EN = "https://apex.resonateai.online/join/?ref=";
+var AFF_SESSION_DAYS = 30;
+var AFF_TOKEN_PREFIX = "afp_";
+var AFF_WALLET_LINK_SECONDS = 300;
+var AFF_PASS_TYPE_ID = "pass.online.resonateai.apex";
+var AFF_TEAM_ID = "9W5WP66A7Z";
+
+function affNotReady() { return jsonErr2("Ainda não disponível.", "Not available yet.", 409, { code: "not_ready" }); }
+function affUnauthorized() { return jsonErr2("Entre de novo.", "Please sign in again.", 401, { code: "signin" }); }
+function affMissing(e) { return affiliateMissingTable(e); }
+
+// The two links of an affiliate: the stable partner link (it forwards to the
+// Portuguese website with the code) and the English join page.
+function affLinks(slug) {
+    return { link: AFF_LINK_BASE + slug, link_en: AFF_JOIN_EN + slug };
+}
+function affShareText(lang, link) {
+    return lang === "en"
+        ? "Meet Apex, the business system for service businesses: " + link
+        : "Conheça o Apex, o sistema para empresas de serviços: " + link;
+}
+
+// ---------------------------------------------------------------------------
+// Staff: POST /api/affiliates/partners/:id/access { phone, name? }
+// Makes (or renews) the affiliate's partner area invite. Answers the link and
+// the message for staff to send on WhatsApp; nothing is sent by the server.
+// POST /api/affiliates/partners/:id/access-off turns the access off.
+// ---------------------------------------------------------------------------
+async function affCreateInvite(env, personId) {
+    var token = passkeyNewToken();
+    var hash = await sha256Hex(token);
+    var now = passkeyNow().getTime();
+    var expires = passkeyIso(now + PASSKEY_INVITE_HOURS * 3600 * 1000);
+    await env.DB.batch([
+        env.DB.prepare("UPDATE affiliate_invites SET replaced_at = ? WHERE person_id = ? AND used_at IS NULL AND replaced_at IS NULL")
+            .bind(passkeyIso(now), personId),
+        env.DB.prepare("INSERT INTO affiliate_invites (id, person_id, token_hash, expires_at, code_verify_failures, created_at) VALUES (?, ?, ?, ?, 0, ?)")
+            .bind(crypto.randomUUID(), personId, hash, expires, passkeyIso(now))
+    ]);
+    return { invite_url: AFF_INVITE_URL + token, expires_at: expires };
+}
+function affInviteMessage(lang, first, link) {
+    if (lang === "en") {
+        return "Hi " + first + "! Apex invited you to the partner area, where you see the people you brought and share your link. " +
+            "Open this link to create your passkey access: " + link + "\n\nThe link is valid for 72 hours.";
+    }
+    return "Olá " + first + "! A Apex convidou você para a área de parceiros, onde você vê as pessoas que indicou e compartilha o seu link. " +
+        "Abra este link para criar seu acesso com passkey: " + link + "\n\nO link vale por 72 horas.";
+}
+async function handlePostAffiliateAccess(request, env, partnerId) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    if (!passkeyEnabled(env)) { return affNotReady(); }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(partnerId)) { return affiliateBadInput(); }
+    var body = await affiliateReadBody(request);
+    if (!body || typeof body !== "object" || Array.isArray(body)) { return affiliateBadInput(); }
+    var ph = passkeyNormalizePhone(body.phone, true);
+    if (ph.error) { return passkeyPhoneError(ph.error); }
+    if (!passkeyCountryAllowed(env, ph.e164)) { return passkeyPhoneError("country"); }
+    var partner = await env.DB.prepare(
+        "SELECT id, name, referral_slug FROM apex_partners WHERE id = ? AND plan = 'business_system'"
+    ).bind(partnerId).first();
+    if (!partner) { return affiliateNotFound(); }
+    if (!partner.referral_slug) { return jsonErr2("Este afiliado ainda não tem link.", "This affiliate has no link yet.", 409, { code: "no_link" }); }
+    var name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 200) : String(partner.name || "").slice(0, 200);
+    try {
+        // One phone number is one Stytch user. A number that already signs in to
+        // a business would put two passkeys of the same user on one device, so
+        // it is refused (open decision in the build report).
+        var biz = await env.DB.prepare("SELECT 1 AS x FROM login_people WHERE phone_e164 = ? LIMIT 1").bind(ph.e164).first();
+        if (biz) {
+            return jsonErr2("Este número já entra em um negócio no Apex. Use outro celular para a área de parceiro.",
+                "This number already signs in to a business in Apex. Use another mobile number for the partner area.", 409, { code: "phone_in_use" });
+        }
+        var other = await env.DB.prepare("SELECT 1 AS x FROM affiliate_people WHERE phone_e164 = ? AND partner_id != ?").bind(ph.e164, partnerId).first();
+        if (other) {
+            return jsonErr2("Este número já é de outro afiliado.", "This number already belongs to another affiliate.", 409, { code: "phone_in_use" });
+        }
+        var nowIso = passkeyNow().toISOString();
+        var person = await env.DB.prepare("SELECT id, phone_e164, status FROM affiliate_people WHERE partner_id = ?").bind(partnerId).first();
+        if (!person) {
+            person = { id: "afp-" + crypto.randomUUID(), phone_e164: ph.e164, status: "invited" };
+            await env.DB.prepare(
+                "INSERT INTO affiliate_people (id, partner_id, display_name, phone_e164, status, created_by, created_at) VALUES (?, ?, ?, ?, 'invited', ?, ?)"
+            ).bind(person.id, partnerId, name, ph.e164, String(gate.user.email || gate.user.role || ""), nowIso).run();
+        } else if (person.phone_e164 !== ph.e164 || person.status === "disabled") {
+            // A new number or a turned off person starts again: older passkeys and
+            // sessions stop working, the Stytch user is looked up again.
+            var newNumber = person.phone_e164 !== ph.e164;
+            await env.DB.batch([
+                env.DB.prepare("UPDATE affiliate_people SET phone_e164 = ?, display_name = ?, status = 'invited'" + (newNumber ? ", stytch_user_id = NULL" : "") + " WHERE id = ?")
+                    .bind(ph.e164, name, person.id),
+                env.DB.prepare("UPDATE affiliate_passkeys SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL").bind(nowIso, person.id),
+                env.DB.prepare("DELETE FROM affiliate_sessions WHERE person_id = ?").bind(person.id)
+            ]);
+        } else {
+            await env.DB.prepare("UPDATE affiliate_people SET display_name = ? WHERE id = ?").bind(name, person.id).run();
+        }
+        var inv = await affCreateInvite(env, person.id);
+        var first = passkeyFirstName(name);
+        var msgPt = affInviteMessage("pt", first, inv.invite_url);
+        var msgEn = affInviteMessage("en", first, inv.invite_url);
+        var digits = ph.e164.replace(/\D/g, "");
+        return jsonOk({
+            invite_url: inv.invite_url, expires_at: inv.expires_at, masked_phone: passkeyMaskPhone(ph.e164),
+            message_pt: msgPt, message_en: msgEn,
+            whatsapp_url: "https://wa.me/" + digits + "?text=" + encodeURIComponent(msgPt + "\n\n---\n\n" + msgEn)
+        });
+    } catch (e) {
+        if (affMissing(e)) { return affNotReady(); }
+        throw e;
+    }
+}
+async function handlePostAffiliateAccessOff(request, env, partnerId) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(partnerId)) { return affiliateBadInput(); }
+    try {
+        var person = await env.DB.prepare("SELECT id FROM affiliate_people WHERE partner_id = ?").bind(partnerId).first();
+        if (!person) { return affiliateNotFound(); }
+        var nowIso = passkeyNow().toISOString();
+        await env.DB.batch([
+            env.DB.prepare("UPDATE affiliate_people SET status = 'disabled' WHERE id = ?").bind(person.id),
+            env.DB.prepare("DELETE FROM affiliate_sessions WHERE person_id = ?").bind(person.id),
+            env.DB.prepare("UPDATE affiliate_invites SET replaced_at = ? WHERE person_id = ? AND used_at IS NULL AND replaced_at IS NULL").bind(nowIso, person.id)
+        ]);
+        return jsonOk({ off: true });
+    } catch (e) {
+        if (affMissing(e)) { return affNotReady(); }
+        throw e;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public invite steps. The token in the body is the key. Same caps, cooldowns,
+// failure limit and generic answers as the owner invite (passkey login build).
+// ---------------------------------------------------------------------------
+async function affLoadInvite(env, token) {
+    if (!passkeyTokenShapeOk(token)) { return null; }
+    var hash = await sha256Hex(token);
+    var row = await env.DB.prepare(
+        "SELECT i.id, i.person_id, i.token_hash, i.expires_at, i.used_at, i.replaced_at, i.code_verify_failures, i.last_send_at, " +
+        "i.stytch_method_id, i.register_until, i.created_at, p.partner_id, p.display_name, p.phone_e164, p.stytch_user_id, " +
+        "p.status AS person_status, ap.plan AS partner_plan FROM affiliate_invites i JOIN affiliate_people p ON p.id = i.person_id " +
+        "LEFT JOIN apex_partners ap ON ap.id = p.partner_id WHERE i.token_hash = ?"
+    ).bind(hash).first();
+    if (!row || !passkeyConstantEq(row.token_hash, hash)) { return null; }
+    return row;
+}
+function affInviteUsable(row) {
+    if (!row || row.used_at || row.replaced_at) { return false; }
+    if (!row.expires_at || row.expires_at <= passkeyNow().toISOString()) { return false; }
+    if (row.person_status === "disabled" || row.partner_plan !== "business_system") { return false; }
+    return (row.code_verify_failures || 0) < PASSKEY_VERIFY_FAILURES_MAX;
+}
+async function handleGetAffInviteInfo(request, env) {
+    var t = new URL(request.url).searchParams.get("t") || "";
+    var row = await affLoadInvite(env, t);
+    if (!affInviteUsable(row)) { return jsonErr("Not found", 404); }
+    var cooldown = 0;
+    if (row.last_send_at) {
+        var since = (passkeyNow().getTime() - Date.parse(row.last_send_at)) / 1000;
+        cooldown = Math.max(0, Math.ceil(PASSKEY_SEND_COOLDOWN_S - since));
+    }
+    return jsonOk({
+        name: passkeyFirstName(row.display_name), masked_phone: passkeyMaskPhone(row.phone_e164),
+        expires_at: row.expires_at, code_sent: !!row.stytch_method_id, resend_in: cooldown,
+        channel: passkeyChannelFor(row.phone_e164)
+    });
+}
+async function handlePostAffSendCode(request, env) {
+    var body = await affiliateReadBody(request) || {};
+    var row = await affLoadInvite(env, body.t);
+    if (!affInviteUsable(row)) { return passkeyFail("later"); }
+    if (!passkeyCountryAllowed(env, row.phone_e164) || !passkeyPhoneSendable(env, row.phone_e164)) { return passkeyFail("later"); }
+    var channel = passkeyChannelFor(row.phone_e164);
+    var now = passkeyNow().getTime();
+    var dayAgo = passkeyIso(now - 24 * 3600 * 1000);
+    var since = row.created_at && row.created_at > dayAgo ? row.created_at : dayAgo;
+    var mine = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE person_id = ? AND created_at >= ?").bind(row.person_id, since).first();
+    if (mine && mine.c >= PASSKEY_SENDS_PER_INVITE) { return passkeyFail("later"); }
+    if (row.last_send_at && (now - Date.parse(row.last_send_at)) < PASSKEY_SEND_COOLDOWN_S * 1000) { return passkeyFail("later"); }
+    // The app wide daily caps and the monthly SMS cap are shared with the owner
+    // logins: one budget for every code Apex sends.
+    var cap = channel === "whatsapp" ? passkeyWhatsappCap(env) : passkeySmsCap(env);
+    var all = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE created_at > ? AND channel = ?").bind(dayAgo, channel).first();
+    if (all && all.c >= cap) {
+        if (channel === "whatsapp") { await passkeyMaybeWhatsappAlert(env, all.c, cap); } else { await passkeyMaybeAlert(env, all.c, cap); }
+        return passkeyFail("later");
+    }
+    if (channel === "sms" && await sendCounterMonthlyBlocked(env, "passkey_sms", passkeySmsMonthlyCap(env))) { return passkeyFail("later"); }
+    var ip = request.headers.get("CF-Connecting-IP") || "";
+    if (ip) {
+        var byIp = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_code_sends WHERE ip = ? AND created_at > ?").bind(ip, dayAgo).first();
+        if (byIp && byIp.c >= PASSKEY_SENDS_PER_IP) { return passkeyFail("later"); }
+    }
+    await env.DB.prepare("INSERT INTO login_code_sends (id, created_at, person_id, ip, channel) VALUES (?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), passkeyIso(now), row.person_id, ip || null, channel).run();
+    await env.DB.prepare("UPDATE affiliate_invites SET last_send_at = ? WHERE id = ?").bind(passkeyIso(now), row.id).run();
+    if (channel === "sms") {
+        await passkeyMaybeAlert(env, ((all && all.c) || 0) + 1, cap);
+        var monthly = await sendCounterIncrement(env, "passkey_sms", sendCounterMonthKey());
+        await sendCounterMaybeAlert(env, "passkey_sms", sendCounterMonthKey(), monthly, passkeySmsMonthlyCap(env), "passkey login SMS");
+    } else {
+        await passkeyMaybeWhatsappAlert(env, ((all && all.c) || 0) + 1, cap);
+    }
+    var r = channel === "whatsapp"
+        ? await stytchCall(env, "/v1/otps/whatsapp/login_or_create", { phone_number: row.phone_e164, expiration_minutes: PASSKEY_CODE_MINUTES, locale: "pt-br" })
+        : await stytchCall(env, "/v1/otps/sms/login_or_create", { phone_number: row.phone_e164, expiration_minutes: PASSKEY_CODE_MINUTES, locale: passkeyCountryCode(row.phone_e164) === "55" ? "pt-br" : "en" });
+    if (!r.ok || !r.data.phone_id || !r.data.user_id) { return passkeyFail("later"); }
+    if (row.stytch_user_id && !passkeyConstantEq(row.stytch_user_id, String(r.data.user_id))) { return passkeyFail("later"); }
+    if (!row.stytch_user_id) {
+        await env.DB.prepare("UPDATE affiliate_people SET stytch_user_id = ? WHERE id = ?").bind(String(r.data.user_id), row.person_id).run();
+    }
+    await env.DB.prepare("UPDATE affiliate_invites SET stytch_method_id = ? WHERE id = ?").bind(String(r.data.phone_id), row.id).run();
+    return jsonOk({ sent: true, resend_in: PASSKEY_SEND_COOLDOWN_S, expires_in_minutes: PASSKEY_CODE_MINUTES });
+}
+async function handlePostAffVerifyCode(request, env) {
+    var body = await affiliateReadBody(request) || {};
+    var row = await affLoadInvite(env, body.t);
+    if (!affInviteUsable(row)) { return passkeyFail("link"); }
+    var code = String(body.code || "").replace(/\s/g, "");
+    if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
+    var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
+    if (!r.ok || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) {
+        if (r.status >= 500 || r.status === 0) { return passkeyFail("unavailable"); }
+        await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ?").bind(row.id).run();
+        if ((row.code_verify_failures || 0) + 1 >= PASSKEY_VERIFY_FAILURES_MAX) { return passkeyFail("link"); }
+        return passkeyFail("code");
+    }
+    var until = passkeyIso(passkeyNow().getTime() + PASSKEY_REGISTER_MINUTES * 60 * 1000);
+    await env.DB.prepare("UPDATE affiliate_invites SET register_until = ? WHERE id = ?").bind(until, row.id).run();
+    var label = passkeyFirstName(row.display_name) + " (Apex Partner)";
+    var s = await stytchCall(env, "/v1/webauthn/register/start", {
+        user_id: row.stytch_user_id, domain: PASSKEY_RP_ID, return_passkey_credential_options: true, use_base64_url_encoding: true,
+        override_name: label, override_display_name: label
+    });
+    var opts = s.ok ? passkeyParseOptions(s.data.public_key_credential_creation_options) : null;
+    if (!opts || !opts.challenge) { return passkeyFail("unavailable"); }
+    return jsonOk({ verified: true, options: opts, register_until: until });
+}
+async function affMintSession(env, personId, partnerId) {
+    await env.DB.prepare("DELETE FROM affiliate_sessions WHERE expires_at <= ?").bind(passkeyNow().toISOString()).run();
+    var token = AFF_TOKEN_PREFIX + passkeyNewToken();
+    var nowMs = passkeyNow().getTime();
+    await env.DB.prepare("INSERT INTO affiliate_sessions (token_hash, person_id, partner_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(await sha256Hex(token), personId, partnerId, passkeyIso(nowMs + AFF_SESSION_DAYS * 24 * 3600 * 1000), passkeyIso(nowMs)).run();
+    await env.DB.prepare("UPDATE affiliate_people SET last_login_at = ? WHERE id = ?").bind(passkeyIso(nowMs), personId).run();
+    return token;
+}
+async function handlePostAffRegister(request, env) {
+    var body = await affiliateReadBody(request) || {};
+    if (body.adult_confirmed !== true) { return passkeyFail("adult"); }
+    var row = await affLoadInvite(env, body.t);
+    if (!affInviteUsable(row)) { return passkeyFail("link"); }
+    if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) { return passkeyFail("code"); }
+    var cred = passkeyCredentialString(body.credential);
+    if (!cred) { return passkeyFail("register"); }
+    var active = await env.DB.prepare("SELECT COUNT(*) AS c FROM affiliate_passkeys WHERE person_id = ? AND revoked_at IS NULL").bind(row.person_id).first();
+    if (active && active.c >= PASSKEY_MAX_DEVICES) { return passkeyDeviceLimitMsg(); }
+    var r = await stytchCall(env, "/v1/webauthn/register", { user_id: row.stytch_user_id, public_key_credential: cred });
+    if (!r.ok || !r.data.webauthn_registration_id || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) { return passkeyFail("register"); }
+    var nowIso = passkeyNow().toISOString();
+    var ua = String(request.headers.get("User-Agent") || "").slice(0, 200);
+    await env.DB.batch([
+        env.DB.prepare("INSERT INTO affiliate_passkeys (id, person_id, webauthn_registration_id, created_at, label) VALUES (?, ?, ?, ?, ?)")
+            .bind(crypto.randomUUID(), row.person_id, String(r.data.webauthn_registration_id), nowIso, passkeyDeviceLabelOrDefault(ua, null)),
+        env.DB.prepare("UPDATE affiliate_invites SET used_at = ?, register_until = NULL WHERE id = ?").bind(nowIso, row.id),
+        env.DB.prepare("UPDATE affiliate_people SET status = 'active', accepted_at = COALESCE(accepted_at, ?) WHERE id = ?").bind(nowIso, row.person_id)
+    ]);
+    var token = await affMintSession(env, row.person_id, row.partner_id);
+    await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_passkey_registered", detail: {} });
+    return jsonOk({ token: token });
+}
+async function handlePostAffSigninStart(request, env) {
+    if (await passkeySigninRateLimited(env, request)) { return passkeyFail("busy"); }
+    var r = await stytchCall(env, "/v1/webauthn/authenticate/start", { domain: PASSKEY_RP_ID, return_passkey_credential_options: true, use_base64_url_encoding: true });
+    var opts = r.ok ? passkeyParseOptions(r.data.public_key_credential_request_options) : null;
+    if (!opts || !opts.challenge) { return passkeyFail("unavailable"); }
+    return jsonOk({ options: opts, rp_id: opts.rpId || PASSKEY_RP_ID });
+}
+async function handlePostAffSigninFinish(request, env) {
+    if (await passkeySigninRateLimited(env, request)) { return passkeyFail("busy"); }
+    var body = await affiliateReadBody(request) || {};
+    var cred = passkeyCredentialString(body.credential);
+    if (!cred) { return passkeyFail("signin"); }
+    var r = await stytchCall(env, "/v1/webauthn/authenticate", { public_key_credential: cred });
+    if (!r.ok || !r.data.user_id || !r.data.webauthn_registration_id) { return passkeyFail("signin"); }
+    // Only an AFFILIATE passkey counts here. An owner's passkey is in
+    // login_passkeys and is never found by this query.
+    var row = await env.DB.prepare(
+        "SELECT p.id AS person_id, p.partner_id, p.stytch_user_id, p.status, ap.plan FROM affiliate_passkeys k " +
+        "JOIN affiliate_people p ON p.id = k.person_id LEFT JOIN apex_partners ap ON ap.id = p.partner_id " +
+        "WHERE k.webauthn_registration_id = ? AND k.revoked_at IS NULL"
+    ).bind(String(r.data.webauthn_registration_id)).first();
+    if (!row || row.status !== "active" || row.plan !== "business_system" || !passkeyConstantEq(row.stytch_user_id, String(r.data.user_id))) {
+        return passkeyFail("signin");
+    }
+    var token = await affMintSession(env, row.person_id, row.partner_id);
+    await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_signin_passkey", detail: {} });
+    return jsonOk({ token: token });
+}
+
+// ---------------------------------------------------------------------------
+// The affiliate session. Only an "afp_" bearer token, looked up by its hash.
+// The partner id always comes from the database row, never from the request.
+// ---------------------------------------------------------------------------
+async function affSession(request, env) {
+    var m = /^Bearer\s+(\S+)$/.exec(String(request.headers.get("Authorization") || "").trim());
+    if (!m || m[1].indexOf(AFF_TOKEN_PREFIX) !== 0 || !passkeyTokenShapeOk(m[1].slice(AFF_TOKEN_PREFIX.length))) { return null; }
+    var hash = await sha256Hex(m[1]);
+    var row = await env.DB.prepare(
+        "SELECT s.token_hash, s.person_id, s.expires_at, p.partner_id, p.display_name, p.status, ap.name AS partner_name, ap.referral_slug, ap.plan " +
+        "FROM affiliate_sessions s JOIN affiliate_people p ON p.id = s.person_id AND p.partner_id = s.partner_id " +
+        "JOIN apex_partners ap ON ap.id = p.partner_id WHERE s.token_hash = ?"
+    ).bind(hash).first();
+    if (!row || !passkeyConstantEq(row.token_hash, hash)) { return null; }
+    if (!row.expires_at || row.expires_at <= passkeyNow().toISOString()) { return null; }
+    if (row.status !== "active" || row.plan !== "business_system" || !row.referral_slug) { return null; }
+    return row;
+}
+
+// The state of one referred person, as the partner area shows it.
+function affPersonState(c, offSet) {
+    if (c.status === "lead") { return c.archived ? "not_joined" : "waitlist"; }
+    if (c.status === "active" && !c.archived && !offSet[c.id]) { return "active"; }
+    return "not_active";
+}
+async function affPeople(env, partnerId) {
+    var rows = (await env.DB.prepare(
+        "SELECT id, name, status, COALESCE(archived, 0) AS archived, created_at FROM clients " +
+        "WHERE referred_by_partner_id = ? AND plan = 'business_system' ORDER BY created_at DESC LIMIT 2000"
+    ).bind(partnerId).all()).results || [];
+    var offSet = {};
+    if (rows.length) {
+        try {
+            var offRows = (await env.DB.prepare(
+                "SELECT o.client_id FROM client_access_off o JOIN clients c ON c.id = o.client_id WHERE c.referred_by_partner_id = ? AND c.plan = 'business_system'"
+            ).bind(partnerId).all()).results || [];
+            offRows.forEach(function(r) { offSet[r.client_id] = true; });
+        } catch (e) { if (!affMissing(e)) { throw e; } }
+    }
+    var tiles = { enrolled: 0, active: 0, waitlist: 0 };
+    var people = rows.map(function(c) {
+        var st = affPersonState(c, offSet);
+        if (c.status !== "lead") { tiles.enrolled++; }
+        if (st === "active") { tiles.active++; }
+        if (st === "waitlist") { tiles.waitlist++; }
+        // Name, state and the date only. Nothing else about the business leaves.
+        return { name: String(c.name || ""), state: st, since: c.created_at ? String(c.created_at).slice(0, 10) : null };
+    });
+    return { tiles: tiles, people: people };
+}
+async function handleGetAffMe(request, env, s) {
+    var data = await affPeople(env, s.partner_id);
+    var links = affLinks(s.referral_slug);
+    return jsonOk({
+        name: s.display_name || s.partner_name || "", first_name: passkeyFirstName(s.display_name || s.partner_name),
+        link: links.link, link_en: links.link_en,
+        share_pt: affShareText("pt", links.link), share_en: affShareText("en", links.link_en),
+        tiles: data.tiles, people: data.people,
+        wallet: { ready: await affWalletReady(env, s.partner_id) },
+        instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
+    });
+}
+
+// Promo materials: the same list the staff Promo materials page reads
+// (bs_promos and bs_promo_entries), read only, with short lived signed file links.
+async function handleGetAffPromos(request, env) {
+    var pr, en;
+    try {
+        pr = (await env.DB.prepare("SELECT id, slug, name_pt, name_en FROM bs_promos ORDER BY sort_order, created_at, slug").all()).results || [];
+        en = (await env.DB.prepare("SELECT promo_id, lang, video_url, poster_url, post_text FROM bs_promo_entries").all()).results || [];
+    } catch (e) {
+        if (affMissing(e)) { return jsonOk({ promos: [] }); }
+        throw e;
+    }
+    var by = {};
+    for (var i = 0; i < en.length; i++) {
+        var row = en[i];
+        var v = await bsPromoSign(env, request, row.video_url);
+        var one = { video_src: v, download_src: v && v.indexOf("?e=") !== -1 ? v + "&download=1" : v, poster_src: await bsPromoSign(env, request, row.poster_url), post_text: row.post_text || "" };
+        by[row.promo_id] = by[row.promo_id] || { pt: null, en: null };
+        if (row.lang === "pt" || row.lang === "en") { by[row.promo_id][row.lang] = one; }
+    }
+    return jsonOk({ promos: pr.map(function(p) { return { slug: p.slug, name_pt: p.name_pt, name_en: p.name_en, entries: by[p.id] || { pt: null, en: null } }; }) });
+}
+
+// Instagram: the newest posts of Apex's own account (knowledge note
+// apex-instagram-repost-feed-how-to-2026-12-07, step 1). Read with the
+// INSTAGRAM_ACCESS_TOKEN Worker secret (Instagram API with Instagram login,
+// Standard Access) and kept in the Cloudflare cache for an hour: no database
+// write. Not set: "not available yet". Token refresh is NOT built (open item).
+async function handleGetAffInstagram(request, env) {
+    if (!env.INSTAGRAM_ACCESS_TOKEN) { return jsonOk({ ready: false, posts: [] }); }
+    var cacheKey = new Request("https://apex-cache.invalid/affiliate-instagram-v1");
+    var cache = (typeof caches !== "undefined" && caches.default) ? caches.default : null;
+    if (cache) {
+        try { var hit = await cache.match(cacheKey); if (hit) { return jsonOk(await hit.json()); } } catch (e) { /* cache miss */ }
+    }
+    var tok = encodeURIComponent(env.INSTAGRAM_ACCESS_TOKEN);
+    var out = { ready: true, username: null, profile_url: null, posts: [] };
+    try {
+        var meRes = await fetch("https://graph.instagram.com/me?fields=username&access_token=" + tok);
+        var me = meRes.ok ? await meRes.json() : {};
+        if (me && typeof me.username === "string" && /^[A-Za-z0-9_.]{1,30}$/.test(me.username)) {
+            out.username = me.username; out.profile_url = "https://www.instagram.com/" + me.username + "/";
+        }
+        var mRes = await fetch("https://graph.instagram.com/me/media?fields=id,caption,media_type,permalink,thumbnail_url,media_url,timestamp&limit=12&access_token=" + tok);
+        if (!mRes.ok) { console.log("affiliate instagram: " + mRes.status); return jsonOk({ ready: false, posts: [] }); }
+        var data = await mRes.json();
+        (data && Array.isArray(data.data) ? data.data : []).forEach(function(p) {
+            var permalink = typeof p.permalink === "string" && /^https:\/\/www\.instagram\.com\//.test(p.permalink) ? p.permalink : null;
+            if (!permalink) { return; }
+            var pic = p.media_type === "VIDEO" ? p.thumbnail_url : (p.media_url || p.thumbnail_url);
+            out.posts.push({
+                id: String(p.id || ""), permalink: permalink, media_type: String(p.media_type || ""),
+                image: typeof pic === "string" && /^https:\/\//.test(pic) ? pic : null,
+                caption: typeof p.caption === "string" ? p.caption.slice(0, 2200) : "",
+                date: typeof p.timestamp === "string" ? p.timestamp.slice(0, 10) : null
+            });
+        });
+    } catch (e) {
+        console.log("affiliate instagram failed");
+        return jsonOk({ ready: false, posts: [] });
+    }
+    if (cache) {
+        try { await cache.put(cacheKey, new Response(JSON.stringify(out), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600" } })); } catch (e2) { /* best effort */ }
+    }
+    return jsonOk(out);
+}
+
+// ---------------------------------------------------------------------------
+// Apple Wallet card (approved design, knowledge/apex-wallet-pass-affiliate-card-plan-2026-12-06).
+// Signing material comes ONLY from Worker secrets (never files in the repo):
+//   WALLET_PASS_CERT  the Pass Type ID certificate (PEM)
+//   WALLET_PASS_KEY   its private key (PEM, PKCS#8 or PKCS#1 RSA)
+//   WALLET_WWDR_CERT  Apple's WWDR intermediate certificate (PEM)
+// Pictures come from the R2 bucket: wallet/icon.png, wallet/icon@2x.png,
+// wallet/icon@3x.png and the card face with the person's name,
+// wallet/bg/<partner id>.png, @2x.png, @3x.png (made by
+// scripts/wallet-card-assets.py). Until all of it is there the button says
+// "Not available yet".
+// ---------------------------------------------------------------------------
+function affWalletConfigured(env) {
+    return !!(env && env.WALLET_PASS_CERT && env.WALLET_PASS_KEY && env.WALLET_WWDR_CERT);
+}
+async function affWalletReady(env, partnerId) {
+    if (!affWalletConfigured(env) || !env.ASSETS || typeof env.ASSETS.head !== "function") { return false; }
+    try {
+        var a = await env.ASSETS.head("wallet/icon.png");
+        var b = await env.ASSETS.head("wallet/bg/" + partnerId + "@3x.png");
+        return !!(a && b);
+    } catch (e) { return false; }
+}
+async function affHmacHex(keyText, msg) {
+    var key = await crypto.subtle.importKey("raw", new TextEncoder().encode(await sha256Hex("affiliate-wallet-link:" + keyText)),
+        { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    var sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(msg)));
+    var out = "";
+    for (var i = 0; i < sig.length; i++) { out += sig[i].toString(16).padStart(2, "0"); }
+    return out;
+}
+async function handlePostAffWalletLink(request, env, s) {
+    if (!(await affWalletReady(env, s.partner_id))) { return affNotReady(); }
+    var exp = Math.floor(passkeyNow().getTime() / 1000) + AFF_WALLET_LINK_SECONDS;
+    var msg = s.person_id + "." + exp;
+    var k = msg + "." + await affHmacHex(env.WALLET_PASS_KEY, msg);
+    return jsonOk({ url: new URL(request.url).origin + "/api/affiliate-portal/wallet-pass?k=" + encodeURIComponent(k) });
+}
+// GET /api/affiliate-portal/wallet-pass?k= -- the signed short link is the key
+// (Safari opens a .pkpass by address, it cannot send a sign in header).
+async function handleGetAffWalletPass(request, env) {
+    if (!affWalletConfigured(env)) { return jsonErr("Not found", 404); }
+    var k = new URL(request.url).searchParams.get("k") || "";
+    var m = /^([A-Za-z0-9-]{1,80})\.(\d{1,12})\.([a-f0-9]{64})$/.exec(k);
+    if (!m) { return jsonErr("Not found", 404); }
+    var exp = parseInt(m[2], 10), nowS = Math.floor(passkeyNow().getTime() / 1000);
+    if (exp < nowS || exp > nowS + AFF_WALLET_LINK_SECONDS + 60) { return jsonErr("Not found", 404); }
+    var want = await affHmacHex(env.WALLET_PASS_KEY, m[1] + "." + m[2]);
+    if (!passkeyConstantEq(want, m[3])) { return jsonErr("Not found", 404); }
+    var row = await env.DB.prepare(
+        "SELECT p.id, p.partner_id, p.display_name, p.status, ap.name AS partner_name, ap.referral_slug, ap.plan FROM affiliate_people p " +
+        "JOIN apex_partners ap ON ap.id = p.partner_id WHERE p.id = ?"
+    ).bind(m[1]).first();
+    if (!row || row.status !== "active" || row.plan !== "business_system" || !row.referral_slug) { return jsonErr("Not found", 404); }
+    var files = await affWalletFiles(env, row);
+    if (!files) { return jsonErr("Not found", 404); }
+    var bytes = await walletBuildPkpass(files, env.WALLET_PASS_CERT, env.WALLET_PASS_KEY, env.WALLET_WWDR_CERT);
+    return new Response(bytes, { status: 200, headers: Object.assign({}, CORS_HEADERS, {
+        "Content-Type": "application/vnd.apple.pkpass",
+        "Content-Disposition": 'attachment; filename="apex-card.pkpass"',
+        "Cache-Control": "private, no-store"
+    }) });
+}
+function affPassJson(row) {
+    var links = affLinks(row.referral_slug);
+    var name = String(row.display_name || row.partner_name || "").slice(0, 60);
+    var wa = "https://wa.me/?text=" + encodeURIComponent(affShareText("pt", links.link));
+    var back = [
+        { key: "wa", label: "Share on WhatsApp", value: wa, attributedValue: "<a href='" + wa + "'>Send my link on WhatsApp</a>" },
+        { key: "en", label: "Join page (English)", value: links.link_en, attributedValue: "<a href='" + links.link_en + "'>Open</a>" },
+        { key: "pt", label: "Página em português", value: links.link, attributedValue: "<a href='" + links.link + "'>Abrir</a>" },
+        { key: "about", label: "Apex", value: "Business Systems" }
+    ];
+    return {
+        formatVersion: 1, passTypeIdentifier: AFF_PASS_TYPE_ID, teamIdentifier: AFF_TEAM_ID,
+        serialNumber: "apex-aff-" + row.partner_id, organizationName: "Apex", description: "Apex card",
+        backgroundColor: "rgb(10,10,12)", foregroundColor: "rgb(255,255,255)", labelColor: "rgb(10,10,12)",
+        sharingProhibited: false,
+        barcodes: [{ format: "PKBarcodeFormatQR", message: links.link, messageEncoding: "iso-8859-1" }],
+        storeCard: { backFields: back, secondaryFields: [{ key: "name", value: name }], auxiliaryFields: [{ key: "web", label: "WEBSITE", value: "apex.resonateai.online" }] },
+        posterGeneric: { backFields: back }
+    };
+}
+async function affWalletFiles(env, row) {
+    var want = [
+        ["icon.png", "wallet/icon.png", true], ["icon@2x.png", "wallet/icon@2x.png", false], ["icon@3x.png", "wallet/icon@3x.png", false],
+        ["background.png", "wallet/bg/" + row.partner_id + ".png", false], ["background@2x.png", "wallet/bg/" + row.partner_id + "@2x.png", false],
+        ["background@3x.png", "wallet/bg/" + row.partner_id + "@3x.png", true]
+    ];
+    var files = [["pass.json", new TextEncoder().encode(JSON.stringify(affPassJson(row)))]];
+    for (var i = 0; i < want.length; i++) {
+        var obj = await env.ASSETS.get(want[i][1]);
+        if (!obj) { if (want[i][2]) { return null; } continue; }
+        files.push([want[i][0], new Uint8Array(await obj.arrayBuffer())]);
+    }
+    return files;
+}
+
+// ---- .pkpass building: manifest, PKCS#7 detached signature, zip ----------
+function walletConcat(parts) {
+    var n = 0; parts.forEach(function(p) { n += p.length; });
+    var out = new Uint8Array(n), o = 0;
+    parts.forEach(function(p) { out.set(p, o); o += p.length; });
+    return out;
+}
+function derLen(n) {
+    if (n < 128) { return new Uint8Array([n]); }
+    var b = []; while (n > 0) { b.unshift(n & 255); n = Math.floor(n / 256); }
+    return new Uint8Array([128 | b.length].concat(b));
+}
+function derTlv(tag, body) { return walletConcat([new Uint8Array([tag]), derLen(body.length), body]); }
+function derSeq(parts) { return derTlv(0x30, walletConcat(parts)); }
+function derSetSorted(parts) {
+    var sorted = parts.slice().sort(function(a, b) {
+        for (var i = 0; i < Math.min(a.length, b.length); i++) { if (a[i] !== b[i]) { return a[i] - b[i]; } }
+        return a.length - b.length;
+    });
+    return derTlv(0x31, walletConcat(sorted));
+}
+function derOid(text) {
+    var p = text.split(".").map(Number), out = [40 * p[0] + p[1]];
+    for (var i = 2; i < p.length; i++) {
+        var v = p[i], b = [v & 127]; v = Math.floor(v / 128);
+        while (v > 0) { b.unshift(128 | (v & 127)); v = Math.floor(v / 128); }
+        out = out.concat(b);
+    }
+    return derTlv(0x06, new Uint8Array(out));
+}
+var DER_NULL = new Uint8Array([0x05, 0x00]);
+function derInt(n) { return derTlv(0x02, new Uint8Array([n])); }
+function derUtcTime(d) {
+    function two(x) { return String(x).padStart(2, "0"); }
+    var s = two(d.getUTCFullYear() % 100) + two(d.getUTCMonth() + 1) + two(d.getUTCDate()) + two(d.getUTCHours()) + two(d.getUTCMinutes()) + two(d.getUTCSeconds()) + "Z";
+    return derTlv(0x17, new TextEncoder().encode(s));
+}
+// One DER element at off: { tag, start (of the body), end, raw (whole element) }.
+function derRead(buf, off) {
+    var tag = buf[off], len = buf[off + 1], p = off + 2;
+    if (len & 128) {
+        var nb = len & 127; len = 0;
+        for (var i = 0; i < nb; i++) { len = len * 256 + buf[p + i]; }
+        p += nb;
+    }
+    return { tag: tag, start: p, end: p + len, raw: buf.subarray(off, p + len) };
+}
+function walletPemDer(pem) {
+    var m = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/.exec(String(pem || ""));
+    if (!m) { throw new Error("wallet: not a PEM"); }
+    var bin = atob(m[2].replace(/\s+/g, "")), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+    return { label: m[1], der: out };
+}
+// The signer's issuer name and serial number, as the certificate holds them.
+function walletIssuerSerial(certDer) {
+    var cert = derRead(certDer, 0), tbs = derRead(certDer, cert.start), p = tbs.start;
+    var first = derRead(certDer, p);
+    if (first.tag === 0xa0) { p = first.end; }
+    var serial = derRead(certDer, p); p = serial.end;
+    var alg = derRead(certDer, p); p = alg.end;
+    var issuer = derRead(certDer, p);
+    return { serial: serial.raw, issuer: issuer.raw };
+}
+async function walletImportKey(pem) {
+    var k = walletPemDer(pem), pkcs8 = k.der;
+    if (k.label === "RSA PRIVATE KEY") {
+        pkcs8 = derSeq([derInt(0), derSeq([derOid("1.2.840.113549.1.1.1"), DER_NULL]), derTlv(0x04, k.der)]);
+    } else if (k.label !== "PRIVATE KEY") { throw new Error("wallet: unsupported key"); }
+    return crypto.subtle.importKey("pkcs8", pkcs8, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+}
+// CMS SignedData, detached, SHA-256 with RSA, signed attributes contentType,
+// signingTime and messageDigest; the signer and WWDR certificates included.
+async function walletSign(content, certPem, keyPem, wwdrPem, when) {
+    var cert = walletPemDer(certPem).der, wwdr = walletPemDer(wwdrPem).der;
+    var is = walletIssuerSerial(cert);
+    var sha256 = derSeq([derOid("2.16.840.1.101.3.4.2.1"), DER_NULL]);
+    var digest = new Uint8Array(await crypto.subtle.digest("SHA-256", content));
+    var attrs = [
+        derSeq([derOid("1.2.840.113549.1.9.3"), derSetSorted([derOid("1.2.840.113549.1.7.1")])]),
+        derSeq([derOid("1.2.840.113549.1.9.5"), derSetSorted([derUtcTime(when || new Date())])]),
+        derSeq([derOid("1.2.840.113549.1.9.4"), derSetSorted([derTlv(0x04, digest)])])
+    ];
+    var signedSet = derSetSorted(attrs);
+    var key = await walletImportKey(keyPem);
+    var sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, signedSet));
+    var signedAttrs0 = walletConcat([new Uint8Array([0xa0]), signedSet.subarray(1)]);
+    var signerInfo = derSeq([derInt(1), derSeq([is.issuer, is.serial]), sha256, signedAttrs0,
+        derSeq([derOid("1.2.840.113549.1.1.1"), DER_NULL]), derTlv(0x04, sig)]);
+    var signedData = derSeq([derInt(1), derSetSorted([sha256]), derSeq([derOid("1.2.840.113549.1.7.1")]),
+        derTlv(0xa0, walletConcat([cert, wwdr])), derSetSorted([signerInfo])]);
+    return derSeq([derOid("1.2.840.113549.1.7.2"), derTlv(0xa0, signedData)]);
+}
+var WALLET_CRC_TABLE = null;
+function walletCrc32(b) {
+    if (!WALLET_CRC_TABLE) {
+        WALLET_CRC_TABLE = new Uint32Array(256);
+        for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) { c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; } WALLET_CRC_TABLE[n] = c >>> 0; }
+    }
+    var crc = 0xffffffff;
+    for (var i = 0; i < b.length; i++) { crc = WALLET_CRC_TABLE[(crc ^ b[i]) & 255] ^ (crc >>> 8); }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+// A zip with every file stored (no compression), which Wallet accepts.
+function walletZip(files) {
+    var local = [], central = [], offset = 0;
+    function u16(v) { return new Uint8Array([v & 255, (v >>> 8) & 255]); }
+    function u32(v) { return new Uint8Array([v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]); }
+    files.forEach(function(f) {
+        var name = new TextEncoder().encode(f[0]), data = f[1], crc = walletCrc32(data);
+        var head = walletConcat([u32(0x04034b50), u16(20), u16(0), u16(0), u16(0), u16(0x21), u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0), name]);
+        local.push(head, data);
+        central.push(walletConcat([u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0x21), u32(crc), u32(data.length), u32(data.length),
+            u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset), name]));
+        offset += head.length + data.length;
+    });
+    var cd = walletConcat(central);
+    var end = walletConcat([u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length), u32(cd.length), u32(offset), u16(0)]);
+    return walletConcat(local.concat([cd, end]));
+}
+async function walletSha1Hex(b) {
+    var h = new Uint8Array(await crypto.subtle.digest("SHA-1", b)), out = "";
+    for (var i = 0; i < h.length; i++) { out += h[i].toString(16).padStart(2, "0"); }
+    return out;
+}
+async function walletBuildPkpass(files, certPem, keyPem, wwdrPem, when) {
+    var manifest = {};
+    for (var i = 0; i < files.length; i++) { manifest[files[i][0]] = await walletSha1Hex(files[i][1]); }
+    var manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
+    var signature = await walletSign(manifestBytes, certPem, keyPem, wwdrPem, when);
+    return walletZip(files.concat([["manifest.json", manifestBytes], ["signature", signature]]));
+}
+
+// ---------------------------------------------------------------------------
+// The router for /api/affiliate-portal/*. Ahead of every other gate.
+// ---------------------------------------------------------------------------
+async function affiliatePortalRoute(request, env, path, method) {
+    if (!passkeyEnabled(env)) { return jsonErr("Not found", 404); }
+    var sub = path.slice("/api/affiliate-portal/".length);
+    try {
+        if (sub === "invite-info" && method === "GET") { return await handleGetAffInviteInfo(request, env); }
+        if (sub === "send-code" && method === "POST") { return await handlePostAffSendCode(request, env); }
+        if (sub === "verify-code" && method === "POST") { return await handlePostAffVerifyCode(request, env); }
+        if (sub === "register" && method === "POST") { return await handlePostAffRegister(request, env); }
+        if (sub === "signin-start" && method === "POST") { return await handlePostAffSigninStart(request, env); }
+        if (sub === "signin-finish" && method === "POST") { return await handlePostAffSigninFinish(request, env); }
+        if (sub === "wallet-pass" && method === "GET") { return await handleGetAffWalletPass(request, env); }
+        var known = ["me", "logout", "promos", "instagram", "wallet-link"];
+        if (known.indexOf(sub) === -1) { return jsonErr("Not found", 404); }
+        var s = await affSession(request, env);
+        if (!s) { return affUnauthorized(); }
+        if (sub === "me" && method === "GET") { return await handleGetAffMe(request, env, s); }
+        if (sub === "logout" && method === "POST") {
+            await env.DB.prepare("DELETE FROM affiliate_sessions WHERE token_hash = ?").bind(s.token_hash).run();
+            return jsonOk({ signed_out: true });
+        }
+        if (sub === "promos" && method === "GET") { return await handleGetAffPromos(request, env); }
+        if (sub === "instagram" && method === "GET") { return await handleGetAffInstagram(request, env); }
+        if (sub === "wallet-link" && method === "POST") { return await handlePostAffWalletLink(request, env, s); }
+        return jsonErr("Not found", 404);
+    } catch (e) {
+        if (affMissing(e)) { return affNotReady(); }
+        console.log("affiliate portal error: " + (e && e.message));
+        return jsonErr2("Algo deu errado. Tente novamente.", "Something went wrong. Try again.", 500);
+    }
 }
 
 async function billingSignupUnfinished(env, subId, sync, lm) {
@@ -70319,6 +71108,10 @@ async function handleFetchRoutes(request, env, ctx) {
         // PASSKEY_LOGIN_ENABLED is "1". Ahead of the client gate so the dark
         // answer is the same plain 404 for every caller; the management
         // routes run the client gate themselves inside passkeyRoute.
+        // Affiliate partner area (2026-12-07): its own sign in and its own
+        // session, ahead of every client gate. Dark while the passkey login is off.
+        if (path.indexOf("/api/affiliate-portal/") === 0) { return affiliatePortalRoute(request, env, path, method); }
+
         var passkeyResponse = await passkeyRoute(request, env, path, method);
         if (passkeyResponse) { return passkeyResponse; }
 

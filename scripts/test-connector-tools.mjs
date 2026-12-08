@@ -30,14 +30,24 @@ const codeOf = (r) => r.json && r.json.result && r.json.result.isError === true 
 // ---- tools/list: the six, in order, whatever the switches
 const off = await world();
 const listOff = await off.rpc("tools/list", undefined, tok);
-ok(listOff.status === 200 && JSON.stringify(listOff.json.result.tools.map((t) => t.name)) === JSON.stringify(NAMES), "tools/list is exactly the six names in order with every switch off", listOff.text.slice(0, 200));
+// Actions build changed this rule: after the six read tools come the actions and the read of the estimate drafts.
+const ACTION_NAMES = ["create_lead", "update_lead", "add_lead_note", "log_lead_follow_up", "create_calendar_entry", "add_project_note", "save_estimate_draft", "get_estimate_drafts", "place_estimate_draft", "create_draft_invoices"];
+ok(listOff.status === 200 && JSON.stringify(listOff.json.result.tools.map((t) => t.name)) === JSON.stringify(NAMES.concat(ACTION_NAMES)), "tools/list is exactly the six read names, then the actions, in order with every switch off", listOff.text.slice(0, 200));
 const on = await world(ALL_ON);
 const listOn = await on.rpc("tools/list", undefined, tok);
 ok(listOn.status === 200 && JSON.stringify(listOn.json.result.tools) === JSON.stringify(listOff.json.result.tools), "tools/list is the same six definitions with every switch on");
 ok(off.d.statements.length === 3 && on.d.statements.length === 3 && off.d.writes().length === 0 && on.d.writes().length === 0, "tools/list runs the three statements of the full check (run 2) and no other statement", off.d.statements);
-const tools = listOff.json.result.tools;
+const allTools = listOff.json.result.tools;
+// The six read tools: byte for byte the definitions of run 3 (their pinned hash is unchanged).
+const tools = allTools.slice(0, 6);
 const HASH = createHash("sha256").update(JSON.stringify(tools)).digest("hex");
-ok(HASH === "e78790766b875ca8f40c524f0e4d3759b92086e7e66de4d4944afe2e566a84ab", "the SHA-256 of the full tool objects (names, titles, descriptions, schemas, annotations) is the pinned one", HASH);
+ok(HASH === "e78790766b875ca8f40c524f0e4d3759b92086e7e66de4d4944afe2e566a84ab", "the SHA-256 of the six read tool objects (names, titles, descriptions, schemas, annotations) is the pinned one of run 3", HASH);
+const HASH_ALL = createHash("sha256").update(JSON.stringify(allTools)).digest("hex");
+ok(HASH_ALL === "6f1697055a29857df40b7fbe107c743b143afabeee37980bb395869291f46165", "the SHA-256 of the whole list with the actions is the pinned one of the actions build", HASH_ALL);
+const actionTools = allTools.slice(6);
+ok(actionTools.every((t) => t.name === "get_estimate_drafts" ? (t.annotations.readOnlyHint === true && Object.keys(t.annotations).length === 2) : JSON.stringify(t.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false })),
+  "every action declares readOnlyHint false, destructiveHint false, idempotentHint false, openWorldHint false; the drafts read is read only");
+ok(actionTools.every((t) => t.inputSchema.type === "object" && t.inputSchema.additionalProperties === false), "each action's input schema sets additionalProperties false");
 ok(tools.every((t) => JSON.stringify(Object.keys(t)) === JSON.stringify(["name", "title", "description", "inputSchema", "annotations"])), "each tool carries name, title, description, inputSchema and annotations and nothing else");
 ok(tools.every((t) => t.annotations.readOnlyHint === true && t.annotations.destructiveHint === false && Object.keys(t.annotations).length === 2), "each tool declares readOnlyHint true and destructiveHint false");
 ok(tools.every((t) => t.inputSchema.type === "object" && t.inputSchema.additionalProperties === false), "each input schema sets additionalProperties false");
@@ -49,12 +59,12 @@ ok(JSON.stringify(tools.map((t) => Object.keys(t.inputSchema.properties).join("+
 {
   const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
   const r = await off.send({ body: { jsonrpc: "2.0", id: 9, method: "tools/list", params: { _meta: META } }, token: tok, headers: { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" } });
-  ok(r.status === 200 && r.json && r.json.result && JSON.stringify(r.json.result.tools) === JSON.stringify(tools), "tools/list answers the same six definitions for protocol 2026-07-28", r.text.slice(0, 200));
+  ok(r.status === 200 && r.json && r.json.result && JSON.stringify(r.json.result.tools) === JSON.stringify(allTools), "tools/list answers the same definitions for protocol 2026-07-28", r.text.slice(0, 200));
 }
 
 // ---- the registry itself
 const R = mod.MCP_TOOLS;
-ok(JSON.stringify(R.list) === JSON.stringify(tools), "the registry list is what tools/list returns");
+ok(JSON.stringify(R.list) === JSON.stringify(allTools), "the registry list is what tools/list returns");
 ok(NAMES.every((n) => R.areaOf(n) === AREAS[n]), "each tool declares its area: leads, leads, calendar, projects, estimates, prices", NAMES.map((n) => R.areaOf(n)));
 ok(NAMES.every((n) => R.areaOf(n) !== "finances"), "no tool has finances as its area");
 ok(Object.isFrozen(R.list) && R.list.every((t) => Object.isFrozen(t) && Object.isFrozen(t.inputSchema) && Object.isFrozen(t.inputSchema.properties) && Object.isFrozen(t.annotations)), "the definitions are frozen: nothing changes them at run time");
@@ -192,7 +202,9 @@ ok(NAMES.concat(Object.keys(AREAS)).every((n) => !/write|create|update|delete|se
   const pair = mod.wrapUntrusted("f", "x".repeat(1999) + "😀");
   ok(pair.text.length === 1999 && pair.cut === true, "a cut never leaves half of a character pair");
   const callers = stripComments(connectorBlock()) + ["index.mjs", "tools.mjs", "data.mjs", "credential.mjs"].map((f) => stripComments(mcpFile(f))).join("\n");
-  ok(!/wrapUntrusted\(/.test(callers), "run 1 calls wrapUntrusted only from tests: no record text is returned at all");
+  // Run 3 returned record text only through shape.mjs. Actions build changed this rule: the scope of a tool
+  // call also wraps the app's refusal reason and the text of an estimate draft, in ONE call of wrapUntrusted.
+  ok((callers.match(/wrapUntrusted\(/g) || []).length === 1 && /mod\.wrapUntrusted\("reason", /.test(callers), "outside shape.mjs, wrapUntrusted is called in one place only: the refusal reason of an action (scope.wrap passes the same function)");
 }
 
 T.done();

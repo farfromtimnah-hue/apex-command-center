@@ -30,13 +30,15 @@ const L = makeWorld().W.MCP_LIMITS;
     accountRowsReadBudget: 0, accountRowsWrittenBudget: 0, accountAlertNumerator: 2, accountAlertDenominator: 3, unavailableAlertSeconds: 3600,
     logHoldDays: 30, purgeRowsPerRun: 50, purgeBusinessesPerRun: 10, purgeCron: "40 7 * * *",
     toolPageDefault: 25, toolPageMost: 50, estimatesPageMost: 15, notesMost: 50, contactsMost: 50, calendarDaysMost: 62, answerBytesMost: 102400,
-    refusedMemoryMs: 600000, bodyBytes: 65536, accessSeconds: 600, refreshSeconds: 2592000, codeSeconds: 90, ticketSeconds: 600, requestSeconds: 600, justRotatedSeconds: 60, freshSignInSeconds: 900, tokenBodyBytes: 8192
+    refusedMemoryMs: 600000, bodyBytes: 65536, accessSeconds: 600, refreshSeconds: 2592000, codeSeconds: 90, ticketSeconds: 600, requestSeconds: 600, justRotatedSeconds: 60, freshSignInSeconds: 900, tokenBodyBytes: 8192,
+    // Actions build changed this rule: what one draft or change action's app handler may run, read and write.
+    actionStatementsMost: 80, actionRowsReadMost: 3000, actionRowsWrittenMost: 400
   };
   const wrong = Object.keys(want).filter((k) => L[k] !== want[k]);
   ok(wrong.length === 0, "MCP_LIMITS holds every number of G2, and the Run 2 keys unchanged", wrong.map((k) => k + "=" + L[k]));
   ok(L.callsPerBusinessPerDay === undefined, "callsPerBusinessPerDay is gone");
-  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, toolCall: 8, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 }), "the statement limits per route are the ones of G2", L.statements);
-  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }),
+  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, toolCall: 8, toolAction: 100, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 }), "the statement limits per route are the ones of G2", L.statements);
+  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], toolCall: [160, 2], toolAction: [3300, 420], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }),
     "the row caps (read, written) are the ones of G2", L.rowCaps);
   ok(L.callsBasePerBusinessPerDay + L.callsPerExtraActivePerson * (L.activePeopleMost - 1) === L.callsCeilingPerBusinessPerDay, "activePeopleMost agrees with the base, the step and the ceiling: 250 + 50 x 15 = 1000");
   ok(Object.keys(L).length === Object.keys(want).length + 2, "MCP_LIMITS holds nothing else", Object.keys(L).filter((k) => want[k] === undefined && k !== "statements" && k !== "rowCaps"));

@@ -562,8 +562,11 @@ var MCP_LIMITS = {
     justRotatedSeconds: 60,
     freshSignInSeconds: 900,
     tokenBodyBytes: 8192,
-    statements: { mcp: 3, toolCall: 8, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 },
-    rowCaps: { mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }
+    actionStatementsMost: 80,
+    actionRowsReadMost: 3000,
+    actionRowsWrittenMost: 400,
+    statements: { mcp: 3, toolCall: 8, toolAction: 100, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 },
+    rowCaps: { mcp: [45, 0], toolCall: [160, 2], toolAction: [3300, 420], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }
 };
 // callsPerDay: calls per UTC day across every business. It is ONLY an emergency breaker for the whole connector, never a share between businesses. A setting, not a measurement.
 // callsBasePerBusinessPerDay: calls a business with one active person may make per UTC day.
@@ -597,6 +600,7 @@ var MCP_LIMITS = {
 // justRotatedSeconds: how long the refresh token just replaced answers 429 and changes nothing.
 // freshSignInSeconds: how recent the owner's sign in must be to approve.
 // tokenBodyBytes: the largest /oauth/token body (8 KB).
+// actionStatementsMost, actionRowsReadMost and actionRowsWrittenMost (actions build): what the app's own handler behind ONE draft or change action may run, read and write. Settings, not measurements: the largest is placing an estimate, which reads the whole price list of the business (the app's own read). UNPROVEN in workerd.
 // statements: statements one request may run, per route (a batch counts each one; revokeExtra is the one more a revoke may run on /mcp and refresh).
 // rowCaps: rows one request may read and write, per step, index rows included. The local workerd proof fails the build over them. The first number is also the READ CAP at run time: a request that has read more does not run its next statement (Disconnect, a save that only turns areas off and the revoke hooks have no cap at run time).
 
@@ -618,8 +622,33 @@ var MCP_TOOL_HANDLERS = {
     list_calendar: mcpToolCalendar,
     get_project_status: mcpToolProjects,
     list_estimates: mcpToolEstimates,
-    list_price_list: mcpToolPrices
+    list_price_list: mcpToolPrices,
+    // ACTIONS BUILD: draft and change actions. Each calls the app's OWN handler
+    // (same validation, same history, same rules as the owner's screen) as the
+    // assistant's identity, through mcpActionCall. None sends, charges, signs
+    // or deletes.
+    create_lead: mcpActCreateLead,
+    update_lead: mcpActUpdateLead,
+    add_lead_note: mcpActLeadNote,
+    log_lead_follow_up: mcpActFollowUp,
+    create_calendar_entry: mcpActCalendar,
+    add_project_note: mcpActProjectNote,
+    save_estimate_draft: mcpActSaveEstimateDraft,
+    get_estimate_drafts: mcpToolEstimateDrafts,
+    place_estimate_draft: mcpActPlaceEstimateDraft,
+    create_draft_invoices: mcpActDraftInvoices
 };
+// Read tools that also read through the app's own helpers (the owner's
+// document setup): they get the limits of an action.
+var MCP_APP_READ_TOOLS = ["get_estimate_drafts"];
+// THE ASSISTANT'S NAME in every actor, author and history column an action
+// writes (created_by, updated_by, logged_by, the lead's history). It is how
+// the owner sees in Apex that a change was made by the AI.
+var MCP_AI_ACTOR = "Claude (AI)";
+// Bindings an action's copy of env never carries: everything that can send,
+// charge, call another service or sign in. The handlers an action calls make
+// no outbound call; this is the second wall.
+var MCP_ACTION_ENV_CUT = /TWILIO|TELEGRAM|RESEND|SENDGRID|POSTMARK|MAIL|SMTP|APNS|FCM|PUSH|STRIPE|PLAID|WEBHOOK|ZOHO|META|FACEBOOK|THUMBTACK|ABC|SRS|QXO|GOOGLE|STYTCH|SLACK|OPENAI|ANTHROPIC|CLAUDE|VAULT|FIREBASE|REMINDER|BILLING|APPLE|TOKEN|SECRET|KEY/i;
 // The app the log row of a tool call names.
 var MCP_LOG_CLIENT = "claude.ai";
 // The largest row number a cursor holds (48 bits): the position before the first page.
@@ -638,8 +667,8 @@ var MCP_FINANCE_KEYS = ["valor", "contract_price_cents", "final_total_cents", "s
 // today: the Eastern date. shape: the shaping functions. cursorRead and
 // cursorMake: the cursors, with the current key and the business bound.
 // fail(code): the fixed error of this call. The app helpers are passed in.
-function mcpToolScope(mod, data, settings, credential, switches) {
-    var state = { code: null };
+function mcpToolScope(mod, data, settings, credential, switches, env) {
+    var state = { code: null, recordIds: [], reason: null };
     var scope = {
         read: data.tools, switches: switches, finances: switches.finances === true, today: gmEasternToday(), shape: mod, limits: MCP_LIMITS,
         budget: { left: MCP_LIMITS.answerBytesMost - MCP_ANSWER_RESERVE },
@@ -658,7 +687,17 @@ function mcpToolScope(mod, data, settings, credential, switches) {
                 return null;
             }
         },
-        fail: function(code) { state.code = code; return { error: code }; }
+        fail: function(code) { state.code = code; return { error: code }; },
+        // ACTIONS: the connector's own drafts table and small checks, and the
+        // one way to the app: call(handler, path, body, args...) runs one app
+        // handler as the assistant (see mcpActionCall).
+        drafts: data.drafts, checks: data.checks, businessId: credential.businessId, wrap: mod.wrapUntrusted,
+        record: function(id) { if (typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) && state.recordIds.length < 5) { state.recordIds.push(id); } },
+        reject: function(reason, extra) {
+            state.code = "rejected";
+            return Object.assign({ error: "rejected", reason: mod.wrapUntrusted("reason", String(reason || "").slice(0, 300)) }, extra || {});
+        },
+        call: function(handler, path, body, args) { return mcpActionCall(env, data, credential.businessId, handler, path, body, args); }
     };
     var handlers = {};
     Object.keys(MCP_TOOL_HANDLERS).forEach(function(name) {
@@ -844,6 +883,311 @@ async function mcpToolPrices(args, scope) {
     return mcpToolDone(scope, await mcpToolPage(scope, tool, rows, scope.limits.toolPageDefault, scope.limits.toolPageDefault + 1, record, mcpToolNoText));
 }
 
+// ---------------------------------------------------------------------------
+// ACTIONS BUILD. One action = one call of ONE app handler, chosen in code from
+// a fixed list, never from the request (see the comment inside).
+async function mcpActionCall(env, data, businessId, handler, path, body, args) {
+    // It runs:
+    //   * as the assistant: a Request made here, never reachable from outside,
+    //     whose session is planted in AUTH_CACHE as a client-role user of THIS
+    //     business only (requireClientAccess passes for it alone), with the actor
+    //     name MCP_AI_ACTOR and no salesperson name. It is never a login, a person
+    //     or a token: it exists for the length of the call. This is the ONE place
+    //     in the connector that plants a session;
+    //   * on the app's own database behind the connector's counter
+    //     (data.appDatabase), inside the action caps of MCP_LIMITS;
+    //   * with a copy of env that carries no binding of MCP_ACTION_ENV_CUT.
+    // Answers { status, json }. Throws only when the app's answer is not JSON.
+    var db = data.appDatabase({ statements: MCP_LIMITS.actionStatementsMost, rowsRead: MCP_LIMITS.actionRowsReadMost, rowsWritten: MCP_LIMITS.actionRowsWrittenMost });
+    var actionEnv = {};
+    Object.keys(env || {}).forEach(function(k) { if (!MCP_ACTION_ENV_CUT.test(k)) { actionEnv[k] = env[k]; } });
+    actionEnv.DB = db;
+    var request = new Request("https://mcp-action.invalid/api/clients/" + encodeURIComponent(businessId) + "/" + path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {})
+    });
+    AUTH_CACHE.set(request, Object.freeze({
+        role: "client", client_id: businessId, display_name: MCP_AI_ACTOR, email: null, username: null,
+        login_role: "ai_assistant", seller_name: null, auth_method: "mcp", must_change_password: false, access_ended: false
+    }));
+    var response = await handler.apply(null, [businessId].concat(args || [], [request, actionEnv]));
+    var text = await response.text();
+    var json = null;
+    try { json = text ? JSON.parse(text) : null; } catch (e) { throw new Error("mcp action: answer not JSON"); }
+    return { status: response.status, json: json };
+}
+
+// The app's answer of an action, as the tool's answer. 2xx: done(json). 4xx:
+// rejected, with the app's own message inside untrusted_text. 5xx: failed (the
+// app may have written part of it; the log row says so and the owner sees it).
+function mcpActionResult(scope, answer, done) {
+    if (answer.status >= 200 && answer.status < 300) { return mcpToolDone(scope, done(answer.json || {})); }
+    if (answer.status >= 500) { return scope.fail("failed"); }
+    var j = answer.json || {};
+    return scope.reject(typeof j.error === "string" ? j.error : (typeof j.message === "string" ? j.message : "refused"));
+}
+
+// The fields of a lead an action may send, as the tool's schema allows them.
+var MCP_LEAD_FIELDS = ["cliente", "telefone", "email", "servico_desc", "observacao", "proxima_acao", "data_contato", "addr_street", "addr_city", "addr_state", "addr_zip"];
+function mcpPick(args, names) {
+    var out = {};
+    names.forEach(function(k) { if (Object.prototype.hasOwnProperty.call(args, k)) { out[k] = args[k]; } });
+    return out;
+}
+
+async function mcpActCreateLead(args, scope) {
+    var body = mcpPick(args, MCP_LEAD_FIELDS);
+    body.estagio = "novo_lead";
+    var answer = await scope.call(handlePostGmLead, "gm/leads", body);
+    return mcpActionResult(scope, answer, function(j) {
+        var id = j.lead && j.lead.id;
+        scope.record(id);
+        return { done: true, lead_id: scope.shape.mcpPlainOk("uuid", id) ? id : null, stage: "novo_lead", made_by: MCP_AI_ACTOR };
+    });
+}
+
+async function mcpActUpdateLead(args, scope) {
+    var body = mcpPick(args, MCP_LEAD_FIELDS.concat(["estagio"]));
+    // The app's own update refuses a lead of another business (404).
+    scope.record(args.id);
+    var answer = await scope.call(handlePutGmLead, "gm/leads/" + args.id, body, [args.id]);
+    return mcpActionResult(scope, answer, function() { return { done: true, lead_id: args.id, changed: Object.keys(body), made_by: MCP_AI_ACTOR }; });
+}
+
+async function mcpActLeadNote(args, scope) {
+    var answer = await scope.call(handlePostGmNote, "gm/leads/" + args.lead_id + "/notes", { body: args.body }, ["lead", args.lead_id]);
+    return mcpActionResult(scope, answer, function(j) {
+        var id = j.note && j.note.id;
+        scope.record(args.lead_id); scope.record(id);
+        return { done: true, note_id: scope.shape.mcpPlainOk("uuid", id) ? id : null, lead_id: args.lead_id, made_by: MCP_AI_ACTOR };
+    });
+}
+
+async function mcpActProjectNote(args, scope) {
+    var answer = await scope.call(handlePostGmNote, "gm/jobs/" + args.project_id + "/notes", { body: args.body }, ["job", args.project_id]);
+    return mcpActionResult(scope, answer, function(j) {
+        var id = j.note && j.note.id;
+        scope.record(args.project_id); scope.record(id);
+        return { done: true, note_id: scope.shape.mcpPlainOk("uuid", id) ? id : null, project_id: args.project_id, made_by: MCP_AI_ACTOR };
+    });
+}
+
+async function mcpActFollowUp(args, scope) {
+    var answer = await scope.call(handlePostGmLeadContact, "gm/leads/" + args.lead_id + "/contacts", mcpPick(args, ["method", "result", "notes"]), [args.lead_id]);
+    return mcpActionResult(scope, answer, function(j) {
+        scope.record(args.lead_id); scope.record(j.contact_id);
+        return { done: true, follow_up_id: scope.shape.mcpPlainOk("uuid", j.contact_id) ? j.contact_id : null, lead_id: args.lead_id,
+            follow_ups_logged: scope.shape.mcpPlainOk("number", j.contatos_count) ? j.contatos_count : null, made_by: MCP_AI_ACTOR };
+    });
+}
+
+async function mcpActCalendar(args, scope) {
+    var body = mcpPick(args, ["event_type", "title", "event_date", "start_time", "end_time", "all_day", "location", "description", "lead_id"]);
+    if (args.project_id !== undefined) { body.job_id = args.project_id; }
+    if (args.start_time !== undefined && args.end_time !== undefined && args.end_time < args.start_time) { return scope.fail("bad_argument"); }
+    var answer = await scope.call(handlePostGmEvent, "gm/events", body);
+    return mcpActionResult(scope, answer, function(j) {
+        var id = j.event && j.event.id;
+        scope.record(id);
+        return { done: true, entry_id: scope.shape.mcpPlainOk("uuid", id) ? id : null, event_date: args.event_date, made_by: MCP_AI_ACTOR };
+    });
+}
+
+async function mcpActDraftInvoices(args, scope) {
+    scope.record(args.project_id);
+    var answer = await scope.call(handlePostGmJobInvoicesFromEstimate, "gm/jobs/" + args.project_id + "/invoices-from-estimate", {}, [args.project_id]);
+    return mcpActionResult(scope, answer, function(j) {
+        var list = Array.isArray(j.created) ? j.created : [];
+        var out = list.map(function(c) {
+            scope.record(c.id);
+            var rec = { invoice_id: scope.shape.mcpPlainOk("uuid", c.id) ? c.id : null, number: typeof c.number === "string" && /^INV-[0-9]{1,9}$/.test(c.number) ? c.number : null, status: "draft" };
+            if (scope.finances && scope.shape.mcpPlainOk("number", c.amount_cents)) { rec.amount_cents = c.amount_cents; }
+            return rec;
+        });
+        return { done: true, project_id: args.project_id, invoices: out, made_by: MCP_AI_ACTOR,
+            owner_next_steps: ["Review the draft invoices in Apex.", "Send each one from Apex when it is due. Claude cannot send or charge."] };
+    });
+}
+
+// ---- THE ESTIMATE BUILT WITH THE OWNER (Nicole's clarification 2026-12-07:
+// the assistant asks the owner, may fill blanks from public information and
+// says where it came from, guides the owner through it; the owner does the
+// steps that finish it). A draft lives in ai_estimate_drafts until nothing the
+// app needs is missing; place_estimate_draft then makes it an ordinary draft
+// estimate through the app's own handler.
+var MCP_EST_TEXT_FIELDS = ["job_name", "customer_name", "customer_email", "customer_phone", "customer_address", "terms_included", "terms_excluded", "customer_notes", "internal_notes"];
+var MCP_EST_FIELDS = ["lead_id", "valid_until", "mode", "options", "schedule"].concat(MCP_EST_TEXT_FIELDS);
+
+// What is still missing, in the order to ask, with the question for the owner.
+// missing: the app refuses the estimate without it. suggested: the app takes
+// it without, but an estimate usually has it.
+function mcpEstimateGaps(body) {
+    var missing = [], suggested = [];
+    function need(list, field, question) { list.push({ field: field, question: question }); }
+    if (!body.lead_id) { need(missing, "lead_id", "Which customer (lead) is this estimate for? If they are not in Apex yet, Claude can add them as a lead first."); }
+    if (!body.job_name) { need(missing, "job_name", "What should the job be called on the estimate?"); }
+    if (!body.customer_name) { need(suggested, "customer_name", "What name should the estimate be addressed to?"); }
+    if (!body.customer_address) { need(suggested, "customer_address", "What is the job address?"); }
+    if (!body.customer_email && !body.customer_phone) { need(suggested, "customer_email", "What email or phone number should the customer be reached at?"); }
+    var mode = body.mode === "tiered" ? "tiered" : "single";
+    var options = Array.isArray(body.options) ? body.options : [];
+    if (!options.length) {
+        need(missing, "options", "What work goes on this estimate? Tell Claude each item, how many or how much, and the price, or which price list item it is.");
+    } else if (mode === "single" && options.length !== 1) {
+        need(missing, "options", "A single estimate has one option. Which one should stay, or should it be Best, Better and Good?");
+    } else if (mode === "tiered" && options.length !== 3) {
+        need(missing, "options", "A Best, Better, Good estimate has three options. What goes in the ones still missing?");
+    }
+    options.forEach(function(o, i) {
+        var where = mode === "tiered" ? ["Best", "Better", "Good"][i] || ("option " + (i + 1)) : "the estimate";
+        var items = o && Array.isArray(o.items) ? o.items : [];
+        if (!items.length) { need(missing, "options[" + i + "].items", "What work goes in " + where + "?"); }
+        items.forEach(function(it, j) {
+            var at = "options[" + i + "].items[" + j + "]";
+            if (!it || !it.item_name) { need(missing, at + ".item_name", "What is line " + (j + 1) + " of " + where + " called?"); }
+            if (!it || (it.rate_cents === undefined && !it.pricing_id)) { need(missing, at + ".rate_cents", "What is the price of line " + (j + 1) + " of " + where + ", or which price list item is it?"); }
+            if (!it || it.qty === undefined) { need(suggested, at + ".qty", "How many (or how much) for line " + (j + 1) + " of " + where + "? Apex uses 1 when it is not given."); }
+        });
+    });
+    var steps = Array.isArray(body.schedule) ? body.schedule : [];
+    var total = steps.reduce(function(a, st) { return a + (st && typeof st.pct === "number" ? st.pct : 0); }, 0);
+    if (!steps.length) { need(missing, "schedule", "How will the customer pay? Give the steps and the percent of each, for example 50% at signing and 50% when the job is done."); }
+    else if (Math.abs(total - 100) > 0.001) { need(missing, "schedule", "The payment steps add up to " + (Math.round(total * 100) / 100) + "%, not 100%. What should they be?"); }
+    if (!body.valid_until) { need(suggested, "valid_until", "Until what date should the estimate be valid? Apex uses the business's usual number of days when it is not given."); }
+    return { missing: missing, suggested: suggested };
+}
+
+// The owner's own setup the app checks before any estimate (the license
+// number), read through the app's own helpers.
+async function mcpEstimateSetupOk(scope) {
+    var answer = await scope.call(async function(id, request, actionEnv) {
+        var settings = await gmDocSettingsRow(actionEnv, id);
+        return jsonOk({ ok: !!(settings.setup_completed_at && gmLicenseSatisfied(settings)) });
+    }, "gm/doc-settings", {});
+    return answer.status === 200 && !!(answer.json && answer.json.ok === true);
+}
+
+function mcpEstimateDraftView(scope, row, body, sources, gaps, setupOk) {
+    var lines = 0;
+    (Array.isArray(body.options) ? body.options : []).forEach(function(o) { lines += o && Array.isArray(o.items) ? o.items.length : 0; });
+    var text = [];
+    MCP_EST_TEXT_FIELDS.forEach(function(k) { if (typeof body[k] === "string" && body[k]) { text.push(scope.wrap(k, body[k])); } });
+    (Array.isArray(body.options) ? body.options : []).forEach(function(o, i) {
+        (o && Array.isArray(o.items) ? o.items : []).forEach(function(it, j) { if (it && it.item_name) { text.push(scope.wrap("options[" + i + "].items[" + j + "].item_name", it.item_name)); } });
+    });
+    var out = {
+        draft_id: row.id, lead_id: scope.shape.mcpPlainOk("uuid", body.lead_id) ? body.lead_id : null, mode: body.mode === "tiered" ? "tiered" : "single",
+        options: Array.isArray(body.options) ? body.options.length : 0, lines: lines,
+        ready: gaps.missing.length === 0 && setupOk, missing: gaps.missing, suggested: gaps.suggested,
+        sources_noted: Array.isArray(sources) ? sources.length : 0,
+        placed_estimate_id: row.placed_estimate_id || null, untrusted_text: text
+    };
+    if (!setupOk) {
+        out.owner_setup_missing = { field: "document_settings", question: "Apex needs the business's license number (or the owner saying none is required) in Settings, Documents, before any estimate. Only the owner can do this in Apex." };
+    }
+    return out;
+}
+
+function mcpDraftJson(text, fallback) {
+    try { var v = JSON.parse(text); return v && typeof v === "object" ? v : fallback; } catch (e) { return fallback; }
+}
+
+async function mcpActSaveEstimateDraft(args, scope) {
+    var row = null, body = {}, sources = [];
+    if (args.draft_id !== undefined) {
+        row = await scope.drafts.one(args.draft_id);
+        if (!row) { return scope.fail("not_found"); }
+        if (row.placed_estimate_id) { return scope.reject("This estimate draft is already in Apex as a draft estimate. Changes to it are made in Apex.", { placed_estimate_id: row.placed_estimate_id }); }
+        body = mcpDraftJson(row.body, {});
+        sources = mcpDraftJson(row.sources, []);
+        if (!Array.isArray(sources)) { sources = []; }
+    }
+    if (args.lead_id !== undefined && !(await scope.checks.leadExists(args.lead_id))) { return scope.fail("not_found"); }
+    MCP_EST_FIELDS.forEach(function(k) { if (Object.prototype.hasOwnProperty.call(args, k)) { body[k] = args[k]; } });
+    (args.sources || []).forEach(function(src) {
+        sources = sources.filter(function(x) { return x.field !== src.field; });
+        sources.push({ field: src.field, source: src.source });
+    });
+    sources = sources.slice(-40);
+    var leadId = typeof body.lead_id === "string" ? body.lead_id : null;
+    if (row) {
+        if (!(await scope.drafts.update(row.id, leadId, body, sources))) { return scope.reject("This estimate draft could not be saved. It may have been placed in Apex already."); }
+    } else {
+        row = { id: crypto.randomUUID(), placed_estimate_id: null };
+        await scope.drafts.create(row.id, leadId, body, sources);
+    }
+    scope.record(row.id);
+    var gaps = mcpEstimateGaps(body);
+    var setupOk = await mcpEstimateSetupOk(scope);
+    return mcpToolDone(scope, Object.assign({ saved: true }, mcpEstimateDraftView(scope, row, body, sources, gaps, setupOk)));
+}
+
+async function mcpToolEstimateDrafts(args, scope) {
+    if (args.draft_id !== undefined) {
+        var row = await scope.drafts.one(args.draft_id);
+        if (!row) { return scope.fail("not_found"); }
+        var body = mcpDraftJson(row.body, {});
+        var sources = mcpDraftJson(row.sources, []);
+        var setupOk = await mcpEstimateSetupOk(scope);
+        return mcpToolDone(scope, mcpEstimateDraftView(scope, row, body, sources, mcpEstimateGaps(body), setupOk));
+    }
+    var rows = await scope.drafts.open();
+    var items = rows.map(function(r) {
+        var b = mcpDraftJson(r.body, {});
+        var gaps = mcpEstimateGaps(b);
+        return { draft_id: r.id, lead_id: scope.shape.mcpPlainOk("uuid", r.lead_id) ? r.lead_id : null, updated_at: scope.shape.mcpPlainOk("stamp", r.updated_at) ? r.updated_at : null,
+            missing: gaps.missing.length, untrusted_text: typeof b.job_name === "string" && b.job_name ? [scope.wrap("job_name", b.job_name)] : [] };
+    });
+    return mcpToolDone(scope, { drafts: items });
+}
+
+async function mcpActPlaceEstimateDraft(args, scope) {
+    var row = await scope.drafts.one(args.draft_id);
+    if (!row) { return scope.fail("not_found"); }
+    scope.record(row.id);
+    if (row.placed_estimate_id) { return scope.reject("This estimate draft is already in Apex as a draft estimate.", { placed_estimate_id: row.placed_estimate_id }); }
+    var body = mcpDraftJson(row.body, {});
+    var sources = mcpDraftJson(row.sources, []);
+    var gaps = mcpEstimateGaps(body);
+    if (gaps.missing.length) { return scope.reject("Something the estimate needs is still missing. Ask the owner the questions in missing.", { missing: gaps.missing }); }
+    var appBody = mcpPick(body, MCP_EST_FIELDS);
+    appBody.mode = body.mode === "tiered" ? "tiered" : "single";
+    // A price list line with no price given takes the price list's own price
+    // (the owner may have finances off, so the assistant never saw it).
+    var ask = [];
+    (appBody.options || []).forEach(function(o) { (o.items || []).forEach(function(it) { if (it.rate_cents === undefined && it.pricing_id && ask.indexOf(it.pricing_id) === -1) { ask.push(it.pricing_id); } }); });
+    if (ask.length > 30) { return scope.reject("An estimate placed by Claude can use at most 30 different price list items. Split it, or finish it in Apex."); }
+    var rates = {};
+    if (ask.length) { (await scope.checks.priceRates(ask)).forEach(function(p) { if (typeof p.price === "number" && Number.isFinite(p.price)) { rates[p.id] = Math.round(p.price * 100); } }); }
+    var unpriced = [];
+    appBody.options = (appBody.options || []).map(function(o, i) {
+        return Object.assign({}, o, { tier: appBody.mode === "tiered" ? GM_EST_TIERS[i] : undefined, items: (o.items || []).map(function(it, j) {
+            var line = Object.assign({}, it);
+            if (line.rate_cents === undefined && line.pricing_id) {
+                if (rates[line.pricing_id] === undefined) { unpriced.push({ field: "options[" + i + "].items[" + j + "].rate_cents", question: "That price list item has no price. What should line " + (j + 1) + " cost?" }); }
+                else { line.rate_cents = rates[line.pricing_id]; }
+            }
+            return line;
+        }) });
+    });
+    if (unpriced.length) { return scope.reject("Some price list items have no price.", { missing: unpriced }); }
+    // Where filled values came from goes into the internal notes (never shown to the customer).
+    if (Array.isArray(sources) && sources.length) {
+        var note = "Filled by " + MCP_AI_ACTOR + " from: " + sources.map(function(x) { return x.field + ": " + x.source; }).join("; ");
+        appBody.internal_notes = ((appBody.internal_notes ? appBody.internal_notes + "\n\n" : "") + note).slice(0, 4000);
+    }
+    var answer = await scope.call(handlePostGmEstimate, "gm/estimates", appBody);
+    if (answer.status >= 200 && answer.status < 300) {
+        var est = (answer.json && answer.json.estimate) || {};
+        if (!scope.shape.mcpPlainOk("uuid", est.id)) { return scope.fail("failed"); }
+        scope.record(est.id);
+        await scope.drafts.placed(row.id, est.id);
+        return mcpToolDone(scope, { done: true, estimate_id: est.id, number: scope.shape.mcpPlainOk("estimate_number", est.number) ? est.number : null, status: "draft", made_by: MCP_AI_ACTOR,
+            owner_next_steps: ["Open the estimate in Apex and check every line and price.", "The owner sends it to the customer from Apex. Claude cannot send it.",
+                "When the customer accepts, the owner does the contract steps and the signing in Apex."] });
+    }
+    return mcpActionResult(scope, answer, function() { return {}; });
+}
+
 // THE LOG ROW OF A TOOL CALL, and its answer. Every tools/call that passed the
 // full check writes exactly one row: the tool (one of the six, else the fixed
 // word unknown), the NAMES of the arguments the tool knows (any other name is
@@ -860,7 +1204,7 @@ async function mcpToolLog(mod, data, message, answer, state) {
     var code = state.code;
     if (!code) {
         var said = result && result.isError === true && result.structuredContent ? result.structuredContent.error : null;
-        code = result && result.isError !== true ? "ok" : (said === "area_off" || said === "not_found" ? said : "bad_argument");
+        code = result && result.isError !== true ? "ok" : (said === "area_off" || said === "not_found" || said === "draft_off" ? said : "bad_argument");
     } else if (result) {
         // The handler answered a fixed error: the answer says so.
         result.isError = true;
@@ -877,7 +1221,8 @@ async function mcpToolLog(mod, data, message, answer, state) {
         });
     }
     var bytes = new TextEncoder().encode(text).length;
-    await data.logAppend(tool, code, names, { oauthClient: MCP_LOG_CLIENT, errorCode: code === "ok" ? null : code, resultBytes: bytes });
+    var write = tool !== "unknown" && mod.MCP_TOOLS.isWrite(tool);
+    await data.logAppend(tool, code, names, { oauthClient: MCP_LOG_CLIENT, errorCode: code === "ok" ? null : code, resultBytes: bytes, write: write, recordIds: write ? state.recordIds : undefined });
     if (safe.body === null && !text) { return new Response(null, { status: safe.status, headers: safe.headers }); }
     return new Response(text, { status: safe.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
@@ -1192,9 +1537,12 @@ async function mcpCountOwner(env, businessId, blobId) {
 // After a call of /mcp or a refresh: its rows go to the counters, and then
 // the net: a call that measured more rows than one call may read pauses its
 // own business until the next UTC day. No other business is touched.
-async function mcpNet(env, credential, tally, ctx) {
+// most (actions build): the rows one call may read; an action passes its own
+// cap (MCP_LIMITS.rowCaps.toolAction), every other call MCP_LIMITS.rowsPerCall.
+async function mcpNet(env, credential, tally, ctx, most) {
     await mcpAddRows(env, ctx, credential.businessId, tally);
-    if (!tally || !(tally.rowsRead > MCP_LIMITS.rowsPerCall)) { return; }
+    var limit = typeof most === "number" && most > 0 ? most : MCP_LIMITS.rowsPerCall;
+    if (!tally || !(tally.rowsRead > limit)) { return; }
     try {
         var now = Date.now();
         var day = new Date(now).toISOString().slice(0, 10);
@@ -1743,11 +2091,23 @@ async function mcpControls(request, env, clientId) {
     var owner = await mcpOwner(request, env, clientId);
     if (owner.answer) { return owner.answer; }
     var body = await mcpReadJson(request);
-    var areas = ["leads", "calendar", "projects", "estimates", "prices", "finances"];
+    // Actions build: two more look areas and one draft key per area that has
+    // actions. A draft switch on turns its look switch on with it; a look
+    // switch off turns its draft switch off with it (a draft is never on alone).
+    var drafted = ["leads", "calendar", "projects", "estimates", "invoices", "documents"];
+    var areas = ["leads", "calendar", "projects", "estimates", "prices", "finances", "invoices", "documents"].concat(drafted.map(function(a) { return a + "_draft"; }));
     var keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
     if (keys.length === 0 || keys.some(function(k) { return areas.indexOf(k) === -1 || typeof body[k] !== "boolean"; })) { return mcpJson(400, { error: "bad_request" }); }
     var flags = {};
     keys.forEach(function(k) { flags[k] = body[k]; });
+    // Look off and draft on in the same save contradict each other: refused.
+    if (drafted.some(function(a) { return flags[a] === false && flags[a + "_draft"] === true; })) { return mcpJson(400, { error: "bad_request" }); }
+    drafted.forEach(function(a) {
+        if (flags[a + "_draft"] === true) { flags[a] = true; }
+        if (flags[a] === false) { flags[a + "_draft"] = false; }
+    });
+    var sentKeys = keys;
+    keys = Object.keys(flags);
     var anyOn = keys.some(function(k) { return flags[k] === true; });
     var counted = "ok";
     if (anyOn) {
@@ -1766,7 +2126,7 @@ async function mcpControls(request, env, clientId) {
     try {
         var changed = await data.controlsSave(flags, 0);
         if (anyOn && counted === "ok") { changed += await data.controlsSave(flags, 1); }
-        if (changed > 0) { await data.logAppend("controls", "ok", keys); }
+        if (changed > 0) { await data.logAppend("controls", "ok", sentKeys); }
         if (counted === "busy") { return mcpBusy(); }
         if (counted !== "ok") { return mcpUnavailable(); }
         return mcpJson(200, { ok: true });
@@ -2041,9 +2401,11 @@ async function mcpDoor(request, env, ctx) {
     //    statements, and one more only for a revoke.
     //    A tool call may run more: three for the check, three for the tool, two for its log row.
     var isCall = message.method === "tools/call";
+    // An ACTION (actions build) runs the app's own handler: its own, larger limits.
+    var isAction = isCall && !!message.params && typeof message.params === "object" && (mod.MCP_TOOLS.isWrite(message.params.name) || MCP_APP_READ_TOOLS.indexOf(message.params.name) !== -1);
     var data = mod.mcpData(env, credential, settings.origin, {
-        statements: isCall ? MCP_LIMITS.statements.toolCall : MCP_LIMITS.statements.mcp, extra: MCP_LIMITS.statements.revokeExtra,
-        readCap: isCall ? MCP_LIMITS.rowCaps.toolCall[0] : MCP_LIMITS.rowCaps.mcp[0]
+        statements: isAction ? MCP_LIMITS.statements.toolAction : (isCall ? MCP_LIMITS.statements.toolCall : MCP_LIMITS.statements.mcp), extra: MCP_LIMITS.statements.revokeExtra,
+        readCap: isAction ? MCP_LIMITS.rowCaps.toolAction[0] : (isCall ? MCP_LIMITS.rowCaps.toolCall[0] : MCP_LIMITS.rowCaps.mcp[0])
     });
     try {
         var connection = await data.fullCheck();
@@ -2057,7 +2419,7 @@ async function mcpDoor(request, env, ctx) {
         // 10. The protocol. A tool call gets its scope: the six handlers, bound to
         //     this business and this call. Any other method gets no handler.
         var failed = null;
-        var call = isCall ? mcpToolScope(mod, data, settings, credential, connection.switches) : null;
+        var call = isCall ? mcpToolScope(mod, data, settings, credential, connection.switches, env) : null;
         var answer = await mod.mcpProtocol(message, {
             origin: settings.origin, headers: request.headers,
             switches: connection.switches, handlers: call ? call.handlers : {},
@@ -2065,8 +2427,18 @@ async function mcpDoor(request, env, ctx) {
             onfail: function(e) { failed = e || new Error("mcp tool"); console.error("mcp_tool " + (e && e.name)); }
         });
         // A tool that threw (a failed read, the read cap): UNAVAILABLE, no data, no log row.
+        // ACTIONS BUILD: an action that threw may have written part of its work,
+        // so it still writes its log row (result failed, the records it named)
+        // before it answers UNAVAILABLE.
         if (failed) {
             await mcpCaught(env, ctx, failed);
+            if (call && mod.MCP_TOOLS.isWrite(message.params.name)) {
+                try {
+                    await data.logAppend(message.params.name, "failed", [], { oauthClient: MCP_LOG_CLIENT, errorCode: "failed", resultBytes: 0, write: true, recordIds: call.state.recordIds });
+                } catch (eLog) {
+                    console.error("mcp_action_log " + (eLog && eLog.name));
+                }
+            }
             return mcpUnavailable();
         }
         // 11. A tool call writes its one log row before it answers.
@@ -2077,7 +2449,9 @@ async function mcpDoor(request, env, ctx) {
         await mcpCaught(env, ctx, e);
         return mcpUnavailable();
     } finally {
-        await mcpNet(env, credential, data.finish(), ctx);
+        // An action (the app's own handler: the whole price list of a business, a
+        // lead's every contact) is held to its own cap, not to the read tools' net.
+        await mcpNet(env, credential, data.finish(), ctx, isAction ? MCP_LIMITS.rowCaps.toolAction[0] : MCP_LIMITS.rowsPerCall);
     }
 }
 

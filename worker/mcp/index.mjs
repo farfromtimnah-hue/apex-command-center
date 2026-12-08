@@ -14,7 +14,7 @@ import { MCP_TOOLS } from "./tools.mjs";
 // worker/index.js loads this one file: the helpers of the other files pass through it.
 export { mcpSign, mcpVerify, mcpGenerationOk, mcpSignBlob, mcpVerifyBlob, mcpCursorMake, mcpCursorRead } from "./credential.mjs";
 export { mcpData, MCP_STATEMENTS } from "./data.mjs";
-export { MCP_TOOLS, AI_NEVER_GRANTABLE, AI_TOOL_AREAS, mcpBuildRegistry } from "./tools.mjs";
+export { MCP_TOOLS, AI_NEVER_GRANTABLE, AI_TOOL_AREAS, AI_DRAFT_AREAS, AI_ACTION_EFFECTS, mcpBuildRegistry } from "./tools.mjs";
 export { wrapUntrusted } from "./untrusted.mjs";
 export { MCP_VALUE_LISTS, MCP_RECORDS, mcpPlainOk, mcpRecord, mcpBytes, mcpTake, mcpEasternDay, mcpDayNumber, mcpDaysBetween } from "./shape.mjs";
 
@@ -73,6 +73,8 @@ async function callTool(params, options) {
     if (!MCP_TOOLS.has(name)) { return toolError("not_found"); }
     const switches = options.switches || {};
     if (switches[MCP_TOOLS.areaOf(name)] !== true) { return toolError("area_off"); }
+    // An action also needs the draft switch of its area (actions build).
+    if (MCP_TOOLS.isWrite(name) && switches[MCP_TOOLS.areaOf(name) + "_draft"] !== true) { return toolError("draft_off"); }
     const args = params.arguments === undefined ? {} : params.arguments;
     if (options.argumentsRefused === true || !isPlainObject(args) || !argumentsOk(MCP_TOOLS.schemaOf(name), args)) { return toolError("bad_argument"); }
     const handlers = options.handlers || {};
@@ -92,7 +94,7 @@ function buildServer(options) {
         { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
         { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS, supportedProtocolVersions: MCP_PROTOCOL_VERSIONS.slice() }
     );
-    // Always the six definitions, in the fixed order. It reads no switch and no data.
+    // Always every definition, in the fixed order. It reads no switch and no data.
     server.setRequestHandler("tools/list", async function () {
         return { tools: MCP_TOOLS.list };
     });
@@ -118,7 +120,7 @@ function innerRequest(origin, message, headers) {
 // message: the parsed JSON object of one POST.
 // options.origin: the connector's public origin.
 // options.headers: the request headers (only mcp-* are read).
-// options.switches: { leads, calendar, projects, estimates, prices, finances }, each true only when on.
+// options.switches: the look switches by area and the draft switches (area + "_draft"), each true only when on.
 // options.handlers: tool name -> function (empty in run 1).
 // options.onerror: called with an error the protocol library reports.
 // options.onfail: called when a tool handler throws.

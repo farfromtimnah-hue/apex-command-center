@@ -278,17 +278,22 @@ const CARD_MARKUP = '        <div id="claudeCardWrap"></div>\n      </div>\n\n  
   scan("the card's script", cardScript);
   scan("the card's markup", '<div id="claudeCardWrap"></div>');
   ok(!/[^\x00-\x7f]/.test(cardScript), "the card's script is plain ASCII: accents are \\u escapes");
-  const K2 = [["Claude", "Claude"], ["Connected", "Conectado"], ["Not connected", "Não conectado"], ["Connected on", "Conectado em"], ["Approved by", "Aprovado por"], ["What Claude can see", "O que o Claude pode ver"], ["Yes", "Sim"], ["No", "Não"],
+  const K2 = [["Claude", "Claude"], ["Connected", "Conectado"], ["Not connected", "Não conectado"], ["Connected on", "Conectado em"], ["Approved by", "Aprovado por"], ["What Claude can do", "O que o Claude pode fazer"],
+    // Actions build: the levels of an area replace Yes and No.
+    ["No access", "Sem acesso"], ["Look", "Ver"], ["Look and draft", "Ver e criar rascunhos"], ["Make drafts", "Criar rascunhos"], ["Not available yet", "Ainda não disponível"],
+    ["Claude never sends, charges, signs or deletes anything. You do those in Apex.", "O Claude nunca envia, cobra, assina nem apaga nada. Você faz isso no Apex."],
     ["Claude sees nothing until you turn areas on here.", "O Claude não vê nada até você liberar as áreas aqui."], ["To connect, add this address in Claude:", "Para conectar, adicione este endereço no Claude:"],
     ["Disconnect", "Desconectar"], ["Press again to disconnect", "Toque de novo para desconectar"], ["Cancel", "Cancelar"], ["Disconnected.", "Desconectado."], ["Saved.", "Salvo."],
     ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]];
   for (const [en, pt] of K2) {
     ok(cardScript.indexOf('["' + js(en) + '", "' + js(pt) + '"]') !== -1, "the card holds the line, English then Portuguese, exactly: " + en);
   }
-  // The six labels are the labels of the app's own menu.
-  for (const [key, en, pt, tab] of [["leads", "Pipeline", "Pipeline", "gmcrm"], ["calendar", "Calendar", "Agenda", "gmcalendar"], ["projects", "Projects", "Projetos", "gmjobs"], ["estimates", "Estimates", "Orçamentos", "gmestimates"], ["prices", "Pricing", "Preços", "gmpricing"], ["finances", "Finances", "Financeiro", "gmfinance"]]) {
+  // The labels are the labels of the app's own menu (actions build: invoices and contracts added, with their levels).
+  for (const [key, en, pt, tab, levels] of [["leads", "Pipeline", "Pipeline", "gmcrm", '["off", "look", "draft"]'], ["calendar", "Calendar", "Agenda", "gmcalendar", '["off", "look", "draft"]'],
+    ["projects", "Projects", "Projetos", "gmjobs", '["off", "look", "draft"]'], ["estimates", "Estimates", "Orçamentos", "gmestimates", '["off", "look", "draft"]'], ["invoices", "Invoices", "Faturas", "gminvoices", '["off", "draftOnly"]'],
+    ["documents", "Contracts", "Contratos", "gmcontracts", "[]"], ["prices", "Pricing", "Preços", "gmpricing", '["off", "look"]'], ["finances", "Finances", "Financeiro", "gmfinance", '["off", "look"]']]) {
     const menu = new RegExp('\\{ tab: "' + tab + '",\\s+icon: "[a-z-]+",\\s+labelPt: "' + js(pt).replace(/\\/g, "\\\\") + '",\\s+labelEn: "' + en + '"').test(portal);
-    ok(menu && cardScript.indexOf('{ key: "' + key + '", label: ["' + en + '", "' + js(pt) + '"] }') !== -1, "the area " + key + " carries the menu's own label: " + en + " | " + pt);
+    ok(menu && cardScript.indexOf('{ key: "' + key + '", label: ["' + en + '", "' + js(pt) + '"], levels: ' + levels + ' }') !== -1, "the area " + key + " carries the menu's own label and its levels: " + en + " | " + pt + " " + levels);
   }
   ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(cardScript), "the card puts text in only through textContent");
   ok(!/\bfetch\(/.test(cardScript.replace(/apiFetch\(/g, "")) && (cardScript.match(/apiFetch\(/g) || []).length === 3, "the card talks to the server only through the portal's apiFetch, in three places (read, save, disconnect)");
@@ -299,7 +304,8 @@ const CARD_MARKUP = '        <div id="claudeCardWrap"></div>\n      </div>\n\n  
 // 4. The owner's card: behaviour (the real script text, a fake apiFetch).
 // ======================================================================
 const CONNECTED = { enabled: true, address: "https://connector.example/mcp", connected: true, connected_at: "2026-12-07T15:00:00.000Z", approver_name: "Pat Owner", last_used_at: null,
-  switches: { leads: false, calendar: false, projects: false, estimates: false, prices: false, finances: false }, log: [] };
+  switches: { leads: false, calendar: false, projects: false, estimates: false, prices: false, finances: false, invoices: false, documents: false,
+    leads_draft: false, calendar_draft: false, projects_draft: false, estimates_draft: false, invoices_draft: false, documents_draft: false }, log: [] };
 const NOT_CONNECTED = { enabled: true, address: "https://connector.example/mcp", connected: false };
 // answers: in order, [status, json] or "throw".
 function openCard(answers) {
@@ -314,10 +320,15 @@ function openCard(answers) {
   const p = loadPage(['var w = document.createElement("div"); w.id = "claudeCardWrap"; document.body.appendChild(w);', cardScript + "\nwindow.claudeCardMount = claudeCardMount;"], { apiFetch: apiFetch, clientId: "client-1", Intl: Intl, Date: Date });
   return Object.assign(p, { sent: sent, mount: () => p.win.claudeCardMount() });
 }
-const YES = "Yes Sim", NO = "No Não", DISCONNECT = "Disconnect Desconectar", AGAIN_D = "Press again to disconnect Toque de novo para desconectar", CANCEL = "Cancel Cancelar";
+const OFF = "No access Sem acesso", LOOK = "Look Ver", DRAFT = "Look and draft Ver e criar rascunhos", DRAFTS = "Make drafts Criar rascunhos";
+const LEVEL_OF = { off: OFF, look: LOOK, draft: DRAFT, draftOnly: DRAFTS };
+const LEVEL_KEYS = { leads: ["off", "look", "draft"], calendar: ["off", "look", "draft"], projects: ["off", "look", "draft"], estimates: ["off", "look", "draft"], invoices: ["off", "draftOnly"], prices: ["off", "look"], finances: ["off", "look"] };
+const DISCONNECT = "Disconnect Desconectar", AGAIN_D = "Press again to disconnect Toque de novo para desconectar", CANCEL = "Cancel Cancelar";
 const BUSY = "Too busy right now. Try again in a few minutes. Muito movimento agora. Tente de novo em alguns minutos.";
 const area = (p, key, label) => p.buttons().filter((b) => b.getAttribute("data-claude-area") === key && b.textContent === label)[0];
-const pressed = (p) => ["leads", "calendar", "projects", "estimates", "prices", "finances"].map((k) => (area(p, k, YES).getAttribute("aria-pressed") === "true" ? "1" : "0") + (area(p, k, NO).getAttribute("aria-pressed") === "true" ? "1" : "0")).join(" ");
+// The level each area shows as chosen, in card order; "?" when not exactly one button is pressed.
+const pressed = (p) => Object.keys(LEVEL_KEYS).map((k) => { const on = LEVEL_KEYS[k].filter((l) => area(p, k, LEVEL_OF[l]).getAttribute("aria-pressed") === "true"); return on.length === 1 ? on[0] : "?"; }).join(" ");
+const ALL_OFF = "off off off off off off off";
 
 // Not drawn.
 for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [401, { error: "x" }]], ["404", [404, { error: "not_found" }]], ["429", [429, { error: "busy" }]], ["503", [503, null]], ["200 enabled false", [200, { enabled: false }]],
@@ -329,41 +340,46 @@ for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [
 }
 {
   // Connected.
-  const p = openCard([[200, CONNECTED], [200, { ok: true }], [429, { error: "busy" }], "throw", [200, { ok: true }]]);
+  const p = openCard([[200, CONNECTED], [200, { ok: true }], [429, { error: "busy" }], "throw", [200, { ok: true }], [200, { ok: true }]]);
   await p.mount();
   await p.settle();
   ok(p.sent.length === 1 && p.sent[0].path === "/api/clients/client-1/claude" && p.sent[0].method === "GET", "the card asks GET /api/clients/<the portal's client id>/claude");
   const text = p.text();
-  ok(["Claude", "Connected", "Conectado", "Connected on", "Conectado em", "Approved by", "Aprovado por", "Pat Owner", "What Claude can see", "O que o Claude pode ver", "Pipeline", "Calendar", "Agenda", "Projects", "Projetos", "Estimates", "Orçamentos", "Pricing", "Preços", "Finances", "Financeiro",
+  ok(["Claude", "Connected", "Conectado", "Connected on", "Conectado em", "Approved by", "Aprovado por", "Pat Owner", "What Claude can do", "O que o Claude pode fazer", "Pipeline", "Calendar", "Agenda", "Projects", "Projetos", "Estimates", "Orçamentos", "Pricing", "Preços", "Finances", "Financeiro",
+    "Invoices", "Faturas", "Contracts", "Contratos", "Not available yet", "Claude never sends, charges, signs or deletes anything.",
     "Claude sees nothing until you turn areas on here.", "O Claude não vê nada até você liberar as áreas aqui."].every((t) => text.indexOf(t) !== -1) && text.indexOf("Not connected") === -1 && text.indexOf("To connect, add this address") === -1 && text.indexOf("connector.example") === -1,
-    "connected: the status, the connected time, the approver, the six areas, the line about areas; not the address line", text.slice(0, 200));
+    "connected: the status, the connected time, the approver, the areas, the never line, the line about areas; not the address line", text.slice(0, 200));
   ok(/Dec 7, 2026/.test(text) && /\b(AM|PM)\b/.test(text) && text.indexOf("2026-12-07T15") === -1, "the connected time is on a 12 hour clock, not the stored text");
-  ok(p.buttons().length === 13 && pressed(p) === "01 01 01 01 01 01" && p.visibleButton(DISCONNECT), "six switches with Yes and No, all No for a new connection, and Disconnect", pressed(p));
-  // A switch press.
-  area(p, "calendar", NO).click();
+  ok(p.buttons().length === 19 && pressed(p) === ALL_OFF && p.visibleButton(DISCONNECT), "seven areas with their levels (contracts has none yet), every one No access for a new connection, and Disconnect", pressed(p));
+  ok(p.buttons().filter((b) => b.getAttribute("data-claude-area") === "documents").length === 0, "contracts shows Not available yet and no button");
+  // A level press.
+  area(p, "calendar", OFF).click();
   await p.settle();
-  ok(p.sent.length === 1, "pressing the value a switch already has sends nothing");
-  area(p, "calendar", YES).click();
-  area(p, "leads", YES).click();
+  ok(p.sent.length === 1, "pressing the level an area already has sends nothing");
+  area(p, "calendar", LOOK).click();
+  area(p, "leads", LOOK).click();
   await p.settle();
-  ok(p.sent.length === 2 && p.sent[1].path === "/api/clients/client-1/claude/controls" && p.sent[1].method === "PUT" && JSON.stringify(p.sent[1].body) === '{"calendar":true}', "a switch press sends PUT .../claude/controls with ONE key (an object: apiFetch makes the text), and a second press while it is sent sends nothing", p.sent.slice(1));
-  ok(pressed(p) === "01 10 01 01 01 01" && p.text().indexOf("Saved. Salvo.") !== -1, "200: the switch stays and the card says Saved.", pressed(p));
-  area(p, "finances", YES).click();
+  ok(p.sent.length === 2 && p.sent[1].path === "/api/clients/client-1/claude/controls" && p.sent[1].method === "PUT" && JSON.stringify(p.sent[1].body) === '{"calendar":true,"calendar_draft":false}', "Look sends PUT .../claude/controls with the area on and its draft off, and a second press while it is sent sends nothing", p.sent.slice(1));
+  ok(pressed(p) === "off look off off off off off" && p.text().indexOf("Saved. Salvo.") !== -1, "200: the level stays and the card says Saved.", pressed(p));
+  area(p, "finances", LOOK).click();
   await p.settle();
-  ok(JSON.stringify(p.sent[2].body) === '{"finances":true}' && pressed(p) === "01 10 01 01 01 01" && p.text().indexOf(BUSY) !== -1 && p.text().indexOf("Saved.") === -1, "429: the switch is put back and the busy line is shown", pressed(p));
-  area(p, "calendar", NO).click();
+  ok(JSON.stringify(p.sent[2].body) === '{"finances":true}' && pressed(p) === "off look off off off off off" && p.text().indexOf(BUSY) !== -1 && p.text().indexOf("Saved.") === -1, "429: the level is put back and the busy line is shown (finances has no draft key)", pressed(p));
+  area(p, "calendar", DRAFT).click();
   await p.settle();
-  ok(JSON.stringify(p.sent[3].body) === '{"calendar":false}' && pressed(p) === "01 10 01 01 01 01" && p.text().indexOf(BUSY) !== -1, "a save that cannot be sent: the switch is put back and the busy line is shown");
-  area(p, "calendar", NO).click();
+  ok(JSON.stringify(p.sent[3].body) === '{"calendar_draft":true}' && pressed(p) === "off look off off off off off" && p.text().indexOf(BUSY) !== -1, "a save that cannot be sent: the level is put back and the busy line is shown");
+  area(p, "calendar", DRAFT).click();
   await p.settle();
-  ok(JSON.stringify(p.sent[4].body) === '{"calendar":false}' && pressed(p) === "01 01 01 01 01 01" && p.text().indexOf("Saved. Salvo.") !== -1 && p.text().indexOf(BUSY) === -1, "turning an area off sends that ONE key as false");
+  ok(JSON.stringify(p.sent[4].body) === '{"calendar_draft":true}' && pressed(p) === "off draft off off off off off" && p.text().indexOf("Saved. Salvo.") !== -1, "Look and draft sends the ONE draft key (the server turns look on with it)");
+  area(p, "calendar", OFF).click();
+  await p.settle();
+  ok(JSON.stringify(p.sent[5].body) === '{"calendar":false}' && pressed(p) === ALL_OFF, "No access sends the area off (the server turns its draft off with it)");
 }
 {
   // The switches as the server sent them; an approver with no name.
-  const p = openCard([[200, Object.assign({}, CONNECTED, { approver_name: "", switches: { leads: true, calendar: false, projects: true, estimates: false, prices: 1, finances: "true" } })]]);
+  const p = openCard([[200, Object.assign({}, CONNECTED, { approver_name: "", switches: { leads: true, leads_draft: true, calendar: false, calendar_draft: true, projects: true, estimates: false, invoices: true, invoices_draft: true, prices: 1, finances: "true" } })]]);
   await p.mount();
   await p.settle();
-  ok(pressed(p) === "10 01 10 01 01 01", "the switches are shown as the server sent them (only a real true is Yes)", pressed(p));
+  ok(pressed(p) === "draft off look off draftOnly off off", "the levels are shown as the server sent them (only a real true counts; a draft without look is off)", pressed(p));
   ok(p.text().indexOf("Approved by") === -1 && p.text().indexOf("Aprovado por") === -1, "the approver line is left out when the name is empty");
   const x = openCard([[200, Object.assign({}, CONNECTED, { approver_name: "<b>Pat</b> & Co" })]]);
   await x.mount();
@@ -377,7 +393,7 @@ for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [
   await p.settle();
   const text = p.text();
   ok(text.indexOf("Not connected") !== -1 && text.indexOf("Não conectado") !== -1 && text.indexOf("To connect, add this address in Claude: Para conectar, adicione este endereço no Claude:") !== -1 && text.indexOf("https://connector.example/mcp") !== -1, "not connected: the status and the line with the address from the answer", text);
-  ok(p.buttons().length === 0 && text.indexOf("What Claude can see") === -1, "and no switches, no Disconnect");
+  ok(p.buttons().length === 0 && text.indexOf("What Claude can do") === -1, "and no switches, no Disconnect");
 }
 {
   // Disconnect: two presses.

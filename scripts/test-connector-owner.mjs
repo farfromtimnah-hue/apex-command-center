@@ -72,7 +72,9 @@ const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
   r = await card(w, w.A.token);
   ok(r.status === 200 && r.json.enabled === true && r.json.connected === true && r.json.address === ORIGIN + "/mcp" && r.json.connected_at === conn(w, c.id).exchanged_at && r.json.last_used_at === "",
     "the owner reads the card: connected, when, and last used empty in run 2", r.text.slice(0, 200));
-  ok(JSON.stringify(r.json.switches) === JSON.stringify({ leads: false, calendar: false, projects: false, estimates: false, prices: false, finances: false }) && Array.isArray(r.json.log) && r.json.log.length === 0, "the card shows the six switches off and an empty log", r.json.switches);
+  ok(JSON.stringify(r.json.switches) === JSON.stringify({ leads: false, calendar: false, projects: false, estimates: false, prices: false, finances: false,
+    // Actions build: the two new look switches and the draft switches, all off.
+    invoices: false, documents: false, leads_draft: false, calendar_draft: false, projects_draft: false, estimates_draft: false, invoices_draft: false, documents_draft: false }) && Array.isArray(r.json.log) && r.json.log.length === 0, "the card shows every switch off and an empty log", r.json.switches);
   ok(JSON.stringify(Object.keys(r.json)) === JSON.stringify(["enabled", "address", "connected", "connected_at", "approver_name", "last_used_at", "switches", "log"]), "the card has exactly its named fields", Object.keys(r.json));
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
   // Run 3 (G5): the rows of a counted request are added afterwards.

@@ -14,6 +14,9 @@ const root = new URL("../../", import.meta.url);
 export const ORIGIN = "https://connector.example";
 export const KEY = "test-only-connector-key-0123456789-abcdefgh";
 export const MIGRATION = "migrations/2026-12-07_claude_connector.sql";
+// Actions build: the add only migration applied after the connector's (new switches, the estimate drafts table).
+export const ACTIONS_MIGRATION = "migrations/2026-12-08_claude_connector_actions.sql";
+export const ACTION_SWITCHES = ["invoices_on", "documents_on", "leads_draft", "calendar_draft", "projects_draft", "estimates_draft", "invoices_draft", "documents_draft"];
 export const mod = await import(new URL("worker/mcp/index.mjs", root).href);
 export { workerSrc };
 
@@ -129,6 +132,7 @@ export function makeDb(opts) {
   // The app's own tables are there unless a test asks for the connector's alone (plain) or for none (noTables).
   if (!opts.plain && !opts.noTables) { FULL_SCHEMA.forEach(function (f) { db.exec(readFileSync(new URL(f, root), "utf8")); }); }
   if (!opts.noTables) { db.exec(readFileSync(new URL(MIGRATION, root), "utf8")); }
+  if (!opts.noTables && !opts.noActions) { db.exec(readFileSync(new URL(ACTIONS_MIGRATION, root), "utf8")); }
   const statements = [];
   const isWrite = function (sql) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql); };
   function prepared(sql, args) {
@@ -203,6 +207,8 @@ export function plant(d, o) {
   }
   d.raw.prepare("INSERT INTO ai_users (id, client_id, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(o.user, o.biz, o.leads_on, o.calendar_on, o.projects_on, o.estimates_on, o.prices_on, o.finances_on, o.status, at, at);
+  // Actions build: the new switches, only when a test sets one.
+  ACTION_SWITCHES.forEach(function (k) { if (o[k] === 1) { d.raw.prepare("UPDATE ai_users SET " + k + " = 1 WHERE id = ?").run(o.user); } });
   d.raw.prepare("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, resource, approved_at, revoked_at, token_gen, exchanged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(o.conn, o.user, o.biz, o.approverKind || "login", o.approverKey, o.resource, o.approvedAt || at, o.revoked, o.gen, o.exchanged === undefined ? at : o.exchanged);
   return o;

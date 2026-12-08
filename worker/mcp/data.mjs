@@ -36,7 +36,12 @@ const REQUEST_GUARD = "EXISTS (SELECT 1 FROM ai_auth_requests WHERE id = ? AND c
 const EXCHANGE_GUARD = "EXISTS (SELECT 1 FROM ai_connections WHERE id = ? AND client_id = ? AND revoked_at IS NULL AND exchanged_at IS NULL LIMIT 1)";
 
 // The six switches, by area name. In code the price list area is prices.
-const SWITCH_COLUMNS = Object.freeze({ leads: "leads_on", calendar: "calendar_on", projects: "projects_on", estimates: "estimates_on", prices: "prices_on", finances: "finances_on" });
+// Actions build: two more LOOK switches (invoices, documents) and one DRAFT
+// switch per area that has draft or change actions (the key is the area name
+// and _draft). A draft switch counts only with the look switch of its area.
+const SWITCH_COLUMNS = Object.freeze({ leads: "leads_on", calendar: "calendar_on", projects: "projects_on", estimates: "estimates_on", prices: "prices_on", finances: "finances_on",
+    invoices: "invoices_on", documents: "documents_on",
+    leads_draft: "leads_draft", calendar_draft: "calendar_draft", projects_draft: "projects_draft", estimates_draft: "estimates_draft", invoices_draft: "invoices_draft", documents_draft: "documents_draft" });
 const AREAS = Object.freeze(Object.keys(SWITCH_COLUMNS));
 
 // The one statement of a save of the switches, for all the offs (to = 0) or
@@ -77,7 +82,7 @@ export const MCP_STATEMENTS = Object.freeze({
     completeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status = 'pending' AND status <> 'ended' AND client_id = ? AND id <> ? AND " + REQUEST_GUARD,
     completeUse: "UPDATE ai_auth_requests SET used_at = ? WHERE id = ? AND client_id = ? AND cookie_hash = ? AND ticket_hash = ? AND decision = 'allow' AND used_at IS NULL AND expires_at > ? RETURNING state",
     // ---- one connection with its assistant row, its business and the access switch
-    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, c.approver_person_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
+    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, c.approver_person_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
     // ---- the code exchange: one batch, the connection update LAST
     exchangeActivate: "UPDATE ai_users SET status = 'active', updated_at = ? WHERE id = ? AND client_id = ? AND " + EXCHANGE_GUARD,
     exchangeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND " + EXCHANGE_GUARD,
@@ -93,7 +98,7 @@ export const MCP_STATEMENTS = Object.freeze({
     controlsOff: controlsText(0),
     controlsOn: controlsText(1),
     // ---- the owner's card (read only)
-    cardConnection: "SELECT c.id, c.exchanged_at, c.last_used_at, c.approver_person_id, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.client_id = ? AND c.revoked_at IS NULL AND c.exchanged_at IS NOT NULL LIMIT 1",
+    cardConnection: "SELECT c.id, c.exchanged_at, c.last_used_at, c.approver_person_id, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.client_id = ? AND c.revoked_at IS NULL AND c.exchanged_at IS NOT NULL LIMIT 1",
     cardPerson: "SELECT display_name FROM login_people WHERE id = ? AND client_id = ? LIMIT 1",
     cardLog: "SELECT at, tool, result FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 20",
     // ---- the log: add only
@@ -126,6 +131,18 @@ export const MCP_STATEMENTS = Object.freeze({
     // ---- the purge of the action log (the scheduled job). These know no
     // business of a request: they walk the log by its primary key, one
     // business at a time, and each carries its own fixed bound.
+    // ---- actions build: the log row of a draft or change action names the record it made or changed
+    logInsertWrite: "INSERT INTO ai_action_log (client_id, seq, at, connection_id, ai_user_id, oauth_client, tool, arg_names, record_ids, result, error_code, result_bytes, rows_read, rows_written) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    // ---- an estimate built with the owner (ai_estimate_drafts), always bound to the business
+    estDraftInsert: "INSERT INTO ai_estimate_drafts (id, client_id, lead_id, body, sources, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    estDraftUpdate: "UPDATE ai_estimate_drafts SET lead_id = ?, body = ?, sources = ?, updated_at = ? WHERE id = ? AND client_id = ? AND placed_estimate_id IS NULL",
+    estDraftOne: "SELECT id, lead_id, body, sources, created_at, updated_at, placed_estimate_id, placed_at FROM ai_estimate_drafts WHERE id = ? AND client_id = ? LIMIT 1",
+    estDraftsOpen: "SELECT id, lead_id, body, updated_at FROM ai_estimate_drafts WHERE client_id = ? AND placed_estimate_id IS NULL ORDER BY updated_at DESC LIMIT 20",
+    estDraftPlaced: "UPDATE ai_estimate_drafts SET placed_estimate_id = ?, placed_at = ?, updated_at = ? WHERE id = ? AND client_id = ? AND placed_estimate_id IS NULL",
+    // ---- small reads a draft action needs before it calls the app
+    estimateState: "SELECT id, status, lead_id FROM gm_estimates WHERE id = ? AND client_id = ? LIMIT 1",
+    leadExists: "SELECT id FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
+    priceRates: "SELECT id, price FROM gm_pricing WHERE client_id = ? AND id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) LIMIT 30",
     purgeNextBusiness: "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1",
     businessExists: "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1",
     // purgeOld removes the old rows among the 50 lowest sequence numbers that are
@@ -187,8 +204,8 @@ export function mcpData(env, who, origin, limits) {
     let logged = false;
 
     // THE READ CAP at run time. The error carries the business, for the alert.
-    function underCap(sql) {
-        if (readCap === null || !(tally.rowsRead > readCap) || NO_READ_CAP.indexOf(sql) !== -1) { return; }
+    function underCap(sql, noCap) {
+        if (noCap === true || readCap === null || !(tally.rowsRead > readCap) || NO_READ_CAP.indexOf(sql) !== -1) { return; }
         const e = new Error("mcpData: row cap");
         e.mcpRowCap = businessId;
         throw e;
@@ -205,9 +222,9 @@ export function mcpData(env, who, origin, limits) {
 
     // One statement. A throw leaves the tally with the statement counted and
     // the unknown number of rows added. extra: this statement is a revoke.
-    async function run(sql, binds, extra) {
+    async function run(sql, binds, extra, noCap) {
         if (tally.statements >= statementLimit + (extra === true ? extraLimit : 0)) { throw new Error("mcpData: statement limit"); }
-        underCap(sql);
+        underCap(sql, noCap);
         tally.statements++;
         let answer = null;
         try {
@@ -450,16 +467,30 @@ export function mcpData(env, who, origin, limits) {
     // { oauthClient, errorCode, resultBytes }: the row then also holds the
     // connection, those three and the rows this request has read and written
     // up to this moment.
+    // call.write (actions build): the call was a draft or change action. Its
+    // row also names the records it made or changed (call.recordIds, ids only),
+    // and it is written even when the action read past the read cap: a write
+    // that happened is never left without its log row.
     async function logAppend(tool, result, argNames, call) {
         if (call !== undefined && (!credential || !call || typeof call.oauthClient !== "string" || !call.oauthClient || !(call.errorCode === null || typeof call.errorCode === "string") ||
             !Number.isInteger(call.resultBytes) || call.resultBytes < 0)) { throw new Error("mcpData: bad log row"); }
+        const write = call !== undefined && call.write === true;
+        let recordIds = null;
+        if (write) {
+            const list = Array.isArray(call.recordIds) ? call.recordIds : [];
+            if (list.length > 5 || !list.every(function (x) { return typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x); })) { throw new Error("mcpData: bad log row"); }
+            recordIds = list.length ? JSON.stringify(list) : null;
+        }
         for (let attempt = 1; attempt <= 3; attempt++) {
-            const last = await read(MCP_STATEMENTS.logLast, [businessId]);
+            const last = write ? (await run(MCP_STATEMENTS.logLast, [businessId], true, true)).rows : await read(MCP_STATEMENTS.logLast, [businessId]);
             const seq = last.length === 1 && typeof last[0].seq === "number" ? last[0].seq + 1 : 1;
             try {
                 const names = Array.isArray(argNames) ? JSON.stringify(argNames) : null;
                 if (call === undefined) {
                     await run(MCP_STATEMENTS.logInsert, [businessId, seq, new Date().toISOString(), tool, names, result]);
+                } else if (write) {
+                    await run(MCP_STATEMENTS.logInsertWrite, [businessId, seq, new Date().toISOString(), credential.connectionId, credential.connectionId, call.oauthClient, tool, names,
+                        recordIds, result, call.errorCode, call.resultBytes, tally.rowsRead, tally.rowsWritten], true, true);
                 } else {
                     await run(MCP_STATEMENTS.logInsertCall, [businessId, seq, new Date().toISOString(), credential.connectionId, credential.connectionId, call.oauthClient, tool, names,
                         result, call.errorCode, call.resultBytes, tally.rowsRead, tally.rowsWritten]);
@@ -570,6 +601,135 @@ export function mcpData(env, who, origin, limits) {
 
     // The end of the call: writes the one allowed log line (the fixed word
     // mcp_rows, then statements, rows read, rows written) and answers the tally.
+    // ---- actions build: the drafts the assistant builds with the owner (their times are made here, as the log's are)
+    function jsonText(v, most) {
+        const t = JSON.stringify(v);
+        if (typeof t !== "string" || t.length > most) { throw new Error("mcpData: draft too large"); }
+        return t;
+    }
+    const drafts = {
+        create: async function (id, leadId, body, sources) {
+            const nowIso = new Date().toISOString();
+            if (!idOk(id) || !(leadId === null || idOk(leadId))) { throw new Error("mcpData: bad id"); }
+            await run(MCP_STATEMENTS.estDraftInsert, [id, businessId, leadId, jsonText(body, 61440), jsonText(sources, 8192), nowIso, nowIso]);
+            return true;
+        },
+        update: async function (id, leadId, body, sources) {
+            const nowIso = new Date().toISOString();
+            if (!idOk(id) || !(leadId === null || idOk(leadId))) { throw new Error("mcpData: bad id"); }
+            return (await run(MCP_STATEMENTS.estDraftUpdate, [leadId, jsonText(body, 61440), jsonText(sources, 8192), nowIso, id, businessId])).changes === 1;
+        },
+        one: async function (id) {
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            const rows = await read(MCP_STATEMENTS.estDraftOne, [id, businessId]);
+            return rows.length === 1 ? rows[0] : null;
+        },
+        open: async function () { return read(MCP_STATEMENTS.estDraftsOpen, [businessId]); },
+        placed: async function (id, estimateId) {
+            const nowIso = new Date().toISOString();
+            if (!idOk(id) || !idOk(estimateId)) { throw new Error("mcpData: bad id"); }
+            return (await run(MCP_STATEMENTS.estDraftPlaced, [estimateId, nowIso, nowIso, id, businessId])).changes === 1;
+        }
+    };
+    const checks = {
+        estimateState: async function (id) {
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            const rows = await read(MCP_STATEMENTS.estimateState, [id, businessId]);
+            return rows.length === 1 ? rows[0] : null;
+        },
+        leadExists: async function (id) {
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            return (await read(MCP_STATEMENTS.leadExists, [id, businessId])).length === 1;
+        },
+        priceRates: async function (ids) {
+            if (!Array.isArray(ids) || ids.length < 1 || ids.length > 30 || !ids.every(idOk)) { throw new Error("mcpData: bad ids"); }
+            const binds = [businessId];
+            for (let i = 0; i < 30; i++) { binds.push(i < ids.length ? ids[i] : ""); }
+            return read(MCP_STATEMENTS.priceRates, binds);
+        }
+    };
+
+    // THE APP'S OWN DATABASE, for one draft or change action (actions build).
+    // The action calls the app's own handler, which runs the app's own
+    // statements; this is the binding it gets. It is the real binding behind a
+    // counter: every statement, every row read and every row written is added
+    // to this request's tally (so the daily limits and the net count them), and
+    // the action refuses its next statement past its own caps (caps:
+    // { statements, rowsRead, rowsWritten }). It holds no SQL text of its own.
+    function appDatabase(caps) {
+        if (!credential) { throw new Error("mcpData: no verified credential"); }
+        if (!caps || !(caps.statements > 0) || !(caps.rowsRead > 0) || !(caps.rowsWritten > 0)) { throw new Error("mcpData: no app caps"); }
+        const own = { statements: 0, rowsRead: 0, rowsWritten: 0 };
+        function guard(n) {
+            if (own.statements + n > caps.statements || tally.statements + n > statementLimit) { throw new Error("mcpData: app statement limit"); }
+            if (own.rowsRead > caps.rowsRead || own.rowsWritten > caps.rowsWritten) {
+                const e = new Error("mcpData: app row cap");
+                e.mcpRowCap = businessId;
+                throw e;
+            }
+            own.statements += n;
+            tally.statements += n;
+        }
+        function add(meta) {
+            const r = rowsOf(meta, "rows_read");
+            const w = rowsOf(meta, "rows_written");
+            own.rowsRead += r; own.rowsWritten += w;
+            tally.rowsRead += r; tally.rowsWritten += w;
+        }
+        function statement(sql, binds) {
+            const real = function () { return env.DB.prepare(sql).bind(...binds); };
+            async function counted(kind) {
+                guard(1);
+                let answer = null;
+                try {
+                    answer = await (kind === "run" ? real().run() : real().all());
+                } catch (e) {
+                    add(undefined);
+                    throw e;
+                }
+                add(answer && answer.meta);
+                return answer;
+            }
+            const st = {
+                mcpSql: sql, mcpBinds: binds,
+                bind: function (...a) { return statement(sql, a); },
+                all: function () { return counted("all"); },
+                run: function () { return counted("run"); },
+                first: async function (column) {
+                    const answer = await counted("all");
+                    const row = answer && Array.isArray(answer.results) && answer.results.length ? answer.results[0] : null;
+                    if (row === null) { return null; }
+                    return column === undefined ? row : (Object.prototype.hasOwnProperty.call(row, column) ? row[column] : null);
+                },
+                raw: async function () {
+                    const answer = await counted("all");
+                    return (answer && Array.isArray(answer.results) ? answer.results : []).map(function (r) { return Object.values(r); });
+                }
+            };
+            return st;
+        }
+        return Object.freeze({
+            prepare: function (sql) {
+                if (typeof sql !== "string") { throw new Error("mcpData: bad statement"); }
+                return statement(sql, []);
+            },
+            batch: async function (list) {
+                if (!Array.isArray(list) || !list.every(function (x) { return x && typeof x.mcpSql === "string" && Array.isArray(x.mcpBinds); })) { throw new Error("mcpData: bad batch"); }
+                guard(list.length);
+                let answers = null;
+                try {
+                    answers = await env.DB.batch(list.map(function (x) { return env.DB.prepare(x.mcpSql).bind(...x.mcpBinds); }));
+                } catch (e) {
+                    for (let i = 0; i < list.length; i++) { add(undefined); }
+                    throw e;
+                }
+                (Array.isArray(answers) ? answers : []).forEach(function (a) { add(a && a.meta); });
+                return answers;
+            },
+            used: function () { return { statements: own.statements, rowsRead: own.rowsRead, rowsWritten: own.rowsWritten }; }
+        });
+    }
+
     function finish() {
         // The alert mark writes no line of its own: the request that sent the
         // alert already wrote its one line.
@@ -587,7 +747,10 @@ export function mcpData(env, who, origin, limits) {
         connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection,
         revokeFor: revokeFor, controlsSave: controlsSave, card: card, activePeople: activePeople, logAppend: logAppend, finish: finish,
         // The reads of the tools exist only for a verified credential.
-        tools: credential ? Object.freeze(tools) : null
+        tools: credential ? Object.freeze(tools) : null,
+        drafts: credential ? Object.freeze(drafts) : null,
+        checks: credential ? Object.freeze(checks) : null,
+        appDatabase: credential ? appDatabase : null
     };
 }
 

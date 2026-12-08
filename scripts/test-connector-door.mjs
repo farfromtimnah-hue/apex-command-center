@@ -354,7 +354,9 @@ for (const [label, env] of offCases) {
   w.d.raw.prepare("UPDATE ai_users SET prices_on = 1, leads_on = 1").run();
   const H = w.W.MCP_TOOL_HANDLERS;
   // Run 3 (J2) changed this rule: the six read tools have their handlers. They are put back at the end.
-  ok(H && typeof H === "object" && JSON.stringify(Object.keys(H)) === JSON.stringify(["list_leads_needing_attention", "get_lead", "list_calendar", "get_project_status", "list_estimates", "list_price_list"]) && Object.values(H).every((f) => typeof f === "function"), "the handlers are the six read tools and nothing else", H && Object.keys(H));
+  ok(H && typeof H === "object" && JSON.stringify(Object.keys(H)) === JSON.stringify(["list_leads_needing_attention", "get_lead", "list_calendar", "get_project_status", "list_estimates", "list_price_list",
+    // Actions build changed this rule: the draft and change actions and the read of the estimate drafts.
+    "create_lead", "update_lead", "add_lead_note", "log_lead_follow_up", "create_calendar_entry", "add_project_note", "save_estimate_draft", "get_estimate_drafts", "place_estimate_draft", "create_draft_invoices"]) && Object.values(H).every((f) => typeof f === "function"), "the handlers are the six read tools, the actions and the drafts read, and nothing else", H && Object.keys(H));
   const realHandlers = Object.assign({}, H);
   H.list_price_list = explode;
   H.list_leads_needing_attention = async () => { await null; explode(); };

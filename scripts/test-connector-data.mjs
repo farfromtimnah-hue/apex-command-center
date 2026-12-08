@@ -38,8 +38,10 @@ const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peo
   // Run 3 (section J): the reads of the six tools.
   "leadsPage", "leadsPageFinance", "leadOne", "leadOneFinance", "leadNotes", "leadContacts", "eventsPage", "jobOne", "jobOneFinance", "jobsPage", "jobsPageFinance",
   "estimatesPage", "estimateOptions", "pricesFirst", "pricesFirstFinance", "pricesAfter", "pricesAfterFinance",
+  // Actions build: the action log row with record ids, the estimate drafts built with the owner, three small checks.
+  "logInsertWrite", "estDraftInsert", "estDraftUpdate", "estDraftOne", "estDraftsOpen", "estDraftPlaced", "estimateState", "leadExists", "priceRates",
   "purgeNextBusiness", "businessExists", "purgeOld", "alertMark"];
-ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of run 3", names);
+ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of the actions build", names);
 // The statements that do not bind a business (E6): each has its own fixed bound.
 // Run 3 (section I) added the purge: purgeNextBusiness walks the log by its
 // primary key (client_id > ?) and businessExists names the business as clients.id = ?.
@@ -148,8 +150,10 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   const d = makeDb();
   plant(d);
   // The same table without the CHECK, so a value of 2 or NULL can be stored (in this in memory database only).
-  d.raw.exec("ALTER TABLE ai_users RENAME TO ai_users_checked; CREATE TABLE ai_users (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status TEXT NOT NULL) WITHOUT ROWID;");
-  d.raw.prepare("INSERT INTO ai_users VALUES ('aiu_1', 'biz_1', 2, NULL, '1', 1.5, 1, 'yes', 'active')").run();
+  d.raw.exec("ALTER TABLE ai_users RENAME TO ai_users_checked; CREATE TABLE ai_users (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status TEXT NOT NULL, " +
+    // Actions build: the new switches, with odd values too.
+    "invoices_on, documents_on, leads_draft, calendar_draft, projects_draft, estimates_draft, invoices_draft, documents_draft) WITHOUT ROWID;");
+  d.raw.prepare("INSERT INTO ai_users VALUES ('aiu_1', 'biz_1', 2, NULL, '1', 1.5, 1, 'yes', 'active', 2, NULL, 2, '1', 1.5, 'yes', 2, NULL)").run();
   d.raw.prepare("UPDATE ai_connections SET revoked_at = '' WHERE id = 'aic_1'").run();
   const w = await world(null, { d: d });
   const call = async (name, args) => codeOf(await w.rpc("tools/call", { name: name, arguments: args || {} }, tok));
@@ -176,7 +180,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   const cred = await mod.mcpVerify(tok, ["test-only-connector-key-0123456789-abcdefgh"], "a", Math.floor(Date.now() / 1000));
   const data = mod.mcpData({ DB: d.DB }, cred, ORIGIN, MCP_CALL);
   const first = await data.fullCheck();
-  ok(first.ok === true && first.switches.leads === false && Object.keys(first.switches).sort().join() === "calendar,estimates,finances,leads,prices,projects", "the full check answers ok and the six switches", first);
+  ok(first.ok === true && first.switches.leads === false && Object.keys(first.switches).sort().join() === "calendar,calendar_draft,documents,documents_draft,estimates,estimates_draft,finances,invoices,invoices_draft,leads,leads_draft,prices,projects,projects_draft", "the full check answers ok and every switch (actions build: the look and draft switches)", first);
   let threw = false;
   try { await data.fullCheck(); } catch (e) { threw = true; }
   ok(threw && d.statements.length === 3, "a 4th statement in one call throws and is never sent to the database", d.statements.length);
@@ -304,7 +308,8 @@ ok(capDbs.every((d) => d.foreignWritesButAlerts().length === 0), "the read cap c
     ok(!/\b(SELECT|INSERT INTO|UPDATE \w+ SET|DELETE FROM)\b/.test(all[k]) && !/\bai_(users|connections|auth_requests|auth_codes|action_log)\b/.test(all[k]), k + " holds no SQL text and no table name");
   }
   // Run 2 changed this rule: data.mjs batches (complete and the code exchange are one transaction each).
-  ok(/env\.DB\.prepare\(/.test(all["worker/mcp/data.mjs"]) && (all["worker/mcp/data.mjs"].match(/env\.DB\.batch\(/g) || []).length === 1, "data.mjs is the one place that prepares a statement, and it batches in one place");
+  // Actions build changed this rule: the app's database of an action batches in data.mjs too (two places).
+  ok(/env\.DB\.prepare\(/.test(all["worker/mcp/data.mjs"]) && (all["worker/mcp/data.mjs"].match(/env\.DB\.batch\(/g) || []).length === 2, "data.mjs is the one place that prepares a statement, and it batches in two places (its own, and an action's app database)");
   ok(files.every((f) => !/from\s+["'][^"']*\.\.\/index\.js["']|import\(["'][^"']*\.\.\/index\.js["']\)/.test(mcpFile(f))), "no module of worker/mcp/ imports worker/index.js");
   ok(!/RUN 2 WILL ADD/i.test(all["worker/mcp/data.mjs"]) && /It READS the owner's side/.test(all["worker/mcp/data.mjs"]) && /WRITES only the\s*\n\/\/ connector's own tables/.test(all["worker/mcp/data.mjs"]), "data.mjs says what it reads (the owner's side) and what it writes (only the connector's own tables)");
 }

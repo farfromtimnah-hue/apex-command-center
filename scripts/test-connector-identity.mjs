@@ -47,13 +47,15 @@ for (const k of Object.keys(all)) {
   ok(src.indexOf("capt_") === -1, k + ": the string capt_ does not appear");
   if (isData) {
     const writes = src.match(/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+[A-Za-z_]+\s*(\(|SET\b)/g) || [];
-    ok(writes.length > 0 && writes.every((x) => /\s(ai_users|ai_connections|ai_auth_requests|ai_action_log|ai_alert_marks)\s*(\(|SET)$/.test(x)), k + ": every statement that writes names one of the connector's own tables", writes.filter((x) => !/\sai_/.test(x)));
+    ok(writes.length > 0 && writes.every((x) => /\s(ai_users|ai_connections|ai_auth_requests|ai_action_log|ai_alert_marks|ai_estimate_drafts)\s*(\(|SET)$/.test(x)), k + ": every statement that writes names one of the connector's own tables", writes.filter((x) => !/\sai_/.test(x)));
     // Run 3 (section I) changed this rule: the scheduled purge is the ONE delete, and only of the action log.
     ok((src.match(/\bDELETE\s+FROM\b/gi) || []).length === 1 && /"DELETE FROM ai_action_log WHERE client_id = \? AND at < \? AND seq < \(SELECT seq \+ 50 FROM ai_action_log WHERE client_id = \? ORDER BY seq LIMIT 1\)"/.test(src), k + ": ONE DELETE, the purge of the action log, and no other");
   } else {
     ok(!/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|REPLACE\s+INTO)\b/i.test(src), k + ": no statement that writes to D1 at all");
   }
-  const rest = k === "the connector block" ? ["mcpOwner", "mcpApprover", "mcpFreshSignIn"].reduce(cut, src) : src;
+  // Actions build changed this rule: mcpActionCall is the ONE function that plants the assistant's session
+  // (AUTH_CACHE, login_role "ai_assistant") for the one app handler an action calls.
+  const rest = k === "the connector block" ? ["mcpOwner", "mcpApprover", "mcpFreshSignIn", "mcpActionCall"].reduce(cut, src) : src;
   ok(!/login_role|password|passkey|authenticateClientToken|verifyFirebaseToken|AUTH_CACHE/.test(rest), k + ": no password, passkey, login_role or login helper" + (k === "the connector block" ? " outside the three functions that check the OWNER's session" : ""));
 }
 // Those three functions only READ the session: they hold no statement, no token and no helper that makes a session.

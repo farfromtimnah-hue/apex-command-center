@@ -34,6 +34,8 @@ import { fileURLToPath } from "node:url";
 
 const WORKER = fileURLToPath(new URL("../worker/index.js", import.meta.url));
 const MIGRATION = fileURLToPath(new URL("../migrations/2026-12-07_claude_connector.sql", import.meta.url));
+// Actions build: the add only migration of the draft switches and the estimate drafts table.
+const ACTIONS_MIGRATION = fileURLToPath(new URL("../migrations/2026-12-08_claude_connector_actions.sql", import.meta.url));
 const SCHEMA = fileURLToPath(new URL("./fixtures/live-schema-2026-10-30.sql", import.meta.url));
 const ACCESS_MIGRATIONS = [["client_access_off", "../migrations/2026-12-05_client_access_switch.sql"], ["client_login_off", "../migrations/2026-12-05_client_login_off.sql"]];
 // Run 3: the one new index on login_people (its file is found by its ending).
@@ -61,7 +63,7 @@ const DB_NAME = "connector-proof-db";
 // copy of the row caps in MCP_LIMITS (worker/index.js), written beside the
 // checks on purpose: it is the one allowed place outside MCP_LIMITS. If a
 // step is over its cap the code is fixed, never the cap.
-const CAPS = { mcp: [45, 0], toolCall: [160, 2], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50] };
+const CAPS = { mcp: [45, 0], toolCall: [160, 2], toolAction: [3300, 420], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50] };
 // Two tighter checks of this proof: the code exchange keeps a room of at least
 // 8 rows under its cap of 40, and no tool call writes more than its one log row.
 const EXCHANGE_READ_MOST = 32;
@@ -294,6 +296,8 @@ for (const [table, column, file] of COLUMN_MIGRATIONS) {
 }
 x = d1(["--file", MIGRATION]);
 ok(x.ok, "the connector's migration applies to the temporary local database", x.text.slice(-400));
+x = d1(["--file", ACTIONS_MIGRATION]);
+ok(x.ok, "the actions migration applies after it", x.text.slice(-400));
 x = d1(["--file", INDEX_MIGRATION]);
 ok(x.ok, "the new index file applies to the temporary local database", x.text.slice(-400));
 for (const file of ROLE_INDEX_MIGRATIONS) {
@@ -387,6 +391,9 @@ plantSql.push("INSERT INTO client_auth_tokens (token_hash, client_id, username, 
 plantSql.push("INSERT INTO ai_users (id, client_id, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status, created_at, updated_at) VALUES (" + [q(AIU_BIG), q(BIG), 1, 1, 1, 1, 1, 1, "'active'", q(AT), q(AT)].join(", ") + ");");
 plantSql.push("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, approver_person_id, resource, redirect_uri, approved_at, exchanged_at, token_gen) VALUES (" +
   [q(CONN_BIG), q(AIU_BIG), q(BIG), "'login'", q(OWNER_BIG), q(BIG + "_person_1"), q(ORIGIN + "/mcp"), q(REDIRECT), q(AT), q(AT), 1].join(", ") + ");");
+// Actions build: the large business also lets the assistant draft (leads, calendar, estimates) and has its document settings done.
+plantSql.push("UPDATE ai_users SET leads_draft = 1, calendar_draft = 1, estimates_draft = 1 WHERE id = " + q(AIU_BIG) + ";");
+plantSql.push("INSERT INTO gm_doc_settings (client_id, license_numbers, setup_completed_at) VALUES (" + q(BIG) + ", '[\"CGC-PROOF\"]', " + q(AT) + ");");
 const GOOGLE_BIG = "owner-big@proof.test";
 plantSql.push("INSERT INTO users (email, role, display_name, client_id) VALUES (" + [q(GOOGLE_BIG), "'client'", "'Proof Owner'", q(BIG)].join(", ") + ");");
 // The second business. Every record id of the app is a primary key of its
@@ -597,11 +604,13 @@ r = await post(w, { jsonrpc: "2.0", id: 2, method: "tools/list" }, null, good);
 counted++; reachedData++; kinds.push("mcp");
 const names = r.json && r.json.result ? r.json.result.tools.map((t) => t.name) : [];
 console.log("      tools/list -> " + r.status + " " + JSON.stringify(names));
-ok(r.status === 200 && JSON.stringify(names) === JSON.stringify(["list_leads_needing_attention", "get_lead", "list_calendar", "get_project_status", "list_estimates", "list_price_list"]), "tools/list answers exactly the six names");
+ok(r.status === 200 && JSON.stringify(names) === JSON.stringify(["list_leads_needing_attention", "get_lead", "list_calendar", "get_project_status", "list_estimates", "list_price_list",
+  // Actions build: the actions and the drafts read follow the six.
+  "create_lead", "update_lead", "add_lead_note", "log_lead_follow_up", "create_calendar_entry", "add_project_note", "save_estimate_draft", "get_estimate_drafts", "place_estimate_draft", "create_draft_invoices"]), "tools/list answers exactly the six read names, then the actions");
 const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "proof", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
 r = await post(w, { jsonrpc: "2.0", id: 3, method: "tools/list", params: { _meta: META } }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" }, good);
 counted++; reachedData++; kinds.push("mcp");
-ok(r.status === 200 && r.json && r.json.result && r.json.result.tools.length === 6, "tools/list answers the six for protocol 2026-07-28");
+ok(r.status === 200 && r.json && r.json.result && r.json.result.tools.length === 16, "tools/list answers the same sixteen for protocol 2026-07-28");
 r = await post(w, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "list_leads_needing_attention", arguments: {} } }, null, good);
 counted++; reachedData++; kinds.push("tool");
 show("tools/call, area off", r);
@@ -763,6 +772,38 @@ for (const [label, name, args, kind] of [["list_calendar", "list_calendar", { fr
 const oneJob = await tool("get_project_status (one project)", T_BIG, BIG, "get_project_status", { id: made[BIG].jobs[0] });
 ok(good200(oneJob) && JSON.stringify(oneJob.data).indexOf(made[BIG].jobs[0]) !== -1, "get_project_status answers one project by its id", oneJob.status + " " + oneJob.error + " " + oneJob.text.slice(0, 160));
 
+// ---- 13b. ACTIONS (actions build) on the large business: the real app handlers in workerd,
+// rows read and written measured against the action caps. Placing the estimate reads
+// the whole price list of 300 items (the app's own read).
+const actionRows = [];
+async function action(label, name, args) {
+  await pace(BIG);
+  const answer = await step("action: " + label, CAPS.toolAction, () => post(w, { jsonrpc: "2.0", id: ++callId, method: "tools/call", params: { name: name, arguments: args || {} } }, null, T_BIG));
+  if (lastRows) { actionRows.push([label, lastRows[0], lastRows[1], lastRows[2]]); }
+  const result = answer.json && answer.json.result ? answer.json.result : null;
+  return { status: answer.status, error: result && result.isError === true ? String(result.structuredContent && result.structuredContent.error) : "", data: result && result.isError !== true ? result.structuredContent : null, text: answer.text };
+}
+let act = await action("create_lead", "create_lead", { cliente: "Proof new lead", telefone: "8135550100" });
+ok(good200(act) && typeof act.data.lead_id === "string", "create_lead makes a lead in workerd", act.status + " " + act.error + " " + act.text.slice(0, 200));
+const newLead = act.data ? act.data.lead_id : made[BIG].leads[1];
+act = await action("update_lead", "update_lead", { id: newLead, estagio: "contato_feito", proxima_acao: "Visit Friday" });
+ok(good200(act), "update_lead changes it", act.status + " " + act.error + " " + act.text.slice(0, 200));
+act = await action("add_lead_note (busy lead)", "add_lead_note", { lead_id: busyLead, body: "A note from the proof" });
+ok(good200(act), "add_lead_note on the lead with 200 notes", act.status + " " + act.error);
+act = await action("log_lead_follow_up", "log_lead_follow_up", { lead_id: busyLead, method: "Phone call", result: "Answered" });
+ok(good200(act), "log_lead_follow_up on the lead with 200 contacts", act.status + " " + act.error);
+act = await action("create_calendar_entry", "create_calendar_entry", { event_type: "visita_tecnica", title: "Proof visit", event_date: dayPlus(3), lead_id: newLead });
+ok(good200(act), "create_calendar_entry", act.status + " " + act.error);
+act = await action("save_estimate_draft (partial)", "save_estimate_draft", { lead_id: newLead });
+ok(good200(act) && act.data.ready === false && act.data.missing.length > 0, "a partial estimate draft is saved with its missing list", act.status + " " + act.error + " " + act.text.slice(0, 200));
+const draftId = act.data ? act.data.draft_id : "x";
+act = await action("save_estimate_draft (complete, 5 price items)", "save_estimate_draft", { draft_id: draftId, job_name: "Proof roof", schedule: [{ label: "Signing", pct: 50 }, { label: "Done", pct: 50 }],
+  options: [{ items: made[BIG].prices.slice(0, 5).map((id, i) => ({ item_name: "Line " + i, pricing_id: id, qty: 2 })) }] });
+ok(good200(act) && act.data.ready === true, "the completed draft is ready", act.status + " " + act.error + " " + act.text.slice(0, 300));
+act = await action("place_estimate_draft (300 item price list)", "place_estimate_draft", { draft_id: draftId });
+ok(good200(act) && act.data.status === "draft" && typeof act.data.estimate_id === "string", "place_estimate_draft makes a draft estimate through the app's handler in workerd", act.status + " " + act.error + " " + act.text.slice(0, 300));
+ok(!/BLOCKED outbound|mcp_action_log/.test(w.log), "no action tried an outbound call and no action log row failed");
+
 // ---- 14. the second business: it sees its own records, and nothing of the large one
 ok(await seed(w, TWIN, 1), "the generation 1 is stored in the counter object of the second business");
 const T_TWIN = await sign({ businessId: TWIN, connectionId: CONN_T });
@@ -853,6 +894,8 @@ console.log("\n      ROWS PER STEP (statements, rows read, rows written, as the 
 measured.forEach((m) => console.log("      " + m[0].padEnd(76) + " " + String(m[1]).padEnd(14) + String(m[2]).padEnd(20) + m[3]));
 console.log("\n      ROWS PER TOOL CALL (cap " + CAPS.toolCall[0] + " read, " + TOOL_WRITE_MOST + " written)");
 toolRows.forEach((t) => console.log("      " + t[0].padEnd(76) + " " + (t[1] + " statements").padEnd(14) + (t[2] + " read").padEnd(20) + t[3] + " written"));
+console.log("\n      ROWS PER ACTION (cap " + CAPS.toolAction[0] + " read, " + CAPS.toolAction[1] + " written)");
+actionRows.forEach((t) => console.log("      " + t[0].padEnd(76) + " " + (t[1] + " statements").padEnd(14) + (t[2] + " read").padEnd(20) + t[3] + " written"));
 const mostTool = toolRows.reduce((m, t) => (t[2] > m[2] ? t : m), ["none", 0, 0, 0]);
 console.log("      the most rows one tool call read: " + mostTool[2] + " (" + mostTool[0] + ")");
 console.log("");
@@ -877,7 +920,7 @@ const bigCalls = toolRows.filter((t) => t[0].indexOf("second business") !== 0).l
 x = d1(["--json", "--command", "SELECT COUNT(*) AS n FROM ai_action_log WHERE client_id = '" + BIG + "'"]);
 let bigLogRows = -1;
 try { bigLogRows = JSON.parse(x.text.slice(x.text.indexOf("[")))[0].results[0].n; } catch (e) { bigLogRows = -1; }
-ok(bigLogRows === bigCalls, "every tool call of the large business has its one log row (" + bigCalls + " calls)", String(bigLogRows));
+ok(bigLogRows === bigCalls + actionRows.length, "every tool call and every action of the large business has its one log row (" + bigCalls + " calls, " + actionRows.length + " actions)", String(bigLogRows));
 
 console.log(fail ? "\n" + fail + " check(s) failed" : "\nall checks passed");
 process.exit(fail ? 1 : 0);

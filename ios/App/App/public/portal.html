@@ -3411,9 +3411,13 @@
       notConnected: ["Not connected", "N\u00e3o conectado"],
       connectedOn: ["Connected on", "Conectado em"],
       approvedBy: ["Approved by", "Aprovado por"],
-      canSee: ["What Claude can see", "O que o Claude pode ver"],
-      yes: ["Yes", "Sim"],
-      no: ["No", "N\u00e3o"],
+      canSee: ["What Claude can do", "O que o Claude pode fazer"],
+      off: ["No access", "Sem acesso"],
+      look: ["Look", "Ver"],
+      draft: ["Look and draft", "Ver e criar rascunhos"],
+      draftOnly: ["Make drafts", "Criar rascunhos"],
+      notYet: ["Not available yet", "Ainda n\u00e3o dispon\u00edvel"],
+      never: ["Claude never sends, charges, signs or deletes anything. You do those in Apex.", "O Claude nunca envia, cobra, assina nem apaga nada. Voc\u00ea faz isso no Apex."],
       areas: ["Claude sees nothing until you turn areas on here.", "O Claude n\u00e3o v\u00ea nada at\u00e9 voc\u00ea liberar as \u00e1reas aqui."],
       address: ["To connect, add this address in Claude:", "Para conectar, adicione este endere\u00e7o no Claude:"],
       disconnect: ["Disconnect", "Desconectar"],
@@ -3423,15 +3427,32 @@
       saved: ["Saved.", "Salvo."],
       busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]
     };
-    // The six areas, with the labels the menu of this app already uses.
+    // The areas, with the labels the menu of this app already uses, and the
+    // levels the owner can choose for each (actions build): off, look, and
+    // look and draft. Invoices have no look tool yet, so their choice is off
+    // or make drafts. Documents have no tool yet: the row says so.
     var CLAUDE_CARD_AREAS = [
-      { key: "leads", label: ["Pipeline", "Pipeline"] },
-      { key: "calendar", label: ["Calendar", "Agenda"] },
-      { key: "projects", label: ["Projects", "Projetos"] },
-      { key: "estimates", label: ["Estimates", "Or\u00e7amentos"] },
-      { key: "prices", label: ["Pricing", "Pre\u00e7os"] },
-      { key: "finances", label: ["Finances", "Financeiro"] }
+      { key: "leads", label: ["Pipeline", "Pipeline"], levels: ["off", "look", "draft"] },
+      { key: "calendar", label: ["Calendar", "Agenda"], levels: ["off", "look", "draft"] },
+      { key: "projects", label: ["Projects", "Projetos"], levels: ["off", "look", "draft"] },
+      { key: "estimates", label: ["Estimates", "Or\u00e7amentos"], levels: ["off", "look", "draft"] },
+      { key: "invoices", label: ["Invoices", "Faturas"], levels: ["off", "draftOnly"] },
+      { key: "documents", label: ["Contracts", "Contratos"], levels: [] },
+      { key: "prices", label: ["Pricing", "Pre\u00e7os"], levels: ["off", "look"] },
+      { key: "finances", label: ["Finances", "Financeiro"], levels: ["off", "look"] }
     ];
+    // The level the server's switches say, and the one save that sets a level.
+    function claudeCardLevel(switches, key) {
+      if (switches[key + "_draft"] === true && switches[key] === true) { return "draft"; }
+      return switches[key] === true ? "look" : "off";
+    }
+    function claudeCardSave(key, level) {
+      var body = {};
+      if (level === "off") { body[key] = false; }
+      else if (level === "look") { body[key] = true; if (key !== "prices" && key !== "finances") { body[key + "_draft"] = false; } }
+      else { body[key + "_draft"] = true; }
+      return body;
+    }
     function claudeCardEl(tag, className, text) {
       var node = document.createElement(tag);
       if (className) { node.className = className; }
@@ -3524,18 +3545,25 @@
       var switches = d.switches && typeof d.switches === "object" ? d.switches : {};
       var sending = false;
       CLAUDE_CARD_AREAS.forEach(function(area) {
-        var value = switches[area.key] === true;
+        var value = claudeCardLevel(switches, area.key);
+        if (value === "draft" && area.levels.indexOf("draft") === -1) { value = "draftOnly"; }
         var row = claudeCardEl("div", "toggle-row");
-        row.setAttribute("style", "justify-content:space-between;padding:6px 0;border-top:1px solid var(--border);");
+        row.setAttribute("style", "justify-content:space-between;flex-wrap:wrap;gap:6px;padding:6px 0;border-top:1px solid var(--border);");
         row.appendChild(claudeCardBoth("span", "", area.label));
         var pair = claudeCardEl("span", "");
-        pair.setAttribute("style", "display:flex;gap:8px;");
-        var yes = null, no = null;
+        pair.setAttribute("style", "display:flex;flex-wrap:wrap;gap:8px;");
+        if (!area.levels.length) {
+          pair.appendChild(claudeCardBoth("span", "muted", CLAUDE_CARD_WORDS.notYet));
+          row.appendChild(pair);
+          card.appendChild(row);
+          return;
+        }
+        var buttons = {};
         function paint() {
-          yes.className = value ? "btn-gold" : "btn-outline";
-          no.className = value ? "btn-outline" : "btn-gold";
-          yes.setAttribute("aria-pressed", value ? "true" : "false");
-          no.setAttribute("aria-pressed", value ? "false" : "true");
+          area.levels.forEach(function(level) {
+            buttons[level].className = level === value ? "btn-gold" : "btn-outline";
+            buttons[level].setAttribute("aria-pressed", level === value ? "true" : "false");
+          });
         }
         function press(next) {
           if (sending || next === value) { return; }
@@ -3544,9 +3572,7 @@
           value = next;
           paint();
           say("");
-          var body = {};
-          body[area.key] = next;
-          apiFetch("/api/clients/" + clientId + "/claude/controls", { method: "PUT", body: body })
+          apiFetch("/api/clients/" + clientId + "/claude/controls", { method: "PUT", body: claudeCardSave(area.key, next === "draftOnly" ? "draft" : next) })
             .then(function(res) { return res.status === 200; }, function() { return false; })
             .then(function(saved) {
               sending = false;
@@ -3556,16 +3582,19 @@
               say("busy");
             });
         }
-        yes = claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.yes, function() { press(true); });
-        no = claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.no, function() { press(false); });
-        yes.setAttribute("data-claude-area", area.key);
-        no.setAttribute("data-claude-area", area.key);
+        area.levels.forEach(function(level) {
+          buttons[level] = claudeCardButton("btn-outline", CLAUDE_CARD_WORDS[level], function() { press(level); });
+          buttons[level].setAttribute("data-claude-area", area.key);
+          buttons[level].setAttribute("data-claude-level", level);
+          pair.appendChild(buttons[level]);
+        });
         paint();
-        pair.appendChild(yes);
-        pair.appendChild(no);
         row.appendChild(pair);
         card.appendChild(row);
       });
+      var neverLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.never);
+      neverLine.setAttribute("style", "margin-top:12px;");
+      card.appendChild(neverLine);
       var areasLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.areas);
       areasLine.setAttribute("style", "margin-top:12px;");
       card.appendChild(areasLine);

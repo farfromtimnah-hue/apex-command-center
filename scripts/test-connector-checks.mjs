@@ -247,7 +247,8 @@ function subselects(q) {
 // Run 3: 34 statements after checkpoint 1 (personById, activePeople, alertMark),
 // 37 after checkpoint 3 (purgeNextBusiness, businessExists, purgeOld),
 // 55 after checkpoint 4 (the log row of a tool call and the 17 reads of the six tools).
-ok(names.length === 55, "data.mjs holds " + names.length + " statements", names.length);
+// Actions build changed this rule: 9 more (the action log row with record ids, the five of the estimate drafts table, three small checks).
+ok(names.length === 64, "data.mjs holds " + names.length + " statements", names.length);
 // THE ONLY EXCEPTIONS of the rule "binds the business with client_id = ? and
 // ends with LIMIT 50 or less" (E6). Each carries its own fixed bound, checked
 // here by its exact text. businessExists is not an exception of the bound: it
@@ -315,7 +316,8 @@ ok(subselects("a (SELECT 1 FROM t WHERE client_id = ?) b").length === 1 && !/ LI
     ok(!/datetime\('now'\)|CURRENT_TIMESTAMP/i.test(all[k]), k + ": no datetime('now') and no CURRENT_TIMESTAMP");
     if (k !== "worker/mcp/data.mjs") { ok(!/env\.DB\b/.test(all[k]) && all[k].indexOf(".prepare(") === -1 && all[k].indexOf(".batch(") === -1, k + ": no env.DB, .prepare( or .batch("); }
   }
-  ok((all["worker/mcp/data.mjs"].match(/env\.DB\.prepare\(/g) || []).length === 2 && (all["worker/mcp/data.mjs"].match(/env\.DB\.batch\(/g) || []).length === 1, "data.mjs prepares in two places (one statement, one batch) and batches in one");
+  // Actions build changed this rule: the app's database of an action (appDatabase) prepares and batches through data.mjs too.
+  ok((all["worker/mcp/data.mjs"].match(/env\.DB\.prepare\(/g) || []).length === 4 && (all["worker/mcp/data.mjs"].match(/env\.DB\.batch\(/g) || []).length === 2, "data.mjs prepares in four places (a statement and a batch, its own and the app's of an action) and batches in two");
   const door = block.slice(block.indexOf("async function mcpDoor("), block.indexOf("\n}\n", block.indexOf("async function mcpDoor(")));
   ok(/await data\.fullCheck\(\)/.test(door) && door.indexOf("connectionFor") === -1 && /connection\.revoke === true/.test(door), "the door runs the full check and revokes on a confirmed refusal");
 }

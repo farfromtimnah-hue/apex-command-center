@@ -438,6 +438,8 @@
       -webkit-appearance: none;
     }
     .field-group textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
+    /* Every dropdown keeps its arrow, so it never looks like a text box. */
+    .field-group select { -webkit-appearance: menulist; appearance: auto; }
     .field-group input:focus,
     .field-group select:focus,
     .field-group textarea:focus { outline: none; border-color: var(--gold); }
@@ -467,7 +469,7 @@
 
     /* Country code beside the number (portal.html "Add a person"). */
     .phone-pick { display: flex; gap: 8px; }
-    .field-group .phone-pick select { width: auto; flex: 0 0 auto; min-height: 48px; -webkit-appearance: menulist; appearance: auto; }
+    .field-group .phone-pick select { width: auto; flex: 0 0 auto; min-height: 48px; }
     .field-group .phone-pick input { flex: 1; min-width: 0; min-height: 48px; }
 
     /* Checkbox with its sentence (contract-view.html .consent) */

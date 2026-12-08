@@ -119,7 +119,10 @@ var CLAUDE_DAILY_MISS_PER_LOGIN = 10;    // help_gaps rows (unanswered Ask quest
 var CLAUDE_BUDGET_FAIL_CLOSED = { ask: true, suggest: true };
 var CLAUDE_BUDGET_LIMITS = {
     ask: CLAUDE_DAILY_ASK_PER_LOGIN, suggest: CLAUDE_DAILY_SUGGEST_PER_LOGIN,
-    other: CLAUDE_DAILY_OTHER_PER_LOGIN, miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL
+    other: CLAUDE_DAILY_OTHER_PER_LOGIN, miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL,
+    // Public contact cards, per HOUR (the object's name carries the hour). Not
+    // Claude calls. High on purpose: a whole room scans one QR on one network.
+    card_token: 3000, card_ip: 2000, pass_token: 300, pass_ip: 200
 };
 
 // check(kind) adds one to the counter of this kind and says whether it was
@@ -2861,6 +2864,10 @@ async function handlePostMeDelete(request, env) {
 // username or person id. The users table is never touched. Records they made stay.
 async function deletionRemovePerson(env, clientId, username, person, role) {
     var addr = "login:" + username;
+    if (role === "seller") {
+        var seat = await env.DB.prepare("SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?").bind(username, clientId).first();
+        await gmSellerCardRevoke(env, clientId, (seat && seat.seller_name) || (person && person.display_name));
+    }
     var stmts = [
         env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND username = ?").bind(clientId, username),
         env.DB.prepare("DELETE FROM push_subscriptions WHERE user_email = ? AND EXISTS (SELECT 1 FROM client_logins WHERE username = ? AND client_id = ?)").bind(addr, username, clientId),
@@ -26823,6 +26830,9 @@ async function handlePutGmConfig(id, request, env) {
         sets.push("updated_at = datetime('now')");
         binds.push(id);
         await gmRunUpdate(env, "UPDATE gm_config SET " + sets.join(", ") + " WHERE client_id = ?", binds);
+        // A name taken off the salesperson list loses its card link.
+        var keptSellers = typeof body.vendedores === "undefined" ? null : listOfStrings(body.vendedores);
+        if (keptSellers) { await gmSellerCardRevokeUnlisted(env, id, keptSellers); }
         if (newServicos && newServicos.length) {
             var svcActor = actorName(user);
             await env.DB.batch(newServicos.map(function(nm, si) {
@@ -29301,10 +29311,10 @@ async function gmCardContext(env, origin, p, withReferral) {
 // GET /api/public/card/:token/photo  PUBLIC: the salesperson's photo
 async function handleGetPublicCard(token, kind, request, env) {
     try {
-        var limited = await gmEstPublicRateLimit(env, request, token, 120, 300);
-        if (limited) { return limited; }
         var p = await gmPartnerByCardToken(env, token);
-        if (!p) { return jsonErr("Not found", 404); }
+        if (!p) { return publicCardUnknown(request); }
+        var limited = await publicCardLimited(env, request, token, false);
+        if (limited) { return limited; }
         var origin = new URL(request.url).origin;
         if (kind === "photo") { return gmSellerPhotoResponse(env, p.client_id, p.seller_name); }
         var ctx = await gmCardContext(env, origin, p, true);
@@ -29321,7 +29331,8 @@ async function handleGetPublicCard(token, kind, request, env) {
             vcf_url: origin + "/api/public/card/" + token + ".vcf", brand_primary: ctx.brand_primary, brand_accent: ctx.brand_accent
         } });
     } catch (e) {
-        return jsonErr("Error loading the card: " + e.message, 500);
+        console.log("public card failed: " + (e && e.message));
+        return jsonErr("Error loading the card", 500);
     }
 }
 
@@ -29333,13 +29344,41 @@ async function handleGetPublicCard(token, kind, request, env) {
 // GET  gm/seller-profiles/:name/card   owner any; a seller only their own
 // POST gm/seller-profiles/:name/card   the same, and makes the card if missing
 // GET  /api/public/seller-card/:token[.vcf|.pkpass|/photo]   PUBLIC
+// The public cards' own limit, counted in the Durable Object (never in D1, and
+// never in the customer documents' bucket). Called only for a token that
+// exists. If the object cannot be asked, this isolate's memory counts instead.
+async function publicCardLimited(env, request, token, isPass) {
+    var hour = new Date().toISOString().slice(0, 13);
+    var rawIp = request.headers.get("CF-Connecting-IP") || "";
+    var ip = rawIp ? ipRateKey(rawIp) : "";
+    var checks = [["card_token", token.slice(0, 24)], ["card_ip", ip]];
+    if (isPass) { checks.push(["pass_token", token.slice(0, 24)], ["pass_ip", ip]); }
+    try {
+        for (var i = 0; i < checks.length; i++) {
+            if (!checks[i][1]) { continue; }
+            var got = await claudeBudgetCall(env, checks[i][0] + ":" + checks[i][1] + ":" + hour, checks[i][0]);
+            if (!got || !got.ok) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+        }
+    } catch (e) {
+        console.log("card limit counter unavailable");
+        if (publicReadRateLimited(request, isPass ? "cardpass" : "card", token, isPass ? 40 : 300, isPass ? 60 : 500)) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+    }
+    return null;
+}
+// An unknown token costs one read and no write; guessing is slowed in memory.
+function publicCardUnknown(request) {
+    return publicReadRateLimited(request, "cardmiss", "", 60, 0) ? jsonErr(PUBLIC_LIMIT_MESSAGE, 429) : jsonErr("Not found", 404);
+}
+
 async function handleGmSellerCard(id, name, request, env) {
     try {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        // The salesperson themself, or who may manage salespeople: the owner, a
+        // partner, and Apex staff. Never other staff roles.
         var seller = sessionSellerName(user);
-        if (seller && seller !== name) { return jsonErr("Forbidden", 403); }
+        if (seller ? seller !== name : !passkeyPeopleActor(user, id)) { return jsonErr("Forbidden", 403); }
         if (!(await gmSellerNameAllowed(env, id, name))) { return jsonErr2("Vendedor não encontrado.", "Salesperson not found.", 404); }
         // No card is made or sent that would not open.
         if (await gmSellerCardStopped(env, id, name)) { return jsonErr2("Cartão desativado para este vendedor.", "The card is turned off for this salesperson.", 409); }
@@ -29369,7 +29408,8 @@ async function handleGmSellerCard(id, name, request, env) {
         return jsonOk({ available: true, card_link: link, message: msg,
             wallet_url: affWalletConfigured(env) ? new URL(request.url).origin + "/api/public/seller-card/" + token + ".pkpass" : null });
     } catch (e) {
-        return jsonErr("Error preparing the card: " + e.message, 500);
+        console.log("seller card failed: " + (e && e.message));
+        return jsonErr2("Não foi possível abrir o cartão. Tente novamente.", "Could not open the card. Try again.", 500);
     }
 }
 
@@ -29379,7 +29419,6 @@ async function handleGmSellerCard(id, name, request, env) {
 // who never had a sign in keeps their card. A failed read is not "on": it throws,
 // except for a table that is not there yet.
 async function gmSellerCardStopped(env, clientId, sellerName) {
-    if (await clientAccessIsOff(env, clientId)) { return true; }
     var client = await env.DB.prepare("SELECT archived FROM clients WHERE id = ?").bind(clientId).first();
     if (!client || Number(client.archived) === 1) { return true; }
     var name = String(sellerName || "").trim();
@@ -29392,6 +29431,8 @@ async function gmSellerCardStopped(env, clientId, sellerName) {
             return [];
         }
     };
+    // Read here, not through clientAccessState: that one answers "on" when the read fails.
+    if ((await rows("SELECT source FROM client_access_off WHERE client_id = ?", [clientId])).length) { return true; }
     var people = await rows("SELECT status FROM login_people p WHERE p.client_id = ? AND ((p.role = 'seller' AND TRIM(p.display_name) = ?) " +
         "OR p.username IN (SELECT username FROM client_logins WHERE client_id = ? AND role = 'seller' AND TRIM(seller_name) = ?))", [clientId, name, clientId, name]);
     var old = await rows("SELECT l.username FROM client_logins l WHERE l.client_id = ? AND l.role = 'seller' AND TRIM(l.seller_name) = ? " +
@@ -29400,6 +29441,31 @@ async function gmSellerCardStopped(env, clientId, sellerName) {
     var signIns = people.map(function(p) { return p.status === "disabled"; })
         .concat(old.map(function(l) { return offNames.indexOf(l.username) !== -1; }));
     return signIns.length > 0 && signIns.every(Boolean);
+}
+
+// A removed salesperson's card link dies for good, so someone hired later under
+// the same name never inherits it.
+async function gmSellerCardRevoke(env, clientId, sellerName) {
+    var name = String(sellerName || "").trim();
+    if (!name) { return; }
+    try {
+        await env.DB.prepare("UPDATE gm_seller_profiles SET card_token = NULL WHERE client_id = ? AND TRIM(seller_name) = ?").bind(clientId, name).run();
+    } catch (e) {
+        if (!/no such (column|table)/i.test(String(e && e.message))) { throw e; }
+    }
+}
+
+async function gmSellerCardRevokeUnlisted(env, clientId, listed) {
+    var keep = listed.map(function(n) { return String(n).trim(); });
+    var rows = [];
+    try {
+        rows = (await env.DB.prepare("SELECT seller_name FROM gm_seller_profiles WHERE client_id = ? AND card_token IS NOT NULL").bind(clientId).all()).results || [];
+    } catch (e) {
+        if (!/no such (column|table)/i.test(String(e && e.message))) { throw e; }
+    }
+    for (var i = 0; i < rows.length; i++) {
+        if (keep.indexOf(String(rows[i].seller_name).trim()) === -1) { await gmSellerCardRevoke(env, clientId, rows[i].seller_name); }
+    }
 }
 
 // The token's salesperson, only while they are still on the business's list.
@@ -29421,10 +29487,10 @@ async function gmSellerCardByToken(env, token) {
 
 async function handleGetPublicSellerCard(token, kind, request, env) {
     try {
-        var limited = await gmEstPublicRateLimit(env, request, token, 120, 300);
-        if (limited) { return limited; }
         var p = await gmSellerCardByToken(env, token);
-        if (!p) { return jsonErr("Not found", 404); }
+        if (!p) { return publicCardUnknown(request); }
+        var limited = await publicCardLimited(env, request, token, kind === "pkpass");
+        if (limited) { return limited; }
         if (kind === "photo") { return gmSellerPhotoResponse(env, p.client_id, p.seller_name); }
         var origin = new URL(request.url).origin;
         var ctx = await gmCardContext(env, origin, p, false);
@@ -29451,7 +29517,8 @@ async function handleGetPublicSellerCard(token, kind, request, env) {
             brand_primary: ctx.brand_primary, brand_accent: ctx.brand_accent
         } });
     } catch (e) {
-        return jsonErr("Error loading the card: " + e.message, 500);
+        console.log("public card failed: " + (e && e.message));
+        return jsonErr("Error loading the card", 500);
     }
 }
 
@@ -29954,6 +30021,12 @@ async function handleDeleteApexPartner(rowId, request, env) {
             }).concat(["DELETE FROM affiliate_people WHERE partner_id = ?"]);
             for (var g = 0; g < gone.length; g++) { await env.DB.prepare(gone[g]).bind(rowId).run(); }
         } catch (eAff) { if (!affiliateMissingTable(eAff)) { throw eAff; } }
+        // The affiliate's follow up notes and "contacted" marks go with them.
+        var follow = ["affiliate_notes", "affiliate_contacted"];
+        for (var f = 0; f < follow.length; f++) {
+            try { await env.DB.prepare("DELETE FROM " + follow[f] + " WHERE partner_id = ?").bind(rowId).run(); }
+            catch (eF) { if (!affiliateMissingTable(eF)) { throw eF; } }
+        }
         await env.DB.prepare("DELETE FROM apex_partners WHERE id = ?").bind(rowId).run();
 
         return jsonOk({ deleted: true });
@@ -40704,6 +40777,8 @@ async function handlePostAffFollow(request, env, s, sub) {
     var ref = body && typeof body.ref === "string" ? body.ref : "";
     var row = ref ? (await affRows(env, s.partner_id)).filter(function(c) { return c.ref === ref && !c.gone; })[0] : null;
     if (!row) { return affiliateNotFound(); }
+    var limited = await publicWriteRateLimit(env, request, "affflw", s.partner_id, 60, 60);
+    if (limited) { return limited; }
     var now = new Date().toISOString();
     try {
         if (sub === "follow-contacted") {
@@ -56370,6 +56445,7 @@ async function handleDeleteSellerLogin(id, username, request, env) {
             "SELECT username, seller_name FROM client_logins WHERE client_id = ? AND username = ? AND role = 'seller'"
         ).bind(id, username).first();
         if (!seat) { return jsonErr("Seat not found", 404); }
+        await gmSellerCardRevoke(env, id, seat.seller_name);
         await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(username).run();
         await env.DB.prepare(
             "DELETE FROM client_logins WHERE client_id = ? AND username = ? AND role = 'seller'"

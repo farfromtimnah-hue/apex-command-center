@@ -64116,6 +64116,20 @@ async function handleGetGmTextReplies(id, request, env) {
     }
 }
 
+async function twilioSignatureOk(url, rawBody, given, key) {
+    if (!given || !key) { return false; }
+    var pairs = [];
+    new URLSearchParams(rawBody).forEach(function(v, k) { pairs.push([k, v]); });
+    pairs.sort(function(x, y) { return x[0] < y[0] ? -1 : (x[0] > y[0] ? 1 : 0); });
+    var data = String(url);
+    for (var i = 0; i < pairs.length; i++) { data += pairs[i][0] + pairs[i][1]; }
+    var k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    var mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(data)));
+    var bin = "";
+    for (var j = 0; j < mac.length; j++) { bin += String.fromCharCode(mac[j]); }
+    return stripeConstantTimeEqual(btoa(bin), String(given).trim());
+}
+
 async function handlePostTwilioInbound(request, env) {
     var secret = String((env && env.TWILIO_INBOUND_TOKEN) || "");
     var given = "";
@@ -64123,8 +64137,22 @@ async function handlePostTwilioInbound(request, env) {
     if (!secret || !stripeConstantTimeEqual(given, secret)) {
         return new Response("Forbidden", { status: 403 });
     }
+    // Security pass 2026-12-07: the address token is a fixed value that sits in the Twilio
+    // console and in logs. When TWILIO_AUTH_TOKEN is set (a Worker secret), Twilio's own
+    // signature is required too: HMAC-SHA1, keyed with that token, over the full address
+    // followed by every posted field (name then value, names sorted), base64. A forged,
+    // altered or unsigned reply is refused. Until the secret is set nothing changes.
+    var rawBody = "";
+    try { rawBody = await request.text(); } catch (eBody) { rawBody = ""; }
+    var twilioKey = String((env && env.TWILIO_AUTH_TOKEN) || "");
+    if (twilioKey) {
+        var sigOk = false;
+        try { sigOk = await twilioSignatureOk(request.url, rawBody, request.headers.get("X-Twilio-Signature") || "", twilioKey); }
+        catch (eSig) { sigOk = false; }
+        if (!sigOk) { return new Response("Forbidden", { status: 403 }); }
+    }
     try {
-        var form = new URLSearchParams(await request.text());
+        var form = new URLSearchParams(rawBody);
         var norm = passkeyNormalizePhone(form.get("From") || "");
         var text = String(form.get("Body") || "").trim();
         var optKind = norm && norm.e164 ? await reminderTextOptKindForPhone(env, form.get("OptOutType"), text, norm.e164) : reminderTextOptKind(form.get("OptOutType"), text);

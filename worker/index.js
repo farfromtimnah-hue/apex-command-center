@@ -39100,7 +39100,7 @@ async function billingProcessEvent(env, event, lm) {
         var r = await billingSync(env, subId, lm);
         // A paid invoice can arrive before the sign up's account is made. Dropping it would lose the affiliate's
         // share of that money, so the event is left unprocessed and Stripe (and billingEventRetry) send it again.
-        if (type === "invoice.paid" && await billingSignupUnfinished(env, subId, r, lm)) { throw new Error("the paid sign up is not finished yet"); }
+        if (type === "invoice.paid" && await billingSignupUnfinished(env, subId, r, lm)) { throw Object.assign(new Error("the paid sign up is not finished yet"), { billingNotReady: true }); }
         if (!r || !r.client_id) { return "ignored"; }
         var row = { client_id: r.client_id };
         if (type === "invoice.payment_failed" && obj.id) { await billingAlert(env, "payment_failed", alertBase(row, obj.id)); }
@@ -39165,7 +39165,7 @@ async function handlePostBillingWebhook(request, env) {
     await env.DB.prepare(
         "INSERT OR IGNORE INTO billing_events (event_id, source, type, object_id, livemode, received_at, attempts) VALUES (?, 'stripe', ?, ?, ?, ?, 0)"
     ).bind(event.id, event.type, objId, lm, new Date().toISOString()).run();
-    var row = await env.DB.prepare("SELECT processed_at, livemode FROM billing_events WHERE event_id = ?").bind(event.id).first();
+    var row = await env.DB.prepare("SELECT processed_at, livemode, received_at FROM billing_events WHERE event_id = ?").bind(event.id).first();
     if (row && row.processed_at) { return jsonOk({ received: true, result: "already processed" }); }
     if (row && Number(row.livemode) !== lm) { return jsonErr("Invalid payload", 400); }
     try {
@@ -39177,6 +39177,9 @@ async function handlePostBillingWebhook(request, env) {
         try {
             await env.DB.prepare("UPDATE billing_events SET attempts = attempts + 1, last_error = ? WHERE event_id = ?").bind(String((e && e.message) || "error").slice(0, 200), event.id).run();
         } catch (e2) { console.log("[billing webhook] could not record the failure"); }
+        // The normal sign up race (invoice.paid beside checkout.session.completed): Stripe sends any non 2xx again,
+        // and a 409 raises no support ticket. Still waiting after 15 minutes is a real failure.
+        if (e && e.billingNotReady && row && Date.now() - Date.parse(row.received_at) < 15 * 60 * 1000) { return jsonErr("Not ready yet", 409); }
         // 500 on purpose: Stripe sends it again.
         return jsonErr("Webhook error", 500);
     }

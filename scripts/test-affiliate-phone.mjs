@@ -24,8 +24,8 @@ function cut(src, from, to) {
 }
 const SRC = cut(nav, "window.apexFormatPhoneInput = function", "// ── Public: apply the server's answer") + "\n" +
   cut(page, "var REF_BASE", "function api(path, method, body)") +
-  cut(page, "function fmtDate(iso)", "/* ── The list (clients table") +
-  cut(page, "function accessText(a)", "function accessPill") +
+  cut(page, "function fmtDate(iso)", "/* ── The list:") +
+  cut(page, "function accessText(a)", "/* ── One affiliate, in a sheet") +
   cut(page, "/* ── One affiliate, in a sheet", "/* ── Proof Vault");
 
 const w = await newBilling({ migrations: ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql"] });

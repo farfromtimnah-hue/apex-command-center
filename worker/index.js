@@ -898,6 +898,12 @@ async function handleFetch(request, env, ctx) {
         String(request.headers.get("Authorization") || "").indexOf("Bearer ") === 0) {
         try { user = await authenticate(request, env); } catch (e0) { user = null; }
     }
+    // Security pass 2026-12-08: a signed in person whose role is none of the four this Worker
+    // knows (a users row with a leftover, mistyped or later added role) is refused everywhere.
+    // About 25 staff routes only ask "is someone signed in" and rely on the central gate, which
+    // holds back business sessions only; such a person read every business's notes, contacts
+    // and sessions. Refused here, once, so no route can miss it.
+    if (user && KNOWN_USER_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
     // The token inside a PDF link reads one customer document. Such a document
     // never prints a cost, so its data never carries one, whoever holds it.
     if (user && user.auth_method === "render" && /\/gm\/(change-orders|contracts|acks)\//.test(path)) {
@@ -1196,6 +1202,7 @@ function serviceCaller(request, env) {
     return null;
 }
 
+var KNOWN_USER_ROLES = ["alice", "rafa", "developer", "client"];
 async function authenticateInner(request, env) {
     var auth = request.headers.get("Authorization") || "";
     if (!auth.startsWith("Bearer ")) { return null; }

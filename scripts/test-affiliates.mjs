@@ -61,17 +61,14 @@ async function world(opts) {
   check("calc: no mode or no value is null, never 0", c(null, 2000, 9900) === null && c("percent", null, 9900) === null && c("bogus", 5, 9900) === null && c("percent", 2000, null) === null);
 }
 
-// ---- the setting is off: nothing is recorded ----
+// ---- the old switch no longer matters: always recorded, nothing earned without a rate ----
 {
-  const w = await world({ on: false }); w.partner("ap1", "percent", 2000, null);
+  const w = await world({ on: false });
   await w.hook(paid("in_off", 9900));
-  check("setting off: a paid invoice writes no event", w.rows().length === 0, JSON.stringify(w.rows()));
   w.setting("affiliates_enabled", "0");
   await w.hook(paid("in_off2", 9900));
-  check("setting '0': still nothing", w.rows().length === 0);
-  w.setting("affiliates_enabled", "yes");
-  await w.hook(paid("in_off3", 9900));
-  check("setting not exactly '1': still nothing", w.rows().length === 0);
+  const rows = w.rows();
+  check("switch off or '0', no rate: both payments are recorded with no commission", rows.length === 2 && rows.every((r) => r.commission_cents === null && r.rate_mode === null && r.amount_cents === 9900), JSON.stringify(rows));
 }
 
 // ---- a paid invoice: percent, terms copied, history never rewritten ----
@@ -338,7 +335,7 @@ const cli = (w, id) => w.d.one("SELECT source_type, source_detail, referred_by_p
   check("same phone: only the developer and rafa users were pushed", pushed.join(",") === "dev@apex.test,rafa@apex.test", pushed.join(","));
   const w2 = await world({ on: false });
   await w2.W.billingStampSource(w2.env, sign(w2, "p3x", { ref: SLUG, phone: "+14075550188" }));
-  check("same phone with the setting off: no alert is written", !w2.alerts().some((a) => a.kind === "affiliate_review"));
+  check("same phone with the old switch off: the alert is still written", w2.alerts().some((a) => a.kind === "affiliate_review"));
 }
 {
   const w = await world();
@@ -410,11 +407,8 @@ async function routeDoors(w, method, path, body) {
   check("GET partners: the terms, the number of businesses and the sum by month", p && p.commission_mode === "percent" && p.commission_value === 2000 && p.commission_months === 12 && p.businesses.length === 2 && p.by_month.length === 1 && p.by_month[0].cents === 4000, JSON.stringify(p));
   check("GET partners: month is shown as MM/YYYY", p && /^\d\d\/\d{4}$/.test(p.by_month[0].month), JSON.stringify(p && p.by_month));
   check("GET partners: each business shows its commission so far and the total of the partner", p && p.businesses.filter((b) => b.id === w.CID)[0].commission_cents === 4000 && p.businesses.filter((b) => b.id === "c-two")[0].commission_cents === null && p.total_cents === 4000, JSON.stringify(p.businesses));
-  check("GET partners: reports the setting and that the columns exist", r.json.enabled === true && r.json.commission_ready === true && r.json.defaults.mode === null, JSON.stringify([r.json.enabled, r.json.commission_ready, r.json.defaults]));
+  check("GET partners: reports the setting and that the columns exist", r.json.enabled === undefined && r.json.commission_ready === true && r.json.defaults.mode === null, JSON.stringify([r.json.commission_ready, r.json.defaults]));
   check("GET partners: shows no staff name or email", !/dev@apex|rafa@apex|alice@apex/.test(r.text));
-  const w2 = await world({ on: false });
-  const r2 = await w2.req("GET", "/api/affiliates/partners", undefined, { who: "dev" });
-  check("GET partners: with the setting off it says so", r2.json.enabled === false);
   const w3 = await world({ noMig: true });
   const r3 = await w3.req("GET", "/api/affiliates/partners", undefined, { who: "dev" });
   check("GET partners: with the migration missing it answers 200 with commission_ready false", r3.status === 200 && r3.json.commission_ready === false && r3.json.partners.length === 2, r3.text);
@@ -423,7 +417,8 @@ async function routeDoors(w, method, path, body) {
 }
 {
   const w = await world();
-  const put = (id, b, who) => w.req("PUT", "/api/affiliates/partners/" + id + "/commission", b, { who: who || "dev" });
+  // The world already has a business brought in, so a first rate needs the "from today" answer.
+  const put = (id, b, who) => w.req("PUT", "/api/affiliates/partners/" + id + "/commission", b && b.mode ? Object.assign({ include_past: false }, b) : b, { who: who || "dev" });
   const bads = [
     ["mode not allowed", { mode: "bogus", value: 5, months: null }], ["percent over 10000", { mode: "percent", value: 10001, months: null }],
     ["percent negative", { mode: "percent", value: -1, months: null }], ["flat over 1000000", { mode: "flat", value: 1000001, months: null }],
@@ -458,7 +453,7 @@ async function routeDoors(w, method, path, body) {
 }
 {
   const w = await world();
-  const put = (b, who) => w.req("PUT", "/api/affiliates/defaults", b, { who: who || "dev" });
+  const put = (b, who) => w.req("PUT", "/api/affiliates/defaults", Object.assign({ include_past: false }, b), { who: who || "dev" });
   const bad = await put({ mode: "percent", value: 10001, months: null });
   const bad2 = await put({ mode: "flat", value: 5, months: 0 });
   check("PUT defaults: the same validation (400)", bad.status === 400 && bad2.status === 400);

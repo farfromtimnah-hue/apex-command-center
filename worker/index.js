@@ -30022,8 +30022,16 @@ async function handlePostApexPartner(request, env) {
         if (newPartnerPlan === "business_system") {
             newStartStage = f.start_stage !== undefined ? f.start_stage : BS_STAGE_WAITLIST;
         }
+        // The Affiliates page chooses the commission rate as the affiliate is added.
+        var newTerms = null;
+        if (newPartnerPlan === "business_system" && body.commission !== undefined) {
+            newTerms = affiliateParseTerms(body.commission);
+            if (!newTerms || newTerms.mode === null) { return affiliateBadInput(); }
+            try { await env.DB.prepare("SELECT commission_mode FROM apex_partners LIMIT 1").first(); await env.DB.prepare("SELECT 1 AS x FROM affiliate_audit LIMIT 1").first(); }
+            catch (eReady) { if (affiliateMissingTable(eReady)) { return affiliateNotReady(); } throw eReady; }
+        }
         var rowId = crypto.randomUUID();
-        await env.DB.prepare(
+        var insert = env.DB.prepare(
             "INSERT INTO apex_partners (id, name, tipo, contato, status, ultima_interacao, proxima_acao, referral_slug, plan, start_stage) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(rowId, f.name,
@@ -30032,7 +30040,18 @@ async function handlePostApexPartner(request, env) {
             f.status !== undefined ? f.status : "Prospectando",
             f.ultima_interacao !== undefined ? f.ultima_interacao : null,
             f.proxima_acao !== undefined ? f.proxima_acao : null,
-            gmReferralSlug(), newPartnerPlan, newStartStage).run();
+            gmReferralSlug(), newPartnerPlan, newStartStage);
+        if (newTerms) {
+            await env.DB.batch([
+                insert,
+                env.DB.prepare("UPDATE apex_partners SET commission_mode = ?, commission_value = ?, commission_months = ? WHERE id = ?")
+                    .bind(newTerms.mode, newTerms.value, newTerms.months, rowId),
+                env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                    .bind(crypto.randomUUID(), rowId, String(user.email || ""), String(user.role || ""), JSON.stringify({ mode: null, value: null, months: null }), JSON.stringify(newTerms), new Date().toISOString())
+            ]);
+        } else {
+            await insert.run();
+        }
 
         var row = await env.DB.prepare("SELECT * FROM apex_partners WHERE id = ?").bind(rowId).first();
         return jsonOk({ created: true, partner: row });
@@ -40249,7 +40268,9 @@ async function billingClientByCustomer(env, customerId) {
 
 // ===========================================================================
 // AFFILIATES, PHASE S9: record and calculate only. Nothing is ever paid by the
-// code. An affiliate is a Business System row of apex_partners with a
+// code. Every payment of a referred business is ALWAYS recorded; it earns
+// nothing (commission NULL) until a rate is put in (Nicole, 2026-12-07). The old
+// billing_settings affiliates_enabled switch is no longer read. An affiliate is a Business System row of apex_partners with a
 // referral_slug. No rate is written here: the terms are the partner's own
 // commission columns, else the default rows in billing_settings, else none.
 // Until migrations/affiliates_core.sql is applied every read of a new column
@@ -40276,10 +40297,6 @@ function affiliateTermsValid(mode, value, months) {
     if (value > (mode === "percent" ? AFFILIATE_PERCENT_MAX : AFFILIATE_FLAT_MAX)) { return false; }
     if (months === null || months === undefined) { return true; }
     return typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= AFFILIATE_MONTHS_MAX;
-}
-async function affiliateEnabled(env) {
-    var r = await env.DB.prepare("SELECT value FROM billing_settings WHERE key = 'affiliates_enabled'").first();
-    return !!r && r.value === "1";
 }
 function affiliateInt(text) {
     return typeof text === "string" && /^\d{1,9}$/.test(text.trim()) ? Number(text.trim()) : null;
@@ -40322,7 +40339,6 @@ async function affiliateRecord(env, event, lm, clientId, obj, charge) {
 }
 async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
     if (!clientId || !event || typeof event.id !== "string") { return; }
-    if (!(await affiliateEnabled(env))) { return; }
     var cl = await env.DB.prepare("SELECT referred_by_partner_id AS pid, plan FROM clients WHERE id = ?").bind(clientId).first();
     if (!cl || !cl.pid || cl.plan !== "business_system") { return; }
     var partner = await env.DB.prepare(
@@ -40393,27 +40409,36 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var dCharge = typeof obj.charge === "string" ? obj.charge : (obj.charge && obj.charge.id);
         dCharge = typeof dCharge === "string" ? dCharge.slice(0, 100) : null;
         var paidRow = dCharge ? await env.DB.prepare(
-            "SELECT stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_charge_id = ? ORDER BY rowid LIMIT 1"
+            "SELECT id, stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_charge_id = ? ORDER BY rowid LIMIT 1"
         ).bind(clientId, dCharge).first() : null;
         var dInv = (paidRow && paidRow.stripe_invoice_id) || (await affiliateInvoiceOfCharge(env, lm, charge));
+        // A newer Stripe invoice carries no charge id, so the payment is also found by its invoice.
+        if (!paidRow && dInv) {
+            paidRow = await env.DB.prepare(
+                "SELECT id, stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_invoice_id = ? ORDER BY rowid LIMIT 1"
+            ).bind(clientId, dInv).first();
+        }
         var dAmount = typeof obj.amount === "number" && Number.isInteger(obj.amount) ? obj.amount : null;
         // Security pass 2026-12-07: a LOST dispute (chargeback) takes the commission of that
         // invoice back, like a refund: what it earned less what refunds already took back.
         // The amount is worked out inside the INSERT, and only one lost row per charge is written,
         // so a second closed event cannot subtract twice. A dispute that is won, or only opened, changes nothing.
+        // A lost row with no commission yet is marked rate_mode 'lost', so that a rate put in later
+        // with "include everyone to date" takes it back too (a won dispute has no mark).
         if (type === "charge.dispute.closed" && obj.status === "lost" && dCharge) {
+            var pid = paidRow ? paidRow.id : null;
             await env.DB.prepare(
                 "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'dispute_closed', ?, ?, ?, ?, " +
-                "(SELECT p.rate_mode FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
-                "(SELECT p.rate_value FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
-                "(SELECT p.rate_months FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
+                "COALESCE((SELECT p.rate_mode FROM affiliate_events p WHERE p.id = ?), 'lost'), " +
+                "(SELECT p.rate_value FROM affiliate_events p WHERE p.id = ?), " +
+                "(SELECT p.rate_months FROM affiliate_events p WHERE p.id = ?), " +
                 "(SELECT CASE WHEN p.commission_cents IS NULL THEN NULL ELSE 0 - MAX(0, p.commission_cents + " +
                 "(SELECT COALESCE(SUM(r.commission_cents), 0) FROM affiliate_events r WHERE r.client_id = p.client_id AND r.kind IN ('refunded', 'dispute_closed') " +
                 "AND r.commission_cents IS NOT NULL AND (r.stripe_charge_id = p.stripe_charge_id OR (p.stripe_invoice_id IS NOT NULL AND r.stripe_invoice_id = p.stripe_invoice_id)))) END " +
-                "FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), ?, ?, ? " +
+                "FROM affiliate_events p WHERE p.id = ?), ?, ?, ? " +
                 "WHERE NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'dispute_closed' AND x.commission_cents IS NOT NULL AND x.stripe_charge_id = ?)"
             ).bind(crypto.randomUUID(), clientId, partner.id, dInv, dCharge, dAmount, cur,
-                clientId, dCharge, clientId, dCharge, clientId, dCharge, clientId, dCharge, lm ? 1 : 0, when, event.id, dCharge).run();
+                pid, pid, pid, pid, lm ? 1 : 0, when, event.id, dCharge).run();
             return;
         }
         await env.DB.prepare(
@@ -40421,6 +40446,77 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         ).bind(crypto.randomUUID(), clientId, partner.id, type === "charge.dispute.created" ? "disputed" : "dispute_closed",
             dInv, dCharge, dAmount, cur, lm ? 1 : 0, when, event.id).run();
     }
+}
+
+// ---- a rate put in where there was none: "from today" or "include everyone to date" ----
+// The payments already recorded for one affiliate that carry no commission yet, worked out with
+// the new rate the same way the webhook does it: the first N payments of a business earn (a payment
+// given back in full does not use one up), refunds take back their share, a lost chargeback the rest.
+// Only rows whose commission is still NULL are ever written, so nothing is calculated twice.
+async function affiliatePastPlan(env, partnerId, terms) {
+    var rows = (await env.DB.prepare(
+        "SELECT id, client_id, kind, stripe_invoice_id, stripe_charge_id, amount_cents, rate_mode, commission_cents " +
+        "FROM affiliate_events WHERE partner_id = ? ORDER BY occurred_at, rowid"
+    ).bind(partnerId).all()).results || [];
+    var sameMoney = function(p, r) {
+        return r.client_id === p.client_id && ((!!p.stripe_invoice_id && r.stripe_invoice_id === p.stripe_invoice_id) ||
+            (!!p.stripe_charge_id && r.stripe_charge_id === p.stripe_charge_id));
+    };
+    var used = {}, writes = [], payments = 0, cents = 0;
+    rows.forEach(function(p) {
+        if (p.kind !== "paid") { return; }
+        var before = used[p.client_id] || 0;
+        var refunds = rows.filter(function(r) { return r.kind === "refunded" && sameMoney(p, r); });
+        var givenBack = refunds.some(function(r) { return typeof r.amount_cents === "number" && r.amount_cents >= p.amount_cents; });
+        if (!givenBack) { used[p.client_id] = before + 1; }
+        if (p.commission_cents !== null || p.rate_mode !== null) { return; }
+        var earned = affiliateCalc(terms.mode, terms.value, p.amount_cents);
+        if (earned === null) { return; }
+        if (terms.months !== null && before >= terms.months) { earned = 0; }
+        writes.push({ id: p.id, cents: earned });
+        payments++;
+        var taken = 0;
+        refunds.filter(function(r) { return r.commission_cents === null; })
+            .sort(function(x, y) { return (x.amount_cents === null ? Infinity : x.amount_cents) - (y.amount_cents === null ? Infinity : y.amount_cents); })
+            .forEach(function(r) {
+                var share = (r.amount_cents !== null && p.amount_cents > 0 && r.amount_cents < p.amount_cents) ? Math.round(earned * r.amount_cents / p.amount_cents) : earned;
+                var d = Math.max(0, share - taken);
+                taken += d;
+                writes.push({ id: r.id, cents: d === 0 ? 0 : 0 - d });
+            });
+        var lost = rows.filter(function(r) { return r.kind === "dispute_closed" && r.rate_mode === "lost" && r.commission_cents === null && sameMoney(p, r); })[0];
+        if (lost) {
+            var rest = Math.max(0, earned - taken);
+            taken += rest;
+            writes.push({ id: lost.id, cents: rest === 0 ? 0 : 0 - rest });
+        }
+        cents += earned - taken;
+    });
+    return { writes: writes, payments: payments, cents: cents };
+}
+// What the question needs to know for a list of affiliates: how many businesses each brought,
+// how many payments are waiting with no commission, and what they would come to.
+async function affiliatePast(env, partnerIds, terms) {
+    var out = { businesses: 0, payments: 0, cents: 0, writes: [] };
+    for (var i = 0; i < partnerIds.length; i++) {
+        var n = await env.DB.prepare("SELECT COUNT(*) AS n FROM clients WHERE referred_by_partner_id = ? AND plan = 'business_system'").bind(partnerIds[i]).first();
+        var plan = await affiliatePastPlan(env, partnerIds[i], terms);
+        out.businesses += Number((n && n.n) || 0);
+        out.payments += plan.payments;
+        out.cents += plan.cents;
+        out.writes = out.writes.concat(plan.writes);
+    }
+    return out;
+}
+function affiliatePastStatements(env, writes, terms) {
+    return writes.map(function(w) {
+        return env.DB.prepare("UPDATE affiliate_events SET rate_mode = ?, rate_value = ?, rate_months = ?, commission_cents = ? WHERE id = ? AND commission_cents IS NULL")
+            .bind(terms.mode, terms.value, terms.months, w.cents, w.id);
+    });
+}
+function affiliateAskPast(past) {
+    return jsonErr2("Escolha: a partir de hoje ou incluir todos até agora.", "Choose: from today, or include everyone to date.", 409,
+        { code: "ask_past", businesses: past.businesses, payments: past.payments, past_cents: past.cents });
 }
 
 // Is this sign up phone already a consulting business or a consulting person?
@@ -40449,7 +40545,6 @@ async function affiliatePhoneIsConsulting(env, row) {
 // A sign up whose phone is the partner's own contact phone is flagged for a look
 // (a push to staff). It is still credited.
 async function affiliateReviewCheck(env, row, partner) {
-    if (!(await affiliateEnabled(env))) { return; }
     var p = await env.DB.prepare("SELECT contato FROM apex_partners WHERE id = ?").bind(partner.id).first();
     var contact = String((p && p.contato) || "").replace(/\D/g, "");
     var digits = String(row.phone_e164 || "").replace(/\D/g, "");
@@ -40563,37 +40658,49 @@ async function handleGetAffiliatePartners(request, env) {
             })
         };
     });
-    return jsonOk({ partners: out, defaults: await affiliateDefaultsRead(env), enabled: await affiliateEnabled(env), commission_ready: ready, next_cursor: nextCursor });
+    return jsonOk({ partners: out, defaults: await affiliateDefaultsRead(env), commission_ready: ready, next_cursor: nextCursor });
 }
 
 async function handlePutAffiliateCommission(request, env, id) {
     var gate = await billingStaffGate(request, env);
     if (gate.res) { return gate.res; }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return affiliateBadInput(); }
-    var terms = affiliateParseTerms(await affiliateReadBody(request));
-    if (!terms) { return affiliateBadInput(); }
+    var body = await affiliateReadBody(request);
+    var terms = affiliateParseTerms(body);
+    if (!terms || (body.include_past !== undefined && typeof body.include_past !== "boolean")) { return affiliateBadInput(); }
     var row;
     try { row = await affiliatePartnerRow(env, id); }
     catch (e) { if (affiliateMissingTable(e)) { return affiliateNotReady(); } throw e; }
     if (!row) { return affiliateNotFound(); }
     var old = { mode: row.commission_mode || null, value: typeof row.commission_value === "number" ? row.commission_value : null, months: typeof row.commission_months === "number" ? row.commission_months : null };
     var now = new Date().toISOString();
+    var past = null;
     try {
+        // A rate where there was none (no own rate and no default): ask first when someone was already brought in.
+        if (terms.mode !== null && !(await affiliateTerms(env, row))) {
+            var found = await affiliatePast(env, [id], terms);
+            if (found.businesses || found.payments) {
+                if (body.include_past === undefined) { return affiliateAskPast(found); }
+                if (body.include_past) { past = found; }
+            }
+        }
         await env.DB.batch([
             env.DB.prepare("UPDATE apex_partners SET commission_mode = ?, commission_value = ?, commission_months = ?, updated_at = datetime('now') WHERE id = ? AND plan = 'business_system'")
                 .bind(terms.mode, terms.value, terms.months, id),
             env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                .bind(crypto.randomUUID(), id, String(gate.user.email || ""), String(gate.user.role || ""), JSON.stringify(old), JSON.stringify(terms), now)
-        ]);
+                .bind(crypto.randomUUID(), id, String(gate.user.email || ""), String(gate.user.role || ""), JSON.stringify(old),
+                    JSON.stringify(past ? Object.assign({ include_past: true }, terms) : terms), now)
+        ].concat(past ? affiliatePastStatements(env, past.writes, terms) : []));
     } catch (e2) { if (affiliateMissingTable(e2)) { return affiliateNotReady(); } throw e2; }
-    return jsonOk({ ok: true, terms: terms });
+    return jsonOk({ ok: true, terms: terms, included: past ? { payments: past.payments, cents: past.cents } : null });
 }
 
 async function handlePutAffiliateDefaults(request, env) {
     var gate = await billingStaffGate(request, env);
     if (gate.res) { return gate.res; }
-    var terms = affiliateParseTerms(await affiliateReadBody(request));
-    if (!terms) { return affiliateBadInput(); }
+    var body = await affiliateReadBody(request);
+    var terms = affiliateParseTerms(body);
+    if (!terms || (body.include_past !== undefined && typeof body.include_past !== "boolean")) { return affiliateBadInput(); }
     var old = await affiliateDefaultsRead(env);
     var now = new Date().toISOString();
     var by = String(gate.user.role || "");
@@ -40604,14 +40711,31 @@ async function handlePutAffiliateDefaults(request, env) {
             "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
         ).bind(key, String(value), by, now);
     };
+    var past = null;
     try {
+        // A first default is a new rate for every affiliate without one of their own.
+        if (terms.mode !== null && !affiliateTermsValid(old.mode, old.value, old.months)) {
+            var all = (await env.DB.prepare(
+                "SELECT id, commission_mode, commission_value, commission_months FROM apex_partners WHERE plan = 'business_system' AND " +
+                "(id IN (SELECT referred_by_partner_id FROM clients WHERE referred_by_partner_id IS NOT NULL AND plan = 'business_system') " +
+                "OR id IN (SELECT partner_id FROM affiliate_events)) LIMIT 500"
+            ).all()).results || [];
+            var ids = all.filter(function(p) { return !(p.commission_mode && affiliateTermsValid(p.commission_mode, p.commission_value, p.commission_months)); })
+                .map(function(p) { return p.id; });
+            var found = await affiliatePast(env, ids, terms);
+            if (found.businesses || found.payments) {
+                if (body.include_past === undefined) { return affiliateAskPast(found); }
+                if (body.include_past) { past = found; }
+            }
+        }
         await env.DB.batch([
             put("affiliate_default_mode", terms.mode), put("affiliate_default_value", terms.value), put("affiliate_default_months", terms.months),
             env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, 'defaults', ?, ?, ?, ?, ?)")
-                .bind(crypto.randomUUID(), String(gate.user.email || ""), by, JSON.stringify(old), JSON.stringify(terms), now)
-        ]);
+                .bind(crypto.randomUUID(), String(gate.user.email || ""), by, JSON.stringify(old),
+                    JSON.stringify(past ? Object.assign({ include_past: true }, terms) : terms), now)
+        ].concat(past ? affiliatePastStatements(env, past.writes, terms) : []));
     } catch (e) { if (affiliateMissingTable(e)) { return affiliateNotReady(); } throw e; }
-    return jsonOk({ ok: true, terms: terms });
+    return jsonOk({ ok: true, terms: terms, included: past ? { payments: past.payments, cents: past.cents } : null });
 }
 
 async function handleGetAffiliateEvents(request, env, id) {

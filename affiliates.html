@@ -378,6 +378,7 @@
       padding: 20px;
     }
     .modal-overlay[hidden] { display: none !important; }
+    #modalPast { z-index: 110; }
     .modal-box {
       background: var(--card);
       border-radius: 12px;
@@ -524,6 +525,7 @@
     @media (max-width: 768px) {
       /* The sheets are full screen on a phone; above the tab bar so Save is never under it. */
       #modalAddAffiliate, #modalAffiliate, #modalStory { z-index: 1000; }
+      #modalPast { z-index: 1001; }
       /* The sheet's top padding moves into the sticky header, so nothing scrolls above it. */
       #modalAddAffiliate .modal-box, #modalAffiliate .modal-box, #modalStory .modal-box { padding-top: 0 !important; }
       #modalAddAffiliate .modal-header, #modalAffiliate .modal-header, #modalStory .modal-header { padding-top: calc(18px + env(safe-area-inset-top)); }
@@ -674,6 +676,7 @@
           <label for="nStatus"><span class="show-pt">Situa&ccedil;&atilde;o</span><span class="show-en">Status</span></label>
           <select id="nStatus"></select>
         </div>
+        <div id="nComm"></div>
         <button type="button" class="btn-primary" id="nSave" onclick="addAffiliate()"><span class="show-pt">Adicionar afiliado</span><span class="show-en">Add affiliate</span></button>
         <div class="form-status" id="nMsg" aria-live="polite"></div>
       </div>
@@ -688,6 +691,17 @@
         <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeAffiliate()">&#215;</button>
       </div>
       <div class="modal-body" id="affBody"></div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: a first rate, from today or include everyone to date ═══════ -->
+  <div id="modalPast" class="modal-overlay" hidden onclick="closeModal('modalPast')">
+    <div class="modal-box" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="pastTitle">
+      <div class="modal-header">
+        <h3 id="pastTitle"></h3>
+        <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeModal('modalPast')">&#215;</button>
+      </div>
+      <div class="modal-body" id="pastBody"></div>
     </div>
   </div>
 
@@ -898,6 +912,7 @@ function escHtml(str) {
     function closeModal(id) { var m = document.getElementById(id); if (m) { m.hidden = true; } }
     document.addEventListener("keydown", function (ev) {
       if (ev.key !== "Escape") { return; }
+      if (!document.getElementById("modalPast").hidden) { closeModal("modalPast"); return; }
       if (!document.getElementById("modalAffiliate").hidden) { closeAffiliate(); }
       closeModal("modalAddAffiliate"); closeModal("modalStory");
     });
@@ -1230,16 +1245,10 @@ function escHtml(str) {
       if (mode === "flat" && v > 1000000) { return null; }
       return v;
     }
-    function commissionDraw(box, kind, data, said) {
-      function notSet() { return t("Não definido", "Not set"); }
-      box.textContent = "";
-      box.appendChild(el("div", "ap-comm-title", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
-      if (kind === "defaults") {
-        box.appendChild(el("div", "ap-comm-note", t("A comissão própria do afiliado vale mais que esta.", "An affiliate's own commission wins over this one.")));
-        if (data.enabled === false) { box.appendChild(el("div", "ap-comm-note", t("O registro está desligado. Nada é registrado ainda.", "Recording is off. Nothing is recorded yet."))); }
-      }
+    /* Type, How often (One time unless it was set otherwise) and the amount. */
+    function commissionFields(box, data, emptyText) {
       var sel = el("select");
-      [["", notSet()], ["percent", t("Porcentagem", "Percent")], ["flat", t("Valor fixo", "Fixed amount")]].forEach(function (o) {
+      [["", emptyText], ["percent", t("Porcentagem", "Percent")], ["flat", t("Valor fixo", "Fixed amount")]].forEach(function (o) {
         var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op);
       });
       sel.value = data.mode || "";
@@ -1267,25 +1276,70 @@ function escHtml(str) {
       sel.addEventListener("change", function () { amt.value = ""; sync(); });
       often.addEventListener("change", sync);
       sync();
-      var msg = el("div", "form-status", said || "");
-      msg.setAttribute("aria-live", "polite");
-      var save = el("button", "btn-primary", t("Salvar comissão", "Save commission")); save.type = "button";
-      save.onclick = function () {
-        var body = { mode: null };
-        if (sel.value === "percent" || sel.value === "flat") {
+      return {
+        read: function () {
+          if (sel.value !== "percent" && sel.value !== "flat") { return { terms: { mode: null } }; }
           var v = amountParse(sel.value, amt.value);
           var m = often.value === "once" ? 1 : null;
           if (often.value === "number") { m = /^\d{1,3}$/.test(mon.value.trim()) ? Number(mon.value.trim()) : -1; }
-          if (v === null) { setStatus(msg, t("Confira o valor.", "Check the amount."), true); return; }
-          if (m !== null && (m < 1 || m > 120)) { setStatus(msg, t("Digite o número de pagamentos, de 1 a 120.", "Type the number of payments, from 1 to 120."), true); return; }
-          body = { mode: sel.value, value: v, months: m };
+          if (v === null) { return { error: t("Confira o valor.", "Check the amount.") }; }
+          if (m !== null && (m < 1 || m > 120)) { return { error: t("Digite o número de pagamentos, de 1 a 120.", "Type the number of payments, from 1 to 120.") }; }
+          return { terms: { mode: sel.value, value: v, months: m } };
         }
-        var path = kind === "defaults" ? "/api/affiliates/defaults" : "/api/affiliates/partners/" + encodeURIComponent(data.id) + "/commission";
+      };
+    }
+    /* A rate where there was none: from today, or include everyone to date. */
+    function askPast(info, terms, choose) {
+      var body = document.getElementById("pastBody");
+      body.textContent = "";
+      document.getElementById("pastTitle").textContent = t("A partir de quando?", "From when?");
+      body.appendChild(el("div", "ap-comm-note", t("Negócios já trazidos: ", "Businesses already brought in: ") + info.businesses + ". " +
+        t("Pagamentos já feitos: ", "Payments already made: ") + info.payments + "."));
+      body.appendChild(el("div", "ap-comm-note", t("A partir de hoje: só os pagamentos feitos de agora em diante contam.", "From today: only payments made from now on count.") +
+        (terms.months === 1 ? " " + t("Com “Uma vez”, um negócio que já pagou não gera comissão.", "With One time, a business that already paid earns nothing.") : "")));
+      body.appendChild(el("div", "ap-comm-note", t("Incluir todos até agora: os pagamentos já feitos também contam. Comissão sobre eles: ", "Include everyone to date: payments already made count too. Commission on them: ") +
+        fmtMoney(info.past_cents) + "."));
+      function button(cls, text, include) {
+        var b = el("button", cls, text); b.type = "button";
+        b.onclick = function () { closeModal("modalPast"); if (include !== null) { choose(include); } };
+        body.appendChild(b);
+      }
+      button("btn-primary", t("A partir de hoje", "From today"), false);
+      button("btn-primary", t("Incluir todos até agora", "Include everyone to date"), true);
+      button("ap-btn", t("Cancelar", "Cancel"), null);
+      openModal("modalPast");
+    }
+    function commissionDraw(box, kind, data, said) {
+      function notSet() { return t("Não definido", "Not set"); }
+      box.textContent = "";
+      box.appendChild(el("div", "ap-comm-title", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
+      if (kind === "defaults") {
+        box.appendChild(el("div", "ap-comm-note", t("A comissão própria do afiliado vale mais que esta.", "An affiliate's own commission wins over this one.")));
+      }
+      var fields = commissionFields(box, data, notSet());
+      var msg = el("div", "form-status", said || "");
+      msg.setAttribute("aria-live", "polite");
+      var save = el("button", "btn-primary", t("Salvar comissão", "Save commission")); save.type = "button";
+      var path = kind === "defaults" ? "/api/affiliates/defaults" : "/api/affiliates/partners/" + encodeURIComponent(data.id) + "/commission";
+      function send(body) {
         save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
         api(path, "PUT", body).then(function () {
           save.disabled = false; setStatus(msg, t("Salvo.", "Saved."));
           return commissionRefresh(box, kind, data);
-        }).catch(function () { save.disabled = false; setStatus(msg, t("Não foi possível salvar.", "It could not be saved."), true); });
+        }).catch(function (e) {
+          save.disabled = false;
+          if (e && e.data && e.data.code === "ask_past") {
+            setStatus(msg, "");
+            askPast(e.data, body, function (include) { body.include_past = include; send(body); });
+            return;
+          }
+          setStatus(msg, t("Não foi possível salvar.", "It could not be saved."), true);
+        });
+      }
+      save.onclick = function () {
+        var got = fields.read();
+        if (got.error) { setStatus(msg, got.error, true); return; }
+        send(got.terms);
       };
       box.appendChild(save); box.appendChild(msg);
       if (kind === "partner") {
@@ -1307,7 +1361,6 @@ function escHtml(str) {
         state.comm = d;
         var next = kind === "defaults" ? d.defaults : commissionFor(data.id);
         if (!next) { return; }
-        if (kind === "defaults") { next = { mode: next.mode, value: next.value, months: next.months, enabled: d.enabled }; }
         commissionDraw(box, kind, next, t("Salvo.", "Saved."));
       }).catch(function (e) { console.error("commission refresh", e); });
     }
@@ -1325,7 +1378,7 @@ function escHtml(str) {
       box.textContent = "";
       var card = el("div", "ap-card");
       box.appendChild(card);
-      commissionDraw(card, "defaults", { mode: d.mode, value: d.value, months: d.months, enabled: state.comm.enabled });
+      commissionDraw(card, "defaults", { mode: d.mode, value: d.value, months: d.months });
     }
 
     /* ── Proof Vault ───────────────────────────────────────────────────── */
@@ -1435,16 +1488,36 @@ function escHtml(str) {
       fillStatusSelect(document.getElementById("nStatus"), "Prospectando");
       setStatus(document.getElementById("nMsg"), "");
       document.getElementById("nSave").disabled = false;
+      var box = document.getElementById("nComm");
+      box.textContent = "";
+      addFields = null;
+      // Hidden only when the server says the commission columns are not there yet.
+      if (!state.comm || state.comm.commission_ready === true) {
+        var card = el("div", "ap-card");
+        box.appendChild(card);
+        card.appendChild(el("div", "ap-comm-title", t("Comissão", "Commission")));
+        var d = (state.comm && state.comm.defaults) || {};
+        addFields = commissionFields(card, { mode: d.mode, value: d.value, months: d.months }, t("Escolha", "Choose"));
+      }
       openModal("modalAddAffiliate");
       try { document.getElementById("nName").focus(); } catch (e) { /* no focus */ }
     }
+    var addFields = null;
     function addAffiliate() {
       var msg = document.getElementById("nMsg");
       var name = document.getElementById("nName").value.trim();
       if (!name) { setStatus(msg, t("O nome é obrigatório.", "The name is required."), true); return; }
+      var rate = null;
+      if (addFields) {
+        var got = addFields.read();
+        if (got.error) { setStatus(msg, got.error, true); return; }
+        if (!got.terms.mode) { setStatus(msg, t("Escolha a comissão.", "Choose the commission."), true); return; }
+        rate = got.terms;
+      }
       var btn = document.getElementById("nSave");
       btn.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
       api("/api/apex-partners", "POST", {
+        commission: rate || undefined,
         plan: "business_system", name: name,
         contato: document.getElementById("nContact").value.trim() || null,
         tipo: document.getElementById("nType").value.trim() || null,

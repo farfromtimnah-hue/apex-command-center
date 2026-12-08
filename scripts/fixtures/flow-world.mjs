@@ -63,6 +63,7 @@ function makeDb(opts) {
   db.exec(readFileSync(new URL("migrations/2026-10-30_estimate_company_presign.sql", root), "utf8"));
   // The clause library the live database holds.
   db.exec(readFileSync(new URL("migrations/contracts_a_library.sql", root), "utf8"));
+  db.exec(readFileSync(new URL("migrations/2026-12-08_job_run_by.sql", root), "utf8"));
   ((opts && opts.migrations) || []).forEach(function (m) { db.exec(readFileSync(new URL(m, root), "utf8")); });
   function prepared(sql, args) {
     return {

@@ -41335,7 +41335,7 @@ async function handleGetAffiliateEvents(request, env, id) {
 async function affiliateCountsByPartner(env) {
     var base = "SELECT referred_by_partner_id AS pid, " +
         "SUM(CASE WHEN status = 'lead' AND COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS waitlist, " +
-        "SUM(CASE WHEN status != 'lead' THEN 1 ELSE 0 END) AS enrolled, " +
+        "SUM(CASE WHEN status NOT IN ('lead', 'lead_dormant') THEN 1 ELSE 0 END) AS enrolled, " +
         "SUM(CASE WHEN status = 'active' AND COALESCE(archived, 0) = 0 %OFF% THEN 1 ELSE 0 END) AS active " +
         "FROM clients WHERE plan = 'business_system' AND referred_by_partner_id IS NOT NULL GROUP BY referred_by_partner_id";
     var rows;
@@ -42065,6 +42065,8 @@ async function affSession(request, env) {
 
 // The state of one referred person, as the partner area shows it.
 function affPersonState(c, offSet) {
+    // A lead that went cold never joined: not "Left Apex".
+    if (c.status === "lead_dormant") { return "not_joined"; }
     if (c.status === "lead") { return c.archived ? "not_joined" : "waitlist"; }
     if (c.status === "active" && !c.archived && !offSet[c.id]) { return "active"; }
     return "not_active";
@@ -42139,7 +42141,7 @@ async function affPeople(env, partnerId) {
     // A deleted business still counts as enrolled to date, and is not listed.
     rows.forEach(function(c) {
         var st = c.gone ? "not_active" : affPersonState(c, offSet);
-        if (c.status !== "lead") { tiles.enrolled++; }
+        if (c.status !== "lead" && c.status !== "lead_dormant") { tiles.enrolled++; }
         if (st === "active") { tiles.active++; }
         if (st === "waitlist") { tiles.waitlist++; }
     });

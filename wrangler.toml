@@ -68,6 +68,16 @@ binding = "BROWSER"
 [images]
 binding = "IMAGES"
 
+# Sign up routes (/api/signup/*): 60 requests per address per minute, counted per
+# Cloudflare location. Far above what a person signing up sends.
+[[ratelimits]]
+name         = "SIGNUP_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit  = 60
+  period = 60
+
 # Daily Claude caps (security phase A, 2026-10-26): counters for every route that
 # calls the Claude API. A SQLite backed Durable Object, NOT D1 (the D1 free quota
 # is shared by the whole account). One object per login per UTC day plus one

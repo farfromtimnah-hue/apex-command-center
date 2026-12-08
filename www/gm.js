@@ -12031,9 +12031,32 @@ function gmCOLineCents(it) {
     if (hit && hit.line.qty > 0 && hit.line.amount_cents !== Math.round(hit.line.qty * hit.line.rate_cents)) { cents = Math.round(hit.line.amount_cents * qty / hit.line.qty); }
     return -cents;
   }
+  // A salesperson has no costs: the server's figure, for the same quantity and rate.
+  if (gmIsSeller()) { return cents + (gmCOWiz.extraRule && it._sxKey === it.qty + "|" + it.rate_cents ? it._sx : 0); }
   var row = it.pricing_id ? gmPricingRowById(it.pricing_id) : null;
   var x = gmCOWiz.extraRule && row ? GM_MEASURE.extraForLine(row, qty, it.rate_cents, "standard") : null;
   return cents + (x && !x.missing ? x.amount_cents : 0);
+}
+// Asks the Worker for the true line totals of a salesperson's added items.
+function gmCOPreview() {
+  var w = gmCOWiz;
+  if (!w || !gmIsSeller() || !w.extraRule) { return; }
+  var want = w.items.filter(function(it) { return it.kind === "add" && it.pricing_id && it._sxKey !== it.qty + "|" + it.rate_cents; });
+  if (!want.length) { return; }
+  var keys = want.map(function(it) { return it.qty + "|" + it.rate_cents; });
+  var qtys = want.map(function(it) { return Number(String(it.qty).replace(",", ".")) || 1; });
+  gmApi("estimates/preview", { method: "POST", body: { options: [{ items: want.map(function(it, i) { return { pricing_id: it.pricing_id, qty: qtys[i], rate_cents: it.rate_cents, line_type: "standard" }; }) }] } })
+    .then(function(d) {
+      if (gmCOWiz !== w) { return; }
+      var totals = ((d.options || [])[0] || {}).line_totals || [];
+      var changed = false;
+      want.forEach(function(it, i) {
+        if (totals[i] === undefined) { return; }
+        it._sx = totals[i] - Math.round(qtys[i] * it.rate_cents); it._sxKey = keys[i];
+        if (it._sx) { changed = true; }
+      });
+      if (changed) { gmCOWizardRender(); }
+    }).catch(function(e) { console.error("change order preview: " + e.message); });
 }
 function gmCORemoveEstLine(itemId) {
   var hit = (gmCOWiz.estLines || []).filter(function(x) { return x.line.id === itemId; })[0];
@@ -12102,6 +12125,7 @@ function gmCOWizardRender() {
     '<button type="button" class="gm-btn-primary" onclick="gmCOWizardSave()">' + gmT("Criar aditivo", "Create change order") + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmSheetClose()">' + gmT("Cancelar", "Cancel") + '</button></div>';
   gmSheetOpen(gmT("Novo aditivo", "New change order"), h);
+  gmCOPreview();
 }
 function gmCOAdd(pricingId, kind) {
   var p = ((gmPricingData && gmPricingData.items) || []).filter(function(x) { return x.id === pricingId; })[0];
@@ -15705,7 +15729,7 @@ function gmDocSettingsFormHtml() {
   html += '<div class="gm-sheet-section">' +
     '<p class="gm-sheet-section-title">' + gmT("Prazos", "Terms") + '</p>' +
     gmDocField("gmDocValidDays", "Validade do orçamento (dias)", "Estimate valid for (days)",
-      gmDocTextInput("gmDocValidDays", "estimate_valid_days", d.estimate_valid_days, 'inputmode="numeric" onkeyup="gmDocDraft.valid_edited = true"'), "estimate_valid_days") +
+      gmDocTextInput("gmDocValidDays", "estimate_valid_days", d.estimate_valid_days, 'inputmode="numeric"'), "estimate_valid_days") +
     '<label class="gm-field-label" for="gmDocTerms">' + gmT("Prazo de pagamento padrão", "Default payment terms") + '</label>' +
     '<select id="gmDocTerms" class="gm-input" onchange="gmDocTermsMode(this.value)">' +
       GmLabels.DOC_TERMS_PRESETS.map(function(t) {
@@ -15990,6 +16014,8 @@ var GM_DOC_SCALAR_FIELDS = ["brand_primary", "brand_accent", "legal_name", "addr
 function gmDocDraftSet(key, value) {
   if (!gmDocDraft) { return; }
   gmDocDraft[key] = value;
+  // Reached from the field's oninput: the owner edited the validity.
+  if (key === "estimate_valid_days") { gmDocDraft.valid_edited = true; }
   gmDocDraftSaveStored();
   if (key === "late_fee_annual_pct") {
     var note = document.getElementById("gmDocLateFeeNote");

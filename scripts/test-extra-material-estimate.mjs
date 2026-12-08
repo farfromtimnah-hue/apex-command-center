@@ -169,5 +169,45 @@ const lines = (e) => e.options[0].sections.flatMap((s) => s.lines);
   const chosen = await compose("contractor_keeps");
   ok(!/Choose what happens to unused tile|overage_percent|attic_stock/.test(chosen.text), "with a choice, neither percent nor quantity is asked");
 }
+{
+  // A signature approved on a draft does not survive a changed total
+  const w = world(); w.item("paver"); await w.on("paver");
+  const lead = w.lead();
+  w.d.x("UPDATE gm_leads SET property_type = 'single_family', property_county = 'Hillsborough' WHERE id = ?", lead);
+  const id = (await w.gm("POST", "estimates", body(lead, [line("paver")]))).json.estimate.id;
+  const pre = () => JSON.parse(w.d.one("SELECT company_presign_json p FROM gm_estimates WHERE id = ?", id).p);
+  w.d.x("UPDATE gm_estimates SET company_presign_json = ? WHERE id = ?", JSON.stringify({ v: 1, pending: true, revision: 1, answers: {}, flags: {} }), id);
+  const ap = await w.gm("POST", "estimates/" + id + "/sign-approve", { consent: true, signer_name: "Pat Owner" });
+  ok(ap.status === 200 && pre().totals === "140970", "the approval records the total the signer saw");
+  const sig = async () => (await w.gm("POST", "estimates/" + id + "/send", { full_flow: true, check_only: true })).json.signature;
+  ok(await sig() === "approved", "same total: the approval stands");
+  w.d.x("UPDATE gm_pricing SET order_extra_percent = 6 WHERE id = 'paver'");
+  ok(await sig() === null, "the percent changed the total: the approval is no longer valid");
+  const r = await w.gm("POST", "estimates/" + id + "/send", { full_flow: true }, "seller-nina");
+  ok(r.status === 403 && w.d.one("SELECT status s FROM gm_estimates WHERE id = ?", id).s === "draft", "a non signer cannot send on the stale approval");
+}
+{
+  // The screens and PDF templates
+  const { readFileSync } = await import("node:fs");
+  const read = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+  for (const p of ["client.html", "portal.html", "ios/App/App/public/client.html", "ios/App/App/public/portal.html"]) {
+    const h = read(p);
+    ok(h.indexOf("gm-measure.js") !== -1 && h.indexOf("gm-measure.js") < h.indexOf('src="gm.js'), p + " loads gm-measure.js before gm.js");
+  }
+  const et = read("templates/client-estimate-template.html");
+  ok(/l\.rate_cents === undefined \? ""/.test(et) && /o\.brazil_split/.test(et) && /est\.start_date/.test(et) && /est\.end_date/.test(et) && /est\.extra_small_print/.test(et), "the estimate PDF: no $0.00 unit price; two totals, dates and small print");
+  ok(/it\.rate_cents === undefined \? ""/.test(read("templates/client-change-order-template.html")), "the change order PDF prints no $0.00 unit price");
+  const src = read("gm.js");
+  const fn = (n) => { const i = src.indexOf("\nfunction " + n + "("); return src.slice(i + 1, src.indexOf("\n}\n", i) + 3); };
+  let renders = 0;
+  const wiz = { extraRule: true, estLines: [], items: [{ pricing_id: "p", kind: "add", qty: "72", rate_cents: 1850 }] };
+  const F = new Function("gmCOWiz", "gmApi", "gmCOWizardRender", "var gmIsSeller = function() { return true; };\n" + fn("gmCOLineCents") + fn("gmCOPreview") + "return { cents: gmCOLineCents, ask: gmCOPreview };")(
+    wiz, async () => ({ options: [{ line_totals: [140970] }] }), () => { renders++; });
+  F.ask(); await new Promise((r) => setTimeout(r, 10));
+  ok(F.cents(wiz.items[0]) === 140970 && renders === 1, "a salesperson's change order shows the Worker's figure while typing");
+  F.ask(); await new Promise((r) => setTimeout(r, 10));
+  ok(renders === 1, "and does not ask again for the same quantity");
+  ok(!/onkeyup="gmDocDraft/.test(src) && /key === "estimate_valid_days"\) \{ gmDocDraft\.valid_edited = true/.test(src), "the validity edit is marked from oninput");
+}
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

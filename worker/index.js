@@ -34887,6 +34887,15 @@ function gmEstApplyExtra(line, item) {
 }
 
 // A draft shows today's percent when read; it is stored only on save, send and accept.
+// A signature given ahead of sending covers the totals the signer saw. An
+// approval given before totals were recorded keeps today's behaviour.
+function gmEstTotalsKey(est) {
+    return (est.options || []).map(function(o) { return gmEstOptTotals(est, o).total_cents; }).join(",");
+}
+function gmEstApprovalStands(pre, est) {
+    return !!(pre && pre.approved === true && pre.revision === est.revision && (pre.totals === undefined || pre.totals === gmEstTotalsKey(est)));
+}
+
 async function gmEstFreezeExtra(env, est) {
     if (Number(est.extra_rule) !== 1 || est.status !== "draft") { return; }
     var stmts = [];
@@ -36093,7 +36102,7 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
                     need_kind: pl.need_kind, need_template: pl.need_template, need_property_type: pl.need_property_type, need_oral_notice: pl.need_oral_notice,
                     need_pool_safety: pl.need_pool_safety ? CONTRACT_POOL_SAFETY_FEATURES : null,
                     builds_pools: pl.builds_pools, is_pool: pl.is_pool, kind: pl.kind, property_type: pl.property_type, blockers: pl.blockers,
-                    signature: flow.pre ? (flow.pre.approved === true && flow.pre.revision === est.revision ? "approved" : (flow.pre.pending === true ? "pending" : null)) : null,
+                    signature: flow.pre ? (gmEstApprovalStands(flow.pre, est) ? "approved" : (flow.pre.pending === true ? "pending" : null)) : null,
                     contract_needed: pl.contract_needed, amount_cents: pl.amount_cents, job_state: pl.job_state, can_sign: flow.can_sign !== false,
                     prefill: flow.hints ? flow.hints.prefill : null, history: flow.hints ? flow.hints.history : {} });
             }
@@ -36227,7 +36236,7 @@ async function gmEstFullFlowCheck(env, user, id, est, body, checkOnly) {
     var extra = gmEstFlowExtra(body);
     var pre = gmDocParseJsonObject(est.company_presign_json, null);
     // What a signer already approved for this revision is sent as it was approved.
-    if (!checkOnly && pre && pre.approved === true && pre.revision === est.revision) {
+    if (!checkOnly && gmEstApprovalStands(pre, est)) {
         var plan0 = await gmEstContractPlan(env, id, est, { answers: pre.answers || {}, flags: pre.flags || {}, kind: pre.kind || undefined, cleaning_template: pre.cleaning_template || undefined });
         return { signer: { ok: true, name: pre.signer_name }, typed_name: pre.typed_name, plan: plan0, extra: { answers: pre.answers || {}, flags: pre.flags || {} }, preapproved: pre };
     }
@@ -37031,7 +37040,7 @@ async function handlePostGmEstimateSignApprove(id, estId, request, env) {
         var actor = actorName(user);
         var signed = { v: 1, approved: true, signer_name: signer.name, typed_name: typed, user: actor, actor_record: contractActorRecord(user), consent: pend.no_contract ? false : true,
             consent_text_sha256: consentTextHash, ip: request.headers.get("CF-Connecting-IP") || null, user_agent: (request.headers.get("User-Agent") || "").slice(0, 400) || null,
-            at: new Date().toISOString().slice(0, 19).replace("T", " "), estimate_number: est.number, revision: est.revision, no_contract: pend.no_contract,
+            at: new Date().toISOString().slice(0, 19).replace("T", " "), estimate_number: est.number, revision: est.revision, totals: gmEstTotalsKey(est), no_contract: pend.no_contract,
             answers: pend.answers, flags: pend.flags, kind: pend.kind, cleaning_template: pend.cleaning_template, requested_by: pend.requested_by };
         var res = await env.DB.prepare("UPDATE gm_estimates SET company_presign_json = ? WHERE id = ? AND client_id = ? AND company_presign_json = ?").bind(JSON.stringify(signed), estId, id, raw).run();
         if (!res.meta || !res.meta.changes) { return jsonErr2("Já foi assinado por outra pessoa.", "Someone else already signed it.", 409, { code: "already_signed" }); }

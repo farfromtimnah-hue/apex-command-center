@@ -375,7 +375,7 @@
       var thead = '<thead><tr><th>Added or removed</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead>';
       (con.items || []).forEach(function(it) {
         var credit = it.kind === "remove" || isCredit(it.amount_cents);
-        blocks.push({ html: '<tr><td>' + (credit ? "Removed: " : "Added: ") + escHtml(it.item_name) + '</td><td class="n">' + escHtml(String(it.qty)) + (it.unit ? " " + escHtml(it.unit) : "") + '</td><td class="n">' + money(it.rate_cents) + '</td><td class="n">' + signedMoney(it.amount_cents) + (credit ? " (credit)" : "") + '</td></tr>', kind: "row", thead: thead, tableClass: "co-table" });
+        blocks.push({ html: '<tr><td>' + (credit ? "Removed: " : "Added: ") + escHtml(it.item_name) + '</td><td class="n">' + escHtml(String(it.qty)) + (it.unit ? " " + escHtml(it.unit) : "") + '</td><td class="n">' + (it.rate_cents === undefined ? "" : money(it.rate_cents)) + '</td><td class="n">' + signedMoney(it.amount_cents) + (credit ? " (credit)" : "") + '</td></tr>', kind: "row", thead: thead, tableClass: "co-table" });
       });
       var h = '<div class="blk clause"><div class="co-totals"><div><span>Contract Price before this Change Order</span><span>' + money(con.price_before_cents) + '</span></div>' +
         '<div><span>' + (isCredit(con.amount_cents) ? "Credit" : "Change") + '</span><span>' + signedMoney(con.amount_cents) + '</span></div>' +

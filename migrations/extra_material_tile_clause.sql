@@ -1,3 +1,5 @@
+-- RUN ONLY AFTER the Worker that fills {unused_tile_sentence} is deployed. The
+-- older Worker does not know that placeholder.
 -- C10-B (tile): the percent sentence is replaced by the approved small print and
 -- the business's one chosen unused tile sentence. Only this row changes.
 UPDATE contract_clause_options SET

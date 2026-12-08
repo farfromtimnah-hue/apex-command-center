@@ -18988,6 +18988,8 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/help/ask" && method === "POST") { return true; }
     // Learn (Aprenda) suggestion: files one support ticket, identity from the session.
     if (path === "/api/help/suggest" && method === "POST") { return true; }
+    // Salesperson handover (the handler checks business, role and that access is off).
+    if (/^\/api\/gm\/people\/(old-logins\/[a-z0-9._-]+|[A-Za-z0-9-]+)\/handover$/.test(path) && (method === "GET" || method === "POST")) { return true; }
     // Learn (Aprenda) phase B: the guide list, the public set and the signed file links.
     if ((path === "/api/help/guides" || path === "/api/help/public") && method === "GET") { return true; }
     if (path.indexOf("/api/help/file/") === 0 && (method === "GET" || method === "HEAD")) { return true; }
@@ -21400,6 +21402,136 @@ async function handlePostGmPersonPasskeyRevoke(personId, keyId, request, env) {
     }
 }
 
+// BEGIN SELLER HANDOVER
+// Removing a salesperson asks who takes over the open work (design approved by
+// Nicole 2026-12-05): open leads, unfinished projects and upcoming
+// appointments go to one person the owner picks. Finished work keeps the old
+// name. The commission amount on a deal is never edited here; as everywhere in
+// the app, it is read for whoever the lead names.
+async function gmHandoverTarget(env, user, kind, key) {
+    var clientId, name, removed;
+    if (kind === "person") {
+        var p = await env.DB.prepare("SELECT * FROM login_people WHERE id = ?").bind(key).first();
+        if (!p || p.role !== "seller") { return { error: jsonErr("Not found", 404) }; }
+        var login = p.username ? await env.DB.prepare("SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?")
+            .bind(p.username, p.client_id).first() : null;
+        clientId = p.client_id;
+        name = (login && login.seller_name) || p.display_name;
+        removed = p.status === "disabled";
+    } else {
+        var row = await env.DB.prepare("SELECT username, client_id, role, seller_name FROM client_logins WHERE username = ?").bind(key).first();
+        if (!row || row.role !== "seller") { return { error: jsonErr("Not found", 404) }; }
+        var person = await env.DB.prepare("SELECT 1 AS x FROM login_people WHERE client_id = ? AND username = ?").bind(row.client_id, key).first();
+        if (person) { return { error: jsonErr("Not found", 404) }; }
+        clientId = row.client_id;
+        name = row.seller_name;
+        removed = await loginSwitchedOff(env, clientId, key);
+    }
+    var actor = passkeyPeopleActor(user, clientId);
+    if (!actor || !passkeyMayManage(actor, "seller", "disable")) { return { error: passkeyForbidden() }; }
+    if (!removed) {
+        return { error: jsonErr2("Desative este acesso primeiro.", "Turn this access off first.", 409) };
+    }
+    return { clientId: clientId, name: String(name || "").trim() };
+}
+
+async function gmHandoverWork(env, clientId, name) {
+    if (!name) { return { leads: [], wonLeads: [], projects: [], events: [] }; }
+    var leadRows = (await env.DB.prepare(
+        "SELECT id, cliente, estagio, vendedor, vendedor_secundario FROM gm_leads WHERE client_id = ? AND (TRIM(vendedor) = ? OR TRIM(vendedor_secundario) = ?) ORDER BY cliente"
+    ).bind(clientId, name, name).all()).results || [];
+    var jobRows = (await env.DB.prepare(
+        "SELECT j.id, j.obra, j.job_name, j.vendedor, j.lead_id, l.vendedor AS lead_vendedor, l.vendedor_secundario AS lead_secundario " +
+        "FROM gm_jobs j LEFT JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
+        "WHERE j.client_id = ? AND COALESCE(j.status, '') != 'Concluída' AND (TRIM(j.vendedor) = ? OR TRIM(l.vendedor) = ? OR TRIM(l.vendedor_secundario) = ?) ORDER BY j.obra"
+    ).bind(clientId, name, name, name).all()).results || [];
+    var events = (await env.DB.prepare(
+        "SELECT id, title, event_date FROM gm_events WHERE client_id = ? AND TRIM(assigned_to) = ? AND event_date >= ? ORDER BY event_date, start_time"
+    ).bind(clientId, name, easternDateStr()).all()).results || [];
+    var jobLeads = {};
+    jobRows.forEach(function(j) { if (j.lead_id) { jobLeads[j.lead_id] = true; } });
+    var open = [], won = [];
+    leadRows.forEach(function(l) {
+        var stage = gmStageKey(l.estagio);
+        if (stage !== "fechado" && stage !== "perdido") { open.push(l); }
+        // A won deal whose project is not finished goes with the project: a
+        // salesperson reaches a project only through its lead.
+        else if (stage === "fechado" && jobLeads[l.id]) { won.push(l); }
+    });
+    return { leads: open, wonLeads: won, projects: jobRows, events: events };
+}
+
+// The names on the business's salesperson list, minus the removed person and
+// anyone else who is turned off.
+async function gmHandoverSellers(env, clientId, name) {
+    var cfg = await env.DB.prepare("SELECT vendedores_json FROM gm_config WHERE client_id = ?").bind(clientId).first();
+    var names = [];
+    try { names = JSON.parse((cfg && cfg.vendedores_json) || "[]") || []; } catch (e) { names = []; }
+    var off = {};
+    off[name.toLowerCase()] = true;
+    ((await env.DB.prepare("SELECT display_name FROM login_people WHERE client_id = ? AND role = 'seller' AND status = 'disabled'")
+        .bind(clientId).all()).results || []).forEach(function(r) { off[String(r.display_name || "").trim().toLowerCase()] = true; });
+    (await loginOldSellerLogins(env, clientId)).forEach(function(l) { if (l.off) { off[String(l.name).trim().toLowerCase()] = true; } });
+    return names.map(function(n) { return String(n || "").trim(); }).filter(function(n) { return n && !off[n.toLowerCase()]; });
+}
+
+// Route: GET and POST { to } /api/gm/people/:id/handover and
+// /api/gm/people/old-logins/:username/handover. Owner, partner, admins.
+async function handleGmSellerHandover(kind, key, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        var t = await gmHandoverTarget(env, user, kind, key);
+        if (t.error) { return t.error; }
+        var work = await gmHandoverWork(env, t.clientId, t.name);
+        var sellers = await gmHandoverSellers(env, t.clientId, t.name);
+        if (request.method === "GET") {
+            return jsonOk({
+                name: t.name, sellers: sellers,
+                leads: work.leads.map(function(l) { return l.cliente; }),
+                projects: work.projects.map(function(j) { return j.job_name || j.obra; }),
+                events: work.events.map(function(e) { return { title: e.title, date: e.event_date }; })
+            });
+        }
+        var body = await request.json().catch(function() { return {}; });
+        var to = String((body && body.to) || "").trim();
+        if (sellers.indexOf(to) === -1) {
+            return jsonErr2("Escolha um vendedor da lista.", "Choose a salesperson from the list.", 400);
+        }
+        var by = actorName(user);
+        var stmts = [], logs = [];
+        work.leads.concat(work.wonLeads).forEach(function(l) {
+            var primary = String(l.vendedor || "").trim(), second = String(l.vendedor_secundario || "").trim();
+            var newPrimary = primary === t.name ? to : primary;
+            var newSecond = second === t.name ? to : second;
+            // The same person is never listed twice on one deal.
+            if (newSecond === newPrimary) { newSecond = ""; }
+            stmts.push(env.DB.prepare("UPDATE gm_leads SET vendedor = ?, vendedor_secundario = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
+                .bind(newPrimary || null, newSecond || null, by, l.id, t.clientId));
+            var changes = [];
+            if (newPrimary !== primary) { changes.push({ action: "updated", field: "vendedor", old_value: primary || null, new_value: newPrimary || null }); }
+            if (newSecond !== second) { changes.push({ action: "updated", field: "vendedor_secundario", old_value: second || null, new_value: newSecond || null }); }
+            logs.push({ leadId: l.id, changes: changes });
+        });
+        work.projects.forEach(function(j) {
+            if (String(j.vendedor || "").trim() !== t.name) { return; }
+            stmts.push(env.DB.prepare("UPDATE gm_jobs SET vendedor = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
+                .bind(to, j.id, t.clientId));
+        });
+        work.events.forEach(function(e) {
+            stmts.push(env.DB.prepare("UPDATE gm_events SET assigned_to = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
+                .bind(to, by, e.id, t.clientId));
+        });
+        if (stmts.length) { await env.DB.batch(stmts); }
+        for (var i = 0; i < logs.length; i++) { await gmLogLeadEvents(env, t.clientId, logs[i].leadId, by, logs[i].changes); }
+        return jsonOk({ done: true, to: to, leads: work.leads.length, projects: work.projects.length, events: work.events.length });
+    } catch (e) {
+        console.log("seller handover failed: " + (e && e.message));
+        return jsonErr2("Não foi possível salvar. Tente novamente.", "Could not save. Try again.", 500);
+    }
+}
+// END SELLER HANDOVER
+
 // Route: POST /api/gm/people/:id/disable and /enable. Disable kills every
 // open session of that login at once.
 async function handlePostGmPersonStatus(personId, action, request, env) {
@@ -22295,6 +22427,10 @@ async function passkeyRoute(request, env, path, method) {
         if (pm[2] === "device-event" && method === "POST") { return handlePostGmPersonDeviceEvent(pm[1], request, env); }
         if (pm[2] === "loss-review" && method === "GET") { return handleGetGmPersonLossReview(pm[1], request, env); }
     }
+    var ho = path.match(/^\/api\/gm\/people\/([A-Za-z0-9-]+)\/handover$/);
+    if (ho && (method === "GET" || method === "POST")) { return handleGmSellerHandover("person", ho[1], request, env); }
+    var oh = path.match(/^\/api\/gm\/people\/old-logins\/([a-z0-9._-]{1,120})\/handover$/);
+    if (oh && (method === "GET" || method === "POST")) { return handleGmSellerHandover("old", oh[1], request, env); }
     var pk = path.match(/^\/api\/gm\/people\/([A-Za-z0-9-]+)\/passkeys\/([A-Za-z0-9-]+)\/revoke$/);
     if (pk && method === "POST") { return handlePostGmPersonPasskeyRevoke(pk[1], pk[2], request, env); }
     var ol = path.match(/^\/api\/gm\/people\/old-logins\/([a-z0-9._-]{1,120})\/(disable|enable)$/);

@@ -38331,7 +38331,77 @@ async function handleGetAffiliateDashboard(request, env) {
     return jsonOk({ affiliates: out, totals: totals, statuses: APEX_PARTNER_STATUSES, access_ready: access.ready });
 }
 
+// ---------------------------------------------------------------------------
+// Proof Vault (migrations/affiliate_proof.sql): success stories of real, named
+// people. Staff add and edit them; an affiliate is sent only the ones with the
+// permission tick, and never an id or who typed it.
+// ---------------------------------------------------------------------------
+function affiliateProofText(v, max, required) {
+    if (v === undefined || v === null) { v = ""; }
+    if (typeof v !== "string") { return undefined; }
+    v = v.trim();
+    if (v.length > max || (required && !v)) { return undefined; }
+    return v || null;
+}
+function affiliateProofParse(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) { return null; }
+    var p = {
+        owner_name: affiliateProofText(body.owner_name, 200, true),
+        business_name: affiliateProofText(body.business_name, 200, true),
+        quote: affiliateProofText(body.quote, 2000, true),
+        before_text: affiliateProofText(body.before_text, 300, false),
+        after_text: affiliateProofText(body.after_text, 300, false),
+        permission: body.permission === true ? 1 : 0
+    };
+    var bad = Object.keys(p).some(function(k) { return p[k] === undefined; });
+    return bad ? null : p;
+}
+async function handleAffiliateProofStaff(request, env, id, method) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    try {
+        if (method === "GET") {
+            var rows = (await env.DB.prepare(
+                "SELECT id, owner_name, business_name, quote, before_text, after_text, permission FROM affiliate_proof ORDER BY created_at DESC LIMIT 500"
+            ).all()).results || [];
+            return jsonOk({ ready: true, entries: rows });
+        }
+        var p = affiliateProofParse(await affiliateReadBody(request));
+        if (!p) { return affiliateBadInput(); }
+        var now = new Date().toISOString();
+        if (method === "POST") {
+            var newId = crypto.randomUUID();
+            await env.DB.prepare(
+                "INSERT INTO affiliate_proof (id, owner_name, business_name, quote, before_text, after_text, permission, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            ).bind(newId, p.owner_name, p.business_name, p.quote, p.before_text, p.after_text, p.permission, gate.user.email || null, now, now).run();
+            return jsonOk({ id: newId });
+        }
+        if (!(await env.DB.prepare("SELECT 1 AS x FROM affiliate_proof WHERE id = ?").bind(id).first())) { return affiliateNotFound(); }
+        await env.DB.prepare(
+            "UPDATE affiliate_proof SET owner_name = ?, business_name = ?, quote = ?, before_text = ?, after_text = ?, permission = ?, updated_at = ? WHERE id = ?"
+        ).bind(p.owner_name, p.business_name, p.quote, p.before_text, p.after_text, p.permission, now, id).run();
+        return jsonOk({ id: id });
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return method === "GET" ? jsonOk({ ready: false, entries: [] }) : affiliateNotReady();
+    }
+}
+async function handleGetAffProof(request, env) {
+    try {
+        var rows = (await env.DB.prepare(
+            "SELECT owner_name, business_name, quote, before_text, after_text FROM affiliate_proof WHERE permission = 1 ORDER BY created_at DESC LIMIT 500"
+        ).all()).results || [];
+        return jsonOk({ ready: true, entries: rows });
+    } catch (e) {
+        if (!affMissing(e)) { throw e; }
+        return jsonOk({ ready: false, entries: [] });
+    }
+}
+
 async function affiliateRoute(request, env, path, method) {
+    if (path === "/api/affiliates/proof" && (method === "GET" || method === "POST")) { return handleAffiliateProofStaff(request, env, null, method); }
+    var pf = path.match(/^\/api\/affiliates\/proof\/([^/]+)$/);
+    if (pf && method === "PUT") { return handleAffiliateProofStaff(request, env, pf[1], method); }
     if (path === "/api/affiliates/dashboard" && method === "GET") { return handleGetAffiliateDashboard(request, env); }
     if (path === "/api/affiliates/partners" && method === "GET") { return handleGetAffiliatePartners(request, env); }
     if (path === "/api/affiliates/defaults" && method === "PUT") { return handlePutAffiliateDefaults(request, env); }
@@ -39042,7 +39112,7 @@ async function affiliatePortalRoute(request, env, path, method) {
         if (sub === "signin-start" && method === "POST") { return await handlePostAffSigninStart(request, env); }
         if (sub === "signin-finish" && method === "POST") { return await handlePostAffSigninFinish(request, env); }
         if (sub === "wallet-pass" && method === "GET") { return await handleGetAffWalletPass(request, env); }
-        var known = ["me", "logout", "promos", "instagram", "wallet-link"];
+        var known = ["me", "logout", "promos", "proof", "instagram", "wallet-link"];
         if (known.indexOf(sub) === -1) { return jsonErr("Not found", 404); }
         var s = await affSession(request, env);
         if (!s) { return affUnauthorized(); }
@@ -39052,6 +39122,7 @@ async function affiliatePortalRoute(request, env, path, method) {
             return jsonOk({ signed_out: true });
         }
         if (sub === "promos" && method === "GET") { return await handleGetAffPromos(request, env); }
+        if (sub === "proof" && method === "GET") { return await handleGetAffProof(request, env); }
         if (sub === "instagram" && method === "GET") { return await handleGetAffInstagram(request, env); }
         if (sub === "wallet-link" && method === "POST") { return await handlePostAffWalletLink(request, env, s); }
         return jsonErr("Not found", 404);

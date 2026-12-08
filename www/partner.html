@@ -74,6 +74,7 @@
     .card-text { font-size: 13px; color: rgba(255,255,255,0.75); line-height: 1.45; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
     .card .btn { min-height: 40px; font-size: 13px; padding: 9px 12px; }
     .btn:focus-visible, .link-btn:focus-visible, .lang-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .proof-quote { white-space: pre-wrap; margin: 0; }
     [hidden] { display: none !important; }
     @media (max-width: 420px) { .tile-value { font-size: 28px; } }
   </style>
@@ -190,6 +191,11 @@
       </div>
 
       <div class="panel">
+        <h2><span class="show-pt">Cofre de provas</span><span class="show-en">Proof Vault</span></h2>
+        <div id="proofBox"></div>
+      </div>
+
+      <div class="panel">
         <h2><span class="show-pt">Materiais de divulgação</span><span class="show-en">Promo materials</span></h2>
         <div id="promoBox"></div>
       </div>
@@ -215,7 +221,7 @@
       document.documentElement.lang = lang === "en" ? "en" : "pt";
       try { localStorage.setItem("apex_partner_lang", lang); } catch (e) { /* storage blocked */ }
       pRenderResend();
-      if (pMe) { pRenderHome(); }
+      if (pMe) { pRenderHome(); pRenderProof(); }
     }
     function pToggleLang() { pSetLang(pIsEn() ? "pt" : "en"); }
     function el(tag, cls, text) {
@@ -397,6 +403,7 @@
         pShow("viewHome");
         pLoadInstagram();
         pLoadPromos();
+        pLoadProof();
       }).catch(function () { pShow("viewSignin"); pStatus("signinStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
     }
     function pStateLabel(s) {
@@ -519,6 +526,50 @@
         });
         box.appendChild(cards);
       }).catch(function () { pNotReady(box); });
+    }
+
+    /* Proof Vault: only entries with permission are sent here. The words are
+       shown as the person said them, in either language. */
+    var pProof = null;
+    function pProofLines(e) {
+      var lines = [];
+      if (e.before_text) { lines.push(t("Antes: ", "Before: ") + e.before_text); }
+      if (e.after_text) { lines.push(t("Depois: ", "After: ") + e.after_text); }
+      return lines;
+    }
+    function pProofShare(e) {
+      var story = ["\"" + e.quote + "\"", e.owner_name + ", " + e.business_name].concat(pProofLines(e));
+      return pCaption(story.join("\n"));
+    }
+    function pRenderProof() {
+      var box = document.getElementById("proofBox");
+      if (!pProof) { return; }
+      if (!pProof.ready) { pNotReady(box); return; }
+      box.textContent = "";
+      if (!pProof.entries.length) { box.appendChild(el("p", "muted", t("Nenhuma história ainda.", "No stories yet."))); return; }
+      var cards = el("div", "cards");
+      pProof.entries.forEach(function (e, i) {
+        var c = el("div", "card");
+        var body = el("div", "card-body");
+        body.appendChild(el("div", "card-title", e.owner_name));
+        body.appendChild(el("div", "p-date", e.business_name));
+        body.appendChild(el("p", "proof-quote", "\"" + e.quote + "\""));
+        pProofLines(e).forEach(function (line) { body.appendChild(el("div", "p-date", line)); });
+        var st = el("div", "status"); st.id = "pfs-" + i;
+        var wa = el("a", "btn btn-wa", t("Compartilhar no WhatsApp", "Share on WhatsApp"));
+        wa.href = "https://wa.me/?text=" + encodeURIComponent(pProofShare(e)); wa.target = "_blank"; wa.rel = "noopener";
+        var cp = el("button", "btn btn-outline", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
+        cp.onclick = function () { pCopy(pProofShare(e), st.id); };
+        body.appendChild(wa); body.appendChild(cp); body.appendChild(st);
+        c.appendChild(body); cards.appendChild(c);
+      });
+      box.appendChild(cards);
+    }
+    function pLoadProof() {
+      pCall("GET", "proof", undefined, true).then(function (r) {
+        pProof = r.ok ? { ready: !!r.data.ready, entries: r.data.entries || [] } : { ready: false, entries: [] };
+        pRenderProof();
+      }).catch(function () { pNotReady(document.getElementById("proofBox")); });
     }
 
     /* ── Start ───────────────────────────────────────────────────────── */

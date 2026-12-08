@@ -37459,7 +37459,8 @@ async function handlePostGmEstimateSignApprove(id, estId, request, env) {
         if (!res.meta || !res.meta.changes) { return jsonErr2("Já foi assinado por outra pessoa.", "Someone else already signed it.", 409, { code: "already_signed" }); }
         await gmEstFlowRemember(env, id, est.lead_id, { answers: pend.answers || {}, flags: pend.flags || {} }, pend.remember || []);
         var granted = false;
-        if (body.grant_seller === true && !sessionSellerName(user) && pend.requested_by_seller) {
+        // Adding a signer is a contract setting: the owner's (and Apex staff's), not an added person's.
+        if (body.grant_seller === true && !sessionSellerName(user) && (!user.login_role || user.login_role === "client") && pend.requested_by_seller) {
             var list = (cs.signers || []).slice();
             var already = list.some(function(x) { return (pend.requested_by_username && x.username === pend.requested_by_username) || String(x.name || "").trim().toLowerCase() === String(pend.requested_by_seller).trim().toLowerCase(); });
             if (!already) {
@@ -47732,6 +47733,15 @@ function contractDisplayNumber(c) { return c.number + (c.revision > 1 ? "-R" + c
 var CONTRACT_POOL_SAFETY_FEATURES = ["(a) Isolated from the home by an enclosure that meets s. 515.29", "(b) Approved safety pool cover", "(c) Exit alarms on all doors and windows with direct access (85 dB A at 10 feet)", "(d) Self-closing, self-latching devices on all doors with direct access (release no lower than 54 inches)", "(e) Swimming pool alarm certified to ASTM F2208"];
 function contractSignerAllowed(user, settings, client) {
     var seller = sessionSellerName(user);
+    // Security pass 2026-12-08: the people a business adds (partner, staff with finance, staff)
+    // signed here as the owner, in the owner's name. The permission the app already has is the
+    // signer list: such a login signs only when it is on that list (by its username), under
+    // its own name. The owner and Apex staff are as before.
+    var addedPerson = !!user && user.role === "client" && !!user.login_role && user.login_role !== "client" && user.login_role !== "seller";
+    if (addedPerson) {
+        var mine = (settings.signers || []).filter(function(s) { return !!s.username && !!user.username && s.username === user.username; })[0];
+        return mine ? { ok: true, name: mine.name || actorName(user) } : { ok: false, name: actorName(user) };
+    }
     if (!seller) { return { ok: true, name: settings.owner_signer_name || actorName(user) }; }
     // G3b: a signer picked from the salesperson list is linked by that login's
     // username (stable), so renaming the salesperson never stops them signing;

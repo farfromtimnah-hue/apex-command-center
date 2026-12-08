@@ -38341,9 +38341,15 @@ async function handlePostGmPaymentAction(id, paymentId, action, request, env) {
         var res, evt;
         if (action === "verify") {
             res = await env.DB.prepare(
-                "UPDATE gm_invoice_payments SET state = 'verified', verified_by = ?, verified_at = datetime('now') WHERE id = ? AND client_id = ? AND state = 'pending_verification'"
+                "UPDATE gm_invoice_payments SET state = 'verified', verified_by = ?, verified_at = datetime('now') WHERE id = ? AND client_id = ? AND state = 'pending_verification' " +
+                // Security pass 2026-12-08: not on an invoice voided since the payment was reported
+                // (it used to issue a receipt and post income for a void invoice).
+                "AND EXISTS (SELECT 1 FROM gm_invoices i WHERE i.id = gm_invoice_payments.invoice_id AND i.status <> 'void')"
             ).bind(actor, paymentId, id).run();
-            if (!res.meta || !res.meta.changes) { return jsonErr("This payment is not awaiting verification", 409); }
+            if (!res.meta || !res.meta.changes) {
+                var voided = await env.DB.prepare("SELECT 1 AS x FROM gm_invoices WHERE id = ? AND client_id = ? AND status = 'void'").bind(p.invoice_id, id).first();
+                return jsonErr(voided ? "This invoice is void" : "This payment is not awaiting verification", 409);
+            }
             var rc = await gmInvIssueReceipt(env, id, paymentId, request);
             await gmFinancePostPayment(env, id, paymentId, "payment");
             evt = { action: "payment_verified", field: p.invoice_number, old_value: "pending_verification", new_value: (p.amount_cents / 100).toFixed(2), reason: "receipt " + rc };
@@ -38434,9 +38440,14 @@ async function handlePostGmInvoiceCredit(id, invId, request, env) {
         var num = await gmDocAllocateNumber(env, id, kind === "refund" ? "REF" : "CR");
         var actor = actorName(user);
         var cid = crypto.randomUUID();
-        await env.DB.prepare(
-            "INSERT INTO gm_invoice_credits (id, invoice_id, client_id, kind, number, amount_cents, reason, payment_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        ).bind(cid, invId, id, kind, num.number, amount, reason, paymentId, actor).run();
+        // The refund cap is checked again inside the write, so two refunds sent together
+        // cannot add up to more than the payment (security pass 2026-12-08).
+        var crIns = await env.DB.prepare(
+            "INSERT INTO gm_invoice_credits (id, invoice_id, client_id, kind, number, amount_cents, reason, payment_id, created_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? " +
+            "WHERE ? <> 'refund' OR (SELECT COALESCE(SUM(c.amount_cents), 0) FROM gm_invoice_credits c WHERE c.payment_id = ? AND c.kind = 'refund') + ? " +
+            "<= (SELECT p.amount_cents FROM gm_invoice_payments p WHERE p.id = ? AND p.client_id = ? AND p.state = 'verified')"
+        ).bind(cid, invId, id, kind, num.number, amount, reason, paymentId, actor, kind, paymentId, amount, paymentId, id).run();
+        if (!crIns.meta || crIns.meta.changes !== 1) { return jsonErr("A refund cannot exceed the payment", 400); }
         if (kind === "refund" && paymentId) { await gmFinancePostPayment(env, id, paymentId, "refund", cid); }
         if (inv.lead_id) { await gmLogLeadEvents(env, id, inv.lead_id, actor, [{ action: kind === "refund" ? "refund_recorded" : "credit_recorded", field: inv.number, old_value: null, new_value: num.number + " " + (amount / 100).toFixed(2), reason: reason }]); }
         return jsonOk({ created: true, number: num.number });

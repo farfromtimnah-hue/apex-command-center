@@ -4240,7 +4240,9 @@
           "pessoas",
           "saiu da empresa",
           "sócio",
-          "vendedor"
+          "vendedor",
+          "vendedor ver custos",
+          "custos e margens"
         ],
         "en": [
           "access",
@@ -4261,7 +4263,9 @@
           "salesperson",
           "send on whatsapp",
           "staff",
-          "team"
+          "team",
+          "salesperson see costs",
+          "costs and margins"
         ]
       },
       "video": null,
@@ -4531,6 +4535,31 @@
               "text": {
                 "pt": "Escolha o jeito certo para um vendedor. Aqui você dá um login a um vendedor assim: em Adicionar pessoa, escolha o acesso Vendedor(a) e envie o link de convite. O guia Vendedores e as listas do seu negócio descreve o outro jeito, Solicitar login, em que você pede à Apex para criar o login. Veja esse guia para escolher.",
                 "en": "Choose the right way for a salesperson. Here you give a salesperson a login like this: under Add a person, choose the access Salesperson and send the invite link. The guide Salespeople and your business lists describes the other way, Request Login, where you ask Apex to create the login. See that guide to choose."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "seller-costs",
+          "title": {
+            "pt": "Vendedores e os custos",
+            "en": "Salespeople and costs"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Em Ajustes, encontre o cartão Vendedores podem ver custos e margens. Só o dono e o sócio veem este cartão.",
+                "en": "In Settings, find the card Salespeople can see costs and margins. Only the owner and a partner see this card."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Toque em Não para esconder custos e margens dos vendedores. Toque em Sim para mostrar: eles veem a lista de preços completa e os valores dos próprios projetos e orçamentos. A escolha é salva na hora.",
+                "en": "Tap No to hide costs and margins from salespeople. Tap Yes to show them: they see the whole price list and the figures of their own projects and estimates. The choice is saved at once."
               },
               "image": null
             }
@@ -19352,8 +19381,8 @@
             {
               "n": 2,
               "text": {
-                "pt": "Leia e depois decida. A janela (1) diz que a sua conta e os dados da sua empresa serão excluídos em até 30 dias, e que a Apex confirma por escrito quando terminar. Diz também que o pedido é confirmado primeiro, para que ninguém apague sozinho os registros de uma empresa. Toque em Enviar pedido de exclusão (2) só se você quer mesmo sair. Toque em Cancelar (3) para parar.",
-                "en": "Read it, then decide. The window (1) says your account and your company's data will be deleted within 30 days, and that Apex confirms in writing when it is done. It also says the request is confirmed first, so that no single person can erase a company's records alone. Tap Send deletion request (2) only if you really want to leave. Tap Cancel (3) to stop."
+                "pt": "Leia e depois decida. A janela (1) diz que a sua conta e os dados da sua empresa serão excluídos em até 30 dias, e que a Apex confirma por escrito quando terminar. Diz também que o pedido é confirmado primeiro, para que ninguém apague sozinho os registros de uma empresa. Toque em Enviar pedido de exclusão (2) só se você quer mesmo sair. Toque em Cancelar (3) para parar. No Apex Business System, o pedido fica registrado ali mesmo e a janela mostra a data em que foi recebido e a data da exclusão. Quem não é o dono apaga só o próprio acesso: os registros que fez continuam com a empresa.",
+                "en": "Read it, then decide. The window (1) says your account and your company's data will be deleted within 30 days, and that Apex confirms in writing when it is done. It also says the request is confirmed first, so that no single person can erase a company's records alone. Tap Send deletion request (2) only if you really want to leave. Tap Cancel (3) to stop. On Apex Business System, the request is recorded right there and the window shows the date it was received and the deletion date. Someone who is not the owner removes only their own access: the records they made stay with the business."
               },
               "image": {
                 "pt": "help/img/guides/delete-my-account/delete-02.pt.jpg",
@@ -23321,8 +23350,8 @@
             {
               "n": 5,
               "text": {
-                "pt": "Toque em um item para abrir. Você vê o item (1): nome, categoria, tipo, unidade e o preço de venda. Embaixo fica a Descrição para o cliente (2). Não há custo nem margem: isso é do dono. Aqui não há nada para salvar.",
-                "en": "Tap an item to open it. You see the item (1): name, category, type, unit and the sale price. Below is the Customer description (2). There is no cost and no margin: those are for the owner. There is nothing to save here."
+                "pt": "Toque em um item para abrir. Você vê o item (1): nome, categoria, tipo, unidade e o preço de venda. Embaixo fica a Descrição para o cliente (2). Você não vê custo nem margem, a não ser que o dono tenha escolhido mostrar aos vendedores. Aqui não há nada para salvar.",
+                "en": "Tap an item to open it. You see the item (1): name, category, type, unit and the sale price. Below is the Customer description (2). You see no cost and no margin, unless the owner chose to show them to salespeople. There is nothing to save here."
               },
               "image": {
                 "pt": "help/img/guides/seller-price-list/prices-04.pt.jpg",
@@ -25544,8 +25573,8 @@
             {
               "n": 1,
               "text": {
-                "pt": "Parceiros são pessoas e empresas que indicam clientes para a Apex. Toque em Clientes e depois na aba Parceiros. Cada parceiro mostra quantos clientes indicou e quantos viraram clientes. Toque em + Novo parceiro (1) para adicionar. A etiqueta (2) é o status. Toque em Editar (3) para mudar um parceiro. Toque em Copiar link de indicação (4) para copiar o link do parceiro. Quem chega por esse link cai na lista de Leads, já ligado ao parceiro.",
-                "en": "Partners are people and businesses that send clients to Apex. Tap Clients, then the Partners tab. Each partner shows how many clients they referred and how many became clients. Tap + New partner (1) to add one. The tag (2) is the status. Tap Edit (3) to change a partner. Tap Copy referral link (4) to copy the partner's own link. A person who comes through that link lands in the Leads list, already linked to the partner."
+                "pt": "Parceiros são pessoas e empresas que indicam clientes para a Apex. Toque em Clientes e depois na aba Parceiros. Cada parceiro mostra quantos clientes indicou e quantos viraram clientes. Toque em + Novo parceiro (1) para adicionar. A etiqueta (2) é o status. Toque em Editar (3) para mudar um parceiro. Toque em Copiar link de indicação (4) para copiar o link do parceiro. Quem chega por esse link cai na lista de Leads, já ligado ao parceiro. Isto vale para o lado Consultoria. No lado Business System, os parceiros ficam na aba Afiliados do menu (veja o guia Afiliados).",
+                "en": "Partners are people and businesses that send clients to Apex. Tap Clients, then the Partners tab. Each partner shows how many clients they referred and how many became clients. Tap + New partner (1) to add one. The tag (2) is the status. Tap Edit (3) to change a partner. Tap Copy referral link (4) to copy the partner's own link. A person who comes through that link lands in the Leads list, already linked to the partner. This is for the Consulting side. On the Business System side, partners live in the Affiliates tab of the menu (see the guide Affiliates)."
               },
               "image": {
                 "pt": "help/img/guides/admin-partners/partners-01.pt.jpg",
@@ -25601,6 +25630,130 @@
           },
           "section": "partners",
           "step": 2
+        }
+      ]
+    },
+    {
+      "id": "admin-affiliates",
+      "audience": "admin",
+      "title": {
+        "pt": "Afiliados do Business System",
+        "en": "Business System affiliates"
+      },
+      "summary": {
+        "pt": "Adicione um afiliado, copie o link e veja quantos negócios ele trouxe.",
+        "en": "Add an affiliate, copy their link and see how many businesses they brought."
+      },
+      "keywords": {
+        "pt": [
+          "afiliado",
+          "afiliados",
+          "comissão",
+          "link do afiliado",
+          "retenção",
+          "lista de espera"
+        ],
+        "en": [
+          "affiliate",
+          "affiliates",
+          "commission",
+          "affiliate link",
+          "retention",
+          "waitlist"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "affiliates",
+          "title": {
+            "pt": "Afiliados",
+            "en": "Affiliates"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Passe para o lado Business System e toque em Afiliados no menu. No alto você vê quantos afiliados existem, quantos negócios eles trouxeram, quantos continuam ativos e quantas pessoas estão na lista de espera.",
+                "en": "Switch to the Business System side and tap Affiliates in the menu. At the top you see how many affiliates there are, how many businesses they brought, how many are still active and how many people are on the waitlist."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Em Adicionar afiliado, escreva o Nome. Contato e Tipo são opcionais. Escolha a Situação e toque em Adicionar.",
+                "en": "Under Add an affiliate, type the Name. Contact and Type are optional. Choose the Status and tap Add."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "A lista mostra, para cada afiliado, a lista de espera, os negócios trazidos, os ativos e a retenção. Toque em Detalhes para abrir.",
+                "en": "The list shows, for each affiliate, the waitlist, the businesses brought, the active ones and the retention. Tap Details to open one."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Copie o link do afiliado com Copiar link. Em Dados, altere o que precisar e toque em Salvar.",
+                "en": "Copy the affiliate's link with Copy link. Under Details, change what you need and tap Save."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Comissão: escolha porcentagem ou valor fixo por pagamento e toque em Salvar comissão. A comissão própria do afiliado vale mais que o padrão. O Apex só registra e calcula, não paga ninguém. Se aparecer Ainda não disponível, não há nada para preencher.",
+                "en": "Commission: choose a percent or a fixed amount per payment and tap Save commission. An affiliate's own commission wins over the default. Apex only records and calculates, it pays no one. If it says Not available yet, there is nothing to fill in."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "A Área do parceiro, o acesso próprio do afiliado, ainda não está disponível. Enquanto aparecer Ainda não disponível, não há convite para enviar.",
+                "en": "The Partner area, the affiliate's own sign in, is not available yet. While it says Not available yet, there is no invite to send."
+              },
+              "image": null
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Remover afiliado pede confirmação. Os negócios que ele trouxe continuam, mas perdem o vínculo com ele. Isso não pode ser desfeito.",
+                "en": "Remove affiliate asks you to confirm. The businesses they brought stay, but lose the link to them. This cannot be undone."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Remover afiliado"
+            ],
+            "en": [
+              "Remove affiliate"
+            ]
+          },
+          "section": "affiliates",
+          "step": 7
+        },
+        {
+          "labels": {
+            "pt": [
+              "Salvar comissão"
+            ],
+            "en": [
+              "Save commission"
+            ]
+          },
+          "section": "affiliates",
+          "step": 5
         }
       ]
     },
@@ -26138,7 +26291,10 @@
           "reenviar acesso",
           "segurança do login",
           "passkey",
-          "vendedor"
+          "vendedor",
+          "desativar acesso",
+          "reativar acesso",
+          "acesso da conta"
         ],
         "en": [
           "login",
@@ -26148,7 +26304,10 @@
           "resend access",
           "login security",
           "passkey",
-          "salesperson"
+          "salesperson",
+          "turn off access",
+          "turn on access",
+          "account access"
         ]
       },
       "video": null,
@@ -26196,8 +26355,8 @@
             {
               "n": 4,
               "text": {
-                "pt": "Mais abaixo, o cartão Segurança do login tem os assentos. Assentos mostra quantos logins estão em uso, quantos estão incluídos e o pico. O menu (1) escolhe o que acontece no limite: Só contar, Avisar o dono ou Bloquear no limite. Escreva o número de assentos e toque em Salvar. Origem do negócio (2) diz se o negócio veio direto da Apex (consultoria) ou do cadastro público.",
-                "en": "Further down, the card Login security has the seats. Seats shows how many logins are in use, how many are included and the peak. The menu (1) chooses what happens at the limit: Count only, Notify the owner or Block at the limit. Write the number of seats and tap Save. Business source (2) says if the business came from Apex direct (consulting) or from public signup."
+                "pt": "Mais abaixo, o cartão Segurança do login tem os assentos. Assentos mostra quantos logins estão em uso, quantos estão incluídos e o pico. O menu (1) escolhe o que acontece no limite: Só contar, Avisar o dono ou Bloquear no limite. Escreva o número de assentos e toque em Salvar. Origem do negócio (2) diz se o negócio veio direto da Apex (consultoria) ou do cadastro público. Em um negócio do Business System não existe a opção Apex direto: aparece Não definida ou Cadastro público.",
+                "en": "Further down, the card Login security has the seats. Seats shows how many logins are in use, how many are included and the peak. The menu (1) chooses what happens at the limit: Count only, Notify the owner or Block at the limit. Write the number of seats and tap Save. Business source (2) says if the business came from Apex direct (consulting) or from public signup. On a Business System business there is no Apex direct choice: it shows Not set or Public signup."
               },
               "image": {
                 "pt": "help/img/guides/admin-client-login-access/access-04.pt.jpg",
@@ -26207,8 +26366,8 @@
             {
               "n": 5,
               "text": {
-                "pt": "Desativar login antigo deste negócio (3) desliga o login antigo de usuário e senha do negócio. Depois disso o dono só entra pelo novo login com passkey. O usuário antigo aparece acima do botão.",
-                "en": "Turn off the old login for this business (3) switches off the old username and password login for the business. After that the owner can only sign in with the new passkey login. The old username is shown above the button."
+                "pt": "Desativar login antigo deste negócio (3) desliga o login antigo de usuário e senha do negócio. Depois disso o dono só entra pelo novo login com passkey. O usuário antigo aparece acima do botão. Em um negócio do Business System este item não aparece.",
+                "en": "Turn off the old login for this business (3) switches off the old username and password login for the business. After that the owner can only sign in with the new passkey login. The old username is shown above the button. On a Business System business this item does not show."
               },
               "image": {
                 "pt": "help/img/guides/admin-client-login-access/access-05.pt.jpg",
@@ -26218,13 +26377,46 @@
             {
               "n": 6,
               "text": {
-                "pt": "Reenviar acesso (4) cria um novo link de convite para o novo login do dono, por exemplo quando o primeiro convite se perdeu. Aparelho do dono: perdido, trocado ou saída (5) pergunta o que aconteceu. Escolha Comprou celular novo, ou Perdido ou roubado e depois Agora ou Hoje, para dizer quando foi perdido. O Apex revisa a atividade desde então.",
-                "en": "Resend access (4) makes a new invitation link for the owner's new login, for example when the first invitation was lost. Owner's device: lost, replaced or leaving (5) asks what happened. Choose Got a new phone, or Lost or stolen and then Now or Today, to say when it was lost. Apex reviews the activity since then."
+                "pt": "Reenviar acesso (4) cria um novo link de convite para o novo login do dono, por exemplo quando o primeiro convite se perdeu. Aparelho do dono: perdido, trocado ou saída (5) pergunta o que aconteceu. Escolha Comprou celular novo, ou Perdido ou roubado e depois Agora ou Hoje, para dizer quando foi perdido. O Apex revisa a atividade desde então. Em um negócio do Business System, Reenviar acesso não aparece aqui: o dono entra só com o link de acesso.",
+                "en": "Resend access (4) makes a new invitation link for the owner's new login, for example when the first invitation was lost. Owner's device: lost, replaced or leaving (5) asks what happened. Choose Got a new phone, or Lost or stolen and then Now or Today, to say when it was lost. Apex reviews the activity since then. On a Business System business, Resend access does not show here: the owner signs in only with the access link."
               },
               "image": {
                 "pt": "help/img/guides/admin-client-login-access/access-06.pt.jpg",
                 "en": "help/img/guides/admin-client-login-access/access-06.en.jpg"
               }
+            }
+          ]
+        },
+        {
+          "id": "switch",
+          "title": {
+            "pt": "Desligar o acesso de uma conta",
+            "en": "Turn off the access of an account"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Na ficha do cliente, o cartão Acesso da conta diz se o acesso está ligado. Só aparece para quem administra o Apex.",
+                "en": "On the client record, the card Account access says if access is on. It shows only for the people who run Apex."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Toque em Desativar o acesso. A janela diz quantas pessoas serão afetadas: dono, sócios, equipe e vendedores. Toque em Continuar e confirme mais uma vez. Cancelar não muda nada.",
+                "en": "Tap Turn off access. The window says how many users are affected: owner, partners, staff and salespeople. Tap Continue and confirm once more. Cancel changes nothing."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Para voltar, toque em Reativar o acesso e confirme.",
+                "en": "To bring it back, tap Turn on access and confirm."
+              },
+              "image": null
             }
           ]
         }
@@ -31072,8 +31264,8 @@
             {
               "n": 3,
               "text": {
-                "pt": "Veja o lado Business System. A página carrega de novo. O nome do lado ao lado do logo muda para Business System (1), o cabeçalho e o menu ficam em um cinza escuro mais claro, e o menu é menor (2): Dashboard, Clientes, Financeiro, Materiais de divulgação, Análise de Clientes, Vendas, Aprenda e Configurações. Sessões, Calendário, Documentos, Tarefas, Fornecedores e Apex Club existem só no lado Consultoria.",
-                "en": "See the Business System side. The page loads again. The side name beside the logo changes to Business System (1), the header and the menu turn a lighter charcoal, and the menu is smaller (2): Dashboard, Clients, Financials, Promo materials, Client Analytics, Sales, Learn and Settings. Sessions, Calendar, Documents, Tasks, Vendors and Apex Club exist only on the Consulting side."
+                "pt": "Veja o lado Business System. A página carrega de novo. O nome do lado ao lado do logo muda para Business System (1), o cabeçalho e o menu ficam em um cinza escuro mais claro, e o menu é menor (2): Dashboard, Clientes, Afiliados, Financeiro, Materiais de divulgação, Análise de Clientes, Vendas, Aprenda e Configurações. Sessões, Calendário, Documentos, Tarefas, Fornecedores e Apex Club existem só no lado Consultoria.",
+                "en": "See the Business System side. The page loads again. The side name beside the logo changes to Business System (1), the header and the menu turn a lighter charcoal, and the menu is smaller (2): Dashboard, Clients, Affiliates, Financials, Promo materials, Client Analytics, Sales, Learn and Settings. Sessions, Calendar, Documents, Tasks, Vendors and Apex Club exist only on the Consulting side."
               },
               "image": {
                 "pt": "help/img/guides/admin-switch-consulting-business-system/switch-03.pt.jpg",
@@ -31257,8 +31449,8 @@
             {
               "n": 4,
               "text": {
-                "pt": "Escreva o texto do post. A caixa (1) guarda o texto que vai junto com o vídeo. Digite ou cole o texto e toque em Salvar (2) para guardar no cartão. Toque em Copiar texto (3) para copiá-lo e colar no Instagram. A caixa pode ficar vazia até alguém escrever o texto.",
-                "en": "Write the post text. The box (1) holds the text that goes with the video. Type or paste the text, then press Save (2) to keep it on the card. Press Copy text (3) to copy it so you can paste it into Instagram. The box can be empty until someone writes the text."
+                "pt": "A caixa (1) tem o texto que acompanha o vídeo. Digite ou cole o texto e toque em Salvar (2) para guardar no cartão. Embaixo da caixa aparece o endereço do site no idioma escolhido. Toque em Copiar texto e link (3) para copiar o texto junto com esse endereço e colar no Instagram. Se ainda não houver texto, só o link é copiado.",
+                "en": "The box (1) holds the text that goes with the video. Type or paste the text, then press Save (2) to keep it on the card. Under the box you see the website address in the language you chose. Press Copy text and link (3) to copy the text together with that address, so you can paste it into Instagram. If no text is written yet, only the link is copied."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-04.pt.jpg",
@@ -31279,8 +31471,8 @@
             {
               "n": 6,
               "text": {
-                "pt": "Pegue o arquivo do vídeo. Baixar vídeo (1) salva o arquivo no aparelho. Abrir vídeo (2) abre em uma aba nova. Compartilhar vídeo (3) abre a folha de compartilhar do celular e só aparece em um aparelho que consegue compartilhar arquivo.",
-                "en": "Get the video file. Download video (1) saves the file on the device. Open video (2) opens it in a new tab. Share video (3) opens the share sheet of the phone, and it shows only on a device that can share a file."
+                "pt": "Baixar vídeo (1) salva o arquivo. No computador ele vai para o aparelho. No navegador do iPhone abre o menu de compartilhar: toque em Salvar Vídeo. No app do iPhone o vídeo vai para o Fotos, e o iPhone pode pedir permissão. Abrir vídeo (2) abre em outra aba. Compartilhar vídeo (3) copia o texto e o link e abre o menu de compartilhar, e só aparece em um aparelho que consegue compartilhar um arquivo. Se aparecer Vídeo pronto, toque no botão de novo. Se o app pedir para atualizar, atualize o app.",
+                "en": "Download video (1) saves the file. On a computer it goes to the device. In the iPhone browser the share menu opens: tap Save Video. In the iPhone app the video goes to Photos, and the iPhone may ask for permission. Open video (2) opens it in a new tab. Share video (3) copies the text and the link and opens the share menu, and it shows only on a device that can share a file. If you see Video ready, tap the button again. If the app asks you to update, update the app."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-06.pt.jpg",
@@ -35038,6 +35230,20 @@
       "overview": {
         "pt": "Aqui você vê os clientes do Business System, o resumo do dinheiro e os lançamentos de custos, e lança, edita ou exclui um custo.",
         "en": "Here you see the Business System clients, the money summary and the cost entries, and you add, edit or delete a cost."
+      }
+    },
+    "affiliates": {
+      "title": {
+        "pt": "Afiliados",
+        "en": "Affiliates"
+      },
+      "guides": [
+        "admin-affiliates",
+        "admin-switch-consulting-business-system"
+      ],
+      "overview": {
+        "pt": "Aqui você acompanha os afiliados do Business System e os negócios que cada um trouxe.",
+        "en": "Here you follow the Business System affiliates and the businesses each one brought."
       }
     }
   }

@@ -20,6 +20,14 @@ Object.defineProperty(Node.prototype, "textContent", {
   set: function (v) { this.children = []; this._text = String(v); }
 });
 Node.prototype.appendChild = function (c) { if (c.parentNode) { c.parentNode.removeChild(c); } c.parentNode = this; this.children.push(c); return c; };
+Node.prototype.insertBefore = function (c, ref) {
+  if (c.parentNode) { c.parentNode.removeChild(c); }
+  c.parentNode = this;
+  const i = this.children.indexOf(ref);
+  if (i === -1) { this.children.push(c); } else { this.children.splice(i, 0, c); }
+  return c;
+};
+Object.defineProperty(Node.prototype, "firstChild", { get: function () { return this.children[0] || null; } });
 Node.prototype.removeChild = function (c) { this.children = this.children.filter(function (x) { return x !== c; }); c.parentNode = null; return c; };
 Node.prototype.remove = function () { if (this.parentNode) { this.parentNode.removeChild(this); } };
 Node.prototype.setAttribute = function (k, v) { this.attributes[k] = String(v); if (k === "id") { this.id = String(v); } };

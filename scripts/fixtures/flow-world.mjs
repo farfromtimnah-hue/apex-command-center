@@ -20,7 +20,7 @@ let cached = null;
 export function loadWorker() {
   if (cached) { return cached; }
   let src = readFileSync(new URL("worker/index.js", root), "utf8");
-  const real = ["hero-gallery-v1", "hero-gallery-private-v1", "contract-state-riders-v1", "contract-state-checklist-v1", "wallet-card-art-v1"];
+  const real = ["hero-gallery-v1", "hero-gallery-private-v1", "contract-state-riders-v1", "contract-state-checklist-v1", "wallet-card-art-v1", "deletion-registry-v1"];
   src = src.replace(/^import \{ DurableObject \} from "cloudflare:workers";$/m, "var DurableObject = class DurableObject { constructor(s, e) { this.ctx = s; this.env = e; } };");
   // The wizard's pure logic is its own file; fold it in so the Worker still loads as one body.
   src = src.replace(/^import \{[^}]*\} from "\.\/wizard-core\.js";$/m, function () {
@@ -38,7 +38,7 @@ export function loadWorker() {
   });
   src = src.replace(/^export class /gm, "class ").replace(/^export default \{/m, "var __default = {");
   const names = ["handleFetch", "contractFill", "contractCompose", "gmEasternToday", "sha256Hex", "contractFillPass", "wizLawyerHtml",
-    "pushToUsers", "passkeyNormalizePhone", "billingStripe", "stripeApi", "clientTermsContractProgressRows", "handleGetStripeCharges", "billingReadiness", "billingSignupUnfinished", "movedPortalAnswer", "billingMoveSweep", "billingMoveToken", "legacyCutoverApply", "billingSweep", "billingSettings", "billingSettingsReset", "ipRateKey", "signupSmsMonthlyCap", "signupStartedCleanup", "signupOwnerMatchScan", "billingSync", "billingSeatApply", "billingAlert", "billingFulfill", "billingStampSource", "billingCreateAccount", "billingProcessEvent", "affiliateCalc", "affiliateTerms", "appleVerifyJws", "appleMap", "appleBuildJwt", "appleDailyCompare", "handlePostAppleToken", "handlePostAppleTransaction", "handlePostAppleNotifications", "handleBillingApp", "billingAppState", "billingModeFor", "billingAppPlan", "billingStartCheckout", "signupGate", "appleActiveFor", "signupRoute", "signupAppleTransaction", "appleRetireStripe", "billingCheckoutCreate", "billingAccessTick", "billingOwnerCancelled", "billingMonthlyCents", "billingEventRetry", "billingSweep", "billingDailySync", "billingTick", "billingApplyAccess", "accessOffRefusal", "billingIssueToken", "PUBLIC_READ_HITS", "billingStopForDeletion", "billingCancelIntentSweep", "billingRead", "clientAccessSet", "clientAccessState", "signupNormalizePhone", "signupOwnerMatch", "thumbtackProcessEvent", "reminderTextDispatch", "reminderTextQueueTick", "reminderTextRepliesRetry", "docPdfMintToken", "walletBuildPkpass", "walletCrc32", "walletCardFaces"];
+    "pushToUsers", "passkeyNormalizePhone", "billingStripe", "stripeApi", "clientTermsContractProgressRows", "handleGetStripeCharges", "billingReadiness", "billingSignupUnfinished", "movedPortalAnswer", "billingMoveSweep", "billingMoveToken", "legacyCutoverApply", "billingSweep", "billingSettings", "billingSettingsReset", "ipRateKey", "signupSmsMonthlyCap", "signupStartedCleanup", "signupOwnerMatchScan", "billingSync", "billingSeatApply", "billingAlert", "billingFulfill", "billingStampSource", "billingCreateAccount", "billingProcessEvent", "affiliateCalc", "affiliateTerms", "appleVerifyJws", "appleMap", "appleBuildJwt", "appleDailyCompare", "handlePostAppleToken", "handlePostAppleTransaction", "handlePostAppleNotifications", "handleBillingApp", "billingAppState", "billingModeFor", "billingAppPlan", "billingStartCheckout", "signupGate", "appleActiveFor", "signupRoute", "signupAppleTransaction", "appleRetireStripe", "billingCheckoutCreate", "billingAccessTick", "billingOwnerCancelled", "billingMonthlyCents", "billingEventRetry", "billingSweep", "billingDailySync", "billingTick", "billingApplyAccess", "accessOffRefusal", "billingIssueToken", "PUBLIC_READ_HITS", "billingStopForDeletion", "billingCancelIntentSweep", "billingRead", "clientAccessSet", "clientAccessState", "signupNormalizePhone", "signupOwnerMatch", "thumbtackProcessEvent", "reminderTextDispatch", "reminderTextQueueTick", "reminderTextRepliesRetry", "docPdfMintToken", "walletBuildPkpass", "walletCrc32", "walletCardFaces", "closureTick", "executeBusinessDeletion", "planBusinessDeletion", "deletionFileKeys", "businessRecordCancel", "businessRestart", "closureDates", "closureYmdAddYear", "deletionGate", "deletionConsultingHistory", "closurePushOne", "deletionRegistry", "closureStageReady"];
   // A name this Worker does not define yet is undefined, not a crash (the billing helpers arrive phase by phase).
   const body = src + "\nreturn { default: __default, " + names.map(function (n) { return n + ": (typeof " + n + " === 'undefined' ? undefined : " + n + ")"; }).join(", ") + " };";
   const loadJson = function (rel) {
@@ -70,7 +70,12 @@ function makeDb(opts) {
       first: async function () { const st = db.prepare(sql); const r = st.get.apply(st, args); return r === undefined ? null : Object.assign({}, r); },
       all: async function () { const st = db.prepare(sql); return { results: st.all.apply(st, args).map(function (r) { return Object.assign({}, r); }) }; },
       run: async function () { const st = db.prepare(sql); const r = st.run.apply(st, args); return { meta: { changes: Number(r.changes) } }; },
-      _sync: function () { const st = db.prepare(sql); const r = st.run.apply(st, args); return { meta: { changes: Number(r.changes) } }; }
+      _sync: function () {
+        const st = db.prepare(sql);
+        // A SELECT in a batch answers its rows, as D1 does.
+        if (/^\s*SELECT\b/i.test(sql)) { return { results: st.all.apply(st, args).map(function (r) { return Object.assign({}, r); }), meta: { changes: 0 } }; }
+        const r = st.run.apply(st, args); return { meta: { changes: Number(r.changes) } };
+      }
     };
   }
   const DB = {
@@ -101,7 +106,7 @@ function makeAssets() {
       const bytes = typeof v === "string" ? new TextEncoder().encode(v) : v;
       return { body: bytes, text: async function () { return new TextDecoder().decode(bytes); }, arrayBuffer: async function () { return bytes.buffer; }, json: async function () { return JSON.parse(new TextDecoder().decode(bytes)); } };
     },
-    delete: async function (k) { m.delete(k); },
+    delete: async function (k) { (Array.isArray(k) ? k : [k]).forEach(function (x) { m.delete(x); }); },
     list: async function () { return { objects: [] }; }
   };
 }

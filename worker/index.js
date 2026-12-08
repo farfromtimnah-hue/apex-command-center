@@ -7,6 +7,7 @@ import WIZARD_V1 from "../data/wizard-v1.json";
 import LICENSE_TABLE_V1 from "../data/license-table-v1.json";
 import LICENSE_NOTES_PT_V1 from "../data/license-notes-pt-v1.json";
 import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
+import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
@@ -895,6 +896,16 @@ async function handleFetch(request, env, ctx) {
     if (user && user.auth_method === "render" && /\/gm\/(change-orders|contracts|acks)\//.test(path)) {
         return sellerFilterAnswer(await handleFetchRoutes(request, env, ctx), SELLER_COST_KEYS, false);
     }
+    // A public document link of a deleted business: "no longer available", in its language, with no data.
+    if (!user && path.indexOf("/api/public/") === 0 && method === "GET") {
+        var pubRes = await handleFetchRoutes(request, env, ctx);
+        if (pubRes && pubRes.status === 404) {
+            var tokM = path.match(/\/([a-f0-9]{32,64})(?:\/|$)/);
+            var goneLang = tokM ? await deletionLinkGone(env, tokM[1]) : null;
+            if (goneLang) { return deletionLinkGoneAnswer(goneLang); }
+        }
+        return pubRes;
+    }
     // A real salesperson session. Staff previewing as one are not.
     if (!sessionSellerName(user)) { return handleFetchRoutes(request, env, ctx); }
     var setting = await sellerCostsSetting(env, user.client_id, "no");
@@ -1235,7 +1246,8 @@ async function authenticateInner(request, env) {
         // Google-linked client accounts never go through the forced change
         must_change_password: false,
         access_ended: googleEnded,
-        auth_method: "google"
+        auth_method: "google",
+        auth_time: Number(payload.auth_time || 0) || null
     };
 }
 
@@ -2054,6 +2066,1588 @@ async function handlePostMeDeletionRequest(request, env) {
         console.log("deletion request failed: " + (e && e.message));
         return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
     }
+}
+
+// ===========================================================================
+// BUSINESS CLOSURE AND DELETION (launch fixes runs C and D, phases 24, 17, 18,
+// 19, 20, 21 and 23). Decided by the owner of this software on 2026-12-05:
+//  - Cancel: records kept 1 year and pictures 90 days after the paid end.
+//  - Delete my account: cancel is offered first; everything goes 30 days after
+//    the request, except what Apex must keep (the registry's keep list).
+//  - The owner is warned 30 days and 7 days before an erase, by push and by a
+//    banner on screen ONLY. No email, no text, no WhatsApp.
+//  - Nothing is erased without the banner proof or, when there is no proof,
+//    her approval with the facts; for the first deletions her approval always.
+//
+// EVERYTHING HERE IS LOCKED. Nothing is ever removed unless ALL are true:
+//   DELETION_ENABLED is "1", the business is in DELETION_ARMED_CLIENT_IDS (or
+//   that setting is exactly "all"), the business is on the business_system
+//   plan, it never was a consulting business, it is not test-client-temp-001,
+//   it has no legal hold, and the stage's warnings and approval rules are met.
+// None of those settings is set by this build. A missing table answers
+// "This is not available yet." and changes nothing.
+// ===========================================================================
+var DELETION_TEST_CLIENT = "test-client-temp-001";
+var DELETION_DAYS = 30;
+var CLOSURE_PICTURE_DAYS = 90;
+var CLOSURE_PUSH_DAYS = 3;              // the due day and the next two days
+var CLOSURE_NO_PROOF_DAYS = 7;          // days after a due warning without proof before the facts go to her
+var DELETION_RUN_QUERIES = 40;          // per run, of the 50 a request may make (engineering choice)
+var DELETION_RUN_ROWS = 2000;           // rows written per run (engineering choice)
+var DELETION_DAY_ROWS = 10000;          // rows written per day, all businesses together (engineering choice)
+var DELETION_BATCH_ROWS = 250;          // rows per delete statement
+var DELETION_LEASE_MS = 4 * 60 * 1000;  // a run claims its job for 4 minutes
+var DELETE_OWNER_PER_HOUR = 10;
+
+function deletionEnabled(env) { return String((env && env.DELETION_ENABLED) || "").trim() === "1"; }
+function deletionAuto(env) { return String((env && env.DELETION_AUTO) || "").trim() === "1"; }
+function deletionArmed(env, clientId) {
+    var raw = String((env && env.DELETION_ARMED_CLIENT_IDS) || "").trim();
+    if (!raw || !clientId) { return false; }
+    if (raw === "all") { return true; }
+    return raw.split(/[\s,]+/).filter(Boolean).indexOf(String(clientId)) !== -1;
+}
+function deletionNotAvailable() {
+    return jsonErr2("Isto ainda n\u00e3o est\u00e1 dispon\u00edvel.", "This is not available yet.", 409, { code: "not_available" });
+}
+function deletionBadInput() {
+    return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400);
+}
+function deletionTooMany() {
+    return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429);
+}
+function deletionSaveFailed() {
+    return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
+}
+
+// CONSULTING HISTORY: the one answer. Any row in a consulting table, or a
+// non empty clients.package, counts. A failed read counts as history (fail closed).
+var DELETION_CONSULTING_TABLES = ["sessions", "session_clients", "client_assessments", "client_package_terms", "apex_contracts", "invoices"];
+async function deletionConsultingHistory(env, clientId) {
+    try {
+        var parts = DELETION_CONSULTING_TABLES.map(function(t) { return "EXISTS (SELECT 1 FROM " + t + " WHERE client_id = ?1)"; });
+        var row = await env.DB.prepare(
+            "SELECT (" + parts.join(" OR ") + ") AS any_row, (SELECT COALESCE(TRIM(package), '') FROM clients WHERE id = ?1) AS pkg"
+        ).bind(clientId).first();
+        return !row || !!row.any_row || !!row.pkg;
+    } catch (e) {
+        console.log("consulting history read failed");
+        return true;
+    }
+}
+
+// Every lock but the stage rules, in one place. why: the first thing that blocks.
+async function deletionGate(env, clientId) {
+    if (!deletionEnabled(env)) { return { ok: false, why: "setting_unset" }; }
+    if (!clientId || clientId === DELETION_TEST_CLIENT) { return { ok: false, why: "test_business" }; }
+    var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+    if (!c || c.plan !== "business_system") { return { ok: false, why: "not_business_system" }; }
+    if (!deletionArmed(env, clientId)) { return { ok: false, why: "not_armed" }; }
+    if (await deletionConsultingHistory(env, clientId)) { return { ok: false, why: "consulting_history" }; }
+    return { ok: true, why: null };
+}
+async function deletionLegalHold(env, clientId) {
+    try {
+        var h = await env.DB.prepare("SELECT active FROM business_legal_holds WHERE client_id = ?").bind(clientId).first();
+        return !!(h && Number(h.active) === 1);
+    } catch (e) { return true; }
+}
+// The closure tables are there (the migration applied).
+async function closureTablesReady(env) {
+    try {
+        await env.DB.prepare("SELECT id FROM business_closures LIMIT 1").first();
+        await env.DB.prepare("SELECT id FROM closure_notices LIMIT 1").first();
+        await env.DB.prepare("SELECT removed_at FROM login_people LIMIT 1").first();
+        return true;
+    } catch (e) { return false; }
+}
+
+// ---- dates (America/New_York calendar dates, YYYY-MM-DD) ------------------------
+function closureYmdAdd(ymd, days) {
+    var d = new Date(Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(5, 7)) - 1, Number(ymd.slice(8, 10)) + days));
+    return d.toISOString().slice(0, 10);
+}
+// The same day one year later; 02/29 becomes 02/28.
+function closureYmdAddYear(ymd) {
+    var y = Number(ymd.slice(0, 4)) + 1, m = ymd.slice(5, 7), d = ymd.slice(8, 10);
+    if (m === "02" && d === "29") { d = "28"; }
+    return y + "-" + m + "-" + d;
+}
+function closureYmdOk(v) {
+    if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) { return false; }
+    var t = Date.parse(v + "T00:00:00Z");
+    return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+function closureToday(nowMs) {
+    return easternDateStrFromIso(new Date(nowMs === undefined ? Date.now() : nowMs).toISOString());
+}
+function closureDaysBetween(a, b) {
+    return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000);
+}
+// "2026-12-05" to "12/05/2026".
+function closureUs(ymd) { return ymd ? ymd.slice(5, 7) + "/" + ymd.slice(8, 10) + "/" + ymd.slice(0, 4) : ""; }
+
+// The erase dates of a new request.
+function closureDates(kind, requestYmd, paidEnd) {
+    if (kind === "delete") { return { all_date: closureYmdAdd(requestYmd, DELETION_DAYS), pictures_date: null, records_date: null }; }
+    return { all_date: null, pictures_date: closureYmdAdd(paidEnd, CLOSURE_PICTURE_DAYS), records_date: closureYmdAddYear(paidEnd) };
+}
+// The stages still to run, with their dates.
+function closureStages(c) {
+    if (!c || c.state !== "open") { return []; }
+    if (c.kind === "delete") { return c.all_date ? [{ stage: "all", date: c.all_date }] : []; }
+    var out = [];
+    if (c.pictures_date && !c.pictures_done_at) { out.push({ stage: "pictures", date: c.pictures_date }); }
+    if (c.records_date) { out.push({ stage: "records", date: c.records_date }); }
+    return out;
+}
+// The two warnings of one stage and the day each is due. On a 30 day delete the
+// first is due at the request, never before it.
+function closureWarnings(c, st) {
+    var req = String(c.requested_at || "").slice(0, 10) ? easternDateStrFromIso(c.requested_at) : st.date;
+    var due30 = closureYmdAdd(st.date, -30), due7 = closureYmdAdd(st.date, -7);
+    if (due30 < req) { due30 = req; }
+    if (due7 < req) { due7 = req; }
+    return [{ kind: "30", due: due30 }, { kind: "7", due: due7 }];
+}
+
+// ---- reading and recording closures -------------------------------------------
+async function closureOpen(env, clientId) {
+    return await env.DB.prepare("SELECT * FROM business_closures WHERE client_id = ? AND state = 'open'").bind(clientId).first();
+}
+async function closureSubSource(env, clientId) {
+    try {
+        var a = await env.DB.prepare("SELECT source, status, current_period_end, cancel_at FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
+        if (!a || !a.source || a.source === "none") { return { source: "none", paidEnd: null }; }
+        var src = a.source === "apple" ? "apple" : (a.source === "stripe" ? "web" : "none");
+        var end = a.cancel_at || a.current_period_end || null;
+        return { source: src, paidEnd: end ? easternDateStrFromIso(end) : null, status: a.status || null };
+    } catch (e) { return { source: "none", paidEnd: null }; }
+}
+// The owner's login the banner proof belongs to (login_role client).
+async function closureOwnerLogin(env, clientId) {
+    var r = await env.DB.prepare("SELECT username FROM client_logins WHERE client_id = ? AND (role = 'client' OR role IS NULL) ORDER BY created_at LIMIT 1").bind(clientId).first();
+    return r ? r.username : null;
+}
+function closureBaseCheck(env, clientId) {
+    if (!deletionEnabled(env)) { return "setting_unset"; }
+    if (!clientId || clientId === DELETION_TEST_CLIENT) { return "test_business"; }
+    return null;
+}
+
+// Record a cancellation (paid end needed). Developer route, and the later subscription build.
+async function businessRecordCancel(env, clientId, paidEndDate, source, by) {
+    if (closureBaseCheck(env, clientId)) { return { ok: false, why: closureBaseCheck(env, clientId) }; }
+    if (!(await closureTablesReady(env))) { return { ok: false, why: "not_available" }; }
+    if (!closureYmdOk(paidEndDate)) { return { ok: false, why: "invalid" }; }
+    if (["none", "web", "apple"].indexOf(source) === -1) { return { ok: false, why: "invalid" }; }
+    var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(clientId).first();
+    if (!c || c.plan !== "business_system") { return { ok: false, why: "not_business_system" }; }
+    if (await deletionConsultingHistory(env, clientId)) { return { ok: false, why: "consulting_history" }; }
+    if (await closureOpen(env, clientId)) { return { ok: false, why: "already_open" }; }
+    var d = closureDates("cancel", null, paidEndDate);
+    var id = "cl-" + crypto.randomUUID();
+    var r = await env.DB.prepare(
+        "INSERT INTO business_closures (id, client_id, kind, sub_source, paid_end, requested_at, requested_by, owner_login, pictures_date, records_date, state) " +
+        "SELECT ?, ?, 'cancel', ?, ?, ?, ?, ?, ?, ?, 'open' WHERE NOT EXISTS (SELECT 1 FROM business_closures WHERE client_id = ? AND state = 'open')"
+    ).bind(id, clientId, source, paidEndDate, new Date().toISOString(), String(by || "billing"), await closureOwnerLogin(env, clientId),
+        d.pictures_date, d.records_date, clientId).run();
+    if (!r || !r.meta || r.meta.changes !== 1) { return { ok: false, why: "already_open" }; }
+    return { ok: true, closure_id: id, pictures_date: d.pictures_date, records_date: d.records_date };
+}
+
+// The closure ends; in the same batch every unfinished job of it. Refused after
+// the first destructive step of a records or all job. A pictures job never blocks it.
+async function closureEnd(env, c, state, by) {
+    var hard = await env.DB.prepare(
+        "SELECT 1 AS x FROM deletion_jobs WHERE closure_id = ? AND stage IN ('records', 'all') AND destructive_at IS NOT NULL LIMIT 1"
+    ).bind(c.id).first();
+    if (hard) { return { ok: false, why: "deletion_started" }; }
+    var now = new Date().toISOString();
+    var res = await env.DB.batch([
+        env.DB.prepare("UPDATE business_closures SET state = ?, ended_at = ?, ended_by = ? WHERE id = ? AND state = 'open' AND NOT EXISTS " +
+            "(SELECT 1 FROM deletion_jobs WHERE closure_id = ? AND stage IN ('records', 'all') AND destructive_at IS NOT NULL)")
+            .bind(state, now, String(by || ""), c.id, c.id),
+        env.DB.prepare("UPDATE deletion_jobs SET state = 'cancelled', cancelled_at = ? WHERE closure_id = ? AND state IN ('queued', 'running') AND " +
+            "(stage = 'pictures' OR destructive_at IS NULL)").bind(now, c.id)
+    ]);
+    if (!res || !res[0] || !res[0].meta || res[0].meta.changes !== 1) { return { ok: false, why: "deletion_started" }; }
+    // The hard lock of a job that removed nothing is lifted with it.
+    try {
+        await env.DB.batch([
+            env.DB.prepare("INSERT INTO client_access_history (id, client_id, action, at, by, source) SELECT ?, ?, 'on', ?, ?, 'deleted' WHERE EXISTS (SELECT 1 FROM client_access_off WHERE client_id = ? AND source = 'deleted')")
+                .bind(crypto.randomUUID(), c.client_id, now, String(by || ""), c.client_id),
+            env.DB.prepare("DELETE FROM client_access_off WHERE client_id = ? AND source = 'deleted'").bind(c.client_id)
+        ]);
+    } catch (eL) { if (!clientAccessTableAbsent(eL)) { throw eL; } }
+    return { ok: true };
+}
+
+// A restart: the subscription is alive again. Developer route and the billing sync.
+async function businessRestart(env, clientId, by) {
+    if (closureBaseCheck(env, clientId)) { return { ok: false, why: closureBaseCheck(env, clientId) }; }
+    if (!(await closureTablesReady(env))) { return { ok: false, why: "not_available" }; }
+    if (await deletionConsultingHistory(env, clientId)) { return { ok: false, why: "consulting_history" }; }
+    var c = await closureOpen(env, clientId);
+    if (!c) { return { ok: true, nothing: true }; }
+    return await closureEnd(env, c, "restarted", by);
+}
+
+// The owner asks to delete. During a cancel the cancel ends as replaced and the
+// new delete row points to it. Returns the closure row.
+async function closureRequestDelete(env, clientId, by, ownerLogin) {
+    var open = await closureOpen(env, clientId);
+    if (open && open.kind === "delete") { return { ok: true, closure: open, existing: true }; }
+    var sub = await closureSubSource(env, clientId);
+    var today = closureToday();
+    var d = closureDates("delete", today, null);
+    var id = "cl-" + crypto.randomUUID();
+    var now = new Date().toISOString();
+    var stmts = [];
+    if (open) {
+        stmts.push(env.DB.prepare("UPDATE business_closures SET state = 'replaced', ended_at = ?, ended_by = ? WHERE id = ? AND state = 'open'").bind(now, String(by), open.id));
+    }
+    stmts.push(env.DB.prepare(
+        "INSERT INTO business_closures (id, client_id, kind, sub_source, paid_end, requested_at, requested_by, owner_login, all_date, state, replaces_id) " +
+        "SELECT ?, ?, 'delete', ?, ?, ?, ?, ?, ?, 'open', ? WHERE NOT EXISTS (SELECT 1 FROM business_closures WHERE client_id = ? AND state = 'open')"
+    ).bind(id, clientId, open ? open.sub_source : sub.source, open ? open.paid_end : sub.paidEnd, now, String(by), ownerLogin || open && open.owner_login || null,
+        d.all_date, open ? open.id : null, clientId));
+    var res = await env.DB.batch(stmts);
+    var last = res[res.length - 1];
+    if (!last || !last.meta || last.meta.changes !== 1) { return { ok: false, why: "already_open" }; }
+    return { ok: true, closure: await env.DB.prepare("SELECT * FROM business_closures WHERE id = ?").bind(id).first() };
+}
+
+// "Keep my business": a plain delete ends (kept). A delete that replaced a cancel
+// opens a NEW cancel row with the original dates (new id, so its warnings are new).
+async function closureKeep(env, clientId, by) {
+    var c = await closureOpen(env, clientId);
+    if (!c || c.kind !== "delete") { return { ok: true, nothing: true }; }
+    var ended = await closureEnd(env, c, "kept", by);
+    if (!ended.ok) { return ended; }
+    if (c.replaces_id) {
+        var prev = await env.DB.prepare("SELECT * FROM business_closures WHERE id = ?").bind(c.replaces_id).first();
+        if (prev && prev.kind === "cancel") {
+            await env.DB.prepare(
+                "INSERT INTO business_closures (id, client_id, kind, sub_source, paid_end, requested_at, requested_by, owner_login, pictures_date, records_date, pictures_done_at, state, replaces_id) " +
+                "SELECT ?, ?, 'cancel', ?, ?, ?, ?, ?, ?, ?, ?, 'open', ? WHERE NOT EXISTS (SELECT 1 FROM business_closures WHERE client_id = ? AND state = 'open')"
+            ).bind("cl-" + crypto.randomUUID(), clientId, prev.sub_source, prev.paid_end, new Date().toISOString(), String(by), prev.owner_login,
+                prev.pictures_date, prev.records_date, prev.pictures_done_at || null, c.id, clientId).run();
+        }
+    }
+    return { ok: true };
+}
+
+// ---- PHASE 24: warnings by push notification and screen banner ONLY ---------------
+// The owner's push addresses: the email of the owner's users row and "login:" plus each
+// client_logins username whose role is client. Never a partner, staff or salesperson.
+async function closureOwnerAddresses(env, clientId) {
+    var out = [];
+    var u = (await env.DB.prepare("SELECT email FROM users WHERE client_id = ? AND role = 'client'").bind(clientId).all()).results || [];
+    u.forEach(function(r) { if (r.email) { out.push(String(r.email)); } });
+    var l = (await env.DB.prepare("SELECT username FROM client_logins WHERE client_id = ? AND (role = 'client' OR role IS NULL)").bind(clientId).all()).results || [];
+    l.forEach(function(r) { if (r.username) { out.push("login:" + r.username); } });
+    return out.filter(function(a, i) { return out.indexOf(a) === i; });
+}
+async function closureDeveloperAddresses(env) {
+    var rows = (await env.DB.prepare("SELECT email FROM users WHERE role = 'developer'").all()).results || [];
+    return rows.map(function(r) { return r.email; }).filter(Boolean);
+}
+// One push per address, never with an empty list (that would reach every device).
+// Returns { result, reason } per address: accepted, refused, no device, blocked.
+async function closurePushOne(env, address, payload, skipBlocked) {
+    if (!address) { return { result: "no device" }; }
+    if (String(env.BLOCK_SENDS || "") === "1") { return { result: "not sent", reason: "test switch" }; }
+    var out = await pushToUsers(env, [address], payload, { skipBlocked: !!skipBlocked });
+    if (out && !out.total && out.blocked) { return { result: "refused", reason: "blocked by the switch" }; }
+    if (!out || !out.total) { return { result: "no device" }; }
+    if (out.sent > 0) { return { result: "accepted" }; }
+    var why = "unknown";
+    try {
+        var r = await env.DB.prepare("SELECT last_error FROM push_subscriptions WHERE user_email = ? AND last_error IS NOT NULL UNION ALL " +
+            "SELECT last_error FROM apns_device_tokens WHERE user_email = ? AND last_error IS NOT NULL LIMIT 1").bind(address, address).first();
+        if (r && r.last_error) { why = String(r.last_error).slice(0, 80); }
+    } catch (e) { why = "unknown"; }
+    return { result: "refused", reason: why };
+}
+// One notice row. The unique key makes a repeat a no-op. Returns true when new.
+async function closureNotice(env, closureId, stage, kind, eraseDate, channel, ref, result, day) {
+    var r = await env.DB.prepare(
+        "INSERT OR IGNORE INTO closure_notices (id, closure_id, stage, kind, erase_date, channel, ref, result, day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), closureId, stage, String(kind), eraseDate, channel, ref ? String(ref).slice(0, 200) : null,
+        result ? String(result).slice(0, 120) : null, day, new Date().toISOString()).run();
+    return !!(r && r.meta && r.meta.changes === 1);
+}
+
+// The words of the warning pushes, in the business's language (phase 23).
+var CLOSURE_PUSH_TEXT = {
+    en: {
+        pictures: "Apex: on {date} the pictures of {business} will be permanently deleted. To keep a copy, open Apex and tap Download my records first.",
+        records: "Apex: on {date} the records of {business} will be permanently deleted. To keep a copy, open Apex and tap Download my records first.",
+        all: "Apex: {business} will be deleted on {date}. To stop it, open Apex and tap Keep my business.",
+        allOff: "Apex: {business} will be deleted on {date}. To stop it, contact Apex support.",
+        done: "Apex: {business} was deleted on {date}.",
+        approval: "Apex: a deletion is waiting for your approval: {business}.",
+        blocked: "Apex: a deletion is blocked: {business}. {why}"
+    },
+    pt: {
+        pictures: "Apex: em {date} as fotos de {business} ser\u00e3o exclu\u00eddas permanentemente. Para guardar uma c\u00f3pia, abra o Apex e toque em Baixar meus registros antes.",
+        records: "Apex: em {date} os registros de {business} ser\u00e3o exclu\u00eddos permanentemente. Para guardar uma c\u00f3pia, abra o Apex e toque em Baixar meus registros antes.",
+        all: "Apex: {business} ser\u00e1 exclu\u00edda em {date}. Para interromper, abra o Apex e toque em Manter minha empresa.",
+        allOff: "Apex: {business} ser\u00e1 exclu\u00edda em {date}. Para interromper, fale com o suporte do Apex.",
+        done: "Apex: {business} foi exclu\u00edda em {date}.",
+        approval: "Apex: uma exclus\u00e3o aguarda a sua aprova\u00e7\u00e3o: {business}.",
+        blocked: "Apex: uma exclus\u00e3o est\u00e1 bloqueada: {business}. {why}"
+    }
+};
+function closureFill(s, o) {
+    return String(s).replace("{date}", o.date || "").replace("{business}", o.business || "").replace("{why}", o.why || "");
+}
+async function closureBusiness(env, clientId) {
+    var c = await env.DB.prepare("SELECT name, language, timezone, location_state, plan FROM clients WHERE id = ?").bind(clientId).first();
+    return c || {};
+}
+
+// Pushes for every due warning of one closure: on the due day and on each of the next
+// two days while the banner has not been shown, never in quiet hours (9 PM to 8 AM in
+// the business's zone). Returns the number of notice rows written.
+async function closureWarnPushes(env, c, nowMs) {
+    var biz = await closureBusiness(env, c.client_id);
+    var zone = clientZoneFor(biz);
+    if (reminderTextQuiet(nowMs, zone).quiet) { return 0; }
+    var today = closureToday(nowMs);
+    var lang = biz.language === "en" ? "en" : "pt";
+    var access = await clientAccessState(env, c.client_id);
+    var off = access.off && access.source !== "ended";
+    var addresses = null, written = 0;
+    var stages = closureStages(c);
+    for (var i = 0; i < stages.length; i++) {
+        var st = stages[i];
+        var ws = closureWarnings(c, st);
+        for (var j = 0; j < ws.length; j++) {
+            var w = ws[j];
+            if (today < w.due || closureDaysBetween(w.due, today) >= CLOSURE_PUSH_DAYS) { continue; }
+            var shown = await env.DB.prepare("SELECT 1 AS x FROM closure_notices WHERE closure_id = ? AND stage = ? AND kind = ? AND erase_date = ? AND channel = 'banner' LIMIT 1")
+                .bind(c.id, st.stage, w.kind, st.date).first();
+            if (shown) { continue; }
+            var already = await env.DB.prepare("SELECT 1 AS x FROM closure_notices WHERE closure_id = ? AND stage = ? AND kind = ? AND erase_date = ? AND channel = 'push' AND day = ? LIMIT 1")
+                .bind(c.id, st.stage, w.kind, st.date, today).first();
+            if (already) { continue; }
+            if (addresses === null) { addresses = await closureOwnerAddresses(env, c.client_id); }
+            var textKey = st.stage === "all" ? (off ? "allOff" : "all") : st.stage;
+            var body = closureFill(CLOSURE_PUSH_TEXT[lang][textKey], { date: closureUs(st.date), business: biz.name || "" });
+            var results = [];
+            if (!addresses.length) { results.push("no device"); }
+            for (var a = 0; a < addresses.length; a++) {
+                var r = await closurePushOne(env, addresses[a], { title: "Apex", body: body, url: "/portal.html", tag: "apex-closure" }, true);
+                results.push(r.result + (r.reason ? " (" + r.reason + ")" : ""));
+            }
+            var summary = results.indexOf("accepted") !== -1 ? "accepted" : results.join("; ");
+            if (await closureNotice(env, c.id, st.stage, w.kind, st.date, "push", addresses.length + " address(es)", summary, today)) { written++; }
+        }
+    }
+    return written;
+}
+
+// The banner proof: the page drew the banner for the owner's OWN session. Records
+// proof for each warning kind of that stage and date whose due day has come.
+async function closureRecordShown(env, c, stage, eraseDate, sessionRef, nowMs) {
+    var stages = closureStages(c);
+    var st = stages.filter(function(s) { return s.stage === stage; })[0];
+    if (!st || st.date !== eraseDate) { return { ok: false, why: "date" }; }
+    var today = closureToday(nowMs);
+    var ws = closureWarnings(c, st);
+    var proved = [];
+    for (var i = 0; i < ws.length; i++) {
+        if (today < ws[i].due) { continue; }
+        var had = await env.DB.prepare("SELECT day FROM closure_notices WHERE closure_id = ? AND stage = ? AND kind = ? AND erase_date = ? AND channel = 'banner' LIMIT 1")
+            .bind(c.id, stage, ws[i].kind, eraseDate).first();
+        if (had) { continue; }
+        if (await closureNotice(env, c.id, stage, ws[i].kind, eraseDate, "banner", sessionRef, "shown", today)) {
+            proved.push(ws[i].kind);
+            // A 7 day warning proved less than 7 days before the date moves the date to the day
+            // it was shown plus 7, once per warning; only an approval already given is voided
+            // (approvals are per date, so the new date needs a new one by itself).
+            if (ws[i].kind === "7" && closureDaysBetween(today, eraseDate) < 7) {
+                var moved = closureYmdAdd(today, 7);
+                var col = stage === "all" ? "all_date" : (stage === "pictures" ? "pictures_date" : "records_date");
+                await env.DB.prepare("UPDATE business_closures SET " + col + " = ? WHERE id = ? AND state = 'open' AND " + col + " = ?").bind(moved, c.id, eraseDate).run();
+                await env.DB.batch([
+                    env.DB.prepare("UPDATE closure_notices SET erase_date = ? WHERE closure_id = ? AND stage = ? AND erase_date = ? AND channel IN ('banner', 'push') AND kind IN ('30', '7')")
+                        .bind(moved, c.id, stage, eraseDate)
+                ]);
+            }
+        }
+    }
+    return { ok: true, proved: proved };
+}
+
+// What a stage's warnings show: per kind, due day, proved (banner day) and the pushes.
+async function closureWarningFacts(env, c, st) {
+    var rows = (await env.DB.prepare("SELECT kind, channel, result, day, created_at FROM closure_notices WHERE closure_id = ? AND stage = ? AND erase_date = ? ORDER BY created_at")
+        .bind(c.id, st.stage, st.date).all()).results || [];
+    return closureWarnings(c, st).map(function(w) {
+        var mine = rows.filter(function(r) { return r.kind === w.kind; });
+        var banner = mine.filter(function(r) { return r.channel === "banner"; })[0] || null;
+        return { kind: w.kind, due: w.due, shown_day: banner ? banner.day : null,
+                 pushes: mine.filter(function(r) { return r.channel === "push"; }).map(function(r) { return { day: r.day, result: r.result }; }) };
+    });
+}
+// The facts for her card when a warning has no proof.
+async function closureOwnerFacts(env, c) {
+    var last = null;
+    try {
+        var r = await env.DB.prepare(
+            "SELECT MAX(x) AS last FROM (SELECT last_login_at AS x FROM client_logins WHERE client_id = ? AND (role = 'client' OR role IS NULL) " +
+            "UNION ALL SELECT last_passkey_login_at FROM login_people WHERE client_id = ? AND role = 'client')"
+        ).bind(c.client_id, c.client_id).first();
+        last = r && r.last ? String(r.last) : null;
+    } catch (e) { last = null; }
+    var since = last && last.replace(" ", "T") > String(c.requested_at || "") ? last : null;
+    var addrs = await closureOwnerAddresses(env, c.client_id);
+    var devices = 0;
+    if (addrs.length) {
+        var ph = addrs.map(function() { return "?"; }).join(",");
+        var s1 = env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE superseded_at IS NULL AND user_email IN (" + ph + ")");
+        var s2 = env.DB.prepare("SELECT COUNT(*) AS n FROM apns_device_tokens WHERE superseded_at IS NULL AND user_email IN (" + ph + ")");
+        var a1 = await s1.bind.apply(s1, addrs).first();
+        var a2 = await s2.bind.apply(s2, addrs).first();
+        devices = Number((a1 && a1.n) || 0) + Number((a2 && a2.n) || 0);
+    }
+    return { last_sign_in: since, devices: devices };
+}
+
+// May this stage run now? Every condition of phase 21 apart from the switches of phase 20.
+// Returns { run, why, needsApproval, facts }.
+async function closureStageReady(env, c, st, nowMs) {
+    var today = closureToday(nowMs);
+    if (today < st.date) { return { run: false, why: "not_due" }; }
+    var facts = await closureWarningFacts(env, c, st);
+    var unproved = facts.filter(function(f) { return !f.shown_day; });
+    if (!unproved.length) {
+        var latest = facts.map(function(f) { return f.shown_day; }).sort().pop();
+        if (closureDaysBetween(latest, today) < 7) { return { run: false, why: "warning_not_delivered", facts: facts }; }
+    }
+    var waitedEnough = unproved.every(function(f) { return closureDaysBetween(f.due, today) >= CLOSURE_NO_PROOF_DAYS; });
+    if (unproved.length && !waitedEnough) { return { run: false, why: "warning_not_delivered", facts: facts }; }
+    var approval = await env.DB.prepare("SELECT approved_at FROM closure_approvals WHERE closure_id = ? AND stage = ? AND erase_date = ?").bind(c.id, st.stage, st.date).first();
+    var needs = unproved.length > 0 || !deletionAuto(env);
+    if (needs && !approval) { return { run: false, why: "waiting_approval", needsApproval: true, facts: facts }; }
+    // An approval for an unproved warning counts only when given after the 7 days.
+    if (unproved.length && approval) {
+        var latestDue = unproved.map(function(f) { return f.due; }).sort().pop();
+        if (easternDateStrFromIso(approval.approved_at) < closureYmdAdd(latestDue, CLOSURE_NO_PROOF_DAYS)) {
+            return { run: false, why: "waiting_approval", needsApproval: true, facts: facts };
+        }
+    }
+    if (await deletionLegalHold(env, c.client_id)) { return { run: false, why: "legal_hold", facts: facts }; }
+    return { run: true, facts: facts };
+}
+
+// ---- who is asking ---------------------------------------------------------------
+// The owner's own password, passkey or Google session of the business (never a
+// salesperson, partner, staff, render token, service token or an admin preview).
+function closureOwnerWho(user) {
+    if (!user || user.role !== "client" || !user.client_id) { return null; }
+    if (user.auth_method !== "password" && user.auth_method !== "google") { return null; }
+    return billingOwnerWho(user);
+}
+async function closureRateLimited(env, bucket, clientId, login, perHour) {
+    var slug = bucket + ":" + (await sha256Hex(clientId + "|" + login)).slice(0, 32);
+    var r = await env.DB.prepare(
+        "INSERT INTO gm_referral_hits (id, slug, ip) SELECT ?, ?, NULL WHERE " +
+        "(SELECT COUNT(*) FROM gm_referral_hits WHERE slug = ? AND created_at > datetime('now', '-1 hour')) < ?"
+    ).bind(crypto.randomUUID(), slug, slug, perHour).run();
+    return !(r && r.meta && r.meta.changes === 1);
+}
+// A fresh identity check proved by the server: a session minted within
+// PASSKEY_RECENT_SIGNIN_MINUTES, a Google sign in whose auth_time is that recent, or
+// the current password sent again. { ok } or { res } (the answer to send).
+async function closureFreshCheck(env, user, body) {
+    var limit = PASSKEY_RECENT_SIGNIN_MINUTES * 60 * 1000;
+    if (user.auth_method === "google") {
+        var at = Number(user.auth_time || 0) * 1000;
+        if (at && Date.now() - at <= limit) { return { ok: true }; }
+        return { res: jsonErr2("Para confirmar que \u00e9 voc\u00ea, saia, entre de novo e volte aqui.",
+            "To confirm it is you, sign out, sign in again, and return here.", 403, { code: "fresh_signin" }) };
+    }
+    var tok = await env.DB.prepare("SELECT expires_at FROM client_auth_tokens WHERE username = ? AND token_hash = ?").bind(user.username, user.token_hash || "").first();
+    var minted = tok ? Date.parse(tok.expires_at) - 30 * 24 * 3600 * 1000 : 0;
+    if (minted && Date.now() - minted <= limit) { return { ok: true }; }
+    if (body && typeof body.password === "string" && body.password.length > 0 && body.password.length <= 200) {
+        var row = await env.DB.prepare("SELECT password_hash FROM client_logins WHERE username = ? AND client_id = ?").bind(user.username, user.client_id).first();
+        if (row && row.password_hash && row.password_hash !== PASSKEY_ONLY_HASH && await verifyPassword(body.password, row.password_hash)) { return { ok: true }; }
+        return { res: jsonErr2("Usu\u00e1rio ou senha incorretos.", "Incorrect username or password.", 403, { code: "wrong_password" }) };
+    }
+    return { res: jsonErr2("Para confirmar que \u00e9 voc\u00ea, digite a sua senha.", "To confirm it is you, enter your password.", 403, { code: "fresh_check" }) };
+}
+// The body must be an object with only these keys.
+async function closureBody(request, allowed) {
+    var text = "";
+    try { text = await request.text(); } catch (e) { return null; }
+    if (!String(text).trim()) { return {}; }
+    var b = null;
+    try { b = JSON.parse(text); } catch (e2) { return null; }
+    if (!b || typeof b !== "object" || Array.isArray(b)) { return null; }
+    if (Object.keys(b).some(function(k) { return allowed.indexOf(k) === -1; })) { return null; }
+    return b;
+}
+
+// ---- Route: GET /api/me/closure (owner and partner: the banner and the delete screen) ----
+async function handleGetMeClosure(request, env) {
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (user.role !== "client" || !user.client_id || user.auth_method === "render") { return jsonErr("Forbidden", 403); }
+    var owner = !!closureOwnerWho(user);
+    var partner = user.login_role === "partner";
+    if (!(await closureTablesReady(env))) { return jsonOk({ show: false, armed: false }); }
+    var gate = await deletionGate(env, user.client_id);
+    // How the screen confirms it is you: a fresh session needs nothing more; else the password, or sign in again.
+    var fresh = false, hasPassword = false;
+    if (user.auth_method === "google") { fresh = !!user.auth_time && Date.now() - Number(user.auth_time) * 1000 <= PASSKEY_RECENT_SIGNIN_MINUTES * 60000; }
+    else {
+        var tk = await env.DB.prepare("SELECT expires_at FROM client_auth_tokens WHERE username = ? AND token_hash = ?").bind(user.username || "", user.token_hash || "").first();
+        fresh = !!tk && Date.now() - (Date.parse(tk.expires_at) - 30 * 24 * 3600 * 1000) <= PASSKEY_RECENT_SIGNIN_MINUTES * 60000;
+        var pwRow = await env.DB.prepare("SELECT password_hash FROM client_logins WHERE username = ? AND client_id = ?").bind(user.username || "", user.client_id).first();
+        hasPassword = !!(pwRow && pwRow.password_hash && pwRow.password_hash !== PASSKEY_ONLY_HASH);
+    }
+    var confirm = { fresh: fresh, has_password: hasPassword, google: user.auth_method === "google" };
+    if (!owner && !partner) { return jsonOk({ show: false, armed: gate.ok, role: "other", confirm: confirm }); }
+    var c = await closureOpen(env, user.client_id);
+    var biz = await closureBusiness(env, user.client_id);
+    var sub = await closureSubSource(env, user.client_id);
+    var out = { show: !!c, armed: gate.ok, role: owner ? "owner" : "partner", business_name: biz.name || null, confirm: confirm,
+                sub_source: sub.source, paid_end: sub.paidEnd, delete_date: closureYmdAdd(closureToday(), DELETION_DAYS) };
+    var access = await clientAccessState(env, user.client_id);
+    out.turned_off = access.off && access.source !== "ended";
+    if (c) {
+        out.closure = { id: c.id, kind: c.kind, sub_source: c.sub_source, paid_end: c.paid_end, requested_at: c.requested_at,
+                        all_date: c.all_date, pictures_date: c.pictures_done_at ? null : c.pictures_date, records_date: c.records_date,
+                        stages: closureStages(c) };
+    }
+    return jsonOk(out);
+}
+
+// ---- Route: POST /api/me/closure/shown { closure_id, stage, erase_date } (owner) ----
+async function handlePostMeClosureShown(request, env) {
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    var who = closureOwnerWho(user);
+    if (!who) { return jsonErr("Forbidden", 403); }
+    var body = await closureBody(request, ["closure_id", "stage", "erase_date"]);
+    if (!body || typeof body.closure_id !== "string" || !/^cl-[a-f0-9-]{36}$/.test(body.closure_id) ||
+        ["pictures", "records", "all"].indexOf(body.stage) === -1 || !closureYmdOk(body.erase_date)) { return deletionBadInput(); }
+    if (!(await closureTablesReady(env))) { return deletionNotAvailable(); }
+    if (await closureRateLimited(env, "clshown", who.clientId, who.login, 60)) { return deletionTooMany(); }
+    var c = await closureOpen(env, who.clientId);
+    if (!c || c.id !== body.closure_id) { return deletionBadInput(); }
+    var ref = user.token_hash ? "session:" + String(user.token_hash).slice(0, 12) : "google:" + who.login;
+    var r = await closureRecordShown(env, c, body.stage, body.erase_date, ref, Date.now());
+    if (!r.ok) { return deletionBadInput(); }
+    return jsonOk({ ok: true, proved: r.proved });
+}
+
+// ---- Route: POST /api/me/delete-business { password? } (owner, armed only) ----
+async function handlePostMeDeleteBusiness(request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        var who = closureOwnerWho(user);
+        if (!who) { return jsonErr("Forbidden", 403); }
+        var body = await closureBody(request, ["password"]);
+        if (!body) { return deletionBadInput(); }
+        if (!(await closureTablesReady(env))) { return deletionNotAvailable(); }
+        var gate = await deletionGate(env, who.clientId);
+        if (!gate.ok) {
+            if (gate.why === "consulting_history") { return jsonErr2("Nesta conta o pedido \u00e9 feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
+            return deletionNotAvailable();
+        }
+        if (await closureRateLimited(env, "delbiz", who.clientId, who.login, DELETE_OWNER_PER_HOUR)) { return deletionTooMany(); }
+        var fresh = await closureFreshCheck(env, user, body);
+        if (fresh.res) { return fresh.res; }
+        var made = await closureRequestDelete(env, who.clientId, who.login, user.username || null);
+        if (!made.ok) { return deletionSaveFailed(); }
+        var c = made.closure;
+        // The first warning is due at the request: pushed now (outside quiet hours), recorded, never blocking.
+        if (!made.existing) {
+            try { await closureWarnPushes(env, c, Date.now()); } catch (eP) { console.log("closure: first push not sent: " + (eP && eP.message)); }
+            // The paid subscription stops: no further charge, including a payment already overdue.
+            try { await billingStopForDeletion(request, env, who.clientId); } catch (eB) { console.log("closure: billing stop failed"); }
+        }
+        var out = { ok: true, received_date: easternDateStrFromIso(c.requested_at), deletion_date: c.all_date, closure_id: c.id };
+        if (c.sub_source === "apple") { out.apple_billing = true; }
+        return jsonOk(out);
+    } catch (e) {
+        console.log("delete business failed: " + (e && e.message));
+        return deletionSaveFailed();
+    }
+}
+
+// ---- Route: POST /api/me/keep-business {} (owner) ----
+async function handlePostMeKeepBusiness(request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        var who = closureOwnerWho(user);
+        if (!who) { return jsonErr("Forbidden", 403); }
+        var body = await closureBody(request, []);
+        if (!body) { return deletionBadInput(); }
+        if (!deletionEnabled(env) || who.clientId === DELETION_TEST_CLIENT || !(await closureTablesReady(env))) { return deletionNotAvailable(); }
+        if (await closureRateLimited(env, "keepbiz", who.clientId, who.login, DELETE_OWNER_PER_HOUR)) { return deletionTooMany(); }
+        var r = await closureKeep(env, who.clientId, who.login);
+        if (!r.ok) { return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 409, { code: r.why }); }
+        // The subscription is set to renew again only by the owner (Restart): nothing is charged here.
+        return jsonOk({ ok: true });
+    } catch (e) {
+        console.log("keep business failed: " + (e && e.message));
+        return deletionSaveFailed();
+    }
+}
+
+// ---- developer routes: the Deletions list, the approval card, hold, cancel, restart ----
+async function closureDeveloper(request, env) {
+    if (serviceCaller(request, env)) { return { res: jsonErr("Forbidden", 403) }; }
+    var user = await authenticate(request, env);
+    if (!user) { return { res: jsonErr("Unauthorized", 401) }; }
+    if (user.role !== "developer" || previewClientId(user, request)) { return { res: jsonErr("Forbidden", 403) }; }
+    return { user: user };
+}
+// What blocks a stage, as the developer view and the alerts say it.
+var CLOSURE_BLOCK_WORDS = {
+    setting_unset: { en: "Deletion is not switched on.", pt: "A exclus\u00e3o n\u00e3o est\u00e1 ligada." },
+    not_armed: { en: "This business is not armed.", pt: "Esta empresa n\u00e3o est\u00e1 liberada." },
+    consulting_history: { en: "This business has consulting history.", pt: "Esta empresa tem hist\u00f3rico de consultoria." },
+    not_business_system: { en: "This business is not on the Business System.", pt: "Esta empresa n\u00e3o est\u00e1 no Business System." },
+    test_business: { en: "This is the test business.", pt: "Esta \u00e9 a empresa de teste." },
+    legal_hold: { en: "Legal hold.", pt: "Reten\u00e7\u00e3o legal." },
+    warning_not_delivered: { en: "Warning not delivered.", pt: "Aviso n\u00e3o entregue." },
+    waiting_approval: { en: "Waiting for your approval.", pt: "Aguardando a sua aprova\u00e7\u00e3o." },
+    not_classified: { en: "A table is not classified in the registry.", pt: "Uma tabela n\u00e3o est\u00e1 classificada no registro." },
+    deletion_started: { en: "Deletion has started.", pt: "A exclus\u00e3o j\u00e1 come\u00e7ou." },
+    date_changed: { en: "The date changed.", pt: "A data mudou." },
+    day_cap: { en: "Today's limit is reached; it goes on tomorrow.", pt: "O limite de hoje foi atingido; continua amanh\u00e3." },
+    tick_error: { en: "The scheduled job failed.", pt: "A tarefa agendada falhou." },
+    batch_error: { en: "A deletion batch failed.", pt: "Uma etapa da exclus\u00e3o falhou." }
+};
+async function closureDescribe(env, c, nowMs) {
+    var biz = await closureBusiness(env, c.client_id);
+    var gate = await deletionGate(env, c.client_id);
+    var access = await clientAccessState(env, c.client_id);
+    var stages = [];
+    var cs = closureStages(c);
+    for (var i = 0; i < cs.length; i++) {
+        var st = cs[i];
+        var ready = await closureStageReady(env, c, st, nowMs);
+        var blocks = [];
+        if (!gate.ok) { blocks.push(gate.why); }
+        if (!ready.run && ready.why !== "not_due") { blocks.push(ready.why); }
+        stages.push({ stage: st.stage, date: st.date, warnings: ready.facts || await closureWarningFacts(env, c, st), blocks: blocks,
+                      block_words: blocks.map(function(b) { return CLOSURE_BLOCK_WORDS[b] || { en: "Blocked.", pt: "Bloqueada." }; }),
+                      approved: !!(await env.DB.prepare("SELECT 1 AS x FROM closure_approvals WHERE closure_id = ? AND stage = ? AND erase_date = ?").bind(c.id, st.stage, st.date).first()) });
+    }
+    return { closure_id: c.id, client_id: c.client_id, business: biz.name || c.client_id, kind: c.kind, requested_at: c.requested_at,
+             paid_end: c.paid_end, turned_off: access.off && access.source !== "ended", legal_hold: await deletionLegalHold(env, c.client_id),
+             stages: stages, owner: await closureOwnerFacts(env, c) };
+}
+async function handleGetAdminDeletions(request, env) {
+    var g = await closureDeveloper(request, env);
+    if (g.res) { return g.res; }
+    // With the deletion switches off there is nothing to show (the card stays hidden).
+    if (!deletionEnabled(env) || !(await closureTablesReady(env))) { return jsonOk({ available: false, enabled: deletionEnabled(env), items: [] }); }
+    var rows = (await env.DB.prepare("SELECT * FROM business_closures WHERE state = 'open' ORDER BY requested_at LIMIT 100").all()).results || [];
+    var items = [];
+    for (var i = 0; i < rows.length; i++) { items.push(await closureDescribe(env, rows[i], Date.now())); }
+    return jsonOk({ available: true, enabled: deletionEnabled(env), items: items });
+}
+// Approve: one closure, one stage, its current date, on or after that date. Opening the
+// card (a GET) changes nothing.
+async function handlePostAdminDeletionApprove(request, env) {
+    var g = await closureDeveloper(request, env);
+    if (g.res) { return g.res; }
+    var body = await closureBody(request, ["closure_id", "stage", "erase_date"]);
+    if (!body || typeof body.closure_id !== "string" || !/^cl-[a-f0-9-]{36}$/.test(body.closure_id) ||
+        ["pictures", "records", "all"].indexOf(body.stage) === -1 || !closureYmdOk(body.erase_date)) { return deletionBadInput(); }
+    if (!(await closureTablesReady(env))) { return deletionNotAvailable(); }
+    var c = await env.DB.prepare("SELECT * FROM business_closures WHERE id = ? AND state = 'open'").bind(body.closure_id).first();
+    var st = c ? closureStages(c).filter(function(s) { return s.stage === body.stage; })[0] : null;
+    if (!st || st.date !== body.erase_date) { return deletionBadInput(); }
+    if (closureToday() < st.date) { return jsonErr2("Ainda n\u00e3o chegou a data.", "The date has not come yet.", 409, { code: "before_date" }); }
+    await env.DB.prepare("INSERT OR IGNORE INTO closure_approvals (id, closure_id, stage, erase_date, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), c.id, st.stage, st.date, g.user.email, new Date().toISOString()).run();
+    return jsonOk({ ok: true });
+}
+async function handlePostAdminDeletionHold(request, env) {
+    var g = await closureDeveloper(request, env);
+    if (g.res) { return g.res; }
+    var body = await closureBody(request, ["client_id", "on"]);
+    if (!body || typeof body.client_id !== "string" || !/^[A-Za-z0-9-]{1,100}$/.test(body.client_id) || typeof body.on !== "boolean") { return deletionBadInput(); }
+    if (!(await closureTablesReady(env))) { return deletionNotAvailable(); }
+    var now = new Date().toISOString();
+    if (body.on) {
+        await env.DB.prepare("INSERT INTO business_legal_holds (client_id, set_by, set_at, active) VALUES (?, ?, ?, 1) " +
+            "ON CONFLICT (client_id) DO UPDATE SET active = 1, set_by = excluded.set_by, set_at = excluded.set_at, removed_by = NULL, removed_at = NULL")
+            .bind(body.client_id, g.user.email, now).run();
+        await env.DB.prepare("UPDATE deletion_jobs SET legal_hold = 1 WHERE client_id = ? AND state IN ('queued', 'running')").bind(body.client_id).run();
+    } else {
+        await env.DB.prepare("UPDATE business_legal_holds SET active = 0, removed_by = ?, removed_at = ? WHERE client_id = ?").bind(g.user.email, now, body.client_id).run();
+        await env.DB.prepare("UPDATE deletion_jobs SET legal_hold = 0 WHERE client_id = ? AND state IN ('queued', 'running')").bind(body.client_id).run();
+    }
+    return jsonOk({ ok: true });
+}
+async function handlePostAdminDeletionCancel(request, env) {
+    var g = await closureDeveloper(request, env);
+    if (g.res) { return g.res; }
+    var body = await closureBody(request, ["client_id", "paid_end", "source"]);
+    if (!body || typeof body.client_id !== "string" || !/^[A-Za-z0-9-]{1,100}$/.test(body.client_id) || !closureYmdOk(body.paid_end)) { return deletionBadInput(); }
+    var r = await businessRecordCancel(env, body.client_id, body.paid_end, body.source === undefined ? "none" : body.source, g.user.email);
+    if (!r.ok) {
+        if (r.why === "invalid") { return deletionBadInput(); }
+        if (r.why === "setting_unset" || r.why === "not_available") { return deletionNotAvailable(); }
+        return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 409, { code: r.why });
+    }
+    return jsonOk(r);
+}
+async function handlePostAdminDeletionRestart(request, env) {
+    var g = await closureDeveloper(request, env);
+    if (g.res) { return g.res; }
+    var body = await closureBody(request, ["client_id"]);
+    if (!body || typeof body.client_id !== "string" || !/^[A-Za-z0-9-]{1,100}$/.test(body.client_id)) { return deletionBadInput(); }
+    var r = await businessRestart(env, body.client_id, g.user.email);
+    if (!r.ok) {
+        if (r.why === "setting_unset" || r.why === "not_available") { return deletionNotAvailable(); }
+        return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 409, { code: r.why });
+    }
+    return jsonOk({ ok: true });
+}
+
+// ---- PHASE 17: a person who is not the owner deletes their own sign in ------------
+// Route POST /api/me/delete { password? }. Locked: DELETION_ENABLED "1", the business
+// armed, business_system, no consulting history, never the test business.
+async function handlePostMeDelete(request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (user.role !== "client" || !user.client_id || user.auth_method !== "password" || !user.username) { return jsonErr("Forbidden", 403); }
+        var role = user.login_role || "client";
+        if (role === "client" || role === "unknown") { return jsonErr2("O dono exclui a empresa. Pe\u00e7a a exclus\u00e3o da empresa.", "The owner deletes the business. Ask to delete the business.", 403); }
+        var body = await closureBody(request, ["password"]);
+        if (!body) { return deletionBadInput(); }
+        var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(user.client_id).first();
+        if (!c || c.plan !== "business_system") { return jsonErr2("Nesta conta o pedido \u00e9 feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
+        if (!(await closureTablesReady(env))) { return deletionNotAvailable(); }
+        var gate = await deletionGate(env, user.client_id);
+        if (!gate.ok) {
+            if (gate.why === "consulting_history") { return jsonErr2("Nesta conta o pedido \u00e9 feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
+            return deletionNotAvailable();
+        }
+        // The person: refused when the people row says owner, or two live rows share the name.
+        var people = (await env.DB.prepare("SELECT * FROM login_people WHERE client_id = ? AND username = ? AND status != 'disabled'").bind(user.client_id, user.username).all()).results || [];
+        if (people.length > 1 || (people[0] && people[0].role === "client")) { return jsonErr("Forbidden", 403); }
+        if (await closureRateLimited(env, "delme", user.client_id, user.username, 5)) { return deletionTooMany(); }
+        var fresh = await closureFreshCheck(env, user, body);
+        if (fresh.res) { return fresh.res; }
+        var pendingOk = true;
+        try { await env.DB.prepare("SELECT id FROM deletion_pending_calls LIMIT 1").first(); } catch (eT) { pendingOk = false; }
+        if (!pendingOk) { return deletionNotAvailable(); }
+        var out = await deletionRemovePerson(env, user.client_id, user.username, people[0] || null, role);
+        return jsonOk({ ok: true, received_date: closureToday(), closed: true, stytch_pending: out.stytchPending });
+    } catch (e) {
+        console.log("delete my sign in failed: " + (e && e.message));
+        return deletionSaveFailed();
+    }
+}
+
+// Removes one person's sign in. Every statement names BOTH the business and the
+// username or person id. The users table is never touched. Records they made stay.
+async function deletionRemovePerson(env, clientId, username, person, role) {
+    var addr = "login:" + username;
+    var stmts = [
+        env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND username = ?").bind(clientId, username),
+        env.DB.prepare("DELETE FROM push_subscriptions WHERE user_email = ? AND EXISTS (SELECT 1 FROM client_logins WHERE username = ? AND client_id = ?)").bind(addr, username, clientId),
+        env.DB.prepare("DELETE FROM apns_device_tokens WHERE user_email = ? AND EXISTS (SELECT 1 FROM client_logins WHERE username = ? AND client_id = ?)").bind(addr, username, clientId)
+    ];
+    // An old salesperson turned off row (its table may not be applied everywhere).
+    try { await env.DB.prepare("DELETE FROM client_login_off WHERE client_id = ? AND username = ?").bind(clientId, username).run(); }
+    catch (eOff) { if (!clientAccessTableAbsent(eOff)) { throw eOff; } }
+    if (role === "seller") {
+        stmts.push(env.DB.prepare("DELETE FROM gm_seller_login_requests WHERE client_id = ? AND seller_name = (SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?)")
+            .bind(clientId, username, clientId));
+        stmts.push(env.DB.prepare("UPDATE gm_seller_profiles SET phone = NULL, email = NULL, photo_r2_key = NULL WHERE client_id = ? AND seller_name = (SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?)")
+            .bind(clientId, username, clientId));
+    }
+    var stytchId = null;
+    if (person) {
+        stytchId = person.stytch_user_id || null;
+        stmts.push(env.DB.prepare("DELETE FROM login_passkeys WHERE person_id = ? AND person_id IN (SELECT id FROM login_people WHERE client_id = ?)").bind(person.id, clientId));
+        stmts.push(env.DB.prepare("DELETE FROM login_invites WHERE person_id = ? AND person_id IN (SELECT id FROM login_people WHERE client_id = ?)").bind(person.id, clientId));
+        stmts.push(env.DB.prepare("DELETE FROM login_code_sends WHERE person_id = ? AND person_id IN (SELECT id FROM login_people WHERE client_id = ?)").bind(person.id, clientId));
+        stmts.push(env.DB.prepare("DELETE FROM login_session_meta WHERE person_id = ? AND person_id IN (SELECT id FROM login_people WHERE client_id = ?)").bind(person.id, clientId));
+        stmts.push(env.DB.prepare("DELETE FROM login_known_places WHERE person_id = ? AND person_id IN (SELECT id FROM login_people WHERE client_id = ?)").bind(person.id, clientId));
+        // The name stays for past records; the number becomes a marker (NOT NULL, unique per business).
+        stmts.push(env.DB.prepare("UPDATE login_people SET phone_e164 = ?, stytch_user_id = NULL, status = 'disabled', removed_at = ? WHERE id = ? AND client_id = ?")
+            .bind("removed:" + person.id, new Date().toISOString(), person.id, clientId));
+    }
+    // Recorded BEFORE the local removal, so a failure at Stytch is retried by the scheduled job.
+    var stytchPending = false;
+    if (stytchId) {
+        stmts.push(env.DB.prepare("INSERT OR IGNORE INTO deletion_pending_calls (id, client_id, kind, ref, created_at) VALUES (?, ?, 'stytch_user', ?, ?)")
+            .bind(crypto.randomUUID(), clientId, stytchId, new Date().toISOString()));
+    }
+    stmts.push(env.DB.prepare("DELETE FROM client_logins WHERE client_id = ? AND username = ? AND COALESCE(role, 'client') != 'client'").bind(clientId, username));
+    await env.DB.batch(stmts);
+    if (stytchId) {
+        var done = await deletionStytchRemove(env, clientId, stytchId, person ? person.phone_e164 : null);
+        stytchPending = !done;
+    }
+    return { stytchPending: stytchPending };
+}
+
+// Stytch users can be shared between businesses (sign in codes are login_or_create
+// by phone). Delete the Stytch user only when no live person row of any business has
+// the same Stytch id; otherwise nothing is called. true when settled.
+async function deletionStytchRemove(env, clientId, stytchId, phone) {
+    var shared = await env.DB.prepare(
+        "SELECT 1 AS x FROM login_people WHERE removed_at IS NULL AND (stytch_user_id = ? OR (? IS NOT NULL AND phone_e164 = ?)) LIMIT 1"
+    ).bind(stytchId, phone || null, phone || null).first();
+    var settle = function(result) {
+        return env.DB.prepare("UPDATE deletion_pending_calls SET done_at = ?, last_error = ? WHERE kind = 'stytch_user' AND ref = ? AND done_at IS NULL")
+            .bind(new Date().toISOString(), result, stytchId).run();
+    };
+    if (shared) { await settle("shared: kept"); return true; }
+    var r = await stytchCall(env, "/v1/users/" + encodeURIComponent(stytchId), null, "DELETE");
+    if (r.ok || r.status === 404) { await settle(r.ok ? "deleted" : "already gone"); return true; }
+    await env.DB.prepare("UPDATE deletion_pending_calls SET attempts = attempts + 1, last_error = ? WHERE kind = 'stytch_user' AND ref = ? AND done_at IS NULL")
+        .bind("status " + r.status, stytchId).run();
+    return false;
+}
+
+// ---- PHASE 18: the registry and the dry run ----------------------------------------
+// data/deletion-registry-v1.json lists EVERY table of worker/schema.sql and
+// migrations/*.sql: delete (with the WHERE that finds this business's rows, ?1 is the
+// business id), keep (reason), none (not about a business), shared (rule) or special.
+function deletionRegistry() { return DELETION_REGISTRY_V1 || { tables: {}, prefixes: [], never_prefixes: [], export: {} }; }
+function deletionUnclassified() {
+    var t = deletionRegistry().tables || {};
+    return Object.keys(t).filter(function(k) { return !t[k] || t[k].action === "not_classified"; });
+}
+// The delete tables, child before parent.
+function deletionOrder() {
+    var t = deletionRegistry().tables || {};
+    return Object.keys(t).filter(function(k) { return t[k].action === "delete"; })
+        .sort(function(a, b) { return (t[a].order - t[b].order) || (a < b ? -1 : a > b ? 1 : 0); });
+}
+function deletionWhere(table) { return String(deletionRegistry().tables[table].where).replace(/\?1/g, "?"); }
+function deletionWhereArgs(table, clientId) {
+    var n = (String(deletionRegistry().tables[table].where).match(/\?1/g) || []).length;
+    var a = [];
+    for (var i = 0; i < n; i++) { a.push(clientId); }
+    return a;
+}
+async function deletionCount(env, table, clientId) {
+    var st = env.DB.prepare("SELECT COUNT(*) AS n FROM " + table + " WHERE " + deletionWhere(table));
+    var r = await st.bind.apply(st, deletionWhereArgs(table, clientId)).first();
+    return Number((r && r.n) || 0);
+}
+// The dry run: counts only, in pages of at most 38 queries per request. Writes nothing.
+async function planBusinessDeletion(env, clientId, cursor) {
+    var order = deletionOrder();
+    var start = Math.max(0, Number(cursor) || 0);
+    var out = { client_id: clientId, tables: [], unclassified: deletionUnclassified(), next_cursor: null };
+    var i = start;
+    for (; i < order.length && i < start + 38; i++) {
+        try { out.tables.push({ table: order[i], rows: await deletionCount(env, order[i], clientId) }); }
+        catch (e) { out.tables.push({ table: order[i], rows: null, missing: true }); }
+    }
+    if (i < order.length) { out.next_cursor = String(i); }
+    else {
+        var t = deletionRegistry().tables;
+        out.kept = Object.keys(t).filter(function(k) { return t[k].action === "keep"; });
+        out.shared = Object.keys(t).filter(function(k) { return t[k].action === "shared"; });
+    }
+    return out;
+}
+async function handleGetAdminDeletionPlan(request, env) {
+    var g = await closureDeveloper(request, env);
+    if (g.res) { return g.res; }
+    var u = new URL(request.url);
+    var cid = u.searchParams.get("client_id") || "";
+    var cur = u.searchParams.get("cursor") || "0";
+    if (!/^[A-Za-z0-9-]{1,100}$/.test(cid) || !/^\d{1,4}$/.test(cur)) { return deletionBadInput(); }
+    var plan = await planBusinessDeletion(env, cid, cur);
+    if (plan.next_cursor === null) {
+        var fc = u.searchParams.get("files_cursor") || null;
+        if (fc && !deletionCursorParse(fc)) { return deletionBadInput(); }
+        var keys = await deletionFileKeys(env, cid, "all", { cursor: fc, maxQueries: 25, maxLists: 20 });
+        plan.files = keys.keys.length;
+        plan.files_refused = keys.refused;
+        plan.files_complete = keys.complete;
+        plan.files_next = keys.next;
+    }
+    return jsonOk(plan);
+}
+
+// ---- files: only exact patterns that contain the business id or a child id it owns ----
+var DELETION_IMAGE_RE = /\.(jpe?g|png|heic|heif|webp|gif)$/i;
+function deletionIsPicture(flag, key) {
+    if (/\.pdf$/i.test(key)) { return false; }
+    if (flag === true) { return true; }
+    if (flag === "image") { return DELETION_IMAGE_RE.test(key); }
+    return false;
+}
+function deletionReEscape(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+// The concrete prefix of a pattern for one id, and its exact regex.
+function deletionPatternFor(p, id) {
+    var src = p.re.replace(/\{client\}|\{child:[a-z_]+\}/, deletionReEscape(id));
+    var prefix = src.replace(/^\^/, "").split(/\\\.|\\d|\$|\[/)[0].replace(/\\(.)/g, "$1");
+    return { re: new RegExp(src), prefix: prefix };
+}
+function deletionNever(key) {
+    return (deletionRegistry().never_prefixes || []).some(function(n) { return String(key).indexOf(n) === 0; });
+}
+// Every file key of the business, in resumable pages, so a business of any size finishes.
+// stage: 'all' or 'records' (every file) or 'pictures' (photographs only). Keys named by rows
+// are kept only when they match an exact pattern of this business (a child id is checked to
+// belong to it); others are reported as refused. Bucket listings only use prefixes that hold
+// this business's id or a child id it owns.
+// opts: { cursor (string from an earlier call), maxQueries, maxLists, listLimit }
+// -> { keys: [{ bucket, key, picture }], refused, complete, next } (next: the cursor to go on).
+// A key can appear twice (from a row and from a listing): callers drop repeats.
+function deletionFileSources() {
+    var reg = deletionRegistry(), tables = reg.tables || {}, out = [];
+    Object.keys(tables).filter(function(t) { return tables[t].action === "delete" && tables[t].files; }).sort()
+        .forEach(function(t) { out.push({ kind: "rows", table: t, files: tables[t].files }); });
+    (reg.prefixes || []).forEach(function(p) {
+        var m = /\{child:([a-z_]+)\}/.exec(p.re);
+        out.push(m ? { kind: "child", p: p, table: m[1] } : { kind: "client", p: p });
+    });
+    return out;
+}
+function deletionCursorParse(c) {
+    if (!c) { return { s: 0, o: 0, c: null }; }
+    try {
+        var j = JSON.parse(atob(String(c).replace(/-/g, "+").replace(/_/g, "/")));
+        if (!j || !Number.isInteger(j.s) || j.s < 0 || !Number.isInteger(j.o) || j.o < 0 || (j.c !== null && (typeof j.c !== "string" || j.c.length > 2000))) { return null; }
+        return { s: j.s, o: j.o, c: j.c };
+    } catch (e) { return null; }
+}
+function deletionCursorString(cur) {
+    return btoa(JSON.stringify(cur)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function deletionFileKeys(env, clientId, stage, opts) {
+    opts = opts || {};
+    var budget = opts.maxQueries || 20;
+    var lists = opts.maxLists || 20;
+    var limit = opts.listLimit || 1000;
+    var sources = deletionFileSources();
+    var cur = deletionCursorParse(opts.cursor);
+    if (!cur) { throw new Error("bad file cursor"); }
+    var keys = [], refused = [], seen = {};
+    function add(bucket, key, flag) {
+        if (!key || seen[bucket + "|" + key]) { return; }
+        seen[bucket + "|" + key] = true;
+        var pic = deletionIsPicture(flag, key);
+        if (stage === "pictures" && !pic) { return; }
+        keys.push({ bucket: bucket, key: key, picture: pic });
+    }
+    var clientPatterns = sources.filter(function(x) { return x.kind === "client"; }).map(function(x) {
+        return Object.assign({ bucket: x.p.bucket, picture: x.p.picture }, deletionPatternFor(x.p, clientId));
+    });
+    var childPatterns = sources.filter(function(x) { return x.kind === "child"; }).map(function(x) {
+        var src = x.p.re.replace(/\{child:[a-z_]+\}/, "([A-Za-z0-9_-]{1,100})");
+        return { bucket: x.p.bucket, picture: x.p.picture, re: new RegExp(src), table: x.table };
+    });
+    function stop() { return { keys: keys, refused: refused, complete: false, next: deletionCursorString(cur) }; }
+    while (cur.s < sources.length) {
+        var src = sources[cur.s];
+        if (src.kind === "rows") {
+            if (budget <= 1) { return stop(); }
+            budget--;
+            var st = env.DB.prepare("SELECT " + src.files.map(function(f) { return f.col; }).join(", ") + " FROM " + src.table + " WHERE " + deletionWhere(src.table) + " ORDER BY rowid LIMIT 200 OFFSET ?");
+            var rows = [];
+            try { rows = (await st.bind.apply(st, deletionWhereArgs(src.table, clientId).concat([cur.o])).all()).results || []; }
+            catch (eR) { if (!clientAccessTableAbsent(eR)) { throw eR; } }
+            // Each key: an exact client pattern, or a child pattern whose id this business owns.
+            var pending = [];
+            rows.forEach(function(r) { src.files.forEach(function(f) { var k = r[f.col]; if (k) { pending.push({ bucket: f.bucket || "ASSETS", key: String(k) }); } }); });
+            var byChild = {};
+            pending.forEach(function(x) {
+                if (deletionNever(x.key)) { refused.push(x.bucket + ":" + x.key); return; }
+                var hit = clientPatterns.filter(function(m) { return m.bucket === x.bucket && m.re.test(x.key); })[0];
+                if (hit) { add(x.bucket, x.key, hit.picture); return; }
+                var ch = childPatterns.filter(function(m) { return m.bucket === x.bucket && m.re.test(x.key); })[0];
+                if (!ch) { refused.push(x.bucket + ":" + x.key); return; }
+                var id = ch.re.exec(x.key)[1];
+                (byChild[ch.table] = byChild[ch.table] || []).push({ x: x, id: id, picture: ch.picture });
+            });
+            var tablesToCheck = Object.keys(byChild);
+            for (var t = 0; t < tablesToCheck.length; t++) {
+                budget--;
+                var items = byChild[tablesToCheck[t]];
+                var ids = items.map(function(i) { return i.id; }).filter(function(v, i2, arr) { return arr.indexOf(v) === i2; }).slice(0, 90);
+                var cst = env.DB.prepare("SELECT id FROM " + tablesToCheck[t] + " WHERE client_id = ? AND id IN (" + ids.map(function() { return "?"; }).join(",") + ")");
+                var mine = {};
+                (((await cst.bind.apply(cst, [clientId].concat(ids)).all()).results) || []).forEach(function(r) { mine[String(r.id)] = true; });
+                items.forEach(function(i) { if (mine[i.id]) { add(i.x.bucket, i.x.key, i.picture); } else { refused.push(i.x.bucket + ":" + i.x.key); } });
+            }
+            if (rows.length < 200) { cur = { s: cur.s + 1, o: 0, c: null }; } else { cur = { s: cur.s, o: cur.o + rows.length, c: null }; }
+            continue;
+        }
+        var bucket = env[src.p.bucket];
+        if (!bucket || typeof bucket.list !== "function") { cur = { s: cur.s + 1, o: 0, c: null }; continue; }
+        var pat;
+        if (src.kind === "client") { pat = deletionPatternFor(src.p, clientId); }
+        else {
+            if (budget <= 1) { return stop(); }
+            budget--;
+            var child = await env.DB.prepare("SELECT id FROM " + src.table + " WHERE client_id = ? ORDER BY id LIMIT 1 OFFSET ?").bind(clientId, cur.o).first();
+            if (!child) { cur = { s: cur.s + 1, o: 0, c: null }; continue; }
+            pat = deletionPatternFor(src.p, String(child.id));
+        }
+        if (!pat.prefix) { cur = { s: cur.s + 1, o: 0, c: null }; continue; }
+        if (lists <= 0) { return stop(); }
+        lists--;
+        var page = await bucket.list({ prefix: pat.prefix, cursor: cur.c || undefined, limit: limit });
+        ((page && page.objects) || []).forEach(function(o) { if (!deletionNever(o.key) && pat.re.test(o.key)) { add(src.p.bucket, o.key, src.p.picture); } });
+        if (page && page.truncated && page.cursor) { cur = { s: cur.s, o: cur.o, c: String(page.cursor) }; }
+        else if (src.kind === "child") { cur = { s: cur.s, o: cur.o + 1, c: null }; }
+        else { cur = { s: cur.s + 1, o: 0, c: null }; }
+    }
+    return { keys: keys, refused: refused, complete: true, next: null };
+}
+
+// ---- PHASE 20: the deletion itself, locked until armed -----------------------------
+// Rows written by deletions today, all businesses together.
+async function deletionDayRows(env, day) {
+    var r = await env.DB.prepare("SELECT rows_written FROM deletion_write_days WHERE day = ?").bind(day).first();
+    return Number((r && r.rows_written) || 0);
+}
+async function deletionAddRows(env, day, jobId, n) {
+    if (!n) { return; }
+    await env.DB.batch([
+        env.DB.prepare("INSERT INTO deletion_write_days (day, rows_written) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET rows_written = rows_written + excluded.rows_written").bind(day, n),
+        env.DB.prepare("UPDATE deletion_jobs SET rows_written = rows_written + ? WHERE id = ?").bind(n, jobId)
+    ]);
+}
+// Every lock, read again before every batch. null when the job may go on.
+async function deletionJobBlocked(env, job) {
+    if (deletionUnclassified().length) { return "not_classified"; }
+    var gate = await deletionGate(env, job.client_id);
+    if (!gate.ok) { return gate.why; }
+    if (await deletionLegalHold(env, job.client_id)) { return "legal_hold"; }
+    var j = await env.DB.prepare("SELECT state, legal_hold FROM deletion_jobs WHERE id = ?").bind(job.id).first();
+    if (!j || (j.state !== "queued" && j.state !== "running") || Number(j.legal_hold) === 1) { return "cancelled"; }
+    var c = await env.DB.prepare("SELECT * FROM business_closures WHERE id = ? AND state = 'open'").bind(job.closure_id).first();
+    if (!c) { return "cancelled"; }
+    var st = closureStages(c).filter(function(s) { return s.stage === job.stage; })[0];
+    if (!st || st.date !== job.erase_date) { return "date_changed"; }
+    // Once rows are going, the approval stays recorded; it is still checked by date.
+    var ready = await closureStageReady(env, c, st, Date.now());
+    if (!ready.run && !job.destructive_at) { return ready.why; }
+    return null;
+}
+// One run: claims the job with a lease in ONE statement, works until a cap, saves where it is.
+async function executeBusinessDeletion(env, jobId) {
+    var now = Date.now();
+    var claim = await env.DB.prepare(
+        "UPDATE deletion_jobs SET state = 'running', lease_until = ? WHERE id = ? AND state IN ('queued', 'running') AND (lease_until IS NULL OR lease_until < ?)"
+    ).bind(new Date(now + DELETION_LEASE_MS).toISOString(), jobId, new Date(now).toISOString()).run();
+    if (!claim || !claim.meta || claim.meta.changes !== 1) { return { ran: false, why: "claimed" }; }
+    var job = await env.DB.prepare("SELECT * FROM deletion_jobs WHERE id = ?").bind(jobId).first();
+    var day = closureToday(now);
+    var queries = 0, written = 0;
+    var release = function() { return env.DB.prepare("UPDATE deletion_jobs SET lease_until = NULL WHERE id = ? AND state = 'running'").bind(jobId).run(); };
+    try {
+        while (queries < DELETION_RUN_QUERIES && written < DELETION_RUN_ROWS) {
+            var blocked = await deletionJobBlocked(env, job);
+            queries += 6;
+            if (blocked) { await release(); return { ran: true, blocked: blocked, written: written }; }
+            if ((await deletionDayRows(env, day)) >= DELETION_DAY_ROWS) { await release(); return { ran: true, blocked: "day_cap", written: written }; }
+            var step = await deletionStep(env, job, day);
+            queries += step.queries;
+            written += step.written;
+            job = await env.DB.prepare("SELECT * FROM deletion_jobs WHERE id = ?").bind(jobId).first();
+            if (job.state === "done") { return { ran: true, done: true, written: written }; }
+        }
+        await release();
+        return { ran: true, written: written };
+    } catch (e) {
+        await release();
+        throw e;
+    }
+}
+async function deletionSetStep(env, job, step, cursor, extra) {
+    var sets = "step = ?, cursor = ?";
+    var args = [step, cursor === undefined ? null : cursor];
+    if (extra && extra.destructive) { sets += ", destructive_at = COALESCE(destructive_at, ?)"; args.push(new Date().toISOString()); }
+    if (extra && extra.keys !== undefined) { sets += ", file_keys_json = ?"; args.push(extra.keys); }
+    args.push(job.id);
+    var st = env.DB.prepare("UPDATE deletion_jobs SET " + sets + " WHERE id = ?");
+    await st.bind.apply(st, args).run();
+}
+// One step of the order: lock, keys, outside, files, rows, final. Safe to run twice.
+async function deletionStep(env, job, day) {
+    var full = job.stage !== "pictures";
+    if (job.step === "lock") {
+        if (full) {
+            // The hard lock: every session ended, every sign in, public link, booking, intake and send refused.
+            await clientAccessSet(env, job.client_id, true, { by: "deletion", role: "deletion" }, "deleted");
+            await env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ?").bind(job.client_id).run();
+            // The public link tokens, hashed, so a link says "no longer available" in its language.
+            await deletionKeepLinkHashes(env, job.client_id);
+        }
+        await deletionSetStep(env, job, "keys", null);
+        return { queries: 6, written: 0 };
+    }
+    if (job.step === "keys") {
+        // One page of the listing per step, kept in deletion_file_keys (repeats ignored), until it is complete.
+        var k = await deletionFileKeys(env, job.client_id, full ? "all" : "pictures", { cursor: job.cursor || null, maxQueries: 12, maxLists: 2, listLimit: 250 });
+        var inserts = [];
+        for (var a = 0; a < k.keys.length; a += 20) {
+            var part = k.keys.slice(a, a + 20);
+            var ins = env.DB.prepare("INSERT OR IGNORE INTO deletion_file_keys (job_id, bucket, key, picture) VALUES " + part.map(function() { return "(?, ?, ?, ?)"; }).join(", "));
+            var args = [];
+            part.forEach(function(x) { args.push(job.id, x.bucket, x.key, x.picture ? 1 : 0); });
+            inserts.push(ins.bind.apply(ins, args));
+        }
+        if (inserts.length) { await env.DB.batch(inserts); }
+        if (k.next) { await deletionSetStep(env, job, "keys", k.next); }
+        else { await deletionSetStep(env, job, full ? "outside" : "files", null); }
+        return { queries: 12 + inserts.length, written: Math.max(k.keys.length, 1) };
+    }
+    if (job.step === "outside") {
+        await deletionOutside(env, job.client_id);
+        await deletionSetStep(env, job, "files", null, { destructive: true });
+        return { queries: 10, written: 0 };
+    }
+    if (job.step === "files") {
+        var batch = (await env.DB.prepare("SELECT rowid AS r, bucket, key FROM deletion_file_keys WHERE job_id = ? AND done = 0 ORDER BY rowid LIMIT 500").bind(job.id).all()).results || [];
+        var byBucket = {};
+        batch.forEach(function(x) { (byBucket[x.bucket] = byBucket[x.bucket] || []).push(x.key); });
+        var names = Object.keys(byBucket);
+        for (var bi = 0; bi < names.length; bi++) {
+            var bk = env[names[bi]];
+            if (bk && typeof bk.delete === "function") {
+                for (var di = 0; di < byBucket[names[bi]].length; di += 100) { await bk.delete(byBucket[names[bi]].slice(di, di + 100)); }
+            }
+        }
+        if (batch.length) {
+            // The same 500 rows as read above (D1 allows at most 100 bound values, so no IN list).
+            await env.DB.prepare("UPDATE deletion_file_keys SET done = 1 WHERE rowid IN (SELECT rowid FROM deletion_file_keys WHERE job_id = ? AND done = 0 ORDER BY rowid LIMIT ?)")
+                .bind(job.id, batch.length).run();
+        }
+        if (batch.length === 500) { await deletionSetStep(env, job, "files", null, { destructive: true }); }
+        else { await deletionSetStep(env, job, full ? "notify" : "rows", "0", { destructive: true }); }
+        return { queries: 3 + Math.ceil(batch.length / 100), written: batch.length };
+    }
+    if (job.step === "rows") {
+        if (!full) { return await deletionPictureRows(env, job, day); }
+        // Up to 10 tables per batch, child before parent; a table that still had a full batch keeps the cursor.
+        var order = deletionOrder();
+        var idx = Number(job.cursor) || 0;
+        if (idx >= order.length) { await deletionSetStep(env, job, "final", null); return { queries: 1, written: 0 }; }
+        var slice = order.slice(idx, idx + 10);
+        var stmts = slice.map(function(table) {
+            var st = env.DB.prepare("DELETE FROM " + table + " WHERE rowid IN (SELECT rowid FROM " + table + " WHERE " + deletionWhere(table) + " LIMIT " + DELETION_BATCH_ROWS + ")");
+            return st.bind.apply(st, deletionWhereArgs(table, job.client_id));
+        });
+        var res;
+        try { res = await env.DB.batch(stmts); }
+        catch (eT) {
+            if (!/no such table/i.test(String(eT && eT.message))) { throw eT; }
+            // A table not applied here: one by one, skipping the missing ones.
+            res = [];
+            for (var q = 0; q < stmts.length; q++) {
+                try { res.push(await stmts[q].run()); }
+                catch (eQ) { if (!/no such table/i.test(String(eQ && eQ.message))) { throw eQ; } res.push({ meta: { changes: 0 } }); }
+            }
+        }
+        var n = 0, next = idx + slice.length;
+        for (var x = 0; x < res.length; x++) {
+            var ch = Number((res[x] && res[x].meta && res[x].meta.changes) || 0);
+            n += ch;
+            if (ch >= DELETION_BATCH_ROWS && idx + x < next) { next = idx + x; }
+        }
+        await deletionAddRows(env, day, job.id, n);
+        await deletionSetStep(env, job, "rows", String(next));
+        return { queries: slice.length + 3, written: Math.max(n, 1) };
+    }
+    if (job.step === "notify") { await deletionDonePush(env, job, day); await deletionSetStep(env, job, "rows", "0"); return { queries: 4, written: 1 }; }
+    if (job.step === "final") { return await deletionFinal(env, job, day); }
+    throw new Error("unknown deletion step");
+}
+// The pictures stage removes only picture entries; records that showed one keep a note.
+async function deletionPictureRows(env, job, day) {
+    var sub = "(SELECT key FROM deletion_file_keys WHERE job_id = ? AND bucket = ?)";
+    var res = await env.DB.batch([
+        env.DB.prepare("DELETE FROM gm_job_photos WHERE client_id = ? AND r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("DELETE FROM gm_job_condition_photos WHERE client_id = ? AND r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("DELETE FROM gm_lead_files WHERE client_id = ? AND r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("UPDATE gm_job_punch_items SET photo_r2_key = NULL, photo_content_type = NULL WHERE client_id = ? AND photo_r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("UPDATE task_attachments SET removed_at = ? WHERE file_key IN " + sub + " AND task_id IN (SELECT id FROM tasks WHERE client_id = ?)").bind(new Date().toISOString(), job.id, "TASK_FILES", job.client_id)
+    ]);
+    var n = 0;
+    res.forEach(function(x) { n += Number((x && x.meta && x.meta.changes) || 0); });
+    await deletionAddRows(env, day, job.id, n);
+    var now = new Date().toISOString();
+    await env.DB.batch([
+        env.DB.prepare("UPDATE business_closures SET pictures_done_at = ? WHERE id = ?").bind(now, job.closure_id),
+        env.DB.prepare("UPDATE deletion_jobs SET state = 'done', step = 'done', finished_at = ?, lease_until = NULL WHERE id = ?").bind(now, job.id),
+        env.DB.prepare("DELETE FROM deletion_file_keys WHERE job_id = ?").bind(job.id)
+    ]);
+    return { queries: 6, written: n };
+}
+// The last step: the clients row kept with personal fields emptied, the Done push to the
+// owner's devices (before their registrations are gone), the closure done.
+async function deletionDonePush(env, job, day) {
+    var biz = await closureBusiness(env, job.client_id);
+    try {
+        var c = await env.DB.prepare("SELECT * FROM business_closures WHERE id = ?").bind(job.closure_id).first();
+        var lang = biz.language === "en" ? "en" : "pt";
+        var body = closureFill(CLOSURE_PUSH_TEXT[lang].done, { date: closureUs(day), business: biz.name || "" });
+        var addrs = await closureOwnerAddresses(env, job.client_id);
+        if (!addrs.length && c && c.owner_login) { addrs = ["login:" + c.owner_login]; }
+        var results = [];
+        for (var i = 0; i < addrs.length; i++) {
+            var r = await closurePushOne(env, addrs[i], { title: "Apex", body: body, tag: "apex-closure" }, true);
+            results.push(r.result + (r.reason ? " (" + r.reason + ")" : ""));
+        }
+        await closureNotice(env, job.closure_id, job.stage, "done", job.erase_date, "done_push", addrs.length + " address(es)", results.join("; ") || "no device", day);
+    } catch (eD) { console.log("deletion: done push failed"); }
+}
+// The last step: the clients row kept with personal fields emptied, the closure done.
+async function deletionFinal(env, job, day) {
+    var now = new Date().toISOString();
+    await env.DB.batch([
+        env.DB.prepare("UPDATE clients SET owners = NULL, owners_json = NULL, phone = NULL, email = NULL, whatsapp = NULL, contacts = NULL, digital_presence = NULL, " +
+            "location = NULL, logo_url = NULL, profile_pt = NULL, profile_en = NULL, instagram_handle = NULL, legal_entity_ein = NULL, legal_entity_address = NULL, " +
+            "legal_entity_officers = NULL, archived = 1, archived_at = ? WHERE id = ?").bind(now, job.client_id),
+        env.DB.prepare("UPDATE business_closures SET state = 'done', ended_at = ?, ended_by = 'deletion' WHERE id = ?").bind(now, job.closure_id),
+        env.DB.prepare("UPDATE deletion_jobs SET state = 'done', step = 'done', finished_at = ?, lease_until = NULL WHERE id = ?").bind(now, job.id),
+        env.DB.prepare("DELETE FROM deletion_file_keys WHERE job_id = ?").bind(job.id)
+    ]);
+    await deletionAddRows(env, day, job.id, 3);
+    return { queries: 6, written: 3 };
+}
+// Hashes of every public link token of the business, with the page language.
+async function deletionKeepLinkHashes(env, clientId) {
+    var srcs = [["gm_estimates", "public_token"], ["gm_invoices", "public_token"], ["gm_contracts", "public_token"], ["gm_job_acks", "public_token"], ["gm_change_orders", "public_token"]];
+    var lang = (await closureBusiness(env, clientId)).language === "en" ? "en" : "pt";
+    for (var i = 0; i < srcs.length; i++) {
+        var rows = [];
+        try { rows = (await env.DB.prepare("SELECT " + srcs[i][1] + " AS t FROM " + srcs[i][0] + " WHERE client_id = ? AND " + srcs[i][1] + " IS NOT NULL").bind(clientId).all()).results || []; }
+        catch (e) { rows = []; }
+        for (var j = 0; j < rows.length; j++) {
+            await env.DB.prepare("INSERT OR IGNORE INTO deleted_doc_tokens (token_hash, language, deleted_at) VALUES (?, ?, ?)")
+                .bind(await sha256Hex(String(rows[j].t)), lang, new Date().toISOString()).run();
+        }
+    }
+}
+// Is this public link token one of a deleted business? Its language, or null.
+async function deletionLinkGone(env, token) {
+    if (!token) { return null; }
+    try {
+        var r = await env.DB.prepare("SELECT language FROM deleted_doc_tokens WHERE token_hash = ?").bind(await sha256Hex(String(token))).first();
+        return r ? (r.language || "pt") : null;
+    } catch (e) { return null; }
+}
+function deletionLinkGoneAnswer(lang) {
+    return jsonErr2("Este documento n\u00e3o est\u00e1 mais dispon\u00edvel.", "This document is no longer available.", 410, { code: "document_gone", language: lang });
+}
+
+// Outside connections. Each removal reports success or failure; a failure keeps the
+// sealed token in deletion_pending_calls (retried by the scheduled job, alerting Apex
+// after repeated failure). Stripe: our row only, nothing is called at Stripe (the
+// account belongs to the merchant). A Facebook Page another business still has is
+// never unsubscribed.
+async function deletionPending(env, clientId, kind, ref, sealed, err) {
+    await env.DB.prepare("INSERT INTO deletion_pending_calls (id, client_id, kind, ref, sealed, attempts, last_error, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?) " +
+        "ON CONFLICT (kind, ref) DO UPDATE SET attempts = attempts + 1, last_error = excluded.last_error")
+        .bind(crypto.randomUUID(), clientId, kind, ref, sealed || null, String(err || "failed").slice(0, 200), new Date().toISOString()).run();
+}
+async function deletionOutside(env, clientId) {
+    var pending = 0;
+    // Facebook Pages.
+    var pages = [];
+    try { pages = (await env.DB.prepare("SELECT page_id, token_sealed FROM gm_meta_pages WHERE client_id = ?").bind(clientId).all()).results || []; } catch (e0) { pages = []; }
+    for (var i = 0; i < pages.length; i++) {
+        var other = await env.DB.prepare("SELECT 1 AS x FROM gm_meta_pages WHERE page_id = ? AND client_id != ? AND subscribed = 1 LIMIT 1").bind(pages[i].page_id, clientId).first();
+        if (other) { continue; }
+        try { await metaSubscribePage(env, clientId, String(pages[i].page_id), false); }
+        catch (e1) { pending++; await deletionPending(env, clientId, "meta_page", clientId + ":" + pages[i].page_id, pages[i].token_sealed, metaScrub(e1 && e1.message)); }
+    }
+    // Thumbtack.
+    var tt = null;
+    try { tt = await env.DB.prepare("SELECT refresh_sealed FROM gm_thumbtack_connections WHERE client_id = ?").bind(clientId).first(); } catch (e2) { tt = null; }
+    if (tt) {
+        try {
+            var cfg = thumbtackSettings(env);
+            var tb = (await env.DB.prepare("SELECT business_id FROM gm_thumbtack_businesses WHERE client_id = ?").bind(clientId).all()).results || [];
+            for (var j = 0; j < tb.length; j++) { await thumbtackSubscribe(env, cfg, clientId, String(tb[j].business_id), false); }
+            var token = await thumbtackAccessToken(env, cfg, clientId);
+            await thumbtackApi(cfg, token, "POST", "/v4/users/disconnect", {}, [token, cfg.client_secret]);
+        } catch (e3) { pending++; await deletionPending(env, clientId, "thumbtack", clientId, tt.refresh_sealed, metaScrub(e3 && e3.message)); }
+    }
+    // ABC Supply webhook.
+    var abc = null;
+    try { abc = await env.DB.prepare("SELECT abc_webhook_id FROM gm_abc_webhooks WHERE client_id = ?").bind(clientId).first(); } catch (e4) { abc = null; }
+    if (abc && abc.abc_webhook_id) {
+        try {
+            var acfg = abcSettings(env, clientId);
+            var at = await abcAccessToken(env, acfg, clientId);
+            await abcApi(acfg, at, "DELETE", "/api/notification/v2/webhooks/" + encodeURIComponent(String(abc.abc_webhook_id)), null, [at, acfg.client_secret]);
+        } catch (e5) {
+            var conn = await env.DB.prepare("SELECT refresh_sealed FROM gm_abc_connections WHERE client_id = ?").bind(clientId).first().catch(function() { return null; });
+            pending++; await deletionPending(env, clientId, "abc_webhook", clientId + ":" + abc.abc_webhook_id, conn && conn.refresh_sealed, metaScrub(e5 && e5.message));
+        }
+    }
+    // Stytch users of the business, by the shared user rule.
+    var ppl = (await env.DB.prepare("SELECT stytch_user_id, phone_e164 FROM login_people WHERE client_id = ? AND stytch_user_id IS NOT NULL").bind(clientId).all()).results || [];
+    if (ppl.length) {
+        await env.DB.prepare("UPDATE login_people SET removed_at = COALESCE(removed_at, ?) WHERE client_id = ?").bind(new Date().toISOString(), clientId).run();
+        for (var s = 0; s < ppl.length; s++) {
+            await env.DB.prepare("INSERT OR IGNORE INTO deletion_pending_calls (id, client_id, kind, ref, created_at) VALUES (?, ?, 'stytch_user', ?, ?)")
+                .bind(crypto.randomUUID(), clientId, ppl[s].stytch_user_id, new Date().toISOString()).run();
+            if (!(await deletionStytchRemove(env, clientId, ppl[s].stytch_user_id, ppl[s].phone_e164))) { pending++; }
+        }
+    }
+    return { pending: pending };
+}
+
+// ---- PHASE 21: the scheduled closure work ------------------------------------------
+// Runs on the existing 5 minute handler only on the tick at minute 35 to 39 of an hour
+// (never the 4 hour block), in its own try. Pushes due warnings, alerts her about due
+// stages that wait or are blocked (once a day each), queues and runs at most one
+// deletion batch, retries pending outside removals. Nothing passes its date silently.
+async function closureAlert(env, c, stage, eraseDate, kind, why, day) {
+    var channel = kind === "approval" ? "approval_alert" : (kind === "tick" ? "tick_alert" : "blocked_alert");
+    if (!(await closureNotice(env, c.id, stage, why || kind, eraseDate, channel, null, "sent", day))) { return false; }
+    var biz = await closureBusiness(env, c.client_id);
+    var words = CLOSURE_BLOCK_WORDS[why] ? CLOSURE_BLOCK_WORDS[why].en : String(why || "");
+    var text = closureFill(CLOSURE_PUSH_TEXT.en[kind === "approval" ? "approval" : "blocked"], { business: biz.name || c.client_id, why: words });
+    var devs = await closureDeveloperAddresses(env);
+    for (var i = 0; i < devs.length; i++) {
+        try { await closurePushOne(env, devs[i], { title: "Apex", body: text, url: "/client.html?id=" + encodeURIComponent(c.client_id), tag: "apex-deletion" }, false); }
+        catch (e) { console.log("deletion alert push failed"); }
+    }
+    if (String(env.BLOCK_SENDS || "") !== "1") {
+        try { await notifyNicoleTelegram(env, text + "\n" + DEFAULT_ORIGIN + "/client.html?id=" + encodeURIComponent(c.client_id), { noTicket: true }); } catch (e2) { console.log("deletion alert telegram failed"); }
+    }
+    return true;
+}
+async function closureTick(env, tickAt) {
+    var t = tickAt instanceof Date ? tickAt : new Date();
+    if (t.getUTCHours() % 4 === 0 && t.getUTCMinutes() < 5) { return { ran: false }; }
+    if (t.getUTCMinutes() < 35 || t.getUTCMinutes() >= 40) { return { ran: false }; }
+    if (!(await closureTablesReady(env))) { return { ran: false }; }
+    var nowMs = t.getTime();
+    var day = closureToday(nowMs);
+    var rows = (await env.DB.prepare("SELECT * FROM business_closures WHERE state = 'open' ORDER BY requested_at LIMIT 10").all()).results || [];
+    for (var i = 0; i < rows.length; i++) {
+        var c = rows[i];
+        try {
+            await closureWarnPushes(env, c, nowMs);
+            var stages = closureStages(c);
+            for (var s = 0; s < stages.length; s++) {
+                var st = stages[s];
+                if (day < st.date) { continue; }
+                var gate = await deletionGate(env, c.client_id);
+                var ready = await closureStageReady(env, c, st, nowMs);
+                if (!gate.ok) { await closureAlert(env, c, st.stage, st.date, "blocked", gate.why, day); continue; }
+                if (deletionUnclassified().length) { await closureAlert(env, c, st.stage, st.date, "blocked", "not_classified", day); continue; }
+                if (!ready.run) {
+                    await closureAlert(env, c, st.stage, st.date, ready.why === "waiting_approval" ? "approval" : "blocked", ready.why, day);
+                    continue;
+                }
+                await env.DB.prepare(
+                    "INSERT INTO deletion_jobs (id, client_id, closure_id, stage, erase_date, requested_by, requested_at, state, step) " +
+                    "SELECT ?, ?, ?, ?, ?, ?, ?, 'queued', 'lock' WHERE NOT EXISTS (SELECT 1 FROM deletion_jobs WHERE client_id = ? AND state IN ('queued', 'running')) " +
+                    "AND NOT EXISTS (SELECT 1 FROM deletion_jobs WHERE closure_id = ? AND stage = ? AND erase_date = ? AND state = 'done')"
+                ).bind("dj-" + crypto.randomUUID(), c.client_id, c.id, st.stage, st.date, c.requested_by, new Date(nowMs).toISOString(), c.client_id, c.id, st.stage, st.date).run();
+                break;
+            }
+        } catch (e) {
+            console.log("closure tick failed for one business: " + (e && e.message));
+            try { await closureAlert(env, c, "all", c.all_date || c.records_date || day, "tick", "tick_error", day); } catch (e2) { console.log("closure tick alert failed"); }
+        }
+    }
+    // Run B requests of an armed business become the real thing (scope business only), dated from today,
+    // each ticket once, resolved in the same batch. A scope me ticket stays a ticket (listed in the report).
+    try {
+        var tickets = (await env.DB.prepare("SELECT id, summary_en FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE 'del-%' AND summary_en LIKE '%Scope: business.%' LIMIT 5").all()).results || [];
+        for (var tk = 0; tk < tickets.length; tk++) {
+            var mm = /Business id: ([A-Za-z0-9-]{1,100})\. Login: ([^.]{1,200})\. Role: client\./.exec(String(tickets[tk].summary_en || ""));
+            if (!mm) { continue; }
+            var tg = await deletionGate(env, mm[1]);
+            if (!tg.ok) { continue; }
+            var made = await closureRequestDelete(env, mm[1], "ticket:" + tickets[tk].id, await closureOwnerLogin(env, mm[1]));
+            if (made.ok) {
+                await env.DB.prepare("UPDATE support_tickets SET status = 'resolved', resolved_at = ?, resolved_by = 'deletion' WHERE id = ? AND status = 'open'")
+                    .bind(new Date(nowMs).toISOString().replace("T", " ").slice(0, 19), tickets[tk].id).run();
+            }
+        }
+    } catch (eTk) { console.log("deletion ticket conversion failed: " + (eTk && eTk.message)); }
+    // At most one deletion batch per tick.
+    var job = await env.DB.prepare("SELECT id FROM deletion_jobs WHERE state IN ('queued', 'running') ORDER BY requested_at LIMIT 1").first();
+    var ran = null;
+    if (job) {
+        try { ran = await executeBusinessDeletion(env, job.id); }
+        catch (e3) {
+            console.log("deletion batch failed: " + (e3 && e3.message));
+            var jc = await env.DB.prepare("SELECT * FROM business_closures WHERE id = (SELECT closure_id FROM deletion_jobs WHERE id = ?)").bind(job.id).first();
+            if (jc) { await closureAlert(env, jc, "all", jc.all_date || jc.records_date || day, "tick", "batch_error", day); }
+        }
+    }
+    // Pending outside removals: Stytch is retried; any kind failing 5 times alerts Apex once.
+    var pend = (await env.DB.prepare("SELECT * FROM deletion_pending_calls WHERE done_at IS NULL ORDER BY created_at LIMIT 5").all()).results || [];
+    for (var p = 0; p < pend.length; p++) {
+        if (pend[p].kind === "stytch_user") {
+            var person = await env.DB.prepare("SELECT phone_e164 FROM login_people WHERE stytch_user_id = ? LIMIT 1").bind(pend[p].ref).first();
+            try { await deletionStytchRemove(env, pend[p].client_id, pend[p].ref, person ? person.phone_e164 : null); } catch (e4) { console.log("stytch retry failed"); }
+        }
+        var again = await env.DB.prepare("SELECT attempts, done_at, alerted_at FROM deletion_pending_calls WHERE id = ?").bind(pend[p].id).first();
+        if (again && !again.done_at && !again.alerted_at && Number(again.attempts) >= 5) {
+            await env.DB.prepare("UPDATE deletion_pending_calls SET alerted_at = ? WHERE id = ?").bind(new Date().toISOString(), pend[p].id).run();
+            if (String(env.BLOCK_SENDS || "") !== "1") {
+                try { await notifyNicoleTelegram(env, "Apex: an outside removal keeps failing after a deletion (" + pend[p].kind + ", business " + pend[p].client_id + ")."); }
+                catch (e5) { console.log("pending alert failed"); }
+            }
+        }
+    }
+    return { ran: true, closures: rows.length, batch: ran };
+}
+
+// ---- PHASE 19: the owner downloads the business records ----------------------------
+// Owner only. An explicit allow list of tables and columns (registry "export"), CSV per
+// table in pages, and every stored file of the business by manifest entry id (the
+// browser never sends a file key). Read only; available without the deletion switches.
+var EXPORT_PAGE_ROWS = 500;
+async function exportOwner(request, env) {
+    if (serviceCaller(request, env)) { return { res: jsonErr("Forbidden", 403) }; }
+    var user = await authenticate(request, env);
+    if (!user) { return { res: jsonErr("Unauthorized", 401) }; }
+    var who = closureOwnerWho(user);
+    if (!who || previewClientId(user, request)) { return { res: jsonErr("Forbidden", 403) }; }
+    if (publicReadRateLimited(request, "export", who.clientId, 600, 600)) { return { res: deletionTooMany() }; }
+    return { who: who, user: user };
+}
+// One page of the business's files. The same cursor and limits always give the same page,
+// so a download names (page, entry) and the server finds the key again; the browser never
+// sends a key, and a forged cursor can only reach keys of this business.
+var EXPORT_FILE_PAGE = { maxQueries: 20, maxLists: 4, listLimit: 250 };
+async function exportFileEntries(env, clientId, cursor) {
+    var k = await deletionFileKeys(env, clientId, "all", Object.assign({ cursor: cursor || null }, EXPORT_FILE_PAGE));
+    var out = [];
+    for (var i = 0; i < k.keys.length; i++) {
+        out.push({ entry: "f" + (await sha256Hex(k.keys[i].bucket + "|" + k.keys[i].key)).slice(0, 24), bucket: k.keys[i].bucket, key: k.keys[i].key,
+                   name: k.keys[i].key.replace(/^[^\/]+\//, "").replace(/[^A-Za-z0-9._\/-]/g, "_") });
+    }
+    return { entries: out, next: k.next };
+}
+// Row counts of the allow listed tables. No compound SELECT: each statement holds at most 8
+// scalar subqueries with the one bound business id (?1), all in one batch. A chunk that fails
+// is counted table by table; a table that still fails is reported, never silently left out.
+var EXPORT_COUNT_CHUNK = 8;
+async function exportCounts(env, clientId, names) {
+    var stmts = [], chunks = [];
+    for (var i = 0; i < names.length; i += EXPORT_COUNT_CHUNK) {
+        var part = names.slice(i, i + EXPORT_COUNT_CHUNK);
+        chunks.push(part);
+        stmts.push(env.DB.prepare("SELECT " + part.map(function(nm, j) {
+            return "(SELECT COUNT(*) FROM " + nm + " WHERE " + String(deletionRegistry().tables[nm].where) + ") AS c" + j;
+        }).join(", ")).bind(clientId));
+    }
+    var counts = {}, failed = [];
+    var res = null;
+    try { res = await env.DB.batch(stmts); } catch (eB) { res = null; }
+    for (var c = 0; c < chunks.length; c++) {
+        var row = res && res[c] && res[c].results && res[c].results[0];
+        if (row) { chunks[c].forEach(function(nm, j) { counts[nm] = Number(row["c" + j]) || 0; }); continue; }
+        for (var k = 0; k < chunks[c].length; k++) {
+            try { counts[chunks[c][k]] = await deletionCount(env, chunks[c][k], clientId); }
+            catch (e1) { failed.push(chunks[c][k]); }
+        }
+    }
+    return { counts: counts, failed: failed };
+}
+async function handleGetMeExportManifest(request, env) {
+    var g = await exportOwner(request, env);
+    if (g.res) { return g.res; }
+    var fc = new URL(request.url).searchParams.get("files_cursor");
+    if (fc !== null) {
+        // A later page of files only.
+        if (!deletionCursorParse(fc)) { return deletionBadInput(); }
+        var more = await exportFileEntries(env, g.who.clientId, fc);
+        return jsonOk({ files: more.entries.map(function(f) { return { entry: f.entry, name: f.name }; }), files_page: fc, files_next: more.next });
+    }
+    var exp = deletionRegistry().export || {};
+    var have = {};
+    try { ((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results || []).forEach(function(r) { have[r.name] = true; }); }
+    catch (eM) { have = null; }
+    var names = Object.keys(exp).sort().filter(function(nm) { return !have || have[nm]; });
+    var cnt = await exportCounts(env, g.who.clientId, names);
+    var tables = [];
+    names.forEach(function(nm) { var n = cnt.counts[nm] || 0; if (n) { tables.push({ name: nm, rows: n, pages: Math.ceil(n / EXPORT_PAGE_ROWS) }); } });
+    var files = await exportFileEntries(env, g.who.clientId, null);
+    var missing = [];
+    try {
+        missing = (await env.DB.prepare(
+            "SELECT 'estimate' AS kind, number FROM gm_estimates e WHERE client_id = ?1 AND status IN ('accepted', 'signed') AND NOT EXISTS (SELECT 1 FROM gm_document_pdfs p WHERE p.doc_id = e.id) " +
+            "UNION ALL SELECT 'contract', number FROM gm_contracts c WHERE client_id = ?1 AND NOT EXISTS (SELECT 1 FROM gm_document_pdfs p WHERE p.doc_id = c.id) " +
+            "UNION ALL SELECT 'invoice', number FROM gm_invoices i WHERE client_id = ?1 AND NOT EXISTS (SELECT 1 FROM gm_document_pdfs p WHERE p.doc_id = i.id) LIMIT 500"
+        ).bind(g.who.clientId).all()).results || [];
+    } catch (e2) { missing = []; }
+    return jsonOk({ tables: tables, tables_complete: cnt.failed.length === 0, tables_failed: cnt.failed,
+                    files: files.entries.map(function(f) { return { entry: f.entry, name: f.name }; }), files_page: "", files_next: files.next, no_pdf: missing });
+}
+function exportCell(v) {
+    if (v === null || v === undefined) { return ""; }
+    var s = String(v);
+    if (/^[=+\-@\t\r]/.test(s)) { s = "'" + s; }
+    return /[",\n\r]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
+}
+function exportMoney(cents) {
+    var n = Number(cents);
+    if (!isFinite(n)) { return ""; }
+    var neg = n < 0; n = Math.abs(n);
+    var whole = Math.floor(n / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return (neg ? "-" : "") + "$" + whole + "." + String(Math.round(n % 100)).padStart(2, "0");
+}
+async function handleGetMeExportTable(request, env) {
+    var g = await exportOwner(request, env);
+    if (g.res) { return g.res; }
+    var u = new URL(request.url);
+    var name = u.searchParams.get("name") || "";
+    var page = u.searchParams.get("page") || "0";
+    var exp = deletionRegistry().export || {};
+    if (!Object.prototype.hasOwnProperty.call(exp, name) || !/^\d{1,5}$/.test(page)) { return deletionBadInput(); }
+    // Only allow listed columns that exist in this database (a column added by a later migration may not be applied).
+    var present = {};
+    try { ((await env.DB.prepare("SELECT name FROM pragma_table_info(?)").bind(name).all()).results || []).forEach(function(r) { present[r.name] = true; }); }
+    catch (eP) { present = null; }
+    var cols = exp[name].filter(function(c) { return !present || present[c]; });
+    var st = env.DB.prepare("SELECT " + cols.join(", ") + " FROM " + name + " WHERE " + deletionWhere(name) + " ORDER BY rowid LIMIT ? OFFSET ?");
+    var rows = (await st.bind.apply(st, deletionWhereArgs(name, g.who.clientId).concat([EXPORT_PAGE_ROWS, Number(page) * EXPORT_PAGE_ROWS])).all()).results || [];
+    var money = cols.filter(function(c) { return /_cents$/.test(c); });
+    var head = cols.concat(money.map(function(c) { return c.replace(/_cents$/, "_amount"); }));
+    var lines = [head.map(exportCell).join(",")];
+    rows.forEach(function(r) {
+        lines.push(cols.map(function(c) { return exportCell(r[c]); }).concat(money.map(function(c) { return exportCell(r[c] === null ? "" : exportMoney(r[c])); })).join(","));
+    });
+    return new Response(lines.join("\r\n") + "\r\n", { status: 200, headers: Object.assign({}, CORS_HEADERS, { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store" }) });
+}
+async function handleGetMeExportFile(request, env) {
+    var g = await exportOwner(request, env);
+    if (g.res) { return g.res; }
+    var u = new URL(request.url);
+    var entry = u.searchParams.get("entry") || "";
+    var pg = u.searchParams.get("page") || "";
+    if (!/^f[a-f0-9]{24}$/.test(entry) || (pg && !deletionCursorParse(pg))) { return deletionBadInput(); }
+    var files = await exportFileEntries(env, g.who.clientId, pg || null);
+    var f = files.entries.filter(function(x) { return x.entry === entry; })[0];
+    if (!f) { return jsonErr("Not found", 404); }
+    var obj = env[f.bucket] ? await env[f.bucket].get(f.key) : null;
+    if (!obj) { return jsonErr("Not found", 404); }
+    return new Response(obj.body, { status: 200, headers: Object.assign({}, CORS_HEADERS, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }) });
 }
 
 // ---------------------------------------------------------------------------
@@ -17337,10 +18931,15 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/clients/" + clientId + "/seller-costs" && (method === "GET" || method === "PUT")) { return true; }
     // Run B phase 6: ask for this sign in (or, owner only, the business) to be deleted.
     if (path === "/api/me/deletion-request" && method === "POST") { return true; }
+    // Runs C and D: the closure banner, the owner's delete and keep, the records download, a non owner's own sign in.
+    // The handlers decide the role from the session; owner only routes are also in LOGIN_ROLE_DENY_OWNER_ONLY.
+    if (path === "/api/me/closure" && method === "GET") { return true; }
+    if ((path === "/api/me/closure/shown" || path === "/api/me/delete-business" || path === "/api/me/keep-business" || path === "/api/me/delete") && method === "POST") { return true; }
+    if ((path === "/api/me/export/manifest" || path === "/api/me/export/table" || path === "/api/me/export/file") && method === "GET") { return true; }
     // Billing S4: the owner sees the plan, opens the Stripe payment page, asks to cancel.
     // Also in LOGIN_ROLE_DENY_OWNER_ONLY; the handlers take the client from the session.
     if (path === "/api/billing/status" && method === "GET") { return true; }
-    if ((path === "/api/billing/cancel" || path === "/api/billing/portal" || path === "/api/billing/restart") && method === "POST") { return true; }
+    if ((path === "/api/billing/cancel" || path === "/api/billing/portal" || path === "/api/billing/restart" || path === "/api/billing/cancel-in-app") && method === "POST") { return true; }
     // Apple S7: the owner's app asks for its purchase token and reports a purchase. Also in LOGIN_ROLE_DENY_OWNER_ONLY.
     if ((path === "/api/billing/apple/token" || path === "/api/billing/apple/transaction") && method === "POST") { return true; }
     // The app's subscribe screens (owner only, also in LOGIN_ROLE_DENY_OWNER_ONLY).
@@ -17720,6 +19319,8 @@ function sellerRequestAllowed(path, method, clientId) {
     if (path === "/api/auth/client-logout" && method === "POST") { return true; }
     if (path === "/api/portal/me" && method === "GET") { return true; }
     if (path === "/api/me/deletion-request" && method === "POST") { return true; }
+    if (path === "/api/me/delete" && method === "POST") { return true; }
+    if (path === "/api/me/closure" && method === "GET") { return true; }
     // F49: a salesperson's device can receive "contract awaiting your signature".
     if ((path === "/api/push/apns" || path === "/api/push/subscribe") && method === "POST") { return true; }
     // Group 1.1: a salesperson saves only their own language.
@@ -17928,6 +19529,7 @@ var BILLING_APP_PATHS = ["/api/billing/app/screen", "/api/billing/app/web-ticket
 function endedRequestAllowed(path, method, clientId) {
     if (method === "POST" && (path === "/api/auth/client-logout" || path === "/api/me/adult-confirm" ||
         path === "/api/me/deletion-request" || path === "/api/billing/restart" ||
+        path === "/api/me/closure/shown" || path === "/api/me/delete-business" || path === "/api/me/keep-business" ||
         path === "/api/billing/app/screen" || path === "/api/billing/app/web-ticket" || path === "/api/billing/app/transaction")) { return true; }
     if (path.indexOf("/api/me/passkeys") === 0) { return true; }
     if (method !== "GET" && method !== "HEAD") { return false; }
@@ -17970,6 +19572,7 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
         if (path === "/api/me/adult-confirm" && method === "POST") { return null; }
         // Run B phase 6: the Delete my account link is on this screen too.
         if (path === "/api/me/deletion-request" && method === "POST") { return null; }
+        if (path === "/api/me/delete" && method === "POST") { return null; }
         return jsonErr("Password change required", 403);
     }
     if (!user.client_id) { return jsonErr("Forbidden", 403); }
@@ -18809,14 +20412,17 @@ function passkeyFirstName(name) {
 function stytchBaseUrl(env) {
     return String((env && env.STYTCH_ENV) || "test").trim() === "live" ? "https://api.stytch.com" : "https://test.stytch.com";
 }
-async function stytchCall(env, path, body) {
+async function stytchCall(env, path, body, method) {
     if (!env.STYTCH_PROJECT_ID || !env.STYTCH_SECRET) {
         console.log("stytch " + path + ": not configured");
         return { ok: false, status: 0, data: {} };
     }
     var res;
     try {
-        res = await fetch(stytchBaseUrl(env) + path, {
+        res = await fetch(stytchBaseUrl(env) + path, method === "DELETE" ? {
+            method: "DELETE",
+            headers: { "Authorization": "Basic " + btoa(env.STYTCH_PROJECT_ID + ":" + env.STYTCH_SECRET) }
+        } : {
             method: "POST",
             headers: {
                 "Authorization": "Basic " + btoa(env.STYTCH_PROJECT_ID + ":" + env.STYTCH_SECRET),
@@ -20738,6 +22344,13 @@ async function passkeyRoute(request, env, path, method) {
 // "base" rules match the path after /api/clients/<own id>/ ("" is the client
 // record itself); "abs" rules match the full path.
 var LOGIN_ROLE_DENY_OWNER_ONLY = [
+    // Runs C and D: delete or keep the business, the banner proof and the records download are the owner's alone.
+    { m: "POST", abs: "/api/me/closure/shown" },
+    { m: "POST", abs: "/api/me/delete-business" },
+    { m: "POST", abs: "/api/me/keep-business" },
+    { m: "GET", abs: "/api/me/export/manifest" },
+    { m: "GET", abs: "/api/me/export/table" },
+    { m: "GET", abs: "/api/me/export/file" },
     // The owner's own login: password, Google link, and the admin credential
     // routes (admin-only anyway; named so the list is complete).
     { m: "POST", abs: "/api/auth/client-change-password" },
@@ -20746,6 +22359,7 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     // Billing S4: the plan, the payment page and cancel belong to the owner alone.
     { m: "GET", abs: "/api/billing/status" },
     { m: "POST", abs: "/api/billing/cancel" },
+    { m: "POST", abs: "/api/billing/cancel-in-app" },
     { m: "POST", abs: "/api/billing/portal" },
     { m: "POST", abs: "/api/billing/restart" },
     { m: "POST", abs: "/api/billing/apple/token" },
@@ -40580,6 +42194,36 @@ async function billingPortalWork(request, env, who, kind) {
     return jsonOk({ ok: true, url: sess.url });
 }
 function handlePostBillingCancel(request, env) { return billingPortalRoute(request, env, true); }
+
+// ---- Route: POST /api/billing/cancel-in-app {} (owner) -----------------------------
+// The iPhone app cannot open Stripe's web page (no outside purchase links in the app),
+// so a card subscriber cancels right here: the subscription ends at the end of the
+// paid period, nothing is refunded and nothing more is charged. No link leaves the app.
+async function handlePostBillingCancelInApp(request, env) {
+    var g = await billingOwnerGate(request, env);
+    if (g.res) { return g.res; }
+    if (!(await billingEmptyBody(request))) { return signupRefuse("invalid"); }
+    if (publicReadRateLimited(request, "bcancelapp", g.who.clientId, 30, 6)) { return signupTooMany(); }
+    var r = await billingRead(env, g.who.clientId);
+    if (!r || !r.stripe || r.acct.source !== "stripe" || BILLING_STATUS_DEAD.indexOf(r.stripe.status) !== -1) { return signupRefuse(r && r.acct.source === "apple" ? "apple" : "no_subscription", 409); }
+    if (r.acct.cancel_at) { return jsonOk({ ok: true, already_scheduled: true, cancel_at: r.acct.cancel_at }); }
+    var intentId = crypto.randomUUID();
+    var nowIso = new Date().toISOString();
+    await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, g.who.clientId, g.who.login, nowIso).run();
+    var sub = null;
+    try {
+        sub = await billingStripe(env, r.acct.livemode ? 1 : 0, "POST", "/v1/subscriptions/" + r.stripe.stripe_subscription_id, { cancel_at_period_end: "true" });
+    } catch (e) {
+        console.log("billing in app cancel failed: " + (e && e.message));
+        try { await env.DB.prepare("UPDATE billing_cancel_intents SET outcome = 'stripe_failed', outcome_at = ? WHERE id = ?").bind(new Date().toISOString(), intentId).run(); } catch (e2) { console.log("outcome not saved"); }
+        billingAlertBg(request, env, "portal_failed", { subject_id: g.who.clientId, client_id: g.who.clientId, ref: intentId });
+        return jsonErr2("N\u00e3o foi poss\u00edvel abrir a p\u00e1gina. Tente novamente.", "Could not open the page. Try again.", 502);
+    }
+    billingAlertBg(request, env, "cancel_scheduled", { subject_id: g.who.clientId, client_id: g.who.clientId, ref: intentId });
+    try { await billingSync(env, r.stripe.stripe_subscription_id, r.acct.livemode ? 1 : 0); } catch (e3) { console.log("billing sync after in app cancel failed"); }
+    var end = (sub && (sub.cancel_at || (sub.items && sub.items.data && sub.items.data[0] && sub.items.data[0].current_period_end))) || null;
+    return jsonOk({ ok: true, cancel_at: end ? billingIso(end) : (r.acct.current_period_end || null) });
+}
 function handlePostBillingPortal(request, env) { return billingPortalRoute(request, env, false); }
 
 // A click with no cancel after 30 minutes is "tried, did not finish" and alerts
@@ -40598,9 +42242,11 @@ async function billingCancelIntentSweep(env) {
 
 // ---- Account deletion stops the next charge -------------------------------------
 // Called when a business scope deletion request is recorded. A Stripe failure
-// alerts and never blocks the request. A past due or unpaid subscription has an
-// open invoice that cancel_at_period_end does not stop Stripe retrying: nothing
-// is changed at Stripe then, and staff are told (deletion_open_invoice).
+// alerts and never blocks the request. No further charge once deletion is asked:
+// a paid up subscription ends at the end of its paid period (cancel_at_period_end);
+// a past due or unpaid one has an open invoice that cancel_at_period_end does not
+// stop Stripe retrying, so it is canceled now (Stripe then stops automatic
+// collection of the customer's finalized invoices by default; nothing is refunded).
 // Returns { note: "apple" } when Apple keeps billing.
 async function billingStopForDeletion(request, env, clientId) {
     try {
@@ -40610,11 +42256,13 @@ async function billingStopForDeletion(request, env, clientId) {
         if (r.acct.source !== "stripe" || !r.stripe || BILLING_STATUS_DEAD.indexOf(r.stripe.status) !== -1) { return {}; }
         var subId = r.stripe.stripe_subscription_id;
         var base = { subject_id: clientId, client_id: clientId };
-        if (r.stripe.status === "past_due" || r.stripe.status === "unpaid") {
-            await billingAlertBg(request, env, "deletion_open_invoice", Object.assign({ ref: subId }, base));
-            return {};
-        }
+        var overdue = r.stripe.status === "past_due" || r.stripe.status === "unpaid";
         try {
+            if (overdue) {
+                await billingStripe(env, r.acct.livemode ? 1 : 0, "DELETE", "/v1/subscriptions/" + subId, null);
+                await billingAlertBg(request, env, "deletion_open_invoice", Object.assign({ ref: subId }, base));
+                return { stopped: "now" };
+            }
             await billingStripe(env, r.acct.livemode ? 1 : 0, "POST", "/v1/subscriptions/" + subId, { cancel_at_period_end: "true" });
             await billingAlertBg(request, env, "deletion_scheduled", Object.assign({ ref: subId }, base));
         } catch (e) {
@@ -40801,6 +42449,13 @@ async function billingApplyAccess(env, clientId) {
         await env.DB.prepare(
             "UPDATE billing_accounts SET ended_at = COALESCE(ended_at, ?), records_erase_after = COALESCE(records_erase_after, ?), pictures_erase_after = COALESCE(pictures_erase_after, ?) WHERE client_id = ?"
         ).bind(endedAt, recordsAfter.toISOString(), picturesAfter.toISOString(), clientId).run();
+        // Runs C and D: the cancel becomes a closure, so its warnings and erase stages run by themselves.
+        // Refused (and nothing changes) while DELETION_ENABLED is unset, for the test business, a consulting
+        // business, or when a closure is already open (a delete request keeps its own 30 day date).
+        if (deletionEnabled(env)) {
+            try { await businessRecordCancel(env, clientId, easternDateStrFromIso(new Date(endedAt).toISOString()), a.source === "apple" ? "apple" : "web", "billing"); }
+            catch (eCl) { console.log("billing: cancel closure not recorded: " + (eCl && eCl.message)); }
+        }
         return { action: acted };
     }
     // Apex staff turned it on: billing never shuts it off again while that stands.
@@ -40813,6 +42468,10 @@ async function billingApplyAccess(env, clientId) {
     // A subscription that is alive again clears the ended dates (a restart); the history stays.
     if (want === "on" && !compOnly && a.ended_at) {
         await env.DB.prepare("UPDATE billing_accounts SET ended_at = NULL, records_erase_after = NULL, pictures_erase_after = NULL WHERE client_id = ?").bind(clientId).run();
+        if (deletionEnabled(env)) {
+            try { await businessRestart(env, clientId, "billing"); }
+            catch (eRs) { console.log("billing: closure not ended at restart: " + (eRs && eRs.message)); }
+        }
     }
     // A comp or "no subscription" turns on only a billing off, never an ended one; a live subscription turns on either.
     if (want === "on" && state.off && (state.source === "billing" || (state.source === "ended" && !compOnly))) {
@@ -60398,7 +62057,9 @@ async function pushBlockedAddresses(env) {
     return out;
 }
 
-async function pushToUsers(env, emails, payloadObj) {
+// opts.skipBlocked (closure warnings and the Done push to ONE business's owner addresses
+// only): the turned off filter is not applied. No other caller passes it.
+async function pushToUsers(env, emails, payloadObj, opts) {
     var q = emails && emails.length
         ? "SELECT * FROM push_subscriptions WHERE user_email IN (" +
           emails.map(function() { return "?"; }).join(",") + ")"
@@ -60419,11 +62080,14 @@ async function pushToUsers(env, emails, payloadObj) {
 
     // Blocked users are removed from the ROWS just read, never from the list
     // passed in: an empty list would mean everyone. One read per send.
-    if (subs.length || toks.length) {
+    var blockedDropped = 0;
+    if ((subs.length || toks.length) && !(opts && opts.skipBlocked && emails && emails.length)) {
         var blocked = await pushBlockedAddresses(env);
         if (blocked.size) {
+            var before = subs.length + toks.length;
             subs = subs.filter(function(r) { return !blocked.has(r.user_email); });
             toks = toks.filter(function(r) { return !blocked.has(r.user_email); });
+            blockedDropped = before - subs.length - toks.length;
         }
     }
 
@@ -60485,7 +62149,7 @@ async function pushToUsers(env, emails, payloadObj) {
         }
     }
     return { sent: sent, removed: removed, failed: failed, skipped_duplicates: skipped,
-             total: subs.length + toks.length };
+             total: subs.length + toks.length, blocked: blockedDropped };
 }
 
 // ---------------------------------------------------------------------------
@@ -71169,6 +72833,10 @@ export default {
         ctx.waitUntil(billingTick(env, tickAt).catch(function(e) {
             console.log("billing tick failed: " + (e && e.message));
         }));
+        // Runs C and D: closure warnings, alerts and at most one deletion batch (minute 35 only, never the 4 hour block).
+        ctx.waitUntil(closureTick(env, tickAt).catch(function(e) {
+            console.log("closure tick failed: " + (e && e.message));
+        }));
         if (!(tickAt.getUTCHours() % 4 === 0 && tickAt.getUTCMinutes() < 5)) { return; }
         // Three INDEPENDENT waitUntil calls, deliberately not chained. A Zoho
         // refresh failure inside checkIntegrationHealth must not stop the Plaid
@@ -71601,8 +73269,23 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/me/language"                && method === "PUT")  { return handlePutMeLanguage(request, env); }
         if (path === "/api/me/adult-confirm"           && method === "POST") { return handlePostMeAdultConfirm(request, env); }
         if (path === "/api/me/deletion-request"        && method === "POST") { return handlePostMeDeletionRequest(request, env); }
+        if (path === "/api/me/closure"                 && method === "GET")  { return handleGetMeClosure(request, env); }
+        if (path === "/api/me/closure/shown"           && method === "POST") { return handlePostMeClosureShown(request, env); }
+        if (path === "/api/me/delete-business"         && method === "POST") { return handlePostMeDeleteBusiness(request, env); }
+        if (path === "/api/me/keep-business"           && method === "POST") { return handlePostMeKeepBusiness(request, env); }
+        if (path === "/api/me/delete"                  && method === "POST") { return handlePostMeDelete(request, env); }
+        if (path === "/api/me/export/manifest"         && method === "GET")  { return handleGetMeExportManifest(request, env); }
+        if (path === "/api/me/export/table"            && method === "GET")  { return handleGetMeExportTable(request, env); }
+        if (path === "/api/me/export/file"             && method === "GET")  { return handleGetMeExportFile(request, env); }
+        if (path === "/api/admin/deletions"            && method === "GET")  { return handleGetAdminDeletions(request, env); }
+        if (path === "/api/admin/deletions/plan"       && method === "GET")  { return handleGetAdminDeletionPlan(request, env); }
+        if (path === "/api/admin/deletions/approve"    && method === "POST") { return handlePostAdminDeletionApprove(request, env); }
+        if (path === "/api/admin/deletions/hold"       && method === "POST") { return handlePostAdminDeletionHold(request, env); }
+        if (path === "/api/admin/deletions/cancel"     && method === "POST") { return handlePostAdminDeletionCancel(request, env); }
+        if (path === "/api/admin/deletions/restart"    && method === "POST") { return handlePostAdminDeletionRestart(request, env); }
         if (path === "/api/billing/status"             && method === "GET")  { return handleGetBillingStatus(request, env); }
         if (path === "/api/billing/cancel"             && method === "POST") { return handlePostBillingCancel(request, env); }
+        if (path === "/api/billing/cancel-in-app"      && method === "POST") { return handlePostBillingCancelInApp(request, env); }
         if (path === "/api/billing/portal"             && method === "POST") { return handlePostBillingPortal(request, env); }
         if (path === "/api/billing/restart"            && method === "POST") { return handlePostBillingRestart(request, env); }
         if (path === "/api/billing/apple/token"        && method === "POST") { return handlePostAppleToken(request, env); }

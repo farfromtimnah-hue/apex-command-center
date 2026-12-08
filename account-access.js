@@ -679,6 +679,438 @@
   }
   window.apexEndedCard = endedCard;
 
+  // ---- Runs C and D, phase 23: delete my account (armed), the banner, the download ----
+  // Shown only when the server says the business is armed (DELETION_ENABLED, the
+  // armed list, business_system, no consulting history). Otherwise the run B dialog
+  // above stays exactly as it is.
+  var CL = {
+    en: {
+      delTitle: "Delete this business",
+      step1: "Only want to stop paying? Cancel instead. We keep your records for 1 year and your pictures for 90 days after your paid month ends. You can sign in to view, download or restart.",
+      cancelSub: "Cancel my subscription", cont: "Continue to delete", keep: "Keep my business",
+      p1: "This closes {business} for everyone who works there and deletes its customers, estimates, contracts, invoices, payments, files and connections. The law may require your business to keep some of these records, so download your copy first. Your customers' document links will stop working when deletion is complete.",
+      p2a: "We will delete everything on {date}. Until then you can stop the deletion.",
+      notCharged: "You will not be charged again.", useUntil: "You can use Apex until {paid}.", after: "After that you can still sign in to download your records or stop the deletion.",
+      refunds: "Refunds follow the Refund and Cancellation Policy.",
+      apple: "Apple keeps billing you until you cancel. Please cancel first.", openApple: "Open Apple subscriptions",
+      p3: "Apex keeps its own billing records with you, proof of this request and of the terms you agreed to, proof of text message consent, anything a legal duty or an open dispute requires, and backup copies until they expire.",
+      passkey: "To confirm it is you, use your passkey.", password: "To confirm it is you, enter your password.",
+      google: "To confirm it is you, sign out, sign in again, and return here.",
+      warnings: "Warnings will be shown here and sent as notifications.",
+      download: "Download my records", deleteOn: "Delete this business on {date}",
+      received: "Received {received}. Deletion date {due}. You will get a notification when it is done.",
+      meTitle: "Delete my account", meBtn: "Delete my account", cancel: "Cancel", close: "Close",
+      meDone: "Your request was received on {date}. Your sign in is closed.",
+      bannerDelete: "This business will be deleted on {date}.",
+      bannerEnded: "Your subscription ended on {date}. You can view and download your records.",
+      bannerPictures: "Pictures will be deleted on {date}.", bannerRecords: "Records will be deleted on {date}.",
+      support: "Contact support", delMine: "Delete my account",
+      notAvail: "This is not available yet.", failed: "Could not save. Try again.",
+      noPdf: "No stored PDF", preparing: "Preparing your download. {done} of {total} files.", part: "Part {n} of {total}",
+      ready: "Download ready.", notIncluded: "These files could not be included:", prepFailed: "Could not prepare the download. Try again.",
+      webOnly: "To download your records, sign in at apex.resonateai.online in a web browser.",
+      cancelInApp: "Cancel subscription", cancelSure: "We keep your records for 1 year and your pictures for 90 days after your paid month ends. You can sign in to view, download or restart.",
+      scheduled: "Your subscription ends on {date}. You keep access until then."
+    },
+    pt: {
+      delTitle: "Excluir esta empresa",
+      step1: "Só quer parar de pagar? Cancele a assinatura. Guardamos os seus registros por 1 ano e as suas fotos por 90 dias depois do fim do mês pago. Você pode entrar para ver, baixar ou reativar.",
+      cancelSub: "Cancelar minha assinatura", cont: "Continuar para excluir", keep: "Manter minha empresa",
+      p1: "Isto fecha {business} para todos que trabalham nela e apaga clientes, orçamentos, contratos, faturas, pagamentos, arquivos e conexões. A lei pode exigir que a sua empresa guarde alguns desses registros, então baixe a sua cópia antes. Os links de documentos enviados aos seus clientes vão parar de funcionar quando a exclusão terminar.",
+      p2a: "Vamos apagar tudo em {date}. Até lá você pode interromper a exclusão.",
+      notCharged: "Você não será cobrado novamente.", useUntil: "Você pode usar o Apex até {paid}.", after: "Depois disso, ainda pode entrar para baixar os seus registros ou interromper a exclusão.",
+      refunds: "Os reembolsos seguem a Política de Reembolso e Cancelamento.",
+      apple: "A Apple continua cobrando até você cancelar. Cancele primeiro.", openApple: "Abrir assinaturas da Apple",
+      p3: "O Apex guarda os registros de cobrança dele com você, a prova deste pedido e dos termos aceitos, a prova de consentimento para mensagens de texto, o que a lei ou uma disputa em aberto exigir, e cópias de segurança até expirarem.",
+      passkey: "Para confirmar que é você, use a sua passkey.", password: "Para confirmar que é você, digite a sua senha.",
+      google: "Para confirmar que é você, saia, entre de novo e volte aqui.",
+      warnings: "Os avisos serão mostrados aqui e enviados como notificações.",
+      download: "Baixar meus registros", deleteOn: "Excluir esta empresa em {date}",
+      received: "Recebido em {received}. Data da exclusão: {due}. Você receberá uma notificação quando estiver concluído.",
+      meTitle: "Excluir minha conta", meBtn: "Excluir minha conta", cancel: "Cancelar", close: "Fechar",
+      meDone: "Recebemos o seu pedido em {date}. O seu acesso está fechado.",
+      bannerDelete: "Esta empresa será excluída em {date}.",
+      bannerEnded: "A sua assinatura terminou em {date}. Você pode ver e baixar os seus registros.",
+      bannerPictures: "As fotos serão excluídas em {date}.", bannerRecords: "Os registros serão excluídos em {date}.",
+      support: "Falar com o suporte", delMine: "Excluir minha conta",
+      notAvail: "Isto ainda não está disponível.", failed: "Não foi possível salvar. Tente novamente.",
+      noPdf: "Sem PDF salvo", preparing: "Preparando o seu download. {done} de {total} arquivos.", part: "Parte {n} de {total}",
+      ready: "Download pronto.", notIncluded: "Estes arquivos não puderam ser incluídos:", prepFailed: "Não foi possível preparar o download. Tente novamente.",
+      webOnly: "Para baixar os seus registros, entre em apex.resonateai.online pelo navegador.",
+      cancelInApp: "Cancelar assinatura", cancelSure: "Guardamos os seus registros por 1 ano e as suas fotos por 90 dias depois do fim do mês pago. Você pode entrar para ver, baixar ou reativar.",
+      scheduled: "Sua assinatura termina em {date}. Você mantém o acesso até lá."
+    }
+  };
+  function clT(lang) { return CL[lang === "en" ? "en" : "pt"]; }
+  function overlayBox(id) {
+    addStyle();
+    removeById(id);
+    var overlay = el("div", "apx-overlay");
+    overlay.id = id;
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    var box = el("div", "apx-box");
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    return box;
+  }
+  function errLine(box, text) {
+    var e = el("p", "apx-error", text || "");
+    e.hidden = true;
+    e.setAttribute("role", "alert");
+    box.appendChild(e);
+    return e;
+  }
+  function readErr(res, j, t) {
+    if (res.status === 409 && j && j.code === "not_available") { return t.notAvail; }
+    if (j && (j.error_en || j.error_pt)) { return (t === CL.en ? j.error_en : j.error_pt) || j.error || t.failed; }
+    return t.failed;
+  }
+
+  // The closure state of this session, read once per page (owner and partner only).
+  var closureState = null;
+  function closureLoad(o) {
+    return o.api("/api/me/closure").then(function (res) {
+      if (!res.ok) { return null; }
+      return res.json().then(function (j) { closureState = j || null; return closureState; });
+    }).catch(function () { return null; });
+  }
+
+  // ---- the banner, at the top of the page, for as long as a closure is open ----
+  function bannerDraw(o) {
+    removeById("apxClosureBanner");
+    var s = closureState;
+    if (!s || s.show !== true || !s.closure) { return; }
+    var t = clT(o.lang), c = s.closure;
+    addStyle();
+    var bar = el("div", "apx-billing");
+    bar.id = "apxClosureBanner";
+    bar.setAttribute("role", "status");
+    if (c.kind === "delete") {
+      bar.appendChild(el("p", "apx-title", t.bannerDelete.replace("{date}", usDate(c.all_date))));
+    } else {
+      bar.appendChild(el("p", "apx-title", t.bannerEnded.replace("{date}", usDate(c.paid_end))));
+      if (c.pictures_date) { bar.appendChild(el("p", "apx-p", t.bannerPictures.replace("{date}", usDate(c.pictures_date)))); }
+      bar.appendChild(el("p", "apx-p", t.bannerRecords.replace("{date}", usDate(c.records_date))));
+    }
+    if (s.role === "owner") {
+      bar.appendChild(button(t.download, "apx-plain", function () { downloadRecords(o); }));
+      if (c.kind === "delete") {
+        var keepB = button(t.keep, "apx-main", function () {
+          if (keepB.disabled) { return; }
+          keepB.disabled = true;
+          o.api("/api/me/keep-business", { method: "POST", body: {} }).then(function (res) {
+            if (!res.ok) { keepB.disabled = false; return; }
+            closureLoad(o).then(function () { bannerDraw(o); });
+          }).catch(function () { keepB.disabled = false; });
+        });
+        bar.appendChild(keepB);
+      } else {
+        bar.appendChild(button(t.support, "apx-plain", function () { whatsapp(PHONES.technical, "[Apex]"); }));
+        bar.appendChild(button(t.delMine, "apx-link", function () { deleteFlow(o); }));
+      }
+    }
+    var host = document.getElementById("appMain") || document.body;
+    host.insertBefore(bar, host.firstChild);
+    // The proof: the owner's own session drew it. One POST per stage shown.
+    if (s.role === "owner") {
+      (c.stages || []).forEach(function (st) {
+        o.api("/api/me/closure/shown", { method: "POST", body: { closure_id: c.id, stage: st.stage, erase_date: st.date } }).catch(function () {});
+      });
+    }
+  }
+  function closureStart(o) {
+    if (!o || o.preview) { return Promise.resolve(null); }
+    return closureLoad(o).then(function (s) { bannerDraw(o); return s; });
+  }
+
+  // ---- the owner's delete (armed) and a non owner's own sign in ----
+  // Returns false when the screen is not armed (the caller keeps the run B dialog).
+  function deleteFlow(o) {
+    var s = closureState;
+    if (!s || s.armed !== true) { return false; }
+    if (s.role === "owner") { ownerStep(o, s); return true; }
+    if (s.role === "partner" || s.role === "other") { meFlow(o); return true; }
+    return false;
+  }
+  function ownerStep(o, s) {
+    var t = clT(o.lang);
+    if (s.sub_source === "apple" && !(s.closure && s.closure.kind === "delete")) {
+      var box1 = overlayBox("apxDeletion");
+      box1.appendChild(el("div", "apx-title", t.delTitle));
+      box1.appendChild(el("p", "apx-p", t.step1));
+      box1.appendChild(button(t.cancelSub, "apx-plain", function () { openApple(); }));
+      box1.appendChild(button(t.cont, "apx-main", function () { ownerStep2(o, s); }));
+      box1.appendChild(button(t.keep, "apx-link", function () { removeById("apxDeletion"); }));
+      return;
+    }
+    // Source web: there is no in page cancel yet on this screen (step 1 is hidden, see the report). Source none: straight to step 2.
+    ownerStep2(o, s);
+  }
+  function openApple() {
+    var plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApexStore;
+    if (plugin && plugin.manageSubscriptions) { plugin.manageSubscriptions().catch(function () {}); return; }
+    window.open("https://apps.apple.com/account/subscriptions/", "_blank");
+  }
+  function ownerStep2(o, s) {
+    var t = clT(o.lang);
+    var box = overlayBox("apxDeletion");
+    var date = s.delete_date;
+    var paid = s.paid_end;
+    var biz = s.business_name || "";
+    box.appendChild(el("div", "apx-title", t.delTitle));
+    box.appendChild(el("p", "apx-p", t.p1.replace("{business}", biz)));
+    var p2 = [t.p2a.replace("{date}", usDate(date))];
+    if (paid) {
+      var paidShown = paid <= date;
+      if (s.sub_source === "apple") { p2.push(t.apple); } else { p2.push(t.notCharged); }
+      p2.push(t.useUntil.replace("{paid}", usDate(paidShown ? paid : date)));
+      if (paidShown) { p2.push(t.after); }
+      if (s.sub_source !== "apple") { p2.push(t.refunds); }
+    }
+    box.appendChild(el("p", "apx-p", p2.join(" ")));
+    if (s.sub_source === "apple") { box.appendChild(button(t.openApple, "apx-plain", openApple)); }
+    box.appendChild(el("p", "apx-muted", t.p3));
+    var cf = s.confirm || {};
+    var needPw = !cf.fresh && cf.has_password;
+    var how = el("p", "apx-p", cf.fresh ? t.passkey : (needPw ? t.password : t.google));
+    box.appendChild(how);
+    var pw = null;
+    if (needPw) {
+      pw = el("input", "", "");
+      pw.type = "password";
+      pw.setAttribute("autocomplete", "current-password");
+      pw.style.cssText = "width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;";
+      box.appendChild(pw);
+    }
+    box.appendChild(el("p", "apx-muted", t.warnings));
+    var err = errLine(box);
+    box.appendChild(button(t.download, "apx-plain", function () { downloadRecords(o); }));
+    var go = button(t.deleteOn.replace("{date}", usDate(date)), "apx-main", function () {
+      if (go.disabled) { return; }
+      go.disabled = true;
+      err.hidden = true;
+      var body = {};
+      if (pw && pw.value) { body.password = pw.value; }
+      o.api("/api/me/delete-business", { method: "POST", body: body }).then(function (res) {
+        return res.json().then(function (j) {
+          if (!res.ok) { err.textContent = readErr(res, j, t); err.hidden = false; go.disabled = false; return; }
+          box.textContent = "";
+          box.appendChild(el("div", "apx-title", t.delTitle));
+          box.appendChild(el("p", "apx-p", t.received.replace("{received}", usDate(j.received_date)).replace("{due}", usDate(j.deletion_date))));
+          box.appendChild(button(t.close, "apx-plain", function () { removeById("apxDeletion"); closureLoad(o).then(function () { bannerDraw(o); }); }));
+        });
+      }).catch(function () { err.textContent = t.failed; err.hidden = false; go.disabled = false; });
+    });
+    box.appendChild(go);
+    box.appendChild(button(t.keep, "apx-link", function () { removeById("apxDeletion"); }));
+  }
+  // A person who is not the owner (phase 17). o.otherText is the run B sentence.
+  function meFlow(o) {
+    var t = clT(o.lang);
+    var box = overlayBox("apxDeletion");
+    box.appendChild(el("div", "apx-title", t.meTitle));
+    box.appendChild(el("p", "apx-p", TEXT[o.lang === "en" ? "en" : "pt"].other));
+    var cf = (closureState && closureState.confirm) || {};
+    var needPw = !cf.fresh && cf.has_password;
+    box.appendChild(el("p", "apx-p", cf.fresh ? t.passkey : (needPw ? t.password : t.google)));
+    var pw = null;
+    if (needPw) {
+      pw = el("input", "", "");
+      pw.type = "password";
+      pw.setAttribute("autocomplete", "current-password");
+      pw.style.cssText = "width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;";
+      box.appendChild(pw);
+    }
+    var err = errLine(box);
+    var go = button(t.meBtn, "apx-main", function () {
+      if (go.disabled) { return; }
+      go.disabled = true;
+      err.hidden = true;
+      var body = {};
+      if (pw && pw.value) { body.password = pw.value; }
+      o.api("/api/me/delete", { method: "POST", body: body }).then(function (res) {
+        return res.json().then(function (j) {
+          if (!res.ok) { err.textContent = readErr(res, j, t); err.hidden = false; go.disabled = false; return; }
+          box.textContent = "";
+          box.appendChild(el("div", "apx-title", t.meTitle));
+          box.appendChild(el("p", "apx-p", t.meDone.replace("{date}", usDate(j.received_date))));
+          box.appendChild(button(t.close, "apx-plain", function () { removeById("apxDeletion"); if (o.onSignOut) { o.onSignOut(); } }));
+        });
+      }).catch(function () { err.textContent = t.failed; err.hidden = false; go.disabled = false; });
+    });
+    box.appendChild(go);
+    box.appendChild(button(t.cancel, "apx-plain", function () { removeById("apxDeletion"); }));
+  }
+
+  // ---- the records download: one store only .zip built in the page ----
+  var CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) { c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; } CRC_TABLE[n] = c >>> 0; }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) { crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8); }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  // entries: [{ name, bytes: Uint8Array }] -> Blob (zip, method 0 = stored, no compression).
+  function zipStore(entries) {
+    var parts = [], central = [], offset = 0;
+    var enc = new TextEncoder();
+    function u16(v) { return [v & 0xFF, (v >>> 8) & 0xFF]; }
+    function u32(v) { return [v & 0xFF, (v >>> 8) & 0xFF, (v >>> 16) & 0xFF, (v >>> 24) & 0xFF]; }
+    entries.forEach(function (e) {
+      var name = enc.encode(e.name);
+      var crc = crc32(e.bytes);
+      var head = [].concat(u32(0x04034b50), u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(e.bytes.length), u32(e.bytes.length), u16(name.length), u16(0));
+      parts.push(new Uint8Array(head), name, e.bytes);
+      central.push([].concat(u32(0x02014b50), u16(20), u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(e.bytes.length), u32(e.bytes.length),
+        u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset)), name);
+      offset += head.length + name.length + e.bytes.length;
+    });
+    var cdSize = 0, cdParts = [];
+    for (var i = 0; i < central.length; i += 2) { var h = new Uint8Array(central[i]); cdParts.push(h, central[i + 1]); cdSize += h.length + central[i + 1].length; }
+    var end = new Uint8Array([].concat(u32(0x06054b50), u16(0), u16(0), u16(entries.length), u16(entries.length), u32(cdSize), u32(offset), u16(0)));
+    return new Blob(parts.concat(cdParts, [end]), { type: "application/zip" });
+  }
+  var ZIP_PART_BYTES = 200 * 1024 * 1024;
+  function downloadRecords(o) {
+    var t = clT(o.lang);
+    var box = overlayBox("apxDownload");
+    box.appendChild(el("div", "apx-title", t.download));
+    if (o.native) {
+      box.appendChild(el("p", "apx-p", t.webOnly));
+      box.appendChild(button(t.close, "apx-plain", function () { removeById("apxDownload"); }));
+      return;
+    }
+    var status = el("p", "apx-p", t.preparing.replace("{done}", "0").replace("{total}", "0"));
+    status.setAttribute("role", "status");
+    box.appendChild(status);
+    var closeB = button(t.close, "apx-plain", function () { removeById("apxDownload"); });
+    box.appendChild(closeB);
+    function fail() { status.textContent = t.prepFailed; }
+    // Every page of files first (a large business has many), then every table page and file.
+    function manifestAll() {
+      return o.api("/api/me/export/manifest").then(function (res) {
+        if (!res.ok) { throw new Error("manifest"); }
+        return res.json();
+      }).then(function (m) {
+        var files = (m.files || []).map(function (f) { return { entry: f.entry, name: f.name, page: m.files_page || "" }; });
+        function more(next) {
+          if (!next) { m.allFiles = files; return m; }
+          return o.api("/api/me/export/manifest?files_cursor=" + encodeURIComponent(next)).then(function (r) {
+            if (!r.ok) { throw new Error("files page"); }
+            return r.json();
+          }).then(function (p) {
+            (p.files || []).forEach(function (f) { files.push({ entry: f.entry, name: f.name, page: p.files_page || next }); });
+            return more(p.files_next);
+          });
+        }
+        return more(m.files_next);
+      });
+    }
+    manifestAll().then(function (m) {
+      var jobs = [], seen = {};
+      (m.tables || []).forEach(function (tb) { for (var p = 0; p < tb.pages; p++) { jobs.push({ kind: "table", name: tb.name, page: p }); } });
+      m.allFiles.forEach(function (f) { if (seen[f.entry]) { return; } seen[f.entry] = true; jobs.push({ kind: "file", entry: f.entry, name: f.name, page: f.page }); });
+      var total = jobs.filter(function (j) { return j.kind === "file"; }).length, done = 0, failed = [], entries = [], size = 0, blobs = [];
+      // A table that could not be counted is reported as not included; the download is then never called ready.
+      (m.tables_failed || []).forEach(function (n) { failed.push(n); });
+      if (m.tables_complete === false && !(m.tables_failed || []).length) { failed.push("records"); }
+      function flush() {
+        if (!entries.length) { return; }
+        blobs.push(zipStore(entries));
+        entries = []; size = 0;
+      }
+      function next(i) {
+        if (i >= jobs.length) {
+          if (m.no_pdf && m.no_pdf.length) {
+            entries.push({ name: "no-stored-pdf.csv", bytes: new TextEncoder().encode("kind,number," + t.noPdf + "\r\n" + m.no_pdf.map(function (x) { return x.kind + "," + String(x.number || "").replace(/[,\r\n]/g, " ") + ",1"; }).join("\r\n")) });
+          }
+          flush();
+          blobs.forEach(function (b, n) {
+            var a = document.createElement("a");
+            a.href = URL.createObjectURL(b);
+            a.download = "apex-records" + (blobs.length > 1 ? "-" + (n + 1) + "-of-" + blobs.length : "") + ".zip";
+            document.body.appendChild(a); a.click(); a.parentNode.removeChild(a);
+          });
+          if (failed.length) {
+            // Never "Download ready" when something is missing.
+            status.textContent = t.prepFailed;
+            box.insertBefore(el("p", "apx-error", t.notIncluded), closeB);
+            failed.forEach(function (f) { box.insertBefore(el("p", "apx-muted", f), closeB); });
+            return;
+          }
+          status.textContent = t.ready + (blobs.length > 1 ? " " + t.part.replace("{n}", String(blobs.length)).replace("{total}", String(blobs.length)) : "");
+          return;
+        }
+        var j = jobs[i];
+        var path = j.kind === "table" ? "/api/me/export/table?name=" + encodeURIComponent(j.name) + "&page=" + j.page
+          : "/api/me/export/file?entry=" + encodeURIComponent(j.entry) + (j.page ? "&page=" + encodeURIComponent(j.page) : "");
+        o.api(path).then(function (r) {
+          if (!r.ok) { throw new Error("x"); }
+          return r.arrayBuffer();
+        }).then(function (buf) {
+          var bytes = new Uint8Array(buf);
+          if (size + bytes.length > ZIP_PART_BYTES) { flush(); }
+          entries.push({ name: j.kind === "table" ? "records/" + j.name + (j.page ? "-" + (j.page + 1) : "") + ".csv" : "files/" + j.name, bytes: bytes });
+          size += bytes.length;
+        }).catch(function () { failed.push(j.name); }).then(function () {
+          if (j.kind === "file") { done++; status.textContent = t.preparing.replace("{done}", String(done)).replace("{total}", String(total)); }
+          next(i + 1);
+        });
+      }
+      next(0);
+    }).catch(fail);
+  }
+
+  // ---- the iPhone app: a card subscriber cancels inside the app (no link out) ----
+  function nativeCancelCard(box, o) {
+    if (!box || !o || !o.native) { return Promise.resolve(false); }
+    return o.api("/api/billing/status").then(function (res) {
+      if (!res.ok) { return false; }
+      return res.json().then(function (d) {
+        if (!d || d.has_billing !== true || d.source !== "stripe" || d.can_manage !== true) { return false; }
+        var t = clT(o.lang), b = BILL[o.lang === "en" ? "en" : "pt"];
+        addStyle();
+        box.textContent = "";
+        box.appendChild(el("div", "apx-title", b.title));
+        box.appendChild(el("p", "apx-p", b.status + ": " + (BILL_STATUS[o.lang === "en" ? "en" : "pt"][d.status] || "")));
+        if (d.cancel_at) { box.appendChild(el("p", "apx-p", t.scheduled.replace("{date}", usDateFromIso(d.cancel_at)))); box.hidden = false; return true; }
+        box.appendChild(button(t.cancelInApp, "apx-link", function () {
+          var w = overlayBox("apxCancelSub");
+          w.appendChild(el("div", "apx-title", t.cancelInApp));
+          w.appendChild(el("p", "apx-p", t.cancelSure));
+          var err = errLine(w);
+          var yes = button(t.cancelSub, "apx-main", function () {
+            if (yes.disabled) { return; }
+            yes.disabled = true;
+            o.api("/api/billing/cancel-in-app", { method: "POST", body: {} }).then(function (r) {
+              return r.json().then(function (j) {
+                if (!r.ok) { err.textContent = readErr(r, j, t); err.hidden = false; yes.disabled = false; return; }
+                w.textContent = "";
+                w.appendChild(el("p", "apx-p", t.scheduled.replace("{date}", usDateFromIso(j.cancel_at))));
+                w.appendChild(button(t.close, "apx-plain", function () { removeById("apxCancelSub"); nativeCancelCard(box, o); }));
+              });
+            }).catch(function () { err.textContent = t.failed; err.hidden = false; yes.disabled = false; });
+          });
+          w.appendChild(yes);
+          w.appendChild(button(t.keep, "apx-plain", function () { removeById("apxCancelSub"); }));
+        }));
+        box.hidden = false;
+        return true;
+      });
+    }).catch(function () { return false; });
+  }
+
+  window.apexClosureStart = closureStart;
+  window.apexDeleteFlow = deleteFlow;
+  window.apexMeDeleteFlow = meFlow;
+  window.apexDownloadRecords = downloadRecords;
+  window.apexNativeCancelCard = nativeCancelCard;
+  window.apexClosureState = function () { return closureState; };
+
   window.APEX_SUPPORT_PHONES = PHONES;
   window.apexAccountOffShow = accountOffShow;
 })();

@@ -247,7 +247,7 @@
     fraud_warning: ["Fraud warning", "Alerta de fraude"], sync_mismatch: ["Sync mismatch", "Divergência de sincronização"],
     portal_failed: ["Payment page failed", "Página de pagamento falhou"], deletion_scheduled: ["Deletion: charges stopped", "Exclusão: cobranças paradas"],
     deletion_stop_failed: ["Deletion: could not stop charges", "Exclusão: não foi possível parar as cobranças"],
-    deletion_open_invoice: ["Deletion: open invoice", "Exclusão: fatura em aberto"],
+    deletion_open_invoice: ["Deletion: overdue subscription canceled, no more charges", "Exclusão: assinatura em atraso cancelada, sem novas cobranças"],
     amount_unreadable: ["Monthly amount not read", "Valor mensal não lido"],
     apple_sandbox: ["Apple test purchase", "Compra de teste da Apple"],
     consulting_moved: ["Consulting moved to Business System", "Consultoria mudou para o Sistema para empresas"],
@@ -471,4 +471,106 @@
     if (needs && needs.cfg && !needs.cfg.card.hidden) { drawNeeds(needs.items); }
     if (panel && panel.data) { drawPanel(); }
   };
+})();
+
+// Runs C and D, phase 23: the developer's Deletions card for one business (the alerts
+// link here). The server answers only a developer session; for anyone else it stays hidden.
+// Opening it approves nothing: the one button sends the approval.
+// apexDeletionsPanelMount({ card, body, clientId, api(path, opts), isEn() })
+(function () {
+  var T = {
+    en: {
+      kindCancel: "Cancelled", kindDelete: "Delete requested", due: "Due", delivered: "Warning delivered", sent: "Warning sent", notDelivered: "Warning not delivered",
+      waiting: "Waiting for your approval", cannot: "This cannot be undone.", approve: "Approve this deletion", noProof: "Nothing proves the owner saw this warning.",
+      last: "Last sign in: {date}.", never: "The owner has not signed in since the request.", devices: "Devices registered for notifications: {number}.",
+      push: "Notification {date}: {result}.", setHold: "Set legal hold", removeHold: "Remove legal hold", recordCancel: "Record a cancellation", paidEnd: "Paid end date",
+      recordRestart: "Record a restart", failed: "Could not save. Try again.", none: "No deletion is open for this business.",
+      stages: { all: "Everything", pictures: "Pictures", records: "Records" }, w30: "30 day warning", w7: "7 day warning"
+    },
+    pt: {
+      kindCancel: "Cancelada", kindDelete: "Exclus\u00e3o pedida", due: "Vence em", delivered: "Aviso entregue", sent: "Aviso enviado", notDelivered: "Aviso n\u00e3o entregue",
+      waiting: "Aguardando a sua aprova\u00e7\u00e3o", cannot: "Isso n\u00e3o pode ser desfeito.", approve: "Aprovar esta exclus\u00e3o", noProof: "Nada prova que o dono viu este aviso.",
+      last: "\u00daltimo acesso: {date}.", never: "O dono n\u00e3o entrou desde o pedido.", devices: "Aparelhos registrados para notifica\u00e7\u00f5es: {number}.",
+      push: "Notifica\u00e7\u00e3o {date}: {result}.", setHold: "Ativar reten\u00e7\u00e3o legal", removeHold: "Remover reten\u00e7\u00e3o legal", recordCancel: "Registrar um cancelamento", paidEnd: "Fim do per\u00edodo pago",
+      recordRestart: "Registrar uma reativa\u00e7\u00e3o", failed: "N\u00e3o foi poss\u00edvel salvar. Tente novamente.", none: "Nenhuma exclus\u00e3o aberta para esta empresa.",
+      stages: { all: "Tudo", pictures: "Fotos", records: "Registros" }, w30: "Aviso de 30 dias", w7: "Aviso de 7 dias"
+    }
+  };
+  function el(tag, text, css) { var n = document.createElement(tag); if (text !== undefined && text !== null) { n.textContent = text; } if (css) { n.style.cssText = css; } return n; }
+  function us(ymd) { var p = String(ymd || "").slice(0, 10).split("-"); return p.length === 3 ? p[1] + "/" + p[2] + "/" + p[0] : ""; }
+  function usTime(iso) {
+    var d = new Date(String(iso || "").replace(" ", "T") + (/Z$|[+-]\d\d:\d\d$/.test(String(iso || "")) ? "" : "Z"));
+    if (isNaN(d.getTime())) { return ""; }
+    return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+  }
+  var state = null;
+  function btn(label, primary, fn) {
+    var b = el("button", label, "display:block;width:100%;min-height:44px;margin-top:8px;border-radius:10px;font-weight:700;cursor:pointer;" +
+      (primary ? "background:#C9A43A;border:1px solid #C9A43A;color:#1a1a1d;" : "background:#fff;border:1px solid #e8e2d9;color:#1a1a1d;"));
+    b.type = "button"; b.addEventListener("click", fn); return b;
+  }
+  function link(label, fn) { var a = el("button", label, "background:none;border:none;color:#6b6660;text-decoration:underline;cursor:pointer;padding:6px 0;margin-right:14px;"); a.type = "button"; a.addEventListener("click", fn); return a; }
+  function post(path, body, note, t) {
+    return state.cfg.api(path, { method: "POST", body: body }).then(function (res) {
+      if (!res.ok) { note.textContent = t.failed; note.hidden = false; return; }
+      load();
+    }).catch(function () { note.textContent = t.failed; note.hidden = false; });
+  }
+  function draw() {
+    var cfg = state.cfg, t = T[cfg.isEn() ? "en" : "pt"];
+    var body = cfg.body;
+    body.textContent = "";
+    var wrap = el("div", null, "padding:14px 20px;");
+    var note = el("p", "", "color:#b44040;font-weight:600;"); note.hidden = true;
+    var items = (state.data.items || []).filter(function (x) { return x.client_id === cfg.clientId; });
+    if (!items.length) { wrap.appendChild(el("p", t.none, "color:#6b6660;")); }
+    items.forEach(function (it) {
+      wrap.appendChild(el("p", it.business + ": " + (it.kind === "delete" ? t.kindDelete : t.kindCancel), "font-weight:700;margin:0 0 8px;"));
+      it.stages.forEach(function (st) {
+        wrap.appendChild(el("p", t.due + " " + us(st.date) + " (" + (t.stages[st.stage] || "") + ")", "margin:0 0 4px;"));
+        var unproved = false;
+        st.warnings.forEach(function (w) {
+          var label = w.shown_day ? t.delivered : (w.pushes.length ? t.sent : t.notDelivered);
+          if (!w.shown_day) { unproved = true; }
+          wrap.appendChild(el("p", (w.kind === "7" ? t.w7 : t.w30) + " " + us(w.due) + ": " + label, "margin:0 0 2px;color:#6b6660;"));
+        });
+        var words = (st.block_words || []).map(function (bw) { return cfg.isEn() ? bw.en : bw.pt; }).filter(Boolean);
+        if (words.length) { wrap.appendChild(el("p", words.join(" "), "margin:4px 0;color:#b44040;")); }
+        if (st.blocks.indexOf("waiting_approval") !== -1 && !st.approved) {
+          wrap.appendChild(el("p", t.waiting, "margin:8px 0 4px;font-weight:700;"));
+          if (unproved) {
+            wrap.appendChild(el("p", t.noProof, "margin:0 0 4px;"));
+            wrap.appendChild(el("p", it.owner.last_sign_in ? t.last.replace("{date}", usTime(it.owner.last_sign_in)) : t.never, "margin:0 0 2px;"));
+            wrap.appendChild(el("p", t.devices.replace("{number}", String(it.owner.devices)), "margin:0 0 2px;"));
+            st.warnings.forEach(function (w) { w.pushes.forEach(function (p) { wrap.appendChild(el("p", t.push.replace("{date}", us(p.day)).replace("{result}", p.result || ""), "margin:0 0 2px;color:#6b6660;")); }); });
+          }
+          wrap.appendChild(el("p", t.cannot, "margin:8px 0 0;font-weight:700;"));
+          wrap.appendChild(btn(t.approve, true, function () { post("/api/admin/deletions/approve", { closure_id: it.closure_id, stage: st.stage, erase_date: st.date }, note, t); }));
+        }
+      });
+      wrap.appendChild(link(it.legal_hold ? t.removeHold : t.setHold, function () { post("/api/admin/deletions/hold", { client_id: it.client_id, on: !it.legal_hold }, note, t); }));
+    });
+    // Until subscriptions call these by themselves, for testing.
+    var row = el("div", null, "margin-top:12px;");
+    var lab = el("label", t.paidEnd + " ", "display:block;color:#6b6660;");
+    var input = el("input"); input.type = "date"; lab.appendChild(input);
+    row.appendChild(lab);
+    row.appendChild(link(t.recordCancel, function () { if (input.value) { post("/api/admin/deletions/cancel", { client_id: cfg.clientId, paid_end: input.value }, note, t); } }));
+    row.appendChild(link(t.recordRestart, function () { post("/api/admin/deletions/restart", { client_id: cfg.clientId }, note, t); }));
+    wrap.appendChild(row);
+    wrap.appendChild(note);
+    body.appendChild(wrap);
+  }
+  function load() {
+    return state.cfg.api("/api/admin/deletions").then(function (res) {
+      if (!res.ok) { state.cfg.card.hidden = true; return; }
+      return res.json().then(function (d) {
+        // With the deletion switches off the card never shows.
+        if (!d || d.available !== true || d.enabled !== true) { state.cfg.card.hidden = true; return; }
+        state.data = d; state.cfg.card.hidden = false; draw();
+      });
+    }).catch(function () { state.cfg.card.hidden = true; });
+  }
+  window.apexDeletionsPanelMount = function (cfg) { state = { cfg: cfg, data: null }; return load(); };
+  window.apexDeletionsPanelRedraw = function () { if (state && state.data) { draw(); } };
 })();

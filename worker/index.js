@@ -75491,7 +75491,7 @@ async function handleGoogleDriveOAuthCallback(request, env) {
 
         if (errParam) {
             return new Response(
-                "<h2>Google Drive connection failed</h2><p>" + errParam +
+                "<h2>Google Drive connection failed</h2><p>" + docLinkEsc(errParam) +
                 "</p><p>If this says the scope is not allowed, the OAuth app needs " +
                 "drive.metadata.readonly added to its consent screen.</p>",
                 { status: 400, headers: { "Content-Type": "text/html" } }
@@ -75521,7 +75521,7 @@ async function handleGoogleDriveOAuthCallback(request, env) {
         if (!tokenRes.ok || !tokenData.refresh_token) {
             return new Response(
                 "<h2>Google Drive connection failed</h2><p>" +
-                (tokenData.error_description || tokenData.error || "no refresh_token returned") + "</p>",
+                docLinkEsc(tokenData.error_description || tokenData.error || "no refresh_token returned") + "</p>",
                 { status: 400, headers: { "Content-Type": "text/html" } }
             );
         }

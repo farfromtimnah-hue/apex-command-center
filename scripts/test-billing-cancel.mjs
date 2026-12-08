@@ -207,7 +207,9 @@ async function del(w, who, scope, extra) { return GO(w, "POST", "/api/me/deletio
 {
   const w = await world({ status: "past_due", pastDue: new Date().toISOString() });
   const r = await del(w, "owner1", "business");
-  check("deletion: with an open unpaid invoice nothing is changed at Stripe and staff are alerted (deletion_open_invoice)", r.status === 200 && w.subPosts().length === 0 && w.alerts().some((a) => a.kind === "deletion_open_invoice"), r.text);
+  const dels = w.calls.stripe.filter((c) => c.path === "/v1/subscriptions/sub_1" && c.method === "DELETE");
+  check("deletion: with an open unpaid invoice the subscription is canceled now, so no further charge is tried, and staff are told (deletion_open_invoice)",
+    r.status === 200 && w.subPosts().length === 0 && dels.length === 1 && w.alerts().some((a) => a.kind === "deletion_open_invoice"), r.text);
 }
 {
   const w = await world({ source: "apple" });

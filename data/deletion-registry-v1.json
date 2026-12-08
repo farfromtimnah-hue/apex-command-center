@@ -1,0 +1,2428 @@
+{
+ "version": 1,
+ "note": "Every table of worker/schema.sql and migrations/*.sql. action: delete (where uses ?1 = business id; order: lower first), keep (reason), none (not about a business), shared (rule), special. A table with a client_id is never 'none'. Files: column keys and exact prefix patterns; picture true, false or 'image' (by content type or extension).",
+ "tables": {
+  "accounts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_audit": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_invites": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_passkeys": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_people": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_proof": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_sessions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_club_conf_used": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_club_event_dismissed": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_club_event_txns": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_club_events": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_club_pay_links": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_club_registrations": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_club_stripe_applied": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_partners": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_pay_link_locks": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_receipt_counter": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "apex_referral_hits": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "app_update_reminders": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "bank_transactions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "bill_emails": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "bill_reminders_sent": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "billing_events": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "billing_plans": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "billing_settings": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "bs_cost_entries": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "bs_promo_entries": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "bs_promo_items": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "bs_promos": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "business_settings": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "categories": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "categorization_rules": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "category_budgets": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "client_terms_claude_calls": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_admin_settings": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_attorney_questions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_clause_areas": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_clause_options": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_clause_reviews": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_exclusion_checklists": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_library_versions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_locked_blocks": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_placeholders": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "contract_review_submissions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "finance_category_labels": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "fireflies_dismissed_transcripts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "fixed_bill_payments": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "fixed_bill_statements": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "fixed_bills": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "gm_meta_deletions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "help_coming_soon": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "help_gaps": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "hidden_finance_categories": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "interview_sittings": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "invoice_counter": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "login_maintenance": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "message_templates": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "oauth_state": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "oauth_tokens": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "packages": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "passkey_login_attempts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "passkey_sms_alerts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "passkey_whatsapp_alerts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "plaid_items": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "push_sent_log": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "resource_categories": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "resources": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "scheduling_settings": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "send_counter_alerts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "send_counters": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "stripe_payouts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "stripe_sync_runs": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "subscriptions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "support_ticket_daily_counts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "task_voice_dumps": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "vendor_ignored_transactions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "vendor_match_reviews": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "vendor_payment_allocations": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "vendor_payment_batches": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "vendor_question_claude_calls": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "vendor_questions": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "vendors": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "zoom_events": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "deletion_write_days": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_events": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "apex_contract_events": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "apex_contract_vendor_lines": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "apex_contracts": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "apex_invoice_pay_links": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "apex_stripe_applied": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "billing_accounts": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "billing_alerts": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "billing_apple": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "billing_cancel_intents": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "billing_signups": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "billing_stripe": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "client_package_terms": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "client_payer_aliases": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "client_vendor_terms": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "consulting_moves": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "invoice_due_date_changes": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "invoice_line_items": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "invoice_payments": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "invoice_recurrence": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "invoices": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "stripe_charges": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "stripe_customer_clients": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "transactions": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "vendor_payables": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "vendor_services": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "client_access_history": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "client_access_off": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "support_tickets": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "business_closures": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "closure_notices": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "closure_approvals": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "deletion_jobs": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "deleted_doc_tokens": {
+   "action": "keep",
+   "reason": "deletion request proof and the closed state of the business"
+  },
+  "terms_acceptances": {
+   "action": "keep",
+   "reason": "terms acceptance proof"
+  },
+  "gm_stripe_acceptances": {
+   "action": "keep",
+   "reason": "terms acceptance proof"
+  },
+  "reminder_text_optouts": {
+   "action": "keep",
+   "reason": "text message consent and opt out records"
+  },
+  "reminder_text_sends": {
+   "action": "keep",
+   "reason": "text message consent and opt out records (proof of what was sent)"
+  },
+  "business_legal_holds": {
+   "action": "keep",
+   "reason": "legal hold"
+  },
+  "deletion_pending_calls": {
+   "action": "keep",
+   "reason": "other: outside removals still pending keep their sealed token until confirmed"
+  },
+  "sessions": {
+   "action": "shared",
+   "rule": "consulting meetings can name several businesses: never deleted whole; a business with any session has consulting history and is refused"
+  },
+  "session_events": {
+   "action": "shared",
+   "rule": "child of sessions (shared rule)"
+  },
+  "session_summaries": {
+   "action": "shared",
+   "rule": "child of sessions (shared rule)"
+  },
+  "documents": {
+   "action": "shared",
+   "rule": "child of sessions (shared rule)"
+  },
+  "reminder_text_queue": {
+   "action": "delete",
+   "order": 20,
+   "where": "recipient = 'client:' || ?1 OR recipient IN (SELECT 'lead:' || id FROM gm_leads WHERE client_id = ?1) OR meeting_ref IN (SELECT 'ge:' || id FROM gm_events WHERE client_id = ?1)",
+   "rule": "shared: only this business's rows"
+  },
+  "gm_estimate_items": {
+   "action": "delete",
+   "where": "estimate_id IN (SELECT id FROM gm_estimates WHERE client_id = ?1)",
+   "order": 10
+  },
+  "gm_estimate_options": {
+   "action": "delete",
+   "where": "estimate_id IN (SELECT id FROM gm_estimates WHERE client_id = ?1)",
+   "order": 11
+  },
+  "gm_invoice_items": {
+   "action": "delete",
+   "where": "invoice_id IN (SELECT id FROM gm_invoices WHERE client_id = ?1)",
+   "order": 10
+  },
+  "gm_esign_consents": {
+   "action": "delete",
+   "where": "doc_id IN (SELECT id FROM gm_estimates WHERE client_id = ?1 UNION ALL SELECT id FROM gm_contracts WHERE client_id = ?1 UNION ALL SELECT id FROM gm_invoices WHERE client_id = ?1 UNION ALL SELECT id FROM gm_job_acks WHERE client_id = ?1 UNION ALL SELECT id FROM gm_change_orders WHERE client_id = ?1)",
+   "order": 10
+  },
+  "task_attachments": {
+   "action": "delete",
+   "where": "task_id IN (SELECT id FROM tasks WHERE client_id = ?1)",
+   "order": 10,
+   "files": [
+    {
+     "col": "file_key",
+     "bucket": "TASK_FILES",
+     "picture": "image",
+     "type_col": "content_type"
+    }
+   ]
+  },
+  "task_notes": {
+   "action": "delete",
+   "where": "task_id IN (SELECT id FROM tasks WHERE client_id = ?1)",
+   "order": 10
+  },
+  "gm_referral_hits": {
+   "action": "delete",
+   "where": "slug IN (SELECT referral_slug FROM gm_partners WHERE client_id = ?1 AND referral_slug IS NOT NULL)",
+   "order": 10
+  },
+  "login_passkeys": {
+   "action": "delete",
+   "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1)",
+   "order": 80
+  },
+  "login_invites": {
+   "action": "delete",
+   "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1)",
+   "order": 80
+  },
+  "login_code_sends": {
+   "action": "delete",
+   "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1)",
+   "order": 80
+  },
+  "login_known_places": {
+   "action": "delete",
+   "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1)",
+   "order": 80
+  },
+  "login_session_meta": {
+   "action": "delete",
+   "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1) OR token_hash IN (SELECT token_hash FROM client_auth_tokens WHERE client_id = ?1)",
+   "order": 80
+  },
+  "client_login_attempts": {
+   "action": "delete",
+   "where": "username IN (SELECT username FROM client_logins WHERE client_id = ?1)",
+   "order": 80
+  },
+  "push_subscriptions": {
+   "action": "delete",
+   "where": "user_email IN (SELECT 'login:' || username FROM client_logins WHERE client_id = ?1 UNION ALL SELECT email FROM users WHERE client_id = ?1 AND role = 'client')",
+   "order": 85
+  },
+  "apns_device_tokens": {
+   "action": "delete",
+   "where": "user_email IN (SELECT 'login:' || username FROM client_logins WHERE client_id = ?1 UNION ALL SELECT email FROM users WHERE client_id = ?1 AND role = 'client')",
+   "order": 85
+  },
+  "client_auth_tokens": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 86
+  },
+  "login_people": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 90
+  },
+  "client_logins": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 92
+  },
+  "users": {
+   "action": "delete",
+   "where": "client_id = ?1 AND role = 'client'",
+   "order": 95
+  },
+  "clients": {
+   "action": "special",
+   "rule": "kept as a row with personal fields emptied (foreign keys point at it without cascade)"
+  },
+  "billing_tokens": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "billing_web_tickets": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "bs_lead_links": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_access_delete_tokens": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_assessments": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_blocked_ranges": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_daily_entries": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_daily_entry_edits": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_documents": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_field_config": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_growth_entries": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_login_off": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_missed_days": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_notes": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_phone_index": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_resources": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "client_terms": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "consulting_move_tokens": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "contract_client_settings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "doc_links": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_branches": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_connections": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_delivery_contacts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_delivery_locations": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_oauth_states": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_order_draft_lines": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_order_drafts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_orders": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_abc_webhooks": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_base_ouro": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_booking_requests": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_booking_settings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_change_orders": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_config": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_contract_custom_clauses": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_contract_drafts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_contract_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_contract_notices": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_contract_own_template_counters": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_contract_own_templates": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_contracts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_doc_counters": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_doc_settings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "hero_r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_doc_settings_history": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_document_pdfs": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_estimates": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_finance": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_homeowner_responses": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_invoice_credits": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_invoice_payments": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_invoices": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_job_acks": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "snapshot_r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_job_affidavits": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "notarized_r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_job_condition_photos": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "r2_key",
+     "picture": true
+    }
+   ]
+  },
+  "gm_job_lienors": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "conditional_release_r2_key",
+     "picture": false
+    },
+    {
+     "bucket": "ASSETS",
+     "col": "unconditional_release_r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_job_photos": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "r2_key",
+     "picture": true
+    }
+   ]
+  },
+  "gm_job_punch_items": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "photo_r2_key",
+     "picture": true
+    }
+   ]
+  },
+  "gm_job_subcontractors": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_job_suppliers": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_job_value_history": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_jobs": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 62
+  },
+  "gm_lead_contacts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_lead_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_lead_files": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "r2_key",
+     "picture": "image",
+     "type_col": "content_type"
+    }
+   ]
+  },
+  "gm_lead_other_log": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_leads": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 65
+  },
+  "gm_material_settings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_meta_connections": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_meta_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_meta_oauth_states": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_meta_pages": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_notes": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_partners": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 70
+  },
+  "gm_pricing": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_roadmap": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_seller_login_requests": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_seller_profiles": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "photo_r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_send_log": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_stripe_accounts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_stripe_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_stripe_terminal_locations": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_subcontractors": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "coi_r2_key",
+     "picture": false
+    },
+    {
+     "bucket": "ASSETS",
+     "col": "wc_r2_key",
+     "picture": false
+    }
+   ]
+  },
+  "gm_thumbtack_businesses": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_thumbtack_connections": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_thumbtack_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_thumbtack_oauth_states": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_wizard_state": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "lead_contact_log": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "leads_grid_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "login_activity": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "login_business_meta": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "login_device_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "login_legacy_cutover": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "login_loss_reviews": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "login_seat_policy": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "login_seat_usage": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "meeting_prep_notes": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "prep_agendas": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "prep_custom_answers": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "prep_custom_blocks": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "reminder_text_replies": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "scheduling_bookings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "scheduling_feedback": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "scheduling_requests": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "session_clients": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "staff_click_log": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "stories": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "tasks": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 60
+  },
+  "watched_files": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  }
+ },
+ "export": {
+  "gm_estimate_items": [
+   "id",
+   "estimate_id",
+   "option_id",
+   "category",
+   "pricing_id",
+   "item_name",
+   "description",
+   "line_type",
+   "qty",
+   "unit",
+   "rate_cents",
+   "amount_cents",
+   "preset_rate_cents",
+   "rate_override_reason",
+   "material_cost_cents",
+   "labor_cost_cents",
+   "other_cost_cents",
+   "is_addon",
+   "sort_order",
+   "calc_kind",
+   "calc_length",
+   "calc_width",
+   "calc_depth",
+   "calc_unit",
+   "abc_ship_to",
+   "abc_branch"
+  ],
+  "gm_estimate_options": [
+   "id",
+   "estimate_id",
+   "tier",
+   "label",
+   "sort_order",
+   "subtotal_cents",
+   "discount_cents",
+   "total_cents",
+   "discount_type",
+   "discount_value"
+  ],
+  "gm_invoice_items": [
+   "id",
+   "invoice_id",
+   "description",
+   "qty",
+   "unit",
+   "rate_cents",
+   "amount_cents",
+   "reason",
+   "sort_order",
+   "item_kind"
+  ],
+  "contract_client_settings": [
+   "client_id",
+   "trades_json",
+   "builds_pools",
+   "defaults_json",
+   "signers_json",
+   "owner_signer_name",
+   "owner_signer_phone",
+   "source",
+   "values_json",
+   "updated_by",
+   "updated_at"
+  ],
+  "gm_abc_branches": [
+   "id",
+   "client_id",
+   "ship_to_number",
+   "branch_number",
+   "ship_to_name",
+   "branch_name",
+   "address_text",
+   "is_default",
+   "created_by",
+   "created_at"
+  ],
+  "gm_abc_delivery_contacts": [
+   "id",
+   "client_id",
+   "name",
+   "phone",
+   "email",
+   "last_used_at",
+   "created_by",
+   "created_at"
+  ],
+  "gm_abc_delivery_locations": [
+   "id",
+   "client_id",
+   "name",
+   "line1",
+   "city",
+   "state",
+   "postal",
+   "last_used_at",
+   "archived",
+   "created_by",
+   "created_at",
+   "updated_at"
+  ],
+  "gm_abc_order_draft_lines": [
+   "id",
+   "draft_id",
+   "client_id",
+   "item_number",
+   "description",
+   "quantity",
+   "uom",
+   "extra_percent_used",
+   "extra_source",
+   "unit_price",
+   "source_line_id",
+   "removed",
+   "added_by_hand",
+   "sort_order",
+   "abc_description",
+   "abc_dimensional"
+  ],
+  "gm_abc_order_drafts": [
+   "id",
+   "client_id",
+   "contract_id",
+   "estimate_id",
+   "project_id",
+   "job_name",
+   "status",
+   "delivery_service",
+   "delivery_date",
+   "delivery_to",
+   "location_id",
+   "ship_name",
+   "ship_line1",
+   "ship_city",
+   "ship_state",
+   "ship_postal",
+   "contact_name",
+   "contact_email",
+   "contact_phone",
+   "order_ref",
+   "abc_confirmation",
+   "combined_into",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "ship_to_number",
+   "branch_number",
+   "delivery_contact_name",
+   "delivery_contact_phone",
+   "delivery_contact_email",
+   "delivery_instructions",
+   "delivery_date_tbd",
+   "source_kind",
+   "manual_key"
+  ],
+  "gm_abc_orders": [
+   "id",
+   "client_id",
+   "order_ref",
+   "abc_order_id",
+   "status",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "last_event_at"
+  ],
+  "gm_base_ouro": [
+   "id",
+   "client_id",
+   "cliente",
+   "telefone",
+   "servico_anterior",
+   "status",
+   "data_contato",
+   "oferta",
+   "observacoes",
+   "reactivated_lead_id",
+   "created_at",
+   "updated_at"
+  ],
+  "gm_booking_requests": [
+   "id",
+   "client_id",
+   "lead_id",
+   "kind",
+   "status",
+   "answers_json",
+   "slot_date",
+   "slot_time",
+   "end_time",
+   "event_id",
+   "customer_name",
+   "customer_phone",
+   "customer_email",
+   "customer_address",
+   "customer_city",
+   "created_by",
+   "created_at",
+   "sent_at",
+   "booked_at",
+   "cancelled_at",
+   "sms_consent_status",
+   "sms_consent_at"
+  ],
+  "gm_booking_settings": [
+   "client_id",
+   "enabled",
+   "public_slug",
+   "work_days",
+   "day_start",
+   "day_end",
+   "duration_min",
+   "min_notice_hours",
+   "daily_cap",
+   "window_days",
+   "event_type",
+   "questions_json",
+   "updated_by",
+   "updated_at"
+  ],
+  "gm_change_orders": [
+   "id",
+   "client_id",
+   "job_id",
+   "lead_id",
+   "contract_id",
+   "number",
+   "status",
+   "description",
+   "items_json",
+   "amount_cents",
+   "price_before_cents",
+   "price_after_cents",
+   "schedule_days",
+   "payment_change",
+   "payment_note",
+   "company_signer_name",
+   "company_signed_at",
+   "company_signature_kind",
+   "company_signed_ua",
+   "routed_to_name",
+   "routed_to_phone",
+   "routed_at",
+   "sent_at",
+   "first_viewed_at",
+   "homeowner_signer_name",
+   "homeowner_signed_at",
+   "homeowner_signature_kind",
+   "homeowner_signed_ua",
+   "applied_at",
+   "applied_json",
+   "decline_reason",
+   "void_reason",
+   "voided_by",
+   "voided_at",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "link_disabled_at",
+   "brand_override_json"
+  ],
+  "gm_config": [
+   "client_id",
+   "servicos_json",
+   "vendedores_json",
+   "finance_categories_json",
+   "partner_types_json",
+   "cycle_months_json",
+   "target_margin",
+   "target_margin_set_by",
+   "target_margin_set_at",
+   "pipeline_view_threshold",
+   "pipeline_view_override",
+   "created_at",
+   "updated_at",
+   "event_types_json",
+   "opening_balance_cents",
+   "opening_balance_month"
+  ],
+  "gm_contract_custom_clauses": [
+   "id",
+   "client_id",
+   "contract_id",
+   "area_id",
+   "text",
+   "status",
+   "revised_text",
+   "attorney_name",
+   "attorney_bar_number",
+   "attorney_review_date",
+   "reviewed_by",
+   "reviewed_at",
+   "library_option_id",
+   "created_by",
+   "created_at"
+  ],
+  "gm_contract_drafts": [
+   "id",
+   "client_id",
+   "source",
+   "answers_json",
+   "version",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "voided_at"
+  ],
+  "gm_contract_events": [
+   "id",
+   "contract_id",
+   "client_id",
+   "action",
+   "actor",
+   "detail_json",
+   "created_at"
+  ],
+  "gm_contract_notices": [
+   "id",
+   "client_id",
+   "job_id",
+   "opened_by",
+   "opened_role",
+   "trigger_action",
+   "created_at",
+   "resolved_at",
+   "resolution",
+   "resolved_by",
+   "taps_json",
+   "resolution_decision",
+   "resolution_note"
+  ],
+  "gm_contract_own_templates": [
+   "id",
+   "client_id",
+   "original_name",
+   "page_count",
+   "mapping_json",
+   "model",
+   "status",
+   "reviewed_by",
+   "reviewed_at",
+   "uploaded_by",
+   "created_at",
+   "lawyer_reviewed"
+  ],
+  "gm_contracts": [
+   "id",
+   "client_id",
+   "job_id",
+   "lead_id",
+   "estimate_ids_json",
+   "number",
+   "revision",
+   "status",
+   "library_version",
+   "template_scope",
+   "selections_json",
+   "answers_json",
+   "flags_json",
+   "rules_json",
+   "contract_amount_cents",
+   "contract_date",
+   "offer_expiry_date",
+   "has_custom_clause",
+   "company_signer_name",
+   "company_signer_phone",
+   "company_signed_at",
+   "company_signature_kind",
+   "company_signed_ua",
+   "company_signature_voided_at",
+   "company_signature_void_reason",
+   "routed_to_name",
+   "routed_to_phone",
+   "routed_at",
+   "routed_by",
+   "sent_at",
+   "sent_by",
+   "first_viewed_at",
+   "last_viewed_at",
+   "homeowner_signer_name",
+   "homeowner_signed_at",
+   "homeowner_signature_kind",
+   "homeowner_signed_ua",
+   "homeowner_initials",
+   "marketing_consent",
+   "lien_signed_at",
+   "lien_signature_kind",
+   "pool_ack_at",
+   "pool_docs_delivery_json",
+   "cancellation_deadline",
+   "transaction_date",
+   "change_request_text",
+   "decline_reason",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "void_reason",
+   "voided_by",
+   "voided_at",
+   "contract_price_cents",
+   "brand_override_json",
+   "link_disabled_at"
+  ],
+  "gm_doc_settings": [
+   "client_id",
+   "legal_name",
+   "address",
+   "phone",
+   "email",
+   "license_numbers",
+   "min_margin_pct",
+   "estimate_valid_days",
+   "default_terms_days",
+   "payment_methods_json",
+   "late_fee_annual_pct",
+   "late_fee_grace_days",
+   "schedule_presets_json",
+   "estimate_message",
+   "invoice_message",
+   "receipt_message",
+   "setup_completed_at",
+   "updated_at",
+   "updated_by",
+   "brand_primary",
+   "brand_accent",
+   "contract_message",
+   "contract_route_message",
+   "hero_gallery_key",
+   "hero_focus_x",
+   "hero_focus_y",
+   "hero_zoom",
+   "hero_slide",
+   "hero_fill",
+   "hero_tone",
+   "hero_flip",
+   "google_review_link",
+   "license_not_required",
+   "license_not_required_by",
+   "license_not_required_at",
+   "default_terms_included",
+   "default_terms_excluded",
+   "default_customer_notes"
+  ],
+  "gm_doc_settings_history": [
+   "id",
+   "client_id",
+   "field",
+   "old_value",
+   "new_value",
+   "actor",
+   "created_at"
+  ],
+  "gm_document_pdfs": [
+   "id",
+   "client_id",
+   "doc_kind",
+   "doc_id",
+   "doc_number",
+   "source_status",
+   "sha256",
+   "byte_size",
+   "page_count",
+   "render_ms",
+   "rendered_at"
+  ],
+  "gm_estimates": [
+   "id",
+   "client_id",
+   "lead_id",
+   "job_id",
+   "number",
+   "revision",
+   "status",
+   "mode",
+   "job_name",
+   "customer_name",
+   "customer_email",
+   "customer_phone",
+   "customer_address",
+   "valid_until",
+   "discount_type",
+   "discount_value",
+   "schedule_json",
+   "terms_included",
+   "terms_excluded",
+   "customer_notes",
+   "internal_notes",
+   "sent_at",
+   "first_viewed_at",
+   "last_viewed_at",
+   "responded_at",
+   "change_request_text",
+   "decline_reason",
+   "accepted_option_id",
+   "accepted_signer_name",
+   "accepted_signature_kind",
+   "accepted_at",
+   "accepted_by_kind",
+   "accepted_by_actor",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "void_reason",
+   "voided_by",
+   "voided_at",
+   "brand_override_json",
+   "link_disabled_at",
+   "link_enabled_at"
+  ],
+  "gm_events": [
+   "id",
+   "client_id",
+   "event_type",
+   "title",
+   "event_date",
+   "start_time",
+   "end_time",
+   "all_day",
+   "location",
+   "description",
+   "job_id",
+   "lead_id",
+   "assigned_to",
+   "created_by",
+   "created_at",
+   "updated_by",
+   "updated_at",
+   "title_overridden",
+   "customer_language"
+  ],
+  "gm_finance": [
+   "id",
+   "client_id",
+   "mes",
+   "data",
+   "descricao",
+   "categoria",
+   "tipo",
+   "valor",
+   "obra_id",
+   "obs",
+   "created_at",
+   "updated_at",
+   "invoice_payment_id",
+   "auto_kind"
+  ],
+  "gm_homeowner_responses": [
+   "id",
+   "client_id",
+   "job_id",
+   "lead_id",
+   "doc_kind",
+   "doc_id",
+   "doc_number",
+   "response",
+   "reason",
+   "customer_name",
+   "created_at",
+   "seen_at",
+   "seen_by"
+  ],
+  "gm_invoice_credits": [
+   "id",
+   "invoice_id",
+   "client_id",
+   "kind",
+   "number",
+   "amount_cents",
+   "reason",
+   "payment_id",
+   "created_by",
+   "created_at"
+  ],
+  "gm_invoice_payments": [
+   "id",
+   "invoice_id",
+   "client_id",
+   "amount_cents",
+   "paid_date",
+   "method",
+   "reference",
+   "note",
+   "state",
+   "recorded_by",
+   "recorded_by_role",
+   "recorded_at",
+   "verified_by",
+   "verified_at",
+   "reject_reason",
+   "reversed_by",
+   "reversed_at",
+   "reverse_reason",
+   "receipt_number",
+   "balance_before_cents",
+   "balance_after_cents",
+   "contract_remaining_after_cents",
+   "link_disabled_at"
+  ],
+  "gm_invoices": [
+   "id",
+   "client_id",
+   "job_id",
+   "lead_id",
+   "estimate_id",
+   "number",
+   "step_label",
+   "step_pct",
+   "status",
+   "issue_date",
+   "due_date",
+   "amount_cents",
+   "sent_at",
+   "first_viewed_at",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "void_reason",
+   "voided_by",
+   "voided_at",
+   "late_fee_cents",
+   "late_fee_through",
+   "changed_after_send_at",
+   "brand_override_json",
+   "link_disabled_at"
+  ],
+  "gm_job_acks": [
+   "id",
+   "client_id",
+   "job_id",
+   "lead_id",
+   "kind",
+   "status",
+   "payload_json",
+   "statement",
+   "sent_at",
+   "first_viewed_at",
+   "signer_name",
+   "signed_at",
+   "signature_kind",
+   "signed_ua",
+   "decline_reason",
+   "created_by",
+   "created_at",
+   "void_reason",
+   "link_disabled_at"
+  ],
+  "gm_job_affidavits": [
+   "id",
+   "client_id",
+   "job_id",
+   "mode",
+   "payload_json",
+   "generated_by",
+   "generated_at",
+   "notarized_content_type",
+   "notarized_at",
+   "notarized_uploaded_by"
+  ],
+  "gm_job_condition_photos": [
+   "id",
+   "client_id",
+   "job_id",
+   "content_type",
+   "note",
+   "created_by",
+   "created_at"
+  ],
+  "gm_job_lienors": [
+   "id",
+   "client_id",
+   "job_id",
+   "name",
+   "notice_date",
+   "note",
+   "conditional_release_at",
+   "conditional_release_note",
+   "unconditional_release_at",
+   "unconditional_release_note",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "removed_at",
+   "removed_reason"
+  ],
+  "gm_job_photos": [
+   "id",
+   "job_id",
+   "client_id",
+   "caption",
+   "uploaded_by",
+   "created_at",
+   "content_type",
+   "file_name"
+  ],
+  "gm_job_punch_items": [
+   "id",
+   "client_id",
+   "job_id",
+   "text",
+   "photo_content_type",
+   "done",
+   "done_at",
+   "done_by",
+   "sort_order",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "removed_at",
+   "removed_reason",
+   "removed_by"
+  ],
+  "gm_job_subcontractors": [
+   "id",
+   "client_id",
+   "job_id",
+   "subcontractor_id",
+   "warning_json",
+   "assigned_by",
+   "assigned_at",
+   "removed_at"
+  ],
+  "gm_job_suppliers": [
+   "id",
+   "client_id",
+   "job_id",
+   "name",
+   "address",
+   "phone",
+   "supplies",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "removed_at"
+  ],
+  "gm_job_value_history": [
+   "id",
+   "client_id",
+   "job_id",
+   "lead_id",
+   "entity",
+   "field",
+   "old_value",
+   "new_value",
+   "source",
+   "source_ref",
+   "actor",
+   "created_at"
+  ],
+  "gm_jobs": [
+   "id",
+   "client_id",
+   "obra",
+   "mes_entrega",
+   "valor",
+   "material",
+   "mao_de_obra",
+   "outros",
+   "inicio",
+   "prazo_previsto",
+   "entrega_real",
+   "status",
+   "created_at",
+   "updated_at",
+   "vendedor",
+   "custo_administrativo",
+   "comissao",
+   "imposto",
+   "lead_id",
+   "legacy_closed",
+   "job_name",
+   "contract_price_cents",
+   "final_total_cents",
+   "addr_street",
+   "addr_city",
+   "addr_state",
+   "addr_zip",
+   "addr_lat",
+   "addr_lon",
+   "addr_located"
+  ],
+  "gm_lead_contacts": [
+   "id",
+   "lead_id",
+   "client_id",
+   "method",
+   "result",
+   "notes",
+   "logged_at",
+   "logged_by",
+   "objection"
+  ],
+  "gm_lead_events": [
+   "id",
+   "lead_id",
+   "client_id",
+   "action",
+   "field",
+   "old_value",
+   "new_value",
+   "actor",
+   "created_at",
+   "reason"
+  ],
+  "gm_lead_files": [
+   "id",
+   "lead_id",
+   "client_id",
+   "file_name",
+   "content_type",
+   "caption",
+   "uploaded_by",
+   "created_at"
+  ],
+  "gm_lead_other_log": [
+   "id",
+   "client_id",
+   "lead_id",
+   "field",
+   "text",
+   "created_by",
+   "created_at",
+   "status",
+   "handled_at"
+  ],
+  "gm_leads": [
+   "id",
+   "client_id",
+   "mes_lead",
+   "data_lead",
+   "cliente",
+   "telefone",
+   "origem",
+   "parceiro_id",
+   "servico",
+   "observacao",
+   "vendedor",
+   "data_contato",
+   "data_estimate",
+   "valor",
+   "estagio",
+   "followups",
+   "proxima_acao",
+   "mes_fechamento",
+   "stage_changed_at",
+   "created_at",
+   "updated_at",
+   "email",
+   "address",
+   "city",
+   "servico_desc",
+   "status_financiamento",
+   "created_by",
+   "updated_by",
+   "material",
+   "mao_de_obra",
+   "outros",
+   "custo_administrativo",
+   "comissao",
+   "imposto",
+   "vendedor_secundario",
+   "estimate_sent_at",
+   "commission_review_json",
+   "property_county",
+   "property_type",
+   "contract_price_cents",
+   "final_total_cents",
+   "referrer_to_confirm",
+   "actual_referrer",
+   "meta_leadgen_id",
+   "meta_platform",
+   "meta_campaign_name",
+   "meta_ad_name",
+   "meta_form_id",
+   "meta_answers_json",
+   "addr_street",
+   "addr_city",
+   "addr_state",
+   "addr_zip",
+   "addr_access",
+   "addr_lat",
+   "addr_lon",
+   "addr_located",
+   "thumbtack_negotiation_id",
+   "thumbtack_category",
+   "thumbtack_details_json",
+   "thumbtack_lead_price",
+   "lost_reason",
+   "lost_reason_detail",
+   "lost_reason_source",
+   "parsed_from",
+   "paused_until",
+   "paused_at",
+   "paused_reason",
+   "finance_status",
+   "finance_status_other",
+   "pause_banner_cleared_at",
+   "pause_banner_cleared_by",
+   "meta_ad_id",
+   "meta_adset_name",
+   "meta_campaign_objective",
+   "meta_form_name",
+   "meta_lead_created_at"
+  ],
+  "gm_material_settings": [
+   "client_id",
+   "standard_extra_percent",
+   "updated_by",
+   "updated_at"
+  ],
+  "gm_meta_pages": [
+   "id",
+   "client_id",
+   "page_id",
+   "page_name",
+   "subscribed",
+   "last_error",
+   "last_lead_at",
+   "created_at",
+   "updated_at"
+  ],
+  "gm_notes": [
+   "id",
+   "client_id",
+   "parent_type",
+   "parent_id",
+   "body",
+   "created_by",
+   "created_at"
+  ],
+  "gm_partners": [
+   "id",
+   "client_id",
+   "name",
+   "tipo",
+   "contato",
+   "status",
+   "ultima_interacao",
+   "proxima_acao",
+   "created_at",
+   "updated_at",
+   "referral_slug",
+   "lead_id",
+   "seller_name"
+  ],
+  "gm_pricing": [
+   "id",
+   "client_id",
+   "item",
+   "unit",
+   "cost_breakdown",
+   "cost_total",
+   "price",
+   "notes",
+   "sort_order",
+   "created_at",
+   "updated_at",
+   "created_by",
+   "updated_by",
+   "category",
+   "kind",
+   "description",
+   "abc_item_number",
+   "abc_unit",
+   "abc_units_per_apex_unit",
+   "abc_cost",
+   "abc_cost_synced_at",
+   "abc_ship_to",
+   "abc_branch",
+   "abc_apex_unit",
+   "order_extra_percent",
+   "order_extra_source",
+   "measure_kind",
+   "piece_length",
+   "piece_width",
+   "piece_dim_unit",
+   "coverage_per_piece",
+   "sold_unit",
+   "coverage_per_sold_unit",
+   "abc_description",
+   "abc_dimensional"
+  ],
+  "gm_roadmap": [
+   "id",
+   "client_id",
+   "mes",
+   "acao",
+   "frente",
+   "responsavel",
+   "status",
+   "observacoes",
+   "created_at",
+   "updated_at"
+  ],
+  "gm_seller_profiles": [
+   "client_id",
+   "seller_name",
+   "phone",
+   "email",
+   "title",
+   "updated_by",
+   "updated_at"
+  ],
+  "gm_stripe_accounts": [
+   "client_id",
+   "stripe_account_id",
+   "charges_enabled",
+   "details_submitted",
+   "livemode",
+   "connected_by",
+   "created_at",
+   "updated_at",
+   "accepted_at",
+   "tap_enabled",
+   "tap_accepted_at",
+   "tap_accepted_by"
+  ],
+  "gm_subcontractors": [
+   "id",
+   "client_id",
+   "name",
+   "trade",
+   "license_number",
+   "coi_expires",
+   "wc_kind",
+   "wc_expires",
+   "notes",
+   "archived",
+   "created_by",
+   "created_at",
+   "updated_at",
+   "address",
+   "phone"
+  ],
+  "gm_thumbtack_businesses": [
+   "id",
+   "client_id",
+   "business_id",
+   "name",
+   "subscribed",
+   "last_error",
+   "last_lead_at",
+   "created_at",
+   "updated_at"
+  ]
+ },
+ "prefixes": [
+  {
+   "bucket": "ASSETS",
+   "re": "^estimates/{child:gm_estimates}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^contracts/{child:gm_contracts}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^contracts/co-{child:gm_change_orders}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^acks/{child:gm_job_acks}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^doc-pdfs/{client}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^client-documents/{client}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^job-photos/{client}/",
+   "picture": true
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^condition-photos/{client}/",
+   "picture": true
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^lead-files/{child:gm_leads}/",
+   "picture": "image"
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^seller-photos/{client}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^doc-heroes/{client}\\.[a-z]+$",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^logos/{client}-\\d+\\.[a-z]+$",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^contract-own-templates/{client}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^affidavits/{client}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^punch-photos/{client}/",
+   "picture": true
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^lien-releases/{client}/",
+   "picture": false
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^sub-docs/{client}/",
+   "picture": false
+  },
+  {
+   "bucket": "TASK_FILES",
+   "re": "^tasks/{child:tasks}/",
+   "picture": "image"
+  }
+ ],
+ "never_prefixes": [
+  "contracts/admin/",
+  "hero-gallery",
+  "business/",
+  "brand-logos/",
+  "pitch/",
+  "public-share/",
+  "resources/",
+  "doc-pdfs/apex/",
+  "avatars/",
+  "partner-heroes/",
+  "club/",
+  "lawyer-pdfs/"
+ ]
+}

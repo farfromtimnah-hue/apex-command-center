@@ -22409,6 +22409,19 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "POST", base: /^gm\/stripe\/tap\/(enable|disable)$/ },
     // Social integration (Facebook Page) connect / choose / disconnect.
     { m: "POST", base: /^gm\/meta\/(connect|pages|disconnect)$/ },
+    // Security pass 2026-12-07: the owner's supplier and lead source
+    // connections were missing here. ABC Supply (connect, account, prices,
+    // order drafts, orders: every change) and Thumbtack connect / disconnect /
+    // phones / test lead, the standard extra material, and a salesperson's
+    // profile. The handlers say "owner only" but only refused salespeople.
+    { m: "POST", base: /^gm\/abc\// },
+    { m: "PUT", base: /^gm\/abc\// },
+    { m: "DELETE", base: /^gm\/abc\// },
+    { m: "POST", base: /^gm\/pricing\/[A-Za-z0-9-]+\/abc-(link|unlink)$/ },
+    { m: "POST", base: /^gm\/thumbtack\/(connect|disconnect|phones|test-lead)$/ },
+    { m: "PUT", base: /^gm\/material-settings$/ },
+    { m: "POST", base: /^gm\/material-settings\/apply$/ },
+    { m: "PUT", base: /^gm\/seller-profiles\/[^\/]+$/ },
     // People: the old salesperson login requests and the seat roster, and
     // every new people route.
     { m: "POST", abs: "/api/gm/seller-login-requests" },
@@ -22437,6 +22450,11 @@ var LOGIN_ROLE_DENY_MONEY = [
     { m: "GET", base: /^gm\/(jobs|leads)\/[A-Za-z0-9-]+\/value-history$/ },
     { m: "GET", base: /^invoices$/ },
     { m: "GET", base: /^(entries|entries-summary|indicator-history|goal-state)$/ },
+    // Security pass 2026-12-07: the same day's revenue, spending and open
+    // pipeline value came back through the daily log helpers, and the ABC
+    // account prices through the order drafts.
+    { m: "GET", base: /^(entry-suggestions|entry-state)$/ },
+    { m: "GET", base: /^gm\/abc\// },
     { m: "PUT", base: /^goals$/ },
     { m: "PUT", base: /^entries\/\d{4}-\d{2}-\d{2}\/sections\/[a-z_]+$/ },
     { m: "POST", base: /^entries\/\d{4}-\d{2}-\d{2}\/day-off$/ }

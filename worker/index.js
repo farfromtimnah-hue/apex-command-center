@@ -1321,7 +1321,9 @@ async function authenticateClientToken(token, env, request) {
     var isNewRole = PASSKEY_NEW_LOGIN_ROLES.indexOf(row.login_role) !== -1;
     // A value this code does not know fails CLOSED ("unknown" is denied by
     // the gate). 'client' and 'seller' resolve exactly as before.
-    var known = isSeller || isNewRole || !row.login_role || row.login_role === "client" || row.login_role === "seller";
+    // Security pass 2026-12-07: a salesperson row with NO name is not known (it
+    // used to fall through to "client", the owner, and read Finance and every lead).
+    var known = isSeller || isNewRole || !row.login_role || row.login_role === "client";
     return {
         email: null, role: "client",
         display_name: isSeller ? row.seller_name : (isNewRole ? (row.seller_name || row.username) : (row.client_name || row.username)),
@@ -39889,6 +39891,10 @@ async function billingAlert(env, kind, o) {
     catch (e) { console.log("billing alert push failed: " + (e && e.message)); }
     return true;
 }
+// Security pass 2026-12-07: delivery is tracked PER PERSON (billing_alert_deliveries). Before, one
+// device taking the push marked the alert sent for both staff. Each person not yet reached is
+// pushed alone; the alert is marked sent only when every one of them was reached. Without the
+// table (migration not applied yet) the old single push stays.
 async function billingAlertPush(env, alertId, kind, clientId, fallbackName) {
     var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer', 'rafa')").all()).results || [])
         .map(function(r) { return r.email; }).filter(Boolean);
@@ -39898,18 +39904,60 @@ async function billingAlertPush(env, alertId, kind, clientId, fallbackName) {
         var c = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(clientId).first();
         if (c && c.name) { name = c.name; }
     }
-    var out = await pushToUsers(env, emails, { title: "Apex billing", body: kind + (name ? ", " + name : ""), tag: "apex-billing" });
-    if (out && out.sent > 0) {
+    var payload = { title: "Apex billing", body: kind + (name ? ", " + name : ""), tag: "apex-billing" };
+    var reached = null;
+    try {
+        reached = ((await env.DB.prepare("SELECT user_email FROM billing_alert_deliveries WHERE alert_id = ?").bind(alertId).all()).results || [])
+            .map(function(r) { return r.user_email; });
+    } catch (e) { if (!/no such table/i.test(String((e && e.message) || ""))) { throw e; } reached = null; }
+    if (reached === null) {
+        var out = await pushToUsers(env, emails, payload);
+        if (out && out.sent > 0) {
+            await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
+            return true;
+        }
+        return false;
+    }
+    var missing = [];
+    for (var i = 0; i < emails.length; i++) {
+        if (reached.indexOf(emails[i]) !== -1) { continue; }
+        var one = null;
+        try { one = await pushToUsers(env, [emails[i]], payload); }
+        catch (ePush) { console.log("billing alert: one person's push failed: " + (ePush && ePush.message)); }
+        if (one && one.sent > 0) {
+            await env.DB.prepare("INSERT OR IGNORE INTO billing_alert_deliveries (alert_id, user_email, pushed_at) VALUES (?, ?, ?)")
+                .bind(alertId, emails[i], new Date().toISOString()).run();
+        } else { missing.push(emails[i]); }
+    }
+    if (!missing.length) {
         await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
         return true;
     }
     return false;
 }
+// The backup: an alert that is still not with every staff person 15 minutes on goes ONCE to the
+// Telegram alert the app already uses (Nicole), naming who the push did not reach. The claim is
+// written first, so it can never repeat; without the backup_at column it is skipped.
+var BILLING_ALERT_BACKUP_AFTER_MS = 15 * 60 * 1000;
+async function billingAlertBackup(env, row) {
+    if (!row.created_at || Date.parse(row.created_at) > Date.now() - BILLING_ALERT_BACKUP_AFTER_MS) { return false; }
+    var claim;
+    try { claim = await env.DB.prepare("UPDATE billing_alerts SET backup_at = ? WHERE id = ? AND backup_at IS NULL AND pushed_at IS NULL").bind(new Date().toISOString(), row.id).run(); }
+    catch (e) { return false; }
+    if (!claim || !claim.meta || claim.meta.changes !== 1) { return false; }
+    var staff = ((await env.DB.prepare("SELECT email, role FROM users WHERE role IN ('developer', 'rafa')").all()).results || []);
+    var got = ((await env.DB.prepare("SELECT user_email FROM billing_alert_deliveries WHERE alert_id = ?").bind(row.id).all()).results || []).map(function(r) { return r.user_email; });
+    var notReached = staff.filter(function(u) { return got.indexOf(u.email) === -1; }).map(function(u) { return u.role; });
+    var name = "";
+    if (row.client_id) { var c = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(row.client_id).first(); name = (c && c.name) || ""; }
+    await notifyNicoleTelegram(env, "Apex billing alert: " + row.kind + (name ? ", " + name : "") + ". The push did not reach: " + (notReached.join(", ") || "anyone") + ". It is in the billing alerts list.");
+    return true;
+}
 // A push that did not go is tried again, for alerts of the last 3 days.
 async function billingAlertRetry(env) {
     var since = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
     var rows = (await env.DB.prepare(
-        "SELECT id, kind, client_id, signup_id FROM billing_alerts WHERE pushed_at IS NULL AND kind != 'signup_unfinished' AND created_at > ? ORDER BY created_at LIMIT 10"
+        "SELECT id, kind, client_id, signup_id, created_at FROM billing_alerts WHERE pushed_at IS NULL AND kind != 'signup_unfinished' AND created_at > ? ORDER BY created_at LIMIT 10"
     ).bind(since).all()).results || [];
     for (var i = 0; i < rows.length; i++) {
         try {
@@ -39918,9 +39966,61 @@ async function billingAlertRetry(env) {
                 var sg = await env.DB.prepare("SELECT business_name FROM billing_signups WHERE id = ?").bind(rows[i].signup_id).first();
                 name = (sg && sg.business_name) || "";
             }
-            await billingAlertPush(env, rows[i].id, rows[i].kind, rows[i].client_id, name);
+            var all = await billingAlertPush(env, rows[i].id, rows[i].kind, rows[i].client_id, name);
+            if (!all) { await billingAlertBackup(env, rows[i]); }
         } catch (e) { console.log("billing alert retry failed: " + (e && e.message)); }
     }
+}
+// "Did not finish signing up": a payment page that ran out unpaid is put on the staff alerts
+// list (a list item, never a push). One per sign up and payment page.
+async function signupUnfinishedRaise(env, signupId, sessionId) {
+    try {
+        var sg = await env.DB.prepare("SELECT id, client_id FROM billing_signups WHERE id = ? AND state = 'expired'").bind(signupId).first();
+        if (!sg) { return; }
+        await billingAlert(env, "signup_unfinished", { subject_id: sg.id, signup_id: sg.id, client_id: sg.client_id || null, ref: String(sessionId || sg.id) });
+    } catch (e) { console.log("signup unfinished alert failed: " + (e && e.message)); }
+}
+// The daily check also asks STRIPE for its own subscriptions (status all), so one that is
+// charging a card with no record in Apex is found. Only Apex's own prices count. One that
+// billingSync can attach is attached; one it cannot raises a staff alert once.
+var BILLING_LIST_CHECK_PAGES = 5;
+async function billingStripeListCheck(env) {
+    var out = { seen: 0, attached: 0, alerted: 0 };
+    var settings = await billingSettings(env);
+    var mode = billingMode(settings);
+    if (!mode) { return out; }
+    var lm = billingLivemode(mode);
+    var known = {};
+    ((await env.DB.prepare("SELECT stripe_subscription_id AS s FROM billing_stripe").all()).results || []).forEach(function(r) { known[r.s] = true; });
+    var prices = {};
+    ((await env.DB.prepare("SELECT stripe_price_id AS p FROM billing_plans WHERE livemode = ? AND stripe_price_id IS NOT NULL").bind(lm).all()).results || []).forEach(function(r) { prices[r.p] = true; });
+    var after = null;
+    for (var page = 0; page < BILLING_LIST_CHECK_PAGES; page++) {
+        var params = { status: "all", limit: 100 };
+        if (after) { params.starting_after = after; }
+        var list = await billingStripe(env, lm, "GET", "/v1/subscriptions", params);
+        var data = list && Array.isArray(list.data) ? list.data : [];
+        for (var i = 0; i < data.length; i++) {
+            var sub = data[i];
+            if (!sub || typeof sub.id !== "string") { continue; }
+            after = sub.id;
+            out.seen++;
+            if (known[sub.id] || BILLING_STATUS_ALIVE.indexOf(String(sub.status || "")) === -1) { continue; }
+            var item = sub.items && sub.items.data && sub.items.data[0];
+            var priceId = item && item.price && item.price.id ? String(item.price.id) : null;
+            if (!priceId || !prices[priceId]) { continue; }
+            var sync = null;
+            try { sync = await billingSync(env, sub.id, lm); } catch (eSync) { sync = null; }
+            var now = await env.DB.prepare("SELECT 1 AS x FROM billing_stripe WHERE stripe_subscription_id = ?").bind(sub.id).first();
+            if (now) { out.attached++; continue; }
+            // A sandbox subscription while billing is live belongs to a test business only: not a gap.
+            if (sync && (sync.skipped === "not_a_test_business" || sync.skipped === "other_mode")) { continue; }
+            var made = await billingAlert(env, "sync_mismatch", { subject_id: sub.id, ref: "stripe_only:" + sub.id, client_id: (sync && sync.client_id) || null });
+            if (made) { out.alerted++; }
+        }
+        if (!list || !list.has_more || !data.length) { break; }
+    }
+    return out;
 }
 
 // ---- team size --------------------------------------------------------------
@@ -40240,16 +40340,20 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var base = t ? affiliateCalc(t.mode, t.value, amount) : null;
         var months = t ? t.months : null;
         var chargeId = typeof obj.charge === "string" ? obj.charge.slice(0, 100) : null;
+        var paidInvId = typeof obj.id === "string" ? obj.id.slice(0, 100) : null;
         // The month limit is decided by the database in the same statement that writes the row.
         await env.DB.prepare(
-            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
+            // Security pass 2026-12-07: one commission per Stripe invoice. Two different events
+            // for the same invoice wrote two rows; the row is now written only when that invoice has none.
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
             "CASE WHEN ? IS NULL THEN NULL WHEN ? IS NULL THEN ? WHEN (SELECT COUNT(*) FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' " +
             // A payment that was given back in full does not use up one of the N.
             "AND NOT EXISTS (SELECT 1 FROM affiliate_events r WHERE r.stripe_invoice_id = p.stripe_invoice_id AND r.client_id = p.client_id " +
-            "AND r.kind = 'refunded' AND r.amount_cents >= p.amount_cents)) < ? THEN ? ELSE 0 END, ?, ?, ?)"
-        ).bind(crypto.randomUUID(), clientId, partner.id, typeof obj.id === "string" ? obj.id.slice(0, 100) : null, chargeId, amount, cur,
+            "AND r.kind = 'refunded' AND r.amount_cents >= p.amount_cents)) < ? THEN ? ELSE 0 END, ?, ?, ? " +
+            "WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'paid' AND x.stripe_invoice_id = ?)"
+        ).bind(crypto.randomUUID(), clientId, partner.id, paidInvId, chargeId, amount, cur,
             t ? t.mode : null, t ? t.value : null, months,
-            base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id).run();
+            base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id, paidInvId, paidInvId).run();
         return;
     }
     if (type === "charge.refunded") {
@@ -40261,7 +40365,7 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         ).bind(clientId, invId, chId).first();
         var useInv = (prior && prior.stripe_invoice_id) || invId;
         var reversedRow = await env.DB.prepare(
-            "SELECT COALESCE(SUM(commission_cents), 0) AS s, COUNT(*) AS n FROM affiliate_events WHERE client_id = ? AND kind = 'refunded' AND (stripe_invoice_id = ? OR stripe_charge_id = ?)"
+            "SELECT COALESCE(SUM(commission_cents), 0) AS s, COUNT(*) AS n FROM affiliate_events WHERE client_id = ? AND kind IN ('refunded', 'dispute_closed') AND commission_cents IS NOT NULL AND (stripe_invoice_id = ? OR stripe_charge_id = ?)"
         ).bind(clientId, useInv, chId).first();
         var earned = prior && typeof prior.commission_cents === "number" ? prior.commission_cents : null;
         var refunded = typeof obj.amount_refunded === "number" && Number.isInteger(obj.amount_refunded) ? obj.amount_refunded : null;
@@ -40276,10 +40380,13 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var delta = reverseTotal === null ? null : reverseTotal - already;
         if (delta !== null && delta <= 0 && reversedRow && reversedRow.n > 0) { return; }
         await env.DB.prepare(
-            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            // Two refund events for one charge arriving together both worked out the same amount: the
+            // second is not written when a refund row for this charge and refunded total is already there.
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? " +
+            "WHERE ? IS NULL OR ? IS NULL OR NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'refunded' AND x.stripe_charge_id = ? AND x.amount_cents = ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, useInv, chId, refunded, cur,
             prior ? prior.rate_mode : null, prior ? prior.rate_value : null, prior ? prior.rate_months : null,
-            delta === null ? null : (delta === 0 ? 0 : 0 - delta), lm ? 1 : 0, when, event.id).run();
+            delta === null ? null : (delta === 0 ? 0 : 0 - delta), lm ? 1 : 0, when, event.id, chId, refunded, chId, refunded).run();
         return;
     }
     if (type === "charge.dispute.created" || type === "charge.dispute.closed") {
@@ -40290,6 +40397,25 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         ).bind(clientId, dCharge).first() : null;
         var dInv = (paidRow && paidRow.stripe_invoice_id) || (await affiliateInvoiceOfCharge(env, lm, charge));
         var dAmount = typeof obj.amount === "number" && Number.isInteger(obj.amount) ? obj.amount : null;
+        // Security pass 2026-12-07: a LOST dispute (chargeback) takes the commission of that
+        // invoice back, like a refund: what it earned less what refunds already took back.
+        // The amount is worked out inside the INSERT, and only one lost row per charge is written,
+        // so a second closed event cannot subtract twice. A dispute that is won, or only opened, changes nothing.
+        if (type === "charge.dispute.closed" && obj.status === "lost" && dCharge) {
+            await env.DB.prepare(
+                "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'dispute_closed', ?, ?, ?, ?, " +
+                "(SELECT p.rate_mode FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
+                "(SELECT p.rate_value FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
+                "(SELECT p.rate_months FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), " +
+                "(SELECT CASE WHEN p.commission_cents IS NULL THEN NULL ELSE 0 - MAX(0, p.commission_cents + " +
+                "(SELECT COALESCE(SUM(r.commission_cents), 0) FROM affiliate_events r WHERE r.client_id = p.client_id AND r.kind IN ('refunded', 'dispute_closed') " +
+                "AND r.commission_cents IS NOT NULL AND (r.stripe_charge_id = p.stripe_charge_id OR (p.stripe_invoice_id IS NOT NULL AND r.stripe_invoice_id = p.stripe_invoice_id)))) END " +
+                "FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' AND p.stripe_charge_id = ? ORDER BY p.rowid LIMIT 1), ?, ?, ? " +
+                "WHERE NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'dispute_closed' AND x.commission_cents IS NOT NULL AND x.stripe_charge_id = ?)"
+            ).bind(crypto.randomUUID(), clientId, partner.id, dInv, dCharge, dAmount, cur,
+                clientId, dCharge, clientId, dCharge, clientId, dCharge, clientId, dCharge, lm ? 1 : 0, when, event.id, dCharge).run();
+            return;
+        }
         await env.DB.prepare(
             "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, type === "charge.dispute.created" ? "disputed" : "dispute_closed",
@@ -41114,10 +41240,19 @@ async function handlePostAffVerifyCode(request, env) {
     if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     var code = String(body.code || "").replace(/\s/g, "");
     if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
+    // Security pass 2026-12-07: the try is counted BEFORE the code is checked, in one guarded
+    // statement (as signupVerifyCode does), so guesses sent together cannot all pass the limit
+    // on a count read earlier. A right code, or Stytch being down, gives the try back.
+    var take = await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ? AND code_verify_failures < ?")
+        .bind(row.id, PASSKEY_VERIFY_FAILURES_MAX).run();
+    if (!take || !take.meta || take.meta.changes !== 1) { return passkeyFail("link"); }
     var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
-    if (!r.ok || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) {
+    var codeGood = r.ok && passkeyConstantEq(r.data.user_id, row.stytch_user_id);
+    if (codeGood || r.status >= 500 || r.status === 0) {
+        await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = MAX(code_verify_failures - 1, 0) WHERE id = ?").bind(row.id).run();
+    }
+    if (!codeGood) {
         if (r.status >= 500 || r.status === 0) { return passkeyFail("unavailable"); }
-        await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ?").bind(row.id).run();
         if ((row.code_verify_failures || 0) + 1 >= PASSKEY_VERIFY_FAILURES_MAX) { return passkeyFail("link"); }
         return passkeyFail("code");
     }
@@ -42032,6 +42167,9 @@ async function billingDailySync(env, tickAt) {
     if (next.done && typeof billingSweep === "function") {
         try { await billingSweep(env, { daily: true }); } catch (e) { console.log("billing daily sweep failed"); }
     }
+    if (next.done) {
+        try { await billingStripeListCheck(env); } catch (eList) { console.log("billing daily list check failed: " + (eList && eList.message)); }
+    }
 }
 
 // What the 5 minute tick does for billing. Each part on its own, never throws.
@@ -42884,12 +43022,15 @@ async function billingCheckoutEvent(env, event, lm) {
     if (!row) { return "ignored"; }
     var nowIso = new Date().toISOString();
     if (type === "checkout.session.expired") {
-        await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND checkout_session_id = ? AND state = 'checkout'").bind(nowIso, row.id, sid).run();
+        var expRes = await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND checkout_session_id = ? AND state = 'checkout'").bind(nowIso, row.id, sid).run();
+        if (expRes && expRes.meta && expRes.meta.changes === 1) { await signupUnfinishedRaise(env, row.id, sid); }
         return "expired";
     }
     if (!billingSessionSettled(obj)) { return "waiting for payment"; }
     await env.DB.prepare("UPDATE billing_signups SET state = 'paid', claim_expires_at = ?, updated_at = ? WHERE id = ? AND state IN ('checkout', 'expired')")
         .bind(new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id).run();
+    try { await env.DB.prepare("UPDATE billing_alerts SET resolved_at = ? WHERE kind = 'signup_unfinished' AND signup_id = ? AND resolved_at IS NULL").bind(nowIso, row.id).run(); }
+    catch (eRes) { console.log("signup unfinished alert not closed: " + (eRes && eRes.message)); }
     var f = await billingFulfill(env, sid);
     return f.ok ? "fulfilled" : "fulfill: " + (f.code || "not finished");
 }
@@ -43001,7 +43142,8 @@ async function billingSweep(env, opts) {
             var s = await billingStripe(env, open[j].livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(open[j].checkout_session_id));
             if (s && s.status === "complete" && billingSessionSettled(s)) { await billingFulfill(env, open[j].checkout_session_id); }
             else if (s && s.status === "expired") {
-                await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
+                var swExp = await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
+                if (swExp && swExp.meta && swExp.meta.changes === 1) { await signupUnfinishedRaise(env, open[j].id, open[j].checkout_session_id); }
             } else {
                 await env.DB.prepare("UPDATE billing_signups SET updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
             }
@@ -43996,10 +44138,21 @@ async function gmStripeRecordCardPayment(env, request, eventId, clientId, invId,
     if (dup) { return "already recorded"; }
     var pid = crypto.randomUUID();
     var now = new Date().toISOString().slice(0, 19).replace("T", " ");
-    await env.DB.prepare(
-        "INSERT INTO gm_invoice_payments (id, invoice_id, client_id, amount_cents, paid_date, method, reference, note, state, recorded_by, recorded_by_role, verified_by, verified_at) " +
-        "VALUES (?, ?, ?, ?, ?, 'card', ?, ?, 'verified', 'Stripe', 'system', 'Stripe', ?)"
-    ).bind(pid, invId, clientId, amount, gmEasternToday(), ref, noteText, now).run();
+    // Security pass 2026-12-07: the claim row above is written before the
+    // payment. When the payment write failed, Stripe's retry met the claim and
+    // was answered "already recorded": the customer had paid and the invoice
+    // never showed it. A failed write now gives the claim back, so the retry
+    // records the payment (the reference check above still stops a double).
+    try {
+        await env.DB.prepare(
+            "INSERT INTO gm_invoice_payments (id, invoice_id, client_id, amount_cents, paid_date, method, reference, note, state, recorded_by, recorded_by_role, verified_by, verified_at) " +
+            "VALUES (?, ?, ?, ?, ?, 'card', ?, ?, 'verified', 'Stripe', 'system', 'Stripe', ?)"
+        ).bind(pid, invId, clientId, amount, gmEasternToday(), ref, noteText, now).run();
+    } catch (payErr) {
+        try { await env.DB.prepare("DELETE FROM gm_stripe_events WHERE event_id = ? AND client_id = ? AND invoice_id = ?").bind(eventId, clientId, invId).run(); }
+        catch (claimErr) { console.error("card payment: the claim could not be given back", claimErr && claimErr.message); }
+        throw payErr;
+    }
     await gmInvIssueReceipt(env, clientId, pid, request);
     await gmFinancePostPayment(env, clientId, pid, "payment");
     if (inv.lead_id) {

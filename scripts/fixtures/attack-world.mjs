@@ -9,7 +9,9 @@ export { check };
 export const sha = function (s) { return createHash("sha256").update(s).digest("hex"); };
 
 export async function newAttackWorld(opts) {
-  const w = await newBilling(opts || {});
+  opts = Object.assign({}, opts || {});
+  opts.migrations = ["migrations/2026-11-13_lead_reason_pause_finance.sql"].concat(opts.migrations || []);
+  const w = await newBilling(opts);
   const d = w.d;
   await w.staff();
   w.A = w.CID; w.B = "client-2";

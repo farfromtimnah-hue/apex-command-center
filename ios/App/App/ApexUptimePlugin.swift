@@ -107,6 +107,9 @@ class ApexBridgeViewController: CAPBridgeViewController {
         // registration pattern; NOT in packageClassList either.
         bridge?.registerPluginInstance(ApexPasskeyPlugin())
 
+        // Promo videos: save to Photos and the share menu (ApexMediaPlugin.swift).
+        bridge?.registerPluginInstance(ApexMediaPlugin())
+
         ApexLockCover.shared.trace("BRIDGE capacitorDidLoad - plugins registered, WebView about to load")
     }
 

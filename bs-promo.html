@@ -181,10 +181,13 @@
     #promoList { display: flex; flex-direction: column; gap: 18px; }
     .promo-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; display: grid; grid-template-columns: 300px 1fr; gap: 20px; align-items: start; }
     .promo-card-title { grid-column: 1 / -1; font-size: 17px; font-weight: 600; }
-    .promo-media { display: flex; flex-direction: column; gap: 12px; }
+    .promo-media { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .promo-media .btn-row { align-items: stretch; }
+    .promo-media .btn-line { justify-content: center; }
+    .promo-link { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
     .promo-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
     .field-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; display: block; }
-    .field-area { font-family: 'Inter', sans-serif; font-size: 15px; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; width: 100%; min-height: 150px; line-height: 1.5; resize: vertical; }
+    .field-area { box-sizing: border-box; font-family: 'Inter', sans-serif; font-size: 15px; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; width: 100%; min-height: 150px; line-height: 1.5; resize: vertical; }
     .field-area:focus { outline: none; border-color: var(--gold); }
     .video-box { background: #111; border-radius: 10px; overflow: hidden; display: flex; justify-content: center; }
     .video-box video { width: 100%; max-width: 300px; max-height: 60vh; background: #000; display: block; }
@@ -211,7 +214,7 @@
     @media (max-width: 720px) {
       .page-wrap { padding: 16px; }
       .tab-btn { padding: 10px 16px 9px; }
-      .promo-card { grid-template-columns: 1fr; padding: 16px; }
+      .promo-card { grid-template-columns: minmax(0, 1fr); padding: 16px; }
       .video-box video { max-width: 100%; }
     }
   </style>
@@ -368,6 +371,13 @@ function escHtml(str) {
     function promoTitle(p) { return (isEn() ? p.name_en : p.name_pt) || p.name_pt || p.name_en || p.slug; }
     function promoEntry(p) { return (p.entries && p.entries[promo.lang]) || null; }
     function downloadHref(src) { return src + (src.indexOf("?") === -1 ? "?" : "&") + "download=1"; }
+    // The public website, in the language of the promo tab.
+    function promoLink() { return "https://apex.resonateai.online/join/" + (promo.lang === "pt" ? "pt/" : ""); }
+    function captionWithLink(text, link) {
+      var c = String(text || "").replace(/^\s+|\s+$/g, "");
+      if (c.indexOf(link) !== -1) { return c; }
+      return c ? c + "\n\n" + link : link;
+    }
     function cardHtml(p) {
       var en = promoEntry(p);
       var slug = escHtml(p.slug);
@@ -380,9 +390,10 @@ function escHtml(str) {
         h += '<div class="video-box"><video controls playsinline preload="metadata" src="' + escHtml(en.video_src) + '"' +
           (en.poster_src ? ' poster="' + escHtml(en.poster_src) + '"' : '') + '></video></div>';
         h += '<div class="btn-row">' +
-          '<a class="btn-line" data-help="admin-promo-materials#promo#6" href="' + escHtml(downloadHref(en.video_src)) + '" download>' + t("Baixar vídeo", "Download video") + '</a>' +
+          '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#6" data-role="save-video" data-slug="' + slug + '" onclick="saveVideo(this)">' + t("Baixar vídeo", "Download video") + '</button>' +
           '<a class="btn-line" data-help="admin-promo-materials#promo#6" href="' + escHtml(en.video_src) + '" target="_blank" rel="noopener">' + t("Abrir vídeo", "Open video") + '</a>' +
           '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#6" data-role="share-video" data-slug="' + slug + '" onclick="shareVideo(this)" hidden>' + t("Compartilhar vídeo", "Share video") + '</button></div>';
+        h += '<span class="inline-msg" id="vmsg-' + slug + '" role="status"></span>';
       } else {
         h += '<div class="video-empty">' + (promo.lang === "en"
           ? "No video in English yet for this promo"
@@ -390,10 +401,10 @@ function escHtml(str) {
       }
       h += '</div><div class="promo-body">';
       h += '<div><label class="field-label" for="post-' + slug + '">' + t("Texto do post (modelo)", "Post text (template)") + '</label>' +
-        '<textarea class="field-area" data-help="admin-promo-materials#promo#4" id="post-' + slug + '" maxlength="5000">' + escHtml(en ? en.post_text || "" : "") + '</textarea></div>';
+        '<textarea class="field-area" data-help="admin-promo-materials#promo#4" id="post-' + slug + '" maxlength="5000">' + escHtml(en ? en.post_text || "" : "") + '</textarea><div class="promo-link">' + escHtml(promoLink()) + '</div></div>';
       h += '<div class="btn-row">' +
         '<button type="button" class="btn-gold" data-help="admin-promo-materials#promo#4" data-role="save" data-slug="' + slug + '" onclick="savePromo(this)"' + (en ? '' : ' disabled') + '>' + t("Salvar", "Save") + '</button>' +
-        '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#4" data-slug="' + slug + '" onclick="copyPromoText(this)">' + t("Copiar texto", "Copy text") + '</button>' +
+        '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#4" data-slug="' + slug + '" onclick="copyPromoText(this)">' + t("Copiar texto e link", "Copy text and link") + '</button>' +
         '<span class="inline-msg' + (msg.err ? " is-error" : "") + '" id="msg-' + slug + '" role="status">' + escHtml(msg.text) + '</span></div>';
       h += '<div class="btn-row">' +
         '<a class="btn-line" data-help="admin-promo-materials#promo#5" href="#" target="_blank" rel="noopener" data-slug="' + slug + '" onclick="return openShare(\'fb\', this)">Facebook</a>' +
@@ -431,7 +442,7 @@ function escHtml(str) {
       box.innerHTML = h;
       var shares = box.querySelectorAll('[data-role="share-video"]');
       for (var k = 0; k < shares.length; k++) {
-        if (navigator.share && navigator.canShare) { shares[k].hidden = false; }
+        if (nativeApp() || (navigator.share && navigator.canShare)) { shares[k].hidden = false; }
       }
     }
 
@@ -471,9 +482,7 @@ function escHtml(str) {
         .catch(function () { btn.disabled = false; btn.textContent = label; setMsg(slug, t("Não foi possível salvar.", "Could not save."), true); });
     }
 
-    function copyPromoText(btn) {
-      var slug = slugOf(btn);
-      var text = currentText(slug);
+    function copyText(text, done) {
       function fallback() {
         var ta = document.createElement("textarea");
         ta.value = text;
@@ -484,46 +493,139 @@ function escHtml(str) {
         var ok = false;
         try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
         document.body.removeChild(ta);
-        setMsg(slug, ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar. Selecione o texto e copie.", "Could not copy. Select the text and copy it."), !ok);
+        done(ok);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () { setMsg(slug, t("Copiado.", "Copied."), false); }, fallback);
+        navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
       } else { fallback(); }
     }
+    function copyCaption(slug, done) {
+      var hasText = !!currentText(slug).replace(/\s+/g, "");
+      copyText(captionWithLink(currentText(slug), promoLink()), function (ok) { done(ok, hasText); });
+    }
+    function copiedMsg(ok, hasText) {
+      if (!ok) { return t("Não foi possível copiar. Selecione o texto e copie.", "Could not copy. Select the text and copy it."); }
+      return hasText ? t("Texto e link copiados.", "Text and link copied.")
+        : t("Ainda não há texto escrito. Link copiado.", "No post text written yet. Link copied.");
+    }
+    function copyPromoText(btn) {
+      var slug = slugOf(btn);
+      copyCaption(slug, function (ok, hasText) { setMsg(slug, copiedMsg(ok, hasText), !ok); });
+    }
 
-    var SHARE_SITE = "https://apex.resonateai.online";
     function openShare(net, a) {
-      var text = encodeURIComponent(currentText(slugOf(a)));
+      var slug = slugOf(a), link = promoLink();
+      var text = encodeURIComponent(captionWithLink(currentText(slug), link));
       var url;
-      if (net === "fb") { url = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(SHARE_SITE) + "&quote=" + text; }
+      if (net === "fb") { url = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(link); }
       else if (net === "li") { url = "https://www.linkedin.com/feed/?shareActive=true&text=" + text; }
       else { url = "https://x.com/intent/post?text=" + text; }
+      // Facebook takes only the link, so the text always goes to the clipboard too.
+      copyCaption(slug, function (ok, hasText) { setMsg(slug, copiedMsg(ok, hasText), !ok); });
       a.href = url;
+      if (nativeApp() && window.apexOpenExternal) { window.apexOpenExternal(url); return false; }
       return true;
     }
 
-    // The download attribute does nothing in the iPhone app web view, so the
-    // share sheet gets the real file when the device can take it.
-    function shareVideo(btn) {
-      var slug = slugOf(btn);
-      var p = findPromo(slug), en = p ? promoEntry(p) : null;
-      if (!en || !en.video_src) { return; }
-      var lang = promo.lang;
-      setMsg(slug, t("Preparando o vídeo...", "Preparing the video..."), false);
-      fetch(en.video_src).then(function (res) {
+    // Video messages sit right under the video buttons.
+    function setVideoMsg(slug, text, isErr) {
+      var m = document.getElementById("vmsg-" + slug);
+      if (m) { m.textContent = text; m.className = "inline-msg" + (isErr ? " is-error" : ""); }
+    }
+    function nativeApp() { return !!(window.apexIsNative && window.apexIsNative()); }
+    function nativeMedia() {
+      return (nativeApp() && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApexMedia) || null;
+    }
+    function iosBrowser() {
+      var ua = navigator.userAgent || "";
+      return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    }
+    function videoOf(btn) {
+      var slug = slugOf(btn), p = findPromo(slug), en = p ? promoEntry(p) : null;
+      if (!en || !en.video_src) { return null; }
+      return { slug: slug, src: en.video_src, key: slug + "-" + promo.lang, name: "apex-promo-" + slug + "-" + promo.lang + ".mp4" };
+    }
+
+    // iPhone app: the page cannot save a file there, so the app's own code
+    // downloads it and saves it to Photos or opens the share menu.
+    function nativeVideo(method, v, btn) {
+      var media = nativeMedia();
+      if (!media) { setVideoMsg(v.slug, t("Atualize o app para usar este botão.", "Update the app to use this button."), true); return; }
+      btn.disabled = true;
+      setVideoMsg(v.slug, t("Preparando o vídeo...", "Preparing the video..."), false);
+      media[method]({ url: v.src, filename: v.name }).then(function () {
+        btn.disabled = false;
+        setVideoMsg(v.slug, method === "saveVideo" ? t("Salvo em Fotos.", "Saved to Photos.") : "", false);
+      }, function (e) {
+        btn.disabled = false;
+        if (e && e.code === "denied") {
+          setVideoMsg(v.slug, t("Permita que o Apex adicione a Fotos nos Ajustes do iPhone.", "Allow Apex to add to Photos in iPhone Settings."), true);
+          return;
+        }
+        setVideoMsg(v.slug, method === "saveVideo" ? t("Não foi possível salvar o vídeo.", "Could not save the video.")
+          : t("Não foi possível compartilhar o vídeo.", "Could not share the video."), true);
+      });
+    }
+
+    // Browser: Safari only opens the share menu right after a tap. A video of
+    // 20 MB can take longer than that to arrive, so the file is kept and the
+    // next tap opens the menu at once.
+    var videoFiles = {};
+    var videoLoading = {};
+    function openSheet(v, file, saving) {
+      var hint = saving ? t("No menu, toque em Salvar Vídeo.", "In the menu, tap Save Video.") : "";
+      setVideoMsg(v.slug, hint, false);
+      var again = function () { setVideoMsg(v.slug, t("Vídeo pronto. Toque no botão de novo.", "Video ready. Tap the button again."), false); };
+      var failed = function (e) {
+        if (e && e.name === "AbortError") { setVideoMsg(v.slug, "", false); return; }
+        if (e && e.name === "NotAllowedError") { again(); return; }
+        setVideoMsg(v.slug, t("Não foi possível compartilhar o vídeo.", "Could not share the video."), true);
+      };
+      if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
+        setVideoMsg(v.slug, t("Este aparelho não aceita compartilhar o arquivo. Use Abrir vídeo.", "This device cannot share the file. Use Open video."), true);
+        return;
+      }
+      if (navigator.userActivation && !navigator.userActivation.isActive) { again(); return; }
+      // The file alone: adding text or a title makes some iPhones refuse it.
+      try { navigator.share({ files: [file] }).then(null, failed); } catch (e) { failed(e); }
+    }
+    function webVideo(v, saving) {
+      if (videoFiles[v.key]) { openSheet(v, videoFiles[v.key], saving); return; }
+      setVideoMsg(v.slug, t("Preparando o vídeo...", "Preparing the video..."), false);
+      if (videoLoading[v.key]) { return; }
+      videoLoading[v.key] = true;
+      fetch(v.src).then(function (res) {
         if (!res.ok) { throw new Error("HTTP " + res.status); }
         return res.blob();
       }).then(function (blob) {
-        var file = new File([blob], "apex-promo-" + slug + "-" + lang + ".mp4", { type: "video/mp4" });
-        if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
-          setMsg(slug, t("Este aparelho não aceita compartilhar o arquivo. Use Abrir vídeo.", "This device cannot share the file. Use Open video."), true);
-          return null;
-        }
-        return navigator.share({ files: [file], text: currentText(slug) }).then(function () { setMsg(slug, "", false); });
-      }).catch(function (e) {
-        if (e && e.name === "AbortError") { setMsg(slug, "", false); return; }
-        setMsg(slug, t("Não foi possível compartilhar o vídeo.", "Could not share the video."), true);
+        videoLoading[v.key] = false;
+        videoFiles[v.key] = new File([blob], v.name, { type: "video/mp4" });
+        openSheet(v, videoFiles[v.key], saving);
+      }).catch(function () {
+        videoLoading[v.key] = false;
+        setVideoMsg(v.slug, t("Não foi possível baixar o vídeo.", "Could not download the video."), true);
       });
+    }
+
+    function saveVideo(btn) {
+      var v = videoOf(btn);
+      if (!v) { return; }
+      if (nativeApp()) { nativeVideo("saveVideo", v, btn); return; }
+      if (iosBrowser() && navigator.share && navigator.canShare) { webVideo(v, true); return; }
+      var a = document.createElement("a");
+      a.href = downloadHref(v.src);
+      a.setAttribute("download", v.name);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    function shareVideo(btn) {
+      var v = videoOf(btn);
+      if (!v) { return; }
+      copyCaption(v.slug, function (ok, hasText) { setMsg(v.slug, copiedMsg(ok, hasText), !ok); });
+      if (nativeApp()) { nativeVideo("shareVideo", v, btn); return; }
+      webVideo(v, false);
     }
 
     function loadPromo() {

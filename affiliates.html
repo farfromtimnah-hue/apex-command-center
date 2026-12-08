@@ -1491,7 +1491,7 @@ function escHtml(str) {
       var totals = el("div", "");
       payoutLine(totals, t("Ganho até hoje", "Earned to date"), payoutMoneyText(x.earned_cents));
       payoutLine(totals, t("Já pago", "Already paid"), fmtMoney(x.paid_cents));
-      payoutLine(totals, t("Pronto para o próximo pagamento", "Ready for the next payout"), payoutMoneyText(x.ready_cents));
+      payoutLine(totals, t("Pronto para pagar hoje", "Ready to pay today"), payoutMoneyText(x.ready_cents));
       payoutLine(totals, t("Ainda no prazo de espera", "Still in the delay"), payoutMoneyText(x.in_delay_cents));
       if (x.held_cents > 0) { payoutLine(totals, t("Dentro disso, em contestação aberta", "Of that, in an open chargeback"), fmtMoney(x.held_cents)); }
       if (x.to_deduct_cents > 0) { payoutLine(totals, t("A descontar (reembolso de valor já pago)", "To take back (refund of money already paid)"), fmtMoney(x.to_deduct_cents)); }
@@ -1526,7 +1526,7 @@ function escHtml(str) {
       if (d.history.length) {
         var hist = el("div", "");
         hist.appendChild(el("div", "ap-comm-title", t("Pagamentos marcados", "Payouts marked paid")));
-        d.history.forEach(function (h) { payoutLine(hist, fmtDate(h.paid_at) + (h.note ? " · " + h.note : ""), fmtMoney(h.amount_cents)); });
+        d.history.forEach(function (h) { payoutLine(hist, fmtDate(h.paid_day) + (h.note ? " · " + h.note : ""), fmtMoney(h.amount_cents)); });
         box.appendChild(hist);
       }
     }

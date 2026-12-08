@@ -40631,12 +40631,14 @@ async function payoutMoney(env, partner) {
         "SELECT id, client_id, kind, stripe_invoice_id, stripe_charge_id, commission_cents, occurred_at " +
         "FROM affiliate_events WHERE partner_id = ? AND livemode = 1 ORDER BY occurred_at, rowid"
     ).bind(partner.id).all()).results || [];
+    // History BEFORE items: a mark saved between the two reads then leaves an old count (the UNIQUE seq refuses it)
+    // or already covered items (the amount no longer matches). The other order could record the same money twice.
+    var history = (await env.DB.prepare(
+        "SELECT amount_cents, paid_at, note FROM affiliate_payouts WHERE partner_id = ? ORDER BY seq DESC"
+    ).bind(partner.id).all()).results || [];
     var items = (await env.DB.prepare(
         "SELECT i.event_id, SUM(i.cents) AS cents FROM affiliate_payout_items i JOIN affiliate_payouts p ON p.id = i.payout_id " +
         "WHERE p.partner_id = ? GROUP BY i.event_id"
-    ).bind(partner.id).all()).results || [];
-    var history = (await env.DB.prepare(
-        "SELECT amount_cents, paid_at, note FROM affiliate_payouts WHERE partner_id = ? ORDER BY seq DESC"
     ).bind(partner.id).all()).results || [];
     var own = payoutTermsOrNull(partner.payout_schedule, partner.payout_day, partner.payout_delay_days);
     var terms = own || await payoutDefaultsRead(env);
@@ -40658,8 +40660,11 @@ async function payoutMoney(env, partner) {
     var settled = {};
     items.forEach(function(i) { settled[i.event_id] = i.cents; });
     var today = payoutEasternDay(new Date().toISOString());
-    var ready = 0, waiting = 0, held = 0, lines = [];
-    if (terms) {
+    var paidToday = history.some(function(h) { return payoutEasternDay(h.paid_at) === today; });
+    var nextDate = terms ? payoutNextDate(terms, today, paidToday) : null;
+    // What is past its delay on a given day, and what is not.
+    var split = function(cutoff) {
+        var out = { ready: 0, waiting: 0, held: 0, lines: [] };
         Object.keys(groups).forEach(function(key) {
             var g = groups[key];
             var left = g.net - (settled[key] || 0);
@@ -40669,18 +40674,25 @@ async function payoutMoney(env, partner) {
                 var open = rows.some(function(r) { return r.kind === "disputed" && sameMoney(g.payment, r); }) &&
                     !rows.some(function(r) { return r.kind === "dispute_closed" && sameMoney(g.payment, r); });
                 var day = payoutEasternDay(g.payment.occurred_at);
-                if (open) { held += left; waiting += left; return; }
-                if (!day || payoutAddDays(day, terms.delay_days) > today) { waiting += left; return; }
+                if (open) { out.held += left; out.waiting += left; return; }
+                if (!day || payoutAddDays(day, terms.delay_days) > cutoff) { out.waiting += left; return; }
             }
-            ready += left;
-            lines.push({ event_id: key, cents: left });
+            out.ready += left;
+            out.lines.push({ event_id: key, cents: left });
         });
-    }
+        return out;
+    };
+    // now: what staff can mark paid today. next: what will be past its delay on the next payout date.
+    var none = { ready: 0, waiting: 0, held: 0, lines: [] };
+    var now = terms ? split(today) : none;
+    var next = terms && nextDate ? split(nextDate) : now;
+    var ready = now.ready, waiting = now.waiting, held = now.held, lines = now.lines;
     var paid = history.reduce(function(sum, h) { return sum + h.amount_cents; }, 0);
     var known = counted > 0 || !!(await affiliateTerms(env, partner));
-    var paidToday = history.some(function(h) { return payoutEasternDay(h.paid_at) === today; });
     return {
-        own: own, terms: terms, lines: lines, history: history,
+        own: own, terms: terms, lines: lines,
+        next: terms ? { ready_cents: Math.max(0, next.ready), to_deduct_cents: Math.max(0, 0 - next.ready), in_delay_cents: next.waiting } : null,
+        history: history.map(function(h) { return Object.assign({ paid_day: payoutEasternDay(h.paid_at) }, h); }),
         money: {
             earned_cents: known ? earned : null,
             paid_cents: paid,
@@ -40688,7 +40700,7 @@ async function payoutMoney(env, partner) {
             to_deduct_cents: terms ? Math.max(0, 0 - ready) : null,
             in_delay_cents: terms ? waiting : null,
             held_cents: terms ? held : null,
-            next_payout_date: terms ? payoutNextDate(terms, today, paidToday) : null
+            next_payout_date: nextDate
         }
     };
 }
@@ -40775,9 +40787,11 @@ async function affiliateOwnMoney(env, partnerId) {
     try {
         var partner = await payoutPartnerRow(env, partnerId);
         if (!partner) { return { ready: false }; }
-        var x = (await payoutMoney(env, partner)).money;
-        return { ready: true, earned_cents: x.earned_cents, paid_cents: x.paid_cents, ready_cents: x.ready_cents,
-            to_deduct_cents: x.to_deduct_cents, in_delay_cents: x.in_delay_cents, next_payout_date: x.next_payout_date };
+        var m = await payoutMoney(env, partner);
+        // The affiliate sees the amounts as of the next payout date, not as of today.
+        var x = m.money, n = m.next || { ready_cents: null, to_deduct_cents: null, in_delay_cents: null };
+        return { ready: true, earned_cents: x.earned_cents, paid_cents: x.paid_cents, ready_cents: n.ready_cents,
+            to_deduct_cents: n.to_deduct_cents, in_delay_cents: n.in_delay_cents, next_payout_date: x.next_payout_date };
     } catch (e) {
         if (!affiliateMissingTable(e)) { throw e; }
         return { ready: false };

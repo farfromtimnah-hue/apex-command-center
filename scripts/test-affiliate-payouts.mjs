@@ -66,6 +66,23 @@ const WEEK = (delay) => ({ schedule: "weekly", day: 5, delay_days: delay });
   check("an unknown affiliate is 404", (await w.req("GET", "/api/affiliates/partners/nope/payouts", undefined, { who: "rafa" })).status === 404);
 }
 {
+  // The partner area counts against the next payout date; staff can only mark what is past its delay today.
+  const w = await world();
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  const dow = ((new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7) + 1;
+  const inThree = ((dow - 1 + 3) % 7) + 1;
+  await w.put(D, { schedule: "weekly", day: inThree, delay_days: 10 });
+  w.row("paid", "soon", 700, 8); w.row("paid", "later", 900, 2);
+  const m = (await w.get()).money;
+  check("staff: nothing is past its delay today", m.ready_cents === 0 && m.in_delay_cents === 1600 && (await w.mark(700)).status === 409, JSON.stringify(m));
+  w.d.x("INSERT INTO affiliate_payouts (id, partner_id, seq, amount_cents, paid_by, role, paid_at) VALUES ('po', 'ap1', 1, 1, 'x', 'rafa', '2026-03-02T02:00:00.000Z')");
+  check("a paid date is the Eastern day", (await w.get()).history[0].paid_day === "2026-03-01");
+  const src = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("async function payoutMoney("), src.indexOf("async function payoutPartnerRow("));
+  check("history is read before the paid items", body.indexOf("FROM affiliate_payouts WHERE") > 0 && body.indexOf("FROM affiliate_payouts WHERE") < body.indexOf("FROM affiliate_payout_items"));
+  check("the paid list shows the Eastern day", readFileSync(new URL("../affiliates.html", import.meta.url), "utf8").indexOf("fmtDate(h.paid_day)") !== -1);
+}
+{
   const w = await world(["migrations/affiliates_core.sql"]);
   const r = await w.req("GET", P + "payouts", undefined, { who: "rafa" });
   check("before the migration: not available, nothing saved", r.status === 200 && r.json.ready === false && (await w.put(D, WEEK(1))).status === 409 && !w.d.one("SELECT 1 AS x FROM billing_settings WHERE key LIKE 'affiliate_default_payout%'"), r.text);

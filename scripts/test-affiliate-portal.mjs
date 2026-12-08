@@ -137,6 +137,12 @@ async function world(opts) {
   const mm = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok));
   check("me: money is this affiliate's own totals only", mm.json.money.ready === true && mm.json.money.earned_cents === 1234 && mm.json.money.ready_cents === null && mm.text.indexOf("9876") === -1, mm.text);
   check("me: money carries totals and the date only", JSON.stringify(Object.keys(mm.json.money).sort()) === '["earned_cents","in_delay_cents","next_payout_date","paid_cents","ready","ready_cents","to_deduct_cents"]', JSON.stringify(mm.json.money));
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  const dow = ((new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7) + 1;
+  await w.req("PUT", "/api/affiliates/payout-defaults", { schedule: "weekly", day: ((dow - 1 + 3) % 7) + 1, delay_days: 10 }, { who: "rafa" });
+  w.d.x("INSERT INTO affiliate_events (id, client_id, partner_id, kind, commission_cents, livemode, occurred_at, stripe_event_id) VALUES ('m3', 'b1', 'ap1', 'paid', 700, 1, ?, 'm3'), ('m4', 'b1', 'ap1', 'paid', 900, 1, ?, 'm4')", new Date(Date.now() - 8 * 86400000).toISOString(), new Date(Date.now() - 2 * 86400000).toISOString());
+  const nx = (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok))).json.money;
+  check("me: the next payout counts what is past its delay on that date", nx.ready_cents === 1934 && nx.in_delay_cents === 900, JSON.stringify(nx));
   const q = await w.req("GET", "/api/affiliate-portal/me?partner=ap2&partner_id=ap2", undefined, w.as(tok));
   check("me: a partner id in the request is ignored", q.text.indexOf("Bruno") === -1 && q.status === 200);
 

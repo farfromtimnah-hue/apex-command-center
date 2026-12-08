@@ -457,6 +457,24 @@ if (!ssl) {
   check("preview: the page has the banner, read only, switch and way back", /id="previewBanner" hidden/.test(page) && /somente leitura/.test(page) && /read-only/.test(page) && /Switch affiliate/.test(page) && /Exit preview/.test(page));
 }
 
+// ---- a deleted business, and a removed affiliate ----
+{
+  const w = await world({ mig: MIG.concat(["migrations/2026-12-07_business_deletion.sql"]) });
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  const me = () => w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token));
+  const before = (await me()).json;
+  const two = before.people.find((p) => p.name === "Limpeza Carla Dois");
+  w.d.x("INSERT INTO deletion_jobs (id, client_id, closure_id, stage, erase_date, requested_at, state, destructive_at) VALUES ('j1', 'b2', 'c1', 'all', '2026-12-01', '2026-12-01', 'done', '2026-12-01')");
+  const after = (await me()).json;
+  check("deleted business: not listed, still counted as enrolled to date", after.people.length === before.people.length - 1 && !after.people.some((p) => p.ref === two.ref) && after.tiles.enrolled === before.tiles.enrolled, JSON.stringify(after.tiles));
+  const note = await w.req("POST", "/api/affiliate-portal/follow-note", { ref: two.ref, body: "x" }, w.as(a.token));
+  check("deleted business: takes no new note", note.status === 404 && w.d.one("SELECT COUNT(*) AS n FROM affiliate_notes").n === 0, String(note.status));
+  const del = await w.req("DELETE", "/api/apex-partners/ap1", undefined, { who: "dev" });
+  check("removed affiliate: its session ends and its login rows go", del.status === 200 && (await me()).status === 401 && w.d.one("SELECT COUNT(*) AS n FROM affiliate_people").n === 0, del.text);
+  const again = await w.req("POST", "/api/affiliates/partners/ap2/access", { phone: PHONE_A }, { who: "dev" });
+  check("removed affiliate: the number can be invited again", again.status === 200, again.text);
+}
+
 // ---- the partner page ----
 {
   const copies = ["partner.html", "www/partner.html", "ios/App/App/public/partner.html"];

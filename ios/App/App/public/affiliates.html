@@ -798,6 +798,7 @@ function escHtml(str) {
        in-page rows. Adding and editing happen in modal sheets that open from
        a button, the same way as on the Clients page. */
     var REF_BASE = "https://apex.resonateai.online/apex-referral.html?p=";
+    var JOIN_EN = "https://apex.resonateai.online/join/?ref=";
     var state = { data: null, comm: null, open: null, confirmDelete: null, msgs: {}, tab: "list" };
 
     function el(tag, cls, text) {
@@ -1029,7 +1030,7 @@ function escHtml(str) {
       // The link
       var sLink = section(wrap, t("Link do afiliado", "Affiliate link"));
       if (a.referral_slug) {
-        var link = REF_BASE + a.referral_slug;
+        var link = (isEn() ? JOIN_EN : REF_BASE) + a.referral_slug;
         sLink.appendChild(el("div", "ap-link-box", link));
         var la = el("div", "ap-actions");
         var cb = el("button", "ap-btn", t("Copiar link", "Copy link")); cb.type = "button";
@@ -1111,7 +1112,7 @@ function escHtml(str) {
     /* ── Partner area access (affiliate login) ─────────────────────────────
        Staff makes the invite; the server sends nothing. Staff sends the link
        on WhatsApp with the green button (or copies it). */
-    function accessPanel(a, keptText) {
+    function accessPanel(a, keptText, keptOut) {
       var box = el("div", "ap-section");
       box.appendChild(el("div", "ap-comm-title", t("Área do parceiro", "Partner area")));
       if (!state.data.access_ready) {
@@ -1143,7 +1144,8 @@ function escHtml(str) {
       var pg = fieldGroup(box, t("Celular", "Mobile number"), phone);
       var pick = el("div", "phone-pick");
       pick.appendChild(cc); pick.appendChild(phone); pg.appendChild(pick);
-      var out = el("div", "ap-section"); out.hidden = true; out.style.borderTop = "none"; out.style.paddingTop = "0";
+      var out = keptOut || el("div", "ap-section");
+      if (!keptOut) { out.hidden = true; out.style.borderTop = "none"; out.style.paddingTop = "0"; }
       var row = el("div", "ap-actions");
       var go = el("button", "ap-btn", info ? t("Criar novo convite", "Make a new invite") : t("Criar convite", "Make the invite")); go.type = "button";
       go.onclick = function () {
@@ -1164,7 +1166,15 @@ function escHtml(str) {
           cp.onclick = function () { copyText(isEn() ? d.message_en : d.message_pt, msg); };
           r2.appendChild(wa); r2.appendChild(cp); out.appendChild(r2);
           if (out.scrollIntoView) { out.scrollIntoView({ block: "nearest" }); }
-          api("/api/affiliates/dashboard").then(function (dd) { state.data = dd; renderTiles(); renderList(); });
+          api("/api/affiliates/dashboard").then(function (dd) {
+            state.data = dd; renderTiles(); renderList();
+            // The status line and Turn off access appear without closing the sheet.
+            var now = findAffiliate(a.id);
+            if (!now || !now.access || !box.parentNode) { return; }
+            var fresh = accessPanel(now, t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours."), out);
+            box.parentNode.replaceChild(fresh, box);
+            if (out.scrollIntoView) { out.scrollIntoView({ block: "nearest" }); }
+          }).catch(function (e) { console.error("affiliate list refresh", e); });
         }).catch(function (e) { go.disabled = false; showStatus(msg, e.message, true); });
       };
       row.appendChild(go);
@@ -1304,7 +1314,9 @@ function escHtml(str) {
       if (!box) { return; }
       if (!state.comm || state.comm.commission_ready !== true) {
         box.textContent = "";
-        box.appendChild(el("div", "ap-comm-note", t("Ainda não disponível.", "Not available yet.")));
+        var why = state.comm ? t("Ainda não disponível.", "Not available yet.")
+          : (state.commFailed ? t("Não foi possível carregar. Recarregue a página.", "Could not load. Reload the page.") : t("Carregando...", "Loading..."));
+        box.appendChild(el("div", "ap-comm-note", why));
         return;
       }
       var d = state.comm.defaults || {};
@@ -1438,7 +1450,7 @@ function escHtml(str) {
       }).then(function (d) {
         btn.disabled = false;
         closeModal("modalAddAffiliate");
-        return load().then(function () {
+        return load().then(loadCommission).then(function () {
           if (d && d.partner && d.partner.id) { openAffiliate(d.partner.id); }
         });
       }).catch(function (e) { btn.disabled = false; setStatus(msg, e.message, true); });
@@ -1453,9 +1465,9 @@ function escHtml(str) {
     }
     function loadCommission() {
       return api("/api/affiliates/partners?limit=1").then(function (d) {
-        state.comm = d; renderDefaults();
+        state.comm = d; state.commFailed = false; renderDefaults();
         if (state.open && !document.getElementById("modalAffiliate").hidden) { renderAffiliate(); }
-      }).catch(function () { state.comm = null; renderDefaults(); });
+      }).catch(function () { state.comm = null; state.commFailed = true; renderDefaults(); });
     }
     function load() {
       return api("/api/affiliates/dashboard").then(function (d) {

@@ -29744,6 +29744,15 @@ async function handleDeleteApexPartner(rowId, request, env) {
         await env.DB.prepare(
             "UPDATE clients SET referred_by_partner_id = NULL WHERE referred_by_partner_id = ?"
         ).bind(rowId).run();
+        // Its partner area sign in goes too: a session stops working and the
+        // mobile number can be invited again.
+        try {
+            var mine = "(SELECT id FROM affiliate_people WHERE partner_id = ?)";
+            var gone = ["affiliate_sessions", "affiliate_invites", "affiliate_passkeys"].map(function(table) {
+                return "DELETE FROM " + table + " WHERE person_id IN " + mine;
+            }).concat(["DELETE FROM affiliate_people WHERE partner_id = ?"]);
+            for (var g = 0; g < gone.length; g++) { await env.DB.prepare(gone[g]).bind(rowId).run(); }
+        } catch (eAff) { if (!affiliateMissingTable(eAff)) { throw eAff; } }
         await env.DB.prepare("DELETE FROM apex_partners WHERE id = ?").bind(rowId).run();
 
         return jsonOk({ deleted: true });
@@ -40420,7 +40429,17 @@ async function affRows(env, partnerId) {
         "SELECT id, name, status, phone, whatsapp, contacts, COALESCE(archived, 0) AS archived, created_at FROM clients " +
         "WHERE referred_by_partner_id = ? AND plan = 'business_system' ORDER BY created_at DESC LIMIT 2000"
     ).bind(partnerId).all()).results || [];
-    for (var i = 0; i < rows.length; i++) { rows[i].ref = (await sha256Hex(partnerId + ":" + rows[i].id)).slice(0, 32); }
+    var gone = {};
+    try {
+        ((await env.DB.prepare(
+            "SELECT j.client_id FROM deletion_jobs j JOIN clients c ON c.id = j.client_id WHERE c.referred_by_partner_id = ? " +
+            "AND j.stage != 'pictures' AND j.state != 'cancelled' AND j.destructive_at IS NOT NULL"
+        ).bind(partnerId).all()).results || []).forEach(function(r) { gone[r.client_id] = true; });
+    } catch (e) { if (!affMissing(e)) { throw e; } }
+    for (var i = 0; i < rows.length; i++) {
+        rows[i].ref = (await sha256Hex(partnerId + ":" + rows[i].id)).slice(0, 32);
+        rows[i].gone = !!gone[rows[i].id];
+    }
     return rows;
 }
 // What is needed to follow up, and nothing else: the person (the business's
@@ -40461,11 +40480,15 @@ async function affPeople(env, partnerId) {
     }
     var follow = await affFollowUps(env, partnerId);
     var tiles = { enrolled: 0, active: 0, waitlist: 0 };
-    var people = rows.map(function(c) {
-        var st = affPersonState(c, offSet);
+    // A deleted business still counts as enrolled to date, and is not listed.
+    rows.forEach(function(c) {
+        var st = c.gone ? "not_active" : affPersonState(c, offSet);
         if (c.status !== "lead") { tiles.enrolled++; }
         if (st === "active") { tiles.active++; }
         if (st === "waitlist") { tiles.waitlist++; }
+    });
+    var people = rows.filter(function(c) { return !c.gone; }).map(function(c) {
+        var st = affPersonState(c, offSet);
         var who = affContact(c);
         // No email, address, money, staff stage or staff note ever.
         return { ref: c.ref, name: who.name, business: who.business, phone: who.phone, whatsapp: who.whatsapp, state: st, since: affEasternDay(c.created_at),
@@ -40478,7 +40501,7 @@ async function affPeople(env, partnerId) {
 async function handlePostAffFollow(request, env, s, sub) {
     var body = await affiliateReadBody(request);
     var ref = body && typeof body.ref === "string" ? body.ref : "";
-    var row = ref ? (await affRows(env, s.partner_id)).filter(function(c) { return c.ref === ref; })[0] : null;
+    var row = ref ? (await affRows(env, s.partner_id)).filter(function(c) { return c.ref === ref && !c.gone; })[0] : null;
     if (!row) { return affiliateNotFound(); }
     var now = new Date().toISOString();
     try {

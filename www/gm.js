@@ -1893,10 +1893,9 @@ function gmSellerCardHtml(d) {
       '<button type="button" class="gm-btn-primary" onclick="gmSellerCardCreate()">' + gmT("Criar cartão", "Create card") + '</button></div>';
   }
   var amp = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? "&" : "?";
-  // The official "Add to Apple Wallet" badge file from Apple goes where this
-  // button is (same plain button as the affiliate card until it is added).
+  // Apple's official "Add to Apple Wallet" badge file, unchanged.
   var wallet = d.wallet_url
-    ? '<a class="gm-btn-primary" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box;" href="' + escHtml(d.wallet_url) + '" target="_blank" rel="noopener">' + gmT("Adicionar à Apple Wallet", "Add to Apple Wallet") + '</a>'
+    ? '<a style="display:block;width:max-content;margin:0 auto;" href="' + escHtml(d.wallet_url) + '" target="_blank" rel="noopener"><img src="icons/add-to-apple-wallet-' + gmT("pt", "en") + '.svg" alt="' + gmT("Adicionar à Apple Wallet", "Add to Apple Wallet") + '" style="display:block;height:48px;width:auto;"></a>'
     : '<button type="button" class="gm-btn-secondary" disabled>' + gmT("Apple Wallet: ainda não disponível", "Apple Wallet: not available yet") + '</button>';
   return '<div class="gm-sheet-section">' + wallet +
     '<div class="gm-contact-row" style="margin-top:12px;">' +

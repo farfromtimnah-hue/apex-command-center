@@ -67690,14 +67690,29 @@ async function handlePostFinanceNewMatchApprove(request, env) {
                 continue;
             }
 
-            await env.DB.prepare(
+            // Security pass 2026-12-08: a deposit is money IN, and it pays once. Before, the same
+            // deposit could be approved against a second invoice (or named twice in one batch) and
+            // each invoice was credited its full amount; a money out row was accepted as a payment.
+            // The guard is the write itself (as in applyKnownPayerMatches): the row lands only
+            // while the deposit has no active payment and the invoice is still open.
+            if (!(txn.amount_cents > 0)) {
+                rejected.push({ invoice_id: m.invoice_id, reason: "not a deposit" });
+                continue;
+            }
+            var payIns = await env.DB.prepare(
                 "INSERT INTO invoice_payments (id, invoice_id, transaction_id, amount_cents, match_type, approved_by) " +
-                "VALUES (?, ?, ?, ?, ?, ?)"
+                "SELECT ?, ?, ?, ?, ?, ? " +
+                "WHERE NOT EXISTS (SELECT 1 FROM invoice_payments WHERE transaction_id = ? AND undone_at IS NULL) " +
+                "AND EXISTS (SELECT 1 FROM invoices WHERE id = ? AND status = 'sent')"
             ).bind(
                 crypto.randomUUID(), inv.id, txn.id, txn.amount_cents,
                 m.match_type === "auto" ? "auto" : (m.match_type === "suggested" ? "suggested" : "manual"),
-                actorName(user)
+                actorName(user), txn.id, inv.id
             ).run();
+            if (!payIns.meta || payIns.meta.changes !== 1) {
+                rejected.push({ invoice_id: m.invoice_id, reason: "deposit already applied" });
+                continue;
+            }
 
             // PARTIAL PAYMENT IS NOT PAID. This used to mark the invoice paid
             // on any approved match, so Prime Group's $997 invoice would have

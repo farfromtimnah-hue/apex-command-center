@@ -49800,6 +49800,15 @@ async function metaSubscribePage(env, clientId, pageId, on) {
     var token = "";
     try { token = await tokenOpen(env, page.token_sealed); } catch (e0) { token = ""; }
     if (on) {
+        // Security pass 2026-12-08: one Page feeds ONE business. Leads go to the newest
+        // connection (metaProcessEvent), so a second business turning the same Page on used
+        // to take every new lead from the first without a word. It is refused, and told why.
+        var taken = await env.DB.prepare("SELECT id FROM gm_meta_pages WHERE page_id = ? AND client_id <> ? AND subscribed = 1 LIMIT 1").bind(pageId, clientId).first();
+        if (taken) {
+            await env.DB.prepare("UPDATE gm_meta_pages SET subscribed = 0, last_error = ?, updated_at = datetime('now') WHERE id = ?")
+                .bind("This Page already sends its leads to another business in Apex. Turn it off there first.", page.id).run();
+            return false;
+        }
         try {
             if (!token) { throw new Error("The stored Page token could not be opened"); }
             await metaGraph("POST", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { subscribed_fields: META.subscribed_fields, access_token: token }, [token]);

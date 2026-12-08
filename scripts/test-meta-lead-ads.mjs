@@ -715,6 +715,21 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   ok(gmSrc === readFileSync(new URL("ios/App/App/public/gm.js", root), "utf8"), "the iOS copy of gm.js carries the same code");
 }
 
+// Security pass 2026-12-08: one Facebook Page, two businesses. The newest connection used to
+// take every new lead of the Page, silently; the first business got none and no word of it.
+{
+  const w = world();
+  await connectAndSave(w);
+  const first = w.d.q("SELECT * FROM gm_meta_pages WHERE client_id = 'c1' AND page_id = '111'")[0];
+  w.d.raw.prepare("INSERT INTO gm_meta_pages (id, client_id, page_id, page_name, token_sealed, subscribed) VALUES ('mp-c2', 'c2', '111', ?, ?, 0)").run(first.page_name, first.token_sealed);
+  const took = await w.F.metaSubscribePage(w.env, "c2", "111", true);
+  const rows = w.d.q("SELECT client_id, subscribed, last_error FROM gm_meta_pages WHERE page_id = '111' ORDER BY client_id");
+  ok(took === false && rows[0].subscribed === 1 && rows[1].subscribed === 0, "ATTACK a second business turns on a Page another business already uses: refused, the first keeps its leads (" + JSON.stringify(rows.map((r) => r.client_id + ":" + r.subscribed)) + ")");
+  ok(/another/i.test(rows[1].last_error || ""), "the second business is told why (" + rows[1].last_error + ")");
+  await w.F.metaSubscribePage(w.env, "c1", "111", false);
+  ok(await w.F.metaSubscribePage(w.env, "c2", "111", true) === true, "once the first business turns the Page off, the second can turn it on");
+}
+
 console.error = realErr;
 console.log(fail ? "\n" + fail + " FAILED" : "\nall passed");
 process.exit(fail ? 1 : 0);

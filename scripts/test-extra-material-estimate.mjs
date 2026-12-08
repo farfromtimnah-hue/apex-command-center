@@ -209,5 +209,24 @@ const lines = (e) => e.options[0].sections.flatMap((s) => s.lines);
   ok(renders === 1, "and does not ask again for the same quantity");
   ok(!/onkeyup="gmDocDraft/.test(src) && /key === "estimate_valid_days"\) \{ gmDocDraft\.valid_edited = true/.test(src), "the validity edit is marked from oninput");
 }
+{
+  // Server side permission on every new field and route
+  const w = world(); w.item("paver"); w.d.x("UPDATE gm_leads SET vendedor = vendedor");
+  ok((await w.gm("PUT", "pricing/paver", { extra_on: true, price: 18.5 }, "seller-sam")).status === 403 && w.d.one("SELECT extra_priced p FROM gm_pricing").p === null, "a salesperson cannot switch an item on");
+  ok((await w.gm("PUT", "doc-settings", { estimate_valid_days: 5, estimate_valid_days_edited: true }, "seller-sam")).status === 403, "a salesperson cannot mark the validity");
+  ok((await w.gm("PUT", "contract-settings", { values: { unused_tile_choice: "contractor_keeps" } }, "seller-sam")).status === 403, "a salesperson cannot choose the tile sentence");
+  await w.gm("PUT", "contract-settings", { values: { unused_tile_choice: "anything else" } });
+  ok(!/anything else/.test(w.d.one("SELECT values_json v FROM contract_client_settings").v), "only the two tile choices are stored");
+  await w.on("paver");
+  const other = w.estimate(w.lead({ vendedor: "Nina NoSign" }));
+  ok((await w.gm("POST", "estimates/preview", { estimate_id: other.id, options: [] }, "seller-sam")).status === 403, "preview: a salesperson cannot name another salesperson's estimate");
+  const id = (await w.gm("POST", "estimates", body(w.lead(), [line("paver")], { extra_rule: 0 }), "seller-sam")).json.estimate.id;
+  ok(w.d.one("SELECT extra_rule r FROM gm_estimates WHERE id = ?", id).r === 1, "the rule flag is the server's, not the browser's");
+  const lead = w.d.one("SELECT lead_id l FROM gm_estimates WHERE id = ?", id).l;
+  w.d.x("INSERT INTO gm_jobs (id, client_id, lead_id, obra) VALUES ('job-s', ?, ?, 'Patio')", w.CID, lead);
+  const c = await w.gm("POST", "jobs/job-s/change-orders", { items: [{ pricing_id: "paver", item_name: "paver", qty: 72, rate_cents: 1850, kind: "add", extra_amount_cents: 1 }] }, "seller-sam");
+  const list = await w.gm("GET", "change-orders?job_id=job-s", undefined, "seller-sam");
+  ok(c.status === 200 && list.status === 200 && list.json.change_orders.length === 1 && !/extra_/.test(list.text), "a salesperson's change order list carries no extra field (costs follow the business's own setting)");
+}
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

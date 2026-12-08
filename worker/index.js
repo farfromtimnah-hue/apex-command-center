@@ -33674,6 +33674,9 @@ async function handleGetGmPricing(id, request, env) {
         });
 
         var extraReady = await gmExtraReady(env);
+        if (user.role === "client" && user.login_role && user.login_role !== "client" && user.login_role !== "partner") {
+            items.forEach(function(it) { delete it.extra_priced; });
+        }
         return jsonOk({
             extra_ready: extraReady,
             is_brazil: extraReady ? await gmIsBrazil(env, id) : false,
@@ -35981,7 +35984,9 @@ async function handlePostGmEstimatePreview(id, request, env) {
         if (!body || !Array.isArray(body.options) || body.options.length > 3) { return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400); }
         var rule = await gmExtraReady(env);
         if (rule && body.estimate_id) {
-            var src = await env.DB.prepare("SELECT extra_rule FROM gm_estimates WHERE id = ? AND client_id = ?").bind(gmStr(body.estimate_id, 80), id).first();
+            var src = await env.DB.prepare("SELECT extra_rule, lead_id FROM gm_estimates WHERE id = ? AND client_id = ?").bind(gmStr(body.estimate_id, 80), id).first();
+            // A salesperson may name only an estimate of their own lead.
+            if (src) { var guard = await gmEstSellerGuard(env, user, id, src.lead_id); if (guard) { return guard; } }
             rule = !!(src && Number(src.extra_rule) === 1);
         }
         var pricing = await gmPricingById(env, id);
@@ -55164,10 +55169,9 @@ async function handlePostGmJobChangeOrder(id, jobId, request, env) {
 // line with extra material no unit price either.
 function coCustomerItems(items) {
     return (items || []).map(function(it) {
-        var out = {};
-        Object.keys(it).forEach(function(k) { out[k] = it[k]; });
-        if (out.extra_amount_cents > 0) { delete out.rate_cents; }
-        ["material_cost_cents", "labor_cost_cents", "other_cost_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents"].forEach(function(k) { delete out[k]; });
+        // Only the fields the customer's page prints.
+        var out = { item_name: it.item_name, qty: it.qty, unit: it.unit || null, amount_cents: it.amount_cents, kind: it.kind };
+        if (!(it.extra_amount_cents > 0)) { out.rate_cents = it.rate_cents; }
         return out;
     });
 }
@@ -55230,6 +55234,7 @@ async function handleGetGmChangeOrders(id, request, env) {
         var stmt = env.DB.prepare(sql);
         var rows = (await stmt.bind.apply(stmt, binds).all()).results || [];
         rows.forEach(function(r) { r.items = gmDocParseJsonObject(r.items_json, []) || []; delete r.items_json; });
+        if (!gmExtraViewer(user)) { sellerStripKeys(rows, ["extra_percent", "extra_amount_cents", "extra_cost_cents"]); }
         // N15: a draft made before the contract amount changed shows the
         // numbers it will have when signed (same rule as the detail, F9).
         var drafts = rows.filter(function(r) { return r.status === "draft"; });

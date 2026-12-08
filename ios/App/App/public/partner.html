@@ -364,6 +364,11 @@
 
       <div class="below-section">
         <div class="content-card">
+          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Seus ganhos</span><span class="show-en">Your earnings</span></h2></div>
+          <div class="content-card-body" id="moneyBox"></div>
+        </div>
+
+        <div class="content-card">
           <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Seu link</span><span class="show-en">Your link</span></h2></div>
           <div class="content-card-body">
             <div class="link-box" id="myLink"></div>
@@ -719,8 +724,28 @@
       if (s === "not_joined") { return [t("Não entrou", "Did not join"), "ap-pill ap-pill-muted"]; }
       return [t("Não ativo", "Not active"), "ap-pill ap-pill-muted"];
     }
+    // Your earnings: the totals the server worked out for this affiliate only.
+    function pMoney(cents) {
+      var abs = Math.abs(cents), r = abs % 100;
+      return (cents < 0 ? "-$" : "$") + String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + (r < 10 ? "0" : "") + r;
+    }
+    function pRenderMoney() {
+      var box = document.getElementById("moneyBox"), x = pMe.money;
+      box.textContent = "";
+      if (!x || !x.ready) { pNotReady(box); return; }
+      var notSet = t("Não definido", "Not set");
+      function line(pt, en, value) { box.appendChild(el("p", "card-note", t(pt, en) + ": " + value)); }
+      function money(v) { return typeof v === "number" ? pMoney(v) : notSet; }
+      line("Ganho até hoje", "Earned to date", money(x.earned_cents));
+      line("Já pago", "Already paid", money(x.paid_cents));
+      line("No próximo pagamento", "In your next payout", money(x.ready_cents));
+      line("Ainda no prazo de espera", "Still in the waiting period", money(x.in_delay_cents));
+      if (x.to_deduct_cents > 0) { line("A descontar (reembolsos)", "To be taken back (refunds)", pMoney(x.to_deduct_cents)); }
+      line("Data do próximo pagamento", "Next payout date", x.next_payout_date ? fmtDate(x.next_payout_date) : notSet);
+    }
     function pRenderHome() {
       var m = pMe;
+      pRenderMoney();
       bi(document.getElementById("homeHello"), "Olá, " + (m.first_name || "") + "!", "Hi, " + (m.first_name || "") + "!");
       document.getElementById("tileEnrolled").textContent = String(m.tiles.enrolled);
       document.getElementById("tileActive").textContent = String(m.tiles.active);

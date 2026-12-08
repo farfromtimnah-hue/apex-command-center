@@ -623,6 +623,9 @@
               <button type="button" class="inv-subtab" id="tabDefaults" role="tab" onclick="switchTab('defaults')">
                 <span class="show-pt">Comiss&atilde;o padr&atilde;o</span><span class="show-en">Default commission</span>
               </button>
+              <button type="button" class="inv-subtab" id="tabPayout" role="tab" onclick="switchTab('payout')">
+                <span class="show-pt">Pagamento padr&atilde;o</span><span class="show-en">Default payout</span>
+              </button>
             </div>
 
             <div id="panelList">
@@ -643,6 +646,10 @@
 
             <div id="panelDefaults" hidden>
               <div class="tab-pad" id="defaultsBox"></div>
+            </div>
+
+            <div id="panelPayout" hidden>
+              <div class="tab-pad" id="payoutBox"></div>
             </div>
           </div>
         </div>
@@ -920,13 +927,14 @@ function escHtml(str) {
     /* ── Tabs ──────────────────────────────────────────────────────────── */
     function switchTab(tab) {
       state.tab = tab;
-      [["list", "tabList", "panelList"], ["proof", "tabProof", "panelProof"], ["defaults", "tabDefaults", "panelDefaults"]].forEach(function (x) {
+      [["list", "tabList", "panelList"], ["proof", "tabProof", "panelProof"], ["defaults", "tabDefaults", "panelDefaults"], ["payout", "tabPayout", "panelPayout"]].forEach(function (x) {
         document.getElementById(x[1]).classList.toggle("active", x[0] === tab);
         document.getElementById(x[1]).setAttribute("aria-selected", x[0] === tab ? "true" : "false");
         document.getElementById(x[2]).hidden = x[0] !== tab;
       });
       document.getElementById("btnAddAffiliate").hidden = tab !== "list";
       document.getElementById("btnAddStory").hidden = !(tab === "proof" && proof.data && proof.data.ready);
+      if (tab === "payout") { renderPayoutDefaults(); }
       // No empty button row on the commission tab.
       document.getElementById("btnAddAffiliate").parentNode.hidden = document.getElementById("btnAddAffiliate").hidden && document.getElementById("btnAddStory").hidden;
     }
@@ -1092,6 +1100,12 @@ function escHtml(str) {
         sComm.appendChild(commBox);
         commissionDraw(commBox, "partner", terms);
       }
+
+      // Payout: when and after how many days, the money, and mark paid
+      var sPay = section(wrap, "");
+      var payBox = el("div", "ap-card");
+      sPay.appendChild(payBox);
+      payoutLoad(payBox, a);
 
       // Remove, with an in-page confirmation
       var sDel = section(wrap, t("Remover", "Remove"));
@@ -1381,6 +1395,142 @@ function escHtml(str) {
       commissionDraw(card, "defaults", { mode: d.mode, value: d.value, months: d.months });
     }
 
+    /* ── Payouts: the schedule and delay (default and own, as the commission),
+       the money and the paid record. Apex moves no money. ─────────────── */
+    function payoutDays() {
+      return [t("Segunda-feira", "Monday"), t("Terça-feira", "Tuesday"), t("Quarta-feira", "Wednesday"), t("Quinta-feira", "Thursday"),
+        t("Sexta-feira", "Friday"), t("Sábado", "Saturday"), t("Domingo", "Sunday")];
+    }
+    function payoutTermsText(x) {
+      if (!x) { return t("Não definido", "Not set"); }
+      var when = x.schedule === "weekly" ? t("Toda semana, ", "Every week, ") + payoutDays()[x.day - 1] : t("Todo mês, dia ", "Every month, day ") + x.day;
+      return when + ". " + t("Espera em dias: ", "Delay in days: ") + x.delay_days + ".";
+    }
+    function payoutMoneyText(cents) { return typeof cents === "number" ? fmtMoney(cents) : t("Não definido", "Not set"); }
+    function payoutFields(box, data) {
+      var sel = el("select");
+      [["", t("Não definido", "Not set")], ["weekly", t("Toda semana", "Every week")], ["monthly", t("Todo mês", "Every month")]].forEach(function (o) {
+        var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op);
+      });
+      sel.value = data ? data.schedule : "";
+      fieldGroup(box, t("Frequência de pagamento", "Payout schedule"), sel);
+      var week = el("select");
+      payoutDays().forEach(function (name, i) { var op = el("option", "", name); op.value = String(i + 1); week.appendChild(op); });
+      var weekEmpty = el("option", "", t("Escolha", "Choose")); weekEmpty.value = ""; week.insertBefore(weekEmpty, week.firstChild);
+      week.value = data && data.schedule === "weekly" ? String(data.day) : "";
+      var weekGroup = fieldGroup(box, t("Dia da semana", "Day of the week"), week);
+      var month = textInput(2, data && data.schedule === "monthly" ? String(data.day) : "");
+      month.setAttribute("inputmode", "numeric");
+      var monthGroup = fieldGroup(box, t("Dia do mês (1 a 28)", "Day of the month (1 to 28)"), month);
+      var delay = textInput(3, data ? String(data.delay_days) : "");
+      delay.setAttribute("inputmode", "numeric");
+      var delayGroup = fieldGroup(box, t("Dias de espera depois do pagamento do cliente", "Days of delay after the customer pays"), delay);
+      function sync() { weekGroup.hidden = sel.value !== "weekly"; monthGroup.hidden = sel.value !== "monthly"; delayGroup.hidden = !sel.value; }
+      sel.addEventListener("change", sync);
+      sync();
+      return {
+        read: function () {
+          if (!sel.value) { return { terms: { schedule: null } }; }
+          var raw = sel.value === "weekly" ? week.value : month.value.trim();
+          var day = /^\d{1,2}$/.test(raw) ? Number(raw) : 0;
+          if (day < 1 || day > (sel.value === "weekly" ? 7 : 28)) { return { error: t("Confira o dia.", "Check the day.") }; }
+          var d = delay.value.trim();
+          if (!/^\d{1,3}$/.test(d) || Number(d) > 365) { return { error: t("Digite os dias de espera, de 0 a 365.", "Type the days of delay, from 0 to 365.") }; }
+          return { terms: { schedule: sel.value, day: day, delay_days: Number(d) } };
+        }
+      };
+    }
+    function payoutSaveRow(box, fields, path, after, said) {
+      var msg = el("div", "form-status", said || "");
+      msg.setAttribute("aria-live", "polite");
+      var save = el("button", "btn-primary", t("Salvar pagamento", "Save payout")); save.type = "button";
+      save.onclick = function () {
+        var got = fields.read();
+        if (got.error) { setStatus(msg, got.error, true); return; }
+        save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
+        api(path, "PUT", got.terms).then(function () { after(t("Salvo.", "Saved.")); })
+          .catch(function () { save.disabled = false; setStatus(msg, t("Não foi possível salvar.", "It could not be saved."), true); });
+      };
+      box.appendChild(save); box.appendChild(msg);
+    }
+    function payoutNote(box, text) { box.textContent = ""; box.appendChild(el("div", "ap-comm-note", text)); }
+    function renderPayoutDefaults(said) {
+      var box = document.getElementById("payoutBox");
+      if (!box) { return; }
+      payoutNote(box, t("Carregando...", "Loading..."));
+      api("/api/affiliates/payout-defaults").then(function (d) {
+        if (!d.ready) { payoutNote(box, t("Ainda não disponível.", "Not available yet.")); return; }
+        box.textContent = "";
+        var card = el("div", "ap-card");
+        box.appendChild(card);
+        card.appendChild(el("div", "ap-comm-title", t("Padrão para todos", "Default for everyone")));
+        card.appendChild(el("div", "ap-comm-note", t("O pagamento próprio do afiliado vale mais que este.", "An affiliate's own payout wins over this one.")));
+        payoutSaveRow(card, payoutFields(card, d.defaults), "/api/affiliates/payout-defaults", renderPayoutDefaults, said);
+      }).catch(function () { payoutNote(box, t("Não foi possível carregar. Recarregue a página.", "Could not load. Reload the page.")); });
+    }
+    function payoutLine(box, label, value) {
+      var ln = el("div", "ap-comm-line");
+      ln.appendChild(el("span", "", label)); ln.appendChild(el("span", "", value));
+      box.appendChild(ln);
+    }
+    function payoutLoad(box, a, said) {
+      payoutNote(box, t("Carregando...", "Loading..."));
+      api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/payouts").then(function (d) { payoutDraw(box, a, d, said || {}); })
+        .catch(function () { payoutNote(box, t("Não foi possível carregar. Recarregue a página.", "Could not load. Reload the page.")); });
+    }
+    function payoutDraw(box, a, d, said) {
+      if (!d.ready) { payoutNote(box, t("Pagamento: ainda não disponível.", "Payout: not available yet.")); return; }
+      box.textContent = "";
+      box.appendChild(el("div", "ap-comm-title", t("Pagamento", "Payout")));
+      payoutLine(box, t("Retenção", "Retention"), retention(a) + (a.enrolled > 0 ? " (" + a.active + t(" de ", " of ") + a.enrolled + t(" ativos", " active") + ")" : ""));
+      box.appendChild(el("div", "ap-comm-note", t("Em uso: ", "In use: ") + (d.applies === "own" ? t("próprio. ", "own. ") : (d.applies === "default" ? t("padrão. ", "default. ") : "")) +
+        payoutTermsText(d.applies === "own" ? d.own : d.defaults)));
+      payoutSaveRow(box, payoutFields(box, d.own), "/api/affiliates/partners/" + encodeURIComponent(a.id) + "/payout-terms",
+        function (text) { payoutLoad(box, a, { terms: text }); }, said.terms);
+      var x = d.money;
+      var totals = el("div", "");
+      payoutLine(totals, t("Ganho até hoje", "Earned to date"), payoutMoneyText(x.earned_cents));
+      payoutLine(totals, t("Já pago", "Already paid"), fmtMoney(x.paid_cents));
+      payoutLine(totals, t("Pronto para o próximo pagamento", "Ready for the next payout"), payoutMoneyText(x.ready_cents));
+      payoutLine(totals, t("Ainda no prazo de espera", "Still in the delay"), payoutMoneyText(x.in_delay_cents));
+      if (x.held_cents > 0) { payoutLine(totals, t("Dentro disso, em contestação aberta", "Of that, in an open chargeback"), fmtMoney(x.held_cents)); }
+      if (x.to_deduct_cents > 0) { payoutLine(totals, t("A descontar (reembolso de valor já pago)", "To take back (refund of money already paid)"), fmtMoney(x.to_deduct_cents)); }
+      payoutLine(totals, t("Próximo pagamento", "Next payout date"), x.next_payout_date ? fmtDate(x.next_payout_date) : t("Não definido", "Not set"));
+      box.appendChild(totals);
+      box.appendChild(el("div", "ap-comm-note", t("O Apex não envia dinheiro: pague por fora e marque aqui. Pagamentos de teste não contam.",
+        "Apex sends no money: pay outside Apex, then mark it here. Test payments are not counted.")));
+      var msg = el("div", "form-status", said.paid || "");
+      msg.setAttribute("aria-live", "polite");
+      if (x.ready_cents > 0) {
+        var note = textInput(200, "");
+        fieldGroup(box, t("Anotação (opcional)", "Note (optional)"), note);
+        var label = t("Marcar como pago: ", "Mark as paid: ") + fmtMoney(x.ready_cents);
+        var mark = el("button", "ap-btn", label); mark.type = "button";
+        mark.onclick = function () {
+          if (mark.getAttribute("data-sure") !== "1") {
+            mark.setAttribute("data-sure", "1");
+            mark.textContent = t("Toque de novo para marcar como pago", "Tap again to mark as paid");
+            return;
+          }
+          mark.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
+          api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/payouts", "POST", { amount_cents: x.ready_cents, note: note.value.trim() })
+            .then(function () { payoutLoad(box, a, { paid: t("Marcado como pago.", "Marked as paid.") }); })
+            .catch(function (e) {
+              if (e.data && e.data.code === "amount_changed") { payoutLoad(box, a, { paid: e.message }); return; }
+              mark.disabled = false; setStatus(msg, t("Não foi possível salvar.", "It could not be saved."), true);
+            });
+        };
+        box.appendChild(mark);
+      }
+      box.appendChild(msg);
+      if (d.history.length) {
+        var hist = el("div", "");
+        hist.appendChild(el("div", "ap-comm-title", t("Pagamentos marcados", "Payouts marked paid")));
+        d.history.forEach(function (h) { payoutLine(hist, fmtDate(h.paid_at) + (h.note ? " · " + h.note : ""), fmtMoney(h.amount_cents)); });
+        box.appendChild(hist);
+      }
+    }
+
     /* ── Proof Vault ───────────────────────────────────────────────────── */
     var proof = { data: null, editing: null, draft: {}, msg: "" };
     function renderProof() {
@@ -1534,6 +1684,7 @@ function escHtml(str) {
     /* ── Loading ───────────────────────────────────────────────────────── */
     function renderAll() {
       renderTiles(); renderList(); renderDefaults();
+      if (state.tab === "payout") { renderPayoutDefaults(); }
       if (state.open && !document.getElementById("modalAffiliate").hidden) { renderAffiliate(); }
       if (!document.getElementById("modalStory").hidden) { renderStoryForm(); }
       fillStatusSelect(document.getElementById("nStatus"), document.getElementById("nStatus").value || "Prospectando");

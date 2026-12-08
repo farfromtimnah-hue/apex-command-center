@@ -16,7 +16,7 @@ import { newBilling, check } from "./fixtures/billing-world.mjs";
 const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
 console.error = function () {};
 const root = new URL("../", import.meta.url);
-const MIG = ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql", "migrations/bs_promo_multi.sql", "migrations/affiliate_followups.sql"];
+const MIG = ["migrations/affiliates_core.sql", "migrations/2026-12-08_affiliate_payouts.sql", "migrations/affiliate_login.sql", "migrations/bs_promo_multi.sql", "migrations/affiliate_followups.sql"];
 const PHONE_A = "+14075550201", PHONE_B = "+14075550202";
 
 async function world(opts) {
@@ -133,6 +133,10 @@ async function world(opts) {
   check("me: the share text carries the link", m.share_pt.indexOf(m.link) !== -1 && m.share_en.indexOf(m.link_en) !== -1);
   check("me: without the Wallet secrets the card is not available yet", m.wallet && m.wallet.ready === false);
   check("me: dates are kept as the stored day (the page shows MM/DD/YYYY)", (m.people || []).every((p) => p.since === "2026-11-03"));
+  w.d.x("INSERT INTO affiliate_events (id, client_id, partner_id, kind, commission_cents, livemode, occurred_at, stripe_event_id) VALUES ('m1', 'b1', 'ap1', 'paid', 1234, 1, '2026-01-02T12:00:00Z', 'm1'), ('m2', 'b9', 'ap2', 'paid', 9876, 1, '2026-01-02T12:00:00Z', 'm2')");
+  const mm = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok));
+  check("me: money is this affiliate's own totals only", mm.json.money.ready === true && mm.json.money.earned_cents === 1234 && mm.json.money.ready_cents === null && mm.text.indexOf("9876") === -1, mm.text);
+  check("me: money carries totals and the date only", JSON.stringify(Object.keys(mm.json.money).sort()) === '["earned_cents","in_delay_cents","next_payout_date","paid_cents","ready","ready_cents","to_deduct_cents"]', JSON.stringify(mm.json.money));
   const q = await w.req("GET", "/api/affiliate-portal/me?partner=ap2&partner_id=ap2", undefined, w.as(tok));
   check("me: a partner id in the request is ignored", q.text.indexOf("Bruno") === -1 && q.status === 200);
 

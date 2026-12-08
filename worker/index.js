@@ -28345,7 +28345,10 @@ async function handlePutGmLead(id, leadId, request, env) {
                           reason: GM_LEAD_COST_FIELDS.indexOf(k) !== -1 ? editReason : null });
         });
         await gmLogLeadEvents(env, id, leadId, actor, events.concat(rules.events));
-        if (f.comissao !== undefined && existing.commission_review_json) {
+        // Security pass 2026-12-08: only the owner dismisses a commission review
+        // (commission-review/dismiss refuses a salesperson); a salesperson's own edit of
+        // the commission no longer clears it behind the owner's back.
+        if (f.comissao !== undefined && existing.commission_review_json && !putSeller) {
             await env.DB.prepare("UPDATE gm_leads SET commission_review_json = NULL WHERE id = ? AND client_id = ?").bind(leadId, id).run();
         }
 

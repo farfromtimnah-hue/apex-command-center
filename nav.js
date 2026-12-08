@@ -9,7 +9,7 @@
   // (landscape crosses mobile.css's 769px breakpoint, which swaps the phone
   // dock for the desktop sidebar). Derive both from here so it cannot recur.
   //
-  // Client and Seller open a picker rather than switching the nav directly —
+  // Client, Seller and Affiliate open a picker rather than switching the nav directly —
   // Seller takes two steps, because a salesperson only means something inside
   // one client.
   var DEV_VIEWS = [
@@ -17,7 +17,8 @@
     { v: "rafa",   label: "Rafa"   },
     { v: "dev",    label: "Dev"    },
     { v: "client", label: "Client" },
-    { v: "seller", label: "Seller" }
+    { v: "seller", label: "Seller" },
+    { v: "affiliate", label: "Affiliate" }
   ];
 
   // ── Nav item definitions ────────────────────────────────────────────────
@@ -787,6 +788,11 @@ function navSvg(type) {
       openClientPreviewPicker({ seller: true });
       return;
     }
+    // Same contract again: opens the partner area as one affiliate.
+    if (v === "affiliate") {
+      openClientPreviewPicker({ affiliate: true });
+      return;
+    }
     sessionStorage.setItem("apex_dev_view", v);
 
     if (typeof window.setView === "function") {
@@ -803,9 +809,13 @@ function navSvg(type) {
   // When true the client pick is step 1 of the seller flow and hands off to the
   // seller picker instead of navigating straight into the portal.
   var pickerSellerMode = false;
+  // When true the one list holds affiliates and the pick opens partner.html.
+  var pickerAffiliateMode = false;
+  var pickerAffiliates = null;
 
   function openClientPreviewPicker(opts) {
     pickerSellerMode = !!(opts && opts.seller);
+    pickerAffiliateMode = !!(opts && opts.affiliate);
     // Step 1 always starts from the client list, even if a previous run left a
     // seller list loaded — otherwise the filter box would still be filtering
     // the old client's salespeople.
@@ -836,7 +846,10 @@ function navSvg(type) {
     overlay.style.display = "flex";
     var titleEl = document.getElementById("apexClientPickerTitle");
     if (titleEl) {
-      titleEl.innerHTML = pickerSellerMode
+      titleEl.innerHTML = pickerAffiliateMode
+        ? '<span class="show-pt">Ver como afiliado — escolha a pessoa</span>' +
+          '<span class="show-en">Preview as affiliate — pick the person</span>'
+        : pickerSellerMode
         ? '<span class="show-pt">Ver como vendedor — escolha o cliente</span>' +
           '<span class="show-en">Preview as salesperson — pick the client</span>'
         : '<span class="show-pt">Ver portal como cliente</span>' +
@@ -846,7 +859,7 @@ function navSvg(type) {
     var listEl = document.getElementById("apexClientPickerList");
     listEl.innerHTML = '<div style="color:#6b6660;font-size:13px;padding:10px;">Carregando… / Loading…</div>';
 
-    if (pickerClients) { window.apexClientPickerRender(); return; }
+    if (pickerAffiliateMode ? pickerAffiliates : pickerClients) { window.apexClientPickerRender(); return; }
     var workerUrl = window.WORKER_URL || "https://apex-api.farfromtimnah.workers.dev";
     var fb = window.firebase;
     if (!fb || !fb.auth || !fb.auth().currentUser) {
@@ -854,9 +867,10 @@ function navSvg(type) {
       return;
     }
     fb.auth().currentUser.getIdToken().then(function (token) {
-      return fetch(workerUrl + "/api/clients?plan=all", { headers: { "Authorization": "Bearer " + token } });
+      return fetch(workerUrl + (pickerAffiliateMode ? "/api/affiliates/partners" : "/api/clients?plan=all"),
+        { headers: { "Authorization": "Bearer " + token } });
     }).then(function (res) { return res.json(); }).then(function (data) {
-      pickerClients = data.clients || [];
+      if (pickerAffiliateMode) { pickerAffiliates = data.partners || []; } else { pickerClients = data.clients || []; }
       window.apexClientPickerRender();
     }).catch(function (e) {
       listEl.innerHTML = '<div style="color:#b44040;font-size:13px;padding:10px;">Erro: ' + (e && e.message ? e.message : "?") + '</div>';
@@ -868,25 +882,28 @@ function navSvg(type) {
     // seller list is up, typing filters that instead of the client list.
     if (pickerSellers) { window.apexSellerPickerRender(); return; }
     var listEl = document.getElementById("apexClientPickerList");
-    if (!listEl || !pickerClients) { return; }
+    var rows = pickerAffiliateMode ? pickerAffiliates : pickerClients;
+    if (!listEl || !rows) { return; }
     var q = (document.getElementById("apexClientPickerFilter").value || "").toLowerCase();
     var html = "";
-    for (var i = 0; i < pickerClients.length; i++) {
-      var c = pickerClients[i];
+    for (var i = 0; i < rows.length; i++) {
+      var c = rows[i];
       var name = c.name || c.id;
       if (q && name.toLowerCase().indexOf(q) === -1) { continue; }
       html += '<button type="button" onclick="apexClientPickerGo(\'' + String(c.id).replace(/'/g, "") + '\')" ' +
         'style="display:block;width:100%;text-align:left;background:transparent;border:none;border-bottom:1px solid #e8e2d9;' +
         'padding:11px 6px;font-family:\'Inter\',sans-serif;font-size:14px;font-weight:600;color:#1a1a1d;cursor:pointer;">' +
         name.replace(/&/g, "&amp;").replace(/</g, "&lt;") +
-        (c.status && c.status !== "active" ? ' <span style="font-size:11px;color:#6b6660;font-weight:500;">(' + c.status + ')</span>' : '') +
+        (c.status && c.status !== "active" && c.status !== "Ativo" ? ' <span style="font-size:11px;color:#6b6660;font-weight:500;">(' + c.status + ')</span>' : '') +
         '</button>';
     }
-    listEl.innerHTML = html || '<div style="color:#6b6660;font-size:13px;padding:10px;">Nenhum cliente / No clients</div>';
+    listEl.innerHTML = html || '<div style="color:#6b6660;font-size:13px;padding:10px;">' +
+      (pickerAffiliateMode ? 'Nenhum afiliado / No affiliates' : 'Nenhum cliente / No clients') + '</div>';
   };
 
   window.apexClientPickerGo = function (id) {
     if (pickerSellerMode) { openSellerPreviewPicker(id); return; }
+    if (pickerAffiliateMode) { window.location.href = "partner.html?previewAs=" + encodeURIComponent(id); return; }
     window.location.href = "portal.html?previewAs=" + encodeURIComponent(id);
   };
 

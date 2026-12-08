@@ -134,11 +134,11 @@ try {
     pCall: async () => reply
   };
   vm.createContext(partnerCtx);
-  vm.runInContext(slice(partner, "function pNotReady", "\n") + "\n" + slice(partner, "function pNoConnection", "\n") + "\n" + slice(partner, "function pLoadInstagram", "function pLoadPromos"), partnerCtx);
+  vm.runInContext(slice(partner, "function pNotReady", "\n") + "\n" + slice(partner, "function pNoConnection", "\n") + "\n" + slice(partner, "function pLoadFailed", "\n") + "\n" + slice(partner, "function pLoadInstagram", "function pLoadPromos"), partnerCtx);
   for (const [label, r, want] of [
     ["partner: zero posts", { ok: true, data: { ready: true, posts: [] } }, "No posts yet."],
     ["partner: ready false", { ok: true, data: { ready: false, posts: [] } }, "Not available yet."],
-    ["partner: failed load", { ok: false, data: {} }, "Not available yet."]
+    ["partner: failed load", { ok: false, data: {} }, "Could not load. Try again."]
   ]) {
     reply = r; partnerCtx.pLoadInstagram(); await new Promise((done) => setTimeout(done, 0));
     t(label, pbox.textContent, want);

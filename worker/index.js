@@ -21076,6 +21076,15 @@ function passkeyPeopleActor(user, requestedClientId) {
     if (user.login_role === "partner") { return { kind: "partner", clientId: user.client_id }; }
     return null;
 }
+// Security pass 2026-12-07: who may READ a person's sign in history and lost device review.
+// The same line passkeyMayManage draws for changes: a partner sees staff and salespeople (and
+// their own), never the owner or another partner. The owner and Apex staff see everyone.
+function passkeyMayView(actor, user, person) {
+    if (!actor || !person) { return false; }
+    if (actor.kind === "admin" || actor.kind === "owner") { return true; }
+    if (person.role !== "client" && person.role !== "partner") { return true; }
+    return !!(user && user.username && person.username && user.username === person.username);
+}
 // Only the owner and the admin roles may create, re-invite, disable or enable
 // a partner, and only an admin may touch the owner's own login from here
 // (the owner may re-invite themself).
@@ -22091,6 +22100,7 @@ async function handleGetGmPersonLossReview(personId, request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         var got = await passkeyLoadPersonFor(env, user, personId, request);
         if (got.error) { return got.error; }
+        if (!passkeyMayView(got.actor, user, got.person)) { return passkeyForbidden(); }
         var row = await env.DB.prepare(
             "SELECT * FROM login_loss_reviews WHERE person_id = ? ORDER BY created_at DESC LIMIT 1"
         ).bind(personId).first();
@@ -22161,6 +22171,7 @@ async function handleGetGmActivity(request, env) {
         if (!personId) { return jsonErr2("Informe a pessoa.", "Specify the person.", 400); }
         var got = await passkeyLoadPersonFor(env, user, personId, request);
         if (got.error) { return got.error; }
+        if (!passkeyMayView(got.actor, user, got.person)) { return passkeyForbidden(); }
         var sql = "SELECT kind, at, country, device_label, detail FROM login_activity WHERE person_id = ?";
         var args = [personId];
         if (since) { sql += " AND at > ?"; args.push(since); }
@@ -56549,6 +56560,8 @@ async function handleGetGmConditionPhotoFile(id, jobId, photoId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        // Security pass 2026-12-07: a salesperson only opens photos of a project that is theirs (the list and the upload already check).
+        var gPhoto = await dJobGuard(env, user, id, jobId); if (gPhoto) { return gPhoto; }
         var row = await env.DB.prepare("SELECT r2_key FROM gm_job_condition_photos WHERE id = ? AND job_id = ? AND client_id = ?").bind(photoId, jobId, id).first();
         if (!row) { return jsonErr("Not found", 404); }
         return await dServeR2(env, row.r2_key, "condition-photos/");
@@ -56804,8 +56817,11 @@ async function handleGetGmPunchPhoto(id, itemId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
-        var it = await env.DB.prepare("SELECT photo_r2_key FROM gm_job_punch_items WHERE id = ? AND client_id = ?").bind(itemId, id).first();
-        return await dServeR2(env, it && it.photo_r2_key, "punch-photos/");
+        var it = await env.DB.prepare("SELECT photo_r2_key, job_id FROM gm_job_punch_items WHERE id = ? AND client_id = ?").bind(itemId, id).first();
+        if (!it) { return jsonErr("Not found", 404); }
+        // Security pass 2026-12-07: the same project check handlePutGmPunch makes.
+        var gPunch = await dJobGuard(env, user, id, it.job_id); if (gPunch) { return gPunch; }
+        return await dServeR2(env, it.photo_r2_key, "punch-photos/");
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
 
@@ -64521,6 +64537,20 @@ async function handleGetGmTextReplies(id, request, env) {
     }
 }
 
+async function twilioSignatureOk(url, rawBody, given, key) {
+    if (!given || !key) { return false; }
+    var pairs = [];
+    new URLSearchParams(rawBody).forEach(function(v, k) { pairs.push([k, v]); });
+    pairs.sort(function(x, y) { return x[0] < y[0] ? -1 : (x[0] > y[0] ? 1 : 0); });
+    var data = String(url);
+    for (var i = 0; i < pairs.length; i++) { data += pairs[i][0] + pairs[i][1]; }
+    var k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    var mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(data)));
+    var bin = "";
+    for (var j = 0; j < mac.length; j++) { bin += String.fromCharCode(mac[j]); }
+    return stripeConstantTimeEqual(btoa(bin), String(given).trim());
+}
+
 async function handlePostTwilioInbound(request, env) {
     var secret = String((env && env.TWILIO_INBOUND_TOKEN) || "");
     var given = "";
@@ -64528,8 +64558,22 @@ async function handlePostTwilioInbound(request, env) {
     if (!secret || !stripeConstantTimeEqual(given, secret)) {
         return new Response("Forbidden", { status: 403 });
     }
+    // Security pass 2026-12-07: the address token is a fixed value that sits in the Twilio
+    // console and in logs. When TWILIO_AUTH_TOKEN is set (a Worker secret), Twilio's own
+    // signature is required too: HMAC-SHA1, keyed with that token, over the full address
+    // followed by every posted field (name then value, names sorted), base64. A forged,
+    // altered or unsigned reply is refused. Until the secret is set nothing changes.
+    var rawBody = "";
+    try { rawBody = await request.text(); } catch (eBody) { rawBody = ""; }
+    var twilioKey = String((env && env.TWILIO_AUTH_TOKEN) || "");
+    if (twilioKey) {
+        var sigOk = false;
+        try { sigOk = await twilioSignatureOk(request.url, rawBody, request.headers.get("X-Twilio-Signature") || "", twilioKey); }
+        catch (eSig) { sigOk = false; }
+        if (!sigOk) { return new Response("Forbidden", { status: 403 }); }
+    }
     try {
-        var form = new URLSearchParams(await request.text());
+        var form = new URLSearchParams(rawBody);
         var norm = passkeyNormalizePhone(form.get("From") || "");
         var text = String(form.get("Body") || "").trim();
         var optKind = norm && norm.e164 ? await reminderTextOptKindForPhone(env, form.get("OptOutType"), text, norm.e164) : reminderTextOptKind(form.get("OptOutType"), text);
@@ -70031,6 +70075,9 @@ async function handlePostSchedulingNone(token, request, env) {
     try {
         var req = await env.DB.prepare("SELECT * FROM scheduling_requests WHERE token = ?").bind(token).first();
         if (!req) { return jsonErr("Link not found", 404); }
+        // Security pass 2026-12-07: a link that staff skipped, or that ran out, is dead on purpose
+        // (handlePostSchedulingSuggest and Reopen already refuse it); this route did not.
+        if (req.status !== "waiting" && req.status !== "none_work") { return jsonErr("This link is no longer active", 409); }
         await env.DB.prepare(
             "INSERT INTO scheduling_feedback (id, request_id, client_id, kind) VALUES (?, ?, ?, 'none_work')"
         ).bind(crypto.randomUUID(), req.id, req.client_id).run();
@@ -70294,6 +70341,9 @@ async function handlePostSchedulingBook(token, request, env) {
         var req = await env.DB.prepare("SELECT * FROM scheduling_requests WHERE token = ?").bind(token).first();
         if (!req) { return jsonErr("Link not found", 404); }
         if (req.status === "booked") { return jsonErr("This meeting is already scheduled", 409); }
+        // Security pass 2026-12-07: a link that staff skipped, or that ran out, is dead on purpose
+        // (handlePostSchedulingSuggest and Reopen already refuse it); this route did not.
+        if (req.status !== "waiting" && req.status !== "none_work") { return jsonErr("This link is no longer active", 409); }
 
         var body = await request.json();
         if (!body.date || !body.time) { return jsonErr("date and time are required", 400); }

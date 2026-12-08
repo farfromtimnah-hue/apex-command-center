@@ -360,7 +360,7 @@ function navSvg(type) {
       ".apex-nav-switcher { padding: 10px 12px; border-top: 1px solid #2a2a2e; flex-shrink: 0; }" +
       "#navSidebar.apex-nav-collapsed .apex-nav-switcher { display: none; }" +
       ".apex-nav-switcher-label { font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: rgba(255,255,255,0.3); text-transform: uppercase; margin-bottom: 6px; padding: 0 4px; }" +
-      ".apex-nav-switcher-btns { display: flex; gap: 4px; }" +
+      ".apex-nav-switcher-btns { display: flex; flex-wrap: wrap; gap: 4px; }" +
       ".apex-nav-view-btn { background: transparent; border: 1px solid rgba(255,255,255,0.15); color: rgba(255,255,255,0.5); font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 500; padding: 4px 6px; border-radius: 12px; cursor: pointer; transition: all 0.15s; flex: 1; }" +
       ".apex-nav-view-btn:hover { border-color: #C9A43A; color: #C9A43A; }" +
       ".apex-nav-view-btn.apex-nav-view-active { background: rgba(201,164,58,0.14); border-color: #C9A43A; color: #C9A43A; font-weight: 600; }" +

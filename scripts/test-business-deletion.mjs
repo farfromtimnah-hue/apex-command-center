@@ -99,7 +99,9 @@ const countAll = (w, cid) => {
   for (const t of tables) {
     const cols = w.d.q("PRAGMA table_info(" + t + ")").map((c) => c.name);
     if (cols.indexOf("client_id") === -1) { continue; }
-    out[t] = JSON.stringify(w.d.q("SELECT * FROM " + t + " WHERE client_id = ? ORDER BY rowid", cid));
+    // A table made WITHOUT ROWID (the AI connector's) is read in the order of its first column.
+    const noRowid = /WITHOUT ROWID/i.test(w.d.one("SELECT sql FROM sqlite_master WHERE name = ?", t).sql || "");
+    out[t] = JSON.stringify(w.d.q("SELECT * FROM " + t + " WHERE client_id = ? ORDER BY " + (noRowid ? "1" : "rowid"), cid));
   }
   return out;
 };
@@ -237,6 +239,15 @@ async function dueWorld(o) {
 }
 {
   const { w, c } = await dueWorld();
+  // Connector security review 2026-12-07: the AI connector's own rows of a business go with it.
+  for (const f of ["2026-12-07_claude_connector.sql", "2026-12-08_claude_connector_actions.sql"]) { w.d.raw.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8")); }
+  for (const cid of [w.CID, "client-2"]) {
+    w.d.x("INSERT INTO ai_users (id, client_id, status, created_at, updated_at) VALUES (?, ?, 'active', '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z')", "aiu-" + cid, cid);
+    w.d.x("INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, resource, token_gen) VALUES (?, ?, ?, 'login', 'owner1', 'https://connector.example/mcp', 1)", "aic-" + cid, "aiu-" + cid, cid);
+    w.d.x("INSERT INTO ai_auth_requests (id, client_id, state, created_at, expires_at) VALUES (?, ?, 's', '2026-12-01T10:00:00.000Z', '2026-12-01T10:10:00.000Z')", "air-" + cid, cid);
+    w.d.x("INSERT INTO ai_estimate_drafts (id, client_id, body, created_at, updated_at) VALUES (?, ?, ?, '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z')", "aid-" + cid, cid, JSON.stringify({ customer_name: "Maria Customer", customer_email: "maria@example.test" }));
+    w.d.x("INSERT INTO ai_action_log (client_id, seq, at, tool, result) VALUES (?, 1, '2026-12-01T10:00:00.000Z', 'get_lead', 'ok')", cid);
+  }
   const before2 = countAll(w, "client-2");
   const usersBefore = w.d.q("SELECT * FROM users WHERE client_id IS NULL OR client_id != ?", w.CID);
   await w.W.closureTick(w.env, tickAt(0));
@@ -281,6 +292,9 @@ async function dueWorld(o) {
   const leftover = Object.keys(after).filter((t) => after[t] !== "[]" && w.W.deletionRegistry().tables[t] && w.W.deletionRegistry().tables[t].action === "delete");
   ok(leftover.length === 0, "business A has no rows left outside the keep list", leftover.join(" "));
   ok(w.d.one("SELECT COUNT(*) n FROM gm_estimate_items WHERE estimate_id = 'est-client-1'").n === 0, "child rows without a client_id are gone too");
+  ok(["ai_users", "ai_connections", "ai_auth_requests", "ai_estimate_drafts"].every((t) => w.d.one("SELECT COUNT(*) n FROM " + t + " WHERE client_id = ?", w.CID).n === 0),
+    "the AI connector's rows of business A are gone: its assistant, its connection, its requests and the estimate drafts with customer details");
+  ok(w.d.one("SELECT COUNT(*) n FROM ai_action_log WHERE client_id = ?", w.CID).n === 1, "the connector's add only log row is kept (ids and tool names only)");
   ok(JSON.stringify(countAll(w, "client-2")) === JSON.stringify(before2), "business B is byte for byte unchanged");
   ok(JSON.stringify(w.d.q("SELECT * FROM users WHERE client_id IS NULL OR client_id != ?", w.CID)) === JSON.stringify(usersBefore), "no users row of anyone else changed");
   const keys = [...w.env.ASSETS.m.keys()];

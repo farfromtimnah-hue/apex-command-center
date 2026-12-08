@@ -5284,6 +5284,11 @@ function deletionOrder() {
     return Object.keys(t).filter(function(k) { return t[k].action === "delete"; })
         .sort(function(a, b) { return (t[a].order - t[b].order) || (a < b ? -1 : a > b ? 1 : 0); });
 }
+// The column a batch of deletes is picked by: rowid, or the registry's own key for a table made WITHOUT ROWID (the AI connector's tables).
+function deletionKey(table) {
+    var key = deletionRegistry().tables[table].key;
+    return typeof key === "string" && /^[a-z_]{1,40}$/.test(key) ? key : "rowid";
+}
 function deletionWhere(table) { return String(deletionRegistry().tables[table].where).replace(/\?1/g, "?"); }
 function deletionWhereArgs(table, clientId) {
     var n = (String(deletionRegistry().tables[table].where).match(/\?1/g) || []).length;
@@ -5595,7 +5600,8 @@ async function deletionStep(env, job, day) {
         if (idx >= order.length) { await deletionSetStep(env, job, "final", null); return { queries: 1, written: 0 }; }
         var slice = order.slice(idx, idx + 10);
         var stmts = slice.map(function(table) {
-            var st = env.DB.prepare("DELETE FROM " + table + " WHERE rowid IN (SELECT rowid FROM " + table + " WHERE " + deletionWhere(table) + " LIMIT " + DELETION_BATCH_ROWS + ")");
+            var key = deletionKey(table);
+            var st = env.DB.prepare("DELETE FROM " + table + " WHERE " + key + " IN (SELECT " + key + " FROM " + table + " WHERE " + deletionWhere(table) + " LIMIT " + DELETION_BATCH_ROWS + ")");
             return st.bind.apply(st, deletionWhereArgs(table, job.client_id));
         });
         var res;

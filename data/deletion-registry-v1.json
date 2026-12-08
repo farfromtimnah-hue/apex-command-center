@@ -1,6 +1,6 @@
 {
  "version": 1,
- "note": "Every table of worker/schema.sql and migrations/*.sql. action: delete (where uses ?1 = business id; order: lower first), keep (reason), none (not about a business), shared (rule), special. A table with a client_id is never 'none'. Files: column keys and exact prefix patterns; picture true, false or 'image' (by content type or extension).",
+ "note": "Every table of worker/schema.sql and migrations/*.sql. action: delete (where uses ?1 = business id; order: lower first; key: the column a batch is picked by when the table has no rowid), keep (reason), none (not about a business), shared (rule), special. A table with a client_id is never 'none'. Files: column keys and exact prefix patterns; picture true, false or 'image' (by content type or extension).",
  "tables": {
   "accounts": {
    "action": "none",
@@ -1290,6 +1290,38 @@
    "action": "delete",
    "where": "client_id = ?1",
    "order": 50
+  },
+  "ai_estimate_drafts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "key": "id"
+  },
+  "ai_auth_requests": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "key": "id"
+  },
+  "ai_connections": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "key": "id"
+  },
+  "ai_users": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 51,
+   "key": "id"
+  },
+  "ai_action_log": {
+   "action": "keep",
+   "reason": "other: the add only log of what the AI connector did (ids, tool names and sizes, no customer text); its own trigger refuses any delete while the business row exists"
+  },
+  "ai_alert_marks": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
   }
  },
  "export": {

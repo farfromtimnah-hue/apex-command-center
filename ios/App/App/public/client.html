@@ -85,7 +85,7 @@
   <link rel="stylesheet" href="mobile.css">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="access-switch.js?v=1796690810"></script>
+  <script src="access-switch.js?v=1796695233"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
   <link rel="stylesheet" href="gm.css?v=1794885172">
@@ -2751,6 +2751,14 @@
           <div id="accessSwitchBody" style="padding:16px 20px;"></div>
           <!-- Billing (billing S4), inside this card so the page keeps its sections.
                Hidden until the server answers. Filled by access-switch.js. -->
+          <!-- Deletions (runs C and D): developer only. Hidden until the server answers. Filled by access-switch.js. -->
+          <div id="deletionsPanelWrap" hidden style="border-top:1px solid var(--border, #e8e2d9);">
+            <div style="padding:14px 20px 0;font-weight:700;">
+              <span class="show-pt">Exclus&otilde;es</span>
+              <span class="show-en">Deletions</span>
+            </div>
+            <div id="deletionsBody"></div>
+          </div>
           <div id="billingPanelWrap" hidden style="border-top:1px solid var(--border, #e8e2d9);">
             <div style="padding:14px 20px 0;font-weight:700;">
               <span class="show-pt">Faturamento</span>
@@ -6484,6 +6492,15 @@
       });
     }
 
+    // Deletions of this business (runs C and D). The server answers a developer only.
+    function initDeletionsPanel() {
+      if ((sessionStorage.getItem("apex_role") || "") !== "developer") { return; }
+      var card = document.getElementById("deletionsPanelWrap");
+      var body = document.getElementById("deletionsBody");
+      if (!card || !body || !window.apexDeletionsPanelMount) { return; }
+      window.apexDeletionsPanelMount({ card: card, body: body, clientId: CLIENT_ID, api: apiFetch, isEn: function() { return document.body.classList.contains("lang-en"); } });
+    }
+
     // The billing panel of this business (billing S4). The server refuses everyone else.
     function initBillingPanel() {
       if (["developer", "rafa", "alice"].indexOf(sessionStorage.getItem("apex_role") || "") === -1) { return; }
@@ -6505,6 +6522,7 @@
           renderBsPlanCard();
           initAccessSwitch();
           initBillingPanel();
+          initDeletionsPanel();
           // The switches read clientData; the login card may have drawn first.
           if (portalLoginStatus) { renderPortalAccess(); }
           renderClientHeader(clientData);

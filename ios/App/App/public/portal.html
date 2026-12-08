@@ -84,7 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
-  <script src="account-access.js?v=1796690807"></script>
+  <script src="account-access.js?v=1796695233"></script>
   <script src="app-subscribe.js?v=1796700000"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
@@ -6334,13 +6334,24 @@
       }
       var box = document.getElementById("billingCard");
       if (!box || PREVIEW_AS || portalLoginRole !== "client" || portalPlan === "consulting" || !window.apexBillingCard) { return; }
-      window.apexBillingCard(box, { lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch });
+      var native = (typeof apexIsNative === "function") && apexIsNative();
+      // In the iPhone app a card subscriber cancels inside the app (no link out); the web keeps its billing card.
+      if (native && window.apexNativeCancelCard) { window.apexNativeCancelCard(box, { lang: isEn() ? "en" : "pt", native: true, api: apiFetch }); return; }
+      window.apexBillingCard(box, { lang: isEn() ? "en" : "pt", native: native, api: apiFetch });
+    }
+
+    // Runs C and D: the closure banner (owner and partner) and, when armed, the new delete screens.
+    function closureStartPortal() {
+      if (PREVIEW_AS || portalPlan === "consulting" || !window.apexClosureStart) { return; }
+      window.apexClosureStart({ lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch, onSignOut: handleSignOut });
     }
 
     // Consulting keeps the WhatsApp request below. Business System (and a page
     // that could not learn the side) records the request inside the app.
     function startDeleteAccount() {
       if (portalPlan === "consulting") { openDeleteAccount(); return; }
+      // Armed (server decides): the owner's delete screens or a non owner's own sign in. Otherwise the run B dialog.
+      if (typeof apexDeleteFlow === "function" && apexDeleteFlow({ lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch, onSignOut: handleSignOut })) { return; }
       apexDeletionOpen({
         lang: isEn() ? "en" : "pt",
         isOwner: portalLoginRole === "client",
@@ -8545,6 +8556,7 @@
           clientStatus = me.status || "active";
           portalPlan = me.plan || null;
           billingCardStart();
+          closureStartPortal();
           // Whether this business lets its salespeople see costs.
           window.PORTAL_SELLER_COSTS = me.seller_costs || null;
           helpRequestTemplate = me.help_request_template || null;

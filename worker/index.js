@@ -2600,13 +2600,23 @@ async function handleGetMeClosure(request, env) {
     if (user.role !== "client" || !user.client_id || user.auth_method === "render") { return jsonErr("Forbidden", 403); }
     var owner = !!closureOwnerWho(user);
     var partner = user.login_role === "partner";
-    if (!owner && !partner) { return jsonOk({ show: false }); }
     if (!(await closureTablesReady(env))) { return jsonOk({ show: false, armed: false }); }
     var gate = await deletionGate(env, user.client_id);
+    // How the screen confirms it is you: a fresh session needs nothing more; else the password, or sign in again.
+    var fresh = false, hasPassword = false;
+    if (user.auth_method === "google") { fresh = !!user.auth_time && Date.now() - Number(user.auth_time) * 1000 <= PASSKEY_RECENT_SIGNIN_MINUTES * 60000; }
+    else {
+        var tk = await env.DB.prepare("SELECT expires_at FROM client_auth_tokens WHERE username = ? AND token_hash = ?").bind(user.username || "", user.token_hash || "").first();
+        fresh = !!tk && Date.now() - (Date.parse(tk.expires_at) - 30 * 24 * 3600 * 1000) <= PASSKEY_RECENT_SIGNIN_MINUTES * 60000;
+        var pwRow = await env.DB.prepare("SELECT password_hash FROM client_logins WHERE username = ? AND client_id = ?").bind(user.username || "", user.client_id).first();
+        hasPassword = !!(pwRow && pwRow.password_hash && pwRow.password_hash !== PASSKEY_ONLY_HASH);
+    }
+    var confirm = { fresh: fresh, has_password: hasPassword, google: user.auth_method === "google" };
+    if (!owner && !partner) { return jsonOk({ show: false, armed: gate.ok, role: "other", confirm: confirm }); }
     var c = await closureOpen(env, user.client_id);
     var biz = await closureBusiness(env, user.client_id);
     var sub = await closureSubSource(env, user.client_id);
-    var out = { show: !!c, armed: gate.ok, role: owner ? "owner" : "partner", business_name: biz.name || null,
+    var out = { show: !!c, armed: gate.ok, role: owner ? "owner" : "partner", business_name: biz.name || null, confirm: confirm,
                 sub_source: sub.source, paid_end: sub.paidEnd, delete_date: closureYmdAdd(closureToday(), DELETION_DAYS) };
     var access = await clientAccessState(env, user.client_id);
     out.turned_off = access.off && access.source !== "ended";
@@ -3345,11 +3355,11 @@ async function closureAlert(env, c, stage, eraseDate, kind, why, day) {
     var text = closureFill(CLOSURE_PUSH_TEXT.en[kind === "approval" ? "approval" : "blocked"], { business: biz.name || c.client_id, why: words });
     var devs = await closureDeveloperAddresses(env);
     for (var i = 0; i < devs.length; i++) {
-        try { await closurePushOne(env, devs[i], { title: "Apex", body: text, url: "/deletions.html", tag: "apex-deletion" }, false); }
+        try { await closurePushOne(env, devs[i], { title: "Apex", body: text, url: "/client.html?id=" + encodeURIComponent(c.client_id), tag: "apex-deletion" }, false); }
         catch (e) { console.log("deletion alert push failed"); }
     }
     if (String(env.BLOCK_SENDS || "") !== "1") {
-        try { await notifyNicoleTelegram(env, text + "\n" + DEFAULT_ORIGIN + "/deletions.html", { noTicket: true }); } catch (e2) { console.log("deletion alert telegram failed"); }
+        try { await notifyNicoleTelegram(env, text + "\n" + DEFAULT_ORIGIN + "/client.html?id=" + encodeURIComponent(c.client_id), { noTicket: true }); } catch (e2) { console.log("deletion alert telegram failed"); }
     }
     return true;
 }

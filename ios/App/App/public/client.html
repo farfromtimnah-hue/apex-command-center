@@ -95,7 +95,7 @@
   <script src="doc-hero.js?v=1790547506"></script>
   <script src="gm-labels.js?v=1796509382"></script>
   <script src="gm-measure.js?v=1796701825"></script>
-  <script src="gm.js?v=1796702056"></script>
+  <script src="gm.js?v=1796721638"></script>
   <script src="data/us-br-states.js?v=1791950001"></script>
   <script src="client-places.js?v=1791950001"></script>
   <script src="apex-contract.js?v=1794253764"></script>
@@ -12569,7 +12569,9 @@
       return (str || "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     // ── Background photo (same image array + logic as dashboard.html) ─────

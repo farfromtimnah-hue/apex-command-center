@@ -2760,7 +2760,7 @@ function gmCrmListHtml() {
     stages.forEach(function(stage) {
       var n = gmLeadsInStage(stage).length;
       html += '<button type="button" class="gm-stage-chip' + (stage === gmActiveStage ? " gm-chip-active" : "") +
-        '" onclick="gmPickStage(\'' + escHtml(stage).replace(/'/g, "\\'") + '\')">' +
+        '" onclick="gmPickStage(\'' + escHtml(String(stage).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\')">' +
         escHtml(gmStageLabel(stage)) + ' <span class="gm-chip-count">' + n + '</span></button>';
     });
     html += '</div><div class="content-card">';
@@ -4221,7 +4221,7 @@ function gmOpenStagePicker() {
   var body = '<div class="gm-chip-set" style="flex-direction:column;align-items:stretch;">';
   stages.forEach(function(stage) {
     body += '<button type="button" class="gm-choice-chip' + (stage === lead.estagio ? " gm-chip-sel" : "") +
-      '" style="text-align:left;" onclick="gmSetStage(\'' + escHtml(stage).replace(/'/g, "\\'") + '\')">' +
+      '" style="text-align:left;" onclick="gmSetStage(\'' + escHtml(String(stage).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\')">' +
       gmPillHtml(gmStageLabel(stage), GM_STAGE_PILL[stage]) + '</button>';
   });
   body += '</div>' +

@@ -12161,10 +12161,13 @@
             {
               "n": 3,
               "text": {
-                "pt": "Para ter as duas áreas, o convite novo precisa ser para o mesmo celular: abra o link no aparelho em que você já entra no Apex e confirme com a passkey que você já tem.",
-                "en": "To get both areas, the new invite must be for the same mobile number: open the link on the device where you already sign in to Apex and confirm with the passkey you already have."
+                "pt": "Para ter as duas áreas, o convite novo precisa ser para o mesmo celular: abra o link no aparelho em que você já entra no Apex e confirme com a passkey que você já tem (1).",
+                "en": "To get both areas, the new invite must be for the same mobile number: open the link on the device where you already sign in to Apex and confirm with the passkey you already have (1)."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/my-devices/views-03.pt.jpg",
+                "en": "help/img/guides/my-devices/views-03.en.jpg"
+              }
             }
           ]
         }

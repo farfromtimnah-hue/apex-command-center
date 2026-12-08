@@ -206,6 +206,38 @@ for (const [name, o, set] of [["no migration", { noMoves: true }], ["choices uns
   check("a consulting resource still to send stays on the consulting side", (await has("consulting")) === true && (await has("business_system")) === false);
 }
 
+// ---- a moved business is closed on the consulting side; only money still owed stays ----
+for (const m2 of ["stop", "keep"]) {
+  const w = await world({ m2 }); await w.off();
+  const due = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  w.d.x("INSERT INTO invoice_recurrence (id, client_id, amount_cents, interval_n, interval_unit, next_due_at, active) VALUES ('rec-m', ?, 150000, 1, 'month', ?, 1)", w.CID, due);
+  w.d.x("INSERT INTO client_package_terms (client_id, base_total, installment_count, installment_amount, recurrence_unit, recurrence_interval, split_mode) VALUES (?, 9000, 6, 1500, 'month', 1, 'equal')", w.CID);
+  w.d.x("INSERT INTO client_terms (client_id, answers_json, completed) VALUES (?, ?, 1)", w.CID, JSON.stringify({ amount: { amount_cents: 150000 }, frequency: { frequency: "monthly" }, setup_fee: { has_fee: true, fee_cents: 5000 } }));
+  const co = await w.checkout(await w.token());
+  w.paid(sid(co));
+  await w.move("finish", { token: await w.W.billingMoveToken(w.env, "owner1", w.CID), session_id: sid(co) });
+  const forecast = async () => (await w.req("GET", "/api/client-terms/forecast", undefined, { who: "alice" })).json;
+  const f = await forecast(), list = await w.W.clientTermsContractProgressRows(w.env, null);
+  if (m2 === "stop") {
+    check("stop: the moved business is not in the consulting forecast", w.client().plan === "business_system" && f.monthly_total_cents === 0 && f.clients.length === 0 && f.one_time.length === 0, JSON.stringify(f));
+    check("stop: nothing owed, not in the contract progress list", list.length === 0, JSON.stringify(list));
+    w.d.x("INSERT INTO invoices (id, client_id, number, amount_cents, issued_at, due_at, status, source, side) VALUES ('owed', ?, 'INV-O', 150000, ?, ?, 'sent', 'manual', 'consulting')", w.CID, due, due);
+    const owed = await w.W.clientTermsContractProgressRows(w.env, null);
+    check("stop: money already owed stays, as a closed contract owing only that", owed.length === 1 && owed[0].status === "closed" && owed[0].remaining_cents === 150000 && owed[0].installments_left === null, JSON.stringify(owed));
+  } else {
+    check("keep: the kept payments are still forecast, shown closed", f.monthly_total_cents === 150000 && f.clients.length === 1 && f.clients[0].status === "closed", JSON.stringify(f));
+    check("keep: the kept contract still owes its balance, shown closed", list.length === 1 && list[0].status === "closed" && list[0].remaining_cents === 900000, JSON.stringify(list));
+    // ---- a hand made installment invoice covers its period ----
+    const col = (await w.req("GET", "/api/finance-new/invoices/recurrence-check?client_id=" + w.CID, undefined, { who: "rafa" })).json;
+    check("keep: picking the moved business warns of the scheduled payment", col.collision === true && col.recurrence.id === "rec-m", JSON.stringify(col));
+    const made = (await w.req("POST", "/api/finance-new/invoices", { client_id: w.CID, amount_cents: 150000, issued_at: due, due_at: due, is_installment: true, satisfy_recurrence_id: "rec-m" }, { who: "rafa" })).json;
+    const rec = w.d.one("SELECT last_satisfied_period, next_due_at FROM invoice_recurrence WHERE id = 'rec-m'");
+    check("keep: the hand made installment covers the period, on the consulting side", rec.last_satisfied_period === due.slice(0, 7) && rec.next_due_at > due && w.d.one("SELECT side FROM invoices WHERE id = ?", made.id).side === "consulting", JSON.stringify(rec));
+    const plain = (await w.req("POST", "/api/finance-new/invoices", { client_id: w.CID, amount_cents: 9900 }, { who: "rafa" })).json;
+    check("keep: an invoice that covers no installment stays Business System", w.d.one("SELECT side FROM invoices WHERE id = ?", plain.id).side === null);
+  }
+}
+
 // ---- the voice roster: a moved business keeps its consulting meetings ----
 {
   const w = await world(); await w.off();

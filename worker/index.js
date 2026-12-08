@@ -1653,6 +1653,8 @@ async function movesProbe(env) {
 }
 // A business counts as moved only when the record says moved AND it is a Business System business now.
 var MOVED_IDS_SQL = "(SELECT m.client_id FROM consulting_moves m JOIN clients mc ON mc.id = m.client_id WHERE m.state = 'moved' AND mc.plan = 'business_system')";
+// A moved business is closed on the consulting side. Consulting payments still scheduled (kept at the move) are owed.
+function scheduledSql(col) { return "EXISTS (SELECT 1 FROM invoice_recurrence sr WHERE sr.client_id = " + col + " AND sr.active = 1)"; }
 function orMoved(col) { return CONSULTING_MOVES.ready ? " OR " + col + " IN " + MOVED_IDS_SQL : ""; }
 async function clientHasMoved(env, clientId) {
     if (!(await movesProbe(env))) { return false; }
@@ -61856,12 +61858,14 @@ async function handlePostFinanceNewInvoice(request, env) {
                body.is_installment ? 1 : 0,
                (body.line_description ? String(body.line_description).trim().slice(0, 200) : null)).run();
 
-        // A new invoice of a moved business is a Business System one: it never covers a consulting installment.
-        if (body.satisfy_recurrence_id && !(await clientHasMoved(env, body.client_id))) {
+        // A new invoice of a moved business is a Business System one, unless it covers a kept consulting installment.
+        if (body.satisfy_recurrence_id) {
+            var moved = await clientHasMoved(env, body.client_id);
             var rec = await env.DB.prepare(
-                "SELECT id, interval_n, interval_unit, next_due_at FROM invoice_recurrence WHERE id = ?"
+                "SELECT id, client_id, interval_n, interval_unit, next_due_at FROM invoice_recurrence WHERE id = ?"
             ).bind(body.satisfy_recurrence_id).first();
-            if (rec) {
+            if (rec && (!moved || rec.client_id === body.client_id)) {
+                if (moved) { await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE id = ?").bind(id).run(); }
                 await env.DB.prepare(
                     "UPDATE invoice_recurrence SET last_satisfied_period = ?, next_due_at = ?, " +
                     "generated_count = generated_count + 1 WHERE id = ?"
@@ -61902,8 +61906,6 @@ async function handleGetFinanceNewRecurrenceCheck(request, env) {
         var url = new URL(request.url);
         var clientId = url.searchParams.get("client_id");
         if (!clientId) { return jsonErr("client_id required", 400); }
-        if (await clientHasMoved(env, clientId)) { return jsonOk({ collision: false }); }
-
         var rec = await env.DB.prepare(
             "SELECT id, client_id, amount_cents, interval_n, interval_unit, next_due_at, last_satisfied_period " +
             "FROM invoice_recurrence WHERE client_id = ? AND active = 1 " +
@@ -62416,6 +62418,7 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
         var buildSql = function() {
         return "" +
             "SELECT c.id, c.name, " +
+            (CONSULTING_MOVES.ready ? "(c.id IN " + MOVED_IDS_SQL + ") AS consulting_moved, " + scheduledSql("c.id") + " AS consulting_scheduled, " : "") +
             "t.adjusted_total, t.base_total, t.installment_count, t.installment_amount, " +
             "t.recurrence_unit, t.payments_made_before, " +
             // Voided invoices are excluded from BOTH sums: a void is not a
@@ -62487,7 +62490,7 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
             "FROM clients c LEFT JOIN client_package_terms t ON t.client_id = c.id " +
             "WHERE COALESCE(c.archived,0) = 0 AND (c.plan = 'consulting'" + orMoved("c.id") + ") " +
             "AND (t.client_id IS NOT NULL OR COALESCE(c.custom_pricing,0) = 1) " +
-            "AND COALESCE(c.status,'active') = 'active' " +
+            "AND (COALESCE(c.status,'active') = 'active'" + orMoved("c.id") + ") " +
             // A joint venture, a pro-bono engagement or a client who paid in
             // full before the system existed has no contract to be partway
             // through. Showing them at 0% owing the full package would be a
@@ -62576,7 +62579,9 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
             var receivedPaid = bankPaid + stripePaid;
             var paid = Math.max(paidStatus, receivedPaid);
             var remaining = totalCents - paid;
-            return {
+            // Moved with nothing scheduled: only what was already invoiced and sent is still owed.
+            var stopped = !!r.consulting_moved && !r.consulting_scheduled;
+            var row = {
                 client_id: r.id,
                 client_name: r.name,
                 total_cents: totalCents,
@@ -62617,9 +62622,19 @@ async function clientTermsContractProgressRows(env, onlyClientId) {
                     ? Math.ceil(remaining / instCents) : (remaining > 0 ? null : 0),
                 pct_paid: totalCents > 0 ? Math.round((paid / totalCents) * 1000) / 10 : null
             };
+            if (r.consulting_moved) { row.status = "closed"; }
+            if (stopped) {
+                row.remaining_cents = r.outstanding_cents || 0;
+                row.installments_left = row.remaining_cents > 0 ? null : 0;
+            }
+            return row;
         });
 
-        return out;
+        // The list is of running contracts: a stopped one stays only while money is owed. One business's card keeps it.
+        return onlyClientId ? out : out.filter(function(x, i) {
+            var r = rows.results[i];
+            return !(r.consulting_moved && !r.consulting_scheduled) || x.remaining_cents > 0;
+        });
 }
 
 async function handleGetContractProgress(request, env) {
@@ -80921,10 +80936,13 @@ async function handleGetClientTermsForecast(request, env) {
         // still appears (answers_json null) -- the month-by-month table
         // needs to show "Sem plano"/"No plan" for them, never a number.
         var rows = (await env.DB.prepare(
-            "SELECT c.id AS client_id, t.answers_json, c.name, c.status FROM clients c " +
+            "SELECT c.id AS client_id, t.answers_json, c.name, c.status" +
+            (CONSULTING_MOVES.ready ? ", (c.id IN " + MOVED_IDS_SQL + ") AS consulting_moved" : "") + " FROM clients c " +
             "LEFT JOIN client_terms t ON t.client_id = c.id AND t.completed = 1 " +
-            "WHERE COALESCE(c.archived, 0) = 0 AND (c.plan = 'consulting'" + orMoved("c.id") + ") AND c.status IN ('active','paused')"
+            "WHERE COALESCE(c.archived, 0) = 0 AND ((c.plan = 'consulting' AND c.status IN ('active','paused'))" +
+            (CONSULTING_MOVES.ready ? " OR (c.id IN " + MOVED_IDS_SQL + " AND " + scheduledSql("c.id") + ")" : "") + ")"
         ).all()).results || [];
+        rows.forEach(function(row) { if (row.consulting_moved) { row.status = "closed"; } });
 
         var today = gmEasternToday();
         var lines = [];

@@ -23440,6 +23440,146 @@
       "buttons": []
     },
     {
+      "id": "seller-my-card",
+      "audience": "client",
+      "who": [
+        "seller"
+      ],
+      "title": {
+        "pt": "Meu cartão digital",
+        "en": "My digital card"
+      },
+      "summary": {
+        "pt": "Crie o seu cartão de visita digital e envie ao cliente.",
+        "en": "Make your digital business card and send it to a customer."
+      },
+      "keywords": {
+        "pt": [
+          "meu cartão",
+          "cartão digital",
+          "cartão de visita",
+          "apple wallet",
+          "salvar contato",
+          "vendedor"
+        ],
+        "en": [
+          "my card",
+          "digital card",
+          "business card",
+          "apple wallet",
+          "save contact",
+          "salesperson"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "card",
+          "title": {
+            "pt": "Criar e enviar",
+            "en": "Make it and send it"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "No portal, toque em Ajustes, no alto, e depois em Meu cartão.",
+                "en": "In the portal, tap Settings, at the top, and then My card."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Na primeira vez, toque em Criar cartão.",
+                "en": "The first time, tap Create card."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Para enviar, toque em Mensagem de texto ou WhatsApp e escolha o cliente. A mensagem já vem com o link do cartão.",
+                "en": "To send it, tap Text message or WhatsApp and choose the customer. The message already has the card link."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Copiar mensagem copia o texto para você colar onde quiser. Ver o cartão mostra o que o cliente vê.",
+                "en": "Copy message copies the text so you can paste it anywhere. View the card shows what the customer sees."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Para guardar no iPhone, toque em Adicionar à Apple Wallet. Se aparecer Apple Wallet: ainda não disponível, use o link.",
+                "en": "To keep it on an iPhone, tap Add to Apple Wallet. If it says Apple Wallet: not available yet, use the link."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "details",
+          "title": {
+            "pt": "Nome, foto e contato",
+            "en": "Name, photo and contact"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "O dono da empresa define a sua foto, telefone, email e cargo no cartão. Sem telefone ou email próprios, o cartão usa os da empresa. Para mudar algo, fale com o dono.",
+                "en": "The business owner sets your photo, phone, email and title on the card. Without your own phone or email, the card uses the business ones. To change something, ask the owner."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Meu cartão"
+            ],
+            "en": [
+              "My card"
+            ]
+          },
+          "section": "card",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Criar cartão"
+            ],
+            "en": [
+              "Create card"
+            ]
+          },
+          "section": "card",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Copiar mensagem"
+            ],
+            "en": [
+              "Copy message"
+            ]
+          },
+          "section": "card",
+          "step": 4
+        }
+      ]
+    },
+    {
       "id": "thumbtack-connect",
       "audience": "client",
       "who": [
@@ -25641,8 +25781,8 @@
         "en": "Business System affiliates"
       },
       "summary": {
-        "pt": "Adicione um afiliado, copie o link e veja quantos negócios ele trouxe.",
-        "en": "Add an affiliate, copy their link and see how many businesses they brought."
+        "pt": "Adicione afiliados, envie o convite da área do parceiro, defina a comissão e guarde provas.",
+        "en": "Add affiliates, send the partner area invite, set the commission and keep proof stories."
       },
       "keywords": {
         "pt": [
@@ -25651,7 +25791,12 @@
           "comissão",
           "link do afiliado",
           "retenção",
-          "lista de espera"
+          "lista de espera",
+          "área do parceiro",
+          "convite",
+          "cofre de provas",
+          "história",
+          "comissão padrão"
         ],
         "en": [
           "affiliate",
@@ -25659,7 +25804,12 @@
           "commission",
           "affiliate link",
           "retention",
-          "waitlist"
+          "waitlist",
+          "partner area",
+          "invite",
+          "proof vault",
+          "story",
+          "default commission"
         ]
       },
       "video": null,
@@ -25682,48 +25832,180 @@
             {
               "n": 2,
               "text": {
-                "pt": "Em Adicionar afiliado, escreva o Nome. Contato e Tipo são opcionais. Escolha a Situação e toque em Adicionar.",
-                "en": "Under Add an affiliate, type the Name. Contact and Type are optional. Choose the Status and tap Add."
+                "pt": "Toque em + Novo afiliado. Escreva o Nome. Contato e Tipo são opcionais. Escolha a Situação e toque em Adicionar afiliado.",
+                "en": "Tap + Add affiliate. Type the Name. Contact and Type are optional. Choose the Status and tap Add affiliate."
               },
               "image": null
             },
             {
               "n": 3,
               "text": {
-                "pt": "A lista mostra, para cada afiliado, a lista de espera, os negócios trazidos, os ativos e a retenção. Toque em Detalhes para abrir.",
-                "en": "The list shows, for each affiliate, the waitlist, the businesses brought, the active ones and the retention. Tap Details to open one."
+                "pt": "A lista mostra, para cada afiliado, a situação, os negócios trazidos, os ativos com a retenção, a lista de espera e a área do parceiro. Toque no nome para abrir.",
+                "en": "The list shows, for each affiliate, the status, the businesses brought, the active ones with retention, the waitlist and the partner area. Tap the name to open one."
               },
               "image": null
             },
             {
               "n": 4,
               "text": {
-                "pt": "Copie o link do afiliado com Copiar link. Em Dados, altere o que precisar e toque em Salvar.",
-                "en": "Copy the affiliate's link with Copy link. Under Details, change what you need and tap Save."
+                "pt": "Em Link do afiliado, toque em Copiar link. Em Dados, altere o que precisar e toque em Salvar.",
+                "en": "Under Affiliate link, tap Copy link. Under Details, change what you need and tap Save."
               },
               "image": null
             },
             {
               "n": 5,
               "text": {
-                "pt": "Comissão: escolha porcentagem ou valor fixo por pagamento e toque em Salvar comissão. A comissão própria do afiliado vale mais que o padrão. O Apex só registra e calcula, não paga ninguém. Se aparecer Ainda não disponível, não há nada para preencher.",
-                "en": "Commission: choose a percent or a fixed amount per payment and tap Save commission. An affiliate's own commission wins over the default. Apex only records and calculates, it pays no one. If it says Not available yet, there is nothing to fill in."
-              },
-              "image": null
-            },
-            {
-              "n": 6,
-              "text": {
-                "pt": "A Área do parceiro, o acesso próprio do afiliado, ainda não está disponível. Enquanto aparecer Ainda não disponível, não há convite para enviar.",
-                "en": "The Partner area, the affiliate's own sign in, is not available yet. While it says Not available yet, there is no invite to send."
-              },
-              "image": null
-            },
-            {
-              "n": 7,
-              "text": {
                 "pt": "Remover afiliado pede confirmação. Os negócios que ele trouxe continuam, mas perdem o vínculo com ele. Isso não pode ser desfeito.",
                 "en": "Remove affiliate asks you to confirm. The businesses they brought stay, but lose the link to them. This cannot be undone."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "invite",
+          "title": {
+            "pt": "Convidar para a área do parceiro",
+            "en": "Invite to the partner area"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Abra o afiliado e vá até Área do parceiro. Escolha o país, digite o celular dele e toque em Criar convite. Para o Brasil, o convite ainda não está disponível.",
+                "en": "Open the affiliate and go to Partner area. Choose the country, type their mobile number and tap Make the invite. For Brazil, the invite is not available yet."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Toque em Enviar no WhatsApp ou em Copiar convite e mande a mensagem. O convite vale por 72 horas. Se vencer, toque em Criar novo convite.",
+                "en": "Tap Send on WhatsApp or Copy invite and send the message. The invite is valid for 72 hours. If it expires, tap Make a new invite."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "O afiliado abre o link, recebe um código no celular, confirma que tem 18 anos ou mais e cria a passkey. Quem já entra no Apex com passkey confirma com a mesma.",
+                "en": "The affiliate opens the link, gets a code on their phone, confirms they are 18 or older and creates a passkey. Someone who already signs in to Apex with a passkey confirms with the same one."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "A linha mostra a situação: Sem acesso, Convidado, Ativo ou Desligado. Para tirar o acesso, toque em Desligar acesso e toque de novo para confirmar.",
+                "en": "The line shows the status: No access, Invited, Active or Turned off. To take access away, tap Turn off access and tap again to confirm."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "partner-area",
+          "title": {
+            "pt": "O que o afiliado vê",
+            "en": "What the affiliate sees"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "No alto da área do parceiro ficam as pessoas inscritas, os membros ativos e a lista de espera.",
+                "en": "At the top of the partner area are the people enrolled, the active members and the waitlist."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Em Seu link, o afiliado usa Copiar link, Compartilhar no WhatsApp ou Adicionar à Apple Wallet.",
+                "en": "Under Your link, the affiliate uses Copy link, Share on WhatsApp or Add to Apple Wallet."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Em Suas pessoas, ele toca em um nome para Ligar ou abrir o WhatsApp, marcar como Contatado e escrever notas. Ele vê o telefone de quem veio pelo link dele.",
+                "en": "Under Your people, they tap a name to Call or open WhatsApp, mark the person as Contacted and write notes. They see the phone number of the people who came through their link."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Mais abaixo ficam o Cofre de provas, o Feed do Instagram e os Vídeos para postar, com texto pronto que leva o link dele.",
+                "en": "Further down are the Proof Vault, the Instagram feed and the Videos to post, with ready text that carries their link."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "proof",
+          "title": {
+            "pt": "Cofre de provas",
+            "en": "Proof Vault"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Na aba Cofre de provas, toque em + Nova história.",
+                "en": "On the Proof Vault tab, tap + Add story."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Preencha o Nome da pessoa, o Negócio e o que ela disse, nas palavras dela. Antes e Depois com números são opcionais.",
+                "en": "Fill in the Person's name, the Business and what they said, in their words. Before and After with numbers are optional."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Marque Esta pessoa deu permissão para aparecer somente se ela deu. Sem a marcação, os afiliados não veem a história. Toque em Salvar história.",
+                "en": "Tick This person gave permission to be shown only if they did. Without the tick, affiliates do not see the story. Tap Save story."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "commission",
+          "title": {
+            "pt": "Comissão",
+            "en": "Commission"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Para valer para todos, abra a aba Comissão padrão. Para um só afiliado, abra o afiliado e vá até Comissão. A comissão própria do afiliado vale mais que o padrão.",
+                "en": "For everyone, open the Default commission tab. For one affiliate, open the affiliate and go to Commission. An affiliate's own commission wins over the default."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Escolha o Tipo de comissão (Porcentagem ou Valor fixo), o valor e Com que frequência: Uma vez, Em todo pagamento ou Um número de pagamentos. Toque em Salvar comissão.",
+                "en": "Choose the Commission type (Percent or Fixed amount), the amount and How often: One time, Every payment or A set number of payments. Tap Save commission."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "O Apex só registra e calcula, não paga ninguém. Se aparecer O registro está desligado, nada é registrado ainda.",
+                "en": "Apex only records and calculates, it pays no one. If it says Recording is off, nothing is recorded yet."
               },
               "image": null
             }
@@ -25741,7 +26023,43 @@
             ]
           },
           "section": "affiliates",
-          "step": 7
+          "step": 5
+        },
+        {
+          "labels": {
+            "pt": [
+              "Criar convite"
+            ],
+            "en": [
+              "Make the invite"
+            ]
+          },
+          "section": "invite",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Desligar acesso"
+            ],
+            "en": [
+              "Turn off access"
+            ]
+          },
+          "section": "invite",
+          "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Salvar história"
+            ],
+            "en": [
+              "Save story"
+            ]
+          },
+          "section": "proof",
+          "step": 3
         },
         {
           "labels": {
@@ -25752,8 +26070,8 @@
               "Save commission"
             ]
           },
-          "section": "affiliates",
-          "step": 5
+          "section": "commission",
+          "step": 2
         }
       ]
     },

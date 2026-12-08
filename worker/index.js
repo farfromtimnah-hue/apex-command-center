@@ -30934,6 +30934,9 @@ async function handlePostLeadIn(source, slug, request, env) {
         var fullAddr = [street, city, [stateP, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || null;
         var leadId = pick(["leadOid", "lead_id", "leadId", "id"], 80);
         var obs = [angi ? "Recebido do Angi." : "Recebido do Roofle."];
+        // Security pass 2026-12-08: the id is matched with LIKE below; "%" or "_" in it matched
+        // ANY earlier lead and returned that lead's id. Anything but letters, digits, - and _ is dropped.
+        if (leadId && !/^[A-Za-z0-9_-]{1,80}$/.test(leadId)) { leadId = null; }
         if (leadId) { obs.push((angi ? "Angi" : "Roofle") + " lead ID: " + leadId); }
         if (angi) {
             var task = pick(["taskName"], 300), desc = pick(["leadDescription"], 600), notes = pick(["comments"], 2000);
@@ -37291,7 +37294,9 @@ async function handlePutGmDocMessages(id, request, env) {
 var PUBLIC_LIMIT_MESSAGE = "Muitas tentativas. Tente novamente em alguns minutos. / Too many attempts. Please try again in a few minutes.";
 
 async function publicWriteRateLimit(env, request, bucket, key, perIp, perKey) {
-    var ip = request.headers.get("CF-Connecting-IP") || "";
+    // Security pass 2026-12-08: counted per /64 for IPv6 (one home or office), as the read limiter does;
+    // one IPv6 host could otherwise rotate addresses and never reach the limit.
+    var ip = ipRateKey(request.headers.get("CF-Connecting-IP") || "");
     var slug = "pw:" + bucket + ":" + String(key || "").slice(0, 40);
     var kHits = perKey ? await env.DB.prepare(
         "SELECT COUNT(*) AS c FROM gm_referral_hits WHERE slug = ? AND created_at > datetime('now', '-10 minutes')"
@@ -77165,6 +77170,8 @@ async function handleGoogleDriveOAuthCallback(request, env) {
         if (!stateRow) { return jsonErr("Invalid state", 400); }
         await env.DB.prepare("DELETE FROM oauth_state WHERE state = ?").bind(state).run();
         if (stateRow.expires_at < Math.floor(Date.now() / 1000)) { return jsonErr("State expired", 400); }
+        // Security pass 2026-12-08: only a state made by the Drive sign in start finishes here.
+        if (String(stateRow.initiated_by || "").indexOf("drive:") !== 0) { return jsonErr("Invalid state", 400); }
 
         var tokenRes = await fetch("https://oauth2.googleapis.com/token", {
             method:  "POST",

@@ -27,6 +27,16 @@ for (const [path, origem] of [["angi", "Angi"], ["roofle", "Roofle"]]) {
   ok(put.status === 200 && w.d.one("SELECT origem FROM gm_leads WHERE id = ?", row && row.id).origem === origem, "saving the same source " + origem + " answers 200 and keeps it (" + put.status + " " + ((put.json && put.json.error) || "") + ")");
   ok(origens.indexOf(origem) !== -1 && origens.indexOf(origem) < origens.indexOf("Outro"), origem + " is on the source list, before Outro");
 }
+// Security pass 2026-12-08: a lead id of "%" matched ANY earlier lead and answered with that lead's id.
+{
+  const first = w.d.one("SELECT id FROM gm_leads WHERE client_id = ? AND origem = 'Angi'", w.CID);
+  const n0 = w.d.q("SELECT 1 FROM gm_leads WHERE client_id = ?", w.CID).length;
+  const probe = await w.call("POST", "/api/lead-in/angi/" + slug, { name: "Probe", phone: "8135550198", leadOid: "%" });
+  ok(probe.status === 200 && !(probe.text || "").includes(first.id), "ATTACK a lead id of % no longer answers with an earlier lead's id (" + probe.status + ")");
+  ok(w.d.q("SELECT 1 FROM gm_leads WHERE client_id = ?", w.CID).length === n0 + 1, "the probe is simply stored as a new lead");
+  const again = await w.call("POST", "/api/lead-in/angi/" + slug, { name: "Lead Angi", phone: "8135550199", leadOid: "L-angi" });
+  ok(again.status === 200 && (again.text || "").includes(first.id), "a real repeat of the same provider lead id is still recognised");
+}
 const req = createRequire(import.meta.url);
 const labels = {};
 new Function("window", "module", readFileSync(new URL("../gm-labels.js", import.meta.url), "utf8"))(labels, undefined);

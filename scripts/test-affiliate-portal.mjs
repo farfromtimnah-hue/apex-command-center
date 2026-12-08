@@ -272,11 +272,16 @@ async function world(opts) {
   });
   check("instagram: the account is found through the Page when none is assigned", two.res.json.ready === true && two.res.json.username === "apexbusinesssystem" && two.res.json.posts.length === 1, two.res.text);
 
+  const other = await feed({
+    "/v27.0/me/assigned_instagram_accounts": [200, { data: [{ id: "111", username: "other.shop" }] }],
+    "/v27.0/111/media": [200, media]
+  });
+  check("instagram: another account is never used", other.res.json.ready === false && other.res.json.posts.length === 0 && other.paths.indexOf("/v27.0/111/media") === -1, other.res.text);
   const none = await feed({});
   check("instagram: a refused token answers not available yet", none.res.status === 200 && none.res.json.ready === false && none.res.json.posts.length === 0, none.res.text);
   const noMedia = await feed({ "/v27.0/me/assigned_instagram_accounts": [200, { data: [{ id: "222", username: "apexbusinesssystem" }] }] });
   check("instagram: a refused posts call answers not available yet", noMedia.res.status === 200 && noMedia.res.json.ready === false, noMedia.res.text);
-  check("instagram: the token is never returned or logged", one.safe && two.safe && none.safe && noMedia.safe);
+  check("instagram: the token is never returned or logged", one.safe && two.safe && other.safe && none.safe && noMedia.safe);
 }
 
 // ---- Apple Wallet card ----

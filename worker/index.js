@@ -40464,7 +40464,7 @@ async function handleGetAffPromos(request, env) {
 var AFF_IG_GRAPH = "https://graph.facebook.com/v27.0";
 var AFF_IG_USERNAME = "apexbusinesssystem";
 // Which Instagram account the token reads: the ones assigned to the system user,
-// else the ones behind its Pages. Apex's own username wins over any other.
+// else the ones behind its Pages. Only Apex's own username is ever used.
 async function affIgAccount(tok) {
     var found = [], status = 200;
     async function read(path) {
@@ -40487,7 +40487,7 @@ async function affIgAccount(tok) {
             add(page && page.instagram_business_account);
         }
     }
-    return { account: own() || found[0] || null, status: status };
+    return { account: own(), status: status };
 }
 async function handleGetAffInstagram(request, env) {
     if (!env.INSTAGRAM_ACCESS_TOKEN) { return jsonOk({ ready: false, posts: [] }); }

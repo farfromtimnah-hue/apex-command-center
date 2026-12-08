@@ -701,6 +701,19 @@
       return (text ? text + "\n\n" : "") + link + "\n" + t("Sou parceiro(a) da Apex.", "I am an Apex partner.");
     }
     function pNotReady(box) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Ainda não disponível.", "Not available yet."))); }
+    function pSelectTab(tab) {
+      [["feed", "subtabFeed", "panelFeed"], ["videos", "subtabVideos", "panelVideos"]].forEach(function (x) {
+        var b = document.getElementById(x[1]);
+        b.classList.toggle("active", x[0] === tab);
+        b.setAttribute("aria-selected", x[0] === tab ? "true" : "false");
+        document.getElementById(x[2]).hidden = x[0] !== tab;
+      });
+      // A video left playing on the hidden tab would still be heard.
+      if (tab !== "videos") {
+        var vids = document.querySelectorAll("#panelVideos video");
+        for (var i = 0; i < vids.length; i++) { vids[i].pause(); }
+      }
+    }
     function pNoConnection(box) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Sem conexão. Tente novamente.", "No connection. Try again."))); }
     // The answer is kept, so the language button can draw it again.
     function pLoadInstagram() {

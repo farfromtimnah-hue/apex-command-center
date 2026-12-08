@@ -22,6 +22,14 @@
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"
   },
+  "affiliate_payout_items": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_payouts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
   "affiliate_proof": {
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"

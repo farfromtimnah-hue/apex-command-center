@@ -40772,6 +40772,240 @@ async function affiliateReviewCheck(env, row, partner) {
     await billingAlert(env, "affiliate_review", { subject_id: row.client_id, client_id: row.client_id, signup_id: row.id, ref: partner.id, name: row.business_name });
 }
 
+// ===========================================================================
+// PAYOUTS (Nicole, 2026-12-07): when an affiliate is paid, and after how many days.
+// Same shape as the commission: a default for everyone (billing_settings) and the
+// affiliate's own (apex_partners), the own one wins, nothing is preset. Apex moves
+// no money: staff pays outside Apex and marks it paid. What was marked paid is kept
+// payment by payment (affiliate_payout_items), so a later change of the delay never
+// changes it. Only real (live mode) payments count.
+// migrations/2026-12-08_affiliate_payouts.sql
+// ===========================================================================
+var AFFILIATE_DELAY_MAX = 365;
+function payoutTermsValid(schedule, day, delay) {
+    if (schedule !== "weekly" && schedule !== "monthly") { return false; }
+    // weekly: 1 Monday to 7 Sunday. monthly: day 1 to 28, so every month has it.
+    if (!Number.isInteger(day) || day < 1 || day > (schedule === "weekly" ? 7 : 28)) { return false; }
+    return Number.isInteger(delay) && delay >= 0 && delay <= AFFILIATE_DELAY_MAX;
+}
+// null = not usable; { schedule: null } = clear it.
+function payoutParseTerms(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) { return null; }
+    if (body.schedule === null) { return { schedule: null, day: null, delay_days: null }; }
+    if (!payoutTermsValid(body.schedule, body.day, body.delay_days)) { return null; }
+    return { schedule: body.schedule, day: body.day, delay_days: body.delay_days };
+}
+function payoutTermsOrNull(schedule, day, delay) {
+    return payoutTermsValid(schedule, day, delay) ? { schedule: schedule, day: day, delay_days: delay } : null;
+}
+async function payoutDefaultsRead(env) {
+    var rows = (await env.DB.prepare(
+        "SELECT key, value FROM billing_settings WHERE key IN ('affiliate_default_payout_schedule', 'affiliate_default_payout_day', 'affiliate_default_payout_delay')"
+    ).all()).results || [];
+    var m = {};
+    rows.forEach(function(r) { m[r.key] = r.value; });
+    return payoutTermsOrNull(m.affiliate_default_payout_schedule, affiliateInt(m.affiliate_default_payout_day), affiliateInt(m.affiliate_default_payout_delay));
+}
+// The calendar day in Eastern time, as YYYY-MM-DD.
+function payoutEasternDay(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return null; }
+    var m = {};
+    new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" })
+        .formatToParts(d).forEach(function(p) { m[p.type] = p.value; });
+    return m.year + "-" + m.month + "-" + m.day;
+}
+function payoutAddDays(day, n) {
+    var d = new Date(day + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+}
+// The first payout day from today on; after today when a payout was already marked today.
+function payoutNextDate(terms, today, paidToday) {
+    var day = paidToday ? payoutAddDays(today, 1) : today;
+    for (var i = 0; i < 63; i++) {
+        var d = new Date(day + "T00:00:00Z");
+        if (terms.schedule === "weekly" ? ((d.getUTCDay() + 6) % 7) + 1 === terms.day : d.getUTCDate() === terms.day) { return day; }
+        day = payoutAddDays(day, 1);
+    }
+    return null;
+}
+// One affiliate's money. Every query is filtered by the partner id given here.
+//   earned = paid + ready + in delay, where a refund or chargeback of money already
+//   paid comes straight out of "ready" (shown as to_deduct when ready would be below zero).
+// With no payout setting, ready, in delay and the next date are null ("not set").
+async function payoutMoney(env, partner) {
+    var rows = (await env.DB.prepare(
+        "SELECT id, client_id, kind, stripe_invoice_id, stripe_charge_id, commission_cents, occurred_at " +
+        "FROM affiliate_events WHERE partner_id = ? AND livemode = 1 ORDER BY occurred_at, rowid"
+    ).bind(partner.id).all()).results || [];
+    // History BEFORE items: a mark saved between the two reads then leaves an old count (the UNIQUE seq refuses it)
+    // or already covered items (the amount no longer matches). The other order could record the same money twice.
+    var history = (await env.DB.prepare(
+        "SELECT amount_cents, paid_at, note FROM affiliate_payouts WHERE partner_id = ? ORDER BY seq DESC"
+    ).bind(partner.id).all()).results || [];
+    var items = (await env.DB.prepare(
+        "SELECT i.event_id, SUM(i.cents) AS cents FROM affiliate_payout_items i JOIN affiliate_payouts p ON p.id = i.payout_id " +
+        "WHERE p.partner_id = ? GROUP BY i.event_id"
+    ).bind(partner.id).all()).results || [];
+    var own = payoutTermsOrNull(partner.payout_schedule, partner.payout_day, partner.payout_delay_days);
+    var terms = own || await payoutDefaultsRead(env);
+    var sameMoney = function(p, r) {
+        return r.client_id === p.client_id && ((!!p.stripe_invoice_id && r.stripe_invoice_id === p.stripe_invoice_id) ||
+            (!!p.stripe_charge_id && r.stripe_charge_id === p.stripe_charge_id));
+    };
+    var payments = rows.filter(function(r) { return r.kind === "paid"; });
+    var groups = {}, earned = 0, counted = 0;
+    rows.forEach(function(r) {
+        if (typeof r.commission_cents !== "number") { return; }
+        var p = r.kind === "paid" ? r : payments.filter(function(x) { return sameMoney(x, r); })[0];
+        var key = p ? p.id : r.id;
+        var g = groups[key] = groups[key] || { id: key, payment: p || null, net: 0 };
+        g.net += r.commission_cents;
+        earned += r.commission_cents;
+        counted++;
+    });
+    var settled = {};
+    items.forEach(function(i) { settled[i.event_id] = i.cents; });
+    var today = payoutEasternDay(new Date().toISOString());
+    var paidToday = history.some(function(h) { return payoutEasternDay(h.paid_at) === today; });
+    var nextDate = terms ? payoutNextDate(terms, today, paidToday) : null;
+    // What is past its delay on a given day, and what is not.
+    var split = function(cutoff) {
+        var out = { ready: 0, waiting: 0, held: 0, lines: [] };
+        Object.keys(groups).forEach(function(key) {
+            var g = groups[key];
+            var left = g.net - (settled[key] || 0);
+            if (!left) { return; }
+            if (left > 0 && g.payment) {
+                // A chargeback still open holds the payment, whatever the delay says.
+                var open = rows.some(function(r) { return r.kind === "disputed" && sameMoney(g.payment, r); }) &&
+                    !rows.some(function(r) { return r.kind === "dispute_closed" && sameMoney(g.payment, r); });
+                var day = payoutEasternDay(g.payment.occurred_at);
+                if (open) { out.held += left; out.waiting += left; return; }
+                if (!day || payoutAddDays(day, terms.delay_days) > cutoff) { out.waiting += left; return; }
+            }
+            out.ready += left;
+            out.lines.push({ event_id: key, cents: left });
+        });
+        return out;
+    };
+    // now: what staff can mark paid today. next: what will be past its delay on the next payout date.
+    var none = { ready: 0, waiting: 0, held: 0, lines: [] };
+    var now = terms ? split(today) : none;
+    var next = terms && nextDate ? split(nextDate) : now;
+    var ready = now.ready, waiting = now.waiting, held = now.held, lines = now.lines;
+    var paid = history.reduce(function(sum, h) { return sum + h.amount_cents; }, 0);
+    var known = counted > 0 || !!(await affiliateTerms(env, partner));
+    return {
+        own: own, terms: terms, lines: lines,
+        next: terms ? { ready_cents: Math.max(0, next.ready), to_deduct_cents: Math.max(0, 0 - next.ready), in_delay_cents: next.waiting } : null,
+        history: history.map(function(h) { return Object.assign({ paid_day: payoutEasternDay(h.paid_at) }, h); }),
+        money: {
+            earned_cents: known ? earned : null,
+            paid_cents: paid,
+            ready_cents: terms ? Math.max(0, ready) : null,
+            to_deduct_cents: terms ? Math.max(0, 0 - ready) : null,
+            in_delay_cents: terms ? waiting : null,
+            held_cents: terms ? held : null,
+            next_payout_date: nextDate
+        }
+    };
+}
+async function payoutPartnerRow(env, id) {
+    return env.DB.prepare(
+        "SELECT id, commission_mode, commission_value, commission_months, payout_schedule, payout_day, payout_delay_days " +
+        "FROM apex_partners WHERE id = ? AND plan = 'business_system'"
+    ).bind(id).first();
+}
+function payoutStaffView(m, defaults) {
+    return jsonOk({ ready: true, own: m.own, defaults: defaults, applies: m.own ? "own" : (m.terms ? "default" : null), money: m.money, history: m.history });
+}
+// GET /api/affiliates/partners/:id/payouts ; PUT .../payout-terms ; POST .../payouts
+// GET and PUT /api/affiliates/payout-defaults. Staff only (ACCESS_SWITCH_ROLES).
+async function handleAffiliatePayoutStaff(request, env, id, action) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    if (id !== null && !/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return affiliateBadInput(); }
+    var body = action === "read" ? null : await affiliateReadBody(request);
+    try {
+        // Before the migration nothing is read or saved.
+        await env.DB.prepare("SELECT payout_schedule FROM apex_partners LIMIT 1").first();
+        await env.DB.prepare("SELECT 1 AS x FROM affiliate_payout_items LIMIT 1").first();
+        var partner = null;
+        if (id !== null) {
+            partner = await payoutPartnerRow(env, id);
+            if (!partner) { return affiliateNotFound(); }
+        }
+        if (action === "read") {
+            if (id === null) { return jsonOk({ ready: true, defaults: await payoutDefaultsRead(env) }); }
+            return payoutStaffView(await payoutMoney(env, partner), await payoutDefaultsRead(env));
+        }
+        var now = new Date().toISOString();
+        var by = String(gate.user.email || ""), role = String(gate.user.role || "");
+        if (action === "terms") {
+            var terms = payoutParseTerms(body);
+            if (!terms) { return affiliateBadInput(); }
+            var old = id === null ? await payoutDefaultsRead(env)
+                : payoutTermsOrNull(partner.payout_schedule, partner.payout_day, partner.payout_delay_days);
+            var audit = env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .bind(crypto.randomUUID(), "payout:" + (id === null ? "defaults" : id), by, role, JSON.stringify(old), JSON.stringify(terms), now);
+            var put = function(key, value) {
+                if (value === null) { return env.DB.prepare("DELETE FROM billing_settings WHERE key = ?").bind(key); }
+                return env.DB.prepare(
+                    "INSERT INTO billing_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?) " +
+                    "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
+                ).bind(key, String(value), role, now);
+            };
+            await env.DB.batch((id === null
+                ? [put("affiliate_default_payout_schedule", terms.schedule), put("affiliate_default_payout_day", terms.day), put("affiliate_default_payout_delay", terms.delay_days)]
+                : [env.DB.prepare("UPDATE apex_partners SET payout_schedule = ?, payout_day = ?, payout_delay_days = ?, updated_at = datetime('now') WHERE id = ? AND plan = 'business_system'")
+                    .bind(terms.schedule, terms.day, terms.delay_days, id)]).concat([audit]));
+            return jsonOk({ ok: true });
+        }
+        // Mark paid: the amount staff saw must still be the amount that is ready.
+        var note = affiliateProofText(body && body.note, 200, false);
+        if (!body || !Number.isInteger(body.amount_cents) || body.amount_cents <= 0 || note === undefined) { return affiliateBadInput(); }
+        var m = await payoutMoney(env, partner);
+        var changed = function() { return jsonErr2("O valor mudou. Confira e marque de novo.", "The amount changed. Check it and mark it again.", 409, { code: "amount_changed" }); };
+        if (m.money.ready_cents !== body.amount_cents) { return changed(); }
+        var payoutId = crypto.randomUUID();
+        var seq = m.history.length + 1;
+        try {
+            // UNIQUE (partner_id, seq): two marks sent together cannot both be saved.
+            await env.DB.batch([
+                env.DB.prepare("INSERT INTO affiliate_payouts (id, partner_id, seq, amount_cents, note, paid_by, role, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                    .bind(payoutId, id, seq, body.amount_cents, note, by, role, now)
+            ].concat(m.lines.map(function(l) {
+                return env.DB.prepare("INSERT INTO affiliate_payout_items (payout_id, event_id, cents) VALUES (?, ?, ?)").bind(payoutId, l.event_id, l.cents);
+            })));
+        } catch (e2) {
+            if (/UNIQUE/i.test(String(e2 && e2.message))) { return changed(); }
+            throw e2;
+        }
+        return jsonOk({ ok: true });
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return action === "read" ? jsonOk({ ready: false }) : affiliateNotReady();
+    }
+}
+// The partner area's own money, for the signed in affiliate only (s.partner_id).
+// Only the totals and the next date: no business, payment, note or staff name.
+async function affiliateOwnMoney(env, partnerId) {
+    try {
+        var partner = await payoutPartnerRow(env, partnerId);
+        if (!partner) { return { ready: false }; }
+        var m = await payoutMoney(env, partner);
+        // The affiliate sees the amounts as of the next payout date, not as of today.
+        var x = m.money, n = m.next || { ready_cents: null, to_deduct_cents: null, in_delay_cents: null };
+        return { ready: true, earned_cents: x.earned_cents, paid_cents: x.paid_cents, ready_cents: n.ready_cents,
+            to_deduct_cents: n.to_deduct_cents, in_delay_cents: n.in_delay_cents, next_payout_date: x.next_payout_date };
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return { ready: false };
+    }
+}
+
 // ---- staff routes: /api/affiliates/... (ACCESS_SWITCH_ROLES, by name) -----------
 function affiliateBadInput() { return jsonErr2("Dados inválidos.", "Invalid data.", 400, { code: "bad_input" }); }
 function affiliateNotReady() { return jsonErr2("Ainda não disponível.", "Not available yet.", 409, { code: "not_ready" }); }
@@ -41121,6 +41355,11 @@ async function affiliateRoute(request, env, path, method) {
     if (path === "/api/affiliates/defaults" && method === "PUT") { return handlePutAffiliateDefaults(request, env); }
     var c = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/commission$/);
     if (c && method === "PUT") { return handlePutAffiliateCommission(request, env, c[1]); }
+    if (path === "/api/affiliates/payout-defaults" && (method === "GET" || method === "PUT")) { return handleAffiliatePayoutStaff(request, env, null, method === "GET" ? "read" : "terms"); }
+    var pt = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/payout-terms$/);
+    if (pt && method === "PUT") { return handleAffiliatePayoutStaff(request, env, pt[1], "terms"); }
+    var po = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/payouts$/);
+    if (po && (method === "GET" || method === "POST")) { return handleAffiliatePayoutStaff(request, env, po[1], method === "GET" ? "read" : "paid"); }
     var e = path.match(/^\/api\/affiliates\/([^/]+)\/events$/);
     if (e && method === "GET") { return handleGetAffiliateEvents(request, env, e[1]); }
     var acc = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/(access|access-off)$/);
@@ -41841,6 +42080,7 @@ async function handleGetAffMe(request, env, s) {
         share_pt: affShareText("pt", links.link), share_en: affShareText("en", links.link_en),
         tiles: data.tiles, people: data.people, follow_ready: data.follow_ready,
         wallet: { ready: affWalletReady(env, s) },
+        money: await affiliateOwnMoney(env, s.partner_id),
         instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
     });
 }

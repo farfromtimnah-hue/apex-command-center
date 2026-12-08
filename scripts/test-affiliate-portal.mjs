@@ -143,6 +143,11 @@ async function world(opts) {
   w.d.x("INSERT INTO affiliate_events (id, client_id, partner_id, kind, commission_cents, livemode, occurred_at, stripe_event_id) VALUES ('m3', 'b1', 'ap1', 'paid', 700, 1, ?, 'm3'), ('m4', 'b1', 'ap1', 'paid', 900, 1, ?, 'm4')", new Date(Date.now() - 8 * 86400000).toISOString(), new Date(Date.now() - 2 * 86400000).toISOString());
   const nx = (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok))).json.money;
   check("me: the next payout counts what is past its delay on that date", nx.ready_cents === 1934 && nx.in_delay_cents === 900, JSON.stringify(nx));
+  const dm = (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok))).json;
+  const um = dm.people.find((p) => p.name === "Limpeza Carla Um");
+  const refs = dm.people.map((p) => p.ref);
+  check("me: detail is this affiliate's own commission, by person ref only", dm.detail && dm.detail.people[um.ref].earned_cents === 2834 && dm.detail.people[um.ref].payments === 3 && Object.keys(dm.detail.people).every((r) => refs.indexOf(r) !== -1) && JSON.stringify(dm.detail).indexOf("9876") === -1, JSON.stringify(dm.detail));
+  check("me: detail has six months and the payout rule", dm.detail.months.length === 6 && dm.detail.payout.delay_days === 10 && dm.detail.months.reduce((a, x) => a + x.cents, 0) >= 1600, JSON.stringify(dm.detail.months));
   const q = await w.req("GET", "/api/affiliate-portal/me?partner=ap2&partner_id=ap2", undefined, w.as(tok));
   check("me: a partner id in the request is ignored", q.text.indexOf("Bruno") === -1 && q.status === 200);
 

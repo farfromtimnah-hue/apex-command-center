@@ -41720,9 +41720,10 @@ function affLinks(slug) {
     return { link: AFF_LINK_BASE + slug, link_en: AFF_JOIN_EN + slug };
 }
 function affShareText(lang, link) {
+    // Wording approved by Nicole, 2026-12-08. The page adds the contact's first name.
     return lang === "en"
-        ? "Meet Apex, the business system for service businesses: " + link
-        : "Conheça o Apex, o sistema para empresas de serviços: " + link;
+        ? "Hi! How are you? How is the family? I was thinking about you and your business. I would love to show you Apex. It helps you take care of your estimates, contracts and clients in one place. Here is my link: " + link + " When you have a moment, tell me how things are going."
+        : "Oi! Tudo bem? Como vai a família? Lembrei de você e da sua empresa. Quero muito te mostrar o Apex: ele ajuda a cuidar dos orçamentos, contratos e clientes num lugar só. Esse é o meu link: " + link + " Quando puder, me conta como estão as coisas por aí.";
 }
 
 // ---------------------------------------------------------------------------
@@ -42149,7 +42150,9 @@ async function affPeople(env, partnerId) {
         return { ref: c.ref, name: who.name, business: who.business, phone: who.phone, whatsapp: who.whatsapp, state: st, since: affEasternDay(c.created_at),
             contacted_at: follow.contacted[c.id] || null, notes: follow.notes[c.id] || [] };
     });
-    return { tiles: tiles, people: people, follow_ready: follow.ready };
+    var refs = {};
+    rows.forEach(function(c) { if (!c.gone) { refs[c.id] = c.ref; } });
+    return { tiles: tiles, people: people, follow_ready: follow.ready, refs: refs };
 }
 // POST follow-contacted { ref } and follow-note { ref, body }. The person is
 // looked up only among this session's own people.
@@ -42179,6 +42182,51 @@ async function handlePostAffFollow(request, env, s, sub) {
         throw e;
     }
 }
+// What the Summary screen draws beyond the totals, for ONE affiliate
+// (partnerId from the session): their own rate and payout rule, their own
+// commission by month and by referred person, and the day a person's access
+// went off. People are named by ref only. null = not available.
+async function affDetail(env, partnerId, refs) {
+    try {
+        var partner = await payoutPartnerRow(env, partnerId);
+        if (!partner) { return null; }
+        var rate = await affiliateTerms(env, partner);
+        var payout = payoutTermsOrNull(partner.payout_schedule, partner.payout_day, partner.payout_delay_days) || await payoutDefaultsRead(env);
+        var events = (await env.DB.prepare(
+            "SELECT client_id, kind, commission_cents, occurred_at FROM affiliate_events WHERE partner_id = ? AND livemode = 1"
+        ).bind(partnerId).all()).results || [];
+        var months = [], byMonth = {}, people = {};
+        var now = payoutEasternDay(new Date().toISOString());
+        var y = Number(now.slice(0, 4)), m = Number(now.slice(5, 7));
+        for (var i = 5; i >= 0; i--) {
+            var d = new Date(Date.UTC(y, m - 1 - i, 1));
+            months.push({ month: d.toISOString().slice(0, 7), cents: 0 });
+            byMonth[months[months.length - 1].month] = months[months.length - 1];
+        }
+        function person(ref) { return people[ref] || (people[ref] = { earned_cents: null, payments: 0, left_on: null }); }
+        events.forEach(function(e) {
+            if (typeof e.commission_cents !== "number") { return; }
+            var day = payoutEasternDay(e.occurred_at);
+            if (day && byMonth[day.slice(0, 7)]) { byMonth[day.slice(0, 7)].cents += e.commission_cents; }
+            if (!refs[e.client_id]) { return; }
+            var p = person(refs[e.client_id]);
+            p.earned_cents = (p.earned_cents || 0) + e.commission_cents;
+            if (e.kind === "paid" && e.commission_cents > 0) { p.payments++; }
+        });
+        try {
+            ((await env.DB.prepare(
+                "SELECT o.client_id, o.off_at FROM client_access_off o JOIN clients c ON c.id = o.client_id WHERE c.referred_by_partner_id = ? AND c.plan = 'business_system'"
+            ).bind(partnerId).all()).results || []).forEach(function(r) { if (refs[r.client_id]) { person(refs[r.client_id]).left_on = affEasternDay(r.off_at); } });
+        } catch (e1) { if (!affMissing(e1)) { throw e1; } }
+        return {
+            rate: rate ? { mode: rate.mode, value: rate.value, months: rate.months } : null,
+            payout: payout, months: months, people: people
+        };
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return null;
+    }
+}
 async function handleGetAffMe(request, env, s) {
     var data = await affPeople(env, s.partner_id);
     var links = affLinks(s.referral_slug);
@@ -42189,6 +42237,7 @@ async function handleGetAffMe(request, env, s) {
         tiles: data.tiles, people: data.people, follow_ready: data.follow_ready,
         wallet: { ready: affWalletReady(env, s) },
         money: await affiliateOwnMoney(env, s.partner_id),
+        detail: await affDetail(env, s.partner_id, data.refs),
         instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
     });
 }

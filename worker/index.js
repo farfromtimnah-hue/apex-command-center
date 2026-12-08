@@ -36407,7 +36407,8 @@ async function signupEdgeLimited(env, request) {
 // database for a limit): 15 per IP per 10 minutes, and 8 per signup token (per
 // phone on recover). /status has its own, larger, allowance.
 async function signupRoute(request, env, path, method) {
-    if (await signupEdgeLimited(env, request)) { return signupTooMany(); }
+    // /finish is polled every 2.5 seconds after payment (join/signup.js), so a paying customer is not counted here.
+    if (path !== "/api/signup/finish" && await signupEdgeLimited(env, request)) { return signupTooMany(); }
     if (path === "/api/signup/app-offer" && method === "POST") { return signupAppOffer(request, env); }
     if (path === "/api/signup/status" && method === "GET") {
         if (publicReadRateLimited(request, "signup-status", null, 60, 0)) { return signupTooMany(); }

@@ -21,5 +21,5 @@ ok((await F.signupEdgeLimited({ SIGNUP_LIMITER: { limit: async () => { throw new
 ok(workerSrc.split("signupEdgeLimited(").length === 3, "called in one place only");
 ok(/async function signupRoute\([^)]*\) \{\n    if \(await signupEdgeLimited\(env, request\)\) \{ return signupTooMany\(\); \}/.test(workerSrc), "signupRoute checks it first");
 const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
-ok(/name\s*=\s*"SIGNUP_LIMITER"[\s\S]{0,120}limit\s*=\s*60\s*\n\s*period\s*=\s*60/.test(toml), "wrangler.toml declares 60 per 60 seconds");
+ok(/name\s*=\s*"SIGNUP_LIMITER"[\s\S]{0,120}limit\s*=\s*20\s*\n\s*period\s*=\s*60/.test(toml), "wrangler.toml declares 20 per 60 seconds");
 process.exit(fail ? 1 : 0);

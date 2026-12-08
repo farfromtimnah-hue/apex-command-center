@@ -135,6 +135,23 @@
           </button>
         </div>
 
+        <div id="stepUse" hidden>
+          <p><span class="show-pt">Você já entra no Apex com uma passkey. Use a mesma: este acesso é adicionado a ela.</span><span class="show-en">You already sign in to Apex with a passkey. Use the same one: this access is added to it.</span></p>
+          <div class="adult-card">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+            <p><span class="show-pt">Confirmo que tenho 18 anos ou mais e que uso o Apex para o meu negócio.</span><span class="show-en">I confirm that I am 18 or older and that I use Apex for my business.</span> <a href="terms.html" target="_blank" rel="noopener"><span class="show-pt">Termos</span><span class="show-en">Terms</span></a></p>
+          </div>
+          <button class="btn btn-gold" type="button" id="useBtn" onclick="inviteUsePasskey()">
+            <span class="show-pt">Confirmar com minha passkey</span><span class="show-en">Confirm with my passkey</span>
+          </button>
+          <button class="link-btn" type="button" onclick="inviteLostPasskey()">
+            <span class="show-pt">Não tenho mais essa passkey</span><span class="show-en">I no longer have that passkey</span>
+          </button>
+          <button class="link-btn" type="button" onclick="inviteUnder18()">
+            <span class="show-pt">Tenho menos de 18 anos</span><span class="show-en">I am under 18</span>
+          </button>
+        </div>
+
         <div id="stepPasskey" hidden>
           <div class="step"><span class="show-pt">3 · Criar sua passkey</span><span class="show-en">3 · Create your passkey</span></div>
           <p><span class="show-pt">Seu aparelho vai pedir Face ID, digital ou a senha do aparelho. É assim que você vai entrar no Apex daqui para frente, sem senha.</span><span class="show-en">Your device will ask for Face ID, fingerprint or the device passcode. That is how you will sign in to Apex from now on, with no password.</span></p>
@@ -196,7 +213,7 @@
       el.innerHTML = pt || en ? inviteBi(inviteEsc(pt), inviteEsc(en)) : "";
     }
     function inviteStep(id) {
-      ["stepSend", "stepCode", "stepAdult", "stepPasskey"].forEach(function(s) {
+      ["stepSend", "stepCode", "stepAdult", "stepPasskey", "stepUse"].forEach(function(s) {
         var el = document.getElementById(s);
         if (el) { el.hidden = (s !== id); }
       });
@@ -289,7 +306,7 @@
       inviteStatus("Enviando…", "Sending…");
       var send = document.getElementById("sendBtn");
       if (send) { send.disabled = true; }
-      return invitePost("/api/passkey-invite/send-code", { t: inviteToken }).then(function(r) {
+      return invitePost("/api/passkey-invite/send-code", { t: inviteToken, lost_passkey: inviteLost }).then(function(r) {
         if (!r.ok) {
           if (send) { send.disabled = false; }
           inviteHandleError(r);
@@ -316,7 +333,7 @@
       var btn = document.getElementById("verifyBtn");
       if (btn) { btn.disabled = true; }
       inviteStatus("Confirmando…", "Confirming…");
-      return invitePost("/api/passkey-invite/verify-code", { t: inviteToken, code: code }).then(function(r) {
+      return invitePost("/api/passkey-invite/verify-code", { t: inviteToken, code: code, lost_passkey: inviteLost }).then(function(r) {
         if (btn) { btn.disabled = false; }
         if (!r.ok) { inviteHandleError(r); return; }
         inviteOptions = r.data.options;
@@ -325,6 +342,37 @@
       }).catch(function() {
         if (btn) { btn.disabled = false; }
         inviteStatus("Sem conexão. Tente novamente.", "No connection. Try again.", true);
+      });
+    }
+
+    var inviteLost = false;
+    function inviteLostPasskey() { inviteLost = true; inviteStatus("", ""); inviteStep("stepSend"); }
+
+    // This number already has a passkey (a partner area): confirming with it
+    // accepts the invite. No code and no new passkey.
+    function inviteUsePasskey() {
+      var btn = document.getElementById("useBtn");
+      if (btn.disabled) { return Promise.resolve(); }
+      btn.disabled = true;
+      inviteStatus("Siga as instruções do seu aparelho…", "Follow your device's prompt…");
+      return invitePost("/api/passkey-login/start", {}).then(function(r) {
+        if (!r.ok || !r.data.options) { throw r; }
+        var o = r.data.options;
+        if (!o.rpId && r.data.rp_id) { o.rpId = r.data.rp_id; }
+        return apexPasskeyGetAssertion(o);
+      }).then(function(cred) {
+        return invitePost("/api/passkey-invite/register", { t: inviteToken, existing: true, adult_confirmed: true, credential: JSON.stringify(cred) });
+      }).then(function(r) {
+        if (!r.ok || !r.data.token) { btn.disabled = false; inviteHandleError(r); return; }
+        localStorage.setItem("apex_client_token", r.data.token);
+        localStorage.setItem("apex_client_id",    r.data.client_id);
+        localStorage.setItem("apex_client_name",  r.data.client_name || "");
+        inviteStatus("Pronto! Entrando…", "Done! Signing you in…");
+        window.location.href = "portal.html";
+      }).catch(function(e) {
+        btn.disabled = false;
+        if (e && e.data) { inviteHandleError(e); return; }
+        inviteStatus("Não foi possível confirmar. Abra o link no celular em que você já entra no Apex e toque de novo.", "Could not confirm. Open the link on the phone where you already sign in to Apex and tap again.", true);
       });
     }
 
@@ -395,7 +443,7 @@
       }
       return Promise.resolve(created).then(function(cred) {
         if (!cred) { throw new Error("no credential"); }
-        return invitePost("/api/passkey-invite/register", { t: inviteToken, adult_confirmed: true, credential: JSON.stringify(inviteCredentialJson(cred)) });
+        return invitePost("/api/passkey-invite/register", { t: inviteToken, adult_confirmed: true, lost_passkey: inviteLost, credential: JSON.stringify(inviteCredentialJson(cred)) });
       }).then(function(r) {
         if (!r.ok || !r.data.token) {
           if (btn) { btn.disabled = false; }
@@ -441,6 +489,7 @@
           inviteShow("viewInvite");
           inviteStep("stepSend");
           if (info.code_sent) { inviteStep("stepCode"); }
+          if (info.use_passkey) { inviteStep("stepUse"); }
           inviteStartCooldown(info.resend_in || 0);
         })
         .catch(function() {

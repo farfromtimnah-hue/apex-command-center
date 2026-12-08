@@ -2920,6 +2920,13 @@ async function deletionStytchRemove(env, clientId, stytchId, phone) {
         return env.DB.prepare("UPDATE deletion_pending_calls SET done_at = ?, last_error = ? WHERE kind = 'stytch_user' AND ref = ? AND done_at IS NULL")
             .bind(new Date().toISOString(), result, stytchId).run();
     };
+    // An affiliate signs in with the same Stytch user: removing a business never removes that.
+    if (!shared) {
+        try {
+            shared = await env.DB.prepare("SELECT 1 AS x FROM affiliate_people WHERE stytch_user_id = ? OR (? IS NOT NULL AND phone_e164 = ?) LIMIT 1")
+                .bind(stytchId, phone || null, phone || null).first();
+        } catch (eAff) { if (!affiliateMissingTable(eAff)) { throw eAff; } }
+    }
     if (shared) { await settle("shared: kept"); return true; }
     var r = await stytchCall(env, "/v1/users/" + encodeURIComponent(stytchId), null, "DELETE");
     if (r.ok || r.status === 404) { await settle(r.ok ? "deleted" : "already gone"); return true; }
@@ -20482,7 +20489,7 @@ function passkeyCredentialString(c) {
 // given, and when CF-IPCountry is present, Change I records the session's
 // minting country in login_session_meta. A missing header skips the write
 // entirely -- no row means no anomaly check for that token later.
-async function passkeyMintSession(env, username, personId, request) {
+async function passkeyMintSession(env, username, personId, request, regId) {
     var row = await env.DB.prepare(
         "SELECT l.username, l.client_id, l.must_change_password, l.role, c.name AS client_name " +
         "FROM client_logins l LEFT JOIN clients c ON c.id = l.client_id WHERE l.username = ?"
@@ -20499,6 +20506,7 @@ async function passkeyMintSession(env, username, personId, request) {
     await env.DB.prepare(
         "INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at) VALUES (?, ?, ?, ?)"
     ).bind(tokenHash, row.client_id, row.username, expires).run();
+    await twoViewsRememberKey(env, token, regId);
     await env.DB.prepare("UPDATE client_logins SET last_login_at = datetime('now') WHERE username = ?")
         .bind(row.username).run();
     try {
@@ -20576,16 +20584,20 @@ async function handlePostPasskeyLoginFinish(request, env) {
         if (!cred) { return passkeyFail("signin"); }
         var r = await stytchCall(env, "/v1/webauthn/authenticate", { public_key_credential: cred });
         if (!r.ok || !r.data.user_id || !r.data.webauthn_registration_id) { return passkeyFail("signin"); }
-        var row = await env.DB.prepare(
+        var rows = (await env.DB.prepare(
             "SELECT p.id AS person_id, p.username, p.stytch_user_id, p.status " +
             "FROM login_passkeys k JOIN login_people p ON p.id = k.person_id " +
-            "WHERE k.webauthn_registration_id = ? AND k.revoked_at IS NULL"
-        ).bind(String(r.data.webauthn_registration_id)).first();
-        if (!row || row.status !== "active" || !row.username ||
-            !passkeyConstantEq(row.stytch_user_id, String(r.data.user_id))) {
-            return passkeyFail("signin");
+            "WHERE k.webauthn_registration_id = ? AND k.revoked_at IS NULL ORDER BY k.created_at, k.rowid"
+        ).bind(String(r.data.webauthn_registration_id)).all()).results || [];
+        rows = rows.filter(function(x) {
+            return x.status === "active" && x.username && passkeyConstantEq(x.stytch_user_id, String(r.data.user_id));
+        });
+        var row = null, session = null;
+        for (var n = 0; n < rows.length; n++) {
+            var made = await passkeyMintSession(env, rows[n].username, rows[n].person_id, request, r.data.webauthn_registration_id);
+            if (made && (!session || !made.accessOff)) { row = rows[n]; session = made; }
+            if (made && !made.accessOff) { break; }
         }
-        var session = await passkeyMintSession(env, row.username, row.person_id, request);
         if (!session) { return passkeyFail("signin"); }
         if (session.accessOff) {
             var off = session.accessOff;
@@ -20714,7 +20726,8 @@ async function handleGetPasskeyInviteInfo(request, env) {
             // Change E: the page picks SMS/WhatsApp wording from this.
             channel: passkeyChannelFor(row.phone_e164),
             // Change A: the page greets differently for a device-only invite.
-            purpose: PASSKEY_INVITE_PURPOSES.indexOf(row.purpose) !== -1 ? row.purpose : "first"
+            purpose: PASSKEY_INVITE_PURPOSES.indexOf(row.purpose) !== -1 ? row.purpose : "first",
+            use_passkey: await twoViewsBusinessUsesPasskey(env, row)
         });
     } catch (e) {
         return jsonErr("Not found", 404);
@@ -20747,8 +20760,10 @@ async function passkeyMaybeAlert(env, count, cap) {
 async function handlePostPasskeyInviteSendCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
+        if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
         var row = await passkeyLoadInvite(env, body && body.t);
         if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("later"); }
+        if (!(body && body.lost_passkey === true) && await twoViewsBusinessUsesPasskey(env, row)) { return twoViewsUsePasskeyMsg(); }
         if (!passkeyCountryAllowed(env, row.phone_e164)) { return passkeyFail("later"); }
         // Change E: a +55 number is a generic "try again later" at send time
         // while the WhatsApp channel is off (never a hint that the number or
@@ -20852,8 +20867,10 @@ async function handlePostPasskeyInviteSendCode(request, env) {
 async function handlePostPasskeyInviteVerifyCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
+        if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
         var row = await passkeyLoadInvite(env, body && body.t);
         if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("link"); }
+        if (!(body && body.lost_passkey === true) && await twoViewsBusinessUsesPasskey(env, row)) { return twoViewsUsePasskeyMsg(); }
         var code = String((body && body.code) || "").replace(/\s/g, "");
         if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
         var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
@@ -20929,6 +20946,7 @@ async function passkeyEnsureLogin(env, row) {
 async function handlePostPasskeyInviteRegister(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
+        if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
         // Adults only and business use: the page must have shown the
         // confirmation and the person must have confirmed it. Strict boolean
         // true; anything else is refused before any passkey is created, and
@@ -20936,10 +20954,21 @@ async function handlePostPasskeyInviteRegister(request, env) {
         if (!body || body.adult_confirmed !== true) { return passkeyFail("adult"); }
         var row = await passkeyLoadInvite(env, body && body.t);
         if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("link"); }
-        if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) {
+        // An affiliate who is now invited to a business uses the passkey they
+        // already have: that proof takes the place of the code.
+        var existing = body.existing === true;
+        if (existing !== (body.lost_passkey !== true && await twoViewsBusinessUsesPasskey(env, row))) {
+            return existing ? twoViewsNoMatch() : twoViewsUsePasskeyMsg();
+        }
+        var proof = null;
+        if (existing) {
+            if (await passkeySigninRateLimited(env, request)) { return passkeyFail("busy"); }
+            proof = await twoViewsProve(env, "partner", row.phone_e164, body.credential);
+            if (!proof || (row.stytch_user_id && !passkeyConstantEq(row.stytch_user_id, proof.userId))) { return twoViewsNoMatch(); }
+        } else if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) {
             return passkeyFail("code");
         }
-        // The code was proven. An owner of a business that is off for billing is told so (the billing screen)
+        // The person was proven. An owner of a business that is off for billing is told so (the billing screen)
         // instead of the register failure; no passkey is made.
         var offNow = await clientAccessState(env, row.client_id);
         if (offNow.off) {
@@ -20954,17 +20983,15 @@ async function handlePostPasskeyInviteRegister(request, env) {
         if (purpose !== "replace" && (activeCount && activeCount.c) >= PASSKEY_MAX_DEVICES) {
             return passkeyDeviceLimitMsg();
         }
-        var r = await stytchCall(env, "/v1/webauthn/register", { user_id: row.stytch_user_id, public_key_credential: cred });
-        if (!r.ok || !r.data.webauthn_registration_id || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) {
+        var r = existing ? { ok: true, data: { webauthn_registration_id: proof.regId, user_id: proof.userId } }
+            : await stytchCall(env, "/v1/webauthn/register", { user_id: row.stytch_user_id, public_key_credential: cred });
+        if (!r.ok || !r.data.webauthn_registration_id || (!existing && !passkeyConstantEq(r.data.user_id, row.stytch_user_id))) {
             return passkeyFail("register");
         }
         var nowIso = passkeyNow().toISOString();
-        var username = await passkeyEnsureLogin(env, row);
-        // The daily log counts from the day the owner's login starts, as the
-        // old password login did.
-        if (row.role === "client") {
-            await env.DB.prepare("UPDATE client_logins SET tracking_start = date('now') WHERE username = ? AND client_id = ? AND password_hash = ? AND tracking_start IS NULL")
-                .bind(username, row.client_id, PASSKEY_ONLY_HASH).run();
+        // A retry of the same join starts clean for this person only.
+        if (existing) {
+            await env.DB.prepare("DELETE FROM login_passkeys WHERE person_id = ? AND webauthn_registration_id = ?").bind(row.person_id, proof.regId).run();
         }
         var keyId = crypto.randomUUID();
         var ua = String((request && request.headers && request.headers.get("User-Agent")) || "").slice(0, 200);
@@ -20972,11 +20999,22 @@ async function handlePostPasskeyInviteRegister(request, env) {
         await env.DB.prepare(
             "INSERT INTO login_passkeys (id, person_id, webauthn_registration_id, created_at, label, user_agent) VALUES (?, ?, ?, ?, ?, ?)"
         ).bind(keyId, row.person_id, String(r.data.webauthn_registration_id), nowIso, label, ua).run();
+        if (existing) {
+            await env.DB.prepare("UPDATE login_people SET stytch_user_id = ? WHERE id = ?").bind(proof.userId, row.person_id).run();
+        }
+        var username = await passkeyEnsureLogin(env, row);
+        // The daily log counts from the day the owner's login starts, as the
+        // old password login did.
+        if (row.role === "client") {
+            await env.DB.prepare("UPDATE client_logins SET tracking_start = date('now') WHERE username = ? AND client_id = ? AND password_hash = ? AND tracking_start IS NULL")
+                .bind(username, row.client_id, PASSKEY_ONLY_HASH).run();
+        }
         if (purpose === "replace") {
             await env.DB.prepare(
                 "UPDATE login_passkeys SET revoked_at = ? WHERE person_id = ? AND id != ? AND revoked_at IS NULL"
             ).bind(nowIso, row.person_id, keyId).run();
         }
+        if (purpose === "replace") { await twoViewsCloseDevices(env, row.person_id, null, String(r.data.webauthn_registration_id), false); }
         await env.DB.prepare("UPDATE login_invites SET used_at = ?, register_until = NULL WHERE id = ?")
             .bind(nowIso, row.id).run();
         await env.DB.prepare(
@@ -20990,7 +21028,7 @@ async function handlePostPasskeyInviteRegister(request, env) {
             var bsPlanRow = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(row.client_id).first();
             if (bsPlanRow && bsPlanRow.plan === "business_system") { await bsTryLegacyCutover(env, request, row.client_id, "passkey-registered"); }
         } catch (e) { /* never blocks a registration */ }
-        var session = await passkeyMintSession(env, username, row.person_id, request);
+        var session = await passkeyMintSession(env, username, row.person_id, request, r.data.webauthn_registration_id);
         if (!session || session.accessOff) { return passkeyFail("register"); }
         await env.DB.prepare("UPDATE login_people SET last_passkey_login_at = ? WHERE id = ?")
             .bind(nowIso, row.person_id).run();
@@ -21401,6 +21439,7 @@ async function handlePostGmPersonPasskeyRevoke(personId, keyId, request, env) {
         if (!key) { return jsonErr("Not found", 404); }
         await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE id = ?")
             .bind(new Date().toISOString(), keyId).run();
+        await twoViewsCloseDevices(env, personId, keyId, null, false);
         // Removing a device ends that person's sessions: all of them, except the
         // current one when the person is removing their own.
         var ownSession = (user.username && user.username === got.person.username && user.client_id === got.person.client_id) ? user.token_hash : null;
@@ -21640,6 +21679,7 @@ async function handlePostMePasskeysFinishAdd(request, env) {
         await env.DB.prepare(
             "INSERT INTO login_passkeys (id, person_id, webauthn_registration_id, created_at, label, user_agent) VALUES (?, ?, ?, ?, ?, ?)"
         ).bind(crypto.randomUUID(), p.id, String(r.data.webauthn_registration_id), nowIso, label, ua).run();
+        await twoViewsMirror(env, p.id, String(r.data.webauthn_registration_id));
         await loginActivityRecord(env, request, {
             client_id: p.client_id, person_id: p.id, username: p.username, role: p.role,
             kind: "passkey_registered", detail: { device_label: label, purpose: "add" }, device_label: label
@@ -21666,6 +21706,7 @@ async function handlePostMePasskeyRemove(keyId, request, env) {
         if (active && active.c <= 1) { return passkeyKeepOneMsg(); }
         await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE id = ?")
             .bind(new Date().toISOString(), keyId).run();
+        await twoViewsCloseDevices(env, p.id, keyId, null, true);
         await loginEndSessions(env, p, user.token_hash || null);
         await loginActivityRecord(env, request, {
             client_id: p.client_id, person_id: p.id, username: p.username, role: p.role,
@@ -21884,6 +21925,7 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
             await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
         }
         await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
+        await twoViewsCloseDevices(env, personId, null, null, true);
         await passkeyRunLossReview(env, eventId, p, reportedLossAt, nowIso);
         var lostInvite = await passkeyCreateInvite(env, personId, "replace");
         // The lost device may know the password: it stops working too, but only
@@ -40349,6 +40391,212 @@ async function affiliateRoute(request, env, path, method) {
 }
 
 // ===========================================================================
+// TWO VIEWS, ONE PASSKEY, 2026-12-07. A person whose mobile number already
+// signs in (owner, partner, staff, salesperson) can also be an affiliate, and an
+// affiliate can later become a client. No second passkey and no second Stytch
+// user: the SAME Stytch registration id is listed in both allow lists
+// (login_passkeys and affiliate_passkeys). No schema change.
+//
+// SECURITY. An invite link alone never links anything: the person proves they
+// are the holder by using the passkey they already have, and the stored number
+// and Stytch user must both match. Sessions stay separate (capt_ and afp_).
+// Switching needs a session that a passkey made, plus a live shared passkey.
+// ===========================================================================
+// existing and lost_passkey are true, false or absent. Anything else is refused.
+function twoViewsBadFlags(body) {
+    return !!body && ["existing", "lost_passkey"].some(function(k) { return body[k] !== undefined && typeof body[k] !== "boolean"; });
+}
+function twoViewsUsePasskeyMsg() {
+    return jsonErr2("Use a passkey que você já tem no Apex.", "Use the passkey you already have in Apex.", 409, { code: "use_passkey" });
+}
+function twoViewsNoMatch() {
+    return jsonErr2("Essa passkey não é deste número. Abra o link no celular em que você já entra no Apex.",
+        "That passkey does not belong to this number. Open the link on the phone where you already sign in to Apex.", 401, { code: "no_match" });
+}
+// Does this number already have a live business passkey?
+async function twoViewsHasBusinessPasskey(env, phone) {
+    try {
+        return !!(await env.DB.prepare(
+            "SELECT 1 AS x FROM login_people p JOIN login_passkeys k ON k.person_id = p.id " +
+            "WHERE p.phone_e164 = ? AND p.status = 'active' AND p.stytch_user_id IS NOT NULL AND k.revoked_at IS NULL LIMIT 1"
+        ).bind(phone).first());
+    } catch (e) { if (!affiliateMissingTable(e)) { throw e; } return false; }
+}
+// A business invite uses the affiliate's passkey only for a person who never had
+// a business passkey. A new or lost device keeps the normal code steps.
+async function twoViewsBusinessUsesPasskey(env, row) {
+    try {
+        if (await env.DB.prepare("SELECT 1 AS x FROM login_passkeys WHERE person_id = ? LIMIT 1").bind(row.person_id).first()) { return false; }
+        return !!(await env.DB.prepare(
+            "SELECT 1 AS x FROM affiliate_people a JOIN affiliate_passkeys k ON k.person_id = a.id " +
+            "WHERE a.phone_e164 = ? AND a.status = 'active' AND a.stytch_user_id IS NOT NULL AND k.revoked_at IS NULL LIMIT 1"
+        ).bind(row.phone_e164).first());
+    } catch (e) { if (!affiliateMissingTable(e)) { throw e; } return false; }
+}
+// Proves the person holds a passkey of the OTHER side for the invited number.
+// side is the side that already has it. Answers { userId, regId } or null.
+async function twoViewsProve(env, side, phone, credential) {
+    var cred = passkeyCredentialString(credential);
+    if (!cred) { return null; }
+    var r = await stytchCall(env, "/v1/webauthn/authenticate", { public_key_credential: cred });
+    if (!r.ok || !r.data.user_id || !r.data.webauthn_registration_id) { return null; }
+    var keys = side === "business" ? "login_passkeys" : "affiliate_passkeys";
+    var people = side === "business" ? "login_people" : "affiliate_people";
+    var found = (await env.DB.prepare(
+        "SELECT p.phone_e164, p.stytch_user_id FROM " + keys + " k JOIN " + people + " p ON p.id = k.person_id " +
+        "WHERE k.webauthn_registration_id = ? AND k.revoked_at IS NULL AND p.status = 'active'"
+    ).bind(String(r.data.webauthn_registration_id)).all()).results || [];
+    var ok = found.some(function(p) {
+        return p.phone_e164 === phone && p.stytch_user_id && passkeyConstantEq(p.stytch_user_id, String(r.data.user_id));
+    });
+    return ok ? { userId: String(r.data.user_id), regId: String(r.data.webauthn_registration_id) } : null;
+}
+// A device added by a signed in person who has both views opens the partner area
+// too. Never from an invite link and code (a phone number can change hands), and
+// never from the affiliate side into a business.
+async function twoViewsMirror(env, personId, regId) {
+    try {
+        var rows = (await env.DB.prepare("SELECT DISTINCT a.id AS aff_id " + TWO_VIEWS_LINK + "WHERE p.id = ?").bind(personId).all()).results || [];
+        var nowIso = passkeyNow().toISOString();
+        for (var i = 0; i < rows.length; i++) {
+            await env.DB.prepare("INSERT OR IGNORE INTO affiliate_passkeys (id, person_id, webauthn_registration_id, created_at, label) VALUES (?, ?, ?, ?, ?)")
+                .bind(crypto.randomUUID(), rows[i].aff_id, regId, nowIso, null).run();
+        }
+    } catch (e) { if (!affiliateMissingTable(e)) { console.log("two views mirror failed"); } }
+}
+// A removed, lost or replaced device stops opening the partner area as well.
+// everywhere (lost, or the person removed it themself): also the other businesses
+// that list the same passkey. Turning a login off never comes here.
+async function twoViewsCloseDevices(env, personId, keyId, keepRegId, everywhere) {
+    var which = "SELECT webauthn_registration_id FROM login_passkeys WHERE person_id = ?" +
+        (keyId ? " AND id = ?" : "") + (keepRegId ? " AND webauthn_registration_id != ?" : "");
+    var args = [personId];
+    if (keyId) { args.push(keyId); }
+    if (keepRegId) { args.push(keepRegId); }
+    var nowIso = passkeyNow().toISOString();
+    if (everywhere) {
+        try {
+            await env.DB.prepare("DELETE FROM client_auth_tokens WHERE token_hash IN (SELECT token_hash FROM login_session_passkeys WHERE webauthn_registration_id IN (" + which + "))")
+                .bind(...args).run();
+        } catch (e0) { if (!affiliateMissingTable(e0)) { console.log("two views close failed"); } }
+        await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE revoked_at IS NULL AND webauthn_registration_id IN (" + which + ")")
+            .bind(nowIso, ...args).run();
+    }
+    try {
+        var hit = (await env.DB.prepare("SELECT DISTINCT person_id FROM affiliate_passkeys WHERE webauthn_registration_id IN (" + which + ")").bind(...args).all()).results || [];
+        if (!hit.length) { return; }
+        await env.DB.prepare("UPDATE affiliate_passkeys SET revoked_at = ? WHERE revoked_at IS NULL AND webauthn_registration_id IN (" + which + ")")
+            .bind(nowIso, ...args).run();
+        for (var i = 0; i < hit.length; i++) {
+            await env.DB.prepare("DELETE FROM affiliate_sessions WHERE person_id = ?").bind(hit[i].person_id).run();
+        }
+    } catch (e) { if (!affiliateMissingTable(e)) { console.log("two views close failed"); } }
+}
+// Which passkey made a session. Best effort: without it there is no switching.
+async function twoViewsRememberKey(env, token, regId) {
+    if (!regId) { return; }
+    try {
+        await env.DB.prepare("INSERT OR REPLACE INTO login_session_passkeys (token_hash, webauthn_registration_id, created_at) VALUES (?, ?, ?)")
+            .bind(await sha256Hex(token), String(regId), new Date().toISOString()).run();
+    } catch (e) { console.log("session passkey not recorded"); }
+}
+async function twoViewsSessionKey(env, tokenHash) {
+    var row = await env.DB.prepare("SELECT webauthn_registration_id AS reg FROM login_session_passkeys WHERE token_hash = ?").bind(tokenHash).first();
+    return row ? row.reg : null;
+}
+var TWO_VIEWS_LINK =
+    "FROM login_people p JOIN login_passkeys lk ON lk.person_id = p.id AND lk.revoked_at IS NULL " +
+    "JOIN affiliate_passkeys ak ON ak.webauthn_registration_id = lk.webauthn_registration_id AND ak.revoked_at IS NULL " +
+    "JOIN affiliate_people a ON a.id = ak.person_id AND a.status = 'active' AND a.stytch_user_id = p.stytch_user_id " +
+    "JOIN apex_partners ap ON ap.id = a.partner_id AND ap.plan = 'business_system' AND ap.referral_slug IS NOT NULL ";
+async function twoViewsOpenOnly(env, rows) {
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+        if (!(await clientAccessState(env, rows[i].client_id)).off) { out.push(rows[i]); }
+    }
+    return out;
+}
+// The businesses the affiliate of this session may switch to: the passkey that
+// made the session must be live on both sides.
+async function twoViewsBusinesses(env, affPersonId, regId) {
+    if (!regId) { return []; }
+    var rows = (await env.DB.prepare(
+        "SELECT DISTINCT p.id, p.username, p.client_id, p.role, c.name " + TWO_VIEWS_LINK +
+        "JOIN clients c ON c.id = p.client_id WHERE a.id = ? AND lk.webauthn_registration_id = ? AND p.status = 'active' AND p.username IS NOT NULL ORDER BY c.name"
+    ).bind(affPersonId, regId).all()).results || [];
+    return twoViewsOpenOnly(env, rows);
+}
+// What a business session may switch to. Only a session a passkey made, while
+// that passkey is live: never a password or a preview session.
+async function twoViewsFromBusiness(env, user) {
+    var none = { partner: null, businesses: [], regId: null };
+    if (!user || user.role !== "client" || !user.token_hash || !user.username) { return none; }
+    var regId = await twoViewsSessionKey(env, user.token_hash);
+    if (!regId) { return none; }
+    var me = await env.DB.prepare(
+        "SELECT p.id, p.stytch_user_id FROM login_people p JOIN login_passkeys lk ON lk.person_id = p.id AND lk.revoked_at IS NULL " +
+        "WHERE lk.webauthn_registration_id = ? AND p.client_id = ? AND p.username = ? AND p.status = 'active' LIMIT 1"
+    ).bind(regId, user.client_id, user.username).first();
+    if (!me || !me.stytch_user_id) { return none; }
+    var partner = null;
+    try {
+        partner = await env.DB.prepare("SELECT a.id, a.partner_id " + TWO_VIEWS_LINK + "WHERE p.id = ? AND lk.webauthn_registration_id = ? LIMIT 1")
+            .bind(me.id, regId).first();
+    } catch (e) { if (!affiliateMissingTable(e)) { throw e; } }
+    var others = (await env.DB.prepare(
+        "SELECT DISTINCT p.id, p.username, p.client_id, p.role, c.name FROM login_people p " +
+        "JOIN login_passkeys lk ON lk.person_id = p.id AND lk.revoked_at IS NULL JOIN clients c ON c.id = p.client_id " +
+        "WHERE lk.webauthn_registration_id = ? AND p.stytch_user_id = ? AND p.id != ? AND p.status = 'active' AND p.username IS NOT NULL ORDER BY c.name"
+    ).bind(regId, me.stytch_user_id, me.id).all()).results || [];
+    return { partner: partner, businesses: await twoViewsOpenOnly(env, others), regId: regId };
+}
+// GET /api/two-views and POST /api/two-views/switch { to } -- the view switcher.
+async function twoViewsRoute(request, env, path, method) {
+    if (!passkeyEnabled(env)) { return jsonErr("Not found", 404); }
+    var isSwitch = path === "/api/two-views/switch";
+    if (!(isSwitch ? method === "POST" : (path === "/api/two-views" && method === "GET"))) { return jsonErr("Not found", 404); }
+    if (new URL(request.url).searchParams.has("previewAs")) { return jsonErr("Preview is read-only", 403); }
+    if (publicReadRateLimited(request, "twoviews", "", 60, 0)) {
+        return jsonErr2("Muitas tentativas. Aguarde alguns minutos.", "Too many tries. Wait a few minutes.", 429, { code: "busy" });
+    }
+    var names = function(list) { return list.map(function(b) { return { id: b.id, name: b.name }; }); };
+    try {
+        var body = isSwitch ? await affiliateReadBody(request) : {};
+        if (isSwitch && (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).join() !== "to" ||
+            typeof body.to !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.to))) { return affiliateBadInput(); }
+        var list, regId, link = null;
+        if (/^Bearer\s+afp_/.test(String(request.headers.get("Authorization") || "").trim())) {
+            var s = await affSession(request, env);
+            if (!s) { return affUnauthorized(); }
+            regId = await twoViewsSessionKey(env, s.token_hash);
+            list = await twoViewsBusinesses(env, s.person_id, regId);
+        } else {
+            var user = await authenticate(request, env);
+            if (!user) { return jsonErr("Unauthorized", 401); }
+            if (user.role !== "client") { return jsonErr("Forbidden", 403); }
+            var from = await twoViewsFromBusiness(env, user);
+            regId = from.regId; list = from.businesses; link = from.partner;
+        }
+        if (!isSwitch) { return jsonOk({ partner: !!link, businesses: names(list) }); }
+        if (body.to === "partner" && link) {
+            var token = await affMintSession(env, link.id, link.partner_id, regId);
+            await loginActivityRecord(env, request, { person_id: link.id, role: "affiliate", kind: "view_switch_partner", detail: {} });
+            return jsonOk({ token: token });
+        }
+        var pick = list.filter(function(b) { return b.id === body.to; })[0];
+        if (!pick) { return affiliateNotFound(); }
+        var session = await passkeyMintSession(env, pick.username, pick.id, request, regId);
+        if (!session || session.accessOff) { return affiliateNotFound(); }
+        await loginActivityRecord(env, request, { client_id: pick.client_id, person_id: pick.id, username: pick.username, role: pick.role, kind: "view_switch_business", detail: {} });
+        return jsonOk(session);
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return isSwitch ? affiliateNotFound() : jsonOk({ partner: false, businesses: [] }); }
+        console.log("two views error: " + (e && e.message));
+        return jsonErr2("Algo deu errado. Tente novamente.", "Something went wrong. Try again.", 500);
+    }
+}
+
+// ===========================================================================
 // AFFILIATE (PARTNER) LOGIN AND PARTNER AREA, 2026-12-07.
 //
 // An affiliate is a Business System apex_partners row. Its person signs in the
@@ -40411,7 +40659,14 @@ async function affCreateInvite(env, personId) {
     ]);
     return { invite_url: AFF_INVITE_URL + token, expires_at: expires };
 }
-function affInviteMessage(lang, first, link) {
+function affInviteMessage(lang, first, link, hasPasskey) {
+    if (hasPasskey) {
+        return lang === "en"
+            ? "Hi " + first + "! Apex invited you to the partner area, where you see the people you brought and share your link. " +
+                "Open this link on the phone where you already sign in to Apex and confirm with the same passkey: " + link + "\n\nThe link is valid for 72 hours."
+            : "Olá " + first + "! A Apex convidou você para a área de parceiros, onde você vê as pessoas que indicou e compartilha o seu link. " +
+                "Abra este link no celular em que você já entra no Apex e confirme com a mesma passkey: " + link + "\n\nO link vale por 72 horas.";
+    }
     if (lang === "en") {
         return "Hi " + first + "! Apex invited you to the partner area, where you see the people you brought and share your link. " +
             "Open this link to create your passkey access: " + link + "\n\nThe link is valid for 72 hours.";
@@ -40436,14 +40691,6 @@ async function handlePostAffiliateAccess(request, env, partnerId) {
     if (!partner.referral_slug) { return jsonErr2("Este afiliado ainda não tem link.", "This affiliate has no link yet.", 409, { code: "no_link" }); }
     var name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 200) : String(partner.name || "").slice(0, 200);
     try {
-        // One phone number is one Stytch user. A number that already signs in to
-        // a business would put two passkeys of the same user on one device, so
-        // it is refused (open decision in the build report).
-        var biz = await env.DB.prepare("SELECT 1 AS x FROM login_people WHERE phone_e164 = ? LIMIT 1").bind(ph.e164).first();
-        if (biz) {
-            return jsonErr2("Este número já entra em um negócio no Apex. Use outro celular para a área de parceiro.",
-                "This number already signs in to a business in Apex. Use another mobile number for the partner area.", 409, { code: "phone_in_use" });
-        }
         var other = await env.DB.prepare("SELECT 1 AS x FROM affiliate_people WHERE phone_e164 = ? AND partner_id != ?").bind(ph.e164, partnerId).first();
         if (other) {
             return jsonErr2("Este número já é de outro afiliado.", "This number already belongs to another affiliate.", 409, { code: "phone_in_use" });
@@ -40470,8 +40717,9 @@ async function handlePostAffiliateAccess(request, env, partnerId) {
         }
         var inv = await affCreateInvite(env, person.id);
         var first = passkeyFirstName(name);
-        var msgPt = affInviteMessage("pt", first, inv.invite_url);
-        var msgEn = affInviteMessage("en", first, inv.invite_url);
+        var hasPasskey = await twoViewsHasBusinessPasskey(env, ph.e164);
+        var msgPt = affInviteMessage("pt", first, inv.invite_url, hasPasskey);
+        var msgEn = affInviteMessage("en", first, inv.invite_url, hasPasskey);
         var digits = ph.e164.replace(/\D/g, "");
         return jsonOk({
             invite_url: inv.invite_url, expires_at: inv.expires_at, masked_phone: passkeyMaskPhone(ph.e164),
@@ -40537,13 +40785,15 @@ async function handleGetAffInviteInfo(request, env) {
     return jsonOk({
         name: passkeyFirstName(row.display_name), masked_phone: passkeyMaskPhone(row.phone_e164),
         expires_at: row.expires_at, code_sent: !!row.stytch_method_id, resend_in: cooldown,
-        channel: passkeyChannelFor(row.phone_e164)
+        channel: passkeyChannelFor(row.phone_e164), use_passkey: await twoViewsHasBusinessPasskey(env, row.phone_e164)
     });
 }
 async function handlePostAffSendCode(request, env) {
     var body = await affiliateReadBody(request) || {};
+    if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
     var row = await affLoadInvite(env, body.t);
     if (!affInviteUsable(row)) { return passkeyFail("later"); }
+    if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     if (!passkeyCountryAllowed(env, row.phone_e164) || !passkeyPhoneSendable(env, row.phone_e164)) { return passkeyFail("later"); }
     var channel = passkeyChannelFor(row.phone_e164);
     var now = passkeyNow().getTime();
@@ -40589,8 +40839,10 @@ async function handlePostAffSendCode(request, env) {
 }
 async function handlePostAffVerifyCode(request, env) {
     var body = await affiliateReadBody(request) || {};
+    if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
     var row = await affLoadInvite(env, body.t);
     if (!affInviteUsable(row)) { return passkeyFail("link"); }
+    if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     var code = String(body.code || "").replace(/\s/g, "");
     if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
     var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
@@ -40611,20 +40863,24 @@ async function handlePostAffVerifyCode(request, env) {
     if (!opts || !opts.challenge) { return passkeyFail("unavailable"); }
     return jsonOk({ verified: true, options: opts, register_until: until });
 }
-async function affMintSession(env, personId, partnerId) {
+async function affMintSession(env, personId, partnerId, regId) {
     await env.DB.prepare("DELETE FROM affiliate_sessions WHERE expires_at <= ?").bind(passkeyNow().toISOString()).run();
     var token = AFF_TOKEN_PREFIX + passkeyNewToken();
     var nowMs = passkeyNow().getTime();
     await env.DB.prepare("INSERT INTO affiliate_sessions (token_hash, person_id, partner_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
         .bind(await sha256Hex(token), personId, partnerId, passkeyIso(nowMs + AFF_SESSION_DAYS * 24 * 3600 * 1000), passkeyIso(nowMs)).run();
+    await twoViewsRememberKey(env, token, regId);
     await env.DB.prepare("UPDATE affiliate_people SET last_login_at = ? WHERE id = ?").bind(passkeyIso(nowMs), personId).run();
     return token;
 }
 async function handlePostAffRegister(request, env) {
     var body = await affiliateReadBody(request) || {};
+    if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
     if (body.adult_confirmed !== true) { return passkeyFail("adult"); }
     var row = await affLoadInvite(env, body.t);
     if (!affInviteUsable(row)) { return passkeyFail("link"); }
+    if (body.existing === true) { return handlePostAffUseExisting(request, env, row, body); }
+    if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) { return passkeyFail("code"); }
     var cred = passkeyCredentialString(body.credential);
     if (!cred) { return passkeyFail("register"); }
@@ -40640,8 +40896,28 @@ async function handlePostAffRegister(request, env) {
         env.DB.prepare("UPDATE affiliate_invites SET used_at = ?, register_until = NULL WHERE id = ?").bind(nowIso, row.id),
         env.DB.prepare("UPDATE affiliate_people SET status = 'active', accepted_at = COALESCE(accepted_at, ?) WHERE id = ?").bind(nowIso, row.person_id)
     ]);
-    var token = await affMintSession(env, row.person_id, row.partner_id);
+    var token = await affMintSession(env, row.person_id, row.partner_id, r.data.webauthn_registration_id);
     await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_passkey_registered", detail: {} });
+    return jsonOk({ token: token });
+}
+// A person who already signs in to a business accepts with that same passkey:
+// the partner area is added to it. No code, no new passkey.
+async function handlePostAffUseExisting(request, env, row, body) {
+    if (await passkeySigninRateLimited(env, request)) { return passkeyFail("busy"); }
+    var proof = await twoViewsProve(env, "business", row.phone_e164, body.credential);
+    if (!proof || (row.stytch_user_id && !passkeyConstantEq(row.stytch_user_id, proof.userId))) { return twoViewsNoMatch(); }
+    var nowIso = passkeyNow().toISOString();
+    var ua = String(request.headers.get("User-Agent") || "").slice(0, 200);
+    await env.DB.batch([
+        env.DB.prepare("UPDATE affiliate_people SET stytch_user_id = ? WHERE id = ?").bind(proof.userId, row.person_id),
+        env.DB.prepare("INSERT INTO affiliate_passkeys (id, person_id, webauthn_registration_id, created_at, label) VALUES (?, ?, ?, ?, ?) " +
+            "ON CONFLICT(webauthn_registration_id) DO UPDATE SET revoked_at = NULL, person_id = excluded.person_id")
+            .bind(crypto.randomUUID(), row.person_id, proof.regId, nowIso, passkeyDeviceLabelOrDefault(ua, null)),
+        env.DB.prepare("UPDATE affiliate_invites SET used_at = ?, register_until = NULL WHERE id = ?").bind(nowIso, row.id),
+        env.DB.prepare("UPDATE affiliate_people SET status = 'active', accepted_at = COALESCE(accepted_at, ?) WHERE id = ?").bind(nowIso, row.person_id)
+    ]);
+    var token = await affMintSession(env, row.person_id, row.partner_id, proof.regId);
+    await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_passkey_linked", detail: {} });
     return jsonOk({ token: token });
 }
 async function handlePostAffSigninStart(request, env) {
@@ -40668,7 +40944,7 @@ async function handlePostAffSigninFinish(request, env) {
     if (!row || row.status !== "active" || row.plan !== "business_system" || !passkeyConstantEq(row.stytch_user_id, String(r.data.user_id))) {
         return passkeyFail("signin");
     }
-    var token = await affMintSession(env, row.person_id, row.partner_id);
+    var token = await affMintSession(env, row.person_id, row.partner_id, r.data.webauthn_registration_id);
     await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_signin_passkey", detail: {} });
     return jsonOk({ token: token });
 }
@@ -73653,6 +73929,7 @@ async function handleFetchRoutes(request, env, ctx) {
         // Affiliate partner area (2026-12-07): its own sign in and its own
         // session, ahead of every client gate. Dark while the passkey login is off.
         if (path.indexOf("/api/affiliate-portal/") === 0) { return affiliatePortalRoute(request, env, path, method); }
+        if (path === "/api/two-views" || path.indexOf("/api/two-views/") === 0) { return twoViewsRoute(request, env, path, method); }
 
         var passkeyResponse = await passkeyRoute(request, env, path, method);
         if (passkeyResponse) { return passkeyResponse; }

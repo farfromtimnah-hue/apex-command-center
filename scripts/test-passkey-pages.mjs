@@ -285,7 +285,7 @@ const INFO = { name: "Pat", business_name: "Acme Pools", role_label: { pt: "Equi
   ok(/if \(isStaffSession\(\) && portalRoleTabList\(\)\.indexOf\(tab\) === -1/.test(PORTAL), "portal: a staff deep link to a hidden tab is redirected (switchTab safety net)");
   T.setRole("client");
   sellerFlag = true;
-  ok(JSON.stringify(tabs()) === JSON.stringify(["gmcrm", "gmjobs", "gmpricing", "gmestimates", "gmcontracts", "gmcalendar", "documents"].filter((k) => ownerTabs.indexOf(k) !== -1)), "portal seller: unchanged SELLER_TABS");
+  ok(JSON.stringify(tabs()) === JSON.stringify(["gmcrm", "gmjobs", "gmpricing", "gmestimates", "gmcontracts", "gmcalendar", "documents", "terms"].filter((k) => ownerTabs.indexOf(k) !== -1)), "portal seller: unchanged SELLER_TABS");
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

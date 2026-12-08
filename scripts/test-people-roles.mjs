@@ -157,7 +157,7 @@ const listBad = (rows, s) => rows.filter((r) => r[2] !== s).map((r) => r[0] + " 
   ok((await gate(seller, "GET", "/api/gm/people")) === 403 && (await gate(seller, "POST", "/api/gm/people")) === 403, "seller cannot reach people routes");
   // SELLER_TABS shape untouched in portal.html.
   const portal = (await import("node:fs")).readFileSync(new URL("../portal.html", import.meta.url), "utf8");
-  ok(portal.indexOf('var SELLER_TABS = ["gmcrm", "gmjobs", "gmpricing", "gmestimates", "gmcontracts", "gmcalendar", "documents"];') !== -1, "portal.html SELLER_TABS unchanged");
+  ok(portal.indexOf('var SELLER_TABS = ["gmcrm", "gmjobs", "gmpricing", "gmestimates", "gmcontracts", "gmcalendar", "documents", "terms"];') !== -1, "portal.html SELLER_TABS unchanged");
 }
 
 // ── People handlers: who may manage whom ───────────────────────────────────

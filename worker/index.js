@@ -18926,6 +18926,8 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/auth/client-link-google" && method === "POST") { return true; }
     if (path === "/api/auth/client-logout" && method === "POST") { return true; }
     if (path === "/api/portal/me" && method === "GET") { return true; }
+    // Terms download: the handler gives the agreement to the owner alone.
+    if (path === "/api/terms/link" && method === "GET") { return true; }
     // Run B phase 12: whether salespeople see costs (owner and partner; the
     // settings deny list keeps staff logins out).
     if (path === "/api/clients/" + clientId + "/seller-costs" && (method === "GET" || method === "PUT")) { return true; }
@@ -19314,6 +19316,8 @@ function clientRequestAllowed(path, method, clientId) {
 // ---------------------------------------------------------------------------
 
 function sellerRequestAllowed(path, method, clientId) {
+    // Terms download: a salesperson gets the published Terms and Privacy only (handleGetTermsLink).
+    if (path === "/api/terms/link" && method === "GET") { return true; }
     if (path === "/api/role" && method === "GET") { return true; }
     if (path === "/api/auth/client-change-password" && method === "POST") { return true; }
     if (path === "/api/auth/client-logout" && method === "POST") { return true; }
@@ -70692,6 +70696,220 @@ async function docPdfServe(env, doc, pageUrl, lang) {
     return docPdfResponse(result.bytes, fileName, { source: "live", pages: result.pages, ms: result.ms, sha256: await docPdfSha256(result.bytes) });
 }
 
+// ===========================================================================
+// Terms download (portal Apex > Terms). One PDF: the subscription agreement the
+// owner ticked (when one is stored), then the Terms of Use and the Privacy
+// Policy as they are published right now. Everyone who has the Apex section may
+// download it; ONLY the owner (or a staff preview of the owner) gets the
+// agreement and its price. The PDF is written here as plain text pages: no
+// headless browser. GET only, writes nothing, so a read-only preview has it too.
+// ===========================================================================
+// GET /api/terms/link?lang=pt|en -> { url } (a signed link, 10 minutes)
+async function handleGetTermsLink(request, env) {
+    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
+    var user = null;
+    try { user = await authenticate(request, env); } catch (e) { user = null; }
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (user.auth_method === "render") { return jsonErr("Forbidden", 403); }
+    var clientId = null, owner = false;
+    if (user.role === "client") {
+        var who = billingOwnerWho(user);
+        clientId = user.client_id || null;
+        owner = !!who;
+    } else {
+        clientId = previewClientId(user, request);
+        owner = !!clientId && !previewSellerName(user, request);
+    }
+    var url = new URL(request.url);
+    var claims = { c: owner ? clientId : null, l: url.searchParams.get("lang") === "pt" ? "pt" : "en", x: Date.now() + DOC_PDF_TOKEN_TTL_MS };
+    try {
+        var body = docPdfB64url(new TextEncoder().encode(JSON.stringify(claims)));
+        var token = "trms_" + body + "." + (await docPdfHmac(env, "terms:" + body));
+        return jsonOk({ url: url.origin + "/api/pdf/terms/" + token });
+    } catch (e2) {
+        console.error("[terms-pdf] link failed: " + (e2 && e2.message));
+        return jsonErr2("Não foi possível preparar o PDF.", "Could not prepare the PDF.", 500);
+    }
+}
+
+// The newest agreement that ended in a paid subscription. Never the IP or the device.
+async function termsAgreement(env, clientId) {
+    try {
+        var row = await env.DB.prepare(
+            "SELECT plan_key, livemode, terms_version, agreed_at, agreed_text, language FROM billing_signups " +
+            "WHERE client_id = ? AND state = 'done' AND agreed_at IS NOT NULL AND agreed_text IS NOT NULL ORDER BY agreed_at DESC LIMIT 1"
+        ).bind(clientId).first();
+        if (!row) { return null; }
+        row.plan = await env.DB.prepare("SELECT trade, interval FROM billing_plans WHERE plan_key = ? AND livemode = ?").bind(row.plan_key, row.livemode ? 1 : 0).first();
+        return row;
+    } catch (e) {
+        console.log("[terms-pdf] agreement not read: " + (e && e.message));
+        return null;
+    }
+}
+
+var TERMS_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", middot: "·", mdash: "—", ndash: "–",
+    lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", copy: "©", bull: "•", hellip: "…", sect: "§" };
+var TERMS_ACCENTS = { acute: "́", grave: "̀", circ: "̂", tilde: "̃", uml: "̈", cedil: "̧" };
+function termsDecode(s) {
+    return s.replace(/&(#x?[0-9a-fA-F]+|[A-Za-z]+);/g, function(all, e) {
+        if (e.charAt(0) === "#") { return String.fromCodePoint(e.charAt(1) === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)); }
+        if (TERMS_ENTITIES[e] !== undefined) { return TERMS_ENTITIES[e]; }
+        var m = /^([A-Za-z])(acute|grave|circ|tilde|uml|cedil)$/.exec(e);
+        return m ? (m[1] + TERMS_ACCENTS[m[2]]).normalize("NFC") : all;
+    });
+}
+// A published legal page as blocks: { k: "h1"|"h2"|"h3"|"p"|"li", t }.
+function termsHtmlBlocks(html) {
+    var body = String(html).replace(/<!--[\s\S]*?-->/g, "").replace(/<!DOCTYPE[^>]*>/gi, "").replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, "");
+    var out = [], kind = "p", text = "";
+    function push() {
+        var t = termsDecode(text).replace(/\s+/g, " ").trim();
+        if (t) { out.push({ k: kind, t: t }); }
+        text = ""; kind = "p";
+    }
+    body.split(/(<[^>]+>)/).forEach(function(part) {
+        var tag = /^<(\/?)([a-zA-Z0-9]+)/.exec(part);
+        if (!tag) { text += part; return; }
+        var name = tag[2].toLowerCase();
+        if (/^(h1|h2|h3|p|li)$/.test(name)) { push(); if (!tag[1]) { kind = name; } return; }
+        if (/^(ul|ol|div|section|br|table|tr|body|html)$/.test(name)) { push(); }
+    });
+    push();
+    return out;
+}
+
+// Helvetica advance widths for characters 32..126, per 1000 units.
+var TERMS_WIDTHS = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,
+    1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,
+    333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+var TERMS_CP1252 = { "‘": 145, "’": 146, "“": 147, "”": 148, "•": 149, "–": 150, "—": 151, "…": 133, "€": 128, "™": 153 };
+function termsTextWidth(s, size, bold) {
+    var w = 0;
+    for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i).normalize("NFD").charCodeAt(0);
+        w += (c >= 32 && c <= 126) ? TERMS_WIDTHS[c - 32] : 556;
+    }
+    return w * size / 1000 * (bold ? 1.08 : 1);
+}
+// A PDF string literal in WinAnsi. A character the font does not have becomes "?".
+function termsPdfString(s) {
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+        var ch = s.charAt(i), c = TERMS_CP1252[ch] || ch.charCodeAt(0);
+        if (c > 255) { c = 63; }
+        if (c === 40 || c === 41 || c === 92) { out += "\\" + String.fromCharCode(c); }
+        else if (c >= 32) { out += String.fromCharCode(c); }
+    }
+    return "(" + out + ")";
+}
+var TERMS_STYLES = { h1: { size: 18, bold: true, before: 10, indent: 0 }, h2: { size: 13, bold: true, before: 12, indent: 0 },
+    h3: { size: 11, bold: true, before: 8, indent: 0 }, p: { size: 10.5, bold: false, before: 6, indent: 0 }, li: { size: 10.5, bold: false, before: 3, indent: 16 } };
+// Letter pages, one inch margins, Helvetica. A block of kind "break" starts a new page.
+function termsPdfBytes(blocks, title) {
+    var W = 612, H = 792, M = 72, pages = [[]], y = H - M;
+    function newPage() { pages.push([]); y = H - M; }
+    blocks.forEach(function(b) {
+        if (b.k === "break") { if (pages[pages.length - 1].length) { newPage(); } return; }
+        var st = TERMS_STYLES[b.k] || TERMS_STYLES.p, width = W - 2 * M - st.indent, lines = [], line = "";
+        String(b.t).split(/\s+/).forEach(function(word) {
+            while (termsTextWidth(word, st.size, st.bold) > width) {
+                var n = word.length - 1;
+                while (n > 1 && termsTextWidth(word.slice(0, n), st.size, st.bold) > width) { n--; }
+                if (line) { lines.push(line); line = ""; }
+                lines.push(word.slice(0, n)); word = word.slice(n);
+            }
+            var next = line ? line + " " + word : word;
+            if (line && termsTextWidth(next, st.size, st.bold) > width) { lines.push(line); line = word; } else { line = next; }
+        });
+        if (line) { lines.push(line); }
+        var lead = st.size * 1.4;
+        if (pages[pages.length - 1].length) { y -= st.before; }
+        // A heading is never the last thing on a page.
+        if (b.k.charAt(0) === "h" && y - lead * (lines.length + 3) < M) { newPage(); }
+        lines.forEach(function(l, i) {
+            if (y - lead < M) { newPage(); }
+            y -= lead;
+            if (b.k === "li" && i === 0) { pages[pages.length - 1].push("BT /F1 " + st.size + " Tf " + (M + 4) + " " + y.toFixed(1) + " Td " + termsPdfString("•") + " Tj ET"); }
+            pages[pages.length - 1].push("BT /" + (st.bold ? "F2" : "F1") + " " + st.size + " Tf " + (M + st.indent) + " " + y.toFixed(1) + " Td " + termsPdfString(l) + " Tj ET");
+        });
+    });
+    var objs = [];
+    objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+    objs[5] = "<< /Title " + termsPdfString(title) + " >>";
+    var kids = [];
+    pages.forEach(function(ops, i) {
+        var foot = (i + 1) + " / " + pages.length;
+        var stream = ops.concat(["BT /F1 8 Tf " + (W / 2 - 10) + " 40 Td " + termsPdfString(foot) + " Tj ET"]).join("\n");
+        var pageNo = objs.length;
+        objs[pageNo] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + W + " " + H + "] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + (pageNo + 1) + " 0 R >>";
+        objs[pageNo + 1] = "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream";
+        kids.push(pageNo + " 0 R");
+    });
+    objs[2] = "<< /Type /Pages /Kids [" + kids.join(" ") + "] /Count " + kids.length + " >>";
+    var pdf = "%PDF-1.4\n%âãÏÓ\n", offsets = [];
+    for (var n = 1; n < objs.length; n++) { offsets[n] = pdf.length; pdf += n + " 0 obj\n" + objs[n] + "\nendobj\n"; }
+    var xref = pdf.length;
+    pdf += "xref\n0 " + objs.length + "\n0000000000 65535 f \n";
+    for (var k = 1; k < objs.length; k++) { pdf += String(offsets[k]).padStart(10, "0") + " 00000 n \n"; }
+    pdf += "trailer\n<< /Size " + objs.length + " /Root 1 0 R /Info 5 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+    var bytes = new Uint8Array(pdf.length);
+    for (var j = 0; j < pdf.length; j++) { bytes[j] = pdf.charCodeAt(j) & 255; }
+    return bytes;
+}
+
+// GET /api/pdf/terms/:token : the signed link is the credential.
+async function handleGetTermsPdf(token, env) {
+    var lang = "en";
+    try {
+        var m = /^trms_([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(token || "");
+        if (!m || !passkeyConstantEq(await docPdfHmac(env, "terms:" + m[1]), m[2])) { return docPdfMessagePage(lang, "expired", 403); }
+        var claims = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
+        lang = claims.l === "pt" ? "pt" : "en";
+        if (!(claims.x > Date.now())) { return docPdfMessagePage(lang, "expired", 403); }
+        var pt = lang === "pt";
+        var title = pt ? "Termos de Uso e Política de Privacidade" : "Terms of Use and Privacy Policy";
+        var blocks = [];
+        var a = claims.c ? await termsAgreement(env, claims.c) : null;
+        if (a) {
+            var al = a.language === "pt" ? "pt" : "en";
+            blocks.push({ k: "h1", t: pt ? "Assinatura" : "Subscription" });
+            blocks.push({ k: "p", t: await docPdfBusinessName(env, claims.c) });
+            if (a.plan) {
+                var trade = a.plan.trade === "cleaning" ? (pt ? "Limpeza" : "Cleaning") : (pt ? "Construção" : "Construction");
+                var every = a.plan.interval === "year" ? (pt ? "anual" : "yearly") : (pt ? "mensal" : "monthly");
+                blocks.push({ k: "p", t: (pt ? "Plano: " : "Plan: ") + "Apex, " + trade + ", " + every });
+            }
+            blocks.push({ k: "p", t: (pt ? "Aceito em: " : "Agreed on: ") + new Date(a.agreed_at).toLocaleDateString(pt ? "pt-BR" : "en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "America/New_York" }) +
+                (a.terms_version ? (pt ? ". Versão dos termos: " : ". Terms version: ") + a.terms_version : "") });
+            // Word for word what was ticked: renewal, price and how to cancel are inside it.
+            String(a.agreed_text).split(/\n+/).forEach(function(line) { if (line.trim()) { blocks.push({ k: "p", t: line.trim() }); } });
+            var s = await billingSettings(env);
+            var refund = al === "pt" ? s.refund_rule_pt : s.refund_rule_en;
+            if (refund) {
+                blocks.push({ k: "h2", t: al === "pt" ? "Reembolso" : "Refunds" });
+                blocks.push({ k: "p", t: String(refund) });
+            }
+        }
+        var files = ["terms.html", "privacy.html"];
+        for (var i = 0; i < files.length; i++) {
+            var res = await fetch(DEFAULT_ORIGIN + "/" + files[i], { cf: { cacheTtl: 0 } });
+            // Never a PDF with a document missing from it.
+            if (!res.ok) { return docPdfMessagePage(lang, "busy", 503); }
+            var doc = termsHtmlBlocks(await res.text());
+            if (!doc.length) { return docPdfMessagePage(lang, "busy", 503); }
+            if (blocks.length) { blocks.push({ k: "break" }); }
+            blocks = blocks.concat(doc);
+        }
+        return docPdfResponse(termsPdfBytes(blocks, title), "Apex - " + title + ".pdf", { source: "live" });
+    } catch (e) {
+        console.error("[terms-pdf] failed: " + (e && e.message));
+        return docPdfMessagePage(lang, "busy", 503);
+    }
+}
+
 // GET /api/public/pdf/:kind/:token  (homeowner link token = the credential)
 async function handleGetPublicDocPdf(kind, token, request, env) {
     var lang = new URL(request.url).searchParams.get("lang") === "pt" ? "pt" : "en";
@@ -73229,6 +73447,9 @@ async function handleFetchRoutes(request, env, ctx) {
         if (rndrPdf && method === "GET") { return handleGetRenderTokenPdf(rndrPdf[1], request, env); }
         var lwyrPdf = path.match(/^\/api\/pdf\/lawyer\/(lwyr_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/);
         if (lwyrPdf && method === "GET") { return handleGetLawyerPdf(lwyrPdf[1], env); }
+        var trmsPdf = path.match(/^\/api\/pdf\/terms\/(trms_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/);
+        if (trmsPdf && method === "GET") { return handleGetTermsPdf(trmsPdf[1], env); }
+        if (path === "/api/terms/link" && method === "GET") { return handleGetTermsLink(request, env); }
         var brandLogo = path.match(/^\/api\/brand-logo\/([a-z0-9-]+)$/);
         if (brandLogo && method === "GET") { return handleGetBrandLogo(brandLogo[1], env); }
 

@@ -36776,11 +36776,16 @@ async function handlePostPublicEstimateAccept(token, request, env) {
         if (est.mode === "tiered") {
             if (!optionId || !est.options.some(function(o) { return o.id === optionId; })) { return jsonErr("Please choose an option", 400); }
         } else { optionId = est.options[0] ? est.options[0].id : null; }
+        // Security pass 2026-12-07: nothing is stored unless the estimate can
+        // still be accepted. Before, the drawing was written first, so anyone
+        // holding the link could replace the signature of a signed estimate.
+        if (["sent", "viewed", "changes_requested"].indexOf(est.status) === -1) { return jsonErr("This estimate can no longer be accepted.", 409); }
         var sigKey = null;
         if (kind === "drawn") {
             var dataUrl = typeof body.signature_png === "string" ? body.signature_png : "";
             var m = dataUrl.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
             if (!m) { return jsonErr("Please draw your signature", 400); }
+            if (m[1].length > 560000) { return jsonErr("Signature image too large", 400); }
             var bin = atob(m[1]);
             if (bin.length > 400000) { return jsonErr("Signature image too large", 400); }
             var bytes = new Uint8Array(bin.length);

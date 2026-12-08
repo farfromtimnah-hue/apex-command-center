@@ -211,6 +211,38 @@
     .callout-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
     .callout-rows { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
     .callout-rows b { color: var(--gold); font-weight: 600; }
+    /* Apex Instagram feed: the partner screen's card, copied from partner.html. */
+    .ig-section { flex-shrink: 0; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+    .ig-section .content-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+    .ig-section .content-card-title { font-size: 14px; font-weight: 700; color: var(--text); }
+    .ig-section .content-card-body { padding: 18px 20px 20px; }
+    .ig-section .card-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .ig-section .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .ig-section .ap-btn {
+      flex: 1 1 0; min-width: 160px; min-height: 44px;
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface);
+      font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 700;
+      color: var(--text); cursor: pointer; text-decoration: none; padding: 0 14px; text-align: center;
+    }
+    .ig-section .ap-btn:hover { border-color: var(--gold); color: var(--brown); }
+    .ig-section .ap-btn.is-gold { background: var(--gold); border-color: var(--gold); color: #fff; }
+    .ig-section .ap-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .ig-section .form-status { font-size: 12px; color: var(--muted); min-height: 16px; margin-top: 8px; }
+    .ig-section .form-status.is-error { color: #b44040; }
+    .ig-section .form-status:empty { display: none; }
+    .ig-section .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+    .ig-section .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+    .ig-section .card img { width: 100%; display: block; background: #000; aspect-ratio: 4 / 5; object-fit: cover; }
+    .ig-section .card-body { padding: 14px 15px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .ig-section .card-meta { font-size: 12px; color: var(--muted); }
+    .ig-section .card-text { font-size: 13px; color: var(--text); line-height: 1.5; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
+    .ig-section .card .ap-actions { margin-top: auto; padding-top: 4px; flex-direction: column; }
+    .ig-section .card .ap-btn { min-width: 0; flex: 0 0 auto; }
+    .ig-section .card .form-status { margin-top: 0; }
+    @media (max-width: 600px) {
+      .ig-section .ap-btn { min-width: 100%; }
+    }
     @media (max-width: 720px) {
       .page-wrap { padding: 16px; }
       .tab-btn { padding: 10px 16px 9px; }
@@ -270,6 +302,10 @@
           <div id="promoList" role="tabpanel">
             <div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div>
           </div>
+          <section class="ig-section" id="igSection">
+            <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Novidades da Apex no Instagram</span><span class="show-en">New from Apex on Instagram</span></h2></div>
+            <div class="content-card-body" id="igBox"></div>
+          </section>
         </div>
       </main>
     </div>
@@ -649,8 +685,84 @@ function escHtml(str) {
         });
     }
 
+    // IG-FEED-START
+    // The same feed, cards and buttons as the partner screen (partner.html
+    // pLoadInstagram). Staff have no partner link, so the caption carries the
+    // public website and no partner line.
+    var igFeed = null;
+    function igEl(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) { n.className = cls; }
+      if (text !== undefined && text !== null) { n.textContent = text; }
+      return n;
+    }
+    function igDate(iso) {
+      if (!iso || String(iso).length < 10) { return ""; }
+      iso = String(iso);
+      return iso.slice(5, 7) + "/" + iso.slice(8, 10) + "/" + iso.slice(0, 4);
+    }
+    function igCaption(text) {
+      var link = "https://apex.resonateai.online/join/" + (isEn() ? "" : "pt/");
+      return (text ? text + "\n\n" : "") + link;
+    }
+    function igLink(cls, label, href) {
+      var a = igEl("a", cls, label);
+      a.href = href; a.target = "_blank"; a.rel = "noopener";
+      a.onclick = function () {
+        if (nativeApp() && window.apexOpenExternal) { window.apexOpenExternal(href); return false; }
+        return true;
+      };
+      return a;
+    }
+    function renderInstagram() {
+      var box = document.getElementById("igBox");
+      if (!box || !igFeed) { return; }
+      box.textContent = "";
+      if (!igFeed.ready || !igFeed.posts || !igFeed.posts.length) {
+        box.appendChild(igEl("p", "card-note", t("Ainda não disponível.", "Not available yet.")));
+        return;
+      }
+      if (igFeed.profile_url) {
+        var top = igEl("div", "ap-actions"); top.style.margin = "0 0 14px";
+        top.appendChild(igLink("ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"), igFeed.profile_url));
+        box.appendChild(top);
+      }
+      var cards = igEl("div", "cards");
+      igFeed.posts.forEach(function (p) {
+        var c = igEl("div", "card");
+        if (p.image) { var img = igEl("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
+        var body = igEl("div", "card-body");
+        if (p.date) { body.appendChild(igEl("div", "card-meta", igDate(p.date))); }
+        if (p.caption) { body.appendChild(igEl("div", "card-text", p.caption)); }
+        var acts = igEl("div", "ap-actions");
+        acts.appendChild(igLink("ap-btn is-gold", t("Repostar no Instagram", "Repost on Instagram"), p.permalink));
+        var cp = igEl("button", "ap-btn", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
+        var st = igEl("div", "form-status"); st.id = "igs-" + p.id;
+        st.setAttribute("role", "status");
+        cp.onclick = function () {
+          copyText(igCaption(p.caption), function (ok) {
+            st.className = "form-status" + (ok ? "" : " is-error");
+            st.textContent = ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar.", "It could not be copied.");
+          });
+        };
+        acts.appendChild(cp); body.appendChild(acts); body.appendChild(st);
+        c.appendChild(body); cards.appendChild(c);
+      });
+      box.appendChild(cards);
+    }
+    function loadInstagram() {
+      return apiFetch("/api/bs/instagram")
+        .then(function (res) {
+          if (!res.ok) { throw new Error("HTTP " + res.status); }
+          return res.json();
+        })
+        .then(function (data) { igFeed = data; renderInstagram(); })
+        .catch(function () { igFeed = { ready: false, posts: [] }; renderInstagram(); });
+    }
+    // IG-FEED-END
+
     function pageReady() {
-      document.addEventListener("apex:langchange", function () { stashDraft(); renderList(); });
+      document.addEventListener("apex:langchange", function () { stashDraft(); renderList(); renderInstagram(); });
       // Only one video plays at a time: starting one pauses the others.
       // play does not bubble, so listen in the capture phase.
       document.addEventListener("play", function (ev) {
@@ -658,6 +770,7 @@ function escHtml(str) {
         for (var i = 0; i < vids.length; i++) { if (vids[i] !== ev.target) { vids[i].pause(); } }
       }, true);
       loadPromo();
+      loadInstagram();
     }
 
     function setupPage(role) {

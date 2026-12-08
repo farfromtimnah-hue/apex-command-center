@@ -71825,6 +71825,15 @@ async function handleGetBsPromos(request, env) {
     }
 }
 
+// GET /api/bs/instagram -- the partner screen's Instagram feed for staff: the
+// same function and the same one hour cache.
+async function handleGetBsInstagram(request, env) {
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (!bsIsStaff(user)) { return jsonErr("Forbidden", 403); }
+    return handleGetAffInstagram(request, env);
+}
+
 // PUT /api/bs/promos/:slug/:lang -- updates only the fields sent. There is no
 // route that deletes a promo or an entry or replaces a video: new promos are
 // added by migration.
@@ -71884,6 +71893,7 @@ function bsRoute(path, method, request, env) {
     m = path.match(/^\/api\/bs\/promo\/(pt|en)$/);
     if (m && method === "PUT") { return handlePutBsPromo(m[1], request, env); }
     if (path === "/api/bs/promos" && method === "GET") { return handleGetBsPromos(request, env); }
+    if (path === "/api/bs/instagram" && method === "GET") { return handleGetBsInstagram(request, env); }
     m = path.match(/^\/api\/bs\/promos\/([^\/]+)\/([^\/]+)$/);
     if (m && method === "PUT") { return handlePutBsPromoEntry(m[1], m[2], request, env); }
     m = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/plan$/);

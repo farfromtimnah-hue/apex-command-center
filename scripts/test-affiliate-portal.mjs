@@ -498,4 +498,11 @@ if (!ssl) {
   let parsed = true;
   blocks.forEach((b) => { try { new Function(b.replace(/^<script>|<\/script>$/g, "")); } catch (e) { parsed = false; } });
   check("page: its script parses", blocks.length > 0 && parsed);
+  // Runs the page's own line that builds a person's WhatsApp link.
+  const line = (page.match(/var waBtn = pContactButton\("gm-wa".*\);/) || [""])[0];
+  const href = (wa, en) => new Function("pContactButton", "ICON_WA", "wa", "pIsEn", "pMe", line + " return waBtn;")(
+    (c, i, l, h) => h, "", wa, () => en, { share_pt: "Conheça o Apex: https://x/pt", share_en: "Meet Apex: https://x/en" });
+  check("person: WhatsApp opens with the share message and link, in Portuguese", href("18135550100", false) === "https://wa.me/18135550100?text=" + encodeURIComponent("Conheça o Apex: https://x/pt"));
+  check("person: and in English", href("18135550100", true) === "https://wa.me/18135550100?text=" + encodeURIComponent("Meet Apex: https://x/en"));
+  check("person: no number, no link", href("", true) === "");
 }

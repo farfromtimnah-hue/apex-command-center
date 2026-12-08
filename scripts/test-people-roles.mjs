@@ -162,7 +162,7 @@ const listBad = (rows, s) => rows.filter((r) => r[2] !== s).map((r) => r[0] + " 
 
 // ── People handlers: who may manage whom ───────────────────────────────────
 const P_FNS = [
-  "passkeyPeopleActor", "passkeyMayManage", "passkeyPublicPerson", "passkeyInviterName", "passkeyInviteResponse",
+  "passkeyPeopleActor", "passkeyMayManage", "passkeyMayView", "passkeyPublicPerson", "passkeyInviterName", "passkeyInviteResponse",
   "passkeyForbidden", "handleGetGmPeople", "handlePostGmPeople", "passkeyLoadPersonFor", "handlePostGmPersonInvite",
   "handlePostGmPersonStatus", "handleGmOwnerInvite", "passkeyCreateInvite", "passkeyNewToken", "passkeyB64url",
   "passkeyNormalizePhone", "passkeyPhoneError", "passkeyMaskPhone", "passkeyFirstName", "passkeyAppReady",

@@ -597,6 +597,11 @@
    "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1)",
    "order": 80
   },
+  "login_session_passkeys": {
+   "action": "delete",
+   "where": "token_hash IN (SELECT token_hash FROM client_auth_tokens WHERE client_id = ?1)",
+   "order": 80
+  },
   "login_session_meta": {
    "action": "delete",
    "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1) OR token_hash IN (SELECT token_hash FROM client_auth_tokens WHERE client_id = ?1)",

@@ -144,6 +144,9 @@
           <button class="btn btn-gold" type="button" id="useBtn" onclick="inviteUsePasskey()">
             <span class="show-pt">Confirmar com minha passkey</span><span class="show-en">Confirm with my passkey</span>
           </button>
+          <button class="link-btn" type="button" onclick="inviteLostPasskey()">
+            <span class="show-pt">Não tenho mais essa passkey</span><span class="show-en">I no longer have that passkey</span>
+          </button>
           <button class="link-btn" type="button" onclick="inviteUnder18()">
             <span class="show-pt">Tenho menos de 18 anos</span><span class="show-en">I am under 18</span>
           </button>
@@ -303,7 +306,7 @@
       inviteStatus("Enviando…", "Sending…");
       var send = document.getElementById("sendBtn");
       if (send) { send.disabled = true; }
-      return invitePost("/api/passkey-invite/send-code", { t: inviteToken }).then(function(r) {
+      return invitePost("/api/passkey-invite/send-code", { t: inviteToken, lost_passkey: inviteLost }).then(function(r) {
         if (!r.ok) {
           if (send) { send.disabled = false; }
           inviteHandleError(r);
@@ -330,7 +333,7 @@
       var btn = document.getElementById("verifyBtn");
       if (btn) { btn.disabled = true; }
       inviteStatus("Confirmando…", "Confirming…");
-      return invitePost("/api/passkey-invite/verify-code", { t: inviteToken, code: code }).then(function(r) {
+      return invitePost("/api/passkey-invite/verify-code", { t: inviteToken, code: code, lost_passkey: inviteLost }).then(function(r) {
         if (btn) { btn.disabled = false; }
         if (!r.ok) { inviteHandleError(r); return; }
         inviteOptions = r.data.options;
@@ -341,6 +344,9 @@
         inviteStatus("Sem conexão. Tente novamente.", "No connection. Try again.", true);
       });
     }
+
+    var inviteLost = false;
+    function inviteLostPasskey() { inviteLost = true; inviteStatus("", ""); inviteStep("stepSend"); }
 
     // This number already has a passkey (a partner area): confirming with it
     // accepts the invite. No code and no new passkey.
@@ -437,7 +443,7 @@
       }
       return Promise.resolve(created).then(function(cred) {
         if (!cred) { throw new Error("no credential"); }
-        return invitePost("/api/passkey-invite/register", { t: inviteToken, adult_confirmed: true, credential: JSON.stringify(inviteCredentialJson(cred)) });
+        return invitePost("/api/passkey-invite/register", { t: inviteToken, adult_confirmed: true, lost_passkey: inviteLost, credential: JSON.stringify(inviteCredentialJson(cred)) });
       }).then(function(r) {
         if (!r.ok || !r.data.token) {
           if (btn) { btn.disabled = false; }

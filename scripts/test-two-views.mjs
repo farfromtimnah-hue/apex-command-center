@@ -8,14 +8,14 @@ import { newBilling, check } from "./fixtures/billing-world.mjs";
 
 const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
 console.error = function () {};
-const MIG = ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql", "migrations/affiliate_followups.sql", "migrations/2026-12-07_business_deletion.sql"];
+const MIG = ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql", "migrations/affiliate_followups.sql", "migrations/2026-12-07_business_deletion.sql", "migrations/two_views.sql"];
 const PHONE = "+14075550201", OTHER = "+14075550202";
 
 // The fake Stytch: one user per phone number; a passkey credential carries its
 // registration id and user id.
 const users = {};
-async function world() {
-  const w = await newBilling({ migrations: MIG, env: {} });
+async function world(noMigration) {
+  const w = await newBilling({ migrations: noMigration ? MIG.slice(0, -1) : MIG, env: {} });
   await w.staff();
   w.d.x("INSERT INTO apex_partners (id, name, referral_slug, plan) VALUES ('ap1', 'Dona Testa', 'abcdefghijklmn', 'business_system')");
   w.d.x("INSERT OR IGNORE INTO clients (id, name, status, plan) VALUES ('tv1', 'Negocio Teste', 'active', 'business_system')");
@@ -88,7 +88,7 @@ async function world() {
   check("switch: a person that is not theirs is refused", (await w.switch(toP.json.token, "lp-other")).status === 404);
   check("scope: the affiliate token opens no business route", (await w.req("GET", "/api/portal/me", undefined, w.as(toP.json.token))).status === 401);
   check("scope: the business token opens no partner route", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(owner))).status === 401);
-  w.d.x("DELETE FROM login_session_meta");
+  w.d.x("DELETE FROM login_session_passkeys");
   check("scope: a session no passkey made cannot switch", (await w.views(owner)).json.partner === false && (await w.switch(owner, "partner")).status === 404);
   owner = back.json.token;
 
@@ -115,11 +115,14 @@ async function world() {
   check("business login off: the partner side cannot switch into it", (await w.views(aff)).json.businesses.length === 0 && (await w.switch(aff, "lpA")).status === 404);
   w.d.x("UPDATE login_people SET status = 'active' WHERE id = 'lpA'");
 
-  // A replacement device: the new passkey opens both, the old one neither.
+  // A replacement device by link and code: only the business gets the new passkey.
   const t = decodeURIComponent(/t=(.*)$/.exec((await w.W.passkeyCreateInvite(w.env, "lpA", "replace")).invite_url)[1]);
   const rep = await w.bizRegister(t, "reg-new");
-  check("new device: both views move to the new passkey", rep.status === 200 && (await w.affSignin("reg-new", user)).status === 200 && (await w.bizSignin("reg-new", user)).status === 200, rep.text);
-  check("new device: the old passkey opens neither", (await w.affSignin("reg-biz", user)).status !== 200 && (await w.bizSignin("reg-biz", user)).status !== 200);
+  check("new device by code: the business moves to the new passkey", rep.status === 200 && (await w.bizSignin("reg-new", user)).status === 200, rep.text);
+  check("new device by code: the code alone does not open the partner area", (await w.affSignin("reg-new", user)).status !== 200 && (await w.views(rep.json.token)).json.partner === false);
+  check("new device by code: the old passkey opens neither", (await w.affSignin("reg-biz", user)).status !== 200 && (await w.bizSignin("reg-biz", user)).status !== 200);
+  const again = await w.affInvite(PHONE);
+  check("new device: a new partner invite links the new passkey", (await w.affUse(again.t, w.cred("reg-new", user))).status === 200 && (await w.views(rep.json.token)).json.partner === true);
 
   // Removing the business person never deletes the shared Stytch user.
   w.d.x("UPDATE login_people SET removed_at = '2026-12-07', phone_e164 = 'removed:lpA', stytch_user_id = NULL WHERE id = 'lpA'");
@@ -151,6 +154,114 @@ async function world() {
   check("client invite: the affiliate passkey opens the business", ok.status === 200 && ok.json.client_id === "tv1" && w.registered === 1, ok.text);
   check("client invite: it signs in to both", (await w.bizSignin("reg-aff", user)).status === 200 && (await w.affSignin("reg-aff", user)).status === 200);
   check("client invite: the switcher is there", (await w.views(ok.json.token)).json.partner === true);
+}
+
+// ---- one passkey, a second business; a device removed by the business ----
+{
+  const w = await world();
+  w.d.x("INSERT INTO clients (id, name, status, plan) VALUES ('tv2', 'Segundo Teste', 'active', 'business_system')");
+  w.bizPerson("lpA", PHONE);
+  const one = (await w.bizRegister(await w.bizInvite("lpA"), "reg-biz")).json.token;
+  const user = users[PHONE];
+  const inv = await w.affInvite(PHONE);
+  const aff = (await w.affUse(inv.t, w.cred("reg-biz", user))).json.token;
+  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status, created_by, created_at) VALUES ('lp2', 'tv2', 'client', 'Dona Testa', ?, 'invited', 't', '2026-01-01')", PHONE);
+  const t = await w.bizInvite("lp2");
+  const two = await w.req("POST", "/api/passkey-invite/register", { t: t, existing: true, adult_confirmed: true, credential: w.cred("reg-biz", user) }, { headers: { "CF-IPCountry": "US" } });
+  check("second business: the same passkey joins it", two.status === 200 && two.json.client_id === "tv2" && w.registered === 1, two.text);
+  const land = await w.bizSignin("reg-biz", user);
+  check("second business: sign in still lands in the first", land.json.client_id === "tv1", land.text);
+  const v = await w.views(land.json.token);
+  check("second business: the switcher lists it and the partner area", v.json.partner === true && v.json.businesses.length === 1 && v.json.businesses[0].id === "lp2", v.text);
+  check("second business: switching to it works", (await w.switch(land.json.token, "lp2")).json.client_id === "tv2");
+
+  // The business removes that device (the real route).
+  const key = w.d.q("SELECT id FROM login_passkeys WHERE person_id = 'lpA'")[0].id;
+  const rv = await w.req("POST", "/api/gm/people/lpA/passkeys/" + key + "/revoke?client_id=tv1", { client_id: "tv1" }, { who: "dev" });
+  check("device removed: the partner area closes with it", rv.status === 200 && (await w.affSignin("reg-biz", user)).status !== 200 && (await w.views(aff)).status === 401, rv.text);
+  check("device removed: the other business keeps its own listing", (await w.bizSignin("reg-biz", user)).json.client_id === "tv2");
+}
+
+// ---- switching needs the key that made the session ----
+{
+  const w = await world();
+  w.bizPerson("lpA", PHONE);
+  await w.bizRegister(await w.bizInvite("lpA"), "reg-biz");
+  const user = users[PHONE];
+  const inv = await w.affInvite(PHONE);
+  const aff = (await w.affUse(inv.t, w.cred("reg-biz", user))).json.token;
+  // A second shared key stays live; the one that made the sessions is revoked.
+  w.d.x("INSERT INTO login_passkeys (id, person_id, webauthn_registration_id, created_at) VALUES ('k2', 'lpA', 'reg-two', '2026-12-07')");
+  w.d.x("INSERT INTO affiliate_passkeys (id, person_id, webauthn_registration_id, created_at) SELECT 'a2', id, 'reg-two', '2026-12-07' FROM affiliate_people");
+  const other = (await w.affSignin("reg-two", user)).json.token;
+  w.d.x("UPDATE login_passkeys SET revoked_at = 'x' WHERE webauthn_registration_id = 'reg-biz'");
+  check("session key revoked: that session cannot reopen the business", (await w.views(aff)).json.businesses.length === 0 && (await w.switch(aff, "lpA")).status === 404);
+  check("session key live: another session still can", (await w.switch(other, "lpA")).status === 200);
+}
+
+// ---- the other side must be an active person; a gone passkey has a way out ----
+{
+  const w = await world();
+  w.bizPerson("lpA", PHONE);
+  await w.bizRegister(await w.bizInvite("lpA"), "reg-biz");
+  const user = users[PHONE];
+  w.d.x("UPDATE login_people SET status = 'disabled' WHERE id = 'lpA'");
+  const inv = await w.affInvite(PHONE);
+  check("turned off login: the affiliate invite uses the code steps", (await w.req("GET", "/api/affiliate-portal/invite-info?t=" + inv.t)).json.use_passkey === false);
+  check("turned off login: its passkey accepts nothing", (await w.affUse(inv.t, w.cred("reg-biz", user))).status === 401);
+  w.d.x("UPDATE login_people SET status = 'active' WHERE id = 'lpA'");
+  const t = inv.t;
+  const sc = await w.req("POST", "/api/affiliate-portal/send-code", { t: t, lost_passkey: true });
+  await w.req("POST", "/api/affiliate-portal/verify-code", { t: t, code: "123456", lost_passkey: true });
+  const rg = await w.req("POST", "/api/affiliate-portal/register", { t: t, adult_confirmed: true, lost_passkey: true, credential: w.cred("reg-fresh") });
+  check("lost passkey: the code steps open the partner area", sc.status === 200 && rg.status === 200, rg.text);
+  check("lost passkey: a code never opens the business of that number", (await w.bizSignin("reg-fresh", user)).status !== 200 && (await w.views(rg.json.token)).json.businesses.length === 0);
+}
+{
+  const w = await world();
+  const inv = await w.affInvite(PHONE);
+  await w.req("POST", "/api/affiliate-portal/send-code", { t: inv.t });
+  await w.req("POST", "/api/affiliate-portal/verify-code", { t: inv.t, code: "123456" });
+  await w.req("POST", "/api/affiliate-portal/register", { t: inv.t, adult_confirmed: true, credential: w.cred("reg-old") });
+  const user = users[PHONE];
+  w.bizPerson("lpB", PHONE);
+  const t = await w.bizInvite("lpB");
+  const sc = await w.req("POST", "/api/passkey-invite/send-code", { t: t, lost_passkey: true });
+  await w.req("POST", "/api/passkey-invite/verify-code", { t: t, code: "123456", lost_passkey: true });
+  const rg = await w.req("POST", "/api/passkey-invite/register", { t: t, adult_confirmed: true, lost_passkey: true, credential: w.cred("reg-newholder") });
+  check("lost passkey, client invite: the code steps open the business", sc.status === 200 && rg.status === 200, rg.text);
+  check("lost passkey, client invite: the older partner area stays closed to it", (await w.affSignin("reg-newholder", user)).status !== 200 && (await w.views(rg.json.token)).json.partner === false);
+}
+
+// ---- before the migration a refused join writes nothing ----
+{
+  const w = await world(true);
+  w.d.x("INSERT INTO clients (id, name, status, plan) VALUES ('tv2', 'Segundo Teste', 'active', 'business_system')");
+  w.bizPerson("lpA", PHONE);
+  await w.bizRegister(await w.bizInvite("lpA"), "reg-biz");
+  const user = users[PHONE];
+  await w.affUse((await w.affInvite(PHONE)).t, w.cred("reg-biz", user));
+  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status, created_by, created_at) VALUES ('lp2', 'tv2', 'client', 'Dona Testa', ?, 'invited', 't', '2026-01-01')", PHONE);
+  const r = await w.req("POST", "/api/passkey-invite/register", { t: await w.bizInvite("lp2"), existing: true, adult_confirmed: true, credential: w.cred("reg-biz", user) });
+  const p = w.d.q("SELECT status, stytch_user_id, username FROM login_people WHERE id = 'lp2'")[0];
+  check("refused join: nothing half written", r.status !== 200 && p.status === "invited" && !p.stytch_user_id && !p.username && w.d.q("SELECT 1 AS x FROM client_logins WHERE client_id = 'tv2'").length === 0, r.text);
+}
+
+// ---- the new route: 401, 403, 400, 429; strict flags ----
+{
+  const w = await world();
+  w.bizPerson("lpA", PHONE);
+  const tok = (await w.bizRegister(await w.bizInvite("lpA"), "reg-biz")).json.token;
+  const sw = (body, opt) => w.req("POST", "/api/two-views/switch", body, opt || w.as(tok));
+  check("route: not signed in is 401", (await w.req("GET", "/api/two-views")).status === 401 && (await w.req("POST", "/api/two-views/switch", { to: "partner" })).status === 401);
+  check("route: a made up affiliate token is 401", (await w.views("afp_" + "A".repeat(43))).status === 401);
+  check("route: a staff session is 403", (await w.req("GET", "/api/two-views", undefined, { who: "dev" })).status === 403);
+  const bad = [await sw({}), await sw({ to: 5 }), await sw({ to: "partner", role: "client" }), await sw({ to: "x".repeat(200) }), await sw(["partner"])];
+  check("route: bad input is 400", bad.every((r) => r.status === 400), bad.map((r) => r.status).join());
+  check("invite steps: a flag that is not a boolean is 400", (await w.req("POST", "/api/passkey-invite/send-code", { t: "x", lost_passkey: "yes" })).status === 400 && (await w.req("POST", "/api/affiliate-portal/register", { t: "x", existing: 1 })).status === 400);
+  let last = 200;
+  for (let i = 0; i < 70 && last !== 429; i++) { last = (await w.req("GET", "/api/two-views", undefined, { headers: { Authorization: "Bearer " + tok, "CF-Connecting-IP": "203.0.113.9" } })).status; }
+  check("route: too many requests is 429", last === 429, String(last));
 }
 
 // ---- another number is untouched ----

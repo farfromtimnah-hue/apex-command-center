@@ -60,7 +60,7 @@
     call("/api/two-views/switch", token, { to: to }).then(function (r) {
       if (!r.ok || !r.data.token) { failed(); return; }
       store(FLAG, "1");
-      if (here === "business") {
+      if (to === "partner") {
         store("apex_partner_token", r.data.token);
         // The partner area opens in the language the portal is showing.
         store("apex_partner_lang", document.body.classList.contains("lang-en") ? "en" : "pt");
@@ -93,12 +93,14 @@
       b.onclick = function () { if (current) { closeMenu(); return; } go(here, token, to, b, error); };
       menu.appendChild(b);
     }
+    var others = data.businesses || [];
     if (here === "business") {
       item("Meu negócio", "My business", true);
-      item("Área do parceiro", "Partner area", false, "partner");
+      others.forEach(function (biz) { item(biz.name, biz.name, false, biz.id); });
+      if (data.partner) { item("Área do parceiro", "Partner area", false, "partner"); }
     } else {
-      var many = data.businesses.length > 1;
-      data.businesses.forEach(function (biz) {
+      var many = others.length > 1;
+      others.forEach(function (biz) {
         item(many ? biz.name : "Meu negócio", many ? biz.name : "My business", false, biz.id);
       });
       item("Área do parceiro", "Partner area", true);
@@ -126,7 +128,7 @@
     if (!token) { return Promise.resolve(); }
     return call("/api/two-views", token).then(function (r) {
       if (mine !== asked || !r.ok) { return; }
-      var has = here === "business" ? r.data.partner === true : !!(r.data.businesses && r.data.businesses.length);
+      var has = r.data.partner === true || !!(r.data.businesses && r.data.businesses.length);
       var host = document.querySelector(".header-right");
       if (!has || !host) { return; }
       css();

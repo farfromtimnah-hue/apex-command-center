@@ -20,7 +20,7 @@
        the home uses the app pages (dark header, photo hero with glass tiles,
        white cards below). -->
   <script src="native-bridge.js?v=1796522131"></script>
-  <script src="view-switch.js?v=1796710000"></script>
+  <script src="view-switch.js?v=1796720000"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -326,6 +326,7 @@
         <p><span class="show-pt">Você já entra no Apex com uma passkey. Use a mesma: a área do parceiro é adicionada a ela.</span><span class="show-en">You already sign in to Apex with a passkey. Use the same one: the partner area is added to it.</span></p>
         <div class="adult-card"><p><span class="show-pt">Confirmo que tenho 18 anos ou mais.</span><span class="show-en">I confirm that I am 18 or older.</span> <a href="terms.html" target="_blank" rel="noopener"><span class="show-pt">Termos</span><span class="show-en">Terms</span></a></p></div>
         <button class="btn btn-gold ic ic-key" type="button" id="useBtn" onclick="pUsePasskey()"><span class="show-pt">Confirmar com minha passkey</span><span class="show-en">Confirm with my passkey</span></button>
+        <button class="link-btn" type="button" onclick="pLostPasskey()"><span class="show-pt">Não tenho mais essa passkey</span><span class="show-en">I no longer have that passkey</span></button>
         <button class="link-btn" type="button" onclick="pShow('viewUnder18')"><span class="show-pt">Tenho menos de 18 anos</span><span class="show-en">I am under 18</span></button>
       </div>
       <div class="status" id="inviteStatus" role="status" aria-live="polite"></div>
@@ -415,6 +416,7 @@
     var pInviteToken = "";
     var pOptions = null;
     var pAdult = false;
+    var pLost = false;
     var pMe = null;
     var pCooldownLeft = 0;
     var pCooldownTimer = null;
@@ -560,7 +562,7 @@
       var send = document.getElementById("sendBtn"), again = document.getElementById("resendBtn");
       if (send) { send.disabled = true; }
       if (again) { again.disabled = true; }
-      pCall("POST", "send-code", { t: pInviteToken }).then(function (r) {
+      pCall("POST", "send-code", { t: pInviteToken, lost_passkey: pLost }).then(function (r) {
         pSending = false;
         if (!r.ok) { pRenderResend(); pErr("inviteStatus", r); return; }
         pStep("stepCode"); pCooldown(r.data.resend_in || 60);
@@ -573,7 +575,7 @@
       if (code.length !== 6) { pStatus("inviteStatus", "Digite os 6 números do código.", "Enter the 6 digits of the code.", true); return; }
       var b = document.getElementById("verifyBtn"); b.disabled = true;
       pStatus("inviteStatus", "Confirmando…", "Confirming…");
-      pCall("POST", "verify-code", { t: pInviteToken, code: code }).then(function (r) {
+      pCall("POST", "verify-code", { t: pInviteToken, code: code, lost_passkey: pLost }).then(function (r) {
         b.disabled = false;
         if (!r.ok) { pErr("inviteStatus", r); return; }
         pOptions = r.data.options;
@@ -609,7 +611,7 @@
       try { created = navigator.credentials.create({ publicKey: pCreationOptions(pOptions) }); } catch (e) { created = Promise.reject(e); }
       Promise.resolve(created).then(function (cred) {
         if (!cred) { throw new Error("no credential"); }
-        return pCall("POST", "register", { t: pInviteToken, adult_confirmed: true, credential: JSON.stringify(pCredentialJson(cred)) });
+        return pCall("POST", "register", { t: pInviteToken, adult_confirmed: true, lost_passkey: pLost, credential: JSON.stringify(pCredentialJson(cred)) });
       }).then(function (r) {
         b.disabled = false;
         if (!r.ok || !r.data.token) { pErr("inviteStatus", r); return; }
@@ -624,6 +626,7 @@
       });
     }
 
+    function pLostPasskey() { pLost = true; pStatus("inviteStatus", "", ""); pStep("stepSend"); }
     // This number already has a passkey: confirming with it accepts the invite.
     function pUsePasskey() {
       var b = document.getElementById("useBtn");

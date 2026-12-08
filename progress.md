@@ -4622,3 +4622,6 @@ Phone index drops every non digit, promo code box, sandbox preview switch, conse
 
 ## 2026-12-07: two views on one passkey (branch two-views, NOT deployed)
 A number that already signs in to a business can be invited as an affiliate (and an affiliate can become a client) with the same passkey and Stytch user; header view switcher (view-switch.js) on portal.html and partner.html. No schema change. Worker block "TWO VIEWS, ONE PASSKEY"; test scripts/test-two-views.mjs. Not click tested on a real device.
+
+## 2026-12-07: two views, security fixes (NOT deployed)
+Apply migrations/two_views.sql ONCE before this Worker (new login_session_passkeys table; login_passkeys rebuilt so one passkey can sit on two businesses; compare row counts). Switching needs the key that made the session; business device removal closes the partner copy; link and code never carries access to the other role.

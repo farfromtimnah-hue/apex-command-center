@@ -22608,6 +22608,9 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "PUT", base: /^gm\/booking-settings$/ },
     { m: "PUT", base: /^gm\/wizard(\/(business|work|hours|how))?$/ },
     { m: "POST", base: /^gm\/wizard\/(website|other-work|contract-request|finish|lawyer-pdf)$/ },
+    // Security pass 2026-12-08: the owner's own assessments (leadership and 360 answers,
+    // which a submit freezes) are not the staff's to read or answer.
+    { m: "*", base: /^assessments(\/.*)?$/ },
     // Whether salespeople see costs and margins.
     { m: "*", base: /^seller-costs$/ },
     // Estimates > Settings: document settings and branding, contract settings.

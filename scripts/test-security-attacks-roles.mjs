@@ -28,6 +28,15 @@ attack("staff1 reads ABC account prices (drafts)", await w.as("GET", base + "/gm
 attack("staff1 reads the day's revenue (entry-suggestions)", await w.as("GET", base + "/entry-suggestions?date=2026-12-07", undefined, "staff1"), denied);
 attack("staff1 reads the daily log state (entry-state)", await w.as("GET", base + "/entry-state?date=2026-12-07", undefined, "staff1"), denied);
 
+// ---- the owner's own assessments (leadership and 360 answers) ----
+for (const who of ["staff1", "fin1"]) {
+  attack(who + " lists the owner's assessments", await w.as("GET", base + "/assessments", undefined, who), denied);
+  attack(who + " opens one of the owner's assessments", await w.as("GET", base + "/assessments/leadership_xray", undefined, who), denied);
+  attack(who + " submits answers on the owner's assessment (and freezes it)", await w.as("PUT", base + "/assessments/leadership_xray/answers", { answers: {}, draft: false }, who), denied);
+}
+const ownAs = await w.as("GET", base + "/assessments", undefined, "owner1");
+check("the owner is not refused their assessments", ownAs.status !== 403, ownAs.status + " " + ownAs.text.slice(0, 100));
+
 // The owner still gets through the gate (whatever the handler then says, it is not the role refusal).
 const own = await w.as("GET", base + "/entry-suggestions?date=2026-12-07", undefined, "owner1");
 check("the owner is not refused entry-suggestions", own.status !== 403, own.status + " " + own.text.slice(0, 120));

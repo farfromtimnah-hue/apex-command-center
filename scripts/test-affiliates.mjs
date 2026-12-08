@@ -100,6 +100,43 @@ async function world(opts) {
   check("months: the limit used is copied onto each row", w.rows().every((r) => r.rate_months === 2));
 }
 
+// ---- one time: one commission per business, over its whole life ----
+{
+  const w = await world(); w.partner("ap1", "flat", 700, 1);
+  await w.hook(paid("in_o1", 99900));   // a yearly payment is one payment
+  await w.hook(paid("in_o2", 9900));
+  w.d.x("UPDATE affiliate_events SET occurred_at = '2025-01-01T00:00:00.000Z'");
+  await w.hook(paid("in_o3", 9900));    // much later
+  const c = w.rows().map((r) => r.commission_cents);
+  check("once: only the first payment earns, however much later the others come", c.join(",") === "700,0,0", c.join(","));
+}
+{
+  const w = await world(); w.partner("ap1", "percent", 2000, 1);
+  await w.hook(paid("in_r1", 9900));
+  w.charges.ch_in_r1 = { id: "ch_in_r1", object: "charge", customer: "cus_1", invoice: "in_r1", currency: "usd", amount: 9900, amount_refunded: 9900 };
+  await w.hook(ev("charge.refunded", w.charges.ch_in_r1));
+  await w.hook(paid("in_r2", 9900)); await w.hook(paid("in_r3", 9900));
+  const c = w.rows().map((r) => r.kind + ":" + r.commission_cents);
+  check("once: a first payment given back in full does not use it up; the next one earns, once", c.join(",") === "paid:1980,refunded:-1980,paid:1980,paid:0", c.join(","));
+}
+{
+  const w = await world(); w.partner("ap1", "percent", 2000, 1);
+  await w.hook(paid("in_p1", 9900));
+  w.charges.ch_in_p1 = { id: "ch_in_p1", object: "charge", customer: "cus_1", invoice: "in_p1", currency: "usd", amount: 9900, amount_refunded: 4950 };
+  await w.hook(ev("charge.refunded", w.charges.ch_in_p1));
+  await w.hook(paid("in_p2", 9900));
+  const c = w.rows().map((r) => r.kind + ":" + r.commission_cents);
+  check("once: a part refund keeps it used", c.join(",") === "paid:1980,refunded:-990,paid:0", c.join(","));
+}
+{
+  const w = await world(); w.setting("affiliate_default_mode", "flat"); w.setting("affiliate_default_value", "700"); w.setting("affiliate_default_months", "1");
+  await w.hook(paid("in_v1", 9900)); await w.hook(paid("in_v2", 9900));
+  w.partner("ap1", "flat", 100, null);
+  await w.hook(paid("in_v3", 9900));
+  const c = w.rows().map((r) => r.commission_cents);
+  check("once: the default carries it, and an affiliate's own 'every payment' wins over it", c.join(",") === "700,0,100", c.join(","));
+}
+
 // ---- defaults versus the partner's own terms ----
 {
   const w = await world();

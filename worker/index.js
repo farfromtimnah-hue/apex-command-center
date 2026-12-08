@@ -39634,7 +39634,10 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         // The month limit is decided by the database in the same statement that writes the row.
         await env.DB.prepare(
             "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
-            "CASE WHEN ? IS NULL THEN NULL WHEN ? IS NULL THEN ? WHEN (SELECT COUNT(*) FROM affiliate_events WHERE client_id = ? AND kind = 'paid') < ? THEN ? ELSE 0 END, ?, ?, ?)"
+            "CASE WHEN ? IS NULL THEN NULL WHEN ? IS NULL THEN ? WHEN (SELECT COUNT(*) FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' " +
+            // A payment that was given back in full does not use up one of the N.
+            "AND NOT EXISTS (SELECT 1 FROM affiliate_events r WHERE r.stripe_invoice_id = p.stripe_invoice_id AND r.client_id = p.client_id " +
+            "AND r.kind = 'refunded' AND r.amount_cents >= p.amount_cents)) < ? THEN ? ELSE 0 END, ?, ?, ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, typeof obj.id === "string" ? obj.id.slice(0, 100) : null, chargeId, amount, cur,
             t ? t.mode : null, t ? t.value : null, months,
             base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id).run();

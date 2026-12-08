@@ -465,6 +465,11 @@
     .form-status { font-size: 12px; color: var(--muted); min-height: 16px; }
     .form-status.is-error { color: #b44040; }
 
+    /* Country code beside the number (portal.html "Add a person"). */
+    .phone-pick { display: flex; gap: 8px; }
+    .field-group .phone-pick select { width: auto; flex: 0 0 auto; min-height: 48px; -webkit-appearance: menulist; appearance: auto; }
+    .field-group .phone-pick input { flex: 1; min-width: 0; min-height: 48px; }
+
     /* Checkbox with its sentence (contract-view.html .consent) */
     .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; min-height: 44px; cursor: pointer; }
     .consent input { width: 22px; height: 22px; flex: 0 0 auto; margin-top: 0; accent-color: var(--gold); cursor: pointer; }
@@ -843,7 +848,7 @@ function escHtml(str) {
       sel.value = value || "Prospectando";
     }
     function copyText(text, msgEl) {
-      function done(ok) { if (msgEl) { msgEl.textContent = ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar.", "It could not be copied."); } }
+      function done(ok) { if (msgEl) { setStatus(msgEl, ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar.", "It could not be copied."), !ok); } }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
       } else { done(false); }
@@ -851,6 +856,19 @@ function escHtml(str) {
     function setStatus(node, text, isError) {
       node.textContent = text || "";
       node.className = "form-status" + (isError ? " is-error" : "");
+    }
+    /* A result line directly under the button it answers, scrolled into view,
+       so it is never out of sight at the bottom of the sheet. */
+    function statusLine(parent, text) {
+      var n = el("div", "form-status", text || "");
+      n.setAttribute("aria-live", "polite");
+      parent.appendChild(n);
+      if (text) { state.said = n; }
+      return n;
+    }
+    function showStatus(node, text, isError) {
+      setStatus(node, text, isError);
+      if (node.scrollIntoView) { node.scrollIntoView({ block: "nearest" }); }
     }
     function fieldGroup(parent, labelText, input) {
       var g = el("div", "field-group");
@@ -994,15 +1012,17 @@ function escHtml(str) {
       if (!a) { closeModal("modalAffiliate"); return false; }
       document.getElementById("affTitle").textContent = a.name || "";
       body.textContent = "";
+      state.said = null;
       body.appendChild(detailPanel(a));
+      // A message kept through the redraw is brought back into view.
+      if (state.said && state.said.scrollIntoView) { state.said.scrollIntoView({ block: "nearest" }); }
       return true;
     }
 
     function detailPanel(a) {
       var wrap = el("div", "modal-sections");
       wrap.style.display = "flex"; wrap.style.flexDirection = "column"; wrap.style.gap = "16px";
-      var msg = el("div", "form-status", state.msgs[a.id] || "");
-      msg.setAttribute("aria-live", "polite");
+      var kept = state.msgs[a.id] || {};
 
       // The link
       var sLink = section(wrap, t("Link do afiliado", "Affiliate link"));
@@ -1011,9 +1031,10 @@ function escHtml(str) {
         sLink.appendChild(el("div", "ap-link-box", link));
         var la = el("div", "ap-actions");
         var cb = el("button", "ap-btn", t("Copiar link", "Copy link")); cb.type = "button";
-        cb.onclick = function () { copyText(link, msg); };
+        cb.onclick = function () { copyText(link, linkMsg); };
         la.appendChild(cb);
         sLink.appendChild(la);
+        var linkMsg = statusLine(sLink);
       } else {
         sLink.appendChild(el("div", "ap-comm-note", t("O link aparece depois de abrir a lista de parceiros uma vez.", "The link appears after the partner list is opened once.")));
       }
@@ -1029,20 +1050,21 @@ function escHtml(str) {
       var save = el("button", "btn-primary", t("Salvar", "Save")); save.type = "button";
       save.onclick = function () {
         var name = iName.value.trim();
-        if (!name) { setStatus(msg, t("O nome é obrigatório.", "The name is required."), true); return; }
-        save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
+        if (!name) { showStatus(saveMsg, t("O nome é obrigatório.", "The name is required."), true); return; }
+        save.disabled = true; showStatus(saveMsg, t("Salvando…", "Saving…"));
         api("/api/apex-partners/" + encodeURIComponent(a.id), "PUT", {
           name: name, contato: iContact.value.trim() || null, tipo: iType.value.trim() || null,
           status: iStatus.value, proxima_acao: iNext.value.trim() || null
         }).then(function () {
-          state.msgs[a.id] = t("Salvo.", "Saved.");
+          state.msgs[a.id] = { save: t("Salvo.", "Saved.") };
           return load();
-        }).catch(function (e) { save.disabled = false; setStatus(msg, e.message, true); });
+        }).catch(function (e) { save.disabled = false; showStatus(saveMsg, e.message, true); });
       };
       sEdit.appendChild(save);
+      var saveMsg = statusLine(sEdit, kept.save);
 
       // Partner area access (partner login build)
-      if (typeof accessPanel === "function") { wrap.appendChild(accessPanel(a, msg)); }
+      if (typeof accessPanel === "function") { wrap.appendChild(accessPanel(a, kept.access)); }
 
       // Commission, in its own card
       var terms = commissionFor(a.id);
@@ -1065,13 +1087,14 @@ function escHtml(str) {
           yes.disabled = true;
           api("/api/apex-partners/" + encodeURIComponent(a.id), "DELETE").then(function () {
             closeAffiliate(); return load();
-          }).catch(function (e) { yes.disabled = false; setStatus(msg, e.message, true); });
+          }).catch(function (e) { yes.disabled = false; showStatus(delMsg, e.message, true); });
         };
         var no = el("button", "ap-btn", t("Cancelar", "Cancel")); no.type = "button";
         no.onclick = function () { state.confirmDelete = null; renderAffiliate(); };
         cra.appendChild(yes); cra.appendChild(no);
         cr.appendChild(cra);
         sDel.appendChild(cr);
+        var delMsg = statusLine(sDel);
       } else {
         var da = el("div", "ap-actions");
         var del = el("button", "ap-btn danger", t("Remover afiliado", "Remove affiliate")); del.type = "button";
@@ -1079,15 +1102,14 @@ function escHtml(str) {
         da.appendChild(del);
         sDel.appendChild(da);
       }
-      wrap.appendChild(msg);
-      state.msgs[a.id] = "";
+      state.msgs[a.id] = null;
       return wrap;
     }
 
     /* ── Partner area access (affiliate login) ─────────────────────────────
        Staff makes the invite; the server sends nothing. Staff sends the link
        on WhatsApp with the green button (or copies it). */
-    function accessPanel(a, msg) {
+    function accessPanel(a, keptText) {
       var box = el("div", "ap-section");
       box.appendChild(el("div", "ap-comm-title", t("Área do parceiro", "Partner area")));
       if (!state.data.access_ready) {
@@ -1101,16 +1123,37 @@ function escHtml(str) {
       } else {
         box.appendChild(el("div", "ap-comm-note", t("Ainda sem acesso. Digite o celular do afiliado e crie o convite.", "No access yet. Type the affiliate's mobile number and make the invite.")));
       }
+      // The shared phone rule (nav.js apexFormatPhoneByCountry), as in People and access.
+      var cc = el("select");
+      cc.setAttribute("aria-label", t("País", "Country"));
+      [["1", t("Estados Unidos (+1)", "United States (+1)")], ["55", t("Brasil (+55)", "Brazil (+55)")]].forEach(function (c) {
+        var o = el("option", "", c[1]); o.value = c[0]; cc.appendChild(o);
+      });
+      cc.value = "1";
       var phone = textInput(30, "", "tel");
-      fieldGroup(box, t("Celular (+1 ou +55)", "Mobile number (+1 or +55)"), phone);
+      phone.setAttribute("inputmode", "tel");
+      phone.placeholder = "(407) 555-0123";
+      phone.oninput = function () { window.apexFormatPhoneByCountry(phone, cc.value); };
+      cc.onchange = function () {
+        phone.placeholder = cc.value === "55" ? "(11) 98765-4321" : "(407) 555-0123";
+        if (phone.value) { window.apexFormatPhoneByCountry(phone, cc.value); }
+      };
+      var pg = fieldGroup(box, t("Celular", "Mobile number"), phone);
+      var pick = el("div", "phone-pick");
+      pick.appendChild(cc); pick.appendChild(phone); pg.appendChild(pick);
       var out = el("div", "ap-section"); out.hidden = true; out.style.borderTop = "none"; out.style.paddingTop = "0";
       var row = el("div", "ap-actions");
       var go = el("button", "ap-btn", info ? t("Criar novo convite", "Make a new invite") : t("Criar convite", "Make the invite")); go.type = "button";
       go.onclick = function () {
-        if (!phone.value.trim()) { setStatus(msg, t("Digite o celular.", "Type the mobile number."), true); return; }
-        go.disabled = true; setStatus(msg, t("Criando…", "Making…"));
-        api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access", "POST", { phone: phone.value.trim() }).then(function (d) {
-          go.disabled = false; setStatus(msg, t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours."));
+        var digits = String(window.apexFormatPhoneByCountry(phone, cc.value) || "");
+        out.hidden = true;
+        if (!digits) { showStatus(msg, t("Digite o celular.", "Type the mobile number."), true); return; }
+        if (digits.length !== (cc.value === "55" ? 11 : 10)) {
+          showStatus(msg, t("O número está incompleto. Digite o código de área e o número.", "The number is not complete. Type the area code and the number."), true); return;
+        }
+        go.disabled = true; showStatus(msg, t("Criando…", "Making…"));
+        api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access", "POST", { phone: "+" + cc.value + digits }).then(function (d) {
+          go.disabled = false; showStatus(msg, t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours."));
           out.textContent = ""; out.hidden = false;
           out.appendChild(el("div", "ap-link-box", d.invite_url));
           var r2 = el("div", "ap-actions");
@@ -1118,8 +1161,9 @@ function escHtml(str) {
           var cp = el("button", "ap-btn", t("Copiar convite", "Copy invite")); cp.type = "button";
           cp.onclick = function () { copyText(isEn() ? d.message_en : d.message_pt, msg); };
           r2.appendChild(wa); r2.appendChild(cp); out.appendChild(r2);
+          if (out.scrollIntoView) { out.scrollIntoView({ block: "nearest" }); }
           api("/api/affiliates/dashboard").then(function (dd) { state.data = dd; renderTiles(); renderList(); });
-        }).catch(function (e) { go.disabled = false; setStatus(msg, e.message, true); });
+        }).catch(function (e) { go.disabled = false; showStatus(msg, e.message, true); });
       };
       row.appendChild(go);
       if (info && info.status !== "disabled") {
@@ -1132,13 +1176,14 @@ function escHtml(str) {
           }
           off.disabled = true;
           api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access-off", "POST", {}).then(function () {
-            state.msgs[a.id] = t("Acesso desligado.", "Access turned off.");
+            state.msgs[a.id] = { access: t("Acesso desligado.", "Access turned off.") };
             return load();
-          }).catch(function (e) { off.disabled = false; setStatus(msg, e.message, true); });
+          }).catch(function (e) { off.disabled = false; showStatus(msg, e.message, true); });
         };
         row.appendChild(off);
       }
       box.appendChild(row);
+      var msg = statusLine(box, keptText);
       box.appendChild(out);
       return box;
     }
@@ -1171,7 +1216,7 @@ function escHtml(str) {
       if (mode === "flat" && v > 1000000) { return null; }
       return v;
     }
-    function commissionDraw(box, kind, data) {
+    function commissionDraw(box, kind, data, said) {
       function notSet() { return t("Não definido", "Not set"); }
       box.textContent = "";
       box.appendChild(el("div", "ap-comm-title", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
@@ -1180,44 +1225,52 @@ function escHtml(str) {
         if (data.enabled === false) { box.appendChild(el("div", "ap-comm-note", t("O registro está desligado. Nada é registrado ainda.", "Recording is off. Nothing is recorded yet."))); }
       }
       var sel = el("select");
-      [["", notSet()], ["percent", t("Porcentagem de cada pagamento", "Percent of each payment")], ["flat", t("Valor fixo por pagamento", "Fixed amount per payment")]].forEach(function (o) {
+      [["", notSet()], ["percent", t("Porcentagem", "Percent")], ["flat", t("Valor fixo", "Fixed amount")]].forEach(function (o) {
         var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op);
       });
       sel.value = data.mode || "";
       fieldGroup(box, t("Tipo de comissão", "Commission type"), sel);
+      // months: 1 = one time (preselected when nothing is set), empty = every payment, N.
+      var often = el("select");
+      [["once", t("Uma vez", "One time")], ["every", t("Em todo pagamento", "Every payment")], ["number", t("Um número de pagamentos", "A set number of payments")]].forEach(function (o) {
+        var op = el("option", "", o[1]); op.value = o[0]; often.appendChild(op);
+      });
+      often.value = !data.mode || data.months === 1 ? "once" : (typeof data.months === "number" ? "number" : "every");
+      var oftenGroup = fieldGroup(box, t("Com que frequência", "How often"), often);
       var pair = el("div", "field-row"); box.appendChild(pair);
       var amt = el("input"); amt.type = "text"; amt.setAttribute("inputmode", "decimal"); amt.autocomplete = "off";
       amt.value = amountText(data.mode, data.value);
       var amtGroup = fieldGroup(pair, "", amt);
       var amtHead = amtGroup.querySelector("label");
       var mon = el("input"); mon.type = "text"; mon.setAttribute("inputmode", "numeric"); mon.autocomplete = "off";
-      mon.placeholder = t("Todos", "All");
-      mon.value = typeof data.months === "number" ? String(data.months) : "";
-      var monGroup = fieldGroup(pair, t("Pagamentos (vazio = todos)", "Payments (empty = all)"), mon);
+      mon.value = often.value === "number" ? String(data.months) : "";
+      var monGroup = fieldGroup(pair, t("Número de pagamentos", "Number of payments"), mon);
       function sync() {
         var on = sel.value === "percent" || sel.value === "flat";
-        amtGroup.hidden = !on; monGroup.hidden = !on;
+        amtGroup.hidden = !on; oftenGroup.hidden = !on; monGroup.hidden = !on || often.value !== "number";
         amtHead.textContent = sel.value === "percent" ? t("Valor (%)", "Amount (%)") : t("Valor ($)", "Amount ($)");
       }
       sel.addEventListener("change", function () { amt.value = ""; sync(); });
+      often.addEventListener("change", sync);
       sync();
-      var msg = el("div", "form-status", "");
+      var msg = el("div", "form-status", said || "");
       msg.setAttribute("aria-live", "polite");
       var save = el("button", "btn-primary", t("Salvar comissão", "Save commission")); save.type = "button";
       save.onclick = function () {
         var body = { mode: null };
         if (sel.value === "percent" || sel.value === "flat") {
           var v = amountParse(sel.value, amt.value);
-          var mtxt = mon.value.trim(), m = null;
-          if (mtxt) { m = /^\d{1,3}$/.test(mtxt) ? Number(mtxt) : -1; }
-          if (v === null || (m !== null && (m < 1 || m > 120))) { setStatus(msg, t("Confira o valor.", "Check the amount."), true); return; }
+          var m = often.value === "once" ? 1 : null;
+          if (often.value === "number") { m = /^\d{1,3}$/.test(mon.value.trim()) ? Number(mon.value.trim()) : -1; }
+          if (v === null) { setStatus(msg, t("Confira o valor.", "Check the amount."), true); return; }
+          if (m !== null && (m < 1 || m > 120)) { setStatus(msg, t("Digite o número de pagamentos, de 1 a 120.", "Type the number of payments, from 1 to 120."), true); return; }
           body = { mode: sel.value, value: v, months: m };
         }
         var path = kind === "defaults" ? "/api/affiliates/defaults" : "/api/affiliates/partners/" + encodeURIComponent(data.id) + "/commission";
         save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
         api(path, "PUT", body).then(function () {
           save.disabled = false; setStatus(msg, t("Salvo.", "Saved."));
-          return loadCommission();
+          return commissionRefresh(box, kind, data);
         }).catch(function () { save.disabled = false; setStatus(msg, t("Não foi possível salvar.", "It could not be saved."), true); });
       };
       box.appendChild(save); box.appendChild(msg);
@@ -1232,6 +1285,17 @@ function escHtml(str) {
           box.appendChild(ln);
         });
       }
+    }
+    /* After a save only this card is drawn again, with "Saved." still under its
+       button; the rest of the sheet keeps what was typed in it. */
+    function commissionRefresh(box, kind, data) {
+      return api("/api/affiliates/partners?limit=1").then(function (d) {
+        state.comm = d;
+        var next = kind === "defaults" ? d.defaults : commissionFor(data.id);
+        if (!next) { return; }
+        if (kind === "defaults") { next = { mode: next.mode, value: next.value, months: next.months, enabled: d.enabled }; }
+        commissionDraw(box, kind, next, t("Salvo.", "Saved."));
+      }).catch(function (e) { console.error("commission refresh", e); });
     }
     function renderDefaults() {
       var box = document.getElementById("defaultsBox");

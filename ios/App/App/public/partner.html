@@ -281,6 +281,17 @@
       .grab { display: none; }
     }
 
+    /* One person: three groups that are not boxes until the screen is wide. */
+    .pop-col { display: contents; }
+    @media (min-width: 1000px) {
+      #personSheet { justify-content: center; align-items: center; }
+      #personSheet .sheet { max-width: 1100px; max-height: 100%; padding: 8px 20px 24px; }
+      #personBody { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; align-items: start; padding-top: 48px; }
+      #personSheet .pop-col { display: block; min-width: 0; }
+      #personSheet .ph { padding: 0 8px; }
+      #personSheet .pop-col > .sh:first-child { margin-top: 0; }
+    }
+
     /* Rounded pills with the app's own icons (gm.js gmIcon). The icon is drawn
        by CSS, so redrawing a label in the other language keeps it. */
     .btn { border-radius: 999px; }
@@ -1216,6 +1227,9 @@
       var draft = typed && typed.getAttribute("data-ref") === p.ref ? typed.value : "";
       box.textContent = "";
       var stage = pStage(p), extra = pExtra(p);
+      var colA = el("div", "pop-col"), colB = el("div", "pop-col"), colC = el("div", "pop-col");
+      box.appendChild(colA); box.appendChild(colB); box.appendChild(colC);
+      box = colA;
       var head = el("div", "ph");
       var mono = el("div", "mono", pInitials(p.name)); mono.setAttribute("aria-hidden", "true");
       var title = el("h2", "", p.name); title.id = "personTitle";
@@ -1251,6 +1265,7 @@
         };
         wrap.appendChild(mark); box.appendChild(wrap);
       }
+      box = colB;
       if (typeof extra.earned_cents === "number" || (pMe.money && pMe.money.ready && pMe.detail && !pMe.detail.rate)) {
         var rate = pMe.detail.rate;
         var pairs = [[t("Ganho até agora", "Earned so far"), pMoney(extra.earned_cents || 0)]];
@@ -1267,6 +1282,7 @@
       if (p.contacted_at) { details.push([t("Contatado", "Contacted"), fmtWhen(p.contacted_at)]); }
       if (stage === "left" && extra.left_on) { details.push([t("Saiu do Apex", "Left Apex"), fmtDate(extra.left_on)]); }
       pListBox(box, details);
+      box = colC;
       pSection(box, t("Notas", "Notes"));
       if (!pMe.follow_ready) { box.appendChild(el("p", "card-note", t("Ainda não disponível.", "Not available yet."))); return; }
       var notes = el("div", "box");

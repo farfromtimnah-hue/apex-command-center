@@ -150,6 +150,54 @@ for (const [cc, typed, digits] of [["1", "4075550201", "14075550201"], ["55", "1
   p.win.renderDefaults(); p.click("Save commission"); await p.settle();
   check("default commission: Saved. stays", after("Save commission") === "Saved.", String(after("Save commission")));
 }
+// ---- add affiliate: with a number the invite is made in the same pop up ----
+{
+  const ADD = SRC + cut(page, "/* ── Add ─", "/* ── Loading ─");
+  for (const [lang, cc, typed] of [["en", "1", ""], ["en", "1", "40155"], ["en", "1", "4075550301"], ["pt", "55", "11987650000"], ["en", "1", "4075550199"], ["pt", "1", "4075550199"]]) {
+    const en = lang === "en", calls = [];
+    const count = () => w.d.q("SELECT COUNT(*) AS n FROM apex_partners")[0].n;
+    const p = loadPage([ADD + "\nwindow.state = state; window.openAddAffiliate = openAddAffiliate; window.addAffiliate = addAffiliate;"], {
+      t: (pt, e) => (en ? e : pt), isEn: () => en, Array: Array,
+      api: async (path, method, body) => {
+        calls.push((method || "GET") + " " + path.replace(/partners\/[^/]+\//, "partners/ID/"));
+        const r = await w.req(method, path, body, { who: "dev" });
+        if (r.status !== 200 && r.status !== 201) { throw new Error(en ? r.json.error_en : r.json.error_pt); }
+        return r.json;
+      },
+      load: async () => {}, loadCommission: async () => {}, fillStatusSelect: (sel, v) => { sel.value = v; }
+    });
+    const make = (tag, id, parent) => { const n = p.doc.createElement(tag); n.id = id; (parent || p.doc.body).appendChild(n); return n; };
+    for (const id of ["nName", "nContact", "nType", "nStatus", "nPhone", "nComm", "nMsg", "nOut", "modalAddAffiliate"]) { make(/^n(Name|Contact|Type)$/.test(id) ? "input" : "div", id); }
+    const btn = make("button", "nSave"); make("span", "", btn); make("span", "", btn);
+    p.doc.querySelectorAll = () => [];
+    p.win.state.data = { access_ready: true }; p.win.state.comm = { commission_ready: false };
+    p.win.openAddAffiliate();
+    const pop = p.doc.getElementById("modalAddAffiliate"); pop.hidden = false;
+    const input = p.all().filter((n) => n.tagName === "INPUT" && n.type === "tel")[0], sel = p.all().filter((n) => n.tagName === "SELECT")[0];
+    sel.value = cc; sel.onchange(); input.value = typed;
+    p.doc.getElementById("nName").value = "Novo " + lang + typed;
+    const before = count(), msg = p.doc.getElementById("nMsg");
+    const press = async () => { p.win.addAffiliate(); for (let i = 0; i < 30; i++) { await p.settle(); } };
+    await press();
+    const tag = "add " + lang + " +" + cc + " " + (typed || "(no number)") + ": ";
+    const wa = p.buttons().filter((n) => n.tagName === "A")[0];
+    if (!typed) {
+      check(tag + "saves and opens the record as before, no invite asked", count() === before + 1 && !!p.win.state.open && pop.hidden && !calls.some((c) => /access/.test(c)), calls.join());
+    } else if (typed === "40155") {
+      check(tag + "says the number is not complete and saves nothing", count() === before && calls.length === 0 && /not complete/.test(msg.textContent), msg.textContent);
+    } else if (typed === "4075550199") {
+      check(tag + "number of another affiliate: saved, said plainly, pop up stays", count() === before + 1 && !pop.hidden && msg.textContent.indexOf(en ? "The affiliate is saved. The invite was not made. This number already belongs" : "O afiliado foi salvo. O convite não foi criado. Este número") === 0 && !wa, msg.textContent);
+      check(tag + "the button now only makes the invite", btn.children[en ? 1 : 0].textContent === (en ? "Make the invite" : "Criar convite") && !btn.disabled);
+      await press();
+      input.value = en ? "4075550302" : "4075550303";
+      await press();
+      check(tag + "retry never adds a second affiliate, then shows WhatsApp", count() === before + 1 && calls.filter((c) => c === "POST /api/apex-partners").length === 1 && p.buttons().some((n) => n.tagName === "A") && btn.hidden, calls.join());
+    } else {
+      check(tag + "saved and invited in one press", count() === before + 1 && !pop.hidden && !!wa && wa.href.indexOf("https://wa.me/" + cc + typed + "?text=") === 0 && btn.hidden, msg.textContent);
+      check(tag + "Copy invite and the 72 hours line are there", p.visibleButton(en ? "Copy invite" : "Copiar convite") && /72/.test(msg.textContent));
+    }
+  }
+}
 check("page: nothing in the affiliate sheet writes its answer to the bottom of the sheet", !/wrap\.appendChild\(msg\)/.test(page));
 for (const f of ["www/affiliates.html", "ios/App/App/public/affiliates.html"]) {
   check("copy in step: " + f, file(f) === file("affiliates.html"));

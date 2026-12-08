@@ -1163,7 +1163,8 @@ function escHtml(str) {
           var r2 = el("div", "ap-actions");
           var wa = el("a", "ap-btn btn-whatsapp-send", t("Enviar no WhatsApp", "Send on WhatsApp")); wa.href = d.whatsapp_url; wa.target = "_blank"; wa.rel = "noopener";
           var cp = el("button", "ap-btn", t("Copiar convite", "Copy invite")); cp.type = "button";
-          cp.onclick = function () { copyText(isEn() ? d.message_en : d.message_pt, msg); };
+          // The panel may have been redrawn since: write to the status line on screen now.
+          cp.onclick = function () { copyText(isEn() ? d.message_en : d.message_pt, (out.parentNode && out.parentNode.querySelector("[data-access-msg]")) || msg); };
           r2.appendChild(wa); r2.appendChild(cp); out.appendChild(r2);
           if (out.scrollIntoView) { out.scrollIntoView({ block: "nearest" }); }
           api("/api/affiliates/dashboard").then(function (dd) {
@@ -1196,6 +1197,7 @@ function escHtml(str) {
       }
       box.appendChild(row);
       var msg = statusLine(box, keptText);
+      msg.setAttribute("data-access-msg", "1");
       box.appendChild(out);
       return box;
     }

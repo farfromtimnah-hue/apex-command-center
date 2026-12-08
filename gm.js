@@ -1871,6 +1871,50 @@ function gmSellerPhotoUpload(input, name, after) {
   }).catch(function(e) { input.value = ""; gmToast(e.message); console.error("seller photo: " + e.message); });
 }
 
+// The salesperson's own digital business card: link, send, Apple Wallet.
+var gmSellerCard = null;
+function gmSellerCardOpen(name) {
+  gmSellerCard = { name: name, d: null };
+  gmSellerCardLoad("GET");
+}
+function gmSellerCardLoad(method) {
+  var s = gmSellerCard; if (!s) { return; }
+  var title = gmT("Cartão digital", "Digital card") + " · " + escHtml(s.name);
+  gmSheetOpen(title, '<p class="muted">' + gmT("Carregando…", "Loading…") + '</p>');
+  gmApi("seller-profiles/" + encodeURIComponent(s.name) + "/card", { method: method })
+    .then(function(d) { s.d = d; gmSheetOpen(title, gmSellerCardHtml(d)); })
+    .catch(function(e) { gmSheetOpen(title, '<p class="gm-warn">' + escHtml(e.message) + '</p>'); console.error("seller card: " + e.message); });
+}
+function gmSellerCardCreate() { gmSellerCardLoad("POST"); }
+function gmSellerCardHtml(d) {
+  if (!d.available) { return '<div class="gm-sheet-section"><p class="muted">' + gmT("Cartão digital: ainda não disponível.", "Digital card: not available yet.") + '</p></div>'; }
+  if (!d.card_link) {
+    return '<div class="gm-sheet-section"><p class="muted">' + gmT("Um cartão com o nome, a foto e o contato do vendedor, para enviar ou guardar na Apple Wallet.", "A card with the salesperson's name, photo and contact, to send or keep in Apple Wallet.") + '</p>' +
+      '<button type="button" class="gm-btn-primary" onclick="gmSellerCardCreate()">' + gmT("Criar cartão", "Create card") + '</button></div>';
+  }
+  var amp = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? "&" : "?";
+  // The official "Add to Apple Wallet" badge file from Apple goes where this
+  // button is (same plain button as the affiliate card until it is added).
+  var wallet = d.wallet_url
+    ? '<a class="gm-btn-primary" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box;" href="' + escHtml(d.wallet_url) + '" target="_blank" rel="noopener">' + gmT("Adicionar à Apple Wallet", "Add to Apple Wallet") + '</a>'
+    : '<button type="button" class="gm-btn-secondary" disabled>' + gmT("Apple Wallet: ainda não disponível", "Apple Wallet: not available yet") + '</button>';
+  return '<div class="gm-sheet-section">' + wallet +
+    '<div class="gm-contact-row" style="margin-top:12px;">' +
+      '<a class="gm-contact-btn gm-sms" href="sms:' + amp + 'body=' + encodeURIComponent(d.message) + '">' + gmIcon("sms") + gmT("Mensagem de texto", "Text message") + '</a>' +
+      '<a class="gm-contact-btn gm-wa" href="https://wa.me/?text=' + encodeURIComponent(d.message) + '" target="_blank" rel="noopener">' + gmIcon("wa") + 'WhatsApp</a>' +
+    '</div>' +
+    '<div class="gm-field-label" style="margin-top:12px;">' + gmT("Mensagem", "Message") + '</div>' +
+    '<p class="gm-derived-note" style="white-space:pre-wrap;word-break:break-word;">' + escHtml(d.message) + '</p>' +
+    '<button type="button" class="gm-btn-secondary" onclick="gmSellerCardCopy()">' + gmT("Copiar mensagem", "Copy message") + '</button>' +
+    '<a class="gm-btn-secondary" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box;" href="' + escHtml(d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a></div>';
+}
+function gmSellerCardCopy() {
+  var s = gmSellerCard; if (!s || !s.d) { return; }
+  var failed = function() { gmToast(gmT("Não foi possível copiar.", "It could not be copied.")); };
+  if (!navigator.clipboard || !navigator.clipboard.writeText) { failed(); return; }
+  navigator.clipboard.writeText(s.d.message).then(function() { gmToast(gmT("Copiado", "Copied")); }, failed);
+}
+
 // I2: the owner's editor for one salesperson's card details.
 var gmSellerProfiles = null;
 function gmSellerProfileOpen(name) {
@@ -1889,7 +1933,8 @@ function gmSellerProfileOpen(name) {
       '<label class="gm-field-label" for="gmSpTitle">' + gmT("Cargo (no cartão, em inglês)", "Title (on the card)") + '</label><input type="text" id="gmSpTitle" class="gm-input" value="' + escHtml(p.title || "") + '">' +
       '<p class="muted" style="font-size:13px;">' + gmT("Em branco, o cartão usa o telefone, o email e o logo da empresa.", "Left blank, the card uses the business phone, email and logo.") + '</p>' +
       '<p class="gm-warn" id="gmSpMsg" hidden></p>' +
-      '<button type="button" class="gm-btn-primary" onclick="gmSellerProfileSave(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ')">' + gmT("Salvar", "Save") + '</button></div>';
+      '<button type="button" class="gm-btn-primary" onclick="gmSellerProfileSave(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ')">' + gmT("Salvar", "Save") + '</button>' +
+      '<button type="button" class="gm-btn-secondary" onclick="gmSellerCardOpen(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ')">' + gmT("Cartão digital", "Digital card") + '</button></div>';
     var b = document.querySelector(".gm-sheet-body"); if (b) { b.innerHTML = body; }
     if (p.photo_url) {
       apiFetch(p.photo_url).then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.blob(); })

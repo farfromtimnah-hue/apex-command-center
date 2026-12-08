@@ -6073,7 +6073,10 @@
         menu.innerHTML = gear.map(function(t) {
           return '<button type="button" class="portal-gear-item" role="menuitem" onclick="portalGearGo(\'' + t.tab + '\')">' +
             window.apexNavSvg(t.icon) + portalLabelHtml(t) + '</button>';
-        }).join("") + (gear.length === 0
+        }).join("") + (isSeller()
+          ? '<button type="button" class="portal-gear-item" role="menuitem" onclick="portalMyCardGo();">' +
+            '<span class="show-pt">Meu cartão</span><span class="show-en">My card</span></button>'
+          : "") + (gear.length === 0
           ? '<button type="button" class="portal-gear-item" role="menuitem" onclick="portalMyDevicesGo();">' +
             '<span class="show-pt">Meus aparelhos</span><span class="show-en">My devices</span></button>'
           : "");
@@ -6164,6 +6167,12 @@
       var menu = document.getElementById("portalGearMenu");
       if (menu) { menu.hidden = true; }
       switchTab(tab);
+    }
+    // A salesperson's own digital business card (gm.js sheet).
+    function portalMyCardGo() {
+      var menu = document.getElementById("portalGearMenu");
+      if (menu) { menu.hidden = true; }
+      if (typeof gmSellerCardOpen === "function" && window.PORTAL_SELLER_NAME) { gmSellerCardOpen(window.PORTAL_SELLER_NAME); }
     }
     // "Meus aparelhos" / "My devices": closes the gear menu, opens the shared
     // gm.js sheet. Not a tab (switchTab), so no tab-system change is needed.
@@ -8707,7 +8716,7 @@
     init();
   </script>
   <script src="gm-measure.js?v=1794074434"></script>
-  <script src="gm.js?v=1796616141"></script>
+  <script src="gm.js?v=1796701057"></script>
   <script src="nav.js?v=1796699067"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

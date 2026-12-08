@@ -1,0 +1,82 @@
+// A salesperson's own digital business card, through the REAL Worker fetch on
+// the in-memory live schema: who may make it, what the public routes show, and
+// the signed Wallet pass (throwaway certificate; no real key is used or read).
+//
+//   node scripts/test-seller-card.mjs
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { newBilling, check } from "./fixtures/billing-world.mjs";
+
+const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
+console.error = function () {};
+
+const dir = mkdtempSync(join(tmpdir(), "apex-seller-card-test-"));
+const sh = (args) => execFileSync("openssl", args, { cwd: dir, stdio: "pipe" });
+sh(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=Test WWDR"]);
+sh(["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "pass.key", "-out", "pass.csr", "-subj", "/CN=Test Pass"]);
+sh(["x509", "-req", "-in", "pass.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "pass.pem", "-days", "2"]);
+const pem = (f) => readFileSync(join(dir, f), "utf8");
+
+async function world(migrated) {
+  const w = await newBilling({ migrations: migrated ? ["migrations/seller_card.sql"] : [] });
+  await w.staff();
+  w.d.x("INSERT INTO clients (id, name, status, language) VALUES ('c1', 'Marlow Roofing', 'active', 'pt')");
+  w.d.x("INSERT INTO gm_config (client_id, vendedores_json) VALUES ('c1', ?)", JSON.stringify(["João Silva", "Ana Costa"]));
+  w.d.x("INSERT INTO gm_seller_profiles (client_id, seller_name, phone, title) VALUES ('c1', 'João Silva', '8135550101', 'Estimator')");
+  return w;
+}
+const raw = (w, path) => w.W.default.fetch(new Request("https://apex-api.test" + path), w.env, { waitUntil() {} });
+const path = (n) => "/api/clients/c1/gm/seller-profiles/" + encodeURIComponent(n) + "/card";
+
+{
+  const w = await world(false);
+  const r = await w.req("POST", path("João Silva"), {}, await sessionFor(w, "João Silva"));
+  check("before the migration the card says not available yet", r.status === 200 && r.json.available === false, r.text);
+  check("before the migration the public route is 404", (await raw(w, "/api/public/seller-card/" + "a".repeat(48))).status === 404);
+}
+
+async function sessionFor(w, seller) {
+  const user = "u" + seller.replace(/[^A-Za-z]/g, ""), token = "capt_" + sha("tok-" + user).slice(0, 40);
+  w.d.x("INSERT INTO client_logins (username, client_id, password_hash, must_change_password, role, seller_name) VALUES (?, 'c1', 'x', 0, 'seller', ?)", user, seller);
+  w.d.x("INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at) VALUES (?, 'c1', ?, ?)", sha(token), user, new Date(Date.now() + 3600000).toISOString());
+  return { headers: { Authorization: "Bearer " + token } };
+}
+function sha(v) { return createHash("sha256").update(v).digest("hex"); }
+
+{
+  const w = await world(true);
+  const me = await sessionFor(w, "João Silva");
+  const none = await w.req("GET", path("João Silva"), undefined, me);
+  check("a seller sees no card until one is made", none.status === 200 && none.json.available === true && none.json.card_link === null, none.text);
+  const made = await w.req("POST", path("João Silva"), {}, me);
+  const token = (/\?s=([a-f0-9]{48})$/.exec((made.json && made.json.card_link) || "") || [])[1];
+  check("a seller makes their own card", !!token && made.json.wallet_url === null && made.json.message.indexOf("Oi, aqui é João da Marlow Roofing") === 0, made.text);
+  const again = await w.req("POST", path("João Silva"), {}, me);
+  check("making it again keeps the same link", again.json.card_link === made.json.card_link);
+  check("a seller cannot open another seller's card", (await w.req("POST", path("Ana Costa"), {}, me)).status === 403);
+  const pub = await w.req("GET", "/api/public/seller-card/" + token);
+  check("the public card has the seller and no referral link", pub.status === 200 && pub.json.card.display_name === "João Silva" && pub.json.card.title === "Estimator" && !/referral/.test(pub.text), pub.text);
+  const vcf = await (await raw(w, "/api/public/seller-card/" + token + ".vcf")).text();
+  check("the contact file holds the full name", vcf.indexOf("FN:João Silva (Marlow Roofing)") !== -1, vcf);
+  check("without the secrets there is no pass", (await raw(w, "/api/public/seller-card/" + token + ".pkpass")).status === 404);
+
+  Object.assign(w.env, { WALLET_PASS_CERT: pem("pass.pem"), WALLET_PASS_KEY: pem("pass.key"), WALLET_WWDR_CERT: pem("ca.pem") });
+  const ready = await w.req("GET", path("João Silva"), undefined, me);
+  check("with the secrets the wallet address is given", ready.json.wallet_url === "https://apex-api.test/api/public/seller-card/" + token + ".pkpass", ready.text);
+  const res = await raw(w, "/api/public/seller-card/" + token + ".pkpass");
+  check("the pass is served as a .pkpass", res.status === 200 && res.headers.get("Content-Type") === "application/vnd.apple.pkpass");
+  writeFileSync(join(dir, "card.pkpass"), new Uint8Array(await res.arrayBuffer()));
+  execFileSync("unzip", ["-o", "-q", "card.pkpass", "-d", "x"], { cwd: dir });
+  let verified = true;
+  try { sh(["cms", "-verify", "-inform", "DER", "-in", "x/signature", "-content", "x/manifest.json", "-binary", "-CAfile", "ca.pem", "-purpose", "any", "-out", "/dev/null"]); } catch (e) { verified = false; }
+  check("openssl verifies the signature", verified);
+  const pj = JSON.parse(readFileSync(join(dir, "x/pass.json"), "utf8"));
+  check("the pass shows the seller and the business, the QR opens the web card, no Apex name",
+    pj.generic.primaryFields[0].value === "João Silva" && pj.organizationName === "Marlow Roofing" && pj.logoText === "Marlow Roofing" &&
+    pj.barcodes[0].message === made.json.card_link && !/Apex/.test(JSON.stringify([pj.generic, pj.organizationName, pj.description, pj.logoText])), JSON.stringify(pj));
+  w.d.x("UPDATE gm_config SET vendedores_json = ? WHERE client_id = 'c1'", JSON.stringify(["Ana Costa"]));
+  check("a salesperson taken off the list has no card any more", (await raw(w, "/api/public/seller-card/" + token)).status === 404);
+}

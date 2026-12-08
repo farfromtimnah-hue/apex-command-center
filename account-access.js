@@ -376,6 +376,13 @@
         go.disabled = true;
         note.hidden = true;
         function fail() { note.hidden = false; go.disabled = false; }
+        // The owner's own move page, when the server gave its link.
+        var move = String(data.landing_url || "");
+        if (move.indexOf("https://") === 0 && move.indexOf("#m=") !== -1) {
+          if (o.onLeave) { o.onLeave(); }
+          window.location.href = move;
+          return;
+        }
         post("web-ticket", { language: lang }).then(function (res) {
           return res.json().then(function (j) {
             if (!res.ok || !j || typeof j.url !== "string" || j.url.indexOf("https://") !== 0) { fail(); return; }

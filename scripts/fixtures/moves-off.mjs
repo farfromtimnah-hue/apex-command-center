@@ -3,6 +3,7 @@
 export const movesOff = {
   CONSULTING_MOVES: { ready: false }, MOVED_IDS_SQL: "",
   orMoved: function () { return ""; },
+  movedSideAnd: function () { return ""; },
   movesProbe: async function () { return false; },
   clientHasMoved: async function () { return false; },
   movedPortalAnswer: async function () { return null; },

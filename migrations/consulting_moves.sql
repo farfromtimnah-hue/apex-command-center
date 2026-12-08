@@ -24,5 +24,13 @@ CREATE TABLE IF NOT EXISTS consulting_moves (
   moved_by            TEXT,
   last_error          TEXT
 );
+-- The owner's key to the move page. Only the hash is kept.
+CREATE TABLE IF NOT EXISTS consulting_move_tokens (
+  token_hash TEXT PRIMARY KEY,
+  client_id  TEXT NOT NULL,
+  login_key  TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 -- Which side an invoice is on. NULL follows the client's plan. Run once.
 ALTER TABLE invoices ADD COLUMN side TEXT;

@@ -256,7 +256,11 @@ for (const [label, env] of offCases) {
   const r = await w.send({ method: "GET" });
   ok(r.status === 405, "the method is checked before the credential (405, not 401)");
   const other = await w.send({ path: "/mcp/", body: PING, token: good });
-  ok(other.status === 404 && untouched(w), "run 1 adds no other path: /mcp/ is not the connector", other.status);
+  // Security review 2026-12-07 (main changed this rule): /mcp/ is an ordinary app path, and since main's
+  // consulting moves build every ordinary app request may run the app's one cached probe of sqlite_master.
+  // The connector itself still touches nothing: no counter object call, and no statement but that probe.
+  ok(other.status === 404 && w.ns.calls.length === 0 && w.d.statements.every((q) => /FROM sqlite_master WHERE type = 'table' AND name = 'consulting_moves'/.test(q.sql || q)),
+    "run 1 adds no other path: /mcp/ is not the connector (404, no counter object call, no statement but the app's own moves probe)", { status: other.status, statements: w.d.statements });
 }
 
 // ---- step 4: the body limit, 64 KB

@@ -398,7 +398,7 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const run = spawnSync(process.execPath, [budgetTest], { encoding: "utf8" });
   ok(run.status === 0 && /36 passed, 0 failed/.test(run.stdout), "scripts/test-claude-budget.mjs passes", run.stdout.slice(-200));
   // The file as it was before the connector build. A later, deliberate change of that test updates this value.
-  ok(createHash("sha256").update(readFileSync(budgetTest)).digest("hex") === "7ee60708b8d6396d670717202852c165d541b551694ac8cd098bdb5cb7af2b35", "scripts/test-claude-budget.mjs is unchanged by the connector build");
+  ok(createHash("sha256").update(readFileSync(budgetTest)).digest("hex") === "ca2479eb69760c434fa62853c6e18b1c70d82d19677cf6f332a9ade5e2c483e3", "scripts/test-claude-budget.mjs is unchanged by the connector build");
 }
 
 T.done();

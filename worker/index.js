@@ -3203,8 +3203,12 @@ function sellerCleanCostInput(value) {
 
 async function handleFetch(request, env, ctx) {
     if (ctx) { REQUEST_CTX.set(request, ctx); }
-    await movesProbe(env);
     var path = new URL(request.url).pathname;
+    // Apex connector for Claude: its own paths go to its own route before
+    // anything else runs, the probe below included. A request there with no
+    // credential, or a bad one, never touches the database.
+    if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env, ctx); }
+    await movesProbe(env);
     var method = request.method;
     var user = null;
     if (method !== "OPTIONS" && path.indexOf("/api/") === 0 &&

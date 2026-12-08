@@ -6,6 +6,7 @@
 // against a throwaway certificate made here; no real key is used or read.
 //
 //   node scripts/test-affiliate-portal.mjs
+import { inflateSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -266,13 +267,8 @@ if (!ssl) {
   const pid = "afp-x";
   check("wallet: no secrets means not available yet", (await w.req("POST", "/api/affiliate-portal/wallet-link", {}, w.as(a.token))).status === 409);
   Object.assign(w.env, env);
-  w.env.ASSETS.head = async (k) => (w.env.ASSETS.m.has(k) ? { size: 1 } : null);
-  check("wallet: secrets but no card picture yet is still not available", (await w.req("POST", "/api/affiliate-portal/wallet-link", {}, w.as(a.token))).status === 409);
-  const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
-  await w.env.ASSETS.put("wallet/icon.png", png);
-  await w.env.ASSETS.put("wallet/bg/ap1@3x.png", png);
   const me = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token));
-  check("wallet: with secrets and pictures the card is ready", me.json.wallet.ready === true);
+  check("wallet: with the secrets a new affiliate's card is ready, with no picture made or uploaded", me.json.wallet.ready === true && ![...w.env.ASSETS.m.keys()].some((k) => k.startsWith("wallet/")));
   const l = await w.req("POST", "/api/affiliate-portal/wallet-link", {}, w.as(a.token));
   check("wallet: a short signed link is given", l.status === 200 && /\/api\/affiliate-portal\/wallet-pass\?k=/.test(l.json.url), l.text);
   const k = decodeURIComponent(/k=(.*)$/.exec(l.json.url)[1]);
@@ -297,6 +293,29 @@ if (!ssl) {
   check("wallet: the card carries the approved identifiers, this affiliate's link in the QR and the name only",
     pj.passTypeIdentifier === "pass.online.resonateai.apex" && pj.teamIdentifier === "9W5WP66A7Z" && pj.barcodes[0].message === "https://apex.resonateai.online/apex-referral.html?p=abcdefghijklmn" &&
     pj.storeCard.secondaryFields[0].value === "Carla Contadora" && !/Affiliate/.test(JSON.stringify(pj.storeCard.secondaryFields)) && pj.posterGeneric && pj.labelColor === "rgb(10,10,12)", JSON.stringify(pj).slice(0, 300));
+  // The card face is a real PNG at the approved sizes, with the name on it.
+  const decode = (png) => {
+    const v = new DataView(png.buffer, png.byteOffset), idat = [];
+    let width = 0, height = 0, crcOk = true;
+    for (let o = 8; o < png.length;) {
+      const len = v.getUint32(o), type = String.fromCharCode(...png.subarray(o + 4, o + 8));
+      crcOk = crcOk && w.W.walletCrc32(png.subarray(o + 4, o + 8 + len)) === v.getUint32(o + 8 + len);
+      if (type === "IHDR") { width = v.getUint32(o + 8); height = v.getUint32(o + 12); }
+      if (type === "IDAT") { idat.push(png.subarray(o + 8, o + 8 + len)); }
+      o += 12 + len;
+    }
+    const raw = inflateSync(Buffer.concat(idat)), stride = width * 3 + 1, px = Buffer.alloc(width * height * 3);
+    for (let y = 0; y < height; y++) {
+      for (let i = 0; i < width * 3; i++) { px[y * width * 3 + i] = (raw[y * stride + 1 + i] + (i >= 3 ? px[y * width * 3 + i - 3] : 0)) & 255; }
+    }
+    return { width, height, px, ok: crcOk && raw.length === height * stride };
+  };
+  const sizes = [["background.png", 375, 580], ["background@2x.png", 750, 1160], ["background@3x.png", 1125, 1740]];
+  const faces = sizes.map((s) => decode(new Uint8Array(readFileSync(join(dir, "x", s[0])))));
+  check("wallet: the card face is a valid PNG at 1x, 2x and 3x", faces.every((f, i) => f.ok && f.width === sizes[i][1] && f.height === sizes[i][2]));
+  const other3x = decode((await w.W.walletCardFaces("João Conceição da Silva Albuquerque Neto"))[2][1]);
+  const rows = (f, y0, y1) => f.px.subarray(y0 * f.width * 3, y1 * f.width * 3);
+  check("wallet: only the name rows differ between two people", other3x.ok && rows(faces[2], 0, 471).equals(rows(other3x, 0, 471)) && rows(faces[2], 636, 1740).equals(rows(other3x, 636, 1740)) && !rows(faces[2], 471, 636).equals(rows(other3x, 471, 636)));
   const bad = await w.req("GET", "/api/affiliate-portal/wallet-pass?k=" + encodeURIComponent(k.replace(/.$/, k.slice(-1) === "0" ? "1" : "0")));
   check("wallet: a changed link is 404", bad.status === 404);
   const other = await w.req("GET", "/api/affiliate-portal/wallet-pass?k=" + encodeURIComponent(k.replace(/^[^.]+/, pid)));

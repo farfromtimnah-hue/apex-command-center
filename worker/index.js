@@ -1321,7 +1321,9 @@ async function authenticateClientToken(token, env, request) {
     var isNewRole = PASSKEY_NEW_LOGIN_ROLES.indexOf(row.login_role) !== -1;
     // A value this code does not know fails CLOSED ("unknown" is denied by
     // the gate). 'client' and 'seller' resolve exactly as before.
-    var known = isSeller || isNewRole || !row.login_role || row.login_role === "client" || row.login_role === "seller";
+    // Security pass 2026-12-07: a salesperson row with NO name is not known (it
+    // used to fall through to "client", the owner, and read Finance and every lead).
+    var known = isSeller || isNewRole || !row.login_role || row.login_role === "client";
     return {
         email: null, role: "client",
         display_name: isSeller ? row.seller_name : (isNewRole ? (row.seller_name || row.username) : (row.client_name || row.username)),

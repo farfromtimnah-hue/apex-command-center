@@ -115,9 +115,47 @@ try {
   await pc.loadInstagram();
   t("a failed load says not available yet", box.textContent, "Not available yet.");
 
-  const words = ["Novidades da Apex no Instagram", "New from Apex on Instagram", "Abrir o Instagram da Apex", "Open Apex on Instagram", "Repostar no Instagram", "Repost on Instagram", "Copiar meu link e legenda", "Copy my link and caption", "Ainda não disponível.", "Not available yet."];
+  answer = { ok: true, json: async () => ({ ready: true, profile_url: feed.profile_url, posts: [] }) };
+  await pc.loadInstagram();
+  t("ready with zero posts says no posts yet", box.textContent, "No posts yet.");
+  en = false; pc.renderInstagram();
+  t("the same in Portuguese", box.textContent, "Ainda não há publicações.");
+  answer = { ok: true, json: async () => ({ ready: false, posts: [] }) };
+  await pc.loadInstagram();
+  t("ready false still says not available yet", box.textContent, "Ainda não disponível.");
+
+  // the partner screen's own loader
+  const pbox = node("div");
+  let reply = null;
+  const partnerCtx = {
+    document: { getElementById: () => pbox },
+    el: (tag, cls, text) => { const n = node(tag); if (cls) { n.className = cls; } if (text != null) { n.textContent = text; } return n; },
+    t: (p, e) => e,
+    pCall: async () => reply
+  };
+  vm.createContext(partnerCtx);
+  vm.runInContext(slice(partner, "function pNotReady", "\n") + "\n" + slice(partner, "function pLoadInstagram", "function pLoadPromos"), partnerCtx);
+  for (const [label, r, want] of [
+    ["partner: zero posts", { ok: true, data: { ready: true, posts: [] } }, "No posts yet."],
+    ["partner: ready false", { ok: true, data: { ready: false, posts: [] } }, "Not available yet."],
+    ["partner: failed load", { ok: false, data: {} }, "Not available yet."]
+  ]) {
+    reply = r; partnerCtx.pLoadInstagram(); await new Promise((done) => setTimeout(done, 0));
+    t(label, pbox.textContent, want);
+  }
+
+  const words = ["Feed do Instagram", "Instagram feed", "Vídeos para postar", "Videos to post", "Abrir o Instagram da Apex", "Open Apex on Instagram", "Repostar no Instagram", "Repost on Instagram", "Copiar meu link e legenda", "Copy my link and caption", "Ainda não disponível.", "Not available yet.", "Ainda não há publicações.", "No posts yet."];
   t("every word is the partner screen's", words.filter((w) => !(partner.includes(w) && page.includes(w))), []);
-  t("the section is on the page and loaded", [page.includes('id="igSection"'), /loadPromo\(\);\s+loadInstagram\(\);/.test(page)], [true, true]);
+  for (const [name, src] of [["staff", page], ["partner", partner]]) {
+    t(name + ": feed tab first and open, videos tab hidden", [
+      src.indexOf('id="subtabFeed"') > 0 && src.indexOf('id="subtabFeed"') < src.indexOf('id="subtabVideos"'),
+      /class="inv-subtab active" id="subtabFeed"/.test(src),
+      /id="panelVideos"[^>]* hidden>/.test(src),
+      /id="panelFeed"[^>]* hidden/.test(src)
+    ], [true, true, true, false]);
+  }
+  t("the post language tabs are inside the videos tab", page.indexOf('id="tabPt"') > page.indexOf('id="panelVideos"'), true);
+  t("the feed is on the page and loaded", [page.includes('id="igBox"'), /loadPromo\(\);\s+loadInstagram\(\);/.test(page)], [true, true]);
   for (const f of ["www/bs-promo.html", "ios/App/App/public/bs-promo.html"]) {
     t(f + " matches", readFileSync(here(f), "utf8") === page, true);
   }

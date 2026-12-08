@@ -211,15 +211,20 @@
     .callout-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
     .callout-rows { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
     .callout-rows b { color: var(--gold); font-weight: 600; }
-    /* Apex Instagram feed: the partner screen's card, copied from partner.html. */
-    .ig-section { flex-shrink: 0; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-    .ig-section .content-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
-    .ig-section .content-card-title { margin: 0; font-size: 14px; font-weight: 700; color: var(--text); }
+    /* Sub tabs (clients.html .inv-subtab-bar, as on affiliates.html). */
+    .inv-subtab-bar { display: flex; gap: 0; border-bottom: 1px solid var(--border); padding: 0 6px; }
+    .inv-subtab { background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--muted); font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 600; letter-spacing: 0.4px; padding: 10px 14px 9px; cursor: pointer; transition: color 0.15s, border-color 0.15s; margin-bottom: -1px; white-space: nowrap; }
+    .inv-subtab:hover { color: var(--text); }
+    .inv-subtab.active { color: var(--gold); border-bottom-color: var(--gold); }
+    .promo-tabs-card { flex-shrink: 0; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+    .videos-panel { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 18px; }
+    .videos-panel[hidden] { display: none; }
+    /* Apex Instagram feed: the partner screen's cards, copied from partner.html. */
     .ig-section .content-card-body { padding: 18px 20px 20px; }
     .ig-section .card-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
     .ig-section .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
     .ig-section .ap-btn {
-      flex: 1 1 0; min-width: 160px; min-height: 44px;
+      box-sizing: border-box; flex: 1 1 0; min-width: 160px; min-height: 44px;
       display: flex; align-items: center; justify-content: center; gap: 7px;
       border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface);
       font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 700;
@@ -245,6 +250,7 @@
     }
     @media (max-width: 720px) {
       .page-wrap { padding: 16px; }
+      .videos-panel { padding: 14px 12px; }
       .tab-btn { padding: 10px 16px 9px; }
       .promo-card { grid-template-columns: minmax(0, 1fr); padding: 16px; }
       .video-box video { max-width: 100%; }
@@ -285,27 +291,34 @@
             <span class="show-pt">Materiais de divulga&ccedil;&atilde;o</span>
             <span class="show-en">Promo materials</span>
           </h1>
-          <div class="tab-strip" role="tablist">
-            <button type="button" class="tab-btn is-active" id="tabPt" role="tab" aria-selected="true" onclick="selectTab('pt')">Portugu&ecirc;s</button>
-            <button type="button" class="tab-btn" id="tabEn" role="tab" aria-selected="false" onclick="selectTab('en')">English</button>
-          </div>
-          <div class="callout" role="note">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>
-            <div>
-              <div class="callout-title"><span class="show-pt">Como publicar</span><span class="show-en">How to post</span></div>
-              <div class="callout-rows">
-                <div><b>Instagram</b> <span class="show-pt">Copie o texto, baixe o vídeo e publique.</span><span class="show-en">Copy the text, download the video, post it.</span></div>
-                <div><b>Facebook, LinkedIn, X</b> <span class="show-pt">Abrem com o texto. O vídeo você envia.</span><span class="show-en">They open with the text. You upload the video.</span></div>
+          <div class="promo-tabs-card">
+            <div class="inv-subtab-bar m-scroll-tabs" role="tablist">
+              <button type="button" class="inv-subtab active" id="subtabFeed" role="tab" aria-selected="true" aria-controls="panelFeed" onclick="selectSubtab('feed')"><span class="show-pt">Feed do Instagram</span><span class="show-en">Instagram feed</span></button>
+              <button type="button" class="inv-subtab" id="subtabVideos" role="tab" aria-selected="false" aria-controls="panelVideos" onclick="selectSubtab('videos')"><span class="show-pt">Vídeos para postar</span><span class="show-en">Videos to post</span></button>
+            </div>
+            <section class="ig-section" id="panelFeed" role="tabpanel" aria-labelledby="subtabFeed">
+              <div class="content-card-body" id="igBox"></div>
+            </section>
+            <div class="videos-panel" id="panelVideos" role="tabpanel" aria-labelledby="subtabVideos" hidden>
+            <div class="tab-strip" role="tablist">
+              <button type="button" class="tab-btn is-active" id="tabPt" role="tab" aria-selected="true" onclick="selectTab('pt')">Portugu&ecirc;s</button>
+              <button type="button" class="tab-btn" id="tabEn" role="tab" aria-selected="false" onclick="selectTab('en')">English</button>
+            </div>
+            <div class="callout" role="note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>
+              <div>
+                <div class="callout-title"><span class="show-pt">Como publicar</span><span class="show-en">How to post</span></div>
+                <div class="callout-rows">
+                  <div><b>Instagram</b> <span class="show-pt">Copie o texto, baixe o vídeo e publique.</span><span class="show-en">Copy the text, download the video, post it.</span></div>
+                  <div><b>Facebook, LinkedIn, X</b> <span class="show-pt">Abrem com o texto. O vídeo você envia.</span><span class="show-en">They open with the text. You upload the video.</span></div>
+                </div>
               </div>
             </div>
+            <div id="promoList" role="tabpanel">
+              <div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div>
+            </div>
+            </div>
           </div>
-          <div id="promoList" role="tabpanel">
-            <div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div>
-          </div>
-          <section class="ig-section" id="igSection">
-            <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Novidades da Apex no Instagram</span><span class="show-en">New from Apex on Instagram</span></h2></div>
-            <div class="content-card-body" id="igBox"></div>
-          </section>
         </div>
       </main>
     </div>
@@ -479,6 +492,20 @@ function escHtml(str) {
       var shares = box.querySelectorAll('[data-role="share-video"]');
       for (var k = 0; k < shares.length; k++) {
         if (nativeApp() || (navigator.share && navigator.canShare)) { shares[k].hidden = false; }
+      }
+    }
+
+    function selectSubtab(tab) {
+      [["feed", "subtabFeed", "panelFeed"], ["videos", "subtabVideos", "panelVideos"]].forEach(function (x) {
+        var b = document.getElementById(x[1]);
+        b.classList.toggle("active", x[0] === tab);
+        b.setAttribute("aria-selected", x[0] === tab ? "true" : "false");
+        document.getElementById(x[2]).hidden = x[0] !== tab;
+      });
+      // A video left playing on the hidden tab would still be heard.
+      if (tab !== "videos") {
+        var vids = document.querySelectorAll("#panelVideos video");
+        for (var i = 0; i < vids.length; i++) { vids[i].pause(); }
       }
     }
 
@@ -718,8 +745,12 @@ function escHtml(str) {
       var box = document.getElementById("igBox");
       if (!box || !igFeed) { return; }
       box.textContent = "";
-      if (!igFeed.ready || !igFeed.posts || !igFeed.posts.length) {
+      if (!igFeed.ready) {
         box.appendChild(igEl("p", "card-note", t("Ainda não disponível.", "Not available yet.")));
+        return;
+      }
+      if (!igFeed.posts || !igFeed.posts.length) {
+        box.appendChild(igEl("p", "card-note", t("Ainda não há publicações.", "No posts yet.")));
         return;
       }
       if (igFeed.profile_url) {

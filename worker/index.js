@@ -40396,6 +40396,15 @@ function affPersonState(c, offSet) {
     if (c.status === "active" && !c.archived && !offSet[c.id]) { return "active"; }
     return "not_active";
 }
+// created_at is stored in UTC; the day shown is the day on Apex's clock (Eastern).
+function affEasternDay(value) {
+    if (!value) { return null; }
+    var s = String(value).replace(" ", "T");
+    var d = new Date(/[Tt]/.test(s) && !/[Zz]|[+-]\d\d:?\d\d$/.test(s) ? s + "Z" : s);
+    // A bare date has no time to move.
+    if (s.length <= 10 || isNaN(d.getTime())) { return s.slice(0, 10); }
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
 async function affPeople(env, partnerId) {
     var rows = (await env.DB.prepare(
         "SELECT id, name, status, COALESCE(archived, 0) AS archived, created_at FROM clients " +
@@ -40417,7 +40426,7 @@ async function affPeople(env, partnerId) {
         if (st === "active") { tiles.active++; }
         if (st === "waitlist") { tiles.waitlist++; }
         // Name, state and the date only. Nothing else about the business leaves.
-        return { name: String(c.name || ""), state: st, since: c.created_at ? String(c.created_at).slice(0, 10) : null };
+        return { name: String(c.name || ""), state: st, since: affEasternDay(c.created_at) };
     });
     return { tiles: tiles, people: people };
 }

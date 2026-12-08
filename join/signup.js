@@ -148,6 +148,53 @@
     return country === '1' ? n === 10 : (n === 10 || n === 11);
   };
 
+  /* The number is shaped as it is typed, the same as apexFormatPhoneByCountry in the app's nav.js. */
+  function formatUsPhone(el) {
+    try {
+      if (!el) { return ""; }
+      var raw = String(el.value || "");
+      var hadPlus1 = /^\s*\+?1/.test(raw);
+      var digits = raw.replace(/\D/g, "");
+      if (digits.length === 11 && digits.charAt(0) === "1") { digits = digits.slice(1); }
+      else if (digits.length > 10 && hadPlus1) { digits = digits.slice(digits.length - 10); }
+      digits = digits.slice(0, 10);
+      var out = digits;
+      if (digits.length > 6) {
+        out = "(" + digits.slice(0, 3) + ") " + digits.slice(3, 6) + "-" + digits.slice(6);
+      } else if (digits.length > 3) {
+        out = "(" + digits.slice(0, 3) + ") " + digits.slice(3);
+      } else if (digits.length > 0) {
+        out = "(" + digits;
+      }
+      el.value = out;
+      return digits;
+    } catch (e) { return ""; }
+  }
+
+  function formatPhoneByCountry(el, countryCode) {
+    try {
+      if (!el) { return ""; }
+      if (String(countryCode) !== "55") { return formatUsPhone(el); }
+      var raw = String(el.value || "");
+      var plus = /^\s*\+/.test(raw);
+      var digits = raw.replace(/\D/g, "");
+      if (plus && (digits === "" || digits === "5")) { return ""; }
+      if ((plus || digits.length > 11) && digits.indexOf("55") === 0) { digits = digits.slice(2); }
+      digits = digits.slice(0, 11);
+      var out = digits;
+      if (digits.length > 6) {
+        var cut = digits.length === 11 ? 7 : 6;
+        out = "(" + digits.slice(0, 2) + ") " + digits.slice(2, cut) + "-" + digits.slice(cut);
+      } else if (digits.length > 2) {
+        out = "(" + digits.slice(0, 2) + ") " + digits.slice(2);
+      } else if (digits.length > 0) {
+        out = "(" + digits;
+      }
+      el.value = out;
+      return digits;
+    } catch (e) { console.error("phone format", e); return ""; }
+  }
+
   /* ---- what the visit carries: plan, partner, source ---- */
   var q = new URLSearchParams(window.location.search);
   var planKind = q.get('plan'); if (!PLANS[planKind]) { planKind = stored('apexPlan', /^[a-z]{3,20}$/); } if (!PLANS[planKind]) { planKind = null; }
@@ -188,6 +235,17 @@
   /* ---- step 1: details, and the code ---- */
   var country = $('f-country'); country.value = root.getAttribute('data-country') || '1';
   var recCountry = $('r-country'); recCountry.value = country.value;
+  var phoneShape = function (select, input) {
+    var apply = function () {
+      input.placeholder = select.value === '55' ? '(11) 98765-4321' : '(407) 555-0123';
+      if (input.value) { formatPhoneByCountry(input, select.value); }
+    };
+    select.addEventListener('change', apply);
+    input.addEventListener('input', function () { formatPhoneByCountry(input, select.value); });
+    apply();
+  };
+  phoneShape(country, $('f-phone'));
+  phoneShape(recCountry, $('r-phone'));
   var cool = 0, timer = null;
   var tick = function () {
     var b = $('su-resend');

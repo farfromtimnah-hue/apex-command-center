@@ -29341,6 +29341,8 @@ async function handleGmSellerCard(id, name, request, env) {
         var seller = sessionSellerName(user);
         if (seller && seller !== name) { return jsonErr("Forbidden", 403); }
         if (!(await gmSellerNameAllowed(env, id, name))) { return jsonErr2("Vendedor não encontrado.", "Salesperson not found.", 404); }
+        // No card is made or sent that would not open.
+        if (await gmSellerCardStopped(env, id, name)) { return jsonErr2("Cartão desativado para este vendedor.", "The card is turned off for this salesperson.", 409); }
         var row = null;
         try {
             row = await env.DB.prepare("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND seller_name = ?").bind(id, name).first();
@@ -29371,6 +29373,35 @@ async function handleGmSellerCard(id, name, request, env) {
     }
 }
 
+// A card stops when the business is off (the access switch: staff, billing or
+// ended) or archived, and when the salesperson is turned off: every sign in
+// they have is a disabled person or an old login in client_login_off. Someone
+// who never had a sign in keeps their card. A failed read is not "on": it throws,
+// except for a table that is not there yet.
+async function gmSellerCardStopped(env, clientId, sellerName) {
+    if (await clientAccessIsOff(env, clientId)) { return true; }
+    var client = await env.DB.prepare("SELECT archived FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client || Number(client.archived) === 1) { return true; }
+    var name = String(sellerName || "").trim();
+    var rows = async function(sql, binds) {
+        try {
+            var st = env.DB.prepare(sql);
+            return (await st.bind.apply(st, binds).all()).results || [];
+        } catch (e) {
+            if (!/no such table/i.test(String(e && e.message))) { throw e; }
+            return [];
+        }
+    };
+    var people = await rows("SELECT status FROM login_people p WHERE p.client_id = ? AND ((p.role = 'seller' AND TRIM(p.display_name) = ?) " +
+        "OR p.username IN (SELECT username FROM client_logins WHERE client_id = ? AND role = 'seller' AND TRIM(seller_name) = ?))", [clientId, name, clientId, name]);
+    var old = await rows("SELECT l.username FROM client_logins l WHERE l.client_id = ? AND l.role = 'seller' AND TRIM(l.seller_name) = ? " +
+        "AND NOT EXISTS (SELECT 1 FROM login_people p WHERE p.client_id = l.client_id AND p.username = l.username)", [clientId, name]);
+    var offNames = old.length ? (await rows("SELECT username FROM client_login_off WHERE client_id = ?", [clientId])).map(function(r) { return r.username; }) : [];
+    var signIns = people.map(function(p) { return p.status === "disabled"; })
+        .concat(old.map(function(l) { return offNames.indexOf(l.username) !== -1; }));
+    return signIns.length > 0 && signIns.every(Boolean);
+}
+
 // The token's salesperson, only while they are still on the business's list.
 async function gmSellerCardByToken(env, token) {
     var row = null;
@@ -29384,6 +29415,7 @@ async function gmSellerCardByToken(env, token) {
         return null;
     }
     if (!row || !(await gmSellerNameAllowed(env, row.client_id, row.seller_name))) { return null; }
+    if (await gmSellerCardStopped(env, row.client_id, row.seller_name)) { return null; }
     return row;
 }
 

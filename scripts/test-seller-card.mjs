@@ -21,7 +21,7 @@ sh(["x509", "-req", "-in", "pass.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CA
 const pem = (f) => readFileSync(join(dir, f), "utf8");
 
 async function world(migrated) {
-  const w = await newBilling({ migrations: migrated ? ["migrations/seller_card.sql"] : [] });
+  const w = await newBilling({ migrations: ["migrations/2026-12-05_client_login_off.sql"].concat(migrated ? ["migrations/seller_card.sql"] : []) });
   await w.staff();
   w.d.x("INSERT INTO clients (id, name, status, language) VALUES ('c1', 'Marlow Roofing', 'active', 'pt')");
   w.d.x("INSERT INTO gm_config (client_id, vendedores_json) VALUES ('c1', ?)", JSON.stringify(["João Silva", "Ana Costa"]));
@@ -79,4 +79,39 @@ function sha(v) { return createHash("sha256").update(v).digest("hex"); }
     pj.barcodes[0].message === made.json.card_link && !/Apex/.test(JSON.stringify([pj.generic, pj.organizationName, pj.description, pj.logoText])), JSON.stringify(pj));
   w.d.x("UPDATE gm_config SET vendedores_json = ? WHERE client_id = 'c1'", JSON.stringify(["Ana Costa"]));
   check("a salesperson taken off the list has no card any more", (await raw(w, "/api/public/seller-card/" + token)).status === 404);
+}
+
+// ---- turned off salesperson, turned off or archived business ----
+{
+  const w = await world(true);
+  Object.assign(w.env, { WALLET_PASS_CERT: pem("pass.pem"), WALLET_PASS_KEY: pem("pass.key"), WALLET_WWDR_CERT: pem("ca.pem") });
+  const me = await sessionFor(w, "João Silva");
+  const made = await w.req("POST", path("João Silva"), {}, me);
+  const token = /\?s=([a-f0-9]{48})$/.exec(made.json.card_link)[1];
+  const codes = async () => {
+    const out = [];
+    for (const s of ["", ".vcf", "/photo", ".pkpass"]) { out.push((await raw(w, "/api/public/seller-card/" + token + s)).status); }
+    return out.join(",");
+  };
+  await w.env.ASSETS.put("p.jpg", new Uint8Array([255, 216, 255]), { httpMetadata: { contentType: "image/jpeg" } });
+  w.d.x("UPDATE gm_seller_profiles SET photo_r2_key = 'p.jpg' WHERE seller_name = 'João Silva'");
+  const ON = "200,200,200,200", OFF = "404,404,404,404";
+  const is = async (label, want) => { const got = await codes(); check(label, got === want, got); };
+  await is("on: the card works", ON);
+  w.d.x("INSERT INTO client_login_off (username, client_id, off_at, off_by) VALUES ('uJooSilva', 'c1', '2026-12-07', 'o')");
+  w.d.x("INSERT INTO client_login_off (username, client_id, off_at, off_by) SELECT username, 'c1', '2026-12-07', 'o' FROM client_logins WHERE client_id = 'c1' AND username != 'uJooSilva'");
+  await is("old login turned off: page, contact, photo and pass are 404", OFF);
+  w.d.x("DELETE FROM client_login_off");
+  await is("old login turned on again: the card works", ON);
+  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, username, status) SELECT 'p1', 'c1', 'seller', 'João Silva', '+18135550101', username, 'disabled' FROM client_logins WHERE client_id = 'c1'");
+  await is("disabled person: page, contact, photo and pass are 404", OFF);
+  w.d.x("UPDATE login_people SET status = 'active' WHERE id = 'p1'");
+  await is("person turned on again: the card works", ON);
+  for (const source of ["staff", "billing", "ended"]) {
+    w.d.x("INSERT INTO client_access_off (client_id, source, off_at, off_by) VALUES ('c1', ?, '2026-12-07', 'x')", source);
+    await is("business off (" + source + "): 404", OFF);
+    w.d.x("DELETE FROM client_access_off");
+  }
+  w.d.x("UPDATE clients SET archived = 1 WHERE id = 'c1'");
+  await is("archived business: 404", OFF);
 }

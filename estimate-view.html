@@ -332,6 +332,8 @@
       var inc = ln.line_type === "included";
       var amt = inc ? "Included" : (ln.line_type === "allowance" ? "Allowance: " + money(ln.amount_cents) : money(ln.amount_cents));
       var math = inc ? "" : (String(ln.qty) + (ln.unit ? " " + ln.unit : "") + " x " + money(ln.rate_cents) + " = " + money(ln.amount_cents));
+      // A line without a unit price shows the measured size and the total.
+      if (!inc && ln.rate_cents === undefined) { math = String(ln.qty) + (ln.unit ? " " + ln.unit : "") + " = " + money(ln.amount_cents); }
       return '<div class="line"><div><div class="name">' + escHtml(ln.item_name) + '</div>' +
         (ln.description ? '<div class="desc">' + escHtml(ln.description) + '</div>' : "") +
         (math ? '<div class="math">' + escHtml(math) + '</div>' : "") +
@@ -358,7 +360,8 @@
       });
       h += '<div class="totals">' + ((multi || o.discount_cents) ? '<div class="row"><span>Subtotal</span><span>' + money(o.subtotal_cents) + '</span></div>' : "") +
         (o.discount_cents ? '<div class="row"><span>Discount' + (est.discount_type === "pct" && est.discount_value ? " (" + escHtml(String(est.discount_value)) + "%)" : "") + '</span><span>-' + money(o.discount_cents) + '</span></div>' : "") +
-        '<div class="row grand"><span>Total</span><span>' + money(o.total_cents) + '</span></div></div>';
+        '<div class="row grand"><span>Total</span><span>' + money(o.total_cents) + '</span></div>' +
+        (o.brazil_split ? '<div class="row"><span>Materials and equipment</span><span>' + money(o.brazil_split.materials_cents) + '</span></div><div class="row"><span>Labor</span><span>' + money(o.brazil_split.labor_cents) + '</span></div>' : "") + '</div>';
       return h;
     }
 
@@ -404,7 +407,10 @@
       if (est.terms_included) { t += '<b>Included</b><p>' + escHtml(est.terms_included) + '</p>'; }
       if (est.terms_excluded) { t += '<b>Not included</b><p>' + escHtml(est.terms_excluded) + '</p>'; }
       if (est.customer_notes) { t += '<b>Notes</b><p style="white-space:pre-wrap;">' + escHtml(est.customer_notes) + '</p>'; }
+      if (est.start_date) { t += '<b>Start date</b><p>' + escHtml(fmtDate(est.start_date)) + '</p>'; }
+      if (est.end_date) { t += '<b>End date</b><p>' + escHtml(fmtDate(est.end_date)) + '</p>'; }
       t += '<b>Validity</b><p>This estimate is valid until ' + escHtml(fmtDate(est.valid_until)) + '.</p>';
+      if (est.extra_small_print) { t += '<p class="small muted">' + escHtml(est.extra_small_print) + '</p>'; }
       t += lateFeeTerms(b);
       var te = byId("terms"); if (te) { te.innerHTML = t; }
       var tc = byId("cardTerms"); if (tc) { tc.classList.remove("hidden"); }

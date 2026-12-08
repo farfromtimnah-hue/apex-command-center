@@ -299,7 +299,7 @@ for (const [lang, text, label] of [["pt", PT_TEXT, "Atualizar"], ["en", EN_TEXT,
 }
 
 // ───────────────────────────── the wizard draft (real gm.js code) ─────────────────────────────
-const GM_FNS = ["gmSheetCloseNow", "gmEstWizNewState", "gmEstWizFromDetail", "gmEstWizStart", "gmEstEditOpen", "gmEstWizApplyDefaultTerms", "gmEstWizPreselectService",
+const GM_FNS = ["gmSheetCloseNow", "gmEstWizNewState", "gmEstWizFromDetail", "gmEstWizStart", "gmEstEditOpen", "gmEstWizApplyDefaultTerms", "gmEstWizApplyBrazil", "gmEstWizPreselectService",
   "gmCostsHidden", "gmCostBody", "gmSellerSeesCosts", "gmNoMoneyRows", "gmEstWizRender", "gmEstWizGo", "gmEstWizSet", "gmEstWizNext", "gmEstWizValidate", "gmEstWizPayload", "gmEstCalcPayload", "gmEstCalcNum", "gmEstCalcFromServer", "gmEstWizSave",
   "gmEstDraftKey", "gmEstDraftRemove", "gmEstDraftRead", "gmEstDraftWrite", "gmEstDraftCancelTimer", "gmEstDraftTouch", "gmEstDraftFlush",
   "gmEstWizEnded", "gmEstDraftOffer", "gmEstDraftTime", "gmEstDraftCardHtml", "gmEstDraftContinue", "gmEstDraftStartOver"];

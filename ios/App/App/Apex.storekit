@@ -1,0 +1,24 @@
+{
+  "identifier" : "A9E1C0F0",
+  "nonRenewingSubscriptions" : [ ],
+  "products" : [ ],
+  "settings" : { "_storefront" : "USA", "_locale" : "en_US" },
+  "subscriptionGroups" : [
+    {
+      "id" : "21000001",
+      "localizations" : [ ],
+      "name" : "Business system",
+      "subscriptions" : [
+        { "adHocOffers" : [ ], "codeOffers" : [ ], "displayPrice" : "1.00", "familyShareable" : false, "groupNumber" : 1, "internalID" : "6800000001",
+          "introductoryOffer" : null, "localizations" : [ { "description" : "Local test product", "displayName" : "Business system, cleaning", "locale" : "en_US" } ],
+          "productID" : "apex.business.cleaning.month", "recurringSubscriptionPeriod" : "P1M", "referenceName" : "Cleaning monthly (local test price)",
+          "subscriptionGroupID" : "21000001", "type" : "RecurringSubscription" },
+        { "adHocOffers" : [ ], "codeOffers" : [ ], "displayPrice" : "2.00", "familyShareable" : false, "groupNumber" : 1, "internalID" : "6800000002",
+          "introductoryOffer" : null, "localizations" : [ { "description" : "Local test product", "displayName" : "Business system, construction", "locale" : "en_US" } ],
+          "productID" : "apex.business.construction.month", "recurringSubscriptionPeriod" : "P1M", "referenceName" : "Construction monthly (local test price)",
+          "subscriptionGroupID" : "21000001", "type" : "RecurringSubscription" }
+      ]
+    }
+  ],
+  "version" : { "major" : 3, "minor" : 0 }
+}

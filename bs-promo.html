@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1796522131"></script>
+  <script src="native-bridge.js?v=1796704269"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -181,10 +181,13 @@
     #promoList { display: flex; flex-direction: column; gap: 18px; }
     .promo-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; display: grid; grid-template-columns: 300px 1fr; gap: 20px; align-items: start; }
     .promo-card-title { grid-column: 1 / -1; font-size: 17px; font-weight: 600; }
-    .promo-media { display: flex; flex-direction: column; gap: 12px; }
+    .promo-media { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .promo-media .btn-row { align-items: stretch; }
+    .promo-media .btn-line { justify-content: center; }
+    .promo-link { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
     .promo-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
     .field-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; display: block; }
-    .field-area { font-family: 'Inter', sans-serif; font-size: 15px; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; width: 100%; min-height: 150px; line-height: 1.5; resize: vertical; }
+    .field-area { box-sizing: border-box; font-family: 'Inter', sans-serif; font-size: 15px; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; width: 100%; min-height: 150px; line-height: 1.5; resize: vertical; }
     .field-area:focus { outline: none; border-color: var(--gold); }
     .video-box { background: #111; border-radius: 10px; overflow: hidden; display: flex; justify-content: center; }
     .video-box video { width: 100%; max-width: 300px; max-height: 60vh; background: #000; display: block; }
@@ -208,10 +211,48 @@
     .callout-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
     .callout-rows { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
     .callout-rows b { color: var(--gold); font-weight: 600; }
+    /* Sub tabs (clients.html .inv-subtab-bar, as on affiliates.html). */
+    .inv-subtab-bar { display: flex; gap: 0; border-bottom: 1px solid var(--border); padding: 0 6px; }
+    .inv-subtab { background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--muted); font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 600; letter-spacing: 0.4px; padding: 10px 14px 9px; cursor: pointer; transition: color 0.15s, border-color 0.15s; margin-bottom: -1px; white-space: nowrap; }
+    .inv-subtab:hover { color: var(--text); }
+    .inv-subtab.active { color: var(--gold); border-bottom-color: var(--gold); }
+    .promo-tabs-card { flex-shrink: 0; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+    .videos-panel { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 18px; }
+    .videos-panel[hidden] { display: none; }
+    /* Apex Instagram feed: the partner screen's cards, copied from partner.html. */
+    .ig-section .content-card-body { padding: 18px 20px 20px; }
+    .ig-section .card-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .ig-section .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .ig-section .ap-btn {
+      box-sizing: border-box; flex: 1 1 0; min-width: 160px; min-height: 44px;
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface);
+      font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 700;
+      color: var(--text); cursor: pointer; text-decoration: none; padding: 0 14px; text-align: center;
+    }
+    .ig-section .ap-btn:hover { border-color: var(--gold); color: var(--brown); }
+    .ig-section .ap-btn.is-gold { background: var(--gold); border-color: var(--gold); color: #fff; }
+    .ig-section .ap-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .ig-section .form-status { font-size: 12px; color: var(--muted); min-height: 16px; margin-top: 8px; }
+    .ig-section .form-status.is-error { color: #b44040; }
+    .ig-section .form-status:empty { display: none; }
+    .ig-section .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+    .ig-section .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+    .ig-section .card img { width: 100%; display: block; background: #000; aspect-ratio: 4 / 5; object-fit: cover; }
+    .ig-section .card-body { padding: 14px 15px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .ig-section .card-meta { font-size: 12px; color: var(--muted); }
+    .ig-section .card-text { font-size: 13px; color: var(--text); line-height: 1.5; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
+    .ig-section .card .ap-actions { margin-top: auto; padding-top: 4px; flex-direction: column; }
+    .ig-section .card .ap-btn { min-width: 0; flex: 0 0 auto; }
+    .ig-section .card .form-status { margin-top: 0; }
+    @media (max-width: 600px) {
+      .ig-section .ap-btn { min-width: 100%; }
+    }
     @media (max-width: 720px) {
       .page-wrap { padding: 16px; }
+      .videos-panel { padding: 14px 12px; }
       .tab-btn { padding: 10px 16px 9px; }
-      .promo-card { grid-template-columns: 1fr; padding: 16px; }
+      .promo-card { grid-template-columns: minmax(0, 1fr); padding: 16px; }
       .video-box video { max-width: 100%; }
     }
   </style>
@@ -250,22 +291,33 @@
             <span class="show-pt">Materiais de divulga&ccedil;&atilde;o</span>
             <span class="show-en">Promo materials</span>
           </h1>
-          <div class="tab-strip" role="tablist">
-            <button type="button" class="tab-btn is-active" id="tabPt" role="tab" aria-selected="true" onclick="selectTab('pt')">Portugu&ecirc;s</button>
-            <button type="button" class="tab-btn" id="tabEn" role="tab" aria-selected="false" onclick="selectTab('en')">English</button>
-          </div>
-          <div class="callout" role="note">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>
-            <div>
-              <div class="callout-title"><span class="show-pt">Como publicar</span><span class="show-en">How to post</span></div>
-              <div class="callout-rows">
-                <div><b>Instagram</b> <span class="show-pt">Copie o texto, baixe o vídeo e publique.</span><span class="show-en">Copy the text, download the video, post it.</span></div>
-                <div><b>Facebook, LinkedIn, X</b> <span class="show-pt">Abrem com o texto. O vídeo você envia.</span><span class="show-en">They open with the text. You upload the video.</span></div>
+          <div class="promo-tabs-card">
+            <div class="inv-subtab-bar m-scroll-tabs" role="tablist">
+              <button type="button" class="inv-subtab active" id="subtabFeed" role="tab" aria-selected="true" aria-controls="panelFeed" onclick="selectSubtab('feed')"><span class="show-pt">Feed do Instagram</span><span class="show-en">Instagram feed</span></button>
+              <button type="button" class="inv-subtab" id="subtabVideos" role="tab" aria-selected="false" aria-controls="panelVideos" onclick="selectSubtab('videos')"><span class="show-pt">Vídeos para postar</span><span class="show-en">Videos to post</span></button>
+            </div>
+            <section class="ig-section" id="panelFeed" role="tabpanel" aria-labelledby="subtabFeed">
+              <div class="content-card-body" id="igBox"></div>
+            </section>
+            <div class="videos-panel" id="panelVideos" role="tabpanel" aria-labelledby="subtabVideos" hidden>
+            <div class="tab-strip" role="tablist">
+              <button type="button" class="tab-btn is-active" id="tabPt" role="tab" aria-selected="true" onclick="selectTab('pt')">Portugu&ecirc;s</button>
+              <button type="button" class="tab-btn" id="tabEn" role="tab" aria-selected="false" onclick="selectTab('en')">English</button>
+            </div>
+            <div class="callout" role="note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>
+              <div>
+                <div class="callout-title"><span class="show-pt">Como publicar</span><span class="show-en">How to post</span></div>
+                <div class="callout-rows">
+                  <div><b>Instagram</b> <span class="show-pt">Copie o texto, baixe o vídeo e publique.</span><span class="show-en">Copy the text, download the video, post it.</span></div>
+                  <div><b>Facebook, LinkedIn, X</b> <span class="show-pt">Abrem com o texto. O vídeo você envia.</span><span class="show-en">They open with the text. You upload the video.</span></div>
+                </div>
               </div>
             </div>
-          </div>
-          <div id="promoList" role="tabpanel">
-            <div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div>
+            <div id="promoList" role="tabpanel">
+              <div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div>
+            </div>
+            </div>
           </div>
         </div>
       </main>
@@ -280,7 +332,7 @@
     src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
     integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
     crossorigin="anonymous"></script>
-  <script src="nav.js?v=1796519098"></script>
+  <script src="nav.js?v=1796704272"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -368,6 +420,13 @@ function escHtml(str) {
     function promoTitle(p) { return (isEn() ? p.name_en : p.name_pt) || p.name_pt || p.name_en || p.slug; }
     function promoEntry(p) { return (p.entries && p.entries[promo.lang]) || null; }
     function downloadHref(src) { return src + (src.indexOf("?") === -1 ? "?" : "&") + "download=1"; }
+    // The public website, in the language of the promo tab.
+    function promoLink() { return "https://apex.resonateai.online/join/" + (promo.lang === "pt" ? "pt/" : ""); }
+    function captionWithLink(text, link) {
+      var c = String(text || "").replace(/^\s+|\s+$/g, "");
+      if (c.indexOf(link) !== -1) { return c; }
+      return c ? c + "\n\n" + link : link;
+    }
     function cardHtml(p) {
       var en = promoEntry(p);
       var slug = escHtml(p.slug);
@@ -380,9 +439,10 @@ function escHtml(str) {
         h += '<div class="video-box"><video controls playsinline preload="metadata" src="' + escHtml(en.video_src) + '"' +
           (en.poster_src ? ' poster="' + escHtml(en.poster_src) + '"' : '') + '></video></div>';
         h += '<div class="btn-row">' +
-          '<a class="btn-line" data-help="admin-promo-materials#promo#6" href="' + escHtml(downloadHref(en.video_src)) + '" download>' + t("Baixar vídeo", "Download video") + '</a>' +
+          '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#6" data-role="save-video" data-slug="' + slug + '" onclick="saveVideo(this)">' + t("Baixar vídeo", "Download video") + '</button>' +
           '<a class="btn-line" data-help="admin-promo-materials#promo#6" href="' + escHtml(en.video_src) + '" target="_blank" rel="noopener">' + t("Abrir vídeo", "Open video") + '</a>' +
           '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#6" data-role="share-video" data-slug="' + slug + '" onclick="shareVideo(this)" hidden>' + t("Compartilhar vídeo", "Share video") + '</button></div>';
+        h += '<span class="inline-msg" id="vmsg-' + slug + '" role="status"></span>';
       } else {
         h += '<div class="video-empty">' + (promo.lang === "en"
           ? "No video in English yet for this promo"
@@ -390,10 +450,10 @@ function escHtml(str) {
       }
       h += '</div><div class="promo-body">';
       h += '<div><label class="field-label" for="post-' + slug + '">' + t("Texto do post (modelo)", "Post text (template)") + '</label>' +
-        '<textarea class="field-area" data-help="admin-promo-materials#promo#4" id="post-' + slug + '" maxlength="5000">' + escHtml(en ? en.post_text || "" : "") + '</textarea></div>';
+        '<textarea class="field-area" data-help="admin-promo-materials#promo#4" id="post-' + slug + '" maxlength="5000">' + escHtml(en ? en.post_text || "" : "") + '</textarea><div class="promo-link">' + escHtml(promoLink()) + '</div></div>';
       h += '<div class="btn-row">' +
         '<button type="button" class="btn-gold" data-help="admin-promo-materials#promo#4" data-role="save" data-slug="' + slug + '" onclick="savePromo(this)"' + (en ? '' : ' disabled') + '>' + t("Salvar", "Save") + '</button>' +
-        '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#4" data-slug="' + slug + '" onclick="copyPromoText(this)">' + t("Copiar texto", "Copy text") + '</button>' +
+        '<button type="button" class="btn-line" data-help="admin-promo-materials#promo#4" data-slug="' + slug + '" onclick="copyPromoText(this)">' + t("Copiar texto e link", "Copy text and link") + '</button>' +
         '<span class="inline-msg' + (msg.err ? " is-error" : "") + '" id="msg-' + slug + '" role="status">' + escHtml(msg.text) + '</span></div>';
       h += '<div class="btn-row">' +
         '<a class="btn-line" data-help="admin-promo-materials#promo#5" href="#" target="_blank" rel="noopener" data-slug="' + slug + '" onclick="return openShare(\'fb\', this)">Facebook</a>' +
@@ -431,7 +491,21 @@ function escHtml(str) {
       box.innerHTML = h;
       var shares = box.querySelectorAll('[data-role="share-video"]');
       for (var k = 0; k < shares.length; k++) {
-        if (navigator.share && navigator.canShare) { shares[k].hidden = false; }
+        if (nativeApp() || (navigator.share && navigator.canShare)) { shares[k].hidden = false; }
+      }
+    }
+
+    function selectSubtab(tab) {
+      [["feed", "subtabFeed", "panelFeed"], ["videos", "subtabVideos", "panelVideos"]].forEach(function (x) {
+        var b = document.getElementById(x[1]);
+        b.classList.toggle("active", x[0] === tab);
+        b.setAttribute("aria-selected", x[0] === tab ? "true" : "false");
+        document.getElementById(x[2]).hidden = x[0] !== tab;
+      });
+      // A video left playing on the hidden tab would still be heard.
+      if (tab !== "videos") {
+        var vids = document.querySelectorAll("#panelVideos video");
+        for (var i = 0; i < vids.length; i++) { vids[i].pause(); }
       }
     }
 
@@ -471,9 +545,7 @@ function escHtml(str) {
         .catch(function () { btn.disabled = false; btn.textContent = label; setMsg(slug, t("Não foi possível salvar.", "Could not save."), true); });
     }
 
-    function copyPromoText(btn) {
-      var slug = slugOf(btn);
-      var text = currentText(slug);
+    function copyText(text, done) {
       function fallback() {
         var ta = document.createElement("textarea");
         ta.value = text;
@@ -484,46 +556,139 @@ function escHtml(str) {
         var ok = false;
         try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
         document.body.removeChild(ta);
-        setMsg(slug, ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar. Selecione o texto e copie.", "Could not copy. Select the text and copy it."), !ok);
+        done(ok);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () { setMsg(slug, t("Copiado.", "Copied."), false); }, fallback);
+        navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
       } else { fallback(); }
     }
+    function copyCaption(slug, done) {
+      var hasText = !!currentText(slug).replace(/\s+/g, "");
+      copyText(captionWithLink(currentText(slug), promoLink()), function (ok) { done(ok, hasText); });
+    }
+    function copiedMsg(ok, hasText) {
+      if (!ok) { return t("Não foi possível copiar. Selecione o texto e copie.", "Could not copy. Select the text and copy it."); }
+      return hasText ? t("Texto e link copiados.", "Text and link copied.")
+        : t("Ainda não há texto escrito. Link copiado.", "No post text written yet. Link copied.");
+    }
+    function copyPromoText(btn) {
+      var slug = slugOf(btn);
+      copyCaption(slug, function (ok, hasText) { setMsg(slug, copiedMsg(ok, hasText), !ok); });
+    }
 
-    var SHARE_SITE = "https://apex.resonateai.online";
     function openShare(net, a) {
-      var text = encodeURIComponent(currentText(slugOf(a)));
+      var slug = slugOf(a), link = promoLink();
+      var text = encodeURIComponent(captionWithLink(currentText(slug), link));
       var url;
-      if (net === "fb") { url = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(SHARE_SITE) + "&quote=" + text; }
+      if (net === "fb") { url = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(link); }
       else if (net === "li") { url = "https://www.linkedin.com/feed/?shareActive=true&text=" + text; }
       else { url = "https://x.com/intent/post?text=" + text; }
+      // Facebook takes only the link, so the text always goes to the clipboard too.
+      copyCaption(slug, function (ok, hasText) { setMsg(slug, copiedMsg(ok, hasText), !ok); });
       a.href = url;
+      if (nativeApp() && window.apexOpenExternal) { window.apexOpenExternal(url); return false; }
       return true;
     }
 
-    // The download attribute does nothing in the iPhone app web view, so the
-    // share sheet gets the real file when the device can take it.
-    function shareVideo(btn) {
-      var slug = slugOf(btn);
-      var p = findPromo(slug), en = p ? promoEntry(p) : null;
-      if (!en || !en.video_src) { return; }
-      var lang = promo.lang;
-      setMsg(slug, t("Preparando o vídeo...", "Preparing the video..."), false);
-      fetch(en.video_src).then(function (res) {
+    // Video messages sit right under the video buttons.
+    function setVideoMsg(slug, text, isErr) {
+      var m = document.getElementById("vmsg-" + slug);
+      if (m) { m.textContent = text; m.className = "inline-msg" + (isErr ? " is-error" : ""); }
+    }
+    function nativeApp() { return !!(window.apexIsNative && window.apexIsNative()); }
+    function nativeMedia() {
+      return (nativeApp() && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApexMedia) || null;
+    }
+    function iosBrowser() {
+      var ua = navigator.userAgent || "";
+      return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    }
+    function videoOf(btn) {
+      var slug = slugOf(btn), p = findPromo(slug), en = p ? promoEntry(p) : null;
+      if (!en || !en.video_src) { return null; }
+      return { slug: slug, src: en.video_src, key: slug + "-" + promo.lang, name: "apex-promo-" + slug + "-" + promo.lang + ".mp4" };
+    }
+
+    // iPhone app: the page cannot save a file there, so the app's own code
+    // downloads it and saves it to Photos or opens the share menu.
+    function nativeVideo(method, v, btn) {
+      var media = nativeMedia();
+      if (!media) { setVideoMsg(v.slug, t("Atualize o app para usar este botão.", "Update the app to use this button."), true); return; }
+      btn.disabled = true;
+      setVideoMsg(v.slug, t("Preparando o vídeo...", "Preparing the video..."), false);
+      media[method]({ url: v.src, filename: v.name }).then(function () {
+        btn.disabled = false;
+        setVideoMsg(v.slug, method === "saveVideo" ? t("Salvo em Fotos.", "Saved to Photos.") : "", false);
+      }, function (e) {
+        btn.disabled = false;
+        if (e && e.code === "denied") {
+          setVideoMsg(v.slug, t("Permita que o Apex adicione a Fotos nos Ajustes do iPhone.", "Allow Apex to add to Photos in iPhone Settings."), true);
+          return;
+        }
+        setVideoMsg(v.slug, method === "saveVideo" ? t("Não foi possível salvar o vídeo.", "Could not save the video.")
+          : t("Não foi possível compartilhar o vídeo.", "Could not share the video."), true);
+      });
+    }
+
+    // Browser: Safari only opens the share menu right after a tap. A video of
+    // 20 MB can take longer than that to arrive, so the file is kept and the
+    // next tap opens the menu at once.
+    var videoFiles = {};
+    var videoLoading = {};
+    function openSheet(v, file, saving) {
+      var hint = saving ? t("No menu, toque em Salvar Vídeo.", "In the menu, tap Save Video.") : "";
+      setVideoMsg(v.slug, hint, false);
+      var again = function () { setVideoMsg(v.slug, t("Vídeo pronto. Toque no botão de novo.", "Video ready. Tap the button again."), false); };
+      var failed = function (e) {
+        if (e && e.name === "AbortError") { setVideoMsg(v.slug, "", false); return; }
+        if (e && e.name === "NotAllowedError") { again(); return; }
+        setVideoMsg(v.slug, t("Não foi possível compartilhar o vídeo.", "Could not share the video."), true);
+      };
+      if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
+        setVideoMsg(v.slug, t("Este aparelho não aceita compartilhar o arquivo. Use Abrir vídeo.", "This device cannot share the file. Use Open video."), true);
+        return;
+      }
+      if (navigator.userActivation && !navigator.userActivation.isActive) { again(); return; }
+      // The file alone: adding text or a title makes some iPhones refuse it.
+      try { navigator.share({ files: [file] }).then(null, failed); } catch (e) { failed(e); }
+    }
+    function webVideo(v, saving) {
+      if (videoFiles[v.key]) { openSheet(v, videoFiles[v.key], saving); return; }
+      setVideoMsg(v.slug, t("Preparando o vídeo...", "Preparing the video..."), false);
+      if (videoLoading[v.key]) { return; }
+      videoLoading[v.key] = true;
+      fetch(v.src).then(function (res) {
         if (!res.ok) { throw new Error("HTTP " + res.status); }
         return res.blob();
       }).then(function (blob) {
-        var file = new File([blob], "apex-promo-" + slug + "-" + lang + ".mp4", { type: "video/mp4" });
-        if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
-          setMsg(slug, t("Este aparelho não aceita compartilhar o arquivo. Use Abrir vídeo.", "This device cannot share the file. Use Open video."), true);
-          return null;
-        }
-        return navigator.share({ files: [file], text: currentText(slug) }).then(function () { setMsg(slug, "", false); });
-      }).catch(function (e) {
-        if (e && e.name === "AbortError") { setMsg(slug, "", false); return; }
-        setMsg(slug, t("Não foi possível compartilhar o vídeo.", "Could not share the video."), true);
+        videoLoading[v.key] = false;
+        videoFiles[v.key] = new File([blob], v.name, { type: "video/mp4" });
+        openSheet(v, videoFiles[v.key], saving);
+      }).catch(function () {
+        videoLoading[v.key] = false;
+        setVideoMsg(v.slug, t("Não foi possível baixar o vídeo.", "Could not download the video."), true);
       });
+    }
+
+    function saveVideo(btn) {
+      var v = videoOf(btn);
+      if (!v) { return; }
+      if (nativeApp()) { nativeVideo("saveVideo", v, btn); return; }
+      if (iosBrowser() && navigator.share && navigator.canShare) { webVideo(v, true); return; }
+      var a = document.createElement("a");
+      a.href = downloadHref(v.src);
+      a.setAttribute("download", v.name);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    function shareVideo(btn) {
+      var v = videoOf(btn);
+      if (!v) { return; }
+      copyCaption(v.slug, function (ok, hasText) { setMsg(v.slug, copiedMsg(ok, hasText), !ok); });
+      if (nativeApp()) { nativeVideo("shareVideo", v, btn); return; }
+      webVideo(v, false);
     }
 
     function loadPromo() {
@@ -547,8 +712,88 @@ function escHtml(str) {
         });
     }
 
+    // IG-FEED-START
+    // The same feed, cards and buttons as the partner screen (partner.html
+    // pLoadInstagram). Staff have no partner link, so the caption carries the
+    // public website and no partner line.
+    var igFeed = null;
+    function igEl(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) { n.className = cls; }
+      if (text !== undefined && text !== null) { n.textContent = text; }
+      return n;
+    }
+    function igDate(iso) {
+      if (!iso || String(iso).length < 10) { return ""; }
+      iso = String(iso);
+      return iso.slice(5, 7) + "/" + iso.slice(8, 10) + "/" + iso.slice(0, 4);
+    }
+    function igCaption(text) {
+      var link = "https://apex.resonateai.online/join/" + (isEn() ? "" : "pt/");
+      return (text ? text + "\n\n" : "") + link;
+    }
+    function igLink(cls, label, href) {
+      var a = igEl("a", cls, label);
+      a.href = href; a.target = "_blank"; a.rel = "noopener";
+      a.onclick = function () {
+        if (nativeApp() && window.apexOpenExternal) { window.apexOpenExternal(href); return false; }
+        return true;
+      };
+      return a;
+    }
+    function renderInstagram() {
+      var box = document.getElementById("igBox");
+      if (!box || !igFeed) { return; }
+      box.textContent = "";
+      if (!igFeed.ready) {
+        box.appendChild(igEl("p", "card-note", t("Ainda não disponível.", "Not available yet.")));
+        return;
+      }
+      if (!igFeed.posts || !igFeed.posts.length) {
+        box.appendChild(igEl("p", "card-note", t("Ainda não há publicações.", "No posts yet.")));
+        return;
+      }
+      if (igFeed.profile_url) {
+        var top = igEl("div", "ap-actions"); top.style.margin = "0 0 14px";
+        top.appendChild(igLink("ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"), igFeed.profile_url));
+        box.appendChild(top);
+      }
+      var cards = igEl("div", "cards");
+      igFeed.posts.forEach(function (p) {
+        var c = igEl("div", "card");
+        if (p.image) { var img = igEl("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
+        var body = igEl("div", "card-body");
+        if (p.date) { body.appendChild(igEl("div", "card-meta", igDate(p.date))); }
+        if (p.caption) { body.appendChild(igEl("div", "card-text", p.caption)); }
+        var acts = igEl("div", "ap-actions");
+        acts.appendChild(igLink("ap-btn is-gold", t("Repostar no Instagram", "Repost on Instagram"), p.permalink));
+        var cp = igEl("button", "ap-btn", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
+        var st = igEl("div", "form-status"); st.id = "igs-" + p.id;
+        st.setAttribute("role", "status");
+        cp.onclick = function () {
+          copyText(igCaption(p.caption), function (ok) {
+            st.className = "form-status" + (ok ? "" : " is-error");
+            st.textContent = ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar.", "It could not be copied.");
+          });
+        };
+        acts.appendChild(cp); body.appendChild(acts); body.appendChild(st);
+        c.appendChild(body); cards.appendChild(c);
+      });
+      box.appendChild(cards);
+    }
+    function loadInstagram() {
+      return apiFetch("/api/bs/instagram")
+        .then(function (res) {
+          if (!res.ok) { throw new Error("HTTP " + res.status); }
+          return res.json();
+        })
+        .then(function (data) { igFeed = data; renderInstagram(); })
+        .catch(function () { igFeed = { ready: false, posts: [] }; renderInstagram(); });
+    }
+    // IG-FEED-END
+
     function pageReady() {
-      document.addEventListener("apex:langchange", function () { stashDraft(); renderList(); });
+      document.addEventListener("apex:langchange", function () { stashDraft(); renderList(); renderInstagram(); });
       // Only one video plays at a time: starting one pauses the others.
       // play does not bubble, so listen in the capture phase.
       document.addEventListener("play", function (ev) {
@@ -556,6 +801,7 @@ function escHtml(str) {
         for (var i = 0; i < vids.length; i++) { if (vids[i] !== ev.target) { vids[i].pause(); } }
       }, true);
       loadPromo();
+      loadInstagram();
     }
 
     function setupPage(role) {

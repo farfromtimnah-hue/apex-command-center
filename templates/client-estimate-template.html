@@ -295,14 +295,15 @@
             var amt = inc ? "Included" : (l.line_type === "allowance" ? "Allowance " + money(l.amount_cents) : money(l.amount_cents));
             var row = '<tr><td>' + escHtml(l.item_name) + (l.description ? '<div class="desc">' + escHtml(l.description) + '</div>' : "") + (l.line_type === "allowance" ? '<div class="desc">Final amount reconciled on the invoice</div>' : "") + '</td>' +
               '<td class="q">' + (inc ? "" : escHtml(String(l.qty)) + (l.unit ? " " + escHtml(l.unit) : "")) + '</td>' +
-              '<td class="r">' + (inc ? "" : money(l.rate_cents)) + '</td><td class="a">' + escHtml(amt) + '</td></tr>';
+              '<td class="r">' + (inc || l.rate_cents === undefined ? "" : money(l.rate_cents)) + '</td><td class="a">' + escHtml(amt) + '</td></tr>';
             blocks.push({ html: row, kind: "row", thead: thead });
           });
           if (multi) { blocks.push({ html: '<tr class="sub"><td colspan="3">Subtotal' + (g.title ? " " + escHtml(g.title) : "") + '</td><td class="a">' + money(sub) + '</td></tr>', kind: "row", thead: thead }); }
         });
         blocks.push({ html: '<div class="blk totals">' + (multi || o.discount_cents ? '<div class="row"><span>Subtotal</span><span>' + money(o.subtotal_cents) + '</span></div>' : "") +
           (o.discount_cents ? '<div class="row"><span>Discount' + (est.discount_type === "pct" && est.discount_value ? " (" + escHtml(String(est.discount_value)) + "%)" : "") + '</span><span>-' + money(o.discount_cents) + '</span></div>' : "") +
-          '<div class="row grand"><span>Total</span><span>' + money(o.total_cents) + '</span></div></div>', kind: "block" });
+          '<div class="row grand"><span>Total</span><span>' + money(o.total_cents) + '</span></div>' +
+          (o.brazil_split ? '<div class="row"><span>Materials and equipment</span><span>' + money(o.brazil_split.materials_cents) + '</span></div><div class="row"><span>Labor</span><span>' + money(o.brazil_split.labor_cents) + '</span></div>' : "") + '</div>', kind: "block" });
       });
 
       // Schedule (for the accepted / Better / single option)
@@ -319,7 +320,10 @@
       if (est.terms_included) { terms += '<b>Included</b><p>' + escHtml(est.terms_included) + '</p>'; }
       if (est.terms_excluded) { terms += '<b>Not included</b><p>' + escHtml(est.terms_excluded) + '</p>'; }
       if (est.customer_notes) { terms += '<b>Notes</b><p>' + String(est.customer_notes).split(/\n\s*\n/).map(escHtml).join('</p><p>') + '</p>'; }
+      if (est.start_date) { terms += '<b>Start date</b><p>' + escHtml(fmtDate(est.start_date)) + '</p>'; }
+      if (est.end_date) { terms += '<b>End date</b><p>' + escHtml(fmtDate(est.end_date)) + '</p>'; }
       terms += '<b>Validity</b><p>This estimate is valid until ' + escHtml(fmtDate(est.valid_until)) + '.</p>';
+      if (est.extra_small_print) { terms += '<p style="font-size:8pt;color:#666;">' + escHtml(est.extra_small_print) + '</p>'; }
       if (b.late_fee_annual_pct) { terms += '<b>Late payment</b><p>Payments more than ' + escHtml(String(b.late_fee_grace_days || 0)) + ' days late accrue interest at ' + escHtml(String(b.late_fee_annual_pct)) + '% per year on the unpaid balance, counted from the due date.</p>'; }
       blocks.push({ html: '<div class="blk sec-title">Terms</div>', kind: "block", keepWithNext: true });
       // Terms paragraphs are split so a long terms text can cross slides.

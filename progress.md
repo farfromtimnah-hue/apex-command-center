@@ -4662,3 +4662,14 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
   - The purge delete, as first written (`seq IN (SELECT ... LIMIT 50)`), read 4 rows for each row it deleted in real D1: 207 rows for one run, over its cap of 120. `purgeOld` is now `DELETE ... WHERE client_id = ? AND at < ? AND seq < (SELECT seq + 50 FROM ai_action_log WHERE client_id = ? ORDER BY seq LIMIT 1)`: 2 rows for each row deleted, 109 for the run. Tests that pin the text were updated (`-loghold`, `-checks`, `-data`, `-identity`).
   - Breaking the business bind of `leadOne` on purpose was NOT noticed at first: the cross business tests only ran the statements used with finances on. `test-connector-reads.mjs` now repeats the wall with finances off and proves the second page of the price list with two businesses. Removing each of the 19 business binds of the 17 tool statements in turn now fails T17 every time. No bind was missing in the code.
 - `claude-approve.html`: when `history.replaceState` is refused the fragment is emptied through `location.hash`.
+## 2026-12-07 signup-ready (branch signup-ready, not merged, not deployed)
+Phone index drops every non digit, promo code box, sandbox preview switch, consent before pay, old login hidden for Business System, app subscribe screens with StoreKit plugin. Report: ~/code-reports/apex-signup-ready-REPORT.md
+
+## 2026-12-07 extra-material (branch extra-material, not merged, not deployed, no migration applied)
+Extra material is added on estimates and change orders, small print, tile "Unused tile" choice, Brazil two totals with dates and 10 day validity. Apply `migrations/extra_material.sql` before the Worker deploy and `migrations/extra_material_tile_clause.sql` only after it. Test: `scripts/test-extra-material-estimate.mjs`.
+
+## 2026-12-07: two views on one passkey (branch two-views, NOT deployed)
+A number that already signs in to a business can be invited as an affiliate (and an affiliate can become a client) with the same passkey and Stytch user; header view switcher (view-switch.js) on portal.html and partner.html. No schema change. Worker block "TWO VIEWS, ONE PASSKEY"; test scripts/test-two-views.mjs. Not click tested on a real device.
+
+## 2026-12-07: two views, security fixes (NOT deployed)
+Apply migrations/two_views.sql ONCE before this Worker (new login_session_passkeys table; login_passkeys rebuilt so one passkey can sit on two businesses; compare row counts). Switching needs the key that made the session; business device removal closes the partner copy; link and code never carries access to the other role.

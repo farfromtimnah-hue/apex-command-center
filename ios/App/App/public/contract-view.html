@@ -711,6 +711,7 @@
         if (s.kind === "state_page") { h += '</div>' + spPageHtml(s) + '<div class="card">'; return; }
         if (s.system === true && s.line) { h += spNoticeHtml(s); return; }
         var em = s.system === true && s.emphasis ? s.emphasis : null;
+        if (s.fine_print) { h += '<p class="small muted">' + escHtml(s.text) + '</p>'; return; }
         h += '<div class="clause' + (s.kind === "locked" || s.kind === "state_notice" ? " locked" : "") + (em ? " sys-em" + (em.min_pt >= 12 ? " sys-em12" : "") : "") + '">' + (s.title ? '<div class="clause-title">' + escHtml(s.title) + '</div>' : "") + richHtml(s.system === true ? flowText(s.text) : s.text) + '</div>';
       });
       h += '</div>';

@@ -166,6 +166,7 @@ function mkHandlers(env, user) {
     helpComingSoonList: async () => [],
     helpComingSoonMatch: () => null,
     helpComingSoonText: () => "",
+    helpAbcOwnerOnly: () => false,
     publicReadRateLimited: () => false,
     validateHelpReply: () => ({ found: true, guide_ids: ["estimate"], best: null, reply: "ok", other_side: [], kind: "answer" }),
     fetch: async (url, init) => { calls.push(url); return claudeOk({}); },

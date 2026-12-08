@@ -51,7 +51,7 @@ eq(groups(), [
   ["grp-negocio", ["gmcrm", "gmestimates", "gmcontracts", "gmjobs", "gminvoices", "gmfinance", "gmpricing"]],
   ["grp-agenda", ["gmcalendar"]],
   ["grp-analytics", ["analytics"]],
-  ["grp-apex", ["goals", "gmroadmap", "tasks", "documents"]]
+  ["grp-apex", ["terms", "goals", "gmroadmap", "tasks", "documents"]]
 ], "owner: Início · Negócio (lead first, invoicing next-to-last, Preços last) · Agenda · Analytics · Apex");
 eq(portalDockTabs().map(t => t.tab), ["grp-home", "grp-negocio", "grp-agenda", "grp-analytics", "grp-apex"],
    "the phone dock is the five groups");
@@ -77,7 +77,7 @@ eq(portalGroups().find(g => g.tab === "grp-apex").tabs.map(t => t.tab)[0], "assi
 globalThis.anyIncompleteAssigned = () => false;
 ritmoDown = true;
 eq(portalGroups().find(g => g.tab === "grp-apex").tabs.map(t => t.tab),
-   ["gmroadmap", "tasks", "documents", "goals"], "daily log / goals switched off: Ritmo goes last in Apex");
+   ["terms", "gmroadmap", "tasks", "documents", "goals"], "daily log / goals switched off: Ritmo goes last in Apex");
 ritmoDown = false;
 
 // ---- a real client (gates opened for everyone 2026-09-28) ----
@@ -98,10 +98,10 @@ globalThis.isSeller = () => true;
 eq(groups(), [
   ["grp-negocio", ["gmcrm", "gmestimates", "gmcontracts", "gmjobs", "gmpricing"]],
   ["grp-agenda", ["gmcalendar"]],
-  ["grp-apex", ["documents"]]
+  ["grp-apex", ["terms", "documents"]]
 ], "salesperson: Negócio (their tools, Preços last), Agenda, Documentos; no Início, Analytics or Ritmo");
 const solo = portalGroups().find(g => g.tab === "grp-apex");
-eq([solo.labelPt, solo.icon], ["Documentos", "file"], "a group left with one tool shows as that tool");
+eq([solo.labelPt, solo.icon], ["Apex", "peak"], "two tools (Termos and Documentos) keep the group name");
 eq(portalGearTabs().map(t => t.tab), [], "a salesperson's gear is empty now that Preços lives in Negócio (it must hide, not show empty)");
 ok(!portalGearTabs().length, "…confirmed empty so the caller's gearBtn.hidden check has something to hide on");
 eq(portalMoreTabs(), [], "no Mais for a salesperson");

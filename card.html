@@ -68,7 +68,7 @@
       <a class="btn" id="btnSave" href="#">Save to contacts</a>
       <p class="hint" id="saveHint">Tap Save to contacts, then tap Create New Contact.</p>
     </div>
-    <div class="refer">
+    <div class="refer" id="referBox">
       <h2 id="referTitle">Know someone who needs this?</h2>
       <p class="hint" id="referHint"></p>
       <button type="button" class="btn" id="btnRefer" onclick="shareReferral()">Share your link</button>
@@ -79,6 +79,7 @@
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
     var card = null;
+    var isSellerCard = false;   // ?s= : a salesperson's own card, no referral box
     var lang = "en";   // the client's customer language; English unless explicitly 'pt'
 
     function T(pt, en) { return lang === "pt" ? pt : en; }
@@ -109,13 +110,14 @@
       if (hexOk(c.brand_primary)) { document.documentElement.style.setProperty("--brand-bg", c.brand_primary); }
       if (hexOk(c.brand_accent)) { document.documentElement.style.setProperty("--brand-accent", c.brand_accent); }
       else if (hexOk(c.brand_primary)) { document.documentElement.style.setProperty("--brand-accent", c.brand_primary); }
-      document.title = [c.seller_first, c.company].filter(Boolean).join(" · ") || "Contact card";
+      var who = c.display_name || c.seller_first;
+      document.title = [who, c.company].filter(Boolean).join(" · ") || "Contact card";
       var logo = byId("logo");
       if (logo && c.logo_url) { logo.src = c.logo_url; logo.classList.add("on"); }
       var co = byId("company"); if (co) { co.textContent = c.company || ""; }
       var ph = byId("photo");
       if (ph && c.photo_url) { ph.src = c.photo_url; ph.classList.add("on"); }
-      var nm = byId("name"); if (nm) { nm.textContent = [c.seller_first, c.company].filter(Boolean).join(" · "); }
+      var nm = byId("name"); if (nm) { nm.textContent = [who, c.company].filter(Boolean).join(" · "); }
       var tt = byId("title"); if (tt) { tt.textContent = c.title || ""; }
       var rows = [];
       if (c.phone) { rows.push([T("Telefone", "Phone"), '<a href="tel:' + escHtml(String(c.phone).replace(/[^\d+]/g, "")) + '">' + escHtml(fmtPhone(c.phone)) + '</a>']); }
@@ -129,6 +131,7 @@
       setText("btnRefer", T("Compartilhar seu link", "Share your link"));
       setText("referHint", T("O seu próprio link para " + (c.company || "nós") + ". Amigos que usarem o link falam direto com " + (c.seller_first || "a equipe") + ".",
         "Your own link to " + (c.company || "us") + ". Friends who use it are sent straight to " + (c.seller_first || "the team") + "."));
+      var rb = byId("referBox"); if (rb) { rb.hidden = isSellerCard; }
       show("cardMain");
     }
 
@@ -152,9 +155,11 @@
     }
 
     function load() {
-      var t = (window.location.search.match(/[?&]t=([a-f0-9]{48})/) || [])[1] || null;
+      var own = (window.location.search.match(/[?&]s=([a-f0-9]{48})/) || [])[1] || null;
+      isSellerCard = !!own;
+      var t = own || (window.location.search.match(/[?&]t=([a-f0-9]{48})/) || [])[1] || null;
       if (!t) { show("cardNotFound"); return; }
-      fetch(WORKER_URL + "/api/public/card/" + t)
+      fetch(WORKER_URL + (own ? "/api/public/seller-card/" : "/api/public/card/") + t)
         .then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.json(); })
         .then(function(d) { card = d.card; render(); })
         .catch(function(e) { console.error("card: " + e.message); show("cardNotFound"); });

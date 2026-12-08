@@ -9,7 +9,7 @@
   // (landscape crosses mobile.css's 769px breakpoint, which swaps the phone
   // dock for the desktop sidebar). Derive both from here so it cannot recur.
   //
-  // Client and Seller open a picker rather than switching the nav directly —
+  // Client, Seller and Affiliate open a picker rather than switching the nav directly —
   // Seller takes two steps, because a salesperson only means something inside
   // one client.
   var DEV_VIEWS = [
@@ -17,7 +17,8 @@
     { v: "rafa",   label: "Rafa"   },
     { v: "dev",    label: "Dev"    },
     { v: "client", label: "Client" },
-    { v: "seller", label: "Seller" }
+    { v: "seller", label: "Seller" },
+    { v: "affiliate", label: "Affiliate" }
   ];
 
   // ── Nav item definitions ────────────────────────────────────────────────
@@ -163,6 +164,10 @@
     { key: "clients",   href: "clients.html",   icon: "users",
       labelPt: "Clientes",                     labelEn: "Clients",
       tipPt: "Clientes",                       tipEn: "Clients" },
+    // Business System affiliates: their own tab, not part of the CRM (Nicole, 2026-12-07).
+    { key: "affiliates", href: "affiliates.html", icon: "user-plus",
+      labelPt: "Afiliados",                    labelEn: "Affiliates",
+      tipPt: "Afiliados",                      tipEn: "Affiliates" },
     { key: "bsfinancials", href: "bs-financials.html", icon: "finance",
       labelPt: "Financeiro",                   labelEn: "Financials",
       tipPt: "Financeiro",                     tipEn: "Financials" },
@@ -355,7 +360,7 @@ function navSvg(type) {
       ".apex-nav-switcher { padding: 10px 12px; border-top: 1px solid #2a2a2e; flex-shrink: 0; }" +
       "#navSidebar.apex-nav-collapsed .apex-nav-switcher { display: none; }" +
       ".apex-nav-switcher-label { font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: rgba(255,255,255,0.3); text-transform: uppercase; margin-bottom: 6px; padding: 0 4px; }" +
-      ".apex-nav-switcher-btns { display: flex; gap: 4px; }" +
+      ".apex-nav-switcher-btns { display: flex; flex-wrap: wrap; gap: 4px; }" +
       ".apex-nav-view-btn { background: transparent; border: 1px solid rgba(255,255,255,0.15); color: rgba(255,255,255,0.5); font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 500; padding: 4px 6px; border-radius: 12px; cursor: pointer; transition: all 0.15s; flex: 1; }" +
       ".apex-nav-view-btn:hover { border-color: #C9A43A; color: #C9A43A; }" +
       ".apex-nav-view-btn.apex-nav-view-active { background: rgba(201,164,58,0.14); border-color: #C9A43A; color: #C9A43A; font-weight: 600; }" +
@@ -783,6 +788,11 @@ function navSvg(type) {
       openClientPreviewPicker({ seller: true });
       return;
     }
+    // Same contract again: opens the partner area as one affiliate.
+    if (v === "affiliate") {
+      openClientPreviewPicker({ affiliate: true });
+      return;
+    }
     sessionStorage.setItem("apex_dev_view", v);
 
     if (typeof window.setView === "function") {
@@ -799,9 +809,13 @@ function navSvg(type) {
   // When true the client pick is step 1 of the seller flow and hands off to the
   // seller picker instead of navigating straight into the portal.
   var pickerSellerMode = false;
+  // When true the one list holds affiliates and the pick opens partner.html.
+  var pickerAffiliateMode = false;
+  var pickerAffiliates = null;
 
   function openClientPreviewPicker(opts) {
     pickerSellerMode = !!(opts && opts.seller);
+    pickerAffiliateMode = !!(opts && opts.affiliate);
     // Step 1 always starts from the client list, even if a previous run left a
     // seller list loaded — otherwise the filter box would still be filtering
     // the old client's salespeople.
@@ -832,7 +846,10 @@ function navSvg(type) {
     overlay.style.display = "flex";
     var titleEl = document.getElementById("apexClientPickerTitle");
     if (titleEl) {
-      titleEl.innerHTML = pickerSellerMode
+      titleEl.innerHTML = pickerAffiliateMode
+        ? '<span class="show-pt">Ver como afiliado — escolha a pessoa</span>' +
+          '<span class="show-en">Preview as affiliate — pick the person</span>'
+        : pickerSellerMode
         ? '<span class="show-pt">Ver como vendedor — escolha o cliente</span>' +
           '<span class="show-en">Preview as salesperson — pick the client</span>'
         : '<span class="show-pt">Ver portal como cliente</span>' +
@@ -842,7 +859,7 @@ function navSvg(type) {
     var listEl = document.getElementById("apexClientPickerList");
     listEl.innerHTML = '<div style="color:#6b6660;font-size:13px;padding:10px;">Carregando… / Loading…</div>';
 
-    if (pickerClients) { window.apexClientPickerRender(); return; }
+    if (pickerAffiliateMode ? pickerAffiliates : pickerClients) { window.apexClientPickerRender(); return; }
     var workerUrl = window.WORKER_URL || "https://apex-api.farfromtimnah.workers.dev";
     var fb = window.firebase;
     if (!fb || !fb.auth || !fb.auth().currentUser) {
@@ -850,9 +867,10 @@ function navSvg(type) {
       return;
     }
     fb.auth().currentUser.getIdToken().then(function (token) {
-      return fetch(workerUrl + "/api/clients?plan=all", { headers: { "Authorization": "Bearer " + token } });
+      return fetch(workerUrl + (pickerAffiliateMode ? "/api/affiliates/partners" : "/api/clients?plan=all"),
+        { headers: { "Authorization": "Bearer " + token } });
     }).then(function (res) { return res.json(); }).then(function (data) {
-      pickerClients = data.clients || [];
+      if (pickerAffiliateMode) { pickerAffiliates = data.partners || []; } else { pickerClients = data.clients || []; }
       window.apexClientPickerRender();
     }).catch(function (e) {
       listEl.innerHTML = '<div style="color:#b44040;font-size:13px;padding:10px;">Erro: ' + (e && e.message ? e.message : "?") + '</div>';
@@ -864,25 +882,28 @@ function navSvg(type) {
     // seller list is up, typing filters that instead of the client list.
     if (pickerSellers) { window.apexSellerPickerRender(); return; }
     var listEl = document.getElementById("apexClientPickerList");
-    if (!listEl || !pickerClients) { return; }
+    var rows = pickerAffiliateMode ? pickerAffiliates : pickerClients;
+    if (!listEl || !rows) { return; }
     var q = (document.getElementById("apexClientPickerFilter").value || "").toLowerCase();
     var html = "";
-    for (var i = 0; i < pickerClients.length; i++) {
-      var c = pickerClients[i];
+    for (var i = 0; i < rows.length; i++) {
+      var c = rows[i];
       var name = c.name || c.id;
       if (q && name.toLowerCase().indexOf(q) === -1) { continue; }
       html += '<button type="button" onclick="apexClientPickerGo(\'' + String(c.id).replace(/'/g, "") + '\')" ' +
         'style="display:block;width:100%;text-align:left;background:transparent;border:none;border-bottom:1px solid #e8e2d9;' +
         'padding:11px 6px;font-family:\'Inter\',sans-serif;font-size:14px;font-weight:600;color:#1a1a1d;cursor:pointer;">' +
         name.replace(/&/g, "&amp;").replace(/</g, "&lt;") +
-        (c.status && c.status !== "active" ? ' <span style="font-size:11px;color:#6b6660;font-weight:500;">(' + c.status + ')</span>' : '') +
+        (c.status && c.status !== "active" && c.status !== "Ativo" ? ' <span style="font-size:11px;color:#6b6660;font-weight:500;">(' + c.status + ')</span>' : '') +
         '</button>';
     }
-    listEl.innerHTML = html || '<div style="color:#6b6660;font-size:13px;padding:10px;">Nenhum cliente / No clients</div>';
+    listEl.innerHTML = html || '<div style="color:#6b6660;font-size:13px;padding:10px;">' +
+      (pickerAffiliateMode ? 'Nenhum afiliado / No affiliates' : 'Nenhum cliente / No clients') + '</div>';
   };
 
   window.apexClientPickerGo = function (id) {
     if (pickerSellerMode) { openSellerPreviewPicker(id); return; }
+    if (pickerAffiliateMode) { window.location.href = "partner.html?previewAs=" + encodeURIComponent(id); return; }
     window.location.href = "portal.html?previewAs=" + encodeURIComponent(id);
   };
 
@@ -1059,7 +1080,7 @@ function navSvg(type) {
   // phone never offers a page the desktop does not.
   function getMobileNavConfig(navRole, opts) {
     if (opts && opts.side === "business_system") {
-      var bsBiz = [MTAB_VENDAS];
+      var bsBiz = [MTAB_VENDAS, mobileTabDef("affiliates", "affiliates.html", "user-plus", "Afiliados", "Affiliates")];
       if (opts.learn) { bsBiz = [learnEntry()].concat(bsBiz); }
       return {
         spots: [
@@ -1435,4 +1456,111 @@ function navSvg(type) {
     setupTabStrips();
   };
 
+})();
+
+// ── Salesperson approval: the passkey invite window (client.html and
+// dashboard.html share it). Approving asks for the salesperson's mobile number
+// and shows the invite link. No username or password is ever shown.
+(function () {
+  var st = null;
+  function en() { return document.body.classList.contains("lang-en"); }
+  function t(pt, eng) { return en() ? eng : pt; }
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function box() {
+    var ov = document.getElementById("apexSellerInvite");
+    if (ov) { return ov; }
+    ov = document.createElement("div");
+    ov.id = "apexSellerInvite";
+    ov.style.cssText = "display:none;position:fixed;inset:0;z-index:1200;background:rgba(0,0,0,0.55);align-items:center;justify-content:center;padding:18px;";
+    document.body.appendChild(ov);
+    return ov;
+  }
+  var BTN = "min-height:48px;border-radius:9px;padding:11px;font-family:'Inter',sans-serif;font-size:14px;font-weight:700;cursor:pointer;";
+  var MAIN = BTN + "width:100%;background:#1a1a1d;border:1px solid #1a1a1d;color:#fff;";
+  var SIDE = BTN + "flex:1;background:transparent;border:1px solid #d8d2c8;color:#1a1a1d;";
+  var FIELD = "min-height:48px;border:1px solid #d8d2c8;border-radius:9px;padding:8px 10px;font-size:16px;background:#fff;color:#1a1a1d;";
+  function render() {
+    var ov = box();
+    var html = '<div role="dialog" style="background:#fff;color:#1a1a1d;border-radius:14px;max-width:420px;width:100%;max-height:90vh;overflow:auto;padding:22px 20px;font-family:\'Inter\',sans-serif;box-shadow:0 18px 50px rgba(0,0,0,0.3);">' +
+      '<div style="font-size:17px;font-weight:800;margin-bottom:10px;">' + t("Convite do vendedor", "Salesperson invite") + (st.name ? ": " + esc(st.name) : "") + '</div>';
+    var r = st.result;
+    if (r && r.already) {
+      html += '<p style="font-size:14px;margin:0 0 14px;">' + t("Esta pessoa já tem acesso ou um convite. Nada novo foi criado. Para um link novo, o dono usa Pessoas e acessos.",
+        "This person already has access or an invite. Nothing new was created. For a new link, the owner uses People and access.") + '</p>';
+    } else if (r) {
+      html += '<p style="font-size:13px;color:#6b6660;margin:0 0 10px;">' + t("Convite criado. O vendedor abre o link, recebe um código no celular e cria uma passkey. Vale por 72 horas.",
+          "Invite created. The salesperson opens the link, gets a code on their phone and creates a passkey. Valid for 72 hours.") + '</p>' +
+        '<div style="background:#f6f4ef;border-radius:9px;padding:12px;margin-bottom:12px;font-size:13px;word-break:break-all;user-select:all;">' + esc(r.invite_url) + '</div>' +
+        '<button type="button" data-si="wa" style="' + MAIN + 'margin-bottom:9px;">' + t("Enviar pelo WhatsApp", "Send on WhatsApp") + '</button>' +
+        '<div style="display:flex;gap:9px;margin-bottom:9px;"><button type="button" data-si="copy" style="' + SIDE + '">' +
+        (st.copied ? t("Copiado", "Copied") : t("Copiar convite", "Copy invite")) + '</button></div>';
+    } else {
+      html += '<p style="font-size:13px;color:#6b6660;margin:0 0 10px;">' + t("Escolha o país e digite o celular do vendedor.", "Select the country and enter the salesperson's mobile number.") + '</p>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"><select data-si="cc" style="' + FIELD + 'flex:1 1 100%;">' +
+        '<option value="1"' + (st.cc === "55" ? "" : " selected") + '>' + t("Estados Unidos (+1)", "United States (+1)") + '</option>' +
+        '<option value="55"' + (st.cc === "55" ? " selected" : "") + '>' + t("Brasil (+55)", "Brazil (+55)") + '</option></select>' +
+        '<input type="tel" inputmode="tel" data-si="phone" value="' + esc(st.typed) + '" placeholder="' + (st.cc === "55" ? "(11) 98765-4321" : "(407) 555-0123") + '" style="' + FIELD + 'flex:1 1 100%;min-width:0;"></div>' +
+        (st.err ? '<div style="color:#b44040;font-size:13px;margin-bottom:10px;">' + esc(st.err) + '</div>' : '') +
+        '<button type="button" data-si="go" style="' + MAIN + 'margin-bottom:9px;"' + (st.busy ? " disabled" : "") + '>' + t("Aprovar e criar convite", "Approve and create invite") + '</button>';
+    }
+    if (st.note) { html += '<div style="color:#b44040;font-size:13px;margin-bottom:10px;">' + esc(st.note) + '</div>'; }
+    html += '<div style="display:flex;"><button type="button" data-si="close" style="' + SIDE + '">' + t("Fechar", "Close") + '</button></div></div>';
+    ov.innerHTML = html;
+    ov.style.display = "flex";
+    function el(k) { return ov.querySelector('[data-si="' + k + '"]'); }
+    el("close").onclick = function () { ov.style.display = "none"; };
+    var phone = el("phone"), cc = el("cc");
+    if (phone) {
+      phone.oninput = function () { window.apexFormatPhoneByCountry(phone, cc.value); st.typed = phone.value; };
+      cc.onchange = function () { st.cc = cc.value; render(); };
+    }
+    if (el("go")) { el("go").onclick = function () { submit(String(window.apexFormatPhoneByCountry(phone, cc.value) || "")); }; }
+    if (el("copy")) { el("copy").onclick = copy; }
+    // window.open stays inside the click, with no wait before it.
+    if (el("wa")) {
+      el("wa").onclick = function () {
+        var digits = window.apexDialDigits ? window.apexDialDigits(st.result.whatsapp_digits) : String(st.result.whatsapp_digits || "").replace(/\D/g, "");
+        var tab = window.open("https://wa.me/" + digits + "?text=" + encodeURIComponent(st.result.message || st.result.invite_url), "_blank");
+        if (!tab) { st.note = t("O WhatsApp não abriu. Use Copiar convite.", "WhatsApp did not open. Use Copy invite."); render(); }
+      };
+    }
+  }
+  function copy() {
+    var text = st.result.message || st.result.invite_url;
+    var done = function () { st.copied = true; render(); };
+    var fail = function () { st.note = t("Não foi possível copiar. Selecione o link acima.", "Could not copy. Select the link above."); render(); };
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, fail); return; }
+    fail();
+  }
+  function call(body) {
+    return st.apiFetch("/api/gm/seller-login-requests/" + encodeURIComponent(st.id) + "/approve", { method: "POST", body: body })
+      .then(function (res) { return res.json().then(function (d) { return { ok: res.ok, data: d }; }); });
+  }
+  function message(d) { return d.error_pt ? t(d.error_pt, d.error_en) : (d.error || "Erro"); }
+  function handle(r, mine) {
+    if (mine !== st) { return; }
+    st.busy = false;
+    if (r.ok) { st.result = r.data; st.err = ""; st.onDone(); }
+    // The first look sends no number; being asked for one is not an error.
+    else if (!(r.data.need_phone && !st.typed)) { st.err = message(r.data); }
+    render();
+  }
+  function submit(digits) {
+    if (!digits) { st.err = t("Digite o número do vendedor.", "Type the salesperson's number."); render(); return; }
+    var mine = st;
+    st.busy = true; st.err = ""; render();
+    call({ phone: "+" + st.cc + digits }).then(function (r) { handle(r, mine); })
+      .catch(function (e) { st.busy = false; st.err = e.message; render(); });
+  }
+  // opts: { id, name, apiFetch, onDone }
+  window.apexSellerInvite = function (opts) {
+    st = { id: opts.id, name: opts.name || "", apiFetch: opts.apiFetch, onDone: opts.onDone || function () {},
+      cc: "1", typed: "", err: "", note: "", busy: false, copied: false, result: null };
+    var mine = st;
+    render();
+    // With no number: answers "already" for someone who has access, otherwise asks for one.
+    return call({}).then(function (r) { handle(r, mine); }).catch(function (e) { st.err = e.message; render(); });
+  };
 })();

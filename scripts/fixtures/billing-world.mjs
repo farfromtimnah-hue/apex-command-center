@@ -135,7 +135,7 @@ export async function newBilling(opts) {
         const p = rec.params;
         const sess = { id: id, object: "checkout.session", status: "open", payment_status: "unpaid", mode: p.get("mode"), livemode: false,
           client_reference_id: p.get("client_reference_id"), url: "https://checkout.stripe.test/c/" + id, subscription: null,
-          metadata: { signup_id: p.get("metadata[signup_id]"), client_id: p.get("metadata[client_id]") }, price: p.get("line_items[0][price]") };
+          metadata: Object.assign({ signup_id: p.get("metadata[signup_id]"), client_id: p.get("metadata[client_id]") }, p.get("metadata[move_client_id]") ? { move_client_id: p.get("metadata[move_client_id]") } : {}), price: p.get("line_items[0][price]") };
         w.sessions[id] = sess; if (idem) { byIdem[idem] = id; }
         return { json: sess };
       }
@@ -163,9 +163,10 @@ export async function newBilling(opts) {
     o = o || {};
     const sess = w.sessions[sessionId]; const id = "sub_t" + (++subn);
     sess.status = "complete"; sess.payment_status = o.paymentStatus || "paid"; sess.subscription = id;
-    const sg = d.one("SELECT * FROM billing_signups WHERE id = ?", sess.client_reference_id) || {};
+    const ref = sess.metadata.signup_id || sess.client_reference_id;
+    const sg = d.one("SELECT * FROM billing_signups WHERE id = ?", ref) || {};
     w.subs[id] = { id: id, object: "subscription", livemode: !!sess.livemode, customer: "cus_t" + subn, status: "active", cancel_at: null, cancel_at_period_end: false,
-      metadata: { signup_id: sess.client_reference_id, client_id: sg.client_id }, cancellation_details: null, payment_settings: { save_default_payment_method: "on_subscription" },
+      metadata: Object.assign({ signup_id: ref, client_id: sg.client_id }, sess.metadata.move_client_id ? { move_client_id: sess.metadata.move_client_id } : {}), cancellation_details: null, payment_settings: { save_default_payment_method: "on_subscription" },
       items: { data: [{ price: { id: sess.price }, current_period_end: Math.floor(Date.now() / 1000) + 86400 * 30 }] } };
     return id;
   };

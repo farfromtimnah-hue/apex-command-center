@@ -264,7 +264,7 @@ freshPage("dashboard.html");
 window.initNav();
 window.apexDockGroupToggle("business");
 eq((els.panel.innerHTML.match(/apexNavSetView\('[a-z]+'\)/g) || []),
-   ["apexNavSetView('alice')", "apexNavSetView('rafa')", "apexNavSetView('dev')", "apexNavSetView('client')", "apexNavSetView('seller')"],
+   ["apexNavSetView('alice')", "apexNavSetView('rafa')", "apexNavSetView('dev')", "apexNavSetView('client')", "apexNavSetView('seller')", "apexNavSetView('affiliate')"],
    "a developer keeps the DEV switcher on the phone, even while previewing rafa");
 
 // ---- the tool used last, same rule as the client portal ----

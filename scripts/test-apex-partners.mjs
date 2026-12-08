@@ -13,6 +13,7 @@
 // in a client's gm_leads — the two tiers share the word "lead" and nothing else.
 //
 // Real handlers are evaled against a recording fake D1.
+import { movesOff } from "./fixtures/moves-off.mjs";
 import { readFileSync } from "fs";
 
 const worker  = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
@@ -20,6 +21,7 @@ const clients = readFileSync(new URL("../clients.html", import.meta.url), "utf8"
 const page    = readFileSync(new URL("../apex-referral.html", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../migrations/apex_partners.sql", import.meta.url), "utf8");
 
+Object.assign(globalThis, movesOff);
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + a); }

@@ -6,6 +6,7 @@
 // Nothing here touches the network or the production database.
 import { readFileSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { movesOff } from "./moves-off.mjs";
 
 const root = new URL("../../", import.meta.url);
 export const workerSrc = readFileSync(new URL("worker/index.js", root), "utf8");
@@ -93,6 +94,9 @@ export function makeDb(extraMigrations) {
 // returns them. names: functions to cut from the Worker; vars: top-level vars.
 // src: another version of the Worker source (for a before and after run).
 export function build(names, vars, stubs, src) {
+  const moves = {};
+  Object.keys(movesOff).forEach(function (k) { if (names.indexOf(k) === -1 && (vars || []).indexOf(k) === -1) { moves[k] = movesOff[k]; } });
+  stubs = Object.assign(moves, stubs || {});
   const stubNames = Object.keys(stubs || {});
   const body = (vars || []).map(function (v) { return varSrc(v, src); }).concat(names.map(function (n) { return fnSrc(n, src); })).join("\n") +
     "\nreturn { " + names.join(", ") + " };";

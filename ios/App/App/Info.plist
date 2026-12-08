@@ -51,6 +51,8 @@
 	<string>Apex Command Center uses your location to confirm where a Tap to Pay card payment is accepted, which Stripe requires to process the payment.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Apex Command Center uses the camera when you choose to take a photo, for example a logo, a flyer or a seller photo.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Apex Command Center adds a video to your Photos only when you tap to download it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Apex Command Center uses the microphone so you can speak your tasks and notes instead of typing them.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

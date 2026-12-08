@@ -137,6 +137,21 @@ const GO = (w, m, p, who, body, o) => w.req(m, p, body, Object.assign({ who: who
   check("cancel: too many clicks is 429", !!limited);
 }
 
+// ---- portal language ----
+{
+  const got = [];
+  for (const [business, person, path] of [["pt", null, "portal"], ["en", null, "portal"], ["pt", "en", "cancel"], ["en", "pt", "cancel"]]) {
+    const w = await world();
+    w.d.x("UPDATE clients SET language = ? WHERE id = ?", business, w.CID);
+    if (person) {
+      await GO(w, "PUT", "/api/me/language", "owner1", { language: person });
+    }
+    await GO(w, "POST", "/api/billing/" + path, "owner1", {});
+    got.push(w.portalCalls()[0].params.get("locale"));
+  }
+  check("portal and cancel: locale is the person's saved language, else the business's", got.join() === "pt-BR,en,en,pt-BR", got.join());
+}
+
 // ---- portal (update the card, invoices) ----
 {
   const w = await world();
@@ -192,7 +207,9 @@ async function del(w, who, scope, extra) { return GO(w, "POST", "/api/me/deletio
 {
   const w = await world({ status: "past_due", pastDue: new Date().toISOString() });
   const r = await del(w, "owner1", "business");
-  check("deletion: with an open unpaid invoice nothing is changed at Stripe and staff are alerted (deletion_open_invoice)", r.status === 200 && w.subPosts().length === 0 && w.alerts().some((a) => a.kind === "deletion_open_invoice"), r.text);
+  const dels = w.calls.stripe.filter((c) => c.path === "/v1/subscriptions/sub_1" && c.method === "DELETE");
+  check("deletion: with an open unpaid invoice the subscription is canceled now, so no further charge is tried, and staff are told (deletion_open_invoice)",
+    r.status === 200 && w.subPosts().length === 0 && dels.length === 1 && w.alerts().some((a) => a.kind === "deletion_open_invoice"), r.text);
 }
 {
   const w = await world({ source: "apple" });

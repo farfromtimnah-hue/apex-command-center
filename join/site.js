@@ -13,7 +13,9 @@
   function smooth(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
   function head() {
     if (!top) { return; }
-    var tall = top.offsetHeight;
+    // The bar's own row, not the element: on the questions screen the element is as tall as the page.
+    var bar = top.firstElementChild || top;
+    var tall = bar.offsetHeight + (parseFloat(window.getComputedStyle(top).paddingTop) || 0);
     root.style.setProperty('--head', tall + 'px');
     top.classList.toggle('tall', tall > window.innerHeight * 0.2);
   }

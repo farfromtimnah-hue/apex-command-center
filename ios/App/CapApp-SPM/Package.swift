@@ -12,12 +12,12 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", exact: "8.5.0"),
-        .package(name: "AparajitaCapacitorBiometricAuth", path: "../../../node_modules/@aparajita/capacitor-biometric-auth"),
-        .package(name: "CapacitorFirebaseAuthentication", path: "../../../node_modules/@capacitor-firebase/authentication"),
-        .package(name: "CapacitorApp", path: "../../../node_modules/@capacitor/app"),
-        .package(name: "CapacitorBrowser", path: "../../../node_modules/@capacitor/browser"),
-        .package(name: "CapacitorPreferences", path: "../../../node_modules/@capacitor/preferences"),
-        .package(name: "CapacitorPushNotifications", path: "../../../node_modules/@capacitor/push-notifications")
+        .package(name: "AparajitaCapacitorBiometricAuth", path: "../../../../apex-command-center/node_modules/@aparajita/capacitor-biometric-auth"),
+        .package(name: "CapacitorFirebaseAuthentication", path: "../../../../apex-command-center/node_modules/@capacitor-firebase/authentication"),
+        .package(name: "CapacitorApp", path: "../../../../apex-command-center/node_modules/@capacitor/app"),
+        .package(name: "CapacitorBrowser", path: "../../../../apex-command-center/node_modules/@capacitor/browser"),
+        .package(name: "CapacitorPreferences", path: "../../../../apex-command-center/node_modules/@capacitor/preferences"),
+        .package(name: "CapacitorPushNotifications", path: "../../../../apex-command-center/node_modules/@capacitor/push-notifications")
     ],
     targets: [
         .target(

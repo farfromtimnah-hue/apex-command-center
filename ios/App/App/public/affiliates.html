@@ -1,0 +1,1617 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
+       native-bridge.js?v=1788495974, so it is installed before anything that can throw.
+
+       WHY: the log showed "⚡️ JS Eval error A JavaScript exception occurred"
+       with no detail, and every downstream symptom (no WIRE-INIT, no WIRE-POLL,
+       no replay block, hasListeners=false forever) is consistent with a script
+       dying early. Capacitor only prints that generic string, so the actual
+       message, file, line and stack have to be captured here.
+
+       Buffers into a cookie as well as the console, because the native log is
+       only reachable once the Capacitor plugin exists -- which is exactly what
+       may not have happened yet when the error fires. native-bridge.js?v=1788495974 replays
+       this buffer into the native log once the plugin appears. -->
+  <script>
+  (function () {
+    var P = String(window.location.protocol || "").toLowerCase();
+    if (P !== "capacitor:" && P !== "ionic:" && P !== "file:") { return; }
+
+    function stash(kind, detail) {
+      var line = "[" + kind + "] " + detail;
+      try { if (window.console && console.log) { console.log("[APEXERR] " + line); } } catch (e) {}
+      // Same cookie the trace buffer uses, so one replay surfaces both.
+      try {
+        var name = "apextrace=";
+        var parts = String(document.cookie || "").split(";");
+        var buf = "";
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i];
+          while (p.charAt(0) === " ") { p = p.substring(1); }
+          if (p.indexOf(name) === 0) { buf = decodeURIComponent(p.substring(name.length)); break; }
+        }
+        buf = buf + (buf ? "\n" : "") + "ERR " + line;
+        if (buf.length > 7000) { buf = buf.slice(buf.length - 7000); }
+        document.cookie = "apextrace=" + encodeURIComponent(buf) + "; max-age=86400; path=/";
+      } catch (e) {}
+      // And straight to native if the plugin is already up.
+      try {
+        var C = window.Capacitor;
+        if (C && C.Plugins && C.Plugins.ApexLockCover && C.Plugins.ApexLockCover.trace) {
+          C.Plugins.ApexLockCover.trace({ message: "JSERROR " + line });
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener("error", function (ev) {
+      // Resource load failures (img/script 404) surface here with no ev.error;
+      // they are worth seeing too, since a failed script tag would explain a
+      // missing function just as well as a thrown exception.
+      if (ev && ev.target && ev.target !== window && ev.target.tagName) {
+        stash("RESOURCE", ev.target.tagName + " failed to load: " +
+          (ev.target.src || ev.target.href || "?"));
+        return;
+      }
+      var e = ev && ev.error;
+      stash("ERROR",
+        (ev && ev.message ? ev.message : "?") +
+        " @ " + (ev && ev.filename ? ev.filename : "?") +
+        ":" + (ev && ev.lineno !== undefined ? ev.lineno : "?") +
+        ":" + (ev && ev.colno !== undefined ? ev.colno : "?") +
+        " | stack=" + (e && e.stack ? String(e.stack).slice(0, 400) : "none"));
+    }, true);
+
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      stash("REJECTION",
+        (r && r.message ? r.message : String(r)) +
+        " | stack=" + (r && r.stack ? String(r.stack).slice(0, 400) : "none"));
+    });
+
+    window.__apexErrHookInstalled = true;
+  })();
+  </script>
+  <script src="native-bridge.js?v=1796704269"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a1a1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
+  <link rel="stylesheet" href="mobile.css">
+  <script src="pwa.js" defer></script>
+  <title data-title-pt="Apex · Afiliados" data-title-en="Apex · Affiliates">Apex · Afiliados</title>
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --surface:  #f9f7f4;
+      --header:   #1a1a1d;
+      --gold:     #C9A43A;
+      --gold-dim: rgba(201,164,58,0.14);
+      --brown:    #7a5c2e;
+      --text:     #1a1a1d;
+      --muted:    #6b6660;
+      --border:   #e8e2d9;
+      --card:     #ffffff;
+      --radius:   10px;
+      --shadow:   0 2px 16px rgba(26,26,29,0.08);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--surface);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Bilingual ───────────────────────────────────────────────────────── */
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+    #appHeader {
+      background: var(--header);
+      height: 64px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      gap: 16px;
+    }
+    .header-right { display: flex; align-items: center; gap: 14px; }
+    .user-pill { display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.7); font-size: 13px; }
+    .role-badge {
+      background: var(--gold-dim); border: 1px solid rgba(201,164,58,0.4); color: var(--gold);
+      font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;
+      padding: 2px 8px; border-radius: 10px;
+    }
+    .btn-header {
+      background: transparent; border: 1.5px solid rgba(255,255,255,0.18);
+      color: rgba(255,255,255,0.75); font-family: 'Inter', sans-serif; font-size: 12px;
+      font-weight: 500; padding: 5px 13px; border-radius: 20px; cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .btn-header:hover { border-color: rgba(255,255,255,0.45); color: #fff; }
+    .lang-btn {
+      background: transparent; border: 1.5px solid var(--gold); color: var(--gold);
+      font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+      padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s;
+    }
+    .lang-btn:hover { background: var(--gold-dim); }
+
+    /* ── Loading screen ──────────────────────────────────────────────────── */
+    #loadingScreen {
+      flex: 1; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px; color: var(--muted); font-size: 14px;
+    }
+    #loadingScreen[hidden] { display: none !important; }
+    .spinner {
+      width: 32px; height: 32px; border: 3px solid var(--border);
+      border-top-color: var(--gold); border-radius: 50%; animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── App main ────────────────────────────────────────────────────────── */
+    #appMain {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* The page is built from the same parts as clients.html and dashboard.html:
+       photo hero with glass tiles, the gold add button, one white card with
+       sub tabs, the clients table (cards on a phone), and modal sheets. */
+
+    /* ── Hero photo section (clients.html) ───────────────────────────────── */
+    .hero-section {
+      position: relative;
+      padding: 32px 32px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      overflow: hidden;
+    }
+    #heroBgImage {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 0;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      transform-origin: center center;
+    }
+    @keyframes kenburns {
+      from { transform: scale(1.0) translate(0, 0); }
+      to   { transform: scale(1.06) translate(1.5%, 0.8%); }
+    }
+    #heroBgImage.is-loaded { animation: kenburns 28s ease-in-out infinite alternate; }
+    #heroBgScrim {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 1;
+      background: rgba(20, 18, 16, 0.62);
+    }
+    .hero-content {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .page-heading-hero { font-size: 22px; font-weight: 700; color: #fff; }
+
+    /* ── Glass tiles (dashboard.html) ────────────────────────────────────── */
+    .glass-tile-row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .glass-tile {
+      background: rgba(26, 22, 18, 0.52);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 12px;
+      padding: 20px 24px;
+      flex: 1 1 0;
+      min-width: 130px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .glass-tile-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.55);
+    }
+    .glass-tile-value { font-size: 34px; font-weight: 700; color: #fff; line-height: 1; white-space: nowrap; }
+    .glass-tile-value.is-gold { color: var(--gold); }
+    .glass-tile-sub { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.7); }
+
+    /* ── Below-hero section (clients.html) ───────────────────────────────── */
+    .below-section {
+      padding: 28px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .below-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 16px;
+    }
+    .btn-add-client {
+      background: var(--gold);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 18px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+      min-height: 40px;
+    }
+    .btn-add-client:hover { opacity: 0.88; }
+    .btn-add-client[hidden] { display: none !important; }
+
+    .content-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    /* ── Sub tabs (clients.html .inv-subtab-bar) ─────────────────────────── */
+    .inv-subtab-bar {
+      display: flex;
+      gap: 0;
+      border-bottom: 1px solid var(--border);
+      padding: 0 6px;
+    }
+    .inv-subtab {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      font-family: 'Inter', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      padding: 10px 14px 9px;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s;
+      margin-bottom: -1px;
+      white-space: nowrap;
+    }
+    .inv-subtab:hover { color: var(--text); }
+    .inv-subtab.active { color: var(--gold); border-bottom-color: var(--gold); }
+
+    /* A short line under the tabs that says what the tab holds. */
+    .ap-intro { font-size: 13px; color: var(--muted); line-height: 1.55; padding: 14px 20px 12px; border-bottom: 1px solid var(--border); }
+
+    /* ── Table (clients.html .clients-table; cards on a phone via mobile.css) */
+    .clients-table { width: 100%; border-collapse: collapse; }
+    .clients-table th {
+      padding: 10px 16px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: var(--muted);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .clients-table td {
+      padding: 14px 16px;
+      font-size: 13px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    .clients-table tr:last-child td { border-bottom: none; }
+    .clients-table tbody tr:hover td { background: #fdf7eb; }
+    .clients-table tbody tr[data-open] { cursor: pointer; }
+    .clients-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .clients-table td.wrap { min-width: 220px; line-height: 1.5; }
+    .client-name-link {
+      background: none; border: none; padding: 0; text-align: left; cursor: pointer;
+      font-family: 'Inter', sans-serif; font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      text-decoration: none;
+      transition: color 0.12s;
+    }
+    .client-name-link:hover { color: var(--gold); }
+    .cell-sub { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+    .btn-archive {
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--muted);
+      font-family: 'Inter', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      min-height: 36px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-archive:hover { color: var(--text); border-color: var(--gold); }
+
+    /* ── Status pills (clients.html .ap-pill, Apex partners) ─────────────── */
+    .ap-pill {
+      flex-shrink: 0; font-size: 11px; font-weight: 700;
+      padding: 4px 10px; border-radius: 999px; white-space: nowrap; display: inline-block;
+    }
+    .ap-pill-gold  { background: rgba(201,164,58,0.18); color: #7a5f18; }
+    .ap-pill-green { background: rgba(63,125,78,0.14);  color: #2f6b3e; }
+    .ap-pill-muted { background: rgba(107,102,96,0.13); color: #575249; }
+
+    /* Safety net only: the columns are chosen to fit at 900px and become cards on a phone. */
+    .table-scroll { overflow-x: auto; }
+    .empty-state { padding: 52px 24px; text-align: center; color: var(--muted); font-size: 14px; }
+    .error-msg { padding: 20px; color: #b44040; font-size: 13px; }
+
+    /* ── Modal (clients.html); a full screen sheet on a phone via mobile.css */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(26,26,29,0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+    .modal-overlay[hidden] { display: none !important; }
+    .modal-box {
+      background: var(--card);
+      border-radius: 12px;
+      box-shadow: 0 8px 48px rgba(26,26,29,0.22);
+      width: 100%;
+      max-width: 500px;
+      max-height: 90vh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 20px 24px 16px;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      background: var(--card);
+      z-index: 1;
+    }
+    .modal-header h3 { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+    .modal-close {
+      background: none;
+      border: none;
+      font-size: 22px;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0 4px;
+      line-height: 1;
+      min-width: 32px;
+      min-height: 32px;
+    }
+    .modal-close:hover { color: var(--text); }
+    .modal-body {
+      padding: 20px 24px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .field-group { display: flex; flex-direction: column; gap: 5px; }
+    .field-group label { font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
+    .field-group input,
+    .field-group select,
+    .field-group textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 11px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface);
+      transition: border-color 0.15s;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .field-group textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
+    /* Every dropdown keeps its arrow, so it never looks like a text box. */
+    .field-group select { -webkit-appearance: menulist; appearance: auto; }
+    .field-group input:focus,
+    .field-group select:focus,
+    .field-group textarea:focus { outline: none; border-color: var(--gold); }
+    .field-row { display: flex; gap: 12px; align-items: flex-end; }
+    .field-row .field-group { flex: 1; min-width: 0; }
+    .field-group[hidden] { display: none !important; }
+    .btn-primary {
+      background: var(--gold);
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 11px 16px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+      width: 100%;
+      min-height: 42px;
+      text-decoration: none;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .btn-primary:hover    { opacity: 0.88; }
+    .btn-primary:disabled { opacity: 0.42; cursor: not-allowed; }
+    .form-status { font-size: 12px; color: var(--muted); min-height: 16px; }
+    .form-status.is-error { color: #b44040; }
+
+    /* Country code beside the number (portal.html "Add a person"). */
+    .phone-pick { display: flex; gap: 8px; }
+    .field-group .phone-pick select { width: auto; flex: 0 0 auto; min-height: 48px; }
+    .field-group .phone-pick input { flex: 1; min-width: 0; min-height: 48px; }
+
+    /* Checkbox with its sentence (contract-view.html .consent) */
+    .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; min-height: 44px; cursor: pointer; }
+    .consent input { width: 22px; height: 22px; flex: 0 0 auto; margin-top: 0; accent-color: var(--gold); cursor: pointer; }
+    .consent small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* ── Sections, buttons and the commission card inside a sheet
+          (clients.html Apex partner card, .ap-*) ─────────────────────────── */
+    .ap-section { padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .ap-section:first-child { padding-top: 0; border-top: none; }
+    .ap-comm-title { font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.07em; text-transform: uppercase; }
+    .ap-comm-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .ap-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 15px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .ap-comm-total { font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .ap-comm-line { font-size: 13px; display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    .ap-link-box { font-size: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 9px 11px; overflow-wrap: anywhere; }
+    .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .ap-btn {
+      flex: 1 1 0; min-width: 120px; min-height: 42px;
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface);
+      font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 700;
+      color: var(--text); cursor: pointer; text-decoration: none; padding: 0 12px;
+    }
+    .ap-btn:hover { border-color: var(--gold); color: var(--brown); }
+    .ap-btn.danger { color: #b44040; border-color: #b44040; }
+    .btn-whatsapp-send { background: #1fa855; color: #fff; border-color: #1fa855; }
+    .btn-whatsapp-send:hover { color: #fff; border-color: #1fa855; opacity: 0.88; }
+    .confirm-row { background: #fdf3f3; border: 1px solid #efc9c9; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; gap: 10px; }
+
+    /* Tab panels that are not tables get the same padding as a modal body. */
+    .tab-pad { padding: 20px; display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+
+    /* ── Responsive ──────────────────────────────────────────────────────── */
+    @media (max-width: 1100px) {
+      .clients-table th, .clients-table td { padding-left: 10px; padding-right: 10px; }
+      .clients-table th { white-space: normal; }
+      .clients-table td:first-child { min-width: 120px; }
+    }
+    @media (max-width: 600px) {
+      .hero-section { padding: 20px 16px; }
+      .below-section { padding: 16px; }
+      .glass-tile { padding: 16px 18px; }
+      .glass-tile-value { font-size: 28px; }
+      .below-header-row .btn-add-client { flex: 1; min-height: 44px; }
+      .field-row { flex-direction: column; align-items: stretch; }
+    }
+    @media (max-width: 768px) {
+      /* The sheets are full screen on a phone; above the tab bar so Save is never under it. */
+      #modalAddAffiliate, #modalAffiliate, #modalStory { z-index: 1000; }
+      /* The sheet's top padding moves into the sticky header, so nothing scrolls above it. */
+      #modalAddAffiliate .modal-box, #modalAffiliate .modal-box, #modalStory .modal-box { padding-top: 0 !important; }
+      #modalAddAffiliate .modal-header, #modalAffiliate .modal-header, #modalStory .modal-header { padding-top: calc(18px + env(safe-area-inset-top)); }
+      .clients-table td.wrap { min-width: 0; }
+      .mc-table td.mc-field.wrap { display: block; }
+      .mc-table td.mc-field.wrap::before { display: block; margin-bottom: 4px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #heroBgImage.is-loaded { animation: none; }
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="lang-pt">
+
+  <header id="appHeader">
+    <div class="header-right">
+      <div class="user-pill">
+        <span id="headerEmail"></span>
+        <span class="role-badge" id="headerRole"></span>
+      </div>
+      <button class="lang-btn" data-help="admin-menu-language-learn#menu#2" onclick="apexNavToggleLang()">
+        <span class="show-pt">EN</span>
+        <span class="show-en">PT</span>
+      </button>
+      <button class="btn-header" onclick="handleSignOut()">
+        <span class="show-pt">Sair</span>
+        <span class="show-en">Sign out</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="pageWrapper">
+    <div id="navSidebar"></div>
+    <div id="contentArea">
+      <div id="loadingScreen">
+        <div class="spinner"></div>
+        <span class="show-pt">Carregando...</span>
+        <span class="show-en">Loading...</span>
+      </div>
+
+      <main id="appMain" hidden>
+        <!-- Hero: photo, page title and the four numbers. -->
+        <div class="hero-section">
+          <div id="heroBgImage" aria-hidden="true"></div>
+          <div id="heroBgScrim" aria-hidden="true"></div>
+          <div class="hero-content">
+            <h1 class="page-heading-hero">
+              <span class="show-pt">Afiliados</span>
+              <span class="show-en">Affiliates</span>
+            </h1>
+            <div class="glass-tile-row" id="tilesBox">
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Afiliados</span><span class="show-en">Affiliates</span></div>
+                <div class="glass-tile-value" id="tileAffiliates">--</div>
+              </div>
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Neg&oacute;cios trazidos</span><span class="show-en">Businesses brought</span></div>
+                <div class="glass-tile-value" id="tileBrought">--</div>
+                <div class="glass-tile-sub"><span class="show-pt">At&eacute; hoje</span><span class="show-en">To date</span></div>
+              </div>
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Ainda ativos</span><span class="show-en">Still active</span></div>
+                <div class="glass-tile-value is-gold" id="tileActive">--</div>
+                <div class="glass-tile-sub" id="tileRetention"></div>
+              </div>
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Lista de espera</span><span class="show-en">Waitlist</span></div>
+                <div class="glass-tile-value" id="tileWaitlist">--</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="below-section">
+          <div class="below-header-row">
+            <button type="button" class="btn-add-client" id="btnAddAffiliate" onclick="openAddAffiliate()">
+              <span class="show-pt">+ Novo afiliado</span>
+              <span class="show-en">+ Add affiliate</span>
+            </button>
+            <button type="button" class="btn-add-client" id="btnAddStory" onclick="openStory(null)" hidden>
+              <span class="show-pt">+ Nova hist&oacute;ria</span>
+              <span class="show-en">+ Add story</span>
+            </button>
+          </div>
+
+          <div class="content-card">
+            <div class="inv-subtab-bar m-scroll-tabs" role="tablist">
+              <button type="button" class="inv-subtab active" id="tabList" role="tab" onclick="switchTab('list')">
+                <span class="show-pt">Afiliados</span><span class="show-en">Affiliates</span>
+              </button>
+              <button type="button" class="inv-subtab" id="tabProof" role="tab" onclick="switchTab('proof')">
+                <span class="show-pt">Cofre de provas</span><span class="show-en">Proof Vault</span>
+              </button>
+              <button type="button" class="inv-subtab" id="tabDefaults" role="tab" onclick="switchTab('defaults')">
+                <span class="show-pt">Comiss&atilde;o padr&atilde;o</span><span class="show-en">Default commission</span>
+              </button>
+            </div>
+
+            <div id="panelList">
+              <p class="ap-intro">
+                <span class="show-pt">Trazidos: todo neg&oacute;cio que virou cliente pelo link do afiliado. Ativos: desses, os ativos, n&atilde;o arquivados e com o acesso ligado. Lista de espera: pessoas que entraram pelo link e ainda n&atilde;o s&atilde;o clientes.</span>
+                <span class="show-en">Brought: every business that became a client through the affiliate's link. Active: of those, the ones that are active, not archived and with access on. Waitlist: people who came through the link and are not clients yet.</span>
+              </p>
+              <div id="listBox" class="table-scroll"><div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div></div>
+            </div>
+
+            <div id="panelProof" hidden>
+              <p class="ap-intro">
+                <span class="show-pt">Hist&oacute;rias de pessoas reais, com nome. Os afiliados veem e compartilham somente as que t&ecirc;m a permiss&atilde;o marcada.</span>
+                <span class="show-en">Stories from real, named people. Affiliates see and share only the ones with the permission ticked.</span>
+              </p>
+              <div id="proofList" class="table-scroll"></div>
+            </div>
+
+            <div id="panelDefaults" hidden>
+              <div class="tab-pad" id="defaultsBox"></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: new affiliate ═══════════════════════════════════════════════ -->
+  <div id="modalAddAffiliate" class="modal-overlay" hidden onclick="closeModal('modalAddAffiliate')">
+    <div class="modal-box" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="addAffTitle">
+      <div class="modal-header">
+        <h3 id="addAffTitle"><span class="show-pt">Novo afiliado</span><span class="show-en">New affiliate</span></h3>
+        <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeModal('modalAddAffiliate')">&#215;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label for="nName"><span class="show-pt">Nome</span><span class="show-en">Name</span></label>
+          <input type="text" id="nName" maxlength="200" autocomplete="off">
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label for="nContact"><span class="show-pt">Contato (opcional)</span><span class="show-en">Contact (optional)</span></label>
+            <input type="text" id="nContact" maxlength="200" autocomplete="off">
+          </div>
+          <div class="field-group">
+            <label for="nType"><span class="show-pt">Tipo (opcional)</span><span class="show-en">Type (optional)</span></label>
+            <input type="text" id="nType" maxlength="100" autocomplete="off">
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="nStatus"><span class="show-pt">Situa&ccedil;&atilde;o</span><span class="show-en">Status</span></label>
+          <select id="nStatus"></select>
+        </div>
+        <button type="button" class="btn-primary" id="nSave" onclick="addAffiliate()"><span class="show-pt">Adicionar afiliado</span><span class="show-en">Add affiliate</span></button>
+        <div class="form-status" id="nMsg" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: one affiliate (link, details, partner area, commission, remove) -->
+  <div id="modalAffiliate" class="modal-overlay" hidden onclick="closeAffiliate()">
+    <div class="modal-box" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="affTitle">
+      <div class="modal-header">
+        <h3 id="affTitle"></h3>
+        <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeAffiliate()">&#215;</button>
+      </div>
+      <div class="modal-body" id="affBody"></div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: add or edit a Proof Vault story ═══════════════════════════ -->
+  <div id="modalStory" class="modal-overlay" hidden onclick="closeModal('modalStory')">
+    <div class="modal-box" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="storyTitle">
+      <div class="modal-header">
+        <h3 id="storyTitle"></h3>
+        <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeModal('modalStory')">&#215;</button>
+      </div>
+      <div class="modal-body" id="storyBody"></div>
+    </div>
+  </div>
+
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
+    integrity="sha384-5y/1XyjXGriVPCsfTI3ap84Bg9Db2y/GiQjR3nbrVJE03bworx9G08uSJEMme/mI"
+    crossorigin="anonymous"></script>
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
+    integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
+    crossorigin="anonymous"></script>
+  <script src="nav.js?v=1796704272"></script>
+  <script src="help-config.js"></script>
+  <script src="help-core.js"></script>
+  <script src="help-widget.js"></script>
+
+  <script>
+    var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+
+    var FIREBASE_CONFIG = {
+      apiKey:            "AIzaSyB_OFg5ouKAu61vObNsHJaGQO0TikaIhy8",
+      authDomain:        "apex-command-center-4b038.firebaseapp.com",
+      projectId:         "apex-command-center-4b038",
+      storageBucket:     "apex-command-center-4b038.firebasestorage.app",
+      messagingSenderId: "894743550437",
+      appId:             "1:894743550437:web:45041f841f7e8196db770c"
+    };
+
+    var auth        = null;
+    var currentUser = null;
+
+    function handleSignOut() {
+      if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      auth.signOut().then(function () {
+        sessionStorage.removeItem("apex_role");
+        sessionStorage.removeItem("apex_email");
+        sessionStorage.removeItem("apex_display_name");
+        sessionStorage.removeItem("apex_avatar_url");
+        window.location.href = "index.html";
+      });
+    }
+
+    function getToken() {
+      if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
+      return currentUser.getIdToken();
+    }
+
+    function apiFetch(path, opts) {
+      path = window.apexSidePath ? window.apexSidePath(path, opts) : path;
+      return getToken().then(function (token) {
+        var method = (opts && opts.method) || "GET";
+        var headers = { "Authorization": "Bearer " + token };
+        var fetchOpts = { method: method, headers: headers };
+        if (opts && opts.body) {
+          headers["Content-Type"] = "application/json";
+          fetchOpts.body = JSON.stringify(opts.body);
+        }
+        return fetch(WORKER_URL + path, fetchOpts);
+      });
+    }
+
+        function isEn() {
+      return window.apexIsEn ? window.apexIsEn() : document.body.classList.contains("lang-en");
+    }
+    function t(pt, en) { return isEn() ? en : pt; }
+
+function escHtml(str) {
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function populateHeaderUser(email, displayName, avatarUrl) {
+      var emailEl = document.getElementById("headerEmail");
+      if (!emailEl) { return; }
+      var firstName;
+      if (displayName && displayName.trim()) {
+        var dn = displayName.trim();
+        firstName = dn.indexOf(" ") > -1 ? dn.split(" ")[0] : dn;
+      } else {
+        var atIdx = email ? email.indexOf("@") : -1;
+        firstName = atIdx > -1 ? email.slice(0, atIdx) : (email || "");
+      }
+      var label = firstName || email;
+      var imgHtml = "";
+      if (avatarUrl) {
+        var src = WORKER_URL + "/api/users/" + encodeURIComponent(email) + "/avatar-image";
+        imgHtml = "<img src=\"" + src + "\" alt=\"\" style=\"width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;\">";
+      } else {
+        var initial = (label.charAt(0) || "?").toUpperCase();
+        imgHtml = "<span style=\"display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(201,164,58,0.25);color:#c9a43a;font-size:13px;font-weight:700;vertical-align:middle;margin-right:6px;\">" + escHtml(initial) + "</span>";
+      }
+      emailEl.innerHTML = imgHtml + "<span style=\"vertical-align:middle;\">" + escHtml(firstName) + "</span>";
+    }
+
+    /* ── Affiliates tab (Business System) ─────────────────────────────────
+       Everything is drawn with createElement and textContent, so nothing a
+       person typed can become markup. No browser pop ups: confirmations are
+       in-page rows. Adding and editing happen in modal sheets that open from
+       a button, the same way as on the Clients page. */
+    var REF_BASE = "https://apex.resonateai.online/apex-referral.html?p=";
+    var JOIN_EN = "https://apex.resonateai.online/join/?ref=";
+    var state = { data: null, comm: null, open: null, confirmDelete: null, msgs: {}, tab: "list" };
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) { n.className = cls; }
+      if (text !== undefined && text !== null) { n.textContent = text; }
+      return n;
+    }
+    function api(path, method, body) {
+      return apiFetch(path, { method: method || "GET", body: body }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (d) {
+          if (!res.ok || (d && d.error)) {
+            var e = new Error(t((d && d.error_pt) || (d && d.error) || "Algo deu errado.", (d && d.error_en) || (d && d.error) || "Something went wrong."));
+            e.status = res.status; e.data = d;
+            throw e;
+          }
+          return d;
+        });
+      });
+    }
+    function fmtMoney(cents) {
+      var neg = cents < 0, abs = Math.abs(cents);
+      var d = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      var r = abs % 100;
+      return (neg ? "-$" : "$") + d + "." + (r < 10 ? "0" : "") + r;
+    }
+    function fmtDate(iso) {
+      if (!iso || String(iso).length < 10) { return ""; }
+      iso = String(iso);
+      return iso.slice(5, 7) + "/" + iso.slice(8, 10) + "/" + iso.slice(0, 4);
+    }
+    function retention(a) {
+      return a.enrolled > 0 ? Math.round(a.active * 100 / a.enrolled) + "%" : t("Sem dados", "No data yet");
+    }
+    function statusLabel(s) {
+      if (s === "Ativo") { return t("Ativo", "Active"); }
+      if (s === "Inativo") { return t("Inativo", "Inactive"); }
+      return t("Prospectando", "Prospecting");
+    }
+    function statusPill(s) {
+      var cls = s === "Ativo" ? "ap-pill ap-pill-green" : (s === "Inativo" ? "ap-pill ap-pill-muted" : "ap-pill ap-pill-gold");
+      return el("span", cls, statusLabel(s));
+    }
+    function fillStatusSelect(sel, value) {
+      sel.textContent = "";
+      var list = (state.data && state.data.statuses) || ["Prospectando", "Ativo", "Inativo"];
+      list.forEach(function (s) {
+        var o = el("option", "", statusLabel(s)); o.value = s; sel.appendChild(o);
+      });
+      sel.value = value || "Prospectando";
+    }
+    function copyText(text, msgEl) {
+      function done(ok) { if (msgEl) { setStatus(msgEl, ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar.", "It could not be copied."), !ok); } }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      } else { done(false); }
+    }
+    function setStatus(node, text, isError) {
+      node.textContent = text || "";
+      node.className = "form-status" + (isError ? " is-error" : "");
+    }
+    /* A result line directly under the button it answers, scrolled into view,
+       so it is never out of sight at the bottom of the sheet. */
+    function statusLine(parent, text) {
+      var n = el("div", "form-status", text || "");
+      n.setAttribute("aria-live", "polite");
+      parent.appendChild(n);
+      if (text) { state.said = n; }
+      return n;
+    }
+    function showStatus(node, text, isError) {
+      setStatus(node, text, isError);
+      if (node.scrollIntoView) { node.scrollIntoView({ block: "nearest" }); }
+    }
+    function fieldGroup(parent, labelText, input) {
+      var g = el("div", "field-group");
+      var l = el("label", "", labelText);
+      if (!input.id) { input.id = "f" + Math.random().toString(36).slice(2, 10); }
+      l.htmlFor = input.id;
+      g.appendChild(l); g.appendChild(input);
+      parent.appendChild(g);
+      return g;
+    }
+    function textInput(max, value, type) {
+      var i = el("input"); i.type = type || "text"; i.maxLength = max; i.autocomplete = "off"; i.value = value || "";
+      return i;
+    }
+    function section(parent, title) {
+      var s = el("div", "ap-section");
+      if (title) { s.appendChild(el("div", "ap-comm-title", title)); }
+      parent.appendChild(s);
+      return s;
+    }
+
+    /* ── Modals ────────────────────────────────────────────────────────── */
+    function openModal(id) { var m = document.getElementById(id); if (m) { m.hidden = false; } }
+    function closeModal(id) { var m = document.getElementById(id); if (m) { m.hidden = true; } }
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape") { return; }
+      if (!document.getElementById("modalAffiliate").hidden) { closeAffiliate(); }
+      closeModal("modalAddAffiliate"); closeModal("modalStory");
+    });
+
+    /* ── Tabs ──────────────────────────────────────────────────────────── */
+    function switchTab(tab) {
+      state.tab = tab;
+      [["list", "tabList", "panelList"], ["proof", "tabProof", "panelProof"], ["defaults", "tabDefaults", "panelDefaults"]].forEach(function (x) {
+        document.getElementById(x[1]).classList.toggle("active", x[0] === tab);
+        document.getElementById(x[1]).setAttribute("aria-selected", x[0] === tab ? "true" : "false");
+        document.getElementById(x[2]).hidden = x[0] !== tab;
+      });
+      document.getElementById("btnAddAffiliate").hidden = tab !== "list";
+      document.getElementById("btnAddStory").hidden = !(tab === "proof" && proof.data && proof.data.ready);
+      // No empty button row on the commission tab.
+      document.getElementById("btnAddAffiliate").parentNode.hidden = document.getElementById("btnAddAffiliate").hidden && document.getElementById("btnAddStory").hidden;
+    }
+
+    /* ── Tiles ─────────────────────────────────────────────────────────── */
+    function renderTiles() {
+      if (!state.data) { return; }
+      var tt = state.data.totals;
+      document.getElementById("tileAffiliates").textContent = String(tt.affiliates);
+      document.getElementById("tileBrought").textContent = String(tt.enrolled);
+      document.getElementById("tileActive").textContent = String(tt.active);
+      document.getElementById("tileWaitlist").textContent = String(tt.waitlist);
+      document.getElementById("tileRetention").textContent = t("Retenção: ", "Retention: ") + retention(tt);
+    }
+
+    /* ── The list (clients table; a card per affiliate on a phone) ─────── */
+    function th(row, text, num) { var c = el("th", num ? "num" : "", text); row.appendChild(c); }
+    function fieldCell(row, pt, en, num) {
+      var c = el("td", "mc-field" + (num ? " num" : ""));
+      c.setAttribute("data-label-pt", pt); c.setAttribute("data-label-en", en);
+      row.appendChild(c);
+      return c;
+    }
+    function renderList() {
+      var box = document.getElementById("listBox");
+      if (!box || !state.data) { return; }
+      box.textContent = "";
+      var list = state.data.affiliates || [];
+      if (!list.length) {
+        box.appendChild(el("div", "empty-state", t("Nenhum afiliado ainda. Toque em + Novo afiliado para adicionar o primeiro.", "No affiliates yet. Tap + Add affiliate to add the first one.")));
+        return;
+      }
+      var table = el("table", "clients-table mc-table");
+      var head = el("tr");
+      th(head, t("Afiliado", "Affiliate")); th(head, t("Situação", "Status"));
+      th(head, t("Trazidos", "Brought"), true); th(head, t("Ativos", "Active"), true);
+      th(head, t("Espera", "Waitlist"), true);
+      th(head, accessHeader());
+      var thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
+      var tbody = el("tbody");
+      list.forEach(function (a) {
+        var tr = el("tr");
+        tr.setAttribute("data-open", a.id);
+        tr.addEventListener("click", function (ev) {
+          var n = ev.target;
+          while (n && n !== tr) { if (n.tagName === "A" || n.tagName === "BUTTON") { return; } n = n.parentNode; }
+          openAffiliate(a.id);
+        });
+        var nameCell = el("td", "mc-head");
+        var nb = el("button", "client-name-link", a.name || "");
+        nb.type = "button"; nb.setAttribute("data-aff-open", a.id);
+        nb.onclick = function () { openAffiliate(a.id); };
+        nameCell.appendChild(nb);
+        if (a.tipo) { nameCell.appendChild(el("span", "cell-sub", a.tipo)); }
+        tr.appendChild(nameCell);
+        fieldCell(tr, "Situação", "Status").appendChild(statusPill(a.status));
+        fieldCell(tr, "Trazidos", "Brought", true).textContent = String(a.enrolled);
+        // Active, with the retention under it (none to show before anyone was brought):
+        // one column fewer, so the table fits at 900px.
+        var activeCell = fieldCell(tr, "Ativos", "Active", true);
+        var activeVal = el("span", "", String(a.active));
+        if (a.enrolled > 0) { activeVal.appendChild(el("span", "cell-sub", t("Retenção ", "Retention ") + retention(a))); }
+        activeCell.appendChild(activeVal);
+        fieldCell(tr, "Lista de espera", "Waitlist", true).textContent = String(a.waitlist);
+        fieldCell(tr, "Área do parceiro", "Partner area").appendChild(accessPill(a));
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      box.appendChild(table);
+    }
+
+    /* Partner area access column (filled in by the partner login build). */
+    function accessHeader() { return t("Área do parceiro", "Partner area"); }
+    function accessText(a) {
+      if (!state.data.access_ready) { return t("Ainda não disponível", "Not available yet"); }
+      if (!a.access) { return t("Sem acesso", "No access"); }
+      if (a.access.status === "active") { return t("Ativo", "Active"); }
+      if (a.access.status === "disabled") { return t("Desligado", "Turned off"); }
+      return t("Convidado", "Invited");
+    }
+    function accessPill(a) {
+      var s = state.data.access_ready && a.access ? a.access.status : "";
+      var cls = s === "active" ? "ap-pill ap-pill-green" : (s === "invited" ? "ap-pill ap-pill-gold" : "ap-pill ap-pill-muted");
+      return el("span", cls, accessText(a));
+    }
+
+    /* ── One affiliate, in a sheet ─────────────────────────────────────── */
+    function findAffiliate(id) {
+      var list = (state.data && state.data.affiliates) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
+      return null;
+    }
+    function openAffiliate(id) {
+      state.open = id; state.confirmDelete = null;
+      if (renderAffiliate()) { openModal("modalAffiliate"); }
+    }
+    function closeAffiliate() { state.open = null; state.confirmDelete = null; closeModal("modalAffiliate"); }
+    function renderAffiliate() {
+      var a = state.open ? findAffiliate(state.open) : null;
+      var body = document.getElementById("affBody");
+      if (!a) { closeModal("modalAffiliate"); return false; }
+      document.getElementById("affTitle").textContent = a.name || "";
+      body.textContent = "";
+      state.said = null;
+      body.appendChild(detailPanel(a));
+      // A message kept through the redraw is brought back into view.
+      if (state.said && state.said.scrollIntoView) { state.said.scrollIntoView({ block: "nearest" }); }
+      return true;
+    }
+
+    function detailPanel(a) {
+      var wrap = el("div", "modal-sections");
+      wrap.style.display = "flex"; wrap.style.flexDirection = "column"; wrap.style.gap = "16px";
+      var kept = state.msgs[a.id] || {};
+
+      // The link
+      var sLink = section(wrap, t("Link do afiliado", "Affiliate link"));
+      if (a.referral_slug) {
+        var link = (isEn() ? JOIN_EN : REF_BASE) + a.referral_slug;
+        sLink.appendChild(el("div", "ap-link-box", link));
+        var la = el("div", "ap-actions");
+        var cb = el("button", "ap-btn", t("Copiar link", "Copy link")); cb.type = "button";
+        cb.onclick = function () { copyText(link, linkMsg); };
+        la.appendChild(cb);
+        sLink.appendChild(la);
+        var linkMsg = statusLine(sLink);
+      } else {
+        sLink.appendChild(el("div", "ap-comm-note", t("O link aparece depois de abrir a lista de parceiros uma vez.", "The link appears after the partner list is opened once.")));
+      }
+
+      // Edit
+      var sEdit = section(wrap, t("Dados", "Details"));
+      var iName = textInput(200, a.name); fieldGroup(sEdit, t("Nome", "Name"), iName);
+      var row2 = el("div", "field-row"); sEdit.appendChild(row2);
+      var iContact = textInput(200, a.contato); fieldGroup(row2, t("Contato", "Contact"), iContact);
+      var iType = textInput(100, a.tipo); fieldGroup(row2, t("Tipo", "Type"), iType);
+      var iStatus = el("select"); fillStatusSelect(iStatus, a.status); fieldGroup(sEdit, t("Situação", "Status"), iStatus);
+      var iNext = textInput(500, a.proxima_acao); fieldGroup(sEdit, t("Próxima ação", "Next action"), iNext);
+      var save = el("button", "btn-primary", t("Salvar", "Save")); save.type = "button";
+      save.onclick = function () {
+        var name = iName.value.trim();
+        if (!name) { showStatus(saveMsg, t("O nome é obrigatório.", "The name is required."), true); return; }
+        save.disabled = true; showStatus(saveMsg, t("Salvando…", "Saving…"));
+        api("/api/apex-partners/" + encodeURIComponent(a.id), "PUT", {
+          name: name, contato: iContact.value.trim() || null, tipo: iType.value.trim() || null,
+          status: iStatus.value, proxima_acao: iNext.value.trim() || null
+        }).then(function () {
+          state.msgs[a.id] = { save: t("Salvo.", "Saved.") };
+          return load();
+        }).catch(function (e) { save.disabled = false; showStatus(saveMsg, e.message, true); });
+      };
+      sEdit.appendChild(save);
+      var saveMsg = statusLine(sEdit, kept.save);
+
+      // Partner area access (partner login build)
+      if (typeof accessPanel === "function") { wrap.appendChild(accessPanel(a, kept.access)); }
+
+      // Commission, in its own card
+      var terms = commissionFor(a.id);
+      if (terms) {
+        var sComm = section(wrap, "");
+        var commBox = el("div", "ap-card");
+        sComm.appendChild(commBox);
+        commissionDraw(commBox, "partner", terms);
+      }
+
+      // Remove, with an in-page confirmation
+      var sDel = section(wrap, t("Remover", "Remove"));
+      if (state.confirmDelete === a.id) {
+        var cr = el("div", "confirm-row");
+        cr.appendChild(el("span", "", t("Remover este afiliado? Os negócios que ele trouxe continuam, mas perdem o vínculo com ele. Isto não pode ser desfeito.",
+          "Remove this affiliate? The businesses it brought stay, but lose their link to it. This cannot be undone.")));
+        var cra = el("div", "ap-actions");
+        var yes = el("button", "ap-btn danger", t("Sim, remover", "Yes, remove")); yes.type = "button";
+        yes.onclick = function () {
+          yes.disabled = true;
+          api("/api/apex-partners/" + encodeURIComponent(a.id), "DELETE").then(function () {
+            closeAffiliate(); return load();
+          }).catch(function (e) { yes.disabled = false; showStatus(delMsg, e.message, true); });
+        };
+        var no = el("button", "ap-btn", t("Cancelar", "Cancel")); no.type = "button";
+        no.onclick = function () { state.confirmDelete = null; renderAffiliate(); };
+        cra.appendChild(yes); cra.appendChild(no);
+        cr.appendChild(cra);
+        sDel.appendChild(cr);
+        var delMsg = statusLine(sDel);
+      } else {
+        var da = el("div", "ap-actions");
+        var del = el("button", "ap-btn danger", t("Remover afiliado", "Remove affiliate")); del.type = "button";
+        del.onclick = function () { state.confirmDelete = a.id; renderAffiliate(); };
+        da.appendChild(del);
+        sDel.appendChild(da);
+      }
+      state.msgs[a.id] = null;
+      return wrap;
+    }
+
+    /* ── Partner area access (affiliate login) ─────────────────────────────
+       Staff makes the invite; the server sends nothing. Staff sends the link
+       on WhatsApp with the green button (or copies it). */
+    function accessPanel(a, keptText, keptOut) {
+      var box = el("div", "ap-section");
+      box.appendChild(el("div", "ap-comm-title", t("Área do parceiro", "Partner area")));
+      if (!state.data.access_ready) {
+        box.appendChild(el("div", "ap-comm-note", t("Ainda não disponível.", "Not available yet.")));
+        return box;
+      }
+      var info = a.access;
+      if (info) {
+        var line = accessText(a) + " · " + info.masked_phone + (info.last_login_at ? " · " + t("Último acesso ", "Last sign in ") + fmtDate(info.last_login_at) : "");
+        box.appendChild(el("div", "ap-comm-note", line));
+      } else {
+        box.appendChild(el("div", "ap-comm-note", t("Ainda sem acesso. Digite o celular do afiliado e crie o convite.", "No access yet. Type the affiliate's mobile number and make the invite.")));
+      }
+      // The shared phone rule (nav.js apexFormatPhoneByCountry), as in People and access.
+      var cc = el("select");
+      cc.setAttribute("aria-label", t("País", "Country"));
+      [["1", t("Estados Unidos (+1)", "United States (+1)")], ["55", t("Brasil (+55)", "Brazil (+55)")]].forEach(function (c) {
+        var o = el("option", "", c[1]); o.value = c[0]; cc.appendChild(o);
+      });
+      cc.value = "1";
+      var phone = textInput(30, "", "tel");
+      phone.setAttribute("inputmode", "tel");
+      phone.placeholder = "(407) 555-0123";
+      phone.oninput = function () { window.apexFormatPhoneByCountry(phone, cc.value); };
+      cc.onchange = function () {
+        phone.placeholder = cc.value === "55" ? "(11) 98765-4321" : "(407) 555-0123";
+        if (phone.value) { window.apexFormatPhoneByCountry(phone, cc.value); }
+      };
+      var pg = fieldGroup(box, t("Celular", "Mobile number"), phone);
+      var pick = el("div", "phone-pick");
+      pick.appendChild(cc); pick.appendChild(phone); pg.appendChild(pick);
+      var out = keptOut || el("div", "ap-section");
+      if (!keptOut) { out.hidden = true; out.style.borderTop = "none"; out.style.paddingTop = "0"; }
+      var row = el("div", "ap-actions");
+      var go = el("button", "ap-btn", info ? t("Criar novo convite", "Make a new invite") : t("Criar convite", "Make the invite")); go.type = "button";
+      go.onclick = function () {
+        var digits = String(window.apexFormatPhoneByCountry(phone, cc.value) || "");
+        out.hidden = true;
+        if (!digits) { showStatus(msg, t("Digite o celular.", "Type the mobile number."), true); return; }
+        if (digits.length !== (cc.value === "55" ? 11 : 10)) {
+          showStatus(msg, t("O número está incompleto. Digite o código de área e o número.", "The number is not complete. Type the area code and the number."), true); return;
+        }
+        go.disabled = true; showStatus(msg, t("Criando…", "Making…"));
+        api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access", "POST", { phone: "+" + cc.value + digits }).then(function (d) {
+          go.disabled = false; showStatus(msg, t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours."));
+          out.textContent = ""; out.hidden = false;
+          out.appendChild(el("div", "ap-link-box", d.invite_url));
+          var r2 = el("div", "ap-actions");
+          var wa = el("a", "ap-btn btn-whatsapp-send", t("Enviar no WhatsApp", "Send on WhatsApp")); wa.href = d.whatsapp_url; wa.target = "_blank"; wa.rel = "noopener";
+          var cp = el("button", "ap-btn", t("Copiar convite", "Copy invite")); cp.type = "button";
+          // The panel may have been redrawn since: write to the status line on screen now.
+          cp.onclick = function () { copyText(isEn() ? d.message_en : d.message_pt, (out.parentNode && out.parentNode.querySelector("[data-access-msg]")) || msg); };
+          r2.appendChild(wa); r2.appendChild(cp); out.appendChild(r2);
+          if (out.scrollIntoView) { out.scrollIntoView({ block: "nearest" }); }
+          api("/api/affiliates/dashboard").then(function (dd) {
+            state.data = dd; renderTiles(); renderList();
+            // The status line and Turn off access appear without closing the sheet.
+            var now = findAffiliate(a.id);
+            if (!now || !now.access || !box.parentNode) { return; }
+            var fresh = accessPanel(now, t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours."), out);
+            box.parentNode.replaceChild(fresh, box);
+            if (out.scrollIntoView) { out.scrollIntoView({ block: "nearest" }); }
+          }).catch(function (e) { console.error("affiliate list refresh", e); });
+        }).catch(function (e) { go.disabled = false; showStatus(msg, e.message, true); });
+      };
+      row.appendChild(go);
+      if (info && info.status !== "disabled") {
+        var off = el("button", "ap-btn danger", t("Desligar acesso", "Turn off access")); off.type = "button";
+        off.onclick = function () {
+          if (off.getAttribute("data-sure") !== "1") {
+            off.setAttribute("data-sure", "1");
+            off.textContent = t("Toque de novo para desligar", "Tap again to turn off");
+            return;
+          }
+          off.disabled = true;
+          api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access-off", "POST", {}).then(function () {
+            state.msgs[a.id] = { access: t("Acesso desligado.", "Access turned off.") };
+            return load();
+          }).catch(function (e) { off.disabled = false; showStatus(msg, e.message, true); });
+        };
+        row.appendChild(off);
+      }
+      box.appendChild(row);
+      var msg = statusLine(box, keptText);
+      msg.setAttribute("data-access-msg", "1");
+      box.appendChild(out);
+      return box;
+    }
+
+    /* ── Commission (moved here from the Clients page partner tab; S9) ─────
+       Apex does the math: the person types 20 for 20 percent or 49.00 for
+       dollars and the Worker gets basis points or cents. */
+    function commissionFor(id) {
+      if (!state.comm || state.comm.commission_ready !== true) { return null; }
+      for (var i = 0; i < state.comm.partners.length; i++) {
+        var p = state.comm.partners[i];
+        if (p.id === id) { return { id: p.id, mode: p.commission_mode, value: p.commission_value, months: p.commission_months, total_cents: p.total_cents, by_month: p.by_month || [] }; }
+      }
+      return null;
+    }
+    function amountText(mode, value) {
+      if (typeof value !== "number") { return ""; }
+      var whole = Math.floor(value / 100), frac = value % 100;
+      var f = String(frac); if (f.length < 2) { f = "0" + f; }
+      if (mode === "flat") { return whole + "." + f; }
+      if (frac === 0) { return String(whole); }
+      return whole + "." + (frac % 10 === 0 ? f.charAt(0) : f);
+    }
+    function amountParse(mode, text) {
+      var s = String(text || "").trim().replace(",", ".");
+      var rx = mode === "percent" ? /^\d{1,3}(\.\d{1,2})?$/ : /^\d{1,5}(\.\d{1,2})?$/;
+      if (!rx.test(s)) { return null; }
+      var v = Math.round(parseFloat(s) * 100);
+      if (mode === "percent" && v > 10000) { return null; }
+      if (mode === "flat" && v > 1000000) { return null; }
+      return v;
+    }
+    function commissionDraw(box, kind, data, said) {
+      function notSet() { return t("Não definido", "Not set"); }
+      box.textContent = "";
+      box.appendChild(el("div", "ap-comm-title", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
+      if (kind === "defaults") {
+        box.appendChild(el("div", "ap-comm-note", t("A comissão própria do afiliado vale mais que esta.", "An affiliate's own commission wins over this one.")));
+        if (data.enabled === false) { box.appendChild(el("div", "ap-comm-note", t("O registro está desligado. Nada é registrado ainda.", "Recording is off. Nothing is recorded yet."))); }
+      }
+      var sel = el("select");
+      [["", notSet()], ["percent", t("Porcentagem", "Percent")], ["flat", t("Valor fixo", "Fixed amount")]].forEach(function (o) {
+        var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op);
+      });
+      sel.value = data.mode || "";
+      fieldGroup(box, t("Tipo de comissão", "Commission type"), sel);
+      // months: 1 = one time (preselected when nothing is set), empty = every payment, N.
+      var often = el("select");
+      [["once", t("Uma vez", "One time")], ["every", t("Em todo pagamento", "Every payment")], ["number", t("Um número de pagamentos", "A set number of payments")]].forEach(function (o) {
+        var op = el("option", "", o[1]); op.value = o[0]; often.appendChild(op);
+      });
+      often.value = !data.mode || data.months === 1 ? "once" : (typeof data.months === "number" ? "number" : "every");
+      var oftenGroup = fieldGroup(box, t("Com que frequência", "How often"), often);
+      var pair = el("div", "field-row"); box.appendChild(pair);
+      var amt = el("input"); amt.type = "text"; amt.setAttribute("inputmode", "decimal"); amt.autocomplete = "off";
+      amt.value = amountText(data.mode, data.value);
+      var amtGroup = fieldGroup(pair, "", amt);
+      var amtHead = amtGroup.querySelector("label");
+      var mon = el("input"); mon.type = "text"; mon.setAttribute("inputmode", "numeric"); mon.autocomplete = "off";
+      mon.value = often.value === "number" ? String(data.months) : "";
+      var monGroup = fieldGroup(pair, t("Número de pagamentos", "Number of payments"), mon);
+      function sync() {
+        var on = sel.value === "percent" || sel.value === "flat";
+        amtGroup.hidden = !on; oftenGroup.hidden = !on; monGroup.hidden = !on || often.value !== "number";
+        amtHead.textContent = sel.value === "percent" ? t("Valor (%)", "Amount (%)") : t("Valor ($)", "Amount ($)");
+      }
+      sel.addEventListener("change", function () { amt.value = ""; sync(); });
+      often.addEventListener("change", sync);
+      sync();
+      var msg = el("div", "form-status", said || "");
+      msg.setAttribute("aria-live", "polite");
+      var save = el("button", "btn-primary", t("Salvar comissão", "Save commission")); save.type = "button";
+      save.onclick = function () {
+        var body = { mode: null };
+        if (sel.value === "percent" || sel.value === "flat") {
+          var v = amountParse(sel.value, amt.value);
+          var m = often.value === "once" ? 1 : null;
+          if (often.value === "number") { m = /^\d{1,3}$/.test(mon.value.trim()) ? Number(mon.value.trim()) : -1; }
+          if (v === null) { setStatus(msg, t("Confira o valor.", "Check the amount."), true); return; }
+          if (m !== null && (m < 1 || m > 120)) { setStatus(msg, t("Digite o número de pagamentos, de 1 a 120.", "Type the number of payments, from 1 to 120."), true); return; }
+          body = { mode: sel.value, value: v, months: m };
+        }
+        var path = kind === "defaults" ? "/api/affiliates/defaults" : "/api/affiliates/partners/" + encodeURIComponent(data.id) + "/commission";
+        save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
+        api(path, "PUT", body).then(function () {
+          save.disabled = false; setStatus(msg, t("Salvo.", "Saved."));
+          return commissionRefresh(box, kind, data);
+        }).catch(function () { save.disabled = false; setStatus(msg, t("Não foi possível salvar.", "It could not be saved."), true); });
+      };
+      box.appendChild(save); box.appendChild(msg);
+      if (kind === "partner") {
+        var so = el("div", "");
+        so.appendChild(el("div", "ap-comm-title", t("Comissão até agora", "Commission so far")));
+        so.appendChild(el("div", "ap-comm-total", typeof data.total_cents === "number" ? fmtMoney(data.total_cents) : notSet()));
+        box.appendChild(so);
+        (data.by_month || []).forEach(function (m) {
+          var ln = el("div", "ap-comm-line");
+          ln.appendChild(el("span", "", m.month)); ln.appendChild(el("span", "", fmtMoney(m.cents)));
+          box.appendChild(ln);
+        });
+      }
+    }
+    /* After a save only this card is drawn again, with "Saved." still under its
+       button; the rest of the sheet keeps what was typed in it. */
+    function commissionRefresh(box, kind, data) {
+      return api("/api/affiliates/partners?limit=1").then(function (d) {
+        state.comm = d;
+        var next = kind === "defaults" ? d.defaults : commissionFor(data.id);
+        if (!next) { return; }
+        if (kind === "defaults") { next = { mode: next.mode, value: next.value, months: next.months, enabled: d.enabled }; }
+        commissionDraw(box, kind, next, t("Salvo.", "Saved."));
+      }).catch(function (e) { console.error("commission refresh", e); });
+    }
+    function renderDefaults() {
+      var box = document.getElementById("defaultsBox");
+      if (!box) { return; }
+      if (!state.comm || state.comm.commission_ready !== true) {
+        box.textContent = "";
+        var why = state.comm ? t("Ainda não disponível.", "Not available yet.")
+          : (state.commFailed ? t("Não foi possível carregar. Recarregue a página.", "Could not load. Reload the page.") : t("Carregando...", "Loading..."));
+        box.appendChild(el("div", "ap-comm-note", why));
+        return;
+      }
+      var d = state.comm.defaults || {};
+      box.textContent = "";
+      var card = el("div", "ap-card");
+      box.appendChild(card);
+      commissionDraw(card, "defaults", { mode: d.mode, value: d.value, months: d.months, enabled: state.comm.enabled });
+    }
+
+    /* ── Proof Vault ───────────────────────────────────────────────────── */
+    var proof = { data: null, editing: null, draft: {}, msg: "" };
+    function renderProof() {
+      var list = document.getElementById("proofList");
+      if (!list) { return; }
+      list.textContent = "";
+      if (!proof.data) { return; }
+      if (!proof.data.ready) { list.appendChild(el("div", "empty-state", t("Ainda não disponível.", "Not available yet."))); return; }
+      if (proof.msg) { var pm = el("div", "form-status", proof.msg); pm.style.padding = "12px 20px 0"; list.appendChild(pm); }
+      if (!proof.data.entries.length) { list.appendChild(el("div", "empty-state", t("Nenhuma história ainda. Toque em + Nova história.", "No stories yet. Tap + Add story."))); return; }
+      var table = el("table", "clients-table mc-table");
+      var head = el("tr");
+      th(head, t("Pessoa", "Person")); th(head, t("O que disse", "What they said"));
+      th(head, t("Afiliados veem", "Affiliates see")); th(head, "");
+      var thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
+      var tbody = el("tbody");
+      proof.data.entries.forEach(function (e) {
+        var tr = el("tr");
+        var who = el("td", "mc-head");
+        who.appendChild(el("span", "", e.owner_name));
+        who.appendChild(el("span", "cell-sub", e.business_name));
+        tr.appendChild(who);
+        var act = el("td", "mc-action");
+        var ed = el("button", "btn-archive", ""); ed.type = "button";
+        ed.appendChild(el("span", "", t("Editar", "Edit")));
+        ed.setAttribute("aria-label", t("Editar", "Edit") + " " + e.owner_name);
+        ed.onclick = function () { openStory(e); };
+        act.appendChild(ed);
+        var said = fieldCell(tr, "O que disse", "What they said");
+        said.classList.add("wrap");
+        var q = el("div", "", "\"" + e.quote + "\"");
+        said.appendChild(q);
+        if (e.before_text) { said.appendChild(el("span", "cell-sub", t("Antes: ", "Before: ") + e.before_text)); }
+        if (e.after_text) { said.appendChild(el("span", "cell-sub", t("Depois: ", "After: ") + e.after_text)); }
+        fieldCell(tr, "Afiliados veem", "Affiliates see").appendChild(
+          el("span", e.permission ? "ap-pill ap-pill-green" : "ap-pill ap-pill-muted", e.permission ? t("Visível", "Visible") : t("Oculta: sem permissão", "Hidden: no permission")));
+        tr.appendChild(act);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      list.appendChild(table);
+    }
+    function openStory(e) {
+      proof.editing = e ? e.id : null; proof.msg = "";
+      proof.draft = e ? { owner_name: e.owner_name, business_name: e.business_name, quote: e.quote, before_text: e.before_text || "", after_text: e.after_text || "", permission: !!e.permission } : {};
+      renderStoryForm();
+      openModal("modalStory");
+    }
+    function renderStoryForm() {
+      var form = document.getElementById("storyBody");
+      var d = proof.draft;
+      document.getElementById("storyTitle").textContent = proof.editing ? t("Editar história", "Edit story") : t("Nova história", "New story");
+      form.textContent = "";
+      function field(parent, key, label, tag, max) {
+        var i = el(tag); i.maxLength = max; i.autocomplete = "off"; i.value = d[key] || "";
+        if (tag === "input") { i.type = "text"; }
+        i.oninput = function () { d[key] = i.value; };
+        fieldGroup(parent, label, i);
+      }
+      var r1 = el("div", "field-row"); form.appendChild(r1);
+      field(r1, "owner_name", t("Nome da pessoa", "Person's name"), "input", 200);
+      field(r1, "business_name", t("Negócio", "Business"), "input", 200);
+      field(form, "quote", t("O que a pessoa disse, nas palavras dela", "What they said, in their words"), "textarea", 2000);
+      var r2 = el("div", "field-row"); form.appendChild(r2);
+      field(r2, "before_text", t("Antes, com números (opcional)", "Before, with numbers (optional)"), "input", 300);
+      field(r2, "after_text", t("Depois, com números (opcional)", "After, with numbers (optional)"), "input", 300);
+      var tickRow = el("label", "consent");
+      var tick = el("input"); tick.type = "checkbox"; tick.checked = !!d.permission;
+      tick.onchange = function () { d.permission = tick.checked; };
+      tickRow.appendChild(tick);
+      var tickText = el("span", "", t("Esta pessoa deu permissão para aparecer", "This person gave permission to be shown"));
+      tickText.appendChild(el("small", "", t("Sem esta marcação, os afiliados não veem a história.", "Without this tick, affiliates do not see the story.")));
+      tickRow.appendChild(tickText);
+      form.appendChild(tickRow);
+      var msg = el("div", "form-status", ""); msg.setAttribute("aria-live", "polite");
+      var save = el("button", "btn-primary", t("Salvar história", "Save story")); save.type = "button";
+      save.onclick = function () {
+        var body = {
+          owner_name: String(d.owner_name || "").trim(), business_name: String(d.business_name || "").trim(), quote: String(d.quote || "").trim(),
+          before_text: String(d.before_text || "").trim(), after_text: String(d.after_text || "").trim(), permission: !!d.permission
+        };
+        if (!body.owner_name || !body.business_name || !body.quote) { setStatus(msg, t("Preencha o nome, o negócio e o que a pessoa disse.", "Fill in the name, the business and what they said."), true); return; }
+        save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
+        var path = "/api/affiliates/proof" + (proof.editing ? "/" + encodeURIComponent(proof.editing) : "");
+        api(path, proof.editing ? "PUT" : "POST", body).then(function () {
+          proof.editing = null; proof.draft = {}; proof.msg = t("Salvo.", "Saved.");
+          closeModal("modalStory");
+          return loadProof();
+        }).catch(function (e) { save.disabled = false; setStatus(msg, e.message, true); });
+      };
+      form.appendChild(save);
+      form.appendChild(msg);
+    }
+    function loadProof() {
+      return api("/api/affiliates/proof").then(function (d) { proof.data = d; renderProof(); switchTab(state.tab); })
+        .catch(function (e) {
+          var box = document.getElementById("proofList");
+          if (box) { box.textContent = ""; box.appendChild(el("div", "error-msg", e.message)); }
+        });
+    }
+
+    /* ── Add ───────────────────────────────────────────────────────────── */
+    function openAddAffiliate() {
+      ["nName", "nContact", "nType"].forEach(function (id) { document.getElementById(id).value = ""; });
+      fillStatusSelect(document.getElementById("nStatus"), "Prospectando");
+      setStatus(document.getElementById("nMsg"), "");
+      document.getElementById("nSave").disabled = false;
+      openModal("modalAddAffiliate");
+      try { document.getElementById("nName").focus(); } catch (e) { /* no focus */ }
+    }
+    function addAffiliate() {
+      var msg = document.getElementById("nMsg");
+      var name = document.getElementById("nName").value.trim();
+      if (!name) { setStatus(msg, t("O nome é obrigatório.", "The name is required."), true); return; }
+      var btn = document.getElementById("nSave");
+      btn.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
+      api("/api/apex-partners", "POST", {
+        plan: "business_system", name: name,
+        contato: document.getElementById("nContact").value.trim() || null,
+        tipo: document.getElementById("nType").value.trim() || null,
+        status: document.getElementById("nStatus").value
+      }).then(function (d) {
+        btn.disabled = false;
+        closeModal("modalAddAffiliate");
+        return load().then(loadCommission).then(function () {
+          if (d && d.partner && d.partner.id) { openAffiliate(d.partner.id); }
+        });
+      }).catch(function (e) { btn.disabled = false; setStatus(msg, e.message, true); });
+    }
+
+    /* ── Loading ───────────────────────────────────────────────────────── */
+    function renderAll() {
+      renderTiles(); renderList(); renderDefaults();
+      if (state.open && !document.getElementById("modalAffiliate").hidden) { renderAffiliate(); }
+      if (!document.getElementById("modalStory").hidden) { renderStoryForm(); }
+      fillStatusSelect(document.getElementById("nStatus"), document.getElementById("nStatus").value || "Prospectando");
+    }
+    function loadCommission() {
+      return api("/api/affiliates/partners?limit=1").then(function (d) {
+        state.comm = d; state.commFailed = false; renderDefaults();
+        if (state.open && !document.getElementById("modalAffiliate").hidden) { renderAffiliate(); }
+      }).catch(function () { state.comm = null; state.commFailed = true; renderDefaults(); });
+    }
+    function load() {
+      return api("/api/affiliates/dashboard").then(function (d) {
+        state.data = d;
+        renderAll();
+      }).catch(function (e) {
+        var box = document.getElementById("listBox");
+        if (box) { box.textContent = ""; box.appendChild(el("div", "error-msg", e.message)); }
+      });
+    }
+    function pageReady() {
+      var m = /[?&]partner=([^&#]+)/.exec(window.location.search || "");
+      var deepLink = m ? decodeURIComponent(m[1]) : null;
+      document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); } renderProof(); });
+      load().then(function () {
+        if (deepLink && findAffiliate(deepLink)) { openAffiliate(deepLink); }
+        return loadCommission();
+      });
+      loadProof();
+    }
+
+    function initHeroBg(imgElId) {
+      var imgs = ['picture1.jpg','picture2.jpg','Picture3.jpg','Picture4.jpg','Picture5.jpg'];
+      var idx = Math.floor(Math.random() * imgs.length);
+      var bgEl = document.getElementById(imgElId);
+      if (!bgEl) { return; }
+      tryLoadImage(idx);
+      function tryLoadImage(i) {
+        if (i >= imgs.length) { return; }
+        var url = 'assets/login/' + imgs[i];
+        var img = new Image();
+        img.onload = function () {
+          bgEl.style.backgroundImage = 'url(' + url + ')';
+          bgEl.classList.add('is-loaded');
+        };
+        img.onerror = function () {
+          tryLoadImage((i + 1) % imgs.length === idx ? imgs.length : i + 1);
+        };
+        img.src = url;
+      }
+    }
+
+    function setupPage(role) {
+      var roleEl  = document.getElementById("headerRole");
+      var email = sessionStorage.getItem("apex_email") || (currentUser ? currentUser.email : "");
+      var displayName = sessionStorage.getItem("apex_display_name") || null;
+      var avatarUrl = sessionStorage.getItem("apex_avatar_url") || null;
+      populateHeaderUser(email, displayName, avatarUrl);
+      if (roleEl)  { roleEl.textContent  = role; }
+
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden       = false;
+
+      window.initNav && window.initNav();
+      initHeroBg("heroBgImage");
+      pageReady();
+    }
+
+    function fetchAndApplyRole() {
+      return getToken().then(function(token) {
+        return fetch(WORKER_URL + "/api/role", {
+          headers: { "Authorization": "Bearer " + token },
+          cache: "no-store"
+        });
+      }).then(function(res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      }).then(function(data) {
+        sessionStorage.setItem("apex_role",         data.role);
+        sessionStorage.setItem("apex_email",        data.email);
+        sessionStorage.setItem("apex_display_name", data.display_name || "");
+        sessionStorage.setItem("apex_avatar_url",   data.avatar_url   || "");
+        if (window.apexApplyRoleLanguage) { window.apexApplyRoleLanguage(data); }
+        var roleEl = document.getElementById("headerRole");
+        if (roleEl) { roleEl.textContent = data.role; }
+        populateHeaderUser(data.email, data.display_name || null, data.avatar_url || null);
+        return data;
+      });
+    }
+
+    function init() {
+      firebase.initializeApp(FIREBASE_CONFIG);
+      auth = firebase.auth();
+      auth.onAuthStateChanged(function (user) {
+        if (!user) {
+          var hadCachedRole = sessionStorage.getItem("apex_role");
+          if (hadCachedRole) {
+            // WAIT, THEN EITHER BOOT OR BAIL -- never neither.
+            //
+            // Firebase reports a momentary null user during a token refresh
+            // and then restores the session. The old code only handled the bad
+            // outcome: if the user came back within the second it did NOTHING,
+            // and because this branch returns, setupPage() had already been
+            // skipped. The page sat on "Carregando..." with no navigation,
+            // forever, and a refresh replayed the same race -- only retyping
+            // the URL and logging in again cleared it.
+            //
+            // Seen live 2026-08-30, on every page at once, right after a
+            // worker deploy forced exactly that token refresh.
+            setTimeout(function () {
+              if (!auth.currentUser) { window.location.href = "index.html"; return; }
+              // Session came back. Boot the page the callback skipped.
+              currentUser = auth.currentUser;
+              try { setupPage(hadCachedRole); } catch (e) {}
+              if (typeof fetchAndApplyRole === "function") {
+                fetchAndApplyRole().catch(function () {});
+              }
+            }, 1000);
+            return;
+          }
+          window.location.href = "index.html";
+          return;
+        }
+        currentUser = user;
+        var cached = sessionStorage.getItem("apex_role");
+        if (cached) {
+          setupPage(cached);
+        }
+
+        fetchAndApplyRole().then(function(data) {
+          if (!cached) {
+            setupPage(data.role);
+          }
+        }).catch(function () {
+          if (!cached) { window.location.href = "index.html"; }
+        });
+      });
+
+      window.addEventListener("pageshow", function(evt) {
+        if (evt.persisted && currentUser) {
+          fetchAndApplyRole().catch(function() {});
+        }
+      });
+    }
+
+    window.onload = function () { init(); };
+  </script>
+  <!-- Mobile nav containers: static HTML on purpose. A previous runtime-
+       injected fixed-position nav broke the desktop flex layout, so these
+       must exist in the markup from page load. nav.js only fills them in;
+       mobile.css alone controls their visibility and positioning. -->
+  <div id="mobile-tab-bar"></div>
+  <div id="mobile-more-menu"></div>
+</body>
+</html>

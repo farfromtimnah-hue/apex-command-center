@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1796522131"></script>
+  <script src="native-bridge.js?v=1796704269"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -904,6 +904,8 @@
   
     /* Business System side: no consulting packages. nav.js puts apex-side-bs on the body. */
     body.apex-side-bs .cons-only { display: none !important; }
+    /* Business System affiliates have their own tab (affiliates.html), not one inside the CRM. */
+    body.apex-side-bs #subtabClientsParceiros { display: none !important; }
   .sms-consent-note { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; line-height: 1.4; color: var(--muted); margin: 6px 0 0; }
   .sms-consent-note svg { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 1px; }
 </style>
@@ -1257,8 +1259,8 @@
     crossorigin="anonymous"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
-  <script src="access-switch.js?v=1796592258"></script>
-  <script src="nav.js?v=1796519098"></script>
+  <script src="access-switch.js?v=1796704271"></script>
+  <script src="nav.js?v=1796704272"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -1415,6 +1417,12 @@
       if (params.get("tab") !== "parceiros") { return; }
 
       var partnerId = params.get("partner") || "";
+      // Business System affiliates have their own tab (affiliates.html), not a
+      // tab inside the CRM (Nicole, 2026-12-07).
+      if (onBusinessSide()) {
+        window.location.replace("affiliates.html" + (partnerId ? "?partner=" + encodeURIComponent(partnerId) : ""));
+        return;
+      }
       var result = switchClientsTab("parceiros");
       if (!partnerId) { return; }
 
@@ -1789,6 +1797,8 @@
     }
 
     function switchClientsTab(tab) {
+      // Business System affiliates live in their own tab, not in the CRM.
+      if (tab === "parceiros" && onBusinessSide()) { window.location.href = "affiliates.html"; return; }
       currentClientsTab = tab;
       var btnLeads        = document.getElementById("subtabClientsLeads");
       var btnActive       = document.getElementById("subtabClientsActive");
@@ -2599,6 +2609,12 @@
           link.setAttribute("data-help", "admin-clients-roster#roster#1");
           link.href        = "client.html?id=" + encodeURIComponent(c.id);
           link.textContent = c.name || "--";
+          if (c.consulting_moved) {
+            var moved = document.createElement("span");
+            moved.className = "bs-moved-tag";
+            moved.textContent = " \u00b7 Business System";
+            link.appendChild(moved);
+          }
           tdName.appendChild(link);
           tr.appendChild(tdName);
 

@@ -27,6 +27,7 @@
 //      alike.
 //
 // Real handlers are evaled against a recording fake D1.
+import { movesOff } from "./fixtures/moves-off.mjs";
 import { readFileSync } from "fs";
 
 const worker    = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
@@ -35,6 +36,7 @@ const clients   = readFileSync(new URL("../clients.html", import.meta.url), "utf
 const migration = readFileSync(new URL("../migrations/client_source.sql", import.meta.url), "utf8");
 const schema    = readFileSync(new URL("../worker/schema.sql", import.meta.url), "utf8");
 
+Object.assign(globalThis, movesOff);
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + a); }

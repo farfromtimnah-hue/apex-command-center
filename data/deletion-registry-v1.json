@@ -494,6 +494,10 @@
    "action": "keep",
    "reason": "legal hold"
   },
+  "deletion_file_keys": {
+   "action": "keep",
+   "reason": "other: the working list of a running deletion, emptied when the job is done"
+  },
   "deletion_pending_calls": {
    "action": "keep",
    "reason": "other: outside removals still pending keep their sealed token until confirmed"

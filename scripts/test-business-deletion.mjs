@@ -75,7 +75,22 @@ async function world(o) {
     await w.env.ASSETS.put("doc-pdfs/" + cid + "/estimate/x.pdf", "pdf");
   }
   await w.env.ASSETS.put("contracts/admin/statedoc-x.pdf", "admin");
-  w.env.ASSETS.list = async function (o) { const objects = [...w.env.ASSETS.m.keys()].filter((k) => k.indexOf(o.prefix || "") === 0).map((k) => ({ key: k })); return { objects: objects, truncated: false }; };
+  // R2 list as the real one pages it: at most "limit" keys, then a cursor.
+  w.env.ASSETS.list = async function (o) {
+    const all = [...w.env.ASSETS.m.keys()].filter((k) => k.indexOf(o.prefix || "") === 0).sort();
+    const from = o.cursor ? Number(o.cursor) : 0, lim = Math.min(o.limit || 1000, 1000);
+    const objects = all.slice(from, from + lim).map((k) => ({ key: k }));
+    return from + lim < all.length ? { objects: objects, truncated: true, cursor: String(from + lim) } : { objects: objects, truncated: false };
+  };
+  // D1's limits, enforced: no compound SELECT of more than 5 terms, at most 100 bound values.
+  const prep = w.env.DB.prepare;
+  w.env.DB.prepare = function (sql) {
+    if ((String(sql).match(/\bUNION\b/gi) || []).length > 4) { throw new Error("too many terms in compound SELECT"); }
+    const st = prep.call(w.env.DB, sql);
+    const bind = st.bind;
+    st.bind = function () { if (arguments.length > 100) { throw new Error("too many SQL variables"); } return bind.apply(st, arguments); };
+    return st;
+  };
   return w;
 }
 const countAll = (w, cid) => {
@@ -396,12 +411,12 @@ console.log("--- phase 18: the registry and the dry run ---");
   while (plan.next_cursor) { plan = await w.W.planBusinessDeletion(w.env, w.CID, plan.next_cursor); all.push(...plan.tables); }
   ok(all.find((t) => t.table === "gm_leads").rows === 1 && all.find((t) => t.table === "gm_estimate_items").rows === 1, "the dry run counts business A's rows (its own lead and estimate item only)");
   ok(w.d.q("SELECT COUNT(*) n FROM gm_leads")[0].n === before, "the dry run writes nothing");
-  const files = await w.W.deletionFileKeys(w.env, w.CID, "all", {});
+  const files = await w.W.deletionFileKeys(w.env, w.CID, "all", { maxQueries: 100, maxLists: 100 });
   ok(files.complete && files.keys.length === 3 && files.keys.every((k) => k.key.indexOf("client-1") !== -1), "the file list holds only business A's keys", JSON.stringify(files.keys));
-  const pics = await w.W.deletionFileKeys(w.env, w.CID, "pictures", {});
+  const pics = await w.W.deletionFileKeys(w.env, w.CID, "pictures", { maxQueries: 100, maxLists: 100 });
   ok(pics.keys.length === 1 && pics.keys[0].key === "job-photos/client-1/a.jpg", "the pictures stage lists photographs only; a PDF is never a picture");
   w.d.x("INSERT INTO gm_job_photos (id, job_id, client_id, r2_key) VALUES ('ph-x', 'job-client-1', ?, 'contracts/admin/statedoc-x.pdf')", w.CID);
-  const ref = await w.W.deletionFileKeys(w.env, w.CID, "all", {});
+  const ref = await w.W.deletionFileKeys(w.env, w.CID, "all", { maxQueries: 100, maxLists: 100 });
   ok(ref.refused.length === 1 && !ref.keys.some((k) => k.key.indexOf("contracts/admin") === 0), "a row naming a key outside the business's patterns is refused and reported");
   const pr = await w.go("GET", "/api/admin/deletions/plan?client_id=" + w.CID, undefined, "dev");
   ok(pr.status === 200 && Array.isArray(pr.json.tables), "the developer reads the dry run");
@@ -413,8 +428,14 @@ console.log("--- phase 19: the owner downloads the records ---");
   const w = await world({ unset: true });
   ok((await w.go("GET", "/api/me/export/manifest", undefined, null)).status === 401, "not signed in: 401");
   for (const who of ["partner1", "staff1", "seller-sam"]) { ok((await w.go("GET", "/api/me/export/manifest", undefined, who)).status === 403, who + " cannot download: 403"); }
+  w.d.x("INSERT INTO gm_roadmap (id, client_id, mes, acao) VALUES ('rm-1', ?, '2026-12', 'x')", w.CID);
+  w.d.x("INSERT INTO gm_subcontractors (id, client_id, name) VALUES ('sub-1', ?, 'Sub')", w.CID);
   const m = await w.go("GET", "/api/me/export/manifest", undefined, "owner1");
-  ok(m.status === 200 && m.json.tables.some((t) => t.name === "gm_leads") && m.json.files.length === 3, "the owner gets the manifest (works with the deletion switches off)", m.text);
+  const names = (m.json && m.json.tables || []).map((t) => t.name);
+  ok(m.status === 200 && m.json.tables_complete === true && ["gm_leads", "gm_roadmap", "gm_subcontractors", "gm_estimates"].every((n) => names.indexOf(n) !== -1) && m.json.files.length === 3,
+    "the manifest counts every allow listed table within D1's limits, the last ones too", m.text);
+  const exportNames = Object.keys(JSON.parse(readFileSync(new URL("data/deletion-registry-v1.json", root), "utf8")).export);
+  ok(exportNames.length > 50, "(the allow list has " + exportNames.length + " tables)");
   const csv = await w.go("GET", "/api/me/export/table?name=gm_estimates&page=0", undefined, "owner1");
   ok(csv.status === 200 && csv.text.indexOf("est-client-1") !== -1 && csv.text.indexOf("est-client-2") === -1, "the CSV holds this business's rows only");
   ok(!/public_token|token_sealed|password/.test(csv.text.split("\r\n")[0]), "no token or secret column is in the CSV");
@@ -426,6 +447,53 @@ console.log("--- phase 19: the owner downloads the records ---");
   const f = await w.go("GET", "/api/me/export/file?entry=" + m.json.files[0].entry, undefined, "owner1");
   ok(f.status === 200, "a file downloads by its manifest entry");
   ok((await w.go("GET", "/api/me/export/file?entry=f" + "0".repeat(24), undefined, "owner1")).status === 404, "an unknown entry: 404 (the browser never names a key)");
+}
+
+{
+  const w = await world({ unset: true });
+  for (let i = 0; i < 1300; i++) { await w.env.ASSETS.put("job-photos/client-1/p" + String(i).padStart(5, "0") + ".jpg", "x"); }
+  const m = await w.go("GET", "/api/me/export/manifest", undefined, "owner1");
+  let files = m.json.files.map((x) => Object.assign({ page: "" }, x)), next = m.json.files_next, pages = 1;
+  while (next) {
+    const p = await w.go("GET", "/api/me/export/manifest?files_cursor=" + encodeURIComponent(next), undefined, "owner1");
+    files = files.concat(p.json.files.map((x) => Object.assign({ page: p.json.files_page }, x))); next = p.json.files_next; pages++;
+    if (pages > 50) { break; }
+  }
+  const uniq = new Set(files.map((f) => f.entry));
+  ok(pages > 1 && uniq.size === 1303, "a business with 1,303 files: the file list pages through all of them (" + uniq.size + " in " + pages + " pages)");
+  const last = files[files.length - 1];
+  const f = await w.go("GET", "/api/me/export/file?entry=" + last.entry + "&page=" + encodeURIComponent(last.page), undefined, "owner1");
+  ok(f.status === 200, "a file of a later page downloads by its page and entry", f.status + " " + f.text);
+  ok((await w.go("GET", "/api/me/export/manifest?files_cursor=%%%", undefined, "owner1")).status === 400, "a bad page cursor: 400");
+}
+{
+  const { w, c } = await dueWorld();
+  for (let i = 0; i < 1300; i++) { await w.env.ASSETS.put("job-photos/client-1/p" + String(i).padStart(5, "0") + ".jpg", "x"); }
+  await w.env.ASSETS.put("job-photos/client-2/keep.jpg", "x");
+  await w.go("POST", "/api/admin/deletions/approve", { closure_id: c.id, stage: "all", erase_date: c.all_date }, "dev");
+  let tr = [];
+  for (let i = 0; i < 80 && w.d.one("SELECT state FROM business_closures WHERE id = ?", c.id).state === "open"; i++) {
+    const r = await w.W.closureTick(w.env, tickAt(0));
+    tr.push(JSON.stringify(r.batch));
+    w.d.x("UPDATE deletion_jobs SET lease_until = NULL");
+  }
+  if (process.env.DBG) { log(tr.slice(0, 12).join("\n")); }
+  const keys = [...w.env.ASSETS.m.keys()];
+  const jb = w.d.one("SELECT state, step, rows_written FROM deletion_jobs");
+  ok(w.d.one("SELECT state FROM business_closures WHERE id = ?", c.id).state === "done" && !keys.some((k) => k.indexOf("client-1") !== -1) && keys.indexOf("job-photos/client-2/keep.jpg") !== -1,
+    "a deletion with 1,300 files finishes and removes all of them, nothing of another business", JSON.stringify(jb) + " " + keys.length);
+  ok(w.d.one("SELECT COUNT(*) n FROM deletion_file_keys").n === 0, "the working key list is emptied at the end");
+}
+
+console.log("--- the developer card ---");
+{
+  const w = await world({ unset: true });
+  const r = await w.go("GET", "/api/admin/deletions", undefined, "dev");
+  ok(r.status === 200 && r.json.available === false && r.json.items.length === 0, "with the switches off the developer list is empty and not available (the card stays hidden)", r.text);
+  const { w: w2 } = await dueWorld();
+  const r2 = await w2.go("GET", "/api/admin/deletions", undefined, "dev");
+  const st = r2.json.items[0].stages[0];
+  ok(st.block_words.length === st.blocks.length && st.block_words.every((b) => b.en && b.pt && !/_/.test(b.en)), "each block comes with words in both languages, never a raw code", JSON.stringify(st.block_words));
 }
 
 console.log("--- push: never an empty list, owner devices only ---");

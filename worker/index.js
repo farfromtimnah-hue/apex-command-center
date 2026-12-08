@@ -2108,16 +2108,16 @@ function deletionArmed(env, clientId) {
     return raw.split(/[\s,]+/).filter(Boolean).indexOf(String(clientId)) !== -1;
 }
 function deletionNotAvailable() {
-    return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 409, { code: "not_available" });
+    return jsonErr2("Isto ainda n\u00e3o est\u00e1 dispon\u00edvel.", "This is not available yet.", 409, { code: "not_available" });
 }
 function deletionBadInput() {
-    return jsonErr2("Não foi possível processar sua solicitação.", "Unable to process your request.", 400);
+    return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400);
 }
 function deletionTooMany() {
     return jsonErr2("Muitas tentativas. Tente novamente mais tarde.", "Too many attempts. Try again later.", 429);
 }
 function deletionSaveFailed() {
-    return jsonErr2("Não foi possível salvar. Tente novamente.", "Could not save. Try again.", 500);
+    return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
 }
 
 // CONSULTING HISTORY: the one answer. Any row in a consulting table, or a
@@ -2391,13 +2391,13 @@ var CLOSURE_PUSH_TEXT = {
         blocked: "Apex: a deletion is blocked: {business}. {why}"
     },
     pt: {
-        pictures: "Apex: em {date} as fotos de {business} serão excluídas permanentemente. Para guardar uma cópia, abra o Apex e toque em Baixar meus registros antes.",
-        records: "Apex: em {date} os registros de {business} serão excluídos permanentemente. Para guardar uma cópia, abra o Apex e toque em Baixar meus registros antes.",
-        all: "Apex: {business} será excluída em {date}. Para interromper, abra o Apex e toque em Manter minha empresa.",
-        allOff: "Apex: {business} será excluída em {date}. Para interromper, fale com o suporte do Apex.",
-        done: "Apex: {business} foi excluída em {date}.",
-        approval: "Apex: uma exclusão aguarda a sua aprovação: {business}.",
-        blocked: "Apex: uma exclusão está bloqueada: {business}. {why}"
+        pictures: "Apex: em {date} as fotos de {business} ser\u00e3o exclu\u00eddas permanentemente. Para guardar uma c\u00f3pia, abra o Apex e toque em Baixar meus registros antes.",
+        records: "Apex: em {date} os registros de {business} ser\u00e3o exclu\u00eddos permanentemente. Para guardar uma c\u00f3pia, abra o Apex e toque em Baixar meus registros antes.",
+        all: "Apex: {business} ser\u00e1 exclu\u00edda em {date}. Para interromper, abra o Apex e toque em Manter minha empresa.",
+        allOff: "Apex: {business} ser\u00e1 exclu\u00edda em {date}. Para interromper, fale com o suporte do Apex.",
+        done: "Apex: {business} foi exclu\u00edda em {date}.",
+        approval: "Apex: uma exclus\u00e3o aguarda a sua aprova\u00e7\u00e3o: {business}.",
+        blocked: "Apex: uma exclus\u00e3o est\u00e1 bloqueada: {business}. {why}"
     }
 };
 function closureFill(s, o) {
@@ -2568,7 +2568,7 @@ async function closureFreshCheck(env, user, body) {
     if (user.auth_method === "google") {
         var at = Number(user.auth_time || 0) * 1000;
         if (at && Date.now() - at <= limit) { return { ok: true }; }
-        return { res: jsonErr2("Para confirmar que é você, saia, entre de novo e volte aqui.",
+        return { res: jsonErr2("Para confirmar que \u00e9 voc\u00ea, saia, entre de novo e volte aqui.",
             "To confirm it is you, sign out, sign in again, and return here.", 403, { code: "fresh_signin" }) };
     }
     var tok = await env.DB.prepare("SELECT expires_at FROM client_auth_tokens WHERE username = ? AND token_hash = ?").bind(user.username, user.token_hash || "").first();
@@ -2577,9 +2577,9 @@ async function closureFreshCheck(env, user, body) {
     if (body && typeof body.password === "string" && body.password.length > 0 && body.password.length <= 200) {
         var row = await env.DB.prepare("SELECT password_hash FROM client_logins WHERE username = ? AND client_id = ?").bind(user.username, user.client_id).first();
         if (row && row.password_hash && row.password_hash !== PASSKEY_ONLY_HASH && await verifyPassword(body.password, row.password_hash)) { return { ok: true }; }
-        return { res: jsonErr2("Usuário ou senha incorretos.", "Incorrect username or password.", 403, { code: "wrong_password" }) };
+        return { res: jsonErr2("Usu\u00e1rio ou senha incorretos.", "Incorrect username or password.", 403, { code: "wrong_password" }) };
     }
-    return { res: jsonErr2("Para confirmar que é você, digite a sua senha.", "To confirm it is you, enter your password.", 403, { code: "fresh_check" }) };
+    return { res: jsonErr2("Para confirmar que \u00e9 voc\u00ea, digite a sua senha.", "To confirm it is you, enter your password.", 403, { code: "fresh_check" }) };
 }
 // The body must be an object with only these keys.
 async function closureBody(request, allowed) {
@@ -2659,7 +2659,7 @@ async function handlePostMeDeleteBusiness(request, env) {
         if (!(await closureTablesReady(env))) { return deletionNotAvailable(); }
         var gate = await deletionGate(env, who.clientId);
         if (!gate.ok) {
-            if (gate.why === "consulting_history") { return jsonErr2("Nesta conta o pedido é feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
+            if (gate.why === "consulting_history") { return jsonErr2("Nesta conta o pedido \u00e9 feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
             return deletionNotAvailable();
         }
         if (await closureRateLimited(env, "delbiz", who.clientId, who.login, DELETE_OWNER_PER_HOUR)) { return deletionTooMany(); }
@@ -2695,7 +2695,7 @@ async function handlePostMeKeepBusiness(request, env) {
         if (!deletionEnabled(env) || who.clientId === DELETION_TEST_CLIENT || !(await closureTablesReady(env))) { return deletionNotAvailable(); }
         if (await closureRateLimited(env, "keepbiz", who.clientId, who.login, DELETE_OWNER_PER_HOUR)) { return deletionTooMany(); }
         var r = await closureKeep(env, who.clientId, who.login);
-        if (!r.ok) { return jsonErr2("Não foi possível processar sua solicitação.", "Unable to process your request.", 409, { code: r.why }); }
+        if (!r.ok) { return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 409, { code: r.why }); }
         // The subscription is set to renew again only by the owner (Restart): nothing is charged here.
         return jsonOk({ ok: true });
     } catch (e) {
@@ -2714,15 +2714,20 @@ async function closureDeveloper(request, env) {
 }
 // What blocks a stage, as the developer view and the alerts say it.
 var CLOSURE_BLOCK_WORDS = {
-    setting_unset: { en: "Deletion is not switched on.", pt: "A exclusão não está ligada." },
-    not_armed: { en: "This business is not armed.", pt: "Esta empresa não está liberada." },
-    consulting_history: { en: "This business has consulting history.", pt: "Esta empresa tem histórico de consultoria." },
-    not_business_system: { en: "This business is not on the Business System.", pt: "Esta empresa não está no Business System." },
-    test_business: { en: "This is the test business.", pt: "Esta é a empresa de teste." },
-    legal_hold: { en: "Legal hold.", pt: "Retenção legal." },
-    warning_not_delivered: { en: "Warning not delivered.", pt: "Aviso não entregue." },
-    waiting_approval: { en: "Waiting for your approval.", pt: "Aguardando a sua aprovação." },
-    not_classified: { en: "A table is not classified in the registry.", pt: "Uma tabela não está classificada no registro." }
+    setting_unset: { en: "Deletion is not switched on.", pt: "A exclus\u00e3o n\u00e3o est\u00e1 ligada." },
+    not_armed: { en: "This business is not armed.", pt: "Esta empresa n\u00e3o est\u00e1 liberada." },
+    consulting_history: { en: "This business has consulting history.", pt: "Esta empresa tem hist\u00f3rico de consultoria." },
+    not_business_system: { en: "This business is not on the Business System.", pt: "Esta empresa n\u00e3o est\u00e1 no Business System." },
+    test_business: { en: "This is the test business.", pt: "Esta \u00e9 a empresa de teste." },
+    legal_hold: { en: "Legal hold.", pt: "Reten\u00e7\u00e3o legal." },
+    warning_not_delivered: { en: "Warning not delivered.", pt: "Aviso n\u00e3o entregue." },
+    waiting_approval: { en: "Waiting for your approval.", pt: "Aguardando a sua aprova\u00e7\u00e3o." },
+    not_classified: { en: "A table is not classified in the registry.", pt: "Uma tabela n\u00e3o est\u00e1 classificada no registro." },
+    deletion_started: { en: "Deletion has started.", pt: "A exclus\u00e3o j\u00e1 come\u00e7ou." },
+    date_changed: { en: "The date changed.", pt: "A data mudou." },
+    day_cap: { en: "Today's limit is reached; it goes on tomorrow.", pt: "O limite de hoje foi atingido; continua amanh\u00e3." },
+    tick_error: { en: "The scheduled job failed.", pt: "A tarefa agendada falhou." },
+    batch_error: { en: "A deletion batch failed.", pt: "Uma etapa da exclus\u00e3o falhou." }
 };
 async function closureDescribe(env, c, nowMs) {
     var biz = await closureBusiness(env, c.client_id);
@@ -2737,6 +2742,7 @@ async function closureDescribe(env, c, nowMs) {
         if (!gate.ok) { blocks.push(gate.why); }
         if (!ready.run && ready.why !== "not_due") { blocks.push(ready.why); }
         stages.push({ stage: st.stage, date: st.date, warnings: ready.facts || await closureWarningFacts(env, c, st), blocks: blocks,
+                      block_words: blocks.map(function(b) { return CLOSURE_BLOCK_WORDS[b] || { en: "Blocked.", pt: "Bloqueada." }; }),
                       approved: !!(await env.DB.prepare("SELECT 1 AS x FROM closure_approvals WHERE closure_id = ? AND stage = ? AND erase_date = ?").bind(c.id, st.stage, st.date).first()) });
     }
     return { closure_id: c.id, client_id: c.client_id, business: biz.name || c.client_id, kind: c.kind, requested_at: c.requested_at,
@@ -2746,7 +2752,8 @@ async function closureDescribe(env, c, nowMs) {
 async function handleGetAdminDeletions(request, env) {
     var g = await closureDeveloper(request, env);
     if (g.res) { return g.res; }
-    if (!(await closureTablesReady(env))) { return jsonOk({ available: false, items: [] }); }
+    // With the deletion switches off there is nothing to show (the card stays hidden).
+    if (!deletionEnabled(env) || !(await closureTablesReady(env))) { return jsonOk({ available: false, enabled: deletionEnabled(env), items: [] }); }
     var rows = (await env.DB.prepare("SELECT * FROM business_closures WHERE state = 'open' ORDER BY requested_at LIMIT 100").all()).results || [];
     var items = [];
     for (var i = 0; i < rows.length; i++) { items.push(await closureDescribe(env, rows[i], Date.now())); }
@@ -2764,7 +2771,7 @@ async function handlePostAdminDeletionApprove(request, env) {
     var c = await env.DB.prepare("SELECT * FROM business_closures WHERE id = ? AND state = 'open'").bind(body.closure_id).first();
     var st = c ? closureStages(c).filter(function(s) { return s.stage === body.stage; })[0] : null;
     if (!st || st.date !== body.erase_date) { return deletionBadInput(); }
-    if (closureToday() < st.date) { return jsonErr2("Ainda não chegou a data.", "The date has not come yet.", 409, { code: "before_date" }); }
+    if (closureToday() < st.date) { return jsonErr2("Ainda n\u00e3o chegou a data.", "The date has not come yet.", 409, { code: "before_date" }); }
     await env.DB.prepare("INSERT OR IGNORE INTO closure_approvals (id, closure_id, stage, erase_date, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(crypto.randomUUID(), c.id, st.stage, st.date, g.user.email, new Date().toISOString()).run();
     return jsonOk({ ok: true });
@@ -2796,7 +2803,7 @@ async function handlePostAdminDeletionCancel(request, env) {
     if (!r.ok) {
         if (r.why === "invalid") { return deletionBadInput(); }
         if (r.why === "setting_unset" || r.why === "not_available") { return deletionNotAvailable(); }
-        return jsonErr2("Não foi possível processar sua solicitação.", "Unable to process your request.", 409, { code: r.why });
+        return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 409, { code: r.why });
     }
     return jsonOk(r);
 }
@@ -2808,7 +2815,7 @@ async function handlePostAdminDeletionRestart(request, env) {
     var r = await businessRestart(env, body.client_id, g.user.email);
     if (!r.ok) {
         if (r.why === "setting_unset" || r.why === "not_available") { return deletionNotAvailable(); }
-        return jsonErr2("Não foi possível processar sua solicitação.", "Unable to process your request.", 409, { code: r.why });
+        return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 409, { code: r.why });
     }
     return jsonOk({ ok: true });
 }
@@ -2822,15 +2829,15 @@ async function handlePostMeDelete(request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (user.role !== "client" || !user.client_id || user.auth_method !== "password" || !user.username) { return jsonErr("Forbidden", 403); }
         var role = user.login_role || "client";
-        if (role === "client" || role === "unknown") { return jsonErr2("O dono exclui a empresa. Peça a exclusão da empresa.", "The owner deletes the business. Ask to delete the business.", 403); }
+        if (role === "client" || role === "unknown") { return jsonErr2("O dono exclui a empresa. Pe\u00e7a a exclus\u00e3o da empresa.", "The owner deletes the business. Ask to delete the business.", 403); }
         var body = await closureBody(request, ["password"]);
         if (!body) { return deletionBadInput(); }
         var c = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(user.client_id).first();
-        if (!c || c.plan !== "business_system") { return jsonErr2("Nesta conta o pedido é feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
+        if (!c || c.plan !== "business_system") { return jsonErr2("Nesta conta o pedido \u00e9 feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
         if (!(await closureTablesReady(env))) { return deletionNotAvailable(); }
         var gate = await deletionGate(env, user.client_id);
         if (!gate.ok) {
-            if (gate.why === "consulting_history") { return jsonErr2("Nesta conta o pedido é feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
+            if (gate.why === "consulting_history") { return jsonErr2("Nesta conta o pedido \u00e9 feito pelo WhatsApp.", "For this account the request is made on WhatsApp.", 403, { consulting: true }); }
             return deletionNotAvailable();
         }
         // The person: refused when the people row says owner, or two live rows share the name.
@@ -2968,10 +2975,13 @@ async function handleGetAdminDeletionPlan(request, env) {
     if (!/^[A-Za-z0-9-]{1,100}$/.test(cid) || !/^\d{1,4}$/.test(cur)) { return deletionBadInput(); }
     var plan = await planBusinessDeletion(env, cid, cur);
     if (plan.next_cursor === null) {
-        var keys = await deletionFileKeys(env, cid, "all", { maxQueries: 30 });
+        var fc = u.searchParams.get("files_cursor") || null;
+        if (fc && !deletionCursorParse(fc)) { return deletionBadInput(); }
+        var keys = await deletionFileKeys(env, cid, "all", { cursor: fc, maxQueries: 25, maxLists: 20 });
         plan.files = keys.keys.length;
         plan.files_refused = keys.refused;
         plan.files_complete = keys.complete;
+        plan.files_next = keys.next;
     }
     return jsonOk(plan);
 }
@@ -2994,60 +3004,115 @@ function deletionPatternFor(p, id) {
 function deletionNever(key) {
     return (deletionRegistry().never_prefixes || []).some(function(n) { return String(key).indexOf(n) === 0; });
 }
-// Every file key of the business. stage: 'all' or 'records' (every file) or 'pictures'
-// (photographs only). Keys from rows are kept only when they match a pattern of this
-// business; others are reported as refused. { keys: [{ bucket, key, picture }], refused, complete }
+// Every file key of the business, in resumable pages, so a business of any size finishes.
+// stage: 'all' or 'records' (every file) or 'pictures' (photographs only). Keys named by rows
+// are kept only when they match an exact pattern of this business (a child id is checked to
+// belong to it); others are reported as refused. Bucket listings only use prefixes that hold
+// this business's id or a child id it owns.
+// opts: { cursor (string from an earlier call), maxQueries, maxLists, listLimit }
+// -> { keys: [{ bucket, key, picture }], refused, complete, next } (next: the cursor to go on).
+// A key can appear twice (from a row and from a listing): callers drop repeats.
+function deletionFileSources() {
+    var reg = deletionRegistry(), tables = reg.tables || {}, out = [];
+    Object.keys(tables).filter(function(t) { return tables[t].action === "delete" && tables[t].files; }).sort()
+        .forEach(function(t) { out.push({ kind: "rows", table: t, files: tables[t].files }); });
+    (reg.prefixes || []).forEach(function(p) {
+        var m = /\{child:([a-z_]+)\}/.exec(p.re);
+        out.push(m ? { kind: "child", p: p, table: m[1] } : { kind: "client", p: p });
+    });
+    return out;
+}
+function deletionCursorParse(c) {
+    if (!c) { return { s: 0, o: 0, c: null }; }
+    try {
+        var j = JSON.parse(atob(String(c).replace(/-/g, "+").replace(/_/g, "/")));
+        if (!j || !Number.isInteger(j.s) || j.s < 0 || !Number.isInteger(j.o) || j.o < 0 || (j.c !== null && (typeof j.c !== "string" || j.c.length > 2000))) { return null; }
+        return { s: j.s, o: j.o, c: j.c };
+    } catch (e) { return null; }
+}
+function deletionCursorString(cur) {
+    return btoa(JSON.stringify(cur)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 async function deletionFileKeys(env, clientId, stage, opts) {
     opts = opts || {};
-    var reg = deletionRegistry();
-    var budget = opts.maxQueries || 20;          // database queries
-    var lists = opts.maxLists || 200;            // bucket list calls
-    var matchers = [];   // { bucket, re, prefix, picture }
-    var patterns = reg.prefixes || [];
-    for (var i = 0; i < patterns.length; i++) {
-        var p = patterns[i];
-        var m = /\{child:([a-z_]+)\}/.exec(p.re);
-        if (!m) { matchers.push(Object.assign({ bucket: p.bucket, picture: p.picture }, deletionPatternFor(p, clientId))); continue; }
-        if (budget-- <= 0) { return { keys: [], refused: [], complete: false }; }
-        var ids = (await env.DB.prepare("SELECT id FROM " + m[1] + " WHERE client_id = ?").bind(clientId).all()).results || [];
-        ids.forEach(function(r) { matchers.push(Object.assign({ bucket: p.bucket, picture: p.picture }, deletionPatternFor(p, String(r.id)))); });
-    }
-    var seen = {}, keys = [], refused = [];
-    function consider(bucket, key, fromRow) {
+    var budget = opts.maxQueries || 20;
+    var lists = opts.maxLists || 20;
+    var limit = opts.listLimit || 1000;
+    var sources = deletionFileSources();
+    var cur = deletionCursorParse(opts.cursor);
+    if (!cur) { throw new Error("bad file cursor"); }
+    var keys = [], refused = [], seen = {};
+    function add(bucket, key, flag) {
         if (!key || seen[bucket + "|" + key]) { return; }
         seen[bucket + "|" + key] = true;
-        var hit = deletionNever(key) ? null : matchers.filter(function(x) { return x.bucket === bucket && x.re.test(key); })[0];
-        if (!hit) { if (fromRow) { refused.push(bucket + ":" + key); } return; }
-        var pic = deletionIsPicture(hit.picture, key);
+        var pic = deletionIsPicture(flag, key);
         if (stage === "pictures" && !pic) { return; }
         keys.push({ bucket: bucket, key: key, picture: pic });
     }
-    // Keys named by rows.
-    var tables = reg.tables || {};
-    var withFiles = Object.keys(tables).filter(function(t) { return tables[t].action === "delete" && tables[t].files; });
-    for (var t = 0; t < withFiles.length; t++) {
-        if (budget-- <= 0) { return { keys: keys, refused: refused, complete: false }; }
-        var cols = tables[withFiles[t]].files;
-        var st = env.DB.prepare("SELECT " + cols.map(function(f) { return f.col; }).join(", ") + " FROM " + withFiles[t] + " WHERE " + deletionWhere(withFiles[t]));
-        var rows = [];
-        try { rows = (await st.bind.apply(st, deletionWhereArgs(withFiles[t], clientId)).all()).results || []; }
-        catch (eR) { if (!clientAccessTableAbsent(eR)) { throw eR; } }
-        rows.forEach(function(r) { cols.forEach(function(f) { consider(f.bucket || "ASSETS", r[f.col], true); }); });
+    var clientPatterns = sources.filter(function(x) { return x.kind === "client"; }).map(function(x) {
+        return Object.assign({ bucket: x.p.bucket, picture: x.p.picture }, deletionPatternFor(x.p, clientId));
+    });
+    var childPatterns = sources.filter(function(x) { return x.kind === "child"; }).map(function(x) {
+        var src = x.p.re.replace(/\{child:[a-z_]+\}/, "([A-Za-z0-9_-]{1,100})");
+        return { bucket: x.p.bucket, picture: x.p.picture, re: new RegExp(src), table: x.table };
+    });
+    function stop() { return { keys: keys, refused: refused, complete: false, next: deletionCursorString(cur) }; }
+    while (cur.s < sources.length) {
+        var src = sources[cur.s];
+        if (src.kind === "rows") {
+            if (budget <= 1) { return stop(); }
+            budget--;
+            var st = env.DB.prepare("SELECT " + src.files.map(function(f) { return f.col; }).join(", ") + " FROM " + src.table + " WHERE " + deletionWhere(src.table) + " ORDER BY rowid LIMIT 200 OFFSET ?");
+            var rows = [];
+            try { rows = (await st.bind.apply(st, deletionWhereArgs(src.table, clientId).concat([cur.o])).all()).results || []; }
+            catch (eR) { if (!clientAccessTableAbsent(eR)) { throw eR; } }
+            // Each key: an exact client pattern, or a child pattern whose id this business owns.
+            var pending = [];
+            rows.forEach(function(r) { src.files.forEach(function(f) { var k = r[f.col]; if (k) { pending.push({ bucket: f.bucket || "ASSETS", key: String(k) }); } }); });
+            var byChild = {};
+            pending.forEach(function(x) {
+                if (deletionNever(x.key)) { refused.push(x.bucket + ":" + x.key); return; }
+                var hit = clientPatterns.filter(function(m) { return m.bucket === x.bucket && m.re.test(x.key); })[0];
+                if (hit) { add(x.bucket, x.key, hit.picture); return; }
+                var ch = childPatterns.filter(function(m) { return m.bucket === x.bucket && m.re.test(x.key); })[0];
+                if (!ch) { refused.push(x.bucket + ":" + x.key); return; }
+                var id = ch.re.exec(x.key)[1];
+                (byChild[ch.table] = byChild[ch.table] || []).push({ x: x, id: id, picture: ch.picture });
+            });
+            var tablesToCheck = Object.keys(byChild);
+            for (var t = 0; t < tablesToCheck.length; t++) {
+                budget--;
+                var items = byChild[tablesToCheck[t]];
+                var ids = items.map(function(i) { return i.id; }).filter(function(v, i2, arr) { return arr.indexOf(v) === i2; }).slice(0, 90);
+                var cst = env.DB.prepare("SELECT id FROM " + tablesToCheck[t] + " WHERE client_id = ? AND id IN (" + ids.map(function() { return "?"; }).join(",") + ")");
+                var mine = {};
+                (((await cst.bind.apply(cst, [clientId].concat(ids)).all()).results) || []).forEach(function(r) { mine[String(r.id)] = true; });
+                items.forEach(function(i) { if (mine[i.id]) { add(i.x.bucket, i.x.key, i.picture); } else { refused.push(i.x.bucket + ":" + i.x.key); } });
+            }
+            if (rows.length < 200) { cur = { s: cur.s + 1, o: 0, c: null }; } else { cur = { s: cur.s, o: cur.o + rows.length, c: null }; }
+            continue;
+        }
+        var bucket = env[src.p.bucket];
+        if (!bucket || typeof bucket.list !== "function") { cur = { s: cur.s + 1, o: 0, c: null }; continue; }
+        var pat;
+        if (src.kind === "client") { pat = deletionPatternFor(src.p, clientId); }
+        else {
+            if (budget <= 1) { return stop(); }
+            budget--;
+            var child = await env.DB.prepare("SELECT id FROM " + src.table + " WHERE client_id = ? ORDER BY id LIMIT 1 OFFSET ?").bind(clientId, cur.o).first();
+            if (!child) { cur = { s: cur.s + 1, o: 0, c: null }; continue; }
+            pat = deletionPatternFor(src.p, String(child.id));
+        }
+        if (!pat.prefix) { cur = { s: cur.s + 1, o: 0, c: null }; continue; }
+        if (lists <= 0) { return stop(); }
+        lists--;
+        var page = await bucket.list({ prefix: pat.prefix, cursor: cur.c || undefined, limit: limit });
+        ((page && page.objects) || []).forEach(function(o) { if (!deletionNever(o.key) && pat.re.test(o.key)) { add(src.p.bucket, o.key, src.p.picture); } });
+        if (page && page.truncated && page.cursor) { cur = { s: cur.s, o: cur.o, c: String(page.cursor) }; }
+        else if (src.kind === "child") { cur = { s: cur.s, o: cur.o + 1, c: null }; }
+        else { cur = { s: cur.s + 1, o: 0, c: null }; }
     }
-    // Keys in the buckets under each concrete prefix.
-    for (var k = 0; k < matchers.length; k++) {
-        var mk = matchers[k];
-        var bucket = env[mk.bucket];
-        if (!bucket || typeof bucket.list !== "function" || !mk.prefix) { continue; }
-        var cursor;
-        do {
-            if (lists-- <= 0) { return { keys: keys, refused: refused, complete: false }; }
-            var page = await bucket.list({ prefix: mk.prefix, cursor: cursor, limit: 1000 });
-            ((page && page.objects) || []).forEach(function(o) { consider(mk.bucket, o.key, false); });
-            cursor = page && page.truncated ? page.cursor : undefined;
-        } while (cursor);
-    }
-    return { keys: keys, refused: refused, complete: true };
+    return { keys: keys, refused: refused, complete: true, next: null };
 }
 
 // ---- PHASE 20: the deletion itself, locked until armed -----------------------------
@@ -3134,10 +3199,20 @@ async function deletionStep(env, job, day) {
         return { queries: 6, written: 0 };
     }
     if (job.step === "keys") {
-        var k = await deletionFileKeys(env, job.client_id, full ? "all" : "pictures", { maxQueries: 60 });
-        if (!k.complete) { throw new Error("file listing did not finish"); }
-        await deletionSetStep(env, job, full ? "outside" : "files", null, { keys: JSON.stringify(k.keys) });
-        return { queries: 10, written: 0 };
+        // One page of the listing per step, kept in deletion_file_keys (repeats ignored), until it is complete.
+        var k = await deletionFileKeys(env, job.client_id, full ? "all" : "pictures", { cursor: job.cursor || null, maxQueries: 12, maxLists: 2, listLimit: 250 });
+        var inserts = [];
+        for (var a = 0; a < k.keys.length; a += 20) {
+            var part = k.keys.slice(a, a + 20);
+            var ins = env.DB.prepare("INSERT OR IGNORE INTO deletion_file_keys (job_id, bucket, key, picture) VALUES " + part.map(function() { return "(?, ?, ?, ?)"; }).join(", "));
+            var args = [];
+            part.forEach(function(x) { args.push(job.id, x.bucket, x.key, x.picture ? 1 : 0); });
+            inserts.push(ins.bind.apply(ins, args));
+        }
+        if (inserts.length) { await env.DB.batch(inserts); }
+        if (k.next) { await deletionSetStep(env, job, "keys", k.next); }
+        else { await deletionSetStep(env, job, full ? "outside" : "files", null); }
+        return { queries: 12 + inserts.length, written: Math.max(k.keys.length, 1) };
     }
     if (job.step === "outside") {
         await deletionOutside(env, job.client_id);
@@ -3145,17 +3220,24 @@ async function deletionStep(env, job, day) {
         return { queries: 10, written: 0 };
     }
     if (job.step === "files") {
-        var keys = [];
-        try { keys = JSON.parse(job.file_keys_json || "[]"); } catch (e) { keys = []; }
-        var from = Number(job.cursor) || 0;
-        var to = Math.min(keys.length, from + 100);
-        for (var i = from; i < to; i++) {
-            var b = env[keys[i].bucket];
-            if (b && typeof b.delete === "function") { await b.delete(keys[i].key); }
+        var batch = (await env.DB.prepare("SELECT rowid AS r, bucket, key FROM deletion_file_keys WHERE job_id = ? AND done = 0 ORDER BY rowid LIMIT 500").bind(job.id).all()).results || [];
+        var byBucket = {};
+        batch.forEach(function(x) { (byBucket[x.bucket] = byBucket[x.bucket] || []).push(x.key); });
+        var names = Object.keys(byBucket);
+        for (var bi = 0; bi < names.length; bi++) {
+            var bk = env[names[bi]];
+            if (bk && typeof bk.delete === "function") {
+                for (var di = 0; di < byBucket[names[bi]].length; di += 100) { await bk.delete(byBucket[names[bi]].slice(di, di + 100)); }
+            }
         }
-        if (to < keys.length) { await deletionSetStep(env, job, "files", String(to), { destructive: true }); }
+        if (batch.length) {
+            // The same 500 rows as read above (D1 allows at most 100 bound values, so no IN list).
+            await env.DB.prepare("UPDATE deletion_file_keys SET done = 1 WHERE rowid IN (SELECT rowid FROM deletion_file_keys WHERE job_id = ? AND done = 0 ORDER BY rowid LIMIT ?)")
+                .bind(job.id, batch.length).run();
+        }
+        if (batch.length === 500) { await deletionSetStep(env, job, "files", null, { destructive: true }); }
         else { await deletionSetStep(env, job, full ? "notify" : "rows", "0", { destructive: true }); }
-        return { queries: 1 + Math.ceil((to - from) / 10), written: 0 };
+        return { queries: 3 + Math.ceil(batch.length / 100), written: batch.length };
     }
     if (job.step === "rows") {
         if (!full) { return await deletionPictureRows(env, job, day); }
@@ -3195,36 +3277,24 @@ async function deletionStep(env, job, day) {
 }
 // The pictures stage removes only picture entries; records that showed one keep a note.
 async function deletionPictureRows(env, job, day) {
-    var keys = [];
-    try { keys = JSON.parse(job.file_keys_json || "[]"); } catch (e) { keys = []; }
-    var asset = keys.filter(function(k) { return k.bucket === "ASSETS"; }).map(function(k) { return k.key; });
-    var task = keys.filter(function(k) { return k.bucket === "TASK_FILES"; }).map(function(k) { return k.key; });
+    var sub = "(SELECT key FROM deletion_file_keys WHERE job_id = ? AND bucket = ?)";
+    var res = await env.DB.batch([
+        env.DB.prepare("DELETE FROM gm_job_photos WHERE client_id = ? AND r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("DELETE FROM gm_job_condition_photos WHERE client_id = ? AND r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("DELETE FROM gm_lead_files WHERE client_id = ? AND r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("UPDATE gm_job_punch_items SET photo_r2_key = NULL, photo_content_type = NULL WHERE client_id = ? AND photo_r2_key IN " + sub).bind(job.client_id, job.id, "ASSETS"),
+        env.DB.prepare("UPDATE task_attachments SET removed_at = ? WHERE file_key IN " + sub + " AND task_id IN (SELECT id FROM tasks WHERE client_id = ?)").bind(new Date().toISOString(), job.id, "TASK_FILES", job.client_id)
+    ]);
     var n = 0;
-    for (var i = 0; i < asset.length; i += 50) {
-        var part = asset.slice(i, i + 50);
-        var ph = part.map(function() { return "?"; }).join(",");
-        var stmts = [
-            "DELETE FROM gm_job_photos WHERE client_id = ? AND r2_key IN (" + ph + ")",
-            "DELETE FROM gm_job_condition_photos WHERE client_id = ? AND r2_key IN (" + ph + ")",
-            "DELETE FROM gm_lead_files WHERE client_id = ? AND r2_key IN (" + ph + ")",
-            "UPDATE gm_job_punch_items SET photo_r2_key = NULL, photo_content_type = NULL WHERE client_id = ? AND photo_r2_key IN (" + ph + ")"
-        ].map(function(sql) { var s = env.DB.prepare(sql); return s.bind.apply(s, [job.client_id].concat(part)); });
-        var res = await env.DB.batch(stmts);
-        res.forEach(function(x) { n += Number((x && x.meta && x.meta.changes) || 0); });
-    }
-    for (var j = 0; j < task.length; j += 50) {
-        var tp = task.slice(j, j + 50);
-        var s2 = env.DB.prepare("UPDATE task_attachments SET removed_at = ? WHERE file_key IN (" + tp.map(function() { return "?"; }).join(",") + ") AND task_id IN (SELECT id FROM tasks WHERE client_id = ?)");
-        var r2 = await s2.bind.apply(s2, [new Date().toISOString()].concat(tp).concat([job.client_id])).run();
-        n += Number((r2 && r2.meta && r2.meta.changes) || 0);
-    }
+    res.forEach(function(x) { n += Number((x && x.meta && x.meta.changes) || 0); });
     await deletionAddRows(env, day, job.id, n);
     var now = new Date().toISOString();
     await env.DB.batch([
         env.DB.prepare("UPDATE business_closures SET pictures_done_at = ? WHERE id = ?").bind(now, job.closure_id),
-        env.DB.prepare("UPDATE deletion_jobs SET state = 'done', step = 'done', finished_at = ?, lease_until = NULL WHERE id = ?").bind(now, job.id)
+        env.DB.prepare("UPDATE deletion_jobs SET state = 'done', step = 'done', finished_at = ?, lease_until = NULL WHERE id = ?").bind(now, job.id),
+        env.DB.prepare("DELETE FROM deletion_file_keys WHERE job_id = ?").bind(job.id)
     ]);
-    return { queries: 4, written: n };
+    return { queries: 6, written: n };
 }
 // The last step: the clients row kept with personal fields emptied, the Done push to the
 // owner's devices (before their registrations are gone), the closure done.
@@ -3252,7 +3322,8 @@ async function deletionFinal(env, job, day) {
             "location = NULL, logo_url = NULL, profile_pt = NULL, profile_en = NULL, instagram_handle = NULL, legal_entity_ein = NULL, legal_entity_address = NULL, " +
             "legal_entity_officers = NULL, archived = 1, archived_at = ? WHERE id = ?").bind(now, job.client_id),
         env.DB.prepare("UPDATE business_closures SET state = 'done', ended_at = ?, ended_by = 'deletion' WHERE id = ?").bind(now, job.closure_id),
-        env.DB.prepare("UPDATE deletion_jobs SET state = 'done', step = 'done', finished_at = ?, lease_until = NULL WHERE id = ?").bind(now, job.id)
+        env.DB.prepare("UPDATE deletion_jobs SET state = 'done', step = 'done', finished_at = ?, lease_until = NULL WHERE id = ?").bind(now, job.id),
+        env.DB.prepare("DELETE FROM deletion_file_keys WHERE job_id = ?").bind(job.id)
     ]);
     await deletionAddRows(env, day, job.id, 3);
     return { queries: 6, written: 3 };
@@ -3280,7 +3351,7 @@ async function deletionLinkGone(env, token) {
     } catch (e) { return null; }
 }
 function deletionLinkGoneAnswer(lang) {
-    return jsonErr2("Este documento não está mais disponível.", "This document is no longer available.", 410, { code: "document_gone", language: lang });
+    return jsonErr2("Este documento n\u00e3o est\u00e1 mais dispon\u00edvel.", "This document is no longer available.", 410, { code: "document_gone", language: lang });
 }
 
 // Outside connections. Each removal reports success or failure; a failure keeps the
@@ -3459,36 +3530,64 @@ async function exportOwner(request, env) {
     if (publicReadRateLimited(request, "export", who.clientId, 600, 600)) { return { res: deletionTooMany() }; }
     return { who: who, user: user };
 }
-async function exportFileEntries(env, clientId) {
-    var k = await deletionFileKeys(env, clientId, "all", { maxQueries: 35 });
+// One page of the business's files. The same cursor and limits always give the same page,
+// so a download names (page, entry) and the server finds the key again; the browser never
+// sends a key, and a forged cursor can only reach keys of this business.
+var EXPORT_FILE_PAGE = { maxQueries: 20, maxLists: 4, listLimit: 250 };
+async function exportFileEntries(env, clientId, cursor) {
+    var k = await deletionFileKeys(env, clientId, "all", Object.assign({ cursor: cursor || null }, EXPORT_FILE_PAGE));
     var out = [];
     for (var i = 0; i < k.keys.length; i++) {
         out.push({ entry: "f" + (await sha256Hex(k.keys[i].bucket + "|" + k.keys[i].key)).slice(0, 24), bucket: k.keys[i].bucket, key: k.keys[i].key,
                    name: k.keys[i].key.replace(/^[^\/]+\//, "").replace(/[^A-Za-z0-9._\/-]/g, "_") });
     }
-    return { entries: out, complete: k.complete };
+    return { entries: out, next: k.next };
+}
+// Row counts of the allow listed tables. No compound SELECT: each statement holds at most 8
+// scalar subqueries with the one bound business id (?1), all in one batch. A chunk that fails
+// is counted table by table; a table that still fails is reported, never silently left out.
+var EXPORT_COUNT_CHUNK = 8;
+async function exportCounts(env, clientId, names) {
+    var stmts = [], chunks = [];
+    for (var i = 0; i < names.length; i += EXPORT_COUNT_CHUNK) {
+        var part = names.slice(i, i + EXPORT_COUNT_CHUNK);
+        chunks.push(part);
+        stmts.push(env.DB.prepare("SELECT " + part.map(function(nm, j) {
+            return "(SELECT COUNT(*) FROM " + nm + " WHERE " + String(deletionRegistry().tables[nm].where) + ") AS c" + j;
+        }).join(", ")).bind(clientId));
+    }
+    var counts = {}, failed = [];
+    var res = null;
+    try { res = await env.DB.batch(stmts); } catch (eB) { res = null; }
+    for (var c = 0; c < chunks.length; c++) {
+        var row = res && res[c] && res[c].results && res[c].results[0];
+        if (row) { chunks[c].forEach(function(nm, j) { counts[nm] = Number(row["c" + j]) || 0; }); continue; }
+        for (var k = 0; k < chunks[c].length; k++) {
+            try { counts[chunks[c][k]] = await deletionCount(env, chunks[c][k], clientId); }
+            catch (e1) { failed.push(chunks[c][k]); }
+        }
+    }
+    return { counts: counts, failed: failed };
 }
 async function handleGetMeExportManifest(request, env) {
     var g = await exportOwner(request, env);
     if (g.res) { return g.res; }
+    var fc = new URL(request.url).searchParams.get("files_cursor");
+    if (fc !== null) {
+        // A later page of files only.
+        if (!deletionCursorParse(fc)) { return deletionBadInput(); }
+        var more = await exportFileEntries(env, g.who.clientId, fc);
+        return jsonOk({ files: more.entries.map(function(f) { return { entry: f.entry, name: f.name }; }), files_page: fc, files_next: more.next });
+    }
     var exp = deletionRegistry().export || {};
-    var tables = [];
     var have = {};
     try { ((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results || []).forEach(function(r) { have[r.name] = true; }); }
     catch (eM) { have = null; }
     var names = Object.keys(exp).sort().filter(function(nm) { return !have || have[nm]; });
-    // Every count in ONE statement (a table that is missing makes the whole read fail: then one by one).
-    var parts = [], args = [];
-    names.forEach(function(nm) { parts.push("SELECT '" + nm + "' AS name, (SELECT COUNT(*) FROM " + nm + " WHERE " + deletionWhere(nm) + ") AS n"); args = args.concat(deletionWhereArgs(nm, g.who.clientId)); });
-    var counts = [];
-    try { var cst = env.DB.prepare(parts.join(" UNION ALL ")); counts = (await cst.bind.apply(cst, args).all()).results || []; }
-    catch (eC) {
-        for (var i = 0; i < names.length && i < 34; i++) {
-            try { counts.push({ name: names[i], n: await deletionCount(env, names[i], g.who.clientId) }); } catch (e) { counts.push({ name: names[i], n: 0 }); }
-        }
-    }
-    counts.forEach(function(c) { var n = Number(c.n) || 0; if (n) { tables.push({ name: c.name, rows: n, pages: Math.ceil(n / EXPORT_PAGE_ROWS) }); } });
-    var files = await exportFileEntries(env, g.who.clientId);
+    var cnt = await exportCounts(env, g.who.clientId, names);
+    var tables = [];
+    names.forEach(function(nm) { var n = cnt.counts[nm] || 0; if (n) { tables.push({ name: nm, rows: n, pages: Math.ceil(n / EXPORT_PAGE_ROWS) }); } });
+    var files = await exportFileEntries(env, g.who.clientId, null);
     var missing = [];
     try {
         missing = (await env.DB.prepare(
@@ -3497,8 +3596,8 @@ async function handleGetMeExportManifest(request, env) {
             "UNION ALL SELECT 'invoice', number FROM gm_invoices i WHERE client_id = ?1 AND NOT EXISTS (SELECT 1 FROM gm_document_pdfs p WHERE p.doc_id = i.id) LIMIT 500"
         ).bind(g.who.clientId).all()).results || [];
     } catch (e2) { missing = []; }
-    return jsonOk({ tables: tables, files: files.entries.map(function(f) { return { entry: f.entry, name: f.name }; }),
-                    files_complete: files.complete, no_pdf: missing });
+    return jsonOk({ tables: tables, tables_complete: cnt.failed.length === 0, tables_failed: cnt.failed,
+                    files: files.entries.map(function(f) { return { entry: f.entry, name: f.name }; }), files_page: "", files_next: files.next, no_pdf: missing });
 }
 function exportCell(v) {
     if (v === null || v === undefined) { return ""; }
@@ -3539,9 +3638,11 @@ async function handleGetMeExportTable(request, env) {
 async function handleGetMeExportFile(request, env) {
     var g = await exportOwner(request, env);
     if (g.res) { return g.res; }
-    var entry = new URL(request.url).searchParams.get("entry") || "";
-    if (!/^f[a-f0-9]{24}$/.test(entry)) { return deletionBadInput(); }
-    var files = await exportFileEntries(env, g.who.clientId);
+    var u = new URL(request.url);
+    var entry = u.searchParams.get("entry") || "";
+    var pg = u.searchParams.get("page") || "";
+    if (!/^f[a-f0-9]{24}$/.test(entry) || (pg && !deletionCursorParse(pg))) { return deletionBadInput(); }
+    var files = await exportFileEntries(env, g.who.clientId, pg || null);
     var f = files.entries.filter(function(x) { return x.entry === entry; })[0];
     if (!f) { return jsonErr("Not found", 404); }
     var obj = env[f.bucket] ? await env[f.bucket].get(f.key) : null;

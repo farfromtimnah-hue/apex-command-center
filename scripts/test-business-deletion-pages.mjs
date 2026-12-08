@@ -85,5 +85,27 @@ for (const lang of ["en", "pt"]) {
   p.click("Cancel subscription"); p.click("Cancel my subscription"); await p.settle();
   ok(p.sent.some((s) => s[0] === "/api/billing/cancel-in-app") && p.opened.length === 0 && p.navigated.length === 0 && p.text().indexOf("Your subscription ends on 12/20/2026.") !== -1, "the cancel is done inside the app, nothing opens outside", p.text());
 }
+{
+  const p = page({ "/api/me/export/manifest?files_cursor=": { json: { files: [{ entry: "f" + "2".repeat(24), name: "b.jpg" }], files_page: "c1", files_next: null } },
+    "/api/me/export/manifest": { json: { tables: [], tables_complete: true, files: [{ entry: "f" + "1".repeat(24), name: "a.jpg" }], files_page: "", files_next: "c1", no_pdf: [] } },
+    "/api/me/export/file": { text: "jpg" } });
+  p.win.apexDownloadRecords({ lang: "en", api: p.api });
+  await p.settle();
+  ok(p.sent.some((s) => s[0] === "/api/me/export/manifest?files_cursor=c1") && p.sent.some((s) => s[0] === "/api/me/export/file?entry=f" + "2".repeat(24) + "&page=c1") && p.text().indexOf("Download ready.") !== -1,
+    "every page of files is fetched, each file by its page and entry", p.sent.map((x) => x[0]).join(" "));
+}
+{
+  const p = page({ "/api/me/export/manifest": { json: { tables: [], tables_complete: false, tables_failed: ["gm_leads"], files: [], files_page: "", files_next: null, no_pdf: [] } } });
+  p.win.apexDownloadRecords({ lang: "en", api: p.api });
+  await p.settle();
+  ok(p.text().indexOf("Download ready.") === -1 && p.text().indexOf("These files could not be included:") !== -1 && p.text().indexOf("gm_leads") !== -1, "an incomplete manifest is never called ready and names what is missing", p.text());
+}
+{
+  const p = page({ "/api/me/export/manifest?files_cursor=": { status: 500, json: {} },
+    "/api/me/export/manifest": { json: { tables: [], tables_complete: true, files: [], files_page: "", files_next: "c1", no_pdf: [] } } });
+  p.win.apexDownloadRecords({ lang: "en", api: p.api });
+  await p.settle();
+  ok(p.text().indexOf("Download ready.") === -1 && p.text().indexOf("Could not prepare the download. Try again.") !== -1, "a failed page of files is never called ready", p.text());
+}
 console.log((fail ? "FAIL" : "PASS") + "  " + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -990,54 +990,78 @@
     var closeB = button(t.close, "apx-plain", function () { removeById("apxDownload"); });
     box.appendChild(closeB);
     function fail() { status.textContent = t.prepFailed; }
-    o.api("/api/me/export/manifest").then(function (res) {
-      if (!res.ok) { fail(); return; }
-      return res.json().then(function (m) {
-        var jobs = [];
-        (m.tables || []).forEach(function (tb) { for (var p = 0; p < tb.pages; p++) { jobs.push({ kind: "table", name: tb.name, page: p }); } });
-        (m.files || []).forEach(function (f) { jobs.push({ kind: "file", entry: f.entry, name: f.name }); });
-        var total = (m.files || []).length, done = 0, failed = [], entries = [], size = 0, partN = 1, blobs = [];
-        function flush() {
-          if (!entries.length) { return; }
-          blobs.push(zipStore(entries));
-          entries = []; size = 0; partN++;
-        }
-        function next(i) {
-          if (i >= jobs.length) {
-            if (m.no_pdf && m.no_pdf.length) {
-              entries.push({ name: "no-stored-pdf.csv", bytes: new TextEncoder().encode("kind,number," + t.noPdf + "\r\n" + m.no_pdf.map(function (x) { return x.kind + "," + String(x.number || "").replace(/[,\r\n]/g, " ") + ",1"; }).join("\r\n")) });
-            }
-            flush();
-            blobs.forEach(function (b, n) {
-              var a = document.createElement("a");
-              a.href = URL.createObjectURL(b);
-              a.download = "apex-records" + (blobs.length > 1 ? "-" + (n + 1) + "-of-" + blobs.length : "") + ".zip";
-              document.body.appendChild(a); a.click(); a.parentNode.removeChild(a);
-            });
-            status.textContent = t.ready + (blobs.length > 1 ? " " + t.part.replace("{n}", String(blobs.length)).replace("{total}", String(blobs.length)) : "");
-            if (failed.length) {
-              box.insertBefore(el("p", "apx-error", t.notIncluded), closeB);
-              failed.forEach(function (f) { box.insertBefore(el("p", "apx-muted", f), closeB); });
-            }
-            return;
-          }
-          var j = jobs[i];
-          var path = j.kind === "table" ? "/api/me/export/table?name=" + encodeURIComponent(j.name) + "&page=" + j.page : "/api/me/export/file?entry=" + encodeURIComponent(j.entry);
-          o.api(path).then(function (r) {
-            if (!r.ok) { throw new Error("x"); }
-            return r.arrayBuffer();
-          }).then(function (buf) {
-            var bytes = new Uint8Array(buf);
-            if (size + bytes.length > ZIP_PART_BYTES) { flush(); }
-            entries.push({ name: j.kind === "table" ? "records/" + j.name + (j.page ? "-" + (j.page + 1) : "") + ".csv" : "files/" + j.name, bytes: bytes });
-            size += bytes.length;
-          }).catch(function () { failed.push(j.kind === "table" ? j.name : j.name); }).then(function () {
-            if (j.kind === "file") { done++; status.textContent = t.preparing.replace("{done}", String(done)).replace("{total}", String(total)); }
-            next(i + 1);
+    // Every page of files first (a large business has many), then every table page and file.
+    function manifestAll() {
+      return o.api("/api/me/export/manifest").then(function (res) {
+        if (!res.ok) { throw new Error("manifest"); }
+        return res.json();
+      }).then(function (m) {
+        var files = (m.files || []).map(function (f) { return { entry: f.entry, name: f.name, page: m.files_page || "" }; });
+        function more(next) {
+          if (!next) { m.allFiles = files; return m; }
+          return o.api("/api/me/export/manifest?files_cursor=" + encodeURIComponent(next)).then(function (r) {
+            if (!r.ok) { throw new Error("files page"); }
+            return r.json();
+          }).then(function (p) {
+            (p.files || []).forEach(function (f) { files.push({ entry: f.entry, name: f.name, page: p.files_page || next }); });
+            return more(p.files_next);
           });
         }
-        next(0);
+        return more(m.files_next);
       });
+    }
+    manifestAll().then(function (m) {
+      var jobs = [], seen = {};
+      (m.tables || []).forEach(function (tb) { for (var p = 0; p < tb.pages; p++) { jobs.push({ kind: "table", name: tb.name, page: p }); } });
+      m.allFiles.forEach(function (f) { if (seen[f.entry]) { return; } seen[f.entry] = true; jobs.push({ kind: "file", entry: f.entry, name: f.name, page: f.page }); });
+      var total = jobs.filter(function (j) { return j.kind === "file"; }).length, done = 0, failed = [], entries = [], size = 0, blobs = [];
+      // A table that could not be counted is reported as not included; the download is then never called ready.
+      (m.tables_failed || []).forEach(function (n) { failed.push(n); });
+      if (m.tables_complete === false && !(m.tables_failed || []).length) { failed.push("records"); }
+      function flush() {
+        if (!entries.length) { return; }
+        blobs.push(zipStore(entries));
+        entries = []; size = 0;
+      }
+      function next(i) {
+        if (i >= jobs.length) {
+          if (m.no_pdf && m.no_pdf.length) {
+            entries.push({ name: "no-stored-pdf.csv", bytes: new TextEncoder().encode("kind,number," + t.noPdf + "\r\n" + m.no_pdf.map(function (x) { return x.kind + "," + String(x.number || "").replace(/[,\r\n]/g, " ") + ",1"; }).join("\r\n")) });
+          }
+          flush();
+          blobs.forEach(function (b, n) {
+            var a = document.createElement("a");
+            a.href = URL.createObjectURL(b);
+            a.download = "apex-records" + (blobs.length > 1 ? "-" + (n + 1) + "-of-" + blobs.length : "") + ".zip";
+            document.body.appendChild(a); a.click(); a.parentNode.removeChild(a);
+          });
+          if (failed.length) {
+            // Never "Download ready" when something is missing.
+            status.textContent = t.prepFailed;
+            box.insertBefore(el("p", "apx-error", t.notIncluded), closeB);
+            failed.forEach(function (f) { box.insertBefore(el("p", "apx-muted", f), closeB); });
+            return;
+          }
+          status.textContent = t.ready + (blobs.length > 1 ? " " + t.part.replace("{n}", String(blobs.length)).replace("{total}", String(blobs.length)) : "");
+          return;
+        }
+        var j = jobs[i];
+        var path = j.kind === "table" ? "/api/me/export/table?name=" + encodeURIComponent(j.name) + "&page=" + j.page
+          : "/api/me/export/file?entry=" + encodeURIComponent(j.entry) + (j.page ? "&page=" + encodeURIComponent(j.page) : "");
+        o.api(path).then(function (r) {
+          if (!r.ok) { throw new Error("x"); }
+          return r.arrayBuffer();
+        }).then(function (buf) {
+          var bytes = new Uint8Array(buf);
+          if (size + bytes.length > ZIP_PART_BYTES) { flush(); }
+          entries.push({ name: j.kind === "table" ? "records/" + j.name + (j.page ? "-" + (j.page + 1) : "") + ".csv" : "files/" + j.name, bytes: bytes });
+          size += bytes.length;
+        }).catch(function () { failed.push(j.name); }).then(function () {
+          if (j.kind === "file") { done++; status.textContent = t.preparing.replace("{done}", String(done)).replace("{total}", String(total)); }
+          next(i + 1);
+        });
+      }
+      next(0);
     }).catch(fail);
   }
 

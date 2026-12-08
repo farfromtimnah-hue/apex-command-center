@@ -117,3 +117,14 @@ CREATE TABLE IF NOT EXISTS deleted_doc_tokens (
 
 -- A removed person (phase 17) is never enabled or invited again.
 ALTER TABLE login_people ADD COLUMN removed_at TEXT;
+
+-- The file keys of a running deletion job, filled page by page so a business of any size
+-- finishes. Emptied when the job is done.
+CREATE TABLE IF NOT EXISTS deletion_file_keys (
+    job_id TEXT NOT NULL,
+    bucket TEXT NOT NULL,
+    key TEXT NOT NULL,
+    picture INTEGER NOT NULL DEFAULT 0,
+    done INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (job_id, bucket, key)
+);

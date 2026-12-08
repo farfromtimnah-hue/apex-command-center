@@ -70,7 +70,12 @@ function makeDb(opts) {
       first: async function () { const st = db.prepare(sql); const r = st.get.apply(st, args); return r === undefined ? null : Object.assign({}, r); },
       all: async function () { const st = db.prepare(sql); return { results: st.all.apply(st, args).map(function (r) { return Object.assign({}, r); }) }; },
       run: async function () { const st = db.prepare(sql); const r = st.run.apply(st, args); return { meta: { changes: Number(r.changes) } }; },
-      _sync: function () { const st = db.prepare(sql); const r = st.run.apply(st, args); return { meta: { changes: Number(r.changes) } }; }
+      _sync: function () {
+        const st = db.prepare(sql);
+        // A SELECT in a batch answers its rows, as D1 does.
+        if (/^\s*SELECT\b/i.test(sql)) { return { results: st.all.apply(st, args).map(function (r) { return Object.assign({}, r); }), meta: { changes: 0 } }; }
+        const r = st.run.apply(st, args); return { meta: { changes: Number(r.changes) } };
+      }
     };
   }
   const DB = {
@@ -101,7 +106,7 @@ function makeAssets() {
       const bytes = typeof v === "string" ? new TextEncoder().encode(v) : v;
       return { body: bytes, text: async function () { return new TextDecoder().decode(bytes); }, arrayBuffer: async function () { return bytes.buffer; }, json: async function () { return JSON.parse(new TextDecoder().decode(bytes)); } };
     },
-    delete: async function (k) { m.delete(k); },
+    delete: async function (k) { (Array.isArray(k) ? k : [k]).forEach(function (x) { m.delete(x); }); },
     list: async function () { return { objects: [] }; }
   };
 }

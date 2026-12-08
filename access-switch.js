@@ -247,7 +247,7 @@
     fraud_warning: ["Fraud warning", "Alerta de fraude"], sync_mismatch: ["Sync mismatch", "Divergência de sincronização"],
     portal_failed: ["Payment page failed", "Página de pagamento falhou"], deletion_scheduled: ["Deletion: charges stopped", "Exclusão: cobranças paradas"],
     deletion_stop_failed: ["Deletion: could not stop charges", "Exclusão: não foi possível parar as cobranças"],
-    deletion_open_invoice: ["Deletion: open invoice", "Exclusão: fatura em aberto"],
+    deletion_open_invoice: ["Deletion: overdue subscription canceled, no more charges", "Exclusão: assinatura em atraso cancelada, sem novas cobranças"],
     amount_unreadable: ["Monthly amount not read", "Valor mensal não lido"],
     apple_sandbox: ["Apple test purchase", "Compra de teste da Apple"],
     consulting_moved: ["Consulting moved to Business System", "Consultoria mudou para o Sistema para empresas"],
@@ -484,14 +484,16 @@
       waiting: "Waiting for your approval", cannot: "This cannot be undone.", approve: "Approve this deletion", noProof: "Nothing proves the owner saw this warning.",
       last: "Last sign in: {date}.", never: "The owner has not signed in since the request.", devices: "Devices registered for notifications: {number}.",
       push: "Notification {date}: {result}.", setHold: "Set legal hold", removeHold: "Remove legal hold", recordCancel: "Record a cancellation", paidEnd: "Paid end date",
-      recordRestart: "Record a restart", failed: "Could not save. Try again.", none: "No deletion is open for this business."
+      recordRestart: "Record a restart", failed: "Could not save. Try again.", none: "No deletion is open for this business.",
+      stages: { all: "Everything", pictures: "Pictures", records: "Records" }, w30: "30 day warning", w7: "7 day warning"
     },
     pt: {
       kindCancel: "Cancelada", kindDelete: "Exclus\u00e3o pedida", due: "Vence em", delivered: "Aviso entregue", sent: "Aviso enviado", notDelivered: "Aviso n\u00e3o entregue",
       waiting: "Aguardando a sua aprova\u00e7\u00e3o", cannot: "Isso n\u00e3o pode ser desfeito.", approve: "Aprovar esta exclus\u00e3o", noProof: "Nada prova que o dono viu este aviso.",
       last: "\u00daltimo acesso: {date}.", never: "O dono n\u00e3o entrou desde o pedido.", devices: "Aparelhos registrados para notifica\u00e7\u00f5es: {number}.",
       push: "Notifica\u00e7\u00e3o {date}: {result}.", setHold: "Ativar reten\u00e7\u00e3o legal", removeHold: "Remover reten\u00e7\u00e3o legal", recordCancel: "Registrar um cancelamento", paidEnd: "Fim do per\u00edodo pago",
-      recordRestart: "Registrar uma reativa\u00e7\u00e3o", failed: "N\u00e3o foi poss\u00edvel salvar. Tente novamente.", none: "Nenhuma exclus\u00e3o aberta para esta empresa."
+      recordRestart: "Registrar uma reativa\u00e7\u00e3o", failed: "N\u00e3o foi poss\u00edvel salvar. Tente novamente.", none: "Nenhuma exclus\u00e3o aberta para esta empresa.",
+      stages: { all: "Tudo", pictures: "Fotos", records: "Registros" }, w30: "Aviso de 30 dias", w7: "Aviso de 7 dias"
     }
   };
   function el(tag, text, css) { var n = document.createElement(tag); if (text !== undefined && text !== null) { n.textContent = text; } if (css) { n.style.cssText = css; } return n; }
@@ -525,14 +527,15 @@
     items.forEach(function (it) {
       wrap.appendChild(el("p", it.business + ": " + (it.kind === "delete" ? t.kindDelete : t.kindCancel), "font-weight:700;margin:0 0 8px;"));
       it.stages.forEach(function (st) {
-        wrap.appendChild(el("p", t.due + " " + us(st.date) + " (" + st.stage + ")", "margin:0 0 4px;"));
+        wrap.appendChild(el("p", t.due + " " + us(st.date) + " (" + (t.stages[st.stage] || "") + ")", "margin:0 0 4px;"));
         var unproved = false;
         st.warnings.forEach(function (w) {
           var label = w.shown_day ? t.delivered : (w.pushes.length ? t.sent : t.notDelivered);
           if (!w.shown_day) { unproved = true; }
-          wrap.appendChild(el("p", w.kind + " " + us(w.due) + ": " + label, "margin:0 0 2px;color:#6b6660;"));
+          wrap.appendChild(el("p", (w.kind === "7" ? t.w7 : t.w30) + " " + us(w.due) + ": " + label, "margin:0 0 2px;color:#6b6660;"));
         });
-        if (st.blocks.length) { wrap.appendChild(el("p", st.blocks.join(", "), "margin:4px 0;color:#b44040;")); }
+        var words = (st.block_words || []).map(function (bw) { return cfg.isEn() ? bw.en : bw.pt; }).filter(Boolean);
+        if (words.length) { wrap.appendChild(el("p", words.join(" "), "margin:4px 0;color:#b44040;")); }
         if (st.blocks.indexOf("waiting_approval") !== -1 && !st.approved) {
           wrap.appendChild(el("p", t.waiting, "margin:8px 0 4px;font-weight:700;"));
           if (unproved) {
@@ -562,7 +565,8 @@
     return state.cfg.api("/api/admin/deletions").then(function (res) {
       if (!res.ok) { state.cfg.card.hidden = true; return; }
       return res.json().then(function (d) {
-        if (!d || d.available !== true) { state.cfg.card.hidden = true; return; }
+        // With the deletion switches off the card never shows.
+        if (!d || d.available !== true || d.enabled !== true) { state.cfg.card.hidden = true; return; }
         state.data = d; state.cfg.card.hidden = false; draw();
       });
     }).catch(function () { state.cfg.card.hidden = true; });

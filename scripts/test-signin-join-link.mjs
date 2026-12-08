@@ -87,8 +87,8 @@ const EN = "https://apex.resonateai.online/join/?src=signin";
 const PT = "https://apex.resonateai.online/join/pt/?src=signin&amp;lang=pt";
 t("English target present", html.includes('href="' + EN + '"'), true);
 t("Portuguese target present", html.includes('href="' + PT + '"'), true);
-t("English words present", html.includes("New to Apex? Join the waitlist"), true);
-t("Portuguese words present", html.includes("Novo no Apex? Entre na lista de espera"), true);
+t("English words present", html.includes("New to Apex? Find my price"), true);
+t("Portuguese words present", html.includes("Novo no Apex? Ver o meu preço"), true);
 const joinAnchors = html.match(/<a [^>]*apex\.resonateai\.online\/join[^>]*>/g) || [];
 t("two join links", joinAnchors.length, 2);
 t("both open a new tab with noopener",

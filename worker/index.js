@@ -7648,6 +7648,10 @@ async function handlePostClientLogo(id, request, env) {
         if (allowed.indexOf(file.type) === -1) {
             return jsonErr("Invalid file type. Upload a JPG, PNG, GIF, or WebP image.", 400);
         }
+        // Security pass 2026-12-08: a logo had no size limit at all.
+        if (typeof file.size === "number" && file.size > TASK_ATTACHMENT_MAX_BYTES) {
+            return jsonErr("File too large. Maximum size is 10 MB.", 400);
+        }
 
         var ext = (file.type === "image/png") ? "png"
                 : (file.type === "image/gif") ? "gif"
@@ -74952,15 +74956,7 @@ function installSendBlock(env) {
     };
 }
 
-export default {
-    // Thin wrapper over the real handler. Every response leaving this Worker
-    // passes through withCorsOrigin(), so the allowlisted Origin is echoed
-    // back on ALL of them -- the OPTIONS preflight, the ~1520 jsonOk/jsonErr
-    // responses, the 404s and the file/image responses alike -- without
-    // touching a single one of those call sites. A throw is caught here too,
-    // since an exception response with the wrong origin is just as unreadable
-    // to the app as a rejected one.
-    fetch: async function(request, env, ctx) {
+async function apexFetchMain(request, env, ctx) {
         installSendBlock(env);
         apexEvidenceStart(request);
         // The public sign up page is on another site: its answers (every one,
@@ -75029,6 +75025,32 @@ export default {
             if (movePath) { return moveCorsResponse(jsonErr("Internal error", 500), env); }
             return signupPath ? await signupCorsResponse(jsonErr("Internal error", 500), env, request) : withCorsOrigin(jsonErr("Internal error", 500), request);
         }
+}
+
+function apexNoSniff(response) {
+    try {
+        if (!response || response.webSocket || response.status === 101) { return response; }
+        if (response.headers.get("X-Content-Type-Options")) { return response; }
+        var headers = new Headers(response.headers);
+        headers.set("X-Content-Type-Options", "nosniff");
+        var bodyless = response.status === 204 || response.status === 304;
+        return new Response(bodyless ? null : response.body, { status: response.status, statusText: response.statusText, headers: headers });
+    } catch (e) { return response; }
+}
+
+export default {
+    // Thin wrapper over the real handler. Every response leaving this Worker
+    // passes through withCorsOrigin(), so the allowlisted Origin is echoed
+    // back on ALL of them -- the OPTIONS preflight, the ~1520 jsonOk/jsonErr
+    // responses, the 404s and the file/image responses alike -- without
+    // touching a single one of those call sites. A throw is caught here too,
+    // since an exception response with the wrong origin is just as unreadable
+    // to the app as a rejected one.
+    // Security pass 2026-12-08: every answer leaving this Worker says "do not guess the type"
+    // (X-Content-Type-Options: nosniff), so a file stored under a picture or PDF type can never
+    // be run as a page, whatever is inside it. One place, so no route can miss it.
+    fetch: async function(request, env, ctx) {
+        return apexNoSniff(await apexFetchMain(request, env, ctx));
     },
 
     // -------------------------------------------------------------------

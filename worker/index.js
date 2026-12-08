@@ -39778,6 +39778,9 @@ async function billingOpenSessionRule(env, row, lm) {
     return { action: "ok" };
 }
 
+// Stripe's `locale` value (Checkout and the billing portal accept both of these).
+function billingLocale(lang) { return lang === "pt" ? "pt-BR" : "en"; }
+
 // Creates the Checkout Session for a sign up row. agreement is given for a public
 // sign up only. Returns { url } or { code } (a code word to refuse with).
 // movePage: set only for the consulting move page. The payment page then names the business itself, and comes back there.
@@ -39818,6 +39821,7 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
     if (movePage) { meta.move_client_id = row.client_id; }
     var params = {
         mode: "subscription",
+        locale: billingLocale(lang),
         line_items: [{ price: plan.stripe_price_id, quantity: 1 }],
         client_reference_id: movePage ? row.client_id : row.id,
         metadata: meta,
@@ -40389,6 +40393,11 @@ async function billingPortalWork(request, env, who, kind) {
     };
     if (!cfg) { return failed(); }
     var params = { customer: r.stripe.stripe_customer_id, configuration: cfg, return_url: DEFAULT_ORIGIN + "/portal.html" };
+    // The person's own saved language, else the business's.
+    var said = await env.DB.prepare(
+        "SELECT COALESCE((SELECT language FROM login_people WHERE client_id = c.id AND username = ?), c.language, 'pt') AS language FROM clients c WHERE c.id = ?"
+    ).bind(String(who.login).replace(/^locked:/, ""), who.clientId).first().catch(function() { return null; });
+    if (said) { params.locale = billingLocale(said.language); }
     if (isCancel) { params.flow_data = { type: "subscription_cancel", subscription_cancel: { subscription: r.stripe.stripe_subscription_id } }; }
     if (kind === "card") { params.flow_data = { type: "payment_method_update" }; }
     var sess = null;

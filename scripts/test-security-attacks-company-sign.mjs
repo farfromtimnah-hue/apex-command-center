@@ -45,8 +45,16 @@ attack("after those attempts the signer list is unchanged (no salesperson was ad
   d.x("UPDATE gm_leads SET property_type = 'single_family', property_county = 'Hillsborough' WHERE id = ?", w.leadA);
   const s = await w.as("POST", G + "estimates/" + e3.id + "/send", Object.assign({ full_flow: true }, SIGN, { signer_name: "Sam Seller" }), "seller-sam");
   check("a salesperson on the signer list still signs", s.status === 200, s.status + " " + s.text.slice(0, 160));
-  const list = JSON.parse(signersBefore); list.push({ name: "Stu Staff", username: "staff1" });
-  d.x("UPDATE contract_client_settings SET signers_json = ? WHERE client_id = ?", JSON.stringify(list), w.A);
+  // The owner adds a staff person to the signer list through the settings, as the picker does.
+  const got = await w.as("GET", G + "contract-settings", undefined, "owner1");
+  const people = (got.json && got.json.salespeople) || [];
+  check("the picker's list offers the partner and staff logins with their role", people.some((p) => p.username === "staff1" && p.role === "staff") && people.some((p) => p.username === "partner1" && p.role === "partner"), JSON.stringify(people));
+  const list = JSON.parse(signersBefore); list.push({ name: "Stu Staff", username: "staff1", phone: "8135550144" }, { name: "Mallory", username: "owner2", phone: "8135550145" });
+  const saved = await w.as("PUT", G + "contract-settings", { signers: list }, "owner1");
+  const now = JSON.parse(d.one("SELECT signers_json AS j FROM contract_client_settings WHERE client_id = ?", w.A).j);
+  check("the owner saves the staff person as a signer; the link to the login is kept", saved.status === 200 && now.some((x) => x.username === "staff1"), saved.status + " " + saved.text.slice(0, 160));
+  attack("a signer linked to a login of ANOTHER business", saved, !now.some((x) => x.username === "owner2"), JSON.stringify(now));
+  attack("a staff login adds itself to the signer list", await w.as("PUT", G + "contract-settings", { signers: list }, "fin1"), (r) => r.status === 403);
   const e4 = w.estimate(w.leadA2);
   const s4 = await w.as("POST", G + "estimates/" + e4.id + "/send", Object.assign({ full_flow: true }, SIGN, { signer_name: "Stu Staff" }), "staff1");
   const pre4 = JSON.parse(d.one("SELECT company_presign_json AS j FROM gm_estimates WHERE id = ?", e4.id).j || "{}");

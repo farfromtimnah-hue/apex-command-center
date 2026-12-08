@@ -10157,9 +10157,11 @@ function gmConBizFactsHtml(d, S) {
 function gmConSignerSelectHtml(s, i) {
   var people = (gmConSettings && gmConSettings.salespeople) || [];
   var cur = s.username ? "u:" + s.username : (s.name ? "n:" + s.name : "");
-  var opts = '<option value="">' + gmT("— escolher vendedor —", "— pick a salesperson —") + '</option>' + people.map(function(p) {
+  // A partner or staff person can be picked too (they sign only when they are on this list).
+  var roleWord = { partner: gmT("sócio", "partner"), staff_finance: gmT("equipe com financeiro", "staff with finance"), staff: gmT("equipe", "staff") };
+  var opts = '<option value="">' + gmT("— escolher pessoa —", "— pick a person —") + '</option>' + people.map(function(p) {
     var v = p.username ? "u:" + p.username : "n:" + p.name;
-    return '<option value="' + escHtml(v) + '"' + (v === cur ? " selected" : "") + '>' + escHtml(p.name) + (p.username ? "" : " · " + gmT("sem login", "no login")) + '</option>';
+    return '<option value="' + escHtml(v) + '"' + (v === cur ? " selected" : "") + '>' + escHtml(p.name) + (p.role && roleWord[p.role] ? " · " + roleWord[p.role] : "") + (p.username ? "" : " · " + gmT("sem login", "no login")) + '</option>';
   }).join("");
   if (cur && !people.some(function(p) { return (p.username ? "u:" + p.username : "n:" + p.name) === cur; })) {
     opts += '<option value="' + escHtml(cur) + '" selected>' + escHtml(s.name) + ' · ' + gmT("digitado", "typed") + '</option>';

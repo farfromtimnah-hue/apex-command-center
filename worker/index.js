@@ -48473,6 +48473,16 @@ async function handleGetContractSettings(id, request, env) {
             var lg = sellerLogins.filter(function(l) { return String(l.seller_name).trim() === String(n).trim(); })[0];
             return { name: n, username: lg ? lg.username : null };
         });
+        // Security pass 2026-12-08: a partner or staff login signs for the company only when it
+        // is on the signer list, so the owner must be able to pick one here too. They come after
+        // the salespeople, each with its role, linked by the login's username like a salesperson.
+        var addedLogins = (await env.DB.prepare(
+            "SELECT username, seller_name, role FROM client_logins WHERE client_id = ? AND role IN ('partner', 'staff_finance', 'staff') AND seller_name IS NOT NULL ORDER BY seller_name COLLATE NOCASE"
+        ).bind(id).all()).results || [];
+        addedLogins.forEach(function(l) {
+            if (salespeople.some(function(p) { return p.username === l.username; })) { return; }
+            salespeople.push({ name: l.seller_name, username: l.username, role: l.role });
+        });
         var ownerDefault = gmOwnerFirstName(client) ? String(client.owners).split(/\s*(?:&|;|,|\se\s|\sE\s|\sand\s)\s*/)[0].trim() : (doc.legal_name || (client && client.name) || "");
         return jsonOk({
             settings: settings,
@@ -48536,9 +48546,9 @@ async function handlePutContractSettings(id, request, env) {
             var nm = gmStr(signers[i] && signers[i].name, 120), ph = gmStr(signers[i] && signers[i].phone, 40), un = gmStr(signers[i] && signers[i].username, 120);
             if (!nm) { continue; }
             if (!ph || gmWaDigitsServer(ph).length < 10) { return jsonErr2("Toda pessoa autorizada precisa de telefone: " + nm, "Every authorized signer needs a phone number: " + nm, 400); }
-            // G3b: keep the link only to a seller login of THIS business.
+            // G3b: keep the link only to a login of THIS business (a salesperson, or a partner or staff person).
             if (un) {
-                var lgOk = await env.DB.prepare("SELECT username FROM client_logins WHERE username = ? AND client_id = ? AND role = 'seller'").bind(un, id).first();
+                var lgOk = await env.DB.prepare("SELECT username FROM client_logins WHERE username = ? AND client_id = ? AND role IN ('seller', 'partner', 'staff_finance', 'staff')").bind(un, id).first();
                 if (!lgOk) { un = null; }
             }
             cleanSigners.push(un ? { name: nm, phone: ph, username: un } : { name: nm, phone: ph });

@@ -1,7 +1,7 @@
 // Affiliate (partner) login and partner area (2026-12-07). Security first: the
 // REAL Worker through its default export fetch, on the in-memory live schema,
 // with a fake Stytch. Proves through the real gates that an affiliate sees only
-// its own people (name and state) and that its token opens nothing else.
+// its own people (follow up details only) and that its token opens nothing else.
 // The Wallet signature is checked with the openssl command line (cms -verify)
 // against a throwaway certificate made here; no real key is used or read.
 //
@@ -16,12 +16,12 @@ import { newBilling, check } from "./fixtures/billing-world.mjs";
 const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
 console.error = function () {};
 const root = new URL("../", import.meta.url);
-const MIG = ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql", "migrations/bs_promo_multi.sql"];
+const MIG = ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql", "migrations/bs_promo_multi.sql", "migrations/affiliate_followups.sql"];
 const PHONE_A = "+14075550201", PHONE_B = "+14075550202";
 
 async function world(opts) {
   opts = opts || {};
-  const w = await newBilling({ migrations: opts.noMig ? [] : MIG, env: opts.env || {} });
+  const w = await newBilling({ migrations: opts.noMig ? [] : (opts.mig || MIG), env: opts.env || {} });
   await w.staff();
   const d = w.d;
   d.x("INSERT INTO apex_partners (id, name, referral_slug, plan, status) VALUES ('ap1', 'Carla Contadora', 'abcdefghijklmn', 'business_system', 'Ativo')");
@@ -123,8 +123,9 @@ async function world(opts) {
   check("me: only this affiliate's own Business System people", JSON.stringify(names) === JSON.stringify(["Desistiu Carla", "Espera Carla", "Limpeza Carla Dois", "Limpeza Carla Um"]), JSON.stringify(names));
   check("me: another affiliate's people never appear", me.text.indexOf("Bruno") === -1);
   check("me: a consulting client of the same partner never appears", me.text.indexOf("Consultoria") === -1);
-  check("me: each person is a name, a state and a date only", (m.people || []).every((p) => JSON.stringify(Object.keys(p).sort()) === '["name","since","state"]'), JSON.stringify(m.people));
-  check("me: no phone, email or business id leaves the server", !/8135559999|secret@example|"b1"|"l1"|client-1/.test(me.text));
+  check("me: each person carries only what is needed to follow up", (m.people || []).every((p) => JSON.stringify(Object.keys(p).sort()) === '["business","contacted_at","name","notes","phone","ref","since","state","whatsapp"]'), JSON.stringify(m.people));
+  check("me: the phone and WhatsApp number are there", (m.people || []).every((p) => p.phone === "8135559999" && p.whatsapp === "8135559999"));
+  check("me: no email or business id leaves the server", !/secret@example|"b1"|"l1"|client-1/.test(me.text));
   const st = {}; (m.people || []).forEach((p) => { st[p.name] = p.state; });
   check("me: states are active, not active, waitlist and did not join", st["Limpeza Carla Um"] === "active" && st["Limpeza Carla Dois"] === "not_active" && st["Espera Carla"] === "waitlist" && st["Desistiu Carla"] === "not_joined", JSON.stringify(st));
   check("me: tiles are enrolled to date 2, active 1, waitlist 1", m.tiles && m.tiles.enrolled === 2 && m.tiles.active === 1 && m.tiles.waitlist === 1, JSON.stringify(m.tiles));
@@ -202,6 +203,52 @@ async function world(opts) {
   check("two affiliates: each sees only its own people", ma.text.indexOf("Bruno") === -1 && mb.text.indexOf("Carla") === -1 && mb.json.people.length === 1 && mb.json.people[0].name === "Negocio Do Bruno", mb.text);
   w.d.x("UPDATE affiliate_sessions SET partner_id = 'ap2' WHERE person_id = (SELECT id FROM affiliate_people WHERE partner_id = 'ap1')");
   check("two affiliates: a session row pointing at another partner is refused", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token))).status === 401);
+}
+
+// ---- follow up: contact details, the affiliate's own mark and notes ----
+{
+  const w = await world();
+  w.d.x("UPDATE clients SET contacts = ?, lead_stage = 'STAGE-SECRET', industry = 'x' WHERE id = 'l1'", JSON.stringify([{ name: "Maria Pessoa", phone: "(407) 555-0111", whatsapp: null, email: "maria@example.test" }, { name: "Second Person", phone: "4075550222" }]));
+  w.d.x("INSERT INTO client_notes (id, client_id, content, created_by) VALUES ('sn1', 'l1', 'STAFF NOTE', 'x')");
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  const b = await w.onboard("ap2", PHONE_B, "reg-b");
+  const me = (tok) => w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok));
+  const post = (tok, path, body) => w.req("POST", "/api/affiliate-portal/" + path, body, tok ? w.as(tok) : undefined);
+  const before = await me(a.token);
+  const maria = (before.json.people || []).filter((p) => p.name === "Maria Pessoa")[0] || {};
+  check("follow: the person, the business and the phone of the first contact", maria.business === "Espera Carla" && maria.phone === "(407) 555-0111" && maria.whatsapp === "(407) 555-0111", JSON.stringify(maria));
+  check("follow: no staff note, stage, email or other contact leaves", !/STAFF NOTE|STAGE-SECRET|maria@example|Second Person|4075550222/.test(before.text));
+  const staffBefore = JSON.stringify([w.d.q("SELECT * FROM clients WHERE id = 'l1'"), w.d.q("SELECT * FROM client_notes WHERE client_id = 'l1'")]);
+  const c1 = await post(a.token, "follow-contacted", { ref: maria.ref });
+  const n1 = await post(a.token, "follow-note", { ref: maria.ref, body: "Liguei, volta na sexta" });
+  const c2 = await post(a.token, "follow-contacted", { ref: maria.ref });
+  check("follow: the mark and a note are saved", c1.status === 200 && n1.status === 200 && c2.json.contacted_at === c1.json.contacted_at, c1.text + n1.text);
+  const after = ((await me(a.token)).json.people || []).filter((p) => p.ref === maria.ref)[0] || {};
+  check("follow: the affiliate reads them back", after.contacted_at === c1.json.contacted_at && after.notes.length === 1 && after.notes[0].body === "Liguei, volta na sexta", JSON.stringify(after));
+  check("follow: nothing staff holds changed", JSON.stringify([w.d.q("SELECT * FROM clients WHERE id = 'l1'"), w.d.q("SELECT * FROM client_notes WHERE client_id = 'l1'")]) === staffBefore);
+  const bruno = await me(b.token);
+  check("follow: B reads none of A's people, phones or notes", !/Maria|555-0111|Liguei|Carla/.test(bruno.text), bruno.text);
+  const x1 = await post(b.token, "follow-note", { ref: maria.ref, body: "intruso" });
+  const x2 = await post(b.token, "follow-contacted", { ref: maria.ref });
+  const x3 = await post(b.token, "follow-note", { ref: "l1", client_id: "l1", partner_id: "ap1", body: "intruso" });
+  check("follow: B cannot write on A's person, by ref or by id", x1.status === 404 && x2.status === 404 && x3.status === 404, [x1.status, x2.status, x3.status].join(" "));
+  check("follow: and nothing was written for B", w.d.q("SELECT 1 FROM affiliate_notes WHERE partner_id = 'ap2'").length === 0 && w.d.q("SELECT 1 FROM affiliate_contacted WHERE partner_id = 'ap2'").length === 0);
+  w.d.x("UPDATE clients SET referred_by_partner_id = 'ap2' WHERE id = 'l1'");
+  check("follow: a person moved to B arrives without A's notes", !/Liguei/.test((await me(b.token)).text));
+  check("follow: an empty note is refused", (await post(a.token, "follow-note", { ref: (before.json.people || []).filter((p) => p.name === "Desistiu Carla")[0].ref, body: "  " })).status === 400);
+  check("follow: no session cannot write", (await post("", "follow-note", { ref: maria.ref, body: "x" })).status === 401);
+  const prev = await w.req("GET", "/api/affiliate-portal/me?previewAs=ap1", undefined, { who: "dev" });
+  check("preview: the developer sees the same people with phones", prev.status === 200 && prev.json.people.length === 3 && prev.json.people.every((p) => p.phone), prev.text);
+  const pw = await w.req("POST", "/api/affiliate-portal/follow-note?previewAs=ap1", { ref: prev.json.people[0].ref, body: "x" }, { who: "dev" });
+  check("preview: read only", pw.status === 403, pw.text);
+}
+{
+  const w = await world({ mig: MIG.slice(0, 3) });
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  const me = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token));
+  check("follow not set up: the people and phones still show", me.status === 200 && me.json.follow_ready === false && me.json.people[0].phone === "8135559999", me.text);
+  const r = await w.req("POST", "/api/affiliate-portal/follow-contacted", { ref: me.json.people[0].ref }, w.as(a.token));
+  check("follow not set up: saving says not available yet", r.status === 409 && r.json.code === "not_ready", r.text);
 }
 
 // ---- before the migration ----
@@ -380,7 +427,7 @@ if (!ssl) {
   const url = (sub, id) => "/api/affiliate-portal/" + sub + "?previewAs=" + (id === undefined ? "ap1" : id);
   const me = await w.req("GET", url("me"), undefined, { who: "dev" });
   check("preview: the developer sees exactly what the real affiliate session sees", me.status === 200 && me.text === real.text, me.status + " " + me.text.slice(0, 200));
-  check("preview: same redaction, nobody else's people", !/Bruno|Consultoria|8135559999|secret@example/.test(me.text) && /Limpeza Carla Um/.test(me.text));
+  check("preview: same redaction, nobody else's people", !/Bruno|Consultoria|secret@example/.test(me.text) && /Limpeza Carla Um/.test(me.text));
   for (const sub of ["promos", "proof", "instagram"]) {
     check("preview: the developer can read " + sub, (await w.req("GET", url(sub), undefined, { who: "dev" })).status === 200);
   }
@@ -408,6 +455,24 @@ if (!ssl) {
   check("preview: picking one opens the partner area as a preview", nav.indexOf('"partner.html?previewAs="') !== -1);
   const page = readFileSync(new URL("partner.html", root), "utf8");
   check("preview: the page has the banner, read only, switch and way back", /id="previewBanner" hidden/.test(page) && /somente leitura/.test(page) && /read-only/.test(page) && /Switch affiliate/.test(page) && /Exit preview/.test(page));
+}
+
+// ---- a deleted business, and a removed affiliate ----
+{
+  const w = await world({ mig: MIG.concat(["migrations/2026-12-07_business_deletion.sql"]) });
+  const a = await w.onboard("ap1", PHONE_A, "reg-a");
+  const me = () => w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token));
+  const before = (await me()).json;
+  const two = before.people.find((p) => p.name === "Limpeza Carla Dois");
+  w.d.x("INSERT INTO deletion_jobs (id, client_id, closure_id, stage, erase_date, requested_at, state, destructive_at) VALUES ('j1', 'b2', 'c1', 'all', '2026-12-01', '2026-12-01', 'done', '2026-12-01')");
+  const after = (await me()).json;
+  check("deleted business: not listed, still counted as enrolled to date", after.people.length === before.people.length - 1 && !after.people.some((p) => p.ref === two.ref) && after.tiles.enrolled === before.tiles.enrolled, JSON.stringify(after.tiles));
+  const note = await w.req("POST", "/api/affiliate-portal/follow-note", { ref: two.ref, body: "x" }, w.as(a.token));
+  check("deleted business: takes no new note", note.status === 404 && w.d.one("SELECT COUNT(*) AS n FROM affiliate_notes").n === 0, String(note.status));
+  const del = await w.req("DELETE", "/api/apex-partners/ap1", undefined, { who: "dev" });
+  check("removed affiliate: its session ends and its login rows go", del.status === 200 && (await me()).status === 401 && w.d.one("SELECT COUNT(*) AS n FROM affiliate_people").n === 0, del.text);
+  const again = await w.req("POST", "/api/affiliates/partners/ap2/access", { phone: PHONE_A }, { who: "dev" });
+  check("removed affiliate: the number can be invited again", again.status === 200, again.text);
 }
 
 // ---- the partner page ----

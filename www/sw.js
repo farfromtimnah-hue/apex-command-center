@@ -11,7 +11,7 @@
 // overwritten. This is what makes the activate handler's cache cleanup below
 // actually fire on each deploy instead of silently serving stale
 // nav.js/pwa.js/mobile.css/icons forever.
-var CACHE_NAME = "apex-static-1796701824";
+var CACHE_NAME = "apex-static-1796702033";
 
 var PRECACHE_URLS = [
   "nav.js",
@@ -44,7 +44,9 @@ var PRECACHE_URLS = [
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/icon-maskable-512.png",
-  "icons/apple-touch-icon.png"
+  "icons/apple-touch-icon.png",
+  "icons/add-to-apple-wallet-en.svg",
+  "icons/add-to-apple-wallet-pt.svg"
 ];
 
 var STATIC_EXTENSIONS = [".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".woff", ".woff2", ".ttf"];

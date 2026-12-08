@@ -19091,6 +19091,8 @@ function clientRequestAllowed(path, method, clientId) {
                 // Part I: salesperson profiles and a salesperson's photo.
                 if (gmRest === "seller-profiles") { return true; }
                 if (/^seller-profiles\/[^\/]+\/photo$/.test(gmRest)) { return true; }
+                // A salesperson's own digital business card (the handler refuses another seller's).
+                if (/^seller-profiles\/[^\/]+\/card$/.test(gmRest)) { return true; }
                 // Estimates (phase 2): list, detail, and the send-message templates.
                 if (gmRest === "estimates" || gmRest === "doc-messages") { return true; }
                 // "Meu próprio contrato": the OWNER's own upload list. The handler
@@ -19195,6 +19197,8 @@ function clientRequestAllowed(path, method, clientId) {
                 // Online booking: send a lead the booking link, mark it sent.
                 if (/^leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(gmRest)) { return true; }
                 if (/^seller-profiles\/[^\/]+\/photo$/.test(gmRest)) { return true; }
+                // A salesperson's own digital business card (the handler refuses another seller's).
+                if (/^seller-profiles\/[^\/]+\/card$/.test(gmRest)) { return true; }
                 if (/^leads\/[A-Za-z0-9-]+\/files$/.test(gmRest)) { return true; }
                 if (/^(leads|jobs)\/[A-Za-z0-9-]+\/notes$/.test(gmRest)) { return true; }
                 if (gmRest === "events") { return true; }
@@ -19381,6 +19385,8 @@ function sellerRequestAllowed(path, method, clientId) {
         // returns only their own).
         if (rest === "gm/seller-profiles") { return true; }
         if (/^gm\/seller-profiles\/[^\/]+\/photo$/.test(rest)) { return true; }
+        // A salesperson's own digital business card (the handler refuses another seller's).
+        if (/^gm\/seller-profiles\/[^\/]+\/card$/.test(rest)) { return true; }
         if (/^gm\/contracts\/[A-Za-z0-9-]+(\/preview)?$/.test(rest)) { return true; }
         if (/^gm\/change-orders\/[A-Za-z0-9-]+$/.test(rest)) { return true; }
         if (/^gm\/jobs\/[A-Za-z0-9-]+\/(contract-status|accepted-estimates)$/.test(rest)) { return true; }
@@ -19472,6 +19478,8 @@ function sellerRequestAllowed(path, method, clientId) {
         // (bkPortalLead re-checks in the handler). Settings stay owner-only.
         if (/^gm\/leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(rest)) { return true; }
         if (/^gm\/seller-profiles\/[^\/]+\/photo$/.test(rest)) { return true; }
+        // A salesperson's own digital business card (the handler refuses another seller's).
+        if (/^gm\/seller-profiles\/[^\/]+\/card$/.test(rest)) { return true; }
         // Invoices on their own projects: create from the accepted estimate,
         // send, report a payment (pending until the owner verifies), receipt
         // message. Verify / reject / reverse / void / credits / late fee are
@@ -29320,6 +29328,199 @@ async function handleGetPublicCard(token, kind, request, env) {
     }
 }
 
+// ── The salesperson's OWN digital business card ───────────────────────────
+// Decisions (Nicole, 2026-12-05): the business's design, no Apex branding on
+// the face, one Apex Pass Type ID. Separate from the per customer contact card
+// above: no referral link. Needs migrations/seller_card.sql; without it every
+// route says "not available yet" or 404.
+// GET  gm/seller-profiles/:name/card   owner any; a seller only their own
+// POST gm/seller-profiles/:name/card   the same, and makes the card if missing
+// GET  /api/public/seller-card/:token[.vcf|.pkpass|/photo]   PUBLIC
+async function handleGmSellerCard(id, name, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        var seller = sessionSellerName(user);
+        if (seller && seller !== name) { return jsonErr("Forbidden", 403); }
+        if (!(await gmSellerNameAllowed(env, id, name))) { return jsonErr2("Vendedor não encontrado.", "Salesperson not found.", 404); }
+        // No card is made or sent that would not open.
+        if (await gmSellerCardStopped(env, id, name)) { return jsonErr2("Cartão desativado para este vendedor.", "The card is turned off for this salesperson.", 409); }
+        var row = null;
+        try {
+            row = await env.DB.prepare("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND seller_name = ?").bind(id, name).first();
+        } catch (e1) {
+            if (!/no such column/i.test(String(e1 && e1.message))) { throw e1; }
+            return jsonOk({ available: false, card_link: null });
+        }
+        var token = (row && row.card_token) || null;
+        if (!token && request.method === "POST") {
+            await env.DB.prepare("INSERT INTO gm_seller_profiles (client_id, seller_name, card_token, updated_by, updated_at) VALUES (?, ?, ?, ?, datetime('now')) " +
+                "ON CONFLICT (client_id, seller_name) DO UPDATE SET card_token = COALESCE(gm_seller_profiles.card_token, excluded.card_token)")
+                .bind(id, name, gmEstNewToken(), actorName(user)).run();
+            token = (await env.DB.prepare("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND seller_name = ?").bind(id, name).first()).card_token;
+        }
+        if (!token) { return jsonOk({ available: true, card_link: null }); }
+        var client = await env.DB.prepare("SELECT name, language FROM clients WHERE id = ?").bind(id).first();
+        var doc = await gmDocSettingsRow(env, id);
+        var company = doc.legal_name || (client && client.name) || "";
+        var link = DEFAULT_ORIGIN + "/card?s=" + token;
+        // The customer reads it: the client's customer language, English unless 'pt'.
+        var msg = client && client.language === "pt"
+            ? "Oi, aqui é " + gmFirstName(name) + " da " + company + ". Salve o meu contato: " + link
+            : "Hi, it's " + gmFirstName(name) + " from " + company + ". Save my contact: " + link;
+        return jsonOk({ available: true, card_link: link, message: msg,
+            wallet_url: affWalletConfigured(env) ? new URL(request.url).origin + "/api/public/seller-card/" + token + ".pkpass" : null });
+    } catch (e) {
+        return jsonErr("Error preparing the card: " + e.message, 500);
+    }
+}
+
+// A card stops when the business is off (the access switch: staff, billing or
+// ended) or archived, and when the salesperson is turned off: every sign in
+// they have is a disabled person or an old login in client_login_off. Someone
+// who never had a sign in keeps their card. A failed read is not "on": it throws,
+// except for a table that is not there yet.
+async function gmSellerCardStopped(env, clientId, sellerName) {
+    if (await clientAccessIsOff(env, clientId)) { return true; }
+    var client = await env.DB.prepare("SELECT archived FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client || Number(client.archived) === 1) { return true; }
+    var name = String(sellerName || "").trim();
+    var rows = async function(sql, binds) {
+        try {
+            var st = env.DB.prepare(sql);
+            return (await st.bind.apply(st, binds).all()).results || [];
+        } catch (e) {
+            if (!/no such table/i.test(String(e && e.message))) { throw e; }
+            return [];
+        }
+    };
+    var people = await rows("SELECT status FROM login_people p WHERE p.client_id = ? AND ((p.role = 'seller' AND TRIM(p.display_name) = ?) " +
+        "OR p.username IN (SELECT username FROM client_logins WHERE client_id = ? AND role = 'seller' AND TRIM(seller_name) = ?))", [clientId, name, clientId, name]);
+    var old = await rows("SELECT l.username FROM client_logins l WHERE l.client_id = ? AND l.role = 'seller' AND TRIM(l.seller_name) = ? " +
+        "AND NOT EXISTS (SELECT 1 FROM login_people p WHERE p.client_id = l.client_id AND p.username = l.username)", [clientId, name]);
+    var offNames = old.length ? (await rows("SELECT username FROM client_login_off WHERE client_id = ?", [clientId])).map(function(r) { return r.username; }) : [];
+    var signIns = people.map(function(p) { return p.status === "disabled"; })
+        .concat(old.map(function(l) { return offNames.indexOf(l.username) !== -1; }));
+    return signIns.length > 0 && signIns.every(Boolean);
+}
+
+// The token's salesperson, only while they are still on the business's list.
+async function gmSellerCardByToken(env, token) {
+    var row = null;
+    try {
+        row = await env.DB.prepare(
+            "SELECT s.client_id, s.seller_name, s.card_token, c.name AS client_name, c.logo_url, c.digital_presence, c.phone AS client_phone, c.email AS client_email, c.referral_bg_color, c.referral_text_color, c.language " +
+            "FROM gm_seller_profiles s JOIN clients c ON c.id = s.client_id WHERE s.card_token = ?"
+        ).bind(token).first();
+    } catch (e) {
+        if (!/no such column/i.test(String(e && e.message))) { throw e; }
+        return null;
+    }
+    if (!row || !(await gmSellerNameAllowed(env, row.client_id, row.seller_name))) { return null; }
+    if (await gmSellerCardStopped(env, row.client_id, row.seller_name)) { return null; }
+    return row;
+}
+
+async function handleGetPublicSellerCard(token, kind, request, env) {
+    try {
+        var limited = await gmEstPublicRateLimit(env, request, token, 120, 300);
+        if (limited) { return limited; }
+        var p = await gmSellerCardByToken(env, token);
+        if (!p) { return jsonErr("Not found", 404); }
+        if (kind === "photo") { return gmSellerPhotoResponse(env, p.client_id, p.seller_name); }
+        var origin = new URL(request.url).origin;
+        var ctx = await gmCardContext(env, origin, p, false);
+        var link = DEFAULT_ORIGIN + "/card?s=" + token;
+        if (kind === "vcf") {
+            var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_name, title: ctx.title, phone: ctx.phone, email: ctx.email,
+                urls: ctx.urls, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+            return gmVcardResponse(v, [ctx.seller_name, ctx.company].filter(Boolean).join(" "));
+        }
+        if (kind === "pkpass") {
+            if (!affWalletConfigured(env)) { return jsonErr("Not found", 404); }
+            var files = await sellerWalletFiles(env, ctx, token, link);
+            var bytes = await walletBuildPkpass(files, env.WALLET_PASS_CERT, env.WALLET_PASS_KEY, env.WALLET_WWDR_CERT);
+            return new Response(bytes, { status: 200, headers: Object.assign({}, CORS_HEADERS, {
+                "Content-Type": "application/vnd.apple.pkpass",
+                "Content-Disposition": 'attachment; filename="business-card.pkpass"',
+                "Cache-Control": "private, no-store"
+            }) });
+        }
+        return jsonOk({ card: {
+            language: ctx.language, company: ctx.company, display_name: ctx.seller_name, seller_first: ctx.seller_first, title: ctx.title, phone: ctx.phone, email: ctx.email,
+            photo_url: ctx.has_photo ? origin + "/api/public/seller-card/" + token + "/photo" : null, logo_url: ctx.logo_url,
+            website: ctx.website, vcf_url: origin + "/api/public/seller-card/" + token + ".vcf",
+            brand_primary: ctx.brand_primary, brand_accent: ctx.brand_accent
+        } });
+    } catch (e) {
+        return jsonErr("Error loading the card: " + e.message, 500);
+    }
+}
+
+// Apple's own "generic" pass layout: business logo, name, title, photo, the
+// business's colour. The QR is drawn by Wallet and opens the web card.
+function sellerPassJson(ctx, token, link) {
+    var pt = ctx.language === "pt";
+    var hex = referralHexOrNull(ctx.brand_primary) || "#2b2b2b";
+    var n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    var ink = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? "rgb(26,26,29)" : "rgb(255,255,255)";
+    var aux = [];
+    if (ctx.company) { aux.push({ key: "company", label: pt ? "EMPRESA" : "COMPANY", value: ctx.company }); }
+    if (ctx.phone) { aux.push({ key: "phone", label: pt ? "TELEFONE" : "PHONE", value: ctx.phone }); }
+    var back = [];
+    if (ctx.phone) { back.push({ key: "bphone", label: pt ? "Telefone" : "Phone", value: ctx.phone }); }
+    if (ctx.email) { back.push({ key: "bemail", label: pt ? "E-mail" : "Email", value: ctx.email }); }
+    if (ctx.website) { back.push({ key: "bweb", label: pt ? "Site" : "Website", value: ctx.website }); }
+    back.push({ key: "bcard", label: pt ? "Cartão para compartilhar" : "Card to share", value: link });
+    return {
+        formatVersion: 1, passTypeIdentifier: AFF_PASS_TYPE_ID, teamIdentifier: AFF_TEAM_ID,
+        serialNumber: "apex-seller-" + token.slice(0, 32), organizationName: ctx.company || ctx.seller_name,
+        description: (pt ? "Cartão de visita " : "Business card ") + ctx.seller_name,
+        backgroundColor: "rgb(" + r + "," + g + "," + b + ")", foregroundColor: ink, labelColor: ink,
+        sharingProhibited: false,
+        barcodes: [{ format: "PKBarcodeFormatQR", message: link, messageEncoding: "iso-8859-1" }],
+        generic: {
+            primaryFields: [{ key: "name", value: ctx.seller_name }],
+            secondaryFields: ctx.title ? [{ key: "title", value: ctx.title }] : [],
+            auxiliaryFields: aux, backFields: back
+        }
+    };
+}
+// Wallet takes PNG only. The Images binding converts and sizes; without it a
+// picture that is already PNG is used as it is and any other is left out.
+async function sellerWalletImages(env, key, base, w, h, fit) {
+    if (!key) { return []; }
+    try {
+        var obj = await env.ASSETS.get(key);
+        if (!obj) { return []; }
+        var buf = await obj.arrayBuffer();
+        if (!env.IMAGES) {
+            var u = new Uint8Array(buf);
+            return u[0] === 137 && u[1] === 80 && u[2] === 78 && u[3] === 71 ? [[base + "@2x.png", u]] : [];
+        }
+        var out = [];
+        for (var k = 1; k <= 3; k++) {
+            var made = await env.IMAGES.input(buf).transform({ width: w * k, height: h * k, fit: fit }).output({ format: "image/png" });
+            out.push([base + (k === 1 ? "" : "@" + k + "x") + ".png", new Uint8Array(await made.response().arrayBuffer())]);
+        }
+        return out;
+    } catch (e) {
+        console.error("[seller card] " + base + " left out: " + (e && e.message));
+        return [];
+    }
+}
+async function sellerWalletFiles(env, ctx, token, link) {
+    var logo = await sellerWalletImages(env, ctx.logo_key, "logo", 160, 50, "scale-down");
+    var photo = await sellerWalletImages(env, ctx.photo_key, "thumbnail", 90, 90, "cover");
+    var pass = sellerPassJson(ctx, token, link);
+    if (!logo.length) { pass.logoText = ctx.company; }
+    var files = [["pass.json", new TextEncoder().encode(JSON.stringify(pass))]];
+    // icon.png is required by Wallet: the small Apex mark (never on the card face).
+    Object.keys(WALLET_ART_V1.icons).forEach(function(n) { files.push([n, walletBase64(WALLET_ART_V1.icons[n])]); });
+    return files.concat(logo, photo);
+}
+
 async function gmSellerPhotoResponse(env, clientId, sellerName) {
     var prof = await gmSellerProfile(env, clientId, sellerName);
     if (!prof || !prof.photo_r2_key) { return new Response(null, { status: 404, headers: CORS_HEADERS }); }
@@ -29747,6 +29948,15 @@ async function handleDeleteApexPartner(rowId, request, env) {
         await env.DB.prepare(
             "UPDATE clients SET referred_by_partner_id = NULL WHERE referred_by_partner_id = ?"
         ).bind(rowId).run();
+        // Its partner area sign in goes too: a session stops working and the
+        // mobile number can be invited again.
+        try {
+            var mine = "(SELECT id FROM affiliate_people WHERE partner_id = ?)";
+            var gone = ["affiliate_sessions", "affiliate_invites", "affiliate_passkeys"].map(function(table) {
+                return "DELETE FROM " + table + " WHERE person_id IN " + mine;
+            }).concat(["DELETE FROM affiliate_people WHERE partner_id = ?"]);
+            for (var g = 0; g < gone.length; g++) { await env.DB.prepare(gone[g]).bind(rowId).run(); }
+        } catch (eAff) { if (!affiliateMissingTable(eAff)) { throw eAff; } }
         await env.DB.prepare("DELETE FROM apex_partners WHERE id = ?").bind(rowId).run();
 
         return jsonOk({ deleted: true });
@@ -40311,8 +40521,9 @@ async function affiliateRoute(request, env, path, method) {
 // never accepts that token, so it is refused by every route outside
 // /api/affiliate-portal/*. Every partner area read is filtered by the partner id
 // of the session, read from the database, never from the request. The people
-// list carries a name, a state and a date only: no phone, email, address,
-// money or id of a business.
+// list carries what is needed to follow up (name, business, phone, WhatsApp,
+// state, date) and the affiliate's own marks and notes: no email, address,
+// money, staff stage or note, or id of a business.
 //
 // Until the migration is applied every route here answers "Not available yet".
 // The whole group is dark (404) while PASSKEY_LOGIN_ENABLED is not "1".
@@ -40656,11 +40867,53 @@ function affEasternDay(value) {
     if (s.length <= 10 || isNaN(d.getTime())) { return s.slice(0, 10); }
     return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
-async function affPeople(env, partnerId) {
+// The referred people of ONE affiliate (partnerId always comes from the
+// session). ref is how the page names a person: no business id leaves.
+async function affRows(env, partnerId) {
     var rows = (await env.DB.prepare(
-        "SELECT id, name, status, COALESCE(archived, 0) AS archived, created_at FROM clients " +
+        "SELECT id, name, status, phone, whatsapp, contacts, COALESCE(archived, 0) AS archived, created_at FROM clients " +
         "WHERE referred_by_partner_id = ? AND plan = 'business_system' ORDER BY created_at DESC LIMIT 2000"
     ).bind(partnerId).all()).results || [];
+    var gone = {};
+    try {
+        ((await env.DB.prepare(
+            "SELECT j.client_id FROM deletion_jobs j JOIN clients c ON c.id = j.client_id WHERE c.referred_by_partner_id = ? " +
+            "AND j.stage != 'pictures' AND j.state != 'cancelled' AND j.destructive_at IS NOT NULL"
+        ).bind(partnerId).all()).results || []).forEach(function(r) { gone[r.client_id] = true; });
+    } catch (e) { if (!affMissing(e)) { throw e; } }
+    for (var i = 0; i < rows.length; i++) {
+        rows[i].ref = (await sha256Hex(partnerId + ":" + rows[i].id)).slice(0, 32);
+        rows[i].gone = !!gone[rows[i].id];
+    }
+    return rows;
+}
+// What is needed to follow up, and nothing else: the person (the business's
+// first contact), the business, the phone and the WhatsApp number.
+function affContact(c) {
+    var first = null;
+    try { var list = JSON.parse(c.contacts || "null"); if (Array.isArray(list) && list[0] && typeof list[0] === "object") { first = list[0]; } } catch (e) { first = null; }
+    function text(v) { return typeof v === "string" ? v.trim().slice(0, 200) : ""; }
+    var business = text(c.name);
+    var name = text(first && first.name) || business;
+    var phone = text(first && first.phone) || text(c.phone);
+    return { name: name, business: business === name ? "" : business, phone: phone, whatsapp: text(first && first.whatsapp) || text(c.whatsapp) || phone };
+}
+// The affiliate's own marks and notes (migrations/affiliate_followups.sql).
+async function affFollowUps(env, partnerId) {
+    var out = { ready: true, contacted: {}, notes: {} };
+    try {
+        ((await env.DB.prepare("SELECT client_id, contacted_at FROM affiliate_contacted WHERE partner_id = ?").bind(partnerId).all()).results || [])
+            .forEach(function(r) { out.contacted[r.client_id] = r.contacted_at; });
+        ((await env.DB.prepare("SELECT id, client_id, content, created_at FROM affiliate_notes WHERE partner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 5000").bind(partnerId).all()).results || [])
+            .forEach(function(r) { (out.notes[r.client_id] = out.notes[r.client_id] || []).push({ id: r.id, body: r.content, created_at: r.created_at }); });
+    } catch (e) {
+        if (!affMissing(e)) { throw e; }
+        out.ready = false;
+    }
+    return out;
+}
+async function affPeople(env, partnerId) {
+    var rows = await affRows(env, partnerId);
     var offSet = {};
     if (rows.length) {
         try {
@@ -40670,16 +40923,49 @@ async function affPeople(env, partnerId) {
             offRows.forEach(function(r) { offSet[r.client_id] = true; });
         } catch (e) { if (!affMissing(e)) { throw e; } }
     }
+    var follow = await affFollowUps(env, partnerId);
     var tiles = { enrolled: 0, active: 0, waitlist: 0 };
-    var people = rows.map(function(c) {
-        var st = affPersonState(c, offSet);
+    // A deleted business still counts as enrolled to date, and is not listed.
+    rows.forEach(function(c) {
+        var st = c.gone ? "not_active" : affPersonState(c, offSet);
         if (c.status !== "lead") { tiles.enrolled++; }
         if (st === "active") { tiles.active++; }
         if (st === "waitlist") { tiles.waitlist++; }
-        // Name, state and the date only. Nothing else about the business leaves.
-        return { name: String(c.name || ""), state: st, since: affEasternDay(c.created_at) };
     });
-    return { tiles: tiles, people: people };
+    var people = rows.filter(function(c) { return !c.gone; }).map(function(c) {
+        var st = affPersonState(c, offSet);
+        var who = affContact(c);
+        // No email, address, money, staff stage or staff note ever.
+        return { ref: c.ref, name: who.name, business: who.business, phone: who.phone, whatsapp: who.whatsapp, state: st, since: affEasternDay(c.created_at),
+            contacted_at: follow.contacted[c.id] || null, notes: follow.notes[c.id] || [] };
+    });
+    return { tiles: tiles, people: people, follow_ready: follow.ready };
+}
+// POST follow-contacted { ref } and follow-note { ref, body }. The person is
+// looked up only among this session's own people.
+async function handlePostAffFollow(request, env, s, sub) {
+    var body = await affiliateReadBody(request);
+    var ref = body && typeof body.ref === "string" ? body.ref : "";
+    var row = ref ? (await affRows(env, s.partner_id)).filter(function(c) { return c.ref === ref && !c.gone; })[0] : null;
+    if (!row) { return affiliateNotFound(); }
+    var now = new Date().toISOString();
+    try {
+        if (sub === "follow-contacted") {
+            await env.DB.prepare("INSERT OR IGNORE INTO affiliate_contacted (partner_id, client_id, contacted_at) VALUES (?, ?, ?)").bind(s.partner_id, row.id, now).run();
+            var saved = await env.DB.prepare("SELECT contacted_at FROM affiliate_contacted WHERE partner_id = ? AND client_id = ?").bind(s.partner_id, row.id).first();
+            return jsonOk({ contacted_at: saved.contacted_at });
+        }
+        var text = apexCleanText(body.body, 1000, true);
+        if (!text) { return affiliateBadInput(); }
+        var have = await env.DB.prepare("SELECT COUNT(*) AS n FROM affiliate_notes WHERE partner_id = ? AND client_id = ?").bind(s.partner_id, row.id).first();
+        if (have && have.n >= 100) { return affiliateBadInput(); }
+        var note = { id: crypto.randomUUID(), body: text, created_at: now };
+        await env.DB.prepare("INSERT INTO affiliate_notes (id, partner_id, client_id, content, created_at) VALUES (?, ?, ?, ?, ?)").bind(note.id, s.partner_id, row.id, text, now).run();
+        return jsonOk({ note: note });
+    } catch (e) {
+        if (affMissing(e)) { return affNotReady(); }
+        throw e;
+    }
 }
 async function handleGetAffMe(request, env, s) {
     var data = await affPeople(env, s.partner_id);
@@ -40688,7 +40974,7 @@ async function handleGetAffMe(request, env, s) {
         name: s.display_name || s.partner_name || "", first_name: passkeyFirstName(s.display_name || s.partner_name),
         link: links.link, link_en: links.link_en,
         share_pt: affShareText("pt", links.link), share_en: affShareText("en", links.link_en),
-        tiles: data.tiles, people: data.people,
+        tiles: data.tiles, people: data.people, follow_ready: data.follow_ready,
         wallet: { ready: affWalletReady(env, s) },
         instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
     });
@@ -41156,7 +41442,7 @@ async function affiliatePortalRoute(request, env, path, method) {
         if (sub === "signin-start" && method === "POST") { return await handlePostAffSigninStart(request, env); }
         if (sub === "signin-finish" && method === "POST") { return await handlePostAffSigninFinish(request, env); }
         if (sub === "wallet-pass" && method === "GET") { return await handleGetAffWalletPass(request, env); }
-        var known = ["me", "logout", "promos", "proof", "instagram", "wallet-link"];
+        var known = ["me", "logout", "promos", "proof", "instagram", "wallet-link", "follow-contacted", "follow-note"];
         if (known.indexOf(sub) === -1) { return jsonErr("Not found", 404); }
         var s = await affSession(request, env);
         if (!s) { return affUnauthorized(); }
@@ -41169,6 +41455,7 @@ async function affiliatePortalRoute(request, env, path, method) {
         if (sub === "proof" && method === "GET") { return await handleGetAffProof(request, env); }
         if (sub === "instagram" && method === "GET") { return await handleGetAffInstagram(request, env); }
         if (sub === "wallet-link" && method === "POST") { return await handlePostAffWalletLink(request, env, s); }
+        if ((sub === "follow-contacted" || sub === "follow-note") && method === "POST") { return await handlePostAffFollow(request, env, s, sub); }
         return jsonErr("Not found", 404);
     } catch (e) {
         if (affMissing(e)) { return affNotReady(); }
@@ -73776,6 +74063,8 @@ async function handleFetchRoutes(request, env, ctx) {
         // referral page's salesperson photo / fresh vCard.
         var cardMatch = path.match(/^\/api\/public\/card\/([a-f0-9]{48})(\.vcf|\/photo)?$/);
         if (cardMatch && method === "GET") { return handleGetPublicCard(cardMatch[1], cardMatch[2] === ".vcf" ? "vcf" : (cardMatch[2] === "/photo" ? "photo" : "json"), request, env); }
+        var sellerCardMatch = path.match(/^\/api\/public\/seller-card\/([a-f0-9]{48})(\.vcf|\.pkpass|\/photo)?$/);
+        if (sellerCardMatch && method === "GET") { return handleGetPublicSellerCard(sellerCardMatch[1], { ".vcf": "vcf", ".pkpass": "pkpass", "/photo": "photo" }[sellerCardMatch[2]] || "json", request, env); }
         var refExtraMatch = path.match(/^\/api\/referral\/([A-Za-z0-9]+)\/(photo|contact\.vcf)$/);
         if (refExtraMatch && method === "GET") { return handleGetReferralExtra(refExtraMatch[1], refExtraMatch[2] === "photo" ? "photo" : "vcf", request, env); }
         // PUBLIC partner-referral intake (no auth by design — see handlers).
@@ -74692,6 +74981,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 7 && gmCol === "jobs" && segs[6] === "review-request" && method === "POST") { return handlePostGmJobReviewRequest(cid, segs[5], request, env); }
                 if (segs.length === 5 && gmCol === "seller-profiles" && method === "GET") { return handleGetGmSellerProfiles(cid, request, env); }
                 if (segs.length === 6 && gmCol === "seller-profiles" && method === "PUT") { return handlePutGmSellerProfile(cid, decodeURIComponent(segs[5]), request, env); }
+                if (segs.length === 7 && gmCol === "seller-profiles" && segs[6] === "card" && (method === "GET" || method === "POST")) { return handleGmSellerCard(cid, decodeURIComponent(segs[5]), request, env); }
                 if (segs.length === 7 && gmCol === "seller-profiles" && segs[6] === "photo") {
                     if (method === "POST") { return handlePostGmSellerPhoto(cid, decodeURIComponent(segs[5]), request, env); }
                     if (method === "GET") { return handleGetGmSellerPhoto(cid, decodeURIComponent(segs[5]), request, env); }

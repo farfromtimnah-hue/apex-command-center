@@ -95,7 +95,7 @@ async function world() {
   const sub = w.pay2("paid");
   const e = ev("invoice.paid", w.invoice(sub, "in_early", 9900));
   const early = await w.hook(e);
-  check("invoice first: not marked processed, Stripe is asked to send it again", early.status === 500 && !w.d.one("SELECT processed_at FROM billing_events WHERE event_id = ?", e.id).processed_at, early.text);
+  check("invoice first: not marked processed, Stripe is asked to send it again", early.status === 409 && !w.d.one("SELECT processed_at FROM billing_events WHERE event_id = ?", e.id).processed_at, early.text);
   await w.hook(w.completedEvent(w.session));
   const again = await w.hook(e);
   check("invoice first: the second delivery records the commission once", again.status === 200 && w.events().length === 1 && w.events()[0].commission_cents === 1980, again.text + JSON.stringify(w.events()));

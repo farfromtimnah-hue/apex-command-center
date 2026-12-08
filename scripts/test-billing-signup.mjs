@@ -298,6 +298,8 @@ const count = (w, sql, ...a) => w.d.one(sql, ...a).c;
   w.d.x("UPDATE billing_signups SET language = 'pt'");
   const again = await w.checkout(t);
   const first = Object.keys(w.sessions)[0], second = Object.keys(w.sessions)[1];
+  const locales = w.calls.stripe.filter((c) => c.method === "POST" && c.path === "/v1/checkout/sessions").map((c) => c.params.get("locale"));
+  check("checkout: Stripe's page is asked for in the person's language", locales[0] === "en" && locales[1] === "pt-BR", locales.join());
   check("checkout: a second checkout first expires the open session, then makes a new one (attempt 2)", again.status === 200 && w.sessions[first].status === "expired" && !!second && w.row().checkout_attempt === 2 && w.row().checkout_session_id === second, again.text);
   check("checkout: the Portuguese agreement text is stored for a Portuguese sign up", w.row().agreed_text === "Eu concordo (texto de teste).\n\nConcordo que a assinatura se renova automaticamente todo mês pelo preço mostrado até eu cancelar. Posso cancelar quando quiser no Apex: Ajustes, Faturamento, Cancelar assinatura.\nConfirmo que tenho 18 anos ou mais e que estou assinando para um negócio.");
   t = w.rotate();

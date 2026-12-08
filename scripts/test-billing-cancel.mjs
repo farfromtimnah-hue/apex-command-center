@@ -137,6 +137,21 @@ const GO = (w, m, p, who, body, o) => w.req(m, p, body, Object.assign({ who: who
   check("cancel: too many clicks is 429", !!limited);
 }
 
+// ---- portal language ----
+{
+  const got = [];
+  for (const [business, person, path] of [["pt", null, "portal"], ["en", null, "portal"], ["pt", "en", "cancel"], ["en", "pt", "cancel"]]) {
+    const w = await world();
+    w.d.x("UPDATE clients SET language = ? WHERE id = ?", business, w.CID);
+    if (person) {
+      await GO(w, "PUT", "/api/me/language", "owner1", { language: person });
+    }
+    await GO(w, "POST", "/api/billing/" + path, "owner1", {});
+    got.push(w.portalCalls()[0].params.get("locale"));
+  }
+  check("portal and cancel: locale is the person's saved language, else the business's", got.join() === "pt-BR,en,en,pt-BR", got.join());
+}
+
 // ---- portal (update the card, invoices) ----
 {
   const w = await world();

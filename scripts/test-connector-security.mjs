@@ -66,4 +66,142 @@ function docReady(w, biz) {
   ok((c.code === "not_found" || c.code === "rejected") && !leadRow(w, other.id).email, "the same call on a lead of another business changes nothing and says nothing of it", c.code);
 }
 
+// A complete draft for a lead: answers the draft id.
+const SCHEDULE = [{ label: "At signing", pct: 50 }, { label: "Done", pct: 50 }];
+async function draftFor(w, token, leadId, items) {
+  const c = await call(w, token, "save_estimate_draft", { lead_id: leadId, job_name: "Back patio", options: [{ items: items || [{ item_name: "Patio", rate_cents: 500000 }] }], schedule: SCHEDULE });
+  return c;
+}
+const estimatesOf = (w, biz) => w.d.all("SELECT id, lead_id, created_by FROM gm_estimates WHERE client_id = ?", biz);
+
+// ---- ATTACK 3. A switch that is off is off: an action of one area must not
+// write, or read, in another area whose switch the owner left off.
+{
+  // 3a. Estimates on Look and draft, Pipeline on Look only: placing an estimate wrote the lead's value and costs.
+  const w = await world(Object.assign({}, LOOK, DRAFT, { leads_draft: 0 }));
+  docReady(w, "biz_1");
+  const L = lead(w.d, "biz_1", { cliente: "Carla", valor: 100 });
+  let c = await draftFor(w, tok1, L.id);
+  ok(c.code === "ok" && c.out.missing.length === 0, "(setup) a complete draft is saved with Pipeline on Look", c);
+  const id = c.out.draft_id;
+  c = await call(w, tok1, "place_estimate_draft", { draft_id: id });
+  ok(c.code === "rejected" && estimatesOf(w, "biz_1").length === 0 && leadRow(w, L.id).valor === 100, "Pipeline without Look and draft: placing an estimate is refused and the lead's value is not written",
+    { code: c.code, estimates: estimatesOf(w, "biz_1").length, valor: leadRow(w, L.id).valor });
+  ok(c.out && c.out.needs && c.out.needs.area === "leads" && c.out.needs.level === "draft", "the answer names the area and the level the owner must turn on", c.out);
+  ok(w.d.all("SELECT placed_estimate_id FROM ai_estimate_drafts WHERE id = ?", id)[0].placed_estimate_id === null, "the draft stays open");
+  w.d.raw.prepare("UPDATE ai_users SET leads_draft = 1 WHERE id = 'aiu_1'").run();
+  c = await call(w, tok1, "place_estimate_draft", { draft_id: id });
+  ok(c.code === "ok" && estimatesOf(w, "biz_1").length === 1, "with Pipeline on Look and draft it is placed", c.code);
+}
+{
+  // 3b. Pipeline off: a draft could still name a lead (and learn whether an id is a lead).
+  const w = await world(Object.assign({}, LOOK, DRAFT, { leads_on: 0, leads_draft: 0 }));
+  const L = lead(w.d, "biz_1", { cliente: "Carla" });
+  let c = await call(w, tok1, "save_estimate_draft", { lead_id: L.id, job_name: "x" });
+  ok(c.code === "rejected" && w.d.all("SELECT id FROM ai_estimate_drafts").length === 0 && c.out.needs && c.out.needs.area === "leads", "Pipeline off: a draft that names a lead is refused and nothing is saved", c);
+  const miss = await call(w, tok1, "save_estimate_draft", { lead_id: uuid(), job_name: "x" });
+  ok(miss.code === c.code && JSON.stringify(miss.out) === JSON.stringify(c.out), "and the answer is the same for an id that is no lead (no way to test ids)", miss);
+  // 3c. Pipeline off: a calendar entry could be tied to a lead. Projects off: to a project.
+  c = await call(w, tok1, "create_calendar_entry", { event_type: "visita", title: "Visit", event_date: "2026-12-20", lead_id: L.id });
+  ok(c.code === "rejected" && w.d.all("SELECT id FROM gm_events").length === 0 && c.out.needs && c.out.needs.area === "leads", "Pipeline off: a calendar entry tied to a lead is refused", c);
+  w.d.raw.prepare("UPDATE ai_users SET projects_on = 0, projects_draft = 0 WHERE id = 'aiu_1'").run();
+  const J = job(w.d, "biz_1");
+  c = await call(w, tok1, "create_calendar_entry", { event_type: "visita", title: "Visit", event_date: "2026-12-20", project_id: J.id });
+  ok(c.code === "rejected" && w.d.all("SELECT id FROM gm_events").length === 0 && c.out.needs && c.out.needs.area === "projects", "Projects off: a calendar entry tied to a project is refused", c);
+  c = await call(w, tok1, "create_calendar_entry", { event_type: "visita", title: "Visit", event_date: "2026-12-20" });
+  ok(c.code === "ok" && w.d.all("SELECT id FROM gm_events").length === 1, "a calendar entry tied to nothing still works", c.code);
+}
+{
+  // 3d. Pricing off: a line could still use a price list item.
+  const w = await world(Object.assign({}, LOOK, DRAFT, { prices_on: 0 }));
+  docReady(w, "biz_1");
+  const L = lead(w.d, "biz_1", { cliente: "Carla" });
+  const P = price(w.d, "biz_1", { item: "Paver patio", price: 12.5 });
+  let c = await draftFor(w, tok1, L.id, [{ item_name: "Paver patio", pricing_id: P.id, qty: 10 }]);
+  ok(c.code === "rejected" && c.out.needs && c.out.needs.area === "prices" && w.d.all("SELECT id FROM ai_estimate_drafts").length === 0, "Pricing off: a draft line that names a price list item is refused", c);
+  // A draft saved while Pricing was on is not placed after the owner turned it off.
+  w.d.raw.prepare("UPDATE ai_users SET prices_on = 1 WHERE id = 'aiu_1'").run();
+  c = await draftFor(w, tok1, L.id, [{ item_name: "Paver patio", pricing_id: P.id, qty: 10 }]);
+  ok(c.code === "ok", "(setup) with Pricing on the draft is saved", c.code);
+  w.d.raw.prepare("UPDATE ai_users SET prices_on = 0 WHERE id = 'aiu_1'").run();
+  const placed = await call(w, tok1, "place_estimate_draft", { draft_id: c.out.draft_id });
+  ok(placed.code === "rejected" && estimatesOf(w, "biz_1").length === 0, "and a draft saved earlier is not placed once Pricing is off", placed.code);
+}
+{
+  // 3e. Finances off, Pricing on: a guessed price on a price list line worked as a yes or no test of the real price.
+  const w = await world(Object.assign({}, LOOK, DRAFT, { finances_on: 0 }));
+  docReady(w, "biz_1");
+  const L = lead(w.d, "biz_1", { cliente: "Carla" });
+  const P = price(w.d, "biz_1", { item: "Paver patio", price: 12.5 });
+  const right = await draftFor(w, tok1, L.id, [{ item_name: "Paver patio", pricing_id: P.id, qty: 10, rate_cents: 1250 }]);
+  const wrong = await draftFor(w, tok1, L.id, [{ item_name: "Paver patio", pricing_id: P.id, qty: 10, rate_cents: 999 }]);
+  ok(right.code === "rejected" && wrong.code === "rejected" && JSON.stringify(right.out) === JSON.stringify(wrong.out) && w.d.all("SELECT id FROM ai_estimate_drafts").length === 0,
+    "Finances off: a price list line that also carries a price is refused, the same for a right and a wrong guess", { right: right.code, wrong: wrong.code });
+  const plain = await draftFor(w, tok1, L.id, [{ item_name: "Paver patio", pricing_id: P.id, qty: 10 }]);
+  ok(plain.code === "ok", "a price list line with no price (it takes the list price) is still accepted", plain.code);
+}
+
+// ---- ATTACK 4. Two calls at once made two records.
+// Every statement waits one timer tick, as a real database does: two requests
+// sent together then truly run side by side.
+function slow(w) {
+  const prepare = w.env.DB.prepare.bind(w.env.DB);
+  const wrap = function (st) {
+    const bind = st.bind.bind(st);
+    st.bind = function (...a) { return wrap(bind(...a)); };
+    for (const m of ["all", "run", "first", "raw"]) {
+      if (typeof st[m] !== "function") { continue; }
+      const real = st[m].bind(st);
+      st[m] = async function (...a) { await new Promise((r) => setTimeout(r, 1)); return real(...a); };
+    }
+    return st;
+  };
+  w.env.DB.prepare = function (sql) { return wrap(prepare(sql)); };
+}
+{
+  const w = await world();
+  slow(w);
+  docReady(w, "biz_1");
+  const L = lead(w.d, "biz_1", { cliente: "Carla" });
+  const d = await draftFor(w, tok1, L.id);
+  const both = await Promise.all([call(w, tok1, "place_estimate_draft", { draft_id: d.out.draft_id }), call(w, tok1, "place_estimate_draft", { draft_id: d.out.draft_id })]);
+  const codes = both.map((c) => c.code).sort();
+  ok(estimatesOf(w, "biz_1").length === 1 && codes.join(",") === "ok,rejected", "two place_estimate_draft calls at once make ONE estimate: one answers ok, the other is rejected", { estimates: estimatesOf(w, "biz_1").length, codes: codes });
+  const row = w.d.all("SELECT placed_estimate_id FROM ai_estimate_drafts WHERE id = ?", d.out.draft_id)[0];
+  ok(row.placed_estimate_id === estimatesOf(w, "biz_1")[0].id, "the draft names the one estimate", row);
+  ok(logRows(w, "biz_1").filter((r) => r.tool === "place_estimate_draft").length === 2, "each of the two calls has its log row");
+  // An app refusal gives the draft back: it can be fixed and placed.
+  const L2 = lead(w.d, "biz_1", { cliente: "Dora" });
+  const d2 = await draftFor(w, tok1, L2.id);
+  w.d.raw.prepare("DELETE FROM gm_doc_settings WHERE client_id = 'biz_1'").run();
+  let c = await call(w, tok1, "place_estimate_draft", { draft_id: d2.out.draft_id });
+  ok(c.code === "rejected" && w.d.all("SELECT placed_estimate_id FROM ai_estimate_drafts WHERE id = ?", d2.out.draft_id)[0].placed_estimate_id === null, "a draft the app refused stays open", c.code);
+  docReady(w, "biz_1");
+  c = await call(w, tok1, "place_estimate_draft", { draft_id: d2.out.draft_id });
+  ok(c.code === "ok" && estimatesOf(w, "biz_1").length === 2, "and is placed once the owner's setup is done", c.code);
+  // Draft invoices: two calls at once.
+  const est = estimatesOf(w, "biz_1").filter((e) => e.lead_id === L.id)[0];
+  const opt = w.d.all("SELECT id FROM gm_estimate_options WHERE estimate_id = ? AND tier NOT LIKE 'replaced:%'", est.id)[0];
+  w.d.raw.prepare("UPDATE gm_estimates SET status = 'accepted', accepted_option_id = ?, accepted_at = '2026-12-07 15:00:00' WHERE id = ?").run(opt.id, est.id);
+  const J = job(w.d, "biz_1", { lead_id: L.id });
+  const two = await Promise.all([call(w, tok1, "create_draft_invoices", { project_id: J.id }), call(w, tok1, "create_draft_invoices", { project_id: J.id })]);
+  const made = w.d.all("SELECT id FROM gm_invoices WHERE job_id = ?", J.id).length;
+  ok(made === 2 && two.map((c) => c.code).sort().join(",") === "ok,rejected", "two create_draft_invoices calls at once make the invoices once (2 payment steps, 2 invoices)", { invoices: made, codes: two.map((c) => c.code) });
+}
+
+// ---- ATTACK 5. Drafts grew without limit.
+{
+  const w = await world();
+  const L = lead(w.d, "biz_1", { cliente: "Carla" });
+  let last = null;
+  for (let i = 0; i < 21; i++) { last = await call(w, tok1, "save_estimate_draft", { lead_id: L.id, job_name: "Job " + i }); }
+  const n = w.d.all("SELECT COUNT(*) AS n FROM ai_estimate_drafts WHERE client_id = 'biz_1'")[0].n;
+  ok(n === 20 && last.code === "rejected", "a business holds at most 20 open estimate drafts: the 21st new one is refused", { rows: n, code: last.code });
+  const open = await call(w, tok1, "get_estimate_drafts", {});
+  const again = await call(w, tok1, "save_estimate_draft", { draft_id: open.out.drafts[0].draft_id, job_name: "Used again" });
+  ok(again.code === "ok", "an open draft can still be continued or used again at the limit", again.code);
+  const other = await call(w, tok2, "save_estimate_draft", { job_name: "Theirs" });
+  ok(other.code === "ok", "the limit of one business does not touch another business", other.code);
+}
+
 T.done();

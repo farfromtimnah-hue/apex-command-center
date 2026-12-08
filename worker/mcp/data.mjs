@@ -26,6 +26,8 @@ const ROWS_WHEN_UNKNOWN = 50;
 // the retry still fits under the read cap of its route.
 const ROWS_ON_CONFLICT = 2;
 const CONFLICT = /UNIQUE|PRIMARY KEY|constraint/i;
+// The fixed word a draft holds in placed_estimate_id while ONE call is placing it (bound, never in a statement).
+const DRAFT_CLAIM = "placing";
 
 // The guard every statement of the complete batch carries: the request of
 // this business, with this cookie and this ticket, allowed, unused, not expired.
@@ -134,11 +136,16 @@ export const MCP_STATEMENTS = Object.freeze({
     // ---- actions build: the log row of a draft or change action names the record it made or changed
     logInsertWrite: "INSERT INTO ai_action_log (client_id, seq, at, connection_id, ai_user_id, oauth_client, tool, arg_names, record_ids, result, error_code, result_bytes, rows_read, rows_written) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     // ---- an estimate built with the owner (ai_estimate_drafts), always bound to the business
-    estDraftInsert: "INSERT INTO ai_estimate_drafts (id, client_id, lead_id, body, sources, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    // A new draft is written only while the business holds fewer than 20 open ones (security review: the table never grows without limit).
+    estDraftInsert: "INSERT INTO ai_estimate_drafts (id, client_id, lead_id, body, sources, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ai_estimate_drafts WHERE client_id = ? AND placed_estimate_id IS NULL LIMIT 1 OFFSET 19)",
     estDraftUpdate: "UPDATE ai_estimate_drafts SET lead_id = ?, body = ?, sources = ?, updated_at = ? WHERE id = ? AND client_id = ? AND placed_estimate_id IS NULL",
     estDraftOne: "SELECT id, lead_id, body, sources, created_at, updated_at, placed_estimate_id, placed_at FROM ai_estimate_drafts WHERE id = ? AND client_id = ? LIMIT 1",
     estDraftsOpen: "SELECT id, lead_id, body, updated_at FROM ai_estimate_drafts WHERE client_id = ? AND placed_estimate_id IS NULL ORDER BY updated_at DESC LIMIT 20",
     estDraftPlaced: "UPDATE ai_estimate_drafts SET placed_estimate_id = ?, placed_at = ?, updated_at = ? WHERE id = ? AND client_id = ? AND placed_estimate_id IS NULL",
+    // Placing a draft (security review): estDraftPlaced first CLAIMS it with the fixed word placing, so two calls at once
+    // cannot both place it (the word is bound). Then the claim becomes the estimate's id, or, when the app refused, the draft is given back.
+    estDraftFinish: "UPDATE ai_estimate_drafts SET placed_estimate_id = ?, placed_at = ?, updated_at = ? WHERE id = ? AND client_id = ? AND placed_estimate_id = ?",
+    estDraftRelease: "UPDATE ai_estimate_drafts SET placed_estimate_id = NULL, placed_at = NULL, updated_at = ? WHERE id = ? AND client_id = ? AND placed_estimate_id = ?",
     // ---- small reads a draft action needs before it calls the app
     estimateState: "SELECT id, status, lead_id FROM gm_estimates WHERE id = ? AND client_id = ? LIMIT 1",
     leadExists: "SELECT id FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
@@ -613,8 +620,8 @@ export function mcpData(env, who, origin, limits) {
         create: async function (id, leadId, body, sources) {
             const nowIso = new Date().toISOString();
             if (!idOk(id) || !(leadId === null || idOk(leadId))) { throw new Error("mcpData: bad id"); }
-            await run(MCP_STATEMENTS.estDraftInsert, [id, businessId, leadId, jsonText(body, 61440), jsonText(sources, 8192), nowIso, nowIso]);
-            return true;
+            // false: the business already holds its 20 open drafts.
+            return (await run(MCP_STATEMENTS.estDraftInsert, [id, businessId, leadId, jsonText(body, 61440), jsonText(sources, 8192), nowIso, nowIso, businessId])).changes === 1;
         },
         update: async function (id, leadId, body, sources) {
             const nowIso = new Date().toISOString();
@@ -627,10 +634,23 @@ export function mcpData(env, who, origin, limits) {
             return rows.length === 1 ? rows[0] : null;
         },
         open: async function () { return read(MCP_STATEMENTS.estDraftsOpen, [businessId]); },
-        placed: async function (id, estimateId) {
+        // true only for the ONE call that took the open draft.
+        claim: async function (id) {
             const nowIso = new Date().toISOString();
-            if (!idOk(id) || !idOk(estimateId)) { throw new Error("mcpData: bad id"); }
-            return (await run(MCP_STATEMENTS.estDraftPlaced, [estimateId, nowIso, nowIso, id, businessId])).changes === 1;
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            return (await run(MCP_STATEMENTS.estDraftPlaced, [DRAFT_CLAIM, nowIso, nowIso, id, businessId])).changes === 1;
+        },
+        // The claimed draft now names its estimate. Written whatever the request has read: the estimate exists.
+        finish: async function (id, estimateId) {
+            const nowIso = new Date().toISOString();
+            if (!idOk(id) || !idOk(estimateId) || estimateId === DRAFT_CLAIM) { throw new Error("mcpData: bad id"); }
+            return (await run(MCP_STATEMENTS.estDraftFinish, [estimateId, nowIso, nowIso, id, businessId, DRAFT_CLAIM], true, true)).changes === 1;
+        },
+        // The app refused: the claimed draft is open again.
+        release: async function (id) {
+            const nowIso = new Date().toISOString();
+            if (!idOk(id)) { throw new Error("mcpData: bad id"); }
+            return (await run(MCP_STATEMENTS.estDraftRelease, [nowIso, id, businessId, DRAFT_CLAIM], true, true)).changes === 1;
         }
     };
     const checks = {

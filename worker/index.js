@@ -654,6 +654,13 @@ var MCP_AI_ACTOR = "Claude (AI)";
 // charge, call another service or sign in. The handlers an action calls make
 // no outbound call; this is the second wall.
 var MCP_ACTION_ENV_CUT = /TWILIO|TELEGRAM|RESEND|SENDGRID|POSTMARK|MAIL|SMTP|APNS|FCM|PUSH|STRIPE|PLAID|WEBHOOK|ZOHO|META|FACEBOOK|THUMBTACK|ABC|SRS|QXO|GOOGLE|STYTCH|SLACK|OPENAI|ANTHROPIC|CLAUDE|VAULT|FIREBASE|REMINDER|BILLING|APPLE|TOKEN|SECRET|KEY/i;
+// What the owner must turn on, in fixed words (scope.needs).
+var MCP_NEEDS_WORDS = {
+    "leads:look": "This names a lead, and Pipeline is set to No access for Claude. The owner can change that in Apex, Settings.",
+    "leads:draft": "Putting an estimate into Apex also updates the value on its lead. Pipeline must be set to Look and draft for Claude. The owner can change that in Apex, Settings.",
+    "projects:look": "This names a project, and Projects is set to No access for Claude. The owner can change that in Apex, Settings.",
+    "prices:look": "This uses a price list item, and Pricing is set to No access for Claude. The owner can change that in Apex, Settings."
+};
 // The app the log row of a tool call names.
 var MCP_LOG_CLIENT = "claude.ai";
 // The largest row number a cursor holds (48 bits): the position before the first page.
@@ -702,7 +709,22 @@ function mcpToolScope(mod, data, settings, credential, switches, env) {
             state.code = "rejected";
             return Object.assign({ error: "rejected", reason: mod.wrapUntrusted("reason", String(reason || "").slice(0, 300)) }, extra || {});
         },
-        call: function(handler, path, body, args) { return mcpActionCall(env, data, credential.businessId, handler, path, body, args); }
+        call: function(handler, path, body, args) { return mcpActionCall(env, data, credential.businessId, handler, path, body, args); },
+        // SECURITY: a name that works once for some seconds, in the business object (atomic). true only for the first
+        // caller: the same action on the same record, sent twice at once, runs once. Throws when the object fails.
+        once: async function(name, seconds) {
+            var used = await mcpBudget(env, "mcpb:" + credential.businessId, "mcpUseOnce", ["act:" + String(name), seconds, Date.now()]);
+            if (used && used.ok === true) { return true; }
+            if (used && used.why === "used") { return false; }
+            throw mcpCounterError("mcp use refused without a reason");
+        },
+        // SECURITY: a switch that is off is off. An action that would read or write a record of ANOTHER area is
+        // refused unless the owner turned that area on too (level look, or draft for a write). The answer names the
+        // area and the level in fixed words; it says nothing about any record.
+        needs: function(area, level) {
+            if (switches[area] === true && (level !== "draft" || switches[area + "_draft"] === true)) { return null; }
+            return scope.reject(MCP_NEEDS_WORDS[area + ":" + level] || "The owner has not turned this area on for Claude in Apex, Settings.", { needs: { area: area, level: level } });
+        }
     };
     var handlers = {};
     Object.keys(MCP_TOOL_HANDLERS).forEach(function(name) {
@@ -1008,6 +1030,9 @@ async function mcpActCalendar(args, scope) {
     var body = mcpPick(args, ["event_type", "title", "event_date", "start_time", "end_time", "all_day", "location", "description", "lead_id"]);
     if (args.project_id !== undefined) { body.job_id = args.project_id; }
     if (args.start_time !== undefined && args.end_time !== undefined && args.end_time < args.start_time) { return scope.fail("bad_argument"); }
+    // SECURITY: an entry is tied to a lead or a project only when the owner let Claude see that area.
+    var cross = (args.lead_id !== undefined ? scope.needs("leads", "look") : null) || (args.project_id !== undefined ? scope.needs("projects", "look") : null);
+    if (cross) { return cross; }
     var answer = await scope.call(handlePostGmEvent, "gm/events", body);
     return mcpActionResult(scope, answer, function(j) {
         var id = j.event && j.event.id;
@@ -1018,6 +1043,8 @@ async function mcpActCalendar(args, scope) {
 
 async function mcpActDraftInvoices(args, scope) {
     scope.record(args.project_id);
+    // SECURITY: the app checks "already made" and then writes, in two steps. Two calls at once made the invoices twice.
+    if (!(await scope.once("invoices:" + args.project_id, 30))) { return scope.reject("Draft invoices for this project are being made right now. Look at the project in Apex in a moment."); }
     var answer = await scope.call(handlePostGmJobInvoicesFromEstimate, "gm/jobs/" + args.project_id + "/invoices-from-estimate", {}, [args.project_id]);
     return mcpActionResult(scope, answer, function(j) {
         var list = Array.isArray(j.created) ? j.created : [];
@@ -1103,7 +1130,7 @@ function mcpEstimateDraftView(scope, row, body, sources, gaps, setupOk) {
         options: Array.isArray(body.options) ? body.options.length : 0, lines: lines,
         ready: gaps.missing.length === 0 && setupOk, missing: gaps.missing, suggested: gaps.suggested,
         sources_noted: Array.isArray(sources) ? sources.length : 0,
-        placed_estimate_id: row.placed_estimate_id || null, untrusted_text: text
+        placed_estimate_id: scope.shape.mcpPlainOk("uuid", row.placed_estimate_id) ? row.placed_estimate_id : null, untrusted_text: text
     };
     if (!setupOk) {
         out.owner_setup_missing = { field: "document_settings", question: "Apex needs the business's license number (or the owner saying none is required) in Settings, Documents, before any estimate. Only the owner can do this in Apex." };
@@ -1111,8 +1138,33 @@ function mcpEstimateDraftView(scope, row, body, sources, gaps, setupOk) {
     return out;
 }
 
+// The answer for a draft that is no longer open: it is in Apex, or a call that was placing it did not finish.
+function mcpDraftPlacedAnswer(scope, row, more) {
+    if (row.placed_estimate_id === "placing") {
+        return scope.reject("Putting this estimate draft into Apex was started and has not finished. The owner checks Estimates in Apex before anything is tried again.");
+    }
+    return scope.reject("This estimate draft is already in Apex as a draft estimate." + (more ? " " + more : ""), { placed_estimate_id: scope.shape.mcpPlainOk("uuid", row.placed_estimate_id) ? row.placed_estimate_id : null });
+}
+
 function mcpDraftJson(text, fallback) {
     try { var v = JSON.parse(text); return v && typeof v === "object" ? v : fallback; } catch (e) { return fallback; }
+}
+
+// SECURITY: what an estimate draft may name, by the owner's switches. A lead needs Pipeline on Look. A price list
+// item needs Pricing on Look. With Finances off a price list line carries no price of its own (it takes the list
+// price): a typed price would be accepted only when it equals the list price, which tells the price. Answers the
+// refusal, or null.
+function mcpEstimateCross(scope, body) {
+    if (body.lead_id) { var lead = scope.needs("leads", "look"); if (lead) { return lead; } }
+    var listed = false, guessed = false;
+    (Array.isArray(body.options) ? body.options : []).forEach(function(o) {
+        (o && Array.isArray(o.items) ? o.items : []).forEach(function(it) {
+            if (it && it.pricing_id) { listed = true; if (it.rate_cents !== undefined) { guessed = true; } }
+        });
+    });
+    if (listed) { var prices = scope.needs("prices", "look"); if (prices) { return prices; } }
+    if (guessed && !scope.finances) { return scope.reject("Finances is off for Claude, so a line from the price list takes the price list's own price. Leave the price of that line out, or the owner sets it in Apex."); }
+    return null;
 }
 
 async function mcpActSaveEstimateDraft(args, scope) {
@@ -1120,13 +1172,16 @@ async function mcpActSaveEstimateDraft(args, scope) {
     if (args.draft_id !== undefined) {
         row = await scope.drafts.one(args.draft_id);
         if (!row) { return scope.fail("not_found"); }
-        if (row.placed_estimate_id) { return scope.reject("This estimate draft is already in Apex as a draft estimate. Changes to it are made in Apex.", { placed_estimate_id: row.placed_estimate_id }); }
+        if (row.placed_estimate_id) { return mcpDraftPlacedAnswer(scope, row, "Changes to it are made in Apex."); }
         body = mcpDraftJson(row.body, {});
         sources = mcpDraftJson(row.sources, []);
         if (!Array.isArray(sources)) { sources = []; }
     }
-    if (args.lead_id !== undefined && !(await scope.checks.leadExists(args.lead_id))) { return scope.fail("not_found"); }
     MCP_EST_FIELDS.forEach(function(k) { if (Object.prototype.hasOwnProperty.call(args, k)) { body[k] = args[k]; } });
+    // The switches first, before any record is looked up.
+    var cross = mcpEstimateCross(scope, body);
+    if (cross) { return cross; }
+    if (args.lead_id !== undefined && !(await scope.checks.leadExists(args.lead_id))) { return scope.fail("not_found"); }
     (args.sources || []).forEach(function(src) {
         sources = sources.filter(function(x) { return x.field !== src.field; });
         sources.push({ field: src.field, source: src.source });
@@ -1137,7 +1192,9 @@ async function mcpActSaveEstimateDraft(args, scope) {
         if (!(await scope.drafts.update(row.id, leadId, body, sources))) { return scope.reject("This estimate draft could not be saved. It may have been placed in Apex already."); }
     } else {
         row = { id: crypto.randomUUID(), placed_estimate_id: null };
-        await scope.drafts.create(row.id, leadId, body, sources);
+        if (!(await scope.drafts.create(row.id, leadId, body, sources))) {
+            return scope.reject("This business already has 20 estimate drafts open with Claude. Continue one of them (get_estimate_drafts lists them; send its draft_id with the new fields) or put a finished one into Apex first.");
+        }
     }
     scope.record(row.id);
     var gaps = mcpEstimateGaps(body);
@@ -1168,11 +1225,16 @@ async function mcpActPlaceEstimateDraft(args, scope) {
     var row = await scope.drafts.one(args.draft_id);
     if (!row) { return scope.fail("not_found"); }
     scope.record(row.id);
-    if (row.placed_estimate_id) { return scope.reject("This estimate draft is already in Apex as a draft estimate.", { placed_estimate_id: row.placed_estimate_id }); }
+    if (row.placed_estimate_id) { return mcpDraftPlacedAnswer(scope, row, ""); }
     var body = mcpDraftJson(row.body, {});
     var sources = mcpDraftJson(row.sources, []);
     var gaps = mcpEstimateGaps(body);
     if (gaps.missing.length) { return scope.reject("Something the estimate needs is still missing. Ask the owner the questions in missing.", { missing: gaps.missing }); }
+    // SECURITY: the switches as they are NOW (a draft may have been saved before the owner turned an area off).
+    // The app's own estimate also writes the value and the costs on the estimate's lead: that needs Pipeline on
+    // Look and draft.
+    var cross = mcpEstimateCross(scope, body) || scope.needs("leads", "draft");
+    if (cross) { return cross; }
     var appBody = mcpPick(body, MCP_EST_FIELDS);
     appBody.mode = body.mode === "tiered" ? "tiered" : "single";
     // A price list line with no price given takes the price list's own price
@@ -1199,12 +1261,17 @@ async function mcpActPlaceEstimateDraft(args, scope) {
         var note = "Filled by " + MCP_AI_ACTOR + " from: " + sources.map(function(x) { return x.field + ": " + x.source; }).join("; ");
         appBody.internal_notes = ((appBody.internal_notes ? appBody.internal_notes + "\n\n" : "") + note).slice(0, 4000);
     }
+    // SECURITY: the draft is CLAIMED before the app is called. Of two calls at once only one gets it; the other is
+    // refused and makes no second estimate. An app refusal (4xx: it wrote nothing) gives the draft back. Anything
+    // else leaves the claim: what the app wrote is not known, so the owner looks before anything is tried again.
+    if (!(await scope.drafts.claim(row.id))) { return scope.reject("This estimate draft is being put into Apex right now, or already is there."); }
     var answer = await scope.call(handlePostGmEstimate, "gm/estimates", appBody);
+    if (answer.status >= 400 && answer.status < 500) { await scope.drafts.release(row.id); }
     if (answer.status >= 200 && answer.status < 300) {
         var est = (answer.json && answer.json.estimate) || {};
         if (!scope.shape.mcpPlainOk("uuid", est.id)) { return scope.fail("failed"); }
         scope.record(est.id);
-        await scope.drafts.placed(row.id, est.id);
+        await scope.drafts.finish(row.id, est.id);
         return mcpToolDone(scope, { done: true, estimate_id: est.id, number: scope.shape.mcpPlainOk("estimate_number", est.number) ? est.number : null, status: "draft", made_by: MCP_AI_ACTOR,
             owner_next_steps: ["Open the estimate in Apex and check every line and price.", "The owner sends it to the customer from Apex. Claude cannot send it.",
                 "When the customer accepts, the owner does the contract steps and the signing in Apex."] });

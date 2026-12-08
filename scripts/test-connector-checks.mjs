@@ -248,7 +248,7 @@ function subselects(q) {
 // 37 after checkpoint 3 (purgeNextBusiness, businessExists, purgeOld),
 // 55 after checkpoint 4 (the log row of a tool call and the 17 reads of the six tools).
 // Actions build changed this rule: 9 more (the action log row with record ids, the five of the estimate drafts table, three small checks).
-ok(names.length === 65, "data.mjs holds " + names.length + " statements", names.length);
+ok(names.length === 67, "data.mjs holds " + names.length + " statements", names.length);
 // THE ONLY EXCEPTIONS of the rule "binds the business with client_id = ? and
 // ends with LIMIT 50 or less" (E6). Each carries its own fixed bound, checked
 // here by its exact text. businessExists is not an exception of the bound: it
@@ -278,6 +278,8 @@ for (const n of names) {
   // people count counts: its LIMIT is MCP_LIMITS.activePeopleMost, as a literal.
   if (n === "purgeOld") { ok(subs.length === 1 && subs[0] === "(SELECT seq + " + LIMITS.purgeRowsPerRun + " FROM ai_action_log WHERE client_id = ? ORDER BY seq LIMIT 1)" && LIMITS.purgeRowsPerRun === 50 && /AND seq < \(SELECT seq \+ 50 /.test(q), n + ": its subselect binds the business, ends with LIMIT 1, and bounds the delete to 50 sequence numbers, which is MCP_LIMITS.purgeRowsPerRun", subs); }
   else if (n === "activePeople") { ok(subs.length === 1 && new RegExp(" LIMIT " + LIMITS.activePeopleMost + "\\)$").test(subs[0]) && LIMITS.activePeopleMost === 16 && /client_id = \?/.test(subs[0]), n + ": its subselect binds the business and ends with LIMIT 16, which is MCP_LIMITS.activePeopleMost", subs); }
+  // Security review 2026-12-07: the limit of 20 open drafts. One row at most: the 20th open draft of the business.
+  else if (n === "estDraftInsert") { ok(subs.length === 1 && subs[0] === "(SELECT 1 FROM ai_estimate_drafts WHERE client_id = ? AND placed_estimate_id IS NULL LIMIT 1 OFFSET 19)", n + ": its subselect binds the business and reads at most its 20th open draft (LIMIT 1 OFFSET 19)", subs); }
   else { ok(subs.every((x) => / LIMIT 1\)$/.test(x) && /client_id = \?/.test(x)), n + ": every subselect (inside EXISTS, a MAX or a value) binds the business and ends with LIMIT 1", subs.filter((x) => !/ LIMIT 1\)$/.test(x))); }
   ok(ownValues(q).length === 0, n + ": no value of its own beyond the fixed state words", ownValues(q));
   ok(!/datetime\(|CURRENT_TIMESTAMP|strftime\(|\bDROP\b|\bALTER\b|\bREPLACE\b/i.test(q) && (n === "purgeOld" || !/\bDELETE\b/i.test(q)), n + ": no timestamp of its own, no drop or alter, and no delete (purgeOld apart)");

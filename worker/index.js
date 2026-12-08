@@ -44188,6 +44188,13 @@ async function billingApplyAccess(env, clientId) {
         }
         return { action: acted };
     }
+    // Security pass 2026-12-08: the staff turn on covers the failure it was given for. Once the
+    // subscription is paid and healthy again it has done its job and is cleared, so a failure
+    // months later locks like any other business. Before, one turn on meant no lock ever again.
+    if (want === "on" && !compOnly && a.staff_on_at && (a.status === "active" || a.status === "trialing") && !a.past_due_since) {
+        try { await env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId).run(); }
+        catch (eClearOn) { if (!clientAccessTableAbsent(eClearOn)) { throw eClearOn; } }
+    }
     // Apex staff turned it on: billing never shuts it off again while that stands.
     if (want === "off" && a.staff_on_at) { return { action: "none", why: "staff_on" }; }
     if (want === "off") {

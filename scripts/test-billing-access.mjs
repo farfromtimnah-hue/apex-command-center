@@ -121,6 +121,17 @@ const off = (w) => { const s = w.sw(); return s ? s.source : null; };
   w.d.x("UPDATE billing_accounts SET status = 'past_due', past_due_since = ? WHERE client_id = ?", iso(-30), w.CID);
   await w.apply();
   check("staff on: a past_due long past the grace does not shut it off", off(w) === null);
+  // Security pass 2026-12-08: the staff turn on covers THIS failure, not every later one.
+  {
+    const r = await world(); r.acct({ status: "unpaid", past_due_since: iso(-1) }); await r.apply();
+    await r.W.clientAccessSet(r.env, r.CID, false, { by: "rafa@apex.test", role: "rafa" }, "staff");
+    r.d.x("UPDATE billing_accounts SET status = 'past_due', past_due_since = ? WHERE client_id = ?", iso(-3), r.CID); await r.apply();
+    check("staff on: still held while the payment is late (inside the grace)", !!r.d.one("SELECT staff_on_at FROM billing_accounts WHERE client_id = ?", r.CID).staff_on_at && off(r) === null);
+    r.d.x("UPDATE billing_accounts SET status = 'active', past_due_since = NULL WHERE client_id = ?", r.CID); await r.apply();
+    check("the business pays again: the staff turn on has done its job and is cleared", r.d.one("SELECT staff_on_at FROM billing_accounts WHERE client_id = ?", r.CID).staff_on_at === null && off(r) === null);
+    r.d.x("UPDATE billing_accounts SET status = 'unpaid', past_due_since = ? WHERE client_id = ?", iso(-30), r.CID); await r.apply();
+    check("ATTACK months later the same business stops paying: it is locked like anyone else" + (off(r) === "billing" ? " (held)" : " (BROKE IN)"), off(r) === "billing", String(off(r)));
+  }
   await w.W.clientAccessSet(w.env, w.CID, true, { by: "rafa@apex.test", role: "rafa" }, "staff");
   check("a staff turn off clears staff_on_at", w.d.one("SELECT staff_on_at FROM billing_accounts WHERE client_id = ?", w.CID).staff_on_at === null && off(w) === "staff");
   const none = await world(); none.acct({}); await none.W.clientAccessSet(none.env, none.CID, false, { by: "rafa@apex.test", role: "rafa" }, "staff");

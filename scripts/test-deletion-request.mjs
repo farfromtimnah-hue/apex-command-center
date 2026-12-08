@@ -28,6 +28,8 @@ function world() {
     w.tokens[l[0]] = t;
     d.x("INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at) VALUES (?, ?, ?, ?)", sha(t), l[1], l[0], new Date(Date.now() + 3600000).toISOString());
   });
+  // Security pass 2026-12-08 changed this rule: asking to delete the business needs a sign in of the last minutes (or the password). The owner here has just signed in.
+  d.x("UPDATE client_auth_tokens SET expires_at = ? WHERE username LIKE 'owner%'", new Date(Date.now() + 30 * 24 * 3600 * 1000 - 60000).toISOString());
   // A developer with a registered browser, so the automatic ticket alert leaves a trace.
   d.x("INSERT INTO users (email, role) VALUES ('dev@apex.test', 'developer')");
   d.x("INSERT INTO push_subscriptions (id, user_email, endpoint, p256dh, auth) VALUES ('ps1', 'dev@apex.test', 'https://push.test/1', 'k', 'a')");
@@ -46,6 +48,25 @@ console.log("--- the route ---");
   const none = await w.ask("business", null);
   ok(none.status === 401 && w.rows().length === 0, "not signed in: 401 and nothing stored (" + none.status + ")");
 
+  // Security pass 2026-12-08: an OLD owner session (stolen, or left open) cannot start this alone.
+  {
+    const { pbkdf2Sync, randomBytes } = await import("node:crypto");
+    const salt = randomBytes(16);
+    const hash = "pbkdf2$100000$" + salt.toString("base64") + "$" + pbkdf2Sync("correct horse", salt, 100000, 32, "sha256").toString("base64");
+    w.d.x("UPDATE client_logins SET password_hash = ? WHERE username = 'owner1'", hash);
+    w.d.x("UPDATE client_logins SET password_hash = 'PASSKEY_ONLY' WHERE username = 'owner2'");
+    w.d.x("UPDATE client_auth_tokens SET expires_at = ? WHERE username IN ('owner1', 'owner2')", new Date(Date.now() + 3600000).toISOString());
+    const stale = await w.ask("business", "owner1");
+    ok(stale.status === 403 && stale.json.code === "fresh_check" && w.rows().length === 0, "ATTACK an old owner session asks to delete the business: refused, asked for the password, nothing recorded (" + stale.status + ")");
+    const wrong = await w.ask("business", "owner1", { password: "guess" });
+    ok(wrong.status === 403 && wrong.json.code === "wrong_password" && w.rows().length === 0, "ATTACK the same with a wrong password: refused (" + wrong.status + ")");
+    const nopw = await w.ask("business", "owner2");
+    ok(nopw.status === 403 && nopw.json.code === "fresh_signin" && w.rows().length === 0, "an old session of an owner with no password is told to sign in again (" + nopw.status + " " + (nopw.json && nopw.json.code) + ")");
+    const right = await w.ask("business", "owner1", { password: "correct horse" });
+    ok(right.status === 200 && w.rows().length === 1, "the right password: the request is recorded (" + right.status + ")");
+    w.d.x("DELETE FROM support_tickets WHERE kind = 'deletion'"); w.quiet();
+    w.d.x("UPDATE client_auth_tokens SET expires_at = ? WHERE username LIKE 'owner%'", new Date(Date.now() + 30 * 24 * 3600 * 1000 - 60000).toISOString());
+  }
   const first = await w.ask("business", "owner1");
   const rows = w.rows();
   ok(first.status === 200 && rows.length === 1, "owner asks to delete the business: one row (" + first.status + ", " + rows.length + " rows)");
@@ -156,6 +177,32 @@ if (!existsSync(pageFile)) {
         : "Recebido em 12/05/2026. Data da exclusão: 01/04/2027. Vamos confirmar por escrito quando estiver concluído.";
       ok(sent.join() === (isOwner ? "business" : "me") && after.indexOf(done) !== -1, lang + (isOwner ? " owner" : " other login") + ": saved, then the two dates are shown");
       ok(!p.visibleButton(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão") && p.opened.length === 0, "no second send button and no window opened");
+    }
+    // Security pass 2026-12-08: the dialog asks for the same proof as the owner's delete screens.
+    {
+      const pq = loadPage([src]);
+      const calls = [];
+      const ask = lang === "en" ? "To confirm it is you, enter your password." : "Para confirmar que é você, digite a sua senha.";
+      pq.win.apexDeletionOpen({ lang: lang, isOwner: true, send: function (scope, password) {
+        calls.push([scope, password]);
+        if (!password) { return Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve({ code: "fresh_check", error_en: "To confirm it is you, enter your password.", error_pt: "Para confirmar que é você, digite a sua senha." }) }); }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ received_date: "2026-12-05", deletion_date: "2027-01-04" }) });
+      } });
+      pq.click(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão");
+      await pq.settle();
+      const findInput = (n) => { if (!n) { return null; } if (n.tagName === "INPUT") { return n; } for (const c of n.children) { const h = findInput(c); if (h) { return h; } } return null; };
+      const box = findInput(pq.win.document.getElementById("apxDeletion"));
+      ok(pq.text().indexOf(ask) !== -1 && !!box && box.type === "password" && pq.visibleButton(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão"), lang + ": an old session is asked for the password, in the dialog, and the button stays");
+      if (box) { box.value = "right-password"; }
+      pq.click(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão");
+      await pq.settle();
+      ok(calls.length === 2 && calls[1][1] === "right-password" && pq.text().indexOf(lang === "en" ? "Received 12/05/2026" : "Recebido em 12/05/2026") !== -1, lang + ": the second send carries the password and the request is saved");
+      const pg = loadPage([src]);
+      const again = lang === "en" ? "To confirm it is you, sign out, sign in again, and return here." : "Para confirmar que é você, saia, entre de novo e volte aqui.";
+      pg.win.apexDeletionOpen({ lang: lang, isOwner: true, send: function () { return Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve({ code: "fresh_signin", error_en: "To confirm it is you, sign out, sign in again, and return here.", error_pt: "Para confirmar que é você, saia, entre de novo e volte aqui." }) }); } });
+      pg.click(lang === "en" ? "Send deletion request" : "Enviar pedido de exclusão");
+      await pg.settle();
+      ok(pg.text().indexOf(again) !== -1 && !findInput(pg.win.document.getElementById("apxDeletion")), lang + ": a passkey or Google owner is told to sign in again (no password box)");
     }
     const p = loadPage([src]);
     p.win.apexDeletionOpen({ lang: lang, isOwner: true, send: function () { return Promise.reject(new Error("offline")); } });

@@ -187,7 +187,11 @@ const GO = (w, m, p, who, body, o) => w.req(m, p, body, Object.assign({ who: who
 }
 
 // ---- deletion stops the next charge ----
-async function del(w, who, scope, extra) { return GO(w, "POST", "/api/me/deletion-request", who, Object.assign({ scope: scope }, extra || {})); }
+// Security pass 2026-12-08 changed this rule: asking to delete the business needs a sign in of the last minutes (or the password). The owner here has just signed in.
+async function del(w, who, scope, extra) {
+  w.d.x("UPDATE client_auth_tokens SET expires_at = ? WHERE username = ?", new Date(Date.now() + 30 * 24 * 3600 * 1000 - 60000).toISOString(), who);
+  return GO(w, "POST", "/api/me/deletion-request", who, Object.assign({ scope: scope }, extra || {}));
+}
 {
   const w = await world();
   const r = await del(w, "owner1", "business");

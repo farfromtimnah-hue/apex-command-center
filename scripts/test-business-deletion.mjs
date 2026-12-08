@@ -521,6 +521,8 @@ console.log("--- billing: overdue charges stop, the iPhone app can cancel a card
 console.log("--- run B requests become the real thing once armed ---");
 {
   const w = await world({ armed: "" });
+  // Security pass 2026-12-08 changed this rule: asking to delete the business needs a sign in of the last minutes (or the password). The owner here has just signed in.
+  w.freshen("owner1");
   const r = await w.go("POST", "/api/me/deletion-request", { scope: "business" }, "owner1");
   ok(r.status === 200 && w.d.one("SELECT COUNT(*) n FROM support_tickets WHERE kind = 'deletion' AND status = 'open'").n === 1, "(setup) a run B request is a ticket");
   await w.W.closureTick(w.env, tickAt(0));
@@ -532,6 +534,34 @@ console.log("--- run B requests become the real thing once armed ---");
     "armed: the ticket becomes a delete closure dated from today and is resolved once");
   await w.W.closureTick(w.env, tickAt(0));
   ok(w.d.one("SELECT COUNT(*) n FROM business_closures").n === 1, "it is converted only once");
+}
+
+// Security pass 2026-12-08: the whole run again for an owner whose login has a DOT in it (a
+// Google email owner, or a username like pat.owner). The ticket is read back from its text and
+// the old pattern stopped at the first dot, so such a request was never carried out. And five
+// older tickets of businesses that are not armed no longer keep a later one from being reached.
+console.log("--- a request by a login with a dot, behind five tickets of unarmed businesses ---");
+{
+  const w = await world({ armed: "" });
+  const fresh = new Date(Date.now() + 30 * 24 * 3600 * 1000 - 60000).toISOString();
+  const { createHash } = await import("node:crypto");
+  const sha2 = (x) => createHash("sha256").update(x).digest("hex");
+  w.d.x("INSERT INTO client_logins (username, client_id, password_hash, must_change_password, role, seller_name) VALUES ('pat.owner@gmail.test', 'client-1', 'x', 0, 'client', NULL)");
+  w.tokens["pat.owner@gmail.test"] = "capt_" + sha2("tok-dot").slice(0, 40);
+  w.d.x("INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at) VALUES (?, 'client-1', 'pat.owner@gmail.test', ?)", sha2(w.tokens["pat.owner@gmail.test"]), fresh);
+  for (let i = 0; i < 5; i++) {
+    w.d.x("INSERT INTO support_tickets (id, created_at, reporter_name, language, kind, page, transcript_json, original_words, summary_en, status) VALUES (?, '2026-01-0" + (i + 1) + " 10:00:00', 'x', 'en', 'deletion', 'account-deletion', '[]', 'x', ?, 'open')",
+      "del-older-" + i, "Account deletion request. Business id: not-armed-" + i + ". Login: someone. Role: client. Scope: business. Requested 2026-01-01. Deletion date 2026-01-31.");
+  }
+  const r = await w.go("POST", "/api/me/deletion-request", { scope: "business" }, "pat.owner@gmail.test");
+  ok(r.status === 200, "(setup) the owner with a dot in the login files the request (" + r.status + ")");
+  w.env.DELETION_ARMED_CLIENT_IDS = "client-1";
+  await w.W.closureTick(w.env, tickAt(0));
+  const c = w.closure();
+  ok(!!c && c.kind === "delete" && c.all_date === addDays(et(), 30), "the request of a login with a dot becomes the delete closure, even behind five older tickets of other businesses");
+  ok(w.d.one("SELECT COUNT(*) n FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE 'del-older-%'").n === 5, "the five tickets of unarmed businesses are left as they were");
+  await w.W.closureTick(w.env, tickAt(0));
+  ok(w.d.one("SELECT COUNT(*) n FROM business_closures").n === 1, "and it is converted only once");
 }
 
 log((fail ? "FAIL" : "PASS") + "  " + pass + " passed, " + fail + " failed");

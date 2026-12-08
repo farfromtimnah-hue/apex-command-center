@@ -2010,6 +2010,21 @@ async function deletionRequestRecord(env, who, scope) {
     return { received_date: m[1], deletion_date: m[2] };
 }
 
+// null when the owner has just signed in or gave the right password; otherwise the refusal.
+// An owner with no password (passkey only) is told to sign in again, as the delete screens say.
+async function deletionTicketFreshCheck(env, user, body) {
+    var fresh = await closureFreshCheck(env, user, body);
+    if (fresh.ok) { return null; }
+    if (user.auth_method !== "google" && !(body && typeof body.password === "string" && body.password.length > 0)) {
+        var row = await env.DB.prepare("SELECT password_hash FROM client_logins WHERE username = ? AND client_id = ?").bind(user.username, user.client_id).first();
+        if (!row || !row.password_hash || row.password_hash === PASSKEY_ONLY_HASH) {
+            return jsonErr2("Para confirmar que \u00e9 voc\u00ea, saia, entre de novo e volte aqui.",
+                "To confirm it is you, sign out, sign in again, and return here.", 403, { code: "fresh_signin" });
+        }
+    }
+    return fresh.res;
+}
+
 // The checks after identity is known: rate, body, side, scope.
 async function deletionRequestFile(env, who, body, allowedKeys, request) {
     if (await deletionRequestRateLimited(env, who)) {
@@ -2030,6 +2045,14 @@ async function deletionRequestFile(env, who, body, allowedKeys, request) {
     }
     if (body.scope === "me" && who.role === "client") {
         return jsonErr2("O dono exclui a empresa. Pe\u00e7a a exclus\u00e3o da empresa.", "The owner deletes the business. Ask to delete the business.", 403);
+    }
+    // Security pass 2026-12-08: asking to delete the BUSINESS stops the next charge at once,
+    // so it takes the same proof as the owner's delete screens (closureFreshCheck): a sign in
+    // of the last minutes, or the password. Before, any old owner session was enough. The one
+    // time token of a locked out person (no session) is its own proof and is not asked again.
+    if (body.scope === "business" && who.session) {
+        var proof = await deletionTicketFreshCheck(env, who.session, body);
+        if (proof) { return proof; }
     }
     var dates = await deletionRequestRecord(env, who, body.scope);
     // Billing S4: a business deletion stops the next charge. Never blocks the request.
@@ -2073,7 +2096,8 @@ async function handlePostMeDeletionRequest(request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         var who = deletionRequestWho(user);
         if (!who) { return jsonErr("Forbidden", 403); }
-        return await deletionRequestFile(env, who, body, ["scope"], request);
+        who.session = user;
+        return await deletionRequestFile(env, who, body, ["scope", "password"], request);
     } catch (e) {
         console.log("deletion request failed: " + (e && e.message));
         return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
@@ -3496,9 +3520,13 @@ async function closureTick(env, tickAt) {
     // Run B requests of an armed business become the real thing (scope business only), dated from today,
     // each ticket once, resolved in the same batch. A scope me ticket stays a ticket (listed in the report).
     try {
-        var tickets = (await env.DB.prepare("SELECT id, summary_en FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE 'del-%' AND summary_en LIKE '%Scope: business.%' LIMIT 5").all()).results || [];
+        // Security pass 2026-12-08: (1) the login may hold dots (a Google email owner, pat.owner):
+        // the old pattern stopped at the first dot and such a request was never carried out. The
+        // text is written by deletionRequestRecord from the session, never by the person. (2) Up to
+        // 25 tickets, oldest first, so five tickets of unarmed businesses no longer hide a later one.
+        var tickets = (await env.DB.prepare("SELECT id, summary_en FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE 'del-%' AND summary_en LIKE '%Scope: business.%' ORDER BY created_at LIMIT 25").all()).results || [];
         for (var tk = 0; tk < tickets.length; tk++) {
-            var mm = /Business id: ([A-Za-z0-9-]{1,100})\. Login: ([^.]{1,200})\. Role: client\./.exec(String(tickets[tk].summary_en || ""));
+            var mm = /^Account deletion request\. Business id: ([A-Za-z0-9-]{1,100})\. Login: (.{1,200}?)\. Role: client\. Scope: business\. Requested \d{4}-\d{2}-\d{2}\. Deletion date \d{4}-\d{2}-\d{2}\.$/.exec(String(tickets[tk].summary_en || ""));
             if (!mm) { continue; }
             var tg = await deletionGate(env, mm[1]);
             if (!tg.ok) { continue; }

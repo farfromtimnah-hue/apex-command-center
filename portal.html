@@ -85,7 +85,7 @@
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
   <script src="view-switch.js?v=1796720000"></script>
-  <script src="account-access.js?v=1796698292"></script>
+  <script src="account-access.js?v=1796723359"></script>
   <script src="app-subscribe.js?v=1796800000"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
@@ -6500,7 +6500,7 @@
       apexDeletionOpen({
         lang: isEn() ? "en" : "pt",
         isOwner: portalLoginRole === "client",
-        send: function(scope) { return apiFetch("/api/me/deletion-request", { method: "POST", body: { scope: scope } }); },
+        send: function(scope, password) { return apiFetch("/api/me/deletion-request", { method: "POST", body: password ? { scope: scope, password: password } : { scope: scope } }); },
         onConsulting: openDeleteAccount
       });
     }
@@ -8829,7 +8829,7 @@
     init();
   </script>
   <script src="gm-measure.js?v=1796704226"></script>
-  <script src="gm.js?v=1796722502"></script>
+  <script src="gm.js?v=1796723355"></script>
   <script src="nav.js?v=1796699500"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

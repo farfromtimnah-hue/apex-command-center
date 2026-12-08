@@ -29389,7 +29389,8 @@ async function handleGmSellerCard(id, name, request, env) {
             if (!/no such column/i.test(String(e1 && e1.message))) { throw e1; }
             return jsonOk({ available: false, card_link: null });
         }
-        var token = (row && row.card_token) || null;
+        // Past the check above, a seat that was removed has a sign in again.
+        var token = ((row && row.card_token) || "").replace(/^off:/, "") || null;
         if (!token && request.method === "POST") {
             await env.DB.prepare("INSERT INTO gm_seller_profiles (client_id, seller_name, card_token, updated_by, updated_at) VALUES (?, ?, ?, ?, datetime('now')) " +
                 "ON CONFLICT (client_id, seller_name) DO UPDATE SET card_token = COALESCE(gm_seller_profiles.card_token, excluded.card_token)")
@@ -29416,7 +29417,9 @@ async function handleGmSellerCard(id, name, request, env) {
 // A card stops when the business is off (the access switch: staff, billing or
 // ended) or archived, and when the salesperson is turned off: every sign in
 // they have is a disabled person or an old login in client_login_off. Someone
-// who never had a sign in keeps their card. A failed read is not "on": it throws,
+// who never had a sign in keeps their card, unless staff removed their seat
+// (card_token "off:<token>"): then it is off until they have a live sign in
+// again, and the same link works once they do. A failed read is not "on": it throws,
 // except for a table that is not there yet.
 async function gmSellerCardStopped(env, clientId, sellerName) {
     var client = await env.DB.prepare("SELECT archived FROM clients WHERE id = ?").bind(clientId).first();
@@ -29440,10 +29443,18 @@ async function gmSellerCardStopped(env, clientId, sellerName) {
     var offNames = old.length ? (await rows("SELECT username FROM client_login_off WHERE client_id = ?", [clientId])).map(function(r) { return r.username; }) : [];
     var signIns = people.map(function(p) { return p.status === "disabled"; })
         .concat(old.map(function(l) { return offNames.indexOf(l.username) !== -1; }));
+    var seatRemoved = false;
+    try {
+        seatRemoved = (await rows("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND TRIM(seller_name) = ?", [clientId, name]))
+            .some(function(r) { return String(r.card_token || "").indexOf("off:") === 0; });
+    } catch (e) {
+        if (!/no such column/i.test(String(e && e.message))) { throw e; }
+    }
+    if (seatRemoved) { return !signIns.some(function(off) { return !off; }); }
     return signIns.length > 0 && signIns.every(Boolean);
 }
 
-// A removed salesperson's card link dies for good, so someone hired later under
+// A salesperson who leaves the list or deletes their account: the link dies for good, so someone hired later under
 // the same name never inherits it.
 async function gmSellerCardRevoke(env, clientId, sellerName) {
     var name = String(sellerName || "").trim();
@@ -29474,8 +29485,8 @@ async function gmSellerCardByToken(env, token) {
     try {
         row = await env.DB.prepare(
             "SELECT s.client_id, s.seller_name, s.card_token, c.name AS client_name, c.logo_url, c.digital_presence, c.phone AS client_phone, c.email AS client_email, c.referral_bg_color, c.referral_text_color, c.language " +
-            "FROM gm_seller_profiles s JOIN clients c ON c.id = s.client_id WHERE s.card_token = ?"
-        ).bind(token).first();
+            "FROM gm_seller_profiles s JOIN clients c ON c.id = s.client_id WHERE s.card_token IN (?, ?)"
+        ).bind(token, "off:" + token).first();
     } catch (e) {
         if (!/no such column/i.test(String(e && e.message))) { throw e; }
         return null;
@@ -56445,7 +56456,14 @@ async function handleDeleteSellerLogin(id, username, request, env) {
             "SELECT username, seller_name FROM client_logins WHERE client_id = ? AND username = ? AND role = 'seller'"
         ).bind(id, username).first();
         if (!seat) { return jsonErr("Seat not found", 404); }
-        await gmSellerCardRevoke(env, id, seat.seller_name);
+        // The card is switched off, not destroyed: staff remove a password seat
+        // so the same person can be invited again.
+        try {
+            await env.DB.prepare("UPDATE gm_seller_profiles SET card_token = 'off:' || card_token WHERE client_id = ? AND TRIM(seller_name) = ? AND card_token NOT LIKE 'off:%'")
+                .bind(id, String(seat.seller_name || "").trim()).run();
+        } catch (eCard) {
+            if (!/no such (column|table)/i.test(String(eCard && eCard.message))) { throw eCard; }
+        }
         await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(username).run();
         await env.DB.prepare(
             "DELETE FROM client_logins WHERE client_id = ? AND username = ? AND role = 'seller'"

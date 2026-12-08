@@ -161,8 +161,16 @@ function sha(v) { return createHash("sha256").update(v).digest("hex"); }
 
   const second = await make();
   const del = await w.req("DELETE", "/api/clients/c1/seller-logins/uJooSilva", undefined, { who: "dev" });
-  const left = w.d.q("SELECT card_token FROM gm_seller_profiles WHERE seller_name = 'João Silva'")[0].card_token;
-  check("removing an old salesperson login kills the card", del.status === 200 && left === null && (await open(second)) === 404, del.status + " " + del.text);
+  check("removing an old salesperson login turns the card off", del.status === 200 && (await open(second)) === 404, del.status + " " + del.text);
+  const refused = await w.req("POST", path("João Silva"), {}, owner);
+  check("while off, no card is made or sent", refused.status === 409, refused.text);
+  w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status) VALUES ('p-re', 'c1', 'seller', 'João Silva', '+18135550111', 'invited')");
+  const back = await w.req("POST", path("João Silva"), {}, owner);
+  check("invited again: the same link works", (await open(second)) === 200 && back.json.card_link.endsWith("?s=" + second), back.text);
+  w.d.x("UPDATE login_people SET status = 'disabled' WHERE id = 'p-re'");
+  check("turned off again: 404", (await open(second)) === 404);
+  await putList(["Ana Costa"]);
+  check("off the list: the token is cleared for good", w.d.q("SELECT card_token FROM gm_seller_profiles WHERE seller_name = 'João Silva'")[0].card_token === null);
 }
 {
   // The self removal route needs a closure setup of its own, so the real

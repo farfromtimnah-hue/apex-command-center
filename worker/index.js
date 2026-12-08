@@ -36142,6 +36142,25 @@ function billingMode(settings) {
     return m === "live" || m === "sandbox" ? m : null;
 }
 function billingLivemode(mode) { return mode === "live" ? 1 : 0; }
+// The mode is PER BUSINESS (like abcSettings): a business listed in BILLING_SANDBOX_CLIENT_IDS (default: only the
+// Apex test client) stays on the Stripe sandbox when billing_mode is live. Nobody else ever does while it is live.
+// With no business (public sign up of a new person) the mode is the global one.
+function billingTestClient(env, clientId) {
+    var raw = env && env.BILLING_SANDBOX_CLIENT_IDS;
+    var list = billingListSetting(raw === undefined || raw === null ? STRIPE_SANDBOX_CLIENT_ID : raw);
+    return !!clientId && list.indexOf(clientId) !== -1;
+}
+function billingModeFor(env, settings, clientId) {
+    var m = billingMode(settings);
+    return m && billingTestClient(env, clientId) ? "sandbox" : m;
+}
+// May this business use the sandbox under these settings? In live mode only a listed test business.
+function billingSandboxAllowed(env, settings, clientId) {
+    return billingTestClient(env, clientId) || (billingMode(settings) !== "live" && billingSandboxClients(settings).indexOf(clientId) !== -1);
+}
+function billingOpenFor(env, r, clientId) {
+    return r.mode === "live" ? r.open : r.ready && billingSandboxAllowed(env, r.settings, clientId);
+}
 function billingKeyShapeOk(key, livemode) {
     return (livemode ? /^(sk|rk)_live_\S+$/ : /^(sk|rk)_test_\S+$/).test(String(key || "").trim());
 }
@@ -36186,15 +36205,15 @@ async function billingActivePlans(env, livemode) {
 
 // Everything that must be present before public sign up opens. Names only:
 // never a value, never a secret.
-async function billingReadiness(env, preloaded) {
+async function billingReadiness(env, preloaded, clientId) {
     var s = preloaded || await billingSettings(env);
-    var mode = billingMode(s);
+    var mode = billingModeFor(env, s, clientId);
     var missing = [];
     if (!mode) { missing.push("setting:billing_mode"); }
     var live = mode === "live";
     var lm = billingLivemode(mode);
     var sandboxPhones = billingSandboxPhones(s);
-    if (mode === "sandbox" && !sandboxPhones.length) { missing.push("setting:sandbox_phones"); }
+    if (billingMode(s) === "sandbox" && !sandboxPhones.length) { missing.push("setting:sandbox_phones"); }
     if (!/^https:\/\/[^\s/]+\S*$/i.test(s.signup_page_url || "")) { missing.push("setting:signup_page_url"); }
     ["terms_version", "agreement_text_en", "agreement_text_pt", "terms_url", "privacy_url"].forEach(function(k) {
         if (!s[k]) { missing.push("setting:" + k); }
@@ -36580,7 +36599,7 @@ async function appleHandle(env, a) {
     // is not a listed test business. It never touches a live card row or a Production Apple row.
     if (lm === 0) {
         var liveRow = (acct && Number(acct.livemode) === 1) || a.row.environment === "Production";
-        if (liveRow || a.settings.sandboxClients.indexOf(clientId) === -1) {
+        if (liveRow || (a.settings.sandboxClients.indexOf(clientId) === -1 && !billingTestClient(env, clientId))) {
             await billingAlert(env, "apple_sandbox", Object.assign({ ref: a.ref }, base));
         }
         if (liveRow) { return { result: "sandbox_ignored" }; }
@@ -36594,7 +36613,7 @@ async function appleHandle(env, a) {
     if (!signedIso) { return { result: "bad_date" }; }
     if (a.type === "SUBSCRIBED" || a.type === "DID_RENEW") {
         var made = await appleCreateSignupAccount(env, clientId);
-        if (made === "created" && lm === 0) { await billingAlert(env, "apple_sandbox", Object.assign({ ref: "account:" + clientId }, base)); }
+        if (made === "created" && lm === 0 && !billingTestClient(env, clientId)) { await billingAlert(env, "apple_sandbox", Object.assign({ ref: "account:" + clientId }, base)); }
     }
     // No business (deleted, or its sign up could not make one): nothing is rebuilt and no account row is written.
     var exists = !!(await env.DB.prepare("SELECT 1 AS x FROM clients WHERE id = ?").bind(clientId).first());
@@ -36912,8 +36931,8 @@ async function billingConsultingOffer(env, clientId) {
         if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return null; }
         var access = await clientAccessState(env, clientId);
         if (!(access.off && access.source === "staff")) { return null; }
-        var r = await billingReadiness(env);
-        if (r.mode === "live" ? !r.open : !(r.ready && billingSandboxClients(r.settings).indexOf(clientId) !== -1)) { return null; }
+        var r = await billingReadiness(env, null, clientId);
+        if (!billingOpenFor(env, r, clientId)) { return null; }
         var move = await billingMoveSettings(env, r.settings, r.livemode);
         if (!move || !billingMoveStatusAllows(move, c.status)) { return null; }
         var a = await env.DB.prepare("SELECT source, status, override, livemode FROM billing_accounts WHERE client_id = ?").bind(clientId).first();
@@ -36934,7 +36953,7 @@ async function billingConvertConsulting(env, clientId, lm, paidMs, planKey) {
     var off = await env.DB.prepare("SELECT off_at FROM client_access_off WHERE client_id = ? AND source = 'staff'").bind(clientId).first();
     if (!off || !(paidMs >= Date.parse(off.off_at))) { return false; }
     var settings = await billingSettings(env);
-    if (!lm && billingSandboxClients(settings).indexOf(clientId) === -1) { return false; }
+    if (!lm && !billingSandboxAllowed(env, settings, clientId)) { return false; }
     var c = await env.DB.prepare("SELECT plan, status, COALESCE(archived, 0) AS archived FROM clients WHERE id = ?").bind(clientId).first();
     if (!c || c.plan === "business_system" || Number(c.archived) === 1) { return false; }
     var move = await billingMoveSettings(env, settings, lm);
@@ -37127,8 +37146,8 @@ async function billingMoveFinish(env, clientId, body) {
     var rec = await env.DB.prepare("SELECT state, livemode, checkout_session_id FROM consulting_moves WHERE client_id = ?").bind(clientId).first();
     if (!sid || !rec || rec.checkout_session_id !== sid) { return signupRefuse("session_unknown"); }
     if (await clientHasMoved(env, clientId)) { return jsonOk({ moved: true }); }
-    var r = await billingReadiness(env);
-    var open = r.mode === "live" ? r.open : r.ready && billingSandboxClients(r.settings).indexOf(clientId) !== -1;
+    var r = await billingReadiness(env, null, clientId);
+    var open = billingOpenFor(env, r, clientId);
     if (!open || Number(rec.livemode) !== r.livemode) { return signupRefuse("not_open", 409); }
     try {
         var f = await billingFulfill(env, sid);
@@ -37172,7 +37191,7 @@ async function billingAppState(env, clientId) {
     if (a.override === "comp") { return none("comp"); }
     // An Apple TEST account (a Sandbox purchase) in live mode: once it is not active, the live card and Apple
     // purchase are offered. It is never "fix it with Apple".
-    if (a.source === "apple" && Number(a.livemode) === 0 && status !== "active" && status !== "trialing" && billingMode(await billingSettings(env)) === "live") {
+    if (a.source === "apple" && Number(a.livemode) === 0 && status !== "active" && status !== "trialing" && billingModeFor(env, await billingSettings(env), clientId) === "live") {
         return { kind: "subscribe", why: null, test: true, billed_by: null, acct: a, stripe: r.stripe, client: client };
     }
     var kind = "none";
@@ -37182,9 +37201,9 @@ async function billingAppState(env, clientId) {
 }
 
 // The plan row and mode an offer is made with.
-async function billingAppPlan(env, st) {
+async function billingAppPlan(env, st, clientId) {
     var settings = await billingSettings(env);
-    var mode = billingMode(settings);
+    var mode = billingModeFor(env, settings, clientId);
     var lm = billingLivemode(mode);
     var plans = mode ? await billingActivePlans(env, lm) : [];
     var plan = plans.filter(function(p) { return st.acct && p.plan_key === st.acct.plan_key; })[0] || null;
@@ -37210,7 +37229,7 @@ async function billingAppApple(env, clientId, plan) {
 async function billingAppScreen(env, clientId) {
     var st = await billingAppState(env, clientId);
     if (st.kind === "none") { return { kind: "none", why: st.why }; }
-    var p = await billingAppPlan(env, st);
+    var p = await billingAppPlan(env, st, clientId);
     var style = p.settings.apple_screen_style === "two_equal_buttons" ? "two_equal_buttons" : "web_first_with_link";
     var out = {
         kind: st.kind, billed_by: st.billed_by, style: style, interval: p.plan ? p.plan.interval : "month",
@@ -37332,7 +37351,7 @@ async function billingWebOffer(env, t, planKey) {
         var picked = c.plans.length === 1 ? c.plans[0] : c.plans.filter(function(x) { return x.plan_key === planKey; })[0];
         return { kind: "subscribe", stripe: st.stripe, plan: picked || c.plans[0], picked: !!picked, choices: c.plans, consultingOff: true, settings: c.settings, lm: c.lm, business_name: st.client.name };
     }
-    var p = await billingAppPlan(env, st);
+    var p = await billingAppPlan(env, st, t.client_id);
     if (!p.plan) { return { refuse: "plan_unavailable" }; }
     return { kind: st.kind, stripe: st.stripe, plan: p.plan, settings: p.settings, lm: p.lm, business_name: st.client.name };
 }
@@ -37701,6 +37720,8 @@ async function billingSync(env, subscriptionId, livemode) {
     var found = await billingFindClientForSub(env, sub, lm);
     if (!found) { return { skipped: "no_client" }; }
     var clientId = found.client_id;
+    // Live billing: a sandbox subscription is only ever a listed test business's.
+    if (!lm && billingMode(await billingSettings(env)) === "live" && !billingTestClient(env, clientId)) { return { skipped: "not_a_test_business" }; }
     var client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(clientId).first();
     if (!client) { return { skipped: "no_client_row", missing_client_id: clientId }; }
     var item = sub.items && sub.items.data && sub.items.data[0];
@@ -38907,6 +38928,7 @@ async function billingOpenSessionRule(env, row, lm) {
 // sign up only. Returns { url } or { code } (a code word to refuse with).
 // movePage: set only for the consulting move page. The payment page then names the business itself, and comes back there.
 async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, lang, affiliateRef, movePage) {
+    if (!lm && billingMode(settings) === "live" && !billingTestClient(env, row.client_id)) { return { code: "not_open", status: 409 }; }
     // One live source: web checkout is refused for a business whose Apple subscription is active.
     if (await appleActiveFor(env, row.client_id)) { return { code: "apple_active", status: 409 }; }
     var rule = await billingOpenSessionRule(env, row, lm);
@@ -39347,13 +39369,13 @@ async function handlePostBillingPaymentLink(request, env) {
     var clientId = body && typeof body.client_id === "string" && body.client_id.length <= 100 && body.client_id ? body.client_id : null;
     var planKey = body && typeof body.plan_key === "string" && /^[a-z0-9_]{1,60}$/.test(body.plan_key) ? body.plan_key : null;
     if (!clientId || !planKey) { return signupRefuse("invalid"); }
-    var r = await billingReadiness(env);
+    var r = await billingReadiness(env, null, clientId);
     if (!r.ready) { return signupRefuse("not_open"); }
     var plan = r.plans.filter(function(p) { return p.plan_key === planKey; })[0];
     if (!plan) { return signupRefuse("plan_unknown"); }
     var client = await env.DB.prepare("SELECT id, name, plan, language FROM clients WHERE id = ?").bind(clientId).first();
     if (!client || client.plan !== "business_system") { return signupRefuse("invalid"); }
-    if (r.mode === "sandbox" && billingSandboxClients(r.settings).indexOf(clientId) === -1) { return signupRefuse("not_listed", 403); }
+    if (r.mode === "sandbox" && !billingSandboxAllowed(env, r.settings, clientId)) { return signupRefuse("not_listed", 403); }
     var owner = await env.DB.prepare("SELECT id, phone_e164, display_name FROM login_people WHERE client_id = ? AND role = 'client' ORDER BY created_at LIMIT 1").bind(clientId).first();
     if (!owner) { return signupRefuse("no_owner"); }
     var st = await env.DB.prepare("SELECT status FROM billing_stripe WHERE client_id = ?").bind(clientId).first();
@@ -39612,7 +39634,7 @@ async function handleGetBillingClientPanel(request, env, clientId) {
     var access = await clientAccessState(env, clientId);
     var out = { has_billing: !!r, client_plan: client.plan, access_off: access.off, access_source: access.source, plans: [] };
     try {
-        var mode = billingMode(await billingSettings(env));
+        var mode = billingModeFor(env, await billingSettings(env), clientId);
         if (mode) {
             out.plans = (await billingActivePlans(env, billingLivemode(mode))).map(function(p) { return { plan_key: p.plan_key, trade: p.trade, size: p.size, interval: p.interval }; });
         }
@@ -39898,7 +39920,7 @@ async function handlePostBillingRestart(request, env) {
     var r = await billingRead(env, clientId);
     if (!r || !(state.off && state.source === "ended") || r.acct.source !== "stripe" || !r.acct.plan_key) { return signupRefuse("not_ended", 409); }
     var settings = await billingSettings(env);
-    var mode = billingMode(settings);
+    var mode = billingModeFor(env, settings, clientId);
     var lm = billingLivemode(mode);
     if (!mode || Number(r.acct.livemode) !== lm) { return signupRefuse("not_open", 409); }
     var plan = (await billingActivePlans(env, lm)).filter(function(p) { return p.plan_key === r.acct.plan_key; })[0];
@@ -68603,7 +68625,7 @@ async function handlePostClientPlan(id, request, env) {
         var asMove = false;
         if (plan === "business_system" && client.status !== "lead" && client.status !== "lead_dormant" && await movesProbe(env)) {
             var settings = await billingSettings(env);
-            asMove = !!(await billingMoveSettings(env, settings, billingLivemode(billingMode(settings))));
+            asMove = !!(await billingMoveSettings(env, settings, billingLivemode(billingModeFor(env, settings, id))));
         }
         if (asMove) {
             var rec = await env.DB.prepare("SELECT state, livemode, checkout_session_id FROM consulting_moves WHERE client_id = ?").bind(id).first();

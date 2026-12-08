@@ -134,7 +134,7 @@ try {
     pCall: async () => reply
   };
   vm.createContext(partnerCtx);
-  vm.runInContext(slice(partner, "function pNotReady", "\n") + "\n" + slice(partner, "function pLoadInstagram", "function pLoadPromos"), partnerCtx);
+  vm.runInContext(slice(partner, "function pNotReady", "\n") + "\n" + slice(partner, "function pNoConnection", "\n") + "\n" + slice(partner, "function pLoadInstagram", "function pLoadPromos"), partnerCtx);
   for (const [label, r, want] of [
     ["partner: zero posts", { ok: true, data: { ready: true, posts: [] } }, "No posts yet."],
     ["partner: ready false", { ok: true, data: { ready: false, posts: [] } }, "Not available yet."],

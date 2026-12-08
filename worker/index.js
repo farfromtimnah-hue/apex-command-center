@@ -37241,6 +37241,23 @@ async function publicWriteRateLimit(env, request, bucket, key, perIp, perKey) {
     return null;
 }
 
+// Security pass 2026-12-08: a hard cap per DAY for a public write, counted in the same table
+// and the same way as publicWriteRateLimit above (one indexed read, one small insert). Used
+// by the general online booking link, where the 10 minute window alone let a script make
+// thousands of bookings a day, each able to text a phone number the script chose.
+// It answers the same "too many attempts" message. null = may continue.
+async function publicDailyCap(env, bucket, key, max) {
+    var slug = "pd:" + bucket + ":" + String(key || "").slice(0, 60);
+    var hits = await env.DB.prepare("SELECT COUNT(*) AS c FROM gm_referral_hits WHERE slug = ? AND created_at > datetime('now', '-24 hours')").bind(slug).first();
+    if (hits && hits.c >= max) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+    await env.DB.prepare("INSERT INTO gm_referral_hits (id, slug, ip) VALUES (?, ?, NULL)").bind(crypto.randomUUID(), slug).run();
+    return null;
+}
+// The general booking link: at most this many booking tries a day for one business, and for
+// one phone number at one business. A lead's own link (a token sent to one customer) is not capped here.
+var BOOKING_SITE_DAILY_CAP = 40;
+var BOOKING_SITE_PHONE_DAILY_CAP = 4;
+
 var PUBLIC_READ_HITS = {};
 var PUBLIC_READ_HITS_SWEPT = 0;
 
@@ -69454,6 +69471,15 @@ async function handlePublicBooking(kind, key, action, request, env) {
         if (!ctx2) { return jsonErr("Not found", 404); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
+        if (action === "book" && kind === "site") {
+            var bkDigits = String((body && body.customer && body.customer.phone) || "").replace(/\D/g, "").slice(-10);
+            if (bkDigits.length === 10) {
+                var phoneCapped = await publicDailyCap(env, "bookphone", key + ":" + bkDigits, BOOKING_SITE_PHONE_DAILY_CAP);
+                if (phoneCapped) { return phoneCapped; }
+            }
+            var dayCapped = await publicDailyCap(env, "bookday", key, BOOKING_SITE_DAILY_CAP);
+            if (dayCapped) { return dayCapped; }
+        }
         if (action === "book") { return bkRes(await bkConfirm(env, ctx2, body)); }
         if (kind === "lead" && action === "change") { return bkRes(await bkChange(env, ctx2, body)); }
         if (kind === "lead" && action === "cancel") { return bkRes(await bkCancel(env, ctx2)); }

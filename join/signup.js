@@ -427,6 +427,12 @@
     if (!s) { show('su-closed'); return; }
     if (!planKind) { show('su-nopick'); return; }
     if (q.get('canceled') === '1' && tokGet()) { showAgree(); say('e-agree', L.canceled); return; }
+    /* The team size is asked before sign up. Unknown: the questions first. Bigger than the plan includes: the waitlist. */
+    if (!answers.team) { show('su-nopick'); return; }
+    if (parseInt(answers.team, 10) > (planKind === 'cleaning' ? 10 : 5)) {
+      window.location.replace('start.html?' + ['work', 'team', 'focus'].filter(function (k) { return answers[k]; }).map(function (k) { return k + '=' + answers[k]; }).join('&'));
+      return;
+    }
     show('su-details');
   });
 })();

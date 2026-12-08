@@ -10,8 +10,8 @@
 <meta name="description" content="Sign up for Apex.">
 <link rel="alternate" hreflang="en" href="https://apex.resonateai.online/join/signup.html"><link rel="alternate" hreflang="pt-BR" href="https://apex.resonateai.online/join/pt/signup.html"><link rel="alternate" hreflang="x-default" href="https://apex.resonateai.online/join/signup.html">
 <link rel="icon" href="img/mark.png">
-<script src="boot.js?v=1796678330"></script>
-<link rel="stylesheet" href="site.css?v=1796678330">
+<script src="boot.js?v=1796758920"></script>
+<link rel="stylesheet" href="site.css?v=1796758920">
 </head>
 <body class="page-signup">
 <a class="skip" href="#main">Skip to the page</a>
@@ -38,7 +38,7 @@
     </div>
 
     <form class="su-step" id="su-details" hidden novalidate>
-      <p class="su-plan"><span id="su-plan-text"></span></p>
+      <p class="su-plan"><span id="su-plan-text"></span> <a class="more" href="pricing.html">Change</a></p>
       <div class="fields">
         <p class="fld"><label for="f-name">Your name</label><input id="f-name" type="text" autocomplete="name"  maxlength="200"><span class="err" id="e-name" role="alert"></span></p>
         <p class="fld"><label for="f-phone">Your mobile phone number</label><span class="phone-row"><select id="f-country" aria-label="Country"><option value="1">US or Canada (+1)</option><option value="55">Brazil (+55)</option></select><input id="f-phone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="40"></span><span class="err" id="e-phone" role="alert"></span></p>
@@ -88,9 +88,9 @@
     <div class="su-step done" id="su-done" hidden>
       <p class="eyebrow">You are in</p>
       <h2 class="start-h su-h" tabindex="-1" data-focus>Your account is ready.</h2>
-      <p class="lead">Your payment went through. Sign in with a text code or a passkey.</p>
-      <p class="actions"><a class="btn" id="su-signin" href="https://apex.resonateai.online/">Sign in</a></p>
-      <p class="su-small" id="su-invite-wrap" hidden><a class="more" id="su-invite" href="#">First time? Set up your passkey</a></p>
+      <p class="lead">Your payment went through. One more step: set up your passkey so you can sign in.</p>
+      <div id="su-invite-wrap" hidden><p class="actions"><a class="btn" id="su-invite" href="#">Set up your passkey</a></p></div>
+      <p class="su-small"><a class="more" id="su-signin" href="https://apex.resonateai.online/">Already set it up? Sign in</a></p>
     </div>
 
     <form class="su-step" id="su-rec1" hidden novalidate>
@@ -111,15 +111,15 @@
     </form>
   </div>
 </section>
-<script src="signup.js?v=1796800000"></script>
+<script src="signup.js?v=1796758920"></script>
 
 </main>
 <footer><div class="wrap">
   <div class="brand"><img class="wordmark" src="img/apex-logo.png" alt="Apex" width="353" height="88"></div>
-  <p>An iPhone app for small service businesses.</p><p class="links"><a href="index.html">Home</a><a href="start.html">Find your Apex</a><a href="faq.html">Questions</a></p>
+  <p>An iPhone app for small service businesses.</p><p class="links"><a href="index.html">Home</a><a href="start.html">Find your Apex</a><a href="pricing.html">Prices</a><a href="faq.html">Questions</a></p>
   <p class="foot-lang">Language: <span class="langs foot" role="group" aria-label="Language"><a href="signup.html?lang=en" hreflang="en" lang="en" aria-label="English" aria-current="true"><span class="full">English</span><span class="short" aria-hidden="true">EN</span></a><a href="pt/signup.html?lang=pt" hreflang="pt-BR" lang="pt-BR" aria-label="Português"><span class="full">Português</span><span class="short" aria-hidden="true">PT</span></a></span></p>
   <p>The screens shown use a made up roofing business, Marlow Roofing, and made up customers.</p>
 </div></footer>
-<script src="site.js?v=1796678330"></script>
+<script src="site.js?v=1796758920"></script>
 </body>
 </html>

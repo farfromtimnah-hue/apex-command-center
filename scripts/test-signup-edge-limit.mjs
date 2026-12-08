@@ -19,7 +19,7 @@ ok((await F.signupEdgeLimited({}, rq("1.2.3.4"))) === false, "no binding: passes
 ok((await F.signupEdgeLimited(env(false), rq(""))) === false, "no address: passes");
 ok((await F.signupEdgeLimited({ SIGNUP_LIMITER: { limit: async () => { throw new Error("down"); } } }, rq("1.2.3.4"))) === false, "failing binding: passes");
 ok(workerSrc.split("signupEdgeLimited(").length === 3, "called in one place only");
-ok(/async function signupRoute\([^)]*\) \{\n    if \(await signupEdgeLimited\(env, request\)\) \{ return signupTooMany\(\); \}/.test(workerSrc), "signupRoute checks it first");
+ok(/async function signupRoute\([^)]*\) \{\n(    \/\/[^\n]*\n)?    if \(path !== "\/api\/signup\/finish" && await signupEdgeLimited\(env, request\)\) \{ return signupTooMany\(\); \}/.test(workerSrc), "signupRoute checks it first, except the after-payment check");
 const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 ok(/name\s*=\s*"SIGNUP_LIMITER"[\s\S]{0,120}limit\s*=\s*20\s*\n\s*period\s*=\s*60/.test(toml), "wrangler.toml declares 20 per 60 seconds");
 process.exit(fail ? 1 : 0);

@@ -180,6 +180,20 @@
     .btn:focus-visible, .ap-btn:focus-visible, .link-btn:focus-visible, .lang-btn:focus-visible, .btn-header:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
     [hidden] { display: none !important; }
 
+    /* Developer preview banner (the portal's) */
+    #previewBanner {
+      background: #8a6d1d; color: #fff;
+      padding: 8px 16px; font-size: 13px; font-weight: 600;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap;
+      position: sticky; top: 0; z-index: 49;
+    }
+    #previewBanner button {
+      background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.5);
+      color: #fff; border-radius: 14px; padding: 4px 12px;
+      font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+
     @media (max-width: 600px) {
       #appHeader { padding: 0 16px; }
       .hero-section { padding: 20px 16px; }
@@ -204,6 +218,24 @@
       <button class="btn-header" type="button" id="outBtn" onclick="pSignOut()" hidden><span class="show-pt">Sair</span><span class="show-en">Sign out</span></button>
     </div>
   </header>
+
+  <!-- Developer preview-as banner, as on portal.html. Read only is enforced by
+       the Worker; this just makes the mode unmistakable. -->
+  <div id="previewBanner" hidden>
+    <span>
+      <span><span class="show-pt">Pr&eacute;via: </span><span class="show-en">Preview: </span></span>
+      <strong id="previewAffiliateLabel"></strong>
+      <span><span class="show-pt"> · somente leitura</span><span class="show-en"> · read-only</span></span>
+    </span>
+    <span style="display:flex;gap:8px;">
+      <button type="button" onclick="previewSwitchAffiliate()">
+        <span class="show-pt">Trocar afiliado</span><span class="show-en">Switch affiliate</span>
+      </button>
+      <button type="button" onclick="previewExit()">
+        <span class="show-pt">Sair do preview</span><span class="show-en">Exit preview</span>
+      </button>
+    </span>
+  </div>
 
   <main>
     <div class="auth-stage" id="authStage">
@@ -345,13 +377,53 @@
     var pCooldownLeft = 0;
     var pCooldownTimer = null;
 
+    // Developer preview of one affiliate (?previewAs=<partner id>). It uses the
+    // developer's own staff sign in and never reads, writes or removes the
+    // affiliate session or language saved by this page.
+    var PREVIEW_AS = (function () {
+      var m = /[?&]previewAs=([^&#]+)/.exec(window.location.search || "");
+      return m ? decodeURIComponent(m[1]) : null;
+    })();
+    function previewSwitchAffiliate() { if (window.apexNavSetView) { window.apexNavSetView("affiliate"); } }
+    function previewExit() { window.location.href = "dashboard.html"; }
+    function pPreviewStart() {
+      var sources = ["https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js",
+        "https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js", "nav.js?v=1796698009"];
+      function load(i) {
+        if (i < sources.length) {
+          var s = document.createElement("script");
+          s.src = sources[i];
+          s.onload = function () { load(i + 1); };
+          s.onerror = function () { pShow("viewNotReady"); };
+          document.head.appendChild(s);
+          return;
+        }
+        firebase.initializeApp({
+          apiKey: "AIzaSyB_OFg5ouKAu61vObNsHJaGQO0TikaIhy8",
+          authDomain: "apex-command-center-4b038.firebaseapp.com",
+          projectId: "apex-command-center-4b038",
+          appId: "1:894743550437:web:45041f841f7e8196db770c"
+        });
+        var started = false;
+        function go() { if (!started) { started = true; pLoadHome(); } }
+        firebase.auth().onAuthStateChanged(function (user) {
+          if (user) { go(); return; }
+          // Firebase can report no user for a moment. Nobody signed in: drop the parameter.
+          setTimeout(function () {
+            if (firebase.auth().currentUser) { go(); } else { window.location.href = "partner.html"; }
+          }, 1000);
+        });
+      }
+      load(0);
+    }
+
     function pIsEn() { return document.body.classList.contains("lang-en"); }
     function t(pt, en) { return pIsEn() ? en : pt; }
     function pSetLang(lang) {
       document.body.classList.remove("lang-pt", "lang-en");
       document.body.classList.add(lang === "en" ? "lang-en" : "lang-pt");
       document.documentElement.lang = lang === "en" ? "en" : "pt";
-      try { localStorage.setItem("apex_partner_lang", lang); } catch (e) { /* storage blocked */ }
+      try { if (!PREVIEW_AS) { localStorage.setItem("apex_partner_lang", lang); } } catch (e) { /* storage blocked */ }
       pRenderResend();
       if (pMe) { pRenderHome(); pRenderProof(); }
     }
@@ -377,7 +449,7 @@
       ["viewLoading", "viewInvalid", "viewNotReady", "viewUnsupported", "viewUnder18", "viewSignin", "viewInvite", "viewHome"].forEach(function (v) {
         var n = document.getElementById(v); if (n) { n.hidden = (v !== id); }
       });
-      document.getElementById("outBtn").hidden = (id !== "viewHome");
+      document.getElementById("outBtn").hidden = (id !== "viewHome") || !!PREVIEW_AS;
       // Sign in steps sit on the photo like the Apex sign in page; the home is an app page.
       document.getElementById("authStage").hidden = (id === "viewHome");
       document.body.classList.toggle("is-home", id === "viewHome");
@@ -399,7 +471,15 @@
     function pCall(method, path, body, auth) {
       var headers = { "Content-Type": "application/json" };
       if (auth && pToken) { headers.Authorization = "Bearer " + pToken; }
-      return fetch(WORKER_URL + "/api/affiliate-portal/" + path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body) })
+      var url = WORKER_URL + "/api/affiliate-portal/" + path;
+      var ready = Promise.resolve();
+      if (PREVIEW_AS) {
+        url += "?previewAs=" + encodeURIComponent(PREVIEW_AS);
+        ready = firebase.auth().currentUser.getIdToken().then(function (tok) { headers.Authorization = "Bearer " + tok; });
+      }
+      return ready.then(function () {
+        return fetch(url, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      })
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (d) { return { ok: res.ok, status: res.status, data: d || {} }; });
         });
@@ -521,6 +601,7 @@
     }
     function pSaveToken(tok) { pToken = tok; try { localStorage.setItem(TOKEN_KEY, tok); } catch (e) { /* session only */ } }
     function pSignOut() {
+      if (PREVIEW_AS) { return; }
       pCall("POST", "logout", {}, true).catch(function () {}).then(function () {
         pToken = ""; pMe = null;
         try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* nothing saved */ }
@@ -532,9 +613,15 @@
     function pLoadHome() {
       pShow("viewLoading");
       return pCall("GET", "me", undefined, true).then(function (r) {
+        // Refused preview (not the developer, or no such affiliate): leave, as the portal does.
+        if (PREVIEW_AS && !r.ok && r.status !== 409) { previewExit(); return; }
         if (r.status === 401) { pToken = ""; try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} pShow("viewSignin"); return; }
         if (!r.ok) { if (r.status === 409) { pShow("viewNotReady"); } else { pShow("viewSignin"); pErr("signinStatus", r); } return; }
         pMe = r.data;
+        if (PREVIEW_AS) {
+          document.getElementById("previewAffiliateLabel").textContent = pMe.name;
+          document.getElementById("previewBanner").hidden = false;
+        }
         pRenderHome();
         pShow("viewHome");
         pLoadInstagram();
@@ -587,6 +674,7 @@
     function pWallet() {
       var wb = document.getElementById("walletBtn");
       if (wb.disabled) { return; }
+      if (PREVIEW_AS) { pStatus("linkStatus", "Modo preview é somente leitura", "Preview mode is read-only", true); return; }
       wb.disabled = true;
       pCall("POST", "wallet-link", {}, true).then(function (r) {
         wb.disabled = false;
@@ -740,6 +828,7 @@
       var lang = "pt";
       try { lang = localStorage.getItem("apex_partner_lang") === "en" ? "en" : "pt"; } catch (e) { lang = "pt"; }
       pSetLang(lang);
+      if (PREVIEW_AS) { pPreviewStart(); return; }
       var m = /[?&]t=([^&#]+)/.exec(window.location.search || "");
       pInviteToken = m ? decodeURIComponent(m[1]) : "";
       try { pToken = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { pToken = ""; }

@@ -370,6 +370,46 @@ if (!ssl) {
   check("wallet: crc32 of 'hello' is 3610a686", w.W.walletCrc32(new TextEncoder().encode("hello")).toString(16) === "3610a686");
 }
 
+// ---- developer preview (the DEV switcher's Affiliate view): read only ----
+{
+  const w = await world();
+  const a = await w.onboard("ap1", PHONE_A, "reg-p");
+  const real = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token));
+  const snap = () => JSON.stringify(["affiliate_people", "affiliate_invites", "affiliate_sessions", "affiliate_passkeys"].map((t) => w.d.q("SELECT * FROM " + t)));
+  const before = snap(), stytch = w.calls.stytch.length;
+  const url = (sub, id) => "/api/affiliate-portal/" + sub + "?previewAs=" + (id === undefined ? "ap1" : id);
+  const me = await w.req("GET", url("me"), undefined, { who: "dev" });
+  check("preview: the developer sees exactly what the real affiliate session sees", me.status === 200 && me.text === real.text, me.status + " " + me.text.slice(0, 200));
+  check("preview: same redaction, nobody else's people", !/Bruno|Consultoria|8135559999|secret@example/.test(me.text) && /Limpeza Carla Um/.test(me.text));
+  for (const sub of ["promos", "proof", "instagram"]) {
+    check("preview: the developer can read " + sub, (await w.req("GET", url(sub), undefined, { who: "dev" })).status === 200);
+  }
+  const never = await w.req("GET", url("me", "ap2"), undefined, { who: "dev" });
+  check("preview: an affiliate who was never invited can be previewed", never.status === 200 && /Negocio Do Bruno/.test(never.text) && !/Limpeza/.test(never.text), never.text);
+  check("preview: a consulting partner is not an affiliate (404)", (await w.req("GET", url("me", "ap3"), undefined, { who: "dev" })).status === 404);
+  for (const who of ["rafa", "alice", "support", "owner1"]) {
+    const r = await w.req("GET", url("me"), undefined, { who: who });
+    check("preview: " + who + " is refused (403)", r.status === 403 && !/Limpeza/.test(r.text), r.status + " " + r.text.slice(0, 120));
+  }
+  check("preview: nobody signed in is refused", (await w.req("GET", url("me"))).status === 403);
+  const aff = await w.req("GET", url("me", "ap2"), undefined, w.as(a.token));
+  check("preview: an affiliate token cannot preview another affiliate", aff.status === 403 && !/Bruno/.test(aff.text), aff.text);
+  for (const sub of ["logout", "wallet-link", "send-code", "verify-code", "register", "signin-start", "signin-finish", "me"]) {
+    const r = await w.req("POST", url(sub), {}, { who: "dev" });
+    check("preview: POST " + sub + " is refused as read only", r.status === 403 && /read-only/.test(r.text), r.status + " " + r.text.slice(0, 120));
+  }
+  check("preview: a PUT is refused too", (await w.req("PUT", url("me"), {}, { who: "dev" })).status === 403);
+  check("preview: an empty previewAs does not fall through to a write", (await w.req("POST", url("logout", ""), {}, w.as(a.token))).status === 403);
+  check("preview: no login, invite, session, passkey or text was made or changed", snap() === before && w.calls.stytch.length === stytch);
+  check("preview: the affiliate's own session still works", (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(a.token))).status === 200);
+
+  const nav = readFileSync(new URL("nav.js", root), "utf8");
+  check("preview: the DEV switcher lists Affiliate after Seller", /v: "seller", label: "Seller" \},\s*\{ v: "affiliate", label: "Affiliate" \}/.test(nav));
+  check("preview: picking one opens the partner area as a preview", nav.indexOf('"partner.html?previewAs="') !== -1);
+  const page = readFileSync(new URL("partner.html", root), "utf8");
+  check("preview: the page has the banner, read only, switch and way back", /id="previewBanner" hidden/.test(page) && /somente leitura/.test(page) && /read-only/.test(page) && /Switch affiliate/.test(page) && /Exit preview/.test(page));
+}
+
 // ---- the partner page ----
 {
   const copies = ["partner.html", "www/partner.html", "ios/App/App/public/partner.html"];

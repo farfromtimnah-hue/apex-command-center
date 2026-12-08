@@ -40859,12 +40859,36 @@ async function walletBuildPkpass(files, certPem, keyPem, wwdrPem, when) {
 }
 
 // ---------------------------------------------------------------------------
+// Developer preview of one affiliate's partner area (?previewAs=<partner id>).
+// Read only: the developer's own staff session authenticates, the four reads go
+// through the same handlers a real affiliate session gets, and everything else
+// is refused. No affiliate login, invite, code or session is made or touched.
+// ---------------------------------------------------------------------------
+async function affiliatePreviewRoute(request, env, sub, method) {
+    var user = null;
+    try { user = await authenticate(request, env); } catch (e) { user = null; }
+    if (!isDeveloperRole(user)) { return jsonErr("Forbidden", 403); }
+    if (method !== "GET" || ["me", "promos", "proof", "instagram"].indexOf(sub) === -1) { return jsonErr(PREVIEW_READONLY_MSG, 403); }
+    var row = await env.DB.prepare(
+        "SELECT ap.id AS partner_id, ap.name AS partner_name, ap.referral_slug, p.id AS person_id, p.display_name " +
+        "FROM apex_partners ap LEFT JOIN affiliate_people p ON p.partner_id = ap.id " +
+        "WHERE ap.id = ? AND ap.plan = 'business_system' ORDER BY p.status = 'active' DESC LIMIT 1"
+    ).bind(new URL(request.url).searchParams.get("previewAs")).first();
+    if (!row || !row.referral_slug) { return affiliateNotFound(); }
+    if (sub === "me") { return handleGetAffMe(request, env, row); }
+    if (sub === "promos") { return handleGetAffPromos(request, env); }
+    if (sub === "proof") { return handleGetAffProof(request, env); }
+    return handleGetAffInstagram(request, env);
+}
+
+// ---------------------------------------------------------------------------
 // The router for /api/affiliate-portal/*. Ahead of every other gate.
 // ---------------------------------------------------------------------------
 async function affiliatePortalRoute(request, env, path, method) {
     if (!passkeyEnabled(env)) { return jsonErr("Not found", 404); }
     var sub = path.slice("/api/affiliate-portal/".length);
     try {
+        if (new URL(request.url).searchParams.has("previewAs")) { return await affiliatePreviewRoute(request, env, sub, method); }
         if (sub === "invite-info" && method === "GET") { return await handleGetAffInviteInfo(request, env); }
         if (sub === "send-code" && method === "POST") { return await handlePostAffSendCode(request, env); }
         if (sub === "verify-code" && method === "POST") { return await handlePostAffVerifyCode(request, env); }

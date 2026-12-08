@@ -119,7 +119,10 @@ var CLAUDE_DAILY_MISS_PER_LOGIN = 10;    // help_gaps rows (unanswered Ask quest
 var CLAUDE_BUDGET_FAIL_CLOSED = { ask: true, suggest: true };
 var CLAUDE_BUDGET_LIMITS = {
     ask: CLAUDE_DAILY_ASK_PER_LOGIN, suggest: CLAUDE_DAILY_SUGGEST_PER_LOGIN,
-    other: CLAUDE_DAILY_OTHER_PER_LOGIN, miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL
+    other: CLAUDE_DAILY_OTHER_PER_LOGIN, miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL,
+    // Public contact cards, per HOUR (the object's name carries the hour). Not
+    // Claude calls. High on purpose: a whole room scans one QR on one network.
+    card_token: 3000, card_ip: 2000, pass_token: 300, pass_ip: 200
 };
 
 // check(kind) adds one to the counter of this kind and says whether it was
@@ -829,7 +832,7 @@ var SELLER_COST_KEYS = ["custo_total", "lucro", "margem_pct", "alvo_ok", "materi
     "material_cost_cents", "labor_cost_cents", "other_cost_cents", "material_cents", "labor_cents", "other_cents",
     "margin", "margin_cents", "margin_pct", "below_min_margin", "min_margin_pct",
     "target_margin", "target_margin_set_by", "target_margin_set_at"];
-var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents"];
+var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents", "extra_missing", "extra_priced"];
 
 async function sellerCostsSetting(env, clientId, onFailedRead) {
     try {
@@ -2861,6 +2864,10 @@ async function handlePostMeDelete(request, env) {
 // username or person id. The users table is never touched. Records they made stay.
 async function deletionRemovePerson(env, clientId, username, person, role) {
     var addr = "login:" + username;
+    if (role === "seller") {
+        var seat = await env.DB.prepare("SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?").bind(username, clientId).first();
+        await gmSellerCardRevoke(env, clientId, (seat && seat.seller_name) || (person && person.display_name));
+    }
     var stmts = [
         env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND username = ?").bind(clientId, username),
         env.DB.prepare("DELETE FROM push_subscriptions WHERE user_email = ? AND EXISTS (SELECT 1 FROM client_logins WHERE username = ? AND client_id = ?)").bind(addr, username, clientId),
@@ -2913,6 +2920,13 @@ async function deletionStytchRemove(env, clientId, stytchId, phone) {
         return env.DB.prepare("UPDATE deletion_pending_calls SET done_at = ?, last_error = ? WHERE kind = 'stytch_user' AND ref = ? AND done_at IS NULL")
             .bind(new Date().toISOString(), result, stytchId).run();
     };
+    // An affiliate signs in with the same Stytch user: removing a business never removes that.
+    if (!shared) {
+        try {
+            shared = await env.DB.prepare("SELECT 1 AS x FROM affiliate_people WHERE stytch_user_id = ? OR (? IS NOT NULL AND phone_e164 = ?) LIMIT 1")
+                .bind(stytchId, phone || null, phone || null).first();
+        } catch (eAff) { if (!affiliateMissingTable(eAff)) { throw eAff; } }
+    }
     if (shared) { await settle("shared: kept"); return true; }
     var r = await stytchCall(env, "/v1/users/" + encodeURIComponent(stytchId), null, "DELETE");
     if (r.ok || r.status === 404) { await settle(r.ok ? "deleted" : "already gone"); return true; }
@@ -19093,6 +19107,8 @@ function clientRequestAllowed(path, method, clientId) {
                 // Part I: salesperson profiles and a salesperson's photo.
                 if (gmRest === "seller-profiles") { return true; }
                 if (/^seller-profiles\/[^\/]+\/photo$/.test(gmRest)) { return true; }
+                // A salesperson's own digital business card (the handler refuses another seller's).
+                if (/^seller-profiles\/[^\/]+\/card$/.test(gmRest)) { return true; }
                 // Estimates (phase 2): list, detail, and the send-message templates.
                 if (gmRest === "estimates" || gmRest === "doc-messages") { return true; }
                 // "Meu próprio contrato": the OWNER's own upload list. The handler
@@ -19197,6 +19213,8 @@ function clientRequestAllowed(path, method, clientId) {
                 // Online booking: send a lead the booking link, mark it sent.
                 if (/^leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(gmRest)) { return true; }
                 if (/^seller-profiles\/[^\/]+\/photo$/.test(gmRest)) { return true; }
+                // A salesperson's own digital business card (the handler refuses another seller's).
+                if (/^seller-profiles\/[^\/]+\/card$/.test(gmRest)) { return true; }
                 if (/^leads\/[A-Za-z0-9-]+\/files$/.test(gmRest)) { return true; }
                 if (/^(leads|jobs)\/[A-Za-z0-9-]+\/notes$/.test(gmRest)) { return true; }
                 if (gmRest === "events") { return true; }
@@ -19204,6 +19222,7 @@ function clientRequestAllowed(path, method, clientId) {
                 if (gmRest === "doc-hero") { return true; }
                 // Estimates (phase 2): create, send, mark accepted, void,
                 // revise; dismiss a commission review on their own lead.
+                if (gmRest === "estimates/preview") { return true; }
                 if (gmRest === "estimates") { return true; }
                 if (/^estimates\/[A-Za-z0-9-]+\/(send|send-link|mark-accepted|void|revise|sign-request|sign-approve)$/.test(gmRest)) { return true; }
                 // Customer link control: switch a document's public link off
@@ -19382,6 +19401,8 @@ function sellerRequestAllowed(path, method, clientId) {
         // returns only their own).
         if (rest === "gm/seller-profiles") { return true; }
         if (/^gm\/seller-profiles\/[^\/]+\/photo$/.test(rest)) { return true; }
+        // A salesperson's own digital business card (the handler refuses another seller's).
+        if (/^gm\/seller-profiles\/[^\/]+\/card$/.test(rest)) { return true; }
         if (/^gm\/contracts\/[A-Za-z0-9-]+(\/preview)?$/.test(rest)) { return true; }
         if (/^gm\/change-orders\/[A-Za-z0-9-]+$/.test(rest)) { return true; }
         if (/^gm\/jobs\/[A-Za-z0-9-]+\/(contract-status|accepted-estimates)$/.test(rest)) { return true; }
@@ -19459,6 +19480,8 @@ function sellerRequestAllowed(path, method, clientId) {
         if (/^gm\/leads\/[A-Za-z0-9-]+\/files$/.test(rest)) { return true; }
         // Estimates on their own leads: create, send, mark accepted, revise.
         // Void stays owner-only (absent here AND refused in the handler).
+        // Line totals for a draft being typed (reads only).
+        if (rest === "gm/estimates/preview") { return true; }
         if (rest === "gm/estimates") { return true; }
         if (/^gm\/estimates\/[A-Za-z0-9-]+\/(send|send-link|mark-accepted|revise|sign-request|sign-approve)$/.test(rest)) { return true; }
         // Part I: a seller sends a contact card for a lead they may see (the
@@ -19471,6 +19494,8 @@ function sellerRequestAllowed(path, method, clientId) {
         // (bkPortalLead re-checks in the handler). Settings stay owner-only.
         if (/^gm\/leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(rest)) { return true; }
         if (/^gm\/seller-profiles\/[^\/]+\/photo$/.test(rest)) { return true; }
+        // A salesperson's own digital business card (the handler refuses another seller's).
+        if (/^gm\/seller-profiles\/[^\/]+\/card$/.test(rest)) { return true; }
         // Invoices on their own projects: create from the accepted estimate,
         // send, report a payment (pending until the owner verifies), receipt
         // message. Verify / reject / reverse / void / credits / late fee are
@@ -20469,7 +20494,7 @@ function passkeyCredentialString(c) {
 // given, and when CF-IPCountry is present, Change I records the session's
 // minting country in login_session_meta. A missing header skips the write
 // entirely -- no row means no anomaly check for that token later.
-async function passkeyMintSession(env, username, personId, request) {
+async function passkeyMintSession(env, username, personId, request, regId) {
     var row = await env.DB.prepare(
         "SELECT l.username, l.client_id, l.must_change_password, l.role, c.name AS client_name " +
         "FROM client_logins l LEFT JOIN clients c ON c.id = l.client_id WHERE l.username = ?"
@@ -20486,6 +20511,7 @@ async function passkeyMintSession(env, username, personId, request) {
     await env.DB.prepare(
         "INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at) VALUES (?, ?, ?, ?)"
     ).bind(tokenHash, row.client_id, row.username, expires).run();
+    await twoViewsRememberKey(env, token, regId);
     await env.DB.prepare("UPDATE client_logins SET last_login_at = datetime('now') WHERE username = ?")
         .bind(row.username).run();
     try {
@@ -20563,16 +20589,20 @@ async function handlePostPasskeyLoginFinish(request, env) {
         if (!cred) { return passkeyFail("signin"); }
         var r = await stytchCall(env, "/v1/webauthn/authenticate", { public_key_credential: cred });
         if (!r.ok || !r.data.user_id || !r.data.webauthn_registration_id) { return passkeyFail("signin"); }
-        var row = await env.DB.prepare(
+        var rows = (await env.DB.prepare(
             "SELECT p.id AS person_id, p.username, p.stytch_user_id, p.status " +
             "FROM login_passkeys k JOIN login_people p ON p.id = k.person_id " +
-            "WHERE k.webauthn_registration_id = ? AND k.revoked_at IS NULL"
-        ).bind(String(r.data.webauthn_registration_id)).first();
-        if (!row || row.status !== "active" || !row.username ||
-            !passkeyConstantEq(row.stytch_user_id, String(r.data.user_id))) {
-            return passkeyFail("signin");
+            "WHERE k.webauthn_registration_id = ? AND k.revoked_at IS NULL ORDER BY k.created_at, k.rowid"
+        ).bind(String(r.data.webauthn_registration_id)).all()).results || [];
+        rows = rows.filter(function(x) {
+            return x.status === "active" && x.username && passkeyConstantEq(x.stytch_user_id, String(r.data.user_id));
+        });
+        var row = null, session = null;
+        for (var n = 0; n < rows.length; n++) {
+            var made = await passkeyMintSession(env, rows[n].username, rows[n].person_id, request, r.data.webauthn_registration_id);
+            if (made && (!session || !made.accessOff)) { row = rows[n]; session = made; }
+            if (made && !made.accessOff) { break; }
         }
-        var session = await passkeyMintSession(env, row.username, row.person_id, request);
         if (!session) { return passkeyFail("signin"); }
         if (session.accessOff) {
             var off = session.accessOff;
@@ -20701,7 +20731,8 @@ async function handleGetPasskeyInviteInfo(request, env) {
             // Change E: the page picks SMS/WhatsApp wording from this.
             channel: passkeyChannelFor(row.phone_e164),
             // Change A: the page greets differently for a device-only invite.
-            purpose: PASSKEY_INVITE_PURPOSES.indexOf(row.purpose) !== -1 ? row.purpose : "first"
+            purpose: PASSKEY_INVITE_PURPOSES.indexOf(row.purpose) !== -1 ? row.purpose : "first",
+            use_passkey: await twoViewsBusinessUsesPasskey(env, row)
         });
     } catch (e) {
         return jsonErr("Not found", 404);
@@ -20734,8 +20765,10 @@ async function passkeyMaybeAlert(env, count, cap) {
 async function handlePostPasskeyInviteSendCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
+        if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
         var row = await passkeyLoadInvite(env, body && body.t);
         if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("later"); }
+        if (!(body && body.lost_passkey === true) && await twoViewsBusinessUsesPasskey(env, row)) { return twoViewsUsePasskeyMsg(); }
         if (!passkeyCountryAllowed(env, row.phone_e164)) { return passkeyFail("later"); }
         // Change E: a +55 number is a generic "try again later" at send time
         // while the WhatsApp channel is off (never a hint that the number or
@@ -20839,8 +20872,10 @@ async function handlePostPasskeyInviteSendCode(request, env) {
 async function handlePostPasskeyInviteVerifyCode(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
+        if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
         var row = await passkeyLoadInvite(env, body && body.t);
         if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("link"); }
+        if (!(body && body.lost_passkey === true) && await twoViewsBusinessUsesPasskey(env, row)) { return twoViewsUsePasskeyMsg(); }
         var code = String((body && body.code) || "").replace(/\s/g, "");
         if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
         var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
@@ -20916,6 +20951,7 @@ async function passkeyEnsureLogin(env, row) {
 async function handlePostPasskeyInviteRegister(request, env) {
     try {
         var body = await request.json().catch(function() { return {}; });
+        if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
         // Adults only and business use: the page must have shown the
         // confirmation and the person must have confirmed it. Strict boolean
         // true; anything else is refused before any passkey is created, and
@@ -20923,10 +20959,21 @@ async function handlePostPasskeyInviteRegister(request, env) {
         if (!body || body.adult_confirmed !== true) { return passkeyFail("adult"); }
         var row = await passkeyLoadInvite(env, body && body.t);
         if (!passkeyInviteUsable(row) || await passkeyInviteOffBlock(env, row)) { return passkeyFail("link"); }
-        if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) {
+        // An affiliate who is now invited to a business uses the passkey they
+        // already have: that proof takes the place of the code.
+        var existing = body.existing === true;
+        if (existing !== (body.lost_passkey !== true && await twoViewsBusinessUsesPasskey(env, row))) {
+            return existing ? twoViewsNoMatch() : twoViewsUsePasskeyMsg();
+        }
+        var proof = null;
+        if (existing) {
+            if (await passkeySigninRateLimited(env, request)) { return passkeyFail("busy"); }
+            proof = await twoViewsProve(env, "partner", row.phone_e164, body.credential);
+            if (!proof || (row.stytch_user_id && !passkeyConstantEq(row.stytch_user_id, proof.userId))) { return twoViewsNoMatch(); }
+        } else if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) {
             return passkeyFail("code");
         }
-        // The code was proven. An owner of a business that is off for billing is told so (the billing screen)
+        // The person was proven. An owner of a business that is off for billing is told so (the billing screen)
         // instead of the register failure; no passkey is made.
         var offNow = await clientAccessState(env, row.client_id);
         if (offNow.off) {
@@ -20941,17 +20988,15 @@ async function handlePostPasskeyInviteRegister(request, env) {
         if (purpose !== "replace" && (activeCount && activeCount.c) >= PASSKEY_MAX_DEVICES) {
             return passkeyDeviceLimitMsg();
         }
-        var r = await stytchCall(env, "/v1/webauthn/register", { user_id: row.stytch_user_id, public_key_credential: cred });
-        if (!r.ok || !r.data.webauthn_registration_id || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) {
+        var r = existing ? { ok: true, data: { webauthn_registration_id: proof.regId, user_id: proof.userId } }
+            : await stytchCall(env, "/v1/webauthn/register", { user_id: row.stytch_user_id, public_key_credential: cred });
+        if (!r.ok || !r.data.webauthn_registration_id || (!existing && !passkeyConstantEq(r.data.user_id, row.stytch_user_id))) {
             return passkeyFail("register");
         }
         var nowIso = passkeyNow().toISOString();
-        var username = await passkeyEnsureLogin(env, row);
-        // The daily log counts from the day the owner's login starts, as the
-        // old password login did.
-        if (row.role === "client") {
-            await env.DB.prepare("UPDATE client_logins SET tracking_start = date('now') WHERE username = ? AND client_id = ? AND password_hash = ? AND tracking_start IS NULL")
-                .bind(username, row.client_id, PASSKEY_ONLY_HASH).run();
+        // A retry of the same join starts clean for this person only.
+        if (existing) {
+            await env.DB.prepare("DELETE FROM login_passkeys WHERE person_id = ? AND webauthn_registration_id = ?").bind(row.person_id, proof.regId).run();
         }
         var keyId = crypto.randomUUID();
         var ua = String((request && request.headers && request.headers.get("User-Agent")) || "").slice(0, 200);
@@ -20959,11 +21004,22 @@ async function handlePostPasskeyInviteRegister(request, env) {
         await env.DB.prepare(
             "INSERT INTO login_passkeys (id, person_id, webauthn_registration_id, created_at, label, user_agent) VALUES (?, ?, ?, ?, ?, ?)"
         ).bind(keyId, row.person_id, String(r.data.webauthn_registration_id), nowIso, label, ua).run();
+        if (existing) {
+            await env.DB.prepare("UPDATE login_people SET stytch_user_id = ? WHERE id = ?").bind(proof.userId, row.person_id).run();
+        }
+        var username = await passkeyEnsureLogin(env, row);
+        // The daily log counts from the day the owner's login starts, as the
+        // old password login did.
+        if (row.role === "client") {
+            await env.DB.prepare("UPDATE client_logins SET tracking_start = date('now') WHERE username = ? AND client_id = ? AND password_hash = ? AND tracking_start IS NULL")
+                .bind(username, row.client_id, PASSKEY_ONLY_HASH).run();
+        }
         if (purpose === "replace") {
             await env.DB.prepare(
                 "UPDATE login_passkeys SET revoked_at = ? WHERE person_id = ? AND id != ? AND revoked_at IS NULL"
             ).bind(nowIso, row.person_id, keyId).run();
         }
+        if (purpose === "replace") { await twoViewsCloseDevices(env, row.person_id, null, String(r.data.webauthn_registration_id), false); }
         await env.DB.prepare("UPDATE login_invites SET used_at = ?, register_until = NULL WHERE id = ?")
             .bind(nowIso, row.id).run();
         await env.DB.prepare(
@@ -20977,7 +21033,7 @@ async function handlePostPasskeyInviteRegister(request, env) {
             var bsPlanRow = await env.DB.prepare("SELECT plan FROM clients WHERE id = ?").bind(row.client_id).first();
             if (bsPlanRow && bsPlanRow.plan === "business_system") { await bsTryLegacyCutover(env, request, row.client_id, "passkey-registered"); }
         } catch (e) { /* never blocks a registration */ }
-        var session = await passkeyMintSession(env, username, row.person_id, request);
+        var session = await passkeyMintSession(env, username, row.person_id, request, r.data.webauthn_registration_id);
         if (!session || session.accessOff) { return passkeyFail("register"); }
         await env.DB.prepare("UPDATE login_people SET last_passkey_login_at = ? WHERE id = ?")
             .bind(nowIso, row.person_id).run();
@@ -21388,6 +21444,7 @@ async function handlePostGmPersonPasskeyRevoke(personId, keyId, request, env) {
         if (!key) { return jsonErr("Not found", 404); }
         await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE id = ?")
             .bind(new Date().toISOString(), keyId).run();
+        await twoViewsCloseDevices(env, personId, keyId, null, false);
         // Removing a device ends that person's sessions: all of them, except the
         // current one when the person is removing their own.
         var ownSession = (user.username && user.username === got.person.username && user.client_id === got.person.client_id) ? user.token_hash : null;
@@ -21757,6 +21814,7 @@ async function handlePostMePasskeysFinishAdd(request, env) {
         await env.DB.prepare(
             "INSERT INTO login_passkeys (id, person_id, webauthn_registration_id, created_at, label, user_agent) VALUES (?, ?, ?, ?, ?, ?)"
         ).bind(crypto.randomUUID(), p.id, String(r.data.webauthn_registration_id), nowIso, label, ua).run();
+        await twoViewsMirror(env, p.id, String(r.data.webauthn_registration_id));
         await loginActivityRecord(env, request, {
             client_id: p.client_id, person_id: p.id, username: p.username, role: p.role,
             kind: "passkey_registered", detail: { device_label: label, purpose: "add" }, device_label: label
@@ -21783,6 +21841,7 @@ async function handlePostMePasskeyRemove(keyId, request, env) {
         if (active && active.c <= 1) { return passkeyKeepOneMsg(); }
         await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE id = ?")
             .bind(new Date().toISOString(), keyId).run();
+        await twoViewsCloseDevices(env, p.id, keyId, null, true);
         await loginEndSessions(env, p, user.token_hash || null);
         await loginActivityRecord(env, request, {
             client_id: p.client_id, person_id: p.id, username: p.username, role: p.role,
@@ -22001,6 +22060,7 @@ async function handlePostGmPersonDeviceEvent(personId, request, env) {
             await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
         }
         await loginDropRegistrations(env, p.client_id, p.username, p.role === "client");
+        await twoViewsCloseDevices(env, personId, null, null, true);
         await passkeyRunLossReview(env, eventId, p, reportedLossAt, nowIso);
         var lostInvite = await passkeyCreateInvite(env, personId, "replace");
         // The lost device may know the password: it stops working too, but only
@@ -22537,6 +22597,19 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "POST", base: /^gm\/stripe\/tap\/(enable|disable)$/ },
     // Social integration (Facebook Page) connect / choose / disconnect.
     { m: "POST", base: /^gm\/meta\/(connect|pages|disconnect)$/ },
+    // Security pass 2026-12-07: the owner's supplier and lead source
+    // connections were missing here. ABC Supply (connect, account, prices,
+    // order drafts, orders: every change) and Thumbtack connect / disconnect /
+    // phones / test lead, the standard extra material, and a salesperson's
+    // profile. The handlers say "owner only" but only refused salespeople.
+    { m: "POST", base: /^gm\/abc\// },
+    { m: "PUT", base: /^gm\/abc\// },
+    { m: "DELETE", base: /^gm\/abc\// },
+    { m: "POST", base: /^gm\/pricing\/[A-Za-z0-9-]+\/abc-(link|unlink)$/ },
+    { m: "POST", base: /^gm\/thumbtack\/(connect|disconnect|phones|test-lead)$/ },
+    { m: "PUT", base: /^gm\/material-settings$/ },
+    { m: "POST", base: /^gm\/material-settings\/apply$/ },
+    { m: "PUT", base: /^gm\/seller-profiles\/[^\/]+$/ },
     // People: the old salesperson login requests and the seat roster, and
     // every new people route.
     { m: "POST", abs: "/api/gm/seller-login-requests" },
@@ -22565,6 +22638,11 @@ var LOGIN_ROLE_DENY_MONEY = [
     { m: "GET", base: /^gm\/(jobs|leads)\/[A-Za-z0-9-]+\/value-history$/ },
     { m: "GET", base: /^invoices$/ },
     { m: "GET", base: /^(entries|entries-summary|indicator-history|goal-state)$/ },
+    // Security pass 2026-12-07: the same day's revenue, spending and open
+    // pipeline value came back through the daily log helpers, and the ABC
+    // account prices through the order drafts.
+    { m: "GET", base: /^(entry-suggestions|entry-state)$/ },
+    { m: "GET", base: /^gm\/abc\// },
     { m: "PUT", base: /^goals$/ },
     { m: "PUT", base: /^entries\/\d{4}-\d{2}-\d{2}\/sections\/[a-z_]+$/ },
     { m: "POST", base: /^entries\/\d{4}-\d{2}-\d{2}\/day-off$/ }
@@ -26951,6 +27029,9 @@ async function handlePutGmConfig(id, request, env) {
         sets.push("updated_at = datetime('now')");
         binds.push(id);
         await gmRunUpdate(env, "UPDATE gm_config SET " + sets.join(", ") + " WHERE client_id = ?", binds);
+        // A name taken off the salesperson list loses its card link.
+        var keptSellers = typeof body.vendedores === "undefined" ? null : listOfStrings(body.vendedores);
+        if (keptSellers) { await gmSellerCardRevokeUnlisted(env, id, keptSellers); }
         if (newServicos && newServicos.length) {
             var svcActor = actorName(user);
             await env.DB.batch(newServicos.map(function(nm, si) {
@@ -29429,10 +29510,10 @@ async function gmCardContext(env, origin, p, withReferral) {
 // GET /api/public/card/:token/photo  PUBLIC: the salesperson's photo
 async function handleGetPublicCard(token, kind, request, env) {
     try {
-        var limited = await gmEstPublicRateLimit(env, request, token, 120, 300);
-        if (limited) { return limited; }
         var p = await gmPartnerByCardToken(env, token);
-        if (!p) { return jsonErr("Not found", 404); }
+        if (!p) { return publicCardUnknown(request); }
+        var limited = await publicCardLimited(env, request, token, false);
+        if (limited) { return limited; }
         var origin = new URL(request.url).origin;
         if (kind === "photo") { return gmSellerPhotoResponse(env, p.client_id, p.seller_name); }
         var ctx = await gmCardContext(env, origin, p, true);
@@ -29449,8 +29530,269 @@ async function handleGetPublicCard(token, kind, request, env) {
             vcf_url: origin + "/api/public/card/" + token + ".vcf", brand_primary: ctx.brand_primary, brand_accent: ctx.brand_accent
         } });
     } catch (e) {
-        return jsonErr("Error loading the card: " + e.message, 500);
+        console.log("public card failed: " + (e && e.message));
+        return jsonErr("Error loading the card", 500);
     }
+}
+
+// ── The salesperson's OWN digital business card ───────────────────────────
+// Decisions (Nicole, 2026-12-05): the business's design, no Apex branding on
+// the face, one Apex Pass Type ID. Separate from the per customer contact card
+// above: no referral link. Needs migrations/seller_card.sql; without it every
+// route says "not available yet" or 404.
+// GET  gm/seller-profiles/:name/card   owner any; a seller only their own
+// POST gm/seller-profiles/:name/card   the same, and makes the card if missing
+// GET  /api/public/seller-card/:token[.vcf|.pkpass|/photo]   PUBLIC
+// The public cards' own limit, counted in the Durable Object (never in D1, and
+// never in the customer documents' bucket). Called only for a token that
+// exists. If the object cannot be asked, this isolate's memory counts instead.
+async function publicCardLimited(env, request, token, isPass) {
+    var hour = new Date().toISOString().slice(0, 13);
+    var rawIp = request.headers.get("CF-Connecting-IP") || "";
+    var ip = rawIp ? ipRateKey(rawIp) : "";
+    var checks = [["card_token", token.slice(0, 24)], ["card_ip", ip]];
+    if (isPass) { checks.push(["pass_token", token.slice(0, 24)], ["pass_ip", ip]); }
+    try {
+        for (var i = 0; i < checks.length; i++) {
+            if (!checks[i][1]) { continue; }
+            var got = await claudeBudgetCall(env, checks[i][0] + ":" + checks[i][1] + ":" + hour, checks[i][0]);
+            if (!got || !got.ok) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+        }
+    } catch (e) {
+        console.log("card limit counter unavailable");
+        if (publicReadRateLimited(request, isPass ? "cardpass" : "card", token, isPass ? 40 : 300, isPass ? 60 : 500)) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+    }
+    return null;
+}
+// An unknown token costs one read and no write; guessing is slowed in memory.
+function publicCardUnknown(request) {
+    return publicReadRateLimited(request, "cardmiss", "", 60, 0) ? jsonErr(PUBLIC_LIMIT_MESSAGE, 429) : jsonErr("Not found", 404);
+}
+
+async function handleGmSellerCard(id, name, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        // The salesperson themself, or who may manage salespeople: the owner, a
+        // partner, and Apex staff. Never other staff roles.
+        var seller = sessionSellerName(user);
+        if (seller ? seller !== name : !passkeyPeopleActor(user, id)) { return jsonErr("Forbidden", 403); }
+        if (!(await gmSellerNameAllowed(env, id, name))) { return jsonErr2("Vendedor não encontrado.", "Salesperson not found.", 404); }
+        // No card is made or sent that would not open.
+        if (await gmSellerCardStopped(env, id, name)) { return jsonErr2("Cartão desativado para este vendedor.", "The card is turned off for this salesperson.", 409); }
+        var row = null;
+        try {
+            row = await env.DB.prepare("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND seller_name = ?").bind(id, name).first();
+        } catch (e1) {
+            if (!/no such column/i.test(String(e1 && e1.message))) { throw e1; }
+            return jsonOk({ available: false, card_link: null });
+        }
+        // Past the check above, a seat that was removed has a sign in again.
+        var token = ((row && row.card_token) || "").replace(/^off:/, "") || null;
+        if (!token && request.method === "POST") {
+            await env.DB.prepare("INSERT INTO gm_seller_profiles (client_id, seller_name, card_token, updated_by, updated_at) VALUES (?, ?, ?, ?, datetime('now')) " +
+                "ON CONFLICT (client_id, seller_name) DO UPDATE SET card_token = COALESCE(gm_seller_profiles.card_token, excluded.card_token)")
+                .bind(id, name, gmEstNewToken(), actorName(user)).run();
+            token = (await env.DB.prepare("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND seller_name = ?").bind(id, name).first()).card_token;
+        }
+        if (!token) { return jsonOk({ available: true, card_link: null }); }
+        var client = await env.DB.prepare("SELECT name, language FROM clients WHERE id = ?").bind(id).first();
+        var doc = await gmDocSettingsRow(env, id);
+        var company = doc.legal_name || (client && client.name) || "";
+        var link = DEFAULT_ORIGIN + "/card?s=" + token;
+        // The customer reads it: the client's customer language, English unless 'pt'.
+        var msg = client && client.language === "pt"
+            ? "Oi, aqui é " + gmFirstName(name) + " da " + company + ". Salve o meu contato: " + link
+            : "Hi, it's " + gmFirstName(name) + " from " + company + ". Save my contact: " + link;
+        return jsonOk({ available: true, card_link: link, message: msg,
+            wallet_url: affWalletConfigured(env) ? new URL(request.url).origin + "/api/public/seller-card/" + token + ".pkpass" : null });
+    } catch (e) {
+        console.log("seller card failed: " + (e && e.message));
+        return jsonErr2("Não foi possível abrir o cartão. Tente novamente.", "Could not open the card. Try again.", 500);
+    }
+}
+
+// A card stops when the business is off (the access switch: staff, billing or
+// ended) or archived, and when the salesperson is turned off: every sign in
+// they have is a disabled person or an old login in client_login_off. Someone
+// who never had a sign in keeps their card, unless staff removed their seat
+// (card_token "off:<token>"): then it is off until they have a live sign in
+// again, and the same link works once they do. A failed read is not "on": it throws,
+// except for a table that is not there yet.
+async function gmSellerCardStopped(env, clientId, sellerName) {
+    var client = await env.DB.prepare("SELECT archived FROM clients WHERE id = ?").bind(clientId).first();
+    if (!client || Number(client.archived) === 1) { return true; }
+    var name = String(sellerName || "").trim();
+    var rows = async function(sql, binds) {
+        try {
+            var st = env.DB.prepare(sql);
+            return (await st.bind.apply(st, binds).all()).results || [];
+        } catch (e) {
+            if (!/no such table/i.test(String(e && e.message))) { throw e; }
+            return [];
+        }
+    };
+    // Read here, not through clientAccessState: that one answers "on" when the read fails.
+    if ((await rows("SELECT source FROM client_access_off WHERE client_id = ?", [clientId])).length) { return true; }
+    var people = await rows("SELECT status FROM login_people p WHERE p.client_id = ? AND ((p.role = 'seller' AND TRIM(p.display_name) = ?) " +
+        "OR p.username IN (SELECT username FROM client_logins WHERE client_id = ? AND role = 'seller' AND TRIM(seller_name) = ?))", [clientId, name, clientId, name]);
+    var old = await rows("SELECT l.username FROM client_logins l WHERE l.client_id = ? AND l.role = 'seller' AND TRIM(l.seller_name) = ? " +
+        "AND NOT EXISTS (SELECT 1 FROM login_people p WHERE p.client_id = l.client_id AND p.username = l.username)", [clientId, name]);
+    var offNames = old.length ? (await rows("SELECT username FROM client_login_off WHERE client_id = ?", [clientId])).map(function(r) { return r.username; }) : [];
+    var signIns = people.map(function(p) { return p.status === "disabled"; })
+        .concat(old.map(function(l) { return offNames.indexOf(l.username) !== -1; }));
+    var seatRemoved = false;
+    try {
+        seatRemoved = (await rows("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND TRIM(seller_name) = ?", [clientId, name]))
+            .some(function(r) { return String(r.card_token || "").indexOf("off:") === 0; });
+    } catch (e) {
+        if (!/no such column/i.test(String(e && e.message))) { throw e; }
+    }
+    if (seatRemoved) { return !signIns.some(function(off) { return !off; }); }
+    return signIns.length > 0 && signIns.every(Boolean);
+}
+
+// A salesperson who leaves the list or deletes their account: the link dies for good, so someone hired later under
+// the same name never inherits it.
+async function gmSellerCardRevoke(env, clientId, sellerName) {
+    var name = String(sellerName || "").trim();
+    if (!name) { return; }
+    try {
+        await env.DB.prepare("UPDATE gm_seller_profiles SET card_token = NULL WHERE client_id = ? AND TRIM(seller_name) = ?").bind(clientId, name).run();
+    } catch (e) {
+        if (!/no such (column|table)/i.test(String(e && e.message))) { throw e; }
+    }
+}
+
+async function gmSellerCardRevokeUnlisted(env, clientId, listed) {
+    var keep = listed.map(function(n) { return String(n).trim(); });
+    var rows = [];
+    try {
+        rows = (await env.DB.prepare("SELECT seller_name FROM gm_seller_profiles WHERE client_id = ? AND card_token IS NOT NULL").bind(clientId).all()).results || [];
+    } catch (e) {
+        if (!/no such (column|table)/i.test(String(e && e.message))) { throw e; }
+    }
+    for (var i = 0; i < rows.length; i++) {
+        if (keep.indexOf(String(rows[i].seller_name).trim()) === -1) { await gmSellerCardRevoke(env, clientId, rows[i].seller_name); }
+    }
+}
+
+// The token's salesperson, only while they are still on the business's list.
+async function gmSellerCardByToken(env, token) {
+    var row = null;
+    try {
+        row = await env.DB.prepare(
+            "SELECT s.client_id, s.seller_name, s.card_token, c.name AS client_name, c.logo_url, c.digital_presence, c.phone AS client_phone, c.email AS client_email, c.referral_bg_color, c.referral_text_color, c.language " +
+            "FROM gm_seller_profiles s JOIN clients c ON c.id = s.client_id WHERE s.card_token IN (?, ?)"
+        ).bind(token, "off:" + token).first();
+    } catch (e) {
+        if (!/no such column/i.test(String(e && e.message))) { throw e; }
+        return null;
+    }
+    if (!row || !(await gmSellerNameAllowed(env, row.client_id, row.seller_name))) { return null; }
+    if (await gmSellerCardStopped(env, row.client_id, row.seller_name)) { return null; }
+    return row;
+}
+
+async function handleGetPublicSellerCard(token, kind, request, env) {
+    try {
+        var p = await gmSellerCardByToken(env, token);
+        if (!p) { return publicCardUnknown(request); }
+        var limited = await publicCardLimited(env, request, token, kind === "pkpass");
+        if (limited) { return limited; }
+        if (kind === "photo") { return gmSellerPhotoResponse(env, p.client_id, p.seller_name); }
+        var origin = new URL(request.url).origin;
+        var ctx = await gmCardContext(env, origin, p, false);
+        var link = DEFAULT_ORIGIN + "/card?s=" + token;
+        if (kind === "vcf") {
+            var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_name, title: ctx.title, phone: ctx.phone, email: ctx.email,
+                urls: ctx.urls, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+            return gmVcardResponse(v, [ctx.seller_name, ctx.company].filter(Boolean).join(" "));
+        }
+        if (kind === "pkpass") {
+            if (!affWalletConfigured(env)) { return jsonErr("Not found", 404); }
+            var files = await sellerWalletFiles(env, ctx, token, link);
+            var bytes = await walletBuildPkpass(files, env.WALLET_PASS_CERT, env.WALLET_PASS_KEY, env.WALLET_WWDR_CERT);
+            return new Response(bytes, { status: 200, headers: Object.assign({}, CORS_HEADERS, {
+                "Content-Type": "application/vnd.apple.pkpass",
+                "Content-Disposition": 'attachment; filename="business-card.pkpass"',
+                "Cache-Control": "private, no-store"
+            }) });
+        }
+        return jsonOk({ card: {
+            language: ctx.language, company: ctx.company, display_name: ctx.seller_name, seller_first: ctx.seller_first, title: ctx.title, phone: ctx.phone, email: ctx.email,
+            photo_url: ctx.has_photo ? origin + "/api/public/seller-card/" + token + "/photo" : null, logo_url: ctx.logo_url,
+            website: ctx.website, vcf_url: origin + "/api/public/seller-card/" + token + ".vcf",
+            brand_primary: ctx.brand_primary, brand_accent: ctx.brand_accent
+        } });
+    } catch (e) {
+        console.log("public card failed: " + (e && e.message));
+        return jsonErr("Error loading the card", 500);
+    }
+}
+
+// Apple's own "generic" pass layout: business logo, name, title, photo, the
+// business's colour. The QR is drawn by Wallet and opens the web card.
+function sellerPassJson(ctx, token, link) {
+    var pt = ctx.language === "pt";
+    var hex = referralHexOrNull(ctx.brand_primary) || "#2b2b2b";
+    var n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    var ink = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? "rgb(26,26,29)" : "rgb(255,255,255)";
+    var aux = [];
+    if (ctx.company) { aux.push({ key: "company", label: pt ? "EMPRESA" : "COMPANY", value: ctx.company }); }
+    if (ctx.phone) { aux.push({ key: "phone", label: pt ? "TELEFONE" : "PHONE", value: ctx.phone }); }
+    var back = [];
+    if (ctx.phone) { back.push({ key: "bphone", label: pt ? "Telefone" : "Phone", value: ctx.phone }); }
+    if (ctx.email) { back.push({ key: "bemail", label: pt ? "E-mail" : "Email", value: ctx.email }); }
+    if (ctx.website) { back.push({ key: "bweb", label: pt ? "Site" : "Website", value: ctx.website }); }
+    back.push({ key: "bcard", label: pt ? "Cartão para compartilhar" : "Card to share", value: link });
+    return {
+        formatVersion: 1, passTypeIdentifier: AFF_PASS_TYPE_ID, teamIdentifier: AFF_TEAM_ID,
+        serialNumber: "apex-seller-" + token.slice(0, 32), organizationName: ctx.company || ctx.seller_name,
+        description: (pt ? "Cartão de visita " : "Business card ") + ctx.seller_name,
+        backgroundColor: "rgb(" + r + "," + g + "," + b + ")", foregroundColor: ink, labelColor: ink,
+        sharingProhibited: false,
+        barcodes: [{ format: "PKBarcodeFormatQR", message: link, messageEncoding: "iso-8859-1" }],
+        generic: {
+            primaryFields: [{ key: "name", value: ctx.seller_name }],
+            secondaryFields: ctx.title ? [{ key: "title", value: ctx.title }] : [],
+            auxiliaryFields: aux, backFields: back
+        }
+    };
+}
+// Wallet takes PNG only. The Images binding converts and sizes; without it a
+// picture that is already PNG is used as it is and any other is left out.
+async function sellerWalletImages(env, key, base, w, h, fit) {
+    if (!key) { return []; }
+    try {
+        var obj = await env.ASSETS.get(key);
+        if (!obj) { return []; }
+        var buf = await obj.arrayBuffer();
+        if (!env.IMAGES) {
+            var u = new Uint8Array(buf);
+            return u[0] === 137 && u[1] === 80 && u[2] === 78 && u[3] === 71 ? [[base + "@2x.png", u]] : [];
+        }
+        var out = [];
+        for (var k = 1; k <= 3; k++) {
+            var made = await env.IMAGES.input(buf).transform({ width: w * k, height: h * k, fit: fit }).output({ format: "image/png" });
+            out.push([base + (k === 1 ? "" : "@" + k + "x") + ".png", new Uint8Array(await made.response().arrayBuffer())]);
+        }
+        return out;
+    } catch (e) {
+        console.error("[seller card] " + base + " left out: " + (e && e.message));
+        return [];
+    }
+}
+async function sellerWalletFiles(env, ctx, token, link) {
+    var logo = await sellerWalletImages(env, ctx.logo_key, "logo", 160, 50, "scale-down");
+    var photo = await sellerWalletImages(env, ctx.photo_key, "thumbnail", 90, 90, "cover");
+    var pass = sellerPassJson(ctx, token, link);
+    if (!logo.length) { pass.logoText = ctx.company; }
+    var files = [["pass.json", new TextEncoder().encode(JSON.stringify(pass))]];
+    // icon.png is required by Wallet: the small Apex mark (never on the card face).
+    Object.keys(WALLET_ART_V1.icons).forEach(function(n) { files.push([n, walletBase64(WALLET_ART_V1.icons[n])]); });
+    return files.concat(logo, photo);
 }
 
 async function gmSellerPhotoResponse(env, clientId, sellerName) {
@@ -29880,6 +30222,21 @@ async function handleDeleteApexPartner(rowId, request, env) {
         await env.DB.prepare(
             "UPDATE clients SET referred_by_partner_id = NULL WHERE referred_by_partner_id = ?"
         ).bind(rowId).run();
+        // Its partner area sign in goes too: a session stops working and the
+        // mobile number can be invited again.
+        try {
+            var mine = "(SELECT id FROM affiliate_people WHERE partner_id = ?)";
+            var gone = ["affiliate_sessions", "affiliate_invites", "affiliate_passkeys"].map(function(table) {
+                return "DELETE FROM " + table + " WHERE person_id IN " + mine;
+            }).concat(["DELETE FROM affiliate_people WHERE partner_id = ?"]);
+            for (var g = 0; g < gone.length; g++) { await env.DB.prepare(gone[g]).bind(rowId).run(); }
+        } catch (eAff) { if (!affiliateMissingTable(eAff)) { throw eAff; } }
+        // The affiliate's follow up notes and "contacted" marks go with them.
+        var follow = ["affiliate_notes", "affiliate_contacted"];
+        for (var f = 0; f < follow.length; f++) {
+            try { await env.DB.prepare("DELETE FROM " + follow[f] + " WHERE partner_id = ?").bind(rowId).run(); }
+            catch (eF) { if (!affiliateMissingTable(eF)) { throw eF; } }
+        }
         await env.DB.prepare("DELETE FROM apex_partners WHERE id = ?").bind(rowId).run();
 
         return jsonOk({ deleted: true });
@@ -33596,7 +33953,10 @@ async function handleGetGmPricing(id, request, env) {
             items.push(out);
         });
 
+        var extraReady = await gmExtraReady(env);
         return jsonOk({
+            extra_ready: extraReady,
+            is_brazil: extraReady ? await gmIsBrazil(env, id) : false,
             items: items,
             total_count: items.length,
             with_costs_count: sellerTrim ? null : withCosts,
@@ -33606,6 +33966,12 @@ async function handleGetGmPricing(id, request, env) {
     } catch (e) {
         return jsonErr("Error fetching pricing: " + e.message, 500);
     }
+}
+
+// Only the item sheet's own Save sends extra_on: true. Nothing else switches an item on.
+async function gmPricingTurnExtraOn(env, clientId, rowId, body) {
+    if (!body || body.extra_on !== true || !(await gmExtraReady(env))) { return; }
+    await env.DB.prepare("UPDATE gm_pricing SET extra_priced = 1 WHERE id = ? AND client_id = ?").bind(rowId, clientId).run();
 }
 
 async function handlePostGmPricing(id, request, env) {
@@ -33651,6 +34017,7 @@ async function handlePostGmPricing(id, request, env) {
                 await env.DB.prepare("UPDATE gm_pricing SET order_extra_percent = ?, order_extra_source = 'standard' WHERE id = ? AND client_id = ? AND order_extra_percent IS NULL").bind(std, rowId, id).run();
             }
         }
+        await gmPricingTurnExtraOn(env, id, rowId, body);
         var row = await gmOwnedRow(env, "gm_pricing", rowId, id);
         if (row && row.kind !== "addon" && row.item) { await gmServiceFromPricingStmt(env, id, row.item).run(); }
         var comp = gmPricingComputed(row);
@@ -33699,6 +34066,7 @@ async function handlePutGmPricing(id, rowId, request, env) {
             }
             throw updErr;
         }
+        await gmPricingTurnExtraOn(env, id, rowId, body);
         var row = await gmOwnedRow(env, "gm_pricing", rowId, id);
         var comp = gmPricingComputed(row);
         Object.keys(comp).forEach(function(k) { row[k] = comp[k]; });
@@ -34168,6 +34536,7 @@ async function gmDocSettingsRow(env, clientId) {
         license_not_required:  Number(r.license_not_required) === 1,
         min_margin_pct:        oneMargin,
         estimate_valid_days:   (r.estimate_valid_days === null || r.estimate_valid_days === undefined) ? 30 : r.estimate_valid_days,
+        valid_days_owner_set:  Number(r.valid_days_owner_set) === 1,
         default_terms_days:    (r.default_terms_days === null || r.default_terms_days === undefined) ? 0 : r.default_terms_days,
         payment_methods:       gmDocParseJsonObject(r.payment_methods_json, {}),
         late_fee_annual_pct:   (r.late_fee_annual_pct === null || r.late_fee_annual_pct === undefined) ? null : r.late_fee_annual_pct,
@@ -34355,7 +34724,13 @@ async function handlePutGmDocSettings(id, request, env) {
         if (has("estimate_valid_days")) {
             var vd = gmNum(body.estimate_valid_days);
             if (vd === null || vd < 1 || vd > 365) { fieldErrors.estimate_valid_days = { pt: "A validade do or\u00e7amento precisa ficar entre 1 e 365 dias.", en: "estimate_valid_days must be between 1 and 365." }; }
-            else { f.estimate_valid_days = Math.round(vd); }
+            else {
+                f.estimate_valid_days = Math.round(vd);
+                // The full save sends this number every time; only an edit by the owner marks it as theirs.
+                if (body.estimate_valid_days_edited === true && await gmExtraReady(env)) {
+                    try { await env.DB.prepare("SELECT valid_days_owner_set FROM gm_doc_settings LIMIT 1").first(); f.valid_days_owner_set = 1; } catch (eVd) { console.log("valid days marker column missing"); }
+                }
+            }
         }
         if (has("default_terms_days")) {
             var td = gmNum(body.default_terms_days);
@@ -34957,7 +35332,118 @@ function gmEstLineAmountCents(line) {
     if (line.line_type === "included") { return 0; }
     var qty = gmNum(line.qty); if (qty === null || qty < 0) { qty = 0; }
     var rate = gmCents(line.rate_cents) || 0;
-    return Math.round(qty * rate);
+    return Math.round(qty * rate) + (gmCents(line.extra_amount_cents) || 0);
+}
+
+// ── Extra material and the Brazil estimate (2026-12-05) ───────────────────
+// Everything here waits for migrations/extra_material.sql: without the columns
+// nothing is added and nothing new is written.
+var CONTRACT_EXTRA_SMALL_PRINT_EN = "Prices may include extra material for cuts, fitting, breakage and waste, so the material ordered may be more than the measured area.";
+var CONTRACT_TILE_CHOICES = {
+    owner_keeps_1_box: "Contractor will leave 1 box of unused tile with Owner for future repairs.",
+    contractor_keeps: "Contractor will keep any unused tile."
+};
+
+async function gmExtraReady(env) {
+    try {
+        await env.DB.prepare("SELECT extra_rule, start_date, end_date FROM gm_estimates LIMIT 1").first();
+        await env.DB.prepare("SELECT extra_percent, extra_amount_cents, extra_cost_cents, material_cost_known, labor_cost_known FROM gm_estimate_items LIMIT 1").first();
+        await env.DB.prepare("SELECT extra_priced FROM gm_pricing LIMIT 1").first();
+        return true;
+    } catch (e) { return false; }
+}
+
+async function gmIsBrazil(env, clientId) {
+    var row = await env.DB.prepare("SELECT location_state FROM clients WHERE id = ?").bind(clientId).first();
+    return !!(row && String(row.location_state || "").indexOf("BR-") === 0);
+}
+
+async function gmPricingById(env, clientId) {
+    var rows = await env.DB.prepare("SELECT * FROM gm_pricing WHERE client_id = ?").bind(clientId).all();
+    var out = {};
+    (rows.results || []).forEach(function(r) { out[r.id] = r; });
+    return out;
+}
+
+// Sets the three extra figures on a line from the item as it is now.
+function gmEstApplyExtra(line, item) {
+    var x = GM_MEASURE.extraForLine(item, gmNum(line.qty) || 0, gmCents(line.rate_cents) || 0, line.line_type);
+    var on = x && !x.missing && x.amount_cents > 0;
+    line.extra_percent = on ? x.percent : null;
+    line.extra_amount_cents = on ? x.amount_cents : null;
+    line.extra_cost_cents = on ? x.cost_cents : null;
+    line.extra_missing = !!(x && x.missing);
+    line.amount_cents = gmEstLineAmountCents(line);
+}
+
+// A draft shows today's percent when read; it is stored only on save, send and accept.
+// A signature given ahead of sending covers the totals the signer saw. An
+// approval given before totals were recorded keeps today's behaviour.
+function gmEstTotalsKey(est) {
+    return (est.options || []).map(function(o) { return gmEstOptTotals(est, o).total_cents; }).join(",");
+}
+function gmEstApprovalStands(pre, est) {
+    return !!(pre && pre.approved === true && pre.revision === est.revision && (pre.totals === undefined || pre.totals === gmEstTotalsKey(est)));
+}
+
+async function gmEstFreezeExtra(env, est) {
+    if (Number(est.extra_rule) !== 1 || est.status !== "draft") { return; }
+    var stmts = [];
+    est.options.forEach(function(o) {
+        o.items.forEach(function(it) {
+            stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET extra_percent = ?, extra_amount_cents = ?, extra_cost_cents = ?, amount_cents = ? WHERE id = ? AND estimate_id = ?")
+                .bind(it.extra_percent, it.extra_amount_cents, it.extra_cost_cents, gmEstLineAmountCents(it), it.id, est.id));
+        });
+        var t = gmEstOptTotals(est, o);
+        stmts.push(env.DB.prepare("UPDATE gm_estimate_options SET subtotal_cents = ?, discount_cents = ?, total_cents = ? WHERE id = ? AND estimate_id = ?")
+            .bind(t.subtotal_cents, t.discount_cents, t.total_cents, o.id, est.id));
+    });
+    for (var k = 0; k < stmts.length; k += 40) { await env.DB.batch(stmts.slice(k, k + 40)); }
+}
+
+// Brazil (Consumer Defense Code art. 40): materials and equipment (with "other"
+// and the whole extra) apart from labor. A discount is split in proportion and
+// labor absorbs the rounding, so the two always add up to the total.
+function gmEstBrazilSplit(items, totals) {
+    var mat = 0;
+    items.forEach(function(it) {
+        if (it.line_type === "included") { return; }
+        var qty = gmNum(it.qty) || 0;
+        var base = Math.round(qty * (gmCents(it.rate_cents) || 0));
+        var m = gmCents(it.material_cost_cents) || 0, l = gmCents(it.labor_cost_cents) || 0, o = gmCents(it.other_cost_cents) || 0;
+        mat += (m + l + o > 0 ? Math.round(base * (m + o) / (m + l + o)) : 0) + (gmCents(it.extra_amount_cents) || 0);
+    });
+    if (totals.discount_cents && totals.subtotal_cents > 0) { mat = Math.round(mat * totals.total_cents / totals.subtotal_cents); }
+    return { materials_cents: mat, labor_cents: totals.total_cents - mat };
+}
+
+// What stops a Brazil estimate from being sent. seller = may not type costs.
+function gmEstBrazilBlockers(est, seller) {
+    if (Number(est.extra_rule) !== 1 || !est.is_brazil) { return []; }
+    var out = [], names = [];
+    est.options.forEach(function(o) {
+        o.items.forEach(function(it) {
+            if (it.line_type === "included") { return; }
+            var noSplit = gmEstLineAmountCents(it) > 0 && !((gmCents(it.material_cost_cents) || 0) + (gmCents(it.labor_cost_cents) || 0) + (gmCents(it.other_cost_cents) || 0));
+            if ((Number(it.material_cost_known) !== 1 || Number(it.labor_cost_known) !== 1 || noSplit) && names.indexOf(it.item_name) === -1) { names.push(it.item_name); }
+        });
+    });
+    if (names.length) {
+        var list = names.join(", ");
+        out.push(seller
+            ? { pt: "Pe\u00e7a ao dono para informar os custos destes itens: " + list + ".", en: "Ask the owner to add the costs for these lines: " + list + "." }
+            : { pt: "Informe o custo de material e de m\u00e3o de obra (0 se n\u00e3o houver) destes itens: " + list + ".", en: "Enter the material cost and labor cost (0 if there is none) for these lines: " + list + "." });
+    }
+    if (!est.start_date || !est.end_date) { out.push({ pt: "Informe a data de in\u00edcio e a data de t\u00e9rmino.", en: "Enter the start date and the end date." }); }
+    else if (est.end_date < est.start_date) { out.push({ pt: "A data de t\u00e9rmino n\u00e3o pode ser antes da data de in\u00edcio.", en: "The end date cannot be before the start date." }); }
+    if (!(est.schedule || []).length) { out.push({ pt: "Informe as condi\u00e7\u00f5es de pagamento.", en: "Add the payment terms." }); }
+    return out;
+}
+
+function contractHasExtra(est, optionId) {
+    return (est.options || []).some(function(o) {
+        return (!optionId || o.id === optionId) && o.items.some(function(it) { return Number(it.extra_amount_cents) > 0; });
+    });
 }
 
 // Per-option discount (C1) with the estimate-level columns as the fallback
@@ -35037,6 +35523,7 @@ function gmEstOptionCosts(items) {
         m += Math.round((gmCents(it.material_cost_cents) || 0) * qty);
         l += Math.round((gmCents(it.labor_cost_cents) || 0) * qty);
         o += Math.round((gmCents(it.other_cost_cents) || 0) * qty);
+        m += gmCents(it.extra_cost_cents) || 0;
     });
     return { material_cents: m, labor_cents: l, other_cents: o, total_cents: m + l + o };
 }
@@ -35065,7 +35552,7 @@ function gmEstParseSchedule(v) {
 // the caller's numbers are never trusted. pricing_id, when present, refreshes
 // the per-unit costs from the client's own price list so the internal panel
 // cannot be fed invented costs.
-async function gmEstParseOptions(env, clientId, body, trustBodyCosts) {
+async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule) {
     var mode = body.mode === "tiered" ? "tiered" : "single";
     var opts = Array.isArray(body.options) ? body.options : [];
     if (mode === "single" && opts.length !== 1) { return { error: "a single estimate has exactly one option" }; }
@@ -35132,7 +35619,13 @@ async function gmEstParseOptions(env, clientId, body, trustBodyCosts) {
                 is_addon:       (pr ? gmPricingKind(pr.kind) === "addon" : !!r.is_addon) ? 1 : 0,
                 sort_order:     items.length
             };
-            line.amount_cents = gmEstLineAmountCents(line);
+            // Is each cost a known value (0 counts) or was it never entered?
+            var known = pr ? GM_MEASURE.itemCosts(pr) : null;
+            function typed(v) { return trustBodyCosts && gmCents(v) !== null ? 1 : 0; }
+            line.material_cost_known = known ? (known.material !== null ? 1 : 0) : typed(r.material_cost_cents);
+            line.labor_cost_known = known ? (known.labor !== null ? 1 : 0) : typed(r.labor_cost_cents);
+            // Anything about the extra that the browser sent is ignored.
+            if (extraRule) { gmEstApplyExtra(line, pr); } else { line.amount_cents = gmEstLineAmountCents(line); }
             items.push(line);
         }
         var disc = gmEstParseDiscount(o.discount_type, o.discount_value);
@@ -35165,6 +35658,13 @@ async function gmEstAttach(env, est) {
     });
     est.schedule = gmDocParseJsonObject(est.schedule_json, []) || [];
     est.derived_status = gmEstDerivedStatus(est);
+    if (Number(est.extra_rule) === 1) {
+        est.is_brazil = await gmIsBrazil(env, est.client_id);
+        if (est.status === "draft") {
+            var pricing = await gmPricingById(env, est.client_id);
+            est.options.forEach(function(o) { o.items.forEach(function(it) { gmEstApplyExtra(it, it.pricing_id ? pricing[it.pricing_id] : null); }); });
+        }
+    }
     return est;
 }
 
@@ -35199,11 +35699,14 @@ function gmEstimatePublicPayload(est, settings, client, origin) {
         o.items.forEach(function(it) {
             var c = it.category || "";
             if (!cats[c]) { cats[c] = { category: c, lines: [], subtotal_cents: 0 }; catOrder.push(c); }
-            cats[c].lines.push({
+            var pubLine = {
                 item_name: it.item_name, description: it.description || null, line_type: it.line_type,
                 qty: it.qty, unit: it.unit || null, rate_cents: it.rate_cents, amount_cents: gmEstLineAmountCents(it),
                 is_addon: !!it.is_addon
-            });
+            };
+            // A line with extra shows the measured size and the total only: no unit price.
+            if ((gmCents(it.extra_amount_cents) || 0) > 0) { delete pubLine.rate_cents; }
+            cats[c].lines.push(pubLine);
             cats[c].subtotal_cents += gmEstLineAmountCents(it);
         });
         return {
@@ -35211,9 +35714,13 @@ function gmEstimatePublicPayload(est, settings, client, origin) {
             sections: catOrder.map(function(c) { return cats[c]; }),
             subtotal_cents: totals.subtotal_cents, discount_cents: totals.discount_cents, total_cents: totals.total_cents,
             discount_type: disc.type, discount_value: disc.value,
-            schedule: gmEstScheduleAmounts(est.schedule, totals.total_cents)
+            schedule: gmEstScheduleAmounts(est.schedule, totals.total_cents),
+            brazil_split: Number(est.extra_rule) === 1 && est.is_brazil ? gmEstBrazilSplit(o.items, totals) : undefined
         };
     });
+    // The small print goes in the estimate's Terms only when it goes out with no contract.
+    var presign = est.company_presign_json ? gmDocParseJsonObject(est.company_presign_json, null) : null;
+    var withContract = !!(presign && !presign.no_contract);
     var derived = gmEstDerivedStatus(est);
     var out = {
         number: est.number, revision: est.revision, display_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""),
@@ -35224,6 +35731,9 @@ function gmEstimatePublicPayload(est, settings, client, origin) {
         discount_type: est.discount_type, discount_value: est.discount_value,
         options: options,
         terms_included: est.terms_included, terms_excluded: est.terms_excluded, customer_notes: est.customer_notes,
+        extra_small_print: !withContract && contractHasExtra(est) ? CONTRACT_EXTRA_SMALL_PRINT_EN : undefined,
+        start_date: Number(est.extra_rule) === 1 && est.is_brazil ? est.start_date || null : undefined,
+        end_date: Number(est.extra_rule) === 1 && est.is_brazil ? est.end_date || null : undefined,
         accepted_option_id: est.accepted_option_id, accepted_at: est.accepted_at, accepted_signer_name: est.accepted_signer_name,
         accepted_signature_kind: est.accepted_signature_kind, accepted_by_kind: est.accepted_by_kind,
         change_request_text: est.change_request_text, decline_reason: est.decline_reason,
@@ -35299,6 +35809,8 @@ async function gmEstimateInternalPayload(env, est, settings, client, lead, origi
     pub.link_disabled_at = est.link_disabled_at || null;
     pub.link_expired = !est.link_disabled_at && gmEstLinkDead(est);
     pub.pdf_link = APEX_API_BASE + "/api/public/pdf/estimate/" + est.public_token;
+    pub.extra_rule = Number(est.extra_rule) === 1;
+    pub.start_date = est.start_date || null; pub.end_date = est.end_date || null;
     pub.options.forEach(function(o, i) {
         var src = est.options[i];
         var costs = gmEstOptionCosts(src.items);
@@ -35338,6 +35850,12 @@ async function gmEstimateInternalPayload(env, est, settings, client, lead, origi
             ln.material_cost_cents = it.material_cost_cents;
             ln.labor_cost_cents = it.labor_cost_cents;
             ln.other_cost_cents = it.other_cost_cents;
+            ln.rate_cents = it.rate_cents;
+            ln.material_cost_known = it.material_cost_known === undefined ? null : it.material_cost_known;
+            ln.labor_cost_known = it.labor_cost_known === undefined ? null : it.labor_cost_known;
+            ln.extra_percent = it.extra_percent || null;
+            ln.extra_amount_cents = it.extra_amount_cents || null;
+            ln.extra_missing = !!it.extra_missing;
             // Length by width inputs: for the editor only (this is the internal payload, never a customer page or PDF).
             ln.calc_kind = it.calc_kind || null;
             ln.calc_unit = it.calc_unit || null;
@@ -35711,6 +36229,8 @@ async function handleGetGmEstimate(id, estId, request, env) {
         var payload = await gmEstimateInternalPayload(env, est, settings, client, lead, new URL(request.url).origin);
         // The send sheet opens the lead's CURRENT phone (A4) and names the
         // sender the way the server would (C14).
+        if (!gmExtraViewer(user)) { sellerStripKeys(payload, ["extra_percent", "extra_amount_cents", "extra_missing"]); }
+        payload.send_blockers = gmEstBrazilBlockers(est, !!sessionSellerName(user));
         payload.send_phone = gmDocSendPhone(lead, est.customer_phone);
         payload.send_email = gmDocSendEmail(lead, est.customer_email);
         payload.send_business_name = settings.legal_name || (client && client.name) || "";
@@ -35721,8 +36241,52 @@ async function handleGetGmEstimate(id, estId, request, env) {
     }
 }
 
-// Shared field parsing for create / update.
-async function gmEstParseBody(env, id, body, settings) {
+// The extra figures are for the owner and partner (and Apex's own session).
+function gmExtraViewer(user) {
+    if (!user) { return false; }
+    if (user.role !== "client") { return true; }
+    var role = user.login_role || "client";
+    return role === "client" || role === "partner";
+}
+
+// POST gm/estimates/preview: line totals and the estimate total for a draft, so
+// someone who sees no costs still sees the right total while typing.
+async function handlePostGmEstimatePreview(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        var body = null;
+        try { body = await request.json(); } catch (e2) { body = null; }
+        if (!body || !Array.isArray(body.options) || body.options.length > 3) { return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400); }
+        var rule = await gmExtraReady(env);
+        if (rule && body.estimate_id) {
+            var src = await env.DB.prepare("SELECT extra_rule, lead_id FROM gm_estimates WHERE id = ? AND client_id = ?").bind(gmStr(body.estimate_id, 80), id).first();
+            // A salesperson may name only an estimate of their own lead.
+            if (src) { var guard = await gmEstSellerGuard(env, user, id, src.lead_id); if (guard) { return guard; } }
+            rule = !!(src && Number(src.extra_rule) === 1);
+        }
+        var pricing = await gmPricingById(env, id);
+        var options = body.options.map(function(o) {
+            var lines = (Array.isArray(o && o.items) ? o.items.slice(0, 200) : []).map(function(r) {
+                r = r || {};
+                var line = { qty: gmNum(r.qty) || 0, rate_cents: gmCents(r.rate_cents) || 0, line_type: GM_EST_LINE_TYPES.indexOf(r.line_type) === -1 ? "standard" : r.line_type };
+                if (rule) { gmEstApplyExtra(line, r.pricing_id ? pricing[r.pricing_id] : null); }
+                return line;
+            });
+            var disc = gmEstParseDiscount(o && o.discount_type, o && o.discount_value);
+            var totals = gmEstOptionTotals(lines, disc.type || null, disc.value);
+            return { line_totals: lines.map(gmEstLineAmountCents), subtotal_cents: totals.subtotal_cents, discount_cents: totals.discount_cents, total_cents: totals.total_cents };
+        });
+        return jsonOk({ options: options });
+    } catch (e) {
+        console.log("estimate preview failed: " + (e && e.message));
+        return jsonErr2("N\u00e3o foi poss\u00edvel calcular. Tente novamente.", "Could not calculate. Try again.", 500);
+    }
+}
+
+// Shared field parsing for create / update. extra = { ready, rule }.
+async function gmEstParseBody(env, id, body, settings, extra) {
     var f = {};
     var jobName = gmStr(body.job_name, 200);
     if (!jobName) { return { error: "Job name is required" }; }
@@ -35734,6 +36298,19 @@ async function gmEstParseBody(env, id, body, settings) {
     var vu = gmStr(body.valid_until, 10);
     if (vu && !/^\d{4}-\d{2}-\d{2}$/.test(vu)) { return { error: "valid_until must be YYYY-MM-DD" }; }
     f.valid_until = vu || gmDateAddDays(gmEasternToday(), settings.estimate_valid_days || 30);
+    if (extra && extra.rule) {
+        // Brazil: 10 days until the owner saves a validity of their own or picks a date.
+        if (!settings.valid_days_owner_set && body.valid_until_picked !== true && await gmIsBrazil(env, id)) {
+            f.valid_until = gmDateAddDays(gmEasternToday(), 10);
+        }
+        var dates = ["start_date", "end_date"];
+        for (var di = 0; di < dates.length; di++) {
+            var dv2 = gmStr(body[dates[di]], 10);
+            if (dv2 && !/^\d{4}-\d{2}-\d{2}$/.test(dv2)) { return { error: dates[di] + " must be YYYY-MM-DD" }; }
+            // An older app that does not send the field never erases it.
+            if (body[dates[di]] !== undefined) { f[dates[di]] = dv2 || null; }
+        }
+    }
     if (body.discount_type === "amount" || body.discount_type === "pct") {
         var dv = gmNum(body.discount_value);
         if (dv === null || dv < 0) { return { error: "discount_value must be a number of 0 or more" }; }
@@ -35748,7 +36325,7 @@ async function gmEstParseBody(env, id, body, settings) {
     f.terms_excluded = gmStr(body.terms_excluded, 4000);
     f.customer_notes = gmStr(body.customer_notes, 12000);
     f.internal_notes = gmStr(body.internal_notes, 4000);
-    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs));
+    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs), !!(extra && extra.rule));
     if (parsed.error) { return { error: parsed.error }; }
     f.mode = parsed.mode;
     return { fields: f, options: parsed.options };
@@ -35756,6 +36333,7 @@ async function gmEstParseBody(env, id, body, settings) {
 
 async function gmEstWriteOptions(env, est, options) {
     var stmts = [];
+    var extraReady = await gmExtraReady(env);
     options.forEach(function(o, i) {
         var oid = crypto.randomUUID();
         var totals = gmEstOptTotals(est, o);
@@ -35775,6 +36353,11 @@ async function gmEstWriteOptions(env, est, options) {
                 stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET calc_kind = ?, calc_length = ?, calc_width = ?, calc_depth = ?, calc_unit = ? WHERE id = ?")
                     .bind(it.calc_kind, it.calc_length, it.calc_width, it.calc_depth, it.calc_unit, lineId));
             }
+            if (extraReady) {
+                stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET extra_percent = ?, extra_amount_cents = ?, extra_cost_cents = ?, material_cost_known = ?, labor_cost_known = ? WHERE id = ?")
+                    .bind(it.extra_percent || null, it.extra_amount_cents || null, it.extra_cost_cents || null,
+                          it.material_cost_known === undefined ? null : it.material_cost_known, it.labor_cost_known === undefined ? null : it.labor_cost_known, lineId));
+            }
             // The ABC account and branch this line is ordered from (only for a business with several pairs; before the migration never set).
             if (it.abc_branch) {
                 stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET abc_ship_to = ?, abc_branch = ? WHERE id = ?").bind(it.abc_ship_to, it.abc_branch, lineId));
@@ -35786,6 +36369,11 @@ async function gmEstWriteOptions(env, est, options) {
 
 // Overrides are logged on the lead so an owner can always see who changed a
 // price-list rate and why (2b).
+async function gmEstWriteExtraFields(env, estId, rule, startDate, endDate) {
+    if (!rule) { return; }
+    await env.DB.prepare("UPDATE gm_estimates SET extra_rule = 1, start_date = ?, end_date = ? WHERE id = ?").bind(startDate || null, endDate || null, estId).run();
+}
+
 function gmEstOverrideEvents(est, options) {
     var events = [];
     options.forEach(function(o) {
@@ -35818,7 +36406,8 @@ async function handlePostGmEstimate(id, request, env) {
             return jsonErr("Complete the document settings (license number) before creating an estimate", 400);
         }
         settings._trust_body_costs = !sessionSellerName(user);
-        var parsed = await gmEstParseBody(env, id, body, settings);
+        var rule = await gmExtraReady(env);
+        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule });
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
         await gmEstApplyDefaultTerms(env, id, body, f);
@@ -35833,6 +36422,7 @@ async function handlePostGmEstimate(id, request, env) {
         ).bind(estId, id, leadId, num.number, f.mode, f.job_name, f.customer_name, f.customer_email, f.customer_phone, f.customer_address,
                f.valid_until, f.discount_type, f.discount_value, f.schedule_json, f.terms_included, f.terms_excluded, f.customer_notes, f.internal_notes, token, actor).run();
         var est = { id: estId, number: num.number, revision: 1, discount_type: f.discount_type, discount_value: f.discount_value };
+        await gmEstWriteExtraFields(env, estId, rule, f.start_date, f.end_date);
         await gmEstWriteOptions(env, est, parsed.options);
         await gmLogLeadEvents(env, id, leadId, actor, [{ action: "estimate_created", field: "estimate", old_value: null, new_value: num.number }].concat(gmEstOverrideEvents(est, parsed.options)));
         await gmCustomerToLead(env, id, leadId, gmEstEditedCustomer(body, f), actor, "edited on " + num.number);
@@ -35864,9 +36454,12 @@ async function handlePutGmEstimate(id, estId, request, env) {
         try { body = await request.json(); } catch (e2) { body = {}; }
         var settings = await gmDocSettingsRow(env, id);
         settings._trust_body_costs = !sessionSellerName(user);
-        var parsed = await gmEstParseBody(env, id, body, settings);
+        var rule = Number(est.extra_rule) === 1;
+        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule });
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
+        if (f.start_date === undefined) { f.start_date = est.start_date; }
+        if (f.end_date === undefined) { f.end_date = est.end_date; }
         var actor = actorName(user);
         var cols = ["mode", "job_name", "customer_name", "customer_email", "customer_phone", "customer_address", "valid_until", "discount_type", "discount_value", "schedule_json", "terms_included", "terms_excluded", "customer_notes", "internal_notes"];
         if (est.status === "draft") {
@@ -35883,6 +36476,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
             await env.DB.prepare("UPDATE gm_estimate_items SET option_id = 'replaced:' || option_id WHERE estimate_id = ? AND option_id NOT LIKE 'replaced:%'").bind(estId).run();
             await env.DB.prepare("UPDATE gm_estimate_options SET sort_order = sort_order + 1000, tier = 'replaced:' || tier WHERE estimate_id = ? AND tier NOT LIKE 'replaced:%'").bind(estId).run();
             var draftEst = { id: estId, number: est.number, revision: est.revision, discount_type: f.discount_type, discount_value: f.discount_value };
+            await gmEstWriteExtraFields(env, estId, rule, f.start_date, f.end_date);
             await gmEstWriteOptions(env, draftEst, parsed.options);
             await gmLogLeadEvents(env, id, est.lead_id, actor, gmEstOverrideEvents(draftEst, parsed.options));
             await gmCustomerToLead(env, id, est.lead_id, gmEstEditedCustomer(body, f), actor, "edited on " + est.number + (est.revision > 1 ? "-R" + est.revision : ""));
@@ -35901,6 +36495,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
         ).bind(newId, id, est.lead_id, est.job_id, est.number, rev, f.mode, f.job_name, f.customer_name, f.customer_email, f.customer_phone, f.customer_address,
                f.valid_until, f.discount_type, f.discount_value, f.schedule_json, f.terms_included, f.terms_excluded, f.customer_notes, f.internal_notes, token, actor).run();
         var newEst = { id: newId, number: est.number, revision: rev, discount_type: f.discount_type, discount_value: f.discount_value };
+        await gmEstWriteExtraFields(env, newId, rule, f.start_date, f.end_date);
         await gmEstWriteOptions(env, newEst, parsed.options);
         // The old revision stays live (the customer's link keeps working)
         // until the new one is SENT; handlePostGmEstimateSend supersedes
@@ -35942,6 +36537,7 @@ async function handlePostGmEstimateRevise(id, estId, request, env) {
         ).bind(newId, id, est.lead_id, est.job_id, est.number, rev, est.mode, est.job_name, est.customer_name, est.customer_email, est.customer_phone, est.customer_address,
                est.valid_until, est.discount_type, est.discount_value, est.schedule_json, est.terms_included, est.terms_excluded, est.customer_notes, est.internal_notes, token, actor).run();
         var newEst = { id: newId, number: est.number, revision: rev, discount_type: est.discount_type, discount_value: est.discount_value };
+        await gmEstWriteExtraFields(env, newId, Number(est.extra_rule) === 1, est.start_date, est.end_date);
         await gmEstWriteOptions(env, newEst, est.options.map(function(o) {
             return { tier: o.tier, label: o.label, discount_type: o.discount_type || null, discount_value: o.discount_type ? o.discount_value : null,
                      items: o.items.map(function(it) { var c = {}; Object.keys(it).forEach(function(k) { c[k] = it[k]; }); return c; }) };
@@ -35968,6 +36564,8 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
         if (["draft", "sent", "viewed", "changes_requested"].indexOf(est.status) === -1) {
             return jsonErr("A " + est.status + " estimate cannot be sent", 409);
         }
+        var brBlock = gmEstBrazilBlockers(est, !!sessionSellerName(user));
+        if (brBlock.length) { return jsonErr2(brBlock.map(function(b) { return b.pt; }).join(" "), brBlock.map(function(b) { return b.en; }).join(" "), 400); }
         var actor = actorName(user);
         // Send with contract (one link): optional, off by default. Everything
         // is checked before anything is written, so a refusal leaves the
@@ -35996,11 +36594,12 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
                     need_kind: pl.need_kind, need_template: pl.need_template, need_property_type: pl.need_property_type, need_oral_notice: pl.need_oral_notice,
                     need_pool_safety: pl.need_pool_safety ? CONTRACT_POOL_SAFETY_FEATURES : null,
                     builds_pools: pl.builds_pools, is_pool: pl.is_pool, kind: pl.kind, property_type: pl.property_type, blockers: pl.blockers,
-                    signature: flow.pre ? (flow.pre.approved === true && flow.pre.revision === est.revision ? "approved" : (flow.pre.pending === true ? "pending" : null)) : null,
+                    signature: flow.pre ? (gmEstApprovalStands(flow.pre, est) ? "approved" : (flow.pre.pending === true ? "pending" : null)) : null,
                     contract_needed: pl.contract_needed, amount_cents: pl.amount_cents, job_state: pl.job_state, can_sign: flow.can_sign !== false,
                     prefill: flow.hints ? flow.hints.prefill : null, history: flow.hints ? flow.hints.history : {} });
             }
         }
+        await gmEstFreezeExtra(env, est);
         var res = await env.DB.prepare(
             "UPDATE gm_estimates SET status = 'sent', sent_at = COALESCE(sent_at, datetime('now')), updated_at = datetime('now') " +
             "WHERE id = ? AND client_id = ? AND status IN ('draft','sent','viewed','changes_requested')"
@@ -36129,7 +36728,7 @@ async function gmEstFullFlowCheck(env, user, id, est, body, checkOnly) {
     var extra = gmEstFlowExtra(body);
     var pre = gmDocParseJsonObject(est.company_presign_json, null);
     // What a signer already approved for this revision is sent as it was approved.
-    if (!checkOnly && pre && pre.approved === true && pre.revision === est.revision) {
+    if (!checkOnly && gmEstApprovalStands(pre, est)) {
         var plan0 = await gmEstContractPlan(env, id, est, { answers: pre.answers || {}, flags: pre.flags || {}, kind: pre.kind || undefined, cleaning_template: pre.cleaning_template || undefined });
         return { signer: { ok: true, name: pre.signer_name }, typed_name: pre.typed_name, plan: plan0, extra: { answers: pre.answers || {}, flags: pre.flags || {} }, preapproved: pre };
     }
@@ -36347,6 +36946,7 @@ async function handlePostGmEstimateMarkAccepted(id, estId, request, env) {
         } else { optionId = est.options[0] ? est.options[0].id : null; }
         var signer = gmStr(body.signer_name, 120) || est.customer_name || null;
         var actor = actorName(user);
+        await gmEstFreezeExtra(env, est);
         var snap = await gmEstStoreSnapshot(env, id, est, request);
         var res = await env.DB.prepare(
             "UPDATE gm_estimates SET status = 'accepted', accepted_option_id = ?, accepted_signer_name = ?, accepted_by_kind = 'contractor', accepted_by_actor = ?, " +
@@ -36684,11 +37284,16 @@ async function handlePostPublicEstimateAccept(token, request, env) {
         if (est.mode === "tiered") {
             if (!optionId || !est.options.some(function(o) { return o.id === optionId; })) { return jsonErr("Please choose an option", 400); }
         } else { optionId = est.options[0] ? est.options[0].id : null; }
+        // Security pass 2026-12-07: nothing is stored unless the estimate can
+        // still be accepted. Before, the drawing was written first, so anyone
+        // holding the link could replace the signature of a signed estimate.
+        if (["sent", "viewed", "changes_requested"].indexOf(est.status) === -1) { return jsonErr("This estimate can no longer be accepted.", 409); }
         var sigKey = null;
         if (kind === "drawn") {
             var dataUrl = typeof body.signature_png === "string" ? body.signature_png : "";
             var m = dataUrl.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
             if (!m) { return jsonErr("Please draw your signature", 400); }
+            if (m[1].length > 560000) { return jsonErr("Signature image too large", 400); }
             var bin = atob(m[1]);
             if (bin.length > 400000) { return jsonErr("Signature image too large", 400); }
             var bytes = new Uint8Array(bin.length);
@@ -36932,7 +37537,7 @@ async function handlePostGmEstimateSignApprove(id, estId, request, env) {
         var actor = actorName(user);
         var signed = { v: 1, approved: true, signer_name: signer.name, typed_name: typed, user: actor, actor_record: contractActorRecord(user), consent: pend.no_contract ? false : true,
             consent_text_sha256: consentTextHash, ip: request.headers.get("CF-Connecting-IP") || null, user_agent: (request.headers.get("User-Agent") || "").slice(0, 400) || null,
-            at: new Date().toISOString().slice(0, 19).replace("T", " "), estimate_number: est.number, revision: est.revision, no_contract: pend.no_contract,
+            at: new Date().toISOString().slice(0, 19).replace("T", " "), estimate_number: est.number, revision: est.revision, totals: gmEstTotalsKey(est), no_contract: pend.no_contract,
             answers: pend.answers, flags: pend.flags, kind: pend.kind, cleaning_template: pend.cleaning_template, requested_by: pend.requested_by };
         var res = await env.DB.prepare("UPDATE gm_estimates SET company_presign_json = ? WHERE id = ? AND client_id = ? AND company_presign_json = ?").bind(JSON.stringify(signed), estId, id, raw).run();
         if (!res.meta || !res.meta.changes) { return jsonErr2("Já foi assinado por outra pessoa.", "Someone else already signed it.", 409, { code: "already_signed" }); }
@@ -40191,6 +40796,212 @@ async function affiliateRoute(request, env, path, method) {
 }
 
 // ===========================================================================
+// TWO VIEWS, ONE PASSKEY, 2026-12-07. A person whose mobile number already
+// signs in (owner, partner, staff, salesperson) can also be an affiliate, and an
+// affiliate can later become a client. No second passkey and no second Stytch
+// user: the SAME Stytch registration id is listed in both allow lists
+// (login_passkeys and affiliate_passkeys). No schema change.
+//
+// SECURITY. An invite link alone never links anything: the person proves they
+// are the holder by using the passkey they already have, and the stored number
+// and Stytch user must both match. Sessions stay separate (capt_ and afp_).
+// Switching needs a session that a passkey made, plus a live shared passkey.
+// ===========================================================================
+// existing and lost_passkey are true, false or absent. Anything else is refused.
+function twoViewsBadFlags(body) {
+    return !!body && ["existing", "lost_passkey"].some(function(k) { return body[k] !== undefined && typeof body[k] !== "boolean"; });
+}
+function twoViewsUsePasskeyMsg() {
+    return jsonErr2("Use a passkey que você já tem no Apex.", "Use the passkey you already have in Apex.", 409, { code: "use_passkey" });
+}
+function twoViewsNoMatch() {
+    return jsonErr2("Essa passkey não é deste número. Abra o link no celular em que você já entra no Apex.",
+        "That passkey does not belong to this number. Open the link on the phone where you already sign in to Apex.", 401, { code: "no_match" });
+}
+// Does this number already have a live business passkey?
+async function twoViewsHasBusinessPasskey(env, phone) {
+    try {
+        return !!(await env.DB.prepare(
+            "SELECT 1 AS x FROM login_people p JOIN login_passkeys k ON k.person_id = p.id " +
+            "WHERE p.phone_e164 = ? AND p.status = 'active' AND p.stytch_user_id IS NOT NULL AND k.revoked_at IS NULL LIMIT 1"
+        ).bind(phone).first());
+    } catch (e) { if (!affiliateMissingTable(e)) { throw e; } return false; }
+}
+// A business invite uses the affiliate's passkey only for a person who never had
+// a business passkey. A new or lost device keeps the normal code steps.
+async function twoViewsBusinessUsesPasskey(env, row) {
+    try {
+        if (await env.DB.prepare("SELECT 1 AS x FROM login_passkeys WHERE person_id = ? LIMIT 1").bind(row.person_id).first()) { return false; }
+        return !!(await env.DB.prepare(
+            "SELECT 1 AS x FROM affiliate_people a JOIN affiliate_passkeys k ON k.person_id = a.id " +
+            "WHERE a.phone_e164 = ? AND a.status = 'active' AND a.stytch_user_id IS NOT NULL AND k.revoked_at IS NULL LIMIT 1"
+        ).bind(row.phone_e164).first());
+    } catch (e) { if (!affiliateMissingTable(e)) { throw e; } return false; }
+}
+// Proves the person holds a passkey of the OTHER side for the invited number.
+// side is the side that already has it. Answers { userId, regId } or null.
+async function twoViewsProve(env, side, phone, credential) {
+    var cred = passkeyCredentialString(credential);
+    if (!cred) { return null; }
+    var r = await stytchCall(env, "/v1/webauthn/authenticate", { public_key_credential: cred });
+    if (!r.ok || !r.data.user_id || !r.data.webauthn_registration_id) { return null; }
+    var keys = side === "business" ? "login_passkeys" : "affiliate_passkeys";
+    var people = side === "business" ? "login_people" : "affiliate_people";
+    var found = (await env.DB.prepare(
+        "SELECT p.phone_e164, p.stytch_user_id FROM " + keys + " k JOIN " + people + " p ON p.id = k.person_id " +
+        "WHERE k.webauthn_registration_id = ? AND k.revoked_at IS NULL AND p.status = 'active'"
+    ).bind(String(r.data.webauthn_registration_id)).all()).results || [];
+    var ok = found.some(function(p) {
+        return p.phone_e164 === phone && p.stytch_user_id && passkeyConstantEq(p.stytch_user_id, String(r.data.user_id));
+    });
+    return ok ? { userId: String(r.data.user_id), regId: String(r.data.webauthn_registration_id) } : null;
+}
+// A device added by a signed in person who has both views opens the partner area
+// too. Never from an invite link and code (a phone number can change hands), and
+// never from the affiliate side into a business.
+async function twoViewsMirror(env, personId, regId) {
+    try {
+        var rows = (await env.DB.prepare("SELECT DISTINCT a.id AS aff_id " + TWO_VIEWS_LINK + "WHERE p.id = ?").bind(personId).all()).results || [];
+        var nowIso = passkeyNow().toISOString();
+        for (var i = 0; i < rows.length; i++) {
+            await env.DB.prepare("INSERT OR IGNORE INTO affiliate_passkeys (id, person_id, webauthn_registration_id, created_at, label) VALUES (?, ?, ?, ?, ?)")
+                .bind(crypto.randomUUID(), rows[i].aff_id, regId, nowIso, null).run();
+        }
+    } catch (e) { if (!affiliateMissingTable(e)) { console.log("two views mirror failed"); } }
+}
+// A removed, lost or replaced device stops opening the partner area as well.
+// everywhere (lost, or the person removed it themself): also the other businesses
+// that list the same passkey. Turning a login off never comes here.
+async function twoViewsCloseDevices(env, personId, keyId, keepRegId, everywhere) {
+    var which = "SELECT webauthn_registration_id FROM login_passkeys WHERE person_id = ?" +
+        (keyId ? " AND id = ?" : "") + (keepRegId ? " AND webauthn_registration_id != ?" : "");
+    var args = [personId];
+    if (keyId) { args.push(keyId); }
+    if (keepRegId) { args.push(keepRegId); }
+    var nowIso = passkeyNow().toISOString();
+    if (everywhere) {
+        try {
+            await env.DB.prepare("DELETE FROM client_auth_tokens WHERE token_hash IN (SELECT token_hash FROM login_session_passkeys WHERE webauthn_registration_id IN (" + which + "))")
+                .bind(...args).run();
+        } catch (e0) { if (!affiliateMissingTable(e0)) { console.log("two views close failed"); } }
+        await env.DB.prepare("UPDATE login_passkeys SET revoked_at = ? WHERE revoked_at IS NULL AND webauthn_registration_id IN (" + which + ")")
+            .bind(nowIso, ...args).run();
+    }
+    try {
+        var hit = (await env.DB.prepare("SELECT DISTINCT person_id FROM affiliate_passkeys WHERE webauthn_registration_id IN (" + which + ")").bind(...args).all()).results || [];
+        if (!hit.length) { return; }
+        await env.DB.prepare("UPDATE affiliate_passkeys SET revoked_at = ? WHERE revoked_at IS NULL AND webauthn_registration_id IN (" + which + ")")
+            .bind(nowIso, ...args).run();
+        for (var i = 0; i < hit.length; i++) {
+            await env.DB.prepare("DELETE FROM affiliate_sessions WHERE person_id = ?").bind(hit[i].person_id).run();
+        }
+    } catch (e) { if (!affiliateMissingTable(e)) { console.log("two views close failed"); } }
+}
+// Which passkey made a session. Best effort: without it there is no switching.
+async function twoViewsRememberKey(env, token, regId) {
+    if (!regId) { return; }
+    try {
+        await env.DB.prepare("INSERT OR REPLACE INTO login_session_passkeys (token_hash, webauthn_registration_id, created_at) VALUES (?, ?, ?)")
+            .bind(await sha256Hex(token), String(regId), new Date().toISOString()).run();
+    } catch (e) { console.log("session passkey not recorded"); }
+}
+async function twoViewsSessionKey(env, tokenHash) {
+    var row = await env.DB.prepare("SELECT webauthn_registration_id AS reg FROM login_session_passkeys WHERE token_hash = ?").bind(tokenHash).first();
+    return row ? row.reg : null;
+}
+var TWO_VIEWS_LINK =
+    "FROM login_people p JOIN login_passkeys lk ON lk.person_id = p.id AND lk.revoked_at IS NULL " +
+    "JOIN affiliate_passkeys ak ON ak.webauthn_registration_id = lk.webauthn_registration_id AND ak.revoked_at IS NULL " +
+    "JOIN affiliate_people a ON a.id = ak.person_id AND a.status = 'active' AND a.stytch_user_id = p.stytch_user_id " +
+    "JOIN apex_partners ap ON ap.id = a.partner_id AND ap.plan = 'business_system' AND ap.referral_slug IS NOT NULL ";
+async function twoViewsOpenOnly(env, rows) {
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+        if (!(await clientAccessState(env, rows[i].client_id)).off) { out.push(rows[i]); }
+    }
+    return out;
+}
+// The businesses the affiliate of this session may switch to: the passkey that
+// made the session must be live on both sides.
+async function twoViewsBusinesses(env, affPersonId, regId) {
+    if (!regId) { return []; }
+    var rows = (await env.DB.prepare(
+        "SELECT DISTINCT p.id, p.username, p.client_id, p.role, c.name " + TWO_VIEWS_LINK +
+        "JOIN clients c ON c.id = p.client_id WHERE a.id = ? AND lk.webauthn_registration_id = ? AND p.status = 'active' AND p.username IS NOT NULL ORDER BY c.name"
+    ).bind(affPersonId, regId).all()).results || [];
+    return twoViewsOpenOnly(env, rows);
+}
+// What a business session may switch to. Only a session a passkey made, while
+// that passkey is live: never a password or a preview session.
+async function twoViewsFromBusiness(env, user) {
+    var none = { partner: null, businesses: [], regId: null };
+    if (!user || user.role !== "client" || !user.token_hash || !user.username) { return none; }
+    var regId = await twoViewsSessionKey(env, user.token_hash);
+    if (!regId) { return none; }
+    var me = await env.DB.prepare(
+        "SELECT p.id, p.stytch_user_id FROM login_people p JOIN login_passkeys lk ON lk.person_id = p.id AND lk.revoked_at IS NULL " +
+        "WHERE lk.webauthn_registration_id = ? AND p.client_id = ? AND p.username = ? AND p.status = 'active' LIMIT 1"
+    ).bind(regId, user.client_id, user.username).first();
+    if (!me || !me.stytch_user_id) { return none; }
+    var partner = null;
+    try {
+        partner = await env.DB.prepare("SELECT a.id, a.partner_id " + TWO_VIEWS_LINK + "WHERE p.id = ? AND lk.webauthn_registration_id = ? LIMIT 1")
+            .bind(me.id, regId).first();
+    } catch (e) { if (!affiliateMissingTable(e)) { throw e; } }
+    var others = (await env.DB.prepare(
+        "SELECT DISTINCT p.id, p.username, p.client_id, p.role, c.name FROM login_people p " +
+        "JOIN login_passkeys lk ON lk.person_id = p.id AND lk.revoked_at IS NULL JOIN clients c ON c.id = p.client_id " +
+        "WHERE lk.webauthn_registration_id = ? AND p.stytch_user_id = ? AND p.id != ? AND p.status = 'active' AND p.username IS NOT NULL ORDER BY c.name"
+    ).bind(regId, me.stytch_user_id, me.id).all()).results || [];
+    return { partner: partner, businesses: await twoViewsOpenOnly(env, others), regId: regId };
+}
+// GET /api/two-views and POST /api/two-views/switch { to } -- the view switcher.
+async function twoViewsRoute(request, env, path, method) {
+    if (!passkeyEnabled(env)) { return jsonErr("Not found", 404); }
+    var isSwitch = path === "/api/two-views/switch";
+    if (!(isSwitch ? method === "POST" : (path === "/api/two-views" && method === "GET"))) { return jsonErr("Not found", 404); }
+    if (new URL(request.url).searchParams.has("previewAs")) { return jsonErr("Preview is read-only", 403); }
+    if (publicReadRateLimited(request, "twoviews", "", 60, 0)) {
+        return jsonErr2("Muitas tentativas. Aguarde alguns minutos.", "Too many tries. Wait a few minutes.", 429, { code: "busy" });
+    }
+    var names = function(list) { return list.map(function(b) { return { id: b.id, name: b.name }; }); };
+    try {
+        var body = isSwitch ? await affiliateReadBody(request) : {};
+        if (isSwitch && (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).join() !== "to" ||
+            typeof body.to !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.to))) { return affiliateBadInput(); }
+        var list, regId, link = null;
+        if (/^Bearer\s+afp_/.test(String(request.headers.get("Authorization") || "").trim())) {
+            var s = await affSession(request, env);
+            if (!s) { return affUnauthorized(); }
+            regId = await twoViewsSessionKey(env, s.token_hash);
+            list = await twoViewsBusinesses(env, s.person_id, regId);
+        } else {
+            var user = await authenticate(request, env);
+            if (!user) { return jsonErr("Unauthorized", 401); }
+            if (user.role !== "client") { return jsonErr("Forbidden", 403); }
+            var from = await twoViewsFromBusiness(env, user);
+            regId = from.regId; list = from.businesses; link = from.partner;
+        }
+        if (!isSwitch) { return jsonOk({ partner: !!link, businesses: names(list) }); }
+        if (body.to === "partner" && link) {
+            var token = await affMintSession(env, link.id, link.partner_id, regId);
+            await loginActivityRecord(env, request, { person_id: link.id, role: "affiliate", kind: "view_switch_partner", detail: {} });
+            return jsonOk({ token: token });
+        }
+        var pick = list.filter(function(b) { return b.id === body.to; })[0];
+        if (!pick) { return affiliateNotFound(); }
+        var session = await passkeyMintSession(env, pick.username, pick.id, request, regId);
+        if (!session || session.accessOff) { return affiliateNotFound(); }
+        await loginActivityRecord(env, request, { client_id: pick.client_id, person_id: pick.id, username: pick.username, role: pick.role, kind: "view_switch_business", detail: {} });
+        return jsonOk(session);
+    } catch (e) {
+        if (affiliateMissingTable(e)) { return isSwitch ? affiliateNotFound() : jsonOk({ partner: false, businesses: [] }); }
+        console.log("two views error: " + (e && e.message));
+        return jsonErr2("Algo deu errado. Tente novamente.", "Something went wrong. Try again.", 500);
+    }
+}
+
+// ===========================================================================
 // AFFILIATE (PARTNER) LOGIN AND PARTNER AREA, 2026-12-07.
 //
 // An affiliate is a Business System apex_partners row. Its person signs in the
@@ -40203,8 +41014,9 @@ async function affiliateRoute(request, env, path, method) {
 // never accepts that token, so it is refused by every route outside
 // /api/affiliate-portal/*. Every partner area read is filtered by the partner id
 // of the session, read from the database, never from the request. The people
-// list carries a name, a state and a date only: no phone, email, address,
-// money or id of a business.
+// list carries what is needed to follow up (name, business, phone, WhatsApp,
+// state, date) and the affiliate's own marks and notes: no email, address,
+// money, staff stage or note, or id of a business.
 //
 // Until the migration is applied every route here answers "Not available yet".
 // The whole group is dark (404) while PASSKEY_LOGIN_ENABLED is not "1".
@@ -40252,7 +41064,14 @@ async function affCreateInvite(env, personId) {
     ]);
     return { invite_url: AFF_INVITE_URL + token, expires_at: expires };
 }
-function affInviteMessage(lang, first, link) {
+function affInviteMessage(lang, first, link, hasPasskey) {
+    if (hasPasskey) {
+        return lang === "en"
+            ? "Hi " + first + "! Apex invited you to the partner area, where you see the people you brought and share your link. " +
+                "Open this link on the phone where you already sign in to Apex and confirm with the same passkey: " + link + "\n\nThe link is valid for 72 hours."
+            : "Olá " + first + "! A Apex convidou você para a área de parceiros, onde você vê as pessoas que indicou e compartilha o seu link. " +
+                "Abra este link no celular em que você já entra no Apex e confirme com a mesma passkey: " + link + "\n\nO link vale por 72 horas.";
+    }
     if (lang === "en") {
         return "Hi " + first + "! Apex invited you to the partner area, where you see the people you brought and share your link. " +
             "Open this link to create your passkey access: " + link + "\n\nThe link is valid for 72 hours.";
@@ -40277,14 +41096,6 @@ async function handlePostAffiliateAccess(request, env, partnerId) {
     if (!partner.referral_slug) { return jsonErr2("Este afiliado ainda não tem link.", "This affiliate has no link yet.", 409, { code: "no_link" }); }
     var name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 200) : String(partner.name || "").slice(0, 200);
     try {
-        // One phone number is one Stytch user. A number that already signs in to
-        // a business would put two passkeys of the same user on one device, so
-        // it is refused (open decision in the build report).
-        var biz = await env.DB.prepare("SELECT 1 AS x FROM login_people WHERE phone_e164 = ? LIMIT 1").bind(ph.e164).first();
-        if (biz) {
-            return jsonErr2("Este número já entra em um negócio no Apex. Use outro celular para a área de parceiro.",
-                "This number already signs in to a business in Apex. Use another mobile number for the partner area.", 409, { code: "phone_in_use" });
-        }
         var other = await env.DB.prepare("SELECT 1 AS x FROM affiliate_people WHERE phone_e164 = ? AND partner_id != ?").bind(ph.e164, partnerId).first();
         if (other) {
             return jsonErr2("Este número já é de outro afiliado.", "This number already belongs to another affiliate.", 409, { code: "phone_in_use" });
@@ -40311,8 +41122,9 @@ async function handlePostAffiliateAccess(request, env, partnerId) {
         }
         var inv = await affCreateInvite(env, person.id);
         var first = passkeyFirstName(name);
-        var msgPt = affInviteMessage("pt", first, inv.invite_url);
-        var msgEn = affInviteMessage("en", first, inv.invite_url);
+        var hasPasskey = await twoViewsHasBusinessPasskey(env, ph.e164);
+        var msgPt = affInviteMessage("pt", first, inv.invite_url, hasPasskey);
+        var msgEn = affInviteMessage("en", first, inv.invite_url, hasPasskey);
         var digits = ph.e164.replace(/\D/g, "");
         return jsonOk({
             invite_url: inv.invite_url, expires_at: inv.expires_at, masked_phone: passkeyMaskPhone(ph.e164),
@@ -40378,13 +41190,15 @@ async function handleGetAffInviteInfo(request, env) {
     return jsonOk({
         name: passkeyFirstName(row.display_name), masked_phone: passkeyMaskPhone(row.phone_e164),
         expires_at: row.expires_at, code_sent: !!row.stytch_method_id, resend_in: cooldown,
-        channel: passkeyChannelFor(row.phone_e164)
+        channel: passkeyChannelFor(row.phone_e164), use_passkey: await twoViewsHasBusinessPasskey(env, row.phone_e164)
     });
 }
 async function handlePostAffSendCode(request, env) {
     var body = await affiliateReadBody(request) || {};
+    if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
     var row = await affLoadInvite(env, body.t);
     if (!affInviteUsable(row)) { return passkeyFail("later"); }
+    if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     if (!passkeyCountryAllowed(env, row.phone_e164) || !passkeyPhoneSendable(env, row.phone_e164)) { return passkeyFail("later"); }
     var channel = passkeyChannelFor(row.phone_e164);
     var now = passkeyNow().getTime();
@@ -40430,8 +41244,10 @@ async function handlePostAffSendCode(request, env) {
 }
 async function handlePostAffVerifyCode(request, env) {
     var body = await affiliateReadBody(request) || {};
+    if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
     var row = await affLoadInvite(env, body.t);
     if (!affInviteUsable(row)) { return passkeyFail("link"); }
+    if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     var code = String(body.code || "").replace(/\s/g, "");
     if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
     var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
@@ -40452,20 +41268,24 @@ async function handlePostAffVerifyCode(request, env) {
     if (!opts || !opts.challenge) { return passkeyFail("unavailable"); }
     return jsonOk({ verified: true, options: opts, register_until: until });
 }
-async function affMintSession(env, personId, partnerId) {
+async function affMintSession(env, personId, partnerId, regId) {
     await env.DB.prepare("DELETE FROM affiliate_sessions WHERE expires_at <= ?").bind(passkeyNow().toISOString()).run();
     var token = AFF_TOKEN_PREFIX + passkeyNewToken();
     var nowMs = passkeyNow().getTime();
     await env.DB.prepare("INSERT INTO affiliate_sessions (token_hash, person_id, partner_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
         .bind(await sha256Hex(token), personId, partnerId, passkeyIso(nowMs + AFF_SESSION_DAYS * 24 * 3600 * 1000), passkeyIso(nowMs)).run();
+    await twoViewsRememberKey(env, token, regId);
     await env.DB.prepare("UPDATE affiliate_people SET last_login_at = ? WHERE id = ?").bind(passkeyIso(nowMs), personId).run();
     return token;
 }
 async function handlePostAffRegister(request, env) {
     var body = await affiliateReadBody(request) || {};
+    if (twoViewsBadFlags(body)) { return affiliateBadInput(); }
     if (body.adult_confirmed !== true) { return passkeyFail("adult"); }
     var row = await affLoadInvite(env, body.t);
     if (!affInviteUsable(row)) { return passkeyFail("link"); }
+    if (body.existing === true) { return handlePostAffUseExisting(request, env, row, body); }
+    if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     if (!row.register_until || row.register_until <= passkeyNow().toISOString() || !row.stytch_user_id) { return passkeyFail("code"); }
     var cred = passkeyCredentialString(body.credential);
     if (!cred) { return passkeyFail("register"); }
@@ -40481,8 +41301,28 @@ async function handlePostAffRegister(request, env) {
         env.DB.prepare("UPDATE affiliate_invites SET used_at = ?, register_until = NULL WHERE id = ?").bind(nowIso, row.id),
         env.DB.prepare("UPDATE affiliate_people SET status = 'active', accepted_at = COALESCE(accepted_at, ?) WHERE id = ?").bind(nowIso, row.person_id)
     ]);
-    var token = await affMintSession(env, row.person_id, row.partner_id);
+    var token = await affMintSession(env, row.person_id, row.partner_id, r.data.webauthn_registration_id);
     await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_passkey_registered", detail: {} });
+    return jsonOk({ token: token });
+}
+// A person who already signs in to a business accepts with that same passkey:
+// the partner area is added to it. No code, no new passkey.
+async function handlePostAffUseExisting(request, env, row, body) {
+    if (await passkeySigninRateLimited(env, request)) { return passkeyFail("busy"); }
+    var proof = await twoViewsProve(env, "business", row.phone_e164, body.credential);
+    if (!proof || (row.stytch_user_id && !passkeyConstantEq(row.stytch_user_id, proof.userId))) { return twoViewsNoMatch(); }
+    var nowIso = passkeyNow().toISOString();
+    var ua = String(request.headers.get("User-Agent") || "").slice(0, 200);
+    await env.DB.batch([
+        env.DB.prepare("UPDATE affiliate_people SET stytch_user_id = ? WHERE id = ?").bind(proof.userId, row.person_id),
+        env.DB.prepare("INSERT INTO affiliate_passkeys (id, person_id, webauthn_registration_id, created_at, label) VALUES (?, ?, ?, ?, ?) " +
+            "ON CONFLICT(webauthn_registration_id) DO UPDATE SET revoked_at = NULL, person_id = excluded.person_id")
+            .bind(crypto.randomUUID(), row.person_id, proof.regId, nowIso, passkeyDeviceLabelOrDefault(ua, null)),
+        env.DB.prepare("UPDATE affiliate_invites SET used_at = ?, register_until = NULL WHERE id = ?").bind(nowIso, row.id),
+        env.DB.prepare("UPDATE affiliate_people SET status = 'active', accepted_at = COALESCE(accepted_at, ?) WHERE id = ?").bind(nowIso, row.person_id)
+    ]);
+    var token = await affMintSession(env, row.person_id, row.partner_id, proof.regId);
+    await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_passkey_linked", detail: {} });
     return jsonOk({ token: token });
 }
 async function handlePostAffSigninStart(request, env) {
@@ -40509,7 +41349,7 @@ async function handlePostAffSigninFinish(request, env) {
     if (!row || row.status !== "active" || row.plan !== "business_system" || !passkeyConstantEq(row.stytch_user_id, String(r.data.user_id))) {
         return passkeyFail("signin");
     }
-    var token = await affMintSession(env, row.person_id, row.partner_id);
+    var token = await affMintSession(env, row.person_id, row.partner_id, r.data.webauthn_registration_id);
     await loginActivityRecord(env, request, { person_id: row.person_id, role: "affiliate", kind: "affiliate_signin_passkey", detail: {} });
     return jsonOk({ token: token });
 }
@@ -40548,11 +41388,53 @@ function affEasternDay(value) {
     if (s.length <= 10 || isNaN(d.getTime())) { return s.slice(0, 10); }
     return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
-async function affPeople(env, partnerId) {
+// The referred people of ONE affiliate (partnerId always comes from the
+// session). ref is how the page names a person: no business id leaves.
+async function affRows(env, partnerId) {
     var rows = (await env.DB.prepare(
-        "SELECT id, name, status, COALESCE(archived, 0) AS archived, created_at FROM clients " +
+        "SELECT id, name, status, phone, whatsapp, contacts, COALESCE(archived, 0) AS archived, created_at FROM clients " +
         "WHERE referred_by_partner_id = ? AND plan = 'business_system' ORDER BY created_at DESC LIMIT 2000"
     ).bind(partnerId).all()).results || [];
+    var gone = {};
+    try {
+        ((await env.DB.prepare(
+            "SELECT j.client_id FROM deletion_jobs j JOIN clients c ON c.id = j.client_id WHERE c.referred_by_partner_id = ? " +
+            "AND j.stage != 'pictures' AND j.state != 'cancelled' AND j.destructive_at IS NOT NULL"
+        ).bind(partnerId).all()).results || []).forEach(function(r) { gone[r.client_id] = true; });
+    } catch (e) { if (!affMissing(e)) { throw e; } }
+    for (var i = 0; i < rows.length; i++) {
+        rows[i].ref = (await sha256Hex(partnerId + ":" + rows[i].id)).slice(0, 32);
+        rows[i].gone = !!gone[rows[i].id];
+    }
+    return rows;
+}
+// What is needed to follow up, and nothing else: the person (the business's
+// first contact), the business, the phone and the WhatsApp number.
+function affContact(c) {
+    var first = null;
+    try { var list = JSON.parse(c.contacts || "null"); if (Array.isArray(list) && list[0] && typeof list[0] === "object") { first = list[0]; } } catch (e) { first = null; }
+    function text(v) { return typeof v === "string" ? v.trim().slice(0, 200) : ""; }
+    var business = text(c.name);
+    var name = text(first && first.name) || business;
+    var phone = text(first && first.phone) || text(c.phone);
+    return { name: name, business: business === name ? "" : business, phone: phone, whatsapp: text(first && first.whatsapp) || text(c.whatsapp) || phone };
+}
+// The affiliate's own marks and notes (migrations/affiliate_followups.sql).
+async function affFollowUps(env, partnerId) {
+    var out = { ready: true, contacted: {}, notes: {} };
+    try {
+        ((await env.DB.prepare("SELECT client_id, contacted_at FROM affiliate_contacted WHERE partner_id = ?").bind(partnerId).all()).results || [])
+            .forEach(function(r) { out.contacted[r.client_id] = r.contacted_at; });
+        ((await env.DB.prepare("SELECT id, client_id, content, created_at FROM affiliate_notes WHERE partner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 5000").bind(partnerId).all()).results || [])
+            .forEach(function(r) { (out.notes[r.client_id] = out.notes[r.client_id] || []).push({ id: r.id, body: r.content, created_at: r.created_at }); });
+    } catch (e) {
+        if (!affMissing(e)) { throw e; }
+        out.ready = false;
+    }
+    return out;
+}
+async function affPeople(env, partnerId) {
+    var rows = await affRows(env, partnerId);
     var offSet = {};
     if (rows.length) {
         try {
@@ -40562,16 +41444,51 @@ async function affPeople(env, partnerId) {
             offRows.forEach(function(r) { offSet[r.client_id] = true; });
         } catch (e) { if (!affMissing(e)) { throw e; } }
     }
+    var follow = await affFollowUps(env, partnerId);
     var tiles = { enrolled: 0, active: 0, waitlist: 0 };
-    var people = rows.map(function(c) {
-        var st = affPersonState(c, offSet);
+    // A deleted business still counts as enrolled to date, and is not listed.
+    rows.forEach(function(c) {
+        var st = c.gone ? "not_active" : affPersonState(c, offSet);
         if (c.status !== "lead") { tiles.enrolled++; }
         if (st === "active") { tiles.active++; }
         if (st === "waitlist") { tiles.waitlist++; }
-        // Name, state and the date only. Nothing else about the business leaves.
-        return { name: String(c.name || ""), state: st, since: affEasternDay(c.created_at) };
     });
-    return { tiles: tiles, people: people };
+    var people = rows.filter(function(c) { return !c.gone; }).map(function(c) {
+        var st = affPersonState(c, offSet);
+        var who = affContact(c);
+        // No email, address, money, staff stage or staff note ever.
+        return { ref: c.ref, name: who.name, business: who.business, phone: who.phone, whatsapp: who.whatsapp, state: st, since: affEasternDay(c.created_at),
+            contacted_at: follow.contacted[c.id] || null, notes: follow.notes[c.id] || [] };
+    });
+    return { tiles: tiles, people: people, follow_ready: follow.ready };
+}
+// POST follow-contacted { ref } and follow-note { ref, body }. The person is
+// looked up only among this session's own people.
+async function handlePostAffFollow(request, env, s, sub) {
+    var body = await affiliateReadBody(request);
+    var ref = body && typeof body.ref === "string" ? body.ref : "";
+    var row = ref ? (await affRows(env, s.partner_id)).filter(function(c) { return c.ref === ref && !c.gone; })[0] : null;
+    if (!row) { return affiliateNotFound(); }
+    var limited = await publicWriteRateLimit(env, request, "affflw", s.partner_id, 60, 60);
+    if (limited) { return limited; }
+    var now = new Date().toISOString();
+    try {
+        if (sub === "follow-contacted") {
+            await env.DB.prepare("INSERT OR IGNORE INTO affiliate_contacted (partner_id, client_id, contacted_at) VALUES (?, ?, ?)").bind(s.partner_id, row.id, now).run();
+            var saved = await env.DB.prepare("SELECT contacted_at FROM affiliate_contacted WHERE partner_id = ? AND client_id = ?").bind(s.partner_id, row.id).first();
+            return jsonOk({ contacted_at: saved.contacted_at });
+        }
+        var text = apexCleanText(body.body, 1000, true);
+        if (!text) { return affiliateBadInput(); }
+        var have = await env.DB.prepare("SELECT COUNT(*) AS n FROM affiliate_notes WHERE partner_id = ? AND client_id = ?").bind(s.partner_id, row.id).first();
+        if (have && have.n >= 100) { return affiliateBadInput(); }
+        var note = { id: crypto.randomUUID(), body: text, created_at: now };
+        await env.DB.prepare("INSERT INTO affiliate_notes (id, partner_id, client_id, content, created_at) VALUES (?, ?, ?, ?, ?)").bind(note.id, s.partner_id, row.id, text, now).run();
+        return jsonOk({ note: note });
+    } catch (e) {
+        if (affMissing(e)) { return affNotReady(); }
+        throw e;
+    }
 }
 async function handleGetAffMe(request, env, s) {
     var data = await affPeople(env, s.partner_id);
@@ -40580,7 +41497,7 @@ async function handleGetAffMe(request, env, s) {
         name: s.display_name || s.partner_name || "", first_name: passkeyFirstName(s.display_name || s.partner_name),
         link: links.link, link_en: links.link_en,
         share_pt: affShareText("pt", links.link), share_en: affShareText("en", links.link_en),
-        tiles: data.tiles, people: data.people,
+        tiles: data.tiles, people: data.people, follow_ready: data.follow_ready,
         wallet: { ready: affWalletReady(env, s) },
         instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
     });
@@ -41048,7 +41965,7 @@ async function affiliatePortalRoute(request, env, path, method) {
         if (sub === "signin-start" && method === "POST") { return await handlePostAffSigninStart(request, env); }
         if (sub === "signin-finish" && method === "POST") { return await handlePostAffSigninFinish(request, env); }
         if (sub === "wallet-pass" && method === "GET") { return await handleGetAffWalletPass(request, env); }
-        var known = ["me", "logout", "promos", "proof", "instagram", "wallet-link"];
+        var known = ["me", "logout", "promos", "proof", "instagram", "wallet-link", "follow-contacted", "follow-note"];
         if (known.indexOf(sub) === -1) { return jsonErr("Not found", 404); }
         var s = await affSession(request, env);
         if (!s) { return affUnauthorized(); }
@@ -41061,6 +41978,7 @@ async function affiliatePortalRoute(request, env, path, method) {
         if (sub === "proof" && method === "GET") { return await handleGetAffProof(request, env); }
         if (sub === "instagram" && method === "GET") { return await handleGetAffInstagram(request, env); }
         if (sub === "wallet-link" && method === "POST") { return await handlePostAffWalletLink(request, env, s); }
+        if ((sub === "follow-contacted" || sub === "follow-note") && method === "POST") { return await handlePostAffFollow(request, env, s, sub); }
         return jsonErr("Not found", 404);
     } catch (e) {
         if (affMissing(e)) { return affNotReady(); }
@@ -45481,7 +46399,7 @@ function contractBuildVars(ctx, c, today, mode) {
     v.deposit_amount = sums.schedule.length ? contractMoney(sums.schedule[0].amount_cents) : contractMoney(0);
     v.balance_amount = sums.schedule.length > 1 ? contractMoney(sums.total_cents - sums.schedule[0].amount_cents) : contractMoney(0);
     v.payment_schedule_note = ""; v.allowance_list = sums.allowances.join("; ") || "none"; v.unit_price_list = "";
-    v.owner_supplied_items = "none"; v.plan_documents_list = ""; v.overage_percent = ""; v.leveling_included = ""; v.surface_prep_included = "";
+    v.owner_supplied_items = "none"; v.plan_documents_list = ""; v.overage_percent = ""; v.unused_tile_sentence = CONTRACT_TILE_CHOICES[s.values.unused_tile_choice] || ""; v.leveling_included = ""; v.surface_prep_included = "";
     v.permit_fee_treatment = "are included in the Contract Price"; v.permit_fee_estimate = "";
     v.offer_expiry_date = c.offer_expiry_date ? contractFmtDate(c.offer_expiry_date) : (sums.valid_until ? contractFmtDate(sums.valid_until) : "");
     // Computed
@@ -45774,6 +46692,19 @@ function contractCompose(ctx, c, today, mode) {
     if (!v.license_number && !licStated) { blockers.push({ code: "license", pt: "Falta o número da licença da Flórida (configurações dos documentos).", en: "A Florida license number is required (document settings)." }); }
     if (locked.L4 && !licStated) { add("locked", "L4", locked.L4.title, locked.L4.text); }
     }
+    var tileRow = c.selections.C10 === "C10-B" ? byId["C10-B"] : null;
+    if (tileRow && String(tileRow.clause_text || "").indexOf("{unused_tile_sentence}") !== -1 && !v.unused_tile_sentence) {
+        blockers.push({ code: "unused_tile", pt: "Escolha o que acontece com a cer\u00e2mica que sobrar.", en: "Choose what happens to unused tile." });
+    }
+    // The small print sits directly under the price and payment part.
+    var extraOnContract = (ctx.estimates || []).some(function(e) { return contractHasExtra(e, e.accepted_option_id); });
+    var priceArea = c.selections.C04 ? "C04" : "C03";
+    var extraPrinted = false;
+    function addExtraPrint() {
+        if (!extraOnContract || extraPrinted) { return; }
+        extraPrinted = true;
+        add("clause", "EXTRA-MATERIAL", "", CONTRACT_EXTRA_SMALL_PRINT_EN, { fine_print: true });
+    }
     CONTRACT_AREA_ORDER.forEach(function(areaId) {
         var optId = c.selections[areaId];
         if (!optId) { return; }
@@ -45781,6 +46712,7 @@ function contractCompose(ctx, c, today, mode) {
         if (optId === "custom" && custom) {
             var txt = custom.status === "approved_with_edits" && custom.revised_text ? custom.revised_text : custom.text;
             add("custom", "custom:" + areaId, contractAreaHeading(lib, areaId, st.florida, areaId), txt, { custom_status: custom.status });
+            if (areaId === priceArea) { addExtraPrint(); }
             if (outFl) { addFinish("after:" + areaId); }
             return;
         }
@@ -45801,7 +46733,9 @@ function contractCompose(ctx, c, today, mode) {
             var l7 = (locked.L7.extra_blocks || [])[0] || "";
             add("locked", "L7", locked.L7.title, l7);
         }
+        if (areaId === priceArea) { addExtraPrint(); }
     });
+    addExtraPrint();
     if (rules.L2.on && locked.L2) {
         add("locked", "L2", locked.L2.title, locked.L2.text);
         if (!v.recovery_fund_contact_block) { blockers.push({ code: "recovery_fund", pt: "O bloco de contato do Recovery Fund (L2) ainda não foi preenchido. Fale com a Apex antes de enviar este contrato.", en: "The Recovery Fund contact block (L2) is not filled in yet. Contact Apex before sending this contract." }); }
@@ -45847,6 +46781,7 @@ function contractCompose(ctx, c, today, mode) {
     }
     var noticeForm = rules.L5.on && locked["L5-B"] ? contractFill(locked["L5-B"].text, contractNoticeVars(v, mode)) : null;
     delete missing.pool_safety_feature;
+    delete missing.unused_tile_sentence;
     var missingList = Object.keys(missing).map(function(k) {
         var p = lib.placeholderMap[k] || {};
         return { field: k, meaning: p.meaning || k, source: p.source || "Builder", used_in: missing[k] };
@@ -45855,6 +46790,7 @@ function contractCompose(ctx, c, today, mode) {
     // F19: every value this contract prints, where it came from, and whether
     // the builder may override it for this contract only.
     Object.keys(used).forEach(function(k) { String(v[k] || "").replace(/\{([a-z0-9_]+)\}/g, function(m, n) { (used[n] = used[n] || []).push.apply(used[n], used[k]); return m; }); });
+    delete used.unused_tile_sentence;
     var fields = Object.keys(used).filter(function(k) { return CONTRACT_SIGNING_FIELDS.indexOf(k) === -1 && CONTRACT_SIGNING_TIME_KEYS.indexOf(k) === -1 && CONTRACT_STATE_FIELDS.indexOf(k) === -1 && !(outFl && (k === "noc_sentence" || k === "noc_first_inspection_sentence")); }).map(function(k) {
         var p = lib.placeholderMap[k] || {};
         var src = contractFieldSource(p.source);
@@ -46994,6 +47930,7 @@ async function handlePutContractSettings(id, request, env) {
         var values = body.values && typeof body.values === "object" ? body.values : cur.values;
         var cleanValues = {};
         Object.keys(values).forEach(function(k) { if (/^[a-z0-9_]{1,60}$/.test(k)) { var val = gmStr(values[k], 500); if (val) { cleanValues[k] = val; } } });
+        if (cleanValues.unused_tile_choice !== undefined && !Object.prototype.hasOwnProperty.call(CONTRACT_TILE_CHOICES, cleanValues.unused_tile_choice)) { delete cleanValues.unused_tile_choice; }
         // State riders: the business's home state is a real two-letter code or absent (absent = Florida).
         if (cleanValues.business_state !== undefined) { var bizState = contractStateCode(cleanValues.business_state); if (bizState) { cleanValues.business_state = bizState; } else { delete cleanValues.business_state; } }
         var ownerName = body.owner_signer_name !== undefined ? gmStr(body.owner_signer_name, 120) : cur.owner_signer_name;
@@ -47246,7 +48183,7 @@ async function handleGetGmJobAcceptedEstimates(id, jobId, request, env) {
             var accOpt = null; est.options.forEach(function(o) { if (o.id === est.accepted_option_id) { accOpt = o; } });
             if (!accOpt) { accOpt = est.options[0]; }
             var lines = (accOpt ? accOpt.items : []).map(function(it) { return { id: it.id, item_name: it.item_name, qty: it.qty, unit: it.unit || null, rate_cents: it.rate_cents || 0, line_type: it.line_type, amount_cents: gmEstLineAmountCents(it) }; });
-            out.push({ id: est.id, display_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""), job_name: est.job_name || null, total_cents: sums.total_cents, accepted_at: est.accepted_at || null, lines: lines });
+            out.push({ id: est.id, display_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""), job_name: est.job_name || null, total_cents: sums.total_cents, accepted_at: est.accepted_at || null, extra_rule: Number(est.extra_rule) === 1, lines: lines });
         }
         return jsonOk(Object.assign({ estimates: out, has_lead: true }, kindExtra));
     } catch (e) {
@@ -54646,7 +55583,7 @@ async function coPriceBefore(env, clientId, job, contract) {
 // never at today's price list. G4b: a custom line (no price-list item, no
 // estimate line) takes the costs the OWNER typed (trustCosts); a seller's
 // custom line carries none, like estimates (A8).
-function coParseItems(body, pricing, estLines, trustCosts) {
+function coParseItems(body, pricing, estLines, trustCosts, extraRule) {
     estLines = estLines || {};
     var raw = Array.isArray(body.items) ? body.items : [];
     var items = [], total = 0, m = 0, l = 0, o = 0;
@@ -54665,11 +55602,23 @@ function coParseItems(body, pricing, estLines, trustCosts) {
         var mc = el ? (el.material_cost_cents || 0) : (costs ? Math.round((costs.material_cost || 0) * 100) : (trustCosts ? Math.max(0, gmCents(r.material_cost_cents) || 0) : 0));
         var lc = el ? (el.labor_cost_cents || 0) : (costs ? Math.round((costs.labor_cost || 0) * 100) : (trustCosts ? Math.max(0, gmCents(r.labor_cost_cents) || 0) : 0));
         var oc = el ? (el.other_cost_cents || 0) : (costs ? Math.round((costs.other_cost || 0) * 100) : (trustCosts ? Math.max(0, gmCents(r.other_cost_cents) || 0) : 0));
+        // Removing a line that carries extra credits what was charged for it,
+        // pro rata by the quantity removed; an added line gets its own extra.
+        var extra = null;
+        if (el && el.extra_amount_cents > 0 && el.qty > 0) {
+            var share = qty / el.qty;
+            if (kind === "remove") { amt = -Math.round(el.amount_cents * share); extra = { percent: el.extra_percent, amount: Math.round(el.extra_amount_cents * share), cost: Math.round((el.extra_cost_cents || 0) * share) }; }
+        }
+        if (kind === "add" && extraRule && pr) {
+            var x = GM_MEASURE.extraForLine(pr, qty, rate, "standard");
+            if (x && !x.missing && x.amount_cents > 0) { amt += x.amount_cents; extra = { percent: x.percent, amount: x.amount_cents, cost: x.cost_cents }; }
+        }
         var it = { pricing_id: el ? (el.pricing_id || null) : (pr ? pr.id : null), estimate_item_id: el ? r.estimate_item_id : null, item_name: name, qty: qty,
             unit: gmStr(r.unit, 40) || (el ? el.unit || null : (pr ? pr.unit || null : null)), rate_cents: rate, amount_cents: amt, kind: kind,
             material_cost_cents: mc, labor_cost_cents: lc, other_cost_cents: oc };
         total += amt;
         var sign = kind === "remove" ? -1 : 1;
+        if (extra) { it.extra_percent = extra.percent; it.extra_amount_cents = extra.amount; it.extra_cost_cents = extra.cost; m += extra.cost * sign; }
         m += Math.round(it.material_cost_cents * qty) * sign; l += Math.round(it.labor_cost_cents * qty) * sign; o += Math.round(it.other_cost_cents * qty) * sign;
         items.push(it);
     }
@@ -54692,6 +55641,8 @@ async function coAcceptedEstimateLines(env, clientId, leadId) {
             if (!it.id) { return; }
             out[it.id] = { estimate_id: est.id, estimate_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""), pricing_id: it.pricing_id || null, item_name: it.item_name, qty: it.qty, unit: it.unit,
                 rate_cents: it.rate_cents || 0, line_type: it.line_type, amount_cents: gmEstLineAmountCents(it),
+                extra_percent: it.extra_percent || null, extra_amount_cents: it.extra_amount_cents || 0, extra_cost_cents: it.extra_cost_cents || 0,
+                extra_rule: Number(est.extra_rule) === 1,
                 material_cost_cents: it.material_cost_cents || 0, labor_cost_cents: it.labor_cost_cents || 0, other_cost_cents: it.other_cost_cents || 0 };
         });
     }
@@ -54712,7 +55663,8 @@ async function handlePostGmJobChangeOrder(id, jobId, request, env) {
         var pricingRows = (await env.DB.prepare("SELECT * FROM gm_pricing WHERE client_id = ?").bind(id).all()).results || [];
         var pricing = {}; pricingRows.forEach(function(r) { pricing[r.id] = r; });
         var estLines = job.lead_id ? await coAcceptedEstimateLines(env, id, job.lead_id) : {};
-        var parsed = coParseItems(body, pricing, estLines, !sessionSellerName(user));
+        var extraRule = Object.keys(estLines).some(function(k) { return estLines[k].extra_rule; });
+        var parsed = coParseItems(body, pricing, estLines, !sessionSellerName(user), extraRule);
         if (parsed.error) { return jsonErr2(parsed.error_pt || parsed.error, parsed.error, 400); }
         var contract = await coLiveContract(env, id, jobId);
         var before = await coPriceBefore(env, id, job, contract);
@@ -54729,6 +55681,17 @@ async function handlePostGmJobChangeOrder(id, jobId, request, env) {
     } catch (e) {
         return jsonErr("Error creating change order: " + e.message, 500);
     }
+}
+
+// What the customer gets for each change order line: never a cost, and for a
+// line with extra material no unit price either.
+function coCustomerItems(items) {
+    return (items || []).map(function(it) {
+        // Only the fields the customer's page prints.
+        var out = { item_name: it.item_name, qty: it.qty, unit: it.unit || null, amount_cents: it.amount_cents, kind: it.kind };
+        if (!(it.extra_amount_cents > 0)) { out.rate_cents = it.rate_cents; }
+        return out;
+    });
 }
 
 async function coPublicPayload(env, co, origin) {
@@ -54759,7 +55722,7 @@ async function coPublicPayload(env, co, origin) {
     coBusiness = gmEstApplyBrandOverride(co, coBusiness);
     return {
         state_statements: stateStatements,
-        number: co.number, status: co.status, description: co.description, items: co.items,
+        number: co.number, status: co.status, description: co.description, items: coCustomerItems(co.items),
         amount_cents: co.amount_cents, price_before_cents: co.price_before_cents, price_after_cents: co.price_after_cents, schedule_days: co.schedule_days,
         payment_change: co.payment_change, payment_note: co.payment_note,
         contract_display_number: contract ? contract.number + (contract.revision > 1 ? "-R" + contract.revision : "") : null, contract_date: contract ? contract.contract_date : null,
@@ -54789,6 +55752,7 @@ async function handleGetGmChangeOrders(id, request, env) {
         var stmt = env.DB.prepare(sql);
         var rows = (await stmt.bind.apply(stmt, binds).all()).results || [];
         rows.forEach(function(r) { r.items = gmDocParseJsonObject(r.items_json, []) || []; delete r.items_json; });
+        if (!gmExtraViewer(user)) { sellerStripKeys(rows, ["extra_percent", "extra_amount_cents", "extra_cost_cents"]); }
         // N15: a draft made before the contract amount changed shows the
         // numbers it will have when signed (same rule as the detail, F9).
         var drafts = rows.filter(function(r) { return r.status === "draft"; });
@@ -54822,6 +55786,11 @@ async function handleGetGmChangeOrder(id, coid, request, env) {
         var client = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(id).first();
         var signer = contractSignerAllowed(user, settings, client);
         var pub = await coPublicPayload(env, co, new URL(request.url).origin);
+        // The business's own view keeps the unit price and costs.
+        if (user.auth_method !== "render") {
+            pub.items = co.items;
+            if (!gmExtraViewer(user)) { sellerStripKeys(pub.items, ["extra_percent", "extra_amount_cents", "extra_cost_cents"]); }
+        }
         pub.id = co.id; pub.job_id = co.job_id; pub.contract_id = co.contract_id; pub.can_sign_as_company = signer.ok; pub.signer_name = signer.name; pub.signers = settings.signers; pub.owner_signer_name = settings.owner_signer_name;
         pub.link = DEFAULT_ORIGIN + "/change-order-view?t=" + co.public_token; pub.pdf_link = APEX_API_BASE + "/api/public/pdf/change-order/" + co.public_token;
         pub.link_disabled_at = co.link_disabled_at || null;
@@ -56219,6 +57188,14 @@ async function handleDeleteSellerLogin(id, username, request, env) {
             "SELECT username, seller_name FROM client_logins WHERE client_id = ? AND username = ? AND role = 'seller'"
         ).bind(id, username).first();
         if (!seat) { return jsonErr("Seat not found", 404); }
+        // The card is switched off, not destroyed: staff remove a password seat
+        // so the same person can be invited again.
+        try {
+            await env.DB.prepare("UPDATE gm_seller_profiles SET card_token = 'off:' || card_token WHERE client_id = ? AND TRIM(seller_name) = ? AND card_token NOT LIKE 'off:%'")
+                .bind(id, String(seat.seller_name || "").trim()).run();
+        } catch (eCard) {
+            if (!/no such (column|table)/i.test(String(eCard && eCard.message))) { throw eCard; }
+        }
         await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(username).run();
         await env.DB.prepare(
             "DELETE FROM client_logins WHERE client_id = ? AND username = ? AND role = 'seller'"
@@ -73408,6 +74385,7 @@ async function handleFetchRoutes(request, env, ctx) {
         // Affiliate partner area (2026-12-07): its own sign in and its own
         // session, ahead of every client gate. Dark while the passkey login is off.
         if (path.indexOf("/api/affiliate-portal/") === 0) { return affiliatePortalRoute(request, env, path, method); }
+        if (path === "/api/two-views" || path.indexOf("/api/two-views/") === 0) { return twoViewsRoute(request, env, path, method); }
 
         var passkeyResponse = await passkeyRoute(request, env, path, method);
         if (passkeyResponse) { return passkeyResponse; }
@@ -73617,6 +74595,8 @@ async function handleFetchRoutes(request, env, ctx) {
         // referral page's salesperson photo / fresh vCard.
         var cardMatch = path.match(/^\/api\/public\/card\/([a-f0-9]{48})(\.vcf|\/photo)?$/);
         if (cardMatch && method === "GET") { return handleGetPublicCard(cardMatch[1], cardMatch[2] === ".vcf" ? "vcf" : (cardMatch[2] === "/photo" ? "photo" : "json"), request, env); }
+        var sellerCardMatch = path.match(/^\/api\/public\/seller-card\/([a-f0-9]{48})(\.vcf|\.pkpass|\/photo)?$/);
+        if (sellerCardMatch && method === "GET") { return handleGetPublicSellerCard(sellerCardMatch[1], { ".vcf": "vcf", ".pkpass": "pkpass", "/photo": "photo" }[sellerCardMatch[2]] || "json", request, env); }
         var refExtraMatch = path.match(/^\/api\/referral\/([A-Za-z0-9]+)\/(photo|contact\.vcf)$/);
         if (refExtraMatch && method === "GET") { return handleGetReferralExtra(refExtraMatch[1], refExtraMatch[2] === "photo" ? "photo" : "vcf", request, env); }
         // PUBLIC partner-referral intake (no auth by design — see handlers).
@@ -74491,6 +75471,9 @@ async function handleFetchRoutes(request, env, ctx) {
                     if (method === "GET")  { return handleGetGmEstimates(cid, request, env); }
                     if (method === "POST") { return handlePostGmEstimate(cid, request, env); }
                 }
+                if (segs.length === 6 && gmCol === "estimates" && segs[5] === "preview" && method === "POST") {
+                    return handlePostGmEstimatePreview(cid, request, env);
+                }
                 if (segs.length === 6 && gmCol === "estimates") {
                     if (method === "GET") { return handleGetGmEstimate(cid, segs[5], request, env); }
                     if (method === "PUT") { return handlePutGmEstimate(cid, segs[5], request, env); }
@@ -74530,6 +75513,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 7 && gmCol === "jobs" && segs[6] === "review-request" && method === "POST") { return handlePostGmJobReviewRequest(cid, segs[5], request, env); }
                 if (segs.length === 5 && gmCol === "seller-profiles" && method === "GET") { return handleGetGmSellerProfiles(cid, request, env); }
                 if (segs.length === 6 && gmCol === "seller-profiles" && method === "PUT") { return handlePutGmSellerProfile(cid, decodeURIComponent(segs[5]), request, env); }
+                if (segs.length === 7 && gmCol === "seller-profiles" && segs[6] === "card" && (method === "GET" || method === "POST")) { return handleGmSellerCard(cid, decodeURIComponent(segs[5]), request, env); }
                 if (segs.length === 7 && gmCol === "seller-profiles" && segs[6] === "photo") {
                     if (method === "POST") { return handlePostGmSellerPhoto(cid, decodeURIComponent(segs[5]), request, env); }
                     if (method === "GET") { return handleGetGmSellerPhoto(cid, decodeURIComponent(segs[5]), request, env); }
@@ -75314,7 +76298,7 @@ async function handleGoogleDriveOAuthCallback(request, env) {
 
         if (errParam) {
             return new Response(
-                "<h2>Google Drive connection failed</h2><p>" + errParam +
+                "<h2>Google Drive connection failed</h2><p>" + docLinkEsc(errParam) +
                 "</p><p>If this says the scope is not allowed, the OAuth app needs " +
                 "drive.metadata.readonly added to its consent screen.</p>",
                 { status: 400, headers: { "Content-Type": "text/html" } }
@@ -75344,7 +76328,7 @@ async function handleGoogleDriveOAuthCallback(request, env) {
         if (!tokenRes.ok || !tokenData.refresh_token) {
             return new Response(
                 "<h2>Google Drive connection failed</h2><p>" +
-                (tokenData.error_description || tokenData.error || "no refresh_token returned") + "</p>",
+                docLinkEsc(tokenData.error_description || tokenData.error || "no refresh_token returned") + "</p>",
                 { status: 400, headers: { "Content-Type": "text/html" } }
             );
         }

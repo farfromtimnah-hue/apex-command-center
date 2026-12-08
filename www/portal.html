@@ -84,6 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js" defer></script>
   <script src="datetime.js"></script>
+  <script src="view-switch.js?v=1796720000"></script>
   <script src="account-access.js?v=1796698292"></script>
   <script src="app-subscribe.js?v=1796800000"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
@@ -2433,6 +2434,7 @@
     }
 
     function portalSignOutLocked() {
+      if (window.apexViewSignOut && !PREVIEW_AS) { window.apexViewSignOut("business"); }
       portalForget();
       var done = function() { window.location.href = "index.html"; };
       if (auth) { auth.signOut().then(done).catch(done); } else { done(); }
@@ -2462,6 +2464,7 @@
 
     function handleSignOut() {
       if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      if (window.apexViewSignOut && !PREVIEW_AS) { window.apexViewSignOut("business"); }
       var done = function() { goToLogin(); };
       if (clientToken) {
         apiFetch("/api/auth/client-logout", { method: "POST" }).then(done).catch(done);
@@ -6180,7 +6183,10 @@
         menu.innerHTML = gear.map(function(t) {
           return '<button type="button" class="portal-gear-item" role="menuitem" onclick="portalGearGo(\'' + t.tab + '\')">' +
             window.apexNavSvg(t.icon) + portalLabelHtml(t) + '</button>';
-        }).join("") + (gear.length === 0
+        }).join("") + (isSeller()
+          ? '<button type="button" class="portal-gear-item" role="menuitem" onclick="portalMyCardGo();">' +
+            '<span class="show-pt">Meu cartão</span><span class="show-en">My card</span></button>'
+          : "") + (gear.length === 0
           ? '<button type="button" class="portal-gear-item" role="menuitem" onclick="portalMyDevicesGo();">' +
             '<span class="show-pt">Meus aparelhos</span><span class="show-en">My devices</span></button>'
           : "");
@@ -6271,6 +6277,12 @@
       var menu = document.getElementById("portalGearMenu");
       if (menu) { menu.hidden = true; }
       switchTab(tab);
+    }
+    // A salesperson's own digital business card (gm.js sheet).
+    function portalMyCardGo() {
+      var menu = document.getElementById("portalGearMenu");
+      if (menu) { menu.hidden = true; }
+      if (typeof gmSellerCardOpen === "function" && window.PORTAL_SELLER_NAME) { gmSellerCardOpen(window.PORTAL_SELLER_NAME); }
     }
     // "Meus aparelhos" / "My devices": closes the gear menu, opens the shared
     // gm.js sheet. Not a tab (switchTab), so no tab-system change is needed.
@@ -8708,6 +8720,7 @@
           window.PORTAL_SELLER_COSTS = me.seller_costs || null;
           helpRequestTemplate = me.help_request_template || null;
           document.getElementById("headerClientName").textContent = clientName;
+          if (window.apexViewSwitch && clientToken && !PREVIEW_AS) { window.apexViewSwitch("business", clientToken); }
           PREVIEW_MANAGE = !!(PREVIEW_AS && !PREVIEW_SELLER && me.staff_manage === true);
           if (PREVIEW_AS) {
             document.getElementById("previewClientLabel").textContent = clientName;
@@ -8813,9 +8826,9 @@
 
     init();
   </script>
-  <script src="gm-measure.js?v=1794074434"></script>
-  <script src="gm.js?v=1796616141"></script>
-  <script src="nav.js?v=1796699067"></script>
+  <script src="gm-measure.js?v=1796704226"></script>
+  <script src="gm.js?v=1796704225"></script>
+  <script src="nav.js?v=1796699500"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>

@@ -25,8 +25,8 @@ const FNS = ["gmLicenseSatisfied", "gmLicenseNotRequiredColumnReady", "gmLicense
   "gmStr", "gmNum", "gmRunUpdate", "gmOwnedRow", "sessionSellerName", "gmDocHexColor", "gmDocParseLicenses", "gmDocParseJsonObject", "gmDocParsePaymentMethods",
   "gmDocParseLateFeePct", "gmDocParseSchedulePresets", "gmDocScheduleStepsError", "gmDocSettingsRow", "gmDocSettingsOwnerOnly", "handleGetGmDocSettings",
   "handlePutGmDocSettings", "gmTermsColumnsReady", "gmTermsDefaultsRead", "gmTermsText", "gmEstApplyDefaultTerms", "handleGetGmDocSettingsHistory", "handlePostGmEstimate", "gmEstimatePublicPayload", "gmEstDerivedStatus", "logoVersionParam",
-  "gmActorReplacer"];
-const VARS = ["GM_LICENSE_NEEDED_PT", "GM_LICENSE_NEEDED_EN", "GM_REVIEW_LINK_HOSTS", "GM_REVIEW_LINK_BAD_PT", "GM_REVIEW_LINK_BAD_EN", "GM_DOC_SETTINGS_FIELDS",
+  "gmActorReplacer", "contractHasExtra", "gmExtraReady", "gmEstWriteExtraFields"];
+const VARS = ["CONTRACT_EXTRA_SMALL_PRINT_EN", "GM_LICENSE_NEEDED_PT", "GM_LICENSE_NEEDED_EN", "GM_REVIEW_LINK_HOSTS", "GM_REVIEW_LINK_BAD_PT", "GM_REVIEW_LINK_BAD_EN", "GM_DOC_SETTINGS_FIELDS",
   "GM_DOC_PAYMENT_METHODS", "GM_DOC_LATE_FEE_MAX_PCT", "GM_DOC_LATE_FEE_CAP_MESSAGE", "GM_DOC_DEFAULT_SCHEDULE_PRESETS", "GM_ACTOR_KEY_RE", "GM_TERMS_DEFAULT_KEYS"];
 
 const OWNER = { role: "client", client_id: "c1", login_role: "client", display_name: "ZETA FLOORS", username: "zeta" };

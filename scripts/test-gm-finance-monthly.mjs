@@ -272,7 +272,7 @@ const MIG_OB = readFileSync(new URL("../migrations/2026-11-05_gm_opening_balance
 ok((MIG_OB.match(/ALTER TABLE gm_config ADD COLUMN/g) || []).length === 2 && !/DROP|CREATE|RENAME/i.test(MIG_OB), "migration: exactly two ALTER TABLE gm_config ADD COLUMN statements, no rebuild");
 const MIG_SM = readFileSync(new URL("../migrations/2026-10-07_clients_staff_manage.sql", import.meta.url), "utf8");
 
-const WNAMES = ["handlePutGmConfig", "handleGetGmConfig", "gmGetConfig", "gmOpeningBalanceAvailable", "gmOpeningBalanceParse", "gmEnsureConfigRow",
+const WNAMES = ["handlePutGmConfig", "gmSellerCardRevokeUnlisted", "gmSellerCardRevoke", "handleGetGmConfig", "gmGetConfig", "gmOpeningBalanceAvailable", "gmOpeningBalanceParse", "gmEnsureConfigRow",
   "gmRunUpdate", "gmStr", "gmNum", "gmParseJsonList", "gmParseJsonListNonEmpty", "isAdminRole", "requireClientAccess", "previewWriteGate"];
 const WVARS = ["GM_DEFAULT_FINANCE_CATEGORIES", "GM_DEFAULT_VIEW_THRESHOLD", "gmOpeningColumnsKnown", "gmOpeningColumnsCheckedAt", "PREVIEW_READONLY_MSG", "STAFF_MANAGE_BLOCKED_MSG"];
 function cfgWorld(withColumns, asUser) {

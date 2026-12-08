@@ -338,6 +338,16 @@
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"
   },
+  "affiliate_contacted": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "affiliate_notes": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
   "affiliate_events": {
    "action": "keep",
    "reason": "Apex's own billing and tax records of that business"
@@ -585,6 +595,11 @@
   "login_known_places": {
    "action": "delete",
    "where": "person_id IN (SELECT id FROM login_people WHERE client_id = ?1)",
+   "order": 80
+  },
+  "login_session_passkeys": {
+   "action": "delete",
+   "where": "token_hash IN (SELECT token_hash FROM client_auth_tokens WHERE client_id = ?1)",
    "order": 80
   },
   "login_session_meta": {

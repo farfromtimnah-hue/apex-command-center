@@ -21463,8 +21463,10 @@ async function handlePostGmPersonPasskeyRevoke(personId, keyId, request, env) {
 // Removing a salesperson asks who takes over the open work (design approved by
 // Nicole 2026-12-05): open leads, unfinished projects and upcoming
 // appointments go to one person the owner picks. Finished work keeps the old
-// name. The commission amount on a deal is never edited here; as everywhere in
-// the app, it is read for whoever the lead names.
+// name. Money never moves on a deal already won (Nicole, 2026-12-07): the lead
+// and project keep the seller who closed it, and the new person is only named
+// as the one running the unfinished project (gm_jobs.run_by). A lead still open
+// moves, so whoever closes it gets the commission.
 async function gmHandoverTarget(env, user, kind, key) {
     var clientId, name, removed;
     if (kind === "person") {
@@ -21493,29 +21495,26 @@ async function gmHandoverTarget(env, user, kind, key) {
 }
 
 async function gmHandoverWork(env, clientId, name) {
-    if (!name) { return { leads: [], wonLeads: [], projects: [], events: [] }; }
+    if (!name) { return { leads: [], projects: [], events: [] }; }
     var leadRows = (await env.DB.prepare(
         "SELECT id, cliente, estagio, vendedor, vendedor_secundario FROM gm_leads WHERE client_id = ? AND (TRIM(vendedor) = ? OR TRIM(vendedor_secundario) = ?) ORDER BY cliente"
     ).bind(clientId, name, name).all()).results || [];
     var jobRows = (await env.DB.prepare(
-        "SELECT j.id, j.obra, j.job_name, j.vendedor, j.lead_id, l.vendedor AS lead_vendedor, l.vendedor_secundario AS lead_secundario " +
+        "SELECT j.id, j.obra, j.job_name, j.vendedor, j.run_by, j.lead_id, l.estagio AS lead_estagio " +
         "FROM gm_jobs j LEFT JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
-        "WHERE j.client_id = ? AND COALESCE(j.status, '') != 'Concluída' AND (TRIM(j.vendedor) = ? OR TRIM(l.vendedor) = ? OR TRIM(l.vendedor_secundario) = ?) ORDER BY j.obra"
-    ).bind(clientId, name, name, name).all()).results || [];
+        "WHERE j.client_id = ? AND COALESCE(j.status, '') != 'Concluída' AND (TRIM(j.run_by) = ? OR " +
+        "(COALESCE(j.run_by, '') = '' AND (TRIM(j.vendedor) = ? OR TRIM(l.vendedor) = ? OR TRIM(l.vendedor_secundario) = ?))) ORDER BY j.obra"
+    ).bind(clientId, name, name, name, name).all()).results || [];
     var events = (await env.DB.prepare(
         "SELECT id, title, event_date FROM gm_events WHERE client_id = ? AND TRIM(assigned_to) = ? AND event_date >= ? ORDER BY event_date, start_time"
     ).bind(clientId, name, easternDateStr()).all()).results || [];
-    var jobLeads = {};
-    jobRows.forEach(function(j) { if (j.lead_id) { jobLeads[j.lead_id] = true; } });
-    var open = [], won = [];
-    leadRows.forEach(function(l) {
-        var stage = gmStageKey(l.estagio);
-        if (stage !== "fechado" && stage !== "perdido") { open.push(l); }
-        // A won deal whose project is not finished goes with the project: a
-        // salesperson reaches a project only through its lead.
-        else if (stage === "fechado" && jobLeads[l.id]) { won.push(l); }
-    });
-    return { leads: open, wonLeads: won, projects: jobRows, events: events };
+    var open = leadRows.filter(function(l) { return gmHandoverStageOpen(l.estagio); });
+    return { leads: open, projects: jobRows, events: events };
+}
+
+function gmHandoverStageOpen(estagio) {
+    var stage = gmStageKey(estagio);
+    return stage !== "fechado" && stage !== "perdido";
 }
 
 // The names on the business's salesperson list, minus the removed person and
@@ -21557,7 +21556,7 @@ async function handleGmSellerHandover(kind, key, request, env) {
         }
         var by = actorName(user);
         var stmts = [], logs = [];
-        work.leads.concat(work.wonLeads).forEach(function(l) {
+        work.leads.forEach(function(l) {
             var primary = String(l.vendedor || "").trim(), second = String(l.vendedor_secundario || "").trim();
             var newPrimary = primary === t.name ? to : primary;
             var newSecond = second === t.name ? to : second;
@@ -21571,9 +21570,13 @@ async function handleGmSellerHandover(kind, key, request, env) {
             logs.push({ leadId: l.id, changes: changes });
         });
         work.projects.forEach(function(j) {
-            if (String(j.vendedor || "").trim() !== t.name) { return; }
-            stmts.push(env.DB.prepare("UPDATE gm_jobs SET vendedor = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
-                .bind(to, j.id, t.clientId));
+            // A deal still open moves like its lead. A won deal (or a project
+            // with no lead) keeps its seller: only who runs it changes.
+            var open = !!j.lead_id && gmHandoverStageOpen(j.lead_estagio);
+            var seller = open && String(j.vendedor || "").trim() === t.name ? to : j.vendedor;
+            var runner = !open || String(j.run_by || "").trim() === t.name ? to : j.run_by;
+            stmts.push(env.DB.prepare("UPDATE gm_jobs SET vendedor = ?, run_by = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
+                .bind(seller || null, runner || null, j.id, t.clientId));
         });
         work.events.forEach(function(e) {
             stmts.push(env.DB.prepare("UPDATE gm_events SET assigned_to = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
@@ -31735,9 +31738,9 @@ async function handleGetGmJobs(id, request, env) {
         // hand-made job with no lead_id must still come back.
         var rows = sellerName
             ? await env.DB.prepare(
-                "SELECT j.*, " + GM_JOB_SIGNED_SQL + " AS signed_final_cents, " + gmEstimatePriceSql("j.lead_id") + " AS estimate_price_cents, l.addr_lat AS lead_addr_lat, l.addr_lon AS lead_addr_lon FROM gm_jobs j JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
-                "WHERE j.client_id = ? AND (l.vendedor = ? OR l.vendedor_secundario = ?) ORDER BY j.created_at DESC"
-              ).bind(id, sellerName, sellerName).all()
+                "SELECT j.*, " + GM_JOB_SIGNED_SQL + " AS signed_final_cents, " + gmEstimatePriceSql("j.lead_id") + " AS estimate_price_cents, l.addr_lat AS lead_addr_lat, l.addr_lon AS lead_addr_lon FROM gm_jobs j LEFT JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
+                "WHERE j.client_id = ? AND (l.vendedor = ? OR l.vendedor_secundario = ? OR j.run_by = ?) ORDER BY j.created_at DESC"
+              ).bind(id, sellerName, sellerName, sellerName).all()
             : await env.DB.prepare(
                 "SELECT j.*, " + GM_JOB_SIGNED_SQL + " AS signed_final_cents, " + gmEstimatePriceSql("j.lead_id") + " AS estimate_price_cents, l.addr_lat AS lead_addr_lat, l.addr_lon AS lead_addr_lon FROM gm_jobs j LEFT JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
                 "WHERE j.client_id = ? ORDER BY j.created_at DESC"
@@ -31748,6 +31751,11 @@ async function handleGetGmJobs(id, request, env) {
             var out = {};
             Object.keys(r).forEach(function(k) { out[k] = r[k]; });
             Object.keys(computed).forEach(function(k) { out[k] = computed[k]; });
+            // Running someone else's sale: their commission is not shown,
+            // nor the totals it could be worked out from.
+            if (sellerName && r.run_by === sellerName && r.vendedor !== sellerName) {
+                sellerStripKeys(out, GM_RUNNER_HIDDEN_KEYS);
+            }
             jobs.push(out);
         });
         return jsonOk({ jobs: jobs, target_margin: config.target_margin, read_only: !!sellerName });
@@ -32014,6 +32022,10 @@ async function gmLeadBelongsToClient(env, clientId, leadId) {
 // Returns an error Response to hand straight back, or null when the caller may
 // proceed. sessionSellerName is null for admins and for owner (non-seller)
 // client sessions, so this is a no-op on every path except a seller session.
+var GM_RUNS_LEAD_SQL = "EXISTS (SELECT 1 FROM gm_jobs rj WHERE rj.client_id = l.client_id AND rj.lead_id = l.id AND rj.run_by = ?)";
+var GM_RUNNER_HIDDEN_KEYS = ["comissao", "comissao_pct", "comissao_dividida", "comissao_vendedor", "comissao_vendedor_secundario",
+    "custo_total", "lucro", "margem_pct", "alvo_ok", "commission_cents", "margin_cents", "margin_pct", "margin"];
+
 async function gmSellerLeadGuard(env, user, clientId, leadId) {
     var seller = sessionSellerName(user);
     if (!seller) { return null; }
@@ -32021,8 +32033,17 @@ async function gmSellerLeadGuard(env, user, clientId, leadId) {
         "SELECT vendedor, vendedor_secundario FROM gm_leads WHERE id = ? AND client_id = ?"
     ).bind(leadId, clientId).first();
     if (!lead) { return jsonErr("Lead not found", 404); }
-    if (!sellerCanActOnLead(lead, seller)) { return jsonErr("Forbidden", 403); }
+    if (!sellerCanActOnLead(lead, seller) && !(await gmSellerRunsLead(env, clientId, leadId, seller))) { return jsonErr("Forbidden", 403); }
     return null;
+}
+
+// Handed the unfinished project of a deal someone else closed: may work the
+// project and its documents. Not the lead itself, and no sales credit.
+async function gmSellerRunsLead(env, clientId, leadId, seller) {
+    try {
+        return !!(await env.DB.prepare("SELECT 1 AS x FROM gm_jobs WHERE client_id = ? AND lead_id = ? AND run_by = ?")
+            .bind(clientId, leadId, seller).first());
+    } catch (e) { return false; }
 }
 
 function gmLeadFileOut(row, clientId) {
@@ -36174,7 +36195,7 @@ async function handleGetGmEstimates(id, request, env) {
         var leadFilter = gmStr(url.searchParams.get("lead_id"), 80);
         var sql = "SELECT e.*, l.vendedor, l.cliente AS lead_cliente FROM gm_estimates e JOIN gm_leads l ON l.id = e.lead_id AND l.client_id = e.client_id WHERE e.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (leadFilter) { sql += " AND e.lead_id = ?"; binds.push(leadFilter); }
         sql += " ORDER BY e.created_at DESC LIMIT 500";
         var stmt = env.DB.prepare(sql);
@@ -36227,6 +36248,8 @@ async function handleGetGmEstimate(id, estId, request, env) {
         var client = await env.DB.prepare("SELECT name, logo_url, owners FROM clients WHERE id = ?").bind(id).first();
         var lead = await gmOwnedRow(env, "gm_leads", est.lead_id, id);
         var payload = await gmEstimateInternalPayload(env, est, settings, client, lead, new URL(request.url).origin);
+        var estSeller = sessionSellerName(user);
+        if (estSeller && !sellerCanActOnLead(lead, estSeller)) { sellerStripKeys(payload, GM_RUNNER_HIDDEN_KEYS); }
         // The send sheet opens the lead's CURRENT phone (A4) and names the
         // sender the way the server would (C14).
         if (!gmExtraViewer(user)) { sellerStripKeys(payload, ["extra_percent", "extra_amount_cents", "extra_missing"]); }
@@ -37830,7 +37853,10 @@ async function gmInvSellerGuardJob(env, user, clientId, jobId) {
     if (!seller) { return null; }
     var job = await env.DB.prepare("SELECT lead_id FROM gm_jobs WHERE id = ? AND client_id = ?").bind(jobId, clientId).first();
     if (!job) { return jsonErr("Project not found", 404); }
-    if (!job.lead_id) { return jsonErr("Forbidden", 403); }
+    if (!job.lead_id) {
+        var mine = await env.DB.prepare("SELECT 1 AS x FROM gm_jobs WHERE id = ? AND client_id = ? AND run_by = ?").bind(jobId, clientId, seller).first();
+        return mine ? null : jsonErr("Forbidden", 403);
+    }
     return gmSellerLeadGuard(env, user, clientId, job.lead_id);
 }
 
@@ -37917,7 +37943,7 @@ async function handleGetGmInvoices(id, request, env) {
                   "FROM gm_invoices i JOIN gm_jobs j ON j.id = i.job_id AND j.client_id = i.client_id " +
                   "LEFT JOIN gm_leads l ON l.id = i.lead_id LEFT JOIN gm_estimates e ON e.id = i.estimate_id WHERE i.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (jobFilter) { sql += " AND i.job_id = ?"; binds.push(jobFilter); }
         sql += " ORDER BY i.created_at DESC LIMIT 500";
         var stmt = env.DB.prepare(sql);
@@ -48282,7 +48308,7 @@ async function handleGetGmContracts(id, request, env) {
         var sellerName = effectiveSellerName(user, request);
         var sql = "SELECT c.id, c.job_id, c.lead_id, c.number, c.revision, c.status, c.contract_amount_cents, c.company_signed_at, c.company_signature_voided_at, c.sent_at, c.homeowner_signed_at, c.routed_to_name, c.created_at, c.offer_expiry_date, c.decline_reason, c.change_request_text, j.obra AS job_name, l.vendedor FROM gm_contracts c JOIN gm_jobs j ON j.id = c.job_id LEFT JOIN gm_leads l ON l.id = c.lead_id WHERE c.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (jobId) { sql += " AND c.job_id = ?"; binds.push(jobId); }
         sql += " ORDER BY c.created_at DESC LIMIT 200";
         var stmt = env.DB.prepare(sql);
@@ -55746,7 +55772,7 @@ async function handleGetGmChangeOrders(id, request, env) {
         var sellerName = effectiveSellerName(user, request);
         var sql = "SELECT c.*, j.obra AS job_name FROM gm_change_orders c JOIN gm_jobs j ON j.id = c.job_id LEFT JOIN gm_leads l ON l.id = c.lead_id WHERE c.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (jobId) { sql += " AND c.job_id = ?"; binds.push(jobId); }
         sql += " ORDER BY c.created_at ASC LIMIT 200";
         var stmt = env.DB.prepare(sql);

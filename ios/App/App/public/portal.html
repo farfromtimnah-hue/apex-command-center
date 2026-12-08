@@ -3668,8 +3668,8 @@
         handoverListHtml(en ? "Upcoming appointments" : "Próximos compromissos",
           w.events.map(function(e) { return formatDate(e.date) + " · " + e.title; })) +
         '<p class="muted" style="font-size:12px;margin:10px 0;">' +
-          escHtml(en ? "Finished work stays under " + w.name + ". You can move single items later."
-                     : "O trabalho concluído continua no nome de " + w.name + ". Você pode mover itens um a um depois.") + '</p>';
+          escHtml(en ? "Deals already closed keep " + w.name + "'s sales credit and commission. Whoever takes over an open lead and closes it gets the commission. On an unfinished project, the new person runs the work and no money figures move. You can move single leads later."
+                     : "Negócios já fechados continuam com " + w.name + " no crédito da venda e na comissão. Quem assumir um lead em aberto e fechar a venda fica com a comissão. Em um projeto não concluído, a nova pessoa toca a obra e nenhum valor muda de nome. Você pode mover leads um a um depois.") + '</p>';
       if (w.sellers.length) {
         html += '<label class="field-label" for="handoverTo">' + (en ? "New salesperson" : "Novo vendedor") + '</label>' +
           '<select id="handoverTo" style="width:100%;min-height:48px;margin-bottom:10px;" onchange="handoverState.to=this.value">' +

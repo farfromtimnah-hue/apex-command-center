@@ -97,8 +97,8 @@ for (const lang of ["en", "pt"]) {
   await s.p.win.apexNeedsContactMount({ card: s.card, body: s.body, api: s.api, isEn: s.isEn }); await s.p.settle();
   const text = s.p.text();
   const want = lang === "en"
-    ? ["Payment failed", "Sunrise Builders", "+1 (407) 555-0101", "12/05/2026 1:30 PM", "Canceled", "+55 (11) 98765-4321", "Contacted: 12/05/2026 8:00 AM (rafa)"]
-    : ["Pagamento falhou", "Sunrise Builders", "+1 (407) 555-0101", "12/05/2026 1:30 PM", "Cancelada", "+55 (11) 98765-4321", "Contato: 12/05/2026 8:00 AM (rafa)"];
+    ? ["Payment failed", "Sunrise Builders", "+1 (407) 555-0101", "12/05/2026 1:30 PM", "Canceled", "+55 (11) 98765-4321", "12/05/2026 8:00 AM (rafa)"]
+    : ["Pagamento falhou", "Sunrise Builders", "+1 (407) 555-0101", "12/05/2026 1:30 PM", "Cancelada", "+55 (11) 98765-4321", "12/05/2026 8:00 AM (rafa)"];
   ok(s.card.hidden === false && want.every((w) => text.indexOf(w) !== -1), "Needs contact, " + lang + ": kind, business, phone, since (12 hour) and who contacted: " + text);
   ok(!DASH.test(text), "Needs contact, " + lang + ": no long dash");
   const label = lang === "en" ? "Contacted" : "Contatado";

@@ -65,6 +65,7 @@
     ".aps-link{display:block;width:100%;min-height:44px;margin-top:8px;background:none;border:none;color:#1a1a1d;text-decoration:underline;font-family:inherit;font-size:16px;cursor:pointer;}" +
     ".aps-foot{margin-top:24px;}.aps-foot .aps-link{font-size:14px;color:#6b6660;margin-top:0;}" +
     ".aps-field{display:block;text-align:left;margin-bottom:10px;}.aps-field input,.aps-field select{display:block;width:100%;box-sizing:border-box;min-height:46px;font-size:16px;border:1px solid #e8e2d9;border-radius:10px;padding:8px 10px;background:#fff;}" +
+    ".aps-phone{display:grid;grid-template-columns:minmax(0,11rem) minmax(0,1fr);gap:.5rem;}" +
     ".aps-check{display:flex;gap:10px;text-align:left;margin-bottom:10px;font-size:14px;}.aps-check input{width:22px;height:22px;flex:0 0 auto;}";
 
   function store() { return window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.ApexStore || null : null; }
@@ -317,16 +318,71 @@
     }).catch(function (e) { console.log("subscribe screen not loaded: " + e); return false; });
   }
 
+  // The number is shaped as it is typed, the same as apexFormatPhoneByCountry in nav.js (index.html does not load nav.js).
+  function formatUsPhone(el) {
+    try {
+      if (!el) { return ""; }
+      var raw = String(el.value || "");
+      var hadPlus1 = /^\s*\+?1/.test(raw);
+      var digits = raw.replace(/\D/g, "");
+      if (digits.length === 11 && digits.charAt(0) === "1") { digits = digits.slice(1); }
+      else if (digits.length > 10 && hadPlus1) { digits = digits.slice(digits.length - 10); }
+      digits = digits.slice(0, 10);
+      var out = digits;
+      if (digits.length > 6) {
+        out = "(" + digits.slice(0, 3) + ") " + digits.slice(3, 6) + "-" + digits.slice(6);
+      } else if (digits.length > 3) {
+        out = "(" + digits.slice(0, 3) + ") " + digits.slice(3);
+      } else if (digits.length > 0) {
+        out = "(" + digits;
+      }
+      el.value = out;
+      return digits;
+    } catch (e) { return ""; }
+  }
+
+  function formatPhoneByCountry(el, countryCode) {
+    try {
+      if (!el) { return ""; }
+      if (String(countryCode) !== "55") { return formatUsPhone(el); }
+      var raw = String(el.value || "");
+      var plus = /^\s*\+/.test(raw);
+      var digits = raw.replace(/\D/g, "");
+      if (plus && (digits === "" || digits === "5")) { return ""; }
+      if ((plus || digits.length > 11) && digits.indexOf("55") === 0) { digits = digits.slice(2); }
+      digits = digits.slice(0, 11);
+      var out = digits;
+      if (digits.length > 6) {
+        var cut = digits.length === 11 ? 7 : 6;
+        out = "(" + digits.slice(0, 2) + ") " + digits.slice(2, cut) + "-" + digits.slice(cut);
+      } else if (digits.length > 2) {
+        out = "(" + digits.slice(0, 2) + ") " + digits.slice(2);
+      } else if (digits.length > 0) {
+        out = "(" + digits;
+      }
+      el.value = out;
+      return digits;
+    } catch (e) { console.error("phone format", e); return ""; }
+  }
+
   // ---- a new account inside the app -------------------------------------------------------------------
   var S = {
     en: {
       title: "Create your account", name: "Your name", phone: "Your mobile phone number", us: "US or Canada (+1)", br: "Brazil (+55)",
+      country: "Country", change: "Change my number", eCode: "Type the 6 numbers from the message.",
+      resend: "Send a new code", resendIn: function (n) { return "Send a new code in " + n + "s"; },
+      sent: function (m) { return "We sent a 6 digit code by text message to " + m + ". It can take a minute."; },
+      sentWa: function (m) { return "We sent a 6 digit code on WhatsApp to " + m + ". It can take a minute."; },
       biz: "Your business name", kind: "Kind of business", cleaning: "Cleaning", construction: "Building and remodeling", send: "Send me a code",
       code: "Code from the text message", confirm: "Confirm", terms: "Terms", next: "Continue", back: "Back", tick: "Tick all three boxes to continue.",
       agree: "I have read this and I agree.", closed: "Sign up is not open yet. Please check back soon.", fill: "Fill in every field."
     },
     pt: {
       title: "Crie a sua conta", name: "Seu nome", phone: "Seu número de celular", us: "EUA ou Canadá (+1)", br: "Brasil (+55)",
+      country: "País", change: "Trocar o meu número", eCode: "Digite os 6 números da mensagem.",
+      resend: "Enviar um novo código", resendIn: function (n) { return "Enviar um novo código em " + n + "s"; },
+      sent: function (m) { return "Enviamos um código de 6 dígitos por mensagem de texto para " + m + ". Pode levar um minuto."; },
+      sentWa: function (m) { return "Enviamos um código de 6 dígitos pelo WhatsApp para " + m + ". Pode levar um minuto."; },
       biz: "Nome do seu negócio", kind: "Tipo de negócio", cleaning: "Limpeza", construction: "Construção e reformas", send: "Enviar o código",
       code: "Código da mensagem de texto", confirm: "Confirmar", terms: "Termos", next: "Continuar", back: "Voltar", tick: "Marque as três caixas para continuar.",
       agree: "Li e concordo.", closed: "O cadastro ainda não está aberto. Volte em breve.", fill: "Preencha todos os campos."
@@ -338,6 +394,8 @@
     var lang = o.lang === "en" ? "en" : "pt";
     var t = S[lang], base = (o.apiBase || "") + "/api/signup/";
     var token = null, status = null, opened = Date.now();
+    // What was typed is kept, so "Change my number" comes back to a filled form.
+    var typed = { name: "", country: "1", phone: "", biz: "", kind: "cleaning" }, sent = null, timer = null;
     function post(path, body) {
       return window.fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     }
@@ -361,44 +419,91 @@
     }
     function problem(note, r) { note.textContent = (r && r.json && (lang === "en" ? r.json.error_en : r.json.error_pt)) || T[lang].fail; }
 
+    // Asks for a code; used by the first send and by "Send a new code".
+    function sendCode(note, b, next) {
+      var plan = status.plans.filter(function (p) { return p.trade === typed.kind && p.interval === "month"; })[0];
+      if (!typed.name.trim() || !typed.phone.trim() || !typed.biz.trim() || !plan) { note.textContent = t.fill; return; }
+      b.disabled = true;
+      note.textContent = "";
+      var body = { business_name: typed.biz.trim(), owner_name: typed.name.trim(), country: typed.country, phone: typed.phone.trim(), language: lang,
+        plan_key: plan.plan_key, website: "", elapsed_ms: Date.now() - opened, affiliate_via: "app" };
+      if (token) { body.token = token; }
+      post("start", body).then(asJson).then(function (r) {
+        b.disabled = false;
+        if (!r.ok || !r.json.token) { problem(note, r); return; }
+        token = r.json.token;
+        sent = r.json;
+        next();
+      }).catch(function () { b.disabled = false; problem(note); });
+    }
     function details() {
       var s = start(t.title);
       var name = field(s.box, t.name, el("input"));
+      var row = el("div", "aps-field");
+      var label = el("label", "", t.phone);
+      label.setAttribute("for", "apsPhone");
+      row.appendChild(label);
+      var pair = el("span", "aps-phone");
       var country = el("select");
+      country.setAttribute("aria-label", t.country);
       option(country, "1", t.us); option(country, "55", t.br);
-      field(s.box, t.phone, country);
-      var phone = field(s.box, "", el("input"));
+      var phone = el("input");
+      phone.id = "apsPhone";
       phone.type = "tel";
+      phone.inputMode = "tel";
+      phone.setAttribute("autocomplete", "tel-national");
+      pair.appendChild(country);
+      pair.appendChild(phone);
+      row.appendChild(pair);
+      s.box.appendChild(row);
       var biz = field(s.box, t.biz, el("input"));
       var kind = el("select");
       option(kind, "cleaning", t.cleaning); option(kind, "construction", t.construction);
       field(s.box, t.kind, kind);
+      name.value = typed.name; country.value = typed.country; phone.value = typed.phone; biz.value = typed.biz; kind.value = typed.kind;
+      // The example and the shape of the number follow the picked country.
+      function shape() {
+        phone.setAttribute("placeholder", country.value === "55" ? "(11) 98765-4321" : "(407) 555-0123");
+        if (phone.value) { formatPhoneByCountry(phone, country.value); }
+      }
+      country.addEventListener("change", shape);
+      phone.addEventListener("input", function () { formatPhoneByCountry(phone, country.value); });
+      shape();
       s.box.appendChild(button(t.send, "aps-btn", function (b) {
-        var plan = status.plans.filter(function (p) { return p.trade === kind.value && p.interval === "month"; })[0];
-        if (!name.value.trim() || !phone.value.trim() || !biz.value.trim() || !plan) { s.note.textContent = t.fill; return; }
-        b.disabled = true;
-        post("start", { business_name: biz.value.trim(), owner_name: name.value.trim(), country: country.value, phone: phone.value.trim(), language: lang,
-          plan_key: plan.plan_key, website: "", elapsed_ms: Date.now() - opened, affiliate_via: "app" }).then(asJson).then(function (r) {
-          b.disabled = false;
-          if (!r.ok || !r.json.token) { problem(s.note, r); return; }
-          token = r.json.token;
-          code();
-        }).catch(function () { b.disabled = false; problem(s.note); });
+        typed = { name: name.value, country: country.value, phone: phone.value, biz: biz.value, kind: kind.value };
+        sendCode(s.note, b, code);
       }));
       end(s);
     }
     function code() {
       var s = start(t.title);
+      s.box.appendChild(el("p", "", (sent.channel === "whatsapp" ? t.sentWa : t.sent)(sent.masked_phone || "")));
       var input = field(s.box, t.code, el("input"));
       input.inputMode = "numeric";
+      input.setAttribute("autocomplete", "one-time-code");
+      input.setAttribute("maxlength", "12");
       s.box.appendChild(button(t.confirm, "aps-btn", function (b) {
+        var value = String(input.value || "").replace(/\s/g, "");
+        if (!/^\d{6}$/.test(value)) { s.note.textContent = t.eCode; return; }
         b.disabled = true;
-        post("verify", { token: token, code: input.value.replace(/\s/g, "") }).then(asJson).then(function (r) {
+        s.note.textContent = "";
+        post("verify", { token: token, code: value }).then(asJson).then(function (r) {
           b.disabled = false;
           if (!r.ok) { problem(s.note, r); return; }
+          window.clearTimeout(timer);
           agreement();
         }).catch(function () { b.disabled = false; problem(s.note); });
       }));
+      var cool = Math.max(0, Math.min(120, parseInt(sent.resend_in, 10) || 0));
+      var resend = button(t.resend, "aps-link", function (b) { sendCode(s.note, b, code); });
+      function tick() {
+        if (cool > 0) { resend.disabled = true; resend.textContent = t.resendIn(cool); cool -= 1; timer = window.setTimeout(tick, 1000); }
+        else { resend.disabled = false; resend.textContent = t.resend; }
+      }
+      window.clearTimeout(timer);
+      tick();
+      s.box.appendChild(resend);
+      s.box.appendChild(button(t.change, "aps-link", function () { window.clearTimeout(timer); details(); }));
       end(s);
     }
     function agreement() {

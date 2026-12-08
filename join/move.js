@@ -26,7 +26,7 @@
       cancel: 'To cancel: sign in to Apex, open Settings, then Billing, and choose Cancel subscription.',
       renewBox: function (y) { return 'I agree that the subscription renews automatically every ' + (y ? 'year' : 'month') + ' at the price shown until I cancel. I can cancel at any time in Apex: Settings, Billing, Cancel subscription.'; },
       agree: 'I have read this and I agree.', adult: 'I confirm that I am 18 or older and that I am signing up for a business.',
-      terms: 'Terms', privacy: 'Privacy', pay: 'Go to payment', pick: 'Choose the kind of business.', tick: 'Tick all three boxes to continue.',
+      terms: 'Terms', privacy: 'Privacy', pay: 'Go to payment', opening: 'Opening payment...', pick: 'Choose the kind of business.', tick: 'Tick all three boxes to continue.',
       fail: 'That did not work. Please try again.', changed: 'The terms changed. Reload the page and read them again.',
       done: 'Your account is moved.', sign: 'Sign in the same way as before.', open: 'Open Apex', checking: 'Confirming your payment...',
       slow: 'Your payment is still being confirmed. Try again in a minute.', retry: 'Try again', canceled: 'The payment was canceled. Nothing was charged.',
@@ -41,7 +41,7 @@
       cancel: 'Para cancelar: entre no Apex, abra Ajustes, depois Faturamento, e escolha Cancelar assinatura.',
       renewBox: function (y) { return 'Concordo que a assinatura se renova automaticamente ' + (y ? 'todo ano' : 'todo mês') + ' pelo preço mostrado até eu cancelar. Posso cancelar quando quiser no Apex: Ajustes, Faturamento, Cancelar assinatura.'; },
       agree: 'Li e concordo.', adult: 'Confirmo que tenho 18 anos ou mais e que estou assinando para um negócio.',
-      terms: 'Termos', privacy: 'Privacidade', pay: 'Ir para o pagamento', pick: 'Escolha o tipo de negócio.', tick: 'Marque as três caixas para continuar.',
+      terms: 'Termos', privacy: 'Privacidade', pay: 'Ir para o pagamento', opening: 'Abrindo o pagamento...', pick: 'Escolha o tipo de negócio.', tick: 'Marque as três caixas para continuar.',
       fail: 'Não deu certo. Tente novamente.', changed: 'Os termos mudaram. Recarregue a página e leia de novo.',
       done: 'A sua conta foi mudada.', sign: 'Entre do mesmo jeito de antes.', open: 'Abrir o Apex', checking: 'Confirmando o seu pagamento...',
       slow: 'O seu pagamento ainda está sendo confirmado. Tente novamente em um minuto.', retry: 'Tentar novamente', canceled: 'O pagamento foi cancelado. Nada foi cobrado.',
@@ -106,7 +106,7 @@
     add(parent, 'span', ' ');
   }
   function tickBox(text) {
-    var row = add(box, 'label');
+    var row = add(box, 'label', '', 'su-check');
     var input = add(row, 'input');
     input.type = 'checkbox';
     var words = add(row, 'span', ' ' + text);
@@ -125,7 +125,7 @@
     if (plans.length > 1) {
       add(box, 'p', T.kind);
       plans.forEach(function (p) {
-        var row = add(box, 'label');
+        var row = add(box, 'label', '', 'su-check');
         var input = add(row, 'input');
         input.type = 'radio';
         input.name = 'kind';
@@ -160,7 +160,8 @@
       if (!agree.input.checked || !renewal.input.checked || !adult.input.checked) { error.textContent = T.tick; return; }
       error.textContent = '';
       pay.disabled = true;
-      function fail(text) { pay.disabled = false; error.textContent = text || T.fail; }
+      pay.textContent = T.opening;
+      function fail(text) { pay.disabled = false; pay.textContent = T.pay; error.textContent = text || T.fail; }
       post('checkout', { plan_key: picked.plan_key, terms_version: d.terms_version, language: lang, renewal_consent: true, adult_business: true }).then(function (r) {
         if (r.ok && typeof r.json.url === 'string' && r.json.url.indexOf('https://') === 0) { loc.assign(r.json.url); return; }
         fail(r.json.code === 'terms_changed' ? T.changed : T.fail);

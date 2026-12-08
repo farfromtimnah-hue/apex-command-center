@@ -55,6 +55,8 @@
     ".apx-btn:disabled{opacity:0.42;cursor:not-allowed;}" +
     ".apx-btn[hidden]{display:none;}" +
     ".apx-link{background:none;border:none;color:#6b6660;text-decoration:underline;font-weight:500;}" +
+    ".apx-consent{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.4;min-height:44px;margin:0 0 12px;cursor:pointer;}" +
+    ".apx-consent input{width:22px;height:22px;flex:0 0 auto;margin:0;accent-color:#C9A43A;cursor:pointer;}" +
     ".apx-billing{margin:16px;padding:16px;background:#fff;border:1px solid #e8e2d9;border-radius:12px;max-width:460px;}" +
     ".apx-locked{position:fixed;top:0;left:0;right:0;bottom:0;background:#f9f7f4;color:#1a1a1d;z-index:10000;display:flex;align-items:center;justify-content:center;padding:24px;overflow-y:auto;font-family:'Inter',sans-serif;font-size:15px;line-height:1.5;text-align:center;}" +
     ".apx-locked-box{width:100%;max-width:380px;margin:auto;}";
@@ -625,11 +627,12 @@
       if (typeof x[0] !== "string" || x[0].indexOf("https://") !== 0) { return; }
       var a = el("a", "apx-link", x[1]);
       a.setAttribute("href", x[0]);
+      a.setAttribute("target", "_blank");
       a.setAttribute("rel", "noopener");
       box.appendChild(a);
     });
     function tickRow(label) {
-      var row = el("label", "apx-p", "");
+      var row = el("label", "apx-consent", "");
       var input = el("input", "", "");
       input.type = "checkbox";
       row.appendChild(input);
@@ -796,15 +799,19 @@
     if (s.role === "owner") {
       bar.appendChild(button(t.download, "apx-plain", function () { downloadRecords(o); }));
       if (c.kind === "delete") {
+        var keepErr = null;
+        var keepFail = function () { keepErr.hidden = false; keepB.disabled = false; };
         var keepB = button(t.keep, "apx-main", function () {
           if (keepB.disabled) { return; }
           keepB.disabled = true;
+          keepErr.hidden = true;
           o.api("/api/me/keep-business", { method: "POST", body: {} }).then(function (res) {
-            if (!res.ok) { keepB.disabled = false; return; }
+            if (!res.ok) { keepFail(); return; }
             closureLoad(o).then(function () { bannerDraw(o); });
-          }).catch(function () { keepB.disabled = false; });
+          }).catch(keepFail);
         });
         bar.appendChild(keepB);
+        keepErr = errLine(bar, t.failed);
       } else {
         bar.appendChild(button(t.support, "apx-plain", function () { whatsapp(PHONES.technical, "[Apex]"); }));
         bar.appendChild(button(t.delMine, "apx-link", function () { deleteFlow(o); }));

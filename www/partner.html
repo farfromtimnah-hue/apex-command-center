@@ -376,6 +376,9 @@
     var pMe = null;
     var pCooldownLeft = 0;
     var pCooldownTimer = null;
+    var pSending = false;
+    var pIg = null;
+    var pPromo = null;
 
     // Developer preview of one affiliate (?previewAs=<partner id>). It uses the
     // developer's own staff sign in and never reads, writes or removes the
@@ -425,7 +428,7 @@
       document.documentElement.lang = lang === "en" ? "en" : "pt";
       try { if (!PREVIEW_AS) { localStorage.setItem("apex_partner_lang", lang); } } catch (e) { /* storage blocked */ }
       pRenderResend();
-      if (pMe) { pRenderHome(); pRenderProof(); }
+      if (pMe) { pRenderHome(); pRenderProof(); pRenderInstagram(); pRenderPromos(); }
     }
     function pToggleLang() { pSetLang(pIsEn() ? "pt" : "en"); }
     function el(tag, cls, text) {
@@ -509,14 +512,19 @@
       ["stepSend", "stepCode", "stepAdult", "stepPasskey"].forEach(function (s) { document.getElementById(s).hidden = (s !== id); });
     }
     function pSendCode() {
-      if (pCooldownLeft > 0) { return; }
+      if (pCooldownLeft > 0 || pSending) { return; }
       pStatus("inviteStatus", "Enviando…", "Sending…");
+      pSending = true;
+      var send = document.getElementById("sendBtn"), again = document.getElementById("resendBtn");
+      if (send) { send.disabled = true; }
+      if (again) { again.disabled = true; }
       pCall("POST", "send-code", { t: pInviteToken }).then(function (r) {
-        if (!r.ok) { pErr("inviteStatus", r); return; }
+        pSending = false;
+        if (!r.ok) { pRenderResend(); pErr("inviteStatus", r); return; }
         pStep("stepCode"); pCooldown(r.data.resend_in || 60);
         pStatus("inviteStatus", "Código enviado.", "Code sent.");
         document.getElementById("codeInput").focus();
-      }).catch(function () { pStatus("inviteStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
+      }).catch(function () { pSending = false; pRenderResend(); pStatus("inviteStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
     }
     function pVerifyCode() {
       var code = String(document.getElementById("codeInput").value || "").replace(/\D/g, "");
@@ -688,73 +696,85 @@
       return (text ? text + "\n\n" : "") + link + "\n" + t("Sou parceiro(a) da Apex.", "I am an Apex partner.");
     }
     function pNotReady(box) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Ainda não disponível.", "Not available yet."))); }
+    function pNoConnection(box) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Sem conexão. Tente novamente.", "No connection. Try again."))); }
+    // The answer is kept, so the language button can draw it again.
     function pLoadInstagram() {
+      pCall("GET", "instagram", undefined, true).then(function (r) { pIg = { r: r }; pRenderInstagram(); })
+        .catch(function () { pIg = { offline: true }; pRenderInstagram(); });
+    }
+    function pRenderInstagram() {
       var box = document.getElementById("igBox");
-      pCall("GET", "instagram", undefined, true).then(function (r) {
-        if (!r.ok || !r.data.ready || !r.data.posts.length) { pNotReady(box); return; }
-        box.textContent = "";
-        if (r.data.profile_url) {
-          var top = el("div", "ap-actions"); top.style.margin = "0 0 14px";
-          var a = el("a", "ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"));
-          a.href = r.data.profile_url; a.target = "_blank"; a.rel = "noopener";
-          top.appendChild(a); box.appendChild(top);
-        }
-        var cards = el("div", "cards");
-        r.data.posts.forEach(function (p) {
-          var c = el("div", "card");
-          if (p.image) { var img = el("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
-          var body = el("div", "card-body");
-          if (p.date) { body.appendChild(el("div", "card-meta", fmtDate(p.date))); }
-          if (p.caption) { body.appendChild(el("div", "card-text", p.caption)); }
-          var acts = el("div", "ap-actions");
-          var go = el("a", "ap-btn is-gold", t("Repostar no Instagram", "Repost on Instagram"));
-          go.href = p.permalink; go.target = "_blank"; go.rel = "noopener";
-          acts.appendChild(go);
-          var cp = el("button", "ap-btn", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
-          var st = el("div", "form-status"); st.id = "igs-" + p.id;
-          cp.onclick = function () { pCopy(pCaption(p.caption), st.id); };
-          acts.appendChild(cp); body.appendChild(acts); body.appendChild(st);
-          c.appendChild(body); cards.appendChild(c);
-        });
-        box.appendChild(cards);
-      }).catch(function () { pNotReady(box); });
+      if (!pIg) { return; }
+      if (pIg.offline) { pNoConnection(box); return; }
+      var r = pIg.r;
+      if (!r.ok || !r.data.ready || !r.data.posts.length) { pNotReady(box); return; }
+      box.textContent = "";
+      if (r.data.profile_url) {
+        var top = el("div", "ap-actions"); top.style.margin = "0 0 14px";
+        var a = el("a", "ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"));
+        a.href = r.data.profile_url; a.target = "_blank"; a.rel = "noopener";
+        top.appendChild(a); box.appendChild(top);
+      }
+      var cards = el("div", "cards");
+      r.data.posts.forEach(function (p) {
+        var c = el("div", "card");
+        if (p.image) { var img = el("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
+        var body = el("div", "card-body");
+        if (p.date) { body.appendChild(el("div", "card-meta", fmtDate(p.date))); }
+        if (p.caption) { body.appendChild(el("div", "card-text", p.caption)); }
+        var acts = el("div", "ap-actions");
+        var go = el("a", "ap-btn is-gold", t("Repostar no Instagram", "Repost on Instagram"));
+        go.href = p.permalink; go.target = "_blank"; go.rel = "noopener";
+        acts.appendChild(go);
+        var cp = el("button", "ap-btn", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
+        var st = el("div", "form-status"); st.id = "igs-" + p.id;
+        cp.onclick = function () { pCopy(pCaption(p.caption), st.id); };
+        acts.appendChild(cp); body.appendChild(acts); body.appendChild(st);
+        c.appendChild(body); cards.appendChild(c);
+      });
+      box.appendChild(cards);
     }
     function pLoadPromos() {
+      pCall("GET", "promos", undefined, true).then(function (r) { pPromo = { r: r }; pRenderPromos(); })
+        .catch(function () { pPromo = { offline: true }; pRenderPromos(); });
+    }
+    function pRenderPromos() {
       var box = document.getElementById("promoBox");
-      pCall("GET", "promos", undefined, true).then(function (r) {
-        var list = (r.ok && r.data.promos) || [];
-        if (!list.length) { pNotReady(box); return; }
-        box.textContent = "";
-        var cards = el("div", "cards");
-        list.forEach(function (p, i) {
-          var lang = pIsEn() ? "en" : "pt";
-          var e = (p.entries && (p.entries[lang] || p.entries.pt || p.entries.en)) || null;
-          if (!e) { return; }
-          var c = el("div", "card");
-          if (e.video_src) {
-            var v = el("video"); v.src = e.video_src; v.controls = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
-            if (e.poster_src) { v.poster = e.poster_src; }
-            c.appendChild(v);
-          } else if (e.poster_src) { var im = el("img"); im.src = e.poster_src; im.alt = ""; c.appendChild(im); }
-          var body = el("div", "card-body");
-          body.appendChild(el("div", "card-title", pIsEn() ? (p.name_en || p.name_pt) : (p.name_pt || p.name_en)));
-          if (e.post_text) { body.appendChild(el("div", "card-text", e.post_text)); }
-          var st = el("div", "form-status"); st.id = "prs-" + i;
-          var acts = el("div", "ap-actions");
-          var cp = el("button", "ap-btn", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
-          cp.onclick = function () { pCopy(pCaption(e.post_text), st.id); };
-          acts.appendChild(cp);
-          if (e.download_src) {
-            var dl = el("a", "ap-btn is-gold", t("Baixar o vídeo", "Download the video"));
-            dl.href = e.download_src; dl.rel = "noopener";
-            acts.appendChild(dl);
-          }
-          body.appendChild(acts);
-          body.appendChild(st);
-          c.appendChild(body); cards.appendChild(c);
-        });
-        box.appendChild(cards);
-      }).catch(function () { pNotReady(box); });
+      if (!pPromo) { return; }
+      if (pPromo.offline) { pNoConnection(box); return; }
+      var r = pPromo.r;
+      var list = (r.ok && r.data.promos) || [];
+      if (!list.length) { pNotReady(box); return; }
+      box.textContent = "";
+      var cards = el("div", "cards");
+      list.forEach(function (p, i) {
+        var lang = pIsEn() ? "en" : "pt";
+        var e = (p.entries && (p.entries[lang] || p.entries.pt || p.entries.en)) || null;
+        if (!e) { return; }
+        var c = el("div", "card");
+        if (e.video_src) {
+          var v = el("video"); v.src = e.video_src; v.controls = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
+          if (e.poster_src) { v.poster = e.poster_src; }
+          c.appendChild(v);
+        } else if (e.poster_src) { var im = el("img"); im.src = e.poster_src; im.alt = ""; c.appendChild(im); }
+        var body = el("div", "card-body");
+        body.appendChild(el("div", "card-title", pIsEn() ? (p.name_en || p.name_pt) : (p.name_pt || p.name_en)));
+        if (e.post_text) { body.appendChild(el("div", "card-text", e.post_text)); }
+        var st = el("div", "form-status"); st.id = "prs-" + i;
+        var acts = el("div", "ap-actions");
+        var cp = el("button", "ap-btn", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
+        cp.onclick = function () { pCopy(pCaption(e.post_text), st.id); };
+        acts.appendChild(cp);
+        if (e.download_src) {
+          var dl = el("a", "ap-btn is-gold", t("Baixar o vídeo", "Download the video"));
+          dl.href = e.download_src; dl.rel = "noopener";
+          acts.appendChild(dl);
+        }
+        body.appendChild(acts);
+        body.appendChild(st);
+        c.appendChild(body); cards.appendChild(c);
+      });
+      box.appendChild(cards);
     }
 
     /* Proof Vault: only entries with permission are sent here. The words are

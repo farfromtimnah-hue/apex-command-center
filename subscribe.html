@@ -51,7 +51,7 @@
   var T = {
     en: {
       title: "Business system", consulting: "Your consulting access is turned off. Your records stay with you.", kind: "Kind of business",
-      cleaning: "Cleaning", construction: "Building and remodeling", pick: "Choose the kind of business.", pay: "Go to payment", payNow: "Pay now", wait: "One moment...", agree: "I have read this and I agree.",
+      cleaning: "Cleaning", construction: "Building and remodeling", pick: "Choose the kind of business.", pay: "Go to payment", payNow: "Pay now", opening: "Opening payment...", wait: "One moment...", agree: "I have read this and I agree.",
       problem: "Payment problem.", every: function (y) { return "Renews automatically every " + (y ? "year" : "month") + " until you cancel."; },
       cancel: "To cancel: sign in to Apex, open Settings, then Billing, and choose Cancel subscription.",
       used: "This link was already used or has expired. Go back to the Apex app and tap the button again.",
@@ -59,7 +59,7 @@
     },
     pt: {
       title: "Sistema para empresas", consulting: "O seu acesso de consultoria está desativado. Os seus registros continuam com você.", kind: "Tipo de negócio",
-      cleaning: "Limpeza", construction: "Construção e reformas", pick: "Escolha o tipo de negócio.", pay: "Ir para o pagamento", payNow: "Pagar agora", wait: "Um momento...", agree: "Li e concordo.",
+      cleaning: "Limpeza", construction: "Construção e reformas", pick: "Escolha o tipo de negócio.", pay: "Ir para o pagamento", payNow: "Pagar agora", opening: "Abrindo o pagamento...", wait: "Um momento...", agree: "Li e concordo.",
       problem: "Problema no pagamento.", every: function (y) { return "Renova automaticamente " + (y ? "todo ano" : "todo mês") + " até você cancelar."; },
       cancel: "Para cancelar: entre no Apex, abra Ajustes, depois Faturamento, e escolha Cancelar assinatura.",
       used: "Este link já foi usado ou expirou. Volte ao aplicativo Apex e toque no botão de novo.",
@@ -161,11 +161,14 @@
       }
       say("error", "");
       pay.disabled = true;
+      var label = pay.textContent;
+      pay.textContent = T.opening;
       post("checkout", body).then(function (res) {
         if (res.ok && typeof res.json.url === "string" && res.json.url.indexOf("https://") === 0) { window.location.assign(res.json.url); return; }
         pay.disabled = false;
+        pay.textContent = label;
         say("error", T.fail);
-      }).catch(function () { pay.disabled = false; say("error", T.fail); });
+      }).catch(function () { pay.disabled = false; pay.textContent = label; say("error", T.fail); });
     });
   }).catch(function () { say("status", T.fail); });
 })();

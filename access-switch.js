@@ -83,7 +83,7 @@
   }
   function onBack() { pushed = false; removeWindow(); }
 
-  function openWindow(title, lines, makeButtons) {
+  function openWindow(title, lines, makeButtons, failText) {
     removeWindow();
     if (!pushed && window.history && window.history.pushState) {
       window.history.pushState({ apxSwitch: 1 }, "");
@@ -97,7 +97,7 @@
     var box = el("div", "apxs-box");
     if (title) { box.appendChild(el("div", "apxs-title", title)); }
     for (var i = 0; i < lines.length; i++) { box.appendChild(el("p", "apxs-p", lines[i])); }
-    var error = el("p", "apxs-error", words().failed);
+    var error = el("p", "apxs-error", failText || words().failed);
     error.hidden = true;
     error.setAttribute("role", "alert");
     box.appendChild(error);
@@ -157,15 +157,17 @@
     });
   }
   // A canceled, paused or locked business gets a comp override instead of turn on.
-  function giveComp(b) {
+  function giveComp(b, error) {
     if (b.disabled) { return; }
     b.disabled = true;
+    error.hidden = true;
+    function fail() { error.hidden = false; b.disabled = false; }
     cfg.api("/api/billing/admin/override", { method: "POST", body: { client_id: cfg.clientId, override: "comp" } }).then(function (res) {
-      if (!res.ok) { b.disabled = false; return; }
+      if (!res.ok) { fail(); return; }
       return cfg.api(cfg.path).then(function (r2) {
         return r2.json().then(function (data) { state = data; draw(); if (window.apexBillingPanelReload) { window.apexBillingPanelReload(); } });
       });
-    }).catch(function () { b.disabled = false; });
+    }).catch(fail);
   }
 
   function draw() {
@@ -180,23 +182,61 @@
     if (endedOff) {
       // No turn on for an ended business: only a restart or a payment brings it back.
     } else if (billingOff && state.offer_comp && cfg.clientId) {
-      var comp = button(t.comp, "apxs-btn", function () { giveComp(comp); });
+      var compError = el("p", "apxs-error", t.failed);
+      compError.hidden = true;
+      compError.setAttribute("role", "alert");
+      var comp = button(t.comp, "apxs-btn", function () { giveComp(comp, compError); });
       body.appendChild(comp);
+      body.appendChild(compError);
     } else {
       body.appendChild(button(state.off ? t.turnOn : t.turnOff, "apxs-btn" + (state.off ? "" : " apxs-danger"), state.off ? onWindow : offWindowOne));
     }
     if ((billingOff || endedOff) && state.offer_keep_off) { body.appendChild(button(t.keepOff, "apxs-btn", keepWindow)); }
   }
 
-  window.apexAccessSwitchMount = function (o) {
-    cfg = o;
-    state = null;
+  function addSwitchStyle() {
     if (!document.getElementById("apxsStyle")) {
       var s = el("style", "", CSS);
       s.id = "apxsStyle";
       (document.head || document.body).appendChild(s);
     }
     if (window.addEventListener) { window.addEventListener("popstate", onBack); }
+  }
+
+  // The same two windows as turning access off, for another action that cannot be taken back.
+  // o: { en, title, lines, again, yes, failed, run() -> Promise<boolean> }
+  window.apexTwoStepConfirm = function (o) {
+    var t = TEXT[o.en ? "en" : "pt"];
+    addSwitchStyle();
+    function two() {
+      var cancel = button(t.cancel, "apxs-btn", close);
+      openWindow("", [o.again], function (error) {
+        var yes = button(o.yes, "apxs-btn apxs-danger", function () {
+          if (yes.disabled) { return; }
+          yes.disabled = true;
+          error.hidden = true;
+          o.run().then(function (done) {
+            if (done) { close(); return; }
+            error.hidden = false;
+            yes.disabled = false;
+          });
+        });
+        // Off for one second, so a double tap cannot reach it.
+        yes.disabled = true;
+        window.setTimeout(function () { yes.disabled = false; }, 1000);
+        return [yes, cancel];
+      }, o.failed);
+      cancel.focus();
+    }
+    openWindow(o.title, o.lines, function () {
+      return [button(t.cancel, "apxs-btn", close), button(t.next, "apxs-btn", two)];
+    }, o.failed);
+  };
+
+  window.apexAccessSwitchMount = function (o) {
+    cfg = o;
+    state = null;
+    addSwitchStyle();
     return cfg.api(cfg.path).then(function (res) {
       if (!res.ok) { cfg.card.hidden = true; return; }
       return res.json().then(function (data) { state = data; cfg.card.hidden = false; draw(); });
@@ -223,7 +263,7 @@
       recordsUntil: "Records kept until", picturesUntil: "Pictures kept until", access: "Access", accessOn: "On", accessOff: "Off",
       override: "Access override", overrideNone: "None", overrideComp: "Comp (free access)", overrideLock: "Lock (access off)",
       until: "Until", note: "Note", save: "Save", setBy: "Set by", payLink: "Payment link", pickPlan: "Choose a plan", makeLink: "Create payment link",
-      copy: "Copy link", copied: "Copied", noBilling: "No billing record for this business."
+      copy: "Copy link", copied: "Copied", copyFailed: "It could not be copied.", noBilling: "No billing record for this business."
     },
     pt: {
       needs: "Precisa de contato", none: "Ninguém precisa de contato.", kind: "Tipo", business: "Empresa", phone: "Telefone", since: "Desde", contacted: "Contato",
@@ -233,7 +273,7 @@
       recordsUntil: "Registros guardados até", picturesUntil: "Fotos guardadas até", access: "Acesso", accessOn: "Ativado", accessOff: "Desativado",
       override: "Exceção de acesso", overrideNone: "Nenhuma", overrideComp: "Cortesia (acesso grátis)", overrideLock: "Bloqueio (acesso desativado)",
       until: "Até", note: "Observação", save: "Salvar", setBy: "Definido por", payLink: "Link de pagamento", pickPlan: "Escolha um plano", makeLink: "Criar link de pagamento",
-      copy: "Copiar link", copied: "Copiado", noBilling: "Esta empresa não tem registro de faturamento."
+      copy: "Copiar link", copied: "Copiado", copyFailed: "Não foi possível copiar.", noBilling: "Esta empresa não tem registro de faturamento."
     }
   };
   var KINDS = {
@@ -268,6 +308,9 @@
     ".apxb-plain{background:#fff;border:1px solid #e8e2d9;}" +
     ".apxb-btn:disabled{opacity:0.42;cursor:not-allowed;}" +
     ".apxb-field{display:block;width:100%;box-sizing:border-box;min-height:44px;padding:8px 10px;margin:6px 0 10px;border:1px solid #e8e2d9;border-radius:10px;font-family:inherit;font-size:14px;}" +
+    ".apxb-item{padding:6px 0 14px;border-bottom:2px solid #e8e2d9;}" +
+    ".apxb-contact{display:flex;gap:8px;margin:10px 0;}.apxb-contact a{display:inline-flex;align-items:center;justify-content:center;flex:1;text-decoration:none;box-sizing:border-box;}" +
+    ".apxb-label{display:block;color:#6b6660;font-size:12px;}" +
     ".apxb-h{font-size:13px;font-weight:700;margin:18px 0 4px;}" +
     ".apxb-err{color:#b44040;font-weight:600;margin:8px 0 0;}";
   var needs = null, panel = null;
@@ -322,29 +365,49 @@
   }
 
   // ---- Needs contact -----------------------------------------------------------
+  // Call and WhatsApp, as on a lead (gm.js gmContactButtonsHtml).
+  function contactButtons(phone, cfg) {
+    var line = el("div", "apxb-contact");
+    var call = el("a", "apxb-btn apxb-plain", cfg.isEn() ? "Call" : "Ligar");
+    call.setAttribute("href", "tel:" + String(phone).replace(/[^\d+]/g, ""));
+    var wa = el("a", "apxb-btn apxb-plain", "WhatsApp");
+    wa.setAttribute("href", "https://wa.me/" + String(phone).replace(/\D/g, ""));
+    wa.setAttribute("target", "_blank");
+    wa.setAttribute("rel", "noopener");
+    line.appendChild(call);
+    line.appendChild(wa);
+    return line;
+  }
   function drawNeeds(items) {
     var cfg = needs.cfg, t = words(cfg);
     cfg.body.textContent = "";
     var wrap = el("div", "apxb-wrap");
     if (!items.length) { wrap.appendChild(el("p", "", t.none)); }
     items.forEach(function (it) {
-      var r = el("div", "apxb-row");
-      r.appendChild(el("div", "apxb-v", pick(KINDS, it.kind, cfg)));
-      r.appendChild(el("div", "apxb-v", it.business || ""));
-      r.appendChild(el("div", "apxb-v", phoneText(it.phone)));
-      r.appendChild(el("div", "apxb-v", parts(it.created_at, true)));
+      var r = el("div", "apxb-item");
+      r.appendChild(row(t.kind, pick(KINDS, it.kind, cfg)));
+      r.appendChild(row(t.business, it.business || ""));
+      r.appendChild(row(t.phone, phoneText(it.phone)));
+      r.appendChild(row(t.since, parts(it.created_at, true)));
+      if (it.phone) { r.appendChild(contactButtons(it.phone, cfg)); }
       if (it.contacted_at) {
-        r.appendChild(el("div", "apxb-v", t.contacted + ": " + parts(it.contacted_at, true) + (it.contacted_by_role ? " (" + it.contacted_by_role + ")" : "")));
+        r.appendChild(row(t.contacted, parts(it.contacted_at, true) + (it.contacted_by_role ? " (" + it.contacted_by_role + ")" : "")));
       } else {
+        var err = el("p", "apxb-err", t.failed);
+        err.hidden = true;
+        err.setAttribute("role", "alert");
+        var fail = function () { err.hidden = false; b.disabled = false; };
         var b = button(t.contactedBtn, "apxb-plain", function () {
           if (b.disabled) { return; }
           b.disabled = true;
+          err.hidden = true;
           cfg.api("/api/billing/admin/contacted", { method: "POST", body: { id: it.id } }).then(function (res) {
-            if (!res.ok) { b.disabled = false; return; }
+            if (!res.ok) { fail(); return; }
             return loadNeeds();
-          }).catch(function () { b.disabled = false; });
+          }).catch(fail);
         });
         r.appendChild(b);
+        r.appendChild(err);
       }
       wrap.appendChild(r);
     });
@@ -394,7 +457,7 @@
     sel.value = d.override || "";
     var until = el("input", "apxb-field");
     until.setAttribute("type", "date");
-    until.setAttribute("aria-label", t.until);
+    until.id = "apxbUntil";
     until.value = d.override_until ? String(d.override_until).slice(0, 10) : "";
     var note = el("input", "apxb-field");
     note.setAttribute("type", "text");
@@ -403,6 +466,9 @@
     note.setAttribute("placeholder", t.note);
     note.value = d.override_note || "";
     wrap.appendChild(sel);
+    var untilLabel = el("label", "apxb-label", t.until);
+    untilLabel.setAttribute("for", "apxbUntil");
+    wrap.appendChild(untilLabel);
     wrap.appendChild(until);
     wrap.appendChild(note);
     if (d.override && d.override_by_role) { wrap.appendChild(row(t.setBy, d.override_by_role)); }
@@ -432,12 +498,21 @@
       linkBox.setAttribute("type", "text"); linkBox.setAttribute("readonly", "readonly"); linkBox.hidden = true;
       var linkErr = el("p", "apxb-err", t.failed); linkErr.hidden = true;
       var copy = button(t.copy, "apxb-plain", function () {
-        try { linkBox.focus(); if (linkBox.select) { linkBox.select(); } if (window.navigator && window.navigator.clipboard) { window.navigator.clipboard.writeText(linkBox.value); } copy.textContent = t.copied; } catch (e) { /* the box stays selected for a manual copy */ }
+        // The box stays selected, so a failed copy can be done by hand.
+        linkBox.focus(); if (linkBox.select) { linkBox.select(); }
+        function done(ok) {
+          copy.textContent = ok ? t.copied : t.copy;
+          linkErr.textContent = t.copyFailed;
+          linkErr.hidden = ok;
+        }
+        if (window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText) {
+          window.navigator.clipboard.writeText(linkBox.value).then(function () { done(true); }, function () { done(false); });
+        } else { done(false); }
       });
       copy.hidden = true;
       var make = button(t.makeLink, "", function () {
         if (make.disabled || !plan.value) { return; }
-        make.disabled = true; linkErr.hidden = true;
+        make.disabled = true; linkErr.hidden = true; linkErr.textContent = t.failed;
         cfg.api("/api/billing/admin/payment-link", { method: "POST", body: { client_id: cfg.clientId, plan_key: plan.value } }).then(function (res) {
           return res.json().then(function (j) {
             make.disabled = false;
@@ -509,12 +584,27 @@
       (primary ? "background:#C9A43A;border:1px solid #C9A43A;color:#1a1a1d;" : "background:#fff;border:1px solid #e8e2d9;color:#1a1a1d;"));
     b.type = "button"; b.addEventListener("click", fn); return b;
   }
-  function link(label, fn) { var a = el("button", label, "background:none;border:none;color:#6b6660;text-decoration:underline;cursor:pointer;padding:6px 0;margin-right:14px;"); a.type = "button"; a.addEventListener("click", fn); return a; }
+  // A link is off while its request is out, so a second tap sends nothing.
+  function link(label, fn) {
+    var a = el("button", label, "background:none;border:none;color:#6b6660;text-decoration:underline;cursor:pointer;padding:6px 0;margin-right:14px;");
+    a.type = "button";
+    a.addEventListener("click", function () {
+      if (a.disabled) { return; }
+      var sending = fn();
+      if (!sending) { return; }
+      a.disabled = true;
+      sending.then(function () { a.disabled = false; });
+    });
+    return a;
+  }
+  // Resolves true when saved.
   function post(path, body, note, t) {
+    note.hidden = true;
     return state.cfg.api(path, { method: "POST", body: body }).then(function (res) {
-      if (!res.ok) { note.textContent = t.failed; note.hidden = false; return; }
+      if (!res.ok) { note.textContent = t.failed; note.hidden = false; return false; }
       load();
-    }).catch(function () { note.textContent = t.failed; note.hidden = false; });
+      return true;
+    }).catch(function () { note.textContent = t.failed; note.hidden = false; return false; });
   }
   function draw() {
     var cfg = state.cfg, t = T[cfg.isEn() ? "en" : "pt"];
@@ -545,18 +635,23 @@
             st.warnings.forEach(function (w) { w.pushes.forEach(function (p) { wrap.appendChild(el("p", t.push.replace("{date}", us(p.day)).replace("{result}", p.result || ""), "margin:0 0 2px;color:#6b6660;")); }); });
           }
           wrap.appendChild(el("p", t.cannot, "margin:8px 0 0;font-weight:700;"));
-          wrap.appendChild(btn(t.approve, true, function () { post("/api/admin/deletions/approve", { closure_id: it.closure_id, stage: st.stage, erase_date: st.date }, note, t); }));
+          wrap.appendChild(btn(t.approve, true, function () {
+            window.apexTwoStepConfirm({ en: cfg.isEn(), title: it.business,
+              lines: [t.approve + ": " + t.due + " " + us(st.date) + " (" + (t.stages[st.stage] || "") + ")", t.cannot],
+              again: t.cannot, yes: t.approve, failed: t.failed,
+              run: function () { return post("/api/admin/deletions/approve", { closure_id: it.closure_id, stage: st.stage, erase_date: st.date }, note, t); } });
+          }));
         }
       });
-      wrap.appendChild(link(it.legal_hold ? t.removeHold : t.setHold, function () { post("/api/admin/deletions/hold", { client_id: it.client_id, on: !it.legal_hold }, note, t); }));
+      wrap.appendChild(link(it.legal_hold ? t.removeHold : t.setHold, function () { return post("/api/admin/deletions/hold", { client_id: it.client_id, on: !it.legal_hold }, note, t); }));
     });
     // Until subscriptions call these by themselves, for testing.
     var row = el("div", null, "margin-top:12px;");
     var lab = el("label", t.paidEnd + " ", "display:block;color:#6b6660;");
     var input = el("input"); input.type = "date"; lab.appendChild(input);
     row.appendChild(lab);
-    row.appendChild(link(t.recordCancel, function () { if (input.value) { post("/api/admin/deletions/cancel", { client_id: cfg.clientId, paid_end: input.value }, note, t); } }));
-    row.appendChild(link(t.recordRestart, function () { post("/api/admin/deletions/restart", { client_id: cfg.clientId }, note, t); }));
+    row.appendChild(link(t.recordCancel, function () { return input.value ? post("/api/admin/deletions/cancel", { client_id: cfg.clientId, paid_end: input.value }, note, t) : null; }));
+    row.appendChild(link(t.recordRestart, function () { return post("/api/admin/deletions/restart", { client_id: cfg.clientId }, note, t); }));
     wrap.appendChild(row);
     wrap.appendChild(note);
     body.appendChild(wrap);

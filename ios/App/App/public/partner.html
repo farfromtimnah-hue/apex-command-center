@@ -121,7 +121,7 @@
     .page-heading-hero { font-size: 32px; font-weight: 700; line-height: 1.15; margin: 2px 0 8px; }
     .hero-line { font-size: 14px; color: rgba(255,255,255,.88); }
     .link-box { font-size: 13px; color: rgba(255,255,255,.72); overflow-wrap: anywhere; margin-top: 2px; }
-    .hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+    .hero-actions { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; margin-top: 14px; }
     .hero-btn { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 50px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.18); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); color: #fff; font-family: inherit; font-size: 15px; font-weight: 700; text-align: center; line-height: 1.2; text-decoration: none; cursor: pointer; }
     .hero-btn.btn-whatsapp-send { background: #1a7f43; border-color: #1a7f43; }
     .wallet-row { display: flex; justify-content: center; margin-top: 12px; min-height: 44px; }
@@ -275,7 +275,8 @@
       .tabs .side-logo { display: block; height: 30px; align-self: flex-start; margin: 0 12px 24px; filter: brightness(.7) saturate(1.3); }
       .tabs button { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 46px; padding: 0 14px; font-size: 16px; }
       .hero-section { padding-left: 40px; padding-right: 40px; }
-      .hero-content, .page { max-width: 1080px; }
+      .page { max-width: 1080px; }
+      .hero-content { max-width: 1000px; }
       .page { padding: 0 40px; }
       .hero-actions { grid-template-columns: 240px 240px; }
       .wallet-row { justify-content: flex-start; }
@@ -968,7 +969,7 @@
       wb.classList.toggle("ic-wallet", wb.disabled);
       if (wb.disabled) { bi(wb, "Apple Wallet: ainda não disponível", "Apple Wallet: not available yet"); }
       else { wb.innerHTML = '<img class="show-pt" src="icons/add-to-apple-wallet-pt.svg" alt="Adicionar à Apple Wallet"><img class="show-en" src="icons/add-to-apple-wallet-en.svg" alt="Add to Apple Wallet">'; }
-      document.getElementById("peopleSearch").placeholder = t("Nome, empresa ou telefone", "Search name, business or phone");
+      document.getElementById("peopleSearch").placeholder = t("Nome, empresa, telefone", "Name, business, phone");
       document.getElementById("peopleSearch").setAttribute("aria-label", t("Buscar pessoas", "Search people"));
       pRenderMoney();
       pRenderChart();
@@ -1043,7 +1044,7 @@
     }
     function pWhen(p) {
       var s = pStage(p), left = pExtra(p).left_on;
-      if (s === "waiting") { return ["when flag", t("Entrou na lista de espera ", "Joined the waiting list ") + fmtDate(p.since)]; }
+      if (s === "waiting") { return ["when flag", t("Entrou ", "Joined ") + fmtDate(p.since)]; }
       if (s === "contacted") { return ["when", t("Contatado ", "Contacted ") + fmtWhen(p.contacted_at).split(" ")[0]]; }
       if (s === "active") { return ["when", t("Desde ", "Since ") + fmtDate(p.since)]; }
       if (s === "left") { return ["when lost", left ? t("Saiu ", "Left ") + fmtDate(left) : t("Saiu do Apex", "Left Apex")]; }

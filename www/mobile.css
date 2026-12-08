@@ -502,7 +502,10 @@
   #invoiceEditorOverlay,
   #reconMatchOverlay,
   #reconFolderSheetOverlay,
-  #reconNewCategoryOverlay {
+  #reconNewCategoryOverlay,
+  #modalAddAffiliate,
+  #modalAffiliate,
+  #modalStory {
     align-items: stretch;
     justify-content: stretch;
     padding: 0;
@@ -516,7 +519,10 @@
   #invoiceEditorModal,
   #reconMatchModal,
   #reconFolderSheetModal,
-  #reconNewCategoryModal {
+  #reconNewCategoryModal,
+  #modalAddAffiliate .modal-box,
+  #modalAffiliate .modal-box,
+  #modalStory .modal-box {
     width: 100% !important;
     max-width: none !important;
     height: 100%;

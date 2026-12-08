@@ -168,66 +168,365 @@
       flex-direction: column;
     }
 
-    .page-wrap { padding: 28px 32px; display: flex; flex-direction: column; gap: 22px; max-width: 1100px; }
-    .page-title { font-size: 22px; font-weight: 700; }
-    .section-title { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
-    .section-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
-    .content-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-    .card-pad { padding: 18px 20px; }
-    table.bs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    table.bs-table th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    table.bs-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    table.bs-table tr:last-child td { border-bottom: none; }
-    table.bs-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    table.bs-table th.num { text-align: right; }
-    table.bs-table tr.total td { font-weight: 700; background: var(--surface); }
-    table.bs-table a { color: inherit; text-decoration: none; font-weight: 600; }
-    table.bs-table a:hover { color: var(--brown); }
-    .muted { color: var(--muted); }
-    .empty-state { padding: 28px 20px; text-align: center; color: var(--muted); font-size: 14px; }
-    .error-msg { padding: 14px 20px; color: #b44040; font-size: 13px; }
-    .ok-msg { color: #3f7d4e; font-size: 13px; }
-    .btn-gold { background: var(--gold); color: #fff; border: none; border-radius: 8px; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 600; padding: 10px 18px; cursor: pointer; min-height: 40px; }
-    .btn-gold:disabled { opacity: 0.55; cursor: default; }
-    .btn-line { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 8px; font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 600; padding: 7px 12px; cursor: pointer; min-height: 34px; }
-    .btn-line:hover { border-color: var(--gold); color: var(--brown); }
-    .btn-line.danger:hover { border-color: #b44040; color: #b44040; }
-    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-    .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
-    .form-grid input, .form-grid select, .form-grid textarea { font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px; width: 100%; }
-    .form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus { outline: none; border-color: var(--gold); }
-    .form-wide { grid-column: 1 / -1; }
-    .kind-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 20px 8px; }
-    .kind-head h3 { font-size: 14px; font-weight: 700; }
-    .entry-row { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--border); flex-wrap: wrap; }
-    .entry-main { flex: 1; min-width: 180px; }
-    .entry-desc { font-size: 14px; font-weight: 600; }
-    .entry-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
-    .entry-amt { font-size: 14px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .entry-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-    .confirm-row { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
-    .fig { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-    .fig-label { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
-    .fig-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
-    .fig-value.neg { color: #b44040; }
-    .fig-value.pos { color: #3f7d4e; }
-    .fig-sub { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
-    @media (max-width: 720px) {
-      .page-wrap { padding: 16px; }
-      .table-scroll { overflow-x: auto; }
-      table.bs-table { min-width: 620px; }
+    /* The page is built from the same parts as clients.html and dashboard.html:
+       photo hero with glass tiles, the gold add button, one white card with
+       sub tabs, the clients table (cards on a phone), and modal sheets. */
+
+    /* ── Hero photo section (clients.html) ───────────────────────────────── */
+    .hero-section {
+      position: relative;
+      padding: 32px 32px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      overflow: hidden;
     }
-    .aff-name { font-weight: 600; }
-    .aff-sub { font-size: 12px; margin-top: 2px; }
-    .aff-detail-row td { background: var(--surface); }
-    .aff-detail { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px 10px; }
-    .aff-h { font-size: 13px; font-weight: 700; margin-top: 8px; }
-    .aff-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .aff-link { font-size: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; word-break: break-all; }
-    .aff-comm { display: flex; flex-direction: column; gap: 8px; }
-    .aff-msg { min-height: 18px; }
-    .aff-access, .aff-invite { display: flex; flex-direction: column; gap: 8px; }
+    #heroBgImage {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 0;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      transform-origin: center center;
+    }
+    @keyframes kenburns {
+      from { transform: scale(1.0) translate(0, 0); }
+      to   { transform: scale(1.06) translate(1.5%, 0.8%); }
+    }
+    #heroBgImage.is-loaded { animation: kenburns 28s ease-in-out infinite alternate; }
+    #heroBgScrim {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 1;
+      background: rgba(20, 18, 16, 0.62);
+    }
+    .hero-content {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .page-heading-hero { font-size: 22px; font-weight: 700; color: #fff; }
+
+    /* ── Glass tiles (dashboard.html) ────────────────────────────────────── */
+    .glass-tile-row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .glass-tile {
+      background: rgba(26, 22, 18, 0.52);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 12px;
+      padding: 20px 24px;
+      flex: 1 1 0;
+      min-width: 130px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .glass-tile-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.55);
+    }
+    .glass-tile-value { font-size: 34px; font-weight: 700; color: #fff; line-height: 1; white-space: nowrap; }
+    .glass-tile-value.is-gold { color: var(--gold); }
+    .glass-tile-sub { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.7); }
+
+    /* ── Below-hero section (clients.html) ───────────────────────────────── */
+    .below-section {
+      padding: 28px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .below-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 16px;
+    }
+    .btn-add-client {
+      background: var(--gold);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 18px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+      min-height: 40px;
+    }
+    .btn-add-client:hover { opacity: 0.88; }
+    .btn-add-client[hidden] { display: none !important; }
+
+    .content-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    /* ── Sub tabs (clients.html .inv-subtab-bar) ─────────────────────────── */
+    .inv-subtab-bar {
+      display: flex;
+      gap: 0;
+      border-bottom: 1px solid var(--border);
+      padding: 0 6px;
+    }
+    .inv-subtab {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      font-family: 'Inter', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      padding: 10px 14px 9px;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s;
+      margin-bottom: -1px;
+      white-space: nowrap;
+    }
+    .inv-subtab:hover { color: var(--text); }
+    .inv-subtab.active { color: var(--gold); border-bottom-color: var(--gold); }
+
+    /* A short line under the tabs that says what the tab holds. */
+    .ap-intro { font-size: 13px; color: var(--muted); line-height: 1.55; padding: 14px 20px 12px; border-bottom: 1px solid var(--border); }
+
+    /* ── Table (clients.html .clients-table; cards on a phone via mobile.css) */
+    .clients-table { width: 100%; border-collapse: collapse; }
+    .clients-table th {
+      padding: 10px 16px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: var(--muted);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .clients-table td {
+      padding: 14px 16px;
+      font-size: 13px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    .clients-table tr:last-child td { border-bottom: none; }
+    .clients-table tbody tr:hover td { background: #fdf7eb; }
+    .clients-table tbody tr[data-open] { cursor: pointer; }
+    .clients-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .clients-table td.wrap { min-width: 220px; line-height: 1.5; }
+    .client-name-link {
+      background: none; border: none; padding: 0; text-align: left; cursor: pointer;
+      font-family: 'Inter', sans-serif; font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      text-decoration: none;
+      transition: color 0.12s;
+    }
+    .client-name-link:hover { color: var(--gold); }
+    .cell-sub { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+    .btn-archive {
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--muted);
+      font-family: 'Inter', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      min-height: 36px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-archive:hover { color: var(--text); border-color: var(--gold); }
+
+    /* ── Status pills (clients.html .ap-pill, Apex partners) ─────────────── */
+    .ap-pill {
+      flex-shrink: 0; font-size: 11px; font-weight: 700;
+      padding: 4px 10px; border-radius: 999px; white-space: nowrap; display: inline-block;
+    }
+    .ap-pill-gold  { background: rgba(201,164,58,0.18); color: #7a5f18; }
+    .ap-pill-green { background: rgba(63,125,78,0.14);  color: #2f6b3e; }
+    .ap-pill-muted { background: rgba(107,102,96,0.13); color: #575249; }
+
+    /* Safety net only: the columns are chosen to fit at 900px and become cards on a phone. */
+    .table-scroll { overflow-x: auto; }
+    .empty-state { padding: 52px 24px; text-align: center; color: var(--muted); font-size: 14px; }
+    .error-msg { padding: 20px; color: #b44040; font-size: 13px; }
+
+    /* ── Modal (clients.html); a full screen sheet on a phone via mobile.css */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(26,26,29,0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+    .modal-overlay[hidden] { display: none !important; }
+    .modal-box {
+      background: var(--card);
+      border-radius: 12px;
+      box-shadow: 0 8px 48px rgba(26,26,29,0.22);
+      width: 100%;
+      max-width: 500px;
+      max-height: 90vh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 20px 24px 16px;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      background: var(--card);
+      z-index: 1;
+    }
+    .modal-header h3 { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+    .modal-close {
+      background: none;
+      border: none;
+      font-size: 22px;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0 4px;
+      line-height: 1;
+      min-width: 32px;
+      min-height: 32px;
+    }
+    .modal-close:hover { color: var(--text); }
+    .modal-body {
+      padding: 20px 24px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .field-group { display: flex; flex-direction: column; gap: 5px; }
+    .field-group label { font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
+    .field-group input,
+    .field-group select,
+    .field-group textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 11px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface);
+      transition: border-color 0.15s;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .field-group textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
+    .field-group input:focus,
+    .field-group select:focus,
+    .field-group textarea:focus { outline: none; border-color: var(--gold); }
+    .field-row { display: flex; gap: 12px; align-items: flex-end; }
+    .field-row .field-group { flex: 1; min-width: 0; }
+    .field-group[hidden] { display: none !important; }
+    .btn-primary {
+      background: var(--gold);
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 11px 16px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+      width: 100%;
+      min-height: 42px;
+      text-decoration: none;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .btn-primary:hover    { opacity: 0.88; }
+    .btn-primary:disabled { opacity: 0.42; cursor: not-allowed; }
+    .form-status { font-size: 12px; color: var(--muted); min-height: 16px; }
+    .form-status.is-error { color: #b44040; }
+
+    /* Checkbox with its sentence (contract-view.html .consent) */
+    .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; min-height: 44px; cursor: pointer; }
+    .consent input { width: 22px; height: 22px; flex: 0 0 auto; margin-top: 0; accent-color: var(--gold); cursor: pointer; }
+    .consent small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* ── Sections, buttons and the commission card inside a sheet
+          (clients.html Apex partner card, .ap-*) ─────────────────────────── */
+    .ap-section { padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .ap-section:first-child { padding-top: 0; border-top: none; }
+    .ap-comm-title { font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.07em; text-transform: uppercase; }
+    .ap-comm-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .ap-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 15px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .ap-comm-total { font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .ap-comm-line { font-size: 13px; display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    .ap-link-box { font-size: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 9px 11px; overflow-wrap: anywhere; }
+    .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .ap-btn {
+      flex: 1 1 0; min-width: 120px; min-height: 42px;
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface);
+      font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 700;
+      color: var(--text); cursor: pointer; text-decoration: none; padding: 0 12px;
+    }
+    .ap-btn:hover { border-color: var(--gold); color: var(--brown); }
+    .ap-btn.danger { color: #b44040; border-color: #b44040; }
+    .btn-whatsapp-send { background: #1fa855; color: #fff; border-color: #1fa855; }
+    .btn-whatsapp-send:hover { color: #fff; border-color: #1fa855; opacity: 0.88; }
+    .confirm-row { background: #fdf3f3; border: 1px solid #efc9c9; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; gap: 10px; }
+
+    /* Tab panels that are not tables get the same padding as a modal body. */
+    .tab-pad { padding: 20px; display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+
+    /* ── Responsive ──────────────────────────────────────────────────────── */
+    @media (max-width: 1100px) {
+      .clients-table th, .clients-table td { padding-left: 10px; padding-right: 10px; }
+      .clients-table th { white-space: normal; }
+      .clients-table td:first-child { min-width: 120px; }
+    }
+    @media (max-width: 600px) {
+      .hero-section { padding: 20px 16px; }
+      .below-section { padding: 16px; }
+      .glass-tile { padding: 16px 18px; }
+      .glass-tile-value { font-size: 28px; }
+      .below-header-row .btn-add-client { flex: 1; min-height: 44px; }
+      .field-row { flex-direction: column; align-items: stretch; }
+    }
+    @media (max-width: 768px) {
+      /* The sheets are full screen on a phone; above the tab bar so Save is never under it. */
+      #modalAddAffiliate, #modalAffiliate, #modalStory { z-index: 1000; }
+      /* The sheet's top padding moves into the sticky header, so nothing scrolls above it. */
+      #modalAddAffiliate .modal-box, #modalAffiliate .modal-box, #modalStory .modal-box { padding-top: 0 !important; }
+      #modalAddAffiliate .modal-header, #modalAffiliate .modal-header, #modalStory .modal-header { padding-top: calc(18px + env(safe-area-inset-top)); }
+      .clients-table td.wrap { min-width: 0; }
+      .mc-table td.mc-field.wrap { display: block; }
+      .mc-table td.mc-field.wrap::before { display: block; margin-bottom: 4px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #heroBgImage.is-loaded { animation: none; }
+    }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -258,69 +557,141 @@
         <span class="show-pt">Carregando...</span>
         <span class="show-en">Loading...</span>
       </div>
-      
+
       <main id="appMain" hidden>
-        <div class="page-wrap">
-          <h1 class="page-title">
-            <span class="show-pt">Afiliados</span>
-            <span class="show-en">Affiliates</span>
-          </h1>
-          <p class="section-note">
-            <span class="show-pt">Afiliados do Business System. Trazidos: todo neg&oacute;cio que virou cliente pelo link do afiliado, at&eacute; hoje. Ativos: desses, os que est&atilde;o ativos, n&atilde;o arquivados e com o acesso ligado. Lista de espera: pessoas que entraram pelo link e ainda n&atilde;o s&atilde;o clientes.</span>
-            <span class="show-en">Business System affiliates. Brought: every business that became a client through the affiliate's link, to date. Active: of those, the ones that are active, not archived and with access on. Waitlist: people who came through the link and are not clients yet.</span>
-          </p>
-
-          <section>
-            <div id="tilesBox" class="fig-grid"></div>
-          </section>
-
-          <section>
-            <div class="section-title"><span class="show-pt">Adicionar afiliado</span><span class="show-en">Add an affiliate</span></div>
-            <div class="content-card" style="margin-top:10px;">
-              <div class="card-pad">
-                <div class="form-grid">
-                  <label><span><span class="show-pt">Nome</span><span class="show-en">Name</span></span>
-                    <input type="text" id="nName" maxlength="200" autocomplete="off"></label>
-                  <label><span><span class="show-pt">Contato (opcional)</span><span class="show-en">Contact (optional)</span></span>
-                    <input type="text" id="nContact" maxlength="200" autocomplete="off"></label>
-                  <label><span><span class="show-pt">Tipo (opcional)</span><span class="show-en">Type (optional)</span></span>
-                    <input type="text" id="nType" maxlength="100" autocomplete="off"></label>
-                  <label><span><span class="show-pt">Situa&ccedil;&atilde;o</span><span class="show-en">Status</span></span>
-                    <select id="nStatus"></select></label>
-                </div>
-                <div style="display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap;">
-                  <button type="button" class="btn-gold" id="nSave" onclick="addAffiliate()"><span class="show-pt">Adicionar</span><span class="show-en">Add</span></button>
-                  <span id="nMsg" class="ok-msg" aria-live="polite"></span>
-                </div>
+        <!-- Hero: photo, page title and the four numbers. -->
+        <div class="hero-section">
+          <div id="heroBgImage" aria-hidden="true"></div>
+          <div id="heroBgScrim" aria-hidden="true"></div>
+          <div class="hero-content">
+            <h1 class="page-heading-hero">
+              <span class="show-pt">Afiliados</span>
+              <span class="show-en">Affiliates</span>
+            </h1>
+            <div class="glass-tile-row" id="tilesBox">
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Afiliados</span><span class="show-en">Affiliates</span></div>
+                <div class="glass-tile-value" id="tileAffiliates">--</div>
+              </div>
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Neg&oacute;cios trazidos</span><span class="show-en">Businesses brought</span></div>
+                <div class="glass-tile-value" id="tileBrought">--</div>
+                <div class="glass-tile-sub"><span class="show-pt">At&eacute; hoje</span><span class="show-en">To date</span></div>
+              </div>
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Ainda ativos</span><span class="show-en">Still active</span></div>
+                <div class="glass-tile-value is-gold" id="tileActive">--</div>
+                <div class="glass-tile-sub" id="tileRetention"></div>
+              </div>
+              <div class="glass-tile">
+                <div class="glass-tile-label"><span class="show-pt">Lista de espera</span><span class="show-en">Waitlist</span></div>
+                <div class="glass-tile-value" id="tileWaitlist">--</div>
               </div>
             </div>
-          </section>
+          </div>
+        </div>
 
-          <section>
-            <div class="section-title"><span class="show-pt">Afiliados</span><span class="show-en">Affiliates</span></div>
-            <div class="content-card" style="margin-top:10px;">
+        <div class="below-section">
+          <div class="below-header-row">
+            <button type="button" class="btn-add-client" id="btnAddAffiliate" onclick="openAddAffiliate()">
+              <span class="show-pt">+ Novo afiliado</span>
+              <span class="show-en">+ Add affiliate</span>
+            </button>
+            <button type="button" class="btn-add-client" id="btnAddStory" onclick="openStory(null)" hidden>
+              <span class="show-pt">+ Nova hist&oacute;ria</span>
+              <span class="show-en">+ Add story</span>
+            </button>
+          </div>
+
+          <div class="content-card">
+            <div class="inv-subtab-bar m-scroll-tabs" role="tablist">
+              <button type="button" class="inv-subtab active" id="tabList" role="tab" onclick="switchTab('list')">
+                <span class="show-pt">Afiliados</span><span class="show-en">Affiliates</span>
+              </button>
+              <button type="button" class="inv-subtab" id="tabProof" role="tab" onclick="switchTab('proof')">
+                <span class="show-pt">Cofre de provas</span><span class="show-en">Proof Vault</span>
+              </button>
+              <button type="button" class="inv-subtab" id="tabDefaults" role="tab" onclick="switchTab('defaults')">
+                <span class="show-pt">Comiss&atilde;o padr&atilde;o</span><span class="show-en">Default commission</span>
+              </button>
+            </div>
+
+            <div id="panelList">
+              <p class="ap-intro">
+                <span class="show-pt">Trazidos: todo neg&oacute;cio que virou cliente pelo link do afiliado. Ativos: desses, os ativos, n&atilde;o arquivados e com o acesso ligado. Lista de espera: pessoas que entraram pelo link e ainda n&atilde;o s&atilde;o clientes.</span>
+                <span class="show-en">Brought: every business that became a client through the affiliate's link. Active: of those, the ones that are active, not archived and with access on. Waitlist: people who came through the link and are not clients yet.</span>
+              </p>
               <div id="listBox" class="table-scroll"><div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div></div>
             </div>
-          </section>
 
-          <section>
-            <div class="section-title"><span class="show-pt">Cofre de provas</span><span class="show-en">Proof Vault</span></div>
-            <p class="section-note">
-              <span class="show-pt">Hist&oacute;rias de pessoas reais, com nome. Os afiliados veem e compartilham somente as que t&ecirc;m a permiss&atilde;o marcada.</span>
-              <span class="show-en">Stories from real, named people. Affiliates see and share only the ones with the permission ticked.</span>
-            </p>
-            <div class="content-card" style="margin-top:10px;">
-              <div id="proofList"></div>
-              <div class="card-pad" id="proofForm"></div>
+            <div id="panelProof" hidden>
+              <p class="ap-intro">
+                <span class="show-pt">Hist&oacute;rias de pessoas reais, com nome. Os afiliados veem e compartilham somente as que t&ecirc;m a permiss&atilde;o marcada.</span>
+                <span class="show-en">Stories from real, named people. Affiliates see and share only the ones with the permission ticked.</span>
+              </p>
+              <div id="proofList" class="table-scroll"></div>
             </div>
-          </section>
 
-          <section>
-            <div class="section-title"><span class="show-pt">Comiss&atilde;o padr&atilde;o</span><span class="show-en">Default commission</span></div>
-            <div class="content-card" style="margin-top:10px;"><div class="card-pad" id="defaultsBox"></div></div>
-          </section>
+            <div id="panelDefaults" hidden>
+              <div class="tab-pad" id="defaultsBox"></div>
+            </div>
+          </div>
         </div>
       </main>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: new affiliate ═══════════════════════════════════════════════ -->
+  <div id="modalAddAffiliate" class="modal-overlay" hidden onclick="closeModal('modalAddAffiliate')">
+    <div class="modal-box" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="addAffTitle">
+      <div class="modal-header">
+        <h3 id="addAffTitle"><span class="show-pt">Novo afiliado</span><span class="show-en">New affiliate</span></h3>
+        <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeModal('modalAddAffiliate')">&#215;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label for="nName"><span class="show-pt">Nome</span><span class="show-en">Name</span></label>
+          <input type="text" id="nName" maxlength="200" autocomplete="off">
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label for="nContact"><span class="show-pt">Contato (opcional)</span><span class="show-en">Contact (optional)</span></label>
+            <input type="text" id="nContact" maxlength="200" autocomplete="off">
+          </div>
+          <div class="field-group">
+            <label for="nType"><span class="show-pt">Tipo (opcional)</span><span class="show-en">Type (optional)</span></label>
+            <input type="text" id="nType" maxlength="100" autocomplete="off">
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="nStatus"><span class="show-pt">Situa&ccedil;&atilde;o</span><span class="show-en">Status</span></label>
+          <select id="nStatus"></select>
+        </div>
+        <button type="button" class="btn-primary" id="nSave" onclick="addAffiliate()"><span class="show-pt">Adicionar afiliado</span><span class="show-en">Add affiliate</span></button>
+        <div class="form-status" id="nMsg" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: one affiliate (link, details, partner area, commission, remove) -->
+  <div id="modalAffiliate" class="modal-overlay" hidden onclick="closeAffiliate()">
+    <div class="modal-box" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="affTitle">
+      <div class="modal-header">
+        <h3 id="affTitle"></h3>
+        <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeAffiliate()">&#215;</button>
+      </div>
+      <div class="modal-body" id="affBody"></div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: add or edit a Proof Vault story ═══════════════════════════ -->
+  <div id="modalStory" class="modal-overlay" hidden onclick="closeModal('modalStory')">
+    <div class="modal-box" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="storyTitle">
+      <div class="modal-header">
+        <h3 id="storyTitle"></h3>
+        <button type="button" class="modal-close" aria-label="Fechar / Close" onclick="closeModal('modalStory')">&#215;</button>
+      </div>
+      <div class="modal-body" id="storyBody"></div>
     </div>
   </div>
 
@@ -414,14 +785,13 @@ function escHtml(str) {
       emailEl.innerHTML = imgHtml + "<span style=\"vertical-align:middle;\">" + escHtml(firstName) + "</span>";
     }
 
-    /* ── Money, dates, labels ─────────────────────────────────────────────── */
-
     /* ── Affiliates tab (Business System) ─────────────────────────────────
        Everything is drawn with createElement and textContent, so nothing a
        person typed can become markup. No browser pop ups: confirmations are
-       in-page rows. */
+       in-page rows. Adding and editing happen in modal sheets that open from
+       a button, the same way as on the Clients page. */
     var REF_BASE = "https://apex.resonateai.online/apex-referral.html?p=";
-    var state = { data: null, comm: null, open: null, confirmDelete: null, msgs: {} };
+    var state = { data: null, comm: null, open: null, confirmDelete: null, msgs: {}, tab: "list" };
 
     function el(tag, cls, text) {
       var n = document.createElement(tag);
@@ -460,6 +830,10 @@ function escHtml(str) {
       if (s === "Inativo") { return t("Inativo", "Inactive"); }
       return t("Prospectando", "Prospecting");
     }
+    function statusPill(s) {
+      var cls = s === "Ativo" ? "ap-pill ap-pill-green" : (s === "Inativo" ? "ap-pill ap-pill-muted" : "ap-pill ap-pill-gold");
+      return el("span", cls, statusLabel(s));
+    }
     function fillStatusSelect(sel, value) {
       sel.textContent = "";
       var list = (state.data && state.data.statuses) || ["Prospectando", "Ativo", "Inativo"];
@@ -474,68 +848,115 @@ function escHtml(str) {
         navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
       } else { done(false); }
     }
+    function setStatus(node, text, isError) {
+      node.textContent = text || "";
+      node.className = "form-status" + (isError ? " is-error" : "");
+    }
+    function fieldGroup(parent, labelText, input) {
+      var g = el("div", "field-group");
+      var l = el("label", "", labelText);
+      if (!input.id) { input.id = "f" + Math.random().toString(36).slice(2, 10); }
+      l.htmlFor = input.id;
+      g.appendChild(l); g.appendChild(input);
+      parent.appendChild(g);
+      return g;
+    }
+    function textInput(max, value, type) {
+      var i = el("input"); i.type = type || "text"; i.maxLength = max; i.autocomplete = "off"; i.value = value || "";
+      return i;
+    }
+    function section(parent, title) {
+      var s = el("div", "ap-section");
+      if (title) { s.appendChild(el("div", "ap-comm-title", title)); }
+      parent.appendChild(s);
+      return s;
+    }
+
+    /* ── Modals ────────────────────────────────────────────────────────── */
+    function openModal(id) { var m = document.getElementById(id); if (m) { m.hidden = false; } }
+    function closeModal(id) { var m = document.getElementById(id); if (m) { m.hidden = true; } }
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape") { return; }
+      if (!document.getElementById("modalAffiliate").hidden) { closeAffiliate(); }
+      closeModal("modalAddAffiliate"); closeModal("modalStory");
+    });
+
+    /* ── Tabs ──────────────────────────────────────────────────────────── */
+    function switchTab(tab) {
+      state.tab = tab;
+      [["list", "tabList", "panelList"], ["proof", "tabProof", "panelProof"], ["defaults", "tabDefaults", "panelDefaults"]].forEach(function (x) {
+        document.getElementById(x[1]).classList.toggle("active", x[0] === tab);
+        document.getElementById(x[1]).setAttribute("aria-selected", x[0] === tab ? "true" : "false");
+        document.getElementById(x[2]).hidden = x[0] !== tab;
+      });
+      document.getElementById("btnAddAffiliate").hidden = tab !== "list";
+      document.getElementById("btnAddStory").hidden = !(tab === "proof" && proof.data && proof.data.ready);
+      // No empty button row on the commission tab.
+      document.getElementById("btnAddAffiliate").parentNode.hidden = document.getElementById("btnAddAffiliate").hidden && document.getElementById("btnAddStory").hidden;
+    }
 
     /* ── Tiles ─────────────────────────────────────────────────────────── */
-    function figHtml(box, label, value, sub) {
-      var f = el("div", "fig");
-      f.appendChild(el("div", "fig-label", label));
-      f.appendChild(el("div", "fig-value", value));
-      if (sub) { f.appendChild(el("div", "fig-sub", sub)); }
-      box.appendChild(f);
-    }
     function renderTiles() {
-      var box = document.getElementById("tilesBox");
-      if (!box || !state.data) { return; }
+      if (!state.data) { return; }
       var tt = state.data.totals;
-      box.textContent = "";
-      figHtml(box, t("Afiliados", "Affiliates"), String(tt.affiliates));
-      figHtml(box, t("Negócios trazidos", "Businesses brought"), String(tt.enrolled), t("Até hoje", "To date"));
-      figHtml(box, t("Ainda ativos", "Still active"), String(tt.active), t("Retenção: ", "Retention: ") + retention(tt));
-      figHtml(box, t("Lista de espera", "Waitlist"), String(tt.waitlist));
+      document.getElementById("tileAffiliates").textContent = String(tt.affiliates);
+      document.getElementById("tileBrought").textContent = String(tt.enrolled);
+      document.getElementById("tileActive").textContent = String(tt.active);
+      document.getElementById("tileWaitlist").textContent = String(tt.waitlist);
+      document.getElementById("tileRetention").textContent = t("Retenção: ", "Retention: ") + retention(tt);
     }
 
-    /* ── The list ──────────────────────────────────────────────────────── */
+    /* ── The list (clients table; a card per affiliate on a phone) ─────── */
     function th(row, text, num) { var c = el("th", num ? "num" : "", text); row.appendChild(c); }
-    function td(row, text, num) { var c = el("td", num ? "num" : "", text); row.appendChild(c); return c; }
+    function fieldCell(row, pt, en, num) {
+      var c = el("td", "mc-field" + (num ? " num" : ""));
+      c.setAttribute("data-label-pt", pt); c.setAttribute("data-label-en", en);
+      row.appendChild(c);
+      return c;
+    }
     function renderList() {
       var box = document.getElementById("listBox");
       if (!box || !state.data) { return; }
       box.textContent = "";
       var list = state.data.affiliates || [];
       if (!list.length) {
-        box.appendChild(el("div", "empty-state", t("Nenhum afiliado ainda. Adicione o primeiro acima.", "No affiliates yet. Add the first one above.")));
+        box.appendChild(el("div", "empty-state", t("Nenhum afiliado ainda. Toque em + Novo afiliado para adicionar o primeiro.", "No affiliates yet. Tap + Add affiliate to add the first one.")));
         return;
       }
-      var table = el("table", "bs-table");
+      var table = el("table", "clients-table mc-table");
       var head = el("tr");
       th(head, t("Afiliado", "Affiliate")); th(head, t("Situação", "Status"));
-      th(head, t("Lista de espera", "Waitlist"), true); th(head, t("Trazidos", "Brought"), true);
-      th(head, t("Ativos", "Active"), true); th(head, t("Retenção", "Retention"), true);
-      th(head, accessHeader()); th(head, "");
+      th(head, t("Trazidos", "Brought"), true); th(head, t("Ativos", "Active"), true);
+      th(head, t("Espera", "Waitlist"), true);
+      th(head, accessHeader());
       var thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
       var tbody = el("tbody");
       list.forEach(function (a) {
         var tr = el("tr");
-        var nameCell = td(tr, "");
-        nameCell.appendChild(el("div", "aff-name", a.name || ""));
-        if (a.tipo) { nameCell.appendChild(el("div", "muted aff-sub", a.tipo)); }
-        td(tr, statusLabel(a.status));
-        td(tr, String(a.waitlist), true); td(tr, String(a.enrolled), true);
-        td(tr, String(a.active), true); td(tr, retention(a), true);
-        td(tr, accessText(a));
-        var act = td(tr, "");
-        var b = el("button", "btn-line", state.open === a.id ? t("Fechar", "Close") : t("Detalhes", "Details"));
-        b.type = "button";
-        b.onclick = function () { state.open = state.open === a.id ? null : a.id; state.confirmDelete = null; renderList(); };
-        act.appendChild(b);
+        tr.setAttribute("data-open", a.id);
+        tr.addEventListener("click", function (ev) {
+          var n = ev.target;
+          while (n && n !== tr) { if (n.tagName === "A" || n.tagName === "BUTTON") { return; } n = n.parentNode; }
+          openAffiliate(a.id);
+        });
+        var nameCell = el("td", "mc-head");
+        var nb = el("button", "client-name-link", a.name || "");
+        nb.type = "button"; nb.setAttribute("data-aff-open", a.id);
+        nb.onclick = function () { openAffiliate(a.id); };
+        nameCell.appendChild(nb);
+        if (a.tipo) { nameCell.appendChild(el("span", "cell-sub", a.tipo)); }
+        tr.appendChild(nameCell);
+        fieldCell(tr, "Situação", "Status").appendChild(statusPill(a.status));
+        fieldCell(tr, "Trazidos", "Brought", true).textContent = String(a.enrolled);
+        // Active, with the retention under it (none to show before anyone was brought):
+        // one column fewer, so the table fits at 900px.
+        var activeCell = fieldCell(tr, "Ativos", "Active", true);
+        var activeVal = el("span", "", String(a.active));
+        if (a.enrolled > 0) { activeVal.appendChild(el("span", "cell-sub", t("Retenção ", "Retention ") + retention(a))); }
+        activeCell.appendChild(activeVal);
+        fieldCell(tr, "Lista de espera", "Waitlist", true).textContent = String(a.waitlist);
+        fieldCell(tr, "Área do parceiro", "Partner area").appendChild(accessPill(a));
         tbody.appendChild(tr);
-        if (state.open === a.id) {
-          var dr = el("tr", "aff-detail-row");
-          var dc = el("td"); dc.colSpan = 8;
-          dc.appendChild(detailPanel(a));
-          dr.appendChild(dc);
-          tbody.appendChild(dr);
-        }
       });
       table.appendChild(tbody);
       box.appendChild(table);
@@ -550,85 +971,113 @@ function escHtml(str) {
       if (a.access.status === "disabled") { return t("Desligado", "Turned off"); }
       return t("Convidado", "Invited");
     }
+    function accessPill(a) {
+      var s = state.data.access_ready && a.access ? a.access.status : "";
+      var cls = s === "active" ? "ap-pill ap-pill-green" : (s === "invited" ? "ap-pill ap-pill-gold" : "ap-pill ap-pill-muted");
+      return el("span", cls, accessText(a));
+    }
+
+    /* ── One affiliate, in a sheet ─────────────────────────────────────── */
+    function findAffiliate(id) {
+      var list = (state.data && state.data.affiliates) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
+      return null;
+    }
+    function openAffiliate(id) {
+      state.open = id; state.confirmDelete = null;
+      if (renderAffiliate()) { openModal("modalAffiliate"); }
+    }
+    function closeAffiliate() { state.open = null; state.confirmDelete = null; closeModal("modalAffiliate"); }
+    function renderAffiliate() {
+      var a = state.open ? findAffiliate(state.open) : null;
+      var body = document.getElementById("affBody");
+      if (!a) { closeModal("modalAffiliate"); return false; }
+      document.getElementById("affTitle").textContent = a.name || "";
+      body.textContent = "";
+      body.appendChild(detailPanel(a));
+      return true;
+    }
 
     function detailPanel(a) {
-      var wrap = el("div", "aff-detail");
-      var msg = el("div", "ok-msg aff-msg", state.msgs[a.id] || "");
+      var wrap = el("div", "modal-sections");
+      wrap.style.display = "flex"; wrap.style.flexDirection = "column"; wrap.style.gap = "16px";
+      var msg = el("div", "form-status", state.msgs[a.id] || "");
       msg.setAttribute("aria-live", "polite");
 
       // The link
-      wrap.appendChild(el("div", "aff-h", t("Link do afiliado", "Affiliate link")));
+      var sLink = section(wrap, t("Link do afiliado", "Affiliate link"));
       if (a.referral_slug) {
         var link = REF_BASE + a.referral_slug;
-        var lr = el("div", "aff-row");
-        lr.appendChild(el("code", "aff-link", link));
-        var cb = el("button", "btn-line", t("Copiar link", "Copy link")); cb.type = "button";
+        sLink.appendChild(el("div", "ap-link-box", link));
+        var la = el("div", "ap-actions");
+        var cb = el("button", "ap-btn", t("Copiar link", "Copy link")); cb.type = "button";
         cb.onclick = function () { copyText(link, msg); };
-        lr.appendChild(cb);
-        wrap.appendChild(lr);
+        la.appendChild(cb);
+        sLink.appendChild(la);
       } else {
-        wrap.appendChild(el("div", "muted", t("O link aparece depois de abrir a lista de parceiros uma vez.", "The link appears after the partner list is opened once.")));
+        sLink.appendChild(el("div", "ap-comm-note", t("O link aparece depois de abrir a lista de parceiros uma vez.", "The link appears after the partner list is opened once.")));
       }
 
       // Edit
-      wrap.appendChild(el("div", "aff-h", t("Dados", "Details")));
-      var grid = el("div", "form-grid");
-      function field(labelPt, labelEn, input) {
-        var l = el("label"); l.appendChild(el("span", "", t(labelPt, labelEn))); l.appendChild(input); grid.appendChild(l); return input;
-      }
-      var iName = field("Nome", "Name", el("input")); iName.type = "text"; iName.maxLength = 200; iName.value = a.name || "";
-      var iContact = field("Contato", "Contact", el("input")); iContact.type = "text"; iContact.maxLength = 200; iContact.value = a.contato || "";
-      var iType = field("Tipo", "Type", el("input")); iType.type = "text"; iType.maxLength = 100; iType.value = a.tipo || "";
-      var iStatus = field("Situação", "Status", el("select")); fillStatusSelect(iStatus, a.status);
-      var iNext = field("Próxima ação", "Next action", el("input")); iNext.type = "text"; iNext.maxLength = 500; iNext.value = a.proxima_acao || "";
-      wrap.appendChild(grid);
-      var row = el("div", "aff-row");
-      var save = el("button", "btn-gold", t("Salvar", "Save")); save.type = "button";
+      var sEdit = section(wrap, t("Dados", "Details"));
+      var iName = textInput(200, a.name); fieldGroup(sEdit, t("Nome", "Name"), iName);
+      var row2 = el("div", "field-row"); sEdit.appendChild(row2);
+      var iContact = textInput(200, a.contato); fieldGroup(row2, t("Contato", "Contact"), iContact);
+      var iType = textInput(100, a.tipo); fieldGroup(row2, t("Tipo", "Type"), iType);
+      var iStatus = el("select"); fillStatusSelect(iStatus, a.status); fieldGroup(sEdit, t("Situação", "Status"), iStatus);
+      var iNext = textInput(500, a.proxima_acao); fieldGroup(sEdit, t("Próxima ação", "Next action"), iNext);
+      var save = el("button", "btn-primary", t("Salvar", "Save")); save.type = "button";
       save.onclick = function () {
         var name = iName.value.trim();
-        if (!name) { msg.textContent = t("O nome é obrigatório.", "The name is required."); return; }
-        save.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+        if (!name) { setStatus(msg, t("O nome é obrigatório.", "The name is required."), true); return; }
+        save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
         api("/api/apex-partners/" + encodeURIComponent(a.id), "PUT", {
           name: name, contato: iContact.value.trim() || null, tipo: iType.value.trim() || null,
           status: iStatus.value, proxima_acao: iNext.value.trim() || null
         }).then(function () {
           state.msgs[a.id] = t("Salvo.", "Saved.");
           return load();
-        }).catch(function (e) { save.disabled = false; msg.textContent = e.message; });
+        }).catch(function (e) { save.disabled = false; setStatus(msg, e.message, true); });
       };
-      row.appendChild(save);
-      wrap.appendChild(row);
+      sEdit.appendChild(save);
 
       // Partner area access (partner login build)
       if (typeof accessPanel === "function") { wrap.appendChild(accessPanel(a, msg)); }
 
-      // Commission
-      var commBox = el("div", "aff-comm");
-      wrap.appendChild(commBox);
+      // Commission, in its own card
       var terms = commissionFor(a.id);
-      if (terms) { commissionDraw(commBox, "partner", terms); }
+      if (terms) {
+        var sComm = section(wrap, "");
+        var commBox = el("div", "ap-card");
+        sComm.appendChild(commBox);
+        commissionDraw(commBox, "partner", terms);
+      }
 
       // Remove, with an in-page confirmation
-      wrap.appendChild(el("div", "aff-h", t("Remover", "Remove")));
+      var sDel = section(wrap, t("Remover", "Remove"));
       if (state.confirmDelete === a.id) {
         var cr = el("div", "confirm-row");
         cr.appendChild(el("span", "", t("Remover este afiliado? Os negócios que ele trouxe continuam, mas perdem o vínculo com ele. Isto não pode ser desfeito.",
           "Remove this affiliate? The businesses it brought stay, but lose their link to it. This cannot be undone.")));
-        var yes = el("button", "btn-line danger", t("Sim, remover", "Yes, remove")); yes.type = "button";
+        var cra = el("div", "ap-actions");
+        var yes = el("button", "ap-btn danger", t("Sim, remover", "Yes, remove")); yes.type = "button";
         yes.onclick = function () {
           yes.disabled = true;
           api("/api/apex-partners/" + encodeURIComponent(a.id), "DELETE").then(function () {
-            state.open = null; state.confirmDelete = null; return load();
-          }).catch(function (e) { yes.disabled = false; msg.textContent = e.message; });
+            closeAffiliate(); return load();
+          }).catch(function (e) { yes.disabled = false; setStatus(msg, e.message, true); });
         };
-        var no = el("button", "btn-line", t("Cancelar", "Cancel")); no.type = "button";
-        no.onclick = function () { state.confirmDelete = null; renderList(); };
-        cr.appendChild(yes); cr.appendChild(no);
-        wrap.appendChild(cr);
+        var no = el("button", "ap-btn", t("Cancelar", "Cancel")); no.type = "button";
+        no.onclick = function () { state.confirmDelete = null; renderAffiliate(); };
+        cra.appendChild(yes); cra.appendChild(no);
+        cr.appendChild(cra);
+        sDel.appendChild(cr);
       } else {
-        var del = el("button", "btn-line danger", t("Remover afiliado", "Remove affiliate")); del.type = "button";
-        del.onclick = function () { state.confirmDelete = a.id; renderList(); };
-        wrap.appendChild(del);
+        var da = el("div", "ap-actions");
+        var del = el("button", "ap-btn danger", t("Remover afiliado", "Remove affiliate")); del.type = "button";
+        del.onclick = function () { state.confirmDelete = a.id; renderAffiliate(); };
+        da.appendChild(del);
+        sDel.appendChild(da);
       }
       wrap.appendChild(msg);
       state.msgs[a.id] = "";
@@ -639,45 +1088,42 @@ function escHtml(str) {
        Staff makes the invite; the server sends nothing. Staff sends the link
        on WhatsApp with the green button (or copies it). */
     function accessPanel(a, msg) {
-      var box = el("div", "aff-access");
-      box.appendChild(el("div", "aff-h", t("Área do parceiro", "Partner area")));
+      var box = el("div", "ap-section");
+      box.appendChild(el("div", "ap-comm-title", t("Área do parceiro", "Partner area")));
       if (!state.data.access_ready) {
-        box.appendChild(el("div", "muted", t("Ainda não disponível.", "Not available yet.")));
+        box.appendChild(el("div", "ap-comm-note", t("Ainda não disponível.", "Not available yet.")));
         return box;
       }
       var info = a.access;
       if (info) {
         var line = accessText(a) + " · " + info.masked_phone + (info.last_login_at ? " · " + t("Último acesso ", "Last sign in ") + fmtDate(info.last_login_at) : "");
-        box.appendChild(el("div", "muted aff-sub", line));
+        box.appendChild(el("div", "ap-comm-note", line));
       } else {
-        box.appendChild(el("div", "muted aff-sub", t("Ainda sem acesso. Digite o celular do afiliado e crie o convite.", "No access yet. Type the affiliate's mobile number and make the invite.")));
+        box.appendChild(el("div", "ap-comm-note", t("Ainda sem acesso. Digite o celular do afiliado e crie o convite.", "No access yet. Type the affiliate's mobile number and make the invite.")));
       }
-      var grid = el("div", "form-grid");
-      var l = el("label"); l.appendChild(el("span", "", t("Celular (+1 ou +55)", "Mobile number (+1 or +55)")));
-      var phone = el("input"); phone.type = "tel"; phone.autocomplete = "off"; phone.maxLength = 30;
-      l.appendChild(phone); grid.appendChild(l); box.appendChild(grid);
-      var out = el("div", "aff-invite");
-      var row = el("div", "aff-row");
-      var go = el("button", "btn-gold", info ? t("Criar novo convite", "Make a new invite") : t("Criar convite", "Make the invite")); go.type = "button";
+      var phone = textInput(30, "", "tel");
+      fieldGroup(box, t("Celular (+1 ou +55)", "Mobile number (+1 or +55)"), phone);
+      var out = el("div", "ap-section"); out.hidden = true; out.style.borderTop = "none"; out.style.paddingTop = "0";
+      var row = el("div", "ap-actions");
+      var go = el("button", "ap-btn", info ? t("Criar novo convite", "Make a new invite") : t("Criar convite", "Make the invite")); go.type = "button";
       go.onclick = function () {
-        if (!phone.value.trim()) { msg.textContent = t("Digite o celular.", "Type the mobile number."); return; }
-        go.disabled = true; msg.textContent = t("Criando…", "Making…");
+        if (!phone.value.trim()) { setStatus(msg, t("Digite o celular.", "Type the mobile number."), true); return; }
+        go.disabled = true; setStatus(msg, t("Criando…", "Making…"));
         api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access", "POST", { phone: phone.value.trim() }).then(function (d) {
-          go.disabled = false; msg.textContent = t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours.");
-          out.textContent = "";
-          out.appendChild(el("code", "aff-link", d.invite_url));
-          var r2 = el("div", "aff-row");
-          var wa = el("a", "btn-gold", t("Enviar no WhatsApp", "Send on WhatsApp")); wa.href = d.whatsapp_url; wa.target = "_blank"; wa.rel = "noopener";
-          wa.style.textDecoration = "none"; wa.style.display = "inline-flex"; wa.style.alignItems = "center";
-          var cp = el("button", "btn-line", t("Copiar convite", "Copy invite")); cp.type = "button";
+          go.disabled = false; setStatus(msg, t("Convite criado. Vale por 72 horas.", "Invite made. It is valid for 72 hours."));
+          out.textContent = ""; out.hidden = false;
+          out.appendChild(el("div", "ap-link-box", d.invite_url));
+          var r2 = el("div", "ap-actions");
+          var wa = el("a", "ap-btn btn-whatsapp-send", t("Enviar no WhatsApp", "Send on WhatsApp")); wa.href = d.whatsapp_url; wa.target = "_blank"; wa.rel = "noopener";
+          var cp = el("button", "ap-btn", t("Copiar convite", "Copy invite")); cp.type = "button";
           cp.onclick = function () { copyText(isEn() ? d.message_en : d.message_pt, msg); };
           r2.appendChild(wa); r2.appendChild(cp); out.appendChild(r2);
-          api("/api/affiliates/dashboard").then(function (dd) { state.data = dd; renderTiles(); });
-        }).catch(function (e) { go.disabled = false; msg.textContent = e.message; });
+          api("/api/affiliates/dashboard").then(function (dd) { state.data = dd; renderTiles(); renderList(); });
+        }).catch(function (e) { go.disabled = false; setStatus(msg, e.message, true); });
       };
       row.appendChild(go);
       if (info && info.status !== "disabled") {
-        var off = el("button", "btn-line danger", t("Desligar acesso", "Turn off access")); off.type = "button";
+        var off = el("button", "ap-btn danger", t("Desligar acesso", "Turn off access")); off.type = "button";
         off.onclick = function () {
           if (off.getAttribute("data-sure") !== "1") {
             off.setAttribute("data-sure", "1");
@@ -688,7 +1134,7 @@ function escHtml(str) {
           api("/api/affiliates/partners/" + encodeURIComponent(a.id) + "/access-off", "POST", {}).then(function () {
             state.msgs[a.id] = t("Acesso desligado.", "Access turned off.");
             return load();
-          }).catch(function (e) { off.disabled = false; msg.textContent = e.message; });
+          }).catch(function (e) { off.disabled = false; setStatus(msg, e.message, true); });
         };
         row.appendChild(off);
       }
@@ -728,65 +1174,63 @@ function escHtml(str) {
     function commissionDraw(box, kind, data) {
       function notSet() { return t("Não definido", "Not set"); }
       box.textContent = "";
-      box.appendChild(el("div", "aff-h", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
+      box.appendChild(el("div", "ap-comm-title", kind === "defaults" ? t("Padrão para todos", "Default for everyone") : t("Comissão", "Commission")));
       if (kind === "defaults") {
-        box.appendChild(el("div", "muted aff-sub", t("A comissão própria do afiliado vale mais que esta.", "An affiliate's own commission wins over this one.")));
-        if (data.enabled === false) { box.appendChild(el("div", "muted aff-sub", t("O registro está desligado. Nada é registrado ainda.", "Recording is off. Nothing is recorded yet."))); }
+        box.appendChild(el("div", "ap-comm-note", t("A comissão própria do afiliado vale mais que esta.", "An affiliate's own commission wins over this one.")));
+        if (data.enabled === false) { box.appendChild(el("div", "ap-comm-note", t("O registro está desligado. Nada é registrado ainda.", "Recording is off. Nothing is recorded yet."))); }
       }
-      var grid = el("div", "form-grid");
-      var typeLabel = el("label");
-      typeLabel.appendChild(el("span", "", t("Tipo de comissão", "Commission type")));
       var sel = el("select");
       [["", notSet()], ["percent", t("Porcentagem de cada pagamento", "Percent of each payment")], ["flat", t("Valor fixo por pagamento", "Fixed amount per payment")]].forEach(function (o) {
         var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op);
       });
       sel.value = data.mode || "";
-      typeLabel.appendChild(sel); grid.appendChild(typeLabel);
-      var amtLabel = el("label");
-      var amtHead = el("span", "", "");
+      fieldGroup(box, t("Tipo de comissão", "Commission type"), sel);
+      var pair = el("div", "field-row"); box.appendChild(pair);
       var amt = el("input"); amt.type = "text"; amt.setAttribute("inputmode", "decimal"); amt.autocomplete = "off";
       amt.value = amountText(data.mode, data.value);
-      amtLabel.appendChild(amtHead); amtLabel.appendChild(amt); grid.appendChild(amtLabel);
-      var monLabel = el("label");
-      monLabel.appendChild(el("span", "", t("Número de pagamentos, vazio significa todos", "Number of payments, empty means all")));
+      var amtGroup = fieldGroup(pair, "", amt);
+      var amtHead = amtGroup.querySelector("label");
       var mon = el("input"); mon.type = "text"; mon.setAttribute("inputmode", "numeric"); mon.autocomplete = "off";
       mon.placeholder = t("Todos", "All");
       mon.value = typeof data.months === "number" ? String(data.months) : "";
-      monLabel.appendChild(mon); grid.appendChild(monLabel);
-      box.appendChild(grid);
+      var monGroup = fieldGroup(pair, t("Pagamentos (vazio = todos)", "Payments (empty = all)"), mon);
       function sync() {
         var on = sel.value === "percent" || sel.value === "flat";
-        amtLabel.hidden = !on; monLabel.hidden = !on;
+        amtGroup.hidden = !on; monGroup.hidden = !on;
         amtHead.textContent = sel.value === "percent" ? t("Valor (%)", "Amount (%)") : t("Valor ($)", "Amount ($)");
       }
       sel.addEventListener("change", function () { amt.value = ""; sync(); });
       sync();
-      var msg = el("span", "ok-msg", "");
+      var msg = el("div", "form-status", "");
       msg.setAttribute("aria-live", "polite");
-      var row = el("div", "aff-row");
-      var save = el("button", "btn-gold", t("Salvar comissão", "Save commission")); save.type = "button";
+      var save = el("button", "btn-primary", t("Salvar comissão", "Save commission")); save.type = "button";
       save.onclick = function () {
         var body = { mode: null };
         if (sel.value === "percent" || sel.value === "flat") {
           var v = amountParse(sel.value, amt.value);
           var mtxt = mon.value.trim(), m = null;
           if (mtxt) { m = /^\d{1,3}$/.test(mtxt) ? Number(mtxt) : -1; }
-          if (v === null || (m !== null && (m < 1 || m > 120))) { msg.textContent = t("Confira o valor.", "Check the amount."); return; }
+          if (v === null || (m !== null && (m < 1 || m > 120))) { setStatus(msg, t("Confira o valor.", "Check the amount."), true); return; }
           body = { mode: sel.value, value: v, months: m };
         }
         var path = kind === "defaults" ? "/api/affiliates/defaults" : "/api/affiliates/partners/" + encodeURIComponent(data.id) + "/commission";
-        save.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+        save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
         api(path, "PUT", body).then(function () {
-          save.disabled = false; msg.textContent = t("Salvo.", "Saved.");
+          save.disabled = false; setStatus(msg, t("Salvo.", "Saved."));
           return loadCommission();
-        }).catch(function () { save.disabled = false; msg.textContent = t("Não foi possível salvar.", "It could not be saved."); });
+        }).catch(function () { save.disabled = false; setStatus(msg, t("Não foi possível salvar.", "It could not be saved."), true); });
       };
-      row.appendChild(save); row.appendChild(msg);
-      box.appendChild(row);
+      box.appendChild(save); box.appendChild(msg);
       if (kind === "partner") {
-        box.appendChild(el("div", "aff-h", t("Comissão até agora", "Commission so far")));
-        box.appendChild(el("div", "fig-value", typeof data.total_cents === "number" ? fmtMoney(data.total_cents) : notSet()));
-        (data.by_month || []).forEach(function (m) { box.appendChild(el("div", "aff-sub", m.month + ": " + fmtMoney(m.cents))); });
+        var so = el("div", "");
+        so.appendChild(el("div", "ap-comm-title", t("Comissão até agora", "Commission so far")));
+        so.appendChild(el("div", "ap-comm-total", typeof data.total_cents === "number" ? fmtMoney(data.total_cents) : notSet()));
+        box.appendChild(so);
+        (data.by_month || []).forEach(function (m) {
+          var ln = el("div", "ap-comm-line");
+          ln.appendChild(el("span", "", m.month)); ln.appendChild(el("span", "", fmtMoney(m.cents)));
+          box.appendChild(ln);
+        });
       }
     }
     function renderDefaults() {
@@ -794,91 +1238,111 @@ function escHtml(str) {
       if (!box) { return; }
       if (!state.comm || state.comm.commission_ready !== true) {
         box.textContent = "";
-        box.appendChild(el("div", "muted", t("Ainda não disponível.", "Not available yet.")));
+        box.appendChild(el("div", "ap-comm-note", t("Ainda não disponível.", "Not available yet.")));
         return;
       }
       var d = state.comm.defaults || {};
-      commissionDraw(box, "defaults", { mode: d.mode, value: d.value, months: d.months, enabled: state.comm.enabled });
+      box.textContent = "";
+      var card = el("div", "ap-card");
+      box.appendChild(card);
+      commissionDraw(card, "defaults", { mode: d.mode, value: d.value, months: d.months, enabled: state.comm.enabled });
     }
 
     /* ── Proof Vault ───────────────────────────────────────────────────── */
     var proof = { data: null, editing: null, draft: {}, msg: "" };
     function renderProof() {
       var list = document.getElementById("proofList");
-      var form = document.getElementById("proofForm");
-      if (!list || !form) { return; }
-      list.textContent = ""; form.textContent = "";
+      if (!list) { return; }
+      list.textContent = "";
       if (!proof.data) { return; }
       if (!proof.data.ready) { list.appendChild(el("div", "empty-state", t("Ainda não disponível.", "Not available yet."))); return; }
-      if (!proof.data.entries.length) { list.appendChild(el("div", "empty-state", t("Nenhuma história ainda.", "No stories yet."))); }
+      if (proof.msg) { var pm = el("div", "form-status", proof.msg); pm.style.padding = "12px 20px 0"; list.appendChild(pm); }
+      if (!proof.data.entries.length) { list.appendChild(el("div", "empty-state", t("Nenhuma história ainda. Toque em + Nova história.", "No stories yet. Tap + Add story."))); return; }
+      var table = el("table", "clients-table mc-table");
+      var head = el("tr");
+      th(head, t("Pessoa", "Person")); th(head, t("O que disse", "What they said"));
+      th(head, t("Afiliados veem", "Affiliates see")); th(head, "");
+      var thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
+      var tbody = el("tbody");
       proof.data.entries.forEach(function (e) {
-        var row = el("div", "entry-row");
-        var main = el("div", "entry-main");
-        main.appendChild(el("div", "entry-desc", e.owner_name + " · " + e.business_name));
-        main.appendChild(el("div", "entry-meta", "\"" + e.quote + "\""));
-        if (e.before_text) { main.appendChild(el("div", "entry-meta", t("Antes: ", "Before: ") + e.before_text)); }
-        if (e.after_text) { main.appendChild(el("div", "entry-meta", t("Depois: ", "After: ") + e.after_text)); }
-        main.appendChild(el("div", "entry-meta", e.permission ? t("Visível para os afiliados", "Visible to affiliates") : t("Oculta: sem permissão", "Hidden: no permission")));
-        row.appendChild(main);
-        var ed = el("button", "btn-line", t("Editar", "Edit")); ed.type = "button";
-        ed.onclick = function () {
-          proof.editing = e.id; proof.msg = "";
-          proof.draft = { owner_name: e.owner_name, business_name: e.business_name, quote: e.quote, before_text: e.before_text || "", after_text: e.after_text || "", permission: !!e.permission };
-          renderProof();
-        };
-        row.appendChild(ed);
-        list.appendChild(row);
+        var tr = el("tr");
+        var who = el("td", "mc-head");
+        who.appendChild(el("span", "", e.owner_name));
+        who.appendChild(el("span", "cell-sub", e.business_name));
+        tr.appendChild(who);
+        var act = el("td", "mc-action");
+        var ed = el("button", "btn-archive", ""); ed.type = "button";
+        ed.appendChild(el("span", "", t("Editar", "Edit")));
+        ed.setAttribute("aria-label", t("Editar", "Edit") + " " + e.owner_name);
+        ed.onclick = function () { openStory(e); };
+        act.appendChild(ed);
+        var said = fieldCell(tr, "O que disse", "What they said");
+        said.classList.add("wrap");
+        var q = el("div", "", "\"" + e.quote + "\"");
+        said.appendChild(q);
+        if (e.before_text) { said.appendChild(el("span", "cell-sub", t("Antes: ", "Before: ") + e.before_text)); }
+        if (e.after_text) { said.appendChild(el("span", "cell-sub", t("Depois: ", "After: ") + e.after_text)); }
+        fieldCell(tr, "Afiliados veem", "Affiliates see").appendChild(
+          el("span", e.permission ? "ap-pill ap-pill-green" : "ap-pill ap-pill-muted", e.permission ? t("Visível", "Visible") : t("Oculta: sem permissão", "Hidden: no permission")));
+        tr.appendChild(act);
+        tbody.appendChild(tr);
       });
-
+      table.appendChild(tbody);
+      list.appendChild(table);
+    }
+    function openStory(e) {
+      proof.editing = e ? e.id : null; proof.msg = "";
+      proof.draft = e ? { owner_name: e.owner_name, business_name: e.business_name, quote: e.quote, before_text: e.before_text || "", after_text: e.after_text || "", permission: !!e.permission } : {};
+      renderStoryForm();
+      openModal("modalStory");
+    }
+    function renderStoryForm() {
+      var form = document.getElementById("storyBody");
       var d = proof.draft;
-      form.appendChild(el("div", "aff-h", proof.editing ? t("Editar história", "Edit story") : t("Adicionar história", "Add a story")));
-      var grid = el("div", "form-grid");
-      function field(key, label, tag, max, wide) {
-        var l = el("label", wide ? "form-wide" : ""); l.appendChild(el("span", "", label));
+      document.getElementById("storyTitle").textContent = proof.editing ? t("Editar história", "Edit story") : t("Nova história", "New story");
+      form.textContent = "";
+      function field(parent, key, label, tag, max) {
         var i = el(tag); i.maxLength = max; i.autocomplete = "off"; i.value = d[key] || "";
+        if (tag === "input") { i.type = "text"; }
         i.oninput = function () { d[key] = i.value; };
-        l.appendChild(i); grid.appendChild(l);
+        fieldGroup(parent, label, i);
       }
-      field("owner_name", t("Nome da pessoa", "Person's name"), "input", 200);
-      field("business_name", t("Negócio", "Business"), "input", 200);
-      field("quote", t("O que a pessoa disse, nas palavras dela", "What they said, in their words"), "textarea", 2000, true);
-      field("before_text", t("Antes, com números (opcional)", "Before, with numbers (optional)"), "input", 300);
-      field("after_text", t("Depois, com números (opcional)", "After, with numbers (optional)"), "input", 300);
-      form.appendChild(grid);
-      var tickRow = el("label", "aff-row");
+      var r1 = el("div", "field-row"); form.appendChild(r1);
+      field(r1, "owner_name", t("Nome da pessoa", "Person's name"), "input", 200);
+      field(r1, "business_name", t("Negócio", "Business"), "input", 200);
+      field(form, "quote", t("O que a pessoa disse, nas palavras dela", "What they said, in their words"), "textarea", 2000);
+      var r2 = el("div", "field-row"); form.appendChild(r2);
+      field(r2, "before_text", t("Antes, com números (opcional)", "Before, with numbers (optional)"), "input", 300);
+      field(r2, "after_text", t("Depois, com números (opcional)", "After, with numbers (optional)"), "input", 300);
+      var tickRow = el("label", "consent");
       var tick = el("input"); tick.type = "checkbox"; tick.checked = !!d.permission;
       tick.onchange = function () { d.permission = tick.checked; };
       tickRow.appendChild(tick);
-      tickRow.appendChild(el("span", "", t("Esta pessoa deu permissão para aparecer", "This person gave permission to be shown")));
+      var tickText = el("span", "", t("Esta pessoa deu permissão para aparecer", "This person gave permission to be shown"));
+      tickText.appendChild(el("small", "", t("Sem esta marcação, os afiliados não veem a história.", "Without this tick, affiliates do not see the story.")));
+      tickRow.appendChild(tickText);
       form.appendChild(tickRow);
-      form.appendChild(el("div", "muted aff-sub", t("Sem esta marcação, os afiliados não veem a história.", "Without this tick, affiliates do not see the story.")));
-      var row = el("div", "aff-row");
-      var msg = el("span", "ok-msg", proof.msg); msg.setAttribute("aria-live", "polite");
-      var save = el("button", "btn-gold", t("Salvar história", "Save story")); save.type = "button";
+      var msg = el("div", "form-status", ""); msg.setAttribute("aria-live", "polite");
+      var save = el("button", "btn-primary", t("Salvar história", "Save story")); save.type = "button";
       save.onclick = function () {
         var body = {
           owner_name: String(d.owner_name || "").trim(), business_name: String(d.business_name || "").trim(), quote: String(d.quote || "").trim(),
           before_text: String(d.before_text || "").trim(), after_text: String(d.after_text || "").trim(), permission: !!d.permission
         };
-        if (!body.owner_name || !body.business_name || !body.quote) { msg.textContent = t("Preencha o nome, o negócio e o que a pessoa disse.", "Fill in the name, the business and what they said."); return; }
-        save.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+        if (!body.owner_name || !body.business_name || !body.quote) { setStatus(msg, t("Preencha o nome, o negócio e o que a pessoa disse.", "Fill in the name, the business and what they said."), true); return; }
+        save.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
         var path = "/api/affiliates/proof" + (proof.editing ? "/" + encodeURIComponent(proof.editing) : "");
         api(path, proof.editing ? "PUT" : "POST", body).then(function () {
           proof.editing = null; proof.draft = {}; proof.msg = t("Salvo.", "Saved.");
+          closeModal("modalStory");
           return loadProof();
-        }).catch(function (e) { save.disabled = false; msg.textContent = e.message; });
+        }).catch(function (e) { save.disabled = false; setStatus(msg, e.message, true); });
       };
-      row.appendChild(save);
-      if (proof.editing) {
-        var no = el("button", "btn-line", t("Cancelar", "Cancel")); no.type = "button";
-        no.onclick = function () { proof.editing = null; proof.draft = {}; proof.msg = ""; renderProof(); };
-        row.appendChild(no);
-      }
-      row.appendChild(msg);
-      form.appendChild(row);
+      form.appendChild(save);
+      form.appendChild(msg);
     }
     function loadProof() {
-      return api("/api/affiliates/proof").then(function (d) { proof.data = d; renderProof(); })
+      return api("/api/affiliates/proof").then(function (d) { proof.data = d; renderProof(); switchTab(state.tab); })
         .catch(function (e) {
           var box = document.getElementById("proofList");
           if (box) { box.textContent = ""; box.appendChild(el("div", "error-msg", e.message)); }
@@ -886,12 +1350,20 @@ function escHtml(str) {
     }
 
     /* ── Add ───────────────────────────────────────────────────────────── */
+    function openAddAffiliate() {
+      ["nName", "nContact", "nType"].forEach(function (id) { document.getElementById(id).value = ""; });
+      fillStatusSelect(document.getElementById("nStatus"), "Prospectando");
+      setStatus(document.getElementById("nMsg"), "");
+      document.getElementById("nSave").disabled = false;
+      openModal("modalAddAffiliate");
+      try { document.getElementById("nName").focus(); } catch (e) { /* no focus */ }
+    }
     function addAffiliate() {
       var msg = document.getElementById("nMsg");
       var name = document.getElementById("nName").value.trim();
-      if (!name) { msg.textContent = t("O nome é obrigatório.", "The name is required."); return; }
+      if (!name) { setStatus(msg, t("O nome é obrigatório.", "The name is required."), true); return; }
       var btn = document.getElementById("nSave");
-      btn.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+      btn.disabled = true; setStatus(msg, t("Salvando…", "Saving…"));
       api("/api/apex-partners", "POST", {
         plan: "business_system", name: name,
         contato: document.getElementById("nContact").value.trim() || null,
@@ -899,21 +1371,25 @@ function escHtml(str) {
         status: document.getElementById("nStatus").value
       }).then(function (d) {
         btn.disabled = false;
-        ["nName", "nContact", "nType"].forEach(function (id) { document.getElementById(id).value = ""; });
-        msg.textContent = t("Adicionado.", "Added.");
-        if (d && d.partner && d.partner.id) { state.open = d.partner.id; }
-        return load();
-      }).catch(function (e) { btn.disabled = false; msg.textContent = e.message; });
+        closeModal("modalAddAffiliate");
+        return load().then(function () {
+          if (d && d.partner && d.partner.id) { openAffiliate(d.partner.id); }
+        });
+      }).catch(function (e) { btn.disabled = false; setStatus(msg, e.message, true); });
     }
 
     /* ── Loading ───────────────────────────────────────────────────────── */
     function renderAll() {
       renderTiles(); renderList(); renderDefaults();
+      if (state.open && !document.getElementById("modalAffiliate").hidden) { renderAffiliate(); }
+      if (!document.getElementById("modalStory").hidden) { renderStoryForm(); }
       fillStatusSelect(document.getElementById("nStatus"), document.getElementById("nStatus").value || "Prospectando");
     }
     function loadCommission() {
-      return api("/api/affiliates/partners?limit=1").then(function (d) { state.comm = d; renderList(); renderDefaults(); })
-        .catch(function () { state.comm = null; renderDefaults(); });
+      return api("/api/affiliates/partners?limit=1").then(function (d) {
+        state.comm = d; renderDefaults();
+        if (state.open && !document.getElementById("modalAffiliate").hidden) { renderAffiliate(); }
+      }).catch(function () { state.comm = null; renderDefaults(); });
     }
     function load() {
       return api("/api/affiliates/dashboard").then(function (d) {
@@ -926,10 +1402,34 @@ function escHtml(str) {
     }
     function pageReady() {
       var m = /[?&]partner=([^&#]+)/.exec(window.location.search || "");
-      if (m) { state.open = decodeURIComponent(m[1]); }
+      var deepLink = m ? decodeURIComponent(m[1]) : null;
       document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); } renderProof(); });
-      load().then(loadCommission);
+      load().then(function () {
+        if (deepLink && findAffiliate(deepLink)) { openAffiliate(deepLink); }
+        return loadCommission();
+      });
       loadProof();
+    }
+
+    function initHeroBg(imgElId) {
+      var imgs = ['picture1.jpg','picture2.jpg','Picture3.jpg','Picture4.jpg','Picture5.jpg'];
+      var idx = Math.floor(Math.random() * imgs.length);
+      var bgEl = document.getElementById(imgElId);
+      if (!bgEl) { return; }
+      tryLoadImage(idx);
+      function tryLoadImage(i) {
+        if (i >= imgs.length) { return; }
+        var url = 'assets/login/' + imgs[i];
+        var img = new Image();
+        img.onload = function () {
+          bgEl.style.backgroundImage = 'url(' + url + ')';
+          bgEl.classList.add('is-loaded');
+        };
+        img.onerror = function () {
+          tryLoadImage((i + 1) % imgs.length === idx ? imgs.length : i + 1);
+        };
+        img.src = url;
+      }
     }
 
     function setupPage(role) {
@@ -944,6 +1444,7 @@ function escHtml(str) {
       document.getElementById("appMain").hidden       = false;
 
       window.initNav && window.initNav();
+      initHeroBg("heroBgImage");
       pageReady();
     }
 

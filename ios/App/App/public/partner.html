@@ -12,107 +12,224 @@
        staff sent (?t=), a passkey sign in, or a saved partner session. It talks
        only to /api/affiliate-portal/* and keeps its own token
        (apex_partner_token), never a business or staff session.
-       native-bridge.js is loaded only for its passkey helpers. -->
+       native-bridge.js is loaded only for its passkey helpers.
+       Look: the sign in steps use the Apex sign in page (photo, glass panel);
+       the home uses the app pages (dark header, photo hero with glass tiles,
+       white cards below). -->
   <script src="native-bridge.js?v=1796522131"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    :root { --header: #1a1a1d; --gold: #C9A43A; --radius: 10px; --line: rgba(255,255,255,0.14); }
-    body { font-family: 'Inter', sans-serif; background: var(--header); color: #fff; min-height: 100vh; }
+    :root {
+      --surface:  #f9f7f4;
+      --header:   #1a1a1d;
+      --gold:     #C9A43A;
+      --gold-dim: rgba(201,164,58,0.14);
+      --brown:    #7a5c2e;
+      --text:     #1a1a1d;
+      --muted:    #6b6660;
+      --border:   #e8e2d9;
+      --card:     #ffffff;
+      --radius:   10px;
+      --shadow:   0 2px 16px rgba(26,26,29,0.08);
+    }
+    body { font-family: 'Inter', sans-serif; background: var(--header); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+    body.is-home { background: var(--surface); }
     body.lang-pt .show-en { display: none; }
     body.lang-en .show-pt { display: none; }
-    header { height: 64px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+    /* ── Header (the app pages' #appHeader) ─────────────────────────────── */
+    #appHeader { background: var(--header); height: 64px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-shrink: 0; position: relative; z-index: 2; }
     .logo-img { height: 30px; width: auto; display: block; }
-    .head-btns { display: flex; gap: 8px; align-items: center; }
-    .lang-btn, .out-btn { background: transparent; border: 1.5px solid var(--gold); color: var(--gold); font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; padding: 5px 14px; border-radius: 20px; cursor: pointer; min-height: 32px; }
-    .out-btn { border-color: rgba(255,255,255,0.3); color: rgba(255,255,255,0.8); }
-    #bg-scrim { position: fixed; inset: 0; z-index: -1; background: radial-gradient(circle at 30% 20%, #2b2a26 0%, #1a1a1d 70%); }
-    main { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; }
-    .panel { background: rgba(26, 26, 24, 0.62); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px 22px; margin-bottom: 16px; }
-    .narrow { max-width: 420px; margin: 24px auto; }
-    .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: var(--gold); margin-bottom: 12px; }
-    h1 { font-size: 24px; font-weight: 700; margin-bottom: 8px; line-height: 1.25; }
-    h2 { font-size: 16px; font-weight: 700; margin-bottom: 12px; }
-    p { font-size: 15px; line-height: 1.5; color: rgba(255,255,255,0.82); margin-bottom: 12px; }
-    .muted { color: rgba(255,255,255,0.6); font-size: 13px; }
-    .step { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: rgba(255,255,255,0.55); margin: 16px 0 8px; }
+    .header-right { display: flex; align-items: center; gap: 10px; }
+    .lang-btn {
+      background: transparent; border: 1.5px solid var(--gold); color: var(--gold);
+      font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+      padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s; min-height: 32px;
+    }
+    .lang-btn:hover { background: var(--gold-dim); }
+    .btn-header {
+      background: transparent; border: 1.5px solid rgba(255,255,255,0.18);
+      color: rgba(255,255,255,0.75); font-family: 'Inter', sans-serif; font-size: 12px;
+      font-weight: 500; padding: 5px 13px; border-radius: 20px; cursor: pointer; min-height: 32px;
+    }
+    .btn-header:hover { border-color: rgba(255,255,255,0.45); color: #fff; }
+
+    /* ── Sign in steps: the Apex sign in page (index.html) ─────────────── */
+    #bg-image { position: fixed; inset: 0; z-index: 0; background-size: cover; background-position: center; background-repeat: no-repeat; transform-origin: center center; }
+    #bg-scrim { position: fixed; inset: 0; z-index: 0; background: rgba(26, 26, 24, 0.55); }
+    @keyframes kenburns {
+      from { transform: scale(1.0) translate(0, 0); }
+      to   { transform: scale(1.06) translate(1.5%, 0.8%); }
+    }
+    #bg-image.is-loaded, #heroBgImage.is-loaded { animation: kenburns 28s ease-in-out infinite alternate; }
+    body.is-home #bg-image, body.is-home #bg-scrim { display: none; }
+    main { position: relative; z-index: 1; flex: 1; display: flex; flex-direction: column; }
+    .auth-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px 20px; }
+    .auth-panel {
+      width: 100%; max-width: 420px;
+      background: rgba(26, 26, 24, 0.62);
+      -webkit-backdrop-filter: blur(20px);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: var(--radius);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+      padding: 32px 32px;
+      color: #fff;
+    }
+    .auth-panel .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: var(--gold); margin-bottom: 14px; }
+    .auth-panel h1 { font-size: 24px; font-weight: 700; margin-bottom: 10px; line-height: 1.25; }
+    .auth-panel p { font-size: 15px; line-height: 1.5; color: rgba(255,255,255,0.82); margin-bottom: 14px; }
+    .auth-panel .muted { color: rgba(255,255,255,0.6); font-size: 13px; }
+    .step { font-size: 11px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: rgba(255,255,255,0.65); margin: 18px 0 8px; }
     .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; border-radius: var(--radius); padding: 12px 18px; font-family: 'Inter', sans-serif; font-size: 15px; font-weight: 600; cursor: pointer; min-height: 48px; text-decoration: none; border: none; }
+    .btn + .btn { margin-top: 10px; }
     .btn-gold { background: var(--gold); color: #fff; }
+    .btn-gold:hover { opacity: 0.88; }
     .btn-outline { background: transparent; color: var(--gold); border: 1.5px solid var(--gold); }
-    .btn-wa { background: #1f8f4e; color: #fff; }
-    .btn-wallet { background: #000; color: #fff; border: 1px solid rgba(255,255,255,0.35); }
     .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
-    .btn-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
     .code-input { width: 100%; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; color: #fff; font-family: 'Inter', sans-serif; font-size: 24px; letter-spacing: 8px; text-align: center; padding: 12px 14px; margin-bottom: 12px; outline: none; }
     .code-input:focus { border-color: var(--gold); }
-    .status { min-height: 20px; font-size: 13px; margin-top: 10px; color: rgba(255,255,255,0.7); }
+    .status { min-height: 20px; font-size: 13px; margin-top: 12px; color: rgba(255,255,255,0.7); }
     .status.is-error { color: #e08585; }
     .adult-card { display: flex; gap: 12px; align-items: flex-start; background: rgba(201,164,58,0.08); border: 1px solid rgba(201,164,58,0.35); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
     .adult-card p { margin: 0; color: #fff; }
     .adult-card a { color: var(--gold); font-weight: 600; }
     .link-btn { display: block; margin: 8px auto 0; background: transparent; border: none; color: rgba(255,255,255,0.72); font-family: 'Inter', sans-serif; font-size: 14px; text-decoration: underline; cursor: pointer; min-height: 44px; padding: 8px 12px; }
-    .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
-    .tile { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; background: rgba(255,255,255,0.04); }
-    .tile-label { font-size: 12px; color: rgba(255,255,255,0.65); font-weight: 600; }
-    .tile-value { font-size: 34px; font-weight: 700; color: var(--gold); margin-top: 6px; font-variant-numeric: tabular-nums; }
-    .tile-sub { font-size: 11px; color: rgba(255,255,255,0.5); margin-top: 2px; }
-    .link-box { font-size: 13px; background: rgba(255,255,255,0.06); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; word-break: break-all; color: #fff; }
+
+    /* ── Home: the app pages (clients.html, dashboard.html) ─────────────── */
+    .hero-section { position: relative; padding: 32px 32px 28px; display: flex; flex-direction: column; gap: 20px; overflow: hidden; }
+    #heroBgImage { position: absolute; inset: 0; z-index: 0; background-size: cover; background-position: center; background-repeat: no-repeat; transform-origin: center center; }
+    #heroBgScrim { position: absolute; inset: 0; z-index: 1; background: rgba(20, 18, 16, 0.62); }
+    .hero-content { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 20px; max-width: 1100px; width: 100%; margin: 0 auto; }
+    .hero-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: var(--gold); margin-bottom: 6px; }
+    .page-heading-hero { font-size: 22px; font-weight: 700; color: #fff; }
+    .glass-tile-row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .glass-tile {
+      background: rgba(26, 22, 18, 0.52);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 12px;
+      padding: 20px 24px;
+      flex: 1 1 0;
+      min-width: 130px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .glass-tile-label { font-size: 11px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: rgba(255,255,255,0.55); }
+    .glass-tile-value { font-size: 34px; font-weight: 700; color: #fff; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .glass-tile-value.is-gold { color: var(--gold); }
+    .glass-tile-sub { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.7); }
+
+    .below-section { padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px; max-width: 1164px; width: 100%; margin: 0 auto; }
+    .content-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+    .content-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+    .content-card-title { font-size: 14px; font-weight: 700; color: var(--text); }
+    .content-card-body { padding: 18px 20px 20px; }
+    .card-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
+
+    /* Link and its buttons (clients.html .ap-btn, .btn-whatsapp-send) */
+    .link-box { font-size: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; overflow-wrap: anywhere; color: var(--text); }
+    .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .ap-btn {
+      flex: 1 1 0; min-width: 160px; min-height: 44px;
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface);
+      font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 700;
+      color: var(--text); cursor: pointer; text-decoration: none; padding: 0 14px; text-align: center;
+    }
+    .ap-btn:hover { border-color: var(--gold); color: var(--brown); }
+    .ap-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .ap-btn.is-gold { background: var(--gold); border-color: var(--gold); color: #fff; }
+    .btn-whatsapp-send { background: #1fa855; border-color: #1fa855; color: #fff; }
+    .btn-whatsapp-send:hover { color: #fff; border-color: #1fa855; opacity: 0.88; }
+    .btn-wallet { background: #000; border-color: #000; color: #fff; }
+    .btn-wallet:hover { color: #fff; border-color: #000; }
+    .btn-wallet:disabled { background: var(--surface); border-color: var(--border); color: var(--muted); opacity: 1; }
+    .form-status { font-size: 12px; color: var(--muted); min-height: 16px; margin-top: 8px; }
+    .form-status.is-error { color: #b44040; }
+    .form-status:empty { display: none; }
+
+    /* People (clients.html .lead-row) */
     .people { list-style: none; }
-    .people li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 0; border-top: 1px solid var(--line); }
-    .people li:first-child { border-top: none; }
-    .people li > div { flex: 1; min-width: 0; }
-    .p-name { font-size: 15px; font-weight: 600; }
-    .p-date { font-size: 12px; color: rgba(255,255,255,0.55); margin-top: 2px; }
-    .pill { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
-    .pill-active { background: rgba(63,160,96,0.18); color: #7fd19b; }
-    .pill-wait { background: rgba(201,164,58,0.18); color: var(--gold); }
-    .pill-off { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.6); }
-    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-    .card { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: rgba(255,255,255,0.04); display: flex; flex-direction: column; }
+    .lead-row { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--border); }
+    .lead-row:last-child { border-bottom: none; }
+    .lead-row > div { flex: 1; min-width: 0; }
+    .lead-row-name { font-weight: 600; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+    .lead-row-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .lead-empty { font-size: 13px; color: var(--muted); padding: 18px 20px; }
+    .ap-pill { flex-shrink: 0; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+    .ap-pill-gold  { background: rgba(201,164,58,0.18); color: #7a5f18; }
+    .ap-pill-green { background: rgba(63,125,78,0.14);  color: #2f6b3e; }
+    .ap-pill-muted { background: rgba(107,102,96,0.13); color: #575249; }
+
+    /* Cards in a grid (clients.html .ap-card) for stories, posts and promos */
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
     .card img, .card video { width: 100%; display: block; background: #000; aspect-ratio: 4 / 5; object-fit: cover; }
-    .card-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
-    .card-title { font-size: 14px; font-weight: 700; }
-    .card-text { font-size: 13px; color: rgba(255,255,255,0.75); line-height: 1.45; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
-    .card .btn { min-height: 40px; font-size: 13px; padding: 9px 12px; }
-    .btn:focus-visible, .link-btn:focus-visible, .lang-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-    .proof-quote { white-space: pre-wrap; margin: 0; }
+    .card-body { padding: 14px 15px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .card-title { font-size: 15px; font-weight: 800; }
+    .card-meta { font-size: 12px; color: var(--muted); }
+    .card-text { font-size: 13px; color: var(--text); line-height: 1.5; white-space: pre-wrap; max-height: 7.5em; overflow: hidden; }
+    .proof-quote { font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+    .card .ap-actions { margin-top: auto; padding-top: 4px; flex-direction: column; }
+    .card .ap-btn { min-width: 0; flex: 0 0 auto; }
+    .card .form-status { margin-top: 0; }
+
+    .btn:focus-visible, .ap-btn:focus-visible, .link-btn:focus-visible, .lang-btn:focus-visible, .btn-header:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
     [hidden] { display: none !important; }
-    @media (max-width: 420px) { .tile-value { font-size: 28px; } }
+
+    @media (max-width: 600px) {
+      #appHeader { padding: 0 16px; }
+      .hero-section { padding: 20px 16px; }
+      .below-section { padding: 16px 16px 40px; }
+      .glass-tile { padding: 16px 18px; }
+      .glass-tile-value { font-size: 28px; }
+      .auth-panel { padding: 26px 22px; }
+      .ap-btn { min-width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #bg-image.is-loaded, #heroBgImage.is-loaded { animation: none; }
+    }
   </style>
 </head>
 <body class="lang-pt">
+  <div id="bg-image" aria-hidden="true"></div>
   <div id="bg-scrim" aria-hidden="true"></div>
-  <header>
+  <header id="appHeader">
     <img src="https://apexbusiness.pro/wp-content/uploads/2025/12/LogoApex.png" alt="Apex" class="logo-img">
-    <div class="head-btns">
+    <div class="header-right">
       <button class="lang-btn" type="button" onclick="pToggleLang()"><span class="show-pt">EN</span><span class="show-en">PT</span></button>
-      <button class="out-btn" type="button" id="outBtn" onclick="pSignOut()" hidden><span class="show-pt">Sair</span><span class="show-en">Sign out</span></button>
+      <button class="btn-header" type="button" id="outBtn" onclick="pSignOut()" hidden><span class="show-pt">Sair</span><span class="show-en">Sign out</span></button>
     </div>
   </header>
 
   <main>
-    <div id="viewLoading" class="panel narrow"><p><span class="show-pt">Carregando…</span><span class="show-en">Loading…</span></p></div>
+    <div class="auth-stage" id="authStage">
+    <div id="viewLoading" class="auth-panel"><p><span class="show-pt">Carregando…</span><span class="show-en">Loading…</span></p></div>
 
-    <div id="viewInvalid" class="panel narrow" hidden>
+    <div id="viewInvalid" class="auth-panel" hidden>
       <h1><span class="show-pt">Link indisponível</span><span class="show-en">Link unavailable</span></h1>
       <p><span class="show-pt">Este link expirou ou já foi usado. Peça um novo link para a Apex.</span><span class="show-en">This link has expired or was already used. Ask Apex for a new link.</span></p>
       <button class="btn btn-outline" type="button" onclick="pShowSignin()"><span class="show-pt">Já tenho passkey: entrar</span><span class="show-en">I already have a passkey: sign in</span></button>
     </div>
 
-    <div id="viewNotReady" class="panel narrow" hidden>
+    <div id="viewNotReady" class="auth-panel" hidden>
       <h1><span class="show-pt">Ainda não disponível</span><span class="show-en">Not available yet</span></h1>
       <p><span class="show-pt">A área do parceiro ainda não foi ligada. Tente mais tarde.</span><span class="show-en">The partner area is not switched on yet. Try again later.</span></p>
     </div>
 
-    <div id="viewUnsupported" class="panel narrow" hidden>
+    <div id="viewUnsupported" class="auth-panel" hidden>
       <h1><span class="show-pt">Este navegador não aceita passkeys</span><span class="show-en">This browser does not support passkeys</span></h1>
       <p><span class="show-pt">Abra este mesmo link no Safari ou no Chrome, em um celular ou computador.</span><span class="show-en">Open this same link in Safari or Chrome, on a phone or laptop.</span></p>
     </div>
 
-    <div id="viewUnder18" class="panel narrow" hidden>
+    <div id="viewUnder18" class="auth-panel" hidden>
       <div class="adult-card" role="status"><p><span class="show-pt">A área do parceiro é para adultos. Fale com a Apex.</span><span class="show-en">The partner area is for adults. Please contact Apex.</span></p></div>
     </div>
 
-    <div id="viewSignin" class="panel narrow" hidden>
+    <div id="viewSignin" class="auth-panel" hidden>
       <p class="eyebrow"><span class="show-pt">Área do parceiro</span><span class="show-en">Partner area</span></p>
       <h1><span class="show-pt">Entrar</span><span class="show-en">Sign in</span></h1>
       <p><span class="show-pt">Use a passkey que você criou com o link de convite. Seu aparelho vai pedir Face ID, digital ou a senha do aparelho.</span><span class="show-en">Use the passkey you made with your invite link. Your device will ask for Face ID, fingerprint or the device passcode.</span></p>
@@ -121,7 +238,7 @@
       <div class="status" id="signinStatus" role="status" aria-live="polite"></div>
     </div>
 
-    <div id="viewInvite" class="panel narrow" hidden>
+    <div id="viewInvite" class="auth-panel" hidden>
       <p class="eyebrow"><span class="show-pt">Convite da área do parceiro</span><span class="show-en">Partner area invite</span></p>
       <h1 id="greeting"></h1>
       <p><span class="show-pt">Aqui você vê as pessoas que indicou para a Apex e compartilha o seu link.</span><span class="show-en">Here you see the people you brought to Apex and share your link.</span></p>
@@ -135,7 +252,7 @@
         <p class="muted"><span class="show-pt">O código vale por 5 minutos.</span><span class="show-en">The code is valid for 5 minutes.</span></p>
         <input class="code-input" id="codeInput" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" aria-label="Código / Code">
         <button class="btn btn-gold" type="button" id="verifyBtn" onclick="pVerifyCode()"><span class="show-pt">Confirmar código</span><span class="show-en">Confirm code</span></button>
-        <button class="btn btn-outline" type="button" id="resendBtn" style="margin-top:10px;" onclick="pSendCode()"></button>
+        <button class="btn btn-outline" type="button" id="resendBtn" onclick="pSendCode()"></button>
       </div>
       <div id="stepAdult" hidden>
         <div class="adult-card"><p><span class="show-pt">Confirmo que tenho 18 anos ou mais.</span><span class="show-en">I confirm that I am 18 or older.</span> <a href="terms.html" target="_blank" rel="noopener"><span class="show-pt">Termos</span><span class="show-en">Terms</span></a></p></div>
@@ -149,55 +266,70 @@
       </div>
       <div class="status" id="inviteStatus" role="status" aria-live="polite"></div>
     </div>
+    </div>
 
     <div id="viewHome" hidden>
-      <div class="panel">
-        <p class="eyebrow"><span class="show-pt">Área do parceiro</span><span class="show-en">Partner area</span></p>
-        <h1 id="homeHello"></h1>
-        <div class="tiles">
-          <div class="tile">
-            <div class="tile-label"><span class="show-pt">Pessoas inscritas</span><span class="show-en">People enrolled</span></div>
-            <div class="tile-value" id="tileEnrolled">0</div>
-            <div class="tile-sub"><span class="show-pt">Até hoje</span><span class="show-en">To date</span></div>
+      <div class="hero-section">
+        <div id="heroBgImage" aria-hidden="true"></div>
+        <div id="heroBgScrim" aria-hidden="true"></div>
+        <div class="hero-content">
+          <div>
+            <p class="hero-eyebrow"><span class="show-pt">Área do parceiro</span><span class="show-en">Partner area</span></p>
+            <h1 class="page-heading-hero" id="homeHello"></h1>
           </div>
-          <div class="tile">
-            <div class="tile-label"><span class="show-pt">Membros ativos</span><span class="show-en">Active members</span></div>
-            <div class="tile-value" id="tileActive">0</div>
-            <div class="tile-sub"><span class="show-pt">Hoje</span><span class="show-en">Today</span></div>
+          <div class="glass-tile-row">
+            <div class="glass-tile">
+              <div class="glass-tile-label"><span class="show-pt">Pessoas inscritas</span><span class="show-en">People enrolled</span></div>
+              <div class="glass-tile-value" id="tileEnrolled">0</div>
+              <div class="glass-tile-sub"><span class="show-pt">Até hoje</span><span class="show-en">To date</span></div>
+            </div>
+            <div class="glass-tile">
+              <div class="glass-tile-label"><span class="show-pt">Membros ativos</span><span class="show-en">Active members</span></div>
+              <div class="glass-tile-value is-gold" id="tileActive">0</div>
+              <div class="glass-tile-sub"><span class="show-pt">Hoje</span><span class="show-en">Today</span></div>
+            </div>
+            <div class="glass-tile">
+              <div class="glass-tile-label"><span class="show-pt">Lista de espera</span><span class="show-en">Waitlist</span></div>
+              <div class="glass-tile-value" id="tileWait">0</div>
+              <div class="glass-tile-sub" id="waitLine"></div>
+            </div>
           </div>
         </div>
-        <p class="muted" id="waitLine" style="margin-top:12px;"></p>
       </div>
 
-      <div class="panel">
-        <h2><span class="show-pt">Seu link</span><span class="show-en">Your link</span></h2>
-        <div class="link-box" id="myLink"></div>
-        <div class="btn-row">
-          <button class="btn btn-outline" type="button" onclick="pCopyLink()"><span class="show-pt">Copiar link</span><span class="show-en">Copy link</span></button>
-          <a class="btn btn-wa" id="waBtn" href="#" target="_blank" rel="noopener"><span class="show-pt">Compartilhar no WhatsApp</span><span class="show-en">Share on WhatsApp</span></a>
-          <button class="btn btn-wallet" type="button" id="walletBtn" onclick="pWallet()"><span class="show-pt">Adicionar à Apple Wallet</span><span class="show-en">Add to Apple Wallet</span></button>
+      <div class="below-section">
+        <div class="content-card">
+          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Seu link</span><span class="show-en">Your link</span></h2></div>
+          <div class="content-card-body">
+            <div class="link-box" id="myLink"></div>
+            <div class="ap-actions">
+              <button class="ap-btn" type="button" onclick="pCopyLink()"><span class="show-pt">Copiar link</span><span class="show-en">Copy link</span></button>
+              <a class="ap-btn btn-whatsapp-send" id="waBtn" href="#" target="_blank" rel="noopener"><span class="show-pt">Compartilhar no WhatsApp</span><span class="show-en">Share on WhatsApp</span></a>
+              <button class="ap-btn btn-wallet" type="button" id="walletBtn" onclick="pWallet()"><span class="show-pt">Adicionar à Apple Wallet</span><span class="show-en">Add to Apple Wallet</span></button>
+            </div>
+            <div class="form-status" id="linkStatus" role="status" aria-live="polite"></div>
+          </div>
         </div>
-        <div class="status" id="linkStatus" role="status" aria-live="polite"></div>
-      </div>
 
-      <div class="panel">
-        <h2><span class="show-pt">Suas pessoas</span><span class="show-en">Your people</span></h2>
-        <ul class="people" id="peopleList"></ul>
-      </div>
+        <div class="content-card">
+          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Suas pessoas</span><span class="show-en">Your people</span></h2></div>
+          <ul class="people" id="peopleList"></ul>
+        </div>
 
-      <div class="panel">
-        <h2><span class="show-pt">Novidades da Apex no Instagram</span><span class="show-en">New from Apex on Instagram</span></h2>
-        <div id="igBox"></div>
-      </div>
+        <div class="content-card">
+          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Cofre de provas</span><span class="show-en">Proof Vault</span></h2></div>
+          <div class="content-card-body" id="proofBox"></div>
+        </div>
 
-      <div class="panel">
-        <h2><span class="show-pt">Cofre de provas</span><span class="show-en">Proof Vault</span></h2>
-        <div id="proofBox"></div>
-      </div>
+        <div class="content-card">
+          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Novidades da Apex no Instagram</span><span class="show-en">New from Apex on Instagram</span></h2></div>
+          <div class="content-card-body" id="igBox"></div>
+        </div>
 
-      <div class="panel">
-        <h2><span class="show-pt">Materiais de divulgação</span><span class="show-en">Promo materials</span></h2>
-        <div id="promoBox"></div>
+        <div class="content-card">
+          <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Materiais de divulgação</span><span class="show-en">Promo materials</span></h2></div>
+          <div class="content-card-body" id="promoBox"></div>
+        </div>
       </div>
     </div>
   </main>
@@ -246,11 +378,15 @@
         var n = document.getElementById(v); if (n) { n.hidden = (v !== id); }
       });
       document.getElementById("outBtn").hidden = (id !== "viewHome");
+      // Sign in steps sit on the photo like the Apex sign in page; the home is an app page.
+      document.getElementById("authStage").hidden = (id === "viewHome");
+      document.body.classList.toggle("is-home", id === "viewHome");
     }
     function pStatus(id, pt, en, isError) {
       var n = document.getElementById(id);
       if (!n) { return; }
-      n.className = "status" + (isError ? " is-error" : "");
+      var base = n.classList.contains("form-status") ? "form-status" : "status";
+      n.className = base + (isError ? " is-error" : "");
       if (!pt && !en) { n.textContent = ""; return; }
       bi(n, pt, en);
     }
@@ -407,17 +543,18 @@
       }).catch(function () { pShow("viewSignin"); pStatus("signinStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
     }
     function pStateLabel(s) {
-      if (s === "active") { return [t("Ativo", "Active"), "pill pill-active"]; }
-      if (s === "waitlist") { return [t("Lista de espera", "Waitlist"), "pill pill-wait"]; }
-      if (s === "not_joined") { return [t("Não entrou", "Did not join"), "pill pill-off"]; }
-      return [t("Não ativo", "Not active"), "pill pill-off"];
+      if (s === "active") { return [t("Ativo", "Active"), "ap-pill ap-pill-green"]; }
+      if (s === "waitlist") { return [t("Lista de espera", "Waitlist"), "ap-pill ap-pill-gold"]; }
+      if (s === "not_joined") { return [t("Não entrou", "Did not join"), "ap-pill ap-pill-muted"]; }
+      return [t("Não ativo", "Not active"), "ap-pill ap-pill-muted"];
     }
     function pRenderHome() {
       var m = pMe;
       bi(document.getElementById("homeHello"), "Olá, " + (m.first_name || "") + "!", "Hi, " + (m.first_name || "") + "!");
       document.getElementById("tileEnrolled").textContent = String(m.tiles.enrolled);
       document.getElementById("tileActive").textContent = String(m.tiles.active);
-      bi(document.getElementById("waitLine"), "Na lista de espera agora: " + m.tiles.waitlist, "On the waitlist now: " + m.tiles.waitlist);
+      document.getElementById("tileWait").textContent = String(m.tiles.waitlist);
+      bi(document.getElementById("waitLine"), "Agora", "Now");
       document.getElementById("myLink").textContent = pIsEn() ? m.link_en : m.link;
       document.getElementById("waBtn").href = "https://wa.me/?text=" + encodeURIComponent(pIsEn() ? m.share_en : m.share_pt);
       var wb = document.getElementById("walletBtn");
@@ -427,13 +564,13 @@
       var list = document.getElementById("peopleList");
       list.textContent = "";
       if (!m.people.length) {
-        list.appendChild(el("li", "muted", t("Ninguém ainda. Compartilhe o seu link para começar.", "Nobody yet. Share your link to start.")));
+        list.appendChild(el("li", "lead-empty", t("Ninguém ainda. Compartilhe o seu link para começar.", "Nobody yet. Share your link to start.")));
       }
       m.people.forEach(function (p) {
-        var li = el("li");
+        var li = el("li", "lead-row");
         var left = el("div");
-        left.appendChild(el("div", "p-name", p.name));
-        if (p.since) { left.appendChild(el("div", "p-date", t("Desde ", "Since ") + fmtDate(p.since))); }
+        left.appendChild(el("div", "lead-row-name", p.name));
+        if (p.since) { left.appendChild(el("div", "lead-row-meta", t("Desde ", "Since ") + fmtDate(p.since))); }
         var lab = pStateLabel(p.state);
         li.appendChild(left);
         li.appendChild(el("span", lab[1], lab[0]));
@@ -462,31 +599,33 @@
       var link = pIsEn() ? pMe.link_en : pMe.link;
       return (text ? text + "\n\n" : "") + link + "\n" + t("Sou parceiro(a) da Apex.", "I am an Apex partner.");
     }
-    function pNotReady(box) { box.textContent = ""; box.appendChild(el("p", "muted", t("Ainda não disponível.", "Not available yet."))); }
+    function pNotReady(box) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Ainda não disponível.", "Not available yet."))); }
     function pLoadInstagram() {
       var box = document.getElementById("igBox");
       pCall("GET", "instagram", undefined, true).then(function (r) {
         if (!r.ok || !r.data.ready || !r.data.posts.length) { pNotReady(box); return; }
         box.textContent = "";
         if (r.data.profile_url) {
-          var a = el("a", "btn btn-outline", t("Abrir o Instagram da Apex", "Open Apex on Instagram"));
-          a.href = r.data.profile_url; a.target = "_blank"; a.rel = "noopener"; a.style.marginBottom = "12px";
-          box.appendChild(a);
+          var top = el("div", "ap-actions"); top.style.margin = "0 0 14px";
+          var a = el("a", "ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"));
+          a.href = r.data.profile_url; a.target = "_blank"; a.rel = "noopener";
+          top.appendChild(a); box.appendChild(top);
         }
         var cards = el("div", "cards");
         r.data.posts.forEach(function (p) {
           var c = el("div", "card");
           if (p.image) { var img = el("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
           var body = el("div", "card-body");
-          if (p.date) { body.appendChild(el("div", "p-date", fmtDate(p.date))); }
+          if (p.date) { body.appendChild(el("div", "card-meta", fmtDate(p.date))); }
           if (p.caption) { body.appendChild(el("div", "card-text", p.caption)); }
-          var go = el("a", "btn btn-gold", t("Repostar no Instagram", "Repost on Instagram"));
+          var acts = el("div", "ap-actions");
+          var go = el("a", "ap-btn is-gold", t("Repostar no Instagram", "Repost on Instagram"));
           go.href = p.permalink; go.target = "_blank"; go.rel = "noopener";
-          body.appendChild(go);
-          var cp = el("button", "btn btn-outline", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
-          var st = el("div", "status"); st.id = "igs-" + p.id;
+          acts.appendChild(go);
+          var cp = el("button", "ap-btn", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
+          var st = el("div", "form-status"); st.id = "igs-" + p.id;
           cp.onclick = function () { pCopy(pCaption(p.caption), st.id); };
-          body.appendChild(cp); body.appendChild(st);
+          acts.appendChild(cp); body.appendChild(acts); body.appendChild(st);
           c.appendChild(body); cards.appendChild(c);
         });
         box.appendChild(cards);
@@ -512,15 +651,17 @@
           var body = el("div", "card-body");
           body.appendChild(el("div", "card-title", pIsEn() ? (p.name_en || p.name_pt) : (p.name_pt || p.name_en)));
           if (e.post_text) { body.appendChild(el("div", "card-text", e.post_text)); }
-          var st = el("div", "status"); st.id = "prs-" + i;
-          var cp = el("button", "btn btn-outline", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
+          var st = el("div", "form-status"); st.id = "prs-" + i;
+          var acts = el("div", "ap-actions");
+          var cp = el("button", "ap-btn", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
           cp.onclick = function () { pCopy(pCaption(e.post_text), st.id); };
-          body.appendChild(cp);
+          acts.appendChild(cp);
           if (e.download_src) {
-            var dl = el("a", "btn btn-gold", t("Baixar o vídeo", "Download the video"));
+            var dl = el("a", "ap-btn is-gold", t("Baixar o vídeo", "Download the video"));
             dl.href = e.download_src; dl.rel = "noopener";
-            body.appendChild(dl);
+            acts.appendChild(dl);
           }
+          body.appendChild(acts);
           body.appendChild(st);
           c.appendChild(body); cards.appendChild(c);
         });
@@ -546,21 +687,22 @@
       if (!pProof) { return; }
       if (!pProof.ready) { pNotReady(box); return; }
       box.textContent = "";
-      if (!pProof.entries.length) { box.appendChild(el("p", "muted", t("Nenhuma história ainda.", "No stories yet."))); return; }
+      if (!pProof.entries.length) { box.appendChild(el("p", "card-note", t("Nenhuma história ainda.", "No stories yet."))); return; }
       var cards = el("div", "cards");
       pProof.entries.forEach(function (e, i) {
         var c = el("div", "card");
         var body = el("div", "card-body");
         body.appendChild(el("div", "card-title", e.owner_name));
-        body.appendChild(el("div", "p-date", e.business_name));
+        body.appendChild(el("div", "card-meta", e.business_name));
         body.appendChild(el("p", "proof-quote", "\"" + e.quote + "\""));
-        pProofLines(e).forEach(function (line) { body.appendChild(el("div", "p-date", line)); });
-        var st = el("div", "status"); st.id = "pfs-" + i;
-        var wa = el("a", "btn btn-wa", t("Compartilhar no WhatsApp", "Share on WhatsApp"));
+        pProofLines(e).forEach(function (line) { body.appendChild(el("div", "card-meta", line)); });
+        var st = el("div", "form-status"); st.id = "pfs-" + i;
+        var acts = el("div", "ap-actions");
+        var wa = el("a", "ap-btn btn-whatsapp-send", t("Compartilhar no WhatsApp", "Share on WhatsApp"));
         wa.href = "https://wa.me/?text=" + encodeURIComponent(pProofShare(e)); wa.target = "_blank"; wa.rel = "noopener";
-        var cp = el("button", "btn btn-outline", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
+        var cp = el("button", "ap-btn", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
         cp.onclick = function () { pCopy(pProofShare(e), st.id); };
-        body.appendChild(wa); body.appendChild(cp); body.appendChild(st);
+        acts.appendChild(wa); acts.appendChild(cp); body.appendChild(acts); body.appendChild(st);
         c.appendChild(body); cards.appendChild(c);
       });
       box.appendChild(cards);
@@ -573,7 +715,28 @@
     }
 
     /* ── Start ───────────────────────────────────────────────────────── */
+    /* The same photos as the Apex sign in page, one per visit, behind the sign in
+       steps and in the home hero. */
+    function pPhotos() {
+      var imgs = ["picture1.jpg", "picture2.jpg", "Picture3.jpg", "Picture4.jpg", "Picture5.jpg"];
+      var idx = Math.floor(Math.random() * imgs.length);
+      function tryLoad(i) {
+        if (i >= imgs.length) { return; }
+        var url = "assets/login/" + imgs[i];
+        var img = new Image();
+        img.onload = function () {
+          ["bg-image", "heroBgImage"].forEach(function (id) {
+            var n = document.getElementById(id);
+            if (n) { n.style.backgroundImage = "url(" + url + ")"; n.classList.add("is-loaded"); }
+          });
+        };
+        img.onerror = function () { tryLoad((i + 1) % imgs.length === idx ? imgs.length : i + 1); };
+        img.src = url;
+      }
+      tryLoad(idx);
+    }
     function pInit() {
+      pPhotos();
       var lang = "pt";
       try { lang = localStorage.getItem("apex_partner_lang") === "en" ? "en" : "pt"; } catch (e) { lang = "pt"; }
       pSetLang(lang);

@@ -9,7 +9,7 @@ const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail+
 const mk = () => {
   const d = makeDb(["migrations/gm_partner_referrals.sql"]);
   d.raw.exec("CREATE TABLE IF NOT EXISTS gm_referral_hits (id TEXT PRIMARY KEY, slug TEXT NOT NULL, ip TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
-  const F = build(["publicWriteRateLimit", "publicReadRateLimited"], ["PUBLIC_LIMIT_MESSAGE", "PUBLIC_READ_HITS", "PUBLIC_READ_HITS_SWEPT"], baseStubs);
+  const F = build(["publicWriteRateLimit", "ipRateKey", "publicReadRateLimited"], ["PUBLIC_LIMIT_MESSAGE", "PUBLIC_READ_HITS", "PUBLIC_READ_HITS_SWEPT"], baseStubs);
   return { d, env: { DB: d.DB }, F };
 };
 const rq = (ip) => ({ headers: { get: (h) => (h === "CF-Connecting-IP" ? ip : null) } });

@@ -38,16 +38,19 @@
     body.lang-pt .show-en { display: none; }
     body.lang-en .show-pt { display: none; }
 
-    /* ── Header (the app pages' #appHeader) ─────────────────────────────── */
-    #appHeader { background: var(--header); height: 64px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-shrink: 0; position: relative; z-index: 2; }
+    /* ── Header: the client portal's black top bar (portal.html), copied ── */
+    #appHeader { background: var(--header); height: 64px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; position: sticky; top: 0; z-index: 50; }
     .logo-img { height: 30px; width: auto; display: block; }
     .header-right { display: flex; align-items: center; gap: 10px; }
-    .lang-btn {
+    .header-client-name { color: rgba(255,255,255,0.85); font-size: 13px; font-weight: 600; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lang-btn, .signout-btn {
       background: transparent; border: 1.5px solid var(--gold); color: var(--gold);
       font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
-      padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s; min-height: 32px;
+      padding: 5px 12px; border-radius: 20px; cursor: pointer;
     }
-    .lang-btn:hover { background: var(--gold-dim); }
+    .lang-btn:hover, .signout-btn:hover { background: rgba(201,164,58,0.14); }
+    .terms-link { text-align: center; font-size: 13px; margin: 24px 16px 0; }
+    .terms-link a { color: var(--label2); }
 
     /* ── Sign in steps: the Apex sign in page (index.html) ─────────────── */
     #bg-image { position: fixed; inset: 0; z-index: 0; background-size: cover; background-position: center; background-repeat: no-repeat; transform-origin: center center; }
@@ -97,22 +100,12 @@
       --ink:#111112; --gold-hi:#E3C778; --tint:#80600B; --green:#1d7434; --red:#b42d28; --rc:22px;
       background: var(--bg); color: var(--label); -webkit-font-smoothing: antialiased;
     }
-    body.is-home #appHeader { background: var(--bg); }
-    body.is-home .logo-img { filter: brightness(.7) saturate(1.3); }
-    body.is-home .lang-btn { color: var(--tint); }
-    body.is-home.tab-home #appHeader { background: transparent; }
-    body.is-home.tab-home .logo-img { filter: none; }
-    body.is-home.tab-home .lang-btn { color: var(--gold-hi); background: rgba(20,18,16,.45); }
-    body.is-home .apex-view-btn { background: var(--ink); }
-    .acct-btn { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--ink); color: var(--gold-hi, #E3C778); display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
-    .acct-btn svg { width: 22px; height: 22px; fill: currentColor; }
     #viewHome { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
     #viewHome button, #viewHome a, .over button, .over a, .tabs button, .menu button, .menu a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
     svg.s { width: 20px; height: 20px; flex: none; fill: currentColor; }
 
     /* The photo hero: link, share and Wallet are the first thing on screen. */
     .hero-section { position: relative; overflow: hidden; padding: 20px 16px 44px; }
-    body.tab-home #previewBanner[hidden] + main .hero-section { margin-top: -64px; padding-top: 76px; }
     #heroBgImage { position: absolute; inset: 0; z-index: 0; background-size: cover; background-position: center; background-repeat: no-repeat; transform-origin: center center; }
     #heroBgScrim { position: absolute; inset: 0; z-index: 1; background: rgba(20, 18, 16, 0.62); }
     .hero-content { position: relative; z-index: 2; max-width: 528px; margin: 0 auto; color: #fff; }
@@ -268,11 +261,9 @@
     .note small { display: block; color: var(--label2); font-size: 12px; margin-bottom: 2px; }
 
     @media (min-width: 1000px) {
-      body.is-home #appHeader, body.is-home main, body.is-home #previewBanner { margin-left: 280px; }
+      body.is-home main, body.is-home #previewBanner { margin-left: 280px; }
       #viewHome { padding-bottom: 48px; }
-      body.is-home .logo-img { visibility: hidden; }
-      .tabs { left: 16px; top: 16px; bottom: 16px; transform: none; width: 248px; border-radius: 28px; padding: 22px 10px; display: flex; flex-direction: column; gap: 2px; background: rgba(255,255,255,.85); }
-      .tabs .side-logo { display: block; height: 30px; align-self: flex-start; margin: 0 12px 24px; filter: brightness(.7) saturate(1.3); }
+      .tabs { left: 16px; top: 80px; bottom: 16px; transform: none; width: 248px; border-radius: 28px; padding: 22px 10px; display: flex; flex-direction: column; gap: 2px; background: rgba(255,255,255,.85); }
       .tabs button { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 46px; padding: 0 14px; font-size: 16px; }
       .hero-section { padding-left: 40px; padding-right: 40px; }
       .page { max-width: 1080px; }
@@ -289,7 +280,6 @@
       .sheet { max-width: 440px; height: auto; border-radius: 28px; }
       .grab { display: none; }
     }
-    .side-logo { display: none; }
 
     /* Rounded pills with the app's own icons (gm.js gmIcon). The icon is drawn
        by CSS, so redrawing a label in the other language keeps it. */
@@ -312,7 +302,7 @@
       padding: 8px 16px; font-size: 13px; font-weight: 600;
       display: flex; align-items: center; justify-content: space-between;
       gap: 10px; flex-wrap: wrap;
-      position: sticky; top: 0; z-index: 49;
+      position: sticky; top: 64px; z-index: 49;
     }
     #previewBanner button {
       background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.5);
@@ -321,7 +311,7 @@
     }
 
     @media (max-width: 600px) {
-      #appHeader { padding: 0 16px; }
+      .header-client-name { display: none; }
       .auth-panel { padding: 26px 22px; }
     }
     @media (max-height: 640px) { .page-heading-hero { font-size: 26px; } .hero-actions { margin-top: 10px; } }
@@ -336,8 +326,9 @@
   <header id="appHeader">
     <img src="https://apexbusiness.pro/wp-content/uploads/2025/12/LogoApex.png" alt="Apex" class="logo-img">
     <div class="header-right">
+      <span class="header-client-name" id="acctName"></span>
       <button class="lang-btn" type="button" onclick="pToggleLang()"><span class="show-pt">EN</span><span class="show-en">PT</span></button>
-      <button class="acct-btn" type="button" id="acctBtn" aria-haspopup="menu" aria-label="Conta / Account" onclick="pOpenMenu('acctMenu', this)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-person"/></svg></button>
+      <button class="signout-btn" type="button" id="outBtn" onclick="pSignOut()" hidden><span class="show-pt">Sair</span><span class="show-en">Sign out</span></button>
     </div>
   </header>
 
@@ -503,8 +494,9 @@
         <div id="panelProof" role="tabpanel" aria-labelledby="subtabProof" hidden><div id="proofBox"></div></div>
       </section>
 
+      <p class="terms-link"><a href="terms.html" target="_blank" rel="noopener"><span class="show-pt">Termos</span><span class="show-en">Terms</span></a></p>
+
       <nav class="tabs" aria-label="Seções / Sections">
-        <img class="side-logo" src="https://apexbusiness.pro/wp-content/uploads/2025/12/LogoApex.png" alt="Apex">
         <button type="button" id="navHome" aria-current="page" onclick="pGo('home')"><svg class="s" aria-hidden="true"><use href="#i-home"/></svg><span class="show-pt">Resumo</span><span class="show-en">Summary</span></button>
         <button type="button" id="navPeople" onclick="pGo('people')"><svg class="s" aria-hidden="true"><use href="#i-ppl"/></svg><span class="show-pt">Pessoas</span><span class="show-en">People</span></button>
         <button type="button" id="navShare" onclick="pGo('share')"><svg class="s" aria-hidden="true"><use href="#i-share"/></svg><span class="show-pt">Divulgar</span><span class="show-en">Share kit</span></button>
@@ -514,11 +506,6 @@
 
   <div class="scrim" id="menuScrim" hidden onclick="pCloseMenus()"></div>
   <div class="menu" id="sortMenu" role="menu" hidden></div>
-  <div class="menu" id="acctMenu" role="menu" hidden>
-    <div class="lbl" id="acctName"></div>
-    <a role="menuitem" href="terms.html" target="_blank" rel="noopener" onclick="pCloseMenus()"><span class="show-pt">Termos</span><span class="show-en">Terms</span></a>
-    <button role="menuitem" type="button" id="outBtn" onclick="pSignOut()" hidden><span class="show-pt">Sair</span><span class="show-en">Sign out</span></button>
-  </div>
 
   <div class="over" id="personSheet" hidden onclick="if (event.target === this) { pCloseSheet(); }">
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="personTitle">
@@ -635,8 +622,8 @@
       ["viewLoading", "viewInvalid", "viewNotReady", "viewUnsupported", "viewUnder18", "viewSignin", "viewInvite", "viewHome"].forEach(function (v) {
         var n = document.getElementById(v); if (n) { n.hidden = (v !== id); }
       });
-      document.getElementById("outBtn").hidden = (id !== "viewHome") || !!PREVIEW_AS;
-      document.getElementById("acctBtn").hidden = (id !== "viewHome");
+      document.getElementById("outBtn").hidden = (id !== "viewHome");
+      document.getElementById("acctName").hidden = (id !== "viewHome");
       if (id !== "viewHome") { pCloseMenus(); pGo("home"); }
       // Sign in steps sit on the photo like the Apex sign in page; the home is an app page.
       document.getElementById("authStage").hidden = (id === "viewHome");
@@ -828,6 +815,8 @@
     }
     function pSaveToken(tok) { pToken = tok; try { localStorage.setItem(TOKEN_KEY, tok); } catch (e) { /* session only */ } }
     function pSignOut() {
+      // A preview signs nobody out: the button leaves the preview.
+      if (PREVIEW_AS) { previewExit(); return; }
       if (PREVIEW_AS) { return; }
       apexViewSignOut("partner");
       pCall("POST", "logout", {}, true).catch(function () {}).then(pSessionEnded);
@@ -898,19 +887,13 @@
       card.appendChild(el("div", "k", t("Seus ganhos", "Your earnings")));
       if (!x || !x.ready) { card.className = "money norate"; card.appendChild(el("div", "big", t("Ainda não disponível.", "Not available yet."))); return; }
       var rate = pRateText(d.rate);
-      if (typeof x.earned_cents !== "number") {
-        card.className = "money norate";
-        card.appendChild(el("div", "big", t("Taxa ainda não definida", "Rate not set yet")));
-        card.appendChild(el("p", "", t("A Apex define a sua taxa com você. Quem se cadastrar pelo seu link já fica registrado como seu.", "Apex sets your rate with you. Everyone who signs up with your link is already recorded as yours.")));
-        return;
-      }
       card.firstChild.textContent = t("Ganho até hoje", "Earned to date");
-      var parts = pMoney(x.earned_cents).split(".");
+      var parts = pMoney(x.earned_cents || 0).split(".");
       var big = el("div", "big", parts[0]);
       big.appendChild(el("small", "", "." + parts[1]));
       card.appendChild(big);
       var notSet = t("Não definido", "Not set");
-      function money(v) { return typeof v === "number" ? pMoney(v) : notSet; }
+      function money(v) { return pMoney(typeof v === "number" ? v : 0); }
       var split = el("div", "split");
       function half(label, value, sub) {
         var h = el("div");
@@ -918,23 +901,25 @@
         if (sub) { h.appendChild(el("em", "", sub)); }
         split.appendChild(h);
       }
-      half(t("Próximo pagamento", "Next payout"), money(x.ready_cents), x.next_payout_date ? fmtDate(x.next_payout_date) : notSet);
+      half(t("Próximo pagamento", "Next payout"), money(x.ready_cents), rate && x.next_payout_date ? fmtDate(x.next_payout_date) : notSet);
       var delay = d.payout ? d.payout.delay_days : 0;
       half(t("No prazo de espera", "On hold"), money(x.in_delay_cents), delay ? t("Libera depois de " + delay + " dias", "Clears after " + delay + " days") : "");
       card.appendChild(split);
       if (x.to_deduct_cents > 0) { card.appendChild(el("p", "", t("A descontar (reembolsos): ", "To be taken back (refunds): ") + pMoney(x.to_deduct_cents))); }
+      var p = el("p", "");
+      if (rate) { p.appendChild(document.createTextNode(t("Sua taxa: ", "Your rate: "))); p.appendChild(el("b", "", rate)); }
+      else { p.appendChild(el("b", "", t("Taxa de comissão ainda não definida", "Commission rate not set"))); }
       if (rate || d.payout) {
-        var p = el("p", "");
-        if (rate) { p.appendChild(document.createTextNode(t("Sua taxa: ", "Your rate: "))); p.appendChild(el("b", "", rate)); p.appendChild(el("br")); }
+        p.appendChild(el("br"));
         p.appendChild(document.createTextNode((d.payout ? pPayoutText(d.payout) + " " : "") + t("Definido pela Apex.", "Set by Apex.")));
-        card.appendChild(p);
       }
+      card.appendChild(p);
       foot.textContent = t("Já pago a você: ", "Paid to you so far: ") + money(x.paid_cents);
     }
     function pRenderChart() {
       var block = document.getElementById("chartBlock"), box = document.getElementById("chartBox");
       var months = (pMe.detail && pMe.detail.months) || [];
-      block.hidden = !months.some(function (m) { return m.cents !== 0; });
+      block.hidden = !months.length || (!!pMe.detail.rate && !months.some(function (m) { return m.cents !== 0; }));
       box.textContent = "";
       if (block.hidden) { return; }
       var max = Math.max.apply(null, months.map(function (m) { return m.cents; }).concat([1]));
@@ -1143,7 +1128,7 @@
       pCloseMenus();
       window.scrollTo(0, 0);
     }
-    function pCloseMenus() { ["sortMenu", "acctMenu", "menuScrim"].forEach(function (id) { document.getElementById(id).hidden = true; }); }
+    function pCloseMenus() { ["sortMenu", "menuScrim"].forEach(function (id) { document.getElementById(id).hidden = true; }); }
     function pRenderSortMenu() {
       var m = document.getElementById("sortMenu");
       m.textContent = "";
@@ -1266,10 +1251,10 @@
         };
         wrap.appendChild(mark); box.appendChild(wrap);
       }
-      if (typeof extra.earned_cents === "number") {
+      if (typeof extra.earned_cents === "number" || (pMe.money && pMe.money.ready && pMe.detail && !pMe.detail.rate)) {
         var rate = pMe.detail.rate;
-        var pairs = [[t("Ganho até agora", "Earned so far"), pMoney(extra.earned_cents)]];
-        pairs.push([t("Pagamentos contados", "Payments counted"), rate && rate.months ? extra.payments + t(" de ", " of ") + rate.months : String(extra.payments)]);
+        var pairs = [[t("Ganho até agora", "Earned so far"), pMoney(extra.earned_cents || 0)]];
+        pairs.push([t("Pagamentos contados", "Payments counted"), rate && rate.months ? (extra.payments || 0) + t(" de ", " of ") + rate.months : String(extra.payments || 0)]);
         pSection(box, t("Seus ganhos com este cadastro", "Your earnings from this sign up"));
         pListBox(box, pairs);
       }
@@ -1407,23 +1392,28 @@
         var lang = pIsEn() ? "en" : "pt";
         var e = (p.entries && (p.entries[lang] || p.entries.pt || p.entries.en)) || null;
         if (!e) { return; }
+        // No video in this language: show the other language's, and say so.
+        var other = lang === "en" ? "pt" : "en", m = e, borrowed = false;
+        if (!e.video_src && p.entries[other] && p.entries[other].video_src) { m = p.entries[other]; borrowed = true; }
         var c = el("div", "card");
-        if (e.video_src) {
-          var v = el("video"); v.src = e.video_src; v.controls = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
-          if (e.poster_src) { v.poster = e.poster_src; }
+        if (m.video_src) {
+          // Without a poster a phone draws an empty box: ask for an early frame.
+          var v = el("video"); v.src = m.poster_src ? m.video_src : m.video_src + "#t=0.5"; v.controls = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
+          if (m.poster_src) { v.poster = m.poster_src; }
           c.appendChild(v);
-        } else if (e.poster_src) { var im = el("img"); im.src = e.poster_src; im.alt = ""; c.appendChild(im); }
+        } else if (m.poster_src) { var im = el("img"); im.src = m.poster_src; im.alt = ""; c.appendChild(im); }
         var body = el("div", "card-body");
         body.appendChild(el("div", "card-title", pIsEn() ? (p.name_en || p.name_pt) : (p.name_pt || p.name_en)));
+        if (borrowed) { body.appendChild(el("div", "card-meta", lang === "en" ? "This video is in Portuguese." : "Este vídeo está em inglês.")); }
         if (e.post_text) { body.appendChild(el("div", "card-text", e.post_text)); }
         var st = el("div", "form-status"); st.id = "prs-" + i;
         var acts = el("div", "ap-actions");
         var cp = el("button", "ap-btn ic ic-copy", t("Copiar texto com meu link", "Copy text with my link")); cp.type = "button";
         cp.onclick = function () { pCopy(pCaption(e.post_text), st.id); };
         acts.appendChild(cp);
-        if (e.download_src) {
+        if (m.download_src) {
           var dl = el("a", "ap-btn is-gold ic ic-download", t("Baixar o vídeo", "Download the video"));
-          dl.href = e.download_src; dl.rel = "noopener";
+          dl.href = m.download_src; dl.rel = "noopener";
           acts.appendChild(dl);
         }
         body.appendChild(acts);

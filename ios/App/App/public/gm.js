@@ -6178,6 +6178,7 @@ function gmRenderPricingSheet() {
     '<label class="gm-field-label" for="gmPricingPrice">' + gmT("Preço de venda ($)", "Sale price ($)") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmPricingPrice" class="gm-input" value="' + escHtml(d.price) + '" ' +
       'oninput="gmPricingDraftSet(\'price\', this.value)">' +
+    gmExtraPriceHtml(d) +
     '<div id="gmPricingTotals">' + gmPricingTotalsHtml() + '</div>' +
     '</div>';
 
@@ -6267,13 +6268,15 @@ function gmPricingRepaintTotals() {
 function gmPricingDraftSet(key, value) {
   if (!gmPricingDraft) { return; }
   gmPricingDraft[key] = value;
-  if (key === "price") { gmPricingRepaintTotals(); }
+  if (key === "price") { gmPricingRepaintTotals(); gmExtraRepaint(); }
+  if (key === "unit") { gmExtraRepaint(); }
 }
 
 function gmPricingLineSet(i, key, value) {
   if (!gmPricingDraft || !gmPricingDraft.lines[i]) { return; }
   gmPricingDraft.lines[i][key] = value;
   gmPricingRepaintTotals();
+  gmExtraRepaint();
 }
 
 function gmPricingAddLine() {
@@ -6290,6 +6293,7 @@ function gmPricingRemoveLine(i) {
   var box = document.getElementById("gmPricingLines");
   if (box) { box.innerHTML = gmPricingLinesHtml(); }
   gmPricingRepaintTotals();
+  gmExtraRepaint();
 }
 
 function gmPricingSave() {
@@ -6322,6 +6326,11 @@ function gmPricingSave() {
   if (mat === null) { gmToast(gmT("Use um número de 0 a 100, com uma casa decimal, no material extra.", "Use a number from 0 to 100, with one decimal, for the extra material.")); return; }
   var isNew = !d.id, extraTyped = GM_MEASURE.parseExtraPercent(d.extra);
   if (!isNew) { Object.keys(mat).forEach(function(k) { payload[k] = mat[k]; }); }
+  // Only this sheet's Save switches the extra on, and only while the note is on screen.
+  var showsNote = !!document.getElementById("gmExtraLive");
+  if (showsNote) { payload.extra_on = true; }
+  var before = d.id ? gmPricingRowById(d.id) : null;
+  var turnsOn = showsNote && before && Number(before.extra_priced) !== 1 && extraTyped > 0;
   var req = d.id
     ? gmApi("pricing/" + d.id, { method: "PUT", body: payload })
     : gmApi("pricing", { method: "POST", body: payload });
@@ -6331,6 +6340,7 @@ function gmPricingSave() {
     return more.then(function() { return item; });
   }).then(function(item) {
     gmSheetClose();
+    if (turnsOn) { gmToast(gmT("O material extra agora é somado neste item.", "Extra material is now added for this item.")); }
     // A new measured item starts the setup wizard; a changed number with no standard asks the question.
     if (isNew && item && gmMatUi() && GM_MEASURE.effectiveKind({ unit: payload.unit, measure_kind: d.measure_kind || null }) === "measured") {
       gmApi("pricing").then(function(all) { gmPricingData = all; gmRenderPricing(); gmMatWizQueue([item.id]); }).catch(function(e) { console.error(e); gmLoadPricing(); });
@@ -6825,8 +6835,8 @@ function gmMatStdLoad(cb) {
 function gmMatExtraLabel(percent, source) {
   if (percent === null || percent === undefined || percent === "") { return gmT("sem material extra definido", "no extra set"); }
   var n = String(percent);
-  return source === "standard" ? gmT("inclui " + n + " por cento de material extra (padrão)", "includes " + n + " percent extra (standard)")
-    : gmT("inclui " + n + " por cento de material extra (definido para este item)", "includes " + n + " percent extra (set for this item)");
+  return source === "standard" ? gmT(n + " por cento de material extra (padrão)", n + " percent extra (standard)")
+    : gmT(n + " por cento de material extra (definido para este item)", n + " percent extra (set for this item)");
 }
 function gmMatSourceFor(n) { return n === null ? null : (gmMatStd !== null && gmMatStd !== undefined && gmMatStd === n ? "standard" : "item"); }
 
@@ -6843,16 +6853,65 @@ function gmMatItemSectionHtml(d) {
   if (eff === "counted") {
     h += '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("Item contado: não leva material extra.", "Counted item: no extra material.")) + '</p>';
   } else {
-    var parsed = GM_MEASURE.parseExtraPercent(d.extra);
-    h += '<label class="gm-field-label" for="gmMatExtra">' + gmT("Material extra (por cento)", "Extra material (percent)") + '</label>' +
-      '<input type="text" inputmode="decimal" id="gmMatExtra" class="gm-input" maxlength="5" value="' + escHtml(d.extra || "") + '" placeholder="' + escHtml(gmT("vazio = sem extra", "empty = no extra")) + '" oninput="gmMatExtraInput(this.value)">' +
-      '<p class="muted" id="gmMatExtraNote" style="margin:4px 0 0;">' + escHtml(gmMatExtraNoteText(d)) + '</p>';
-    if (gmMatStd !== null && gmMatStd !== undefined && !(parsed === gmMatStd && d.extra_source === "standard")) {
-      h += '<button type="button" class="gm-btn-secondary" onclick="gmMatUseStandard()">' + escHtml(gmT("Usar o padrão (" + gmMatStd + " por cento)", "Use the standard (" + gmMatStd + " percent)")) + '</button>';
-    }
     h += '<button type="button" class="gm-btn-secondary" onclick="gmMatWizOpenFromSheet()">' + escHtml(gmT("Configurar material medido", "Set up measured material")) + '</button>';
   }
   return h + '</div>';
+}
+// Price, extra percent, the note and the live line, directly together.
+function gmExtraPriceHtml(d) {
+  if (!gmMatUi() || !d || GM_MEASURE.effectiveKind({ unit: d.unit, measure_kind: d.measure_kind || null }) === "counted") { return ""; }
+  var parsed = GM_MEASURE.parseExtraPercent(d.extra);
+  var h = '<label class="gm-field-label" for="gmMatExtra">' + gmT("Material extra (por cento)", "Extra material (percent)") + '</label>' +
+    '<input type="text" inputmode="decimal" id="gmMatExtra" class="gm-input" maxlength="5" value="' + escHtml(d.extra || "") + '" placeholder="' + escHtml(gmT("vazio = sem extra", "empty = no extra")) + '" oninput="gmMatExtraInput(this.value)">' +
+    '<p class="muted" id="gmMatExtraNote" style="margin:4px 0 0;">' + escHtml(gmMatExtraNoteText(d)) + '</p>';
+  if (gmExtraReady()) {
+    h += '<p class="muted" style="margin:4px 0 0;">' + escHtml(gmT("Informe o preço sem material extra. O Apex soma o extra em cada orçamento.", "Enter your price without extra material. Apex adds the extra on each estimate.")) + '</p>' +
+      '<div id="gmExtraLive">' + gmExtraLiveHtml(d) + '</div>';
+  }
+  if (gmMatStd !== null && gmMatStd !== undefined && !(parsed === gmMatStd && d.extra_source === "standard")) {
+    h += '<button type="button" class="gm-btn-secondary" onclick="gmMatUseStandard()">' + escHtml(gmT("Usar o padrão (" + gmMatStd + " por cento)", "Use the standard (" + gmMatStd + " percent)")) + '</button>';
+  }
+  return h;
+}
+// The server answers extra_ready once the database has the columns.
+function gmExtraReady() { return !!(gmPricingData && gmPricingData.extra_ready); }
+function gmExtraLiveHtml(d) {
+  var h = "";
+  var orig = d.id ? gmPricingRowById(d.id) : null;
+  var pct = GM_MEASURE.parseExtraPercent(d.extra);
+  if (!(pct > 0)) { return h; }
+  if (orig && Number(orig.extra_priced) !== 1) {
+    h += '<p class="gm-warn" style="margin:4px 0 0;">' + escHtml(gmT("O material extra está desligado neste item até você salvar.", "Extra material is off for this item until you save it.")) + '</p>';
+  }
+  var price = d.price === "" || d.price === null ? null : Number(d.price);
+  var x = GM_MEASURE.extraCharge(pct, 100, price > 0 ? Math.round(price * 100) : 0, GM_MEASURE.itemCosts({ cost_breakdown: d.lines }));
+  if (x && x.missing) {
+    h += '<button type="button" class="gm-btn-secondary" style="text-align:left;" onclick="gmExtraAddCosts()">' + escHtml(gmExtraMissingText()) + '</button>';
+  } else if (x) {
+    var base = Math.round(price * 100) * 100, unit = String(d.unit || "").trim();
+    h += '<p class="muted" style="margin:4px 0 0;">' + escHtml(gmT(
+      "Em 100 " + unit + ": " + gmMoney(base) + " de preço, mais " + gmMoney(x.amount_cents) + " de material extra, total " + gmMoney(base + x.amount_cents) + ".",
+      "On 100 " + unit + ": " + gmMoney(base) + " price, plus " + gmMoney(x.amount_cents) + " extra material, total " + gmMoney(base + x.amount_cents) + ".")) + '</p>';
+  }
+  return h;
+}
+function gmExtraMissingText() {
+  return gmT("O material extra não está sendo somado. Informe o custo de material e de mão de obra deste item (0 se não houver mão de obra).",
+    "Extra material is not being added. Enter this item's material cost and labor cost (0 if there is no labor).");
+}
+function gmExtraRepaint() {
+  var el = document.getElementById("gmExtraLive");
+  if (el && gmPricingDraft) { el.innerHTML = gmExtraLiveHtml(gmPricingDraft); }
+}
+// Takes the owner to the cost lines, adding the missing row with its type and an empty amount.
+function gmExtraAddCosts() {
+  var d = gmPricingDraft; if (!d) { return; }
+  var have = GM_MEASURE.itemCosts({ cost_breakdown: d.lines });
+  ["material", "labor"].forEach(function(t) {
+    if (have[t] === null && !d.lines.some(function(l) { return gmCostLineType(l.type) === t && (l.amount === "" || l.amount === null); })) { d.lines.push({ label: "", amount: "", type: t }); }
+  });
+  var box = document.getElementById("gmPricingLines");
+  if (box) { box.innerHTML = gmPricingLinesHtml(); box.scrollIntoView({ block: "center" }); }
 }
 function gmMatExtraNoteText(d) {
   var n = GM_MEASURE.parseExtraPercent(d.extra);
@@ -6866,6 +6925,7 @@ function gmMatExtraInput(v) {
   d.extra_source = n === null || n === undefined ? null : gmMatSourceFor(n);
   var el = document.getElementById("gmMatExtraNote");
   if (el) { el.textContent = gmMatExtraNoteText(d); }
+  gmExtraRepaint();
 }
 function gmMatUseStandard() {
   var d = gmPricingDraft; if (!d || gmMatStd === null || gmMatStd === undefined) { return; }
@@ -9975,6 +10035,7 @@ function gmConSettingsHtml() {
       '<option value="">' + gmT("— usar a escolha padrão da Apex —", "— use Apex's standard choice —") + '</option>' +
       opts.map(function(o) { return '<option value="' + escHtml(o.id) + '"' + (o.id === cur ? " selected" : "") + '>' + escHtml(o.id + " · " + gmConOptTitle(o)) + (o.private ? " · " + gmT("sua cláusula", "your clause") : "") + '</option>'; }).join("") + '</select>' +
       '<p class="muted" id="gmConDesc_' + a.id + '" style="margin:-4px 0 10px;font-size:13px;">' + escHtml(sel ? gmConOptDesc(sel) : "") + '</p>';
+    if (a.id === "C10") { h += '<div id="gmConTile">' + gmConTileHtml() + '</div>'; }
   });
   h += noContract ? '' : '</div>';
   // Signers
@@ -10098,7 +10159,22 @@ function gmConPickSource(source) {
   gmRenderEstimatesTab();
 }
 function gmConToggleTrade(k) { var i = gmConDraft.trades.indexOf(k); if (i === -1) { gmConDraft.trades.push(k); } else { gmConDraft.trades.splice(i, 1); } gmRenderEstimatesTab(); }
+// "Unused tile": one choice for the business, shown with the tile clause. Nothing preselected.
+function gmConTileHtml() {
+  var d = gmConDraft;
+  if (!d || d.defaults.C10 !== "C10-B") { return ""; }
+  var cur = d.values.unused_tile_choice || "";
+  return '<p class="gm-field-label">' + gmT("Cerâmica que sobrar", "Unused tile") + '</p><div class="gm-chip-set">' +
+    [["owner_keeps_1_box", "A contratada deixa 1 caixa de cerâmica sem uso com o proprietário para reparos futuros.", "Contractor will leave 1 box of unused tile with Owner for future repairs."],
+     ["contractor_keeps", "A contratada fica com a cerâmica que sobrar.", "Contractor will keep any unused tile."]].map(function(c) {
+      return '<button type="button" class="gm-choice-chip' + (cur === c[0] ? " gm-chip-sel" : "") + '" onclick="gmConPickTile(\'' + c[0] + '\')">' + escHtml(gmT(c[1], c[2])) + '</button>';
+    }).join("") + '</div>' +
+    (cur ? "" : '<p class="gm-warn">' + gmT("Escolha o que acontece com a cerâmica que sobrar.", "Choose what happens to unused tile.") + '</p>');
+}
+function gmConPickTile(v) { gmConDraft.values.unused_tile_choice = v; var el = document.getElementById("gmConTile"); if (el) { el.innerHTML = gmConTileHtml(); } }
 function gmConRenderDesc(areaId) {
+  var tile = document.getElementById("gmConTile");
+  if (areaId === "C10" && tile) { tile.innerHTML = gmConTileHtml(); }
   var el = document.getElementById("gmConDesc_" + areaId); if (!el) { return; }
   var o = (gmConSettings.options || []).filter(function(x) { return x.id === gmConDraft.defaults[areaId]; })[0];
   el.textContent = o ? gmConOptDesc(o) : "";
@@ -11940,10 +12016,24 @@ function gmCOWizardOpen(jobId) {
   // G4a: the accepted estimates' own lines, to remove at the rate charged.
   var ae = gmApi("jobs/" + encodeURIComponent(jobId) + "/accepted-estimates").then(function(d) {
     var out = [];
-    (d.estimates || []).forEach(function(e) { (e.lines || []).forEach(function(l) { if (l.line_type !== "included") { out.push({ est: e.display_number, line: l }); } }); });
+    (d.estimates || []).forEach(function(e) { if (e.extra_rule) { gmCOWiz.extraRule = true; } (e.lines || []).forEach(function(l) { if (l.line_type !== "included") { out.push({ est: e.display_number, line: l }); } }); });
     return out;
   }).catch(function(e) { console.error("accepted estimate lines: " + e.message); return []; });
   Promise.all([pr, ae]).then(function(res) { gmCOWiz.estLines = res[1]; gmCOWizardRender(); }).catch(function(e) { gmToast(e.message); console.error(e); });
+}
+// Mirror of the Worker's coParseItems: a removed line with extra credits what was
+// charged, pro rata; an added price list line gets its own extra.
+function gmCOLineCents(it) {
+  var qty = Number(String(it.qty).replace(",", ".")) || 0;
+  var cents = Math.round(qty * it.rate_cents);
+  if (it.kind === "remove") {
+    var hit = it.estimate_item_id ? (gmCOWiz.estLines || []).filter(function(x) { return x.line.id === it.estimate_item_id; })[0] : null;
+    if (hit && hit.line.qty > 0 && hit.line.amount_cents !== Math.round(hit.line.qty * hit.line.rate_cents)) { cents = Math.round(hit.line.amount_cents * qty / hit.line.qty); }
+    return -cents;
+  }
+  var row = it.pricing_id ? gmPricingRowById(it.pricing_id) : null;
+  var x = gmCOWiz.extraRule && row ? GM_MEASURE.extraForLine(row, qty, it.rate_cents, "standard") : null;
+  return cents + (x && !x.missing ? x.amount_cents : 0);
 }
 function gmCORemoveEstLine(itemId) {
   var hit = (gmCOWiz.estLines || []).filter(function(x) { return x.line.id === itemId; })[0];
@@ -11971,7 +12061,7 @@ function gmCOPriceListHtml() {
 function gmCOWizardRender() {
   var w = gmCOWiz;
   var items = (gmPricingData && gmPricingData.items) || [];
-  var total = 0; w.items.forEach(function(it) { total += Math.round((Number(String(it.qty).replace(",", ".")) || 0) * it.rate_cents) * (it.kind === "remove" ? -1 : 1); });
+  var total = 0; w.items.forEach(function(it) { total += gmCOLineCents(it); });
   var h = '<div class="gm-sheet-section"><label class="gm-field-label" for="gmCODesc">' + gmT("O que muda (uma frase)", "What changes (one sentence)") + '</label><input type="text" id="gmCODesc" class="gm-input" value="' + escHtml(w.description) + '" oninput="gmCOWiz.description = this.value"></div>';
   // G4a: remove what the customer actually bought, credited at that rate.
   if ((w.estLines || []).length) {
@@ -12000,7 +12090,7 @@ function gmCOWizardRender() {
               return '<input type="text" inputmode="decimal" class="gm-input gm-cost-amount" placeholder="' + gmT(cf[1], cf[2]) + '" aria-label="' + gmT("Custo: ", "Cost: ") + gmT(cf[1], cf[2]) + '" value="' + (it[cf[0]] ? escHtml((it[cf[0]] / 100).toFixed(2)) : "") + '" onchange="var n = gmParseMoney(this.value); gmCOWiz.items[' + i + '].' + cf[0] + ' = n === null ? 0 : Math.round(n * 100);">';
             }).join("") + '</div>' : "") +
           (it.estimate_item_id ? '<div class="gm-lead-sub muted">' + gmT("do orçamento aceito, pelo valor cobrado", "from the accepted estimate, at the rate charged") + '</div>' : "") +
-          '<div class="gm-lead-sub">' + gmSignedMoney(Math.round((Number(String(it.qty).replace(",", ".")) || 0) * it.rate_cents) * (it.kind === "remove" ? -1 : 1)) + '</div></div>';
+          '<div class="gm-lead-sub">' + gmSignedMoney(gmCOLineCents(it)) + '</div></div>';
       }).join("") + '</div>';
   }
   h += '<div class="gm-sheet-section"><div class="gm-sheet-group">' + gmSheetRowHtml("dollar", gmT("Mudança no preço", "Change in price"), "<strong>" + gmSignedMoney(total) + "</strong>") + '</div>' +
@@ -15615,7 +15705,7 @@ function gmDocSettingsFormHtml() {
   html += '<div class="gm-sheet-section">' +
     '<p class="gm-sheet-section-title">' + gmT("Prazos", "Terms") + '</p>' +
     gmDocField("gmDocValidDays", "Validade do orçamento (dias)", "Estimate valid for (days)",
-      gmDocTextInput("gmDocValidDays", "estimate_valid_days", d.estimate_valid_days, 'inputmode="numeric"'), "estimate_valid_days") +
+      gmDocTextInput("gmDocValidDays", "estimate_valid_days", d.estimate_valid_days, 'inputmode="numeric" onkeyup="gmDocDraft.valid_edited = true"'), "estimate_valid_days") +
     '<label class="gm-field-label" for="gmDocTerms">' + gmT("Prazo de pagamento padrão", "Default payment terms") + '</label>' +
     '<select id="gmDocTerms" class="gm-input" onchange="gmDocTermsMode(this.value)">' +
       GmLabels.DOC_TERMS_PRESETS.map(function(t) {
@@ -15952,7 +16042,7 @@ function gmDocScalarFieldPayload(key) {
     return { late_fee_grace_days: d.late_fee_grace_days === "" ? null : Number(d.late_fee_grace_days) };
   }
   if (key === "estimate_valid_days") {
-    return { estimate_valid_days: Number(d.estimate_valid_days) || 30 };
+    return { estimate_valid_days: Number(d.estimate_valid_days) || 30, estimate_valid_days_edited: !!d.valid_edited };
   }
   if (key === "default_terms_days") {
     return { default_terms_days: d.terms_mode === "custom" ? (Number(d.default_terms_days) || 0) : Number(d.terms_mode) };
@@ -16325,6 +16415,7 @@ function gmDocSettingsSave() {
   payload.license_not_required = !!d.license_not_required;
 
   payload.estimate_valid_days = Number(d.estimate_valid_days) || 30;
+  if (d.valid_edited) { payload.estimate_valid_days_edited = true; }
   payload.default_terms_days = d.terms_mode === "custom" ? (Number(d.default_terms_days) || 0) : Number(d.terms_mode);
 
   var pm = {};
@@ -16989,7 +17080,9 @@ function gmEstOptionSummaryHtml(o, est) {
       var amt = ln.line_type === "included" ? gmT("Incluído", "Included") : (ln.line_type === "allowance" ? gmT("Allowance: ", "Allowance: ") + gmMoney(ln.amount_cents) : gmMoney(ln.amount_cents));
       h += '<span class="gm-sheet-row-value" style="font-weight:400;">' + escHtml(ln.item_name) +
         (ln.preset_rate_cents !== null && ln.preset_rate_cents !== undefined ? ' <span class="gm-est-override" title="' + escHtml(ln.rate_override_reason || "") + '">' + gmT("preço alterado", "rate changed") + '</span>' : "") +
-        ' <span class="muted">' + escHtml(String(ln.qty)) + (ln.unit ? " " + escHtml(ln.unit) : "") + ' × ' + gmMoney(ln.rate_cents) + ' = ' + escHtml(amt) + '</span></span>';
+        ' <span class="muted">' + escHtml(String(ln.qty)) + (ln.unit ? " " + escHtml(ln.unit) : "") + ' × ' + gmMoney(ln.rate_cents) + ' = ' + escHtml(amt) + '</span>' +
+        (ln.extra_amount_cents ? ' <span class="muted">' + escHtml(gmT("Material extra somado: ", "Extra material added: ") + gmMoney(ln.extra_amount_cents)) + '</span>' : "") +
+        (ln.extra_missing ? ' <span class="gm-warn">' + escHtml(gmExtraMissingText()) + '</span>' : "") + '</span>';
     });
     h += '<span class="gm-sheet-row-sub">' + gmT("Subtotal ", "Subtotal ") + gmMoney(sec.subtotal_cents) + '</span></span></div>';
   });
@@ -17403,7 +17496,10 @@ function gmEstFlowFormHtml() {
     if (p.need_oral_notice) {
       h += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" style="width:22px;height:22px;"' + (f.flags.oral_notice_done ? " checked" : "") + ' onchange="gmEstFlow.flags.oral_notice_done = this.checked; gmEstFlowBarRender();"> ' + gmT("Eu disse ao cliente em voz alta que ele pode cancelar em até três dias úteis.", "I told the customer out loud that they may cancel within three business days.") + '</label>' + (f.errs.oral ? gmEstFlowErr("oral") : "");
     }
-    (p.blockers || []).forEach(function(b) { h += '<p class="gm-warn">' + escHtml(gmT(b.pt, b.en)) + '</p>'; });
+    (p.blockers || []).forEach(function(b) {
+      h += '<p class="gm-warn">' + escHtml(gmT(b.pt, b.en)) + '</p>';
+      if (b.code === "unused_tile" && !gmIsSeller()) { h += '<button type="button" class="gm-btn-secondary" onclick="gmSheetClose(); gmEstimatesSection = \'settings\'; switchTab(\'gmestimates\');">' + gmT("Cerâmica que sobrar", "Unused tile") + '</button>'; }
+    });
     if (f.mode === "sign") {
       h += '<label class="gm-field-label" for="gmEstFlowName">' + gmT("Seu nome completo", "Your full name") + '</label>' +
         '<input type="text" class="gm-input" id="gmEstFlowName" autocomplete="name" value="' + escHtml(f.name) + '" oninput="gmEstFlow.name = this.value; gmEstFlowBarRender();">' + gmEstFlowErr("name") +
@@ -17526,6 +17622,14 @@ function gmEstDepositSwitchHtml(est) {
 function gmEstSendOpen() {
   var est = gmEstDetail;
   if (!est) { return; }
+  // A Brazil estimate with something missing says so as the sheet opens.
+  if (est.send_blockers && est.send_blockers.length) {
+    gmSheetOpen(gmT("Enviar orçamento", "Send estimate"), '<div class="gm-sheet-section">' +
+      est.send_blockers.map(function(b) { return '<p class="gm-warn">' + escHtml(gmT(b.pt, b.en)) + '</p>'; }).join("") +
+      (gmEstCanEdit(est) ? '<button type="button" class="gm-btn-primary" onclick="gmEstEditOpen()">' + gmT("Editar", "Edit") + '</button>' : "") +
+      '<button type="button" class="gm-btn-secondary" onclick="gmRenderEstimateSheet()">' + gmT("Voltar", "Back") + '</button></div>');
+    return;
+  }
   gmEstFlow = gmEstFlowFresh();
   gmEstDepositOn = true;
   gmSheetOpen(gmT("Enviar orçamento", "Send estimate"), '<p class="muted">' + gmT("Carregando…", "Loading…") + '</p>');
@@ -17909,6 +18013,7 @@ function gmEstWizNewState(lead, existing) {
     schedule: first ? first.steps.map(function(s) { return { label: s.label, pct: String(s.pct) }; }) : [{ label: "Deposit", pct: "50" }, { label: "Completion", pct: "50" }],
     schedule_preset: first ? first.name : "",
     valid_until: localDateStr(d), internal_notes: "",
+    start_date: "", end_date: "", validPicked: false, extraRule: true, brazil: false,
     // The saved default terms (Business, Settings, Estimate terms), a NEW
     // estimate only. Nothing saved = empty boxes.
     terms_included: dt.default_terms_included || "", terms_excluded: dt.default_terms_excluded || "", customer_notes: dt.default_customer_notes || "",
@@ -17931,7 +18036,9 @@ function gmEstWizFromDetail(est) {
           line_type: ln.line_type, qty: String(ln.qty), unit: ln.unit || "", rate_cents: ln.rate_cents,
           preset_rate_cents: ln.preset_rate_cents !== null && ln.preset_rate_cents !== undefined ? ln.preset_rate_cents : (ln.pricing_id ? ln.rate_cents : null),
           rate_override_reason: ln.rate_override_reason || "", is_addon: !!ln.is_addon,
-          material_cost_cents: ln.material_cost_cents || 0, labor_cost_cents: ln.labor_cost_cents || 0, other_cost_cents: ln.other_cost_cents || 0,
+          material_cost_cents: !ln.pricing_id && ln.material_cost_known === 0 ? null : (ln.material_cost_cents || 0),
+          labor_cost_cents: !ln.pricing_id && ln.labor_cost_known === 0 ? null : (ln.labor_cost_cents || 0), other_cost_cents: ln.other_cost_cents || 0,
+          _sx: ln.line_type === "included" ? 0 : ln.amount_cents - Math.round((Number(ln.qty) || 0) * (ln.rate_cents || 0)),
           abc_ship_to: ln.abc_ship_to || "", abc_branch: ln.abc_branch || "",
           calc: gmEstCalcFromServer(ln) });
       });
@@ -17947,6 +18054,8 @@ function gmEstWizFromDetail(est) {
   st.schedule = (head ? head.schedule : []).map(function(s) { return { label: s.label, pct: String(s.pct) }; });
   st.schedule_preset = "";
   st.valid_until = est.valid_until || st.valid_until;
+  st.validPicked = !!est.valid_until; st.start_date = est.start_date || ""; st.end_date = est.end_date || "";
+  st.extraRule = !!est.extra_rule;
   st.terms_included = est.terms_included || ""; st.terms_excluded = est.terms_excluded || "";
   st.customer_notes = est.customer_notes || ""; st.internal_notes = est.internal_notes || "";
   return st;
@@ -17979,11 +18088,21 @@ function gmEstWizStart(lead) {
   }
   gmEstDraftFlush();
   gmEstWiz = gmEstWizNewState(lead);
-  var pr = gmApi("pricing").then(function(d) { gmPricingData = d; gmEstWizPreselectService(); });
+  var pr = gmApi("pricing").then(function(d) { gmPricingData = d; gmEstWizApplyBrazil(); gmEstWizPreselectService(); });
   // A seller has no doc-settings route; the send-message route carries the
   // non-sensitive slice the wizard needs (validity days, presets, min margin).
   var ms = gmIsSeller() ? gmDocMsgLoad().then(function(d) { gmDocSettings = d.settings_lite || gmDocSettings; gmEstWizApplyDefaultTerms(); }) : Promise.resolve(null);
   Promise.all([pr, ms]).then(function() { gmEstDraftOffer(gmEstWiz, null); gmEstWizRender(); gmEstLiveCosts(); }).catch(function(e) { gmToast(e.message); console.error(e); });
+}
+
+// A business in Brazil: start and end dates, and 10 days of validity until the owner chooses.
+function gmEstWizApplyBrazil() {
+  var w = gmEstWiz;
+  if (!w || w.id || !(gmPricingData && gmPricingData.is_brazil)) { return; }
+  w.brazil = true;
+  if (!w.validPicked && !(gmDocSettings && gmDocSettings.valid_days_owner_set)) {
+    var d = new Date(); d.setDate(d.getDate() + 10); w.valid_until = localDateStr(d);
+  }
 }
 
 function gmEstEditOpen() {
@@ -18000,6 +18119,7 @@ function gmEstEditOpen() {
     gmPricingData = res[0];
     gmEstDraftFlush();
     gmEstWiz = gmEstWizFromDetail(est);
+    gmEstWiz.brazil = !!(gmPricingData && gmPricingData.is_brazil) && gmEstWiz.extraRule;
     var l = res[1];
     if (l) {
       gmEstWiz.servicos = gmServicoList(l.servico);
@@ -18231,6 +18351,7 @@ function gmEstWizChosenHtml(addons) {
 // focused quantity input stays exactly as it is.
 function gmEstWizRefreshChosen() {
   var w = gmEstWiz;
+  gmEstPreviewSoon();
   var chosen = document.getElementById("gmEstWizChosen");
   if (chosen) { chosen.innerHTML = gmEstWizChosenHtml(w.step === 4); } else { gmEstWizRender(); return; }
   var tabs = document.getElementById("gmEstWizTabs");
@@ -18238,14 +18359,66 @@ function gmEstWizRefreshChosen() {
 }
 
 // "Deck · 400 sq ft × $18.50 = $7,400.00" (C9); an Included line carries no price (B7).
+// The extra on a wizard line. A salesperson has no costs: the server's figure is used.
+function gmEstExtraOf(it) {
+  var w = gmEstWiz;
+  if (!w || w.extraRule === false) { return null; }
+  var qty = Number(String(it.qty).replace(",", ".")) || 0;
+  if (gmIsSeller()) { return it._sx > 0 ? { amount_cents: it._sx, cost_cents: 0 } : null; }
+  return GM_MEASURE.extraForLine(gmEstLineRow(it), qty, it.rate_cents || 0, it.line_type);
+}
+function gmEstExtraCents(it) { var x = gmEstExtraOf(it); return x && !x.missing ? x.amount_cents : 0; }
+var gmEstPreviewTimer = null;
+function gmEstPreviewSoon() {
+  if (!gmIsSeller() || !gmEstWiz || gmEstWiz.extraRule === false) { return; }
+  clearTimeout(gmEstPreviewTimer);
+  gmEstPreviewTimer = setTimeout(function() {
+    var w = gmEstWiz; if (!w) { return; }
+    var sent = w.options.map(function(o) { return o.items.slice(); });
+    gmApi("estimates/preview", { method: "POST", body: { estimate_id: w.id || undefined, options: sent.map(function(items) {
+      return { items: items.map(function(it) { return { pricing_id: it.pricing_id, qty: Number(String(it.qty).replace(",", ".")) || 0, rate_cents: it.rate_cents, line_type: it.line_type }; }) };
+    }) } }).then(function(d) {
+      if (gmEstWiz !== w) { return; }
+      var changed = false;
+      sent.forEach(function(items, oi) {
+        items.forEach(function(it, i) {
+          var qty = Number(String(it.qty).replace(",", ".")) || 0;
+          var base = it.line_type === "included" ? 0 : Math.round(qty * (it.rate_cents || 0));
+          var x = ((d.options[oi] || {}).line_totals || [])[i];
+          var sx = x === undefined ? 0 : x - base;
+          if ((it._sx || 0) !== sx) { it._sx = sx; changed = true; }
+        });
+      });
+      if (changed) { gmEstWizRender(); }
+    }).catch(function(e) { console.error("estimate preview: " + e.message); });
+  }, 400);
+}
+// Owner only: what the extra is made of. A size is never invented.
+function gmEstExtraDetail(it) {
+  var x = gmIsSeller() ? null : gmEstExtraOf(it);
+  if (!x) { return ""; }
+  if (x.missing) { return '<div class="gm-lead-sub gm-warn">' + escHtml(gmExtraMissingText()) + '</div>'; }
+  if (!x.amount_cents) { return ""; }
+  var row = gmEstLineRow(it), qty = Number(String(it.qty).replace(",", ".")) || 0, unit = it.unit ? " " + it.unit : "";
+  // The size of one piece, only when the item has it saved.
+  var cover = row && row.coverage_per_piece > 0 ? row.coverage_per_piece : null;
+  var plain = cover ? GM_MEASURE.piecesNeeded(qty, 0, cover) : null, order = cover ? GM_MEASURE.piecesNeeded(qty, x.percent, cover) : null;
+  var added = gmMoney(x.amount_cents), n = String(x.percent), size = qty + unit;
+  var text = order
+    ? gmT(size + ", mais " + n + "% de material extra. Pedir " + order + " peças (" + plain + " mais " + (order - plain) + "). Material extra somado: " + added,
+          size + ", plus " + n + "% extra material. Order " + order + " pieces (" + plain + " plus " + (order - plain) + "). Extra material added: " + added)
+    : gmT(size + ", mais " + n + "% de material extra, " + GM_MEASURE.withExtra(qty, x.percent) + unit + " com o extra. Material extra somado: " + added,
+          size + ", plus " + n + "% extra material, " + GM_MEASURE.withExtra(qty, x.percent) + unit + " with extra. Extra material added: " + added);
+  return '<div class="gm-lead-sub">' + escHtml(text) + '</div>';
+}
 function gmEstWizLineSummary(it) {
   var qty = Number(String(it.qty).replace(",", ".")) || 0;
-  var amt = it.line_type === "included" ? 0 : Math.round(qty * it.rate_cents);
+  var amt = it.line_type === "included" ? 0 : Math.round(qty * it.rate_cents) + gmEstExtraCents(it);
   var head = it.category ? escHtml(it.category) + ' · ' : '';
   var overridden = it.preset_rate_cents !== null && it.preset_rate_cents !== undefined && it.rate_cents !== it.preset_rate_cents;
   var math = it.line_type === "included" ? gmT("Incluído", "Included") :
     escHtml(String(it.qty || "0")) + (it.unit ? " " + escHtml(it.unit) : "") + ' × ' + gmMoney(it.rate_cents) + ' = ' + (it.line_type === "allowance" ? gmT("Allowance ", "Allowance ") : "") + gmMoney(amt);
-  return head + math + (overridden ? ' · <span class="gm-est-override">' + gmT("preço alterado", "rate changed") + (it.rate_override_reason ? ": " + escHtml(it.rate_override_reason) : "") + '</span>' : "");
+  return head + math + (overridden ? ' · <span class="gm-est-override">' + gmT("preço alterado", "rate changed") + (it.rate_override_reason ? ": " + escHtml(it.rate_override_reason) : "") + '</span>' : "") + gmEstExtraDetail(it);
 }
 
 function gmEstWizLineHtml(it, i) {
@@ -18263,6 +18436,11 @@ function gmEstWizLineHtml(it, i) {
       '</select>' +
     '</div>' +
     gmEstCalcHtml(it, i) +
+    (gmEstWiz.brazil && !it.pricing_id && !gmIsSeller() ? '<div class="gm-cost-line">' +
+      [["material_cost_cents", "Material", "Materials"], ["labor_cost_cents", "Mão de obra", "Labor"]].map(function(cf) {
+        var v = it[cf[0]];
+        return '<input type="text" inputmode="decimal" class="gm-input gm-cost-amount" placeholder="' + gmT(cf[1], cf[2]) + '" aria-label="' + gmT("Custo: ", "Cost: ") + gmT(cf[1], cf[2]) + '" value="' + (v === null || v === undefined ? "" : escHtml((v / 100).toFixed(2))) + '" onchange="var n = gmParseMoney(this.value); gmEstWizLineSet(' + i + ', \'' + cf[0] + '\', n === null ? null : Math.round(n * 100));">';
+      }).join("") + '</div>' : "") +
     '<div class="gm-lead-sub" id="gmEwLineSum_' + i + '">' + gmEstWizLineSummary(it) + '</div>' +
     (gmEstLineRow(it) && gmEstLineRow(it).abc_item_number && gmAbcLiveLabelHtml(gmEstLineRow(it)) ? '<div class="gm-lead-sub">' + gmAbcLiveLabelHtml(gmEstLineRow(it)) + '</div>' : "") +
     gmBrLineChipHtml(it) +
@@ -18285,7 +18463,7 @@ function gmEstWizAddCustom(addon) {
   var w = gmEstWiz; var opt = w.options[w.activeOpt];
   var cats = []; opt.items.forEach(function(it) { if (it.category && cats.indexOf(it.category) === -1) { cats.push(it.category); } });
   opt.items.push({ pricing_id: null, item_name: "", category: cats[0] || "", description: "", line_type: "standard", qty: "1", unit: "", rate_cents: 0,
-    preset_rate_cents: null, rate_override_reason: "", is_addon: !!addon, material_cost_cents: 0, labor_cost_cents: 0, other_cost_cents: 0 });
+    preset_rate_cents: null, rate_override_reason: "", is_addon: !!addon, material_cost_cents: null, labor_cost_cents: null, other_cost_cents: 0 });
   gmEstWizRender();
 }
 
@@ -18299,6 +18477,7 @@ function gmEstWizLineSet(i, key, v) {
   // without re-rendering the list under the focused input.
   var sum = document.getElementById("gmEwLineSum_" + i);
   if (sum && (key === "qty" || key === "line_type" || key === "item_name")) { sum.innerHTML = gmEstWizLineSummary(opt.items[i]); }
+  if (key === "qty" || key === "line_type") { gmEstPreviewSoon(); }
   if (key === "line_type") { var tabs = document.getElementById("gmEstWizTabs"); if (tabs) { tabs.innerHTML = gmEstWizOptTabs(); } }
 }
 function gmEstWizLineRemove(i) { var opt = gmEstWiz.options[gmEstWiz.activeOpt]; opt.items.splice(i, 1); gmEstWizRender(); }
@@ -18336,7 +18515,8 @@ function gmEstWizTotals(opt) {
   var subtotal = 0, cats = {}, order = [], costs = { m: 0, l: 0, o: 0 };
   opt.items.forEach(function(it) {
     var qty = Number(String(it.qty).replace(",", ".")) || 0;
-    var amt = it.line_type === "included" ? 0 : Math.round(qty * (it.rate_cents || 0));
+    var amt = it.line_type === "included" ? 0 : Math.round(qty * (it.rate_cents || 0)) + gmEstExtraCents(it);
+    var xl = gmEstExtraOf(it); if (xl && !xl.missing) { costs.m += xl.cost_cents || 0; }
     subtotal += amt;
     var c = it.category || "";
     if (!cats.hasOwnProperty(c)) { cats[c] = 0; order.push(c); }
@@ -18457,7 +18637,11 @@ function gmEstWizStep7() {
   }
   return '<div class="gm-sheet-section">' +
     '<label class="gm-field-label" for="gmEwValid">' + gmT("Válido até", "Valid until") + '</label>' +
-    '<input type="date" id="gmEwValid" class="gm-input" value="' + escHtml(w.valid_until) + '" onchange="gmEstWizSet(\'valid_until\', this.value)">' +
+    '<input type="date" id="gmEwValid" class="gm-input" value="' + escHtml(w.valid_until) + '" onchange="gmEstWizSet(\'valid_until\', this.value); gmEstWiz.validPicked = true;">' +
+    (w.brazil ? [["start_date", "gmEwStart", "Data de início", "Start date"], ["end_date", "gmEwEnd", "Data de término", "End date"]].map(function(f) {
+      return '<label class="gm-field-label" for="' + f[1] + '">' + gmT(f[2], f[3]) + '</label>' +
+        '<input type="date" id="' + f[1] + '" class="gm-input" value="' + escHtml(w[f[0]]) + '" onchange="gmEstWizSet(\'' + f[0] + '\', this.value)">';
+    }).join("") : "") +
     ta("gmEwInc", "terms_included", "Incluído", "Included", w.terms_included) +
     ta("gmEwExc", "terms_excluded", "Não incluído", "Excluded", w.terms_excluded) +
     ta("gmEwNotes", "customer_notes", "Notas ao cliente", "Notes to customer", w.customer_notes, gmT("(impressas)", "(printed)")) +
@@ -18574,6 +18758,7 @@ function gmEstWizPayload() {
     lead_id: w.leadId, mode: w.mode, job_name: w.job_name.trim(), customer_name: w.customer_name.trim(), customer_phone: w.customer_phone.trim() || null,
     customer_edited: w.customer_edited || {},
     customer_email: w.customer_email.trim() || null, customer_address: w.customer_address.trim() || null, valid_until: w.valid_until || null,
+    valid_until_picked: !!w.validPicked, start_date: w.brazil ? (w.start_date || null) : undefined, end_date: w.brazil ? (w.end_date || null) : undefined,
     discount_type: null, discount_value: null,
     schedule: w.schedule.map(function(s) { return { label: s.label.trim(), pct: Number(String(s.pct).replace(",", ".")) || 0 }; }),
     terms_included: w.terms_included.trim() || null, terms_excluded: w.terms_excluded.trim() || null,

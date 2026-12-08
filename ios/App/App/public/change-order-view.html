@@ -393,7 +393,7 @@
         var credit = it.kind === "remove" || isCredit(it.amount_cents);
         h += '<tr><td>' + (credit ? '<span class="credit">Removed: </span>' : 'Added: ') + escHtml(it.item_name) + '</td>' +
           '<td class="n">' + escHtml(String(it.qty)) + (it.unit ? " " + escHtml(it.unit) : "") + '</td>' +
-          '<td class="n">' + money(it.rate_cents) + '</td>' +
+          '<td class="n">' + (it.rate_cents === undefined ? "" : money(it.rate_cents)) + '</td>' +
           '<td class="n' + (credit ? ' credit' : '') + '">' + signedMoney(it.amount_cents) + (credit ? ' (credit)' : '') + '</td></tr>';
       });
       h += '</tbody></table>';

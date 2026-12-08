@@ -14,7 +14,7 @@ const FNS = ["gmLicenseNotRequiredColumnReady", "gmReviewLinkParse", "gmReviewLi
   "gmStr", "gmNum", "gmRunUpdate", "sessionSellerName", "gmDocHexColor", "gmDocParseLicenses", "gmDocParseJsonObject", "gmDocParsePaymentMethods",
   "gmDocParseLateFeePct", "gmDocParseSchedulePresets", "gmDocScheduleStepsError", "gmDocSettingsRow", "gmDocSettingsOwnerOnly",
   "handlePutGmDocSettings", "handleGetGmDocSettings", "handlePostGmEstimate", "gmLicenseNotRequiredRead", "gmLicenseSatisfied",
-  "gmTermsColumnsReady", "gmTermsDefaultsRead", "gmTermsText", "gmEstApplyDefaultTerms", "gmOwnedRow"];
+  "gmTermsColumnsReady", "gmTermsDefaultsRead", "gmTermsText", "gmEstApplyDefaultTerms", "gmOwnedRow", "gmExtraReady", "gmEstWriteExtraFields"];
 const VARS = ["GM_LICENSE_NEEDED_PT", "GM_LICENSE_NEEDED_EN", "GM_REVIEW_LINK_HOSTS", "GM_REVIEW_LINK_BAD_PT", "GM_REVIEW_LINK_BAD_EN", "GM_DOC_SETTINGS_FIELDS",
   "GM_DOC_PAYMENT_METHODS", "GM_DOC_LATE_FEE_MAX_PCT", "GM_DOC_LATE_FEE_CAP_MESSAGE", "GM_DOC_DEFAULT_SCHEDULE_PRESETS", "GM_TERMS_DEFAULT_KEYS"];
 

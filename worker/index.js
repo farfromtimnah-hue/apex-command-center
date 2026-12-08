@@ -829,7 +829,7 @@ var SELLER_COST_KEYS = ["custo_total", "lucro", "margem_pct", "alvo_ok", "materi
     "material_cost_cents", "labor_cost_cents", "other_cost_cents", "material_cents", "labor_cents", "other_cents",
     "margin", "margin_cents", "margin_pct", "below_min_margin", "min_margin_pct",
     "target_margin", "target_margin_set_by", "target_margin_set_at"];
-var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents"];
+var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents", "extra_missing", "extra_priced"];
 
 async function sellerCostsSetting(env, clientId, onFailedRead) {
     try {
@@ -19202,6 +19202,7 @@ function clientRequestAllowed(path, method, clientId) {
                 if (gmRest === "doc-hero") { return true; }
                 // Estimates (phase 2): create, send, mark accepted, void,
                 // revise; dismiss a commission review on their own lead.
+                if (gmRest === "estimates/preview") { return true; }
                 if (gmRest === "estimates") { return true; }
                 if (/^estimates\/[A-Za-z0-9-]+\/(send|send-link|mark-accepted|void|revise|sign-request|sign-approve)$/.test(gmRest)) { return true; }
                 // Customer link control: switch a document's public link off
@@ -19457,6 +19458,8 @@ function sellerRequestAllowed(path, method, clientId) {
         if (/^gm\/leads\/[A-Za-z0-9-]+\/files$/.test(rest)) { return true; }
         // Estimates on their own leads: create, send, mark accepted, revise.
         // Void stays owner-only (absent here AND refused in the handler).
+        // Line totals for a draft being typed (reads only).
+        if (rest === "gm/estimates/preview") { return true; }
         if (rest === "gm/estimates") { return true; }
         if (/^gm\/estimates\/[A-Za-z0-9-]+\/(send|send-link|mark-accepted|revise|sign-request|sign-approve)$/.test(rest)) { return true; }
         // Part I: a seller sends a contact card for a lead they may see (the
@@ -33460,7 +33463,10 @@ async function handleGetGmPricing(id, request, env) {
             items.push(out);
         });
 
+        var extraReady = await gmExtraReady(env);
         return jsonOk({
+            extra_ready: extraReady,
+            is_brazil: extraReady ? await gmIsBrazil(env, id) : false,
             items: items,
             total_count: items.length,
             with_costs_count: sellerTrim ? null : withCosts,
@@ -33470,6 +33476,12 @@ async function handleGetGmPricing(id, request, env) {
     } catch (e) {
         return jsonErr("Error fetching pricing: " + e.message, 500);
     }
+}
+
+// Only the item sheet's own Save sends extra_on: true. Nothing else switches an item on.
+async function gmPricingTurnExtraOn(env, clientId, rowId, body) {
+    if (!body || body.extra_on !== true || !(await gmExtraReady(env))) { return; }
+    await env.DB.prepare("UPDATE gm_pricing SET extra_priced = 1 WHERE id = ? AND client_id = ?").bind(rowId, clientId).run();
 }
 
 async function handlePostGmPricing(id, request, env) {
@@ -33515,6 +33527,7 @@ async function handlePostGmPricing(id, request, env) {
                 await env.DB.prepare("UPDATE gm_pricing SET order_extra_percent = ?, order_extra_source = 'standard' WHERE id = ? AND client_id = ? AND order_extra_percent IS NULL").bind(std, rowId, id).run();
             }
         }
+        await gmPricingTurnExtraOn(env, id, rowId, body);
         var row = await gmOwnedRow(env, "gm_pricing", rowId, id);
         if (row && row.kind !== "addon" && row.item) { await gmServiceFromPricingStmt(env, id, row.item).run(); }
         var comp = gmPricingComputed(row);
@@ -33563,6 +33576,7 @@ async function handlePutGmPricing(id, rowId, request, env) {
             }
             throw updErr;
         }
+        await gmPricingTurnExtraOn(env, id, rowId, body);
         var row = await gmOwnedRow(env, "gm_pricing", rowId, id);
         var comp = gmPricingComputed(row);
         Object.keys(comp).forEach(function(k) { row[k] = comp[k]; });
@@ -34032,6 +34046,7 @@ async function gmDocSettingsRow(env, clientId) {
         license_not_required:  Number(r.license_not_required) === 1,
         min_margin_pct:        oneMargin,
         estimate_valid_days:   (r.estimate_valid_days === null || r.estimate_valid_days === undefined) ? 30 : r.estimate_valid_days,
+        valid_days_owner_set:  Number(r.valid_days_owner_set) === 1,
         default_terms_days:    (r.default_terms_days === null || r.default_terms_days === undefined) ? 0 : r.default_terms_days,
         payment_methods:       gmDocParseJsonObject(r.payment_methods_json, {}),
         late_fee_annual_pct:   (r.late_fee_annual_pct === null || r.late_fee_annual_pct === undefined) ? null : r.late_fee_annual_pct,
@@ -34219,7 +34234,13 @@ async function handlePutGmDocSettings(id, request, env) {
         if (has("estimate_valid_days")) {
             var vd = gmNum(body.estimate_valid_days);
             if (vd === null || vd < 1 || vd > 365) { fieldErrors.estimate_valid_days = { pt: "A validade do or\u00e7amento precisa ficar entre 1 e 365 dias.", en: "estimate_valid_days must be between 1 and 365." }; }
-            else { f.estimate_valid_days = Math.round(vd); }
+            else {
+                f.estimate_valid_days = Math.round(vd);
+                // The full save sends this number every time; only an edit by the owner marks it as theirs.
+                if (body.estimate_valid_days_edited === true && await gmExtraReady(env)) {
+                    try { await env.DB.prepare("SELECT valid_days_owner_set FROM gm_doc_settings LIMIT 1").first(); f.valid_days_owner_set = 1; } catch (eVd) { console.log("valid days marker column missing"); }
+                }
+            }
         }
         if (has("default_terms_days")) {
             var td = gmNum(body.default_terms_days);
@@ -34821,7 +34842,109 @@ function gmEstLineAmountCents(line) {
     if (line.line_type === "included") { return 0; }
     var qty = gmNum(line.qty); if (qty === null || qty < 0) { qty = 0; }
     var rate = gmCents(line.rate_cents) || 0;
-    return Math.round(qty * rate);
+    return Math.round(qty * rate) + (gmCents(line.extra_amount_cents) || 0);
+}
+
+// ── Extra material and the Brazil estimate (2026-12-05) ───────────────────
+// Everything here waits for migrations/extra_material.sql: without the columns
+// nothing is added and nothing new is written.
+var CONTRACT_EXTRA_SMALL_PRINT_EN = "Prices may include extra material for cuts, fitting, breakage and waste, so the material ordered may be more than the measured area.";
+var CONTRACT_TILE_CHOICES = {
+    owner_keeps_1_box: "Contractor will leave 1 box of unused tile with Owner for future repairs.",
+    contractor_keeps: "Contractor will keep any unused tile."
+};
+
+async function gmExtraReady(env) {
+    try {
+        await env.DB.prepare("SELECT extra_rule, start_date, end_date FROM gm_estimates LIMIT 1").first();
+        await env.DB.prepare("SELECT extra_percent, extra_amount_cents, extra_cost_cents, material_cost_known, labor_cost_known FROM gm_estimate_items LIMIT 1").first();
+        await env.DB.prepare("SELECT extra_priced FROM gm_pricing LIMIT 1").first();
+        return true;
+    } catch (e) { return false; }
+}
+
+async function gmIsBrazil(env, clientId) {
+    var row = await env.DB.prepare("SELECT location_state FROM clients WHERE id = ?").bind(clientId).first();
+    return !!(row && String(row.location_state || "").indexOf("BR-") === 0);
+}
+
+async function gmPricingById(env, clientId) {
+    var rows = await env.DB.prepare("SELECT * FROM gm_pricing WHERE client_id = ?").bind(clientId).all();
+    var out = {};
+    (rows.results || []).forEach(function(r) { out[r.id] = r; });
+    return out;
+}
+
+// Sets the three extra figures on a line from the item as it is now.
+function gmEstApplyExtra(line, item) {
+    var x = GM_MEASURE.extraForLine(item, gmNum(line.qty) || 0, gmCents(line.rate_cents) || 0, line.line_type);
+    var on = x && !x.missing && x.amount_cents > 0;
+    line.extra_percent = on ? x.percent : null;
+    line.extra_amount_cents = on ? x.amount_cents : null;
+    line.extra_cost_cents = on ? x.cost_cents : null;
+    line.extra_missing = !!(x && x.missing);
+    line.amount_cents = gmEstLineAmountCents(line);
+}
+
+// A draft shows today's percent when read; it is stored only on save, send and accept.
+async function gmEstFreezeExtra(env, est) {
+    if (Number(est.extra_rule) !== 1 || est.status !== "draft") { return; }
+    var stmts = [];
+    est.options.forEach(function(o) {
+        o.items.forEach(function(it) {
+            stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET extra_percent = ?, extra_amount_cents = ?, extra_cost_cents = ?, amount_cents = ? WHERE id = ? AND estimate_id = ?")
+                .bind(it.extra_percent, it.extra_amount_cents, it.extra_cost_cents, gmEstLineAmountCents(it), it.id, est.id));
+        });
+        var t = gmEstOptTotals(est, o);
+        stmts.push(env.DB.prepare("UPDATE gm_estimate_options SET subtotal_cents = ?, discount_cents = ?, total_cents = ? WHERE id = ? AND estimate_id = ?")
+            .bind(t.subtotal_cents, t.discount_cents, t.total_cents, o.id, est.id));
+    });
+    for (var k = 0; k < stmts.length; k += 40) { await env.DB.batch(stmts.slice(k, k + 40)); }
+}
+
+// Brazil (Consumer Defense Code art. 40): materials and equipment (with "other"
+// and the whole extra) apart from labor. A discount is split in proportion and
+// labor absorbs the rounding, so the two always add up to the total.
+function gmEstBrazilSplit(items, totals) {
+    var mat = 0;
+    items.forEach(function(it) {
+        if (it.line_type === "included") { return; }
+        var qty = gmNum(it.qty) || 0;
+        var base = Math.round(qty * (gmCents(it.rate_cents) || 0));
+        var m = gmCents(it.material_cost_cents) || 0, l = gmCents(it.labor_cost_cents) || 0, o = gmCents(it.other_cost_cents) || 0;
+        mat += (m + l + o > 0 ? Math.round(base * (m + o) / (m + l + o)) : 0) + (gmCents(it.extra_amount_cents) || 0);
+    });
+    if (totals.discount_cents && totals.subtotal_cents > 0) { mat = Math.round(mat * totals.total_cents / totals.subtotal_cents); }
+    return { materials_cents: mat, labor_cents: totals.total_cents - mat };
+}
+
+// What stops a Brazil estimate from being sent. seller = may not type costs.
+function gmEstBrazilBlockers(est, seller) {
+    if (Number(est.extra_rule) !== 1 || !est.is_brazil) { return []; }
+    var out = [], names = [];
+    est.options.forEach(function(o) {
+        o.items.forEach(function(it) {
+            if (it.line_type === "included") { return; }
+            var noSplit = gmEstLineAmountCents(it) > 0 && !((gmCents(it.material_cost_cents) || 0) + (gmCents(it.labor_cost_cents) || 0) + (gmCents(it.other_cost_cents) || 0));
+            if ((Number(it.material_cost_known) !== 1 || Number(it.labor_cost_known) !== 1 || noSplit) && names.indexOf(it.item_name) === -1) { names.push(it.item_name); }
+        });
+    });
+    if (names.length) {
+        var list = names.join(", ");
+        out.push(seller
+            ? { pt: "Pe\u00e7a ao dono para informar os custos destes itens: " + list + ".", en: "Ask the owner to add the costs for these lines: " + list + "." }
+            : { pt: "Informe o custo de material e de m\u00e3o de obra (0 se n\u00e3o houver) destes itens: " + list + ".", en: "Enter the material cost and labor cost (0 if there is none) for these lines: " + list + "." });
+    }
+    if (!est.start_date || !est.end_date) { out.push({ pt: "Informe a data de in\u00edcio e a data de t\u00e9rmino.", en: "Enter the start date and the end date." }); }
+    else if (est.end_date < est.start_date) { out.push({ pt: "A data de t\u00e9rmino n\u00e3o pode ser antes da data de in\u00edcio.", en: "The end date cannot be before the start date." }); }
+    if (!(est.schedule || []).length) { out.push({ pt: "Informe as condi\u00e7\u00f5es de pagamento.", en: "Add the payment terms." }); }
+    return out;
+}
+
+function contractHasExtra(est, optionId) {
+    return (est.options || []).some(function(o) {
+        return (!optionId || o.id === optionId) && o.items.some(function(it) { return Number(it.extra_amount_cents) > 0; });
+    });
 }
 
 // Per-option discount (C1) with the estimate-level columns as the fallback
@@ -34901,6 +35024,7 @@ function gmEstOptionCosts(items) {
         m += Math.round((gmCents(it.material_cost_cents) || 0) * qty);
         l += Math.round((gmCents(it.labor_cost_cents) || 0) * qty);
         o += Math.round((gmCents(it.other_cost_cents) || 0) * qty);
+        m += gmCents(it.extra_cost_cents) || 0;
     });
     return { material_cents: m, labor_cents: l, other_cents: o, total_cents: m + l + o };
 }
@@ -34929,7 +35053,7 @@ function gmEstParseSchedule(v) {
 // the caller's numbers are never trusted. pricing_id, when present, refreshes
 // the per-unit costs from the client's own price list so the internal panel
 // cannot be fed invented costs.
-async function gmEstParseOptions(env, clientId, body, trustBodyCosts) {
+async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule) {
     var mode = body.mode === "tiered" ? "tiered" : "single";
     var opts = Array.isArray(body.options) ? body.options : [];
     if (mode === "single" && opts.length !== 1) { return { error: "a single estimate has exactly one option" }; }
@@ -34996,7 +35120,13 @@ async function gmEstParseOptions(env, clientId, body, trustBodyCosts) {
                 is_addon:       (pr ? gmPricingKind(pr.kind) === "addon" : !!r.is_addon) ? 1 : 0,
                 sort_order:     items.length
             };
-            line.amount_cents = gmEstLineAmountCents(line);
+            // Is each cost a known value (0 counts) or was it never entered?
+            var known = pr ? GM_MEASURE.itemCosts(pr) : null;
+            function typed(v) { return trustBodyCosts && gmCents(v) !== null ? 1 : 0; }
+            line.material_cost_known = known ? (known.material !== null ? 1 : 0) : typed(r.material_cost_cents);
+            line.labor_cost_known = known ? (known.labor !== null ? 1 : 0) : typed(r.labor_cost_cents);
+            // Anything about the extra that the browser sent is ignored.
+            if (extraRule) { gmEstApplyExtra(line, pr); } else { line.amount_cents = gmEstLineAmountCents(line); }
             items.push(line);
         }
         var disc = gmEstParseDiscount(o.discount_type, o.discount_value);
@@ -35029,6 +35159,13 @@ async function gmEstAttach(env, est) {
     });
     est.schedule = gmDocParseJsonObject(est.schedule_json, []) || [];
     est.derived_status = gmEstDerivedStatus(est);
+    if (Number(est.extra_rule) === 1) {
+        est.is_brazil = await gmIsBrazil(env, est.client_id);
+        if (est.status === "draft") {
+            var pricing = await gmPricingById(env, est.client_id);
+            est.options.forEach(function(o) { o.items.forEach(function(it) { gmEstApplyExtra(it, it.pricing_id ? pricing[it.pricing_id] : null); }); });
+        }
+    }
     return est;
 }
 
@@ -35063,11 +35200,14 @@ function gmEstimatePublicPayload(est, settings, client, origin) {
         o.items.forEach(function(it) {
             var c = it.category || "";
             if (!cats[c]) { cats[c] = { category: c, lines: [], subtotal_cents: 0 }; catOrder.push(c); }
-            cats[c].lines.push({
+            var pubLine = {
                 item_name: it.item_name, description: it.description || null, line_type: it.line_type,
                 qty: it.qty, unit: it.unit || null, rate_cents: it.rate_cents, amount_cents: gmEstLineAmountCents(it),
                 is_addon: !!it.is_addon
-            });
+            };
+            // A line with extra shows the measured size and the total only: no unit price.
+            if ((gmCents(it.extra_amount_cents) || 0) > 0) { delete pubLine.rate_cents; }
+            cats[c].lines.push(pubLine);
             cats[c].subtotal_cents += gmEstLineAmountCents(it);
         });
         return {
@@ -35075,9 +35215,13 @@ function gmEstimatePublicPayload(est, settings, client, origin) {
             sections: catOrder.map(function(c) { return cats[c]; }),
             subtotal_cents: totals.subtotal_cents, discount_cents: totals.discount_cents, total_cents: totals.total_cents,
             discount_type: disc.type, discount_value: disc.value,
-            schedule: gmEstScheduleAmounts(est.schedule, totals.total_cents)
+            schedule: gmEstScheduleAmounts(est.schedule, totals.total_cents),
+            brazil_split: Number(est.extra_rule) === 1 && est.is_brazil ? gmEstBrazilSplit(o.items, totals) : undefined
         };
     });
+    // The small print goes in the estimate's Terms only when it goes out with no contract.
+    var presign = est.company_presign_json ? gmDocParseJsonObject(est.company_presign_json, null) : null;
+    var withContract = !!(presign && !presign.no_contract);
     var derived = gmEstDerivedStatus(est);
     var out = {
         number: est.number, revision: est.revision, display_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""),
@@ -35088,6 +35232,9 @@ function gmEstimatePublicPayload(est, settings, client, origin) {
         discount_type: est.discount_type, discount_value: est.discount_value,
         options: options,
         terms_included: est.terms_included, terms_excluded: est.terms_excluded, customer_notes: est.customer_notes,
+        extra_small_print: !withContract && contractHasExtra(est) ? CONTRACT_EXTRA_SMALL_PRINT_EN : undefined,
+        start_date: Number(est.extra_rule) === 1 && est.is_brazil ? est.start_date || null : undefined,
+        end_date: Number(est.extra_rule) === 1 && est.is_brazil ? est.end_date || null : undefined,
         accepted_option_id: est.accepted_option_id, accepted_at: est.accepted_at, accepted_signer_name: est.accepted_signer_name,
         accepted_signature_kind: est.accepted_signature_kind, accepted_by_kind: est.accepted_by_kind,
         change_request_text: est.change_request_text, decline_reason: est.decline_reason,
@@ -35163,6 +35310,8 @@ async function gmEstimateInternalPayload(env, est, settings, client, lead, origi
     pub.link_disabled_at = est.link_disabled_at || null;
     pub.link_expired = !est.link_disabled_at && gmEstLinkDead(est);
     pub.pdf_link = APEX_API_BASE + "/api/public/pdf/estimate/" + est.public_token;
+    pub.extra_rule = Number(est.extra_rule) === 1;
+    pub.start_date = est.start_date || null; pub.end_date = est.end_date || null;
     pub.options.forEach(function(o, i) {
         var src = est.options[i];
         var costs = gmEstOptionCosts(src.items);
@@ -35202,6 +35351,12 @@ async function gmEstimateInternalPayload(env, est, settings, client, lead, origi
             ln.material_cost_cents = it.material_cost_cents;
             ln.labor_cost_cents = it.labor_cost_cents;
             ln.other_cost_cents = it.other_cost_cents;
+            ln.rate_cents = it.rate_cents;
+            ln.material_cost_known = it.material_cost_known === undefined ? null : it.material_cost_known;
+            ln.labor_cost_known = it.labor_cost_known === undefined ? null : it.labor_cost_known;
+            ln.extra_percent = it.extra_percent || null;
+            ln.extra_amount_cents = it.extra_amount_cents || null;
+            ln.extra_missing = !!it.extra_missing;
             // Length by width inputs: for the editor only (this is the internal payload, never a customer page or PDF).
             ln.calc_kind = it.calc_kind || null;
             ln.calc_unit = it.calc_unit || null;
@@ -35575,6 +35730,8 @@ async function handleGetGmEstimate(id, estId, request, env) {
         var payload = await gmEstimateInternalPayload(env, est, settings, client, lead, new URL(request.url).origin);
         // The send sheet opens the lead's CURRENT phone (A4) and names the
         // sender the way the server would (C14).
+        if (!gmExtraViewer(user)) { sellerStripKeys(payload, ["extra_percent", "extra_amount_cents", "extra_missing"]); }
+        payload.send_blockers = gmEstBrazilBlockers(est, !!sessionSellerName(user));
         payload.send_phone = gmDocSendPhone(lead, est.customer_phone);
         payload.send_email = gmDocSendEmail(lead, est.customer_email);
         payload.send_business_name = settings.legal_name || (client && client.name) || "";
@@ -35585,8 +35742,50 @@ async function handleGetGmEstimate(id, estId, request, env) {
     }
 }
 
-// Shared field parsing for create / update.
-async function gmEstParseBody(env, id, body, settings) {
+// The extra figures are for the owner and partner (and Apex's own session).
+function gmExtraViewer(user) {
+    if (!user) { return false; }
+    if (user.role !== "client") { return true; }
+    var role = user.login_role || "client";
+    return role === "client" || role === "partner";
+}
+
+// POST gm/estimates/preview: line totals and the estimate total for a draft, so
+// someone who sees no costs still sees the right total while typing.
+async function handlePostGmEstimatePreview(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        var body = null;
+        try { body = await request.json(); } catch (e2) { body = null; }
+        if (!body || !Array.isArray(body.options) || body.options.length > 3) { return jsonErr2("N\u00e3o foi poss\u00edvel processar sua solicita\u00e7\u00e3o.", "Unable to process your request.", 400); }
+        var rule = await gmExtraReady(env);
+        if (rule && body.estimate_id) {
+            var src = await env.DB.prepare("SELECT extra_rule FROM gm_estimates WHERE id = ? AND client_id = ?").bind(gmStr(body.estimate_id, 80), id).first();
+            rule = !!(src && Number(src.extra_rule) === 1);
+        }
+        var pricing = await gmPricingById(env, id);
+        var options = body.options.map(function(o) {
+            var lines = (Array.isArray(o && o.items) ? o.items.slice(0, 200) : []).map(function(r) {
+                r = r || {};
+                var line = { qty: gmNum(r.qty) || 0, rate_cents: gmCents(r.rate_cents) || 0, line_type: GM_EST_LINE_TYPES.indexOf(r.line_type) === -1 ? "standard" : r.line_type };
+                if (rule) { gmEstApplyExtra(line, r.pricing_id ? pricing[r.pricing_id] : null); }
+                return line;
+            });
+            var disc = gmEstParseDiscount(o && o.discount_type, o && o.discount_value);
+            var totals = gmEstOptionTotals(lines, disc.type || null, disc.value);
+            return { line_totals: lines.map(gmEstLineAmountCents), subtotal_cents: totals.subtotal_cents, discount_cents: totals.discount_cents, total_cents: totals.total_cents };
+        });
+        return jsonOk({ options: options });
+    } catch (e) {
+        console.log("estimate preview failed: " + (e && e.message));
+        return jsonErr2("N\u00e3o foi poss\u00edvel calcular. Tente novamente.", "Could not calculate. Try again.", 500);
+    }
+}
+
+// Shared field parsing for create / update. extra = { ready, rule }.
+async function gmEstParseBody(env, id, body, settings, extra) {
     var f = {};
     var jobName = gmStr(body.job_name, 200);
     if (!jobName) { return { error: "Job name is required" }; }
@@ -35598,6 +35797,19 @@ async function gmEstParseBody(env, id, body, settings) {
     var vu = gmStr(body.valid_until, 10);
     if (vu && !/^\d{4}-\d{2}-\d{2}$/.test(vu)) { return { error: "valid_until must be YYYY-MM-DD" }; }
     f.valid_until = vu || gmDateAddDays(gmEasternToday(), settings.estimate_valid_days || 30);
+    if (extra && extra.rule) {
+        // Brazil: 10 days until the owner saves a validity of their own or picks a date.
+        if (!settings.valid_days_owner_set && body.valid_until_picked !== true && await gmIsBrazil(env, id)) {
+            f.valid_until = gmDateAddDays(gmEasternToday(), 10);
+        }
+        var dates = ["start_date", "end_date"];
+        for (var di = 0; di < dates.length; di++) {
+            var dv2 = gmStr(body[dates[di]], 10);
+            if (dv2 && !/^\d{4}-\d{2}-\d{2}$/.test(dv2)) { return { error: dates[di] + " must be YYYY-MM-DD" }; }
+            // An older app that does not send the field never erases it.
+            if (body[dates[di]] !== undefined) { f[dates[di]] = dv2 || null; }
+        }
+    }
     if (body.discount_type === "amount" || body.discount_type === "pct") {
         var dv = gmNum(body.discount_value);
         if (dv === null || dv < 0) { return { error: "discount_value must be a number of 0 or more" }; }
@@ -35612,7 +35824,7 @@ async function gmEstParseBody(env, id, body, settings) {
     f.terms_excluded = gmStr(body.terms_excluded, 4000);
     f.customer_notes = gmStr(body.customer_notes, 12000);
     f.internal_notes = gmStr(body.internal_notes, 4000);
-    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs));
+    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs), !!(extra && extra.rule));
     if (parsed.error) { return { error: parsed.error }; }
     f.mode = parsed.mode;
     return { fields: f, options: parsed.options };
@@ -35620,6 +35832,7 @@ async function gmEstParseBody(env, id, body, settings) {
 
 async function gmEstWriteOptions(env, est, options) {
     var stmts = [];
+    var extraReady = await gmExtraReady(env);
     options.forEach(function(o, i) {
         var oid = crypto.randomUUID();
         var totals = gmEstOptTotals(est, o);
@@ -35639,6 +35852,11 @@ async function gmEstWriteOptions(env, est, options) {
                 stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET calc_kind = ?, calc_length = ?, calc_width = ?, calc_depth = ?, calc_unit = ? WHERE id = ?")
                     .bind(it.calc_kind, it.calc_length, it.calc_width, it.calc_depth, it.calc_unit, lineId));
             }
+            if (extraReady) {
+                stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET extra_percent = ?, extra_amount_cents = ?, extra_cost_cents = ?, material_cost_known = ?, labor_cost_known = ? WHERE id = ?")
+                    .bind(it.extra_percent || null, it.extra_amount_cents || null, it.extra_cost_cents || null,
+                          it.material_cost_known === undefined ? null : it.material_cost_known, it.labor_cost_known === undefined ? null : it.labor_cost_known, lineId));
+            }
             // The ABC account and branch this line is ordered from (only for a business with several pairs; before the migration never set).
             if (it.abc_branch) {
                 stmts.push(env.DB.prepare("UPDATE gm_estimate_items SET abc_ship_to = ?, abc_branch = ? WHERE id = ?").bind(it.abc_ship_to, it.abc_branch, lineId));
@@ -35650,6 +35868,11 @@ async function gmEstWriteOptions(env, est, options) {
 
 // Overrides are logged on the lead so an owner can always see who changed a
 // price-list rate and why (2b).
+async function gmEstWriteExtraFields(env, estId, rule, startDate, endDate) {
+    if (!rule) { return; }
+    await env.DB.prepare("UPDATE gm_estimates SET extra_rule = 1, start_date = ?, end_date = ? WHERE id = ?").bind(startDate || null, endDate || null, estId).run();
+}
+
 function gmEstOverrideEvents(est, options) {
     var events = [];
     options.forEach(function(o) {
@@ -35682,7 +35905,8 @@ async function handlePostGmEstimate(id, request, env) {
             return jsonErr("Complete the document settings (license number) before creating an estimate", 400);
         }
         settings._trust_body_costs = !sessionSellerName(user);
-        var parsed = await gmEstParseBody(env, id, body, settings);
+        var rule = await gmExtraReady(env);
+        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule });
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
         await gmEstApplyDefaultTerms(env, id, body, f);
@@ -35697,6 +35921,7 @@ async function handlePostGmEstimate(id, request, env) {
         ).bind(estId, id, leadId, num.number, f.mode, f.job_name, f.customer_name, f.customer_email, f.customer_phone, f.customer_address,
                f.valid_until, f.discount_type, f.discount_value, f.schedule_json, f.terms_included, f.terms_excluded, f.customer_notes, f.internal_notes, token, actor).run();
         var est = { id: estId, number: num.number, revision: 1, discount_type: f.discount_type, discount_value: f.discount_value };
+        await gmEstWriteExtraFields(env, estId, rule, f.start_date, f.end_date);
         await gmEstWriteOptions(env, est, parsed.options);
         await gmLogLeadEvents(env, id, leadId, actor, [{ action: "estimate_created", field: "estimate", old_value: null, new_value: num.number }].concat(gmEstOverrideEvents(est, parsed.options)));
         await gmCustomerToLead(env, id, leadId, gmEstEditedCustomer(body, f), actor, "edited on " + num.number);
@@ -35728,9 +35953,12 @@ async function handlePutGmEstimate(id, estId, request, env) {
         try { body = await request.json(); } catch (e2) { body = {}; }
         var settings = await gmDocSettingsRow(env, id);
         settings._trust_body_costs = !sessionSellerName(user);
-        var parsed = await gmEstParseBody(env, id, body, settings);
+        var rule = Number(est.extra_rule) === 1;
+        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule });
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
+        if (f.start_date === undefined) { f.start_date = est.start_date; }
+        if (f.end_date === undefined) { f.end_date = est.end_date; }
         var actor = actorName(user);
         var cols = ["mode", "job_name", "customer_name", "customer_email", "customer_phone", "customer_address", "valid_until", "discount_type", "discount_value", "schedule_json", "terms_included", "terms_excluded", "customer_notes", "internal_notes"];
         if (est.status === "draft") {
@@ -35747,6 +35975,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
             await env.DB.prepare("UPDATE gm_estimate_items SET option_id = 'replaced:' || option_id WHERE estimate_id = ? AND option_id NOT LIKE 'replaced:%'").bind(estId).run();
             await env.DB.prepare("UPDATE gm_estimate_options SET sort_order = sort_order + 1000, tier = 'replaced:' || tier WHERE estimate_id = ? AND tier NOT LIKE 'replaced:%'").bind(estId).run();
             var draftEst = { id: estId, number: est.number, revision: est.revision, discount_type: f.discount_type, discount_value: f.discount_value };
+            await gmEstWriteExtraFields(env, estId, rule, f.start_date, f.end_date);
             await gmEstWriteOptions(env, draftEst, parsed.options);
             await gmLogLeadEvents(env, id, est.lead_id, actor, gmEstOverrideEvents(draftEst, parsed.options));
             await gmCustomerToLead(env, id, est.lead_id, gmEstEditedCustomer(body, f), actor, "edited on " + est.number + (est.revision > 1 ? "-R" + est.revision : ""));
@@ -35765,6 +35994,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
         ).bind(newId, id, est.lead_id, est.job_id, est.number, rev, f.mode, f.job_name, f.customer_name, f.customer_email, f.customer_phone, f.customer_address,
                f.valid_until, f.discount_type, f.discount_value, f.schedule_json, f.terms_included, f.terms_excluded, f.customer_notes, f.internal_notes, token, actor).run();
         var newEst = { id: newId, number: est.number, revision: rev, discount_type: f.discount_type, discount_value: f.discount_value };
+        await gmEstWriteExtraFields(env, newId, rule, f.start_date, f.end_date);
         await gmEstWriteOptions(env, newEst, parsed.options);
         // The old revision stays live (the customer's link keeps working)
         // until the new one is SENT; handlePostGmEstimateSend supersedes
@@ -35806,6 +36036,7 @@ async function handlePostGmEstimateRevise(id, estId, request, env) {
         ).bind(newId, id, est.lead_id, est.job_id, est.number, rev, est.mode, est.job_name, est.customer_name, est.customer_email, est.customer_phone, est.customer_address,
                est.valid_until, est.discount_type, est.discount_value, est.schedule_json, est.terms_included, est.terms_excluded, est.customer_notes, est.internal_notes, token, actor).run();
         var newEst = { id: newId, number: est.number, revision: rev, discount_type: est.discount_type, discount_value: est.discount_value };
+        await gmEstWriteExtraFields(env, newId, Number(est.extra_rule) === 1, est.start_date, est.end_date);
         await gmEstWriteOptions(env, newEst, est.options.map(function(o) {
             return { tier: o.tier, label: o.label, discount_type: o.discount_type || null, discount_value: o.discount_type ? o.discount_value : null,
                      items: o.items.map(function(it) { var c = {}; Object.keys(it).forEach(function(k) { c[k] = it[k]; }); return c; }) };
@@ -35832,6 +36063,8 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
         if (["draft", "sent", "viewed", "changes_requested"].indexOf(est.status) === -1) {
             return jsonErr("A " + est.status + " estimate cannot be sent", 409);
         }
+        var brBlock = gmEstBrazilBlockers(est, !!sessionSellerName(user));
+        if (brBlock.length) { return jsonErr2(brBlock.map(function(b) { return b.pt; }).join(" "), brBlock.map(function(b) { return b.en; }).join(" "), 400); }
         var actor = actorName(user);
         // Send with contract (one link): optional, off by default. Everything
         // is checked before anything is written, so a refusal leaves the
@@ -35865,6 +36098,7 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
                     prefill: flow.hints ? flow.hints.prefill : null, history: flow.hints ? flow.hints.history : {} });
             }
         }
+        await gmEstFreezeExtra(env, est);
         var res = await env.DB.prepare(
             "UPDATE gm_estimates SET status = 'sent', sent_at = COALESCE(sent_at, datetime('now')), updated_at = datetime('now') " +
             "WHERE id = ? AND client_id = ? AND status IN ('draft','sent','viewed','changes_requested')"
@@ -36211,6 +36445,7 @@ async function handlePostGmEstimateMarkAccepted(id, estId, request, env) {
         } else { optionId = est.options[0] ? est.options[0].id : null; }
         var signer = gmStr(body.signer_name, 120) || est.customer_name || null;
         var actor = actorName(user);
+        await gmEstFreezeExtra(env, est);
         var snap = await gmEstStoreSnapshot(env, id, est, request);
         var res = await env.DB.prepare(
             "UPDATE gm_estimates SET status = 'accepted', accepted_option_id = ?, accepted_signer_name = ?, accepted_by_kind = 'contractor', accepted_by_actor = ?, " +
@@ -45345,7 +45580,7 @@ function contractBuildVars(ctx, c, today, mode) {
     v.deposit_amount = sums.schedule.length ? contractMoney(sums.schedule[0].amount_cents) : contractMoney(0);
     v.balance_amount = sums.schedule.length > 1 ? contractMoney(sums.total_cents - sums.schedule[0].amount_cents) : contractMoney(0);
     v.payment_schedule_note = ""; v.allowance_list = sums.allowances.join("; ") || "none"; v.unit_price_list = "";
-    v.owner_supplied_items = "none"; v.plan_documents_list = ""; v.overage_percent = ""; v.leveling_included = ""; v.surface_prep_included = "";
+    v.owner_supplied_items = "none"; v.plan_documents_list = ""; v.overage_percent = ""; v.unused_tile_sentence = CONTRACT_TILE_CHOICES[s.values.unused_tile_choice] || ""; v.leveling_included = ""; v.surface_prep_included = "";
     v.permit_fee_treatment = "are included in the Contract Price"; v.permit_fee_estimate = "";
     v.offer_expiry_date = c.offer_expiry_date ? contractFmtDate(c.offer_expiry_date) : (sums.valid_until ? contractFmtDate(sums.valid_until) : "");
     // Computed
@@ -45638,6 +45873,19 @@ function contractCompose(ctx, c, today, mode) {
     if (!v.license_number && !licStated) { blockers.push({ code: "license", pt: "Falta o número da licença da Flórida (configurações dos documentos).", en: "A Florida license number is required (document settings)." }); }
     if (locked.L4 && !licStated) { add("locked", "L4", locked.L4.title, locked.L4.text); }
     }
+    var tileRow = c.selections.C10 === "C10-B" ? byId["C10-B"] : null;
+    if (tileRow && String(tileRow.clause_text || "").indexOf("{unused_tile_sentence}") !== -1 && !v.unused_tile_sentence) {
+        blockers.push({ code: "unused_tile", pt: "Escolha o que acontece com a cer\u00e2mica que sobrar.", en: "Choose what happens to unused tile." });
+    }
+    // The small print sits directly under the price and payment part.
+    var extraOnContract = (ctx.estimates || []).some(function(e) { return contractHasExtra(e, e.accepted_option_id); });
+    var priceArea = c.selections.C04 ? "C04" : "C03";
+    var extraPrinted = false;
+    function addExtraPrint() {
+        if (!extraOnContract || extraPrinted) { return; }
+        extraPrinted = true;
+        add("clause", "EXTRA-MATERIAL", "", CONTRACT_EXTRA_SMALL_PRINT_EN, { fine_print: true });
+    }
     CONTRACT_AREA_ORDER.forEach(function(areaId) {
         var optId = c.selections[areaId];
         if (!optId) { return; }
@@ -45645,6 +45893,7 @@ function contractCompose(ctx, c, today, mode) {
         if (optId === "custom" && custom) {
             var txt = custom.status === "approved_with_edits" && custom.revised_text ? custom.revised_text : custom.text;
             add("custom", "custom:" + areaId, contractAreaHeading(lib, areaId, st.florida, areaId), txt, { custom_status: custom.status });
+            if (areaId === priceArea) { addExtraPrint(); }
             if (outFl) { addFinish("after:" + areaId); }
             return;
         }
@@ -45665,7 +45914,9 @@ function contractCompose(ctx, c, today, mode) {
             var l7 = (locked.L7.extra_blocks || [])[0] || "";
             add("locked", "L7", locked.L7.title, l7);
         }
+        if (areaId === priceArea) { addExtraPrint(); }
     });
+    addExtraPrint();
     if (rules.L2.on && locked.L2) {
         add("locked", "L2", locked.L2.title, locked.L2.text);
         if (!v.recovery_fund_contact_block) { blockers.push({ code: "recovery_fund", pt: "O bloco de contato do Recovery Fund (L2) ainda não foi preenchido. Fale com a Apex antes de enviar este contrato.", en: "The Recovery Fund contact block (L2) is not filled in yet. Contact Apex before sending this contract." }); }
@@ -45711,6 +45962,7 @@ function contractCompose(ctx, c, today, mode) {
     }
     var noticeForm = rules.L5.on && locked["L5-B"] ? contractFill(locked["L5-B"].text, contractNoticeVars(v, mode)) : null;
     delete missing.pool_safety_feature;
+    delete missing.unused_tile_sentence;
     var missingList = Object.keys(missing).map(function(k) {
         var p = lib.placeholderMap[k] || {};
         return { field: k, meaning: p.meaning || k, source: p.source || "Builder", used_in: missing[k] };
@@ -45719,6 +45971,7 @@ function contractCompose(ctx, c, today, mode) {
     // F19: every value this contract prints, where it came from, and whether
     // the builder may override it for this contract only.
     Object.keys(used).forEach(function(k) { String(v[k] || "").replace(/\{([a-z0-9_]+)\}/g, function(m, n) { (used[n] = used[n] || []).push.apply(used[n], used[k]); return m; }); });
+    delete used.unused_tile_sentence;
     var fields = Object.keys(used).filter(function(k) { return CONTRACT_SIGNING_FIELDS.indexOf(k) === -1 && CONTRACT_SIGNING_TIME_KEYS.indexOf(k) === -1 && CONTRACT_STATE_FIELDS.indexOf(k) === -1 && !(outFl && (k === "noc_sentence" || k === "noc_first_inspection_sentence")); }).map(function(k) {
         var p = lib.placeholderMap[k] || {};
         var src = contractFieldSource(p.source);
@@ -46858,6 +47111,7 @@ async function handlePutContractSettings(id, request, env) {
         var values = body.values && typeof body.values === "object" ? body.values : cur.values;
         var cleanValues = {};
         Object.keys(values).forEach(function(k) { if (/^[a-z0-9_]{1,60}$/.test(k)) { var val = gmStr(values[k], 500); if (val) { cleanValues[k] = val; } } });
+        if (cleanValues.unused_tile_choice !== undefined && !Object.prototype.hasOwnProperty.call(CONTRACT_TILE_CHOICES, cleanValues.unused_tile_choice)) { delete cleanValues.unused_tile_choice; }
         // State riders: the business's home state is a real two-letter code or absent (absent = Florida).
         if (cleanValues.business_state !== undefined) { var bizState = contractStateCode(cleanValues.business_state); if (bizState) { cleanValues.business_state = bizState; } else { delete cleanValues.business_state; } }
         var ownerName = body.owner_signer_name !== undefined ? gmStr(body.owner_signer_name, 120) : cur.owner_signer_name;
@@ -47110,7 +47364,7 @@ async function handleGetGmJobAcceptedEstimates(id, jobId, request, env) {
             var accOpt = null; est.options.forEach(function(o) { if (o.id === est.accepted_option_id) { accOpt = o; } });
             if (!accOpt) { accOpt = est.options[0]; }
             var lines = (accOpt ? accOpt.items : []).map(function(it) { return { id: it.id, item_name: it.item_name, qty: it.qty, unit: it.unit || null, rate_cents: it.rate_cents || 0, line_type: it.line_type, amount_cents: gmEstLineAmountCents(it) }; });
-            out.push({ id: est.id, display_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""), job_name: est.job_name || null, total_cents: sums.total_cents, accepted_at: est.accepted_at || null, lines: lines });
+            out.push({ id: est.id, display_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""), job_name: est.job_name || null, total_cents: sums.total_cents, accepted_at: est.accepted_at || null, extra_rule: Number(est.extra_rule) === 1, lines: lines });
         }
         return jsonOk(Object.assign({ estimates: out, has_lead: true }, kindExtra));
     } catch (e) {
@@ -54510,7 +54764,7 @@ async function coPriceBefore(env, clientId, job, contract) {
 // never at today's price list. G4b: a custom line (no price-list item, no
 // estimate line) takes the costs the OWNER typed (trustCosts); a seller's
 // custom line carries none, like estimates (A8).
-function coParseItems(body, pricing, estLines, trustCosts) {
+function coParseItems(body, pricing, estLines, trustCosts, extraRule) {
     estLines = estLines || {};
     var raw = Array.isArray(body.items) ? body.items : [];
     var items = [], total = 0, m = 0, l = 0, o = 0;
@@ -54529,11 +54783,23 @@ function coParseItems(body, pricing, estLines, trustCosts) {
         var mc = el ? (el.material_cost_cents || 0) : (costs ? Math.round((costs.material_cost || 0) * 100) : (trustCosts ? Math.max(0, gmCents(r.material_cost_cents) || 0) : 0));
         var lc = el ? (el.labor_cost_cents || 0) : (costs ? Math.round((costs.labor_cost || 0) * 100) : (trustCosts ? Math.max(0, gmCents(r.labor_cost_cents) || 0) : 0));
         var oc = el ? (el.other_cost_cents || 0) : (costs ? Math.round((costs.other_cost || 0) * 100) : (trustCosts ? Math.max(0, gmCents(r.other_cost_cents) || 0) : 0));
+        // Removing a line that carries extra credits what was charged for it,
+        // pro rata by the quantity removed; an added line gets its own extra.
+        var extra = null;
+        if (el && el.extra_amount_cents > 0 && el.qty > 0) {
+            var share = qty / el.qty;
+            if (kind === "remove") { amt = -Math.round(el.amount_cents * share); extra = { percent: el.extra_percent, amount: Math.round(el.extra_amount_cents * share), cost: Math.round((el.extra_cost_cents || 0) * share) }; }
+        }
+        if (kind === "add" && extraRule && pr) {
+            var x = GM_MEASURE.extraForLine(pr, qty, rate, "standard");
+            if (x && !x.missing && x.amount_cents > 0) { amt += x.amount_cents; extra = { percent: x.percent, amount: x.amount_cents, cost: x.cost_cents }; }
+        }
         var it = { pricing_id: el ? (el.pricing_id || null) : (pr ? pr.id : null), estimate_item_id: el ? r.estimate_item_id : null, item_name: name, qty: qty,
             unit: gmStr(r.unit, 40) || (el ? el.unit || null : (pr ? pr.unit || null : null)), rate_cents: rate, amount_cents: amt, kind: kind,
             material_cost_cents: mc, labor_cost_cents: lc, other_cost_cents: oc };
         total += amt;
         var sign = kind === "remove" ? -1 : 1;
+        if (extra) { it.extra_percent = extra.percent; it.extra_amount_cents = extra.amount; it.extra_cost_cents = extra.cost; m += extra.cost * sign; }
         m += Math.round(it.material_cost_cents * qty) * sign; l += Math.round(it.labor_cost_cents * qty) * sign; o += Math.round(it.other_cost_cents * qty) * sign;
         items.push(it);
     }
@@ -54556,6 +54822,8 @@ async function coAcceptedEstimateLines(env, clientId, leadId) {
             if (!it.id) { return; }
             out[it.id] = { estimate_id: est.id, estimate_number: est.number + (est.revision > 1 ? "-R" + est.revision : ""), pricing_id: it.pricing_id || null, item_name: it.item_name, qty: it.qty, unit: it.unit,
                 rate_cents: it.rate_cents || 0, line_type: it.line_type, amount_cents: gmEstLineAmountCents(it),
+                extra_percent: it.extra_percent || null, extra_amount_cents: it.extra_amount_cents || 0, extra_cost_cents: it.extra_cost_cents || 0,
+                extra_rule: Number(est.extra_rule) === 1,
                 material_cost_cents: it.material_cost_cents || 0, labor_cost_cents: it.labor_cost_cents || 0, other_cost_cents: it.other_cost_cents || 0 };
         });
     }
@@ -54576,7 +54844,8 @@ async function handlePostGmJobChangeOrder(id, jobId, request, env) {
         var pricingRows = (await env.DB.prepare("SELECT * FROM gm_pricing WHERE client_id = ?").bind(id).all()).results || [];
         var pricing = {}; pricingRows.forEach(function(r) { pricing[r.id] = r; });
         var estLines = job.lead_id ? await coAcceptedEstimateLines(env, id, job.lead_id) : {};
-        var parsed = coParseItems(body, pricing, estLines, !sessionSellerName(user));
+        var extraRule = Object.keys(estLines).some(function(k) { return estLines[k].extra_rule; });
+        var parsed = coParseItems(body, pricing, estLines, !sessionSellerName(user), extraRule);
         if (parsed.error) { return jsonErr2(parsed.error_pt || parsed.error, parsed.error, 400); }
         var contract = await coLiveContract(env, id, jobId);
         var before = await coPriceBefore(env, id, job, contract);
@@ -54593,6 +54862,18 @@ async function handlePostGmJobChangeOrder(id, jobId, request, env) {
     } catch (e) {
         return jsonErr("Error creating change order: " + e.message, 500);
     }
+}
+
+// What the customer gets for each change order line: never a cost, and for a
+// line with extra material no unit price either.
+function coCustomerItems(items) {
+    return (items || []).map(function(it) {
+        var out = {};
+        Object.keys(it).forEach(function(k) { out[k] = it[k]; });
+        if (out.extra_amount_cents > 0) { delete out.rate_cents; }
+        ["material_cost_cents", "labor_cost_cents", "other_cost_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents"].forEach(function(k) { delete out[k]; });
+        return out;
+    });
 }
 
 async function coPublicPayload(env, co, origin) {
@@ -54623,7 +54904,7 @@ async function coPublicPayload(env, co, origin) {
     coBusiness = gmEstApplyBrandOverride(co, coBusiness);
     return {
         state_statements: stateStatements,
-        number: co.number, status: co.status, description: co.description, items: co.items,
+        number: co.number, status: co.status, description: co.description, items: coCustomerItems(co.items),
         amount_cents: co.amount_cents, price_before_cents: co.price_before_cents, price_after_cents: co.price_after_cents, schedule_days: co.schedule_days,
         payment_change: co.payment_change, payment_note: co.payment_note,
         contract_display_number: contract ? contract.number + (contract.revision > 1 ? "-R" + contract.revision : "") : null, contract_date: contract ? contract.contract_date : null,
@@ -54686,6 +54967,11 @@ async function handleGetGmChangeOrder(id, coid, request, env) {
         var client = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(id).first();
         var signer = contractSignerAllowed(user, settings, client);
         var pub = await coPublicPayload(env, co, new URL(request.url).origin);
+        // The business's own view keeps the unit price and costs.
+        if (user.auth_method !== "render") {
+            pub.items = co.items;
+            if (!gmExtraViewer(user)) { sellerStripKeys(pub.items, ["extra_percent", "extra_amount_cents", "extra_cost_cents"]); }
+        }
         pub.id = co.id; pub.job_id = co.job_id; pub.contract_id = co.contract_id; pub.can_sign_as_company = signer.ok; pub.signer_name = signer.name; pub.signers = settings.signers; pub.owner_signer_name = settings.owner_signer_name;
         pub.link = DEFAULT_ORIGIN + "/change-order-view?t=" + co.public_token; pub.pdf_link = APEX_API_BASE + "/api/public/pdf/change-order/" + co.public_token;
         pub.link_disabled_at = co.link_disabled_at || null;
@@ -74354,6 +74640,9 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 5 && gmCol === "estimates") {
                     if (method === "GET")  { return handleGetGmEstimates(cid, request, env); }
                     if (method === "POST") { return handlePostGmEstimate(cid, request, env); }
+                }
+                if (segs.length === 6 && gmCol === "estimates" && segs[5] === "preview" && method === "POST") {
+                    return handlePostGmEstimatePreview(cid, request, env);
                 }
                 if (segs.length === 6 && gmCol === "estimates") {
                     if (method === "GET") { return handleGetGmEstimate(cid, segs[5], request, env); }

@@ -4619,3 +4619,6 @@ Commit 60fd87e ("Twilio SIDs moved from wrangler.toml to Worker secrets (GH013)"
 
 ## 2026-12-07 signup-ready (branch signup-ready, not merged, not deployed)
 Phone index drops every non digit, promo code box, sandbox preview switch, consent before pay, old login hidden for Business System, app subscribe screens with StoreKit plugin. Report: ~/code-reports/apex-signup-ready-REPORT.md
+
+## 2026-12-07 extra-material (branch extra-material, not merged, not deployed, no migration applied)
+Extra material is added on estimates and change orders, small print, tile "Unused tile" choice, Brazil two totals with dates and 10 day validity. Apply `migrations/extra_material.sql` then `migrations/extra_material_tile_clause.sql` before the Worker deploy. Test: `scripts/test-extra-material-estimate.mjs`.

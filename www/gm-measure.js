@@ -161,7 +161,43 @@ var GM_MEASURE = (function() {
     return { calc_kind: u.kind, calc_unit: o.calc_unit, calc_length: len, calc_width: wid, calc_depth: dep };
   }
 
+  // Extra material charged on an estimate (decided 2026-12-05). ONE rule for the
+  // Worker and the browser. The price is entered without extra; the extra
+  // quantity is charged at the material's selling price, never with labor, and
+  // the line is rounded to a cent once. costs = cents per unit, null = not entered.
+  // null = no extra; { missing: true } = a needed cost is not there.
+  function extraCharge(percent, qty, rateCents, costs) {
+    if (!(percent > 0)) { return null; }
+    var m = costs ? costs.material : null, l = costs ? costs.labor : null, o = costs && costs.other > 0 ? costs.other : 0;
+    if (!(m > 0) || l === null || l === undefined || !(l >= 0)) { return { missing: true }; }
+    if (!(qty > 0) || !(rateCents > 0)) { return null; }
+    var extraQty = qty * percent / 100;
+    var base = Math.round(qty * rateCents);
+    var total = Math.round(round6(qty * rateCents + extraQty * rateCents * m / (m + l + o)));
+    return { percent: percent, extra_qty: round6(extraQty), amount_cents: total - base, cost_cents: Math.round(round6(extraQty * m)) };
+  }
+  // Cents per unit by cost type from a price list row's cost lines.
+  function itemCosts(item) {
+    var rows = item && item.cost_breakdown;
+    if (typeof rows === "string") { try { rows = JSON.parse(rows); } catch (e) { rows = []; } }
+    var out = { material: null, labor: null, other: null };
+    (Array.isArray(rows) ? rows : []).forEach(function(r) {
+      if (!r || r.amount === null || r.amount === undefined || r.amount === "" || !isFinite(Number(r.amount))) { return; }
+      var t = r.type === "labor" || r.type === "other" ? r.type : "material";
+      out[t] = (out[t] || 0) + Number(r.amount) * 100;
+    });
+    return out;
+  }
+  // A price list line: the item must be switched on, measured, and the line a normal priced one.
+  function extraForLine(item, qty, rateCents, lineType) {
+    if (!item || Number(item.extra_priced) !== 1 || (lineType && lineType !== "standard")) { return null; }
+    if (effectiveKind(item) !== "measured") { return null; }
+    var p = item.order_extra_percent === null || item.order_extra_percent === undefined ? 0 : Number(item.order_extra_percent);
+    return extraCharge(p, qty, rateCents, itemCosts(item));
+  }
+
   return {
+    extraCharge: extraCharge, itemCosts: itemCosts, extraForLine: extraForLine,
     MEASURED_UNITS: MEASURED_UNITS, COUNTED_UNITS: COUNTED_UNITS, CALC_UNITS: CALC_UNITS, MEASURE_KINDS: MEASURE_KINDS,
     normUnit: normUnit, unitKind: unitKind, effectiveKind: effectiveKind, showsExtraBox: showsExtraBox,
     parseExtraPercent: parseExtraPercent, shouldAskStandard: shouldAskStandard,

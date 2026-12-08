@@ -8587,7 +8587,9 @@
           window.PORTAL_ENDED = role.ended === true;
           // The seller's own name (from the session, never a header) for the
           // {seller_name} fallback on send sheets.
-          window.PORTAL_SELLER_NAME = isSellerSession ? (role.seller_name || role.display_name || "") : "";
+          // A staff preview has no seller_name of its own: the previewed
+          // salesperson, never the staff person's display name.
+          window.PORTAL_SELLER_NAME = isSellerSession ? ((PREVIEW_AS && PREVIEW_SELLER) || role.seller_name || role.display_name || "") : "";
           if (role.role === "client" && role.must_change_password) {
             document.getElementById("loadingScreen").hidden = true;
             document.getElementById("appMain").hidden = false;

@@ -37999,12 +37999,30 @@ async function handleGetSignupStatus(request, env) {
     });
 }
 
+// Second limit on every /api/signup/* path: the Workers Rate Limiting binding SIGNUP_LIMITER (wrangler.toml). Its
+// count is shared by the isolates of one Cloudflare location, which the in-memory counts below are not. workers.dev
+// has no zone rules, so this stands in for an edge rule. Only signupRoute calls it: no webhook passes through.
+// With no binding, no address, or a failing binding the request goes on (the other limits still apply).
+async function signupEdgeLimited(env, request) {
+    var ip = ipRateKey(request.headers.get("CF-Connecting-IP") || "");
+    if (!ip || !env.SIGNUP_LIMITER) { return false; }
+    try {
+        var r = await env.SIGNUP_LIMITER.limit({ key: ip });
+        return !!r && r.success === false;
+    } catch (e) {
+        console.log("signup limiter unavailable");
+        return false;
+    }
+}
+
 // Every /api/signup/* path. Not inside passkeyRoute: that answers 404 while the
 // passkey login is off, and /status must then answer open:false.
 // Every route is public and rate limited in memory (nothing is written to the
 // database for a limit): 15 per IP per 10 minutes, and 8 per signup token (per
 // phone on recover). /status has its own, larger, allowance.
 async function signupRoute(request, env, path, method) {
+    // /finish is polled every 2.5 seconds after payment (join/signup.js), so a paying customer is not counted here.
+    if (path !== "/api/signup/finish" && await signupEdgeLimited(env, request)) { return signupTooMany(); }
     if (path === "/api/signup/app-offer" && method === "POST") { return signupAppOffer(request, env); }
     if (path === "/api/signup/status" && method === "GET") {
         if (publicReadRateLimited(request, "signup-status", null, 60, 0)) { return signupTooMany(); }

@@ -304,6 +304,18 @@
           </section>
 
           <section>
+            <div class="section-title"><span class="show-pt">Cofre de provas</span><span class="show-en">Proof Vault</span></div>
+            <p class="section-note">
+              <span class="show-pt">Hist&oacute;rias de pessoas reais, com nome. Os afiliados veem e compartilham somente as que t&ecirc;m a permiss&atilde;o marcada.</span>
+              <span class="show-en">Stories from real, named people. Affiliates see and share only the ones with the permission ticked.</span>
+            </p>
+            <div class="content-card" style="margin-top:10px;">
+              <div id="proofList"></div>
+              <div class="card-pad" id="proofForm"></div>
+            </div>
+          </section>
+
+          <section>
             <div class="section-title"><span class="show-pt">Comiss&atilde;o padr&atilde;o</span><span class="show-en">Default commission</span></div>
             <div class="content-card" style="margin-top:10px;"><div class="card-pad" id="defaultsBox"></div></div>
           </section>
@@ -789,6 +801,90 @@ function escHtml(str) {
       commissionDraw(box, "defaults", { mode: d.mode, value: d.value, months: d.months, enabled: state.comm.enabled });
     }
 
+    /* ── Proof Vault ───────────────────────────────────────────────────── */
+    var proof = { data: null, editing: null, draft: {}, msg: "" };
+    function renderProof() {
+      var list = document.getElementById("proofList");
+      var form = document.getElementById("proofForm");
+      if (!list || !form) { return; }
+      list.textContent = ""; form.textContent = "";
+      if (!proof.data) { return; }
+      if (!proof.data.ready) { list.appendChild(el("div", "empty-state", t("Ainda não disponível.", "Not available yet."))); return; }
+      if (!proof.data.entries.length) { list.appendChild(el("div", "empty-state", t("Nenhuma história ainda.", "No stories yet."))); }
+      proof.data.entries.forEach(function (e) {
+        var row = el("div", "entry-row");
+        var main = el("div", "entry-main");
+        main.appendChild(el("div", "entry-desc", e.owner_name + " · " + e.business_name));
+        main.appendChild(el("div", "entry-meta", "\"" + e.quote + "\""));
+        if (e.before_text) { main.appendChild(el("div", "entry-meta", t("Antes: ", "Before: ") + e.before_text)); }
+        if (e.after_text) { main.appendChild(el("div", "entry-meta", t("Depois: ", "After: ") + e.after_text)); }
+        main.appendChild(el("div", "entry-meta", e.permission ? t("Visível para os afiliados", "Visible to affiliates") : t("Oculta: sem permissão", "Hidden: no permission")));
+        row.appendChild(main);
+        var ed = el("button", "btn-line", t("Editar", "Edit")); ed.type = "button";
+        ed.onclick = function () {
+          proof.editing = e.id; proof.msg = "";
+          proof.draft = { owner_name: e.owner_name, business_name: e.business_name, quote: e.quote, before_text: e.before_text || "", after_text: e.after_text || "", permission: !!e.permission };
+          renderProof();
+        };
+        row.appendChild(ed);
+        list.appendChild(row);
+      });
+
+      var d = proof.draft;
+      form.appendChild(el("div", "aff-h", proof.editing ? t("Editar história", "Edit story") : t("Adicionar história", "Add a story")));
+      var grid = el("div", "form-grid");
+      function field(key, label, tag, max, wide) {
+        var l = el("label", wide ? "form-wide" : ""); l.appendChild(el("span", "", label));
+        var i = el(tag); i.maxLength = max; i.autocomplete = "off"; i.value = d[key] || "";
+        i.oninput = function () { d[key] = i.value; };
+        l.appendChild(i); grid.appendChild(l);
+      }
+      field("owner_name", t("Nome da pessoa", "Person's name"), "input", 200);
+      field("business_name", t("Negócio", "Business"), "input", 200);
+      field("quote", t("O que a pessoa disse, nas palavras dela", "What they said, in their words"), "textarea", 2000, true);
+      field("before_text", t("Antes, com números (opcional)", "Before, with numbers (optional)"), "input", 300);
+      field("after_text", t("Depois, com números (opcional)", "After, with numbers (optional)"), "input", 300);
+      form.appendChild(grid);
+      var tickRow = el("label", "aff-row");
+      var tick = el("input"); tick.type = "checkbox"; tick.checked = !!d.permission;
+      tick.onchange = function () { d.permission = tick.checked; };
+      tickRow.appendChild(tick);
+      tickRow.appendChild(el("span", "", t("Esta pessoa deu permissão para aparecer", "This person gave permission to be shown")));
+      form.appendChild(tickRow);
+      form.appendChild(el("div", "muted aff-sub", t("Sem esta marcação, os afiliados não veem a história.", "Without this tick, affiliates do not see the story.")));
+      var row = el("div", "aff-row");
+      var msg = el("span", "ok-msg", proof.msg); msg.setAttribute("aria-live", "polite");
+      var save = el("button", "btn-gold", t("Salvar história", "Save story")); save.type = "button";
+      save.onclick = function () {
+        var body = {
+          owner_name: String(d.owner_name || "").trim(), business_name: String(d.business_name || "").trim(), quote: String(d.quote || "").trim(),
+          before_text: String(d.before_text || "").trim(), after_text: String(d.after_text || "").trim(), permission: !!d.permission
+        };
+        if (!body.owner_name || !body.business_name || !body.quote) { msg.textContent = t("Preencha o nome, o negócio e o que a pessoa disse.", "Fill in the name, the business and what they said."); return; }
+        save.disabled = true; msg.textContent = t("Salvando…", "Saving…");
+        var path = "/api/affiliates/proof" + (proof.editing ? "/" + encodeURIComponent(proof.editing) : "");
+        api(path, proof.editing ? "PUT" : "POST", body).then(function () {
+          proof.editing = null; proof.draft = {}; proof.msg = t("Salvo.", "Saved.");
+          return loadProof();
+        }).catch(function (e) { save.disabled = false; msg.textContent = e.message; });
+      };
+      row.appendChild(save);
+      if (proof.editing) {
+        var no = el("button", "btn-line", t("Cancelar", "Cancel")); no.type = "button";
+        no.onclick = function () { proof.editing = null; proof.draft = {}; proof.msg = ""; renderProof(); };
+        row.appendChild(no);
+      }
+      row.appendChild(msg);
+      form.appendChild(row);
+    }
+    function loadProof() {
+      return api("/api/affiliates/proof").then(function (d) { proof.data = d; renderProof(); })
+        .catch(function (e) {
+          var box = document.getElementById("proofList");
+          if (box) { box.textContent = ""; box.appendChild(el("div", "error-msg", e.message)); }
+        });
+    }
+
     /* ── Add ───────────────────────────────────────────────────────────── */
     function addAffiliate() {
       var msg = document.getElementById("nMsg");
@@ -831,8 +927,9 @@ function escHtml(str) {
     function pageReady() {
       var m = /[?&]partner=([^&#]+)/.exec(window.location.search || "");
       if (m) { state.open = decodeURIComponent(m[1]); }
-      document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); } });
+      document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); } renderProof(); });
       load().then(loadCommission);
+      loadProof();
     }
 
     function setupPage(role) {

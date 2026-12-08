@@ -55786,6 +55786,13 @@ async function handlePostPublicContractSign(token, request, env) {
         if (!c) { return jsonErr("Not found", 404); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
+        // Security pass 2026-12-08: the page sends the hash of the text it shows. A signature
+        // sent for another text (the company changed and re-signed it while the page was open)
+        // is refused: the customer reloads and reads the current one. A page from before this
+        // build sends no hash and is judged as before.
+        if (typeof body.content_hash === "string" && body.content_hash && c.content_hash && body.content_hash !== c.content_hash) {
+            return jsonErr("This document was updated after you opened it. Please reload the page and read it again before signing.", 409);
+        }
         if (body.consent !== true) { return jsonErr("Please agree to sign electronically", 400); }
         var signer = gmStr(body.signer_name, 120);
         if (!signer) { return jsonErr("Please type your name", 400); }
@@ -56733,6 +56740,13 @@ async function handlePostPublicChangeOrderSign(token, request, env) {
         if (!co) { return jsonErr("Not found", 404); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
+        // Security pass 2026-12-08: the page sends the hash of the text it shows. A signature
+        // sent for another text (the company changed and re-signed it while the page was open)
+        // is refused: the customer reloads and reads the current one. A page from before this
+        // build sends no hash and is judged as before.
+        if (typeof body.content_hash === "string" && body.content_hash && co.content_hash && body.content_hash !== co.content_hash) {
+            return jsonErr("This document was updated after you opened it. Please reload the page and read it again before signing.", 409);
+        }
         if (body.consent !== true) { return jsonErr("Please agree to sign electronically", 400); }
         var signer = gmStr(body.signer_name, 120);
         if (!signer) { return jsonErr("Please type your name", 400); }

@@ -513,11 +513,14 @@ if (!ssl) {
   let parsed = true;
   blocks.forEach((b) => { try { new Function(b.replace(/^<script>|<\/script>$/g, "")); } catch (e) { parsed = false; } });
   check("page: its script parses", blocks.length > 0 && parsed);
-  // Runs the page's own line that builds a person's WhatsApp link.
-  const line = (page.match(/var waBtn = pContactButton\("gm-wa".*\);/) || [""])[0];
-  const href = (wa, en) => new Function("pContactButton", "ICON_WA", "wa", "pIsEn", "pMe", line + " return waBtn;")(
-    (c, i, l, h) => h, "", wa, () => en, { share_pt: "Conheça o Apex: https://x/pt", share_en: "Meet Apex: https://x/en" });
-  check("person: WhatsApp opens with the share message and link, in Portuguese", href("18135550100", false) === "https://wa.me/18135550100?text=" + encodeURIComponent("Conheça o Apex: https://x/pt"));
-  check("person: and in English", href("18135550100", true) === "https://wa.me/18135550100?text=" + encodeURIComponent("Meet Apex: https://x/en"));
+  // Runs the page's own lines that build a person's WhatsApp link.
+  const line = (page.match(/var waBtn = pContactButton\("pri".*\);/) || [""])[0];
+  const msg = page.slice(page.indexOf("function pMessage(p)"), page.indexOf("function pWhen(p)"));
+  const href = (wa, en, p = { name: "Marcos Lima", business: "Lima Limpeza" }) => new Function("pContactButton", "ICON_WA", "wa", "p", "pIsEn", "pMe", msg + line + " return waBtn;")(
+    (c, i, l, h) => h, "", wa, p, () => en, { share_pt: "Oi! Tudo bem? https://x/pt", share_en: "Hi! How are you? https://x/en" });
+  const url = (text) => "https://wa.me/18135550100?text=" + encodeURIComponent(text);
+  check("person: WhatsApp greets by first name with the link, in Portuguese", href("18135550100", false) === url("Oi, Marcos! Tudo bem? https://x/pt"));
+  check("person: and in English", href("18135550100", true) === url("Hi Marcos! How are you? https://x/en"));
+  check("person: a business with no contact name is not greeted by it", href("18135550100", true, { name: "Lima Limpeza", business: "" }) === url("Hi! How are you? https://x/en"));
   check("person: no number, no link", href("", true) === "");
 }

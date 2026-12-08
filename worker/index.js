@@ -40457,10 +40457,38 @@ async function handleGetAffPromos(request, env) {
 }
 
 // Instagram: the newest posts of Apex's own account (knowledge note
-// apex-instagram-repost-feed-how-to-2026-12-07, step 1). Read with the
-// INSTAGRAM_ACCESS_TOKEN Worker secret (Instagram API with Instagram login,
-// Standard Access) and kept in the Cloudflare cache for an hour: no database
-// write. Not set: "not available yet". Token refresh is NOT built (open item).
+// apex-instagram-unified-login-feed-research-2026-12-07). Read from the
+// Facebook Graph API with the INSTAGRAM_ACCESS_TOKEN Worker secret (a Business
+// settings system user token set to never expire) and kept in the Cloudflare
+// cache for an hour: no database write. Not set: "not available yet".
+var AFF_IG_GRAPH = "https://graph.facebook.com/v27.0";
+var AFF_IG_USERNAME = "apexbusinesssystem";
+// Which Instagram account the token reads: the ones assigned to the system user,
+// else the ones behind its Pages. Apex's own username wins over any other.
+async function affIgAccount(tok) {
+    var found = [], status = 200;
+    async function read(path) {
+        var res = await fetch(AFF_IG_GRAPH + path + "&access_token=" + tok);
+        if (!res.ok) { status = res.status; return null; }
+        return await res.json();
+    }
+    function add(a) { if (a && /^\d+$/.test(String(a.id || ""))) { found.push(a); } }
+    function own() {
+        return found.filter(function(a) { return String(a.username || "").toLowerCase() === AFF_IG_USERNAME; })[0] || null;
+    }
+    var assigned = await read("/me/assigned_instagram_accounts?fields=id,username");
+    (assigned && Array.isArray(assigned.data) ? assigned.data : []).forEach(add);
+    if (!own()) {
+        var pages = await read("/me/accounts?fields=id");
+        var list = pages && Array.isArray(pages.data) ? pages.data.slice(0, 10) : [];
+        for (var i = 0; i < list.length && !own(); i++) {
+            if (!/^\d+$/.test(String(list[i].id || ""))) { continue; }
+            var page = await read("/" + list[i].id + "?fields=instagram_business_account{id,username}");
+            add(page && page.instagram_business_account);
+        }
+    }
+    return { account: own() || found[0] || null, status: status };
+}
 async function handleGetAffInstagram(request, env) {
     if (!env.INSTAGRAM_ACCESS_TOKEN) { return jsonOk({ ready: false, posts: [] }); }
     var cacheKey = new Request("https://apex-cache.invalid/affiliate-instagram-v1");
@@ -40471,12 +40499,13 @@ async function handleGetAffInstagram(request, env) {
     var tok = encodeURIComponent(env.INSTAGRAM_ACCESS_TOKEN);
     var out = { ready: true, username: null, profile_url: null, posts: [] };
     try {
-        var meRes = await fetch("https://graph.instagram.com/me?fields=username&access_token=" + tok);
-        var me = meRes.ok ? await meRes.json() : {};
-        if (me && typeof me.username === "string" && /^[A-Za-z0-9_.]{1,30}$/.test(me.username)) {
+        var found = await affIgAccount(tok);
+        var me = found.account;
+        if (!me) { console.log("affiliate instagram: no account " + found.status); return jsonOk({ ready: false, posts: [] }); }
+        if (typeof me.username === "string" && /^[A-Za-z0-9_.]{1,30}$/.test(me.username)) {
             out.username = me.username; out.profile_url = "https://www.instagram.com/" + me.username + "/";
         }
-        var mRes = await fetch("https://graph.instagram.com/me/media?fields=id,caption,media_type,permalink,thumbnail_url,media_url,timestamp&limit=12&access_token=" + tok);
+        var mRes = await fetch(AFF_IG_GRAPH + "/" + me.id + "/media?fields=id,caption,media_type,permalink,thumbnail_url,media_url,timestamp&limit=12&access_token=" + tok);
         if (!mRes.ok) { console.log("affiliate instagram: " + mRes.status); return jsonOk({ ready: false, posts: [] }); }
         var data = await mRes.json();
         (data && Array.isArray(data.data) ? data.data : []).forEach(function(p) {

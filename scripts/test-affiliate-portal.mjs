@@ -231,23 +231,52 @@ async function world(opts) {
   check("promos: the affiliate cannot change a promo", [401, 403].indexOf((await w.req("PUT", "/api/bs/promos/abertura/pt", { post_text: "x" }, w.as(a.token))).status) !== -1);
   const ig = await w.req("GET", "/api/affiliate-portal/instagram", undefined, w.as(a.token));
   check("instagram: without the token it is not available yet", ig.status === 200 && ig.json.ready === false);
-  w.env.INSTAGRAM_ACCESS_TOKEN = "ig-test";
+  w.env.INSTAGRAM_ACCESS_TOKEN = "ig-secret-test";
   const prev = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    const u = String(url);
-    if (u.indexOf("https://graph.instagram.com/me?") === 0) { return new Response(JSON.stringify({ username: "apex.test" }), { status: 200 }); }
-    if (u.indexOf("https://graph.instagram.com/me/media?") === 0) {
-      return new Response(JSON.stringify({ data: [
-        { id: "1", media_type: "IMAGE", permalink: "https://www.instagram.com/p/AAA/", media_url: "https://cdn.test/a.jpg", caption: "Nova função", timestamp: "2026-12-01T10:00:00+0000" },
-        { id: "2", media_type: "VIDEO", permalink: "javascript:alert(1)", thumbnail_url: "https://cdn.test/b.jpg" }
-      ] }), { status: 200 });
-    }
-    return prev(url, init);
+  const prevLog = console.log;
+  const media = { data: [
+    { id: "1", media_type: "IMAGE", permalink: "https://www.instagram.com/p/AAA/", media_url: "https://cdn.test/a.jpg", caption: "Nova função", timestamp: "2026-12-01T10:00:00+0000" },
+    { id: "2", media_type: "VIDEO", permalink: "javascript:alert(1)", thumbnail_url: "https://cdn.test/b.jpg" }
+  ] };
+  // One run of the feed against a pretend Graph API: routes are path -> [status, body].
+  const feed = async (routes) => {
+    const calls = [], logs = [];
+    console.log = (...x) => { logs.push(x.join(" ")); };
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(String(url));
+      if (!/(^|\.)(facebook|instagram)\.com$/.test(u.hostname)) { return prev(url, init); }
+      calls.push(u);
+      const r = u.hostname === "graph.facebook.com" ? routes[u.pathname] : null;
+      return new Response(JSON.stringify(r ? r[1] : { error: { message: "bad ig-secret-test" } }), { status: r ? r[0] : 400 });
+    };
+    const res = await w.req("GET", "/api/affiliate-portal/instagram", undefined, w.as(a.token));
+    globalThis.fetch = prev;
+    console.log = prevLog;
+    return { res, calls, paths: calls.map((c) => c.pathname), safe: (res.text + logs.join(" ")).indexOf("ig-secret-test") === -1 };
   };
-  const ig2 = await w.req("GET", "/api/affiliate-portal/instagram", undefined, w.as(a.token));
-  globalThis.fetch = prev;
-  check("instagram: with the token the newest posts come back with a repost link", ig2.json.ready === true && ig2.json.posts.length === 1 && ig2.json.posts[0].permalink === "https://www.instagram.com/p/AAA/" && ig2.json.profile_url === "https://www.instagram.com/apex.test/", ig2.text);
-  check("instagram: a post whose link is not an Instagram address is dropped", ig2.text.indexOf("javascript") === -1);
+
+  const one = await feed({
+    "/v27.0/me/assigned_instagram_accounts": [200, { data: [{ id: "111", username: "other.shop" }, { id: "222", username: "apexbusinesssystem" }] }],
+    "/v27.0/222/media": [200, media]
+  });
+  const j = one.res.json;
+  check("instagram: with the token the newest posts come back with a repost link", j.ready === true && j.posts.length === 1 && j.posts[0].permalink === "https://www.instagram.com/p/AAA/" && j.posts[0].image === "https://cdn.test/a.jpg" && j.posts[0].date === "2026-12-01", one.res.text);
+  check("instagram: Apex's own account is chosen over any other", j.username === "apexbusinesssystem" && j.profile_url === "https://www.instagram.com/apexbusinesssystem/" && one.paths.join(" ") === "/v27.0/me/assigned_instagram_accounts /v27.0/222/media", one.paths.join(" "));
+  check("instagram: the same post fields are asked for", one.calls.length === 2 && one.calls[1].searchParams.get("fields") === "id,caption,media_type,permalink,thumbnail_url,media_url,timestamp");
+  check("instagram: a post whose link is not an Instagram address is dropped", one.res.text.indexOf("javascript") === -1);
+
+  const two = await feed({
+    "/v27.0/me/accounts": [200, { data: [{ id: "900" }] }],
+    "/v27.0/900": [200, { instagram_business_account: { id: "333", username: "apexbusinesssystem" } }],
+    "/v27.0/333/media": [200, media]
+  });
+  check("instagram: the account is found through the Page when none is assigned", two.res.json.ready === true && two.res.json.username === "apexbusinesssystem" && two.res.json.posts.length === 1, two.res.text);
+
+  const none = await feed({});
+  check("instagram: a refused token answers not available yet", none.res.status === 200 && none.res.json.ready === false && none.res.json.posts.length === 0, none.res.text);
+  const noMedia = await feed({ "/v27.0/me/assigned_instagram_accounts": [200, { data: [{ id: "222", username: "apexbusinesssystem" }] }] });
+  check("instagram: a refused posts call answers not available yet", noMedia.res.status === 200 && noMedia.res.json.ready === false, noMedia.res.text);
+  check("instagram: the token is never returned or logged", one.safe && two.safe && none.safe && noMedia.safe);
 }
 
 // ---- Apple Wallet card ----

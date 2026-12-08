@@ -33818,9 +33818,6 @@ async function handleGetGmPricing(id, request, env) {
         });
 
         var extraReady = await gmExtraReady(env);
-        if (user.role === "client" && user.login_role && user.login_role !== "client" && user.login_role !== "partner") {
-            items.forEach(function(it) { delete it.extra_priced; });
-        }
         return jsonOk({
             extra_ready: extraReady,
             is_brazil: extraReady ? await gmIsBrazil(env, id) : false,

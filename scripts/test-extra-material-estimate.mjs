@@ -228,5 +228,19 @@ const lines = (e) => e.options[0].sections.flatMap((s) => s.lines);
   const list = await w.gm("GET", "change-orders?job_id=job-s", undefined, "seller-sam");
   ok(c.status === 200 && list.status === 200 && list.json.change_orders.length === 1 && !/extra_/.test(list.text), "a salesperson's change order list carries no extra field (costs follow the business's own setting)");
 }
+{
+  // Staff logins build estimates in the same screen: they need the on/off flag to show the true total
+  const { createHash } = await import("node:crypto");
+  const sha = (x) => createHash("sha256").update(x).digest("hex");
+  const w = world(); w.item("paver"); await w.on("paver");
+  for (const role of ["staff", "staff_finance"]) {
+    const name = "u-" + role, t = "capt_" + sha(name).slice(0, 40);
+    w.d.x("INSERT INTO client_logins (username, client_id, password_hash, must_change_password, role) VALUES (?, ?, 'x', 0, ?)", name, w.CID, role);
+    w.d.x("INSERT INTO client_auth_tokens (token_hash, client_id, username, expires_at) VALUES (?, ?, ?, ?)", sha(t), w.CID, name, new Date(Date.now() + 3600000).toISOString());
+    w.tokens[name] = t;
+    const r = await w.gm("GET", "pricing", undefined, name);
+    ok(r.status === 200 && r.json.items[0].extra_priced === 1, role + ": the price list keeps the on/off flag");
+  }
+}
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

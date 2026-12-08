@@ -66508,9 +66508,14 @@ async function handlePostFinanceNewInvoice(request, env) {
 
         var amountCents = parseInt(body.amount_cents, 10);
         if (isNaN(amountCents)) { return jsonErr("amount_cents required", 400); }
+        // Security pass 2026-12-08: no negative invoice, a real business, real dates.
+        if (amountCents < 0) { return jsonErr("amount_cents cannot be negative", 400); }
+        var invClient = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(String(body.client_id)).first();
+        if (!invClient) { return jsonErr("Client not found", 400); }
 
         var issuedAt = body.issued_at || new Date().toISOString().slice(0, 10);
         var dueAt    = body.due_at || issuedAt;
+        if (!bsValidDate(String(issuedAt).slice(0, 10)) || !bsValidDate(String(dueAt).slice(0, 10))) { return jsonErr("issued_at and due_at must be dates (YYYY-MM-DD)", 400); }
 
         var number = await allocateInvoiceNumber(env);
         var id = crypto.randomUUID();
@@ -66528,7 +66533,8 @@ async function handlePostFinanceNewInvoice(request, env) {
             var rec = await env.DB.prepare(
                 "SELECT id, client_id, interval_n, interval_unit, next_due_at FROM invoice_recurrence WHERE id = ?"
             ).bind(body.satisfy_recurrence_id).first();
-            if (rec && (!moved || rec.client_id === body.client_id)) {
+            // A repeating invoice is only ever moved forward by an invoice of ITS business.
+            if (rec && rec.client_id === body.client_id) {
                 if (moved) { await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE id = ?").bind(id).run(); }
                 await env.DB.prepare(
                     "UPDATE invoice_recurrence SET last_satisfied_period = ?, next_due_at = ?, " +
@@ -72136,14 +72142,26 @@ async function handlePostFinanceNewRecurrence(request, env) {
             return jsonErr("interval_unit must be day, week, month or year", 400);
         }
 
+        // Security pass 2026-12-08: these went in unchecked. A negative interval made the
+        // repeating job step the due date backwards, so it made a new draft on every run.
+        var recAmount = body.amount_cents === undefined || body.amount_cents === null || body.amount_cents === "" ? 0 : Number(body.amount_cents);
+        if (!Number.isInteger(recAmount) || recAmount < 0) { return jsonErr("amount_cents must be a whole number, 0 or more", 400); }
+        var recEvery = body.interval_n === undefined || body.interval_n === null || body.interval_n === "" ? 1 : Number(body.interval_n);
+        if (!Number.isInteger(recEvery) || recEvery < 1 || recEvery > 120) { return jsonErr("interval_n must be a whole number from 1 to 120", 400); }
+        var recEnd = body.end_after_n === undefined || body.end_after_n === null || body.end_after_n === "" || body.end_after_n === 0 ? null : Number(body.end_after_n);
+        if (recEnd !== null && (!Number.isInteger(recEnd) || recEnd < 1 || recEnd > 600)) { return jsonErr("end_after_n must be a whole number from 1 to 600", 400); }
+        if (!bsValidDate(String(body.next_due_at).slice(0, 10))) { return jsonErr("next_due_at must be a date (YYYY-MM-DD)", 400); }
+        var recClient = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(String(body.client_id)).first();
+        if (!recClient) { return jsonErr("Client not found", 400); }
+
         var id = crypto.randomUUID();
         await env.DB.prepare(
             "INSERT INTO invoice_recurrence (id, client_id, amount_cents, interval_n, interval_unit, " +
             "next_due_at, end_after_n) VALUES (?, ?, ?, ?, ?, ?, ?)"
         ).bind(
-            id, body.client_id, parseInt(body.amount_cents, 10) || 0,
-            parseInt(body.interval_n, 10) || 1, unit, body.next_due_at,
-            body.end_after_n ? parseInt(body.end_after_n, 10) : null
+            id, recClient.id, recAmount,
+            recEvery, unit, String(body.next_due_at).slice(0, 10),
+            recEnd
         ).run();
 
         return jsonOk({ id: id });

@@ -7340,8 +7340,14 @@ async function handlePostVaultSelftest(request, env) {
     var wantFinance = !!(body && body.finance);
     var tables = (wantFinance && caller.scope === "vault-finance") ? VAULT_READ_TABLES_FINANCE : VAULT_READ_TABLES;
     try {
-        var rows = await vaultRead(env, sql, [], tables);
-        return jsonOk({ blocked: false, row_count: rows.length, scope: caller.scope, tables_checked: tables });
+        // Security pass 2026-12-08: the statement is CHECKED, never run. Running caller SQL and
+        // answering its row count was a yes/no oracle over every table ("FROM clients, client_logins"
+        // passed the table check): login hashes, stored tokens and the finance tables could be
+        // read one bit at a time with the non finance token. The real vault reads never take SQL
+        // from a caller; this route was the only place that did.
+        assertVaultReadSql(sql, tables);
+        if (/\b(?:from|join)\s+[A-Za-z_][A-Za-z0-9_]*\s*,/i.test(sql)) { throw vaultReadReject("Refused: more than one table after FROM. Use JOIN, so every table is checked."); }
+        return jsonOk({ blocked: false, executed: false, scope: caller.scope, tables_checked: tables });
     } catch (e) {
         if (e && e.vaultReadRejected) {
             return jsonErr(e.message, 403);

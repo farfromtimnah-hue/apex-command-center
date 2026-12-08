@@ -952,6 +952,25 @@ async function mcpActCreateLead(args, scope) {
 
 async function mcpActUpdateLead(args, scope) {
     var body = mcpPick(args, MCP_LEAD_FIELDS.concat(["estagio"]));
+    // SECURITY (review 2026-12-07): a phone number or an email the lead ALREADY
+    // has is never replaced by the assistant. Every send of the owner (an
+    // estimate, an invoice with its pay link, a contract) opens the lead's
+    // current phone and email first, so text planted in a note or a web form
+    // could otherwise send the next one to a stranger. A blank one may be
+    // filled in; the same value again is no change. The whole call is refused.
+    if (body.telefone !== undefined || body.email !== undefined) {
+        var have = await scope.checks.leadContact(args.id);
+        if (!have) { return scope.fail("not_found"); }
+        var held = [];
+        ["telefone", "email"].forEach(function(k) {
+            var now = have[k] === null || have[k] === undefined ? "" : String(have[k]).trim();
+            if (body[k] !== undefined && now && String(body[k]).trim() !== now) { held.push(k); }
+        });
+        if (held.length) {
+            scope.record(args.id);
+            return scope.reject("This lead already has a phone number or an email. Only the owner changes those, in Apex. Nothing was changed.", { fields_not_changed: held });
+        }
+    }
     // The app's own update refuses a lead of another business (404).
     scope.record(args.id);
     var answer = await scope.call(handlePutGmLead, "gm/leads/" + args.id, body, [args.id]);
@@ -3207,6 +3226,7 @@ async function handleFetch(request, env, ctx) {
     // Apex connector for Claude: its own paths go to its own route before
     // anything else runs, the probe below included. A request there with no
     // credential, or a bad one, never touches the database.
+    // It answers 404 while MCP_ENABLED is not "1".
     if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env, ctx); }
     await movesProbe(env);
     var method = request.method;
@@ -76599,9 +76619,9 @@ async function handleFetchRoutes(request, env, ctx) {
         var path   = url.pathname;
         var method = request.method;
 
-        // Apex connector for Claude: ahead of everything, the preflight
-        // included. Answers 404 while MCP_ENABLED is not "1".
-        if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env, ctx); }
+        // Apex connector for Claude: its paths never come here. handleFetch
+        // sends them to mcpRoute first, ahead of everything (the preflight and
+        // the app's own database probe included).
 
         if (method === "OPTIONS") {
             // Built per-request rather than from the static CORS_HEADERS: the

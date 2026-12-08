@@ -76,10 +76,14 @@ ok(!/\/oauth\/register|registration_endpoint/.test(block), "there is no client r
 const routeLines = workerSrc.split("\n").filter((l) => /mcpRoute\(/.test(l) && !/^(async )?function /.test(l));
 // Run 3 (H1) changed this line: mcpRoute receives ctx, so an alert can run after the answer.
 ok(routeLines.length === 1 && routeLines[0].trim() === 'if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env, ctx); }', "mcpRoute is reached from one place, for the paths of MCP_PATHS only", routeLines);
+// Security review 2026-12-07 (main changed this rule): main's handleFetch now runs a database probe before
+// handleFetchRoutes, so the connector's one route line stands in handleFetch itself, ahead of that probe and of
+// the session check, and handleFetchRoutes (which only handleFetch calls with a request) never sees a connector path.
 const iRoute = workerSrc.indexOf('if (MCP_PATHS.indexOf(path) !== -1) { return mcpRoute(request, env, ctx); }');
-const iRoutes = workerSrc.indexOf("\nasync function handleFetchRoutes(");
-const iOptions = workerSrc.indexOf('if (method === "OPTIONS") {', iRoutes);
-ok(iRoutes > 0 && iRoute > iRoutes && iRoute < iOptions, "the connector's routes stand in handleFetchRoutes before the OPTIONS block");
+const iFetch = workerSrc.indexOf("\nasync function handleFetch(request, env, ctx) {");
+const iProbe = workerSrc.indexOf("await movesProbe(env);", iFetch);
+const iAuth = workerSrc.indexOf("await authenticate(request, env)", iFetch);
+ok(iFetch > 0 && iRoute > iFetch && iRoute < iProbe && iRoute < iAuth, "the connector's route stands in handleFetch before the app's database probe and before the session check");
 ok((workerSrc.match(/import\("\.\/mcp\/index\.mjs"\)/g) || []).length === 1 && (workerSrc.match(/import\("\.\/mcp\/data\.mjs"\)/g) || []).length === 1, "the Worker holds exactly one import of the protocol module and one of the data file");
 
 // ---- wrangler.toml

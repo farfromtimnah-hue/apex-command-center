@@ -26176,10 +26176,13 @@
             {
               "n": 8,
               "text": {
-                "pt": "No alto, Sair encerra o acesso e o botão de idioma troca entre português e inglês. Os Termos ficam no fim da página.",
-                "en": "At the top, Sign out ends the session and the language button switches between Portuguese and English. Terms is at the bottom of the page."
+                "pt": "No alto, Sair (1) encerra o acesso e o botão de idioma (3) troca entre português e inglês. Os Termos (2) ficam no fim da página.",
+                "en": "At the top, Sign out (1) ends the session and the language button (3) switches between Portuguese and English. Terms (2) is at the bottom of the page."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/admin-affiliates/partner-08.pt.jpg",
+                "en": "help/img/guides/admin-affiliates/partner-08.en.jpg"
+              }
             }
           ]
         },

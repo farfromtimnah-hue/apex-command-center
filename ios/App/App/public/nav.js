@@ -383,10 +383,15 @@ function navSvg(type) {
          and a long menu scrolls inside itself. overflow: clip (not hidden) on
          the wrapper is what lets the rail stick. */
       "@media (min-width: 721px) {" +
-      " #appHeader { position: sticky; top: 0; z-index: 900; }" +
+      " #appHeader { position: sticky; top: 0; z-index: 90; }" +
       " #pageWrapper:has(> #navSidebar) { overflow: clip; }" +
       " #navSidebar { position: sticky; top: 64px; height: calc(100vh - 64px); min-height: 0; }" +
       " #navSidebar .apex-nav-items { flex: 1 1 0; min-height: 0; }" +
+      /* The "back to meeting prep" bar (41px) sits above the header. */
+      " body:has(> #prepReturn) #appHeader { top: 41px; }" +
+      " body:has(> #prepReturn) #navSidebar { top: 105px; height: calc(100vh - 105px); }" +
+      /* The iPad app's header is taller by the status bar. */
+      " html.apex-native #navSidebar { top: calc(64px + env(safe-area-inset-top)); height: calc(100vh - 64px - env(safe-area-inset-top)); }" +
       " }" +
       "@media (max-width: 720px) { #navSidebar { display: none; } }";
 

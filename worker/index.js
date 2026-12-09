@@ -40344,6 +40344,11 @@ async function billingAlert(env, kind, o) {
 // pushed alone; the alert is marked sent only when every one of them was reached. Without the
 // table (migration not applied yet) the old single push stays.
 async function billingAlertPush(env, alertId, kind, clientId, fallbackName) {
+    // The test client's billing is practice: the alert is kept, nobody is pushed, now or on a retry.
+    if (clientId === DELETION_TEST_CLIENT) {
+        await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
+        return true;
+    }
     var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer', 'rafa')").all()).results || [])
         .map(function(r) { return r.email; }).filter(Boolean);
     if (!emails.length) { console.log("billing alert: no developer or rafa user to tell"); return false; }

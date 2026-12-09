@@ -126,7 +126,12 @@ const closed = async (w, label, method, rest, body, o) => { const r = await w.pv
   const c = await w.pv("POST", "/api/billing/cancel-in-app", {});
   check("cancel in the sandbox works", c.status === 200 && c.json?.ok === true, why(c));
   check("only the sandbox key was used", w.calls.stripe.length > 0 && w.calls.stripe.every((x) => x.headers.Authorization === "Bearer sk_test_billing"));
-  check("no staff push and no cancel intent from a preview", w.calls.push.length === 0 && !w.d.one("SELECT 1 AS x FROM billing_cancel_intents"), JSON.stringify(w.calls.push));
+  check("no staff push and no cancel intent from a preview", w.pushedTo().length === 0 && !w.d.one("SELECT 1 AS x FROM billing_cancel_intents"), JSON.stringify(w.pushedTo()));
+  const rec = w.d.one("SELECT pushed_at FROM billing_alerts WHERE client_id = ? AND kind = 'cancel_scheduled'", TC);
+  check("the sandbox cancel is recorded, and marked so it is never pushed later", !!rec && !!rec.pushed_at, JSON.stringify(rec));
+  const hk = await w.hook({ id: "evt_pv_cancel", object: "event", type: "customer.subscription.updated", livemode: false, data: { object: w.subs.sub_a } });
+  await w.W.billingAlertRetry(w.env);
+  check("the sandbox webhook and the retry push nobody either", hk.status === 200 && w.pushedTo().length === 0, why(hk) + JSON.stringify(w.pushedTo()));
   await opens(w, "POST", "/api/billing/portal", {});
   await opens(w, "POST", "/api/billing/cancel", {});
   await opens(w, "POST", "/api/billing/restart", { renewal_consent: true, adult_business: true });

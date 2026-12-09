@@ -131,7 +131,7 @@ html.bs-ui :is(.field-group input:not([type="checkbox"]):not([type="radio"]):not
 }
 /* Every dropdown keeps its arrow, so it never looks like a text box. */
 html.bs-ui .field-group select { -webkit-appearance: menulist; appearance: auto; }
-html.bs-ui :is(input, select, textarea):focus { border-color: var(--gold); }
+html.bs-ui :is(input, select, textarea):focus { border-color: var(--gold) !important; }
 html.bs-ui :is(.field-group label, .form-grid label, .field-label) { font-weight: 400; color: var(--label2); }
 
 /* ── Status pills ─────────────────────────────────────────────────────── */

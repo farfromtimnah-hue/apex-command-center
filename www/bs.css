@@ -51,7 +51,16 @@ html.bs-ui :is(.content-card, .promo-card, .info-card, .summary-card, .contact-c
 html.bs-ui :is(.fig, .callout, .layer, .suppress-box, .lead-chip-col) { border-radius: 18px; }
 html.bs-ui :is(.fig, .lead-chip-col) { border: 0; }
 html.bs-ui :is(.pending-strip, .section-hero) { border-radius: var(--rc); }
-html.bs-ui .content-card-header { border-bottom-width: .5px; }
+/* One inset for everything in a card: 20px, whether or not the page styled it. */
+html.bs-ui .content-card > .content-card-header { padding: 16px 20px; border-bottom: .5px solid var(--border); }
+html.bs-ui .content-card .content-card-title { margin: 0; }
+html.bs-ui .content-card > p { margin: 12px 0; padding: 0 20px; }
+html.bs-ui #watchedFilesList { padding: 0 20px 14px; }
+html.bs-ui :is(#goalApprovalsList, #interviewSittingsList, #contractReviewsList, #staleContractNoticesList,
+  #dormantLoginsList, #sellerLoginRequestsList) { padding: 0 16px; }
+html.bs-ui :is(#tellUsPicker, #tellUsConvo) { padding: 4px 4px 0; }
+html.bs-ui #supportPanelSection .content-card > div[style*="padding:0 16px 8px"] { padding: 12px 20px 8px !important; }
+html.bs-ui .content-card > div:has(+ #leaderboardContainer) { padding: 12px 20px !important; }
 
 /* ── Segmented controls ───────────────────────────────────────────────── */
 html.bs-ui :is(.inv-subtab-bar, .mode-tabs, .tab-strip) {

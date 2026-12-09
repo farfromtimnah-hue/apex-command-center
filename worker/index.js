@@ -1446,9 +1446,42 @@ var STAFF_MANAGE_BLOCKED_MSG = "Este ato s\u00f3 pode ser feito pelo pr\u00f3pri
 // that saves, so she and her helpers need a single sign in. Both facts come from
 // the server: the signed in session's role and the test client's fixed id (never
 // its name). It reaches only what that client's own login reaches under its own
-// /api/clients/<id>/ routes, minus legal acts, logins, messages to real people,
-// and any card payment route that is not proven to run on a Stripe test key.
+// /api/clients/<id>/ routes, minus legal acts and signing for the company, logins,
+// anything that texts or pushes, real outside accounts, and any card payment
+// route that is not proven to run on a Stripe test key.
 var PREVIEW_TEST_BLOCKED_MSG = "Bloqueado na pr\u00e9via. Entre como o cliente de teste. / Blocked in preview. Sign in as the test client.";
+
+// Closed whatever the body says: messages and pushes to a real person, supplier
+// orders, real Facebook and Thumbtack accounts, and signing or attesting for the company.
+var PREVIEW_TEST_BLOCKED_REST = new RegExp("^(" + [
+    "help-request",
+    "gm/wizard/contract-request",
+    "gm/contracts/[^/]+/(custom-clause|route)",
+    "gm/estimates/[^/]+/(sign-request|sign-approve)",
+    "gm/custom-clauses/[^/]+/attorney-review",
+    "gm/contract-own-templates/[^/]+/reviewed",
+    "gm/abc/order",
+    "gm/abc/drafts/[^/]+/send",
+    "gm/(meta|thumbtack)/.*"
+].join("|") + ")$");
+
+// The two cases that depend on what is asked. Anything unreadable is blocked.
+async function previewTestClientBodyBlocked(request, env, rest) {
+    var send = /^gm\/estimates\/[^\/]+\/send$/.test(rest);
+    var ev = rest.match(/^gm\/events(?:\/([^\/]+))?$/);
+    if (!send && !ev) { return false; }
+    var body = null;
+    try { body = await request.clone().json(); } catch (e) { body = null; }
+    // The one-link send signs the contract for the company (check_only only asks).
+    if (send) { return !!body && body.full_flow === true && body.check_only !== true; }
+    // A meeting with a lead can text that person.
+    if (body && body.lead_id) { return true; }
+    if (!ev[1]) { return false; }
+    try {
+        var row = await env.DB.prepare("SELECT lead_id FROM gm_events WHERE id = ? AND client_id = ?").bind(ev[1], DELETION_TEST_CLIENT).first();
+        return !!(row && row.lead_id);
+    } catch (e2) { return true; }
+}
 
 function previewTestClientWriter(user, clientId) {
     return !!user && user.role === "developer" && clientId === DELETION_TEST_CLIENT;
@@ -1461,15 +1494,14 @@ async function previewTestClientGate(request, env, path) {
     if (url.searchParams.getAll("previewAs").length !== 1 || url.searchParams.has("previewSeller")) { return readOnly; }
     if (path.indexOf(base) !== 0 || !clientRequestAllowed(path, request.method, DELETION_TEST_CLIENT)) { return readOnly; }
     var rest = path.slice(base.length);
-    // These send to a real person (Apex staff) or to a supplier.
-    if (/^(help-request|gm\/wizard\/contract-request|gm\/contracts\/[^\/]+\/custom-clause|gm\/abc\/order|gm\/abc\/drafts\/[^\/]+\/send)$/.test(rest)) {
+    // The same legal acts and login route staff manage keeps closed, card payments included.
+    if (staffManageBlockedRest(rest)) { return jsonErr(STAFF_MANAGE_BLOCKED_MSG, 403); }
+    if (PREVIEW_TEST_BLOCKED_REST.test(rest) || await previewTestClientBodyBlocked(request, env, rest)) {
         return jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403);
     }
     if (/^gm\/stripe\//.test(rest)) {
         var key = String(stripeEnvFor(env, DELETION_TEST_CLIENT).STRIPE_SECRET_KEY || "").trim();
         if (!/^(sk|rk)_test_/.test(key)) { return jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403); }
-    } else if (staffManageBlockedRest(rest)) {
-        return jsonErr(STAFF_MANAGE_BLOCKED_MSG, 403);
     }
     // The spreadsheet usage log is not a change to the client's data.
     if (rest !== "gm/leads-grid-events") {

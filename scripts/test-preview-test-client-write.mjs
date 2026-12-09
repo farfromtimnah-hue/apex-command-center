@@ -16,11 +16,13 @@ const ins = d.raw.prepare("INSERT INTO clients (id, name, status, archived, staf
 ins.run(TC, "TESTING CLIENT PORTAL - DO NOT CLOSE", "active");
 // The same name on another business must not matter.
 ins.run(OTHER, "TESTING CLIENT PORTAL - DO NOT CLOSE", "active");
+d.raw.exec("CREATE TABLE IF NOT EXISTS gm_events (id TEXT PRIMARY KEY, client_id TEXT, lead_id TEXT)");
+d.raw.exec("INSERT INTO gm_events (id, client_id, lead_id) VALUES ('ev-lead', '" + TC + "', 'l-1'), ('ev-plain', '" + TC + "', NULL)");
 
 const logged = [];
-const F = build(["previewTestClientWriter", "previewTestClientGate", "previewWriteGate", "staffManageBlockedRest", "clientRequestAllowed",
+const F = build(["previewTestClientWriter", "previewTestClientGate", "previewTestClientBodyBlocked", "previewWriteGate", "staffManageBlockedRest", "clientRequestAllowed",
   "stripeEnvFor", "loginActivityPathGroup", "previewClientId", "isAdminRole", "handleGetPortalMe", "sellerCostsSetting"],
-  ["PREVIEW_READONLY_MSG", "STAFF_MANAGE_BLOCKED_MSG", "PREVIEW_TEST_BLOCKED_MSG", "DELETION_TEST_CLIENT", "STRIPE_SANDBOX_CLIENT_ID"],
+  ["PREVIEW_READONLY_MSG", "STAFF_MANAGE_BLOCKED_MSG", "PREVIEW_TEST_BLOCKED_MSG", "DELETION_TEST_CLIENT", "STRIPE_SANDBOX_CLIENT_ID", "PREVIEW_TEST_BLOCKED_REST"],
   Object.assign({}, baseStubs, {
     URL: globalThis.URL,
     DEFAULT_WHATSAPP_TEMPLATES: { portal_help_request: "x" },
@@ -31,8 +33,8 @@ const F = build(["previewTestClientWriter", "previewTestClientGate", "previewWri
 const env = { DB: d.DB, STRIPE_SECRET_KEY: "sk_live_x", STRIPE_SANDBOX_SECRET_KEY: "sk_test_x" };
 const dev = { role: "developer", email: "dev@x" };
 // The same choice fetch() makes for a write with ?previewAs= from a staff role.
-const call = (user, method, path, q, e) => {
-  const r = { url: "https://x.test" + path + "?" + q, method, user };
+const call = (user, method, path, q, e, body) => {
+  const r = { url: "https://x.test" + path + "?" + q, method, user, clone: () => ({ json: async () => { if (body === undefined) { throw new Error("no body"); } return body; } }) };
   return F.previewTestClientWriter(user, new URL(r.url).searchParams.get("previewAs"))
     ? F.previewTestClientGate(r, e || env, path) : F.previewWriteGate(r, e || env, path);
 };
@@ -83,6 +85,34 @@ async function main() {
   for (const rest of ["help-request", "gm/wizard/contract-request", "gm/contracts/c-1/custom-clause", "gm/abc/order", "gm/abc/drafts/d-1/send", "gm/contracts/c-1/company-sign", "gm/change-orders/c-1/company-sign", "login"]) {
     ok(refused(await call(dev, "POST", P(TC, rest), "previewAs=" + TC)), "blocked on the test client: " + rest);
   }
+
+  const as = (method, rest, body, e) => call(dev, method, P(TC, rest), "previewAs=" + TC, e, body);
+  // Signing for the company, by any door.
+  ok(refused(await as("POST", "gm/estimates/e-1/sign-approve", { consent: true })), "blocked: sign for the company (sign-approve)");
+  ok(refused(await as("POST", "gm/estimates/e-1/send", { full_flow: true, consent: true })), "blocked: one-link send that signs");
+  ok(refused(await as("POST", "gm/estimates/e-1/send", { full_flow: true, check_only: "true" })), "blocked: check_only that is not the boolean true");
+  ok(await as("POST", "gm/estimates/e-1/send", { full_flow: true, check_only: true }) === null, "allowed: one-link check only");
+  ok(await as("POST", "gm/estimates/e-1/send", {}) === null && await as("POST", "gm/estimates/e-1/send") === null, "allowed: plain estimate send (a link, nothing is sent)");
+  for (const rest of ["gm/estimates/e-1/sign-request", "gm/contracts/c-1/route", "gm/contract-own-templates/t-1/reviewed"]) {
+    ok(refused(await as("POST", rest, {})), "blocked: " + rest);
+  }
+  ok(refused(await as("PUT", "gm/custom-clauses/c-1/attorney-review", {})), "blocked: attorney review");
+  for (const rest of ["gm/stripe/connect", "gm/stripe/reaccept", "gm/stripe/disconnect"]) {
+    ok(refused(await as("POST", rest, {})), "blocked even with a sandbox key: " + rest);
+  }
+  for (const rest of ["gm/meta/connect", "gm/meta/pages", "gm/meta/disconnect", "gm/thumbtack/connect", "gm/thumbtack/disconnect", "gm/thumbtack/phones", "gm/thumbtack/test-lead"]) {
+    ok(refused(await as("POST", rest, {})), "blocked: " + rest);
+  }
+  // Meetings that could text someone.
+  ok(refused(await as("POST", "gm/events", { lead_id: "l-1" })), "blocked: new meeting with a lead");
+  ok(await as("POST", "gm/events", { title: "x" }) === null, "allowed: new meeting without a lead");
+  ok(refused(await as("PUT", "gm/events/ev-lead", { start_time: "10:00" })), "blocked: change a lead's meeting");
+  ok(refused(await as("DELETE", "gm/events/ev-lead")), "blocked: delete a lead's meeting");
+  ok(refused(await as("PUT", "gm/events/ev-plain", { lead_id: "l-1" })), "blocked: attach a lead to a meeting");
+  ok(await as("PUT", "gm/events/ev-plain", { title: "y" }) === null && await as("DELETE", "gm/events/ev-plain") === null, "allowed: change or delete a meeting with no lead");
+  ok(refused(await as("DELETE", "gm/events/ev-plain", undefined, { DB: { prepare: () => { throw new Error("down"); } } })), "meeting lookup fails: refused");
+  // Deleting the test client's own rows stays.
+  ok(await as("DELETE", "gm/leads/l-1") === null && await as("DELETE", "gm/jobs/j-1") === null, "allowed: delete the test client's own lead and job");
 
   // Card payments only on a proven Stripe test key.
   const stripe = P(TC, "gm/stripe/tap/payment-intent");

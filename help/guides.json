@@ -25993,8 +25993,8 @@
             {
               "n": 2,
               "text": {
-                "pt": "Toque em + Novo afiliado. Escreva o Nome (1). Contato e Tipo são opcionais. Escolha a Situação e a Comissão (2) e toque em Adicionar afiliado (3).",
-                "en": "Tap + Add affiliate. Type the Name (1). Contact and Type are optional. Choose the Status and the Commission (2), then tap Add affiliate (3)."
+                "pt": "Toque em + Novo afiliado. Escreva o Nome (1). Contato, Tipo e Celular são opcionais. Escolha a Situação e a Comissão (2) e toque em Adicionar afiliado (3). Se você escrever o celular, o Apex também cria o convite para a área do parceiro.",
+                "en": "Tap + Add affiliate. Type the Name (1). Contact, Type and Mobile number are optional. Choose the Status and the Commission (2), then tap Add affiliate (3). If you type a mobile number, Apex also makes the partner area invite."
               },
               "image": {
                 "pt": "help/img/guides/admin-affiliates/affiliates-02.pt.jpg",
@@ -26176,13 +26176,10 @@
             {
               "n": 8,
               "text": {
-                "pt": "O botão da conta (1) abre os Termos e Sair (2). O botão de idioma (3) troca entre português e inglês.",
-                "en": "The account button (1) opens Terms and Sign out (2). The language button (3) switches between Portuguese and English."
+                "pt": "No alto, Sair encerra o acesso e o botão de idioma troca entre português e inglês. Os Termos ficam no fim da página.",
+                "en": "At the top, Sign out ends the session and the language button switches between Portuguese and English. Terms is at the bottom of the page."
               },
-              "image": {
-                "pt": "help/img/guides/admin-affiliates/partner-08.pt.jpg",
-                "en": "help/img/guides/admin-affiliates/partner-08.en.jpg"
-              }
+              "image": null
             }
           ]
         },
@@ -32065,8 +32062,8 @@
             {
               "n": 1,
               "text": {
-                "pt": "Abra Materiais de divulgação. Primeiro troque para o lado Business System (veja o guia Trocar entre Consultoria e Business System). Depois toque em Materiais de divulgação (1) no menu. A página guarda os vídeos de divulgação prontos para publicar.",
-                "en": "Open Promo materials. First switch to the Business System side (see the guide Switch between Consulting and Business System). Then press Promo materials (1) in the menu. The page holds the promo videos that are ready to post."
+                "pt": "Abra Materiais de divulgação. Primeiro troque para o lado Business System (veja o guia Trocar entre Consultoria e Business System). Depois toque em Materiais de divulgação (1) no menu e na aba Vídeos para postar (2). Essa aba guarda os vídeos de divulgação prontos para publicar.",
+                "en": "Open Promo materials. First switch to the Business System side (see the guide Switch between Consulting and Business System). Then press Promo materials (1) in the menu and the Videos to post tab (2). That tab holds the promo videos that are ready to post."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-01.pt.jpg",
@@ -32077,7 +32074,7 @@
               "n": 2,
               "text": {
                 "pt": "Escolha o idioma e leia Como publicar. As abas (1) escolhem o idioma dos vídeos e do texto do post: Português ou English. A caixa escura (2) diz o que fazer: no Instagram, copie o texto, baixe o vídeo e publique. No Facebook, LinkedIn e X, o botão abre com o texto já escrito e você envia o vídeo. Os vídeos de divulgação ficam um embaixo do outro (3): Aprenda, Um só link: orçamento, contrato e entrada, e Previsão do tempo.",
-                "en": "Choose the language and read How to post. The tabs (1) set the language of the videos and of the post text: Português or English. The dark box (2) says what to do: on Instagram, copy the text, download the video and post it. For Facebook, LinkedIn and X, the button opens with the text already written and you upload the video yourself. The promos are listed one under the other (3): Aprenda, One link: estimate, contract and deposit, and Weather."
+                "en": "Choose the language and read How to post. The tabs (1) set the language of the videos and of the post text: Português or English. The dark box (2) says what to do: on Instagram, copy the text, download the video and post it. For Facebook, LinkedIn and X, the button opens with the text already written and you upload the video yourself. The promos are listed one under the other (3): Aprenda, One link: estimate, contract, deposit, and Weather."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-02.pt.jpg",

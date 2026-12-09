@@ -1460,6 +1460,7 @@ var PREVIEW_TEST_BLOCKED_REST = new RegExp("^(" + [
     "gm/estimates/[^/]+/(sign-request|sign-approve)",
     "gm/custom-clauses/[^/]+/attorney-review",
     "gm/contract-own-templates/[^/]+/reviewed",
+    "gm/stripe/tap/enable",
     "gm/abc/order",
     "gm/abc/drafts/[^/]+/send",
     "gm/(meta|thumbtack)/.*"

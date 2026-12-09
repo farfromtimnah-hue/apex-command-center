@@ -379,6 +379,15 @@ function navSvg(type) {
       "body.lang-en .show-pt { display: none; }" +
 
       /* Mobile: hide the nav rail entirely */
+      /* Wide screens: the header and the rail stay put while the page scrolls,
+         and a long menu scrolls inside itself. overflow: clip (not hidden) on
+         the wrapper is what lets the rail stick. */
+      "@media (min-width: 721px) {" +
+      " #appHeader { position: sticky; top: 0; z-index: 900; }" +
+      " #pageWrapper:has(> #navSidebar) { overflow: clip; }" +
+      " #navSidebar { position: sticky; top: 64px; height: calc(100vh - 64px); min-height: 0; }" +
+      " #navSidebar .apex-nav-items { flex: 1 1 0; min-height: 0; }" +
+      " }" +
       "@media (max-width: 720px) { #navSidebar { display: none; } }";
 
     document.head.appendChild(el);

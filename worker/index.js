@@ -1445,64 +1445,91 @@ var STAFF_MANAGE_BLOCKED_MSG = "Este ato s\u00f3 pode ser feito pelo pr\u00f3pri
 // DEVELOPER PREVIEW OF THE TEST CLIENT (Nicole, 2026-12-09): the one preview
 // that saves, so she and her helpers need a single sign in. Both facts come from
 // the server: the signed in session's role and the test client's fixed id (never
-// its name). It reaches only what that client's own login reaches under its own
-// /api/clients/<id>/ routes, minus legal acts and signing for the company, logins,
-// anything that texts or pushes, real outside accounts, and any card payment
-// route that is not proven to run on a Stripe test key.
-var PREVIEW_TEST_BLOCKED_MSG = "Bloqueado na pr\u00e9via. Entre como o cliente de teste. / Blocked in preview. Sign in as the test client.";
-
-// Closed whatever the body says: messages and pushes to a real person, supplier
-// orders, real Facebook and Thumbtack accounts, and signing or attesting for the company.
-var PREVIEW_TEST_BLOCKED_REST = new RegExp("^(" + [
-    "help-request",
-    "gm/wizard/contract-request",
-    "gm/contracts/[^/]+/(custom-clause|route)",
-    "gm/estimates/[^/]+/(sign-request|sign-approve)",
-    "gm/custom-clauses/[^/]+/attorney-review",
-    "gm/contract-own-templates/[^/]+/reviewed",
-    "gm/stripe/tap/enable",
-    "gm/abc/order",
-    "gm/abc/drafts/[^/]+/send",
-    "gm/(meta|thumbtack)/.*"
-].join("|") + ")$");
-
-// The two cases that depend on what is asked. Anything unreadable is blocked.
-async function previewTestClientBodyBlocked(request, env, rest) {
-    var send = /^gm\/estimates\/[^\/]+\/send$/.test(rest);
-    var ev = rest.match(/^gm\/events(?:\/([^\/]+))?$/);
-    if (!send && !ev) { return false; }
-    var body = null;
-    try { body = await request.clone().json(); } catch (e) { body = null; }
-    // The one-link send signs the contract for the company (check_only only asks).
-    if (send) { return !!body && body.full_flow === true && body.check_only !== true; }
-    // A meeting with a lead can text that person.
-    if (body && body.lead_id) { return true; }
-    if (!ev[1]) { return false; }
-    try {
-        var row = await env.DB.prepare("SELECT lead_id FROM gm_events WHERE id = ? AND client_id = ?").bind(ev[1], DELETION_TEST_CLIENT).first();
-        return !!(row && row.lead_id);
-    } catch (e2) { return true; }
-}
+// its name). Everything that only touches test data or runs on a sandbox works,
+// each sandbox proven from the Worker's own settings, else blocked. Closed:
+// logins, passkeys, people, deletion, anything on the developer's own account,
+// and anything that reaches a real person or a real outside account.
+var PREVIEW_TEST_BLOCKED_MSG = "Bloqueado na prévia: isto alcança uma pessoa ou conta real. / Blocked in preview: this reaches a real person or account.";
+// The Apex subscription routes, answered for the test client. Apple purchases stay
+// closed: they belong to the Apple ID on the device, which is the developer's own.
+var PREVIEW_TEST_BILLING_PATHS = ["/api/billing/status", "/api/billing/cancel", "/api/billing/portal", "/api/billing/cancel-in-app", "/api/billing/restart"];
 
 function previewTestClientWriter(user, clientId) {
     return !!user && user.role === "developer" && clientId === DELETION_TEST_CLIENT;
 }
 
+// One previewAs naming the test client, no salesperson, a developer session.
+function previewTestClientRequest(user, url) {
+    return url.searchParams.getAll("previewAs").length === 1 && !url.searchParams.has("previewSeller") &&
+        previewTestClientWriter(user, url.searchParams.get("previewAs"));
+}
+
+// Sandbox billing for the test client: the mode is sandbox and no live account row.
+// The cancel and portal routes use the row's own mode, so both are checked.
+async function previewTestBillingSandbox(env) {
+    try {
+        if (billingModeFor(env, await billingSettings(env), DELETION_TEST_CLIENT) !== "sandbox") { return false; }
+        var acct = await env.DB.prepare("SELECT livemode FROM billing_accounts WHERE client_id = ?").bind(DELETION_TEST_CLIENT).first();
+        return !acct || !Number(acct.livemode);
+    } catch (e) { return false; }
+}
+
+// Marks this request's own session object, so the few handlers that accept only
+// the business's sign in (ABC Supply, material settings, Apex billing) answer the
+// developer for the test client. Nothing is stored and no login changes.
+async function previewTestClientMark(request, env) {
+    var url = new URL(request.url);
+    var user = null;
+    try { user = await authenticate(request, env); } catch (e) { return; }
+    if (!previewTestClientRequest(user, url)) { return; }
+    user.preview_client = DELETION_TEST_CLIENT;
+    user.preview_abc = abcSettings(env, DELETION_TEST_CLIENT).mode === "sandbox";
+    if (PREVIEW_TEST_BILLING_PATHS.indexOf(url.pathname) !== -1 && await previewTestBillingSandbox(env)) {
+        var access = await clientAccessState(env, DELETION_TEST_CLIENT);
+        user.preview_billing = { access_ended: !!(access.off && access.source === "ended") };
+    }
+}
+
+// Is the outside system behind this route a sandbox for the test client?
+async function previewTestClientNotSandbox(env, rest) {
+    if (/^gm\/stripe\//.test(rest)) {
+        return !/^(sk|rk)_test_/.test(String(stripeEnvFor(env, DELETION_TEST_CLIENT).STRIPE_SECRET_KEY || "").trim());
+    }
+    if (/^gm\/abc\//.test(rest)) { return abcSettings(env, DELETION_TEST_CLIENT).mode !== "sandbox"; }
+    if (/^gm\/thumbtack\//.test(rest)) {
+        var tt = thumbtackSettings(env);
+        return !(tt.mode === "staging" && thumbtackClientAllowed(tt, DELETION_TEST_CLIENT));
+    }
+    return false;
+}
+
+// A text goes out only for a meeting booked on the public page with the
+// customer's "agreed" (reminderTextFacts). A meeting made in the app never has one.
+async function previewTestClientWouldText(request, env, rest) {
+    var ev = rest.match(/^gm\/events\/([^\/]+)$/);
+    if (!ev) { return false; }
+    try {
+        return !!(await env.DB.prepare("SELECT 1 AS x FROM gm_booking_requests WHERE event_id = ? AND client_id = ? AND sms_consent_status = 'agreed'")
+            .bind(ev[1], DELETION_TEST_CLIENT).first());
+    } catch (e) { return true; }
+}
+
 async function previewTestClientGate(request, env, path) {
     var url = new URL(request.url);
     var readOnly = jsonErr(PREVIEW_READONLY_MSG, 403);
+    var blocked = jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403);
     var base = "/api/clients/" + DELETION_TEST_CLIENT + "/";
     if (url.searchParams.getAll("previewAs").length !== 1 || url.searchParams.has("previewSeller")) { return readOnly; }
-    if (path.indexOf(base) !== 0 || !clientRequestAllowed(path, request.method, DELETION_TEST_CLIENT)) { return readOnly; }
-    var rest = path.slice(base.length);
-    // The same legal acts and login route staff manage keeps closed, card payments included.
-    if (staffManageBlockedRest(rest)) { return jsonErr(STAFF_MANAGE_BLOCKED_MSG, 403); }
-    if (PREVIEW_TEST_BLOCKED_REST.test(rest) || await previewTestClientBodyBlocked(request, env, rest)) {
-        return jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403);
-    }
-    if (/^gm\/stripe\//.test(rest)) {
-        var key = String(stripeEnvFor(env, DELETION_TEST_CLIENT).STRIPE_SECRET_KEY || "").trim();
-        if (!/^(sk|rk)_test_/.test(key)) { return jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403); }
+    var rest = null;
+    if (PREVIEW_TEST_BILLING_PATHS.indexOf(path) !== -1 && request.method === "POST") {
+        if (!(await previewTestBillingSandbox(env))) { return blocked; }
+    } else {
+        if (path.indexOf(base) !== 0 || !clientRequestAllowed(path, request.method, DELETION_TEST_CLIENT)) { return readOnly; }
+        rest = path.slice(base.length);
+        if (rest === "login") { return jsonErr(STAFF_MANAGE_BLOCKED_MSG, 403); }
+        // A push to Apex staff, and the live Facebook account (Meta has no sandbox here).
+        if (rest === "help-request" || /^gm\/meta\//.test(rest)) { return blocked; }
+        if (await previewTestClientNotSandbox(env, rest) || await previewTestClientWouldText(request, env, rest)) { return blocked; }
     }
     // The spreadsheet usage log is not a change to the client's data.
     if (rest !== "gm/leads-grid-events") {
@@ -22886,7 +22913,9 @@ async function handleGetPortalMe(request, env) {
             // Only meaningful to an admin previewing this client: tells the
             // portal whether it is in manage mode (see previewWriteGate).
             staff_manage: !!(previewId && Number(client.staff_manage) === 1),
-            preview_write: !!previewId && previewTestClientWriter(user, previewId)
+            preview_write: !!previewId && previewTestClientWriter(user, previewId),
+            preview_billing: !!previewId && previewTestClientWriter(user, previewId) && await previewTestBillingSandbox(env),
+            preview_ended: !!previewId && previewTestClientWriter(user, previewId) && (await clientAccessState(env, previewId)).source === "ended"
         });
     } catch (e) {
         return jsonErr("Error fetching portal profile: " + e.message, 500);
@@ -44035,6 +44064,7 @@ async function billingOwnerGate(request, env) {
     var user = null;
     try { user = await authenticate(request, env); } catch (e) { user = null; }
     if (!user) { return { res: jsonErr("Unauthorized", 401) }; }
+    if (user.preview_billing) { return { who: { clientId: user.preview_client, login: "developer-preview", preview: true }, user: user.preview_billing }; }
     var who = billingOwnerWho(user);
     if (!who) { return { res: jsonErr("Forbidden", 403) }; }
     return { who: who, user: user };
@@ -44049,6 +44079,9 @@ async function billingStaffGate(request, env) {
 }
 // A staff alert that never makes the owner's request wait for a push.
 function billingAlertBg(request, env, kind, o) {
+    // A test in the developer preview never pushes staff.
+    var actor = request ? AUTH_CACHE.get(request) : null;
+    if (actor && actor.preview_client) { return null; }
     var p = billingAlert(env, kind, o).catch(function(e) { console.log("billing alert failed: " + (e && e.message)); });
     var ctx = request ? REQUEST_CTX.get(request) : null;
     if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(p); return null; }
@@ -44128,7 +44161,8 @@ async function billingPortalWork(request, env, who, kind) {
     var nowIso = new Date().toISOString();
     if (isCancel) {
         intentId = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, who.clientId, who.login, nowIso).run();
+        // No intent row from a preview: an unfinished one pushes staff later.
+        if (!who.preview) { await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, who.clientId, who.login, nowIso).run(); }
         billingAlertBg(request, env, "cancel_clicked", { subject_id: who.clientId, client_id: who.clientId, ref: intentId });
     }
     var failRef = intentId || ("portal:" + who.clientId + ":" + nowIso.slice(0, 13));
@@ -44171,7 +44205,7 @@ async function handlePostBillingCancelInApp(request, env) {
     if (r.acct.cancel_at) { return jsonOk({ ok: true, already_scheduled: true, cancel_at: r.acct.cancel_at }); }
     var intentId = crypto.randomUUID();
     var nowIso = new Date().toISOString();
-    await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, g.who.clientId, g.who.login, nowIso).run();
+    if (!g.who.preview) { await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, g.who.clientId, g.who.login, nowIso).run(); }
     var sub = null;
     try {
         sub = await billingStripe(env, r.acct.livemode ? 1 : 0, "POST", "/v1/subscriptions/" + r.stripe.stripe_subscription_id, { cancel_at_period_end: "true" });
@@ -49758,7 +49792,7 @@ async function handlePostGmContractCustomClause(id, cid, request, env) {
         try {
             var emails = (await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer','rafa')").all()).results.map(function(r) { return r.email; }).filter(Boolean);
             var client = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(id).first();
-            if (emails.length) { await pushToUsers(env, emails, { title: "Cláusula personalizada", body: (client ? client.name : id) + " escreveu uma cláusula própria em " + area + " (" + contractDisplayNumber(c) + ")", url: "/dashboard.html" }); }
+            if (emails.length && !user.preview_client) { await pushToUsers(env, emails, { title: "Cláusula personalizada", body: (client ? client.name : id) + " escreveu uma cláusula própria em " + area + " (" + contractDisplayNumber(c) + ")", url: "/dashboard.html" }); }
         } catch (e3) { console.error("custom clause push failed", e3 && e3.message); }
         return jsonOk({ created: true, custom_clause_id: ccid });
     } catch (e) {
@@ -51586,6 +51620,7 @@ function abcNotAvailable() {
 // Only the signed-in owner of THIS business. Platform staff is refused too:
 // ABC wants the contractor present for pricing and orders.
 function abcOwnerGuard(user, clientId) {
+    if (user && user.preview_client === clientId && user.preview_abc) { return null; }
     if (!user) { return jsonErr("Unauthorized", 401); }
     if (user.role !== "client" || !user.client_id || user.client_id !== clientId) { return jsonErr("Forbidden", 403); }
     if (sessionSellerName(user)) { return jsonErr2("Só o dono da empresa pode conectar a ABC Supply.", "Only the business owner can connect ABC Supply.", 403); }
@@ -53366,6 +53401,7 @@ async function handlePostGmAbcPriceRows(id, request, env) {
 var GM_MATERIAL_FIELDS = ["order_extra_percent", "order_extra_source", "measure_kind", "piece_length", "piece_width", "piece_dim_unit", "coverage_per_piece", "sold_unit", "coverage_per_sold_unit"];
 
 function gmMaterialOwner(user, clientId) {
+    if (user && user.preview_client === clientId) { return null; }
     if (!user) { return jsonErr("Unauthorized", 401); }
     if (user.role !== "client" || !user.client_id || user.client_id !== clientId || sessionSellerName(user)) { return jsonErr("Forbidden", 403); }
     return null;
@@ -74486,7 +74522,7 @@ async function handlePostGmWizardContractRequest(id, request, env) {
             try {
                 var devRows = (await env.DB.prepare("SELECT email FROM users WHERE role = 'developer'").all()).results || [];
                 var devEmails = devRows.map(function(r) { return r.email; }).filter(Boolean);
-                if (devEmails.length) { await pushToUsers(env, devEmails, push); }
+                if (devEmails.length && !a.user.preview_client) { await pushToUsers(env, devEmails, push); }
             } catch (eP) { /* the ticket is saved; a push failure must not undo it */ }
             ans.contract_requested = nowIso;
             await env.DB.prepare("UPDATE gm_wizard_state SET answers_json = ?, updated_at = datetime('now') WHERE client_id = ?").bind(JSON.stringify(ans), id).run();
@@ -75388,6 +75424,8 @@ async function handleFetchRoutes(request, env, ctx) {
             var affiliateResponse = await affiliateRoute(request, env, path, method);
             if (affiliateResponse) { return affiliateResponse; }
         }
+
+        if (url.searchParams.get("previewAs") === DELETION_TEST_CLIENT) { await previewTestClientMark(request, env); }
 
         // Admin preview-as is READ-ONLY (except a staff_manage client, or the developer on the test client, see previewWriteGate and previewTestClientGate), enforced here at the API level — not
         // by hiding buttons. portal.html appends previewAs=<id> to every

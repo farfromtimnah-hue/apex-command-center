@@ -136,7 +136,7 @@ for (const lang of ["en", "pt"]) {
 // ---- the pages ----
 for (const dir of ["", "ios/App/App/public/"]) {
   const portal = read(dir + "portal.html"), client = read(dir + "client.html"), clients = read(dir + "clients.html");
-  ok(/billingCardStart\(\);/.test(portal) && /portalLoginRole !== "client"/.test(portal) && /PREVIEW_AS \|\|/.test(portal) && /apexIsNative/.test(portal.slice(portal.indexOf("function billingCardStart"), portal.indexOf("function billingCardStart") + 700)), (dir || "root") + ": portal draws the card only for the owner, not in a preview, with the iPhone flag passed");
+  ok(/billingCardStart\(\);/.test(portal) && /portalLoginRole !== "client"/.test(portal) && /!box \|\| !asOwner \|\|/.test(portal) && /var asOwner = !PREVIEW_AS \|\| window\.PORTAL_PREVIEW_BILLING === true;/.test(portal) && /apexIsNative/.test(portal.slice(portal.indexOf("function billingCardStart"), portal.indexOf("function billingCardStart") + 1400)), (dir || "root") + ": portal draws the card only for the owner, in a preview only for the sandbox test client, with the iPhone flag passed");
   ok(client.indexOf('id="billingPanelWrap"') !== -1 && client.indexOf("initBillingPanel();") !== -1 && client.indexOf("access-switch.js") !== -1, (dir || "root") + ": client.html has the billing panel");
   ok(clients.indexOf('id="needsContactCard"') !== -1 && clients.indexOf("loadNeedsContact();") !== -1 && clients.indexOf("access-switch.js") !== -1 && /onBusinessSide\(\)\) \{ return; \}/.test(clients), (dir || "root") + ": clients.html has the Needs contact list, Business System side only");
 }
@@ -267,7 +267,7 @@ for (const lang of ["en", "pt"]) {
 }
 for (const dir of ["", "ios/App/App/public/"]) {
   const portal = read(dir + "portal.html");
-  ok(portal.indexOf('id="endedCard"') !== -1 && /window\.PORTAL_ENDED = role\.ended === true;/.test(portal) && /window\.PORTAL_ENDED && ended && window\.apexEndedCard && !PREVIEW_AS/.test(portal), (dir || "root") + ": portal draws the ended card for an ended owner, never in a preview");
+  ok(portal.indexOf('id="endedCard"') !== -1 && /window\.PORTAL_ENDED = role\.ended === true;/.test(portal) && /window\.PORTAL_ENDED && ended && window\.apexEndedCard && asOwner &&/.test(portal), (dir || "root") + ": portal draws the ended card for an ended owner, in a preview only for the sandbox test client");
 }
 {
   const view = (o) => Object.assign({ name: "Sunrise Builders", side: "business_system", users_affected: 4, off: true, off_date: "2026-12-05", source: "ended", billing_status: "canceled", offer_keep_off: true, offer_comp: false, offer_turn_on: false }, o || {});

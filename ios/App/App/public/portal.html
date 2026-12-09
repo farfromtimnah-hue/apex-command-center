@@ -6473,13 +6473,16 @@
       if (!PREVIEW_AS && portalLoginRole === "client" && window.apexSubscribeRetry) {
         window.apexSubscribeRetry({ request: function(name, body) { return apiFetch("/api/billing/app/" + name, { method: "POST", body: body }); } });
       }
+      // Preview: sandbox test client only (the Worker decides).
+      var asOwner = !PREVIEW_AS || window.PORTAL_PREVIEW_BILLING === true;
       var ended = document.getElementById("endedCard");
-      if (window.PORTAL_ENDED && ended && window.apexEndedCard && !PREVIEW_AS) {
+      // Not the app's Apple sell screen in a preview.
+      if (window.PORTAL_ENDED && ended && window.apexEndedCard && asOwner && !(PREVIEW_AS && typeof apexIsNative === "function" && apexIsNative())) {
         window.apexEndedCard(ended, { lang: isEn() ? "en" : "pt", native: (typeof apexIsNative === "function") && apexIsNative(), api: apiFetch, onSignOut: handleSignOut, onDelete: startDeleteAccount });
         return;
       }
       var box = document.getElementById("billingCard");
-      if (!box || PREVIEW_AS || portalLoginRole !== "client" || portalPlan === "consulting" || !window.apexBillingCard) { return; }
+      if (!box || !asOwner || portalLoginRole !== "client" || portalPlan === "consulting" || !window.apexBillingCard) { return; }
       var native = (typeof apexIsNative === "function") && apexIsNative();
       // In the iPhone app a card subscriber cancels inside the app (no link out); the web keeps its billing card.
       if (native && window.apexNativeCancelCard) { window.apexNativeCancelCard(box, { lang: isEn() ? "en" : "pt", native: true, api: apiFetch }); return; }
@@ -8717,6 +8720,8 @@
           // Live off clients.status, re-read server-side on every portal load.
           clientStatus = me.status || "active";
           portalPlan = me.plan || null;
+          window.PORTAL_PREVIEW_BILLING = !!(PREVIEW_AS && !PREVIEW_SELLER && me.preview_billing === true);
+          if (window.PORTAL_PREVIEW_BILLING) { window.PORTAL_ENDED = me.preview_ended === true; }
           billingCardStart();
           closureStartPortal();
           // Whether this business lets its salespeople see costs.

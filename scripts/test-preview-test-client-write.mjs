@@ -1,135 +1,153 @@
-// The developer's preview of the TEST CLIENT saves; every other preview stays read only. The REAL gate and
-// the REAL owner allowlist are cut out of the Worker, on an in-memory SQLite. No network.
+// The developer's preview of the TEST CLIENT: what only touches test data or a sandbox works, what reaches a
+// real person or account does not, and nobody else gains anything. The REAL Worker router and handlers, on an
+// in-memory copy of the schema, with a fake Stripe. No network.
 //
 //   node scripts/test-preview-test-client-write.mjs
 import { readFileSync } from "node:fs";
-import { makeDb, build, baseStubs, workerSrc } from "./fixtures/d1-shim.mjs";
+import { newBilling, check } from "./fixtures/billing-world.mjs";
 
-let fail = 0;
-const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) { fail++; } };
+const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
+console.error = function () {};
+const TC = "test-client-temp-001", REAL = "c-real", NAME = "TESTING CLIENT PORTAL - DO NOT CLOSE";
+const LIVE = { STRIPE_SECRET_KEY: "sk_live_cards", STRIPE_SANDBOX_SECRET_KEY: "" };
 
-const TC = "test-client-temp-001", OTHER = "c-real";
-const d = makeDb([]);
-d.raw.exec(readFileSync(new URL("../migrations/2026-10-07_clients_staff_manage.sql", import.meta.url), "utf8"));
-d.raw.exec("CREATE TABLE IF NOT EXISTS message_templates (template_key TEXT PRIMARY KEY, template_text TEXT)");
-const ins = d.raw.prepare("INSERT INTO clients (id, name, status, archived, staff_manage) VALUES (?,?,?,0,0)");
-ins.run(TC, "TESTING CLIENT PORTAL - DO NOT CLOSE", "active");
-// The same name on another business must not matter.
-ins.run(OTHER, "TESTING CLIENT PORTAL - DO NOT CLOSE", "active");
-d.raw.exec("CREATE TABLE IF NOT EXISTS gm_events (id TEXT PRIMARY KEY, client_id TEXT, lead_id TEXT)");
-d.raw.exec("INSERT INTO gm_events (id, client_id, lead_id) VALUES ('ev-lead', '" + TC + "', 'l-1'), ('ev-plain', '" + TC + "', NULL)");
-
-const logged = [];
-const F = build(["previewTestClientWriter", "previewTestClientGate", "previewTestClientBodyBlocked", "previewWriteGate", "staffManageBlockedRest", "clientRequestAllowed",
-  "stripeEnvFor", "loginActivityPathGroup", "previewClientId", "isAdminRole", "handleGetPortalMe", "sellerCostsSetting"],
-  ["PREVIEW_READONLY_MSG", "STAFF_MANAGE_BLOCKED_MSG", "PREVIEW_TEST_BLOCKED_MSG", "DELETION_TEST_CLIENT", "STRIPE_SANDBOX_CLIENT_ID", "PREVIEW_TEST_BLOCKED_REST"],
-  Object.assign({}, baseStubs, {
-    URL: globalThis.URL,
-    DEFAULT_WHATSAPP_TEMPLATES: { portal_help_request: "x" },
-    authenticate: async (r) => r.user,
-    loginActivityRecord: async (env, r, f) => { logged.push(f); }
-  }));
-
-const env = { DB: d.DB, STRIPE_SECRET_KEY: "sk_live_x", STRIPE_SANDBOX_SECRET_KEY: "sk_test_x" };
-const dev = { role: "developer", email: "dev@x" };
-// The same choice fetch() makes for a write with ?previewAs= from a staff role.
-const call = (user, method, path, q, e, body) => {
-  const r = { url: "https://x.test" + path + "?" + q, method, user, clone: () => ({ json: async () => { if (body === undefined) { throw new Error("no body"); } return body; } }) };
-  return F.previewTestClientWriter(user, new URL(r.url).searchParams.get("previewAs"))
-    ? F.previewTestClientGate(r, e || env, path) : F.previewWriteGate(r, e || env, path);
-};
-const refused = (r) => !!r && r.status === 403;
-const P = (cid, rest) => "/api/clients/" + cid + "/" + rest;
-
-async function main() {
-  // Developer plus the test client writes, and it is recorded.
-  for (const [m, rest] of [["POST", "gm/leads"], ["PUT", "gm/leads/l-1"], ["DELETE", "gm/jobs/j-1"], ["PUT", "work-settings"], ["PUT", "goals"], ["POST", "gm/estimates"], ["POST", "gm/events"]]) {
-    ok(await call(dev, m, P(TC, rest), "previewAs=" + TC) === null, "developer, test client: " + m + " " + rest);
+async function world(env) {
+  const w = await newBilling({ env: Object.assign({
+    BILLING_TOKEN_KEY: "k".repeat(40), TOKEN_ENC_KEY: Buffer.alloc(32, 7).toString("base64"),
+    STRIPE_SECRET_KEY: "sk_live_cards", STRIPE_SANDBOX_SECRET_KEY: "sk_test_cards", ABC_CLIENT_ID: "abc-sb", ABC_CLIENT_SECRET: "abc-sb-secret",
+    THUMBTACK_STAGING_CLIENT_ID: "tt", THUMBTACK_STAGING_CLIENT_SECRET: "tts"
+  }, env || {}), migrations: ["migrations/billing_apple.sql", "migrations/billing_app.sql", "migrations/gm_booking.sql", "migrations/2026-11-05_booking_sms_consent.sql",
+    "migrations/2026-11-13_lead_reason_pause_finance.sql", "migrations/passkey_login.sql", "migrations/abc_connect.sql", "migrations/measured_materials.sql", "migrations/abc_order_drafts.sql"] });
+  await w.staff();
+  w.openLive();
+  w.plan("cleaning_month", "cleaning", 10, "month", 10, "price_test_clean", false);
+  w.setting("portal_config_cleaning_sandbox", "bpc_sb");
+  w.stripeFake();
+  // The same name on another business must not matter.
+  for (const [id, n] of [[TC, 1], [REAL, 2]]) {
+    w.d.x("INSERT OR IGNORE INTO clients (id, name, status, plan, language) VALUES (?, ?, 'active', 'business_system', 'en')", id, NAME);
+    w.d.x("UPDATE clients SET plan = 'business_system', name = ? WHERE id = ?", NAME, id);
+    w.d.x("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, username, status) VALUES (?, ?, 'client', 'Owner', ?, ?, 'active')", "p-" + n, id, "+1407555010" + n, "own" + n);
   }
-  const l = logged[0];
-  ok(logged.length === 7 && l.client_id === TC && l.role === "developer" && l.username === "developer-preview" && l.detail.via === "developer_preview", "each write is recorded as the developer in preview");
-
-  // Developer plus any other client: read only, even one with the same name.
-  ok(refused(await call(dev, "POST", P(OTHER, "gm/leads"), "previewAs=" + OTHER)), "developer, other client (same name): refused");
-
-  // Everyone else on the test client: read only.
-  for (const role of ["rafa", "alice", "affiliate", "client", "vault-service", ""]) {
-    ok(refused(await call({ role }, "POST", P(TC, "gm/leads"), "previewAs=" + TC)), (role || "no role") + ", test client: refused");
-  }
-  ok(refused(await call(null, "POST", P(TC, "gm/leads"), "previewAs=" + TC)), "unknown session: refused");
-  ok(refused(await call({ role: "alice", login_role: "developer" }, "POST", P(TC, "gm/leads"), "previewAs=" + TC + "&role=developer")), "a forged role in the query or login_role changes nothing");
-
-  // Forged ids and parameters never reach another client.
-  const forged = [
-    ["previewAs=test client, path other client", P(OTHER, "gm/leads"), "previewAs=" + TC],
-    ["previewAs=other, path test client", P(TC, "gm/leads"), "previewAs=" + OTHER],
-    ["two previewAs, test client first", P(OTHER, "gm/leads"), "previewAs=" + TC + "&previewAs=" + OTHER],
-    ["two previewAs, test path", P(TC, "gm/leads"), "previewAs=" + TC + "&previewAs=" + OTHER],
-    ["previewSeller added", P(TC, "gm/leads"), "previewAs=" + TC + "&previewSeller=Ana"],
-    ["id as a prefix of the path id", P(TC + "x", "gm/leads"), "previewAs=" + TC],
-    ["encoded other id", P("c%2Dreal", "gm/leads"), "previewAs=" + TC],
-    ["the client record itself", "/api/clients/" + TC, "previewAs=" + TC],
-    ["not a client route", "/api/tasks", "previewAs=" + TC],
-    ["developer's own passkeys", "/api/me/passkeys/start-add", "previewAs=" + TC],
-    ["developer's own language", "/api/me/language", "previewAs=" + TC],
-    ["push registration", "/api/push/subscribe", "previewAs=" + TC],
-    ["account deletion", "/api/me/delete-business", "previewAs=" + TC],
-    ["Apex subscription", "/api/billing/cancel", "previewAs=" + TC],
-    ["people and access", "/api/gm/people", "previewAs=" + TC],
-    ["staff only route under the client", P(TC, "access-switch"), "previewAs=" + TC],
-    ["new salesperson login", P(TC, "seller-logins"), "previewAs=" + TC]
-  ];
-  for (const [what, path, q] of forged) { ok(refused(await call(dev, "POST", path, q)), "refused: " + what); }
-
-  // Messages, suppliers, legal acts and logins stay closed on the test client.
-  for (const rest of ["help-request", "gm/wizard/contract-request", "gm/contracts/c-1/custom-clause", "gm/abc/order", "gm/abc/drafts/d-1/send", "gm/contracts/c-1/company-sign", "gm/change-orders/c-1/company-sign", "login"]) {
-    ok(refused(await call(dev, "POST", P(TC, rest), "previewAs=" + TC)), "blocked on the test client: " + rest);
-  }
-
-  const as = (method, rest, body, e) => call(dev, method, P(TC, rest), "previewAs=" + TC, e, body);
-  // Signing for the company, by any door.
-  ok(refused(await as("POST", "gm/estimates/e-1/sign-approve", { consent: true })), "blocked: sign for the company (sign-approve)");
-  ok(refused(await as("POST", "gm/estimates/e-1/send", { full_flow: true, consent: true })), "blocked: one-link send that signs");
-  ok(refused(await as("POST", "gm/estimates/e-1/send", { full_flow: true, check_only: "true" })), "blocked: check_only that is not the boolean true");
-  ok(await as("POST", "gm/estimates/e-1/send", { full_flow: true, check_only: true }) === null, "allowed: one-link check only");
-  ok(await as("POST", "gm/estimates/e-1/send", {}) === null && await as("POST", "gm/estimates/e-1/send") === null, "allowed: plain estimate send (a link, nothing is sent)");
-  for (const rest of ["gm/estimates/e-1/sign-request", "gm/contracts/c-1/route", "gm/contract-own-templates/t-1/reviewed"]) {
-    ok(refused(await as("POST", rest, {})), "blocked: " + rest);
-  }
-  ok(refused(await as("PUT", "gm/custom-clauses/c-1/attorney-review", {})), "blocked: attorney review");
-  for (const rest of ["gm/stripe/connect", "gm/stripe/reaccept", "gm/stripe/disconnect"]) {
-    ok(refused(await as("POST", rest, {})), "blocked even with a sandbox key: " + rest);
-  }
-  for (const rest of ["gm/meta/connect", "gm/meta/pages", "gm/meta/disconnect", "gm/thumbtack/connect", "gm/thumbtack/disconnect", "gm/thumbtack/phones", "gm/thumbtack/test-lead"]) {
-    ok(refused(await as("POST", rest, {})), "blocked: " + rest);
-  }
-  // Meetings that could text someone.
-  ok(refused(await as("POST", "gm/events", { lead_id: "l-1" })), "blocked: new meeting with a lead");
-  ok(await as("POST", "gm/events", { title: "x" }) === null, "allowed: new meeting without a lead");
-  ok(refused(await as("PUT", "gm/events/ev-lead", { start_time: "10:00" })), "blocked: change a lead's meeting");
-  ok(refused(await as("DELETE", "gm/events/ev-lead")), "blocked: delete a lead's meeting");
-  ok(refused(await as("PUT", "gm/events/ev-plain", { lead_id: "l-1" })), "blocked: attach a lead to a meeting");
-  ok(await as("PUT", "gm/events/ev-plain", { title: "y" }) === null && await as("DELETE", "gm/events/ev-plain") === null, "allowed: change or delete a meeting with no lead");
-  ok(refused(await as("DELETE", "gm/events/ev-plain", undefined, { DB: { prepare: () => { throw new Error("down"); } } })), "meeting lookup fails: refused");
-  // Deleting the test client's own rows stays.
-  ok(await as("DELETE", "gm/leads/l-1") === null && await as("DELETE", "gm/jobs/j-1") === null, "allowed: delete the test client's own lead and job");
-
-  // Card payments only on a proven Stripe test key.
-  const stripe = P(TC, "gm/stripe/tap/payment-intent");
-  ok(await call(dev, "POST", stripe, "previewAs=" + TC) === null, "stripe with a sandbox key: allowed");
-  ok(refused(await call(dev, "POST", stripe, "previewAs=" + TC, { DB: d.DB, STRIPE_SECRET_KEY: "sk_live_x" })), "stripe with only a live key: refused");
-  ok(refused(await call(dev, "POST", stripe, "previewAs=" + TC, { DB: d.DB })), "stripe with no key: refused");
-
-  // The page is told only for the developer on the test client.
-  const me = async (user, id) => (await F.handleGetPortalMe({ url: "https://x.test/api/portal/me?previewAs=" + id, user }, env)).data.preview_write;
-  ok(await me(dev, TC) === true, "portal/me preview_write: developer, test client");
-  ok(await me(dev, OTHER) === false && await me({ role: "alice" }, TC) === false && await me({ role: "rafa" }, TC) === false, "portal/me preview_write false for everyone else");
-
-  ok(/previewTestClientWriter\(previewUser, url\.searchParams\.get\("previewAs"\)\)\s*\? await previewTestClientGate\(request, env, path\)\s*: await previewWriteGate\(request, env, path\);/.test(workerSrc), "fetch() picks the gate from the signed in user");
-  const page = readFileSync(new URL("../portal.html", import.meta.url), "utf8");
-  ok(page.includes("as alterações são salvas") && page.includes("changes are saved") && page.includes("me.preview_write === true"), "banner says changes are saved, PT and EN");
-
-  console.log(fail ? "\n" + fail + " FAILED" : "\nALL PASSED");
-  process.exit(fail ? 1 : 0);
+  // A preview request, as portal.html makes it.
+  w.pv = (method, rest, body, o) => {
+    o = o || {};
+    const path = rest.charAt(0) === "/" ? rest : "/api/clients/" + (o.path || TC) + "/" + rest;
+    return w.req(method, path + (path.includes("?") ? "&" : "?") + (o.q || "previewAs=" + TC), body, { who: o.who || "dev" });
+  };
+  return w;
 }
-main();
+const why = (r) => r.status + " " + String(r.text).slice(0, 160);
+// The gate's own refusals; anything else means the request reached its handler.
+const gated = (r) => r.status === 403 && /read-only|Blocked in preview|Only the client can do this/.test(r.text);
+const opens = async (w, method, rest, body, o) => { const r = await w.pv(method, rest, body, o); check("open: " + method + " " + rest, !gated(r), why(r)); return r; };
+const closed = async (w, label, method, rest, body, o) => { const r = await w.pv(method, rest, body, o); check("closed: " + label, r.status === 403 || r.status === 401 || r.status === 404, why(r)); return r; };
+
+{
+  const w = await world();
+  const made = await w.pv("POST", "gm/leads", { cliente: "Test Person", telefone: "(407) 555-0199" });
+  check("developer, test client: a lead is saved", made.status < 300, why(made));
+  const act = w.d.q("SELECT * FROM login_activity WHERE username = 'developer-preview'");
+  check("recorded as the developer in preview", act.length === 1 && act[0].role === "developer" && act[0].client_id === TC && /developer_preview/.test(act[0].detail), JSON.stringify(act));
+
+  for (const who of ["rafa", "alice", "support", "own2"]) {
+    const r = await w.pv("POST", "gm/leads", { cliente: "x" }, { who });
+    check(who + " in a test client preview: refused", r.status === 403 || r.status === 401, why(r));
+  }
+  await closed(w, "another business with the same name", "POST", "gm/leads", { cliente: "x" }, { path: REAL, q: "previewAs=" + REAL });
+  await closed(w, "previewAs test client, path another business", "POST", "gm/leads", { cliente: "x" }, { path: REAL });
+  await closed(w, "previewAs another business, path test client", "POST", "gm/leads", { cliente: "x" }, { q: "previewAs=" + REAL });
+  await closed(w, "two previewAs", "POST", "gm/leads", { cliente: "x" }, { q: "previewAs=" + TC + "&previewAs=" + REAL });
+  await closed(w, "previewSeller added", "POST", "gm/leads", { cliente: "x" }, { q: "previewAs=" + TC + "&previewSeller=Ana" });
+
+  // Logins, people, deletion, the developer's own account, real people and accounts.
+  for (const p of ["/api/me/passkeys/start-add", "/api/me/language", "/api/push/subscribe", "/api/me/delete-business", "/api/me/delete", "/api/me/deletion-request", "/api/gm/people", "/api/billing/apple/transaction", "/api/billing/apple/token", "/api/billing/app/web-ticket", "/api/auth/client-change-password"]) {
+    await closed(w, p, p === "/api/me/language" ? "PUT" : "POST", p, {});
+  }
+  for (const rest of ["login", "seller-logins", "access-switch", "help-request", "gm/meta/connect", "gm/meta/pages", "gm/meta/disconnect"]) {
+    await closed(w, rest, "POST", rest, {});
+  }
+
+  // Signing for the company, on test documents.
+  await opens(w, "POST", "gm/contracts/c-1/company-sign", {});
+  await opens(w, "POST", "gm/change-orders/c-1/company-sign", {});
+  await opens(w, "POST", "gm/estimates/e-1/sign-approve", { consent: true });
+  await opens(w, "POST", "gm/estimates/e-1/sign-request", {});
+  await opens(w, "POST", "gm/estimates/e-1/send", { full_flow: true, consent: true });
+  await opens(w, "POST", "gm/contracts/c-1/route", {});
+  await opens(w, "PUT", "gm/custom-clauses/c-1/attorney-review", {});
+  await opens(w, "POST", "gm/contract-own-templates/t-1/reviewed", {});
+
+  // Sandbox suppliers and card payments.
+  for (const rest of ["gm/stripe/connect", "gm/stripe/reaccept", "gm/stripe/disconnect", "gm/stripe/tap/enable", "gm/stripe/tap/payment-intent",
+    "gm/abc/order", "gm/abc/drafts/d-1/send", "gm/abc/disconnect", "gm/thumbtack/connect", "gm/thumbtack/phones", "gm/thumbtack/test-lead"]) {
+    await opens(w, "POST", rest, {});
+  }
+  // The two handlers that accept only the business's own session now answer the preview, and nobody else.
+  for (const rest of ["gm/abc/status", "gm/material-settings"]) {
+    const r = await w.pv("GET", rest);
+    check("preview reads " + rest, r.status !== 403 && r.status !== 401, why(r));
+    const a = await w.pv("GET", rest, undefined, { who: "rafa" });
+    check("rafa still cannot read " + rest, a.status === 403, why(a));
+    const s = await w.req("GET", "/api/clients/" + TC + "/" + rest, undefined, { who: "dev" });
+    check("developer outside preview still cannot read " + rest, s.status === 403, why(s));
+  }
+
+  // Meetings: only one booked with the customer's "agreed" can text.
+  w.d.x("INSERT INTO gm_booking_requests (id, client_id, event_id, sms_consent_status, token, lead_id, status) VALUES ('br-1', ?, 'ev-agreed', 'agreed', 'tok', 'l-1', 'booked')", TC);
+  await opens(w, "POST", "gm/events", { lead_id: "l-1" });
+  await opens(w, "PUT", "gm/events/ev-plain", { title: "y" });
+  await closed(w, "change a meeting that would text", "PUT", "gm/events/ev-agreed", { start_time: "10:00" });
+  await closed(w, "delete a meeting that would text", "DELETE", "gm/events/ev-agreed");
+  await opens(w, "DELETE", "gm/leads/l-none");
+}
+
+{ // No sandbox proof: closed.
+  const w = await world(Object.assign({ ABC_SANDBOX_CLIENT_IDS: "", THUMBTACK_ENV: "production" }, LIVE));
+  for (const rest of ["gm/stripe/connect", "gm/stripe/tap/payment-intent", "gm/abc/order", "gm/abc/drafts/d-1/send", "gm/thumbtack/connect", "gm/thumbtack/test-lead"]) {
+    await closed(w, "no sandbox: " + rest, "POST", rest, {});
+  }
+  const r = await w.pv("GET", "gm/abc/status");
+  check("no ABC sandbox: the preview cannot read ABC", r.status === 403, why(r));
+}
+
+{ // Apex subscription billing, sandbox only, for the test client only.
+  const w = await world();
+  w.d.x("INSERT INTO billing_accounts (client_id, plan_key, source, livemode, status, created_at) VALUES (?, 'cleaning_month', 'stripe', 0, 'active', datetime('now'))", TC);
+  w.d.x("INSERT INTO billing_stripe (client_id, stripe_customer_id, stripe_subscription_id, price_id, status) VALUES (?, 'cus_a', 'sub_a', 'price_test_clean', 'active')", TC);
+  w.subs.sub_a = { id: "sub_a", livemode: false, customer: "cus_a", status: "active", cancel_at: null, metadata: { client_id: TC }, items: { data: [{ price: { id: "price_test_clean" }, current_period_end: 1900000000 }] } };
+  const st = await w.pv("GET", "/api/billing/status");
+  check("billing status answers for the test client", st.status === 200 && st.json?.has_billing === true && st.json?.can_manage === true, why(st));
+  const me = await w.pv("GET", "/api/portal/me");
+  check("portal/me: writable preview with billing", me.json?.preview_write === true && me.json?.preview_billing === true && me.json?.preview_ended === false, why(me));
+  const am = await w.pv("GET", "/api/portal/me", undefined, { who: "alice" });
+  check("portal/me: nothing for alice", am.json?.preview_write === false && am.json?.preview_billing === false, why(am));
+  w.quietPush();
+  const c = await w.pv("POST", "/api/billing/cancel-in-app", {});
+  check("cancel in the sandbox works", c.status === 200 && c.json?.ok === true, why(c));
+  check("only the sandbox key was used", w.calls.stripe.length > 0 && w.calls.stripe.every((x) => x.headers.Authorization === "Bearer sk_test_billing"));
+  check("no staff push and no cancel intent from a preview", w.calls.push.length === 0 && !w.d.one("SELECT 1 AS x FROM billing_cancel_intents"), JSON.stringify(w.calls.push));
+  await opens(w, "POST", "/api/billing/portal", {});
+  await opens(w, "POST", "/api/billing/cancel", {});
+  await opens(w, "POST", "/api/billing/restart", { renewal_consent: true, adult_business: true });
+  for (const who of ["rafa", "alice"]) {
+    const r = await w.pv("GET", "/api/billing/status", undefined, { who });
+    check(who + " gets no billing answer", r.status === 403, why(r));
+    await closed(w, who + " cancel", "POST", "/api/billing/cancel-in-app", {}, { who });
+  }
+  const o = await w.pv("GET", "/api/billing/status", undefined, { q: "previewAs=" + REAL });
+  check("developer previewing another business gets no billing", o.status === 403, why(o));
+  await closed(w, "billing for another business", "POST", "/api/billing/cancel-in-app", {}, { q: "previewAs=" + REAL });
+  const plain = await w.req("GET", "/api/billing/status", undefined, { who: "dev" });
+  check("developer without preview: unchanged, refused", plain.status === 403, why(plain));
+
+  // A live row on the test client closes it all.
+  w.d.x("UPDATE billing_accounts SET livemode = 1 WHERE client_id = ?", TC);
+  const l = await w.pv("GET", "/api/billing/status");
+  check("a live billing row: no billing in preview", l.status === 403, why(l));
+  await closed(w, "live billing row: cancel", "POST", "/api/billing/cancel-in-app", {});
+}
+
+const page = readFileSync(new URL("../portal.html", import.meta.url), "utf8");
+check("banner says changes are saved, PT and EN", page.includes("as alterações são salvas") && page.includes("changes are saved") && page.includes("me.preview_write === true"));
+check("billing screen opens in preview only on the Worker's word", page.includes("!PREVIEW_AS || window.PORTAL_PREVIEW_BILLING === true") && page.includes("me.preview_billing === true"));

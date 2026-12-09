@@ -11,7 +11,7 @@
 // overwritten. This is what makes the activate handler's cache cleanup below
 // actually fire on each deploy instead of silently serving stale
 // nav.js/pwa.js/mobile.css/icons forever.
-var CACHE_NAME = "apex-static-1796761890";
+var CACHE_NAME = "apex-static-1796849184";
 
 var PRECACHE_URLS = [
   "nav.js",
@@ -29,6 +29,8 @@ var PRECACHE_URLS = [
   "gm-labels.js",
   "gm-measure.js",
   "mobile.css",
+  "bs.css",
+  "bs-ui.js",
   "fonts.css",
   "fonts/cormorant-garamond-var-latin-ext.woff2",
   "fonts/cormorant-garamond-var-latin.woff2",

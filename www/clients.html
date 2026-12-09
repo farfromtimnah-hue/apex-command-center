@@ -909,6 +909,8 @@
   .sms-consent-note { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; line-height: 1.4; color: var(--muted); margin: 6px 0 0; }
   .sms-consent-note svg { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 1px; }
 </style>
+  <script src="bs-ui.js?v=1796849074"></script>
+  <link rel="stylesheet" href="bs.css?v=1796849074">
 </head>
 <body class="lang-pt">
 
@@ -1150,6 +1152,7 @@
         <button class="modal-close" onclick="document.getElementById('modalNewClient').hidden=true">&#215;</button>
       </div>
       <div class="modal-body">
+        <div class="pop-col">
         <!-- Business info -->
         <div style="font-size:11px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:var(--muted);margin-bottom:2px;">
           <span class="show-pt">Empresa</span><span class="show-en">Business</span>
@@ -1193,6 +1196,8 @@
             <input type="text" id="ncLocation" data-ph-pt="Localizacao" data-ph-en="Location" placeholder="Localizacao">
           </div>
         </div>
+        </div>
+        <div class="pop-col">
         <!-- Primary contact -->
         <div style="font-size:11px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:var(--muted);margin-top:4px;margin-bottom:2px;">
           <span class="show-pt">Contato Principal</span><span class="show-en">Primary Contact</span>
@@ -1240,6 +1245,7 @@
         <button data-help="admin-clients-roster#roster#6" type="button" id="btnAddSecondContact" onclick="toggleSecondContact()" style="background:none;border:none;color:var(--gold);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-align:left;">
           + <span class="show-pt">Adicionar segundo contato</span><span class="show-en">Add second contact</span>
         </button>
+        </div>
         <button data-help="admin-clients-roster#roster#7" class="btn-primary" id="btnSaveNewClient" onclick="handleSaveNewClient()">
           <span class="show-pt">Salvar Cliente</span>
           <span class="show-en">Save Client</span>

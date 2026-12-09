@@ -105,7 +105,7 @@ fi
 # nav.js added 2026-12-05 (run A fix): pages call functions from it (the phone
 # rule), and it was referenced with no ?v= while sw.js serves scripts cache
 # first, so a new page could pair with an old nav.js on the first visit.
-VERSIONED_ASSETS="gm.css gm.js gm-measure.js calendar-grid.js calendar-grid.css gm-labels.js scheduling-queue.js scheduling-queue.css template-edit.js template-edit.css native-bridge.js doc-hero.css doc-hero.js apex-contract.js apex-invoice-send.js task-sheet.js account-access.js access-switch.js nav.js"
+VERSIONED_ASSETS="gm.css gm.js gm-measure.js calendar-grid.js calendar-grid.css gm-labels.js scheduling-queue.js scheduling-queue.css template-edit.js template-edit.css native-bridge.js doc-hero.css doc-hero.js apex-contract.js apex-invoice-send.js task-sheet.js account-access.js access-switch.js nav.js bs.css bs-ui.js"
 
 # The test below was once `grep -qx "$ASSET"` — an EXACT whole-line match. That
 # meant staging ios/App/App/public/gm.js matched nothing, the entire block was

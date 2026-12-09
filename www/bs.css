@@ -1,0 +1,171 @@
+/* Business System side: the look of affiliates.html (approved 2026-12-08).
+   Everything is scoped to html.bs-ui (set by bs-ui.js), so Consulting is
+   unchanged. The sidebar, black header, phone dock and photo hero stay. */
+
+/* Wrappers used for two column pop ups; no box of their own otherwise. */
+.pop-col { display: contents; }
+
+html.bs-ui {
+  --surface: #f4f2ee;
+  --muted: #6c6a70;
+  --border: rgba(60,60,67,.17);
+  --label: #1c1c1e;
+  --label2: #6c6a70;
+  --fill: rgba(120,120,128,.12);
+  --track: rgba(120,120,128,.14);
+  --ink: #111112;
+  --tint: #80600B;
+  --gold-hi: #E3C778;
+  --red: #b42d28;
+  --rc: 22px;
+}
+html.bs-ui body { -webkit-font-smoothing: antialiased; }
+
+/* ── Hero ─────────────────────────────────────────────────────────────── */
+html.bs-ui .page-heading-hero { font-size: 32px; line-height: 1.15; }
+html.bs-ui .glass-tile { border-radius: var(--rc); padding: 18px 20px; }
+html.bs-ui .glass-tile-label { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: rgba(255,255,255,.72); }
+html.bs-ui .glass-tile-value.is-gold { color: var(--gold-hi); }
+html.bs-ui .glass-status-bar { border-radius: var(--rc); }
+html.bs-ui .view-toggle { border-radius: 22px; padding: 2px; }
+html.bs-ui .view-toggle-btn { border: 0; border-radius: 20px; min-height: 36px; }
+
+/* ── Page body and titles ─────────────────────────────────────────────── */
+html.bs-ui .below-section { width: 100%; max-width: 1080px; margin: 0 auto; gap: 14px; }
+html.bs-ui :is(.page-title, .page-heading) { font-size: 32px; line-height: 1.15; }
+html.bs-ui :is(.section-title, .content-card-title, .card-title) { font-size: 16px; font-weight: 700; }
+html.bs-ui :is(.section-note, .page-sub) { font-size: 13px; color: var(--label2); }
+/* No small capitals labels. */
+html.bs-ui :is(.field-group label, .pending-strip-title, .reminder-group-head, .section-sub-heading,
+  .lead-stage-name, .cons-group-header, .archived-tag, .ap-stat-label, .ap-comm-title, .ld-section-title,
+  .doc-section-title, .kpi-section-title, .layer-banner, .mc-table td.mc-field::before) {
+  text-transform: none; letter-spacing: 0; font-size: 13px;
+}
+html.bs-ui #mobile-more-menu .mg-title { text-transform: none; letter-spacing: 0; font-size: 13px; }
+
+/* ── Cards ────────────────────────────────────────────────────────────── */
+html.bs-ui :is(.content-card, .promo-card, .info-card, .summary-card, .contact-card, .pkg-card,
+  .template-card, .profile-upload-card, .kpi-card, .ig-section .card) {
+  background: #fff; border: 0; border-radius: var(--rc); box-shadow: none;
+}
+html.bs-ui :is(.fig, .callout, .layer, .suppress-box, .lead-chip-col) { border-radius: 18px; }
+html.bs-ui :is(.fig, .lead-chip-col) { border: 0; }
+html.bs-ui :is(.pending-strip, .section-hero) { border-radius: var(--rc); }
+html.bs-ui .content-card-header { border-bottom-width: .5px; }
+
+/* ── Segmented controls ───────────────────────────────────────────────── */
+html.bs-ui :is(.inv-subtab-bar, .mode-tabs, .tab-strip) {
+  display: flex; gap: 2px; padding: 2px; border: 0; border-radius: 22px; background: var(--track);
+}
+html.bs-ui :is(.inv-subtab, .mode-tab, .tab-btn) {
+  flex: 1 0 auto; min-height: 40px; margin: 0; padding: 4px 12px; top: 0; border: 0; border-radius: 20px;
+  background: transparent; box-shadow: none; color: var(--label); font-size: 14px; font-weight: 600; letter-spacing: 0;
+}
+html.bs-ui :is(.inv-subtab.active, .mode-tab.active, .tab-btn.is-active) {
+  background: #fff; color: var(--label); box-shadow: 0 2px 6px rgba(0,0,0,.1);
+}
+/* A card that starts with the control: the control sits on the page and the
+   list under it gets its own boxes. */
+html.bs-ui :is(.content-card:has(> #clientsListContainer), .promo-tabs-card) {
+  background: transparent; border: 0; border-radius: 0; box-shadow: none; overflow: visible;
+}
+html.bs-ui :is(#clientsListContainer, #panelFeed, #panelVideos) { margin-top: 12px; }
+html.bs-ui #clientsListContainer > :is(.empty-state, .error-msg) { background: #fff; border-radius: var(--rc); }
+html.bs-ui .videos-panel { padding: 0; }
+html.bs-ui .ig-section .content-card-body { padding: 0; }
+
+/* ── Tables and rows ──────────────────────────────────────────────────── */
+html.bs-ui :is(.clients-table, .sessions-table, .inv-table, table.bs-table) th {
+  background: transparent; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2);
+}
+html.bs-ui :is(.clients-table, .sessions-table, .inv-table, table.bs-table) :is(th, td) { border-bottom-width: .5px; }
+/* The leaderboard writes its header styles inline. */
+html.bs-ui #leaderboardContainer th { font-size: 13px !important; font-weight: 400; letter-spacing: 0 !important; text-transform: none !important; }
+html.bs-ui :is(.list-row, .rank-row, .entry-row) { border-width: .5px; }
+@media (min-width: 769px) {
+  html.bs-ui .clients-table { background: #fff; border-collapse: separate; border-spacing: 0; border-radius: var(--rc); overflow: hidden; }
+}
+@media (max-width: 768px) {
+  html.bs-ui .mc-table tr { background: #fff; border: 0; border-radius: var(--rc); box-shadow: none; }
+}
+
+/* Leads and consolidated: a title over a white box of rows. */
+html.bs-ui :is(.lead-stage-header, .lead-stage-section[data-flagged="1"] .lead-stage-header) {
+  background: transparent; border: 0; padding: 0 16px; margin-bottom: 7px;
+}
+html.bs-ui .lead-stage-name { font-size: 16px; }
+html.bs-ui .lead-chip-col .lead-stage-header { padding: 0; }
+html.bs-ui .lead-row { background: #fff; min-height: 56px; padding: 10px 16px; border-bottom-width: .5px; }
+html.bs-ui .lead-row:hover { background: #fbf8ef; }
+html.bs-ui .lead-stage-header + .lead-row { border-radius: var(--rc) var(--rc) 0 0; }
+html.bs-ui .lead-row:last-child { border-radius: 0 0 var(--rc) var(--rc); }
+html.bs-ui .lead-stage-header + .lead-row:last-child { border-radius: var(--rc); }
+html.bs-ui .lead-empty { background: #fff; border-radius: var(--rc); padding: 16px; font-style: normal; text-align: center; }
+html.bs-ui .lead-chip { border: 0; border-radius: 14px; }
+html.bs-ui .cons-group-header { border: 0; font-size: 16px; padding: 0 16px 7px; }
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+html.bs-ui :is(.btn-add-client, .btn-primary, .btn-gold, .btn-cta-link, .btn-cta, .btn-add, .btn-save,
+  .btn-voice-mic) {
+  background: var(--ink); color: #fff; border: 0; border-radius: 999px; min-height: 44px; font-weight: 700;
+}
+html.bs-ui .btn-voice-mic.recording { background: var(--red); }
+html.bs-ui :is(.btn-line, .btn-archive, .btn-show-archived, .btn-secondary, .btn-outline, .btn-voice-mic.btn-task-add,
+  .lead-layout-toggle, .ap-btn, .ig-section .ap-btn) {
+  background: var(--fill); color: var(--tint); border: 0; border-radius: 999px; font-weight: 700;
+}
+html.bs-ui :is(.btn-secondary.active, .btn-show-archived.is-on) { background: var(--ink); color: #fff; }
+/* The dashboard's support boxes style their buttons by id. */
+html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-gold { background: var(--ink); color: #fff; border: 0; border-radius: 999px; }
+html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-secondary { background: var(--fill); color: var(--tint); border: 0; border-radius: 999px; font-weight: 700; }
+html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-secondary.is-active { background: var(--ink); color: #fff; }
+html.bs-ui .btn-line.danger { color: var(--red); }
+html.bs-ui .ig-section .ap-btn.is-gold { background: var(--ink); color: #fff; }
+
+/* ── Fields ───────────────────────────────────────────────────────────── */
+html.bs-ui :is(.field-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .field-group select,
+  .field-group textarea, .form-grid input, .form-grid select, .form-grid textarea, .field-area, .pkg-input,
+  .pkg-item-input, select.client-picker, .month-picker-wrap input[type="month"]) {
+  background-color: var(--fill); color: var(--label); border: 1px solid transparent; border-radius: 14px;
+  min-height: 46px; font-size: 16px;
+}
+/* Every dropdown keeps its arrow, so it never looks like a text box. */
+html.bs-ui .field-group select { -webkit-appearance: menulist; appearance: auto; }
+html.bs-ui :is(input, select, textarea):focus { border-color: var(--gold); }
+html.bs-ui :is(.field-group label, .form-grid label, .field-label) { font-weight: 400; color: var(--label2); }
+
+/* ── Status pills ─────────────────────────────────────────────────────── */
+html.bs-ui :is(.status-lozenge, .package-lozenge, .status-client-lozenge, .status-badge, .ap-pill, .lead-temp) {
+  border: 0; border-radius: 14px; padding: 5px 11px; font-size: 12px; font-weight: 600; letter-spacing: 0;
+  text-transform: none; white-space: nowrap;
+}
+html.bs-ui .package-lozenge { background: rgba(201,164,58,.18); color: var(--tint); }
+
+/* ── Empty states ─────────────────────────────────────────────────────── */
+html.bs-ui :is(.empty-state, .table-empty) { color: var(--label2); font-size: 15px; }
+
+/* ── Pop ups ──────────────────────────────────────────────────────────── */
+html.bs-ui :is(.modal-overlay, .voice-modal-overlay) { background: rgba(0,0,0,.32); }
+html.bs-ui :is(.modal-box, .voice-modal-box) { background: var(--surface); border-radius: 28px; box-shadow: 0 16px 48px rgba(0,0,0,.28); }
+html.bs-ui .modal-header { background: var(--surface); border-bottom: 0; }
+html.bs-ui .modal-header h3 { font-size: 20px; }
+html.bs-ui .modal-close {
+  width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0; background: #fff; color: var(--label);
+}
+
+/* ── Menus opened from the sidebar, header and dock ───────────────────── */
+html.bs-ui .apex-side-menu { border-radius: 18px; }
+html.bs-ui #mobile-more-menu .mg-panel { border-radius: var(--rc); }
+
+/* Anything wider than a phone: the long forms open wide, in two columns. */
+@media (min-width: 761px) {
+  html.bs-ui :is(#modalNewClient, #modalContact, #modalNewSession, #modalScheduleSession, #modalPaymentTerms) .modal-box { max-width: 820px; }
+  html.bs-ui :is(#modalNewClient, #modalContact, #modalNewSession, #modalScheduleSession, #modalPaymentTerms) .modal-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 20px; align-items: start;
+  }
+  html.bs-ui #modalNewClient .modal-body > :not(.pop-col),
+  html.bs-ui :is(#modalContact, #modalNewSession, #modalScheduleSession, #modalPaymentTerms) .modal-body > :not(.field-group) {
+    grid-column: 1 / -1;
+  }
+  html.bs-ui #modalNewClient .pop-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+}

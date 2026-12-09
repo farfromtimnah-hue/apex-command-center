@@ -29,6 +29,8 @@ var PRECACHE_URLS = [
   "gm-labels.js",
   "gm-measure.js",
   "mobile.css",
+  "bs.css",
+  "bs-ui.js",
   "fonts.css",
   "fonts/cormorant-garamond-var-latin-ext.woff2",
   "fonts/cormorant-garamond-var-latin.woff2",

@@ -14,7 +14,7 @@ html.bs-ui {
   --fill: rgba(120,120,128,.12);
   --track: rgba(120,120,128,.14);
   --ink: #111112;
-  --tint: #80600B;
+  --tint: #1c1c1e;
   --gold-hi: #E3C778;
   --red: #b42d28;
   --rc: 22px;
@@ -121,12 +121,12 @@ html.bs-ui :is(.btn-add-client, .btn-primary, .btn-gold, .btn-cta-link, .btn-cta
 html.bs-ui .btn-voice-mic.recording { background: var(--red); }
 html.bs-ui :is(.btn-line, .btn-archive, .btn-show-archived, .btn-secondary, .btn-outline, .btn-voice-mic.btn-task-add,
   .lead-layout-toggle, .ap-btn, .ig-section .ap-btn) {
-  background: var(--fill); color: var(--tint); border: 0; border-radius: 999px; font-weight: 700;
+  background: #fff; color: var(--label); border: 1px solid rgba(17,17,18,.3); border-radius: 999px; font-weight: 700;
 }
 html.bs-ui :is(.btn-secondary.active, .btn-show-archived.is-on) { background: var(--ink); color: #fff; }
 /* The dashboard's support boxes style their buttons by id. */
 html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-gold { background: var(--ink); color: #fff; border: 0; border-radius: 999px; }
-html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-secondary { background: var(--fill); color: var(--tint); border: 0; border-radius: 999px; font-weight: 700; }
+html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-secondary { background: #fff; color: var(--label); border: 1px solid rgba(17,17,18,.3); border-radius: 999px; font-weight: 700; }
 html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-secondary.is-active { background: var(--ink); color: #fff; }
 html.bs-ui .btn-line.danger { color: var(--red); }
 html.bs-ui .ig-section .ap-btn.is-gold { background: var(--ink); color: #fff; }

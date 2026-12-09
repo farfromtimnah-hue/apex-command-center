@@ -98,7 +98,7 @@
       --text:     #1a1a1d;
       --muted:    #6c6a70;
       --label:#1c1c1e; --label2:#6c6a70; --sep:rgba(60,60,67,.17); --fill:rgba(120,120,128,.12);
-      --ink:#111112; --gold-hi:#E3C778; --tint:#80600B; --green:#1d7434; --red:#b42d28; --rc:22px;
+      --ink:#111112; --gold-hi:#E3C778; --tint:#1c1c1e; --green:#1d7434; --red:#b42d28; --rc:22px;
       --border:   #e8e2d9;
       --card:     #ffffff;
       --radius:   10px;
@@ -302,7 +302,7 @@
     .card-meta { font-size: 13px; color: var(--label2); line-height: 1.5; }
     .proof-quote { font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
     .card .btn-archive { margin-top: auto; align-self: stretch; }
-    .btn-archive { border: 0; border-radius: 999px; background: var(--fill); color: var(--tint); font-family: inherit; font-size: 14px; font-weight: 700; min-height: 44px; cursor: pointer; }
+    .btn-archive { border: 1px solid rgba(17,17,18,.3); border-radius: 999px; background: #fff; color: var(--tint); font-family: inherit; font-size: 14px; font-weight: 700; min-height: 44px; cursor: pointer; }
 
     /* ── Sheets (partner.html .sheet): a side panel when wide, full screen on a phone */
     .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.32); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
@@ -372,7 +372,7 @@
     .money .ap-comm-line span:last-child { font-weight: 600; color: var(--gold-hi); }
     .ap-link-box { font-size: 13px; background: var(--fill); border-radius: 14px; padding: 11px 12px; overflow-wrap: anywhere; }
     .ap-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .ap-btn { flex: 1 1 0; min-width: 120px; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 999px; background: var(--fill); font-family: inherit; font-size: 14px; font-weight: 700; color: var(--tint); cursor: pointer; text-decoration: none; padding: 6px 16px; text-align: center; }
+    .ap-btn { flex: 1 1 0; min-width: 120px; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid rgba(17,17,18,.3); border-radius: 999px; background: #fff; font-family: inherit; font-size: 14px; font-weight: 700; color: var(--tint); cursor: pointer; text-decoration: none; padding: 6px 16px; text-align: center; }
     .modal-body > .ap-btn, .ap-card > .ap-btn, .ap-section > .ap-btn, .pop-col > .ap-btn { flex: none; }
     .ap-btn.danger { color: var(--red); background: rgba(196,48,43,.09); }
     .ap-btn.btn-whatsapp-send { background: #1a7f43; color: #fff; }

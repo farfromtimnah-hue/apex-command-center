@@ -1149,6 +1149,7 @@
            WHICH salesperson's view she is looking at. -->
       <span id="previewSellerLabel"></span>
       <span id="previewTailRO"><span class="show-pt"> — somente leitura</span><span class="show-en"> — read-only</span></span>
+      <span id="previewTailTest" hidden><span class="show-pt"> — somente no cliente de teste, as alterações são salvas</span><span class="show-en"> — test client only, changes are saved</span></span>
     </span>
     <span style="display:flex;gap:8px;">
       <!-- Developer-only: drives the dev view picker in nav.js, which no other
@@ -8723,7 +8724,7 @@
           helpRequestTemplate = me.help_request_template || null;
           document.getElementById("headerClientName").textContent = clientName;
           if (window.apexViewSwitch && clientToken && !PREVIEW_AS) { window.apexViewSwitch("business", clientToken); }
-          PREVIEW_MANAGE = !!(PREVIEW_AS && !PREVIEW_SELLER && me.staff_manage === true);
+          PREVIEW_MANAGE = !!(PREVIEW_AS && !PREVIEW_SELLER && (me.staff_manage === true || me.preview_write === true));
           if (PREVIEW_AS) {
             document.getElementById("previewClientLabel").textContent = clientName;
             var pvRO = document.getElementById("previewLeadRO");
@@ -8732,6 +8733,8 @@
             if (pvRO) { pvRO.hidden = PREVIEW_MANAGE; }
             if (pvManage) { pvManage.hidden = !PREVIEW_MANAGE; }
             if (pvTail) { pvTail.hidden = PREVIEW_MANAGE; }
+            var pvTest = document.getElementById("previewTailTest");
+            if (pvTest) { pvTest.hidden = !(PREVIEW_MANAGE && me.preview_write === true); }
             var psLabel = document.getElementById("previewSellerLabel");
             if (psLabel && PREVIEW_SELLER) {
               psLabel.textContent = " · " + PREVIEW_SELLER;

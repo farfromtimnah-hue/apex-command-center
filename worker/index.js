@@ -1442,6 +1442,45 @@ function staffManageBlockedRest(rest) {
 var PREVIEW_READONLY_MSG = "Modo preview \u00e9 somente leitura / Preview mode is read-only";
 var STAFF_MANAGE_BLOCKED_MSG = "Este ato s\u00f3 pode ser feito pelo pr\u00f3prio cliente / Only the client can do this themselves";
 
+// DEVELOPER PREVIEW OF THE TEST CLIENT (Nicole, 2026-12-09): the one preview
+// that saves, so she and her helpers need a single sign in. Both facts come from
+// the server: the signed in session's role and the test client's fixed id (never
+// its name). It reaches only what that client's own login reaches under its own
+// /api/clients/<id>/ routes, minus legal acts, logins, messages to real people,
+// and any card payment route that is not proven to run on a Stripe test key.
+var PREVIEW_TEST_BLOCKED_MSG = "Bloqueado na pr\u00e9via. Entre como o cliente de teste. / Blocked in preview. Sign in as the test client.";
+
+function previewTestClientWriter(user, clientId) {
+    return !!user && user.role === "developer" && clientId === DELETION_TEST_CLIENT;
+}
+
+async function previewTestClientGate(request, env, path) {
+    var url = new URL(request.url);
+    var readOnly = jsonErr(PREVIEW_READONLY_MSG, 403);
+    var base = "/api/clients/" + DELETION_TEST_CLIENT + "/";
+    if (url.searchParams.getAll("previewAs").length !== 1 || url.searchParams.has("previewSeller")) { return readOnly; }
+    if (path.indexOf(base) !== 0 || !clientRequestAllowed(path, request.method, DELETION_TEST_CLIENT)) { return readOnly; }
+    var rest = path.slice(base.length);
+    // These send to a real person (Apex staff) or to a supplier.
+    if (/^(help-request|gm\/wizard\/contract-request|gm\/contracts\/[^\/]+\/custom-clause|gm\/abc\/order|gm\/abc\/drafts\/[^\/]+\/send)$/.test(rest)) {
+        return jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403);
+    }
+    if (/^gm\/stripe\//.test(rest)) {
+        var key = String(stripeEnvFor(env, DELETION_TEST_CLIENT).STRIPE_SECRET_KEY || "").trim();
+        if (!/^(sk|rk)_test_/.test(key)) { return jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403); }
+    } else if (staffManageBlockedRest(rest)) {
+        return jsonErr(STAFF_MANAGE_BLOCKED_MSG, 403);
+    }
+    // The spreadsheet usage log is not a change to the client's data.
+    if (rest !== "gm/leads-grid-events") {
+        await loginActivityRecord(env, request, {
+            client_id: DELETION_TEST_CLIENT, username: "developer-preview", role: "developer", kind: "data_change",
+            detail: { group: loginActivityPathGroup(path), method: request.method, via: "developer_preview" }
+        });
+    }
+    return null;
+}
+
 // Returns null when the write may continue, or the 403 to send. Fail closed:
 // no flag row, a flag that is not 1, or a lookup that throws all give the
 // same read-only answer a plain preview always gave.
@@ -22813,7 +22852,8 @@ async function handleGetPortalMe(request, env) {
             help_request_template: helpTemplateText,
             // Only meaningful to an admin previewing this client: tells the
             // portal whether it is in manage mode (see previewWriteGate).
-            staff_manage: !!(previewId && Number(client.staff_manage) === 1)
+            staff_manage: !!(previewId && Number(client.staff_manage) === 1),
+            preview_write: !!previewId && previewTestClientWriter(user, previewId)
         });
     } catch (e) {
         return jsonErr("Error fetching portal profile: " + e.message, 500);
@@ -75316,7 +75356,7 @@ async function handleFetchRoutes(request, env, ctx) {
             if (affiliateResponse) { return affiliateResponse; }
         }
 
-        // Admin preview-as is READ-ONLY (except a staff_manage client, see previewWriteGate), enforced here at the API level — not
+        // Admin preview-as is READ-ONLY (except a staff_manage client, or the developer on the test client, see previewWriteGate and previewTestClientGate), enforced here at the API level — not
         // by hiding buttons. portal.html appends previewAs=<id> to every
         // request while previewing, so any non-GET arriving with that param
         // from an admin is rejected before route dispatch. Covers all three
@@ -75326,7 +75366,9 @@ async function handleFetchRoutes(request, env, ctx) {
             var previewUser = null;
             try { previewUser = await authenticate(request, env); } catch (e) { previewUser = null; }
             if (isAdminRole(previewUser)) {
-                var manageGate = await previewWriteGate(request, env, path);
+                var manageGate = previewTestClientWriter(previewUser, url.searchParams.get("previewAs"))
+                    ? await previewTestClientGate(request, env, path)
+                    : await previewWriteGate(request, env, path);
                 if (manageGate) { return manageGate; }
             }
         }

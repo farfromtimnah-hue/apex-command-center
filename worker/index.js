@@ -43708,7 +43708,7 @@ async function billingFulfill(env, sessionId) {
         ).bind(nowIso, new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id, new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString()).run();
     } catch (e) {
         if (/UNIQUE/i.test(String(e && e.message))) {
-            await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
+            await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid, name: row.business_name });
             return { ok: false, code: "in_progress" };
         }
         throw e;
@@ -43725,12 +43725,12 @@ async function billingFulfill(env, sessionId) {
             if (match && match.ambiguous) {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'paid', last_error = 'phone_ambiguous', fulfill_attempts = fulfill_attempts - 1, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
                     .bind(new Date().toISOString(), row.id).run();
-                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid + ":phones", name: row.business_name });
+                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid + ":phones", name: row.business_name });
                 return { ok: false, code: "in_progress" };
             }
             if (match && match.kind === "account") {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'failed', last_error = 'phone_in_use', updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
-                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
+                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid, name: row.business_name });
                 return { ok: false, code: "account_exists" };
             }
             await billingCreateAccount(env, row);
@@ -43745,7 +43745,7 @@ async function billingFulfill(env, sessionId) {
         var dead = !!cur && cur.fulfill_attempts >= SIGNUP_FULFILL_MAX_ATTEMPTS;
         await env.DB.prepare("UPDATE billing_signups SET state = ?, last_error = ?, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
             .bind(dead ? "failed" : "paid", row.last_error === "phone_ambiguous" && !dead ? "phone_ambiguous" : String((e && e.message) || "error").slice(0, 200), new Date().toISOString(), row.id).run();
-        if (dead) { await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name }); }
+        if (dead) { await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid, name: row.business_name }); }
         return { ok: false, code: dead ? "failed" : "in_progress" };
     }
 }

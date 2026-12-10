@@ -30653,6 +30653,28 @@ async function handlePostApexReferralLead(slug, request, env) {
             if (coldLink && body.language === "pt") {
                 await env.DB.prepare("UPDATE clients SET language = 'pt' WHERE id = ?").bind(leadId).run();
             }
+            // The cold lead finder also sends the street, ZIP and links. The address is stored the way the rest of the
+            // app reads it, one line "Street, City, ST 12345" (contracts, state detection, document settings prefill),
+            // and the links go in the Digital Presence section of the record.
+            if (coldLink) {
+                var leadStreet = apexCleanText(body.street, 120, false);
+                var leadZip = /^\d{5}(-\d{4})?$/.test(String(body.zip || "").trim()) ? String(body.zip).trim() : null;
+                var stateTwo = leadState ? leadState.slice(-2) : null;
+                if (leadStreet && leadCity && stateTwo && leadZip) {
+                    await env.DB.prepare("UPDATE clients SET legal_entity_address = ? WHERE id = ?")
+                        .bind(leadStreet.replace(/,/g, " ").replace(/\s+/g, " ").trim() + ", " + leadCity.replace(/,/g, " ").trim() + ", " + stateTwo + " " + leadZip, leadId).run();
+                }
+                var presence = {};
+                [["website", body.site_url, ""], ["instagram", body.instagram_url, "instagram.com/"], ["facebook", body.facebook_url, "facebook.com/"], ["google", body.google_url, ""]].forEach(function(x) {
+                    var v = String(x[1] || "").trim().slice(0, 300);
+                    if (!v) { return; }
+                    if (!/^https?:\/\//i.test(v)) { v = "https://" + (v.indexOf(".") < 0 || v.charAt(0) === "@" ? x[2] : "") + v.replace(/^@/, ""); }
+                    try { presence[x[0]] = { url: new URL(v).href }; } catch (eUrl) { /* not a link: left out */ }
+                });
+                if (Object.keys(presence).length) {
+                    await env.DB.prepare("UPDATE clients SET digital_presence = ? WHERE id = ?").bind(JSON.stringify(presence), leadId).run();
+                }
+            }
             if (leadCity || leadState) {
                 await env.DB.prepare("UPDATE clients SET location_city = ?, location_state = ? WHERE id = ?").bind(leadCity, leadState, leadId).run();
             }

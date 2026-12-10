@@ -30646,6 +30646,12 @@ async function handlePostApexReferralLead(slug, request, env) {
             // switch OFF, through the same switch the Business System build uses.
             await clientSetSwitchOff(env, leadId, "daily_log_enabled", { display_name: "system" });
             await clientSetSwitchOff(env, leadId, "goals_enabled", { display_name: "system" });
+            // Town and state, when the link's form sends them, go where the client record shows them.
+            var leadCity = apexCleanText(body.location_city, 100, false);
+            var leadState = typeof body.location_state === "string" && apxValidStateCode(body.location_state) ? body.location_state : null;
+            if (leadCity || leadState) {
+                await env.DB.prepare("UPDATE clients SET location_city = ?, location_state = ? WHERE id = ?").bind(leadCity, leadState, leadId).run();
+            }
             // The note goes in the Notes card's own table, signed "Partner link"
             // (never a person's name). Nothing is saved when it is empty. A
             // failed note must not undo or hide a lead that was saved.

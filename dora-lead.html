@@ -215,12 +215,18 @@
     <input type="text" id="fEmpresa" maxlength="200">
     <label for="fSetor">Industry *</label>
     <input type="text" id="fSetor" maxlength="100">
-    <label for="fTel">Phone</label>
-    <input type="tel" id="fTel">
+    <label for="fTel">Phone, 10 numbers (US or Canada)</label>
+    <input type="tel" id="fTel" inputmode="tel" placeholder="(407) 555-0123">
     <label for="fEmail">Email</label>
     <input type="email" id="fEmail">
-    <label for="fAddr">Business address (only if listed)</label>
+    <label for="fAddr">Street (only if listed)</label>
     <input type="text" id="fAddr" maxlength="200">
+    <label for="fCity">Town</label>
+    <input type="text" id="fCity" maxlength="100">
+    <label for="fState">State</label>
+    <select id="fState"><option value="">Choose</option></select>
+    <label for="fZip">ZIP</label>
+    <input type="text" id="fZip" maxlength="10">
     <label for="fWeb">Website (leave empty if none found)</label>
     <input type="text" id="fWeb" maxlength="200">
     <label for="fInsta">Instagram (leave empty if none found)</label>
@@ -242,27 +248,61 @@
     </div>
   </div>
 
+  <script src="data/us-br-states.js"></script>
   <script>
   (function () {
+    (window.APEX_PLACES_STATES || []).forEach(function (s) {
+      if (s.country && s.country !== "US") { return; }
+      var o = document.createElement("option"); o.value = s.code; o.textContent = s.nameEn; document.getElementById("fState").appendChild(o);
+    });
     var API = "https://apex-api.farfromtimnah.workers.dev/api/apex-referral/";
     var slug = (window.location.search.match(/[?&]p=([a-z2-7]{10,40})/) || [])[1] || null;
-    var ids = ["fNome", "fEmpresa", "fSetor", "fTel", "fEmail", "fAddr", "fWeb", "fInsta", "fSocial", "fNota"];
+    var ids = ["fNome", "fEmpresa", "fSetor", "fTel", "fEmail", "fAddr", "fCity", "fState", "fZip", "fWeb", "fInsta", "fSocial", "fNota"];
     var byId = function (i) { return document.getElementById(i); };
     var val = function (i) { return byId(i).value.trim() || null; };
     var err = byId("formErr"), btn = byId("btnSend");
     if (!slug) { err.textContent = "This link is missing its code."; btn.disabled = true; return; }
+    // The same phone shaping the app uses (app-subscribe.js formatUsPhone).
+    function formatUsPhone(el) {
+    try {
+      if (!el) { return ""; }
+      var raw = String(el.value || "");
+      var hadPlus1 = /^\s*\+?1/.test(raw);
+      var digits = raw.replace(/\D/g, "");
+      if (digits.length === 11 && digits.charAt(0) === "1") { digits = digits.slice(1); }
+      else if (digits.length > 10 && hadPlus1) { digits = digits.slice(digits.length - 10); }
+      digits = digits.slice(0, 10);
+      var out = digits;
+      if (digits.length > 6) {
+        out = "(" + digits.slice(0, 3) + ") " + digits.slice(3, 6) + "-" + digits.slice(6);
+      } else if (digits.length > 3) {
+        out = "(" + digits.slice(0, 3) + ") " + digits.slice(3);
+      } else if (digits.length > 0) {
+        out = "(" + digits;
+      }
+      el.value = out;
+      return digits;
+    } catch (e) { return ""; }
+  }
+
+    var phoneDigits = function () { var d = byId("fTel").value.replace(/\D/g, ""); if (d.length === 11 && d.charAt(0) === "1") { d = d.slice(1); } return d; };
+    byId("fTel").addEventListener("input", function () { formatUsPhone(byId("fTel")); });
     btn.addEventListener("click", function () {
       err.textContent = "";
+      formatUsPhone(byId("fTel"));
       if (!val("fNome")) { err.textContent = "Owner name is needed."; return; }
       if (!val("fEmpresa")) { err.textContent = "Business name is needed."; return; }
       if (!val("fTel") && !val("fEmail")) { err.textContent = "Add a phone or an email."; return; }
       if (!val("fSetor")) { err.textContent = "Industry is needed."; return; }
-      var note = ["Address: " + (val("fAddr") || "none listed"), "Website: " + (val("fWeb") || "none found"), "Instagram: " + (val("fInsta") || "none found"), "Other social: " + (val("fSocial") || "none found"), val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
+      var d = phoneDigits();
+      if (val("fTel") && d.length !== 10) { err.textContent = "The phone needs 10 numbers."; return; }
+      var phone = d.length === 10 ? "+1 (" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : null;
+      var note = ["Street: " + (val("fAddr") || "none listed"), "ZIP: " + (val("fZip") || "none listed"), "Website: " + (val("fWeb") || "none found"), "Instagram: " + (val("fInsta") || "none found"), "Other social: " + (val("fSocial") || "none found"), val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
       btn.disabled = true;
       fetch(API + slug, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome: val("fNome"), empresa: val("fEmpresa"), setor: val("fSetor"), telefone: val("fTel"), email: val("fEmail"), nota: note })
+        body: JSON.stringify({ nome: val("fNome"), empresa: val("fEmpresa"), setor: val("fSetor"), telefone: phone, email: val("fEmail"), nota: note, location_city: val("fCity"), location_state: val("fState") })
       })
         .then(function (res) { return res.json().then(function (d) { if (!res.ok) { throw new Error(d.error || "Not saved"); } }); })
         .then(function () {

@@ -213,7 +213,7 @@
     <input type="text" id="fNome">
     <label for="fEmpresa">Business name *</label>
     <input type="text" id="fEmpresa" maxlength="200">
-    <label for="fSetor">Industry *</label>
+    <label for="fSetor">Industry</label>
     <input type="text" id="fSetor" maxlength="100">
     <label for="fTel">Phone, 10 numbers (US or Canada)</label>
     <input type="tel" id="fTel" inputmode="tel" placeholder="(407) 555-0123">
@@ -305,7 +305,6 @@
       if (!val("fNome")) { err.textContent = "Owner name is needed."; return; }
       if (!val("fEmpresa")) { err.textContent = "Business name is needed."; return; }
       if (!val("fTel") && !val("fEmail")) { err.textContent = "Add a phone or an email."; return; }
-      if (!val("fSetor")) { err.textContent = "Industry is needed."; return; }
       var d = phoneDigits();
       if (val("fTel") && d.length !== 10) { err.textContent = "The phone needs 10 numbers."; return; }
       var phone = d.length === 10 ? "+1 (" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : null;

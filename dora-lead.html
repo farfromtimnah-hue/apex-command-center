@@ -219,7 +219,7 @@
     <input type="tel" id="fTel" inputmode="tel" placeholder="(407) 555-0123">
     <label for="fEmail">Email</label>
     <input type="email" id="fEmail">
-    <label for="fAddr">Street (only if listed)</label>
+    <label for="fAddr">Street (optional, skip if not listed)</label>
     <input type="text" id="fAddr" maxlength="200">
     <label for="fCity">Town</label>
     <input type="text" id="fCity" maxlength="100">
@@ -309,7 +309,6 @@
       var d = phoneDigits();
       if (val("fTel") && d.length !== 10) { err.textContent = "The phone needs 10 numbers."; return; }
       var phone = d.length === 10 ? "+1 (" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : null;
-      if (val("fAddr") && !(val("fCity") && val("fState") && /^\d{5}(-\d{4})?$/.test(val("fZip") || ""))) { err.textContent = "A street needs the town, state and 5 number ZIP too."; return; }
       var note = ["Best way to reach: " + (val("fBest") || "not sure"), "Language: " + (val("fLang") || "not sure"), "Online booking: " + (val("fBooking") || "not sure"), "Personal detail: " + (val("fDetail") || "none found"), val("fWeb") ? null : "No website found", val("fInsta") || val("fFace") ? null : "No social found", val("fSocial") ? "Other links: " + val("fSocial") : null, val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
       btn.disabled = true;
       fetch(API + slug, {

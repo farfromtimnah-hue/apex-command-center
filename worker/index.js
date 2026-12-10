@@ -30660,9 +30660,11 @@ async function handlePostApexReferralLead(slug, request, env) {
                 var leadStreet = apexCleanText(body.street, 120, false);
                 var leadZip = /^\d{5}(-\d{4})?$/.test(String(body.zip || "").trim()) ? String(body.zip).trim() : null;
                 var stateTwo = leadState ? leadState.slice(-2) : null;
-                if (leadStreet && leadCity && stateTwo && leadZip) {
-                    await env.DB.prepare("UPDATE clients SET legal_entity_address = ? WHERE id = ?")
-                        .bind(leadStreet.replace(/,/g, " ").replace(/\s+/g, " ").trim() + ", " + leadCity.replace(/,/g, " ").trim() + ", " + stateTwo + " " + leadZip, leadId).run();
+                // The address is optional (many run from home). Whatever was found is kept, in the same order.
+                if (leadStreet || leadZip) {
+                    var clean = function(v) { return String(v || "").replace(/,/g, " ").replace(/\s+/g, " ").trim(); };
+                    var line = [clean(leadStreet), clean(leadCity), [stateTwo, leadZip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+                    await env.DB.prepare("UPDATE clients SET legal_entity_address = ? WHERE id = ?").bind(line, leadId).run();
                 }
                 var presence = {};
                 [["website", body.site_url, ""], ["instagram", body.instagram_url, "instagram.com/"], ["facebook", body.facebook_url, "facebook.com/"], ["google", body.google_url, ""]].forEach(function(x) {

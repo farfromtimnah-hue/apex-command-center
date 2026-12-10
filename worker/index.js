@@ -30649,6 +30649,10 @@ async function handlePostApexReferralLead(slug, request, env) {
             // Town and state, when the link's form sends them, go where the client record shows them.
             var leadCity = apexCleanText(body.location_city, 100, false);
             var leadState = typeof body.location_state === "string" && apxValidStateCode(body.location_state) ? body.location_state : null;
+            // Only the cold lead finder knows a lead's language; every other link keeps the 'en' written above.
+            if (coldLink && body.language === "pt") {
+                await env.DB.prepare("UPDATE clients SET language = 'pt' WHERE id = ?").bind(leadId).run();
+            }
             if (leadCity || leadState) {
                 await env.DB.prepare("UPDATE clients SET location_city = ?, location_state = ? WHERE id = ?").bind(leadCity, leadState, leadId).run();
             }

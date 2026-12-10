@@ -233,6 +233,14 @@
     <input type="text" id="fInsta" maxlength="200">
     <label for="fSocial">Other social or listing links: Facebook, TikTok, Google</label>
     <textarea id="fSocial" maxlength="300"></textarea>
+    <label for="fLang">Language they use</label>
+    <select id="fLang"><option value="">Not sure</option><option>English</option><option>Portuguese</option><option>Both</option></select>
+    <label for="fDetail">A personal detail (a recent project or review)</label>
+    <input type="text" id="fDetail" maxlength="300">
+    <label for="fBest">Best way to reach them</label>
+    <select id="fBest"><option value="">Not sure</option><option>Phone</option><option>Email</option><option>Instagram</option><option>Facebook</option><option>Website form</option></select>
+    <label for="fBooking">Online booking button on their site or listing?</label>
+    <select id="fBooking"><option value="">Not sure</option><option>Yes</option><option>No</option></select>
     <label for="fNota">Notes (city, team size, qualified, verified, why they fit)</label>
     <textarea id="fNota" maxlength="1000"></textarea>
     <div class="err" id="formErr"></div>
@@ -257,7 +265,7 @@
     });
     var API = "https://apex-api.farfromtimnah.workers.dev/api/apex-referral/";
     var slug = (window.location.search.match(/[?&]p=([a-z2-7]{10,40})/) || [])[1] || null;
-    var ids = ["fNome", "fEmpresa", "fSetor", "fTel", "fEmail", "fAddr", "fCity", "fState", "fZip", "fWeb", "fInsta", "fSocial", "fNota"];
+    var ids = ["fNome", "fEmpresa", "fSetor", "fTel", "fEmail", "fAddr", "fCity", "fState", "fZip", "fWeb", "fInsta", "fSocial", "fNota", "fLang", "fDetail", "fBest", "fBooking"];
     var byId = function (i) { return document.getElementById(i); };
     var val = function (i) { return byId(i).value.trim() || null; };
     var err = byId("formErr"), btn = byId("btnSend");
@@ -297,12 +305,12 @@
       var d = phoneDigits();
       if (val("fTel") && d.length !== 10) { err.textContent = "The phone needs 10 numbers."; return; }
       var phone = d.length === 10 ? "+1 (" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : null;
-      var note = ["Street: " + (val("fAddr") || "none listed"), "ZIP: " + (val("fZip") || "none listed"), "Website: " + (val("fWeb") || "none found"), "Instagram: " + (val("fInsta") || "none found"), "Other social: " + (val("fSocial") || "none found"), val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
+      var note = ["Language: " + (val("fLang") || "not sure"), "Best way to reach: " + (val("fBest") || "not sure"), "Online booking: " + (val("fBooking") || "not sure"), "Personal detail: " + (val("fDetail") || "none found"), "Street: " + (val("fAddr") || "none listed"), "ZIP: " + (val("fZip") || "none listed"), "Website: " + (val("fWeb") || "none found"), "Instagram: " + (val("fInsta") || "none found"), "Other social: " + (val("fSocial") || "none found"), val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
       btn.disabled = true;
       fetch(API + slug, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome: val("fNome"), empresa: val("fEmpresa"), setor: val("fSetor"), telefone: phone, email: val("fEmail"), nota: note, location_city: val("fCity"), location_state: val("fState") })
+        body: JSON.stringify({ nome: val("fNome"), empresa: val("fEmpresa"), setor: val("fSetor"), telefone: phone, email: val("fEmail"), nota: note, location_city: val("fCity"), location_state: val("fState"), language: val("fLang") === "Portuguese" ? "pt" : "en" })
       })
         .then(function (res) { return res.json().then(function (d) { if (!res.ok) { throw new Error(d.error || "Not saved"); } }); })
         .then(function () {

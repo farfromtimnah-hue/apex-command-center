@@ -219,6 +219,8 @@
     <input type="tel" id="fTel">
     <label for="fEmail">Email</label>
     <input type="email" id="fEmail">
+    <label for="fAddr">Business address (only if listed)</label>
+    <input type="text" id="fAddr" maxlength="200">
     <label for="fWeb">Website (leave empty if none found)</label>
     <input type="text" id="fWeb" maxlength="200">
     <label for="fInsta">Instagram (leave empty if none found)</label>
@@ -244,7 +246,7 @@
   (function () {
     var API = "https://apex-api.farfromtimnah.workers.dev/api/apex-referral/";
     var slug = (window.location.search.match(/[?&]p=([a-z2-7]{10,40})/) || [])[1] || null;
-    var ids = ["fNome", "fEmpresa", "fSetor", "fTel", "fEmail", "fWeb", "fInsta", "fSocial", "fNota"];
+    var ids = ["fNome", "fEmpresa", "fSetor", "fTel", "fEmail", "fAddr", "fWeb", "fInsta", "fSocial", "fNota"];
     var byId = function (i) { return document.getElementById(i); };
     var val = function (i) { return byId(i).value.trim() || null; };
     var err = byId("formErr"), btn = byId("btnSend");
@@ -255,7 +257,7 @@
       if (!val("fEmpresa")) { err.textContent = "Business name is needed."; return; }
       if (!val("fTel") && !val("fEmail")) { err.textContent = "Add a phone or an email."; return; }
       if (!val("fSetor")) { err.textContent = "Industry is needed."; return; }
-      var note = ["Website: " + (val("fWeb") || "none found"), "Instagram: " + (val("fInsta") || "none found"), "Other social: " + (val("fSocial") || "none found"), val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
+      var note = ["Address: " + (val("fAddr") || "none listed"), "Website: " + (val("fWeb") || "none found"), "Instagram: " + (val("fInsta") || "none found"), "Other social: " + (val("fSocial") || "none found"), val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
       btn.disabled = true;
       fetch(API + slug, {
         method: "POST",

@@ -144,7 +144,7 @@ eq(allTimeGrouped.find((m) => m.month_key === "2026-09"), { entradas: 1000, said
 
 // ───────────────── Saldo inicial / Saldo final (2026-11-05 build) ─────────────
 // Every case is a real run of the functions cut out of gm.js.
-const cardBody = ["gmFinBalanceLineHtml", "gmFinMonthCardHtml", "gmFinOpeningHas", "gmFinOpeningCfg", "gmFinOpeningCardHtml", "gmFinMonthLabel",
+const cardBody = ["gmFinBalanceLineHtml", "gmFinMonthCardHtml", "gmFinOpeningHas", "gmFinOpeningCfg", "gmFinOpeningHiddenForStaff", "gmFinOpeningCardHtml", "gmFinMonthLabel",
   "gmFinOpeningAnswered", "gmFinOpeningNeedsAnswer", "gmFinIsPreview", "gmFinOpeningLiveText", "gmFinUnansweredNoteHtml"].map(fnFromGm).join("\n");
 const cardMaker = new Function("gmT", "escHtml", "fmtNum", "isEn", "PREVIEW_AS", "GM_FIN_MONTH_NAMES_PT", "GM_FIN_MONTH_NAMES_EN", "getConfig",
   "var gmConfig = getConfig();\n" + cardBody + "\nreturn { gmFinMonthCardHtml, gmFinOpeningCardHtml, gmFinOpeningLiveText, gmFinUnansweredNoteHtml };");
@@ -394,7 +394,7 @@ const offUnans = { opening_balance_available: false, opening_balance_cents: null
 ok(F.gmFinOpeningNeedsAnswer(offUnans, false) === false && cards("pt", offUnans).gmFinOpeningCardHtml().indexOf("<button") < 0, "ask (c): columns missing gives no button and no ask");
 
 // the auto open, with sessionStorage working, failing, and a preview / unavailable client
-const autoBody = ["gmFinOpeningCfg", "gmFinOpeningAnswered", "gmFinOpeningNeedsAnswer", "gmFinIsPreview", "gmFinOpeningAutoOpen"].map(fnFromGm).join("\n");
+const autoBody = ["gmFinOpeningCfg", "gmFinOpeningAnswered", "gmFinOpeningNeedsAnswer", "gmFinIsPreview", "gmFinOpeningHiddenForStaff", "gmFinOpeningAutoOpen"].map(fnFromGm).join("\n");
 function autoRig(cfgObj, store, preview) {
   let opened = 0;
   const maker = new Function("window", "clientId", "PREVIEW_AS", "gmFinOpeningOpen", "getConfig",

@@ -5326,7 +5326,15 @@ function gmFinOpeningLiveText(cents, monthIso) {
     ": " + fmtNum(cents / 100, "currency");
 }
 
+// The starting balance belongs to Consulting. Staff on the Business System side (html.bs-ui, set by bs-ui.js)
+// never see it; a client's own screen is not affected.
+function gmFinOpeningHiddenForStaff() {
+  return typeof document !== "undefined" && !!document.documentElement && !!document.documentElement.classList &&
+    document.documentElement.classList.contains("bs-ui");
+}
+
 function gmFinOpeningCardHtml() {
+  if (gmFinOpeningHiddenForStaff()) { return ""; }
   var cfg = gmFinOpeningCfg();
   var avail = cfg.opening_balance_available === true;
   var has = gmFinOpeningHas(cfg);
@@ -5356,7 +5364,7 @@ function gmFinOpeningCardHtml() {
 
 // The short line under the month cards while nothing has been answered.
 function gmFinUnansweredNoteHtml(cfg) {
-  if (cfg.opening_balance_available !== true || gmFinOpeningAnswered(cfg)) { return ""; }
+  if (gmFinOpeningHiddenForStaff() || cfg.opening_balance_available !== true || gmFinOpeningAnswered(cfg)) { return ""; }
   return '<p class="muted" style="font-size:12px;margin:8px 0 0;">' +
     escHtml(gmT("Este saldo só conta os lançamentos do Apex. Informe o saldo de abertura para corrigir.",
                 "This balance only counts entries in Apex. Enter your starting balance to correct it.")) + '</p>';
@@ -5369,7 +5377,7 @@ var gmFinOpeningAskedMem = false;
 // answered. sessionStorage remembers it; when storage fails the in-page flag
 // still keeps it to once per page load.
 function gmFinOpeningAutoOpen() {
-  if (gmFinOpeningAskedMem) { return; }
+  if (gmFinOpeningHiddenForStaff() || gmFinOpeningAskedMem) { return; }
   if (!gmFinOpeningNeedsAnswer(gmFinOpeningCfg(), gmFinIsPreview())) { return; }
   var key = "gmFinOpeningAsked:" + clientId;
   gmFinOpeningAskedMem = true;

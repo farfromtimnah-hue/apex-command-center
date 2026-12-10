@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Apex: add a lead</title>
+  <style>
+    /* Public, no-login page. Same rule as referral.html: everything is
+       self-contained, no app JS/CSS is pulled in, and this page must never
+       grow a dependency on authenticated code.
+
+       Deliberately simpler than referral.html in exactly two ways, both
+       because this is APEX'S OWN page rather than a client's:
+         * PT only — no language toggle. Rafa and Alice are both Brazilian and
+           this page represents Apex itself.
+         * Apex's own black-and-gold, hardcoded. No per-partner branding, so
+           there are no CSS custom-property overrides to apply at runtime. */
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      --gold: #C9A43A; --ink: #1a1a1d; --muted: #6b6660;
+      --border: #e3ded6; --bg: #0e0e10; --red: #b44040; --green: #3f7d4e;
+      /* The card stays light on the dark page: these are text inputs, and
+         inverting them costs contrast for no gain. */
+      --card: #fff; --card-border: #e3ded6;
+    }
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg); color: var(--ink); min-height: 100vh;
+      display: flex; flex-direction: column; align-items: center;
+      padding: 0 0 40px;
+    }
+    .brandbar {
+      background: var(--ink); width: 100%;
+      padding: 22px 14px 24px; text-align: center; margin-bottom: 4px;
+      /* The page is dark now, so the bar needs its own edge or it dissolves
+         into the background. */
+      border-bottom: 3px solid var(--gold);
+    }
+    body.has-hero .brandbar { border-bottom: none; }
+    /* Apex's own logo — the same asset nav.js already uses across the admin
+       UI. Referenced, never re-uploaded. */
+    .brandbar img { height: 34px; width: auto; display: block; margin: 0 auto 12px; }
+    .brandbar .eyebrow {
+      font-size: 12px; letter-spacing: 2px; text-transform: uppercase;
+      color: var(--gold); font-weight: 700;
+    }
+    .brandbar h1 { font-size: 21px; color: #fff; margin-top: 5px; }
+    .brandbar .sub { color: rgba(255,255,255,0.72); font-size: 14px; margin-top: 7px; line-height: 1.45; }
+    .card {
+      background: var(--card); border: 1px solid var(--card-border); border-radius: 14px;
+      padding: 20px 18px; width: 100%; max-width: 440px; margin: 14px 14px 0;
+      box-shadow: 0 2px 10px rgba(26,26,29,0.06);
+    }
+    label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin: 14px 0 6px; }
+    label:first-child { margin-top: 0; }
+    input[type="text"], input[type="tel"], input[type="email"], textarea {
+      width: 100%; min-height: 48px; padding: 10px 12px; font-size: 16px;
+      border: 1px solid var(--border); border-radius: 10px; background: #fff;
+    }
+    textarea { min-height: 96px; resize: vertical; font-family: inherit; line-height: 1.4; }
+    input:focus, textarea:focus { outline: none; border-color: var(--gold); }
+    .btn {
+      width: 100%; min-height: 52px; margin-top: 18px; border: none; border-radius: 10px;
+      background: var(--gold); color: #1a1a1d; font-size: 17px; font-weight: 700; cursor: pointer;
+    }
+    .btn[disabled] { opacity: 0.6; }
+    .err { color: var(--red); font-size: 14px; margin-top: 10px; min-height: 18px; }
+    .done { text-align: center; padding: 10px 0; }
+    .done .check { font-size: 44px; color: var(--green); }
+    .done h2 { font-size: 20px; margin: 10px 0 8px; }
+    .done p { color: var(--muted); font-size: 15px; line-height: 1.5; }
+    /* Honeypot: visually removed but present in the DOM for bots. */
+    .hp-field { position: absolute; left: -9999px; top: -9999px; height: 0; overflow: hidden; }
+    .loading, .notfound { text-align: center; color: var(--muted); padding: 30px 0; font-size: 15px; }
+    /* Softer shadow reads better on a dark ground than the light-page one. */
+    body { background: var(--bg); }
+    .card { box-shadow: 0 6px 24px rgba(0,0,0,0.35); }
+
+    /* ---- OPTIONAL hero image -------------------------------------------
+       Hidden by default and revealed only when the partner actually has one.
+       A partner with no hero renders EXACTLY as before this existed -- the
+       brandbar is unchanged, so no current link shifts.
+
+       When a hero IS present the brandbar sits on top of it rather than above
+       it: the image becomes the surface the logo and headline sit on, which
+       reads as one composed banner instead of a photo with a black bar glued
+       underneath. The scrim is what keeps white text legible over a photo
+       whose brightness we do not control. */
+    .hero { position: relative; width: 100%; display: none; }
+    /* A soft top scrim so a corner logo stays legible over a bright sky. */
+    .hero-scrim::before {
+      content: ""; position: absolute; top: 0; left: 0; right: 0; height: 64px;
+      background: linear-gradient(to bottom, rgba(12,12,14,0.55), rgba(12,12,14,0));
+    }
+    body.has-hero .hero { display: block; }
+    /* The brandbar's own background is dropped when it overlays the hero --
+       the scrim below provides the contrast instead. */
+    body.has-hero .brandbar { background: transparent; margin-bottom: 0; padding: 0 14px 12px; }
+    /* The logo stays -- hiding it removed the brand mark, which is not a
+       trade worth making. It moves to the TOP-LEFT corner instead, out of the
+       centre where the summit sits, so both survive. */
+    /* The logo stays IN the centred block with the rest of the type, where it
+       reads as one composed unit. The corner placement was tried and looked
+       detached from the text it belongs to. Keeping it in the block is why the
+       banner is tall enough for the summit to sit ABOVE the whole group rather
+       than behind the logo. */
+    .hero-logo { display: none; }
+    body.has-hero .brandbar img {
+      /* The logo IS the headline over a hero -- it carries the wordmark and the
+         "Business & Leadership" lockup already, so the <h1> repeating "Apex
+         Business" underneath it was redundant AND was eating the height the
+         mark needed. h1 is hidden below; the logo takes that space. */
+      display: block; height: clamp(76px, 17vw, 104px); width: auto;
+      margin: 0 auto 12px;
+      filter: drop-shadow(0 3px 10px rgba(0,0,0,0.7));
+    }
+    /* EITHER/OR, per the original design intent: the name is the FALLBACK for
+       a missing logo, never a second copy of it. The logo already carries the
+       wordmark, so showing both says it twice. .logo-failed is set by the
+       onerror below, which is the only case where the name has to appear. */
+    .brandbar h1 { display: none; }
+    body.logo-failed .brandbar h1 { display: block; }
+    body.logo-failed .brandbar img { display: none; }
+
+
+    .hero-img {
+      display: block; width: 100%;
+      /* A BANNER, not a hero section. The form is the purpose of this page, so
+         the image is capped in real pixels as well as by ratio -- on a wide
+         desktop a pure ratio would run the banner to 500px+ and push the form
+         under the fold, which costs conversions for decoration. */
+      /* HEIGHT-DRIVEN, not ratio-driven. Measured the hard way: with a 21/6
+         ratio the width dictated the height (556px wide forced 159px) and the
+         max-height cap never applied at all, so the summit stayed cropped no
+         matter what the cap said. Setting an explicit height makes the cap the
+         real constraint and lets the ratio go wide naturally. */
+      height: clamp(255px, 36svh, 295px);
+      object-fit: cover;
+      /* No background fill. An <img> paints its own background while the bytes
+         are still arriving, so a dark fill here IS the "black hero" on a slow
+         connection: a black box with text floating on it until the photo lands.
+         The wrapper carries a neutral tone instead, and the hero only reveals
+         once the image has actually decoded. */
+      /* Anchored ABOVE centre. A cover-crop of a landscape photo trims top and
+         bottom equally, which on a mountain shot cuts the summit -- the one
+         part that has to survive. Biasing the crop upward keeps the peak in
+         frame with air above it, and sacrifices foreground instead, which is
+         where the text sits anyway. */
+      object-position: center 42%;
+      /* Fades in on decode rather than snapping from a blank box. */
+      opacity: 0; transition: opacity 260ms ease;
+    }
+    body.has-hero .hero-img { opacity: 1; }
+    @media (max-width: 520px) {
+      /* Taller crop on a phone: a 16:7 slice of a landscape photo leaves almost
+         no vertical room for a subject once the overlay takes the bottom half. */
+      /* Measured: at 390x706 a 200px cap put the submit button at y=604, which
+         a real iPhone's browser chrome (~620px usable) would cut off. Capped
+         with svh so it scales with the ACTUAL viewport rather than a guess. */
+      .hero-img { height: clamp(225px, 33svh, 255px); object-position: center 34%; }
+    }
+
+    /* Two stacked layers: a base darkening pass so ANY photo can carry white
+       text, plus a stronger gradient at the bottom where the type actually
+       sits. Doing it in two passes keeps the top of the image from going
+       muddy while still guaranteeing contrast where it is needed. */
+    .hero-scrim {
+      position: absolute; inset: 0;
+      background:
+        /* Bottom-weighted so the type is legible, but held OFF the upper third
+           so the subject of the photo stays visible rather than being dimmed
+           into a grey field. The slight top vignette stops a bright sky from
+           blowing out against the page edge. */
+        linear-gradient(to top,
+          rgba(12,12,14,0.86) 0%,
+          rgba(12,12,14,0.72) 30%,
+          rgba(12,12,14,0.58) 55%,
+          rgba(12,12,14,0.42) 78%,
+          rgba(12,12,14,0.44) 100%);
+    }
+    .hero-overlay {
+      position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+      padding: 0 0 4px;
+      /* Pinned to the bottom so the type never lands on the subject. The
+         summit owns the upper half of the banner; the words own the lower. */
+      /* Was flex-end, which pinned the block to the bottom and left a band of
+         unused sky above the logo. Now the overlay spans the banner and the
+         block centres in it, so the mark sits in the frame rather than under
+         it. */
+      display: flex; align-items: center; justify-content: center;
+    }
+    /* A hairline of Apex gold along the bottom edge -- the one piece of brand
+       colour that survives over an arbitrary photo. */
+    .hero::after {
+      content: ""; position: absolute; left: 0; right: 0; bottom: 0;
+      height: 3px; background: var(--gold);
+    }
+    body.has-hero .brandbar img { filter: drop-shadow(0 2px 6px rgba(0,0,0,0.55)); }
+    body.has-hero .brandbar h1 { text-shadow: 0 1px 8px rgba(0,0,0,0.5); }
+    body.has-hero .brandbar .sub { text-shadow: 0 1px 6px rgba(0,0,0,0.55); }
+  </style>
+</head>
+<body>
+  <div class="brandbar">
+    <img src="https://apexbusiness.pro/wp-content/uploads/2025/12/LogoApex.png" alt="Apex">
+    <div class="eyebrow">Lead entry</div>
+    <h1>Add a lead</h1>
+  </div>
+
+  <div class="card" id="cardForm">
+    <label for="fNome">Owner name *</label>
+    <input type="text" id="fNome">
+    <label for="fEmpresa">Business name *</label>
+    <input type="text" id="fEmpresa" maxlength="200">
+    <label for="fSetor">Industry *</label>
+    <input type="text" id="fSetor" maxlength="100">
+    <label for="fTel">Phone</label>
+    <input type="tel" id="fTel">
+    <label for="fEmail">Email</label>
+    <input type="email" id="fEmail">
+    <label for="fWeb">Website (leave empty if none found)</label>
+    <input type="text" id="fWeb" maxlength="200">
+    <label for="fInsta">Instagram (leave empty if none found)</label>
+    <input type="text" id="fInsta" maxlength="200">
+    <label for="fSocial">Other social or listing links: Facebook, TikTok, Google</label>
+    <textarea id="fSocial" maxlength="300"></textarea>
+    <label for="fNota">Notes (city, team size, qualified, verified, why they fit)</label>
+    <textarea id="fNota" maxlength="1000"></textarea>
+    <div class="err" id="formErr"></div>
+    <button type="button" class="btn" id="btnSend">Save lead</button>
+  </div>
+
+  <div class="card" id="cardDone" hidden>
+    <div class="done">
+      <div class="check">&#10003;</div>
+      <h2>Saved</h2>
+      <p id="savedName"></p>
+      <button type="button" class="btn" id="btnAgain">Add another lead</button>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    var API = "https://apex-api.farfromtimnah.workers.dev/api/apex-referral/";
+    var slug = (window.location.search.match(/[?&]p=([a-z2-7]{10,40})/) || [])[1] || null;
+    var ids = ["fNome", "fEmpresa", "fSetor", "fTel", "fEmail", "fWeb", "fInsta", "fSocial", "fNota"];
+    var byId = function (i) { return document.getElementById(i); };
+    var val = function (i) { return byId(i).value.trim() || null; };
+    var err = byId("formErr"), btn = byId("btnSend");
+    if (!slug) { err.textContent = "This link is missing its code."; btn.disabled = true; return; }
+    btn.addEventListener("click", function () {
+      err.textContent = "";
+      if (!val("fNome")) { err.textContent = "Owner name is needed."; return; }
+      if (!val("fEmpresa")) { err.textContent = "Business name is needed."; return; }
+      if (!val("fTel") && !val("fEmail")) { err.textContent = "Add a phone or an email."; return; }
+      if (!val("fSetor")) { err.textContent = "Industry is needed."; return; }
+      var note = ["Website: " + (val("fWeb") || "none found"), "Instagram: " + (val("fInsta") || "none found"), "Other social: " + (val("fSocial") || "none found"), val("fNota")].filter(Boolean).join("\n").slice(0, 1000);
+      btn.disabled = true;
+      fetch(API + slug, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nome: val("fNome"), empresa: val("fEmpresa"), setor: val("fSetor"), telefone: val("fTel"), email: val("fEmail"), nota: note })
+      })
+        .then(function (res) { return res.json().then(function (d) { if (!res.ok) { throw new Error(d.error || "Not saved"); } }); })
+        .then(function () {
+          byId("savedName").textContent = val("fEmpresa") || val("fNome");
+          byId("cardForm").hidden = true; byId("cardDone").hidden = false;
+          btn.disabled = false;
+        })
+        .catch(function (e) { err.textContent = "Not saved: " + e.message; btn.disabled = false; });
+    });
+    byId("btnAgain").addEventListener("click", function () {
+      ids.forEach(function (i) { byId(i).value = ""; });
+      byId("cardDone").hidden = true; byId("cardForm").hidden = false;
+      byId("fNome").focus();
+    });
+  })();
+  </script>
+</body>
+</html>

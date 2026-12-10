@@ -30543,8 +30543,11 @@ async function handlePostApexReferralLead(slug, request, env) {
         // 60 an hour only for the link the SERVER names as the website's (billing_settings.website_waitlist_slug, never inserted by a script);
         // nothing a caller sends can raise it. Without that setting every link is 10.
         var slugLimit = 10;
+        // The cold lead finder's link (billing_settings.cold_partner_slug): its leads are entered one after another and arrive cold.
+        var coldLink = false;
         if (typeof billingSettings === "function") {
-            try { var wl = (await billingSettings(env)).website_waitlist_slug; if (wl && wl === slug) { slugLimit = 60; } } catch (eWl) { slugLimit = 10; }
+            try { var wl = (await billingSettings(env)).website_waitlist_slug; if (wl && wl === slug) { slugLimit = 60; }
+                var cs = (await billingSettings(env)).cold_partner_slug; if (cs && cs === slug) { coldLink = true; slugLimit = 60; } } catch (eWl) { slugLimit = 10; }
         }
         await env.DB.prepare(
             "DELETE FROM apex_referral_hits WHERE created_at < datetime('now', '-2 days')"
@@ -30555,7 +30558,7 @@ async function handlePostApexReferralLead(slug, request, env) {
         var ipHits = ip ? await env.DB.prepare(
             "SELECT COUNT(*) AS c FROM apex_referral_hits WHERE ip = ? AND created_at > datetime('now', '-1 hour')"
         ).bind(ip).first() : { c: 0 };
-        if ((slugHits && slugHits.c >= slugLimit) || (ipHits && ipHits.c >= 20)) {
+        if ((slugHits && slugHits.c >= slugLimit) || (ipHits && ipHits.c >= (coldLink ? 60 : 20))) {
             return jsonErr("Muitas tentativas. Tente novamente mais tarde.", 429);
         }
         await env.DB.prepare(
@@ -30629,8 +30632,8 @@ async function handlePostApexReferralLead(slug, request, env) {
             // A lead that filled in a partner's link is warm (Nicole, 2026-09-29).
             // plan: the lead belongs to the same side as the partner's link.
             "INSERT INTO clients (id, name, status, lead_stage, stage_changed_at, phone, email, referred_by_partner_id, source_type, source_detail, language, lead_temperature, plan, industry, contacts) " +
-            "VALUES (?, ?, 'lead', ?, datetime('now'), ?, ?, ?, COALESCE(?, 'partner'), ?, 'en', 'warm', ?, ?, ?)"
-        ).bind(leadId, clientName, leadStage, telefone, email, partner.id, leadSourceType, leadSourceDetail, apexPartnerPlanOf(partner), setor, contactsJson).run();
+            "VALUES (?, ?, 'lead', ?, datetime('now'), ?, ?, ?, COALESCE(?, 'partner'), ?, 'en', ?, ?, ?, ?)"
+        ).bind(leadId, clientName, leadStage, telefone, email, partner.id, leadSourceType, leadSourceDetail, coldLink ? "cold" : "warm", apexPartnerPlanOf(partner), setor, contactsJson).run();
         await sellerCostsStartHidden(env, leadId);
         if (isBsLink) {
             // Entering Lista de espera is stamped the same way the stage-change

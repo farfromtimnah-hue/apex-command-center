@@ -6775,7 +6775,7 @@ async function handlePostClientDocument(id, request, env) {
             if (target.file_url) { return jsonErr("This document already has a file.", 400); }
 
             var attachKey = "client-documents/" + id + "/" + target.id + "." + ext;
-            await env.ASSETS.put(attachKey, buf, { httpMetadata: { contentType: file.type } });
+            await r2PutWithRetry(env.ASSETS, attachKey, buf, { httpMetadata: { contentType: file.type } });
 
             await env.DB.prepare(
                 "UPDATE client_documents SET file_url = ?, file_name = ?, content_type = ?, " +
@@ -6791,7 +6791,7 @@ async function handlePostClientDocument(id, request, env) {
         var docId = crypto.randomUUID();
         var key = "client-documents/" + id + "/" + docId + "." + ext;
 
-        await env.ASSETS.put(key, buf, {
+        await r2PutWithRetry(env.ASSETS, key, buf, {
             httpMetadata: { contentType: file.type }
         });
 
@@ -7626,7 +7626,7 @@ async function handlePostClientDocumentFromClaude(id, request, env) {
         var docId = crypto.randomUUID();
         var key = "client-documents/" + id + "/" + docId + "." + ext;
 
-        await env.ASSETS.put(key, buf, {
+        await r2PutWithRetry(env.ASSETS, key, buf, {
             httpMetadata: { contentType: file.type }
         });
 
@@ -7773,7 +7773,7 @@ async function handlePostClientLogo(id, request, env) {
         // ?v=<key> so a browser never keeps showing the previous logo (2026-09-27).
         var key = "logos/" + id + "-" + Date.now() + "." + ext;
 
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
 
@@ -12326,7 +12326,7 @@ async function handlePostMyAvatar(request, env) {
         var safeEmail = user.email.replace(/[^a-zA-Z0-9._-]/g, "_");
         var key = "avatars/" + safeEmail + "." + ext;
 
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
 
@@ -12372,7 +12372,7 @@ async function handlePostUserAvatar(email, request, env) {
         var safeEmail = decoded.replace(/[^a-zA-Z0-9._-]/g, "_");
         var key = "avatars/" + safeEmail + "." + ext;
 
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
 
@@ -12852,7 +12852,7 @@ async function handlePostTaskAttachment(id, request, env) {
         var contentType = String(file.type || "application/octet-stream").slice(0, 100);
         var fileKey = "tasks/" + id + "/" + attId + "-" + originalName.replace(/[^A-Za-z0-9._-]/g, "_");
         var bytes = await file.arrayBuffer();
-        await env.TASK_FILES.put(fileKey, bytes, { httpMetadata: { contentType: contentType } });
+        await r2PutWithRetry(env.TASK_FILES, fileKey, bytes, { httpMetadata: { contentType: contentType } });
         var nowIso = new Date().toISOString();
         await env.DB.prepare(
             "INSERT INTO task_attachments (id, task_id, file_key, original_name, content_type, size_bytes, uploaded_by, created_at) " +
@@ -14674,7 +14674,7 @@ async function handlePostBusinessQr(request, env) {
         var ext = isPng ? "png" : isGif ? "gif" : isWebp ? "webp" : "jpg";
         var key = "business/zelle-qr." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "UPDATE business_settings SET zelle_qr_r2_key = ?, updated_at = ? WHERE id = 1"
@@ -14882,7 +14882,7 @@ async function storeResourceFile(env, resourceId, file) {
     var ext = RESOURCE_FILE_TYPES[file.type];
     if (!ext) { throw new Error("Invalid file type. Upload a PDF, image, Word/Excel/PowerPoint document, CSV, or text file."); }
     var key = "resources/" + resourceId + "." + ext;
-    await env.ASSETS.put(key, await file.arrayBuffer(), {
+    await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
         httpMetadata: { contentType: file.type }
     });
     return { key: key, name: file.name || ("resource." + ext) };
@@ -30082,7 +30082,7 @@ async function handlePostGmSellerPhoto(id, name, request, env) {
         if (APEX_HERO_TYPES.indexOf(file.type) === -1) { return jsonErr2("Envie uma imagem JPG, PNG ou WebP.", "Upload a JPG, PNG or WebP image.", 400); }
         if (file.size > 1024 * 1024) { return jsonErr2("Imagem muito grande. O limite é 1MB.", "Image too large. The limit is 1MB.", 400); }
         var key = "seller-photos/" + id + "/" + (await sha256Hex(name)).slice(0, 24) + "." + apexHeroExt(file.type);
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
         await env.DB.prepare("INSERT INTO gm_seller_profiles (client_id, seller_name, photo_r2_key, updated_by, updated_at) VALUES (?, ?, ?, ?, datetime('now')) " +
             "ON CONFLICT (client_id, seller_name) DO UPDATE SET photo_r2_key = excluded.photo_r2_key, updated_by = excluded.updated_by, updated_at = datetime('now')")
             .bind(id, name, key, actorName(user)).run();
@@ -30284,7 +30284,7 @@ async function handlePostApexPartnerHero(id, request, env) {
         }
 
         var key = "partner-heroes/" + id + "." + apexHeroExt(file.type);
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
         await env.DB.prepare("UPDATE apex_partners SET hero_url = ?, updated_at = datetime('now') WHERE id = ?")
@@ -32151,7 +32151,7 @@ async function handlePostGmJobPhoto(id, jobId, request, env) {
         var photoId = crypto.randomUUID();
         var key = "job-photos/" + id + "/" + photoId + "." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "INSERT INTO gm_job_photos (id, job_id, client_id, r2_key, caption, uploaded_by, content_type, file_name) " +
@@ -32385,7 +32385,7 @@ async function handlePostGmLeadFile(id, leadId, request, env) {
         var fileId = crypto.randomUUID();
         var key = "lead-files/" + leadId + "/" + fileId + "." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "INSERT INTO gm_lead_files (id, lead_id, client_id, r2_key, file_name, content_type, caption, uploaded_by) " +
@@ -35280,7 +35280,7 @@ async function handlePostGmDocHero(id, request, env) {
         if (APEX_HERO_TYPES.indexOf(file.type) === -1) { return jsonErr("Envie uma imagem JPG, PNG ou WebP. / Upload a JPG, PNG or WebP image.", 400); }
         if (file.size > 5 * 1024 * 1024) { return jsonErr("Imagem muito grande. O limite é 5MB. / Image too large. The limit is 5MB.", 400); }
         var key = "doc-heroes/" + id + "." + apexHeroExt(file.type);
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
         var cur = await env.DB.prepare("SELECT hero_r2_key, hero_gallery_key FROM gm_doc_settings WHERE client_id = ?").bind(id).first();
         var actor = actorName(user);
         await env.DB.prepare(
@@ -37315,6 +37315,27 @@ async function handlePostGmEstimateVoid(id, estId, request, env) {
 
 // The exact JSON the customer saw, hashed and stored (2f). Used by both
 // acceptance paths so the two are byte-identical in what they record.
+// Save to R2, trying again when the failure is temporary (2026-12-11: a public
+// estimate acceptance answered 500 on error 10043 and worked 2 seconds later).
+// Retried codes: 10001 InternalError, 10043 ServiceUnavailable, 10058
+// TooManyRequests (1 write per second on one key). The value must be one that
+// can be sent twice (bytes, ArrayBuffer, string, Blob), never a stream. The
+// last error is thrown unchanged.
+var R2_PUT_RETRY_WAITS_MS = [300, 1200, 2500];
+async function r2PutWithRetry(bucket, key, value, options) {
+    for (var i = 0; ; i++) {
+        try {
+            return await bucket.put(key, value, options);
+        } catch (e) {
+            var code = /\((10001|10043|10058)\)\s*$/.exec(String((e && e.message) || ""));
+            if (!code || i >= R2_PUT_RETRY_WAITS_MS.length) { throw e; }
+            // Only the first part of the key: the rest can hold an email address.
+            console.warn("[r2-put] retry " + String(key).split("/")[0] + " try " + (i + 2) + " after error " + code[1]);
+            await new Promise(function(resolve) { setTimeout(resolve, R2_PUT_RETRY_WAITS_MS[i]); });
+        }
+    }
+}
+
 async function gmEstStoreSnapshot(env, clientId, est, request) {
     var settings = await gmDocSettingsRow(env, clientId);
     var client = await env.DB.prepare("SELECT name, logo_url FROM clients WHERE id = ?").bind(clientId).first();
@@ -37322,7 +37343,7 @@ async function gmEstStoreSnapshot(env, clientId, est, request) {
     var json = JSON.stringify(payload);
     var hash = await sha256Hex(json);
     var key = "estimates/" + est.id + "/snapshot-r" + est.revision + ".json";
-    await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+    await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
     return { hash: hash, key: key, json: json };
 }
 
@@ -37635,7 +37656,7 @@ async function handlePostPublicEstimateAccept(token, request, env) {
             var bytes = new Uint8Array(bin.length);
             for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
             sigKey = "estimates/" + est.id + "/signature-r" + est.revision + ".png";
-            await env.ASSETS.put(sigKey, bytes, { httpMetadata: { contentType: "image/png" } });
+            await r2PutWithRetry(env.ASSETS, sigKey, bytes, { httpMetadata: { contentType: "image/png" } });
         }
         if (gmEstDerivedStatus(est) === "expired") { return jsonErr("This estimate has expired. Request an updated estimate.", 409); }
         var snap = await gmEstStoreSnapshot(env, est.client_id, est, request);
@@ -45792,7 +45813,7 @@ async function handlePostContractAdminDoc(kind, request, env) {
         if (!versionLabel) { return jsonErr("Informe a versão do documento (por exemplo a data da publicação).", 400); }
         // Never overwritten: every upload is a new object keyed by time.
         var key = "contracts/admin/" + kind + "-" + Date.now() + ".pdf";
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
         var actor = actorName(user);
         await env.DB.batch([
             env.DB.prepare("INSERT INTO contract_admin_settings (key, value, set_by, set_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT (key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, set_at = datetime('now')").bind(keys[0], key, actor),
@@ -48618,7 +48639,7 @@ async function contractBuildSignedRender(env, c, ctx) {
     var key = "contracts/" + c.id + "/signed-r" + c.revision + ".json";
     // The object first (same key and same bytes if two readers race), then
     // the row, claimed once.
-    await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+    await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
     var res = await env.DB.prepare("UPDATE gm_contracts SET signed_render_r2_key = ?, signed_render_hash = ? WHERE id = ? AND homeowner_signed_at IS NOT NULL AND signed_render_r2_key IS NULL").bind(key, hash, c.id).run();
     if (res.meta && res.meta.changes) {
         c.signed_render_r2_key = key; c.signed_render_hash = hash;
@@ -49470,7 +49491,7 @@ async function contractStoreSignature(env, c, which, dataUrl) {
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
     var key = "contracts/" + c.id + "/sig-" + which + "-r" + c.revision + "-" + Date.now() + ".png";
-    await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
+    await r2PutWithRetry(env.ASSETS, key, bytes, { httpMetadata: { contentType: "image/png" } });
     return { key: key };
 }
 
@@ -49482,7 +49503,7 @@ async function contractStoreSnapshot(env, id, c, ctx, request) {
     var hash = await sha256Hex(json);
     // Never overwritten: a re-signing after a change request keeps the earlier snapshot.
     var key = "contracts/" + c.id + "/snapshot-r" + c.revision + "-" + Date.now() + ".json";
-    await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+    await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
     return { hash: hash, key: key };
 }
 
@@ -56318,7 +56339,7 @@ async function handlePostContractStateDoc(slot, request, env) {
         if (!versionLabel) { return jsonErr("Informe a vers\u00e3o do documento (por exemplo a data da publica\u00e7\u00e3o). / Enter the document's version (for example its publication date).", 400); }
         // Never overwritten: every upload is a new object keyed by time.
         var key = "contracts/admin/statedoc-" + slot.toLowerCase().replace(/[^a-z0-9]/g, "") + "-" + Date.now() + ".pdf";
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
         var actor = actorName(user), up = "INSERT INTO contract_admin_settings (key, value, set_by, set_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT (key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, set_at = datetime('now')";
         await env.DB.batch([env.DB.prepare(up).bind("state_doc:" + slot, key, actor), env.DB.prepare(up).bind("state_doc_version:" + slot, versionLabel, actor)]);
         return jsonOk({ saved: true, slot: slot, version: versionLabel });
@@ -56803,7 +56824,7 @@ async function handlePostGmChangeOrderCompanySign(id, coid, request, env) {
         var json = JSON.stringify({ number: pub.number, description: pub.description, items: pub.items, amount_cents: pub.amount_cents, price_before_cents: pub.price_before_cents, price_after_cents: pub.price_after_cents, schedule_days: pub.schedule_days, payment_change: pub.payment_change, disclaimer_line: pub.disclaimer_line });
         var hash = await sha256Hex(json);
         var key = "contracts/co-" + co.id + "/snapshot-" + Date.now() + ".json";
-        await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+        await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
         var ip = request.headers.get("CF-Connecting-IP") || null, ua = (request.headers.get("User-Agent") || "").slice(0, 400) || null;
         var res = await env.DB.prepare(
             "UPDATE gm_change_orders SET status = 'company_signed', company_signer_name = ?, company_signed_at = datetime('now'), company_signature_kind = ?, company_signature_r2_key = ?, company_signed_ip = ?, company_signed_ua = ?, snapshot_r2_key = ?, content_hash = ?, " +
@@ -57324,7 +57345,7 @@ async function dStoreUpload(env, form, field, prefix, allowPdf) {
     var buf = await file.arrayBuffer();
     if (buf.byteLength > JOB_PHOTO_MAX_BYTES) { return { error: "File too large. Maximum size is 15 MB.", error_pt: "Arquivo muito grande. Máximo 15 MB." }; }
     var key = prefix + "/" + crypto.randomUUID() + "." + ext;
-    await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+    await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
     return { key: key, content_type: file.type };
 }
 async function dServeR2(env, key, allowedPrefix) {
@@ -57409,7 +57430,7 @@ async function handlePostGmJobAck(id, jobId, request, env) {
         var json = JSON.stringify({ kind: kind, statement: D_ACK_STATEMENTS[kind], payload: payload, job: job ? job.obra : null });
         var hash = await sha256Hex(json);
         var key = "acks/" + aid + "/snapshot.json";
-        await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+        await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
         await env.DB.prepare("INSERT INTO gm_job_acks (id, client_id, job_id, lead_id, kind, status, public_token, payload_json, statement, snapshot_r2_key, content_hash, sent_at, created_by) VALUES (?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?, datetime('now'), ?)")
             .bind(aid, id, jobId, job ? job.lead_id : null, kind, gmEstNewToken(), JSON.stringify(payload), D_ACK_STATEMENTS[kind], key, hash, actorName(user)).run();
         var doc = await gmDocSettingsRow(env, id);
@@ -63609,7 +63630,7 @@ async function handlePostClubFlyer(eventId, request, env) {
         var ext = isPng ? "png" : isGif ? "gif" : isWebp ? "webp" : "jpg";
         var key = "club/flyer-" + eventId + "." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "UPDATE apex_club_events SET flyer_r2_key = ? WHERE id = ?"
@@ -72765,7 +72786,7 @@ async function docPdfSha256(bytes) {
 async function docPdfStore(env, doc, result) {
     var sha = await docPdfSha256(result.bytes);
     var key = "doc-pdfs/" + doc.client_id + "/" + doc.kind + "/" + doc.id + "-" + sha.slice(0, 16) + ".pdf";
-    await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
+    await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
     var ins = await env.DB.prepare(
         "INSERT OR IGNORE INTO gm_document_pdfs (id, client_id, doc_kind, doc_id, doc_number, source_status, r2_key, sha256, byte_size, page_count, render_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(crypto.randomUUID(), doc.client_id, doc.kind, doc.id, doc.number, doc.status, key, sha, result.bytes.length, result.pages, result.ms).run();
@@ -75114,7 +75135,7 @@ async function handlePostGmWizardLawyerPdf(id, request, env) {
             bytes = pdf instanceof Uint8Array ? pdf : new Uint8Array(pdf);
         } finally { try { await browser.close(); } catch (e2) {} }
         var key = "lawyer-pdfs/" + id + "/" + Date.now() + ".pdf";
-        await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.ASSETS, key, bytes, { httpMetadata: { contentType: "application/pdf" } });
         var body = docPdfB64url(new TextEncoder().encode(JSON.stringify({ c: id, f: key, x: Date.now() + DOC_PDF_TOKEN_TTL_MS })));
         var token = "lwyr_" + body + "." + (await docPdfHmac(env, body));
         return jsonOk({ url: new URL(request.url).origin + "/api/pdf/lawyer/" + token, areas: built.areas, kinds: built.kinds, pages: (new TextDecoder().decode(bytes).match(/\/Type\s*\/Page[^s]/g) || []).length });
@@ -80905,7 +80926,7 @@ async function handlePostGmContractOwnTemplate(clientId, request, env) {
         var bytes = await file.arrayBuffer();
         var id = crypto.randomUUID();
         var r2Key = "contract-own-templates/" + clientId + "/" + id + ".pdf";
-        await env.TASK_FILES.put(r2Key, bytes, { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.TASK_FILES, r2Key, bytes, { httpMetadata: { contentType: "application/pdf" } });
 
         // From here the PDF is stored: any failure before its reading is saved
         // removes it again, so no file is left behind without a record.
@@ -81154,7 +81175,7 @@ async function apxStorePng(env, key, dataUrl) {
     if (bin.length > 400000) { return { error: "Imagem da assinatura grande demais." }; }
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
-    await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
+    await r2PutWithRetry(env.ASSETS, key, bytes, { httpMetadata: { contentType: "image/png" } });
     return { key: key };
 }
 
@@ -81461,7 +81482,7 @@ function apxAfterSigned(request, env, contractId) {
                     var comp = apxParse(r.snapshot_json, {});
                     var docId = crypto.randomUUID();
                     var key = "client-documents/" + r.client_id + "/" + docId + ".pdf";
-                    await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
+                    await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
                     await env.DB.prepare("INSERT INTO client_documents (id, client_id, title, file_name, file_url, content_type, uploaded_by, visibility, client_visible) VALUES (?, ?, ?, ?, ?, 'application/pdf', ?, 'client', 1)")
                         .bind(docId, r.client_id, "Contrato assinado " + r.number + " — " + (comp.program || ""), apxFileName(r, comp), key, "Contrato APEX").run();
                     await env.DB.prepare("UPDATE apex_contracts SET document_id = ? WHERE id = ? AND document_id IS NULL").bind(docId, r.id).run();
@@ -81809,7 +81830,7 @@ async function handleGetPublicApexInvoicePdf(token, request, env) {
             return apxInvNoIndex(jsonErr("PDF unavailable right now", 503));
         }
         if (!result || result.notFound || !result.bytes) { return apxInvNoIndex(jsonErr("PDF unavailable right now", 503)); }
-        try { await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
+        try { await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
         catch (eP) { console.error("[apex-invoice] pdf cache write failed: " + (eP && eP.message)); }
         return apxInvNoIndex(docPdfResponse(result.bytes, fileName, { source: "live", pages: result.pages, ms: result.ms }));
     } catch (e) {
@@ -82200,7 +82221,7 @@ async function handleGetPublicApexReceiptPdf(token, request, env) {
             return apxRctNoIndex(jsonErr("PDF unavailable right now", 503));
         }
         if (!result || result.notFound || !result.bytes) { return apxRctNoIndex(jsonErr("PDF unavailable right now", 503)); }
-        try { await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
+        try { await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
         catch (eP) { console.error("[apex-receipt] pdf cache write failed: " + (eP && eP.message)); }
         return apxRctNoIndex(docPdfResponse(result.bytes, fileName, { source: "live", pages: result.pages, ms: result.ms }));
     } catch (e) {

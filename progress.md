@@ -1,3 +1,8 @@
+# R2 saves try again on a short Cloudflare outage, 2026-12-11
+- A public estimate acceptance answered 500 on R2 error 10043 (ServiceUnavailable). The customer's second try worked.
+- New helper r2PutWithRetry in worker/index.js, used at all 32 R2 saves. Retries 10001, 10043 and 10058 only, up to 3 times (300, 1200, 2500 ms). The last error is thrown unchanged.
+- Any new R2 save must go through r2PutWithRetry (scripts/test-r2-put-retry.mjs fails on a direct put). No page, wording or database change.
+
 # Weather by job site, 2026-11-05: regional address layers, project address, count, Use my location
 
 ## What changed

@@ -13,9 +13,9 @@ const FNS = [
   "handlePostGmContractOwnTemplate", "handleGetGmContractOwnTemplates", "handlePostGmContractOwnTemplateReviewed",
   "gmContractOwnTemplateAreas", "gmContractOwnTemplateMaterialize", "gmContractOwnTemplateAskClaude", "gmContractOwnTemplateModel",
   "apxAuthStaff", "apxAuthOwnOrStaff", "gmDocSettingsOwnerOnly", "requireClientAccess", "sessionSellerName",
-  "isAdminRole", "actorName", "easternDateStr", "gmBytesToB64"
+  "isAdminRole", "actorName", "easternDateStr", "gmBytesToB64", "r2PutWithRetry"
 ];
-const VARS = ["GM_CONTRACT_OWN_TEMPLATE_DAILY_CAP"];
+const VARS = ["GM_CONTRACT_OWN_TEMPLATE_DAILY_CAP", "R2_PUT_RETRY_WAITS_MS"];
 
 function fakePdfBytes() {
   // Not a real PDF -- the test never calls a real Claude API (fetch is

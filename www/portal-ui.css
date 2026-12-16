@@ -175,3 +175,11 @@ html.portal-ui .pg-item.active svg { color: var(--label); }
 /* Badges */
 html.portal-ui :is(.portal-nav-count, .portal-nav-dot) { background: var(--red); }
 html.portal-ui .portal-new-pill { font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; background: var(--gold-hi); }
+
+/* ══ Home and Pipeline ════════════════════════════════════════════════════ */
+html.portal-ui .content-card .meeting-card { gap: 12px; }
+html.portal-ui #pendingBanner .list-title, html.portal-ui #homeEmpty .list-title { font-size: 16px; font-weight: 700; }
+html.portal-ui .gm-unassigned { font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; border-radius: 14px; padding: 3px 9px; }
+html.portal-ui .gm-field-chev, html.portal-ui .gm-sheet-hero-chev { color: rgba(60,60,67,.4); }
+html.portal-ui .gm-sheet-hero { background: #fff; border: 0; border-radius: var(--rc); overflow: hidden; }
+html.portal-ui .gm-sheet-hero-label { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2); }

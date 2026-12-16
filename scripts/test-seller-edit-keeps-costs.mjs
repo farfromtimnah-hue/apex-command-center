@@ -3,6 +3,7 @@
 // router on the in-memory schema; nothing is sent.
 //   node scripts/test-seller-edit-keeps-costs.mjs
 import { newWorld } from "./fixtures/flow-world.mjs";
+import { gmFn } from "./fixtures/gm-extract.mjs";
 
 let fail = 0, pass = 0;
 const realLog = console.log; console.log = () => {}; console.error = () => {};
@@ -105,6 +106,25 @@ for (const setting of ["yes", "no", null]) {
   const w = await world("no");
   await w.gm("PUT", "estimates/" + w.estId, request([custom("Custom wall", [5, 6, 7]), custom("Fence", [0, 0, 0])]));
   ok(same(w.costs(), [["Custom wall", 5, 6, 7], ["Fence", 0, 0, 0]]), "the owner's edit saves what the owner typed", JSON.stringify(w.costs()));
+}
+// The shipped gm.js editor: open the server's answer, rename a custom line, save.
+for (const setting of ["yes", "no"]) {
+  const w = await world(setting);
+  const detail = (await w.gm("GET", "estimates/" + w.estId, undefined, "seller-sam")).json.estimate;
+  const editor = new Function("detail", "hidden", [
+    "var gmEstWiz;",
+    "function gmEstWizNewState(l) { return { leadId: l.id, customer_name: l.cliente || '', customer_phone: l.telefone || '', customer_email: l.email || '', customer_address: l.address || '', valid_until: '' }; }",
+    "function gmEstHeadlineOption(e) { return e.options[0]; }",
+    "function gmEstCalcFromServer() { return null; } function gmEstCalcPayload() { return {}; }",
+    "function gmCostsHidden() { return hidden; }",
+    gmFn("gmCostBody"), gmFn("gmEstWizFromDetail"), gmFn("gmEstWizPayload"),
+    "gmEstWiz = gmEstWizFromDetail(detail); gmEstWiz.options[0].items[0].item_name = 'Wall renamed'; return gmEstWizPayload();"
+  ].join("\n"));
+  const payload = editor(detail, setting === "no");
+  const sent = payload.options[0].items.map((it) => it.source_line_id);
+  ok(same(sent, detail.options[0].sections.flatMap((s) => s.lines.map((l) => l.id))) && sent.every(Boolean), "gm.js, setting " + setting + ": the editor sends each line's id back", JSON.stringify(sent));
+  const put = await w.gm("PUT", "estimates/" + w.estId, payload, "seller-sam");
+  ok(put.status === 200 && same(w.costs(), [["Wall renamed", ...WALL], ["Fence", ...FENCE]]), "gm.js, setting " + setting + ": a renamed custom line keeps its costs", put.status + " " + put.text.slice(0, 200) + " " + JSON.stringify(w.costs()));
 }
 realLog(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

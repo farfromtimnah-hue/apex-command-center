@@ -18133,7 +18133,8 @@ function gmEstWizFromDetail(est) {
     var items = [];
     o.sections.forEach(function(sec) {
       sec.lines.forEach(function(ln) {
-        items.push({ pricing_id: ln.pricing_id || null, item_name: ln.item_name, category: sec.category || "", description: ln.description || "",
+        // source_line_id lets the server keep a custom line's stored costs when the editor may not send them.
+        items.push({ source_line_id: ln.id || null, pricing_id: ln.pricing_id || null, item_name: ln.item_name, category: sec.category || "", description: ln.description || "",
           line_type: ln.line_type, qty: String(ln.qty), unit: ln.unit || "", rate_cents: ln.rate_cents,
           preset_rate_cents: ln.preset_rate_cents !== null && ln.preset_rate_cents !== undefined ? ln.preset_rate_cents : (ln.pricing_id ? ln.rate_cents : null),
           rate_override_reason: ln.rate_override_reason || "", is_addon: !!ln.is_addon,
@@ -18870,7 +18871,7 @@ function gmEstWizPayload() {
         discount_type: dv > 0 ? o.discount_type : null, discount_value: dv > 0 ? (o.discount_type === "amount" ? Math.round(dv * 100) : dv) : null,
         items: o.items.map(function(it) {
         var cp = gmEstCalcPayload(it);
-        return gmCostBody({ pricing_id: it.pricing_id, item_name: it.item_name.trim(), category: it.category || null, description: it.description || null, line_type: it.line_type,
+        return gmCostBody({ source_line_id: it.source_line_id || undefined, pricing_id: it.pricing_id, item_name: it.item_name.trim(), category: it.category || null, description: it.description || null, line_type: it.line_type,
           qty: Number(String(it.qty).replace(",", ".")) || 0, unit: it.unit || null, rate_cents: it.rate_cents, rate_override_reason: it.rate_override_reason || null, is_addon: !!it.is_addon,
           material_cost_cents: it.material_cost_cents, labor_cost_cents: it.labor_cost_cents, other_cost_cents: it.other_cost_cents,
           calc_kind: cp.calc_kind || null, calc_unit: cp.calc_unit || null, calc_length: cp.calc_length === undefined ? null : cp.calc_length,

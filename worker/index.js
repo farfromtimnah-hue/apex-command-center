@@ -35864,7 +35864,38 @@ function gmEstParseSchedule(v) {
 // the caller's numbers are never trusted. pricing_id, when present, refreshes
 // the per-unit costs from the client's own price list so the internal panel
 // cannot be fed invented costs.
-async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule) {
+// The stored custom line that each untrusted custom line in the request stands
+// for, so its costs are kept. Matched by source_line_id among THIS estimate's
+// lines only; a line with no match by id (an older app sends none) is matched by
+// tier, category and name, each stored line once, in order.
+function gmEstKeptCostLines(rawOptions, mode, previous) {
+    var stored = [], byId = new Map(), used = new Set(), found = new Map(), waiting = [];
+    previous.options.forEach(function(o) {
+        o.items.forEach(function(it) {
+            if (!it.pricing_id) { var s = { tier: o.tier, line: it }; stored.push(s); byId.set(it.id, it); }
+        });
+    });
+    rawOptions.forEach(function(o, i) {
+        var tier = mode === "single" ? "single" : GM_EST_TIERS[i];
+        ((o && Array.isArray(o.items)) ? o.items : []).forEach(function(r) {
+            if (!r) { return; }
+            var old = byId.get(gmStr(r.source_line_id, 80));
+            if (old) { found.set(r, old); used.add(old); } else { waiting.push({ tier: tier, raw: r }); }
+        });
+    });
+    waiting.forEach(function(w) {
+        var name = gmStr(w.raw.item_name, 200), category = gmStr(w.raw.category, 80) || "";
+        var hit = stored.find(function(s) {
+            return !used.has(s.line) && s.tier === w.tier && s.line.item_name === name && (s.line.category || "") === category;
+        });
+        if (hit) { found.set(w.raw, hit.line); used.add(hit.line); }
+    });
+    return found;
+}
+
+// previous (the loaded estimate) is passed only for a session whose typed costs
+// are not trusted: its custom lines keep the stored costs.
+async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule, previous) {
     var mode = body.mode === "tiered" ? "tiered" : "single";
     var opts = Array.isArray(body.options) ? body.options : [];
     if (mode === "single" && opts.length !== 1) { return { error: "a single estimate has exactly one option" }; }
@@ -35873,6 +35904,7 @@ async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule)
     var pricingRows = await env.DB.prepare("SELECT * FROM gm_pricing WHERE client_id = ?").bind(clientId).all();
     var pricing = {};
     (pricingRows.results || []).forEach(function(r) { pricing[r.id] = r; });
+    var keptCosts = previous ? gmEstKeptCostLines(opts, mode, previous) : new Map();
 
     var out = [];
     for (var i = 0; i < opts.length; i++) {
@@ -35936,6 +35968,14 @@ async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule)
             function typed(v) { return trustBodyCosts && gmCents(v) !== null ? 1 : 0; }
             line.material_cost_known = known ? (known.material !== null ? 1 : 0) : typed(r.material_cost_cents);
             line.labor_cost_known = known ? (known.labor !== null ? 1 : 0) : typed(r.labor_cost_cents);
+            var kept = pr ? null : keptCosts.get(r);
+            if (kept) {
+                line.material_cost_cents = kept.material_cost_cents || 0;
+                line.labor_cost_cents = kept.labor_cost_cents || 0;
+                line.other_cost_cents = kept.other_cost_cents || 0;
+                line.material_cost_known = kept.material_cost_known;
+                line.labor_cost_known = kept.labor_cost_known;
+            }
             // Anything about the extra that the browser sent is ignored.
             if (extraRule) { gmEstApplyExtra(line, pr); } else { line.amount_cents = gmEstLineAmountCents(line); }
             items.push(line);
@@ -36639,7 +36679,7 @@ async function gmEstParseBody(env, id, body, settings, extra) {
     f.terms_excluded = gmStr(body.terms_excluded, 4000);
     f.customer_notes = gmStr(body.customer_notes, 12000);
     f.internal_notes = gmStr(body.internal_notes, 4000);
-    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs), !!(extra && extra.rule));
+    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs), !!(extra && extra.rule), extra && extra.previous);
     if (parsed.error) { return { error: parsed.error }; }
     f.mode = parsed.mode;
     return { fields: f, options: parsed.options };
@@ -36769,7 +36809,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
         var settings = await gmDocSettingsRow(env, id);
         settings._trust_body_costs = !sessionSellerName(user);
         var rule = Number(est.extra_rule) === 1;
-        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule });
+        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule, previous: settings._trust_body_costs ? null : est });
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
         if (f.start_date === undefined) { f.start_date = est.start_date; }

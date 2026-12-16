@@ -47,6 +47,7 @@
     "@media (min-width:601px){.apx-overlay{align-items:center;padding:16px;}.apx-box{border-radius:16px;}}" +
     ".apx-title{font-size:16px;font-weight:700;margin:0 0 12px;}" +
     ".apx-p{margin:0 0 12px;}" +
+    ".apx-pw{width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;}" +
     ".apx-muted{margin:0 0 16px;color:#6b6660;}" +
     ".apx-error{margin:0 0 12px;color:#b44040;font-weight:600;}" +
     ".apx-btn{display:block;width:100%;box-sizing:border-box;min-height:46px;padding:11px 14px;margin-top:8px;border-radius:10px;font-family:inherit;font-size:14px;font-weight:700;text-align:center;text-decoration:none;cursor:pointer;}" +
@@ -127,7 +128,7 @@
               pw = el("input", "", "");
               pw.type = "password";
               pw.setAttribute("autocomplete", "current-password");
-              pw.style.cssText = "width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;";
+              pw.className = "apx-pw";
               box.insertBefore(pw, error);
               send.disabled = false;
               if (typeof pw.focus === "function") { pw.focus(); }
@@ -903,7 +904,7 @@
       pw = el("input", "", "");
       pw.type = "password";
       pw.setAttribute("autocomplete", "current-password");
-      pw.style.cssText = "width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;";
+      pw.className = "apx-pw";
       box.appendChild(pw);
     }
     box.appendChild(el("p", "apx-muted", t.warnings));
@@ -942,7 +943,7 @@
       pw = el("input", "", "");
       pw.type = "password";
       pw.setAttribute("autocomplete", "current-password");
-      pw.style.cssText = "width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;";
+      pw.className = "apx-pw";
       box.appendChild(pw);
     }
     var err = errLine(box);

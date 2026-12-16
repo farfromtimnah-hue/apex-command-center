@@ -1484,7 +1484,7 @@ function apexShowLock() {
   btn.style.cssText = [
     "background:transparent", "border:1.5px solid #C9A43A", "color:#C9A43A",
     "font-family:'Inter',sans-serif", "font-size:14px", "font-weight:700",
-    "letter-spacing:0.8px", "padding:14px 26px", "border-radius:10px",
+    "letter-spacing:0", "padding:14px 26px", "border-radius:999px",
     "min-height:48px", "cursor:pointer", "display:none"
   ].join(";");
   btn.onclick = function () { apexRunUnlock(true); };
@@ -3013,15 +3013,15 @@ apexTrace("FILE-END", "native-bridge.js finished executing on doc=" + apexTraceD
     st.textContent =
       "#apexAdultVeil{position:fixed;inset:0;z-index:2147483000;background:rgba(14,14,16,0.82);display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;transition:opacity 200ms ease-out;font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif}" +
       "#apexAdultVeil.is-on{opacity:1}" +
-      "#apexAdultCard{width:100%;max-width:420px;background:#1a1a1d;color:#fff;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:22px 20px;transform:translateY(8px);transition:transform 200ms ease-out}" +
+      "#apexAdultCard{width:100%;max-width:420px;background:#1a1a1d;color:#fff;border:1px solid rgba(255,255,255,0.14);border-radius:28px;padding:22px 20px;transform:translateY(8px);transition:transform 200ms ease-out}" +
       "#apexAdultVeil.is-on #apexAdultCard{transform:none}" +
-      "#apexAdultCard .aa-row{display:flex;gap:12px;align-items:flex-start;background:rgba(201,164,58,0.08);border:1px solid rgba(201,164,58,0.35);border-radius:10px;padding:14px;margin-bottom:14px}" +
+      "#apexAdultCard .aa-row{display:flex;gap:12px;align-items:flex-start;background:rgba(201,164,58,0.08);border:1px solid rgba(201,164,58,0.35);border-radius:18px;padding:14px;margin-bottom:14px}" +
       "#apexAdultCard svg{flex:0 0 auto;width:22px;height:22px;margin-top:2px;color:#C9A43A}" +
       "#apexAdultCard p{margin:0;font-size:15px;line-height:1.5;color:#fff}" +
       "#apexAdultCard a{color:#C9A43A;text-decoration:underline;text-underline-offset:2px;font-weight:600;white-space:nowrap}" +
       "#apexAdultCard button{font-family:inherit;cursor:pointer;touch-action:manipulation;transition:transform 140ms ease-out,opacity 140ms ease-out}" +
       "#apexAdultCard button:active{transform:scale(0.97)}" +
-      "#apexAdultCard .aa-go{display:block;width:100%;min-height:48px;border:none;border-radius:10px;background:#C9A43A;color:#1a1a1d;font-size:15px;font-weight:700;padding:13px 20px}" +
+      "#apexAdultCard .aa-go{display:block;width:100%;min-height:48px;border:none;border-radius:999px;background:#C9A43A;color:#1a1a1d;font-size:15px;font-weight:700;padding:13px 20px}" +
       "#apexAdultCard .aa-go:disabled{opacity:0.45;cursor:not-allowed}" +
       "#apexAdultCard .aa-under{display:block;margin:8px auto 0;min-height:44px;background:transparent;border:none;color:rgba(255,255,255,0.72);font-size:14px;text-decoration:underline;text-underline-offset:3px;padding:8px 12px}" +
       "#apexAdultCard .aa-under:hover{color:#fff}" +
@@ -3226,7 +3226,7 @@ apexTrace("FILE-END", "native-bridge.js finished executing on doc=" + apexTraceD
     var b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
-    b.style.cssText = "display:block;width:100%;max-width:320px;margin:12px auto 0;padding:14px;border-radius:10px;font-size:17px;font-weight:600;" + css;
+    b.style.cssText = "display:block;width:100%;max-width:320px;margin:12px auto 0;padding:14px;border-radius:999px;font-size:17px;font-weight:600;" + css;
     b.onclick = onClick;
     return b;
   }

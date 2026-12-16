@@ -236,3 +236,38 @@ html.portal-ui #swRoot :is(.sw-btn, .sw-file) { border-radius: 999px; }
 html.portal-ui #swRoot .sw-tile { border-radius: 18px; }
 html.portal-ui #swRoot .sw-ctl { border-radius: 14px; }
 html.portal-ui #swRoot .sw-day { border-radius: 999px; }
+
+/* ── Remaining pieces of agenda, documents, history and settings ───────── */
+html.portal-ui .gm-cal-legend i { border-radius: 50%; }
+html.portal-ui .cgrid-mini-dot.has-events { background: var(--gold); }
+html.portal-ui .gm-cal-view-toggle { gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui :is(.gm-club-flyer, .gm-photo, .section-hero) { border-radius: var(--rc); overflow: hidden; }
+html.portal-ui .gm-file-ico { border: 0; border-radius: 12px; background: var(--fill); }
+html.portal-ui :is(.gm-photo-del, .gm-cost-del, .gm-search-results-clear) { border-radius: 50%; }
+html.portal-ui .gm-app-viewer-bar button { border-radius: 999px; }
+html.portal-ui :is(.gm-partner-ref-url, .gm-lr-in, .gm-lr-note) { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+html.portal-ui :is(.gm-partner-ref-btn, .btn-expand) { border-radius: 999px; min-height: 44px; }
+html.portal-ui :is(.gm-lr-opt, .gm-lr-detail, .gm-lr-small) { border-radius: 14px; }
+html.portal-ui .pending-day-row { background: #fff; border: .5px solid var(--border); border-radius: 18px; }
+html.portal-ui :is(.pending-day-tag, .hist-status, .pace-status, .win-chip) { border-radius: 14px; letter-spacing: 0; text-transform: none; font-size: 12px; font-weight: 600; }
+html.portal-ui select.chart-b-picker { border: 1px solid transparent; border-radius: 14px; background-color: var(--fill); min-height: 46px; }
+html.portal-ui .assigned-dot { background: var(--red); }
+/* Help chooser and the "More" menu */
+html.portal-ui .support-choice { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .support-ctx { border: 0; border-radius: 18px; }
+html.portal-ui #mobile-more-menu .mm-item { border-radius: 14px; }
+html.portal-ui #mobile-more-menu .mm-close { border: 0; border-radius: 50%; background: var(--fill); }
+html.portal-ui .xray-help-btn { border-color: var(--ink); color: var(--ink); }
+html.portal-ui .xray-help-btn.open { background: var(--ink); color: #fff; }
+
+/* ── The setup wizard in the approved look (light). Portal only. ───────── */
+html.portal-ui #swRoot {
+  --sw-bg: #f4f2ee; --sw-surface: #fff; --sw-raise: #ebe9e4; --sw-line: rgba(60,60,67,.17); --sw-field: rgba(60,60,67,.2);
+  --sw-text: #1c1c1e; --sw-muted: #6c6a70; --sw-gold: #c9a43a; --sw-ink: #111112; --sw-err: #b42d28;
+  background: var(--sw-bg); color: var(--sw-text); font-family: 'Inter', system-ui, sans-serif;
+}
+html.portal-ui #swRoot :is(h1, h2.sw-h) { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; }
+html.portal-ui #swRoot :is(.sw-btn.solid) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; }
+html.portal-ui #swRoot :is(.sw-btn:not(.solid), .sw-file) { border-color: rgba(17,17,18,.3); color: var(--sw-text); }
+html.portal-ui #swRoot :is(.sw-chip[aria-pressed="true"], .sw-day[aria-pressed="true"]) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; }
+html.portal-ui #swRoot :is(.sw-stagename, .sw-chip, .sw-day) { font-family: 'Inter', system-ui, sans-serif; }

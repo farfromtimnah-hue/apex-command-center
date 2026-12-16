@@ -367,7 +367,7 @@
         shown.forEach(function (ind) { html += kpiCardHtml(ind); });
         html += '</div>';
         if (list.length > 8) {
-          html += '<button data-help="analytics#analytics#19" type="button" class="btn-expand" style="margin-top:8px;" ' +
+          html += '<button data-help="analytics#analytics#19" type="button" class="av-mt-8px btn-expand" ' +
             'data-av-action="toggleShowAll" data-av-value="' + sec + '">' +
             (sectionShowAll[sec]
               ? (isEn() ? "Show less" : "Mostrar menos")
@@ -497,8 +497,8 @@
         var good = overall >= expected - 10;
         html += '<div class="pace-head-line">' +
           (good
-            ? '<span style="color:#2f6b3e;">▲ <span class="show-pt">Você está indo bem este mês.</span><span class="show-en">You are doing well this month.</span></span>'
-            : '<span style="color:#8a6d1d;">● <span class="show-pt">Alguns pontos precisam de atenção.</span><span class="show-en">Some areas need attention.</span></span>') +
+            ? '<span class="av-c-2f6b3e">▲ <span class="show-pt">Você está indo bem este mês.</span><span class="show-en">You are doing well this month.</span></span>'
+            : '<span class="av-c-8a6d1d">● <span class="show-pt">Alguns pontos precisam de atenção.</span><span class="show-en">Some areas need attention.</span></span>') +
           '</div>';
       }
 
@@ -576,7 +576,7 @@
             ? '<div class="pace-tile-sub"><span class="show-pt">é isso que separa você da meta</span><span class="show-en">this is what stands between you and the goal</span></div>'
             : '') +
           '</div></div>';
-        html += '<div class="muted" style="font-size:11px;margin-top:8px;">' +
+        html += '<div class="av-fs-11px av-mt-8px muted">' +
           '<span class="show-pt">Meta do mês: ' + paceFmtValue(ind, ind.meta_mensal, false) + ' · dias úteis: ' + paceWd.total + '</span>' +
           '<span class="show-en">Monthly goal: ' + paceFmtValue(ind, ind.meta_mensal, false) + ' · working days: ' + paceWd.total + '</span></div>';
       } else if (ind.inverse && ind.type === "currency") {
@@ -630,7 +630,7 @@
           '<div class="pace-tile-sub"><span class="show-pt">quanto ainda cabe no orçamento do mês</span>' +
           '<span class="show-en">how much still fits in this month\'s budget</span></div>' +
           '</div></div>';
-        html += '<div class="muted" style="font-size:11px;margin-top:8px;">' +
+        html += '<div class="av-fs-11px av-mt-8px muted">' +
           '<span class="show-pt">Limite do mês: ' + paceFmtValue(ind, limit, false) + ' · dias úteis: ' + paceWd.total + '</span>' +
           '<span class="show-en">Monthly limit: ' + paceFmtValue(ind, limit, false) + ' · working days: ' + paceWd.total + '</span></div>';
       } else {
@@ -655,7 +655,7 @@
               ? paceStatusHtml("bad", "▼", "Acima do limite da meta", "Above the target limit")
               : paceStatusHtml("warn", "●", "Abaixo da meta", "Below target"));
         }
-        html += '<div class="muted" style="font-size:11px;margin-top:8px;">' +
+        html += '<div class="av-fs-11px av-mt-8px muted">' +
           '<span class="show-pt">Indicador de proporção — acompanhado por valor atual, não por ritmo diário.</span>' +
           '<span class="show-en">Ratio-style indicator — tracked by current value, not a daily pace.</span></div>';
       }
@@ -663,7 +663,7 @@
       // Client-only CTA. The admin view passes no helpRequest option, so
       // Rafa never sees a "ask for help" button on his own screen.
       if (helpRequest) {
-        html += '<button data-help="analytics#analytics#10" type="button" class="btn-gold" style="width:100%;margin-top:10px;min-height:48px;" ' +
+        html += '<button data-help="analytics#analytics#10" type="button" class="av-w-100 av-mt-10px av-minh-48px btn-gold" ' +
           'data-av-action="askHelp">' +
           '<span class="show-pt">Pedir ajuda com esta área</span>' +
           '<span class="show-en">Ask for help with this area</span></button>';
@@ -838,7 +838,7 @@
         enParts.push(onTarget ? "above target" : "below target");
       }
       var legend = hasMeta
-        ? '<div class="muted" style="font-size:11px;margin-top:4px;">' +
+        ? '<div class="av-fs-11px av-mt-4px muted">' +
           (isEn() ? "Gold line: actual · dashed line: goal" : "Linha dourada: realizado · linha tracejada: meta") + '</div>'
         : "";
       var summary = "";
@@ -847,7 +847,7 @@
           '<span class="show-pt">' + escHtml(ptParts.join(", ")) + '.</span>' +
           '<span class="show-en">' + escHtml(enParts.join(", ")) + '.</span></div>';
       }
-      return '<div class="muted" style="font-size:12px;margin-bottom:4px;">' +
+      return '<div class="av-fs-12px av-mb-4px muted">' +
         (isEn() ? "Latest: " : "Último mês: ") + fmtNum(last.realizado, pctType) +
         (last.meta !== null && last.meta !== undefined
           ? (isEn() ? " · Target: " : " · Meta: ") + fmtNum(last.meta, pctType) : "") + '</div>' +
@@ -937,3 +937,11 @@
   global.ApexAnalyticsView = { create: create, pure: PURE };
 
 })(window);
+
+// Classes that replace this file's inline styles. Carried here because client-analytics.html loads no gm.css.
+(function () {
+  if (typeof document === "undefined" || !document.head || !document.createElement) { return; }
+  var st = document.createElement("style");
+  st.textContent = ".av-c-2f6b3e.av-c-2f6b3e{color:#2f6b3e;}.av-c-8a6d1d.av-c-8a6d1d{color:#8a6d1d;}.av-fs-11px.av-fs-11px{font-size:11px;}.av-fs-12px.av-fs-12px{font-size:12px;}.av-mb-4px.av-mb-4px{margin-bottom:4px;}.av-minh-48px.av-minh-48px{min-height:48px;}.av-mt-10px.av-mt-10px{margin-top:10px;}.av-mt-12px.av-mt-12px{margin-top:12px;}.av-mt-4px.av-mt-4px{margin-top:4px;}.av-mt-8px.av-mt-8px{margin-top:8px;}.av-w-100.av-w-100{width:100%;}";
+  document.head.appendChild(st);
+})();

@@ -516,6 +516,23 @@ async function verifyFirebaseToken(token, projectId) {
     return payload;
 }
 
+// A correctly signed token of this Firebase project is a Google sign in only
+// when Firebase says so: provider google.com, an email, and that email
+// verified. Without this, turning on any other sign in method in the Firebase
+// console would let anyone claim a staff or owner email that they do not own
+// (security bug S4, 2026-12-16). A refusal is logged so a lock out can be
+// seen; the line never carries the email address or the token.
+function googleSignInAllowed(payload) {
+    var fb = (payload && payload.firebase) || {};
+    var provider = typeof fb.sign_in_provider === "string" ? fb.sign_in_provider : "";
+    var hasEmail = !!(payload && typeof payload.email === "string" && payload.email.trim());
+    var verified = !!(payload && payload.email_verified === true);
+    if (hasEmail && verified && provider === "google.com") { return true; }
+    console.log("Google sign in refused: provider=" + (provider.replace(/[^a-z0-9._-]/gi, "").slice(0, 40) || "none") +
+        " verified=" + verified + " has_email=" + hasEmail);
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // THE ACCESS SWITCH (run B phase 11). One row in client_access_off means the
 // business is OFF: every client side user of it is refused, whatever the role
@@ -1228,6 +1245,7 @@ async function authenticateInner(request, env) {
     } catch (e) {
         return null;
     }
+    if (!googleSignInAllowed(payload)) { return null; }
     var row = await env.DB.prepare("SELECT role, display_name, avatar_url, client_id FROM users WHERE email = ?")
         .bind(payload.email).first();
     if (!row) { return null; }
@@ -20071,6 +20089,7 @@ async function handlePostClientLinkGoogle(request, env) {
             return jsonErr("Invalid Google token", 401);
         }
         if (!payload.email) { return jsonErr("Google account has no email", 400); }
+        if (!googleSignInAllowed(payload)) { return jsonErr("Invalid Google token", 401); }
         var emailNorm = payload.email.trim();
 
         var existing = await env.DB.prepare("SELECT email, role, client_id FROM users WHERE email = ?")

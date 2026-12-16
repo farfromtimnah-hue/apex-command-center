@@ -17,3 +17,5 @@ html.portal-outside .aphelp-sheet { border-radius: 28px 28px 0 0; }
 html.portal-outside .aphelp-btn { border-radius: 999px; }
 html.portal-outside .aphelp-x { border-radius: 50%; min-width: 44px; min-height: 44px; }
 html.portal-outside .aphelp-menu { border-radius: 22px; }
+/* Billing, ended, account-off and delete screens: the black main button. */
+html.portal-outside .apx-btn.apx-main { background: #111112; border-color: #111112; color: #fff; }

@@ -278,3 +278,14 @@ html.portal-ui #swRoot :is(.sw-stagename, .sw-chip, .sw-day) { font-family: 'Int
 html.portal-ui input[type="checkbox"]:not(:checked):not(:where([class*="gm-grid"])) {
   -webkit-appearance: none; appearance: none; background: #fff; border: 2px solid rgba(60,60,67,.45); border-radius: 6px;
 }
+
+/* ── Wizard: black main buttons and the approved font (the serif was the wizard's own before this work). ── */
+html.portal-ui #swRoot :is(.sw-go, .sw-finish-card button, .sw-pick .gm-btn-primary) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; border-radius: 999px; }
+html.portal-ui #swRoot .sw-pick :is(.gm-stage-chip.gm-chip-active, .gm-btn-secondary.gm-chip-active) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; }
+html.portal-ui #swRoot :is(.sw-sent, .sw-rv, .sw-lg em, .sw-herocol, .sw-rk, .sw-lt, h3) { font-family: 'Inter', system-ui, sans-serif; }
+
+/* ── Small spacing: a hint above the next label; the price button level with its field. ── */
+html.portal-ui .gm-sheet .gm-sms-note { margin-bottom: 12px; }
+html.portal-ui .gm-sheet :is(p.muted, .gm-derived-note, .gm-sms-note) + .gm-field-label { display: block; margin-top: 12px; }
+html.portal-ui .gm-cost-line > :is(.gm-btn-secondary, .gm-btn-primary) { margin: 0; align-self: flex-start; height: 46px; min-height: 46px; padding-top: 0; padding-bottom: 0; }
+html.portal-ui #swRoot .sw-close { padding: 0 14px; border-radius: 999px; }

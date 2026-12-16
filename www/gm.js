@@ -3254,9 +3254,11 @@ function gmCancelOutcome() {
   // Dismissing the ask-on-return prompt drops the QUESTION, never the contact:
   // the attempt row is already in D1 with its method and timestamp. Clearing
   // the pending record stops it re-firing on every tab focus for six hours.
-  if (gmOutcomeDraft && gmOutcomeDraft.isPending) { gmPendingClear(); }
+  var d = gmOutcomeDraft;
+  if (d && d.isPending) { gmPendingClear(); }
   gmOutcomeDraft = null;
-  gmRenderLeadSheet();
+  if (gmDetailLead && (!d || !d.isPending || d.lead_id === gmDetailLead.id)) { gmRenderLeadSheet(); }
+  else { gmSheetClose(); }
 }
 
 function gmSaveOutreach() {
@@ -4533,7 +4535,13 @@ function gmDeleteLead() {
 function gmDeleteLeadDo() {
   var lead = gmDetailLead;
   gmApi("leads/" + lead.id, { method: "DELETE" })
-    .then(function() { gmSheetClose(); gmLoadCrmSilent(); })
+    .then(function() {
+      var p = gmPendingRead();
+      if (p && p.lead_id === lead.id) { gmPendingClear(); }
+      gmDetailLead = null;
+      gmSheetClose();
+      gmLoadCrmSilent();
+    })
     .catch(function(e) {
       console.error(e);
       if (e && e.data && e.data.code === "lead_has_project") { gmLeadHasProjectCard(e.data.job_id); return; }

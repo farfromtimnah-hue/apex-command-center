@@ -271,3 +271,10 @@ html.portal-ui #swRoot :is(.sw-btn.solid) { background: var(--sw-ink); border-co
 html.portal-ui #swRoot :is(.sw-btn:not(.solid), .sw-file) { border-color: rgba(17,17,18,.3); color: var(--sw-text); }
 html.portal-ui #swRoot :is(.sw-chip[aria-pressed="true"], .sw-day[aria-pressed="true"]) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; }
 html.portal-ui #swRoot :is(.sw-stagename, .sw-chip, .sw-day) { font-family: 'Inter', system-ui, sans-serif; }
+
+/* An empty checkbox must look empty (on the light screens the browser drew it
+   as a solid dark square). Ticked boxes keep the browser's own drawing. */
+:where(html.portal-ui input[type="checkbox"]:not(:checked)) { width: 18px; height: 18px; flex: none; }
+html.portal-ui input[type="checkbox"]:not(:checked):not(:where([class*="gm-grid"])) {
+  -webkit-appearance: none; appearance: none; background: #fff; border: 2px solid rgba(60,60,67,.45); border-radius: 6px;
+}

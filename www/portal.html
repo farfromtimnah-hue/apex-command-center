@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1797440122"></script>
+  <script src="native-bridge.js?v=1797441620"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -82,10 +82,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
-  <script src="pwa.js" defer></script>
+  <script src="pwa.js?v=1797441620" defer></script>
   <script src="datetime.js"></script>
   <script src="view-switch.js?v=1796720000"></script>
-  <script src="account-access.js?v=1797440123"></script>
+  <script src="account-access.js?v=1797441620"></script>
   <script src="app-subscribe.js?v=1796800000"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
@@ -94,15 +94,15 @@
   <script src="gm-labels.js?v=1796509382"></script>
   <!-- The single implementation of the Analytics view, shared with the admin
        per-client analytics page so the two can never drift apart. -->
-  <script src="analytics-view.js"></script>
+  <script src="analytics-view.js?v=1797441620"></script>
   <title data-title-pt="Portal do Cliente — Apex" data-title-en="Apex &#8212; Client Portal">Portal do Cliente — Apex</title>
   <link rel="stylesheet" href="fonts.css?v=1">
   <link rel="stylesheet" href="mobile.css">
-  <link rel="stylesheet" href="gm.css?v=1797441101">
+  <link rel="stylesheet" href="gm.css?v=1797441620">
   <!-- Hero build: the customer-document header, shared with the homeowner
        pages and PDF templates, for the hero picker preview in Estimates > Settings. -->
   <link rel="stylesheet" href="doc-hero.css?v=1790541646">
-  <link rel="stylesheet" href="setup-wizard.css?v=8">
+  <link rel="stylesheet" href="setup-wizard.css?v=1797441620">
   <script src="doc-hero.js?v=1790547506"></script>
   <!-- The send-message editor on Estimates reuses template-edit.js's modal
        styling (estimates build, phase 2). -->
@@ -1121,9 +1121,9 @@
     #langChoiceCard:not([hidden]) { display: flex; }
   </style>
   <!-- The approved look (2026-12): shared rules from bs.css, portal rules in portal-ui.css. After the styles above on purpose. -->
-  <link rel="stylesheet" href="bs.css?v=1797437375">
-  <link rel="stylesheet" href="portal-ui.css?v=1">
-  <link rel="stylesheet" href="portal-outside.css?v=1">
+  <link rel="stylesheet" href="bs.css?v=1797441620">
+  <link rel="stylesheet" href="portal-ui.css?v=1797441620">
+  <link rel="stylesheet" href="portal-outside.css?v=1797441620">
 </head>
 <body class="lang-pt">
 
@@ -8841,12 +8841,12 @@
     init();
   </script>
   <script src="gm-measure.js?v=1796704226"></script>
-  <script src="gm.js?v=1797441102"></script>
+  <script src="gm.js?v=1797441620"></script>
   <script src="nav.js?v=1796855207"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="setup-wizard.js?v=14"></script>
+  <script src="setup-wizard.js?v=1797441620"></script>
   <!-- Mobile dock container: static HTML on purpose, same reasoning as the
        admin pages (see finance.html) — a runtime-injected fixed-position nav
        previously broke desktop layout. mobile.css alone controls visibility/

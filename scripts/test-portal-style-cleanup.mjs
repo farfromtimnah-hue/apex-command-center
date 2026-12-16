@@ -1,6 +1,7 @@
 // Guards for the move of inline styles into shared classes.
 import fs from "fs";
 import vm from "vm";
+import { execFileSync } from "child_process";
 
 const read = (f) => fs.readFileSync(new URL("../" + f, import.meta.url), "utf8");
 let passed = 0, failed = 0;
@@ -24,6 +25,42 @@ ok(!/^\.u-/m.test(wizCss) && !/, \.u-/.test(wizCss), "the wizard's classes never
 const defined = new Set(named.map((m) => m[1]));
 const used = [...new Set((gmJs + portal + wizJs).match(/(?<![\w.-])u-[a-z0-9-]+/g))].filter((n) => /^u-(m|mt|mb|ml|mr|p|fs|c|bc|w)-/.test(n));
 ok(used.filter((n) => !defined.has(n)).length === 0, "every shared class in the markup has a rule");
+
+// A shared class is defined once, or the same way, in every stylesheet (a later file must not change it).
+const root = new URL("../", import.meta.url);
+const sheets = fs.readdirSync(root).filter((f) => f.endsWith(".css"));
+const seen = new Map();
+for (const f of sheets) {
+  for (const m of read(f).matchAll(/\.(u-[a-z0-9-]+)(?:\.\1)* *(?:,[^{]*)?\{([^}]*)\}/g)) {
+    const v = m[2].replace(/[\s;]+/g, "");
+    if (!seen.has(m[1])) { seen.set(m[1], new Set()); }
+    seen.get(m[1]).add(v);
+  }
+}
+const clashes = [...seen].filter(([, v]) => v.size > 1).map(([n]) => n);
+ok(seen.size > 100 && clashes.length === 0, "each shared class means one thing in all stylesheets" + (clashes.length ? ": " + clashes.join(", ") : ""));
+
+// Changed scripts and stylesheets need a new ?v= on every page, or the service worker keeps the old copy.
+// Compared with what is live (origin/main); skipped where that history is not available.
+const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+let changed = null;
+try { changed = git("diff", "--name-only", "origin/main", "--").split("\n").filter((f) => /^[^/]+\.(js|css)$/.test(f) && f !== "sw.js"); } catch (e) { console.log("SKIP  ?v= check: no origin/main here"); }
+if (changed) {
+  const stale = [];
+  for (const page of fs.readdirSync(root).filter((f) => f.endsWith(".html"))) {
+    let old = "";
+    try { old = git("show", "origin/main:" + page); } catch (e) { old = ""; }
+    const now = read(page);
+    for (const asset of changed) {
+      const re = new RegExp("(?:src|href)=\"" + asset.replace(/\./g, "\\.") + "(\\?v=[0-9]+)?\"");
+      const n = now.match(re);
+      if (!n) { continue; }
+      const o = old.match(re);
+      if (!n[1] || (o && o[1] === n[1])) { stale.push(page + " " + asset); }
+    }
+  }
+  ok(stale.length === 0, "every changed script and stylesheet has a new ?v=" + (stale.length ? ": " + stale.slice(0, 8).join(", ") + " (" + stale.length + ")" : ""));
+}
 
 // 3. The confirm box's button is marked for red when it removes something, including "Yes, ..." and "Sim, ...".
 const fn = (n) => gmJs.match(new RegExp("^function " + n + "\\([\\s\\S]*?^}", "m"))[0];

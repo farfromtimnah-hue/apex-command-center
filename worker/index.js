@@ -2495,7 +2495,7 @@ async function closureDeveloperAddresses(env) {
     var rows = (await env.DB.prepare("SELECT email FROM users WHERE role = 'developer'").all()).results || [];
     return rows.map(function(r) { return r.email; }).filter(Boolean);
 }
-// One push per address, never with an empty list (that would reach every device).
+// One push per address.
 // Returns { result, reason } per address: accepted, refused, no device, blocked.
 async function closurePushOne(env, address, payload, skipBlocked) {
     if (!address) { return { result: "no device" }; }
@@ -12697,8 +12697,7 @@ function taskNotePushText(recipientRole, authorRole, authorName, noteBody) {
     };
 }
 
-// One push per recipient role, to every user with that role (never an empty
-// list: pushToUsers would read it as everyone). Never throws: the note is
+// One push per recipient role, to every user with that role. Never throws: the note is
 // already saved. noteEn / notePt are the note's other-language versions, when
 // it has them: each recipient is sent the words in their own language.
 async function taskNoteNotify(env, taskId, task, authorRole, authorName, noteBody, noteEn, notePt) {
@@ -13084,7 +13083,6 @@ async function taskVoiceNotify(env, created) {
             if (!text) { continue; }
             var res = await env.DB.prepare("SELECT email FROM users WHERE role = ?").bind(roles[i]).all();
             var emails = (res.results || []).map(function(r) { return r.email; });
-            // pushToUsers with an empty list means EVERYONE: never call it so.
             if (!emails.length) { continue; }
             await pushToUsers(env, emails, {
                 title: text.title, body: text.body, url: "/dashboard.html", tag: "apex-assigned-tasks"
@@ -18913,8 +18911,7 @@ async function handlePostHelpRequest(id, request, env) {
         // Tell the consultant at once: one push to every user with role
         // 'rafa'. Only when the CLIENT asked (a staff member pressing the
         // button while managing a portal does not ping him). The task is
-        // already saved, so a push that fails never fails the request, and
-        // pushToUsers is never called with an empty list (that means everyone).
+        // already saved, so a push that fails never fails the request.
         if (!isAdminRole(user)) {
             try {
                 var helpTo = await env.DB.prepare("SELECT email FROM users WHERE role = 'rafa'").all();
@@ -40378,8 +40375,7 @@ function billingIso(unixSeconds) {
 
 // ---- alerts ----------------------------------------------------------------
 // Inserts once (subject, kind, ref are unique) and delivers by push to the
-// developer and rafa users ONLY. pushToUsers with an empty list pushes every
-// business, so it is never called without a checked, non empty list. An unsent
+// developer and rafa users ONLY. An unsent
 // push is tried again on a later tick (billingAlertRetry).
 async function billingAlert(env, kind, o) {
     o = o || {};
@@ -64247,28 +64243,22 @@ async function pushBlockedAddresses(env) {
 // opts.skipBlocked (closure warnings and the Done push to ONE business's owner addresses
 // only): the turned off filter is not applied. No other caller passes it.
 async function pushToUsers(env, emails, payloadObj, opts) {
-    var q = emails && emails.length
-        ? "SELECT * FROM push_subscriptions WHERE user_email IN (" +
-          emails.map(function() { return "?"; }).join(",") + ")"
-        : "SELECT * FROM push_subscriptions";
-    var stmt = env.DB.prepare(q);
-    if (emails && emails.length) { stmt = stmt.bind.apply(stmt, emails); }
-    var subs = (await stmt.all()).results || [];
+    // No recipients means nobody, never everyone.
+    if (!emails || !emails.length) { return { sent: 0, removed: 0, failed: 0, skipped_duplicates: 0, total: 0, blocked: 0 }; }
 
-    var aq = emails && emails.length
-        ? "SELECT * FROM apns_device_tokens WHERE user_email IN (" +
-          emails.map(function() { return "?"; }).join(",") + ")"
-        : "SELECT * FROM apns_device_tokens";
-    var astmt = env.DB.prepare(aq);
-    if (emails && emails.length) { astmt = astmt.bind.apply(astmt, emails); }
+    var stmt = env.DB.prepare("SELECT * FROM push_subscriptions WHERE user_email IN (" +
+        emails.map(function() { return "?"; }).join(",") + ")");
+    var subs = (await stmt.bind.apply(stmt, emails).all()).results || [];
+
+    var astmt = env.DB.prepare("SELECT * FROM apns_device_tokens WHERE user_email IN (" +
+        emails.map(function() { return "?"; }).join(",") + ")");
     var toks = [];
-    try { toks = (await astmt.all()).results || []; }
+    try { toks = (await astmt.bind.apply(astmt, emails).all()).results || []; }
     catch (e) { toks = []; }
 
-    // Blocked users are removed from the ROWS just read, never from the list
-    // passed in: an empty list would mean everyone. One read per send.
+    // Blocked users are removed from the ROWS just read. One read per send.
     var blockedDropped = 0;
-    if ((subs.length || toks.length) && !(opts && opts.skipBlocked && emails && emails.length)) {
+    if ((subs.length || toks.length) && !(opts && opts.skipBlocked)) {
         var blocked = await pushBlockedAddresses(env);
         if (blocked.size) {
             var before = subs.length + toks.length;

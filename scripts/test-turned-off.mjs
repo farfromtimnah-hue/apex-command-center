@@ -78,7 +78,7 @@ for (const way of ["disable", "left"]) {
   ok(got.join() === "login:owner2,login:partner1", way + ": a turned off person gets no notification; others still do (" + got.join() + ")");
   ok((await w.pushedTo(["login:staff1"])).length === 0, way + ": a list holding only turned off people sends nothing to anyone");
   const all = await w.pushedTo([]);
-  ok(all.indexOf("login:staff1") === -1 && all.indexOf("login:owner2") !== -1, way + ": a broadcast skips them");
+  ok(all.length === 0, way + ": no recipients sends nothing to anyone (" + all.join() + ")");
   const before = JSON.stringify([w.d.q("SELECT username, password_hash FROM client_logins ORDER BY username"), w.d.one("SELECT COUNT(*) n FROM login_people").n]);
   const en = await w.person("p-staff", "enable");
   ok(en.status === 200 && (await w.login("staff1")).status === 200, way + ": after Enable the password works again (" + en.status + ")");

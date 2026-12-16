@@ -148,3 +148,30 @@ html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-head { margin: 0
 html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-title { font-size: 13px; font-weight: 400; color: var(--label2); }
 html.portal-ui .gm-create-menu { gap: 0; }
 html.portal-ui .gm-create-menu .gm-create-choice { justify-content: flex-start; text-align: left; border: 0; border-radius: 0; background: transparent; min-height: 48px; padding: 0 18px; font-size: 16px; font-weight: 400; }
+
+/* ══ Shell ════════════════════════════════════════════════════════════════ */
+html.portal-ui .lang-btn, html.portal-ui .signout-btn { letter-spacing: 0; font-size: 12px; min-height: 32px; }
+html.portal-ui .hero { border-radius: var(--rc); }
+html.portal-ui .hero-shell { border-radius: var(--rc); }
+html.portal-ui .hero-logo { border-radius: 14px; }
+html.portal-ui .hero-eyebrow { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: rgba(255,255,255,.72); }
+html.portal-ui .hero-title { font-size: 24px; line-height: 1.15; }
+html.portal-ui .hero-support svg, html.portal-ui .hero-support-ico { color: var(--gold-hi); }
+/* Group strip: the approved segmented control, like the tool strip under it. */
+html.portal-ui .portal-groups { gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui .portal-groups .portal-group-tab { flex: 1 0 auto; justify-content: center; min-height: 40px; border: 0; border-radius: 20px; background: transparent; color: var(--label); }
+html.portal-ui .portal-groups .portal-group-tab.active { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+/* The older one-row strip (lead accounts) */
+html.portal-ui .portal-tab { border: 0; background: var(--fill); color: var(--label); }
+html.portal-ui .portal-tab.active { background: var(--ink); color: #fff; }
+/* Drop menus */
+html.portal-ui .portal-gear-menu { border: 0; border-radius: 22px; background: #fcfcfd; box-shadow: 0 16px 40px rgba(0,0,0,.28); padding: 6px 0; min-width: 220px; }
+html.portal-ui .portal-gear-item { border-radius: 0; padding: 0 18px; min-height: 46px; font-weight: 400; font-size: 16px; }
+html.portal-ui .pg-panel { border-radius: var(--rc); }
+html.portal-ui .pg-title { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2); }
+html.portal-ui .pg-item { border-radius: 14px; }
+html.portal-ui .pg-item.active { background: var(--fill); color: var(--label); }
+html.portal-ui .pg-item.active svg { color: var(--label); }
+/* Badges */
+html.portal-ui :is(.portal-nav-count, .portal-nav-dot) { background: var(--red); }
+html.portal-ui .portal-new-pill { font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; background: var(--gold-hi); }

@@ -116,3 +116,35 @@ html.portal-ui .gm-partner-card { border: .5px solid var(--border); }
 /* ── Shared classes for portal.html (replace inline styles) ───────────────
    Added section by section. Classes for markup drawn by gm.js live in
    gm.css, "Shared layout classes". */
+
+/* ══ Containers ═══════════════════════════════════════════════════════════ */
+/* Confirm: a centred card. (gm.css also uses .gm-ask for a question card, so
+   the overlay's card styles are reset here.) */
+html.portal-ui .gm-sheet-overlay.gm-ask { align-items: center; padding: 24px; margin: 0; border: 0; border-radius: 0; background: rgba(0,0,0,.32); }
+html.portal-ui .gm-ask > .gm-sheet { background: var(--surface); border-radius: 28px; max-width: 360px; padding: 22px 20px 18px; box-shadow: 0 16px 48px rgba(0,0,0,.28); text-align: center; }
+html.portal-ui .gm-ask .gm-sheet-grabber { display: none; }
+html.portal-ui .gm-ask .gm-sheet-head { justify-content: center; }
+html.portal-ui .gm-ask .gm-sheet-title { font-size: 20px; font-weight: 700; }
+html.portal-ui .gm-ask :is(.gm-btn-primary, .gm-btn-secondary) { display: block; width: 100%; margin: 8px 0 0; }
+/* Field editor */
+html.portal-ui .gm-editor-input :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]) { background-color: #fff; }
+/* Toast */
+html.portal-ui .gm-toast { background: var(--ink); border-radius: 26px; min-height: 52px; padding: 8px 10px 8px 18px; gap: 8px; box-shadow: 0 16px 40px rgba(0,0,0,.28); }
+html.portal-ui .gm-toast button { color: var(--gold-hi); min-width: 36px; min-height: 36px; }
+/* Centre pop-ups */
+html.portal-ui :is(.support-overlay, .modal-overlay) { background: rgba(0,0,0,.32); }
+html.portal-ui :is(.support-box, .modal-box) { background: var(--surface); border-radius: 28px; box-shadow: 0 16px 48px rgba(0,0,0,.28); }
+/* Add button and its menu */
+html.portal-ui .gm-fab { background: var(--ink); color: #fff; box-shadow: 0 10px 26px rgba(0,0,0,.3); }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) { justify-content: flex-end; background: rgba(0,0,0,.18); }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) > .gm-sheet {
+  width: 262px; max-width: calc(100vw - 32px); margin: 0 16px 96px 0; padding: 6px 0; border-radius: 22px; background: #fcfcfd; box-shadow: 0 16px 40px rgba(0,0,0,.28);
+}
+@media (max-width: 768px) {
+  html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) > .gm-sheet { margin-bottom: calc(146px + env(safe-area-inset-bottom)); }
+}
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-grabber { display: none; }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-head { margin: 0; padding: 0 8px 0 18px; }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-title { font-size: 13px; font-weight: 400; color: var(--label2); }
+html.portal-ui .gm-create-menu { gap: 0; }
+html.portal-ui .gm-create-menu .gm-create-choice { justify-content: flex-start; text-align: left; border: 0; border-radius: 0; background: transparent; min-height: 48px; padding: 0 18px; font-size: 16px; font-weight: 400; }

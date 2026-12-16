@@ -731,5 +731,25 @@ await check("finish step: gates and the old way", async () => {
   ok(f.status !== 200, "and finish answers not available (" + f.status + ")");
 });
 
+// A database that fails on the finish table for a reason other than "no such table".
+function brokenFinishDb(w) {
+  const realPrepare = w.env.DB.prepare.bind(w.env.DB);
+  w.env.DB.prepare = function (sql) { if (/gm_connect_finish/.test(sql)) { throw new Error("D1_ERROR: database is overloaded"); } return realPrepare(sql); };
+}
+await check("finish step: a database error is not the old way", async () => {
+  const w = finishWorld();
+  brokenFinishDb(w);
+  const r = await startAndReturn(w);
+  ok(/[?&]abc=failed$/.test(r.cb.location), "a database error at the return: not connected, try again (" + r.cb.location.split("abc=")[1] + ")");
+  ok(w.d.q("SELECT COUNT(*) AS c FROM gm_abc_connections")[0].c === 0, "and NOTHING is connected (no fall back to the old way)");
+  user = OWNER;
+  const f = await read(await w.F.handlePostGmAbcFinish("c1", post("/x", { code: "a".repeat(48) }), w.env));
+  ok(f.status >= 500 && w.d.q("SELECT COUNT(*) AS c FROM gm_abc_connections")[0].c === 0, "finish on a database error: an error answer, nothing connected (" + f.status + ")");
+  // Only a missing table keeps the old way.
+  const old = world();
+  const c = await connect(old);
+  ok(/[?&]abc=connected$/.test(c.cb.location), "a missing table (and only that) still connects the old way");
+});
+
 console.log(fail ? "\n" + fail + " check(s) FAILED" : "\nAll ABC connect checks passed");
 process.exit(fail ? 1 : 0);

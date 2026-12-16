@@ -50164,12 +50164,16 @@ function metaDialogUrl(cfg, state) {
 var CONNECT_FINISH = { minutes: 15, providers: ["abc", "meta", "thumbtack"] };
 
 // No table yet (deploy ahead of the migration): the return keeps the old way.
+// ONLY a missing table means that. Any other database error is thrown, so the
+// return answers "not connected, nothing changed" and never falls back to
+// writing the connection by itself.
 async function connectFinishReady(env) {
     try {
         await env.DB.prepare("SELECT finish_hash FROM gm_connect_finish LIMIT 1").first();
         return true;
     } catch (e) {
-        return false;
+        if (/no such table/i.test(String((e && e.message) || ""))) { return false; }
+        throw e;
     }
 }
 

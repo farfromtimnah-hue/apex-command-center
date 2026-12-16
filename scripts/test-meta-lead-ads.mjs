@@ -812,6 +812,22 @@ function finishWorld(opts) {
   user = OWNER;
 }
 
+// A database that fails on the finish table for a reason other than "no such table".
+function brokenFinishDb(w) {
+  const realPrepare = w.env.DB.prepare.bind(w.env.DB);
+  w.env.DB.prepare = function (sql) { if (/gm_connect_finish/.test(sql)) { throw new Error("D1_ERROR: database is overloaded"); } return realPrepare(sql); };
+}
+{
+  const w = finishWorld();
+  brokenFinishDb(w);
+  user = OWNER;
+  const c = await connect(w);
+  ok(c.back.location.indexOf("meta=failed") !== -1, "finish: a database error at the return: not connected, try again");
+  ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_pages")[0].c === 0, "finish: and NOTHING is connected (no fall back to the old way)");
+  const f = await read(await w.F.handlePostGmMetaFinish("c1", post("/x", { code: "a".repeat(48) }), w.env));
+  ok(f.status >= 500 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0, "finish: on a database error the finish route answers an error, nothing connected");
+}
+
 console.error = realErr;
 console.log(fail ? "\n" + fail + " FAILED" : "\nall passed");
 process.exit(fail ? 1 : 0);

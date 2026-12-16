@@ -1564,3 +1564,34 @@ textarea.gm-input { min-height: 90px; resize: vertical; }
    pages draw the same markup, so each class must look exactly like the style
    it replaced. */
 .gm-wide-gap { width: 100%; margin: 6px 0 10px; }
+/* One class, one rule. The class is doubled only so it outweighs component rules. */
+.u-ai-stretch.u-ai-stretch { align-items:stretch; }
+.u-bc-red.u-bc-red { border-color:var(--red); }
+.u-bt-1px-solid-border.u-bt-1px-solid-border { border-top:1px solid var(--border); }
+.u-c-danger-c0392b.u-c-danger-c0392b { color:var(--danger,#c0392b); }
+.u-c-gold.u-c-gold { color:var(--gold); }
+.u-c-red.u-c-red { color:var(--red); }
+.u-cur-default.u-cur-default { cursor:default; }
+.u-fd-column.u-fd-column { flex-direction:column; }
+.u-flex-1.u-flex-1 { flex:1; }
+.u-fs-12px.u-fs-12px { font-size:12px; }
+.u-fs-14px.u-fs-14px { font-size:14px; }
+.u-fst-normal.u-fst-normal { font-style:normal; }
+.u-lh-1-5.u-lh-1-5 { line-height:1.5; }
+.u-m-0-0-6px.u-m-0-0-6px { margin:0 0 6px; }
+.u-m-6px-0-0.u-m-6px-0-0 { margin:6px 0 0; }
+.u-mb-12px.u-mb-12px { margin-bottom:12px; }
+.u-mb-8px.u-mb-8px { margin-bottom:8px; }
+.u-minh-36px.u-minh-36px { min-height:36px; }
+.u-minw-0.u-minw-0 { min-width:0; }
+.u-mt-10px.u-mt-10px { margin-top:10px; }
+.u-mt-12px.u-mt-12px { margin-top:12px; }
+.u-mt-14px.u-mt-14px { margin-top:14px; }
+.u-mt-16px.u-mt-16px { margin-top:16px; }
+.u-op-0-7.u-op-0-7 { opacity:0.7; }
+.u-p-10px-12px.u-p-10px-12px { padding:10px 12px; }
+.u-p-4px-10px.u-p-4px-10px { padding:4px 10px; }
+.u-pt-14px.u-pt-14px { padding-top:14px; }
+.u-w-100.u-w-100 { width:100%; }
+.u-ws-normal.u-ws-normal { white-space:normal; }
+.u-ws-pre-line.u-ws-pre-line { white-space:pre-line; }

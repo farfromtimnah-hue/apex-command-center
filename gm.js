@@ -561,7 +561,7 @@ function gmAsk(o) {
   overlay.setAttribute("aria-modal", "true");
   var h = '<div class="gm-sheet"><div class="gm-sheet-grabber"></div>' +
     '<div class="gm-sheet-head"><div class="gm-sheet-title">' + escHtml(title) + '</div></div>';
-  if (rest) { h += '<p style="white-space:pre-line;margin:0 0 6px;font-size:14px;line-height:1.5;">' + escHtml(rest) + '</p>'; }
+  if (rest) { h += '<p class="u-ws-pre-line u-m-0-0-6px u-fs-14px u-lh-1-5">' + escHtml(rest) + '</p>'; }
   if (inp) {
     h += '<div class="gm-editor-input">' + (inp.multiline
       ? '<textarea id="gmAskInput"' + (inp.readonly ? ' readonly' : '') + '>' + escHtml(inp.value || "") + '</textarea>'
@@ -2825,17 +2825,17 @@ function gmQuickAddOpen() {
   var body =
     '<label class="field-label">' + gmT("Nome", "Name") + ' *</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaNome" value="' + escHtml(draft.nome || "") + '" oninput="gmQuickDraftSave()"></div>' +
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Telefone", "Phone") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Telefone", "Phone") + '</label>' +
     '<div class="gm-editor-input"><input type="tel" inputmode="tel" autocomplete="tel" id="gmQaTel" value="' + escHtml(draft.telefone || "") + '" oninput="gmQuickDraftSave()"></div>' +
     gmSmsConsentNote() +
     // Job site. Optional like every other quick-add field except the name —
     // most leads arrive as a name and a number long before anyone knows where
     // the pool goes, so a blank here is normal and saves without complaint.
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Endereço", "Address") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Endereço", "Address") + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaAddress" value="' + escHtml(draft.address || "") + '" oninput="gmQuickDraftSave()"></div>' +
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Cidade", "City") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Cidade", "City") + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaCity" value="' + escHtml(draft.city || "") + '" oninput="gmQuickDraftSave()"></div>' +
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Serviço", "Service") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Serviço", "Service") + '</label>' +
     '<div class="gm-chip-set" id="gmQaServicos">' + chips + '</div>' +
     '<div class="gm-derived-note">' +
     // The stage name is interpolated from the label table rather than written
@@ -3147,7 +3147,7 @@ function gmRenderOutcomeModal() {
          gmT("O que aconteceu?", "What happened?"))
       : (gmT("Registrando: ", "Logging: ") + '<strong>' + gmMethodLabel(d.method) + '</strong>. ' +
          gmT("Escolha o resultado.", "Pick the outcome."))) + '</p>' +
-    '<div class="gm-chip-set" style="flex-direction:column;align-items:stretch;">';
+    '<div class="u-fd-column u-ai-stretch gm-chip-set">';
   GM_CONTACT_RESULTS.forEach(function(r) {
     var on = d.result === r.key;
     body += '<button type="button" class="gm-choice-chip' + (on ? ' selected' : '') + '" ' +
@@ -3160,10 +3160,10 @@ function gmRenderOutcomeModal() {
   // The objection and the note only appear once a result is picked: they are
   // about what came back, and there is nothing to explain before then.
   if (d.result) {
-    body += '<div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px;">' +
+    body += '<div class="u-bt-1px-solid-border u-mt-16px u-pt-14px">' +
       '<label class="field-label">' +
       gmT("Objeção (opcional)", "Objection (optional)") + '</label>' +
-      '<div class="gm-chip-set" style="flex-direction:column;align-items:stretch;">';
+      '<div class="u-fd-column u-ai-stretch gm-chip-set">';
     GM_OBJECTIONS.forEach(function(o) {
       var on = d.objection === o.key;
       body += '<button type="button" class="gm-choice-chip' + (on ? ' selected' : '') + '" ' +
@@ -3177,11 +3177,11 @@ function gmRenderOutcomeModal() {
     // had a UI — a known open bug, fixed here. The objection field is useless
     // without the note beside it: the gap between the label the rep picked and
     // what they actually wrote is the whole diagnostic.
-    body += '<label class="field-label" style="margin-top:14px;">' +
+    body += '<label class="u-mt-14px field-label">' +
       gmT("Observações", "Notes") +
-      (d.objection ? ' <span style="color:var(--gold);">*</span>' : '') + '</label>';
+      (d.objection ? ' <span class="u-c-gold">*</span>' : '') + '</label>';
     if (d.objection) {
-      body += '<p class="muted" style="font-size:12px;margin:0 0 6px;">' +
+      body += '<p class="u-fs-12px u-m-0-0-6px muted">' +
         gmT("Obrigatório quando você marca uma objeção — escreva com as palavras do cliente.",
             "Required when you select an objection — write it in the customer's own words.") + '</p>';
     }
@@ -3189,7 +3189,7 @@ function gmRenderOutcomeModal() {
       'oninput="gmOutcomeSetNotes(this.value)" placeholder="' +
       gmT("O que o cliente disse?", "What did the customer say?") + '">' +
       escHtml(d.notes || "") + '</textarea>' +
-      '<p id="gmOutcomeErr" class="muted" style="color:var(--danger,#c0392b);font-size:12px;margin:6px 0 0;"></p>' +
+      '<p id="gmOutcomeErr" class="u-c-danger-c0392b u-fs-12px u-m-6px-0-0 muted"></p>' +
       '</div>' +
       '<button type="button" class="btn-gold gm-add-btn" onclick="gmSaveOutreach()">' +
       gmT("Salvar contato", "Save contact") + '</button>';
@@ -3349,7 +3349,7 @@ function gmOpenContactLog() {
               '<span class="gm-sheet-row-label">' + gmMethodLabel(c.method) +
               (res ? ' · ' + escHtml(res) : "") +
               (awaiting
-                ? ' · <em style="opacity:0.7;font-style:normal;">' +
+                ? ' · <em class="u-op-0-7 u-fst-normal">' +
                   gmT("aguardando resultado", "awaiting outcome") + '</em>'
                 : "") + '</span>' +
               '<span class="gm-sheet-row-value">' + escHtml(formatDateTimeUTC(c.logged_at)) +
@@ -3767,7 +3767,7 @@ function gmRenderLeadSheet() {
   // a person chose to write, history is what the system recorded.
   body += '<div id="gmLeadHistorySection"></div>';
 
-  body += '<button type="button" class="btn-outline gm-add-btn" style="color:var(--red);border-color:var(--red);" onclick="gmDeleteLead()">' +
+  body += '<button type="button" class="u-c-red u-bc-red btn-outline gm-add-btn" onclick="gmDeleteLead()">' +
     gmT("Excluir lead", "Delete lead") + '</button>';
   gmSheetOpen(escHtml(lead.cliente), body, "crm-lead-detail");
   gmLoadLeadFiles(lead.id);
@@ -3787,9 +3787,9 @@ function gmLeadEstimatesSectionHtml(lead) {
   if (review) {
     h += '<p class="gm-warn">' + gmT("Valor mudou de " + gmMoney(review.from_cents) + " para " + gmMoney(review.to_cents) + " depois de a comissão ter sido definida. Revise a comissão.",
         "Value changed from " + gmMoney(review.from_cents) + " to " + gmMoney(review.to_cents) + " after commission was set. Review commission.") +
-      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#15" type="button" class="btn-outline" style="min-height:36px;padding:4px 10px;" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
+      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#15" type="button" class="u-minh-36px u-p-4px-10px btn-outline" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
   }
-  h += '<div class="gm-sheet-group" id="gmLeadEstimatesList"><p class="muted" style="padding:10px 12px;">' + gmT("Carregando…", "Loading…") + '</p></div>' +
+  h += '<div class="gm-sheet-group" id="gmLeadEstimatesList"><p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p></div>' +
     '<button type="button" class="btn-gold gm-add-btn" onclick="gmEstWizardOpenForLead(gmDetailLead)">' + gmT("+ Criar orçamento", "+ Create estimate") + '</button>' +
     '</div>';
   return h;
@@ -3805,8 +3805,8 @@ function gmRenderLeadEstimates(leadId, failedMsg) {
   var box = document.getElementById("gmLeadEstimatesList");
   if (!box) { return; }
   var list = gmLeadEstimates[leadId] || [];
-  if (failedMsg) { box.innerHTML = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(failedMsg) + '</p>'; return; }
-  if (!list.length) { box.innerHTML = '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhum orçamento ainda.", "No estimates yet.") + '</p>'; return; }
+  if (failedMsg) { box.innerHTML = '<p class="u-p-10px-12px gm-warn">' + escHtml(failedMsg) + '</p>'; return; }
+  if (!list.length) { box.innerHTML = '<p class="u-p-10px-12px muted">' + gmT("Nenhum orçamento ainda.", "No estimates yet.") + '</p>'; return; }
   var h = "";
   list.forEach(function(e) {
     var st = gmEstResponseState(e);
@@ -3911,12 +3911,12 @@ function gmRenderLeadHistory(leadId, failed) {
 
   var inner = "";
   if (failed) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("Não foi possível carregar o histórico.", "Could not load the history.") + '</p>';
   } else if (!events.length) {
     // True for every lead created before this shipped: the row exists, the
     // history does not. Says so plainly rather than implying nothing happened.
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("Nenhum registro ainda.", "Nothing recorded yet.") + '</p>';
   } else {
     events.forEach(function(e) {
@@ -3987,10 +3987,10 @@ function gmRenderLeadFiles(leadId, failed) {
 
   var inner = "";
   if (failed) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("N\u00e3o foi poss\u00edvel carregar os arquivos.", "Could not load the files.") + '</p>';
   } else if (!files.length) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("Nenhum arquivo ainda.", "No files yet.") + '</p>';
   } else {
     var images = files.filter(function(f) { return f.is_image !== false; });
@@ -4084,10 +4084,10 @@ function gmRenderNotes(parentType, parentId, failed) {
       gmT("Adicionar", "Add") + '</button></div>';
 
   if (failed) {
-    inner += '<p class="muted" style="padding:10px 12px;">' +
+    inner += '<p class="u-p-10px-12px muted">' +
       gmT("N\u00e3o foi poss\u00edvel carregar as notas.", "Could not load the notes.") + '</p>';
   } else if (!notes.length) {
-    inner += '<p class="muted" style="padding:10px 12px;">' +
+    inner += '<p class="u-p-10px-12px muted">' +
       gmT("Nenhuma nota ainda.", "No notes yet.") + '</p>';
   } else {
     notes.forEach(function(n) {
@@ -4234,7 +4234,7 @@ function gmDeleteLeadFileDo(leadId, fileId) {
 function gmOpenStagePicker() {
   var lead = gmDetailLead;
   var stages = gmConfig.method.stages;
-  var body = '<div class="gm-chip-set" style="flex-direction:column;align-items:stretch;">';
+  var body = '<div class="u-fd-column u-ai-stretch gm-chip-set">';
   stages.forEach(function(stage) {
     body += '<button type="button" class="gm-choice-chip' + (stage === lead.estagio ? " gm-chip-sel" : "") +
       '" style="text-align:left;" onclick="gmSetStage(\'' + escHtml(String(stage).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\')">' +
@@ -4586,12 +4586,12 @@ function gmRenderRoadmap() {
       gmT("ações realizadas", "actions done") + " · " + (s.completion_pct || 0) + '%</div></div>';
   }
   if (!items.length) {
-    html += '<p class="muted" style="margin-top:10px;">' + gmT("Nenhuma ação cadastrada ainda.", "No actions yet.") + '</p>';
+    html += '<p class="u-mt-10px muted">' + gmT("Nenhuma ação cadastrada ainda.", "No actions yet.") + '</p>';
   } else {
     items.forEach(function(item, i) {
       html += '<button type="button" class="gm-row" data-tour="roadmap-row" onclick="gmOpenRoadmap(' + i + ')">' +
         '<span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(item.acao) + '</span>' +
+        '<span class="u-ws-normal gm-lead-name">' + escHtml(item.acao) + '</span>' +
         '<div class="gm-lead-sub">' +
         [item.mes ? gmStatusLabel(item.mes) : null, item.frente, item.responsavel].filter(function(x) { return !!x; }).map(escHtml).join(" · ") +
         '</div></span>' +
@@ -4631,7 +4631,7 @@ function gmRenderBase() {
   var items = gmBaseData.items;
   var html = '<div class="content-card">' +
     '<div class="card-title">' + gmT("Clientes antigos para reativar", "Dormant customers to reactivate") + '</div>' +
-    '<p class="muted" style="margin-bottom:8px;">' +
+    '<p class="u-mb-8px muted">' +
     gmT("Marcar como Reativado cria um novo lead no CRM com origem “Base de Clientes”.",
         "Marking as Reativado creates a new CRM lead with source “Base de Clientes”.") + '</p>';
   if (!items.length) {
@@ -4825,7 +4825,7 @@ function gmRenderPartners() {
   var partners = gmPartnersData.partners;
   var html = '<div class="content-card">' +
     '<div class="card-title">' + gmT("Parceiros de indicação", "Referral partners") + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;" data-tour="partners-attribution">' +
+    '<p class="u-mb-12px muted" data-tour="partners-attribution">' +
     gmT("Leads indicados e receita gerada são calculados automaticamente do CRM pelo vínculo do lead com o parceiro.",
         "Referred leads and revenue are calculated automatically from the CRM via each lead's partner link.") + '</p>';
   if (!partners.length) {
@@ -13294,13 +13294,13 @@ function gmPartnerSheetBody(row, spec) {
     '<div class="gm-partner-group">' +
       gmPartnerRowHtml("calendar", gmT("Última interação", "Last interaction"),
         val("ultima_interacao"), edit("ultima_interacao")) +
-      '<div class="gm-partner-row" style="cursor:default;">' +
+      '<div class="u-cur-default gm-partner-row">' +
         '<span class="gm-partner-row-icon">' + gmIcon("users") + '</span>' +
         '<span class="gm-partner-row-body">' +
           '<span class="gm-partner-row-label">' + gmT("Leads indicados", "Referrals sent") + '</span>' +
           '<span class="gm-partner-row-value' + (leads ? '' : ' gm-empty') + '">' + leads + '</span>' +
         '</span></div>' +
-      '<div class="gm-partner-row" style="cursor:default;">' +
+      '<div class="u-cur-default gm-partner-row">' +
         '<span class="gm-partner-row-icon">' + gmIcon("dollar") + '</span>' +
         '<span class="gm-partner-row-body">' +
           '<span class="gm-partner-row-label">' + gmT("Receita gerada", "Revenue generated") + '</span>' +
@@ -13599,7 +13599,7 @@ function gmRenderSimpleSheet(kind) {
   }
   if (kind === "base") {
     if (row.reactivated_lead_id) {
-      body += '<p class="muted" style="margin-top:12px;">✓ ' +
+      body += '<p class="u-mt-12px muted">✓ ' +
         gmT("Já reativado — lead criado no CRM.", "Already reactivated — CRM lead created.") + '</p>';
     } else {
       body += '<button type="button" class="btn-gold gm-add-btn" data-tour="base-ouro-reactivate" onclick="gmReactivateBase()">' +
@@ -13617,7 +13617,7 @@ function gmRenderSimpleSheet(kind) {
   // The server already refuses a seller's delete (403); the button is not
   // drawn for them either (C13).
   if (!(kind === "job" && gmIsSeller())) {
-    body += '<button type="button" class="btn-outline gm-add-btn" style="color:var(--red);border-color:var(--red);" onclick="gmDeleteSimple()">' +
+    body += '<button type="button" class="u-c-red u-bc-red btn-outline gm-add-btn" onclick="gmDeleteSimple()">' +
       gmT("Excluir", "Delete") + '</button>';
   }
   gmSheetOpen(escHtml(row[spec.nameKey] || ""), body, kind + "-detail");

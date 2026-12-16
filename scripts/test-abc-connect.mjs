@@ -22,14 +22,14 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "metaHex", "metaHmac", "metaSafeEqual", "metaScrub", "metaPlain", "publicReadRateLimited",
   "abcSettings", "abcTablesReady", "abcNotAvailable", "abcOwnerGuard", "abcRedirectUri", "abcWebhookUrl",
   "abcB64url", "abcPkcePair", "abcSha256Hex", "abcFetch", "abcApi", "abcReadOnlyCall", "abcErrTransient", "abcTokenCall", "abcAuthorizeUrl", "abcBack",
-  "abcStateUse", "abcFlagReconnect", "abcAccessToken", "abcStatusPayload", "abcWebhookRegister", "abcWebhookRemove",
+  "abcStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "connectFinishSecondsLeft", "abcConnectApply", "handlePostGmAbcFinish", "abcFlagReconnect", "abcAccessToken", "abcStatusPayload", "abcWebhookRegister", "abcWebhookRemove",
   "abcPriceInput", "abcOrderInput", "abcOrderBody", "abcPlaceOrder", "abcValidDate", "abcText", "abcOwnerStart", "abcRefreshToken", "abcServerError", "abcUpstreamError",
   // 2026-11-16 branches (the new tables are not in this world, so every one of them answers "not ready" and the old behavior runs)
   "abcBranchColumnsReady", "abcMap", "abcPairKey", "abcPairOut", "abcPairArg", "abcPairIn", "abcPairs", "abcApplyPair", "abcWriteBranchRow", "abcBusinessNames", "abcNameKey", "abcAvailCall", "abcAvailability", "abcPairInfo", "abcSearchForPair", "abcAuthLike", "abcCron",
   "handleGetGmAbcStatus", "handlePostGmAbcConnect", "handleGetAbcCallback", "handlePostGmAbcDisconnect", "handleGetGmAbcAccounts", "abcFetchAccounts",
   "handlePostGmAbcAccount", "handlePostGmAbcPrice", "handlePostGmAbcOrder", "handleGetGmAbcOrders", "handlePostAbcWebhook",
   "handleGetAbcSandboxPing", "abcPing", "clientRequestAllowed", "sellerRequestAllowed"].filter(hasFn);
-const VARS = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "ABC", "ABC_NA_PT", "ABC_NA_EN",
+const VARS = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "CONNECT_FINISH", "ABC", "ABC_NA_PT", "ABC_NA_EN",
   "PUBLIC_READ_HITS", "PUBLIC_READ_HITS_SWEPT", "ABC_REFRESHING", "ABC_BRANCH_READY", "ABC_EMAIL_RE", "ABC_SHIPTO_RE", "ABC_BRANCH_RE", "ABC_ITEM_RE", "ABC_UOM_RE"].filter(function (v) { try { varSrc(v); return true; } catch (e) { return false; } });
 
 const CLIENT_ID = "abc-client-id-123";
@@ -611,6 +611,124 @@ await check("gate-list", async () => {
   });
   ok(w.F.clientRequestAllowed(base + "status", "POST", "c1") !== true && w.F.clientRequestAllowed(base + "connect", "GET", "c1") !== true, "the wrong method is not let through");
   ok(w.F.clientRequestAllowed("/api/clients/c2/gm/abc/status", "GET", "c1") !== true, "another business's path is not let through");
+});
+
+// ── S3 (2026-12-16): the return only HOLDS the sign-in. A browser signed in to
+// the same business finishes it. Every world above has no gm_connect_finish
+// table (a deploy ahead of the migration), so it keeps the old way.
+const finishMigration = readFileSync(new URL("migrations/2026-12-16_connect_finish.sql", root), "utf8");
+function finishWorld(opts) {
+  const w = world(opts);
+  finishMigration.replace(/^\s*--[^\n]*$/gm, "").split(";").forEach((stmt) => { if (stmt.trim()) { w.d.raw.exec(stmt); } });
+  return w;
+}
+const abcFc = (loc) => (/[?&]abc=finish#abcfc=([a-f0-9]{48})$/.exec(loc || "") || [])[1] || "";
+const BOTH_SANDBOX = Object.assign({}, ENV_OK, { ABC_SANDBOX_CLIENT_IDS: "c1,c2" });
+// Owner of c1 starts; a browser with NO Apex sign in comes back from ABC.
+async function startAndReturn(w) {
+  user = OWNER;
+  const c = await read(await w.F.handlePostGmAbcConnect("c1", post("/x", {}), w.env));
+  const u = new URL(c.data.url);
+  w.abc.challenge = u.searchParams.get("code_challenge");
+  user = null;
+  const cb = await read(await w.F.handleGetAbcCallback(get("/api/abc/callback?code=" + CODE + "&state=" + u.searchParams.get("state")), w.env));
+  return { cb: cb, code: abcFc(cb.location), state: u.searchParams.get("state") };
+}
+const abcFinish = (w, id, code) => w.F.handlePostGmAbcFinish(id, post("/x", { code: code }), w.env).then(read);
+const abcRows = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_abc_connections")[0].c;
+const heldRows = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_connect_finish")[0].c;
+
+await check("finish step: the honest owner", async () => {
+  const w = finishWorld();
+  const r = await startAndReturn(w);
+  ok(r.cb.status === 302 && /^https:\/\/apex\.resonateai\.online\/portal\.html\?tab=gmestimates&abc=finish#abcfc=[a-f0-9]{48}$/.test(r.cb.location), "the return sends the browser to the portal with a finish code after the #");
+  ok(abcRows(w) === 0, "the return by itself connects nothing");
+  const held = w.d.q("SELECT * FROM gm_connect_finish");
+  ok(held.length === 1 && held[0].provider === "abc" && held[0].client_id === "c1" && sealedOk(held[0].payload_sealed), "what ABC gave is held sealed for the business that started");
+  ok(JSON.stringify(held).indexOf(r.code) === -1 && JSON.stringify(held).indexOf(ACCESS) === -1 && JSON.stringify(held).indexOf(REFRESH) === -1, "neither the finish code nor a token is stored readable");
+  ok(r.cb.location.indexOf(CODE) === -1 && r.cb.location.indexOf(ACCESS) === -1 && r.cb.location.indexOf(r.state) === -1, "the return address carries no ABC code, token or state");
+  user = OWNER;
+  const st0 = await read(await w.F.handleGetGmAbcStatus("c1", get("/x"), w.env));
+  ok(st0.data && st0.data.connected === false, "status still says not connected before the finish");
+  const f = await abcFinish(w, "c1", r.code);
+  ok(f.status === 200 && f.data.result === "connected", "the signed in owner finishes: 200 connected");
+  const conn = w.d.q("SELECT * FROM gm_abc_connections")[0];
+  ok(conn && conn.client_id === "c1" && sealedOk(conn.token_sealed) && sealedOk(conn.refresh_sealed) && conn.environment === "sandbox" && conn.connected_by === "Zeta Owner" && conn.connected_login === "zeta", "the connection is written as before, sealed, in the name of who finished");
+  ok(heldRows(w) === 0, "the held row is gone");
+  const l = await read(await w.F.handleGetGmAbcAccounts("c1", get("/x"), w.env));
+  ok(l.status === 200 && l.data.accounts.length >= 1, "the connection works: the owner's ABC accounts list");
+  const again = await abcFinish(w, "c1", r.code);
+  ok(again.status === 409 && abcRows(w) === 1, "the same finish code a second time: 409, nothing changes");
+  ok(seen.join(" ").indexOf(ACCESS) === -1 && seen.join(" ").indexOf(REFRESH) === -1, "no answer carried a token");
+});
+
+await check("finish step: attacks", async () => {
+  // The S3 attack itself: the owner of c1 sends the link, somebody else signs in at ABC.
+  let w = finishWorld({ env: BOTH_SANDBOX });
+  let r = await startAndReturn(w);
+  user = OWNER;   // the attacker never sees the finish code: it went to the other browser
+  ok((await abcFinish(w, "c1", "")).status === 409, "attacker finishes with no code: 409");
+  ok((await abcFinish(w, "c1", r.state)).status === 409, "attacker finishes with the state they do know: 409");
+  ok((await abcFinish(w, "c1", "f".repeat(48))).status === 409, "attacker guesses a code: 409");
+  ok((await abcFinish(w, "c1", "zz' OR 1=1")).status === 409, "attacker sends junk: 409");
+  ok(abcRows(w) === 0, "S3 ATTACK held: the other person's ABC sign-in is NOT connected to the attacker's business");
+  const acc = await read(await w.F.handleGetGmAbcAccounts("c1", get("/x"), w.env));
+  ok(acc.status !== 200 || !(acc.data && acc.data.accounts && acc.data.accounts.length), "attacker cannot list the other person's ABC accounts (" + acc.status + ")");
+  const before = w.abc.orders.length;
+  const ord = await read(await w.F.handlePostGmAbcOrder("c1", post("/x", ORDER()), w.env));
+  ok(ord.status !== 200 && w.abc.orders.length === before, "attacker cannot place an order (" + ord.status + ")");
+  // The other person is signed in to THEIR OWN business and their browser posts the code there.
+  user = RIVAL;
+  const own = await abcFinish(w, "c2", r.code);
+  ok(own.status === 409 && abcRows(w) === 0, "the code used from another business: 409, nobody is connected");
+  ok(heldRows(w) === 0, "and that try used the code up");
+  user = OWNER;
+  ok((await abcFinish(w, "c1", r.code)).status === 409 && abcRows(w) === 0, "so even the starter cannot use it afterwards");
+
+  // Nobody signed in, a salesperson, another business's owner aiming at c1.
+  w = finishWorld({ env: BOTH_SANDBOX });
+  r = await startAndReturn(w);
+  user = null;
+  ok((await abcFinish(w, "c1", r.code)).status === 401, "no sign in: 401");
+  user = SELLER;
+  ok((await abcFinish(w, "c1", r.code)).status === 403, "a salesperson: 403");
+  user = RIVAL;
+  ok((await abcFinish(w, "c1", r.code)).status === 403, "another business's owner aiming at c1: 403");
+  user = STAFF;
+  ok((await abcFinish(w, "c1", r.code)).status === 403, "Apex staff: 403");
+  ok(abcRows(w) === 0 && heldRows(w) === 1, "none of those connected anything or used the code up");
+  // Too late.
+  w.d.raw.prepare("UPDATE gm_connect_finish SET expires_at = datetime('now', '-1 minute')").run();
+  user = OWNER;
+  ok((await abcFinish(w, "c1", r.code)).status === 409 && abcRows(w) === 0 && heldRows(w) === 0, "after 15 minutes: 409, nothing connected, the row is gone");
+  // A second sign-in replaces the first held one.
+  w = finishWorld();
+  const r1 = await startAndReturn(w);
+  const r2 = await startAndReturn(w);
+  user = OWNER;
+  ok(heldRows(w) === 1 && (await abcFinish(w, "c1", r1.code)).status === 409, "only the newest held sign-in counts");
+  ok((await abcFinish(w, "c1", r2.code)).status === 200 && abcRows(w) === 1, "the newest one finishes");
+  // A code held for another provider.
+  w = finishWorld();
+  r = await startAndReturn(w);
+  w.d.raw.prepare("UPDATE gm_connect_finish SET provider = 'meta'").run();
+  user = OWNER;
+  ok((await abcFinish(w, "c1", r.code)).status === 409 && abcRows(w) === 0, "a code held for another provider: 409");
+});
+
+await check("finish step: gates and the old way", async () => {
+  const w = finishWorld();
+  ok(w.F.clientRequestAllowed("/api/clients/c1/gm/abc/finish", "POST", "c1") === true, "the owner gate lets POST abc/finish through");
+  ok(w.F.clientRequestAllowed("/api/clients/c2/gm/abc/finish", "POST", "c1") !== true, "not into another business");
+  ok(w.F.clientRequestAllowed("/api/clients/c1/gm/abc/finish", "GET", "c1") !== true, "not with GET");
+  ok(w.F.sellerRequestAllowed("/api/clients/c1/gm/abc/finish", "POST", "c1") !== true, "a salesperson's login does not reach abc/finish");
+  // No table: finish says not available, and the return connects as it always did.
+  const old = world();
+  const r = await connect(old);
+  ok(/[?&]abc=connected$/.test(r.cb.location) && old.d.q("SELECT COUNT(*) AS c FROM gm_abc_connections")[0].c === 1, "without the table the return still connects (deploy ahead of the migration)");
+  user = OWNER;
+  const f = await read(await old.F.handlePostGmAbcFinish("c1", post("/x", { code: "a".repeat(48) }), old.env));
+  ok(f.status !== 200, "and finish answers not available (" + f.status + ")");
 });
 
 console.log(fail ? "\n" + fail + " check(s) FAILED" : "\nAll ABC connect checks passed");

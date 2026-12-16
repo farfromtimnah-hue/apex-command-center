@@ -306,6 +306,16 @@
     .status-msg.is-error { color: #e08585; }
 
     /* ---------- Client username/password login ---------- */
+    /* A held ABC Supply, Thumbtack or Facebook sign-in: what signing in here
+       will finish. Same glass as the panel below so it reads on any photo. */
+    .connect-finish-line {
+      margin: 0;
+      color: #fff;
+      font-size: 14px;
+      line-height: 1.4;
+      text-align: center;
+    }
+    .client-login-panel.connect-finish-line { padding: 12px 16px; }
     .auth-divider {
       display: flex;
       align-items: center;
@@ -483,6 +493,13 @@
         </div>
         <p class="card-wordmark">Command Center</p>
       </div>
+      <!-- Shown only when this browser came back from an ABC Supply, Thumbtack
+           or Facebook sign-in and is not signed in to Apex (security bug S3).
+           portal.html holds the return in this tab; signing in finishes it. -->
+      <p class="client-login-panel connect-finish-line" id="connectFinishLine" hidden>
+        <span class="show-pt">Entre aqui para concluir a conex&atilde;o com <span id="connectFinishNamePt"></span>.</span>
+        <span class="show-en">Sign in here to finish connecting <span id="connectFinishNameEn"></span>.</span>
+      </p>
       <button class="btn-google" id="signInBtn" onclick="handleSignIn()"
               ontouchstart="apexTouchTrace()">
         <span class="g-mark">G</span>
@@ -638,6 +655,18 @@
       // already parsed and getElementById finds it without waiting for load.
       showFirebaseUnavailable();
     }
+
+    // A held sign-in return (see portal.html): say what signing in will finish.
+    (function() {
+      try {
+        var held = JSON.parse(sessionStorage.getItem("apex_connect_finish") || "null");
+        var names = { abc: ["a ABC Supply", "ABC Supply"], meta: ["o Facebook", "Facebook"], thumbtack: ["o Thumbtack", "Thumbtack"] };
+        if (!held || !names[held.kind] || !(Date.now() - Number(held.at) < 15 * 60000)) { return; }
+        document.getElementById("connectFinishNamePt").textContent = names[held.kind][0];
+        document.getElementById("connectFinishNameEn").textContent = names[held.kind][1];
+        document.getElementById("connectFinishLine").hidden = false;
+      } catch (e) { /* no notice; signing in still finishes it */ }
+    })();
 
     function toggleLang() {
       var b = document.body;

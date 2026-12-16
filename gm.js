@@ -1000,7 +1000,48 @@ var gmMetaNotice = "";        // "failed" | "nopages" | "" : how the sign-in cam
 var gmMetaFocus = false;      // Settings is opening to show the card
 var gmMetaAwaiting = false;   // the sign-in was opened outside the app
 var gmMetaReturnDone = false;
+var gmMetaFinishing = false;  // the finish step is on its way
 var gmMetaDeepLeadDone = false;
+
+// The finish step of a Facebook, Thumbtack or ABC Supply sign-in (security bug
+// S3, 2026-12-16). The Worker's return no longer connects anything by itself:
+// it comes back with ?<kind>=finish and a one-time code after the #, and the
+// connection is written only when THIS signed-in portal posts that code to
+// <kind>/finish. portal.html moves the code into this tab's sessionStorage as
+// soon as the page opens (so it also survives a trip through the sign in
+// page); this hands it out once. An older Worker still answers "connected",
+// "pages" or "failed" at the return, and every reader below keeps those.
+var GM_CONNECT_FINISH_KEY = "apex_connect_finish";
+function gmConnectFinishTake(kind) {
+  var code = "";
+  try {
+    var m = new RegExp("[#&]" + kind + "fc=([a-f0-9]{48})(&|$)").exec(window.location.hash || "");
+    if (m) {
+      code = m[1];
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  } catch (e) {}
+  try {
+    var held = JSON.parse(window.sessionStorage.getItem(GM_CONNECT_FINISH_KEY) || "null");
+    if (held && held.kind === kind) {
+      window.sessionStorage.removeItem(GM_CONNECT_FINISH_KEY);
+      if (!code && /^[a-f0-9]{48}$/.test(String(held.code || "")) && Date.now() - Number(held.at || 0) < 15 * 60000) { code = held.code; }
+    }
+  } catch (e2) {}
+  return code;
+}
+// Posts the code. done(word): the Worker's result word, or "failed".
+function gmConnectFinish(kind, done) {
+  var code = gmConnectFinishTake(kind);
+  if (!code) { return false; }
+  gmApi(kind + "/finish", { method: "POST", body: { code: code } })
+    .then(function(d) { done(d && d.result ? String(d.result) : "failed"); })
+    .catch(function(e) { console.error(kind + " finish: " + e.message); done("failed"); });
+  return true;
+}
+function gmConnectFinishingHtml(pt, en) {
+  return '<p class="muted">' + escHtml(gmT(pt, en)) + '</p></div>';
+}
 
 // Read once: how the Facebook sign-in came back (?meta=...). The word is
 // taken out of the address so a reload does not repeat the message.
@@ -1013,6 +1054,13 @@ function gmMetaReturnRead() {
   gmMetaFocus = true;
   gmMetaStatus = null;
   gmMetaNotice = (m[1] === "failed" || m[1] === "nopages") ? m[1] : "";
+  if (m[1] === "finish") {
+    gmMetaFinishing = gmConnectFinish("meta", function(word) {
+      gmMetaFinishing = false; gmMetaStatus = null; gmMetaFocus = true;
+      gmMetaNotice = word === "failed" ? "failed" : "";
+      gmRenderEstimatesTab();
+    });
+  }
   try {
     var rest = (window.location.search || "").replace(/([?&])meta=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; });
     window.history.replaceState(null, "", window.location.pathname + rest + window.location.hash);
@@ -1060,6 +1108,7 @@ function gmMetaCardHtml() {
     '<p class="u-mb-12px muted">' + escHtml(gmT(
       "Conecte a sua P\u00e1gina do Facebook e cada lead dos seus an\u00fancios cai direto no seu funil.",
       "Connect your Facebook Page and every lead from your lead ads lands in your pipeline by itself.")) + '</p>';
+  if (gmMetaFinishing) { return h + gmConnectFinishingHtml("Concluindo a conex\u00e3o com o Facebook...", "Finishing the Facebook connection..."); }
   if (!st) {
     gmMetaLoad(false);
     return h + '<p class="muted">' + escHtml(gmT("Verificando o Facebook...", "Checking Facebook...")) + '</p></div>';
@@ -1123,6 +1172,7 @@ var gmTtNotice = "";        // "failed" | "nobusinesses" | "nowebhook" | "" : ho
 var gmTtFocus = false;      // Settings is opening to show the card
 var gmTtAwaiting = false;   // the sign-in was opened outside the app
 var gmTtReturnDone = false;
+var gmTtFinishing = false;  // the finish step is on its way
 var gmTtPhones = null;      // last GET gm/thumbtack/phones
 var gmTtPhonesLoading = false;
 
@@ -1137,6 +1187,13 @@ function gmTtReturnRead() {
   gmTtFocus = true;
   gmTtStatus = null;
   gmTtNotice = (m[1] === "failed" || m[1] === "nobusinesses" || m[1] === "nowebhook") ? m[1] : "";
+  if (m[1] === "finish") {
+    gmTtFinishing = gmConnectFinish("thumbtack", function(word) {
+      gmTtFinishing = false; gmTtStatus = null; gmTtFocus = true;
+      gmTtNotice = (word === "failed" || word === "nowebhook") ? word : "";
+      gmRenderEstimatesTab();
+    });
+  }
   try {
     var rest = (window.location.search || "").replace(/([?&])thumbtack=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; });
     window.history.replaceState(null, "", window.location.pathname + rest + window.location.hash);
@@ -1182,6 +1239,7 @@ function gmThumbtackCardHtml() {
     '<p class="u-mb-12px muted">' + escHtml(gmT(
       "Conecte o Thumbtack e os leads caem direto no seu funil, automaticamente.",
       "Connect Thumbtack and its leads land in your pipeline automatically.")) + '</p>';
+  if (gmTtFinishing) { return h + gmConnectFinishingHtml("Concluindo a conex\u00e3o com o Thumbtack...", "Finishing the Thumbtack connection..."); }
   if (!st) {
     gmTtLoad(false);
     return h + '<p class="muted">' + escHtml(gmT("Verificando o Thumbtack...", "Checking Thumbtack...")) + '</p></div>';
@@ -1292,7 +1350,7 @@ function gmTtConnect(btn) {
     if (gmInApp()) {
       apexOpenExternal(d.url);
       gmTtAwaiting = true; gmTtNotice = "";
-      gmToast(gmT("Termine no Thumbtack, volte aqui e toque em Atualizar status.", "Finish on Thumbtack, come back here and tap Refresh status."));
+      gmToast(gmT("Termine no Thumbtack. Se o navegador pedir, entre na Apex ali para concluir. Depois volte aqui e toque em Atualizar status.", "Finish on Thumbtack. If the browser asks, sign in to Apex there to finish. Then come back here and tap Refresh status."));
       gmRenderEstimatesTab();
       return;
     }
@@ -1333,6 +1391,7 @@ function gmTtDisconnectDo() {
 var gmAbcStatus = null;      // last GET gm/abc/status
 var gmAbcLoading = false;
 var gmAbcBusy = false;
+var gmAbcFinishing = false;  // the finish step is on its way
 var gmAbcNotice = "";        // "failed" | "" : how the sign-in came back
 var gmAbcFocus = false;      // Settings is opening to show the card
 var gmAbcAwaiting = false;   // the sign-in was opened outside the app
@@ -1351,6 +1410,13 @@ function gmAbcReturnRead() {
   gmAbcFocus = true;
   gmAbcStatus = null;
   gmAbcNotice = m[1] === "failed" ? "failed" : "";
+  if (m[1] === "finish") {
+    gmAbcFinishing = gmConnectFinish("abc", function(word) {
+      gmAbcFinishing = false; gmAbcStatus = null; gmAbcFocus = true;
+      gmAbcNotice = word === "failed" ? "failed" : "";
+      gmRenderEstimatesTab();
+    });
+  }
   if (window.history && typeof window.history.replaceState === "function") {
     var rest = (window.location.search || "").replace(/([?&])abc=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; });
     window.history.replaceState(null, "", window.location.pathname + rest + window.location.hash);
@@ -1384,6 +1450,7 @@ function gmAbcCardHtml() {
     '<p class="u-mb-12px muted">' + escHtml(gmT(
       "Conecte a sua conta da ABC Supply para ver os seus preços e, mais para frente, enviar pedidos de material direto da Apex.",
       "Connect your ABC Supply account to see your own prices and, later, send material orders from Apex.")) + '</p>';
+  if (gmAbcFinishing) { return h + gmConnectFinishingHtml("Concluindo a conex\u00e3o com a ABC Supply...", "Finishing the ABC Supply connection..."); }
   if (!st) {
     gmAbcLoad(false);
     return h + '<p class="muted">' + escHtml(gmT("Verificando a ABC Supply...", "Checking ABC Supply...")) + '</p></div>';
@@ -1473,7 +1540,7 @@ function gmAbcConnect(btn) {
     if (gmInApp()) {
       apexOpenExternal(d.url);
       gmAbcAwaiting = true; gmAbcNotice = "";
-      gmToast(gmT("Termine na ABC Supply, volte aqui e toque em Atualizar status.", "Finish on ABC Supply, come back here and tap Refresh status."));
+      gmToast(gmT("Termine na ABC Supply. Se o navegador pedir, entre na Apex ali para concluir. Depois volte aqui e toque em Atualizar status.", "Finish on ABC Supply. If the browser asks, sign in to Apex there to finish. Then come back here and tap Refresh status."));
       gmRenderEstimatesTab();
       return;
     }
@@ -1522,7 +1589,7 @@ function gmMetaConnect(btn) {
     if (gmInApp()) {
       apexOpenExternal(d.url);
       gmMetaAwaiting = true; gmMetaNotice = "";
-      gmToast(gmT("Termine no Facebook, volte aqui e toque em Atualizar status.", "Finish on Facebook, come back here and tap Refresh status."));
+      gmToast(gmT("Termine no Facebook. Se o navegador pedir, entre na Apex ali para concluir. Depois volte aqui e toque em Atualizar status.", "Finish on Facebook. If the browser asks, sign in to Apex there to finish. Then come back here and tap Refresh status."));
       gmRenderEstimatesTab();
       return;
     }

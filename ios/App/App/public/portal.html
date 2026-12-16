@@ -2230,6 +2230,35 @@
       return m ? decodeURIComponent(m[1]) : null;
     })();
 
+    // The return of an ABC Supply, Thumbtack or Facebook sign-in (security bug
+    // S3, 2026-12-16). It carries a one-time finish code after the #. The code
+    // is moved into this tab's sessionStorage at once: out of the address, and
+    // safe through the sign in page when this browser is not signed in yet
+    // (the iPhone app opens the sign-in in an outside browser). After sign in
+    // the portal opens plain, so a held return is put back in the address and
+    // Estimates > Settings finishes it. gm.js (gmConnectFinishTake) hands the
+    // code out once; the Worker accepts it only from the business that started.
+    (function() {
+      try {
+        var KEY = "apex_connect_finish";
+        var h = /[#&](abc|meta|thumbtack)fc=([a-f0-9]{48})(&|$)/.exec(window.location.hash || "");
+        if (h) {
+          sessionStorage.setItem(KEY, JSON.stringify({ kind: h[1], code: h[2], at: Date.now() }));
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          return;
+        }
+        var held = JSON.parse(sessionStorage.getItem(KEY) || "null");
+        if (!held) { return; }
+        if (["abc", "meta", "thumbtack"].indexOf(held.kind) === -1 || !(Date.now() - Number(held.at) < 15 * 60000)) {
+          sessionStorage.removeItem(KEY);
+          return;
+        }
+        if (!/[?&](abc|meta|thumbtack)=/.test(window.location.search) && !/[?&]previewAs=/.test(window.location.search)) {
+          window.history.replaceState(null, "", window.location.pathname + "?tab=gmestimates&" + held.kind + "=finish");
+        }
+      } catch (e) { /* no storage: the return shows "not connected" and the owner tries again */ }
+    })();
+
     // ?tab=<id>, read once at bootstrap. Deliberately NOT threaded through
     // switchTab(): once he is inside the portal the tab is his to move, and a
     // param that survived every switch would fight the back button.
@@ -8849,7 +8878,7 @@
     init();
   </script>
   <script src="gm-measure.js?v=1796704226"></script>
-  <script src="gm.js?v=1797453691"></script>
+  <script src="gm.js?v=1797455271"></script>
   <script src="nav.js?v=1796855207"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

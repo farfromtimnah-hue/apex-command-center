@@ -19378,11 +19378,11 @@ function clientRequestAllowed(path, method, clientId) {
                     gmRest === "stripe/tap/connection-token" || gmRest === "stripe/tap/payment-intent" ||
                     gmRest === "stripe/tap/shared-details") { return true; }
                 // Job 38: connect, choose Pages, disconnect Facebook (owner only).
-                if (gmRest === "meta/connect" || gmRest === "meta/pages" || gmRest === "meta/disconnect") { return true; }
+                if (gmRest === "meta/connect" || gmRest === "meta/finish" || gmRest === "meta/pages" || gmRest === "meta/disconnect") { return true; }
                 // Thumbtack leads (2026-10-27): connect, disconnect, add a phone number (owner only).
-                if (gmRest === "thumbtack/connect" || gmRest === "thumbtack/disconnect" || gmRest === "thumbtack/phones" || gmRest === "thumbtack/test-lead") { return true; }
+                if (gmRest === "thumbtack/connect" || gmRest === "thumbtack/finish" || gmRest === "thumbtack/disconnect" || gmRest === "thumbtack/phones" || gmRest === "thumbtack/test-lead") { return true; }
                 // ABC Supply (2026-11-04): connect, disconnect, choose the account, price lines, send an order (owner only).
-                if (gmRest === "abc/connect" || gmRest === "abc/disconnect" || gmRest === "abc/account" || gmRest === "abc/price" || gmRest === "abc/order") { return true; }
+                if (gmRest === "abc/connect" || gmRest === "abc/finish" || gmRest === "abc/disconnect" || gmRest === "abc/account" || gmRest === "abc/price" || gmRest === "abc/order") { return true; }
                 // ABC Supply price list (2026-11-05): add items, refresh costs, link or unlink one item (owner only).
                 if (gmRest === "material-settings/apply" || gmRest === "abc/drafts/ensure" || gmRest === "abc/drafts/combine" || gmRest === "abc/drafts/new" || gmRest === "abc/locations" ||
                     /^abc\/drafts\/[A-Za-z0-9-]+\/(discard|prices|send|split|refresh-descriptions)$/.test(gmRest) || /^abc\/locations\/[A-Za-z0-9-]+\/archive$/.test(gmRest)) { return true; }
@@ -22802,7 +22802,7 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "POST", base: /^gm\/stripe\/(connect|disconnect|reaccept)$/ },
     { m: "POST", base: /^gm\/stripe\/tap\/(enable|disable)$/ },
     // Social integration (Facebook Page) connect / choose / disconnect.
-    { m: "POST", base: /^gm\/meta\/(connect|pages|disconnect)$/ },
+    { m: "POST", base: /^gm\/meta\/(connect|finish|pages|disconnect)$/ },
     // Security pass 2026-12-07: the owner's supplier and lead source
     // connections were missing here. ABC Supply (connect, account, prices,
     // order drafts, orders: every change) and Thumbtack connect / disconnect /
@@ -22812,7 +22812,7 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "PUT", base: /^gm\/abc\// },
     { m: "DELETE", base: /^gm\/abc\// },
     { m: "POST", base: /^gm\/pricing\/[A-Za-z0-9-]+\/abc-(link|unlink)$/ },
-    { m: "POST", base: /^gm\/thumbtack\/(connect|disconnect|phones|test-lead)$/ },
+    { m: "POST", base: /^gm\/thumbtack\/(connect|finish|disconnect|phones|test-lead)$/ },
     { m: "PUT", base: /^gm\/material-settings$/ },
     { m: "POST", base: /^gm\/material-settings\/apply$/ },
     { m: "PUT", base: /^gm\/seller-profiles\/[^\/]+$/ },
@@ -50148,6 +50148,86 @@ function metaDialogUrl(cfg, state) {
 
 // Back to the owner's settings screen. The address carries one plain word and
 // nothing else: never the code, never a token.
+// ---------------------------------------------------------------------------
+// THE FINISH STEP of a supplier or lead source sign-in (security bug S3,
+// 2026-12-16). The return address of ABC Supply, Thumbtack and Facebook is
+// public and carries only the state, so it proves which business STARTED the
+// sign-in and nothing about who is holding the browser that came back: an
+// owner could send their own connect link to somebody else and receive that
+// person's account. So the return writes no connection. It seals what the
+// provider gave into gm_connect_finish and hands the returning browser a
+// one-time code after the # of the portal address (never sent to a server).
+// The portal, signed in, posts that code to .../finish, and only a session of
+// the SAME business gets the connection written. A code that reaches the
+// wrong business, or nobody, dies with its row.
+// ---------------------------------------------------------------------------
+var CONNECT_FINISH = { minutes: 15, providers: ["abc", "meta", "thumbtack"] };
+
+// No table yet (deploy ahead of the migration): the return keeps the old way.
+async function connectFinishReady(env) {
+    try {
+        await env.DB.prepare("SELECT finish_hash FROM gm_connect_finish LIMIT 1").first();
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function connectFinishHash(code) {
+    var buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(code)));
+    var bytes = new Uint8Array(buf);
+    var out = "";
+    for (var i = 0; i < bytes.length; i++) { out += bytes[i].toString(16).padStart(2, "0"); }
+    return out;
+}
+
+// Holds what the provider gave and answers the one-time code. Only the newest
+// held sign-in of a business and provider counts.
+async function connectFinishHold(env, provider, clientId, payload) {
+    var code = gmEstNewToken();
+    var sealed = await tokenSeal(env, JSON.stringify(payload));
+    await env.DB.batch([
+        env.DB.prepare("DELETE FROM gm_connect_finish WHERE (provider = ? AND client_id = ?) OR expires_at <= datetime('now')").bind(provider, clientId),
+        env.DB.prepare("INSERT INTO gm_connect_finish (finish_hash, provider, client_id, payload_sealed, expires_at) VALUES (?, ?, ?, ?, datetime('now', ?))")
+            .bind(await connectFinishHash(code), provider, clientId, sealed, "+" + CONNECT_FINISH.minutes + " minutes")
+    ]);
+    return code;
+}
+
+// Uses the code up and answers what was held, or null. The row goes whatever
+// the answer, so a code tried by the wrong business cannot be tried again.
+async function connectFinishTake(env, provider, clientId, code) {
+    if (!/^[a-f0-9]{48}$/.test(String(code || ""))) { return null; }
+    var hash = await connectFinishHash(code);
+    var row = await env.DB.prepare(
+        "SELECT provider, client_id, payload_sealed, (expires_at > datetime('now')) AS live FROM gm_connect_finish WHERE finish_hash = ?"
+    ).bind(hash).first();
+    if (!row) { return null; }
+    var del = await env.DB.prepare("DELETE FROM gm_connect_finish WHERE finish_hash = ?").bind(hash).run();
+    if (!del.meta || del.meta.changes !== 1) { return null; }
+    if (row.provider !== provider || row.client_id !== clientId || !row.live) {
+        console.log("connect finish refused: provider=" + provider + " same_business=" + (row.client_id === clientId) + " live=" + !!row.live);
+        return null;
+    }
+    try { return JSON.parse(await tokenOpen(env, row.payload_sealed)); } catch (e) { return null; }
+}
+
+// The return address when the connection still has to be finished.
+function connectFinishBack(portalReturn, provider, code) {
+    return new Response(null, { status: 302, headers: {
+        "Location": portalReturn + "&" + provider + "=finish#" + provider + "fc=" + code,
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+    } });
+}
+
+// The finish code of a POST body, or "".
+async function connectFinishCode(request) {
+    var body = {};
+    try { body = await request.json(); } catch (e) { body = {}; }
+    return String((body && body.code) || "");
+}
+
 function metaBack(result) {
     return new Response(null, { status: 302, headers: {
         "Location": META.portal_return + "&meta=" + encodeURIComponent(result),
@@ -50384,6 +50464,26 @@ async function handleGetMetaCallback(request, env) {
         var granted = await metaGrantedPages(token, secrets);
         if (!granted.length) { return metaBack("nopages"); }
 
+        var held = { token: token, meta_user_id: metaUserId, meta_business_id: metaBusinessId, granted: granted };
+        if (await connectFinishReady(env)) {
+            return connectFinishBack(META.portal_return, "meta", await connectFinishHold(env, "meta", clientId, held));
+        }
+        console.log("meta callback: gm_connect_finish is missing, the connection is written at the return");
+        var anyOnOld = await metaConnectApply(env, request, clientId, held, st.actor_name || null, st.login_key || null);
+        return metaBack(anyOnOld ? "connected" : "pages");
+    } catch (e) {
+        console.error("meta callback failed: " + metaScrub(e && e.message, secrets));
+        return metaBack("failed");
+    }
+}
+
+// Writes the Facebook connection from what the sign-in gave. True when a Page
+// that was on before is on again.
+async function metaConnectApply(env, request, clientId, held, actor, login) {
+        var token = held.token;
+        var metaUserId = held.meta_user_id || null;
+        var metaBusinessId = held.meta_business_id || null;
+        var granted = held.granted || [];
         var sealed = await tokenSeal(env, token);
         for (var s = 0; s < granted.length; s++) { granted[s].sealed = await tokenSeal(env, granted[s].access_token); }
 
@@ -50395,7 +50495,7 @@ async function handleGetMetaCallback(request, env) {
             "VALUES (?, ?, ?, ?, ?, ?, datetime('now'), 0, NULL, NULL, datetime('now')) " +
             "ON CONFLICT (client_id) DO UPDATE SET token_sealed = excluded.token_sealed, meta_business_id = excluded.meta_business_id, meta_user_id = excluded.meta_user_id, " +
             "connected_by = excluded.connected_by, connected_login = excluded.connected_login, connected_at = excluded.connected_at, needs_reconnect = 0, reconnect_pushed_at = NULL, last_error = NULL, updated_at = excluded.updated_at"
-        ).bind(clientId, sealed, metaBusinessId, metaUserId, st.actor_name || null, st.login_key || null)];
+        ).bind(clientId, sealed, metaBusinessId, metaUserId, actor || null, login || null)];
         var keep = {};
         granted.forEach(function(g) {
             keep[g.id] = true;
@@ -50420,10 +50520,25 @@ async function handleGetMetaCallback(request, env) {
             }
         }
         if (anyOn) { await metaAfter(request, metaRetryStored(env, clientId)); }
-        return metaBack(anyOn ? "connected" : "pages");
+        return anyOn;
+}
+
+// POST /api/clients/:id/gm/meta/finish   { code }   (owner only)
+// The signed-in portal finishes the sign-in its own browser came back from.
+async function handlePostGmMetaFinish(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = metaOwnerGuard(user, id);
+        if (block) { return block; }
+        var cfg = metaSettings(env);
+        if (!cfg.ready || !(await metaTablesReady(env)) || !(await connectFinishReady(env))) { return metaNotAvailable(); }
+        var held = await connectFinishTake(env, "meta", id, await connectFinishCode(request));
+        if (!held) { return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 409); }
+        var anyOn = await metaConnectApply(env, request, id, held, actorName(user), String(user.username || user.email || "") || null);
+        return jsonOk({ result: anyOn ? "connected" : "pages" });
     } catch (e) {
-        console.error("meta callback failed: " + metaScrub(e && e.message, secrets));
-        return metaBack("failed");
+        console.error("meta finish failed: " + metaScrub(e && e.message));
+        return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 500);
     }
 }
 
@@ -51431,6 +51546,31 @@ async function handleGetThumbtackCallback(request, env) {
         var granted = await thumbtackGrantedBusinesses(cfg, t.access, secrets);
         if (!granted.length) { return thumbtackBack("nobusinesses"); }
 
+        var held = { access: t.access, refresh: t.refresh || null, expires_in: t.expires_in, at: Date.now(), thumbtack_user_id: ttUserId, granted: granted };
+        if (await connectFinishReady(env)) {
+            return connectFinishBack(THUMBTACK.portal_return, "thumbtack", await connectFinishHold(env, "thumbtack", clientId, held));
+        }
+        console.log("thumbtack callback: gm_connect_finish is missing, the connection is written at the return");
+        var anyOnOld = await thumbtackConnectApply(env, cfg, clientId, held, st.actor_name || null, st.login_key || null);
+        return thumbtackBack(anyOnOld ? "connected" : "nowebhook");
+    } catch (e) {
+        console.error("thumbtack callback failed: " + metaScrub(e && e.message, secrets));
+        return thumbtackBack("failed");
+    }
+}
+
+// The seconds a held token still has: its life minus the wait for the finish.
+function connectFinishSecondsLeft(held) {
+    var waited = Math.max(0, Math.floor((Date.now() - Number(held.at || Date.now())) / 1000));
+    return Math.max(0, Math.floor(Number(held.expires_in) || 0) - waited);
+}
+
+// Writes the Thumbtack connection from what the sign-in gave. True when a lead
+// webhook is on.
+async function thumbtackConnectApply(env, cfg, clientId, held, actor, login) {
+        var t = { access: held.access, refresh: held.refresh || null, expires_in: connectFinishSecondsLeft(held) };
+        var ttUserId = held.thumbtack_user_id || null;
+        var granted = held.granted || [];
         var sealed = await tokenSeal(env, t.access);
         var sealedRefresh = t.refresh ? await tokenSeal(env, t.refresh) : null;
         var before = {};
@@ -51442,7 +51582,7 @@ async function handleGetThumbtackCallback(request, env) {
             "ON CONFLICT (client_id) DO UPDATE SET token_sealed = excluded.token_sealed, refresh_sealed = excluded.refresh_sealed, token_expires_at = excluded.token_expires_at, " +
             "thumbtack_user_id = excluded.thumbtack_user_id, connected_by = excluded.connected_by, connected_login = excluded.connected_login, connected_at = excluded.connected_at, " +
             "needs_reconnect = 0, reconnect_pushed_at = NULL, last_error = NULL, updated_at = excluded.updated_at"
-        ).bind(clientId, sealed, sealedRefresh, "+" + t.expires_in + " seconds", ttUserId, st.actor_name || null, st.login_key || null)];
+        ).bind(clientId, sealed, sealedRefresh, "+" + t.expires_in + " seconds", ttUserId, actor || null, login || null)];
         var keep = {};
         granted.forEach(function(g) {
             keep[g.id] = true;
@@ -51463,10 +51603,25 @@ async function handleGetThumbtackCallback(request, env) {
         for (var g2 = 0; g2 < granted.length; g2++) {
             if (await thumbtackSubscribe(env, cfg, clientId, granted[g2].id, true)) { anyOn = true; }
         }
-        return thumbtackBack(anyOn ? "connected" : "nowebhook");
+        return anyOn;
+}
+
+// POST /api/clients/:id/gm/thumbtack/finish   { code }   (owner only)
+// The signed-in portal finishes the sign-in its own browser came back from.
+async function handlePostGmThumbtackFinish(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = thumbtackOwnerGuard(user, id);
+        if (block) { return block; }
+        var cfg = thumbtackSettings(env);
+        if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env)) || !(await connectFinishReady(env))) { return thumbtackNotAvailable(); }
+        var held = await connectFinishTake(env, "thumbtack", id, await connectFinishCode(request));
+        if (!held) { return jsonErr2("O Thumbtack n\u00e3o foi conectado. Nada mudou.", "Thumbtack was not connected. Nothing changed.", 409); }
+        var anyOn = await thumbtackConnectApply(env, cfg, id, held, actorName(user), String(user.username || user.email || "") || null);
+        return jsonOk({ result: anyOn ? "connected" : "nowebhook" });
     } catch (e) {
-        console.error("thumbtack callback failed: " + metaScrub(e && e.message, secrets));
-        return thumbtackBack("failed");
+        console.error("thumbtack finish failed: " + metaScrub(e && e.message));
+        return jsonErr2("O Thumbtack n\u00e3o foi conectado. Nada mudou.", "Thumbtack was not connected. Nothing changed.", 500);
     }
 }
 
@@ -52174,8 +52329,23 @@ async function handleGetAbcCallback(request, env) {
         secrets.push(t.access);
         if (t.refresh) { secrets.push(t.refresh); }
 
-        var sealed = await tokenSeal(env, t.access);
-        var sealedRefresh = t.refresh ? await tokenSeal(env, t.refresh) : null;
+        var held = { access: t.access, refresh: t.refresh || null, expires_in: t.expires_in, at: Date.now(), mode: cfg.mode };
+        if (await connectFinishReady(env)) {
+            return connectFinishBack(ABC.portal_return, "abc", await connectFinishHold(env, "abc", clientId, held));
+        }
+        console.log("abc callback: gm_connect_finish is missing, the connection is written at the return");
+        await abcConnectApply(env, clientId, held, st.actor_name || null, st.login_key || null);
+        return abcBack("connected");
+    } catch (e) {
+        console.error("abc callback failed: " + metaScrub(e && e.message, secrets));
+        return abcBack("failed");
+    }
+}
+
+// Writes the ABC Supply connection from what the sign-in gave.
+async function abcConnectApply(env, clientId, held, actor, login) {
+        var sealed = await tokenSeal(env, held.access);
+        var sealedRefresh = held.refresh ? await tokenSeal(env, held.refresh) : null;
         // A new sign-in may be a different ABC account: the chosen account and branch are cleared and chosen again.
         await env.DB.prepare(
             "INSERT INTO gm_abc_connections (client_id, token_sealed, refresh_sealed, token_expires_at, connected_by, connected_login, connected_at, needs_reconnect, last_error, ship_to_number, branch_number, environment, updated_at) " +
@@ -52183,11 +52353,23 @@ async function handleGetAbcCallback(request, env) {
             "ON CONFLICT (client_id) DO UPDATE SET token_sealed = excluded.token_sealed, refresh_sealed = excluded.refresh_sealed, token_expires_at = excluded.token_expires_at, " +
             "connected_by = excluded.connected_by, connected_login = excluded.connected_login, connected_at = excluded.connected_at, needs_reconnect = 0, last_error = NULL, " +
             "ship_to_number = NULL, branch_number = NULL, environment = excluded.environment, updated_at = excluded.updated_at"
-        ).bind(clientId, sealed, sealedRefresh, "+" + t.expires_in + " seconds", st.actor_name || null, st.login_key || null, cfg.mode).run();
-        return abcBack("connected");
+        ).bind(clientId, sealed, sealedRefresh, "+" + connectFinishSecondsLeft(held) + " seconds", actor || null, login || null, held.mode).run();
+}
+
+// POST /api/clients/:id/gm/abc/finish   { code }   (owner only)
+// The signed-in portal finishes the sign-in its own browser came back from.
+async function handlePostGmAbcFinish(id, request, env) {
+    try {
+        var a = await abcOwnerStart(request, env, id);
+        if (a.err) { return a.err; }
+        if (!(await connectFinishReady(env))) { return abcNotAvailable(); }
+        var held = await connectFinishTake(env, "abc", id, await connectFinishCode(request));
+        // The environment the sign-in was made in must still be this business's.
+        if (!held || held.mode !== a.cfg.mode) { return jsonErr2("A ABC Supply n\u00e3o foi conectada. Nada mudou.", "ABC Supply was not connected. Nothing changed.", 409); }
+        await abcConnectApply(env, id, held, actorName(a.user), String(a.user.username || a.user.email || "") || null);
+        return jsonOk({ result: "connected" });
     } catch (e) {
-        console.error("abc callback failed: " + metaScrub(e && e.message, secrets));
-        return abcBack("failed");
+        return abcServerError("finish", e);
     }
 }
 
@@ -76516,6 +76698,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 6 && gmCol === "meta") {
                     if (segs[5] === "status" && method === "GET") { return handleGetGmMetaStatus(cid, request, env); }
                     if (segs[5] === "connect" && method === "POST") { return handlePostGmMetaConnect(cid, request, env); }
+                    if (segs[5] === "finish" && method === "POST") { return handlePostGmMetaFinish(cid, request, env); }
                     if (segs[5] === "pages" && method === "POST") { return handlePostGmMetaPages(cid, request, env); }
                     if (segs[5] === "disconnect" && method === "POST") { return handlePostGmMetaDisconnect(cid, request, env); }
                 }
@@ -76523,6 +76706,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 6 && gmCol === "thumbtack") {
                     if (segs[5] === "status" && method === "GET") { return handleGetGmThumbtackStatus(cid, request, env); }
                     if (segs[5] === "connect" && method === "POST") { return handlePostGmThumbtackConnect(cid, request, env); }
+                    if (segs[5] === "finish" && method === "POST") { return handlePostGmThumbtackFinish(cid, request, env); }
                     if (segs[5] === "disconnect" && method === "POST") { return handlePostGmThumbtackDisconnect(cid, request, env); }
                     if (segs[5] === "phones" && method === "GET") { return handleGetGmThumbtackPhones(cid, request, env); }
                     if (segs[5] === "phones" && method === "POST") { return handlePostGmThumbtackPhones(cid, request, env); }
@@ -76532,6 +76716,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 6 && gmCol === "abc") {
                     if (segs[5] === "status" && method === "GET") { return handleGetGmAbcStatus(cid, request, env); }
                     if (segs[5] === "connect" && method === "POST") { return handlePostGmAbcConnect(cid, request, env); }
+                    if (segs[5] === "finish" && method === "POST") { return handlePostGmAbcFinish(cid, request, env); }
                     if (segs[5] === "disconnect" && method === "POST") { return handlePostGmAbcDisconnect(cid, request, env); }
                     if (segs[5] === "accounts" && method === "GET") { return handleGetGmAbcAccounts(cid, request, env); }
                     if (segs[5] === "account" && method === "POST") { return handlePostGmAbcAccount(cid, request, env); }

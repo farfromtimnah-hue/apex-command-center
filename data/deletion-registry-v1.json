@@ -828,6 +828,11 @@
    "where": "client_id = ?1",
    "order": 50
   },
+  "gm_connect_finish": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
   "gm_contract_custom_clauses": {
    "action": "delete",
    "where": "client_id = ?1",

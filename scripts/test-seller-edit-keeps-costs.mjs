@@ -103,6 +103,17 @@ for (const setting of ["yes", "no", null]) {
   ok(same(w.leadCosts(), LEAD), "sent estimate: the lead's costs are unchanged", JSON.stringify(w.leadCosts()));
 }
 {
+  // Ids swapped between two lines of different categories: neither line takes the other's cost.
+  const w = await world("yes");
+  await w.gm("PUT", "estimates/" + w.estId, request([custom("Custom wall", WALL, { category: "Masonry" }), custom("Fence", FENCE, { category: "Carpentry" })]));
+  const ids = await w.ids();
+  const put = await w.gm("PUT", "estimates/" + w.estId, request([custom("Custom wall", null, { category: "Masonry", source_line_id: ids[1] }), custom("Fence", null, { category: "Carpentry", source_line_id: ids[0] })]), "seller-sam");
+  ok(put.status === 200 && same(w.costs(), KEPT), "swapped ids across categories: each line keeps its own cost", put.status + " " + JSON.stringify(w.costs()));
+  const again = await w.ids();
+  await w.gm("PUT", "estimates/" + w.estId, request([custom("One", null, { category: "Masonry", source_line_id: again[0] }), custom("Two", null, { category: "Masonry", source_line_id: again[0] })]), "seller-sam");
+  ok(same(w.costs(), [["One", ...WALL], ["Two", 0, 0, 0]]), "the same id twice: the stored cost is used once", JSON.stringify(w.costs()));
+}
+{
   const w = await world("no");
   await w.gm("PUT", "estimates/" + w.estId, request([custom("Custom wall", [5, 6, 7]), custom("Fence", [0, 0, 0])]));
   ok(same(w.costs(), [["Custom wall", 5, 6, 7], ["Fence", 0, 0, 0]]), "the owner's edit saves what the owner typed", JSON.stringify(w.costs()));

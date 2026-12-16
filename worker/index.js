@@ -35866,13 +35866,14 @@ function gmEstParseSchedule(v) {
 // cannot be fed invented costs.
 // The stored custom line that each untrusted custom line in the request stands
 // for, so its costs are kept. Matched by source_line_id among THIS estimate's
-// lines only; a line with no match by id (an older app sends none) is matched by
-// tier, category and name, each stored line once, in order.
+// lines only, and only to a line of the same tier and category; a line with no
+// match by id (an older app sends none) is matched by tier, category and name.
+// Each stored line is used once, in order.
 function gmEstKeptCostLines(rawOptions, mode, previous) {
     var stored = [], byId = new Map(), used = new Set(), found = new Map(), waiting = [];
     previous.options.forEach(function(o) {
         o.items.forEach(function(it) {
-            if (!it.pricing_id) { var s = { tier: o.tier, line: it }; stored.push(s); byId.set(it.id, it); }
+            if (!it.pricing_id) { var s = { tier: o.tier, line: it }; stored.push(s); byId.set(it.id, s); }
         });
     });
     rawOptions.forEach(function(o, i) {
@@ -35880,7 +35881,9 @@ function gmEstKeptCostLines(rawOptions, mode, previous) {
         ((o && Array.isArray(o.items)) ? o.items : []).forEach(function(r) {
             if (!r) { return; }
             var old = byId.get(gmStr(r.source_line_id, 80));
-            if (old) { found.set(r, old); used.add(old); } else { waiting.push({ tier: tier, raw: r }); }
+            if (old && !used.has(old.line) && old.tier === tier && (old.line.category || "") === (gmStr(r.category, 80) || "")) {
+                found.set(r, old.line); used.add(old.line);
+            } else { waiting.push({ tier: tier, raw: r }); }
         });
     });
     waiting.forEach(function(w) {

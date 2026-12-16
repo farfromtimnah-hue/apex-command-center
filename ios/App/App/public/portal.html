@@ -804,9 +804,10 @@
        row carries a gold "Entrar" button too, and logo + title + Entrar + Ajuda
        will not fit 375px on one line. Wrapping puts the two buttons on a second
        row instead of overflowing the card. */
+    .hero-idblock { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     @media (max-width: 600px) {
       .hero-shell { flex-wrap: wrap; }
-      .hero-idblock { min-width: 130px; }
+      .hero-shell .hero-idblock { flex: 1 1 180px; }
       .hero-support { padding: 0; width: 40px; justify-content: center; border-radius: 50%; gap: 0; }
       .hero-support .show-pt, .hero-support .show-en { display: none; }
     }
@@ -1423,7 +1424,7 @@
               </div>
             </div>
             <input type="file" id="logoFileInput" accept="image/*" hidden onchange="uploadLogo(this)">
-            <div class="u-flex-1 u-minw-0 hero-idblock">
+            <div class="hero-idblock">
               <div class="hero-eyebrow">
                 <span class="show-pt">Portal do Cliente</span>
                 <span class="show-en">Client Portal</span>

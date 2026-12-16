@@ -21959,9 +21959,14 @@ function gmGridPlacePop(anchor) {
   var left = Math.max(8, Math.min(r.left, vw - w - 8));
   host.className = "gm-grid-pop";
   host.style.left = left + "px";
-  host.style.top = Math.round(r.bottom + 6) + "px";
+  // Open upward when there is no room below, never past the window's edge.
+  var vh = window.innerHeight || 600;
+  var below = vh - r.bottom - 14, above = r.top - 14;
+  var up = below < 240 && above > below;
+  host.style.top = up ? "auto" : Math.round(r.bottom + 6) + "px";
+  host.style.bottom = up ? Math.round(vh - r.top + 6) + "px" : "auto";
   host.style.width = w + "px";
-  host.style.maxHeight = Math.max(240, (window.innerHeight || 600) - r.bottom - 20) + "px";
+  host.style.maxHeight = Math.round(up ? above : below) + "px";
 }
 function gmGridOpenPop(kind, anchor, key) {
   var host = document.getElementById("gmGridPop");

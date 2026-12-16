@@ -33,7 +33,7 @@ function fill(qs) { const a = {}; qs.forEach((q) => { const k = q.field; a[k] = 
   const refused = await w.gm("POST", "estimates/" + e.id + "/send", SEND());
   ok(refused.status === 409 && refused.json.code === "contract_incomplete" && w.d.one("SELECT status FROM gm_estimates WHERE id = ?", e.id).status === "draft", "sending without the answers is refused and leaves the draft as it was");
   const c2 = await w.gm("POST", "estimates/" + e.id + "/send", CHECK({ answers }));
-  ok(c2.json.ready === true && c2.json.questions.length === 0, "once the answers are given the check is ready");
+  ok(c2.json.ready === true && c2.json.questions.every((q) => answers[q.field] !== undefined), "once the answers are given the check is ready, and only answered questions are listed");
   const sent = await w.gm("POST", "estimates/" + e.id + "/send", SEND({ answers }));
   const pre = JSON.parse(w.d.one("SELECT company_presign_json p FROM gm_estimates WHERE id = ?", e.id).p);
   ok(sent.status === 200 && sent.json.sent === true && pre.answers && Object.keys(pre.answers).length === Object.keys(answers).length, "the typed answers are saved with the send");

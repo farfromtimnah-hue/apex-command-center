@@ -36943,7 +36943,9 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
             if (flowBody.check_only === true) {
                 var pl = flow.plan;
                 return jsonOk({ ok: true, check_only: true, signer_name: flow.signer.name || null, ready: pl.ready,
-                    questions: pl.questions.map(gmEstQuestionOut),
+                    // "questions" is the full list too: installed apps read only it, and dropped every
+                    // answered box when it held just the empty ones.
+                    questions: pl.all_questions.map(gmEstQuestionOut),
                     all_questions: pl.all_questions.map(gmEstQuestionOut),
                     need_kind: pl.need_kind, need_template: pl.need_template, need_property_type: pl.need_property_type, need_oral_notice: pl.need_oral_notice,
                     need_pool_safety: pl.need_pool_safety ? CONTRACT_POOL_SAFETY_FEATURES : null,

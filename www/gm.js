@@ -14901,7 +14901,7 @@ function gmCalRenderComposer() {
   // 1. Event type — required, first, and the thing that shapes the title.
   body += '<label class="field-label">' + gmT("Tipo de evento", "Event type") + ' *</label>';
   if (!types.length) {
-    body += '<p class="muted" style="font-size:12px;margin:0 0 10px;">' +
+    body += '<p class="u-fs-12px u-m-0-0-10px muted">' +
       gmT("Nenhum tipo configurado ainda. Use “Outro” ou adicione tipos em Ajustes.",
           "No types configured yet. Use “Outro” or add types in Settings.") + '</p>';
   }
@@ -14923,7 +14923,7 @@ function gmCalRenderComposer() {
     var jobs = (gmJobsData && gmJobsData.jobs) || [];
     var leads = (gmLeadsData && gmLeadsData.leads) || [];
     if (jobs.length) {
-      body += '<label class="field-label" style="margin-top:12px;">' +
+      body += '<label class="u-mt-12px field-label">' +
         gmT("Projeto", "Project") + '</label>' +
         '<div class="gm-editor-input"><select id="gmCalJob" onchange="gmCalPickLink(\'job\', this.value)">' +
         '<option value="">' + gmT("— nenhum —", "— none —") + '</option>';
@@ -14934,7 +14934,7 @@ function gmCalRenderComposer() {
       body += '</select></div>';
     }
     if (leads.length) {
-      body += '<label class="field-label" style="margin-top:12px;">' +
+      body += '<label class="u-mt-12px field-label">' +
         gmT("Lead / cliente", "Lead / customer") + '</label>' +
         '<div class="gm-editor-input"><select id="gmCalLead" onchange="gmCalPickLink(\'lead\', this.value)">' +
         '<option value="">' + gmT("— nenhum —", "— none —") + '</option>';
@@ -14950,7 +14950,7 @@ function gmCalRenderComposer() {
 
   // 3. Assigned to — the client's own salespeople, when they have any.
   if (!gmListEmpty(vends)) {
-    body += '<label class="field-label" style="margin-top:12px;">' +
+    body += '<label class="u-mt-12px field-label">' +
       gmT("Responsável", "Assigned to") + '</label>' +
       '<div class="gm-editor-input"><select id="gmCalAssigned" onchange="gmCalDraft.assigned_to=this.value">' +
       '<option value="">' + gmT("— ninguém —", "— nobody —") + '</option>';
@@ -14962,7 +14962,7 @@ function gmCalRenderComposer() {
   }
 
   // 4. When.
-  body += '<label class="field-label" style="margin-top:12px;">' + gmT("Data", "Date") + ' *</label>' +
+  body += '<label class="u-mt-12px field-label">' + gmT("Data", "Date") + ' *</label>' +
     '<div class="gm-editor-input"><input type="date" id="gmCalDate" value="' + escHtml(d.date) +
     '" onchange="gmCalDraft.date=this.value"></div>';
 
@@ -14982,25 +14982,25 @@ function gmCalRenderComposer() {
   }
 
   // 5. Location — pre-filled from the link when there is one.
-  body += '<label class="field-label" style="margin-top:12px;">' + gmT("Local", "Location") + '</label>' +
+  body += '<label class="u-mt-12px field-label">' + gmT("Local", "Location") + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmCalLoc" value="' + escHtml(d.location) +
     '" oninput="gmCalDraft.location=this.value"></div>';
 
   // 6. The generated title, shown live so they see what they are creating.
   //    Editable — an override is their call — but the default is consistent.
   var gen = d.titleTouched ? d.title : (outro ? d.title : gmCalGenTitle(d));
-  body += '<label class="field-label" style="margin-top:12px;">' +
+  body += '<label class="u-mt-12px field-label">' +
     (outro ? gmT("Título", "Title") + " *" : gmT("Título (gerado)", "Title (generated)")) + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmCalTitle" value="' + escHtml(gen) +
     '" placeholder="' + escHtml(outro ? gmT("Descreva o evento", "Describe the event") : "") +
     '" oninput="gmCalDraft.title=this.value;gmCalDraft.titleTouched=true;gmCalDraft.title_overridden=true;"></div>';
   if (!outro) {
-    body += '<p class="muted" style="font-size:11px;margin:4px 2px 0;">' +
+    body += '<p class="u-fs-11px u-m-4px-2px-0 muted">' +
       gmT("Gerado a partir das escolhas acima — edite se quiser.",
           "Generated from the choices above — edit if you like.") + '</p>';
   }
 
-  body += '<label class="field-label" style="margin-top:12px;">' + gmT("Notas", "Notes") + '</label>' +
+  body += '<label class="u-mt-12px field-label">' + gmT("Notas", "Notes") + '</label>' +
     '<div class="gm-editor-input"><textarea id="gmCalDesc" rows="2" ' +
     'oninput="gmCalDraft.description=this.value">' + escHtml(d.description) + '</textarea></div>';
 
@@ -15174,13 +15174,13 @@ function gmCalOpenApex(ev) {
       'style="display:block;width:100%;text-align:center;" ' +
       'onclick="window.reopenScheduling(window.apexBookingToken)">' +
       gmT("Reagendar", "Reschedule") + '</button>';
-    body += '<p class="muted" style="font-size:11px;padding:0 2px;">' +
+    body += '<p class="u-fs-11px u-p-0-2px muted">' +
       gmT("Reunião com a Apex.", "A meeting with Apex.") + '</p>';
   } else {
     // No token available (Alice booked this directly, so there is no
     // scheduling request to reopen). Say who to talk to instead of naming a
     // link that does not exist.
-    body += '<p class="muted" style="font-size:11px;padding:0 2px;">' +
+    body += '<p class="u-fs-11px u-p-0-2px muted">' +
       gmT("Reunião com a Apex. Para remarcar, fale com a Alice.",
           "A meeting with Apex. To reschedule, contact Alice.") + '</p>';
   }
@@ -15209,7 +15209,7 @@ function gmCalOpenClub(ev) {
     '<a class="btn-gold gm-add-btn" style="display:block;text-align:center;text-decoration:none;" ' +
       'href="' + escHtml(ev.register_url) + '" target="_blank" rel="noopener">' +
       gmT("Confirmar presença", "Register") + '</a>' +
-    '<p class="muted" style="font-size:11px;padding:0 2px;">' +
+    '<p class="u-fs-11px u-p-0-2px muted">' +
       gmT("Evento do Apex Club — organizado pela Apex.",
           "An Apex Club event — hosted by Apex.") + '</p>';
   gmSheetOpen(escHtml(ev.title || "Apex Club"), body, "gm-club-invite");
@@ -19807,15 +19807,15 @@ function gmBkCardHtml() {
   var s = gmBkDraft;
   var h = '<div class="content-card" id="gmBkCard">' +
     '<div class="card-title">' + gmT("Agendamento online", "Online booking") + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;">' + gmT(
+    '<p class="u-mb-12px muted">' + gmT(
       "Seus clientes escolhem o dia e o horário em uma página da sua empresa. Fica desligado até você ligar.",
       "Your customers pick a day and time on a page of your company. It stays off until you switch it on.") + '</p>' +
-    '<div class="gm-chip-set" style="margin-bottom:12px;">' +
+    '<div class="u-mb-12px gm-chip-set">' +
       gmBkChip(s.enabled, "gmBkSet('enabled', true)", gmT("Ligado", "On")) +
       gmBkChip(!s.enabled, "gmBkSet('enabled', false)", gmT("Desligado", "Off")) +
     '</div>';
 
-  h += '<label class="field-label">' + gmT("Dias de trabalho", "Working days") + '</label><div class="gm-chip-set" style="margin-bottom:10px;">' +
+  h += '<label class="field-label">' + gmT("Dias de trabalho", "Working days") + '</label><div class="u-mb-10px gm-chip-set">' +
     GM_BK_DAYS.map(function(d) {
       return gmBkChip(s.work_days.indexOf(parseInt(d[0], 10)) !== -1, "gmBkToggleDay(" + d[0] + ")", gmT(d[1], d[2]));
     }).join("") + '</div>';
@@ -19836,41 +19836,41 @@ function gmBkCardHtml() {
   var types = (gmBkSettings && gmBkSettings.event_types) || [];
   if (types.length) {
     h += '<label class="field-label">' + gmT("Tipo do evento no calendário", "Calendar entry type") + '</label>' +
-      '<select onchange="gmBkSet(\'event_type\', this.value || null, true)" style="margin-bottom:8px;"><option value="">' + gmT("Automático", "Automatic") + '</option>' +
+      '<select onchange="gmBkSet(\'event_type\', this.value || null, true)" class="u-mb-8px"><option value="">' + gmT("Automático", "Automatic") + '</option>' +
       types.map(function(t) { return '<option value="' + escHtml(t.key) + '"' + (s.event_type === t.key ? " selected" : "") + '>' + escHtml(isEn() ? (t.en || t.key) : (t.pt || t.key)) + '</option>'; }).join("") + '</select>';
   }
 
   // Questions
-  h += '<div class="card-title" style="margin-top:14px;">' + gmT("Perguntas", "Questions") + '</div>' +
+  h += '<div class="u-mt-14px card-title">' + gmT("Perguntas", "Questions") + '</div>' +
     '<label class="field-label">' + gmT("Modelo de perguntas", "Question preset") + '</label><div class="gm-chip-set">' +
       gmBkChip(s.preset === "cleaning", "gmBkPreset('cleaning')", gmT("Limpeza residencial", "House cleaning")) +
       gmBkChip(s.preset === "general", "gmBkPreset('general')", gmT("Geral", "General")) +
-    '</div><p class="muted" style="font-size:12px;margin:6px 0 10px;">' + gmT("Escolher um modelo troca as perguntas atuais.", "Choosing a preset replaces the current questions.") + '</p>' +
+    '</div><p class="u-fs-12px u-m-6px-0-10px muted">' + gmT("Escolher um modelo troca as perguntas atuais.", "Choosing a preset replaces the current questions.") + '</p>' +
     (gmBkPresetUndo ? '<p id="gmBkPresetUndoLine" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;"><span>' + gmT("Perguntas trocadas.", "Questions replaced.") + '</span>' +
-      '<button type="button" class="btn-outline" style="min-height:44px;" onclick="gmBkPresetUndoDo()">' + gmT("Desfazer", "Undo") + '</button></p>' : "");
+      '<button type="button" class="u-minh-44px btn-outline" onclick="gmBkPresetUndoDo()">' + gmT("Desfazer", "Undo") + '</button></p>' : "");
   if (!s.questions.length) { h += '<p class="muted">' + gmT("Nenhuma pergunta.", "No questions.") + '</p>'; }
   s.questions.forEach(function(q, i) {
     h += '<div class="list-row"><div class="list-main"><label style="display:flex;gap:10px;align-items:center;min-height:44px;">' +
       '<input type="checkbox"' + (q.enabled !== false ? " checked" : "") + ' onchange="gmBkToggleQ(' + i + ', this.checked)" style="width:22px;height:22px;"> ' +
       '<span>' + escHtml(gmBkQuestionLabel(q)) + '</span></label></div>' +
-      '<button type="button" class="btn-outline" style="min-height:44px;" onclick="gmBkRemoveQ(' + i + ')">' + gmT("Remover", "Remove") + '</button></div>';
+      '<button type="button" class="u-minh-44px btn-outline" onclick="gmBkRemoveQ(' + i + ')">' + gmT("Remover", "Remove") + '</button></div>';
   });
-  h += '<label class="field-label" style="margin-top:12px;">' + gmT("Adicionar pergunta", "Add your own question") + '</label>' +
+  h += '<label class="u-mt-12px field-label">' + gmT("Adicionar pergunta", "Add your own question") + '</label>' +
     '<input type="text" id="gmBkNewQ" maxlength="120" placeholder="' + gmT("Pergunta", "Question") + '" style="margin-bottom:8px;">' +
-    '<select id="gmBkNewType" style="margin-bottom:8px;"><option value="text">' + gmT("Resposta curta", "Short answer") + '</option><option value="number">' + gmT("Número", "Number") + '</option><option value="yesno">' + gmT("Sim ou não", "Yes or no") + '</option></select>' +
-    '<button type="button" class="btn-outline" style="width:100%;min-height:48px;" onclick="gmBkAddQ()">' + gmT("Adicionar", "Add") + '</button>';
+    '<select id="gmBkNewType" class="u-mb-8px"><option value="text">' + gmT("Resposta curta", "Short answer") + '</option><option value="number">' + gmT("Número", "Number") + '</option><option value="yesno">' + gmT("Sim ou não", "Yes or no") + '</option></select>' +
+    '<button type="button" class="u-w-100 u-minh-48px btn-outline" onclick="gmBkAddQ()">' + gmT("Adicionar", "Add") + '</button>';
 
   // The general link
   if (s.enabled && gmBkSettings && gmBkSettings.link) {
-    h += '<div class="card-title" style="margin-top:14px;">' + gmT("Link geral", "General link") + '</div>' +
-      '<p class="muted" style="font-size:12px;margin-bottom:6px;">' + gmT("Poste este link no seu site ou nas redes. Quem agendar vira um lead.", "Post this link on your website or social media. Anyone who books becomes a lead.") + '</p>' +
-      '<p style="overflow-wrap:anywhere;margin-bottom:6px;">' + escHtml(gmBkSettings.link) + '</p>' +
-      '<button type="button" class="btn-outline" style="min-height:44px;" onclick="gmDCopyLink(gmBkSettings.link)">' + gmT("Copiar", "Copy") + '</button>';
+    h += '<div class="u-mt-14px card-title">' + gmT("Link geral", "General link") + '</div>' +
+      '<p class="u-fs-12px u-mb-6px muted">' + gmT("Poste este link no seu site ou nas redes. Quem agendar vira um lead.", "Post this link on your website or social media. Anyone who books becomes a lead.") + '</p>' +
+      '<p class="u-overflow-wrap-anywhere u-mb-6px">' + escHtml(gmBkSettings.link) + '</p>' +
+      '<button type="button" class="u-minh-44px btn-outline" onclick="gmDCopyLink(gmBkSettings.link)">' + gmT("Copiar", "Copy") + '</button>';
   } else if (s.enabled) {
-    h += '<p class="muted" style="margin-top:12px;">' + gmT("O link geral aparece depois de salvar.", "The general link appears after you save.") + '</p>';
+    h += '<p class="u-mt-12px muted">' + gmT("O link geral aparece depois de salvar.", "The general link appears after you save.") + '</p>';
   }
   h += '<div class="err-msg" id="gmBkErr"></div>' +
-    '<button type="button" class="btn-gold" style="width:100%;margin-top:12px;min-height:48px;" onclick="gmBkSave()">' + gmT("Salvar", "Save") + '</button></div>';
+    '<button type="button" class="u-w-100 u-mt-12px u-minh-48px btn-gold" onclick="gmBkSave()">' + gmT("Salvar", "Save") + '</button></div>';
   return h;
 }
 
@@ -19983,12 +19983,12 @@ var GM_BK_FIELD_NAMES = { name: ["Nome", "Name"], phone: ["Telefone", "Phone"], 
 function gmBkLeadInner(lead, d) {
   var h = "";
   if (d.enabled) {
-    h += '<button type="button" class="gm-btn-secondary" style="width:100%;margin:6px 0 10px;" onclick="gmBkSendOpen(\'' + escHtml(lead.id) + '\')">' +
+    h += '<button type="button" class="u-w-100 u-m-6px-0-10px gm-btn-secondary" onclick="gmBkSendOpen(\'' + escHtml(lead.id) + '\')">' +
       gmT("Enviar link de agendamento", "Send booking link") + '</button>';
   }
   var r = d.request;
   if (r) {
-    var inner = '<div style="padding:10px 12px;"><div><strong>' + gmBkStatusText(r) + '</strong></div>';
+    var inner = '<div class="u-p-10px-12px"><div><strong>' + gmBkStatusText(r) + '</strong></div>';
     (r.answers || []).forEach(function(a) {
       inner += '<div class="muted">' + escHtml(isEn() ? a.label_en : a.label_pt) + ': ' + escHtml(isEn() ? a.value_en : a.value_pt) + '</div>';
     });
@@ -20037,8 +20037,8 @@ function gmBkRenderSendSheet() {
       '<a class="gm-contact-btn gm-wa" href="https://wa.me/' + digits + '?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener" onclick="gmBkSendMark()">' + gmIcon("wa") + 'WhatsApp</a>' +
     '</div>' +
     (!phone ? '<p class="gm-warn">' + gmT("Sem telefone no lead; edite o lead para adicionar, ou copie o link.", "No phone on the lead; edit the lead to add one, or copy the link.") + '</p>' : gmDocSendPhoneNote(phone)) +
-    '<div class="gm-field-label" style="margin-top:12px;">' + gmT("Mensagem", "Message") + '</div>' +
-    '<p class="gm-derived-note" style="white-space:pre-wrap;overflow-wrap:anywhere;">' + escHtml(text) + '</p>' +
+    '<div class="u-mt-12px gm-field-label">' + gmT("Mensagem", "Message") + '</div>' +
+    '<p class="u-ws-pre-wrap u-overflow-wrap-anywhere gm-derived-note">' + escHtml(text) + '</p>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmDCopyLink(gmBkSendData.url); gmBkSendMark();">' + gmT("Copiar link", "Copy link") + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmRenderLeadSheet()">' + gmT("Voltar", "Back") + '</button>' +
     '</div>';

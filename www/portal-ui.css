@@ -208,3 +208,13 @@ html.portal-ui .goal-pending-badge { text-transform: none; letter-spacing: 0; fo
 html.portal-ui .month-nav button { width: 44px; height: 44px; border: 0; background: var(--fill); }
 html.portal-ui .gm-month-card { background: #fff; border: 0; border-radius: var(--rc); }
 html.portal-ui .content-card .gm-month-card { background: var(--surface); border-radius: 18px; }
+
+/* ══ Agenda ══ (weather tiles stay as they are) */
+html.portal-ui :is(.gm-cal-nav, .cgrid-nav) { border: 0; border-radius: 50%; background: #fff; width: 44px; height: 44px; }
+html.portal-ui :has(> .gm-cal-view-btn) { display: flex; gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui .gm-cal-view-btn { flex: 1; border: 0; border-radius: 20px; min-height: 40px; background: transparent; color: var(--label); font-weight: 600; }
+html.portal-ui .gm-cal-view-btn:is(.active, .gm-cal-view-on, [aria-pressed="true"]) { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); color: var(--label); }
+html.portal-ui :is(.cgrid-wrap, .cgrid-week-wrap, .cgrid-day-wrap) { background: #fff; border: 0; border-radius: var(--rc); overflow: hidden; }
+html.portal-ui .cgrid-mini-wrap { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .cgrid-mini-cell.is-selected .cgrid-mini-num { background: var(--ink); color: #fff; }
+html.portal-ui .cgrid-agenda-list .cgrid-chip { border-radius: 14px; }

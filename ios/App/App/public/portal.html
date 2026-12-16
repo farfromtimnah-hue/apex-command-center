@@ -805,9 +805,14 @@
        will not fit 375px on one line. Wrapping puts the two buttons on a second
        row instead of overflowing the card. */
     .hero-idblock { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    /* Help and the gear travel together, so they never split across rows. */
+    .hero-actions { display: flex; align-items: center; gap: 16px; flex-shrink: 0; margin-left: auto; }
     @media (max-width: 600px) {
       .hero-shell { flex-wrap: wrap; }
-      .hero-shell .hero-idblock { flex: 1 1 180px; }
+      /* The name is as wide as its text: a short one shares the row with the
+         buttons, a long one sends them down and takes the width beside the logo. */
+      .hero-shell-main, .hero-shell-main .hero-actions { gap: 10px; }
+      .hero-shell .hero-idblock { flex: 1 1 auto; max-width: calc(100% - 68px); }
       .hero-support { padding: 0; width: 40px; justify-content: center; border-radius: 50%; gap: 0; }
       .hero-support .show-pt, .hero-support .show-en { display: none; }
     }
@@ -1415,7 +1420,7 @@
         <div class="hero-bg" data-hero-bg></div>
         <div class="hero-scrim"></div>
         <div class="hero-content">
-          <div class="hero-shell">
+          <div class="hero-shell hero-shell-main">
             <div class="hero-logo" id="portalLogo" onclick="triggerLogoUpload()" title="Alterar logo">
               <span id="portalLogoFallback">&#127956;</span>
               <div class="logo-edit-hint">
@@ -1437,21 +1442,23 @@
                  that already means two things would make that corner a guessing
                  game. The hero renders on every tab, so this is reachable
                  everywhere without being buried in "Mais". See supportOpen(). -->
-            <button type="button" class="hero-support" id="heroSupportBtn"
-                    onclick="supportOpen()" aria-haspopup="dialog">
-              <span class="hero-support-ico" aria-hidden="true"></span>
-              <span class="show-pt">Ajuda</span><span class="show-en">Help</span>
-            </button>
-            <!-- Setup, not a step in the work: Preços and Ajustes live behind
-                 this gear instead of in the process order (nav rebuild
-                 2026-09-28). Filled by renderPortalNav(); hidden for leads. -->
-            <div class="hero-gear-wrap">
-              <button type="button" class="hero-support hero-gear" id="heroGearBtn" hidden
-                      onclick="portalGearToggle()" aria-haspopup="menu">
-                <span class="hero-gear-ico" aria-hidden="true"></span>
-                <span class="show-pt">Ajustes</span><span class="show-en">Settings</span>
+            <div class="hero-actions">
+              <button type="button" class="hero-support" id="heroSupportBtn"
+                      onclick="supportOpen()" aria-haspopup="dialog">
+                <span class="hero-support-ico" aria-hidden="true"></span>
+                <span class="show-pt">Ajuda</span><span class="show-en">Help</span>
               </button>
-              <div class="portal-gear-menu" id="portalGearMenu" hidden role="menu"></div>
+              <!-- Setup, not a step in the work: Preços and Ajustes live behind
+                   this gear instead of in the process order (nav rebuild
+                   2026-09-28). Filled by renderPortalNav(); hidden for leads. -->
+              <div class="hero-gear-wrap">
+                <button type="button" class="hero-support hero-gear" id="heroGearBtn" hidden
+                        onclick="portalGearToggle()" aria-haspopup="menu">
+                  <span class="hero-gear-ico" aria-hidden="true"></span>
+                  <span class="show-pt">Ajustes</span><span class="show-en">Settings</span>
+                </button>
+                <div class="portal-gear-menu" id="portalGearMenu" hidden role="menu"></div>
+              </div>
             </div>
           </div>
         </div>

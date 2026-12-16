@@ -140,15 +140,15 @@ function swCMode() { var c = SW.d && SW.d.contract; return c && c.mode ? c.mode 
 // The honest line and the two small actions. Used on How you work, Team and Review.
 function swContractActions() {
   var sent = !!((SW.d.answers && SW.d.answers.contract_requested) || SW.reqDone);
-  var h = '<div class="sw-row" id="swContractActions"><p class="sw-lead" id="swNoContract" style="margin:0 0 6px">' +
+  var h = '<div class="sw-row" id="swContractActions"><p class="u-m-0-0-6px sw-lead" id="swNoContract">' +
     swT("Um contrato para este tipo de trabalho ainda não está disponível na Apex. Orçamentos, faturas e pagamentos funcionam do mesmo jeito. Você pode começar agora.", "A contract for this kind of work is not available in Apex yet. Estimates, invoices and payments work the same for you. You can start now.") + '</p>';
   h += '<div class="sw-chips"><button type="button" class="sw-btn" data-act="cn-ask"' + swH("nocontract", 1) + (sent ? " disabled" : "") + '>' + swT("Pedir à Apex um contrato para o meu negócio", "Ask Apex for a contract for my business") + '</button></div>';
   if (sent) { h += '<p class="sw-fine" id="swReqSent">' + swT("Pedido enviado. A Apex vai ver o seu pedido.", "Request sent. Apex will see your request.") + '</p>'; }
   else if (SW.reqOpen) {
-    h += '<label class="sw-l" for="swReqNote" style="margin-top:10px"' + swH("nocontract", 2) + '>' + swT("Uma linha sobre o contrato que você quer", "One line about the contract you want") + '</label>' +
+    h += '<label class="u-mt-10px sw-l" for="swReqNote"' + swH("nocontract", 2) + '>' + swT("Uma linha sobre o contrato que você quer", "One line about the contract you want") + '</label>' +
       '<input id="swReqNote" type="text" maxlength="200" data-bind="reqnote" value="' + swEsc(SW.reqNote || "") + '"' + swH("nocontract", 2) + '>' +
-      '<button type="button" class="sw-btn solid" style="margin-top:8px" data-act="cn-send"' + swH("nocontract", 2) + (SW.reqBusy ? " disabled" : "") + '>' + (SW.reqBusy ? swT("Enviando…", "Sending…") : swT("Enviar o pedido", "Send the request")) + '</button>';
-    if (SW.reqErr) { h += '<p class="sw-fine" style="color:var(--sw-err)">' + swEsc(SW.reqErr) + '</p>'; }
+      '<button type="button" class="u-mt-8px sw-btn solid" data-act="cn-send"' + swH("nocontract", 2) + (SW.reqBusy ? " disabled" : "") + '>' + (SW.reqBusy ? swT("Enviando…", "Sending…") : swT("Enviar o pedido", "Send the request")) + '</button>';
+    if (SW.reqErr) { h += '<p class="u-c-sw-err sw-fine">' + swEsc(SW.reqErr) + '</p>'; }
   }
   return h + '</div>';
 }
@@ -213,7 +213,7 @@ function swTop() {
   for (var i = 0; i < 11; i++) { h += '<i class="' + (i === SW.stage - 1 ? "on" : i < SW.stage - 1 ? "done" : "") + '"></i>'; }
   h += '</div>';
   var s = SW_STAGES[SW.stage - 1];
-  return '<div class="sw-top">' + h + '</div><div class="sw-top" style="margin-top:-6px"><div class="sw-stagename" style="flex:1">' + SW.stage + '/11 · ' + swT(s.pt, s.en) + '</div><button type="button" class="sw-close" data-act="close"' + swH("brand", 1) + '>' + swT("Fechar", "Close") + '</button></div>';
+  return '<div class="sw-top">' + h + '</div><div class="u-mt-6px sw-top"><div class="u-flex-1 sw-stagename">' + SW.stage + '/11 · ' + swT(s.pt, s.en) + '</div><button type="button" class="sw-close" data-act="close"' + swH("brand", 1) + '>' + swT("Fechar", "Close") + '</button></div>';
 }
 function swStageHtml() {
   var fns = [swBrand, swBusiness, swWork, swLicense, swHours, swPayments, swHow, swConnections, swTeam, swBio, swReviewStage];
@@ -232,7 +232,7 @@ function swRender() {
   var why = st.ok ? "" : swT("Falta: ", "Still needed: ") + st.need.join(", ") + ".";
   root.innerHTML = '<div class="sw-shell' + (wide ? " wide" : "") + '">' + swTop() + body + '</div>' +
     '<div class="sw-bar"><div class="in"><div class="sw-status" id="swStatus" role="status" aria-live="polite"></div>' +
-    '<div class="sw-why sw-fine" id="swWhy" style="text-align:center;margin:0 0 8px">' + swEsc(why) + '</div>' +
+    '<div class="u-ta-center u-m-0-0-8px sw-why sw-fine" id="swWhy">' + swEsc(why) + '</div>' +
     '<div class="sw-btns">' + (SW.stage > 1 ? '<button type="button" class="sw-back" data-act="back"' + swH("brand", 1) + '>' + swT("Voltar", "Back") + '</button>' : '') +
     '<button type="button" class="sw-go" id="swGo" data-act="next"' + (SW.stage === 11 ? swH("review", 1) : swH("brand", 1)) + (st.ok && !SW.finishing ? "" : " disabled") + '>' + swEsc(go) + '</button></div></div></div>';
   swStatusRender();
@@ -285,7 +285,7 @@ function swBrand() {
   var need = Object.keys(names).filter(function(k) { return !done[k]; }).map(function(k) { return names[k]; });
   function sec(id, h, body) { return '<section class="sw-sec" id="sw-' + id + '"><h2 class="sw-h' + (done[id] ? " ok" : "") + '">' + h + '</h2>' + body + '</section>'; }
   var html = '<h1>' + swT("Sua marca", "Your brand") + '</h1><p class="sw-lead">' + swT("Tudo aqui aparece no topo dos seus orçamentos, contratos e faturas. O orçamento ao lado muda enquanto você escolhe.", "Everything here appears at the top of your estimates, contracts and invoices. The estimate changes as you go.") + '</p>';
-  html += '<section class="sw-sec" id="sw-website" style="border-top:0;margin-top:0;padding-top:0">' + swWebsiteHtml() + '</section>';
+  html += '<section class="u-bt-0 u-mt-0 u-pt-0 sw-sec" id="sw-website">' + swWebsiteHtml() + '</section>';
   // industry tiles
   var tiles = '<p class="sw-lead">' + swT("Escolha o mais próximo. A foto de capa e as perguntas seguem daí.", "Pick the closest one. Your cover photo and questions follow from it.") + '</p><div class="sw-tiles">';
   SW.d.catalog.forEach(function(c) {
@@ -300,7 +300,7 @@ function swBrand() {
   html += sec("logo", swT("Adicione o seu logo", "Add your logo"),
     '<p class="sw-lead">' + swT("Uma foto ou arquivo do seu celular. Escolhemos as cores a partir dele.", "A photo or file from your phone. We pick your colors from it next.") + '</p>' +
     (SW.upErr ? swCallout(swT("Esse arquivo não funcionou", "That file did not work"), SW.upErr, "brand", 7, true) : '') +
-    '<div class="sw-drop">' + ph + '<div><b>' + (s.has_logo ? swT("Seu logo foi adicionado", "Your logo is added") : swT("Nenhum logo ainda", "No logo added yet")) + '</b><p class="sw-fine" style="margin:2px 0 0">PNG, JPG ' + swT("ou", "or") + ' WebP</p>' +
+    '<div class="sw-drop">' + ph + '<div><b>' + (s.has_logo ? swT("Seu logo foi adicionado", "Your logo is added") : swT("Nenhum logo ainda", "No logo added yet")) + '</b><p class="u-m-2px-0-0 sw-fine">PNG, JPG ' + swT("ou", "or") + ' WebP</p>' +
     '<label class="sw-file" for="swLogoFile"' + swH("brand", 7) + '>' + (s.has_logo ? swT("Escolher outro arquivo", "Choose a different file") : swT("Escolher um arquivo", "Choose a file")) + '</label></div></div>' +
     '<input id="swLogoFile" type="file" accept="image/png,image/jpeg,image/webp" hidden data-bind="logofile"' + swH("brand", 7) + '>');
   html += sec("colors", swT("Escolha as suas cores", "Pick your colors"),
@@ -317,7 +317,7 @@ function swBrand() {
 function swSwRow(key, withNone) {
   var h = '<div class="sw-sws">', cur = SW.doc[key] || null;
   SW.swatches.forEach(function(c) { h += '<button type="button" class="sw-sw" data-act="sw" data-k="' + key + '" data-c="' + c + '" style="background:' + c + '" aria-label="' + swT("Cor ", "Color ") + c + '" aria-pressed="' + (cur === c) + '"' + swH("brand", 8) + '></button>'; });
-  if (withNone) { h += '<button type="button" class="sw-sw" data-act="sw" data-k="' + key + '" data-c="" style="background:#2b2f36" aria-label="' + swT("Cinza neutro", "Neutral gray") + '" aria-pressed="' + (!cur) + '"' + swH("brand", 8) + '></button>'; }
+  if (withNone) { h += '<button type="button" class="u-background-2b2f36 sw-sw" data-act="sw" data-k="' + key + '" data-c="" aria-label="' + swT("Cinza neutro", "Neutral gray") + '" aria-pressed="' + (!cur) + '"' + swH("brand", 8) + '></button>'; }
   h += '<label class="sw-own"' + swH("brand", 8) + '><input type="color" data-bind="color" data-k="' + key + '"' + swH("brand", 8) + ' value="' + (cur || "#2b2f36") + '" aria-label="' + swT("Escolha a sua própria cor", "Choose your own color") + '">' + swT("Outra", "Your own") + '</label></div>';
   return h;
 }
@@ -340,12 +340,12 @@ function swWebsiteHtml() {
       h += '<label class="sw-wrow"' + swH("brand", 4) + '><input type="checkbox" data-bind="webuse" data-k="' + k + '"' + (w.use[k] !== 0 ? " checked" : "") + (w.st === "applied" ? " disabled" : "") + swH("brand", 4) + '><span><i>' + SW_WEBLAB[k][isEn() ? 1 : 0] + '</i>' + v + '</span></label>';
     });
     if (f.cat && f.cat.length > 1 && w.st === "found") {
-      h += '<div class="sw-row" style="margin-top:12px"><label class="sw-l"' + swH("brand", 4) + '>' + swT("Qual é o seu trabalho principal?", "Which one is your main work?") + '</label><div class="sw-chips">';
+      h += '<div class="u-mt-12px sw-row"><label class="sw-l"' + swH("brand", 4) + '>' + swT("Qual é o seu trabalho principal?", "Which one is your main work?") + '</label><div class="sw-chips">';
       f.cat.forEach(function(c) { var cc = swCat(c); h += '<button type="button" class="sw-chip" data-act="web-main" data-v="' + swEsc(c) + '" aria-pressed="' + ((w.main || f.cat[0]) === c) + '"' + swH("brand", 4) + '>' + swEsc(cc ? swCatLabel(cc) : c) + '</button>'; });
       h += '</div></div>';
     }
     h += '<p class="sw-fine">' + swT("Não achamos, então você preenche abaixo: ", "Not found, so you fill them in below: ") + (miss.length ? miss.join(", ") : swT("nada", "nothing")) + '. ' + swT("Número da licença e horários nunca estão em um site.", "License number and hours are never on a website.") + '</p>';
-    if (w.st === "found" && keys.length) { h += '<button type="button" class="sw-btn solid" style="margin-top:12px" data-act="web-apply"' + swH("brand", 4) + '>' + swT("Usar os itens marcados", "Use the ticked items") + '</button>'; }
+    if (w.st === "found" && keys.length) { h += '<button type="button" class="u-mt-12px sw-btn solid" data-act="web-apply"' + swH("brand", 4) + '>' + swT("Usar os itens marcados", "Use the ticked items") + '</button>'; }
     h += '</div>';
   }
   return h;
@@ -603,14 +603,14 @@ function swStripeHtml() {
       '<label class="sw-agree"' + swH("payments", 7) + '><input type="checkbox" data-bind="stripeagree"' + (SW.stripeAgree ? " checked" : "") + swH("payments", 7) + '><span>' + gmStripeAgreeHtml() + '</span></label>' +
       '<button type="button" class="sw-btn solid" data-act="stripe-connect"' + swH("payments", 8) + (SW.stripeAgree ? "" : " disabled") + '>' + swT("Conectar o Stripe", "Connect Stripe") + '</button><p class="sw-fine">' + swT("O Stripe abre em seguida. Quando terminar, você volta para a Apex.", "Stripe opens next. When you are done, you come back to Apex.") + '</p>';
   } else if (!st.charges_enabled) {
-    h += '<b>' + swT("Termine a configuração do Stripe", "Finish setting up Stripe") + '</b><p>' + swT("O cadastro no Stripe ainda não terminou. Continue para liberar o pagamento com cartão.", "Stripe setup is not finished yet. Continue to turn on card payments.") + '</p><div class="sw-chips"><button type="button" class="sw-btn solid" data-act="stripe-connect"' + swH("payments", 8) + '>' + swT("Continuar no Stripe", "Continue on Stripe") + '</button><button type="button" class="sw-btn" style="margin-top:0" data-act="stripe-refresh"' + swH("payments", 9) + '>' + swT("Atualizar status", "Refresh status") + '</button></div>';
+    h += '<b>' + swT("Termine a configuração do Stripe", "Finish setting up Stripe") + '</b><p>' + swT("O cadastro no Stripe ainda não terminou. Continue para liberar o pagamento com cartão.", "Stripe setup is not finished yet. Continue to turn on card payments.") + '</p><div class="sw-chips"><button type="button" class="sw-btn solid" data-act="stripe-connect"' + swH("payments", 8) + '>' + swT("Continuar no Stripe", "Continue on Stripe") + '</button><button type="button" class="u-mt-0 sw-btn" data-act="stripe-refresh"' + swH("payments", 9) + '>' + swT("Atualizar status", "Refresh status") + '</button></div>';
   } else {
     h += '<b>' + swT("Stripe conectado", "Stripe connected") + '</b><p>' + swT("As faturas já mostram o botão de pagamento com cartão, e o pagamento é registrado automaticamente.", "Invoices now show the card payment button, and the payment is recorded automatically.") + '</p>';
     if (st.reaccept_needed) {
       h += '<div class="sw-callout err">' + SW_INFO + '<div><b>' + swT("Os Termos foram atualizados", "The Terms were updated") + '</b><span>' + swT("Revise e concorde novamente.", "Please review and agree again.") + '</span></div></div>' +
         '<label class="sw-agree"' + swH("payments", 10) + '><input type="checkbox" data-bind="reaccept"' + (SW.reaccept ? " checked" : "") + swH("payments", 10) + '><span>' + gmStripeAgreeHtml() + '</span></label><button type="button" class="sw-btn solid" data-act="stripe-reaccept"' + swH("payments", 10) + (SW.reaccept ? "" : " disabled") + '>' + swT("Concordo", "I agree") + '</button>';
     }
-    h += '<p class="sw-fine">' + swT("Quer receber cartão presencialmente no iPhone? O Tap to Pay é explicado no Aprenda, em Pagamentos.", "Want to take cards in person on your iPhone? Tap to Pay is explained in Aprenda, under Payments.") + ' <button type="button" class="sw-link" style="min-height:44px" data-act="tap-help"' + swH("payments", 11) + '>' + swT("Abrir o Aprenda", "Open Aprenda") + '</button></p>';
+    h += '<p class="sw-fine">' + swT("Quer receber cartão presencialmente no iPhone? O Tap to Pay é explicado no Aprenda, em Pagamentos.", "Want to take cards in person on your iPhone? Tap to Pay is explained in Aprenda, under Payments.") + ' <button type="button" class="u-minh-44px sw-link" data-act="tap-help"' + swH("payments", 11) + '>' + swT("Abrir o Aprenda", "Open Aprenda") + '</button></p>';
   }
   return h + '</div>';
 }
@@ -739,10 +739,10 @@ function swHow() {
   // Insurance: the questions come from the Worker, for this business's state.
   var sb = (SW.cs && SW.cs.state_biz) || {}, keys = Object.keys(sb);
   if (keys.length) {
-    h += '<div class="sw-row" style="margin-top:14px"><div class="sw-l">' + swT("Seguro", "Insurance") + '</div><p class="sw-fine" style="margin:-4px 0 10px">' + swT("Toque no que se aplica ao seu negócio.", "Tap what applies to your business.") + '</p>';
+    h += '<div class="u-mt-14px sw-row"><div class="sw-l">' + swT("Seguro", "Insurance") + '</div><p class="u-m-4px-0-10px sw-fine">' + swT("Toque no que se aplica ao seu negócio.", "Tap what applies to your business.") + '</p>';
     keys.forEach(function(k) {
       var q = sb[k], cur = v[q.key] || "";
-      h += '<div class="sw-l" style="font-weight:500">' + swEsc(isEn() ? q.en : q.pt) + '</div><div class="sw-chips" style="margin-bottom:12px">';
+      h += '<div class="u-fw-500 sw-l">' + swEsc(isEn() ? q.en : q.pt) + '</div><div class="u-mb-12px sw-chips">';
       (q.options || []).forEach(function(o) { h += '<button type="button" class="sw-chip" data-act="ins" data-k="' + swEsc(q.key) + '" data-v="' + swEsc(o.v) + '" aria-pressed="' + (cur === o.v) + '"' + swH("how", 3) + '>' + swEsc(isEn() ? o.en : o.pt) + '</button>'; });
       h += '</div>';
     });
@@ -765,15 +765,15 @@ function swOwnContractHtml() {
   var last = tpl[0];
   h += '<p class="sw-fine" id="swOwnAi">' + swT("Um sistema de inteligência artificial (Claude, da Anthropic) lê este arquivo para organizar as cláusulas. Você revisa o resultado e confirma que ele corresponde ao seu contrato original.", "An artificial intelligence system (Claude, by Anthropic) reads this file to organize the clauses. You review the result and confirm it matches your original contract.") + '</p>';
   h += '<div class="sw-l">' + swT("Um advogado já revisou este contrato?", "Has a lawyer reviewed this contract?") + '</div><div class="sw-chips"><button type="button" class="sw-chip" data-act="lawyer" data-v="yes" aria-pressed="' + (SW.lawyer === "yes") + '"' + swH("how", 5) + '>' + swT("Sim", "Yes") + '</button><button type="button" class="sw-chip" data-act="lawyer" data-v="no" aria-pressed="' + (SW.lawyer === "no") + '"' + swH("how", 5) + '>' + swT("Não", "No") + '</button></div>';
-  h += '<input id="swOwnFile" type="file" accept="application/pdf" hidden data-bind="ownfile"' + swH("how", 5) + '><label class="sw-file" for="swOwnFile"' + swH("how", 5) + (SW.lawyer && !SW.ownBusy ? "" : ' style="opacity:.4"') + '>' + (SW.ownBusy ? swT("Lendo o contrato…", "Reading the contract…") : swT("Enviar o PDF do meu contrato", "Upload my contract PDF")) + '</label>';
+  h += '<input id="swOwnFile" type="file" accept="application/pdf" hidden data-bind="ownfile"' + swH("how", 5) + '><label class="u-op-4 sw-file" for="swOwnFile"' + swH("how", 5) + (SW.lawyer && !SW.ownBusy ? "" : '') + '>' + (SW.ownBusy ? swT("Lendo o contrato…", "Reading the contract…") : swT("Enviar o PDF do meu contrato", "Upload my contract PDF")) + '</label>';
   if (!SW.lawyer) { h += '<p class="sw-fine">' + swT("Responda a pergunta acima primeiro.", "Answer the question above first.") + '</p>'; }
   if (SW.ownErr) { h += swCallout(swT("Não funcionou", "That did not work"), SW.ownErr, "how", 5, true); }
   if (last) {
     var m = last.mapping || {}, found = (m.areas || []).filter(function(x) { return x.excerpt; });
-    h += '<div class="sw-card block" style="margin-top:12px"><b>' + swEsc(last.original_name || "") + '</b><p>' + (last.status === "reviewed" ? swT("Confirmado por você. Este contrato é usado nas cláusulas abaixo.", "Confirmed by you. This contract is used for the clauses below.") : swT("Aguardando a sua confirmação. Até confirmar, vale o modelo da Apex.", "Waiting for your confirmation. Until you confirm, the Apex template is used.")) + '</p>' +
+    h += '<div class="u-mt-12px sw-card block"><b>' + swEsc(last.original_name || "") + '</b><p>' + (last.status === "reviewed" ? swT("Confirmado por você. Este contrato é usado nas cláusulas abaixo.", "Confirmed by you. This contract is used for the clauses below.") : swT("Aguardando a sua confirmação. Até confirmar, vale o modelo da Apex.", "Waiting for your confirmation. Until you confirm, the Apex template is used.")) + '</p>' +
       '<p>' + found.length + swT(" áreas do contrato foram encontradas. As outras ficam com a escolha padrão da Apex.", " contract areas were found. The others keep Apex's standard choice.") + '</p>';
     found.forEach(function(x) { h += '<div class="sw-lt"><b>' + swEsc(x.name) + '</b><p>' + swEsc(String(x.excerpt).slice(0, 260)) + '</p></div>'; });
-    if (last.status === "pending_review") { h += '<button type="button" class="sw-btn solid" style="margin-top:12px" data-act="own-confirm"' + swH("how", 6) + '>' + swT("Confirmar que corresponde ao meu contrato", "Confirm it matches my contract") + '</button>'; }
+    if (last.status === "pending_review") { h += '<button type="button" class="u-mt-12px sw-btn solid" data-act="own-confirm"' + swH("how", 6) + '>' + swT("Confirmar que corresponde ao meu contrato", "Confirm it matches my contract") + '</button>'; }
     h += '</div>';
   }
   return h + '</div>';
@@ -811,16 +811,16 @@ function swConnections() {
   var lang = (SW.d.answers.ref_lang) || (isEn() ? "en" : "pt");
   var h = '<h1>' + swT("Conexões", "Connections") + '</h1><p class="sw-lead">' + swT("Opcional. Conecte agora ou depois em Configurações.", "Optional. Connect now or later in Settings.") + '</p>';
   var tt = SW.tt;
-  h += '<div class="sw-card">' + swLogoTile("thumbtack", "T") + '<div style="flex:1"><b>Thumbtack</b><p>' + swT("Todos os seus leads do Thumbtack em um só lugar. Você pode pedir uma avaliação a cada cliente pelo lead.", "All your Thumbtack leads in one place. You can ask each customer for a review from the lead.") + '</p></div>' +
+  h += '<div class="sw-card">' + swLogoTile("thumbtack", "T") + '<div class="u-flex-1"><b>Thumbtack</b><p>' + swT("Todos os seus leads do Thumbtack em um só lugar. Você pode pedir uma avaliação a cada cliente pelo lead.", "All your Thumbtack leads in one place. You can ask each customer for a review from the lead.") + '</p></div>' +
     (!tt ? '<span class="sw-soon">…</span>' : (tt.connected ? '<span class="sw-soon">' + swT("Conectado", "Connected") + '</span>' : (tt.available === false ? '<span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span>' : '<button type="button" class="sw-chip" data-act="tt-connect"' + swH("connections", 1) + (SW.ttBusy ? " disabled" : "") + '>' + swT("Conectar", "Connect") + '</button>'))) + '</div>';
-  h += '<div class="sw-card soon">' + swLogoTile("meta", "M") + '<div style="flex:1"><b>' + swT("Facebook e Instagram", "Facebook and Instagram") + '</b><p>' + swT("Traga os leads dos seus anúncios do Facebook e Instagram para a Apex.", "Pull the leads from your Facebook and Instagram ads into Apex.") + '</p></div><span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span></div>';
+  h += '<div class="sw-card soon">' + swLogoTile("meta", "M") + '<div class="u-flex-1"><b>' + swT("Facebook e Instagram", "Facebook and Instagram") + '</b><p>' + swT("Traga os leads dos seus anúncios do Facebook e Instagram para a Apex.", "Pull the leads from your Facebook and Instagram ads into Apex.") + '</p></div><span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span></div>';
   // Supplier links for roofers. The ABC card is a Connect button like Thumbtack's and stays "Coming soon" whenever the Worker says it is not available. SRS and QXO stay "Coming soon" until each supplier approves Apex and the connection works end to end.
   var abc = SW.abc;
-  h += '<div class="sw-card' + (abc && abc.available !== false ? '' : ' soon') + '">' + swLogoTile("abc", "A") + '<div style="flex:1"><b>ABC Supply</b><p>' + swT("Veja os seus preços e faça pedidos de material direto da Apex. Você conecta a sua própria conta da ABC.", "See your own prices and send material orders from Apex. You connect your own ABC account.") + '</p></div>' +
+  h += '<div class="sw-card' + (abc && abc.available !== false ? '' : ' soon') + '">' + swLogoTile("abc", "A") + '<div class="u-flex-1"><b>ABC Supply</b><p>' + swT("Veja os seus preços e faça pedidos de material direto da Apex. Você conecta a sua própria conta da ABC.", "See your own prices and send material orders from Apex. You connect your own ABC account.") + '</p></div>' +
     (!abc ? '<span class="sw-soon">…</span>' : (abc.connected ? '<span class="sw-soon">' + swT("Conectado", "Connected") + '</span>' : (abc.available === false ? '<span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span>' : '<button type="button" class="sw-chip" data-act="abc-connect"' + swH("connections", 1) + (SW.abcBusy ? " disabled" : "") + '>' + swT("Conectar", "Connect") + '</button>'))) + '</div>';
-  h += '<div class="sw-card soon">' + swLogoTile("srs", "S") + '<div style="flex:1"><b>SRS Distribution</b><p>' + swT("Veja os seus preços e faça pedidos de material direto da Apex. Você conecta a sua própria conta do Roof Hub.", "See your own prices and send material orders from Apex. You connect your own Roof Hub account.") + '</p></div><span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span></div>';
-  h += '<div class="sw-card soon">' + swLogoTile("qxo", "Q") + '<div style="flex:1"><b>QXO</b><p>' + swT("Veja os seus preços e faça pedidos de material direto da Apex. Você conecta a sua própria conta da QXO.", "See your own prices and send material orders from Apex. You connect your own QXO account.") + '</p></div><span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span></div>';
-  h += '<div class="sw-card">' + swLogoTile("booking", "A") + '<div style="flex:1"><b>' + swT("Agendamento online", "Online booking") + '</b><p>' + swT("Os clientes agendam uma visita pelo seu link, dentro dos horários que você definiu. Cada agendamento vira um lead.", "Customers book a visit from your link, inside the hours you set. Each booking becomes a lead.") + '</p></div><button type="button" class="sw-chip" data-act="booking" aria-pressed="' + on + '"' + swH("connections", 2) + '>' + (on ? swT("Ligado", "On") : swT("Desligado", "Off")) + '</button></div>';
+  h += '<div class="sw-card soon">' + swLogoTile("srs", "S") + '<div class="u-flex-1"><b>SRS Distribution</b><p>' + swT("Veja os seus preços e faça pedidos de material direto da Apex. Você conecta a sua própria conta do Roof Hub.", "See your own prices and send material orders from Apex. You connect your own Roof Hub account.") + '</p></div><span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span></div>';
+  h += '<div class="sw-card soon">' + swLogoTile("qxo", "Q") + '<div class="u-flex-1"><b>QXO</b><p>' + swT("Veja os seus preços e faça pedidos de material direto da Apex. Você conecta a sua própria conta da QXO.", "See your own prices and send material orders from Apex. You connect your own QXO account.") + '</p></div><span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span></div>';
+  h += '<div class="sw-card">' + swLogoTile("booking", "A") + '<div class="u-flex-1"><b>' + swT("Agendamento online", "Online booking") + '</b><p>' + swT("Os clientes agendam uma visita pelo seu link, dentro dos horários que você definiu. Cada agendamento vira um lead.", "Customers book a visit from your link, inside the hours you set. Each booking becomes a lead.") + '</p></div><button type="button" class="sw-chip" data-act="booking" aria-pressed="' + on + '"' + swH("connections", 2) + '>' + (on ? swT("Ligado", "On") : swT("Desligado", "Off")) + '</button></div>';
   h += '<div class="sw-row"><div class="sw-l">' + swT("Idioma da sua página de indicação", "Language of your referral page") + '</div><div class="sw-chips"><button type="button" class="sw-chip" data-act="reflang" data-v="en" aria-pressed="' + (lang === "en") + '"' + swH("connections", 3) + '>English</button><button type="button" class="sw-chip" data-act="reflang" data-v="pt" aria-pressed="' + (lang === "pt") + '"' + swH("connections", 3) + '>Português</button></div></div>';
   return { html: h, need: [], ok: true };
 }
@@ -863,16 +863,16 @@ function swTeam() {
 function swSignersHtml() {
   var cs = swCs(), list = cs.signers || [], d = SW.signerDraft || { name: "", phone: "" };
   var people = (typeof peopleState !== "undefined" && peopleState.list) ? peopleState.list.filter(function(p) { return p.role !== "client"; }) : [];
-  var h = '<div class="sw-row"><div class="sw-l"' + swH("team", 2) + '>' + swT("Quem pode assinar contratos", "Who can sign contracts") + '</div><p class="sw-fine" style="margin:-4px 0 10px">' + swT("Você pode assinar sozinho, ou deixar a sua equipe assinar para você não precisar. Cada pessoa que assina precisa de um telefone.", "You can sign yourself, or allow your people to sign so you do not have to. Each person who signs needs a phone number.") + '</p><div class="sw-chips">';
+  var h = '<div class="sw-row"><div class="sw-l"' + swH("team", 2) + '>' + swT("Quem pode assinar contratos", "Who can sign contracts") + '</div><p class="u-m-4px-0-10px sw-fine">' + swT("Você pode assinar sozinho, ou deixar a sua equipe assinar para você não precisar. Cada pessoa que assina precisa de um telefone.", "You can sign yourself, or allow your people to sign so you do not have to. Each person who signs needs a phone number.") + '</p><div class="sw-chips">';
   h += '<button type="button" class="sw-chip" aria-pressed="true" disabled' + swH("team", 2) + '>' + swT("Eu", "Me") + '</button>';
   list.forEach(function(x, i) { h += '<button type="button" class="sw-chip" data-act="signer-rm" data-i="' + i + '" aria-pressed="true"' + swH("team", 2) + '>' + swEsc(x.name) + ' ×</button>'; });
   people.forEach(function(p) {
     if (list.some(function(x) { return x.name === p.name; })) { return; }
     h += '<button type="button" class="sw-chip" data-act="signer-pick" data-n="' + swEsc(p.name) + '" aria-pressed="false"' + swH("team", 2) + '>' + swEsc(p.name) + '</button>';
   });
-  h += '</div><div class="sw-licrow" style="margin-top:12px"><input type="text" data-bind="sname" value="' + swEsc(d.name) + '" placeholder="' + swT("Nome", "Name") + '" aria-label="' + swT("Nome de quem assina", "Name of the signer") + '"' + swH("team", 2) + '>' +
+  h += '</div><div class="u-mt-12px sw-licrow"><input type="text" data-bind="sname" value="' + swEsc(d.name) + '" placeholder="' + swT("Nome", "Name") + '" aria-label="' + swT("Nome de quem assina", "Name of the signer") + '"' + swH("team", 2) + '>' +
     '<input type="tel" data-bind="sphone" value="' + swEsc(d.phone) + '" placeholder="' + swT("Telefone", "Phone") + '" aria-label="' + swT("Telefone de quem assina", "Signer phone") + '"' + swH("team", 2) + '></div>' +
-    '<button type="button" class="sw-btn" data-act="signer-add"' + swH("team", 2) + '>' + swT("Adicionar quem assina", "Add a signer") + '</button>' + (SW.signerErr ? '<p class="sw-fine" style="color:var(--sw-err)">' + swEsc(SW.signerErr) + '</p>' : '') + '</div>';
+    '<button type="button" class="sw-btn" data-act="signer-add"' + swH("team", 2) + '>' + swT("Adicionar quem assina", "Add a signer") + '</button>' + (SW.signerErr ? '<p class="u-c-sw-err sw-fine">' + swEsc(SW.signerErr) + '</p>' : '') + '</div>';
   return h;
 }
 
@@ -926,11 +926,11 @@ function swReviewStage() {
   h += '</div>';
   var noContract = !!swCMode() || (SW.d.contract && SW.d.contract.available === false);
   if (noContract) {
-    h += '<div style="margin-top:26px">' + swContractActions() + '</div>';
+    h += '<div class="u-mt-26px">' + swContractActions() + '</div>';
   } else if (SW.contractFresh) {
-    h += '<div style="margin-top:26px"><p class="sw-lead" style="margin:0 0 6px">' + swT("Recomendamos que um advogado confira o seu contrato antes de você usá-lo. A Apex não dá aconselhamento jurídico. Você pode começar agora.", "We recommend that a lawyer checks your contract before you use it. Apex does not give legal advice. You can start now.") + '</p>' +
+    h += '<div class="u-mt-26px"><p class="u-m-0-0-6px sw-lead">' + swT("Recomendamos que um advogado confira o seu contrato antes de você usá-lo. A Apex não dá aconselhamento jurídico. Você pode começar agora.", "We recommend that a lawyer checks your contract before you use it. Apex does not give legal advice. You can start now.") + '</p>' +
       '<div class="sw-chips"><button type="button" class="sw-link" data-act="clauses"' + swH("review", 2) + '>' + swT("Revisar cláusula por cláusula", "Review clause by clause") + '</button><button type="button" class="sw-link" data-act="lawyer-pdf"' + swH("review", 3) + (SW.pdfBusy ? " disabled" : "") + '>' + (SW.pdfBusy ? swT("Preparando o PDF…", "Preparing the PDF…") : swT("Exportar um PDF para o meu advogado", "Export a PDF for my lawyer")) + '</button></div>' +
-      (SW.pdfErr ? '<p class="sw-fine" style="color:var(--sw-err)">' + swEsc(SW.pdfErr) + '</p>' : '') + '</div>';
+      (SW.pdfErr ? '<p class="u-c-sw-err sw-fine">' + swEsc(SW.pdfErr) + '</p>' : '') + '</div>';
   }
   if (SW.finishErr) { h += swCallout(swT("Não deu para começar", "Could not start"), SW.finishErr, "review", 4, true); }
   return { html: h, need: [], ok: true };

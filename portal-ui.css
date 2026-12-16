@@ -184,3 +184,13 @@ html.portal-ui .gm-field-chev, html.portal-ui .gm-sheet-hero-chev { color: rgba(
 html.portal-ui .gm-sheet-hero { background: #fff; border: 0; border-radius: var(--rc); overflow: hidden; }
 html.portal-ui .gm-sheet-hero-label { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2); }
 html.portal-ui .gm-ask .gm-btn-primary.gm-ask-danger { background: #fff; color: var(--red); border: 1px solid rgba(180,45,40,.45); }
+
+/* ══ Projects, contracts, estimates, invoices, pricing, material orders ══ */
+html.portal-ui :is(.gm-callout, .gm-calc, .gm-pb, .gm-br-card, .gm-mat-loc, .gm-rep-pick) { border-radius: 18px; }
+html.portal-ui :is(.gm-br-card, .gm-calc, .gm-mat-loc) { background: #fff; border-color: var(--border); border-width: .5px; }
+html.portal-ui .gm-br-photo { border-radius: 12px; }
+html.portal-ui .gm-ask:not(.gm-sheet-overlay) { border: 0; border-radius: 18px; background: #fff; }
+html.portal-ui .gm-pricing-total-label, html.portal-ui .gm-est-preview-cat { font-size: 13px; letter-spacing: 0; text-transform: none; }
+html.portal-ui .gm-sheet-row-icon, html.portal-ui .gm-partner-row-icon { border: 0; border-radius: 12px; background: var(--fill); }
+html.portal-ui :is(.gm-note-input) { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+html.portal-ui .gm-note-act { border: 0; border-radius: 999px; background: var(--fill); }

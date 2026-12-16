@@ -1,0 +1,19 @@
+/* Client screens outside the portal shell: sign-in, invite, sign-up, billing
+   and account screens, help. Shapes only, so each screen keeps its own colours
+   (several are dark). Loaded by index.html, invite-login.html and portal.html;
+   every rule is under html.portal-outside, so staff pages with the help widget
+   do not change. */
+
+/* Sign-in (also the staff sign-in) and invite */
+html.portal-outside :is(.btn-primary, .btn-client-login, .btn-google, .btn-passkey, .btn-gold, .btn-outline, .btn) { border-radius: 999px; min-height: 44px; }
+html.portal-outside :is(input[type="text"], input[type="password"], input[type="email"], input[type="tel"], input[type="number"], select) { border-radius: 14px; min-height: 46px; font-size: 16px; }
+
+/* Sign-up, billing and account screens */
+html.portal-outside :is(.apx-box, .apx-locked-box) { border-radius: 28px; }
+html.portal-outside .apx-btn { border-radius: 999px; min-height: 44px; font-weight: 700; }
+
+/* Help */
+html.portal-outside .aphelp-sheet { border-radius: 28px 28px 0 0; }
+html.portal-outside .aphelp-btn { border-radius: 999px; }
+html.portal-outside .aphelp-x { border-radius: 50%; min-width: 44px; min-height: 44px; }
+html.portal-outside .aphelp-menu { border-radius: 22px; }

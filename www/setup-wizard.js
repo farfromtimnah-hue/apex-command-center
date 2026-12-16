@@ -213,7 +213,7 @@ function swTop() {
   for (var i = 0; i < 11; i++) { h += '<i class="' + (i === SW.stage - 1 ? "on" : i < SW.stage - 1 ? "done" : "") + '"></i>'; }
   h += '</div>';
   var s = SW_STAGES[SW.stage - 1];
-  return '<div class="sw-top">' + h + '</div><div class="u-mt-6px sw-top"><div class="u-flex-1 sw-stagename">' + SW.stage + '/11 · ' + swT(s.pt, s.en) + '</div><button type="button" class="sw-close" data-act="close"' + swH("brand", 1) + '>' + swT("Fechar", "Close") + '</button></div>';
+  return '<div class="sw-top">' + h + '</div><div class="u-mt-n6px sw-top"><div class="u-flex-1 sw-stagename">' + SW.stage + '/11 · ' + swT(s.pt, s.en) + '</div><button type="button" class="sw-close" data-act="close"' + swH("brand", 1) + '>' + swT("Fechar", "Close") + '</button></div>';
 }
 function swStageHtml() {
   var fns = [swBrand, swBusiness, swWork, swLicense, swHours, swPayments, swHow, swConnections, swTeam, swBio, swReviewStage];
@@ -739,7 +739,7 @@ function swHow() {
   // Insurance: the questions come from the Worker, for this business's state.
   var sb = (SW.cs && SW.cs.state_biz) || {}, keys = Object.keys(sb);
   if (keys.length) {
-    h += '<div class="u-mt-14px sw-row"><div class="sw-l">' + swT("Seguro", "Insurance") + '</div><p class="u-m-4px-0-10px sw-fine">' + swT("Toque no que se aplica ao seu negócio.", "Tap what applies to your business.") + '</p>';
+    h += '<div class="u-mt-14px sw-row"><div class="sw-l">' + swT("Seguro", "Insurance") + '</div><p class="u-m-n4px-0-10px sw-fine">' + swT("Toque no que se aplica ao seu negócio.", "Tap what applies to your business.") + '</p>';
     keys.forEach(function(k) {
       var q = sb[k], cur = v[q.key] || "";
       h += '<div class="u-fw-500 sw-l">' + swEsc(isEn() ? q.en : q.pt) + '</div><div class="u-mb-12px sw-chips">';
@@ -863,7 +863,7 @@ function swTeam() {
 function swSignersHtml() {
   var cs = swCs(), list = cs.signers || [], d = SW.signerDraft || { name: "", phone: "" };
   var people = (typeof peopleState !== "undefined" && peopleState.list) ? peopleState.list.filter(function(p) { return p.role !== "client"; }) : [];
-  var h = '<div class="sw-row"><div class="sw-l"' + swH("team", 2) + '>' + swT("Quem pode assinar contratos", "Who can sign contracts") + '</div><p class="u-m-4px-0-10px sw-fine">' + swT("Você pode assinar sozinho, ou deixar a sua equipe assinar para você não precisar. Cada pessoa que assina precisa de um telefone.", "You can sign yourself, or allow your people to sign so you do not have to. Each person who signs needs a phone number.") + '</p><div class="sw-chips">';
+  var h = '<div class="sw-row"><div class="sw-l"' + swH("team", 2) + '>' + swT("Quem pode assinar contratos", "Who can sign contracts") + '</div><p class="u-m-n4px-0-10px sw-fine">' + swT("Você pode assinar sozinho, ou deixar a sua equipe assinar para você não precisar. Cada pessoa que assina precisa de um telefone.", "You can sign yourself, or allow your people to sign so you do not have to. Each person who signs needs a phone number.") + '</p><div class="sw-chips">';
   h += '<button type="button" class="sw-chip" aria-pressed="true" disabled' + swH("team", 2) + '>' + swT("Eu", "Me") + '</button>';
   list.forEach(function(x, i) { h += '<button type="button" class="sw-chip" data-act="signer-rm" data-i="' + i + '" aria-pressed="true"' + swH("team", 2) + '>' + swEsc(x.name) + ' ×</button>'; });
   people.forEach(function(p) {

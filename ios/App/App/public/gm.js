@@ -569,7 +569,7 @@ function gmAsk(o) {
       : '<input type="text" id="gmAskInput"' + (inp.readonly ? ' readonly' : '') + ' value="' + escHtml(inp.value || "") + '">') + '</div>';
   }
   // A button that removes something is marked, so the portal can draw it red.
-  var danger = !!o.yes && /^(delete|remove|discard|void|apagar|excluir|remover|descartar|anular)/i.test(o.yes);
+  var danger = !!o.yes && /^(?:(?:yes|sim),\s*)?(delete|remove|discard|void|apagar|excluir|remover|descartar|anular)/i.test(o.yes);
   if (o.yes) { h += '<button type="button" class="gm-btn-primary' + (danger ? ' gm-ask-danger' : '') + '" id="gmAskYes">' + escHtml(o.yes) + '</button>'; }
   h += '<button type="button" class="gm-btn-secondary" id="gmAskKeep">' + escHtml(o.keep) + '</button></div>';
   overlay.innerHTML = h;
@@ -10105,7 +10105,7 @@ function gmConSettingsHtml() {
       '<select id="gmConDef_' + a.id + '" class="gm-input" onchange="gmConDraft.defaults[\'' + a.id + '\'] = this.value; gmConRenderDesc(\'' + a.id + '\');">' +
       '<option value="">' + gmT("— usar a escolha padrão da Apex —", "— use Apex's standard choice —") + '</option>' +
       opts.map(function(o) { return '<option value="' + escHtml(o.id) + '"' + (o.id === cur ? " selected" : "") + '>' + escHtml(o.id + " · " + gmConOptTitle(o)) + (o.private ? " · " + gmT("sua cláusula", "your clause") : "") + '</option>'; }).join("") + '</select>' +
-      '<p class="u-m-4px-0-10px u-fs-13px muted" id="gmConDesc_' + a.id + '">' + escHtml(sel ? gmConOptDesc(sel) : "") + '</p>';
+      '<p class="u-m-n4px-0-10px u-fs-13px muted" id="gmConDesc_' + a.id + '">' + escHtml(sel ? gmConOptDesc(sel) : "") + '</p>';
     if (a.id === "C10") { h += '<div id="gmConTile">' + gmConTileHtml() + '</div>'; }
   });
   h += noContract ? '' : '</div>';
@@ -10116,7 +10116,7 @@ function gmConSettingsHtml() {
     '<input type="text" inputmode="tel" class="u-flex-0-0-11em gm-input gm-cost-amount" placeholder="' + gmT("Telefone", "Phone") + '" value="' + escHtml(gmFmtPhone(d.owner_signer_phone)) + '" oninput="gmConDraft.owner_signer_phone = this.value" onblur="this.value = gmFmtPhone(this.value)"></div>' +
     '<label class="gm-field-label" for="gmConSignerTitle">' + gmT("Cargo de quem assina pela empresa", "Title of the company signer") + '</label>' +
     '<input type="text" id="gmConSignerTitle" class="gm-input" placeholder="' + gmT("ex.: Presidente, Gerente (em inglês, como vai no documento)", "e.g. President, Managing Member") + '" value="' + escHtml(d.values.company_signer_title || "") + '" oninput="gmConDraft.values.company_signer_title = this.value">' +
-    '<p class="u-fs-13px u-mt-4px muted">' + gmT("Usado na declaração de pagamento final. Em branco, sai \"Authorized Representative\".", "Used on the final payment affidavit. Left blank, it prints \"Authorized Representative\".") + '</p>' +
+    '<p class="u-fs-13px u-mt-n4px muted">' + gmT("Usado na declaração de pagamento final. Em branco, sai \"Authorized Representative\".", "Used on the final payment affidavit. Left blank, it prints \"Authorized Representative\".") + '</p>' +
     '<div id="gmConSigners">' + gmConSignersHtml() + '</div>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmConDraft.signers.push({name:\'\',phone:\'\'}); var b = document.getElementById(\'gmConSigners\'); if (b) { b.innerHTML = gmConSignersHtml(); }">' + gmT("+ Pessoa autorizada", "+ Authorized person") + '</button>' +
     '<p class="u-fs-13px muted">' + gmT("Telefone obrigatório: quando o contrato precisa da assinatura dessa pessoa, quem envia abre uma mensagem para esse número.", "Phone required: when the contract needs this person's signature, the sender opens a message to this number.") + '</p></div>';
@@ -10175,7 +10175,7 @@ function gmConBizFactsHtml(d, S) {
       h += '<label class="gm-field-label" for="gmConVal_' + escHtml(x.key) + '">' + escHtml(isEn() ? x.en : x.pt) + '</label><input type="text" id="gmConVal_' + escHtml(x.key) + '" class="gm-input" value="' + escHtml(d.values[x.key] || "") + '" oninput="gmConDraft.values[\'' + escHtml(x.key) + '\'] = this.value">';
     });
   });
-  if (h) { h += '<p class="u-fs-13px u-mt-4px muted">' + gmT("Alguns estados exigem uma declara\u00e7\u00e3o sobre o seguro da empresa. O contrato imprime a que vale para voc\u00ea.", "Some states require a statement about your business's insurance. The contract prints the one that is true for you.") + '</p>'; }
+  if (h) { h += '<p class="u-fs-13px u-mt-n4px muted">' + gmT("Alguns estados exigem uma declara\u00e7\u00e3o sobre o seguro da empresa. O contrato imprime a que vale para voc\u00ea.", "Some states require a statement about your business's insurance. The contract prints the one that is true for you.") + '</p>'; }
   return h;
 }
 // G3b: authorized signers are picked from the salesperson list (linked by
@@ -10343,7 +10343,7 @@ function gmConKindChipsHtml(c) {
   var cur = c.kind === "cleaning" ? "cleaning" : "construction";
   return '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + gmT("Tipo de contrato", "Kind of contract") + '</span>' +
     kinds.map(function(k) { return '<button type="button" class="gm-choice-chip' + (k === cur ? " gm-chip-sel" : "") + '" onclick="gmConSetKind(\'' + k + '\')">' + escHtml(gmConKindLabel(k)) + '</button>'; }).join("") + '</div>' +
-    '<p class="u-m-4px-0-10px u-fs-13px muted">' + gmT("Trocar o tipo recome\u00e7a as cl\u00e1usulas. Depois que a empresa assina, o tipo n\u00e3o muda mais.", "Changing the kind starts the clauses over. Once the company signs, the kind cannot change.") + '</p>';
+    '<p class="u-m-n4px-0-10px u-fs-13px muted">' + gmT("Trocar o tipo recome\u00e7a as cl\u00e1usulas. Depois que a empresa assina, o tipo n\u00e3o muda mais.", "Changing the kind starts the clauses over. Once the company signs, the kind cannot change.") + '</p>';
 }
 function gmConSetKind(k) {
   var c = gmConDetail; if (!c) { return; }
@@ -10387,7 +10387,7 @@ function gmConCleaningQuestionsHtml(c, ro) {
   q += gmConKindChipsHtml(c);
   q += '<label class="gm-field-label" for="gmConTpl">' + gmT("Modelo do contrato de limpeza *", "Cleaning agreement template *") + '</label><select id="gmConTpl" class="gm-input" onchange="gmConSave({ flags: { cleaning_template: this.value } })">' +
     (c.cleaning_templates || []).map(function(t) { return '<option value="' + escHtml(t.key) + '"' + (t.key === tpl ? " selected" : "") + '>' + escHtml(gmConTemplateLabel(t.key)) + '</option>'; }).join("") + '</select>' +
-    '<p class="u-m-4px-0-10px u-fs-13px muted">' + gmT("Trocar o modelo troca as cl\u00e1usulas oferecidas. Depois que a empresa assina, n\u00e3o muda mais.", "Changing the template changes the clauses offered. Once the company signs, it cannot change.") + '</p>';
+    '<p class="u-m-n4px-0-10px u-fs-13px muted">' + gmT("Trocar o modelo troca as cl\u00e1usulas oferecidas. Depois que a empresa assina, n\u00e3o muda mais.", "Changing the template changes the clauses offered. Once the company signs, it cannot change.") + '</p>';
   q += gmConYesNoHtml(Q.consumer, "consumer", consumer);
   q += gmConYesNoHtml(Q.sold, "sold_in_home", f.sold_in_home !== false);
   if (outFl) { q += gmConStateFactsHtml(c, false) + gmConStateValuesHtml(c, false); }
@@ -10403,7 +10403,7 @@ function gmConCleaningQuestionsHtml(c, ro) {
   }
   if (R.LC2 && R.LC2.on) {
     q += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="u-w-22px u-height-22px" ' + (f.oral_notice && f.oral_notice.at ? "checked" : "") + ' onchange="gmConSetFlag(\'oral_notice_done\', this.checked)"> ' + Q.oral + '</label>' +
-      (f.oral_notice && f.oral_notice.at ? '<p class="u-m-4px-0-10px u-fs-13px muted">' + escHtml(f.oral_notice.by || "") + " \u00b7 " + escHtml(formatDateTimeUTC(f.oral_notice.at)) + '</p>' : "");
+      (f.oral_notice && f.oral_notice.at ? '<p class="u-m-n4px-0-10px u-fs-13px muted">' + escHtml(f.oral_notice.by || "") + " \u00b7 " + escHtml(formatDateTimeUTC(f.oral_notice.at)) + '</p>' : "");
   }
   if ((R.LC1 && R.LC1.on) || (R.LC2 && R.LC2.on)) {
     q += '<p class="gm-derived-note">' + gmT("Prazo de cancelamento: meia-noite do 3\u00ba dia \u00fatil depois de o cliente assinar. O aplicativo conta s\u00e1bado e pula domingos e feriados federais; se essa contagem vale para o aviso de servi\u00e7os cont\u00ednuos \u00e9 pergunta em aberto para o advogado. ", "Cancellation deadline: midnight of the 3rd business day after the customer signs. The app counts Saturday and skips Sundays and federal holidays; whether that count applies to the continuing-services notice is an open attorney question. ") +
@@ -10411,7 +10411,7 @@ function gmConCleaningQuestionsHtml(c, ro) {
   }
   q += '<label class="gm-field-label" for="gmConJobState">' + gmT("Estado onde o servi\u00e7o ser\u00e1 feito *", "State where the work is done *") + '</label><select id="gmConJobState" class="gm-input" onchange="gmConSetFlag(\'job_state\', this.value)">' +
     (c.states || []).map(function(x) { return '<option value="' + escHtml(x.code) + '"' + (c.job_state === x.code ? " selected" : "") + '>' + escHtml(x.name) + '</option>'; }).join("") + '</select>' +
-    (c.job_state_confirmed ? "" : '<p class="u-m-4px-0-10px u-fs-13px gm-warn">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
+    (c.job_state_confirmed ? "" : '<p class="u-m-n4px-0-10px u-fs-13px gm-warn">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
   q += '<label class="gm-field-label" for="gmConExpiry">' + gmT("Proposta v\u00e1lida at\u00e9", "Offer valid until") + '</label><input type="date" id="gmConExpiry" class="gm-input" value="' + escHtml(c.offer_expiry_date || "") + '" onchange="gmConSave({ offer_expiry_date: this.value })">';
   // Product guardrails and notes; then what came from the online booking.
   (c.guardrails || []).forEach(function(g) { q += '<p class="u-m-8px-0 u-fs-13px gm-warn">' + escHtml(isEn() ? g.en : g.pt) + '</p>'; });
@@ -10926,7 +10926,7 @@ function gmRenderContractSheet() {
   if (!ro) {
     q += '<label class="gm-field-label" for="gmConJobState">' + gmT("Estado onde o servi\u00e7o ser\u00e1 feito *", "State where the work is done *") + '</label><select id="gmConJobState" class="gm-input" onchange="gmConSetFlag(\'job_state\', this.value)">' +
       (c.states || []).map(function(x) { return '<option value="' + escHtml(x.code) + '"' + (c.job_state === x.code ? " selected" : "") + '>' + escHtml(x.name) + '</option>'; }).join("") + '</select>' +
-      (c.job_state_confirmed ? "" : '<p class="u-m-4px-0-10px u-fs-13px gm-warn">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
+      (c.job_state_confirmed ? "" : '<p class="u-m-n4px-0-10px u-fs-13px gm-warn">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
     q += '<label class="gm-field-label" for="gmConPropType">' + gmT("Tipo do imóvel", "Property type") + '</label><select id="gmConPropType" class="gm-input" onchange="gmConSetFlag(\'property_type\', this.value)"><option value="">' + gmT("— escolher —", "— choose —") + '</option>' +
       GM_CON_PROPERTY_TYPES.map(function(p) { return '<option value="' + p[0] + '"' + (f.property_type === p[0] ? " selected" : "") + '>' + escHtml(gmT(p[1], p[2])) + '</option>'; }).join("") + '</select>';
     if (c.builds_pools) {
@@ -11017,7 +11017,7 @@ function gmRenderContractSheet() {
       '<select id="gmConSel_' + a.id + '" class="gm-input" onchange="gmConSelect(\'' + a.id + '\', this.value)"><option value="">' + gmT("— fora deste contrato —", "— not in this contract —") + '</option>' +
       a.options.map(function(o) { return '<option value="' + escHtml(o.id) + '"' + (o.id === cur2 ? " selected" : "") + (o.locked && o.id !== cur2 ? " disabled" : "") + '>' + escHtml(o.id + " \u00b7 " + gmConOptTitle(o)) + (o.locked ? " \u00b7 " + gmT("indispon\u00edvel", "not available") : "") + (o.private ? " \u00b7 " + gmT("sua cl\u00e1usula", "your clause") : "") + (outFl && c.option_warnings && c.option_warnings[o.id] ? " \u00b7 " + gmT("aten\u00e7\u00e3o neste estado", "caution in this state") : "") + '</option>'; }).join("") +
       (custom ? '<option value="custom"' + (cur2 === "custom" ? " selected" : "") + '>' + gmT("Cláusula personalizada (", "Custom clause (") + escHtml(gmT(cst[0], cst[1])) + ')</option>' : "") + '</select>' +
-      '<p class="u-m-4px-0-6px u-fs-13px muted">' + escHtml(sel ? gmConOptDesc(sel) : (cur2 === "custom" ? gmT("Texto escrito por você; este contrato não terá a linha 'revisado por advogado'.", "Text you wrote; this contract will not carry the 'reviewed by an attorney' line.") : "")) + '</p>' + optNote +
+      '<p class="u-m-n4px-0-6px u-fs-13px muted">' + escHtml(sel ? gmConOptDesc(sel) : (cur2 === "custom" ? gmT("Texto escrito por você; este contrato não terá a linha 'revisado por advogado'.", "Text you wrote; this contract will not carry the 'reviewed by an attorney' line.") : "")) + '</p>' + optNote +
       a.options.filter(function(o) { return o.locked; }).map(function(o) { return '<p class="u-m-0-0-6px u-fs-13px muted">' + escHtml(o.id + ": " + (isEn() ? o.locked.en : o.locked.pt)) + '</p>'; }).join("") +
       (!gmIsSeller() && !custom && !a.no_custom ? '<button data-help="contract-price-values-and-clauses#clauses#4" type="button" class="u-m-0-0-10px gm-btn-secondary" onclick="gmConCustomOpen(\'' + a.id + '\')">' + gmT("Escrever cl\u00e1usula pr\u00f3pria nesta \u00e1rea", "Write a custom clause for this area") + '</button>' : "") +
       (custom ? gmConCustomHtml(custom) : "");
@@ -15846,7 +15846,7 @@ function gmDocSettingsFormHtml() {
     '<p class="gm-sheet-section-title">' + gmT("Pagamento em atraso", "Late payment") + '</p>' +
     gmDocField("gmDocLateFee", "Juros por atraso (% ao ano)", "Late payment interest (% per year)",
       gmDocTextInput("gmDocLateFee", "late_fee_annual_pct", d.late_fee_annual_pct, 'inputmode="decimal"'), "late_fee_annual_pct") +
-    '<p class="u-m-4px-0-10px muted" id="gmDocLateFeeNote">' +
+    '<p class="u-m-n4px-0-10px muted" id="gmDocLateFeeNote">' +
       (Number(d.late_fee_annual_pct) > 18 ? '<span class="gm-warn">' + gmDocLateFeeCapHtml(d) + '</span>'
                                           : gmT("Em branco = sem juros. ", "Blank = no penalty. ") + gmDocLateFeeCapHtml(d)) + '</p>' +
     gmDocField("gmDocGrace", "Dias de carência", "Grace days",
@@ -15893,7 +15893,7 @@ function gmDocColorField(key, labelPt, labelEn, value) {
         'aria-label="' + gmT(labelPt, labelEn) + ' (hex)" oninput="gmDocColorSet(\'' + key + '\', this.value, \'hex\')" onblur="gmDocFieldBlur(\'' + key + '\')">' +
       '<span class="gm-doc-color-swatch" id="gmDocSwatch_' + key + '" style="background:' + escHtml(hex || "#2b2f36") + ';color:' + textOn + ';">Aa</span>' +
     '</div>' +
-    '<p class="u-m-4px-0-10px muted gm-doc-color-note" id="gmDocColorNote_' + key + '">' +
+    '<p class="u-m-n4px-0-10px muted gm-doc-color-note" id="gmDocColorNote_' + key + '">' +
       (value && !hex ? '<span class="gm-warn">' + gmT("Use 6 dígitos hex, ex.: #1F2A44", "Use a 6-digit hex value, e.g. #1F2A44") + '</span>'
                      : gmT("Em branco = cinza escuro e branco (padrão neutro).", "Blank = dark gray and white (neutral default).")) + '</p>';
 }

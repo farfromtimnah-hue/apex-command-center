@@ -5217,17 +5217,17 @@ function gmFinFilterCardHtml() {
     '<div class="card-title">' + gmT("Período", "Period") + '</div>' +
     chipsHtml;
   if (months.length) {
-    html += '<select id="gmFinMonthPick" class="gm-input" style="margin-top:8px;" onchange="gmFinMonthPick(this.value)">' +
+    html += '<select id="gmFinMonthPick" class="u-mt-8px gm-input" onchange="gmFinMonthPick(this.value)">' +
       monthOpts + '</select>';
   }
   html += '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;">' +
-    '<div style="flex:1 1 130px;min-width:130px;"><label class="gm-field-label" for="gmFinFrom">' + gmT("De", "From") + '</label>' +
+    '<div class="u-flex-1-1-130px u-minw-130px"><label class="gm-field-label" for="gmFinFrom">' + gmT("De", "From") + '</label>' +
     '<input type="date" id="gmFinFrom" class="gm-input" value="' + escHtml(gmFinFrom) + '" onchange="gmFinDateInputChange()"></div>' +
-    '<div style="flex:1 1 130px;min-width:130px;"><label class="gm-field-label" for="gmFinTo">' + gmT("Até", "To") + '</label>' +
+    '<div class="u-flex-1-1-130px u-minw-130px"><label class="gm-field-label" for="gmFinTo">' + gmT("Até", "To") + '</label>' +
     '<input type="date" id="gmFinTo" class="gm-input" value="' + escHtml(gmFinTo) + '" onchange="gmFinDateInputChange()"></div>' +
     '</div>';
   if (invalid) {
-    html += '<p class="muted" style="color:var(--danger,#c0392b);font-size:12px;margin:6px 0 0;">' +
+    html += '<p class="u-c-danger-c0392b u-fs-12px u-m-6px-0-0 muted">' +
       gmT("A data inicial deve ser antes da final. Mostrando o período anterior.",
           "The start date must be before the end date. Showing the previous period.") + '</p>';
   }
@@ -5372,7 +5372,7 @@ function gmFinOpeningCardHtml() {
   }
   var html = '<div class="content-card' + (asked ? ' gm-opening-hl' : '') + '" data-tour="finance-opening">' +
     '<div class="card-title">' + gmT("Saldo de abertura", "Starting balance") + '</div>' +
-    '<p class="muted" style="margin:0 0 8px;">' + escHtml(line) + '</p>';
+    '<p class="u-m-0-0-8px muted">' + escHtml(line) + '</p>';
   if (avail && !preview) {
     html += '<button data-help="finances#balance#' + (has ? '6' : '1') + '" type="button" class="' + (asked ? 'btn-gold' : 'btn-outline') + ' gm-add-btn" onclick="gmFinOpeningOpen()">' +
       (asked ? gmT("Informar saldo", "Enter balance") : (has ? gmT("Alterar", "Change") : gmT("Definir", "Set"))) + '</button>';
@@ -5383,7 +5383,7 @@ function gmFinOpeningCardHtml() {
 // The short line under the month cards while nothing has been answered.
 function gmFinUnansweredNoteHtml(cfg) {
   if (gmFinOpeningHiddenForStaff() || cfg.opening_balance_available !== true || gmFinOpeningAnswered(cfg)) { return ""; }
-  return '<p class="muted" style="font-size:12px;margin:8px 0 0;">' +
+  return '<p class="u-fs-12px u-m-8px-0-0 muted">' +
     escHtml(gmT("Este saldo só conta os lançamentos do Apex. Informe o saldo de abertura para corrigir.",
                 "This balance only counts entries in Apex. Enter your starting balance to correct it.")) + '</p>';
 }
@@ -5437,7 +5437,7 @@ function gmFinOpeningOpen() {
     yearOpts += '<option value="' + k + '"' + (k === selY ? " selected" : "") + '>' + k + '</option>';
   }
   var body =
-    '<div class="gm-chip-set" style="margin-bottom:10px;">' +
+    '<div class="u-mb-10px gm-chip-set">' +
     '<button data-help="finances#balance#3" type="button" id="gmFinObTabMonth" class="gm-choice-chip gm-chip-sel" onclick="gmFinOpeningMode(\'month\')">' +
       gmT("Sei o saldo do início de um mês", "I know the balance at the start of a month") + '</button>' +
     '<button data-help="finances#balance#4" type="button" id="gmFinObTabToday" class="gm-choice-chip" onclick="gmFinOpeningMode(\'today\')">' +
@@ -5449,13 +5449,13 @@ function gmFinOpeningOpen() {
     '<select id="gmFinObMonth" class="gm-input">' + monthOpts + '</select>' +
     '<label class="gm-field-label" for="gmFinObYear">' + gmT("Ano", "Year") + '</label>' +
     '<select id="gmFinObYear" class="gm-input">' + yearOpts + '</select>' +
-    '<p class="muted" style="font-size:12px;margin:8px 0;">' +
+    '<p class="u-fs-12px u-m-8px-0 muted">' +
     gmT("Este é o dinheiro que a empresa já tinha no início desse mês, antes do primeiro lançamento no Apex.",
         "This is the money the company already had at the start of that month, before the first entry in Apex.") + '</p></div>' +
     '<div id="gmFinObTodayBox" style="display:none;">' +
     '<label class="gm-field-label" for="gmFinObTodayAmt">' + gmT("Saldo de hoje", "Balance today") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmFinObTodayAmt" class="gm-input" placeholder="0.00" oninput="gmFinOpeningLive()">' +
-    '<p class="muted" id="gmFinObLive" style="font-size:12px;margin:8px 0;"></p></div>' +
+    '<p class="u-fs-12px u-m-8px-0 muted" id="gmFinObLive"></p></div>' +
     '<div class="gm-editor-actions">' +
     '<button type="button" class="btn-outline" onclick="gmSheetClose()">' + gmT("Cancelar", "Cancel") + '</button>' +
     (answered ? '' : '<button data-help="finances#balance#5" type="button" class="btn-outline" id="gmFinObZero" onclick="gmFinOpeningZero()">' + gmT("Comecei do zero", "I started from zero") + '</button>') +

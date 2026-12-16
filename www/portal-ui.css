@@ -194,3 +194,17 @@ html.portal-ui .gm-pricing-total-label, html.portal-ui .gm-est-preview-cat { fon
 html.portal-ui .gm-sheet-row-icon, html.portal-ui .gm-partner-row-icon { border: 0; border-radius: 12px; background: var(--fill); }
 html.portal-ui :is(.gm-note-input) { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
 html.portal-ui .gm-note-act { border: 0; border-radius: 999px; background: var(--fill); }
+
+/* ══ Numbers: analytics, history, pace, entry and goal forms, finance ════ */
+html.portal-ui .kpi-card { background: var(--surface); border: 0; border-radius: 18px; }
+html.portal-ui :is(.kpi-section-title, .wins-title, .attention-title) { font-size: 16px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--label); }
+html.portal-ui .attention-title { color: var(--red); }
+html.portal-ui .kpi-bar, html.portal-ui .chart-a-track, html.portal-ui .progress-track { background: var(--track); }
+html.portal-ui .progress-fill { background: var(--ink); }
+html.portal-ui .field-tile { background: #fff; border: .5px solid var(--border); border-radius: 18px; }
+html.portal-ui .goal-row { border-bottom-width: .5px; }
+html.portal-ui .goal-next-note { border-radius: 18px; }
+html.portal-ui .goal-pending-badge { text-transform: none; letter-spacing: 0; font-size: 12px; border-radius: 14px; }
+html.portal-ui .month-nav button { width: 44px; height: 44px; border: 0; background: var(--fill); }
+html.portal-ui .gm-month-card { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .content-card .gm-month-card { background: var(--surface); border-radius: 18px; }

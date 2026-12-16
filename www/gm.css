@@ -1565,6 +1565,20 @@ textarea.gm-input { min-height: 90px; resize: vertical; }
    it replaced. */
 .gm-wide-gap { width: 100%; margin: 6px 0 10px; }
 /* One class, one rule. The class is doubled only so it outweighs component rules. */
+.u-background-rgba-20-18-16-0-55.u-background-rgba-20-18-16-0-55 { background:rgba(20,18,16,0.55); }
+.u-c-8a6d1d.u-c-8a6d1d { color:#8a6d1d; }
+.u-flex-1-1-130px.u-flex-1-1-130px { flex:1 1 130px; }
+.u-m-40px-auto.u-m-40px-auto { margin:40px auto; }
+.u-max-width-480px.u-max-width-480px { max-width:480px; }
+.u-mb-10px.u-mb-10px { margin-bottom:10px; }
+.u-mb-14px.u-mb-14px { margin-bottom:14px; }
+.u-mb-16px.u-mb-16px { margin-bottom:16px; }
+.u-minh-0.u-minh-0 { min-height:0; }
+.u-minh-48px.u-minh-48px { min-height:48px; }
+.u-minw-130px.u-minw-130px { min-width:130px; }
+.u-overflow-x-auto.u-overflow-x-auto { overflow-x:auto; }
+.u-p-4px-12px.u-p-4px-12px { padding:4px 12px; }
+.u-ta-right.u-ta-right { text-align:right; }
 .u--webkit-user-select-none.u--webkit-user-select-none { -webkit-user-select:none; }
 .u-as-center.u-as-center { align-self:center; }
 .u-background-card-bg-bg-fff.u-background-card-bg-bg-fff { background:var(--card-bg,var(--bg,#fff)); }

@@ -567,7 +567,9 @@ function gmAsk(o) {
       ? '<textarea id="gmAskInput"' + (inp.readonly ? ' readonly' : '') + '>' + escHtml(inp.value || "") + '</textarea>'
       : '<input type="text" id="gmAskInput"' + (inp.readonly ? ' readonly' : '') + ' value="' + escHtml(inp.value || "") + '">') + '</div>';
   }
-  if (o.yes) { h += '<button type="button" class="gm-btn-primary" id="gmAskYes">' + escHtml(o.yes) + '</button>'; }
+  // A button that removes something is marked, so the portal can draw it red.
+  var danger = !!o.yes && /^(delete|remove|discard|void|apagar|excluir|remover|descartar|anular)/i.test(o.yes);
+  if (o.yes) { h += '<button type="button" class="gm-btn-primary' + (danger ? ' gm-ask-danger' : '') + '" id="gmAskYes">' + escHtml(o.yes) + '</button>'; }
   h += '<button type="button" class="gm-btn-secondary" id="gmAskKeep">' + escHtml(o.keep) + '</button></div>';
   overlay.innerHTML = h;
   overlay.addEventListener("click", function(ev) {

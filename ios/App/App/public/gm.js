@@ -852,8 +852,28 @@ function gmStartCall(ev, tel) {
   return true;
 }
 
+// On the client portal the two main buttons are Call and Text, and WhatsApp sits
+// under "More ways to reach out": most clients' customers are American. Staff
+// pages keep Call and WhatsApp.
+function gmContactTextFirst() {
+  return typeof document !== "undefined" && !!document.documentElement &&
+    !!document.documentElement.classList && document.documentElement.classList.contains("portal-ui");
+}
+
+function gmWaContactHtml(tel) {
+  return '<a class="gm-contact-btn gm-wa"' + (tel ? "" : ' aria-disabled="true"') +
+    ' href="https://wa.me/' + gmWaDigits(tel) + '" target="_blank" rel="noopener"' +
+    ' onclick="gmLogOutreach(\'WhatsApp\')">' +
+    gmIcon("wa") + 'WhatsApp</a>';
+}
+
+function gmSmsContactHtml(tel, cls, label) {
+  return '<a class="gm-contact-btn ' + cls + (tel ? "" : " gm-reason") + '"' + (tel ? "" : ' aria-disabled="true"') +
+    ' href="sms:' + escHtml(String(tel || "").replace(/[^\d+]/g, "")) + '" onclick="gmLogOutreach(\'Text message\')">' +
+    gmIcon("sms") + label + '</a>';
+}
+
 function gmContactButtonsHtml(tel) {
-  var digits = gmWaDigits(tel);
   var dis = tel ? "" : ' aria-disabled="true"';
   return '<div class="gm-contact-row" data-tour="crm-detail-contact">' +
     // In the app the click is intercepted so a missing OpenPhone falls back to
@@ -862,9 +882,7 @@ function gmContactButtonsHtml(tel) {
     '<a class="gm-contact-btn gm-call"' + dis + ' href="' + gmCallHref(tel) + '"' +
       ' onclick="return gmStartCall(event, \'' + escHtml(String(tel || "").replace(/[^\d+() .-]/g, "")) + '\')">' +
       gmIcon("phone") + gmT("Ligar", "Call") + '</a>' +
-    '<a class="gm-contact-btn gm-wa"' + dis + ' href="https://wa.me/' + digits + '" target="_blank" rel="noopener"' +
-      ' onclick="gmLogOutreach(\'WhatsApp\')">' +
-      gmIcon("wa") + 'WhatsApp</a>' +
+    (gmContactTextFirst() ? gmSmsContactHtml(tel, "gm-text", gmT("SMS", "Text")) : gmWaContactHtml(tel)) +
     '</div>';
 }
 
@@ -876,22 +894,20 @@ function gmContactButtonsHtml(tel) {
 // A channel with nothing on file does NOT render a dead-looking button: the
 // label becomes the reason, because an unexplained greyed control reads as a
 // bug rather than as missing data.
-function gmContactMoreHtml(tel, email) {
-  var smsDis = tel ? "" : ' aria-disabled="true"';
+// noEmail leaves the Email slot out, for records that have no email field.
+function gmContactMoreHtml(tel, email, noEmail) {
   var mailDis = email ? "" : ' aria-disabled="true"';
   return '<div class="gm-contact-more">' +
     '<button type="button" class="gm-contact-more-btn" id="gmContactMoreBtn" ' +
       'aria-expanded="false" aria-controls="gmContactMorePanel" onclick="gmToggleContactMore()">' +
       gmIcon("chevron") + gmT("Mais formas de contato", "More ways to reach out") + '</button>' +
     '<div class="gm-contact-more-panel" id="gmContactMorePanel" hidden>' +
-      '<a class="gm-contact-btn gm-sms' + (tel ? "" : " gm-reason") + '"' + smsDis +
-        ' href="sms:' + escHtml(String(tel || "").replace(/[^\d+]/g, "")) + '" onclick="gmLogOutreach(\'Text message\')">' +
-        gmIcon("sms") + (tel ? gmT("Mensagem de texto", "Text message")
-                             : gmT("Nenhum telefone cadastrado", "No phone number on file")) + '</a>' +
-      '<a class="gm-contact-btn gm-email' + (email ? "" : " gm-reason") + '"' + mailDis +
+      (gmContactTextFirst() ? gmWaContactHtml(tel) : gmSmsContactHtml(tel, "gm-sms",
+        tel ? gmT("Mensagem de texto", "Text message") : gmT("Nenhum telefone cadastrado", "No phone number on file"))) +
+      (noEmail ? "" : '<a class="gm-contact-btn gm-email' + (email ? "" : " gm-reason") + '"' + mailDis +
         ' href="mailto:' + escHtml(email || "") + '" onclick="gmLogOutreach(\'Email\')">' +
         gmIcon("mail") + (email ? "Email"
-                                : gmT("Nenhum email cadastrado", "No email on file")) + '</a>' +
+                                : gmT("Nenhum email cadastrado", "No email on file")) + '</a>') +
     '</div></div>';
 }
 
@@ -3505,7 +3521,7 @@ function gmRenderLeadSheet() {
   body += gmContactMoreHtml(lead.telefone, lead.email);
   // Part I4: the salesperson's contact card (with this customer's own
   // referral link), sent the same way the estimate is.
-  body += '<button type="button" class="gm-btn-secondary" style="width:100%;margin:6px 0 10px;" onclick="gmCardSendOpen(\'' + escHtml(lead.id) + '\')">' +
+  body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(lead.id) + '\')">' +
     gmT("Enviar cartão de contato", "Send contact card") + '</button>';
   // Online booking: the send button and the Booking block (own block at the end of this file).
   body += gmBkLeadHtml(lead);
@@ -13350,7 +13366,7 @@ function gmJobSheetBody(row, spec) {
   // project too (both live on the project's lead).
   if (row && row.lead_id) {
     var pl = gmLeadById(row.lead_id);
-    body += '<button type="button" class="gm-btn-secondary" style="width:100%;margin:6px 0 10px;" onclick="gmCardSendOpen(\'' + escHtml(row.lead_id) + '\')">' + gmT("Enviar cartão de contato", "Send contact card") + '</button>';
+    body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(row.lead_id) + '\')">' + gmT("Enviar cartão de contato", "Send contact card") + '</button>';
     if (pl) { body += gmLeadReferralHtml(pl); }
   }
   // Job 37: ask the customer for a Google review. On every saved project;
@@ -13473,7 +13489,11 @@ function gmRenderSimpleSheet(kind) {
   if (!row) { gmRenderSimpleCreate(spec); return; }
 
   var body = "";
-  if (spec.contactTel) { body += gmContactButtonsHtml(row.telefone); }
+  if (spec.contactTel) {
+    body += gmContactButtonsHtml(row.telefone);
+    // Portal: WhatsApp left the main row, so it needs the "More" row here too.
+    if (gmContactTextFirst()) { body += gmContactMoreHtml(row.telefone, row.email, !row.email); }
+  }
   if (kind === "partner") {
     body += gmPartnerSheetBody(row, spec);
   } else if (kind === "job") {

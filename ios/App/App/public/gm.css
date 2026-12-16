@@ -1558,3 +1558,9 @@ textarea.gm-input { min-height: 90px; resize: vertical; }
 /* The conflict screen and the Replace picker */
 .gm-rep-pick { border: 1px solid var(--border); border-radius: 12px; padding: 10px; margin: 6px 0; min-width: 0; }
 .gm-send-abc { display: block; width: 100%; margin: 8px 0; }
+
+/* ── Shared layout classes ────────────────────────────────────────────────
+   Inline styles from gm.js move here, section by section. Not scoped: staff
+   pages draw the same markup, so each class must look exactly like the style
+   it replaced. */
+.gm-wide-gap { width: 100%; margin: 6px 0 10px; }

@@ -1,0 +1,118 @@
+/* Client portal in the approved look (bs.css, taken from affiliates.html).
+   Portal only: every rule is under html.portal-ui, so staff pages that share
+   gm.css never change. Design only. Elements with no approved design yet
+   (sheets, toast, add button, charts, tiles, calendar, banners, badges,
+   rating scales) are not styled here. */
+
+/* ── Cards ────────────────────────────────────────────────────────────── */
+html.portal-ui .gm-partner-card { background: #fff; border: 0; border-radius: var(--rc); padding: 16px; }
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+html.portal-ui :is(.gm-btn-primary, .gm-btn-secondary) { border-radius: 999px; min-height: 44px; font-weight: 700; }
+html.portal-ui .gm-btn-primary { background: var(--ink); border: 1px solid var(--ink); color: #fff; }
+html.portal-ui .gm-btn-secondary { background: #fff; border: 1px solid rgba(17,17,18,.3); color: var(--label); }
+html.portal-ui :is(.btn-gold, .btn-outline):hover:not(:disabled) { opacity: .88; }
+
+/* ── Fields ───────────────────────────────────────────────────────────── */
+/* The spreadsheet grid, the setup wizard and help keep their own fields. */
+html.portal-ui :is(input[type="text"], input[type="number"], input[type="password"], input[type="email"],
+  input[type="tel"], input[type="date"], input[type="time"], input[type="month"], select,
+  textarea):not(:where([class*="gm-grid"], [class*="sw-"], [class*="aphelp"])) {
+  background-color: var(--fill); color: var(--label); border: 1px solid transparent; border-radius: 14px;
+  font-size: 16px;
+}
+html.portal-ui :is(.gm-input, .gm-editor-input input, .gm-editor-input select, .gm-editor-input textarea) { min-height: 46px; }
+
+/* ── Contact buttons: Call and Text ───────────────────────────────────── */
+html.portal-ui .gm-contact-btn.gm-text { background: #fff; color: var(--label); border: 1px solid rgba(17,17,18,.3); }
+
+/* ── Segmented controls ───────────────────────────────────────────────── */
+html.portal-ui :is(.gm-subnav, .portal-steps) { gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui .gm-subnav .gm-stage-chip,
+html.portal-ui .portal-steps .portal-step {
+  flex: 1 0 auto; justify-content: center; min-height: 40px; border: 0; border-radius: 20px;
+  background: transparent; color: var(--label); font-size: 14px; font-weight: 600;
+}
+html.portal-ui .gm-subnav .gm-stage-chip.gm-chip-active,
+html.portal-ui .portal-steps .portal-step.active { background: #fff; color: var(--label); box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+
+/* ── Chips (filter and choice) ────────────────────────────────────────── */
+html.portal-ui :is(.gm-stage-chip, .gm-choice-chip, .pace-chip) { border: 0; border-radius: 999px; background: var(--fill); color: var(--label); }
+html.portal-ui :is(.gm-stage-chip.gm-chip-active, .gm-choice-chip.gm-chip-sel, .pace-chip.active) { background: var(--ink); color: #fff; }
+html.portal-ui .gm-stage-chip .gm-chip-count { background: transparent; font-weight: 400; opacity: .7; }
+html.portal-ui .gm-seg-btn { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+html.portal-ui .gm-seg-btn.gm-seg-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: #fff; }
+
+/* ── Pills: colour, glyph and word stay as they are; only the shape ───── */
+html.portal-ui :is(.gm-pill, .badge, .att-pill, .xray-pill) {
+  border-radius: 14px; padding: 5px 11px; font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none;
+}
+
+/* ── Search ───────────────────────────────────────────────────────────── */
+html.portal-ui .gm-lead-search-input { min-height: 44px; border: 0; border-radius: 22px; background: var(--track); font-size: 16px; }
+html.portal-ui .gm-lead-search-input:focus { box-shadow: 0 0 0 2px var(--gold); }
+html.portal-ui .gm-month-filter select { border: 1px solid transparent; }
+
+/* ── Row lists: a title over a white box of rows ──────────────────────── */
+html.portal-ui .content-card:has(> .gm-stage-section) { background: transparent; padding: 0; }
+html.portal-ui .gm-stage-section { margin-bottom: 16px; }
+html.portal-ui .gm-stage-head { justify-content: flex-start; align-items: baseline; border: 0; padding: 0 16px; margin-bottom: 7px; }
+html.portal-ui .gm-stage-name { font-size: 16px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+html.portal-ui .gm-stage-count { border: 0; background: transparent; padding: 0; font-size: 14px; font-weight: 400; }
+html.portal-ui .gm-stage-section > :is(.gm-lead-row, .gm-row) { background: #fff; padding: 12px 16px; border-bottom-width: .5px; }
+html.portal-ui .gm-stage-head + :is(.gm-lead-row, .gm-row) { border-radius: var(--rc) var(--rc) 0 0; }
+html.portal-ui .gm-stage-section > :is(.gm-lead-row, .gm-row):last-child { border-radius: 0 0 var(--rc) var(--rc); }
+html.portal-ui .gm-stage-head + :is(.gm-lead-row, .gm-row):last-child { border-radius: var(--rc); }
+html.portal-ui .gm-stage-section > .gm-stage-empty { background: #fff; border-radius: var(--rc); padding: 16px; text-align: center; font-size: 14px; }
+html.portal-ui :is(.gm-lead-row, .gm-row, .list-row) { border-bottom-width: .5px; }
+html.portal-ui .gm-lead-name { font-size: 16px; font-weight: 500; }
+html.portal-ui .gm-lead-sub { font-size: 14px; }
+html.portal-ui .list-title { font-size: 16px; font-weight: 500; }
+html.portal-ui .list-sub { font-size: 14px; }
+
+/* ── Tables ───────────────────────────────────────────────────────────── */
+html.portal-ui table.hist th { background: transparent; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2); }
+html.portal-ui table.hist :is(th, td) { border-bottom-width: .5px; }
+
+/* ── Empty states ─────────────────────────────────────────────────────── */
+html.portal-ui .goal-empty { border: 0; color: var(--label2); font-size: 15px; }
+
+/* The add button stays above the phone dock, at every width that shows it. */
+@media (max-width: 768px) {
+  html.portal-ui .gm-fab { bottom: calc(78px + env(safe-area-inset-bottom)); }
+}
+
+/* ── Bottom sheet, after the approved full lead (partner.html .sheet) ──── */
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) { background: rgba(0,0,0,.32); }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) > .gm-sheet { background: var(--surface); border-radius: 32px 32px 0 0; padding: 8px 16px calc(30px + env(safe-area-inset-bottom)); }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) .gm-sheet-grabber { width: 38px; height: 5px; border-radius: 3px; background: rgba(60,60,67,.3); }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) .gm-sheet-title { font-size: 22px; font-weight: 700; }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) .gm-sheet-close { width: 44px; height: 44px; border: 0; border-radius: 50%; background: #fff; }
+/* Call and Text: the approved action tiles, icon over word. */
+html.portal-ui .gm-contact-row > .gm-contact-btn { flex-direction: column; gap: 4px; min-height: 62px; border-radius: 16px; }
+html.portal-ui .gm-contact-row > .gm-contact-btn svg { width: 22px; height: 22px; }
+html.portal-ui .gm-contact-row > .gm-contact-btn.gm-call { background: var(--ink); color: #fff; }
+html.portal-ui .gm-contact-row > .gm-contact-btn.gm-text { border: 0; }
+html.portal-ui .gm-contact-more-panel > .gm-contact-btn { border-radius: 16px; min-height: 48px; }
+html.portal-ui .gm-contact-more-panel > .gm-contact-btn.gm-wa { background: #1faa53; color: #fff; }
+/* Sections: a plain title over a white box of rows. */
+html.portal-ui .gm-sheet :is(.gm-sheet-section-title, .gm-partner-section-title, .gm-sheet-band-title) {
+  font-size: 17px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--label); border: 0; margin: 22px 16px 8px; padding: 0;
+}
+html.portal-ui .gm-sheet :is(.gm-sheet-group, .gm-partner-group) { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .gm-sheet .gm-field-label { font-size: 13px; font-weight: 400; color: var(--label2); }
+html.portal-ui .gm-sheet .gm-field-value { font-size: 16px; font-weight: 500; }
+
+/* ── Number tiles, after the approved Business System Financials ──────── */
+html.portal-ui .gm-metric { background: var(--surface); border: 0; border-radius: 18px; padding: 12px; }
+html.portal-ui .gm-metric .gm-metric-name { font-size: 13px; color: var(--label2); }
+html.portal-ui .gm-contact-row > .gm-contact-btn.gm-text { color: #80600B; }
+html.portal-ui .pace-tile { background: var(--surface); border: 0; border-radius: 18px; }
+html.portal-ui .pace-tile-big { background: rgba(201,164,58,.12); }
+html.portal-ui .pace-emph { box-shadow: 0 0 0 1px var(--gold) inset; }
+html.portal-ui :is(.pace-tile-label, .gm-partner-stat-label) { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+html.portal-ui .gm-partner-card { border: .5px solid var(--border); }
+
+/* ── Shared classes for portal.html (replace inline styles) ───────────────
+   Added section by section. Classes for markup drawn by gm.js live in
+   gm.css, "Shared layout classes". */

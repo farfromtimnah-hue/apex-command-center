@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="pt" class="portal-ui">
 <head>
   <meta charset="UTF-8">
   <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
@@ -98,7 +98,7 @@
   <title data-title-pt="Portal do Cliente — Apex" data-title-en="Apex &#8212; Client Portal">Portal do Cliente — Apex</title>
   <link rel="stylesheet" href="fonts.css?v=1">
   <link rel="stylesheet" href="mobile.css">
-  <link rel="stylesheet" href="gm.css?v=1794885172">
+  <link rel="stylesheet" href="gm.css?v=1797437374">
   <!-- Hero build: the customer-document header, shared with the homeowner
        pages and PDF templates, for the hero picker preview in Estimates > Settings. -->
   <link rel="stylesheet" href="doc-hero.css?v=1790541646">
@@ -1120,6 +1120,9 @@
        attribute and showed the box to everyone. Flex only while not hidden. */
     #langChoiceCard:not([hidden]) { display: flex; }
   </style>
+  <!-- The approved look (2026-12): shared rules from bs.css, portal rules in portal-ui.css. After the styles above on purpose. -->
+  <link rel="stylesheet" href="bs.css?v=1797437375">
+  <link rel="stylesheet" href="portal-ui.css?v=1">
 </head>
 <body class="lang-pt">
 
@@ -8837,7 +8840,7 @@
     init();
   </script>
   <script src="gm-measure.js?v=1796704226"></script>
-  <script src="gm.js?v=1796873008"></script>
+  <script src="gm.js?v=1797437375"></script>
   <script src="nav.js?v=1796855207"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

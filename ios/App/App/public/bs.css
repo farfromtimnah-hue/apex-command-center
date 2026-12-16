@@ -1,11 +1,13 @@
 /* Business System side: the look of affiliates.html (approved 2026-12-08).
    Everything is scoped to html.bs-ui (set by bs-ui.js), so Consulting is
-   unchanged. The sidebar, black header, phone dock and photo hero stay. */
+   unchanged. The sidebar, black header, phone dock and photo hero stay.
+   Rules that start html:is(.bs-ui,.portal-ui) are shared with the client
+   portal (class portal-ui, set in portal.html). */
 
 /* Wrappers used for two column pop ups; no box of their own otherwise. */
 .pop-col { display: contents; }
 
-html.bs-ui {
+html:is(.bs-ui,.portal-ui) {
   --surface: #f4f2ee;
   --muted: #6c6a70;
   --border: rgba(60,60,67,.17);
@@ -19,7 +21,7 @@ html.bs-ui {
   --red: #b42d28;
   --rc: 22px;
 }
-html.bs-ui body { -webkit-font-smoothing: antialiased; }
+html:is(.bs-ui,.portal-ui) body { -webkit-font-smoothing: antialiased; }
 
 /* ── Hero ─────────────────────────────────────────────────────────────── */
 html.bs-ui .page-heading-hero { font-size: 32px; line-height: 1.15; }
@@ -33,7 +35,7 @@ html.bs-ui .view-toggle-btn { border: 0; border-radius: 20px; min-height: 36px; 
 /* ── Page body and titles ─────────────────────────────────────────────── */
 html.bs-ui .below-section { width: 100%; max-width: 1080px; margin: 0 auto; gap: 14px; }
 html.bs-ui :is(.page-title, .page-heading) { font-size: 32px; line-height: 1.15; }
-html.bs-ui :is(.section-title, .content-card-title, .card-title) { font-size: 16px; font-weight: 700; }
+html:is(.bs-ui,.portal-ui) :is(.section-title, .content-card-title, .card-title) { font-size: 16px; font-weight: 700; }
 html.bs-ui :is(.section-note, .page-sub) { font-size: 13px; color: var(--label2); }
 /* No small capitals labels. */
 html.bs-ui :is(.field-group label, .pending-strip-title, .reminder-group-head, .section-sub-heading,
@@ -44,10 +46,11 @@ html.bs-ui :is(.field-group label, .pending-strip-title, .reminder-group-head, .
 html.bs-ui #mobile-more-menu .mg-title { text-transform: none; letter-spacing: 0; font-size: 13px; }
 
 /* ── Cards ────────────────────────────────────────────────────────────── */
-html.bs-ui :is(.content-card, .promo-card, .info-card, .summary-card, .contact-card, .pkg-card,
-  .template-card, .profile-upload-card, .kpi-card, .ig-section .card) {
+html:is(.bs-ui,.portal-ui) :is(.content-card, .promo-card, .info-card, .summary-card, .contact-card, .pkg-card,
+  .template-card, .profile-upload-card, .ig-section .card) {
   background: #fff; border: 0; border-radius: var(--rc); box-shadow: none;
 }
+html.bs-ui :is(.kpi-card, .ig-section .card) { background: #fff; border: 0; border-radius: var(--rc); box-shadow: none; }
 html.bs-ui :is(.fig, .callout, .layer, .suppress-box, .lead-chip-col) { border-radius: 18px; }
 html.bs-ui :is(.fig, .lead-chip-col) { border: 0; }
 html.bs-ui :is(.pending-strip, .section-hero) { border-radius: var(--rc); }
@@ -90,7 +93,7 @@ html.bs-ui :is(.clients-table, .sessions-table, .inv-table, table.bs-table) th {
 html.bs-ui :is(.clients-table, .sessions-table, .inv-table, table.bs-table) :is(th, td) { border-bottom-width: .5px; }
 /* The leaderboard writes its header styles inline. */
 html.bs-ui #leaderboardContainer th { font-size: 13px !important; font-weight: 400; letter-spacing: 0 !important; text-transform: none !important; }
-html.bs-ui :is(.list-row, .rank-row, .entry-row) { border-width: .5px; }
+html:is(.bs-ui,.portal-ui) :is(.list-row, .rank-row, .entry-row) { border-width: .5px; }
 @media (min-width: 769px) {
   html.bs-ui .clients-table { background: #fff; border-collapse: separate; border-spacing: 0; border-radius: var(--rc); overflow: hidden; }
 }
@@ -114,21 +117,21 @@ html.bs-ui .lead-chip { border: 0; border-radius: 14px; }
 html.bs-ui .cons-group-header { border: 0; font-size: 16px; padding: 0 16px 7px; }
 
 /* ── Buttons ──────────────────────────────────────────────────────────── */
-html.bs-ui :is(.btn-add-client, .btn-primary, .btn-gold, .btn-cta-link, .btn-cta, .btn-add, .btn-save,
+html:is(.bs-ui,.portal-ui) :is(.btn-add-client, .btn-primary, .btn-gold, .btn-cta-link, .btn-cta, .btn-add, .btn-save,
   .btn-voice-mic) {
   background: var(--ink); color: #fff; border: 0; border-radius: 999px; min-height: 44px; font-weight: 700;
 }
 html.bs-ui .btn-voice-mic.recording { background: var(--red); }
-html.bs-ui :is(.btn-line, .btn-archive, .btn-show-archived, .btn-secondary, .btn-outline, .btn-voice-mic.btn-task-add,
+html:is(.bs-ui,.portal-ui) :is(.btn-line, .btn-archive, .btn-show-archived, .btn-secondary, .btn-outline, .btn-voice-mic.btn-task-add,
   .lead-layout-toggle, .ap-btn, .ig-section .ap-btn) {
   background: #fff; color: var(--label); border: 1px solid rgba(17,17,18,.3); border-radius: 999px; font-weight: 700;
 }
-html.bs-ui :is(.btn-secondary.active, .btn-show-archived.is-on) { background: var(--ink); color: #fff; }
+html:is(.bs-ui,.portal-ui) :is(.btn-secondary.active, .btn-show-archived.is-on) { background: var(--ink); color: #fff; }
 /* The dashboard's support boxes style their buttons by id. */
 html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-gold { background: var(--ink); color: #fff; border: 0; border-radius: 999px; }
 html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-secondary { background: #fff; color: var(--label); border: 1px solid rgba(17,17,18,.3); border-radius: 999px; font-weight: 700; }
 html.bs-ui :is(#tellUsSection, #supportPanelSection) .btn-secondary.is-active { background: var(--ink); color: #fff; }
-html.bs-ui .btn-line.danger { color: var(--red); }
+html:is(.bs-ui,.portal-ui) .btn-line.danger { color: var(--red); }
 html.bs-ui .ig-section .ap-btn.is-gold { background: var(--ink); color: #fff; }
 
 /* ── Fields ───────────────────────────────────────────────────────────── */
@@ -140,18 +143,18 @@ html.bs-ui :is(.field-group input:not([type="checkbox"]):not([type="radio"]):not
 }
 /* Every dropdown keeps its arrow, so it never looks like a text box. */
 html.bs-ui .field-group select { -webkit-appearance: menulist; appearance: auto; }
-html.bs-ui :is(input, select, textarea):focus { border-color: var(--gold) !important; }
-html.bs-ui :is(.field-group label, .form-grid label, .field-label) { font-weight: 400; color: var(--label2); }
+html:is(.bs-ui,.portal-ui) :is(input, select, textarea):focus { border-color: var(--gold) !important; }
+html:is(.bs-ui,.portal-ui) :is(.field-group label, .form-grid label, .field-label) { font-weight: 400; color: var(--label2); }
 
 /* ── Status pills ─────────────────────────────────────────────────────── */
-html.bs-ui :is(.status-lozenge, .package-lozenge, .status-client-lozenge, .status-badge, .ap-pill, .lead-temp) {
+html:is(.bs-ui,.portal-ui) :is(.status-lozenge, .package-lozenge, .status-client-lozenge, .status-badge, .ap-pill, .lead-temp) {
   border: 0; border-radius: 14px; padding: 5px 11px; font-size: 12px; font-weight: 600; letter-spacing: 0;
   text-transform: none; white-space: nowrap;
 }
 html.bs-ui .package-lozenge { background: rgba(201,164,58,.18); color: var(--tint); }
 
 /* ── Empty states ─────────────────────────────────────────────────────── */
-html.bs-ui :is(.empty-state, .table-empty) { color: var(--label2); font-size: 15px; }
+html:is(.bs-ui,.portal-ui) :is(.empty-state, .table-empty) { color: var(--label2); font-size: 15px; }
 
 /* ── Pop ups ──────────────────────────────────────────────────────────── */
 html.bs-ui :is(.modal-overlay, .voice-modal-overlay) { background: rgba(0,0,0,.32); }

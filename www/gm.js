@@ -339,7 +339,8 @@ function gmSheetHelpFor(titleHtml) {
 
 function gmSheetOpen(titleHtml, bodyHtml, tourKey, helpDefault) {
   gmSheetOnUserClose = null;
-  gmSheetCloseNow(tourKey === "gm-estimate-wizard");
+  // The wizard's own "why did the rate change?" card is a sheet too: opening it must not end the wizard.
+  gmSheetCloseNow(tourKey === "gm-estimate-wizard" || (tourKey === "gm-field-editor" && !!gmEstWiz));
   var overlay = document.createElement("div");
   overlay.className = "gm-sheet-overlay";
   overlay.innerHTML =

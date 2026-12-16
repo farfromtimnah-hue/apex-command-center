@@ -3851,6 +3851,10 @@ function gmLoadLeadHistory(leadId) {
     .then(function(d) {
       gmLeadHistory[leadId] = d.events || [];
       gmRenderLeadHistory(leadId);
+      // A partner change stores the partner's id; its name is in the list.
+      if (!gmPartnersData && gmLeadHistory[leadId].some(function(e) { return e.field === "parceiro_id"; })) {
+        gmLoadPartnersList().then(function() { gmRenderLeadHistory(leadId); }).catch(function() {});
+      }
     })
     .catch(function() {
       gmLeadHistory[leadId] = [];
@@ -3858,11 +3862,130 @@ function gmLoadLeadHistory(leadId) {
     });
 }
 
+// ==== LEAD HISTORY LABELS BEGIN ====
+// Display only: the stored events are not changed, so old rows read well too.
+var GM_HIST_DATE_FIELDS = ["data_contato", "data_estimate", "paused_until"];
+var GM_HIST_MONTH_FIELDS = ["mes_lead", "mes_fechamento"];
+var GM_HIST_MONEY_FIELDS = ["valor", "material", "mao_de_obra", "outros", "custo_administrativo", "comissao", "imposto"];
+
+// Every action the Worker writes besides stage_changed, created, deleted,
+// updated and estimate_*. "show" says what follows the label.
+var GM_HIST_ACTIONS = {
+  promoted:                          { pt: "Projeto criado", en: "Project created" },
+  pause_ended_early:                 { pt: "Pausa encerrada antes da data", en: "Pause ended early", show: "until" },
+  pause_banner_cleared:              { pt: "Aviso de pausa removido", en: "Pause note cleared" },
+  commission_review_dismissed:       { pt: "Revisão de comissão dispensada", en: "Commission review dismissed" },
+  contact_card_sent:                 { pt: "Cartão de contato enviado", en: "Contact card sent" },
+  cancellation_notice_shown:         { pt: "Aviso de cancelamento mostrado", en: "Cancellation notice shown", show: "doc" },
+  contract_created:                  { pt: "Contrato criado", en: "Contract created", show: "doc" },
+  contract_company_signed:           { pt: "Contrato assinado pela empresa", en: "Contract signed by the company", show: "doc" },
+  contract_sent:                     { pt: "Contrato enviado", en: "Contract sent", show: "doc" },
+  contract_signed_copy_sent:         { pt: "Cópia assinada do contrato enviada", en: "Signed contract copy sent", show: "doc" },
+  contract_voided:                   { pt: "Contrato anulado", en: "Contract voided", show: "doc" },
+  contract_signed:                   { pt: "Contrato assinado pelo cliente", en: "Contract signed by the customer", show: "doc" },
+  contract_second_signer_signed:     { pt: "Segunda pessoa assinou o contrato", en: "Second signer signed the contract", show: "doc" },
+  contract_changes_requested:        { pt: "Cliente pediu mudanças no contrato", en: "Customer requested contract changes", show: "doc" },
+  contract_declined:                 { pt: "Contrato recusado", en: "Contract declined", show: "doc" },
+  contract_flow_stopped:             { pt: "Envio do contrato interrompido", en: "Contract sending stopped", show: "doc" },
+  invoice_flow_sent:                 { pt: "Fatura enviada automaticamente", en: "Invoice sent automatically", show: "doc" },
+  invoice_flow_stopped:              { pt: "Envio da fatura interrompido", en: "Invoice sending stopped", show: "doc" },
+  invoices_created:                  { pt: "Faturas criadas", en: "Invoices created", show: "doc" },
+  invoice_sent:                      { pt: "Fatura enviada", en: "Invoice sent", show: "doc" },
+  invoice_voided:                    { pt: "Fatura anulada", en: "Invoice voided", show: "doc" },
+  payment_recorded:                  { pt: "Pagamento registrado", en: "Payment recorded", show: "pay" },
+  payment_reported:                  { pt: "Pagamento informado", en: "Payment reported", show: "pay" },
+  payment_verified:                  { pt: "Pagamento confirmado", en: "Payment verified", show: "pay" },
+  payment_rejected:                  { pt: "Pagamento rejeitado", en: "Payment rejected", show: "pay" },
+  payment_reversed:                  { pt: "Pagamento estornado", en: "Payment reversed", show: "pay" },
+  late_fee_added:                    { pt: "Multa por atraso adicionada", en: "Late fee added", show: "pay" },
+  refund_recorded:                   { pt: "Reembolso registrado", en: "Refund recorded", show: "credit" },
+  credit_recorded:                   { pt: "Crédito registrado", en: "Credit recorded", show: "credit" },
+  change_order_created:              { pt: "Ordem de mudança criada", en: "Change order created", show: "doc" },
+  change_order_sent:                 { pt: "Ordem de mudança enviada", en: "Change order sent", show: "doc" },
+  change_order_signed_copy_sent:     { pt: "Cópia assinada da ordem de mudança enviada", en: "Signed change order copy sent", show: "doc" },
+  change_order_signed:               { pt: "Ordem de mudança assinada, novo preço", en: "Change order signed, new price", show: "change" },
+  no_contract_accepted:              { pt: "Seguir sem contrato assinado", en: "Continued without a signed contract", show: "doc" },
+  no_contract_seller_notified_owner: { pt: "Vendedor avisou o dono: sem contrato", en: "Salesperson told the owner: no contract", show: "doc" },
+  no_contract_resolved_in_meeting:   { pt: "Falta de contrato resolvida em reunião", en: "Missing contract resolved in a meeting", show: "decision" },
+  conditions_sent:                   { pt: "Fotos de antes enviadas ao cliente", en: "Before photos sent to the customer" },
+  conditions_acknowledged:           { pt: "Cliente confirmou as condições", en: "Customer acknowledged the conditions" },
+  completion_sent:                   { pt: "Conclusão enviada ao cliente", en: "Completion sent to the customer" },
+  completion_signed:                 { pt: "Cliente assinou a conclusão", en: "Customer signed the completion" },
+  affidavit_notarized_uploaded:      { pt: "Declaração autenticada anexada", en: "Notarized affidavit uploaded" }
+};
+
+// A payment_recorded row whose "field" is one of these is not money: it is a
+// detail the customer shared at Tap to Pay.
+var GM_HIST_SHARED = {
+  email: [ "Email", "Email" ], phone: [ "Telefone", "Phone" ], address_line1: [ "Endereço", "Address" ],
+  city: [ "Cidade", "City" ], state: [ "Estado", "State" ], postal_code: [ "CEP", "ZIP code" ]
+};
+
+// The stored meeting decision is the Worker's English text.
+var GM_HIST_DECISIONS = {
+  "Contract will be sent": "Contrato será enviado",
+  "Continue without a contract (owner's decision)": "Seguir sem contrato (decisão do dono)",
+  "Other": "Outro"
+};
+
+function gmHistStrong(t) { return "<strong>" + escHtml(t) + "</strong>"; }
+
+// The line for one of the actions above, or "" when the action is not listed.
+function gmLeadActionLine(e) {
+  if (e.action === "payment_recorded" && GM_HIST_SHARED[e.field]) {
+    return gmHistStrong(gmT("Informado pelo cliente", "Shared by the customer")) + ": " +
+           escHtml(gmT(GM_HIST_SHARED[e.field][0], GM_HIST_SHARED[e.field][1])) + " " + escHtml(e.new_value || "");
+  }
+  var a = GM_HIST_ACTIONS[e.action];
+  if (!a) { return ""; }
+  var v = e.new_value || "";
+  var detail = "";
+  if (a.show === "doc") { detail = v; }
+  if (a.show === "until" && e.old_value) { detail = formatDate(e.old_value); }
+  if (a.show === "change") { detail = (e.old_value || "") + " → " + v; }
+  if (a.show === "decision") { detail = gmT(GM_HIST_DECISIONS[v] || v, v); }
+  if (a.show === "pay") { detail = (e.field || "") + (v ? " · " + fmtNum(Number(v), "currency") : ""); }
+  if (a.show === "credit") {
+    var parts = v.split(" ");   // "CR-0001 25.00"
+    detail = (e.field || "") + " · " + parts[0] + (parts[1] ? " · " + fmtNum(Number(parts[1]), "currency") : "");
+  }
+  return gmHistStrong(gmT(a.pt, a.en)) + (detail ? ": " + escHtml(detail) : "");
+}
+
+// The partner's name: the open lead carries it, or the partner list does.
+function gmHistPartnerName(id) {
+  if (gmDetailLead && gmDetailLead.parceiro_id === id && gmDetailLead.parceiro_name) { return gmDetailLead.parceiro_name; }
+  var list = (gmPartnersData && gmPartnersData.partners) || [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === id) { return list[i].name || "-"; }
+  }
+  return "-";
+}
+// ==== LEAD HISTORY LABELS END ====
+
 // The human-readable field name. Falls back to the raw column for anything
 // not listed, which is honest rather than blank.
 function gmLeadFieldLabel(field) {
   var map = {
     cliente:              [ "Nome",                 "Name" ],
+    vendedor_secundario:  [ "Segundo vendedor",     "Second salesperson" ],
+    material:             [ "Material",             "Materials" ],
+    mao_de_obra:          [ "Mão de obra",          "Labor" ],
+    outros:               [ "Outros custos",        "Other costs" ],
+    custo_administrativo: [ "Custo administrativo", "Administrative cost" ],
+    comissao:             [ "Comissão",             "Commission" ],
+    imposto:              [ "Imposto",              "Tax" ],
+    addr_street:          [ "Rua",                  "Street" ],
+    addr_city:            [ "Cidade da obra",       "Job city" ],
+    addr_state:           [ "Estado",               "State" ],
+    addr_zip:             [ "CEP",                  "ZIP code" ],
+    addr_access:          [ "Acesso ao local",      "Site access" ],
+    lost_reason:          [ "Motivo da perda",      "Lost reason" ],
+    lost_reason_detail:   [ "Detalhe da perda",     "Lost reason details" ],
+    paused_until:         [ "Pausado até",          "Paused until" ],
+    paused_reason:        [ "Motivo da pausa",      "Pause reason" ],
+    finance_status:       [ "Status do financiamento", "Finance status" ],
+    finance_status_other: [ "Financiamento (outro)", "Financing (other)" ],
     telefone:             [ "Telefone",             "Phone" ],
     email:                [ "Email",                "Email" ],
     origem:               [ "Origem",               "Source" ],
@@ -3894,7 +4017,14 @@ function gmLeadHistValue(field, v) {
   if (v === null || v === undefined || v === "") { return gmT("(vazio)", "(empty)"); }
   if (field === "estagio") { return gmStageLabel(v); }
   if (field === "origem")  { return gmStatusLabel(v); }
-  if (field === "valor")   { return fmtNum(Number(v), "currency"); }
+  if (GM_HIST_MONEY_FIELDS.indexOf(field) !== -1) { return fmtNum(Number(v), "currency"); }
+  if (GM_HIST_DATE_FIELDS.indexOf(field) !== -1) {
+    return /[T ]\d\d:/.test(String(v)) ? formatDateTime(v) : formatDate(v);
+  }
+  if (GM_HIST_MONTH_FIELDS.indexOf(field) !== -1) { return String(v).replace(/^(\d{4})-(\d\d)$/, "$2/$1"); }
+  if (field === "lost_reason")    { return gmLostReasonLabel(v); }
+  if (field === "finance_status") { return gmFinanceLabel(v); }
+  if (field === "parceiro_id")    { return gmHistPartnerName(v); }
   return String(v);
 }
 
@@ -3904,7 +4034,10 @@ function gmLeadEstEventLabel(action) {
     estimate_revised: ["Revisão do orçamento", "Estimate revised"], estimate_accepted: ["Orçamento aceito", "Estimate accepted"],
     estimate_declined: ["Orçamento recusado", "Estimate declined"], estimate_changes_requested: ["Cliente pediu mudanças", "Customer requested changes"],
     estimate_update_requested: ["Cliente pediu orçamento atualizado", "Customer requested an updated estimate"],
-    estimate_voided: ["Orçamento anulado", "Estimate voided"], estimate_rate_override: ["Preço da tabela alterado", "Price-list rate changed"]
+    estimate_voided: ["Orçamento anulado", "Estimate voided"], estimate_rate_override: ["Preço da tabela alterado", "Price-list rate changed"],
+    estimate_signature_requested: ["Assinatura da empresa pedida", "Company signature requested"],
+    estimate_signature_given: ["Orçamento assinado pela empresa", "Estimate signed for the company"],
+    estimate_full_flow_authorized: ["Envio completo autorizado", "Full flow authorized"]
   };
   return m[action] ? gmT(m[action][0], m[action][1]) : action;
 }
@@ -3930,7 +4063,10 @@ function gmRenderLeadHistory(leadId, failed) {
       var who = e.actor || "";
       var when = e.created_at ? formatDateTimeUTC(e.created_at) : "";
       var line;
-      if (e.action === "stage_changed") {
+      var actionLine = gmLeadActionLine(e);
+      if (actionLine) {
+        line = actionLine;
+      } else if (e.action === "stage_changed") {
         line = gmT("Movido para ", "Moved to ") + "<strong>" +
                escHtml(gmStageLabel(e.new_value)) + "</strong>" +
                (e.old_value ? gmT(" (de ", " (from ") + escHtml(gmStageLabel(e.old_value)) + ")" : "");
@@ -3944,8 +4080,14 @@ function gmRenderLeadHistory(leadId, failed) {
                escHtml(gmLeadHistValue(e.field, e.new_value));
       }
       if (e.action && e.action.indexOf("estimate_") === 0) {
-        line = "<strong>" + escHtml(gmLeadEstEventLabel(e.action)) + "</strong>" + (e.new_value ? ": " + escHtml(e.new_value) : "") +
-               (e.field && e.action === "estimate_rate_override" ? " · " + escHtml(e.field) + " " + escHtml(e.old_value || "") + " → " + escHtml(e.new_value || "") : "");
+        line = "<strong>" + escHtml(gmLeadEstEventLabel(e.action)) + "</strong>";
+        if (e.action === "estimate_rate_override") {
+          // field = the item's name, values = the two prices.
+          line += (e.field ? ": " + escHtml(e.field) : "") + " " +
+                  escHtml(gmLeadHistValue("valor", e.old_value)) + " → " + escHtml(gmLeadHistValue("valor", e.new_value));
+        } else if (e.new_value) {
+          line += ": " + escHtml(e.new_value);
+        }
       }
       inner += '<div class="gm-hist">' +
         '<div class="gm-hist-line">' + line + '</div>' +

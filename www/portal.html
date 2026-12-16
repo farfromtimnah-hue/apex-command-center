@@ -98,7 +98,7 @@
   <title data-title-pt="Portal do Cliente — Apex" data-title-en="Apex &#8212; Client Portal">Portal do Cliente — Apex</title>
   <link rel="stylesheet" href="fonts.css?v=1">
   <link rel="stylesheet" href="mobile.css">
-  <link rel="stylesheet" href="gm.css?v=1797439496">
+  <link rel="stylesheet" href="gm.css?v=1797439681">
   <!-- Hero build: the customer-document header, shared with the homeowner
        pages and PDF templates, for the hero picker preview in Estimates > Settings. -->
   <link rel="stylesheet" href="doc-hero.css?v=1790541646">
@@ -5674,7 +5674,7 @@
       var html = "";
       tools.forEach(function(t) {
         html += '<div class="content-card">' +
-          '<div class="list-row" style="cursor:pointer;" onclick="switchTab(\'' + t.tab + '\')">' +
+          '<div class="u-cur-pointer list-row" onclick="switchTab(\'' + t.tab + '\')">' +
           '<div class="list-main">' +
           '<div class="list-title"><span class="show-pt">' + t.titlePt + '</span><span class="show-en">' + t.titleEn + '</span></div>' +
           '<div class="list-sub"><span class="show-pt">' + t.descPt + '</span><span class="show-en">' + t.descEn + '</span></div>' +
@@ -7015,7 +7015,7 @@
           ? '<span class="show-pt">Concluir</span><span class="show-en">Finish</span>'
           : '<span class="show-pt">Pr&oacute;xima</span><span class="show-en">Next</span>') +
         '</button></div>' +
-        '<button class="btn-outline" style="width:100%;margin-top:10px;" data-tour="xray-save-resume" onclick="xrayExit()">' +
+        '<button class="u-w-100 u-mt-10px btn-outline" data-tour="xray-save-resume" onclick="xrayExit()">' +
         '<span class="show-pt">Salvar e continuar depois</span><span class="show-en">Save and continue later</span></button>' +
         '<div class="autosave-note" id="xrayAutosaveNote"></div>';
     }
@@ -7029,11 +7029,11 @@
       var answered = xrayTotalAnswered();
       var total = xrayDetail.catalog.total;
       var html = '<div class="content-card">' +
-        '<p class="muted" style="margin-bottom:14px;">' +
+        '<p class="u-mb-14px muted">' +
         '<span class="show-pt">Responda Sim ou N&atilde;o para cada pergunta, no seu ritmo. Suas respostas s&atilde;o salvas automaticamente — voc&ecirc; pode parar e continuar depois de onde parou.</span>' +
         '<span class="show-en">Answer Yes or No to each question, at your own pace. Your answers are saved automatically — you can stop and pick up later where you left off.</span></p>' +
         xrayProgressHtml() +
-        '<div style="margin-top:14px;" data-tour="xray-section-nav">';
+        '<div class="u-mt-14px" data-tour="xray-section-nav">';
       xrayDetail.catalog.areas.forEach(function(a, i) {
         var qs = xrayQuestionsInArea(a.key);
         var n = xrayAnsweredIn(qs);
@@ -7041,7 +7041,7 @@
           '<span class="xray-section-name">' + XRAY_ROMAN[i] + ' — ' +
           '<span class="show-pt">' + escHtml(a.namePt) + '</span><span class="show-en">' + escHtml(a.nameEn) + '</span></span>' +
           '<span class="xray-section-count">' +
-          (n === qs.length ? '<span style="color:var(--green);font-weight:700;">&#10003; </span>' : '') +
+          (n === qs.length ? '<span class="u-c-green u-fw-700">&#10003; </span>' : '') +
           n + '/' + qs.length + '</span></button>';
       });
       var areaCount = xrayDetail.catalog.areas.length;
@@ -7053,11 +7053,11 @@
           '<span class="xray-section-name">' + XRAY_ROMAN[areaCount + i] + ' — ' +
           '<span class="show-pt">' + escHtml(s.namePt) + '</span><span class="show-en">' + escHtml(s.nameEn) + '</span></span>' +
           '<span class="xray-section-count">' +
-          (req > 0 && n === req ? '<span style="color:var(--green);font-weight:700;">&#10003; </span>' : '') +
+          (req > 0 && n === req ? '<span class="u-c-green u-fw-700">&#10003; </span>' : '') +
           n + '/' + req + '</span></button>';
       });
       html += '</div>' +
-        '<button class="btn-gold" style="width:100%;margin-top:16px;" data-tour="xray-start" onclick="xrayStart()">' +
+        '<button class="u-w-100 u-mt-16px btn-gold" data-tour="xray-start" onclick="xrayStart()">' +
         (answered === 0
           ? '<span class="show-pt">Come&ccedil;ar</span><span class="show-en">Start</span>'
           : (answered === total
@@ -7145,7 +7145,7 @@
         '<span class="show-en">Section ' + (xraySection + 1) + ' of ' + xrayStepCount() + '</span>'
       );
       var html = '<div class="content-card">' + xrayProgressHtml() +
-        '<p class="muted" style="margin-top:12px;margin-bottom:4px;font-size:13px;">' +
+        '<p class="u-mt-12px u-mb-4px u-fs-13px muted">' +
         '<span class="show-pt">Aqui n&atilde;o existe resposta certa: descreva como as coisas funcionam hoje, na pr&aacute;tica.</span>' +
         '<span class="show-en">There is no right answer here: describe how things actually work today.</span></p><div>';
       acts.forEach(function(act) {
@@ -7369,25 +7369,25 @@
       if (s) {
         var XRAY_STATUS_EN = { "Bom": "Good", "Moderado": "Moderate", "Atenção": "Attention", "Crítico": "Critical" };
         var XRAY_PILL_CLASS = { "Bom": "p-bom", "Moderado": "p-moderado", "Atenção": "p-atencao", "Crítico": "p-critico" };
-        html += '<div style="text-align:center;margin-bottom:16px;">' +
+        html += '<div class="u-ta-center u-mb-16px">' +
           '<div class="xray-score-big">' + s.score + '<span class="of">/' + s.max_score + '</span></div>' +
-          '<div class="muted" style="margin-top:4px;">' + s.pct + '% &middot; ' +
+          '<div class="u-mt-4px muted">' + s.pct + '% &middot; ' +
           '<span class="show-pt">Maturidade ' + escHtml(s.maturity.labelPt) + '</span>' +
           '<span class="show-en">Maturity: ' + escHtml(s.maturity.labelEn) + '</span></div></div><div>';
         s.areas.forEach(function(a, i) {
-          html += '<div class="xray-section-row" style="cursor:default;">' +
+          html += '<div class="u-cur-default xray-section-row">' +
             '<span class="xray-section-name">' + XRAY_ROMAN[i] + ' — ' +
             '<span class="show-pt">' + escHtml(a.namePt) + '</span><span class="show-en">' + escHtml(a.nameEn) + '</span>' +
-            '<span class="xray-section-count" style="margin-left:8px;">' + a.fraction + ' — ' + a.pct + '%</span></span>' +
+            '<span class="u-ml-8px xray-section-count">' + a.fraction + ' — ' + a.pct + '%</span></span>' +
             '<span class="xray-pill ' + (XRAY_PILL_CLASS[a.status] || "p-moderado") + '">' +
             '<span class="show-pt">' + escHtml(a.status) + '</span>' +
             '<span class="show-en">' + escHtml(XRAY_STATUS_EN[a.status] || a.status) + '</span></span></div>';
         });
         html += '</div>';
       }
-      html += '<button class="btn-gold" style="width:100%;margin-top:16px;" onclick="xrayOpenReport()">' +
+      html += '<button class="u-w-100 u-mt-16px btn-gold" onclick="xrayOpenReport()">' +
         '<span class="show-pt">Ver relat&oacute;rio completo</span><span class="show-en">View full report</span></button>' +
-        '<p class="muted" style="margin-top:14px;">' +
+        '<p class="u-mt-14px muted">' +
         '<span class="show-pt">Seu consultor vai apresentar o relat&oacute;rio completo com o plano de a&ccedil;&atilde;o priorit&aacute;rio.</span>' +
         '<span class="show-en">Your consultant will walk you through the full report and the priority action plan.</span></p></div>';
       document.getElementById("xrayBody").innerHTML = html;
@@ -8478,7 +8478,7 @@
       // Covers the ?previewSeller= path too, since isSeller() is true there.
       if (isSeller()) { return ""; }
       var done = completedAssessmentsList();
-      var html = '<div class="kpi-section-title" style="margin-top:18px;">' +
+      var html = '<div class="u-mt-18px kpi-section-title">' +
         '<span class="show-pt">Diagn&oacute;sticos e relat&oacute;rios conclu&iacute;dos</span>' +
         '<span class="show-en">Completed assessments &amp; reports</span></div>';
       if (!done.length) {

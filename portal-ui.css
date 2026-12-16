@@ -218,3 +218,21 @@ html.portal-ui :is(.cgrid-wrap, .cgrid-week-wrap, .cgrid-day-wrap) { background:
 html.portal-ui .cgrid-mini-wrap { background: #fff; border: 0; border-radius: var(--rc); }
 html.portal-ui .cgrid-mini-cell.is-selected .cgrid-mini-num { background: var(--ink); color: #fff; }
 html.portal-ui .cgrid-agenda-list .cgrid-chip { border-radius: 14px; }
+
+/* ══ Apex group: tasks, documents, terms, assessments, locked preview ═════ */
+html.portal-ui :is(.xray-yn button, .xray-scale button, .xray-choice button, .rating10 .r10-btn) { border: 0; border-radius: 14px; background: var(--fill); min-height: 46px; }
+html.portal-ui :is(.xray-yn button[class*="sel-"], .xray-scale button[class*="sel-"], .xray-choice button.sel-choice, .rating10 .r10-btn[class*="sel"]) { background: var(--ink); color: #fff; }
+html.portal-ui :is(.xray-yn button[class*="sel-"], .xray-scale button[class*="sel-"])::before { content: "\2713"; margin-right: 8px; color: var(--gold-hi); }
+html.portal-ui :is(.xray-question, .xray-section-row, .xray-activity) { border-bottom-width: .5px; }
+html.portal-ui .xray-q-label { font-size: 16px; }
+html.portal-ui .xray-help { border-left: 0; border-radius: 14px; }
+html.portal-ui .xray-dim textarea { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+
+/* ══ Settings, integrations, people and the setup wizard ══════════════════ */
+html.portal-ui .toggle-switch { background: var(--track); }
+html.portal-ui .toggle-switch.on { background: var(--green); }
+/* The wizard is a dark screen with its own colours: only the shapes change. */
+html.portal-ui #swRoot :is(.sw-btn, .sw-file) { border-radius: 999px; }
+html.portal-ui #swRoot .sw-tile { border-radius: 18px; }
+html.portal-ui #swRoot .sw-ctl { border-radius: 14px; }
+html.portal-ui #swRoot .sw-day { border-radius: 999px; }

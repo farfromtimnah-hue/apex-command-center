@@ -1565,6 +1565,10 @@ textarea.gm-input { min-height: 90px; resize: vertical; }
    it replaced. */
 .gm-wide-gap { width: 100%; margin: 6px 0 10px; }
 /* One class, one rule. The class is doubled only so it outweighs component rules. */
+.u-c-green.u-c-green { color:var(--green); }
+.u-mb-4px.u-mb-4px { margin-bottom:4px; }
+.u-mt-18px.u-mt-18px { margin-top:18px; }
+.u-ta-center.u-ta-center { text-align:center; }
 .u-m-4px-2px-0.u-m-4px-2px-0 { margin:4px 2px 0; }
 .u-mb-6px.u-mb-6px { margin-bottom:6px; }
 .u-p-0-2px.u-p-0-2px { padding:0 2px; }

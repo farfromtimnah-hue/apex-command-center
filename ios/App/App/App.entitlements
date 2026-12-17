@@ -32,5 +32,11 @@
 	<array>
 		<string>webcredentials:apex.resonateai.online</string>
 	</array>
+
+	<!-- "Share into Apex": the inbox shared with the ApexShare extension. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.resonatebusinesssystems.apexcommandcenter</string>
+	</array>
 </dict>
 </plist>

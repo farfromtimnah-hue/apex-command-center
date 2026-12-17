@@ -112,6 +112,8 @@ class ApexBridgeViewController: CAPBridgeViewController {
 
         // Apple in app purchase for the subscription screens. Same app-target pattern; NOT in packageClassList.
         bridge?.registerPluginInstance(ApexStorePlugin())
+        // "Share into Apex" (client files): same registration pattern.
+        bridge?.registerPluginInstance(ApexShareInboxPlugin())
 
         ApexLockCover.shared.trace("BRIDGE capacitorDidLoad - plugins registered, WebView about to load")
     }

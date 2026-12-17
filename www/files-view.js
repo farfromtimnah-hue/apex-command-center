@@ -29,6 +29,8 @@ function cfEnable() {
   });
   [SELLER_TABS, STAFF_FINANCE_TABS, STAFF_TABS].forEach(function (l) { if (l.indexOf("gmfiles") === -1) { l.push("gmfiles"); } });
   window.PORTAL_CLIENT_FILES = true;
+  // Anything shared into the app while it was closed, once the portal is drawn.
+  setTimeout(cfShareInbox, 2500);
 }
 
 // ── Loading ──────────────────────────────────────────────────────────────
@@ -705,3 +707,26 @@ function cfPersonSave() {
   cfPersonSend(change);
 }
 function cfPersonReset() { cfPersonSend({ reset: true }); }
+
+// ── Shared from another app (iPhone) ─────────────────────────────────────
+// The share extension leaves the file in an inbox; here it gets the two upload
+// questions, one file at a time. Without the plugin (web, older app) nothing runs.
+var cfShareSkip = {};
+function cfShareInbox() {
+  var cap = window.Capacitor, box = cap && cap.Plugins && cap.Plugins.ApexShareInbox;
+  if (!box || !window.PORTAL_CLIENT_FILES || document.getElementById("cfOver")) { return Promise.resolve(); }
+  return box.list().then(function (r) {
+    var name = ((r && r.files) || []).filter(function (n) { return !cfShareSkip[n]; })[0];
+    if (!name) { return null; }
+    cfShareSkip[name] = true;
+    return box.read({ name: name }).then(function (got) {
+      var bin = atob(got.data), bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+      var shown = name.replace(/^[0-9A-Fa-f-]{36}__/, "");
+      var ext = shown.split(".").pop().toLowerCase();
+      var types = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", heic: "image/heic" };
+      cfUploadStart({ file: new File([bytes], shown, { type: types[ext] || "" }), done: function () { box.remove({ name: name }).then(cfShareInbox); } });
+    });
+  }).catch(function () {});
+}
+document.addEventListener("visibilitychange", function () { if (!document.hidden) { cfShareSkip = {}; cfShareInbox(); } });

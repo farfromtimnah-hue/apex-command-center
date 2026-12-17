@@ -3212,8 +3212,8 @@ function gmRenderOutcomeModal() {
   var body = '<p class="gm-derived-note">' +
     (d.isPending
       ? (gmT("Você contatou ", "You contacted ") + '<strong>' + escHtml(d.lead_name || "") +
-         '</strong>' + gmT(" por ", " by ") + '<strong>' + gmMethodLabel(d.method) + '</strong> ' +
-         (d.at ? escHtml(gmPendingAgo(d.at)) : "") + '. ' +
+         '</strong>' + gmT(" por ", " by ") + '<strong>' + gmMethodLabel(d.method) + '</strong>' +
+         (d.at ? " " + escHtml(gmPendingAgo(d.at)) : "") + '. ' +
          gmT("O que aconteceu?", "What happened?"))
       : (gmT("Registrando: ", "Logging: ") + '<strong>' + gmMethodLabel(d.method) + '</strong>. ' +
          gmT("Escolha o resultado.", "Pick the outcome."))) + '</p>' +
@@ -4861,7 +4861,7 @@ function gmRenderBase() {
     '<div class="card-title">' + gmT("Clientes antigos para reativar", "Dormant customers to reactivate") + '</div>' +
     '<p class="u-mb-8px muted">' +
     gmT("Marcar como Reativado cria um novo lead no CRM com origem “Base de Clientes”.",
-        "Marking as Reativado creates a new CRM lead with source “Base de Clientes”.") + '</p>';
+        "Marking as Reactivated creates a new CRM lead with source “Customer base”.") + '</p>';
   if (!items.length) {
     html += '<p class="muted">' + gmT("Nenhum cliente cadastrado ainda.", "No customers yet.") + '</p>';
   } else {
@@ -4897,7 +4897,7 @@ function gmReactivateBase() {
   gmAsk({
     message: gmT(
     "Reativar \"" + row.cliente + "\"?\n\nIsso cria um novo lead no CRM com origem “Base de Clientes” e marca este cliente como Reativado.",
-    "Reactivate \"" + row.cliente + "\"?\n\nThis creates a new CRM lead with source “Base de Clientes” and marks this customer as Reativado."),
+    "Reactivate \"" + row.cliente + "\"?\n\nThis creates a new CRM lead with source “Customer base” and marks this customer as Reactivated."),
     yes: gmT("Sim, criar o lead", "Yes, create the lead"), keep: gmT("N\u00e3o criar", "Do not create it"),
     onYes: function() { gmReactivateBaseDo(); }
   });

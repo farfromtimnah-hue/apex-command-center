@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="pt" class="portal-ui">
 <head>
   <meta charset="UTF-8">
   <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
@@ -87,6 +87,7 @@
   <script src="datetime.js"></script>
   <title data-title-pt="Apex — Arquivos dos clientes" data-title-en="Apex &#8212; Client files">Apex — Arquivos dos clientes</title>
   <link rel="stylesheet" href="fonts.css?v=1">
+  <link rel="stylesheet" href="gm.css?v=1797466509">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -566,39 +567,35 @@
     @media (prefers-reduced-motion: reduce) {
       #heroBgImage.is-loaded { animation: none; }
     }
-    .cf-page.below-section, #cfBody.below-section { padding: 0; gap: 12px; }
-
-    /* ── Client files (approved drawing staff-screen, 2026-12-16) ─────────── */
+    /* ── Client files: the client portal's approved look ─────────────────────
+       The screen uses the portal's own classes (gm.css, bs.css, portal-ui.css,
+       loaded here and nowhere else on the staff side). Below is only what the
+       staff screen has that the portal does not. */
+    .cf-page.below-section, #cfBody.below-section { padding: 0; gap: 0; }
+    #cfBody.below-section { display: block; }
     .cf-page { max-width: 640px; width: 100%; margin: 0 auto; }
     .cf-page h1 { font-size: 22px; font-weight: 700; }
-    .cf-search { width: 100%; border: 1px solid var(--border); border-radius: 22px; padding: 11px 16px; font-family: 'Inter', sans-serif; font-size: 16px; background: var(--card); color: var(--text); }
-    .cf-tabs { display: flex; gap: 4px; background: var(--border); border-radius: 22px; padding: 3px; }
-    .cf-tabs button { flex: 1; border: 0; border-radius: 20px; background: transparent; min-height: 40px; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14px; color: var(--text); cursor: pointer; }
-    .cf-tabs button.active { background: var(--card); }
-    .cf-pick { background: var(--header); color: #fff; border-radius: 16px; padding: 12px 16px; }
-    .cf-pick label { display: block; font-size: 13px; opacity: 0.75; }
-    .cf-pick select { width: 100%; background: transparent; color: #fff; border: 0; font-family: 'Inter', sans-serif; font-size: 20px; font-weight: 700; }
-    .cf-pick option { color: var(--text); }
-    .cf-list { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-    .cf-slot { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-radius: 12px; background: var(--surface); padding: 10px 12px; min-height: 56px; font-family: 'Inter', sans-serif; color: var(--text); cursor: pointer; }
-    .cf-slot.is-empty { background: var(--card); border: 2px dashed var(--border); cursor: default; }
-    .cf-text { flex: 1; min-width: 0; }
-    .cf-name { display: block; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
-    .cf-sub { display: block; font-size: 13px; color: var(--muted); }
-    .cf-ic { flex: none; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; }
-    .cf-ic.is-ok { background: rgba(63,125,78,0.14); color: #2f6b3e; }
-    .cf-ic.is-auto { background: var(--gold); color: #1a1a1d; }
-    .cf-ic.is-empty { border: 2px solid var(--border); color: var(--muted); }
-    .cf-tag { font-size: 12px; font-weight: 600; color: var(--brown); }
-    .cf-chev { color: var(--muted); font-size: 20px; }
-    .cf-up { border: 0; border-radius: 999px; background: var(--header); color: #fff; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 13px; padding: 0 14px; min-height: 36px; cursor: pointer; }
-    .cf-wide { border: 0; border-radius: 999px; background: var(--header); color: #fff; font-family: 'Inter', sans-serif; font-weight: 700; font-size: 15px; min-height: 48px; width: 100%; cursor: pointer; }
-    .cf-link { border: 0; background: transparent; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14px; min-height: 40px; cursor: pointer; color: var(--text); width: 100%; }
-    .cf-files { display: flex; flex-direction: column; gap: 5px; margin-left: 22px; }
-    .cf-file { text-align: left; border: 0; border-left: 3px solid var(--gold); background: var(--surface); padding: 10px 12px; font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text); cursor: pointer; }
-    .cf-note { font-size: 14px; color: var(--muted); padding: 0 4px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    html.portal-ui .cf-hero select.cf-hero-big { width: 100%; min-height: 36px; padding: 0; background: transparent; color: #fff; border: 0; border-radius: 0; font-family: inherit; font-size: 21px; cursor: pointer; }
+    .cf-hero option { color: var(--label); }
+    .cf-ic-auto { background: var(--gold); color: #1a1a1d; }
+    .cf-tag { font-size: 12px; font-weight: 600; color: #7a5f18; }
+    .cf-files { margin: 0 0 6px 22px; }
+    html.portal-ui #cfRoot .cf-files > .gm-stage-section { margin: 0; }
+    #cfRoot .gm-row .gm-lead-main > span { display: block; }
+    .cf-pick-note { margin-top: 0; }
+    #cfDialog[hidden] { display: none; }
+    .form-status.is-error { color: var(--red); }
+    /* The staff header stays as on every other staff page. */
+    html.portal-ui #appHeader .lang-btn { font-size: 11px; letter-spacing: 0.8px; min-height: 0; }
+    /* The slot name box and the notice sit above an open sheet. */
+    html.portal-ui .gm-ask .gm-sheet input { background: var(--fill) !important; border: 1px solid transparent !important; border-radius: 14px !important; min-height: 46px; font-size: 16px !important; }
+    .gm-toast { z-index: 10001; }
     @media (max-width: 600px) { .cf-page { max-width: none; } }
   </style>
+  <!-- The approved look, same files and order as portal.html. After the styles above on purpose. -->
+  <link rel="stylesheet" href="bs.css?v=1797441620">
+  <link rel="stylesheet" href="portal-ui.css?v=1797473232">
 </head>
 <body class="lang-pt">
 
@@ -629,30 +626,31 @@
       </div>
       <main id="appMain" hidden>
         <div class="below-section">
-          <div class="cf-page below-section">
+          <div class="cf-page below-section" id="cfRoot">
             <h1>
               <span class="show-pt">Arquivos dos clientes</span>
               <span class="show-en">Client files</span>
             </h1>
-            <input type="search" id="cfSearch" class="cf-search" autocomplete="off" data-ph-pt="Buscar em todos os arquivos" data-ph-en="Search all files" placeholder="Buscar em todos os arquivos" oninput="searchInput(this.value)">
-            <div class="cf-tabs">
-              <button type="button" id="cfByClient" class="active" onclick="setMode('client')"><span class="show-pt">Por cliente</span><span class="show-en">By client</span></button>
-              <button type="button" id="cfByType" onclick="setMode('type')"><span class="show-pt">Por tipo</span><span class="show-en">By type</span></button>
+            <input type="search" id="cfSearch" class="gm-lead-search-input cf-wide" autocomplete="off" data-ph-pt="Buscar em todos os arquivos" data-ph-en="Search all files" placeholder="Buscar em todos os arquivos" oninput="searchInput(this.value)">
+            <div class="gm-subnav cf-switcher">
+              <button type="button" id="cfByClient" class="gm-stage-chip gm-chip-active" onclick="setMode('client')"><span class="show-pt">Por cliente</span><span class="show-en">By client</span></button>
+              <button type="button" id="cfByType" class="gm-stage-chip" onclick="setMode('type')"><span class="show-pt">Por tipo</span><span class="show-en">By type</span></button>
             </div>
-            <div id="cfBody" class="below-section"><p class="cf-note"><span class="show-pt">Carregando…</span><span class="show-en">Loading…</span></p></div>
+            <div id="cfBody" class="below-section"><p class="cf-line"><span class="show-pt">Carregando…</span><span class="show-en">Loading…</span></p></div>
           </div>
         </div>
       </main>
     </div>
   </div>
 
-  <div id="cfDialog" class="modal-overlay" hidden>
-    <div class="modal-box">
-      <div class="modal-header">
-        <h3 id="cfDialogTitle"></h3>
-        <button class="modal-close" type="button" onclick="dialogClose()">&#215;</button>
+  <div id="cfDialog" class="gm-sheet-overlay cf-over" hidden>
+    <div class="gm-sheet">
+      <div class="gm-sheet-grabber"></div>
+      <div class="gm-sheet-head">
+        <div class="gm-sheet-title" id="cfDialogTitle"></div>
+        <button class="gm-sheet-close" type="button" onclick="dialogClose()">&#10005;</button>
       </div>
-      <div class="modal-body" id="cfDialogBody"></div>
+      <div class="gm-sheet-body" id="cfDialogBody"></div>
     </div>
   </div>
   <input type="file" id="cfPickFile" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv" hidden>
@@ -778,7 +776,7 @@
         render();
         indexOld();
       }).catch(function (e) {
-        document.getElementById("cfBody").innerHTML = '<p class="cf-note">' + escHtml(e.message) + '</p>';
+        document.getElementById("cfBody").innerHTML = '<p class="cf-line">' + escHtml(e.message) + '</p>';
       });
     }
     // Older typed PDFs have no search words yet: read a few each visit.
@@ -812,26 +810,33 @@
       if (i.kind === "doc" && !i.client_visible) { bits.push(t("o cliente não vê", "client cannot see it")); }
       return bits.join(" · ");
     }
+    // The portal's list row (files-view.js cfRow): title, small line, chevron.
+    function row(title, sub, onclick, open) {
+      return '<button type="button" class="gm-row" onclick="' + onclick + '"><span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' + escHtml(title) + '</span>' +
+        (sub ? '<span class="u-ws-normal gm-lead-sub">' + escHtml(sub) + '</span>' : "") + '</span><span class="gm-lead-side"><span class="cf-chev" aria-hidden="true">' + (open ? "&#9662;" : "&rsaquo;") + '</span></span></button>';
+    }
+    function section(rows) { return '<div class="gm-stage-section">' + rows + '</div>'; }
+    function emptyRow(text) { return '<div class="gm-stage-empty muted">' + text + '</div>'; }
     function fileButton(i, withClient) {
-      return '<button type="button" class="cf-file" onclick="openItem(' + attr(i.kind) + ',' + attr(i.id) + ')">' +
-        escHtml((withClient ? clientName(i.client_id) + " · " : "") + itemLine(i)) + '</button>';
+      var bits = itemLine(i).split(" · ");
+      return row((withClient ? clientName(i.client_id) + " · " : "") + bits[0], bits.slice(1).join(" · "), 'openItem(' + attr(i.kind) + ',' + attr(i.id) + ')');
     }
     function render() {
       if (!data) { return; }
-      document.getElementById("cfByClient").classList.toggle("active", mode === "client");
-      document.getElementById("cfByType").classList.toggle("active", mode === "type");
+      document.getElementById("cfByClient").classList.toggle("gm-chip-active", mode === "client");
+      document.getElementById("cfByType").classList.toggle("gm-chip-active", mode === "type");
       var body = document.getElementById("cfBody");
       if (query) { body.innerHTML = searchHtml(); return; }
       body.innerHTML = mode === "client" ? clientHtml() : typeHtml();
     }
     function searchHtml() {
-      if (results === null) { return '<p class="cf-note">' + t("Buscando…", "Searching…") + '</p>'; }
-      if (!results.length) { return '<p class="cf-note">' + t("Nada encontrado.", "Nothing found.") + '</p>'; }
-      return '<div class="content-card cf-list">' + results.map(function (i) { return fileButton(i, true); }).join("") + '</div>';
+      if (results === null) { return '<p class="cf-line">' + t("Buscando…", "Searching…") + '</p>'; }
+      if (!results.length) { return section(emptyRow(t("Nada encontrado.", "Nothing found."))); }
+      return section(results.map(function (i) { return fileButton(i, true); }).join(""));
     }
     function clientHtml() {
       var mine = data.items.filter(function (i) { return i.client_id === clientId; });
-      var html = '<div class="cf-pick"><label for="cfClient">' + t("Cliente", "Client") + '</label><select id="cfClient" onchange="clientId=this.value;openRow=null;render()">' +
+      var html = '<div class="cf-hero"><label class="cf-hero-small" for="cfClient">' + t("Cliente", "Client") + '</label><select id="cfClient" class="cf-hero-big" onchange="clientId=this.value;openRow=null;render()">' +
         data.clients.map(function (c) { return '<option value="' + escHtml(c.id) + '"' + (c.id === clientId ? " selected" : "") + '>' + escHtml(c.name) + '</option>'; }).join("") + '</select></div>';
       var rows = allTypes().map(function (s) {
         var files = mine.filter(function (i) { return i.slot === s.key; });
@@ -840,39 +845,38 @@
         var sub = auto ? (s.key === "sessions" ? (files.length === 1 ? t("1 sessão", "1 session") : t(files.length + " sessões", files.length + " sessions")) : (files.length ? (isEn() ? s.sub_en : s.sub_pt) : t("Ainda não", "Not yet")))
           : (files.length ? count(files.length) : t("Vazio", "Empty"));
         var icon = auto ? "&#9889;" : (files.length ? "&#10003;" : "+");
-        var kind = auto ? "is-auto" : (files.length ? "is-ok" : "is-empty");
-        var inner = '<span class="cf-ic ' + kind + '" aria-hidden="true">' + icon + '</span><span class="cf-text"><span class="cf-name">' + escHtml(label(s)) + '</span><span class="cf-sub">' + escHtml(sub) + '</span></span>';
+        var kind = auto ? "cf-ic-auto" : (files.length ? "cf-ic-ok" : "cf-ic-empty");
+        var inner = '<span class="cf-ic ' + kind + '" aria-hidden="true">' + icon + '</span><span class="cf-slot-text"><span class="cf-slot-name">' + escHtml(label(s)) + '</span><span class="cf-slot-sub">' + escHtml(sub) + '</span></span>';
         if (!files.length && !auto) {
-          return '<div class="cf-slot is-empty">' + inner + (canEdit() ? '<button type="button" class="cf-up" onclick="pickFile(' + attr(s.key) + ')">' + t("Enviar", "Upload") + '</button>' : "") + '</div>';
+          return '<div class="cf-slot cf-slot-empty">' + inner + (canEdit() ? '<button type="button" class="cf-slot-btn" onclick="pickFile(' + attr(s.key) + ')">' + t("Enviar", "Upload") + '</button>' : "") + '</div>';
         }
-        var row = '<button type="button" class="cf-slot" onclick="toggleRow(' + attr(s.key) + ')">' + inner + (auto ? '<span class="cf-tag">' + t("preenche sozinho", "fills itself") + '</span>' : "") +
+        var out = '<button type="button" class="cf-slot" onclick="toggleRow(' + attr(s.key) + ')">' + inner + (auto ? '<span class="cf-tag">' + t("preenche sozinho", "fills itself") + '</span>' : "") +
           '<span class="cf-chev" aria-hidden="true">' + (openRow === s.key ? "&#9662;" : "&rsaquo;") + '</span></button>';
         if (openRow === s.key) {
-          row += '<div class="cf-files">' + (files.length ? files.map(function (i) { return fileButton(i); }).join("") : '<span class="cf-note">' + t("Nada ainda.", "Nothing yet.") + '</span>') +
-            (!auto && canEdit() && s.key !== "unsorted" ? '<button type="button" class="cf-link" onclick="pickFile(' + attr(s.key) + ')">' + t("+ Enviar outro", "+ Upload another") + '</button>' : "") +
-            (s.custom && canEdit() ? '<button type="button" class="cf-link" onclick="slotRename(' + attr(s.id) + ')">' + t("Renomear item", "Rename slot") + '</button><button type="button" class="cf-link" onclick="slotRemove(' + attr(s.id) + ')">' + t("Remover item", "Remove slot") + '</button>' : "") + '</div>';
+          out += '<div class="cf-files">' + section(files.length ? files.map(function (i) { return fileButton(i); }).join("") : emptyRow(t("Nada ainda.", "Nothing yet."))) +
+            (!auto && canEdit() && s.key !== "unsorted" ? '<button type="button" class="cf-add" onclick="pickFile(' + attr(s.key) + ')">' + t("+ Enviar outro", "+ Upload another") + '</button>' : "") +
+            (s.custom && canEdit() ? '<div class="cf-pair"><button type="button" class="gm-btn-secondary" onclick="slotRename(' + attr(s.id) + ')">' + t("Renomear item", "Rename slot") + '</button><button type="button" class="gm-btn-secondary" onclick="slotRemove(' + attr(s.id) + ')">' + t("Remover item", "Remove slot") + '</button></div>' : "") + '</div>';
         }
-        return row;
+        return out;
       }).join("");
-      return html + '<div class="content-card cf-list">' + rows + (canEdit() ? '<button type="button" class="cf-link" onclick="slotAdd()">' + t("+ Adicionar um item", "+ Add a slot") + '</button>' : "") + '</div>' +
-        (canEdit() ? '<button type="button" class="cf-wide" onclick="pickFile(null)">' + t("Enviar um arquivo", "Upload a file") + '</button>' : "");
+      return html + '<div class="content-card cf-slots">' + rows + (canEdit() ? '<button type="button" class="cf-add" onclick="slotAdd()">' + t("+ Adicionar um item", "+ Add a slot") + '</button>' : "") + '</div>' +
+        (canEdit() ? '<button type="button" class="gm-btn-primary cf-wide" onclick="pickFile(null)">' + t("Enviar um arquivo", "Upload a file") + '</button>' : "");
     }
     function typeHtml() {
       if (!typeKey) { typeKey = data.slots[0].key; }
-      var html = '<div class="cf-pick"><label for="cfType">' + t("Tipo", "Type") + '</label><select id="cfType" onchange="typeKey=this.value;openType=null;render()">' +
+      var html = '<div class="cf-hero"><label class="cf-hero-small" for="cfType">' + t("Tipo", "Type") + '</label><select id="cfType" class="cf-hero-big" onchange="typeKey=this.value;openType=null;render()">' +
         allTypes().map(function (s) { return '<option value="' + escHtml(s.key) + '"' + (s.key === typeKey ? " selected" : "") + '>' + escHtml(label(s)) + '</option>'; }).join("") + '</select></div>' +
-        '<p class="cf-note">' + t("Escolha um cliente", "Pick a client") + '</p><div class="content-card cf-list">';
+        '<p class="cf-line cf-pick-note">' + t("Escolha um cliente", "Pick a client") + '</p>';
       var by = {};
       data.items.forEach(function (i) { if (i.slot === typeKey) { (by[i.client_id] = by[i.client_id] || []).push(i); } });
       var clients = data.clients.slice().sort(function (a, b) { return (by[b.id] ? 1 : 0) - (by[a.id] ? 1 : 0) || a.name.localeCompare(b.name); });
-      html += clients.map(function (c) {
+      html += section(clients.map(function (c) {
         var files = by[c.id] || [];
-        var row = '<button type="button" class="cf-slot" onclick="toggleClient(' + attr(c.id) + ')"><span class="cf-text"><span class="cf-name">' + escHtml(c.name) + '</span><span class="cf-sub">' + escHtml(count(files.length)) + '</span></span>' +
-          '<span class="cf-chev" aria-hidden="true">' + (openType === c.id ? "&#9662;" : "&rsaquo;") + '</span></button>';
-        if (openType === c.id) { row += '<div class="cf-files">' + files.map(function (i) { return fileButton(i); }).join("") + '</div>'; }
-        return row;
-      }).join("");
-      return html + '</div>';
+        var out = row(c.name, count(files.length), 'toggleClient(' + attr(c.id) + ')', openType === c.id);
+        if (openType === c.id) { out += '<div class="cf-files">' + section(files.map(function (i) { return fileButton(i); }).join("")) + '</div>'; }
+        return out;
+      }).join(""));
+      return html;
     }
     function setMode(m) { mode = m; query = ""; document.getElementById("cfSearch").value = ""; render(); }
     function toggleRow(k) { openRow = openRow === k ? null : k; render(); }
@@ -894,7 +898,7 @@
       document.getElementById("cfDialogBody").innerHTML = body;
       document.getElementById("cfDialog").hidden = false;
     }
-    function group(labelText, control) { return '<div class="field-group"><label>' + escHtml(labelText) + '</label>' + control + '</div>'; }
+    function group(labelText, control) { return '<div><label class="gm-field-label">' + escHtml(labelText) + '</label><div class="gm-editor-input">' + control + '</div></div>'; }
     function options(list, chosen) {
       return list.map(function (o) { return '<option value="' + escHtml(o[0]) + '"' + (o[0] === chosen ? " selected" : "") + '>' + escHtml(o[1]) + '</option>'; }).join("");
     }
@@ -911,12 +915,12 @@
       var i = findItem(kind, id);
       if (!i) { return; }
       if (i.kind !== "doc") { window.location.href = i.open; return; }
-      var body = '<p class="cf-note">' + escHtml([clientName(i.client_id), i.file_name, formatDateUTC(i.date)].filter(Boolean).join(" · ")) + '</p>' +
-        (i.has_file ? '<button type="button" class="btn-primary" onclick="openDoc(' + attr(i.client_id) + ',' + attr(i.id) + ')">' + t("Abrir", "Open") + '</button>' : '<p class="cf-note">' + t("Sem arquivo ainda. Abra o cliente para enviar.", "No file yet. Open the client to upload it.") + '</p>');
+      var body = '<p class="u-ws-normal muted">' + escHtml([clientName(i.client_id), i.file_name, formatDateUTC(i.date)].filter(Boolean).join(" · ")) + '</p>' +
+        (i.has_file ? '<button type="button" class="gm-btn-primary cf-wide" onclick="openDoc(' + attr(i.client_id) + ',' + attr(i.id) + ')">' + t("Abrir", "Open") + '</button>' : '<p class="muted">' + t("Sem arquivo ainda. Abra o cliente para enviar.", "No file yet. Open the client to upload it.") + '</p>');
       if (canEdit()) {
         body += group(t("Que tipo é?", "What type is it?"), '<select id="cfEType">' + slotOptions(i.slot === "unsorted" || i.slot === "agreement" ? "" : i.slot) + '</select>') +
           group(t("Vence em (pode ficar vazio)", "Expires on (can stay empty)"), '<input type="date" id="cfEDate" value="' + escHtml(i.expires_on || "") + '">') +
-          '<div class="form-status" id="cfStatus"></div><button type="button" class="btn-primary" onclick="saveItem(' + attr(i.id) + ')">' + t("Salvar", "Save") + '</button>';
+          '<div class="form-status" id="cfStatus"></div><button type="button" class="gm-btn-secondary cf-wide" onclick="saveItem(' + attr(i.id) + ')">' + t("Salvar", "Save") + '</button>';
       }
       dialog(itemTitle(i), body);
     }
@@ -956,19 +960,21 @@
       if (file.size > 20 * 1024 * 1024) { pageNotice(t("Arquivo muito grande. Máximo 20 MB.", "File too large. Maximum 20 MB.")); return; }
       pending = { file: file, busy: false };
       dialog(t("Enviar um arquivo", "Upload a file"),
-        '<p class="cf-note">' + escHtml(file.name) + '</p>' +
+        '<p class="u-ws-normal muted">' + escHtml(file.name) + '</p>' +
         group(t("Que tipo é?", "What type is it?"), '<select id="cfUType">' + slotOptions(slot) + '</select>') +
         group(t("Cliente", "Client"), '<select id="cfUClient">' + options(data.clients.map(function (c) { return [c.id, c.name]; }), clientId) + '</select>') +
         group(t("Onde o cliente vê", "Where the client sees it"), '<select id="cfUWhere">' + options([["client", t("Documentos do cliente", "Client documents")], ["seller", t("Material de vendas (vendedores também veem)", "Sales material (salespeople see it too)")],
           ["hidden", t("Só a equipe Apex", "Apex staff only")]], slot === "s:sales_training" ? "seller" : "client") + '</select>') +
         group(t("Isto vence? Se sim, quando?", "Does this expire? If so, when?"), '<input type="date" id="cfUDate">') +
-        '<button type="button" class="cf-link" onclick="skipDate()" id="cfSkip">' + t("Pular", "Skip") + '</button>' +
-        '<div class="form-status" id="cfStatus"></div><button type="button" class="btn-primary" id="cfSend" onclick="sendUpload()">' + t("Enviar", "Upload") + '</button>');
+        '<button type="button" class="gm-btn-secondary cf-wide" onclick="skipDate()" id="cfSkip">' + t("Pular", "Skip") + '</button>' +
+        '<div class="form-status" id="cfStatus"></div><button type="button" class="gm-btn-primary cf-wide" id="cfSend" onclick="sendUpload()">' + t("Enviar", "Upload") + '</button>');
     }
     function skipDate() {
       var d = document.getElementById("cfUDate");
-      d.value = ""; d.parentNode.hidden = true;
-      document.getElementById("cfSkip").textContent = t("Sem data. Pode adicionar depois.", "No date. You can add it later.");
+      d.value = ""; d.parentNode.parentNode.hidden = true;
+      var note = document.getElementById("cfSkip");
+      note.className = "cf-link cf-wide";
+      note.textContent = t("Sem data. Pode adicionar depois.", "No date. You can add it later.");
     }
     function sendUpload() {
       if (!pending || pending.busy) { return; }
@@ -1015,6 +1021,9 @@
       pageDialog({ message: t("Remover este item? Os arquivos continuam guardados.", "Remove this slot? Its files stay saved."), yes: t("Sim, remover", "Yes, remove"), keep: t("Manter", "Keep it"), onYes: function () {
         api("/api/gm/cf/staff/slots/" + encodeURIComponent(id), { method: "DELETE" }).then(load).catch(function (e) { pageNotice(e.message); });
       } });
+      // Removing is drawn red, as in the portal.
+      var yes = document.querySelector(".gm-ask .gm-btn-primary");
+      if (yes) { yes.classList.add("gm-ask-danger"); }
     }
     document.addEventListener("apex:langchange", function () { render(); });
     document.addEventListener("click", function (e) { if (e.target === document.getElementById("cfDialog")) { dialogClose(); } });
@@ -1136,7 +1145,7 @@
     //   onKeep   optional, called when Keep, Escape or a tap outside closes it
     // With no `yes` it is a plain note with one button (used to show a link
     // that must be copied by hand). Escape and a tap outside both mean keep.
-    var PAGE_DIALOG_CLASSES = {"overlay": "modal-overlay", "overlayStyle": "", "box": "modal-box", "boxStyle": "", "body": "modal-body", "title": "", "titleStyle": "font-size:16px;font-weight:700;", "text": "", "textStyle": "font-size:14px;line-height:1.5;", "actionsStyle": "display:flex;flex-direction:column;gap:10px;margin-top:16px;", "yes": "btn-primary", "yesStyle": "", "keep": "", "keepStyle": "background:transparent;color:#1a1a1d;border:1px solid #e8e2d9;border-radius:7px;padding:10px 16px;font-family:'Inter',sans-serif;font-size:13px;font-weight:500;cursor:pointer;", "keepFirst": false};
+    var PAGE_DIALOG_CLASSES = {"overlay": "gm-sheet-overlay gm-ask", "overlayStyle": "", "box": "gm-sheet", "boxStyle": "", "body": "", "title": "", "titleStyle": "", "text": "gm-sheet-title", "textStyle": "", "actionsStyle": "", "yes": "gm-btn-primary", "yesStyle": "", "keep": "gm-btn-secondary", "keepStyle": "", "keepFirst": false};
     var pageDialogOpen = null;
     function pageDialog(o) {
       if (pageDialogOpen) { return false; }
@@ -1249,11 +1258,12 @@
         el = document.createElement("div");
         el.id = "pageNotice";
         el.setAttribute("role", "alert");
-        el.style.cssText = "position:fixed;left:50%;bottom:26px;transform:translateX(-50%);max-width:92vw;background:#1a1a1d;color:#fff;font-family:'Inter',sans-serif;font-size:13px;line-height:1.4;padding:11px 18px;border-radius:24px;box-shadow:0 4px 20px rgba(0,0,0,0.24);z-index:10001;display:none;";
+        el.className = "gm-toast";
+        el.style.display = "none";
         document.body.appendChild(el);
       }
       el.textContent = msg;
-      el.style.display = "block";
+      el.style.display = "flex";
       clearTimeout(el._timer);
       el._timer = setTimeout(function() { el.style.display = "none"; }, 8000);
     }

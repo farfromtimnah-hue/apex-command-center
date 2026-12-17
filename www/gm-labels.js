@@ -280,6 +280,7 @@
     "Orgânico": "Organic",
     "Tráfego pago": "Paid traffic",
     "Indicação": "Referral",
+    "Link da bio": "Link in bio",
     "Base de Clientes": "Customer base",
     "Parceiro": "Partner",
     "Thumbtack": "Thumbtack",

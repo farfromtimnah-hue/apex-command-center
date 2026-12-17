@@ -904,6 +904,19 @@
   // name; a sentence with no Portuguese version stays as sent).
   var CONTRACT_DISCLAIMER_CUSTOM_EN = "This contract contains a custom clause that was not reviewed by an attorney.";
   var CONTRACT_DISCLAIMER_CUSTOM_PT = "Este contrato tem uma cl\u00e1usula personalizada que n\u00e3o foi revisada por um advogado.";
+  // Pool safety choices are stored and printed in the statute's English; the
+  // owner's screen shows them in the portal language.
+  var POOL_SAFETY_PT = {
+    a: "(a) Isolada da casa por um cercado que atende \u00e0 s. 515.29",
+    b: "(b) Cobertura de seguran\u00e7a aprovada para piscina",
+    c: "(c) Alarmes de sa\u00edda em todas as portas e janelas com acesso direto (85 dB A a 10 p\u00e9s)",
+    d: "(d) Dispositivos que fecham e travam sozinhos em todas as portas com acesso direto (abertura a no m\u00ednimo 54 polegadas de altura)",
+    e: "(e) Alarme de piscina certificado pela norma ASTM F2208"
+  };
+  function poolSafetyFeature(text, en) {
+    var t = text || "";
+    return (!en && POOL_SAFETY_PT[t.charAt(1)]) || t;
+  }
   function contractDisclaimer(text, en) {
     var t = text || "";
     if (en) { return t; }
@@ -946,6 +959,7 @@
     contractTradeLabel: contractTradeLabel,
     contractNoticeWhy: contractNoticeWhy,
     contractDisclaimer: contractDisclaimer,
+    poolSafetyFeature: poolSafetyFeature,
     payStepLabel: payStepLabel,
     contractFieldLabel: contractFieldLabel,
     contractFieldType: contractFieldType,

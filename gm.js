@@ -11131,7 +11131,7 @@ function gmRenderContractSheet() {
     if (outFl) { q += gmConStateFactsHtml(c, true) + gmConStateValuesHtml(c, true); }
     if (c.builds_pools) {
       q += gmSheetRowHtml("tag", gmT("Obra de piscina", "Pool job"), f.is_pool ? gmT("Sim", "Yes") : gmT("Não", "No"));
-      if (f.is_pool && !outFl) { q += gmSheetRowHtml("tag", gmT("Recurso de segurança da piscina", "Pool safety feature"), escHtml(f.pool_safety_feature || "")); }
+      if (f.is_pool && !outFl) { q += gmSheetRowHtml("tag", gmT("Recurso de segurança da piscina", "Pool safety feature"), escHtml(GmLabels.poolSafetyFeature(f.pool_safety_feature, isEn()))); }
     }
     q += gmSheetRowHtml("clock", gmT("Proposta v\u00e1lida at\u00e9", "Offer valid until"), c.offer_expiry_date ? escHtml(formatDate(c.offer_expiry_date)) : "");
   } else {
@@ -11159,7 +11159,7 @@ function gmRenderContractSheet() {
       q += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="u-w-22px u-height-22px" ' + (f.is_pool ? "checked" : "") + ' onchange="gmConSetFlag(\'is_pool\', this.checked)"> ' + (outFl ? gmT("Obra de piscina", "Pool job") : gmT("Obra de piscina (anexa os dois documentos do Capítulo 515)", "Pool job (attaches the two Chapter 515 documents)")) + '</label>';
       if (f.is_pool && !outFl) {
         q += '<label class="gm-field-label" for="gmConSafety">' + gmT("Recurso de segurança da piscina (s. 515.27) *", "Pool safety feature (s. 515.27) *") + '</label><select id="gmConSafety" class="gm-input" onchange="gmConSetFlag(\'pool_safety_feature\', this.value)"><option value="">' + gmT("— escolher —", "— choose —") + '</option>' +
-          (c.safety_features || []).map(function(s) { return '<option value="' + escHtml(s) + '"' + (f.pool_safety_feature === s ? " selected" : "") + '>' + escHtml(s) + '</option>'; }).join("") + '</select>';
+          (c.safety_features || []).map(function(s) { return '<option value="' + escHtml(s) + '"' + (f.pool_safety_feature === s ? " selected" : "") + '>' + escHtml(GmLabels.poolSafetyFeature(s, isEn())) + '</option>'; }).join("") + '</select>';
       }
     }
     q += '<label class="gm-field-label" for="gmConExpiry">' + gmT("Proposta válida até", "Offer valid until") + '</label><input type="date" id="gmConExpiry" class="gm-input" value="' + escHtml(c.offer_expiry_date || "") + '" onchange="gmConSave({ offer_expiry_date: this.value })">';
@@ -17843,7 +17843,7 @@ function gmEstFlowFormHtml() {
       h += gmEstFlowChips(gmT("Tipo do imóvel", "Property type"), GM_CON_PROPERTY_TYPES.map(function(t) { return { sel: f.flags.property_type === t[0], text: gmT(t[1], t[2]), arg: "'ptype','" + t[0] + "'" }; }), "gmEstFlowPick") + (f.errs.ptype ? gmEstFlowErr("ptype") : "");
     }
     if (p.need_pool_safety && gmEstFlowIsPool()) {
-      h += gmEstFlowChips(gmT("Recurso de segurança da piscina (s. 515.27) *", "Pool safety feature (s. 515.27) *"), p.need_pool_safety.map(function(t, ix) { return { sel: f.flags.pool_safety_feature === t, text: t, arg: "'safety'," + ix }; }), "gmEstFlowPick") + (f.errs.safety ? gmEstFlowErr("safety") : "");
+      h += gmEstFlowChips(gmT("Recurso de segurança da piscina (s. 515.27) *", "Pool safety feature (s. 515.27) *"), p.need_pool_safety.map(function(t, ix) { return { sel: f.flags.pool_safety_feature === t, text: GmLabels.poolSafetyFeature(t, isEn()), arg: "'safety'," + ix }; }), "gmEstFlowPick") + (f.errs.safety ? gmEstFlowErr("safety") : "");
     }
     gmEstFlowQuestions().forEach(function(q) {
       var k = q.field, t = gmConFieldType(k), val = f.answers[k] || "";

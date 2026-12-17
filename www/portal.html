@@ -6254,7 +6254,9 @@
       if (anchor) {
         var r = anchor.getBoundingClientRect();
         panel.style.top = Math.round(r.bottom + 6) + "px";
-        panel.style.left = Math.round(r.left) + "px";
+        // The stretched strip puts the last button at the right edge: keep the
+        // 260px menu inside the window.
+        panel.style.left = Math.max(8, Math.min(Math.round(r.left), document.documentElement.clientWidth - 270)) + "px";
         // A short window must not push the last tool (Preços) off the screen:
         // the list scrolls inside the panel instead.
         panel.style.maxHeight = Math.max(160, window.innerHeight - Math.round(r.bottom + 6) - 12) + "px";

@@ -32885,14 +32885,20 @@ async function cfMaterialiseSlots(env, clientId) {
 }
 
 // ── Every file of a business, as items ───────────────────────────────────
-async function cfCollect(env, clientId, ctx, q) {
+// Which search words each file's stored text holds, as SQL columns (the text never leaves the database).
+function cfWordColumns(column, words) {
+    return words.map(function(w, i) { return ", instr(COALESCE(" + column + ", ''), ?) > 0 AS w" + i; }).join("");
+}
+function cfWordHits(row, words) { return words.map(function(w, i) { return !!(row && row["w" + i]); }); }
+async function cfCollect(env, clientId, ctx, words) {
+    words = words || [];
     var items = [];
     var meta = {};
     // The search text stays in the database: only a yes or no comes back.
-    var mrows = await env.DB.prepare(
+    var mst = env.DB.prepare(
         "SELECT source, source_id, type_key, folder_id, title, expires_on, expiry_skipped, private, " +
-        "text_index IS NULL AS no_text, instr(COALESCE(text_index, ''), ?) > 0 AS text_hit FROM cf_file_meta WHERE client_id = ?"
-    ).bind(q || "\u0000none", clientId).all();
+        "text_index IS NULL AS no_text" + cfWordColumns("text_index", words) + " FROM cf_file_meta WHERE client_id = ?");
+    var mrows = await mst.bind.apply(mst, words.concat([clientId])).all();
     (mrows.results || []).forEach(function(m) { meta[m.source + ":" + m.source_id] = m; });
     function add(it) {
         var m = meta[it.source + ":" + it.id];
@@ -32904,7 +32910,7 @@ async function cfCollect(env, clientId, ctx, q) {
             it.expiry_skipped = !!m.expiry_skipped;
             it.private = !!m.private || cfFolderPrivate(ctx.folders, it.folder_id);
             it.own_private = !!m.private;
-            it.text_hit = !!m.text_hit;
+            it.word_hits = cfWordHits(m, words);
         }
         it.needs_text = it.content_type === "application/pdf" && (!m || !!m.no_text);
         items.push(it);
@@ -32963,22 +32969,22 @@ async function cfGetIndex(clientId, request, env, actor) {
     var ctx = await cfContext(env, clientId);
     var kind = await cfTradeKind(env, clientId);
     var slots = await cfSlots(env, clientId, kind);
-    var items = (await cfCollect(env, clientId, ctx, q)).filter(function(it) {
+    var words = q ? q.split(" ").slice(0, 8) : [];
+    var items = (await cfCollect(env, clientId, ctx, words)).filter(function(it) {
         // A signed contract is reached the way contracts are: own, or everyone's.
         return cfVisible(actor, it, ctx);
     });
     var jobName = function(j) { return j ? (j.job_name || j.obra || "") : ""; };
     if (q) {
-        var words = q.split(" ");
         items = items.filter(function(it) {
-            if (it.text_hit) { return true; }
             var job = it.job_id ? ctx.jobs[it.job_id] : null;
             var lead = ctx.leads[it.lead_id || (job && job.lead_id)] || null;
             var type = cfTypeInfo(it.type_key, slots);
             var folder = it.folder_id ? ctx.folders[it.folder_id] : null;
             var hay = cfNorm([it.title, it.file_name, type && type.en, type && type.pt, jobName(job), job && job.obra, lead && lead.cliente, lead && lead.address,
                 folder && folder.name, folder && folder.parent_id && ctx.folders[folder.parent_id] && ctx.folders[folder.parent_id].name].filter(Boolean).join(" "));
-            return words.every(function(w) { return hay.indexOf(w) !== -1; });
+            // Every word must be in the file's details or in its words.
+            return words.every(function(w, i) { return hay.indexOf(w) !== -1 || !!(it.word_hits && it.word_hits[i]); });
         });
     }
     var jobs = ctx.jobList.filter(function(j) { return cfParentAllowed(actor, j, ctx.leads[j.lead_id] || null, ctx); }).map(function(j) {
@@ -33017,7 +33023,7 @@ async function cfGetIndex(clientId, request, env, actor) {
 // Where a file is and what it is, scoped to this business and this person.
 async function cfFindItem(env, clientId, actor, source, sourceId) {
     var ctx = await cfContext(env, clientId);
-    var it = (await cfCollect(env, clientId, ctx, "")).filter(function(x) { return x.source === source && x.id === sourceId; })[0];
+    var it = (await cfCollect(env, clientId, ctx, [])).filter(function(x) { return x.source === source && x.id === sourceId; })[0];
     if (!it || !cfVisible(actor, it, ctx)) { return null; }
     return { item: it, ctx: ctx };
 }
@@ -33380,12 +33386,13 @@ async function cfStaffIndex(request, env) {
     var signedDocs = {};
     var contracts = await cfAll(env, "SELECT d.id, d.client_id, d.number, d.signed_at, d.public_token, d.document_id FROM apex_contracts d WHERE d.signed_at IS NOT NULL AND d.voided_at IS NULL" + where, bind);
     contracts.forEach(function(c) { if (c.document_id) { signedDocs[c.document_id] = true; } });
+    var words = q ? q.split(" ").slice(0, 8) : [];
     var docSt = env.DB.prepare(
         "SELECT d.id, d.client_id, d.title, d.file_name, d.content_type, d.created_at, d.visibility, d.client_visible, " +
-        "CASE WHEN d.file_url IS NULL THEN 0 ELSE 1 END AS has_file, m.staff_type_key, m.expires_on, m.text_index IS NULL AS no_text, " +
-        "instr(COALESCE(m.text_index, ''), ?) > 0 AS text_hit " +
+        "CASE WHEN d.file_url IS NULL THEN 0 ELSE 1 END AS has_file, m.staff_type_key, m.expires_on, m.text_index IS NULL AS no_text" +
+        cfWordColumns("m.text_index", words) + " " +
         "FROM client_documents d LEFT JOIN cf_file_meta m ON m.client_id = d.client_id AND m.source = 'apex' AND m.source_id = d.id WHERE 1 = 1" + where + " ORDER BY d.created_at DESC");
-    var docs = await docSt.bind.apply(docSt, [q || "\u0000none"].concat(bind)).all();
+    var docs = await docSt.bind.apply(docSt, words.concat(bind)).all();
     (docs.results || []).forEach(function(d) {
         // A document already filed keeps its slot. The signed agreement and the
         // sales team's material are known without asking; the rest waits in "unsorted".
@@ -33393,7 +33400,7 @@ async function cfStaffIndex(request, env) {
             : (signedDocs[d.id] ? "agreement" : (d.visibility === "seller" ? "s:sales_training" : "unsorted"));
         items.push({ kind: "doc", id: d.id, client_id: d.client_id, slot: slot, title: d.title, file_name: d.file_name, content_type: d.content_type,
             date: d.created_at, expires_on: d.expires_on || null, client_visible: d.client_visible !== 0, sales: d.visibility === "seller", has_file: !!d.has_file,
-            needs_text: !!d.has_file && d.content_type === "application/pdf" && (d.no_text === 1 || d.no_text === null), text_hit: !!d.text_hit });
+            needs_text: !!d.has_file && d.content_type === "application/pdf" && (d.no_text === 1 || d.no_text === null), word_hits: cfWordHits(d, words) });
     });
     contracts.forEach(function(c) {
         // The signed PDF already filed stands for the agreement; otherwise the signed contract itself.
@@ -33410,15 +33417,13 @@ async function cfStaffIndex(request, env) {
     items = items.filter(function(i) { return names[i.client_id] !== undefined; });
     if (q) {
         var all = slots.concat([{ key: "agreement", en: "Agreement", pt: "Contrato" }, { key: "xray", en: "X-ray", pt: "Raio X" }, { key: "sessions", en: "Sessions", pt: "Sessões" }]);
-        var words = q.split(" ");
         items = items.filter(function(i) {
-            if (i.text_hit) { return true; }
             var s = all.filter(function(x) { return x.key === i.slot; })[0] || {};
             var hay = cfNorm([i.title, i.file_name, names[i.client_id], s.en, s.pt].filter(Boolean).join(" "));
-            return words.every(function(w) { return hay.indexOf(w) !== -1; });
+            return words.every(function(w, n) { return hay.indexOf(w) !== -1 || !!(i.word_hits && i.word_hits[n]); });
         });
     }
-    items.forEach(function(i) { delete i.text_hit; });
+    items.forEach(function(i) { delete i.word_hits; });
     return jsonOk({ clients: clients, slots: slots, items: items });
 }
 async function cfStaffRoute(path, request, env) {
@@ -33476,16 +33481,18 @@ async function cfStaffRoute(path, request, env) {
 }
 
 // ── Expiry reminders ─────────────────────────────────────────────────────
-// Once a day (the 13:00 UTC tick, 9 AM Eastern in summer): 30 days before, 7
-// days before, the day itself, and once in the week after. push_sent_log keeps
-// each reminder to one send.
+// 30 days before, 7 days before, the day itself, and once in the week after.
+// Runs on the ticks from 13:00 to 15:55 UTC (the morning, Eastern), a few sends
+// per tick so one run stays far inside Cloudflare's per run query limit; the
+// rest go on the next tick. push_sent_log keeps each reminder to one send.
+var CF_EXPIRY_PER_TICK = 3;
 function cfExpiryBucket(today, expires) {
     var days = Math.round((Date.parse(expires + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86400000);
     if (days > 30 || days < -7) { return null; }
     return days < 0 ? "late" : days === 0 ? "0" : days <= 7 ? "7" : "30";
 }
 async function cfExpiryTick(env, at) {
-    if (!(at.getUTCHours() === 13 && at.getUTCMinutes() < 5)) { return { sent: 0, skipped: "not the hour" }; }
+    if (at.getUTCHours() < 13 || at.getUTCHours() > 15) { return { sent: 0, skipped: "not the hour" }; }
     return cfRunExpiry(env, gmEasternToday());
 }
 async function cfRunExpiry(env, today) {
@@ -33493,7 +33500,25 @@ async function cfRunExpiry(env, today) {
     if (!(await cfReady(env))) { return out; }
     var lo = gmDateAddDays(today, -7), hi = gmDateAddDays(today, 30);
     var rows = [];
-    var meta = await cfAll(env, "SELECT client_id, source, source_id, expires_on, set_by_login FROM cf_file_meta WHERE expires_on >= ? AND expires_on <= ? ORDER BY expires_on LIMIT 300", [lo, hi]);
+    (await cfAll(env, "SELECT client_id, source, source_id, expires_on, set_by_login FROM cf_file_meta WHERE expires_on >= ? AND expires_on <= ? ORDER BY expires_on", [lo, hi])).forEach(function(m) {
+        rows.push({ client_id: m.client_id, source: m.source, id: m.source_id, expires_on: m.expires_on, staff: m.source === "apex" ? m.set_by_login : null });
+    });
+    (await cfAll(env, "SELECT id, client_id, name, coi_r2_key, coi_expires, wc_r2_key, wc_expires FROM gm_subcontractors WHERE archived = 0 AND ((coi_r2_key IS NOT NULL AND coi_expires >= ?1 AND coi_expires <= ?2) OR (wc_r2_key IS NOT NULL AND wc_expires >= ?1 AND wc_expires <= ?2))", [lo, hi])).forEach(function(s) {
+        if (s.coi_r2_key && s.coi_expires >= lo && s.coi_expires <= hi) { rows.push({ client_id: s.client_id, source: "sub_coi", id: s.id, expires_on: s.coi_expires, name: s.name + " \u00b7 COI" }); }
+        if (s.wc_r2_key && s.wc_expires >= lo && s.wc_expires <= hi) { rows.push({ client_id: s.client_id, source: "sub_wc", id: s.id, expires_on: s.wc_expires, name: s.name + " \u00b7 Workers' comp" }); }
+    });
+    if (!rows.length) { return out; }
+    var done = {};
+    (await cfAll(env, "SELECT dedupe_key FROM push_sent_log WHERE dedupe_key >= 'cfexp:' AND dedupe_key < 'cfexp;'", [])).forEach(function(r) { done[r.dedupe_key] = true; });
+    var due = [];
+    rows.forEach(function(x) {
+        var bucket = cfExpiryBucket(today, x.expires_on);
+        if (!bucket) { return; }
+        x.bucket = bucket;
+        x.key = "cfexp:" + x.source + ":" + x.id + ":" + x.expires_on + ":" + bucket;
+        out.due++;
+        if (done[x.key]) { out.already_sent++; } else { due.push(x); }
+    });
     var nameSql = {
         lead: "SELECT file_name AS n FROM gm_lead_files WHERE id = ? AND client_id = ?",
         job: "SELECT file_name AS n FROM gm_job_photos WHERE id = ? AND client_id = ?",
@@ -33501,38 +33526,30 @@ async function cfRunExpiry(env, today) {
         own: "SELECT file_name AS n FROM cf_files WHERE id = ? AND client_id = ?",
         apex: "SELECT title AS n, client_visible AS v FROM client_documents WHERE id = ? AND client_id = ?"
     };
-    for (var i = 0; i < meta.length; i++) {
-        var m = meta[i];
-        if (!nameSql[m.source]) { continue; }
-        var f = await env.DB.prepare(nameSql[m.source]).bind(m.source_id, m.client_id).first();
-        if (!f) { continue; }
-        rows.push({ client_id: m.client_id, ref: m.source + ":" + m.source_id, name: f.n, expires_on: m.expires_on,
+    var mark = async function(key) { await env.DB.prepare("INSERT OR IGNORE INTO push_sent_log (dedupe_key) VALUES (?)").bind(key).run(); };
+    for (var r = 0; r < due.length && r < CF_EXPIRY_PER_TICK; r++) {
+        var x = due[r], owner = true;
+        if (nameSql[x.source]) {
+            var f = await env.DB.prepare(nameSql[x.source]).bind(x.id, x.client_id).first();
+            // Removed since: nothing to remind about.
+            if (!f) { await mark(x.key); continue; }
+            x.name = f.n;
             // A document Apex hid from the business reminds only the Apex person who set the date.
-            owner: m.source !== "apex" || f.v !== 0, staff: m.source === "apex" ? m.set_by_login : null });
-    }
-    var subs = await cfAll(env, "SELECT id, client_id, name, coi_r2_key, coi_expires, wc_r2_key, wc_expires FROM gm_subcontractors WHERE archived = 0 AND ((coi_r2_key IS NOT NULL AND coi_expires >= ?1 AND coi_expires <= ?2) OR (wc_r2_key IS NOT NULL AND wc_expires >= ?1 AND wc_expires <= ?2)) LIMIT 300", [lo, hi]);
-    subs.forEach(function(s) {
-        if (s.coi_r2_key && s.coi_expires >= lo && s.coi_expires <= hi) { rows.push({ client_id: s.client_id, ref: "sub_coi:" + s.id, name: s.name + " · COI", expires_on: s.coi_expires, owner: true }); }
-        if (s.wc_r2_key && s.wc_expires >= lo && s.wc_expires <= hi) { rows.push({ client_id: s.client_id, ref: "sub_wc:" + s.id, name: s.name + " · Workers' comp", expires_on: s.wc_expires, owner: true }); }
-    });
-    var langs = {};
-    for (var r = 0; r < rows.length; r++) {
-        var x = rows[r];
-        var bucket = cfExpiryBucket(today, x.expires_on);
-        if (!bucket) { continue; }
-        out.due++;
-        if (langs[x.client_id] === undefined) { langs[x.client_id] = await gmOwnerPushLang(env, x.client_id); }
-        var en = langs[x.client_id] === "en";
+            owner = x.source !== "apex" || f.v !== 0;
+        }
+        var en = (await gmOwnerPushLang(env, x.client_id)) === "en";
         var when = x.expires_on.slice(5, 7) + "/" + x.expires_on.slice(8, 10) + "/" + x.expires_on.slice(0, 4);
-        var targets = x.owner ? await gmClientPushTargets(env, x.client_id, { owner: true }) : [];
-        if (x.staff) { targets = targets.concat([x.staff]); }
-        if (!targets.length) { out.no_devices++; continue; }
-        var payload = {
-            title: (bucket === "late" ? (en ? "Expired" : "Venceu") : (en ? "Expiring" : "Vencendo")) + ": " + String(x.name || (en ? "File" : "Arquivo")).slice(0, 60),
-            body: (bucket === "late" ? (en ? "Expired on " : "Venceu em ") : (en ? "Expires on " : "Vence em ")) + when,
-            url: "/portal.html?tab=gmfiles", tag: "cfexp-" + x.ref
+        var say = function(url, english) {
+            return {
+                title: (x.bucket === "late" ? (english ? "Expired" : "Venceu") : (english ? "Expiring" : "Vencendo")) + ": " + String(x.name || (english ? "File" : "Arquivo")).slice(0, 60),
+                body: (x.bucket === "late" ? (english ? "Expired on " : "Venceu em ") : (english ? "Expires on " : "Vence em ")) + when,
+                url: url, tag: "cfexp-" + x.source + "-" + x.id
+            };
         };
-        await apptRemSend(env, "cfexp:" + x.ref + ":" + x.expires_on + ":" + bucket, targets, payload, out);
+        var targets = owner ? await gmClientPushTargets(env, x.client_id, { owner: true }) : [];
+        if (!targets.length && !x.staff) { out.no_devices++; await mark(x.key); continue; }
+        if (targets.length) { await apptRemSend(env, x.key, targets, say("/portal.html?tab=gmfiles", en), out); }
+        if (x.staff) { await apptRemSend(env, x.key + ":staff", [x.staff], say("/client-files.html?client=" + encodeURIComponent(x.client_id), en), out); if (!targets.length) { await mark(x.key); } }
     }
     return out;
 }

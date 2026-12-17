@@ -4633,3 +4633,8 @@ A number that already signs in to a business can be invited as an affiliate (and
 
 ## 2026-12-07: two views, security fixes (NOT deployed)
 Apply migrations/two_views.sql ONCE before this Worker (new login_session_passkeys table; login_passkeys rebuilt so one passkey can sit on two businesses; compare row counts). Switching needs the key that made the session; business device removal closes the partner copy; link and code never carries access to the other role.
+
+## 2026-12-16: Client files (branch client-files, NOT pushed, NOT deployed, D1 NOT migrated)
+- Built: job slots, folders and templates, upload question, skippable expiry and reminders, search (typed PDFs read in the browser), private files, Advanced switches enforced on the server, Apex staff screen (client-files.html), iPhone share extension (own commit, never on a device).
+- Publish order: migrations/2026-12-16_client_files.sql, then (only if Nicole says) optional_cf_keep_todays_access.sql, then wrangler deploy, then push pages.
+- Report: ~/code-reports/client-files/build-report.md

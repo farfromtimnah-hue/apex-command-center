@@ -181,7 +181,7 @@ for (const lang of ["en", "pt"]) {
 // ══ 2026-11-16: names, phone, questions, conflict screen, Replace, orders without a contract ══
 const NEWF = ["gmBrLabel", "gmBrAcct", "gmBrPhone", "gmBrPhoneDigits", "gmBrAddrOk", "gmBrAskLocal", "gmBrSig", "gmBrActiveLines", "gmBrAskNeed", "gmBrAskGroups", "gmBrAskGroup", "gmBrSyncState", "gmBrAskTitle", "gmBrAskInput", "gmBrAskBody", "gmBrAskHtml",
   "gmBrFixOk", "gmBrFixText", "gmBrConflictHtml", "gmBrRepPickHtml", "gmBrRepChoose", "gmBrConflictMove", "gmBrFixUndo", "gmBrRepOpen", "gmBrRepSearch", "gmBrConflictPaint", "gmBrDraftMove", "gmMatField", "gmMatAddrFields", "gmMatSavedListHtml", "gmMatCalloutHtml",
-  "gmBrDateHtml", "gmBrBarHtml", "gmBrBarInner", "gmBrCardPairsHtml", "gmBrTabsHtml", "gmBrOtherLine", "gmBrCardsHtml", "gmBrSheetTopHtml", "gmBrPairOfFind", "gmBrPlLinesHtml", "gmConReasonText", "gmMatDraftNumber", "gmMatEstimateSendBtnHtml", "gmMatEstimateCheckBtnHtml", "gmMatNewReady", "gmMatNewPicked", "gmMatNewRender", "gmMatServiceName", "gmMatIsoDate", "gmMatUsDate", "gmBrTodayIso", "gmBrMoney", "gmBrKey", "gmBrPairs", "gmBrStatus", "gmBrMulti", "gmBrReady", "gmBrFind", "gmBrDefault", "gmBrShort", "gmBrName"];
+  "gmBrDateHtml", "gmBrBarHtml", "gmBrBarInner", "gmBrCardPairsHtml", "gmBrTabsHtml", "gmBrOtherLine", "gmBrCardsHtml", "gmBrSheetTopHtml", "gmBrPairOfFind", "gmBrPlLinesHtml", "gmConReasonText", "gmConReasonPt", "gmMatDraftNumber", "gmMatEstimateSendBtnHtml", "gmMatEstimateCheckBtnHtml", "gmMatNewReady", "gmMatNewPicked", "gmMatNewRender", "gmMatServiceName", "gmMatIsoDate", "gmMatUsDate", "gmBrTodayIso", "gmBrMoney", "gmBrKey", "gmBrPairs", "gmBrStatus", "gmBrMulti", "gmBrReady", "gmBrFind", "gmBrDefault", "gmBrShort", "gmBrName"];
 function uiWorld(lang, extra) {
   const calls = [];
   const w = world(lang, Object.assign({ gmBrContactsLoad: () => {}, gmApi: (path, opt) => { calls.push({ path, opt }); return new Promise(() => {}); }, gmMatDraftRender: () => { w.__drawn = (w.__drawn || 0) + 1; }, gmMatBatchRender: () => {}, gmToast: () => {},
@@ -257,7 +257,7 @@ ok(/\(555\) 010-0222/.test(peopleHtml) && !/5550100222/.test(peopleHtml), "a sav
 // Portuguese Home sentence
 const both = "This project already has contract CON-0034 (completed). Open it from the project.\u001eEste projeto já tem o contrato CON-0034 (concluído). Abra pelo projeto.";
 ok(/^Este projeto/.test(upt.gmConReasonText(both)) && !/This project/.test(upt.gmConReasonText(both)) && /CON-0034/.test(upt.gmConReasonText(both)), "the Portuguese Home card shows the Portuguese reason (the contract number kept) and no English");
-ok(/^This project/.test(uen.gmConReasonText(both)) && upt.gmConReasonText("unexpected error: x") === "unexpected error: x", "English shows English; an older one language reason is shown as it is");
+ok(/^This project/.test(uen.gmConReasonText(both)) && upt.gmConReasonText("unexpected error: x") === "erro inesperado: x", "English shows English; an older English only reason is put into Portuguese");
 // the questions block draws one question with its box
 function askM2(lang, over) { const w = uiWorld(lang); const m = askM(Object.assign({ data: { lines: [{ id: "l1", unit_price: 5, description: "Shingle", uom: "BD" }], draft: { missing: [] }, locations: [] } }, over || {})); return { w, m }; }
 {

@@ -12587,10 +12587,30 @@ function gmConLoadResponses() {
   return gmApi("homeowner-responses").then(function(d) { gmConResponses = d.responses || []; return gmConResponses; }).catch(function(e) { console.error(e); return []; });
 }
 var GM_CON_RESP_DOC = { contract: ["o contrato", "the contract"], change_order: ["o aditivo", "the change order"], ack_before_photos: ["as fotos de antes", "the before-work photos"], ack_completion: ["o aceite de conclusão", "the completion sign-off"], estimate: ["o orçamento", "the estimate"] };
-// The reason of a stopped flow holds English, a record separator and Portuguese (one language only for an older row): the owner's language is shown.
+// The reason of a stopped flow holds English, a record separator and Portuguese; an older row (or a reason the
+// server only wrote in English) holds English alone, so the known sentences are put into Portuguese here.
 function gmConReasonText(reason) {
   var parts = String(reason === null || reason === undefined ? "" : reason).split("\u001e");
-  return gmT(parts.length > 1 ? parts[1] : parts[0], parts[0]);
+  return gmT(parts.length > 1 ? parts[1] : gmConReasonPt(parts[0]), parts[0]);
+}
+function gmConReasonPt(en) {
+  var status = { draft: "rascunho", awaiting_company: "aguardando a empresa", company_signed: "assinado pela empresa", sent: "enviado", viewed: "visto", completed: "assinado pelos dois",
+    changes_requested: "mudanças pedidas", declined: "recusado", expired: "expirado", void: "anulado", superseded: "substituído" };
+  var known = {
+    "the project was not created": "o projeto não foi criado",
+    "the project was not found": "o projeto não foi encontrado",
+    "no invoice to send": "não há fatura para enviar",
+    "no invoice of its own to send for this estimate (invoices already exist on the project)": "este orçamento não tem uma fatura própria para enviar (o projeto já tem faturas)",
+    "the owner's signature for this estimate is missing or no longer matches it": "a assinatura do dono neste orçamento está faltando ou não corresponde mais a ele"
+  };
+  if (Object.prototype.hasOwnProperty.call(known, en)) { return known[en]; }
+  var m = /^This project already has contract (\S+) \((\w+)\)\. Open it from the project\.$/.exec(en);
+  if (m) { return "Este projeto já tem o contrato " + m[1] + " (" + (status[m[2]] || m[2]) + "). Abra pelo projeto."; }
+  m = /^(unexpected error|the cancellation notice could not be built): ([\s\S]*)$/.exec(en);
+  if (m) { return (m[1] === "unexpected error" ? "erro inesperado: " : "o aviso de cancelamento não pôde ser montado: ") + m[2]; }
+  m = /^refused \((\d+)\)$/.exec(en);
+  if (m) { return "recusado (" + m[1] + ")"; }
+  return en;
 }
 function gmConResponsesCardHtml() {
   if (!gmConResponses.length) { return ""; }

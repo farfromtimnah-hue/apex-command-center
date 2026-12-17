@@ -13,6 +13,7 @@ export const movesOff = {
   // (test-client-files.mjs and test-client-files-permissions.mjs).
   cfGatePerms: async function () { return null; },
   cfReady: async function () { return false; },
+  cfScreensOn: async function () { return false; },
   cfCanSee: async function () { return true; },
   cfCanSeeParent: async function () { return true; },
   cfFilterRows: async function (env, user, request, clientId, source, rows) { return rows; },

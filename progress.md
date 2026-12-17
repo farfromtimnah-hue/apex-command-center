@@ -4636,5 +4636,6 @@ Apply migrations/two_views.sql ONCE before this Worker (new login_session_passke
 
 ## 2026-12-16: Client files (branch client-files, NOT pushed, NOT deployed, D1 NOT migrated)
 - Built: job slots, folders and templates, upload question, skippable expiry and reminders, search (typed PDFs read in the browser), private files, Advanced switches enforced on the server, Apex staff screen (client-files.html), iPhone share extension (own commit, never on a device).
-- Publish order: migrations/2026-12-16_client_files.sql, then (only if Nicole says) optional_cf_keep_todays_access.sql, then wrangler deploy, then push pages.
+- Publish order: see the line below (Nicole: existing logins keep today's access).
 - Report: ~/code-reports/client-files/build-report.md
+- Security review fixes (11) on 2026-12-16. Publish order now: 2026-12-16_client_files.sql, optional_cf_keep_todays_access.sql (required), Worker, pages. Rollback: CF_SCREENS=off before any Worker rollback.

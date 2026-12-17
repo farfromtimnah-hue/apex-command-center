@@ -1,6 +1,9 @@
--- Client files (2026-12-16). ADDITIVE ONLY: six new tables, no existing table
--- or row is touched. Until this has run, the Worker behaves exactly as before
--- (no Files screen, no advanced switches). Run it BEFORE the Worker deploy.
+-- Client files (2026-12-16). Six new tables. No existing table or row is touched,
+-- BUT the Worker starts applying the approved default switches as soon as these
+-- tables exist, and that changes what existing logins can do (salespeople lose
+-- invoices and costs, staff without finance lose costs).
+-- Nicole's ruling: existing logins keep today's access. So ALWAYS run
+-- optional_cf_keep_todays_access.sql right after this one and BEFORE the Worker.
 --   wrangler d1 execute apex-command-center --remote --file migrations/2026-12-16_client_files.sql
 
 -- A person's own Advanced switches. NULL = the role's default.

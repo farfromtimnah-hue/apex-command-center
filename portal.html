@@ -94,7 +94,7 @@
   <script src="gm-labels.js?v=1796509382"></script>
   <!-- Client files: before the boot script, which may answer before later scripts load. -->
   <script src="pdf-text.js?v=1797472734"></script>
-  <script src="files-view.js?v=1797473421"></script>
+  <script src="files-view.js?v=1797476111"></script>
   <!-- The single implementation of the Analytics view, shared with the admin
        per-client analytics page so the two can never drift apart. -->
   <script src="analytics-view.js?v=1797441620"></script>
@@ -2510,6 +2510,7 @@
 
     function handleSignOut() {
       if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      if (typeof cfClearShared === "function") { cfClearShared(); }
       if (window.apexViewSignOut && !PREVIEW_AS) { window.apexViewSignOut("business"); }
       var done = function() { goToLogin(); };
       if (clientToken) {
@@ -8782,6 +8783,7 @@
           // This person's own switches, and whether the Files screen exists.
           // A server without the feature sends neither: nothing changes.
           window.PORTAL_PERMS = me.perms || null;
+          window.PORTAL_SHARE_OWNER = me.client_id + "|" + (me.username || (auth && auth.currentUser && auth.currentUser.email) || me.auth_method || "");
           if (me.client_files === true && window.cfEnable) { cfEnable(); }
           helpRequestTemplate = me.help_request_template || null;
           document.getElementById("headerClientName").textContent = clientName;

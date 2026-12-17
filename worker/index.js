@@ -891,14 +891,17 @@ function sellerStripCostHistory(data) {
 // A request body from a salesperson who may not see costs: a cost key that is
 // blank or null is dropped, so it can never overwrite a stored figure. Returns
 // { removed, refused } where refused means a cost key carried a value.
-function sellerCleanCostInput(value) {
+// ignore: a person's own "Costs and margins" switch is off. Whatever cost the
+// request carries (the installed app sends zeros) is dropped and the stored
+// figure stays. Without it (the business's own "no" before this build): refused.
+function sellerCleanCostInput(value, ignore) {
     var out = { removed: false, refused: false };
     (function walk(v) {
         if (Array.isArray(v)) { v.forEach(walk); return; }
         if (!v || typeof v !== "object") { return; }
         Object.keys(v).forEach(function(k) {
             if (SELLER_COST_KEYS.indexOf(k) === -1) { walk(v[k]); return; }
-            if (v[k] === null || (typeof v[k] === "string" && !v[k].trim()) || (Array.isArray(v[k]) && !v[k].length)) { delete v[k]; out.removed = true; return; }
+            if (ignore || v[k] === null || (typeof v[k] === "string" && !v[k].trim()) || (Array.isArray(v[k]) && !v[k].length)) { delete v[k]; out.removed = true; return; }
             out.refused = true;
         });
     })(value);
@@ -937,14 +940,18 @@ async function handleFetch(request, env, ctx) {
         return pubRes;
     }
     // The person's own switches (null for the owner, Apex staff, or before the client files migration).
-    var cfp = user ? await cfGatePerms(env, user) : null;
+    var cfp = null;
+    try { cfp = user ? await cfGatePerms(env, user) : null; }
+    catch (eP) {
+        // Never let a person with switches past them because a read failed.
+        console.log("personal switches read failed: " + (eP && eP.message));
+        return jsonErr2("Tente novamente em instantes.", "Please try again in a moment.", 503);
+    }
     var routed = request;
     if (user && user.role === "client" && !sessionSellerName(user)) {
         var hide = (cfp ? !cfp.money : user.login_role === "staff") ? STAFF_NO_MONEY_HIDDEN_KEYS : [];
         if (cfp && !cfp.see_costs) {
-            var cleanedStaff = await cleanCostRequest(request, user, method);
-            if (cleanedStaff.refused) { return jsonErr("Forbidden", 403); }
-            routed = cleanedStaff.request;
+            routed = (await cleanCostRequest(request, user, method, true)).request;
             hide = hide.concat(SELLER_COST_KEYS);
         }
         if (!hide.length) { return handleFetchRoutes(routed, env, ctx); }
@@ -953,9 +960,9 @@ async function handleFetch(request, env, ctx) {
     }
     // A real salesperson session. Staff previewing as one are not.
     if (!sessionSellerName(user)) { return handleFetchRoutes(request, env, ctx); }
-    var setting = cfp ? (cfp.see_costs ? "yes" : "no") : await sellerCostsSetting(env, user.client_id, "no");
+    var setting = cfp ? cfCostSetting(cfp) : await sellerCostsSetting(env, user.client_id, "no");
     if (setting === "no") {
-        var cleaned = await cleanCostRequest(request, user, method);
+        var cleaned = await cleanCostRequest(request, user, method, !!cfp && !cfp.costs_refused);
         if (cleaned.refused) { return jsonErr("Forbidden", 403); }
         routed = cleaned.request;
     }
@@ -967,11 +974,11 @@ async function handleFetch(request, env, ctx) {
 // The request of someone who may not see costs, with blank cost keys dropped.
 // refused: a cost was typed. Whatever the request calls its body, the handlers
 // read it as JSON; a real upload does not parse and passes through untouched.
-async function cleanCostRequest(request, user, method) {
+async function cleanCostRequest(request, user, method, ignore) {
     if (method === "GET" || method === "HEAD") { return { request: request }; }
     var body = null;
     try { body = await request.clone().json(); } catch (e) { body = null; }
-    var cleaned = sellerCleanCostInput(body);
+    var cleaned = sellerCleanCostInput(body, ignore);
     if (cleaned.refused) { return { refused: true }; }
     if (!cleaned.removed) { return { request: request }; }
     var routed = new Request(request.url, { method: method, headers: request.headers, body: JSON.stringify(body) });
@@ -19167,7 +19174,7 @@ function clientRequestAllowed(path, method, clientId) {
         if (cfr === "meta") { return method === "PUT"; }
         if (/^file\/[a-z_]+\/[A-Za-z0-9-]+$/.test(cfr)) { return method === "GET" || method === "DELETE"; }
         if (cfr === "folders" || cfr === "slots" || cfr === "folders/template") { return method === "POST"; }
-        if (/^(folders\/[A-Za-z0-9-]+|slots\/[A-Za-z0-9:_%-]+)$/.test(cfr)) { return method === "PUT" || method === "DELETE"; }
+        if (/^(folders\/[A-Za-z0-9%-]+|slots\/[A-Za-z0-9:_%-]+)$/.test(cfr)) { return method === "PUT" || method === "DELETE"; }
         return false;
     }
     // Run B phase 6: ask for this sign in (or, owner only, the business) to be deleted.
@@ -19864,6 +19871,7 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
         var sp = await cfGatePerms(env, user);
         if (sp && !sp.money && cfSellerMoneyPath(path, user.client_id)) { return jsonErr("Forbidden", 403); }
         if (!sellerRequestAllowed(path, method, user.client_id)) { return jsonErr("Forbidden", 403); }
+        if (sp && await cfDocBlocked(env, user, path, user.client_id, sp)) { return jsonErr("Forbidden", 403); }
         return null;
     }
     // Passkey login build: partner, staff_finance and staff are the owner's
@@ -19875,6 +19883,7 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
         if (!clientRequestAllowed(path, method, user.client_id)) { return jsonErr("Forbidden", 403); }
         var np = await cfGatePerms(env, user);
         if (loginRoleDenied(lr, path, method, user.client_id, np)) { return jsonErr("Forbidden", 403); }
+        if (np && await cfDocBlocked(env, user, path, user.client_id, np)) { return jsonErr("Forbidden", 403); }
         // "Change prices on estimates" off: no adding, removing or importing price list items either.
         if (np && !np.prices && (method === "POST" || method === "DELETE") && /\/gm\/pricing(\/import|\/[A-Za-z0-9-]+)?$/.test(path)) {
             return jsonErr2("Seu acesso não permite alterar preços.", "Your access does not allow changing prices.", 403);
@@ -21624,9 +21633,13 @@ async function handlePostGmPeople(request, env) {
         if (seatBlock) { return seatBlock; }
         // The Advanced switches, when any was changed on the page.
         var wantPerms = cfCleanPerms(body.perms);
-        if (Object.keys(wantPerms).length) {
-            if (!(await cfReady(env))) { return jsonErr2("As opções avançadas ainda não estão disponíveis.", "The advanced options are not available yet.", 409); }
-            if (await cfGrantRefused(env, actor, user, wantPerms)) { return passkeyForbidden(); }
+        if (await cfReady(env)) {
+            var fresh = Object.assign(await cfPermsWith(env, actor.clientId, role, null), wantPerms);
+            if (await cfGrantRefused(env, actor, user, {}, fresh)) {
+                return jsonErr2("Você não pode dar um acesso que não tem. Desligue-o em Avançado.", "You cannot give access you do not have. Switch it off under Advanced.", 403);
+            }
+        } else if (Object.keys(wantPerms).length) {
+            return jsonErr2("As opções avançadas ainda não estão disponíveis.", "The advanced options are not available yet.", 409);
         }
         var person = {
             id: crypto.randomUUID(), client_id: actor.clientId, role: role, display_name: name,
@@ -22153,10 +22166,18 @@ async function handlePostGmPersonRole(personId, request, env) {
         if (["staff", "staff_finance"].indexOf(newRole) === -1) {
             return jsonErr2("Escolha staff ou staff_finance.", "Choose staff or staff_finance.", 400);
         }
+        // A new role starts from that role's defaults. The mark of a login that
+        // existed before this build stays.
+        var roleChanges = newRole !== p.role && await cfReady(env);
+        if (roleChanges) {
+            var had = await cfStoredPerms(env, p.client_id, p.username, p.id);
+            var keep = had && had.as_before === 1 ? { as_before: 1 } : null;
+            if (await cfGrantRefused(env, got.actor, user, await cfPermsWith(env, p.client_id, p.role, had), await cfPermsWith(env, p.client_id, newRole, keep))) { return passkeyForbidden(); }
+        }
         await env.DB.prepare("UPDATE login_people SET role = ? WHERE id = ?").bind(newRole, p.id).run();
-        // A new role starts from that role's defaults.
-        if (newRole !== p.role && await cfReady(env)) {
-            await env.DB.prepare("DELETE FROM cf_person_perms WHERE client_id = ? AND person_key IN (?, ?)").bind(p.client_id, p.id, "login:" + (p.username || "")).run();
+        if (roleChanges) {
+            await env.DB.prepare("UPDATE cf_person_perms SET " + CF_PERM_KEYS.map(function(k) { return k + " = NULL"; }).join(", ") + " WHERE client_id = ? AND person_key IN (?, ?)")
+                .bind(p.client_id, p.id, "login:" + (p.username || "")).run();
         }
         if (p.username) {
             await env.DB.prepare("UPDATE client_logins SET role = ? WHERE username = ?").bind(newRole, p.username).run();
@@ -22866,7 +22887,7 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "PUT", base: /^cf\/slots\/[^\/]+$/ },
     { m: "DELETE", base: /^cf\/slots\/[^\/]+$/ },
     { m: "POST", base: /^cf\/folders\/template$/ },
-    { m: "DELETE", base: /^cf\/folders\/[A-Za-z0-9-]+$/ },
+    { m: "DELETE", base: /^cf\/folders\/[^\/]+$/ },
     // Estimates > Settings: document settings and branding, contract settings.
     { m: "PUT", base: /^gm\/doc-settings$/ },
     { m: "PUT", base: /^gm\/doc-hero-choice$/ },
@@ -22991,11 +23012,11 @@ async function handleGetPortalMe(request, env) {
             // Which side the business is on: "consulting" or "business_system".
             plan: client.plan || null,
             // Whether salespeople see costs: "yes", "no" or null (not chosen).
-            seller_costs: mePerms && sessionSellerName(user) ? (mePerms.see_costs ? "yes" : "no") : await sellerCostsSetting(env, client.id),
+            seller_costs: mePerms && sessionSellerName(user) ? cfCostSetting(mePerms) : await sellerCostsSetting(env, client.id),
             // This person's own switches (null: the owner, or before the migration).
             perms: mePerms,
             // Whether the Files screen exists yet.
-            client_files: await cfReady(env),
+            client_files: await cfScreensOn(env),
             has_logo: !!client.logo_url,
             industry: client.industry, location: client.location,
             username: user.username || null,
@@ -32649,9 +32670,21 @@ var CF_TEXT_MAX = 20000;
 var CF_PERSON_ROLES = ["partner", "staff_finance", "staff", "seller"];
 
 function cfNoTable(e) { return /no such table/i.test(String((e && e.message) || "")); }
+var CF_READY = new WeakSet();
 async function cfReady(env) {
-    try { await env.DB.prepare("SELECT person_key FROM cf_person_perms LIMIT 1").first(); return true; }
+    if (CF_READY.has(env.DB)) { return true; }
+    try { await env.DB.prepare("SELECT person_key FROM cf_person_perms LIMIT 1").first(); CF_READY.add(env.DB); return true; }
     catch (e) { if (cfNoTable(e)) { return false; } throw e; }
+}
+// Whether the new screens are shown. CF_SCREENS="off" hides them and keeps every
+// private mark and switch enforced: the safe way back from a bad publish.
+async function cfScreensOn(env) {
+    if (String((env && env.CF_SCREENS) || "").trim().toLowerCase() === "off") { return false; }
+    try { return await cfReady(env); } catch (e) { console.log("client files ready check failed"); return false; }
+}
+// The business owner: no switch and no private mark ever applies to them.
+function cfIsOwner(user) {
+    return !!user && user.role === "client" && user.auth_method !== "render" && !sessionSellerName(user) && (!user.login_role || user.login_role === "client");
 }
 
 // ── Permissions ──────────────────────────────────────────────────────────
@@ -32668,11 +32701,19 @@ function cfApplyOverrides(base, row, role, sellerCosts) {
     var out = Object.assign({}, base);
     if (row && row.as_before === 1) {
         if (role === "staff") { out.see_costs = true; }
-        if (role === "seller") { out.see_costs = sellerCosts !== "no"; out.money = true; }
+        if (role === "seller") {
+            out.see_costs = sellerCosts !== "no"; out.money = true;
+            // The business never chose: today's screens, which are not the same as "yes".
+            if (sellerCosts === null && row.see_costs !== 0 && row.see_costs !== 1) { out.costs_unchosen = true; }
+            // The business said "no" before this build: a typed cost is answered as it was then.
+            if (sellerCosts === "no" && row.see_costs !== 0 && row.see_costs !== 1) { out.costs_refused = true; }
+        }
     }
     CF_PERM_KEYS.forEach(function(k) { if (row && (row[k] === 0 || row[k] === 1)) { out[k] = row[k] === 1; } });
     return out;
 }
+// The "salespeople see costs" answer for one salesperson: "yes", "no", or null (not chosen).
+function cfCostSetting(perms) { return perms.costs_unchosen ? null : (perms.see_costs ? "yes" : "no"); }
 // The stored switches of one login: its old style login row, then its person's row on top.
 async function cfStoredPerms(env, clientId, username, personId) {
     var direct = username ? await env.DB.prepare("SELECT * FROM cf_person_perms WHERE client_id = ? AND person_key = ?").bind(clientId, "login:" + username).first() : null;
@@ -32798,39 +32839,106 @@ async function cfContext(env, clientId) {
     return ctx;
 }
 
+// Only the rows one check needs: these folders and the ones above them, these
+// projects and customers. "+client_id" keeps SQLite on the id lookups instead of
+// walking every row of the business.
+async function cfContextFor(env, clientId, want) {
+    var ctx = { jobs: {}, leads: {}, jobList: [], folders: {} };
+    var ids = function(list) { return JSON.stringify((list || []).filter(Boolean)); };
+    if ((want.folders || []).some(Boolean)) {
+        (await cfAll(env, "WITH RECURSIVE chain(id) AS (SELECT value FROM json_each(?) UNION SELECT f.parent_id FROM cf_folders f JOIN chain c ON f.id = c.id WHERE f.parent_id IS NOT NULL) " +
+            "SELECT f.* FROM chain c JOIN cf_folders f ON f.id = c.id WHERE +f.client_id = ? AND f.removed_at IS NULL", [ids(want.folders), clientId])).forEach(function(f) { ctx.folders[f.id] = f; });
+    }
+    var cols = "SELECT id, lead_id, obra, job_name, status, run_by, vendedor FROM gm_jobs WHERE ";
+    var leadIds = (want.leads || []).slice();
+    if ((want.jobs || []).some(Boolean)) {
+        (await cfAll(env, cols + "id IN (SELECT value FROM json_each(?)) AND +client_id = ?", [ids(want.jobs), clientId])).forEach(function(j) { ctx.jobs[j.id] = j; ctx.jobList.push(j); leadIds.push(j.lead_id); });
+    }
+    if (leadIds.some(Boolean)) {
+        (await cfAll(env, "SELECT id, cliente, address, city, vendedor, vendedor_secundario FROM gm_leads WHERE id IN (SELECT value FROM json_each(?)) AND +client_id = ?", [ids(leadIds), clientId])).forEach(function(l) { ctx.leads[l.id] = l; });
+        // The project of a customer: who runs it counts as theirs.
+        (await cfAll(env, cols + "lead_id IN (SELECT value FROM json_each(?)) AND lead_id IS NOT NULL AND +client_id = ?", [ids(leadIds), clientId])).forEach(function(j) { if (!ctx.jobs[j.id]) { ctx.jobs[j.id] = j; ctx.jobList.push(j); } });
+    }
+    return ctx;
+}
+// Both "files" switches on: whose project it is makes no difference.
+function cfSeesAllParents(actor) { return !!(actor.perms.files_own && actor.perms.files_all); }
+
 // The guard on the OLD routes (lead files, project files, before photos,
 // certificates, shared documents). True when the build is off, so nothing
 // changes before the migration.
 async function cfCanSee(env, user, request, clientId, source, sourceId, parent) {
-    if (!(await cfReady(env))) { return true; }
+    if (cfIsOwner(user) || !(await cfReady(env))) { return true; }
     var meta = await env.DB.prepare("SELECT private, folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id = ?").bind(clientId, source, sourceId).first();
     var actor = await cfActor(env, user, clientId, request);
-    if (actor.kind === "owner") { return true; }
-    var ctx = await cfContext(env, clientId);
+    var needParent = actor.kind !== "admin" && !cfSeesAllParents(actor) && source !== "apex" && source !== "sub_coi" && source !== "sub_wc";
+    var ctx = await cfContextFor(env, clientId, { folders: [meta && meta.folder_id], jobs: needParent ? [parent && parent.job_id] : [], leads: needParent ? [parent && parent.lead_id] : [] });
     var it = Object.assign({ source: source, private: !!(meta && (meta.private || cfFolderPrivate(ctx.folders, meta.folder_id))) }, parent || {});
     return cfVisible(actor, it, ctx);
 }
-// May this person work with the files of this customer or project at all?
+// May this person work with the files of this project or customer at all?
 async function cfCanSeeParent(env, user, request, clientId, jobId, leadId) {
-    if (!(await cfReady(env))) { return true; }
+    if (cfIsOwner(user) || !(await cfReady(env))) { return true; }
     var actor = await cfActor(env, user, clientId, request);
-    if (actor.kind === "owner" || actor.kind === "admin") { return true; }
-    var ctx = await cfContext(env, clientId);
+    if (actor.kind === "owner" || actor.kind === "admin" || cfSeesAllParents(actor)) { return true; }
+    var ctx = await cfContextFor(env, clientId, { jobs: [jobId], leads: [leadId] });
     var job = jobId ? ctx.jobs[jobId] : null;
     return cfParentAllowed(actor, job, ctx.leads[leadId || (job && job.lead_id)] || null, ctx);
 }
 // The rows of an old list that this person may see. parentOf(row) -> { job_id, lead_id }.
 async function cfFilterRows(env, user, request, clientId, source, rows, parentOf) {
-    if (!rows.length || !(await cfReady(env))) { return rows; }
+    if (!rows.length || cfIsOwner(user) || !(await cfReady(env))) { return rows; }
     var actor = await cfActor(env, user, clientId, request);
-    if (actor.kind === "owner") { return rows; }
-    var ctx = await cfContext(env, clientId);
     var meta = {};
-    (await cfAll(env, "SELECT source_id, private, folder_id FROM cf_file_meta WHERE client_id = ? AND source = ?", [clientId, source])).forEach(function(m) { meta[m.source_id] = m; });
-    return rows.filter(function(r) {
-        var m = meta[r.id];
-        return cfVisible(actor, Object.assign({ source: source, private: !!(m && (m.private || cfFolderPrivate(ctx.folders, m.folder_id))) }, parentOf(r)), ctx);
+    (await cfAll(env, "SELECT source_id, private, folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id IN (SELECT value FROM json_each(?))",
+        [clientId, source, JSON.stringify(rows.map(function(r) { return r.id; }))])).forEach(function(m) { meta[m.source_id] = m; });
+    var parents = rows.map(parentOf);
+    var needParent = actor.kind !== "admin" && !cfSeesAllParents(actor) && source !== "apex" && source !== "sub_coi" && source !== "sub_wc";
+    var ctx = await cfContextFor(env, clientId, {
+        folders: Object.keys(meta).map(function(k) { return meta[k].folder_id; }),
+        jobs: needParent ? parents.map(function(x) { return x.job_id; }) : [], leads: needParent ? parents.map(function(x) { return x.lead_id; }) : []
     });
+    return rows.filter(function(r, i) {
+        var m = meta[r.id];
+        return cfVisible(actor, Object.assign({ source: source, private: !!(m && (m.private || cfFolderPrivate(ctx.folders, m.folder_id))) }, parents[i]), ctx);
+    });
+}
+// The ids among these that are marked private (or sit in a private folder), for
+// pages that have no signed in person: a customer's acknowledgment.
+async function cfPrivateIds(env, clientId, source, idList) {
+    var out = {};
+    if (!idList.length || !(await cfReady(env))) { return out; }
+    var meta = await cfAll(env, "SELECT source_id, private, folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id IN (SELECT value FROM json_each(?))", [clientId, source, JSON.stringify(idList)]);
+    var ctx = await cfContextFor(env, clientId, { folders: meta.map(function(m) { return m.folder_id; }) });
+    meta.forEach(function(m) { if (m.private || cfFolderPrivate(ctx.folders, m.folder_id)) { out[m.source_id] = true; } });
+    return out;
+}
+// "Files" switched off for a project also closes its documents: contracts,
+// change orders, acknowledgments, before photos, releases, affidavits and punch
+// photos, their links and their PDFs (a PDF link replays one of these reads).
+var CF_DOC_ROUTES = [
+    { re: /^contracts\/(?!awaiting$)([A-Za-z0-9-]+)(\/.*)?$/, sql: "SELECT job_id, lead_id FROM gm_contracts WHERE id = ? AND client_id = ?" },
+    { re: /^change-orders\/([A-Za-z0-9-]+)(\/.*)?$/, sql: "SELECT job_id, lead_id FROM gm_change_orders WHERE id = ? AND client_id = ?" },
+    { re: /^acks\/([A-Za-z0-9-]+)$/, sql: "SELECT job_id, lead_id FROM gm_job_acks WHERE id = ? AND client_id = ?" },
+    { re: /^punch\/([A-Za-z0-9-]+)\/photo$/, sql: "SELECT job_id FROM gm_job_punch_items WHERE id = ? AND client_id = ?" },
+    { re: /^lienors\/([A-Za-z0-9-]+)(\/file\/[a-z]+)?$/, sql: "SELECT job_id FROM gm_job_lienors WHERE id = ? AND client_id = ?" },
+    { re: /^affidavits\/([A-Za-z0-9-]+)\/file$/, sql: "SELECT job_id FROM gm_job_affidavits WHERE id = ? AND client_id = ?" },
+    { re: /^jobs\/([A-Za-z0-9-]+)\/(contracts|change-orders|acks|condition-photos|affidavit)(\/.*)?$/, sql: null }
+];
+async function cfDocBlocked(env, user, path, clientId, perms) {
+    // A salesperson is already held to their own projects by the old guards.
+    var restricted = user.login_role === "seller" ? !perms.files_own : !(perms.files_own && perms.files_all);
+    var base = "/api/clients/" + clientId + "/gm/";
+    if (!restricted || path.indexOf(base) !== 0) { return false; }
+    var rest = path.slice(base.length);
+    for (var i = 0; i < CF_DOC_ROUTES.length; i++) {
+        var m = CF_DOC_ROUTES[i].re.exec(rest);
+        if (!m) { continue; }
+        var row = CF_DOC_ROUTES[i].sql ? await env.DB.prepare(CF_DOC_ROUTES[i].sql).bind(m[1], clientId).first() : { job_id: m[1] };
+        // No such record: the handler says so.
+        return !!row && !(await cfCanSeeParent(env, user, null, clientId, row.job_id, row.lead_id || null));
+    }
+    return false;
 }
 
 // ── Search text ──────────────────────────────────────────────────────────
@@ -32890,15 +32998,21 @@ function cfWordColumns(column, words) {
     return words.map(function(w, i) { return ", instr(COALESCE(" + column + ", ''), ?) > 0 AS w" + i; }).join("");
 }
 function cfWordHits(row, words) { return words.map(function(w, i) { return !!(row && row["w" + i]); }); }
-async function cfCollect(env, clientId, ctx, words) {
+async function cfCollect(env, clientId, ctx, words, only) {
     words = words || [];
     var items = [];
+    // only: { source, id } reads that one file instead of every file of the business.
+    var from = async function(source, sql) {
+        if (!only) { return cfAll(env, sql, [clientId]); }
+        if (source !== only.source && !(only.source === "sub_wc" && source === "sub_coi")) { return []; }
+        return cfAll(env, sql + " AND id = ?", [clientId, only.id]);
+    };
     var meta = {};
     // The search text stays in the database: only a yes or no comes back.
     var mst = env.DB.prepare(
         "SELECT source, source_id, type_key, folder_id, title, expires_on, expiry_skipped, private, " +
-        "text_index IS NULL AS no_text" + cfWordColumns("text_index", words) + " FROM cf_file_meta WHERE client_id = ?");
-    var mrows = await mst.bind.apply(mst, words.concat([clientId])).all();
+        "text_index IS NULL AS no_text" + cfWordColumns("text_index", words) + " FROM cf_file_meta WHERE client_id = ?" + (only ? " AND source = ? AND source_id = ?" : ""));
+    var mrows = await mst.bind.apply(mst, words.concat([clientId], only ? [only.source, only.id] : [])).all();
     (mrows.results || []).forEach(function(m) { meta[m.source + ":" + m.source_id] = m; });
     function add(it) {
         var m = meta[it.source + ":" + it.id];
@@ -32919,28 +33033,29 @@ async function cfCollect(env, clientId, ctx, words) {
         return Object.assign({ source: source, id: r.id, job_id: null, lead_id: null, title: null, file_name: null, content_type: null,
             type_key: null, folder_id: null, expires_on: null, expiry_skipped: false, private: false, created_at: r.created_at || null, uploaded_by: null }, o);
     }
-    (await cfAll(env, "SELECT id, lead_id, file_name, content_type, caption, uploaded_by, created_at FROM gm_lead_files WHERE client_id = ?", [clientId])).forEach(function(r) {
+    (await from("lead", "SELECT id, lead_id, file_name, content_type, caption, uploaded_by, created_at FROM gm_lead_files WHERE client_id = ?")).forEach(function(r) {
         add(base("lead", r, { lead_id: r.lead_id, title: r.caption || r.file_name, file_name: r.file_name, content_type: r.content_type, uploaded_by: r.uploaded_by }));
     });
-    (await cfAll(env, "SELECT id, job_id, file_name, content_type, caption, uploaded_by, created_at FROM gm_job_photos WHERE client_id = ?", [clientId])).forEach(function(r) {
+    (await from("job", "SELECT id, job_id, file_name, content_type, caption, uploaded_by, created_at FROM gm_job_photos WHERE client_id = ?")).forEach(function(r) {
         add(base("job", r, { job_id: r.job_id, title: r.caption || r.file_name, file_name: r.file_name, content_type: r.content_type || "image/jpeg", uploaded_by: r.uploaded_by }));
     });
-    (await cfAll(env, "SELECT id, job_id, content_type, note, created_by, created_at FROM gm_job_condition_photos WHERE client_id = ?", [clientId])).forEach(function(r) {
+    (await from("condition", "SELECT id, job_id, content_type, note, created_by, created_at FROM gm_job_condition_photos WHERE client_id = ?")).forEach(function(r) {
         add(base("condition", r, { job_id: r.job_id, title: r.note, content_type: r.content_type, type_key: "before_photos", uploaded_by: r.created_by }));
     });
-    (await cfAll(env, "SELECT id, name, coi_r2_key, coi_expires, wc_r2_key, wc_expires, updated_at AS created_at FROM gm_subcontractors WHERE client_id = ? AND archived = 0", [clientId])).forEach(function(r) {
+    (await from("sub_coi", "SELECT id, name, coi_r2_key, coi_expires, wc_r2_key, wc_expires, updated_at AS created_at FROM gm_subcontractors WHERE client_id = ? AND archived = 0")).forEach(function(r) {
         [["sub_coi", "coi_r2_key", "coi_expires", "insurance", "COI"], ["sub_wc", "wc_r2_key", "wc_expires", "workers_comp", "Workers' comp"]].forEach(function(s) {
             if (!r[s[1]]) { return; }
             var pdf = /\.pdf$/i.test(r[s[1]]);
             add(base(s[0], r, { title: r.name + " · " + s[4], file_name: r.name + " " + s[4] + (pdf ? ".pdf" : ""), content_type: pdf ? "application/pdf" : "image/jpeg", type_key: s[3], expires_on: r[s[2]] || null }));
         });
     });
-    (await cfAll(env, "SELECT id, title, file_name, content_type, uploaded_by, created_at, visibility, client_visible FROM client_documents WHERE client_id = ? AND file_url IS NOT NULL", [clientId])).forEach(function(r) {
+    (await from("apex", "SELECT id, title, file_name, content_type, uploaded_by, created_at, visibility, client_visible FROM client_documents WHERE client_id = ? AND file_url IS NOT NULL")).forEach(function(r) {
         add(base("apex", r, { title: r.title, file_name: r.file_name, content_type: r.content_type, uploaded_by: r.uploaded_by, visibility: r.visibility || "client", client_visible: r.client_visible !== 0 }));
     });
-    (await cfAll(env, "SELECT id, file_name, content_type, uploaded_by, uploaded_by_login, created_at FROM cf_files WHERE client_id = ?", [clientId])).forEach(function(r) {
+    (await from("own", "SELECT id, file_name, content_type, uploaded_by, uploaded_by_login, created_at FROM cf_files WHERE client_id = ?")).forEach(function(r) {
         add(base("own", r, { title: r.file_name, file_name: r.file_name, content_type: r.content_type, uploaded_by: r.uploaded_by, uploaded_by_login: r.uploaded_by_login }));
     });
+    if (only) { return items.filter(function(x) { return x.source === only.source && x.id === only.id; }); }
     // Signed contracts fill their slot by themselves.
     var cleaning = (await cfTradeKind(env, clientId)) === "cleaning";
     (await cfAll(env, "SELECT id, job_id, lead_id, number, homeowner_signed_at AS created_at FROM gm_contracts WHERE client_id = ? AND status = 'completed'", [clientId])).forEach(function(r) {
@@ -32955,7 +33070,7 @@ function cfItemOut(clientId, it, actor) {
         source: it.source, id: it.id, job_id: it.job_id, lead_id: it.lead_id, title: it.title || it.file_name || null,
         file_name: it.file_name, content_type: it.content_type, type_key: it.type_key, folder_id: it.folder_id,
         expires_on: it.expires_on, expiry_skipped: !!it.expiry_skipped, private: !!it.private, own_private: !!it.own_private,
-        created_at: it.created_at, uploaded_by: it.uploaded_by, auto: !!it.auto, needs_text: !!it.needs_text
+        created_at: it.created_at, uploaded_by: it.uploaded_by, auto: !!it.auto, needs_text: !!it.needs_text && !(it.source === "apex" && actor.kind !== "admin")
     };
     if (it.auto) { o.open_url = it.open_url; }
     else { o.url = "/api/clients/" + clientId + "/cf/file/" + it.source + "/" + it.id; }
@@ -33021,11 +33136,14 @@ async function cfGetIndex(clientId, request, env, actor) {
 }
 
 // Where a file is and what it is, scoped to this business and this person.
-async function cfFindItem(env, clientId, actor, source, sourceId) {
-    var ctx = await cfContext(env, clientId);
-    var it = (await cfCollect(env, clientId, ctx, [])).filter(function(x) { return x.source === source && x.id === sourceId; })[0];
-    if (!it || !cfVisible(actor, it, ctx)) { return null; }
-    return { item: it, ctx: ctx };
+async function cfFindItem(env, clientId, actor, source, sourceId, otherFolder) {
+    var meta = await env.DB.prepare("SELECT folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id = ?").bind(clientId, source, sourceId).first();
+    var folders = [meta && meta.folder_id, otherFolder];
+    var first = await cfContextFor(env, clientId, { folders: folders });
+    var it = (await cfCollect(env, clientId, first, [], { source: source, id: sourceId }))[0];
+    if (!it) { return null; }
+    var ctx = await cfContextFor(env, clientId, { folders: folders, jobs: [it.job_id], leads: [it.lead_id] });
+    return cfVisible(actor, it, ctx) ? { item: it, ctx: ctx } : null;
 }
 var CF_KEY_SHAPE = /^(lead-files|job-photos|condition-photos|sub-docs|client-documents|client-files)\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+\.[a-z0-9]+$/;
 var CF_KEY_SQL = {
@@ -33135,9 +33253,12 @@ async function cfPostUpload(clientId, request, env, actor) {
 async function cfPutMeta(clientId, request, env, actor) {
     var body = await request.json().catch(function() { return null; });
     if (!body || !CF_KEY_SQL[body.source]) { return jsonErr2("Não foi possível processar sua solicitação.", "Unable to process your request.", 400); }
-    var found = await cfFindItem(env, clientId, actor, body.source, String(body.id || ""));
+    var found = await cfFindItem(env, clientId, actor, body.source, String(body.id || ""), body.folder_id || null);
     if (!found) { return jsonErr2("Arquivo não encontrado.", "File not found.", 404); }
     var it = found.item, set = {};
+    // Apex's own documents: the business files and hides its view of them. Their
+    // words and dates are Apex's, and a salesperson only reads them.
+    if (it.source === "apex" && actor.kind !== "admin" && (actor.kind === "seller" || body.text !== undefined || body.expires_on !== undefined)) { return jsonErr("Forbidden", 403); }
     if (body.text !== undefined) {
         if (it.needs_text) { set.text_index = cfNorm(body.text).slice(0, CF_TEXT_MAX); }
     }
@@ -33229,7 +33350,8 @@ async function cfFolderRoute(clientId, folderId, request, env, actor) {
         return jsonOk({ id: await cfAddFolder(env, clientId, actor, name, parent ? parent.id : null, fj, !!body.private) });
     }
     var f = ctx.folders[folderId];
-    if (!f || (cfFolderPrivate(ctx.folders, folderId) && !actor.perms.files_private)) { return jsonErr2("Pasta não encontrada.", "Folder not found.", 404); }
+    var theirs = !!f && (!f.job_id || (!!ctx.jobs[f.job_id] && cfParentAllowed(actor, ctx.jobs[f.job_id], ctx.leads[ctx.jobs[f.job_id].lead_id] || null, ctx)));
+    if (!theirs || (cfFolderPrivate(ctx.folders, folderId) && !actor.perms.files_private)) { return jsonErr2("Pasta não encontrada.", "Folder not found.", 404); }
     if (method === "PUT") {
         if (body.private !== undefined && !actor.perms.files_private) { return jsonErr("Forbidden", 403); }
         await env.DB.prepare("UPDATE cf_folders SET name = ?, private = ? WHERE id = ? AND client_id = ?")
@@ -33283,9 +33405,11 @@ async function cfRoute(clientId, rest, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, clientId) || user.auth_method === "render") { return jsonErr("Forbidden", 403); }
-        if (!(await cfReady(env))) { return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 404, { code: "not_available" }); }
+        if (!(await cfScreensOn(env))) { return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 404, { code: "not_available" }); }
         var actor = await cfActor(env, user, clientId, request);
         var method = request.method, m;
+        // The page sends ids encoded ("d%3Acontract").
+        try { rest = decodeURIComponent(rest); } catch (eEnc) { return jsonErr("Not found", 404); }
         if (rest === "" && method === "GET") { return await cfGetIndex(clientId, request, env, actor); }
         if (rest === "/upload" && method === "POST") { return await cfPostUpload(clientId, request, env, actor); }
         if (rest === "/meta" && method === "PUT") { return await cfPutMeta(clientId, request, env, actor); }
@@ -33294,7 +33418,7 @@ async function cfRoute(clientId, rest, request, env) {
             if (method === "DELETE" && m[1] === "own") { return await cfDeleteOwn(clientId, m[2], env, actor); }
         }
         if ((m = rest.match(/^\/folders(?:\/([A-Za-z0-9-]+))?$/))) { return await cfFolderRoute(clientId, m[1] || null, request, env, actor); }
-        if ((m = rest.match(/^\/slots(?:\/([A-Za-z0-9:_-]+))?$/))) { return await cfSlotRoute(clientId, m[1] ? decodeURIComponent(m[1]) : null, request, env, actor); }
+        if ((m = rest.match(/^\/slots(?:\/([A-Za-z0-9:_-]+))?$/))) { return await cfSlotRoute(clientId, m[1] || null, request, env, actor); }
         return jsonErr("Not found", 404);
     } catch (e) {
         console.log("client files failed: " + (e && e.message));
@@ -33310,11 +33434,17 @@ function cfCleanPerms(body) {
     CF_PERM_KEYS.forEach(function(k) { if (typeof body[k] === "boolean") { out[k] = body[k]; } });
     return out;
 }
-// Nobody hands out what they do not have themselves.
-async function cfGrantRefused(env, actor, user, wanted) {
+// Nobody hands out what they do not have themselves: a partner's change may not
+// give a person anything that person lacks and the partner lacks too.
+async function cfGrantRefused(env, actor, user, before, after) {
     if (actor.kind !== "partner") { return false; }
     var mine = await cfEffectivePerms(env, actor.clientId, "partner", user.username);
-    return CF_PERM_KEYS.some(function(k) { return wanted[k] === true && !mine[k]; });
+    return CF_PERM_KEYS.some(function(k) { return !!after[k] && !before[k] && !mine[k]; });
+}
+// The switches a person of this role would have with this stored row.
+async function cfPermsWith(env, clientId, role, row) {
+    var sellerCosts = role === "seller" ? await sellerCostsSetting(env, clientId, "no") : null;
+    return cfApplyOverrides(cfRoleDefaults(role, sellerCosts), row, role, sellerCosts);
 }
 async function cfSavePerms(env, clientId, personKey, wanted, by) {
     var cols = Object.keys(wanted);
@@ -33344,12 +33474,15 @@ async function handleGmPersonPerms(kind, key, request, env) {
         if (CF_PERSON_ROLES.indexOf(role) === -1 || !passkeyMayManage(actor, role, "role")) { return passkeyForbidden(); }
         if (request.method === "PUT") {
             var body = await request.json().catch(function() { return null; });
+            var now = await cfPermsWith(env, clientId, role, await cfStoredPerms(env, clientId, username, kind === "person" ? personKey : null));
             if (body && body.reset === true) {
+                if (await cfGrantRefused(env, actor, user, now, await cfPermsWith(env, clientId, role, null))) { return passkeyForbidden(); }
                 await env.DB.prepare("DELETE FROM cf_person_perms WHERE client_id = ? AND person_key IN (?, ?)").bind(clientId, personKey, "login:" + (username || "")).run();
             } else {
                 var wanted = cfCleanPerms(body);
                 if (!Object.keys(wanted).length) { return jsonErr2("Nada para salvar.", "Nothing to update.", 400); }
-                if (await cfGrantRefused(env, actor, user, wanted)) { return passkeyForbidden(); }
+                var next = Object.assign({}, now, wanted);
+                if (await cfGrantRefused(env, actor, user, now, next)) { return passkeyForbidden(); }
                 await cfSavePerms(env, clientId, personKey, wanted, actorName(user));
             }
         }
@@ -33431,7 +33564,7 @@ async function cfStaffRoute(path, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!isAdminRole(user)) { return jsonErr("Forbidden", 403); }
-        if (!(await cfReady(env))) { return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 404, { code: "not_available" }); }
+        if (!(await cfScreensOn(env))) { return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 404, { code: "not_available" }); }
         var method = request.method, m;
         if (path === "/api/gm/cf/staff" && method === "GET") { return await cfStaffIndex(request, env); }
         if (path === "/api/gm/cf/staff/meta" && method === "PUT") {
@@ -35271,7 +35404,7 @@ async function handleGetGmPricing(id, request, env) {
         // Run B phase 12: a business that answered yes sends its salespeople
         // the whole list. It stays read only for them either way.
         var sellerSwitches = sellerView ? await cfGatePerms(env, user) : null;
-        var sellerTrim = sellerView && (sellerSwitches ? !sellerSwitches.see_costs : (await sellerCostsSetting(env, id)) !== "yes");
+        var sellerTrim = sellerView && (sellerSwitches ? cfCostSetting(sellerSwitches) !== "yes" : (await sellerCostsSetting(env, id)) !== "yes");
 
         var existing = await env.DB.prepare(
             "SELECT COUNT(*) AS c FROM gm_pricing WHERE client_id = ?"
@@ -35705,6 +35838,9 @@ async function handlePostGmPricingImport(id, request, env) {
         for (var p2 = 0; p2 < planned.length; p2++) {
             var row = planned[p2];
             var bjson = JSON.stringify(row.cost_breakdown);
+            // A login without "Costs and margins" changes no stored cost.
+            var impNoCosts = !!(user._cfPerms && !user._cfPerms.see_costs);
+            if (impNoCosts) { bjson = "[]"; row.cost_total = null; }
             // The three optional columns only touch the row when the file
             // carries them (undefined = column absent), so a re-import of an
             // older spreadsheet never blanks a category typed in the app.
@@ -58748,6 +58884,11 @@ async function handleGetGmConditionPhotos(id, jobId, request, env) {
         rows.forEach(function(r) { r.url = dFileOut(env, origin, id, "jobs/" + jobId + "/condition-photos/" + r.id + "/file"); delete r.r2_key; });
         var acks = (await env.DB.prepare("SELECT id, kind, status, sent_at, signer_name, signed_at, public_token, payload_json, decline_reason, void_reason FROM gm_job_acks WHERE client_id = ? AND job_id = ? ORDER BY created_at DESC").bind(id, jobId).all()).results || [];
         acks.forEach(function(a) { a.link = DEFAULT_ORIGIN + "/ack-view?t=" + a.public_token; a.preview_link = DEFAULT_ORIGIN + "/ack-view?preview=" + a.id; a.payload = gmDocParseJsonObject(a.payload_json, null); delete a.payload_json; delete a.public_token; });
+        // The copy of the photo list on an acknowledgment hides what the list above hides.
+        for (var ak = 0; ak < acks.length; ak++) {
+            var listed = acks[ak].payload && acks[ak].payload.photos;
+            if (listed) { acks[ak].payload.photos = await cfFilterRows(env, user, request, id, "condition", listed, function() { return { job_id: jobId }; }); }
+        }
         return jsonOk({ photos: rows, acks: acks });
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
@@ -58774,7 +58915,7 @@ async function handleGetGmConditionPhotoFile(id, jobId, photoId, request, env) {
         // Security pass 2026-12-07: a salesperson only opens photos of a project that is theirs (the list and the upload already check).
         var gPhoto = await dJobGuard(env, user, id, jobId); if (gPhoto) { return gPhoto; }
         var row = await env.DB.prepare("SELECT r2_key FROM gm_job_condition_photos WHERE id = ? AND job_id = ? AND client_id = ?").bind(photoId, jobId, id).first();
-        if (!row) { return jsonErr("Not found", 404); }
+        if (!row || !(await cfCanSee(env, user, request, id, "condition", photoId, { job_id: jobId }))) { return jsonErr("Not found", 404); }
         return await dServeR2(env, row.r2_key, "condition-photos/");
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
@@ -58796,6 +58937,10 @@ async function handlePostGmJobAck(id, jobId, request, env) {
         var payload;
         if (kind === "before_photos") {
             var photos = (await env.DB.prepare("SELECT id, note, created_at FROM gm_job_condition_photos WHERE client_id = ? AND job_id = ? ORDER BY created_at").bind(id, jobId).all()).results || [];
+            // A private photo never goes to a customer's page, whoever sends it.
+            var hidden = await cfPrivateIds(env, id, "condition", photos.map(function(ph) { return ph.id; }));
+            photos = photos.filter(function(ph) { return !hidden[ph.id]; });
+            photos = await cfFilterRows(env, user, request, id, "condition", photos, function() { return { job_id: jobId }; });
             if (!photos.length) { return jsonErr2("Adicione ao menos uma foto primeiro.", "Upload at least one photo first", 400); }
             payload = { photos: photos };
         } else {
@@ -58831,6 +58976,11 @@ async function dAckPayload(env, a, origin) {
     var doc = await gmDocSettingsRow(env, a.client_id);
     var client = await env.DB.prepare("SELECT name, logo_url FROM clients WHERE id = ?").bind(a.client_id).first();
     var payload = gmDocParseJsonObject(a.payload_json, {}) || {};
+    // Marked private after it was sent: gone from an unsigned page. A signed one is the record the customer signed.
+    if (a.status !== "signed" && payload.photos) {
+        var nowHidden = await cfPrivateIds(env, a.client_id, "condition", payload.photos.map(function(ph) { return ph.id; }));
+        payload.photos = payload.photos.filter(function(ph) { return !nowHidden[ph.id]; });
+    }
     var base = origin + "/api/public/acks/" + a.public_token;
     var con = await env.DB.prepare("SELECT number, revision FROM gm_contracts WHERE client_id = ? AND job_id = ? AND status = 'completed' ORDER BY homeowner_signed_at DESC LIMIT 1").bind(a.client_id, a.job_id).first();
     return {
@@ -58936,7 +59086,7 @@ async function handleGetPublicAckFile(token, which, itemId, request, env) {
         if (which === "signature-image") { return await dServeR2(env, a.signature_r2_key, "contracts/ack-"); }
         var payload = gmDocParseJsonObject(a.payload_json, {}) || {};
         if (which === "photo") {
-            if (!(payload.photos || []).some(function(p) { return p.id === itemId; })) { return new Response(null, { status: 404, headers: CORS_HEADERS }); }
+            if (!(payload.photos || []).some(function(p) { return p.id === itemId; }) || (a.status !== "signed" && (await cfPrivateIds(env, a.client_id, "condition", [itemId]))[itemId])) { return new Response(null, { status: 404, headers: CORS_HEADERS }); }
             var row = await env.DB.prepare("SELECT r2_key FROM gm_job_condition_photos WHERE id = ? AND client_id = ?").bind(itemId, a.client_id).first();
             return await dServeR2(env, row && row.r2_key, "condition-photos/");
         }
@@ -58966,7 +59116,8 @@ async function handleGetGmPunch(id, jobId, request, env) {
         var g = await dJobGuard(env, user, id, jobId); if (g) { return g; }
         var origin = new URL(request.url).origin;
         var all = (await env.DB.prepare("SELECT * FROM gm_job_punch_items WHERE client_id = ? AND job_id = ? ORDER BY sort_order, created_at").bind(id, jobId).all()).results || [];
-        all.forEach(function(r) { r.photo_url = r.photo_r2_key ? dFileOut(env, origin, id, "punch/" + r.id + "/photo") : null; delete r.photo_r2_key; });
+        var punchPhotos = await cfCanSeeParent(env, user, request, id, jobId, null);
+        all.forEach(function(r) { r.photo_url = r.photo_r2_key && punchPhotos ? dFileOut(env, origin, id, "punch/" + r.id + "/photo") : null; delete r.photo_r2_key; });
         var signed = await env.DB.prepare("SELECT signer_name, signed_at FROM gm_job_acks WHERE client_id = ? AND job_id = ? AND kind = 'completion' AND status = 'signed' ORDER BY signed_at DESC LIMIT 1").bind(id, jobId).first();
         return jsonOk({ items: all.filter(function(r) { return !r.removed_at; }), removed: all.filter(function(r) { return !!r.removed_at; }), completion: signed || null });
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
@@ -58982,6 +59133,7 @@ async function handlePostGmPunch(id, jobId, request, env) {
         if (ctype.indexOf("multipart/form-data") !== -1) {
             var form = await request.formData();
             text = gmStr(form.get("text"), 300);
+            if (form.get("photo") && !(await cfCanSeeParent(env, user, request, id, jobId, null))) { return jsonErr("Forbidden", 403); }
             if (form.get("photo") && typeof form.get("photo").arrayBuffer === "function") { photo = await dStoreUpload(env, form, "photo", "punch-photos/" + id, false); if (photo.error) { return jsonErr2(photo.error_pt || photo.error, photo.error, 400); } }
         } else {
             var body = {}; try { body = await request.json(); } catch (e2) { body = {}; }
@@ -59046,7 +59198,9 @@ async function handleGetGmLienors(id, jobId, request, env) {
         var g = await dJobGuard(env, user, id, jobId); if (g) { return g; }
         var origin = new URL(request.url).origin;
         var rows = (await env.DB.prepare("SELECT * FROM gm_job_lienors WHERE client_id = ? AND job_id = ? AND removed_at IS NULL ORDER BY created_at").bind(id, jobId).all()).results || [];
+        var releases = await cfCanSeeParent(env, user, request, id, jobId, null);
         rows.forEach(function(r) {
+            if (!releases) { r.conditional_release_r2_key = null; r.unconditional_release_r2_key = null; }
             r.release_status = r.unconditional_release_at ? "unconditional" : (r.conditional_release_at ? "conditional" : "none");
             r.conditional_release_url = r.conditional_release_r2_key ? dFileOut(env, origin, id, "lienors/" + r.id + "/file/conditional") : null;
             r.unconditional_release_url = r.unconditional_release_r2_key ? dFileOut(env, origin, id, "lienors/" + r.id + "/file/unconditional") : null;

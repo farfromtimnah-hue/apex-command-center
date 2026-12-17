@@ -132,6 +132,9 @@ CONTRACT_READ_MODEL          = "claude-sonnet-5-5"
 # `wrangler secret put` / the dashboard) to open Tap to Pay to every business
 # owner -- no code change. Left unset deliberately: do not add it as "1"
 # without Apple's approval in hand.
+# CLIENT FILES (2026-12-16). Optional var, name only:
+#   CF_SCREENS   "off" hides the Files screens. Private files and the Advanced
+#                switches stay enforced. Use this before any Worker rollback.
 # PASSKEY LOGIN (Stytch Consumer project, 2026-10-18). Names only, no values
 # here; the reviewer sets them. Every passkey route except
 # GET /api/passkey-login/status answers 404 until PASSKEY_LOGIN_ENABLED = "1".

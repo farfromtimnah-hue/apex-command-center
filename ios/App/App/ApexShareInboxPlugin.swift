@@ -11,7 +11,8 @@ public class ApexShareInboxPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "list", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise)
     ]
 
     private static let group = "group.com.resonatebusinesssystems.apexcommandcenter"
@@ -51,6 +52,12 @@ public class ApexShareInboxPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         call.resolve(["data": data.base64EncodedString()])
+    }
+
+    // Sign out, or a different person signed in: nothing shared stays.
+    @objc func clear(_ call: CAPPluginCall) {
+        if let dir = inbox() { try? FileManager.default.removeItem(at: dir) }
+        call.resolve([:])
     }
 
     @objc func remove(_ call: CAPPluginCall) {

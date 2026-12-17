@@ -241,7 +241,8 @@ function cfLeadHtml() {
     cfSection("", files.map(cfFileRow), gmT("Nenhum arquivo ainda.", "No files yet.")) + cfUploadButton();
 }
 function cfSlotHtml() {
-  var job = cfJob(cfState.jobId), s = cfState.data.slots.filter(function (x) { return x.id === cfState.slot; })[0];
+  // A default slot gets a saved id the first time it is edited ("d:permit" -> "<business>:d:permit").
+  var job = cfJob(cfState.jobId), s = cfState.data.slots.filter(function (x) { return x.id === cfState.slot || x.id === clientId + ":" + cfState.slot; })[0];
   if (!job || !s) { cfState.screen = job ? "job" : "home"; return cfBodyHtml(); }
   var files = cfFilled(job, s);
   return cfBackHtml() + '<div class="cf-hero"><span class="cf-hero-small">' + escHtml(job.customer || job.name) + '</span><span class="cf-hero-big">' + escHtml(isEn() ? s.en : s.pt) + '</span></div>' +
@@ -508,10 +509,10 @@ function cfOpenItem(source, id) {
     '<button type="button" class="gm-btn-primary cf-wide" onclick="' + cfCall("gmOpenAuthedFile", i.url) + '">' + gmT("Abrir", "Open") + '</button>' +
     cfField(gmT("Que tipo é?", "What type is it?"), '<select id="cfEType">' + cfTypeOptions(i.type_key) + '</select>', "cfEType") +
     cfField(gmT("Pasta", "Folder"), '<select id="cfEFolder">' + cfFolderOptions(i.job_id, i.folder_id, false) + '</select>', "cfEFolder") +
-    cfField(gmT("Vence em (pode ficar vazio)", "Expires on (can stay empty)"), '<input type="date" id="cfEDate" value="' + escHtml(i.expires_on || "") + '"' + (sub && window.PORTAL_IS_SELLER ? " disabled" : "") + '>', "cfEDate") +
+    cfField(gmT("Vence em (pode ficar vazio)", "Expires on (can stay empty)"), '<input type="date" id="cfEDate" value="' + escHtml(i.expires_on || "") + '"' + ((sub && window.PORTAL_IS_SELLER) || source === "apex" ? " disabled" : "") + '>', "cfEDate") +
     (cfState.data.can.private ? '<label class="cf-switch"><input type="checkbox" id="cfEPrivate"' + (i.own_private ? " checked" : "") + '><span>' + gmT("Privado", "Private") + '</span></label>' : "") +
     '<div class="err-msg" id="cfErr"></div>' +
-    '<button type="button" class="gm-btn-secondary cf-wide" onclick="' + cfCall("cfSaveItem", source, id) + '">' + gmT("Salvar", "Save") + '</button>' +
+    (source === "apex" && window.PORTAL_IS_SELLER ? "" : '<button type="button" class="gm-btn-secondary cf-wide" onclick="' + cfCall("cfSaveItem", source, id) + '">' + gmT("Salvar", "Save") + '</button>') +
     (removable ? '<button type="button" class="gm-btn-secondary cf-wide u-c-red" onclick="' + cfCall("cfRemoveItem", source, id) + '">' + gmT("Remover arquivo", "Remove file") + '</button>' : "");
   cfOver(i.title || gmT("Arquivo", "File"), body);
 }
@@ -678,7 +679,7 @@ function cfPermsCall(key, opts) {
 // key: "p:<person id>" or "o:<old username>".
 function cfPersonButton(key) {
   if (!window.PORTAL_CLIENT_FILES) { return ""; }
-  return '<button type="button" class="u-minh-44px u-p-4px-10px u-fs-12px btn-outline" onclick="' + escHtml(cfCall("cfPersonOpen", key)) + '">' + gmT("Avançado", "Advanced") + '</button>';
+  return '<button type="button" class="u-minh-44px u-p-4px-10px u-fs-12px btn-outline" onclick="' + cfCall("cfPersonOpen", key) + '">' + gmT("Avançado", "Advanced") + '</button>';
 }
 var cfPerson = null;
 function cfPersonOpen(key) {
@@ -712,9 +713,21 @@ function cfPersonReset() { cfPersonSend({ reset: true }); }
 // The share extension leaves the file in an inbox; here it gets the two upload
 // questions, one file at a time. Without the plugin (web, older app) nothing runs.
 var cfShareSkip = {};
+function cfShareBox() { var cap = window.Capacitor; return (cap && cap.Plugins && cap.Plugins.ApexShareInbox) || null; }
+// Signing out empties the inbox: a phone can be shared.
+function cfClearShared() {
+  try { localStorage.removeItem("apex_share_owner"); } catch (e) {}
+  var box = cfShareBox();
+  return box ? box.clear().catch(function () {}) : Promise.resolve();
+}
 function cfShareInbox() {
-  var cap = window.Capacitor, box = cap && cap.Plugins && cap.Plugins.ApexShareInbox;
-  if (!box || !window.PORTAL_CLIENT_FILES || document.getElementById("cfOver")) { return Promise.resolve(); }
+  var box = cfShareBox(), owner = window.PORTAL_SHARE_OWNER;
+  if (!box || !owner || !window.PORTAL_CLIENT_FILES || document.getElementById("cfOver")) { return Promise.resolve(); }
+  // Offered only to the person who was last signed in here; otherwise emptied.
+  if (localStorage.getItem("apex_share_owner") !== owner) {
+    localStorage.setItem("apex_share_owner", owner);
+    return box.clear().catch(function () {});
+  }
   return box.list().then(function (r) {
     var name = ((r && r.files) || []).filter(function (n) { return !cfShareSkip[n]; })[0];
     if (!name) { return null; }

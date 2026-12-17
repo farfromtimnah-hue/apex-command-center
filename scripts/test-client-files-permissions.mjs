@@ -142,7 +142,7 @@ ok(await cost("owner1") && await cost("fin1") && await cost("partner1"), "owner,
 ok(!(await cost("staff1")), "staff default: no costs (approved table; before they saw them)");
 ok(!(await cost("seller-sam")), "salesperson default: no costs");
 const put = await w.as("PUT", FA + "/gm/leads/" + w.leadA, { material: 1 }, "staff1");
-ok(put.status === 403 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "staff without costs cannot type a cost over the stored one", put.status);
+ok(put.status === 400 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "staff without costs cannot put a cost over the stored one", put.status);
 const blank = await w.as("PUT", FA + "/gm/leads/" + w.leadA, { cliente: "Jordan Rivers", material: "" }, "staff1");
 ok(blank.status === 200 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "a blank cost field never wipes it", blank.text);
 w.perms("staff1", { see_costs: 1 });

@@ -11083,7 +11083,7 @@ function gmRenderContractSheet() {
   }
   // 4(b): the way to send the materials order is the FIRST thing on a signed contract, above Preview as customer.
   if (c.status === "completed") { body += gmMatContractSendBtnHtml(c); }
-  body += '<a class="gm-btn-secondary" href="' + escHtml(c.preview_link) + '" target="_blank" rel="noopener" onclick="return gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
+  body += '<a class="gm-btn-secondary" href="' + escHtml(c.preview_link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href) && gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
   if (c.status !== "draft" && c.status !== "awaiting_company") { body += '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(c.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>'; }
   if (!c.routed_only && ["draft", "awaiting_company", "void"].indexOf(c.status) === -1) { body += gmLinkControlBtn("contract", c.id, !!c.link_disabled_at); }
   if (!c.routed_only && c.status === "completed") { body += '<button type="button" class="gm-btn-primary" onclick="gmSignedCopyOpen(\'contract\', \'' + escHtml(c.id) + '\', \'' + escHtml(c.display_number) + '\')">' + gmT("Enviar cópia assinada", "Send signed copy") + '</button>'; }
@@ -12449,7 +12449,7 @@ function gmRenderChangeOrderSheet() {
   body += '<div class="gm-sheet-section"><div class="gm-est-actions">';
   if (co.status === "draft" && co.can_sign_as_company) { body += '<button type="button" class="gm-btn-primary" onclick="gmCOSignOpen()">' + gmT("Assinar pela empresa", "Sign as company") + '</button>'; }
   if (["company_signed", "sent", "viewed"].indexOf(co.status) !== -1) { body += '<button type="button" class="gm-btn-primary" onclick="gmCOSendOpen()">' + gmT("Enviar ao cliente", "Send to the homeowner") + '</button>'; }
-  body += '<a class="gm-btn-secondary" href="' + escHtml(co.status === "draft" ? (DEFAULT_ORIGIN_PORTAL() + "/change-order-view?preview=" + co.id) : co.link) + '" target="_blank" rel="noopener" onclick="return gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
+  body += '<a class="gm-btn-secondary" href="' + escHtml(co.status === "draft" ? (DEFAULT_ORIGIN_PORTAL() + "/change-order-view?preview=" + co.id) : co.link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href) && gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
   if (co.status !== "draft") { body += '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(co.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>'; }
   if (co.status !== "draft" && co.status !== "void") { body += gmLinkControlBtn("change-order", co.id, !!co.link_disabled_at); }
   if (co.status === "completed") { body += '<button type="button" class="gm-btn-primary" onclick="gmSignedCopyOpen(\'co\', \'' + escHtml(co.id) + '\', \'' + escHtml(co.number) + '\')">' + gmT("Enviar cópia assinada", "Send signed copy") + '</button>'; }
@@ -13196,6 +13196,19 @@ function gmAppViewer(src, isImage) {
   body.src = src;
   wrap.appendChild(body);
   document.body.appendChild(wrap);
+}
+// "Preview as customer" on the client portal in Portuguese: the app's own
+// copy of the document opens in the viewer and owner-doc-lang.js puts its
+// labels in Portuguese, inside this signed-in screen only. The customer's
+// page is not changed. True = not handled, follow the link as before (English
+// portal, staff pages, or a page without owner-doc-lang.js).
+function gmOwnerPreview(url) {
+  if (isEn() || !window.ApexOwnerDocLang) { return true; }
+  var local = window.ApexOwnerDocLang.localSrc(url);
+  if (!local) { return true; }
+  gmAppViewer(local, false);
+  window.ApexOwnerDocLang.attach(document.getElementById("gmAppViewer"), url);
+  return false;
 }
 // Owner preview links (contract, change order, acknowledgment). On the web
 // the link opens in a new tab as before; in the app a ?preview= link opens
@@ -17008,9 +17021,9 @@ function gmHeroPreviewHtml(url, hero) {
       (name ? '<span class="brand-pill">' + escHtml(name) + '</span>' : '') + '</div>' +
     '</div>' +
     '<div class="gm-hero-sample">' +
-      '<div class="gm-hero-sample-meta"><div><div class="gm-hero-sample-k">Prepared for</div><div class="gm-hero-sample-who">Sample Homeowner</div></div>' +
-      '<div class="gm-hero-sample-right"><div class="gm-hero-sample-title">Estimate</div><div class="gm-hero-sample-num">EST-0001</div></div></div>' +
-      '<div class="gm-hero-sample-tile"><div class="gm-hero-sample-tile-label">ESTIMATE TOTAL</div><div class="gm-hero-sample-tile-value">$24,850.00</div></div>' +
+      '<div class="gm-hero-sample-meta"><div><div class="gm-hero-sample-k">' + gmT("Preparado para", "Prepared for") + '</div><div class="gm-hero-sample-who">' + gmT("Cliente de exemplo", "Sample Homeowner") + '</div></div>' +
+      '<div class="gm-hero-sample-right"><div class="gm-hero-sample-title">' + gmT("Orçamento", "Estimate") + '</div><div class="gm-hero-sample-num">EST-0001</div></div></div>' +
+      '<div class="gm-hero-sample-tile"><div class="gm-hero-sample-tile-label">' + gmT("TOTAL DO ORÇAMENTO", "ESTIMATE TOTAL") + '</div><div class="gm-hero-sample-tile-value">$24,850.00</div></div>' +
     '</div></div>';
   return html;
 }
@@ -17473,7 +17486,7 @@ function gmRenderEstimateSheet() {
   }
   // 2026-11-16: the materials order of an accepted estimate is the FIRST thing here, above Preview as customer.
   body += gmMatEstimateSendBtnHtml(est) + gmMatEstimateCheckBtnHtml(est);
-  body += '<a class="gm-btn-secondary" href="' + escHtml(est.link) + '" target="_blank" rel="noopener">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
+  body += '<a class="gm-btn-secondary" href="' + escHtml(est.link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
     '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(est.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>';
   if (est.stored_status !== "draft" && est.stored_status !== "void") { body += gmLinkControlBtn("estimate", est.id, !!est.link_disabled_at || !!est.link_expired); }
   if (gmEstCanEdit(est)) {
@@ -18976,22 +18989,24 @@ function gmEstWizStep7() {
 // is more than one category, B6), discount and total per option, schedule
 // with amounts, accepted payment methods, terms incl. validity and late fee,
 // and the signature area the customer fills in. Customer documents are
-// English, so the preview is too. A seller's settings slice has no payment
+// English; this preview is the owner's, so its labels and headings follow
+// the portal language. What was typed and the legal wording (late payment,
+// deposit law, consent) show as the customer gets them. A seller's settings slice has no payment
 // or late-fee details; those blocks then say so instead of pretending.
 function gmEstWizStep8() {
   var w = gmEstWiz;
   var ds = gmDocSettings || (gmDocMessages && gmDocMessages.settings_lite) || {};
-  var h = '<div class="gm-sheet-section"><p class="muted">' + gmT("Exatamente o que o cliente vai ver:", "Exactly what the customer will see:") + '</p>';
+  var h = '<div class="gm-sheet-section"><p class="muted">' + gmT("Prévia para você. O cliente recebe este documento em inglês.", "Exactly what the customer will see:") + '</p>';
   var meta = [];
-  (ds.license_numbers || []).forEach(function(l) { meta.push("License " + l); });
+  (ds.license_numbers || []).forEach(function(l) { meta.push(gmT("Licença ", "License ") + l); });
   if (ds.phone) { meta.push(gmFmtPhone(ds.phone)); }
   if (ds.email) { meta.push(ds.email); }
   if (ds.address) { meta.push(ds.address); }
   h += '<div class="gm-est-preview">' +
     '<div class="gm-est-preview-head"><strong>' + escHtml(ds.legal_name || (typeof clientName !== "undefined" ? clientName : "") || "") + '</strong>' +
     (meta.length ? '<br><small>' + meta.map(escHtml).join(" · ") + '</small>' : "") +
-    '<br>Job: ' + escHtml(w.job_name) + ' · Prepared for: ' + escHtml(w.customer_name) + (w.customer_address ? '<br>' + escHtml(w.customer_address) : "") +
-    '<br>Date: ' + escHtml(formatDate(localDateStr(new Date()))) + ' · Valid until ' + escHtml(formatDate(w.valid_until)) + '</div>';
+    "<br>" + gmT("Trabalho: ", "Job: ") + escHtml(w.job_name) + ' · ' + gmT("Preparado para: ", "Prepared for: ") + escHtml(w.customer_name) + (w.customer_address ? '<br>' + escHtml(w.customer_address) : "") +
+    "<br>" + gmT("Data: ", "Date: ") + escHtml(formatDate(localDateStr(new Date()))) + ' · ' + gmT("Válido até ", "Valid until ") + escHtml(formatDate(w.valid_until)) + '</div>';
   w.options.forEach(function(o) {
     var t = gmEstWizTotals(o);
     var multi = t.categories.length > 1;
@@ -19000,43 +19015,45 @@ function gmEstWizStep8() {
       if (c.category) { h += '<div class="gm-est-preview-cat">' + escHtml(c.category) + '</div>'; }
       o.items.filter(function(it) { return (it.category || "") === c.category; }).forEach(function(it) {
         var qty = Number(String(it.qty).replace(",", ".")) || 0;
-        var math = it.line_type === "included" ? "Included" :
+        var math = it.line_type === "included" ? gmT("Incluído", "Included") :
           escHtml(String(it.qty)) + (it.unit ? " " + escHtml(it.unit) : "") + ' × ' + gmMoney(it.rate_cents) + ' = ' + (it.line_type === "allowance" ? "Allowance: " : "") + gmMoney(Math.round(qty * it.rate_cents));
         h += '<div class="gm-est-preview-line"><span>' + escHtml(it.item_name) + (it.description ? '<br><small>' + escHtml(it.description) + '</small>' : "") + '</span><span>' + math + '</span></div>';
       });
       if (multi) { h += '<div class="gm-est-preview-line muted"><span>Subtotal</span><span>' + gmMoney(c.subtotal) + '</span></div>'; }
     });
     h += '<div class="gm-est-preview-line muted"><span>Subtotal</span><span>' + gmMoney(t.subtotal) + '</span></div>';
-    if (t.discount) { h += '<div class="gm-est-preview-line"><span>Discount' + (o.discount_type === "pct" ? " (" + escHtml(String(o.discount_value)) + "%)" : "") + '</span><span>− ' + gmMoney(t.discount) + '</span></div>'; }
+    if (t.discount) { h += '<div class="gm-est-preview-line"><span>' + gmT("Desconto", "Discount") + (o.discount_type === "pct" ? " (" + escHtml(String(o.discount_value)) + "%)" : "") + '</span><span>− ' + gmMoney(t.discount) + '</span></div>'; }
     h += '<div class="gm-est-preview-line"><strong>Total</strong><strong>' + gmMoney(t.total) + '</strong></div></div>';
   });
   var headOpt = w.mode === "tiered" ? (w.options[1] || w.options[0]) : w.options[0];
   var headTotal = gmEstWizTotals(headOpt).total;
-  h += '<div class="gm-est-preview-cat">Payment schedule' + (w.mode === "tiered" ? ' <small class="muted">(amounts shown for ' + escHtml(headOpt.label || headOpt.tier) + ')</small>' : "") + '</div>' +
-    w.schedule.map(function(s) { var pct = Number(String(s.pct).replace(",", ".")) || 0; return '<div class="gm-est-preview-line"><span>' + escHtml(s.label) + ' <small class="muted">' + escHtml(String(s.pct)) + '%</small></span><span>' + gmMoney(Math.round(headTotal * pct / 100)) + '</span></div>'; }).join("");
+  h += '<div class="gm-est-preview-cat">' + gmT("Parcelas", "Payment schedule") + (w.mode === "tiered" ? ' <small class="muted">(' + gmT("valores da opção ", "amounts shown for ") + escHtml(headOpt.label || headOpt.tier) + ')</small>' : "") + '</div>' +
+    w.schedule.map(function(s) { var pct = Number(String(s.pct).replace(",", ".")) || 0; return '<div class="gm-est-preview-line"><span>' + escHtml(gmStepLabel(s.label)) + ' <small class="muted">' + escHtml(String(s.pct)) + '%</small></span><span>' + gmMoney(Math.round(headTotal * pct / 100)) + '</span></div>'; }).join("");
   var pm = ds.payment_methods;
   var pmKeys = pm && typeof pm === "object" ? Object.keys(pm) : [];
-  h += '<div class="gm-est-preview-cat">Accepted payment methods</div>';
+  h += '<div class="gm-est-preview-cat">' + gmT("Formas de pagamento aceitas", "Accepted payment methods") + '</div>';
   if (pmKeys.length) {
-    pmKeys.forEach(function(k) { h += '<div class="gm-est-preview-line"><span>' + escHtml(GmLabels.paymentMethodLabel ? GmLabels.paymentMethodLabel(k, true) : k) + '</span><span>' + escHtml(pm[k] || "") + '</span></div>'; });
+    pmKeys.forEach(function(k) { h += '<div class="gm-est-preview-line"><span>' + escHtml(GmLabels.paymentMethodLabel ? GmLabels.paymentMethodLabel(k, isEn()) : k) + '</span><span>' + escHtml(pm[k] || "") + '</span></div>'; });
   } else {
     h += '<p class="muted"><small>' + (gmIsSeller() ? gmT("Definidas pelo dono nas configurações; aparecem no documento do cliente.", "Set by the owner in Settings; they appear on the customer's document.") : gmT("Nenhuma forma de pagamento definida nas configurações.", "No payment method set in Settings.")) + '</small></p>';
   }
-  h += '<div class="gm-est-preview-cat">Terms</div>';
-  if (w.terms_included) { h += '<p><strong>Included</strong><br>' + escHtml(w.terms_included) + '</p>'; }
-  if (w.terms_excluded) { h += '<p><strong>Not included</strong><br>' + escHtml(w.terms_excluded) + '</p>'; }
-  if (w.customer_notes) { h += '<p class="u-ws-pre-wrap"><strong>Notes</strong><br>' + escHtml(w.customer_notes) + '</p>'; }
-  h += '<p><strong>Validity</strong><br>This estimate is valid until ' + escHtml(formatDate(w.valid_until)) + '.</p>';
+  h += '<div class="gm-est-preview-cat">' + gmT("Condições", "Terms") + '</div>';
+  if (w.terms_included) { h += '<p><strong>' + gmT("Incluído", "Included") + '</strong><br>' + escHtml(w.terms_included) + '</p>'; }
+  if (w.terms_excluded) { h += '<p><strong>' + gmT("Não incluído", "Not included") + '</strong><br>' + escHtml(w.terms_excluded) + '</p>'; }
+  if (w.customer_notes) { h += '<p class="u-ws-pre-wrap"><strong>' + gmT("Observações", "Notes") + '</strong><br>' + escHtml(w.customer_notes) + '</p>'; }
+  h += '<p><strong>' + gmT("Validade", "Validity") + '</strong><br>' + gmT("Este orçamento é válido até ", "This estimate is valid until ") + escHtml(formatDate(w.valid_until)) + '.</p>';
   if (ds.late_fee_annual_pct) {
-    h += '<p><strong>Late payment</strong><br>Payments more than ' + escHtml(String(ds.late_fee_grace_days || 0)) + ' days late accrue interest at ' + escHtml(String(ds.late_fee_annual_pct)) + '% per year.</p>';
+    h += '<p><strong>' + gmT("Atraso no pagamento", "Late payment") + '</strong><br>Payments more than ' + escHtml(String(ds.late_fee_grace_days || 0)) + ' days late accrue interest at ' + escHtml(String(ds.late_fee_annual_pct)) + '% per year.</p>';
   } else if (gmIsSeller()) {
     h += '<p class="muted"><small>' + gmT("Juros de atraso: conforme as configurações do dono.", "Late payment terms: as set by the owner.") + '</small></p>';
   }
   if (window.GM_CONTRACT_NONE !== true && w.schedule.length > 1 && (Number(String(w.schedule[0].pct).replace(",", ".")) || 0) > 10) {
     h += '<p class="muted"><small>' + escHtml(GM_EST_DEPOSIT_LAW_EN) + '</small></p>';
   }
-  h += '<div class="gm-est-preview-cat">Accept this estimate</div>' +
-    '<p><small class="muted">' + (w.mode === "tiered" ? 'Select an option · ' : '') + 'Your full name · Signature (type my name / draw) · "I agree to sign electronically" · Accept and sign · Or: Request changes / Decline</small></p>';
+  h += '<div class="gm-est-preview-cat">' + gmT("Aceitar este orçamento", "Accept this estimate") + '</div>' +
+    '<p><small class="muted">' + (w.mode === "tiered" ? gmT("Escolher uma opção · ", "Select an option · ") : '') +
+    gmT('Nome completo · Assinatura (digitar o nome / desenhar) · "I agree to sign electronically" · Aceitar e assinar · Ou: Pedir alterações / Recusar',
+      'Your full name · Signature (type my name / draw) · "I agree to sign electronically" · Accept and sign · Or: Request changes / Decline') + '</small></p>';
   h += '</div></div>';
   h += '<div class="gm-sheet-section">' +
     '<button type="button" class="gm-btn-primary" id="gmEstWizSaveSend" onclick="gmEstWizSave(true)">' + gmT("Salvar e enviar", "Save and send") + '</button>' +
@@ -19265,7 +19282,7 @@ function gmRenderInvoiceSheet() {
       '<button data-help="invoices-and-payments#invoices#8" type="button" class="gm-btn-secondary" onclick="gmInvPaymentOpen()">' + (ro ? gmT("Informar pagamento", "Report payment") : gmT("Registrar pagamento", "Record payment")) + '</button>' +
       gmTapButtonHtml(inv);
   }
-  body += '<a class="gm-btn-secondary" href="' + escHtml(inv.link) + '" target="_blank" rel="noopener">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
+  body += '<a class="gm-btn-secondary" href="' + escHtml(inv.link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
     '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(inv.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>';
   if (inv.status !== "draft" && inv.status !== "void") { body += gmLinkControlBtn("invoice", inv.id, !!inv.link_disabled_at); }
   if (!ro && inv.status !== "void") {

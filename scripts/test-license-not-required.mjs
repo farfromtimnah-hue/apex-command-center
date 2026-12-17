@@ -258,7 +258,7 @@ PAGES.forEach(function (rel) {
 }
 {
   // The owner's own share text (gm.js) lists licenses the same way.
-  ok(gmSrc.indexOf('(ds.license_numbers || []).forEach(function(l) { meta.push("License " + l); });') !== -1, "gm.js: the document preview header lists one entry per number, none with zero");
+  ok(gmSrc.indexOf('(ds.license_numbers || []).forEach(function(l) { meta.push(gmT("Licença ", "License ") + l); });') !== -1, "gm.js: the document preview header lists one entry per number, none with zero");
 }
 
 // ── 8. the contract

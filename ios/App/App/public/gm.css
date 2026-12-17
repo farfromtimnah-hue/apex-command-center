@@ -1781,3 +1781,7 @@ textarea.gm-input { min-height: 90px; resize: vertical; }
 .u-w-100.u-w-100.u-w-100.u-w-100 { width:100%; }
 .u-ws-normal.u-ws-normal.u-ws-normal.u-ws-normal { white-space:normal; }
 .u-ws-pre-line.u-ws-pre-line.u-ws-pre-line.u-ws-pre-line { white-space:pre-line; }
+
+/* The owner's preview in Portuguese (owner-doc-lang.js). */
+.gm-app-viewer-note { flex: 0 0 auto; margin: 0; padding: 10px 14px; background: #fff4d6; color: #6b4d00; font-size: 14px; line-height: 1.4; text-align: center; }
+.gm-app-viewer-note a { display: inline-block; color: inherit; font-weight: 700; text-decoration: underline; }

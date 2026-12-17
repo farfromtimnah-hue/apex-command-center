@@ -4659,7 +4659,8 @@ function gmSaveLeadField(key, value, after, reason, leadOverride, extra, onFail)
       // lookup missed from the second quick edit on and the open sheet kept
       // redrawing the old values while D1 had the new ones.
       var idx = -1;
-      gmLeadsData.leads.forEach(function(l, i) { if (l.id === lead.id) { idx = i; } });
+      // The list is not loaded when the send sheet is reached without the Pipeline.
+      ((gmLeadsData && gmLeadsData.leads) || []).forEach(function(l, i) { if (l.id === lead.id) { idx = i; } });
       if (gmDetailLead && gmDetailLead.id === lead.id) { lead = gmDetailLead; }
       if (d.lead) {
         // keep the joined partner name fresh

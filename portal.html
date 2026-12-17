@@ -1128,7 +1128,7 @@
   </style>
   <!-- The approved look (2026-12): shared rules from bs.css, portal rules in portal-ui.css. After the styles above on purpose. -->
   <link rel="stylesheet" href="bs.css?v=1797441620">
-  <link rel="stylesheet" href="portal-ui.css?v=1797442606">
+  <link rel="stylesheet" href="portal-ui.css?v=1797472734">
   <link rel="stylesheet" href="portal-outside.css?v=1797442606">
 </head>
 <body class="lang-pt">
@@ -1813,6 +1813,7 @@
       <div id="tabGmroadmap" hidden><div id="gmRoadmapBody"></div></div>
       <div id="tabGmfinance" hidden><div id="gmFinanceBody"></div></div>
       <div id="tabGmjobs" hidden><div class="content-card" id="gmSellerAwaitingJobs" hidden></div><div id="gmJobsBody"></div></div>
+      <div id="tabGmfiles" hidden><div id="cfRoot"></div></div>
       <div id="tabGmpricing" hidden><div id="gmPricingBody"></div></div>
       <div id="tabGmestimates" hidden><div id="gmEstimatesBody"></div></div>
       <div id="tabGmcontracts" hidden><div id="gmContractsBody"></div></div>
@@ -3601,7 +3602,7 @@
               '<button type="button" class="u-minh-44px u-p-4px-10px u-fs-12px btn-outline" onclick="lossCardOpen(\'' + escHtml(p.id) + '\')">' +
               (en ? "Lost, replaced or leaving" : "Aparelho perdido, trocado ou saída") + '</button>' +
               '<button type="button" class="u-minh-44px u-p-4px-10px u-fs-12px btn-outline" data-help="people-and-access#people#22" onclick="peopleSetStatus(\'' + escHtml(p.id) + '\', \'disable\')">' +
-              (en ? "Disable" : "Desativar") + '</button>';
+              (en ? "Disable" : "Desativar") + '</button>' + (typeof cfPersonButton === "function" ? cfPersonButton("p:" + p.id) : "");
           } else {
             html += '<button type="button" class="u-minh-44px u-p-4px-10px u-fs-12px btn-outline" data-help="people-and-access#people#23" onclick="peopleSetStatus(\'' + escHtml(p.id) + '\', \'enable\')">' +
               (en ? "Enable" : "Ativar") + '</button>';
@@ -3641,6 +3642,7 @@
           '<strong>' + (en ? r.en : r.pt) + '</strong><br><span class="u-fs-12px u-op-0-8">' + (en ? r.hen : r.hpt) + '</span></button>';
       });
       html += '</div>' +
+        (typeof cfAddPermsHtml === "function" ? cfAddPermsHtml(peopleState.role) : "") +
         '<label class="field-label" for="peoplePhone">' + (en ? "Mobile number" : "Celular") + '</label>' +
         '<div style="display:flex;gap:8px;margin-bottom:10px;">' +
           '<select id="peopleCountry" class="u-flex-0-0-auto u-minh-48px" onchange="peopleCountryChanged()">' +
@@ -3766,6 +3768,7 @@
           '<div class="list-sub">' + (en ? "Username: " : "Usu\u00e1rio: ") + escHtml(l.username) + '</div></div>' +
           '<button type="button" class="u-minh-44px u-p-4px-10px u-fs-12px btn-outline" onclick="peopleOldLoginSet(' + i + ', \'' + (l.off ? "enable" : "disable") + '\')">' +
           (l.off ? (en ? "Turn on" : "Ativar") : (en ? "Turn off" : "Desativar")) + '</button>' +
+          (typeof cfPersonButton === "function" ? cfPersonButton("o:" + l.username) : "") +
           (l.off ? handoverButtonHtml("o:" + l.username) : "") + '</div>';
       });
       return html + '<div class="err-msg">' + escHtml(peopleState.oldErr || "") + '</div>';
@@ -3868,7 +3871,7 @@
       digits = cc + digits;
       peopleState.busy = true;
       renderPeopleCard();
-      return apiFetch("/api/gm/people", { method: "POST", body: { name: name, role: peopleState.role, phone: "+" + digits } })
+      return apiFetch("/api/gm/people", { method: "POST", body: { name: name, role: peopleState.role, phone: "+" + digits, perms: typeof cfAddPerms === "function" ? cfAddPerms(peopleState.role) : undefined } })
         .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, status: res.status, data: d }; }); })
         .then(function(r) {
           peopleState.busy = false;
@@ -3876,6 +3879,7 @@
           peopleState.lastInvite = r.data;
           peopleState.copied = false;
           peopleState.role = "";
+          if (typeof cfAddReset === "function") { cfAddReset(); }
           if (nameEl) { nameEl.value = ""; }
           if (phoneEl) { phoneEl.value = ""; }
           var n3 = document.getElementById("peopleName"); if (n3) { n3.value = ""; }
@@ -5953,6 +5957,8 @@
       contracts: null
     };
     function portalTabEnabled(t) {
+      // Money switched off for this person: no Finances or Invoices.
+      if (t && window.PORTAL_PERMS && !window.PORTAL_PERMS.money && (t.tab === "gmfinance" || t.tab === "gminvoices")) { return false; }
       if (!t || !t.gate) { return true; }
       var list = PORTAL_TAB_GATES[t.gate];
       if (list === null || list === undefined) { return true; }
@@ -6009,7 +6015,7 @@
     var portalLoginRole = "client";
     function isPartnerSession() { return portalLoginRole === "partner"; }
     function isStaffSession() { return portalLoginRole === "staff_finance" || portalLoginRole === "staff"; }
-    function isStaffNoFinance() { return portalLoginRole === "staff"; }
+    function isStaffNoFinance() { return window.PORTAL_PERMS ? (isStaffSession() && !window.PORTAL_PERMS.money) : portalLoginRole === "staff"; }
 
     // The two staff roles (passkey login build), DERIVED from PORTAL_TABS by
     // filter so a tab added for owners reaches staff too and nothing can
@@ -6022,8 +6028,7 @@
     });
     function portalRoleTabList() {
       if (isSeller()) { return SELLER_TABS; }
-      if (portalLoginRole === "staff_finance") { return STAFF_FINANCE_TABS; }
-      if (portalLoginRole === "staff") { return STAFF_TABS; }
+      if (isStaffSession()) { return isStaffNoFinance() ? STAFF_TABS : STAFF_FINANCE_TABS; }
       return null;
     }
 
@@ -6813,7 +6818,7 @@
       // bodies inside #tabGmcrm. Both ids reach that container through
       // GM_PIPELINE_ALIASES above.
       ["Home", "Analytics", "Goals", "Tasks", "Documents", "Terms", "Invoices", "Xray", "Worksched",
-       "Gmcrm", "Gmroadmap", "Gmfinance", "Gmjobs", "Gmpricing", "Gmcalendar",
+       "Gmcrm", "Gmroadmap", "Gmfinance", "Gmjobs", "Gmfiles", "Gmpricing", "Gmcalendar",
        "Gmestimates", "Gmcontracts", "Gminvoices",
        "Assigned", "LockedPreview"]
         .concat(SINGLE_PAGE_ASSESSMENTS.map(function(t) {
@@ -6850,6 +6855,7 @@
         if (tab === "gmroadmap") { gmLoadRoadmap(); }
         if (tab === "gmfinance") { gmLoadFinance(); }
         if (tab === "gmjobs") { gmLoadJobs(); }
+        if (tab === "gmfiles") { cfLoad(); }
         if (tab === "gmpricing") {
           gmLoadPricing();
           // Once only: consuming it here means a later return to the tab does
@@ -8769,6 +8775,10 @@
           closureStartPortal();
           // Whether this business lets its salespeople see costs.
           window.PORTAL_SELLER_COSTS = me.seller_costs || null;
+          // This person's own switches, and whether the Files screen exists.
+          // A server without the feature sends neither: nothing changes.
+          window.PORTAL_PERMS = me.perms || null;
+          if (me.client_files === true && window.cfEnable) { cfEnable(); }
           helpRequestTemplate = me.help_request_template || null;
           document.getElementById("headerClientName").textContent = clientName;
           if (window.apexViewSwitch && clientToken && !PREVIEW_AS) { window.apexViewSwitch("business", clientToken); }
@@ -8881,7 +8891,9 @@
   </script>
   <script src="gm-measure.js?v=1796704226"></script>
   <script src="owner-doc-lang.js?v=1797460000"></script>
-  <script src="gm.js?v=1797466846"></script>
+  <script src="gm.js?v=1797472816"></script>
+  <script src="pdf-text.js?v=1797472734"></script>
+  <script src="files-view.js?v=1797472735"></script>
   <script src="nav.js?v=1796855207"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

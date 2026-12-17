@@ -129,8 +129,8 @@ ok((await w.as("GET", fin, undefined, "fin1")).status === 403 && (await w.as("GE
 w.perms("partner1", { money: 0 });
 ok((await w.as("GET", fin, undefined, "partner1")).status === 403, "partner with money switched off: closed");
 w.perms("seller-sam", { money: 1 });
-ok((await w.as("GET", inv, undefined, "seller-sam")).status === 200 && (await w.as("GET", fin, undefined, "seller-sam")).status === 200, "salesperson with money on: invoices on own jobs and finances");
-ok((await w.as("POST", fin, { valor: 1 }, "seller-sam")).status === 403, "but a salesperson never writes finances");
+ok((await w.as("GET", inv, undefined, "seller-sam")).status === 200, "salesperson with money on: invoices on own jobs");
+ok((await w.as("GET", fin, undefined, "seller-sam")).status === 403 && (await w.as("POST", fin, { valor: 1 }, "seller-sam")).status === 403, "and never the business Finances screen");
 ok((await w.as("GET", inv, undefined, "owner1")).status === 200 && (await w.as("GET", fin, undefined, "owner1")).status === 200, "the owner is never affected");
 d.x("DELETE FROM cf_person_perms");
 

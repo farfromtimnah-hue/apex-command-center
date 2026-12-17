@@ -35,7 +35,7 @@ function gmIsSeller() { return window.PORTAL_IS_SELLER === true; }
 // margins". "no": the server sends no cost figure, so no place for one is drawn
 // (never a false $0 or 100%). "yes": they see them on their own work and on the
 // price list. Not chosen: each screen behaves as it did before.
-function gmCostsHidden() { return gmIsSeller() && window.PORTAL_SELLER_COSTS === "no"; }
+function gmCostsHidden() { return (gmIsSeller() && window.PORTAL_SELLER_COSTS === "no") || !!(window.PORTAL_PERMS && !window.PORTAL_PERMS.costs); }
 function gmSellerSeesCosts() { return gmIsSeller() && window.PORTAL_SELLER_COSTS === "yes"; }
 // A salesperson on a screen that never showed them the money rows.
 function gmNoMoneyRows() { return gmIsSeller() && !gmSellerSeesCosts(); }
@@ -3597,6 +3597,9 @@ function gmRenderLeadSheet() {
     gmT("Enviar cartão de contato", "Send contact card") + '</button>';
   // Online booking: the send button and the Booking block (own block at the end of this file).
   body += gmBkLeadHtml(lead);
+  if (window.PORTAL_CLIENT_FILES) {
+    body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="cfOpenFor(null,\'' + escHtml(lead.id) + '\')">' + gmT("Arquivos do cliente", "Customer files") + '</button>';
+  }
   // Part I3/I6: who referred this lead, and who this customer referred.
   body += gmLeadReferralHtml(lead);
 
@@ -4396,6 +4399,11 @@ function gmDeleteNoteDo(parentType, parentId, noteId) {
 function gmUploadLeadFile(leadId, input) {
   if (!input.files || !input.files[0]) { return; }
   var file = input.files[0];
+  if (window.PORTAL_CLIENT_FILES && window.cfUploadStart) {
+    input.value = "";
+    cfUploadStart({ file: file, lead_id: leadId, done: function() { gmLoadLeadFiles(leadId); } });
+    return;
+  }
 
   // Checked here as well as in the Worker so a phone user gets an immediate
   // answer instead of waiting out a 15 MB upload to be told no.
@@ -6455,19 +6463,19 @@ function gmRenderPricingSheet() {
       'oninput="gmPricingDraftSet(\'description\', this.value)">' + escHtml(d.description) + '</textarea>' +
     '</div>';
 
-  body += '<div class="gm-sheet-section">' +
+  if (!gmCostsHidden()) { body += '<div class="gm-sheet-section">' +
     '<div class="gm-field-label">' + gmT("Custos", "Costs") + '</div>' +
     '<div id="gmPricingLines">' + gmPricingLinesHtml() + '</div>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmPricingAddLine()">' +
     gmT("+ Adicionar custo", "+ Add cost") + '</button>' +
-    '</div>';
+    '</div>'; }
 
   body += '<div class="gm-sheet-section">' +
     '<label class="gm-field-label" for="gmPricingPrice">' + gmT("Preço de venda ($)", "Sale price ($)") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmPricingPrice" class="gm-input" value="' + escHtml(d.price) + '" ' +
       'oninput="gmPricingDraftSet(\'price\', this.value)">' +
     gmExtraPriceHtml(d) +
-    '<div id="gmPricingTotals">' + gmPricingTotalsHtml() + '</div>' +
+    (gmCostsHidden() ? "" : '<div id="gmPricingTotals">' + gmPricingTotalsHtml() + '</div>') +
     '</div>';
 
   body += '<div class="gm-sheet-section">' +
@@ -6610,6 +6618,7 @@ function gmPricingSave() {
     cost_breakdown: lines
   };
   if (payload.price !== null && !isFinite(payload.price)) { payload.price = null; }
+  if (gmCostsHidden()) { delete payload.cost_breakdown; }
   var mat = gmMatSavePayload(d);
   if (mat === null) { gmToast(gmT("Use um número de 0 a 100, com uma casa decimal, no material extra.", "Use a number from 0 to 100, with one decimal, for the extra material.")); return; }
   var isNew = !d.id, extraTyped = GM_MEASURE.parseExtraPercent(d.extra);
@@ -13290,6 +13299,11 @@ function gmUploadJobPhoto(jobId, input) {
   }
   if (!input.files || !input.files[0]) { return; }
   var file = input.files[0];
+  if (window.PORTAL_CLIENT_FILES && window.cfUploadStart) {
+    input.value = "";
+    cfUploadStart({ file: file, job_id: jobId, done: function() { gmLoadJobPhotos(jobId); } });
+    return;
+  }
 
   // Checked here as well as in the Worker so a phone user gets an immediate
   // answer instead of waiting out a 15 MB upload to be told no.
@@ -13829,6 +13843,9 @@ function gmRenderSimpleSheet(kind) {
     // ── Invoices, payments, receipts, credits (estimates build, phase 3) ─
     // Sellers see these on their own projects (their commission depends on
     // them); filled by gmLoadJobInvoices().
+    if (row.id && window.PORTAL_CLIENT_FILES) {
+      body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="cfOpenFor(\'' + escHtml(row.id) + '\')">' + gmT("Arquivos e checklist", "Files and checklist") + '</button>';
+    }
     if (row.id) { body += '<div id="gmJobInvoicesSection"></div>'; }
     // Contract (contracts build): built from the accepted estimate; gated.
     if (row.id && gmContractsActive()) { body += '<div id="gmJobContractSection"></div><div id="gmJobCOSection"></div><div id="gmJobConditionSection"></div><div id="gmJobPunchSection"></div>' + (gmIsSeller() ? "" : '<div id="gmJobLienorSection"></div><div id="gmJobSubsSection"></div>'); }
@@ -19960,7 +19977,7 @@ var gmJobInvoices = {};
 // Passkey login build: a staff session without finance access (portal.html
 // sets window.PORTAL_LOGIN_ROLE). Presentation only: the Worker refuses the
 // same routes for this role (loginRoleDenied).
-function gmNoFinanceView() { return window.PORTAL_LOGIN_ROLE === "staff"; }
+function gmNoFinanceView() { return window.PORTAL_PERMS ? !window.PORTAL_PERMS.money : window.PORTAL_LOGIN_ROLE === "staff"; }
 
 function gmLoadJobInvoices(jobId) {
   if (gmNoFinanceView()) {

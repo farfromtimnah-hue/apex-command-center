@@ -19862,9 +19862,8 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
     // unaffected — same list, same behavior as before this feature.
     if (sessionSellerName(user)) {
         var sp = await cfGatePerms(env, user);
-        if (sp && !sp.money && cfSellerMoneyPath(path, user.client_id) &&
-            !(sp.own_invoices && !/\/gm\/finance(\/|$)/.test(path))) { return jsonErr("Forbidden", 403); }
-        if (!sellerRequestAllowed(path, method, user.client_id) && !(sp && sp.money && cfSellerFinanceRead(path, method, user.client_id))) { return jsonErr("Forbidden", 403); }
+        if (sp && !sp.money && cfSellerMoneyPath(path, user.client_id)) { return jsonErr("Forbidden", 403); }
+        if (!sellerRequestAllowed(path, method, user.client_id)) { return jsonErr("Forbidden", 403); }
         return null;
     }
     // Passkey login build: partner, staff_finance and staff are the owner's
@@ -32669,11 +32668,9 @@ function cfApplyOverrides(base, row, role, sellerCosts) {
     var out = Object.assign({}, base);
     if (row && row.as_before === 1) {
         if (role === "staff") { out.costs = true; }
-        if (role === "seller") { out.costs = sellerCosts !== "no"; out.own_invoices = true; }
+        if (role === "seller") { out.costs = sellerCosts !== "no"; out.money = true; }
     }
     CF_PERM_KEYS.forEach(function(k) { if (row && (row[k] === 0 || row[k] === 1)) { out[k] = row[k] === 1; } });
-    // Money set by hand, either way, ends the old allowance.
-    if (row && (row.money === 0 || row.money === 1)) { delete out.own_invoices; }
     return out;
 }
 // The stored switches of one login: its old style login row, then its person's row on top.
@@ -32707,19 +32704,14 @@ async function cfGatePerms(env, user) {
     user._cfPerms = out;
     return out;
 }
-// Money: the invoice, payment, receipt, card payment and finance routes.
+// Money for a salesperson: invoices, payments, receipts and card payments on their
+// own jobs. The business Finances screen is never opened to a salesperson.
 function cfSellerMoneyPath(path, clientId) {
     var base = "/api/clients/" + clientId + "/";
     if (path.indexOf(base) !== 0) { return false; }
     var rest = path.slice(base.length);
     return /^gm\/(invoices|finance|payments|receipts|stripe)(\/|$)/.test(rest) || /^gm\/jobs\/[A-Za-z0-9-]+\/invoices-from-estimate$/.test(rest);
 }
-// Money switched ON for a salesperson adds the Finances screen, read only.
-function cfSellerFinanceRead(path, method, clientId) {
-    var base = "/api/clients/" + clientId + "/";
-    return method === "GET" && path.indexOf(base) === 0 && /^gm\/finance(\/report)?$/.test(path.slice(base.length));
-}
-
 // ── Who is looking ───────────────────────────────────────────────────────
 // { kind, name, login, perms }. kind: owner, admin, partner, staff_finance, staff, seller.
 async function cfActor(env, user, clientId, request) {

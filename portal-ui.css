@@ -289,3 +289,40 @@ html.portal-ui .gm-sheet .gm-sms-note { margin-bottom: 12px; }
 html.portal-ui .gm-sheet :is(p.muted, .gm-derived-note, .gm-sms-note) + .gm-field-label { display: block; margin-top: 12px; }
 html.portal-ui .gm-cost-line > :is(.gm-btn-secondary, .gm-btn-primary) { margin: 0; align-self: flex-start; height: 46px; min-height: 46px; padding-top: 0; padding-bottom: 0; }
 html.portal-ui #swRoot .sw-close { padding: 0 14px; border-radius: 999px; }
+
+/* ══ Files (client files) ═════════════════════════════════════════════════ */
+html.portal-ui .cf-wide { display: block; width: 100%; margin-top: 12px; }
+html.portal-ui .cf-back { margin-bottom: 12px; padding: 8px 16px; }
+html.portal-ui .cf-switcher { display: flex; margin: 12px 0; }
+html.portal-ui #cfRoot .gm-stage-section { margin-top: 12px; }
+html.portal-ui .cf-chev { color: var(--label2); font-size: 20px; }
+html.portal-ui .cf-pair { display: flex; gap: 8px; margin-top: 12px; }
+html.portal-ui .cf-pair > button { flex: 1; }
+html.portal-ui .cf-link { background: transparent; border: 0; color: var(--label2); font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 12px; cursor: pointer; }
+html.portal-ui .cf-folder-tools { display: flex; flex-wrap: wrap; margin-top: -10px; }
+html.portal-ui .cf-hero { background: var(--ink); color: #fff; border-radius: var(--rc); padding: 14px 18px; margin-bottom: 12px; }
+html.portal-ui .cf-hero-small { display: block; font-size: 14px; opacity: .75; }
+html.portal-ui .cf-hero-big { display: block; font-size: 21px; font-weight: 700; overflow-wrap: anywhere; }
+html.portal-ui .cf-bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+html.portal-ui .cf-bar > span { display: block; height: 100%; border-radius: 4px; background: var(--ink); }
+html.portal-ui .cf-line { font-size: 14px; color: var(--label2); margin: 8px 2px; }
+html.portal-ui .cf-slots { padding: 8px; }
+html.portal-ui .cf-slot { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; text-align: left; border: 0; border-radius: 14px;
+  background: var(--surface); padding: 10px 12px; margin-bottom: 6px; min-height: 56px; font: inherit; color: var(--label); cursor: pointer; }
+html.portal-ui .cf-slot-warn { background: rgba(201,164,58,.18); }
+html.portal-ui .cf-slot-empty { background: #fff; border: 2px dashed var(--border); padding: 8px 10px; cursor: default; }
+html.portal-ui .cf-slot-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; background: transparent; border: 0; padding: 0; text-align: left; font: inherit; color: var(--label); cursor: pointer; }
+html.portal-ui .cf-slot-btn { border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 600; padding: 0 16px; min-height: 44px; cursor: pointer; }
+html.portal-ui .cf-slot-text { flex: 1; min-width: 0; }
+html.portal-ui .cf-slot-name { display: block; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+html.portal-ui .cf-slot-sub { display: block; font-size: 14px; color: var(--label2); }
+html.portal-ui .cf-ic { flex: none; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+html.portal-ui .cf-ic-ok { background: rgba(63,125,78,0.14); color: #2f6b3e; }
+html.portal-ui .cf-ic-warn { background: rgba(201,164,58,0.18); color: #7a5f18; }
+html.portal-ui .cf-ic-empty { border: 2px solid var(--border); color: var(--label2); box-sizing: border-box; }
+html.portal-ui .cf-add { display: block; width: 100%; background: transparent; border: 0; font: inherit; font-weight: 700; min-height: 44px; cursor: pointer; color: var(--label); }
+html.portal-ui .cf-switch { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; cursor: pointer; }
+html.portal-ui .cf-switch input { width: 22px; height: 22px; flex: none; }
+html.portal-ui .cf-switch small { display: block; font-size: 13px; color: var(--label2); }
+html.portal-ui .cf-perms { margin: 4px 0 12px; }
+html.portal-ui .cf-over { z-index: 1150; }

@@ -83,9 +83,9 @@ await section("2 a login without costs: typed or zero costs are ignored, stored 
   const again = await w.as("PUT", FA + "/gm/estimates/" + eid, est({ source_line_id: line }), "staff1");
   const kept = d.one("SELECT i.material_cost_cents AS m FROM gm_estimate_items i JOIN gm_estimate_options o ON o.id = i.option_id WHERE i.estimate_id = ?", eid);
   ok(again.status === 200 && kept && kept.m === 1234, "saving again keeps the stored cost", again.text + " " + JSON.stringify(kept));
-  d.x("UPDATE gm_leads SET material = 4321 WHERE id = ?", w.leadA);
+  d.x("UPDATE gm_leads SET material = 987612345 WHERE id = ?", w.leadA);
   const put = await w.as("PUT", FA + "/gm/leads/" + w.leadA, { material: 0, cliente: "Jordan Rivers" }, "staff1");
-  ok(put.status === 200 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "a lead save with a zero cost succeeds and keeps the stored one", put.text);
+  ok(put.status === 200 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 987612345, "a lead save with a zero cost succeeds and keeps the stored one", put.text);
   const price = await w.as("PUT", FA + "/gm/pricing/price-1", { notes: "n", cost_breakdown: [{ label: "x", amount: 0, type: "material" }] }, "staff1");
   ok(price.status === 200 && d.one("SELECT cost_total FROM gm_pricing WHERE id = 'price-1'").cost_total === 4, "price list costs are kept", price.text);
   d.x("UPDATE gm_leads SET estagio = 'Fechado' WHERE id = ?", w.leadA);
@@ -244,14 +244,14 @@ await section("Nicole's ruling: today's logins keep today's access", async () =>
   const seed = async (w) => {
     const d = w.d, A = w.A;
     d.x("INSERT INTO gm_pricing (id, client_id, item, price, cost_breakdown, cost_total) VALUES ('price-1', ?, 'Pavers', 10, '[{\"label\":\"Tile\",\"amount\":4,\"type\":\"material\"}]', 4)", A);
-    d.x("UPDATE gm_leads SET material = 4321 WHERE id = ?", w.leadA);
-    d.x("UPDATE gm_jobs SET material = 4321 WHERE id = 'job-sam'");
+    d.x("UPDATE gm_leads SET material = 987612345 WHERE id = ?", w.leadA);
+    d.x("UPDATE gm_jobs SET material = 987612345 WHERE id = 'job-sam'");
     person(w, "p-invited", A, "staff", null, "+14075550990");
   };
   // What each login can do, as statuses and what money figures the answers carry.
   const snapshot = async (w) => {
     const FA = w.fileA, out = {};
-    const see = (r) => [r.status, /4321/.test(r.text), /"cost_(total|breakdown)"/.test(r.text)].join("/");
+    const see = (r) => [r.status, /987612345/.test(r.text), /"cost_(total|breakdown)"/.test(r.text)].join("/");
     for (const who of ["owner1", "partner1", "fin1", "staff1", "seller-sam", "seller-nina"]) {
       for (const p of ["/gm/invoices", "/gm/finance", "/gm/jobs", "/gm/leads", "/gm/pricing", "/gm/config", "/gm/estimates", "/documents"]) {
         out[who + " GET " + p] = see(await w.as("GET", FA + p, undefined, who));
@@ -261,7 +261,7 @@ await section("Nicole's ruling: today's logins keep today's access", async () =>
       const old = { lead_id: w.leadA, job_name: "Patio", schedule: [{ label: "Completion", pct: 100 }], mode: "single",
         options: [{ items: [{ item_name: "Pavers", pricing_id: "price-1", qty: 1, rate_cents: 900, rate_override_reason: "deal", material_cost_cents: 0, labor_cost_cents: 0, other_cost_cents: 0 }] }] };
       out[who + " POST estimate (old app body)"] = (await w.as("POST", FA + "/gm/estimates", old, who)).status;
-      out[who + " PUT lead cost"] = (await w.as("PUT", FA + "/gm/leads/" + w.leadA, { material: 4321 }, who)).status;
+      out[who + " PUT lead cost"] = (await w.as("PUT", FA + "/gm/leads/" + w.leadA, { material: 987612345 }, who)).status;
       out[who + " invoices from estimate"] = (await w.as("POST", FA + "/gm/jobs/job-sam/invoices-from-estimate", {}, who)).status;
       out[who + " lead file"] = (await w.as("GET", FA + "/gm/leads/" + w.leadA + "/files/lf-sam/file", undefined, who)).status;
       out[who + " project photo"] = (await w.as("GET", FA + "/gm/jobs/job-sam/photos/jf-sam/file", undefined, who)).status;
@@ -284,8 +284,8 @@ await section("Nicole's ruling: today's logins keep today's access", async () =>
   w.login("newseller", w.A, "seller", "Sam Seller New");
   w.d.x("UPDATE gm_leads SET vendedor = 'Sam Seller New' WHERE id = ?", w.leadA);
   ok((await w.as("GET", w.fileA + "/gm/invoices", undefined, "newseller")).status === 403, "a new salesperson: no invoices");
-  ok(!/4321/.test((await w.as("GET", w.fileA + "/gm/jobs", undefined, "newseller")).text), "no costs");
-  ok(!/4321/.test((await w.as("GET", w.fileA + "/gm/jobs", undefined, "newstaff")).text) && (await w.as("GET", w.fileA + "/gm/finance", undefined, "newstaff")).status === 403, "new staff: no costs, no money");
+  ok(!/987612345/.test((await w.as("GET", w.fileA + "/gm/jobs", undefined, "newseller")).text), "no costs");
+  ok(!/987612345/.test((await w.as("GET", w.fileA + "/gm/jobs", undefined, "newstaff")).text) && (await w.as("GET", w.fileA + "/gm/finance", undefined, "newstaff")).status === 403, "new staff: no costs, no money");
   const head = read(KEEP).split("INSERT")[0];
   ok(!/NOT part of the publish steps/.test(head) && /REQUIRED/.test(head), "the second migration says it is a required step");
 });

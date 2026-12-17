@@ -135,16 +135,16 @@ ok((await w.as("GET", inv, undefined, "owner1")).status === 200 && (await w.as("
 d.x("DELETE FROM cf_person_perms");
 
 // Costs
-d.x("UPDATE gm_leads SET material = 4321 WHERE id = ?", w.leadA);
-d.x("UPDATE gm_jobs SET material = 4321 WHERE id = 'job-sam'");
-const cost = async (who) => /4321/.test((await w.as("GET", FA + "/gm/jobs", undefined, who)).text);
+d.x("UPDATE gm_leads SET material = 987612345 WHERE id = ?", w.leadA);
+d.x("UPDATE gm_jobs SET material = 987612345 WHERE id = 'job-sam'");
+const cost = async (who) => /987612345/.test((await w.as("GET", FA + "/gm/jobs", undefined, who)).text);
 ok(await cost("owner1") && await cost("fin1") && await cost("partner1"), "owner, partner and finance staff see costs");
 ok(!(await cost("staff1")), "staff default: no costs (approved table; before they saw them)");
 ok(!(await cost("seller-sam")), "salesperson default: no costs");
 const put = await w.as("PUT", FA + "/gm/leads/" + w.leadA, { material: 1 }, "staff1");
-ok(put.status === 400 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "staff without costs cannot put a cost over the stored one", put.status);
+ok(put.status === 400 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 987612345, "staff without costs cannot put a cost over the stored one", put.status);
 const blank = await w.as("PUT", FA + "/gm/leads/" + w.leadA, { cliente: "Jordan Rivers", material: "" }, "staff1");
-ok(blank.status === 200 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "a blank cost field never wipes it", blank.text);
+ok(blank.status === 200 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 987612345, "a blank cost field never wipes it", blank.text);
 w.perms("staff1", { see_costs: 1 });
 ok(await cost("staff1"), "staff with costs switched on see them");
 d.x("UPDATE clients SET seller_sees_costs = 'yes' WHERE id = ?", A);
@@ -246,8 +246,8 @@ ok((await w.as("POST", "/api/gm/people", { name: "Later Seller", role: "seller",
   ok((await off.as("GET", F + "/cf", undefined, "owner1")).status === 404, "before the migration: the Files screen says not available");
   ok((await off.as("GET", F + "/gm/invoices", undefined, "seller-sam")).status === 200, "before the migration: salesperson invoices as today");
   ok((await off.as("GET", F + "/gm/finance", undefined, "staff1")).status === 403 && (await off.as("GET", F + "/gm/finance", undefined, "fin1")).status === 200, "before the migration: money by role as today");
-  off.d.x("UPDATE gm_jobs SET material = 4321 WHERE id = 'job-sam'");
-  ok(/4321/.test((await off.as("GET", F + "/gm/jobs", undefined, "staff1")).text), "before the migration: staff see costs as today");
+  off.d.x("UPDATE gm_jobs SET material = 987612345 WHERE id = 'job-sam'");
+  ok(/987612345/.test((await off.as("GET", F + "/gm/jobs", undefined, "staff1")).text), "before the migration: staff see costs as today");
   ok((await off.as("GET", F + "/gm/jobs/job-sam/photos/jf-sam/file", undefined, "staff1")).status === 200 && (await off.as("GET", F + "/documents/doc-client/file", undefined, "staff1")).status === 200, "before the migration: old file routes as today");
   ok((await off.as("GET", F + "/gm/subcontractors/sub-a/file/coi", undefined, "staff1")).status === 200, "before the migration: certificates as today");
   const me = await off.as("GET", "/api/portal/me", undefined, "staff1");

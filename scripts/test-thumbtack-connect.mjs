@@ -194,6 +194,15 @@ function hook(w, body, over) {
   const stOnly = world({ env: { THUMBTACK_CLIENT_ID: CLIENT_ID, THUMBTACK_CLIENT_SECRET: SECRET, TOKEN_ENC_KEY: ENV_OK.TOKEN_ENC_KEY } });
   const sst = await read(await stOnly.F.handleGetGmThumbtackStatus("c1", get("/x"), stOnly.env));
   ok(sst.data.available === false, "staging mode with only the PRODUCTION credentials is not available (they are never reused)");
+  // A listed business stays on staging after everyone else moves to production.
+  const both = { THUMBTACK_ENV: "production", THUMBTACK_STAGING_CLIENTS: "c1", THUMBTACK_STAGING_CLIENT_ID: CLIENT_ID, THUMBTACK_STAGING_CLIENT_SECRET: SECRET, THUMBTACK_CLIENT_ID: "prod-id", THUMBTACK_CLIENT_SECRET: "prod-secret", TOKEN_ENC_KEY: ENV_OK.TOKEN_ENC_KEY };
+  const mix = world({ env: both });
+  const m1 = await read(await mix.F.handlePostGmThumbtackConnect("c1", post("/x"), mix.env));
+  ok(new URL(m1.data.url).origin === "https://staging-auth.thumbtack.com" && new URL(m1.data.url).searchParams.get("client_id") === CLIENT_ID, "production on: the listed business still signs in at staging with the staging id");
+  user = RIVAL;
+  const m2 = await read(await mix.F.handlePostGmThumbtackConnect("c2", post("/x"), mix.env));
+  ok(new URL(m2.data.url).origin === "https://auth.thumbtack.com" && new URL(m2.data.url).searchParams.get("client_id") === "prod-id", "production on: every other business signs in at production");
+  user = OWNER;
   const w2 = world({ migrated: false });
   const st2 = await read(await w2.F.handleGetGmThumbtackStatus("c1", get("/x"), w2.env));
   ok(st2.status === 200 && st2.data.available === false, "tables not migrated yet: the status says not available");

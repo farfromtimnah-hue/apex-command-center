@@ -103,7 +103,7 @@ const closed = async (w, label, method, rest, body, o) => { const r = await w.pv
 }
 
 { // No sandbox proof: closed.
-  const w = await world(Object.assign({ ABC_SANDBOX_CLIENT_IDS: "", THUMBTACK_ENV: "production" }, LIVE));
+  const w = await world(Object.assign({ ABC_SANDBOX_CLIENT_IDS: "", THUMBTACK_ENV: "production", THUMBTACK_STAGING_CLIENTS: "" }, LIVE));
   for (const rest of ["gm/stripe/connect", "gm/stripe/tap/payment-intent", "gm/abc/order", "gm/abc/drafts/d-1/send", "gm/thumbtack/connect", "gm/thumbtack/test-lead"]) {
     await closed(w, "no sandbox: " + rest, "POST", rest, {});
   }

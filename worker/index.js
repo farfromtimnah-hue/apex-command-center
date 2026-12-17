@@ -1515,7 +1515,7 @@ async function previewTestClientNotSandbox(env, rest) {
     }
     if (/^gm\/abc\//.test(rest)) { return abcSettings(env, DELETION_TEST_CLIENT).mode !== "sandbox"; }
     if (/^gm\/thumbtack\//.test(rest)) {
-        var tt = thumbtackSettings(env);
+        var tt = thumbtackSettings(env, DELETION_TEST_CLIENT);
         return !(tt.mode === "staging" && thumbtackClientAllowed(tt, DELETION_TEST_CLIENT));
     }
     return false;
@@ -3551,7 +3551,7 @@ async function deletionOutside(env, clientId) {
     try { tt = await env.DB.prepare("SELECT refresh_sealed FROM gm_thumbtack_connections WHERE client_id = ?").bind(clientId).first(); } catch (e2) { tt = null; }
     if (tt) {
         try {
-            var cfg = thumbtackSettings(env);
+            var cfg = thumbtackSettings(env, clientId);
             var tb = (await env.DB.prepare("SELECT business_id FROM gm_thumbtack_businesses WHERE client_id = ?").bind(clientId).all()).results || [];
             for (var j = 0; j < tb.length; j++) { await thumbtackSubscribe(env, cfg, clientId, String(tb[j].business_id), false); }
             var token = await thumbtackAccessToken(env, cfg, clientId);
@@ -51052,10 +51052,18 @@ var THUMBTACK_NA_EN = "Not available yet.";
 
 // The Worker settings, trimmed. ready is false when the app id or secret of the
 // current mode is missing, or when there is no key to seal the tokens with.
-function thumbtackSettings(env) {
+// The businesses named in THUMBTACK_STAGING_CLIENTS (default: the test client)
+// stay on STAGING even after THUMBTACK_ENV turns everyone else to production,
+// the same way the ABC test client stays on the Sandbox. Callers that act for one
+// business pass its id.
+function thumbtackSettings(env, clientId) {
     var e = env || {};
-    var mode = String(e.THUMBTACK_ENV || "").trim().toLowerCase() === "production" ? "production" : "staging";
-    var authOrigin = String(e.THUMBTACK_AUTH_ORIGIN || "").trim().replace(/\/+$/, "") || THUMBTACK.auth_origin[mode];
+    var globalMode = String(e.THUMBTACK_ENV || "").trim().toLowerCase() === "production" ? "production" : "staging";
+    var stagingClients = String(e.THUMBTACK_STAGING_CLIENTS === undefined || e.THUMBTACK_STAGING_CLIENTS === null ? "test-client-temp-001" : e.THUMBTACK_STAGING_CLIENTS)
+        .split(",").map(function(x) { return x.trim(); }).filter(function(x) { return !!x; });
+    var mode = clientId && stagingClients.indexOf(String(clientId)) !== -1 ? "staging" : globalMode;
+    // The auth override belongs to the global mode only.
+    var authOrigin = (mode === globalMode && String(e.THUMBTACK_AUTH_ORIGIN || "").trim().replace(/\/+$/, "")) || THUMBTACK.auth_origin[mode];
     // Staging and production use DIFFERENT credentials, kept under different
     // secret names so one can never be sent to the other's host.
     var staging = mode !== "production";
@@ -51067,11 +51075,9 @@ function thumbtackSettings(env) {
         auth_origin: authOrigin
     };
     out.ready = !!(out.client_id && out.client_secret && String(e.TOKEN_ENC_KEY || "").trim());
-    // STAGING is a test site: only the businesses named in THUMBTACK_STAGING_CLIENTS
-    // (comma separated client ids; default is the test client) may use it, so no
-    // real owner is ever sent to Thumbtack's test login. Production has no list.
-    out.staging_clients = String(e.THUMBTACK_STAGING_CLIENTS === undefined || e.THUMBTACK_STAGING_CLIENTS === null ? "test-client-temp-001" : e.THUMBTACK_STAGING_CLIENTS)
-        .split(",").map(function(x) { return x.trim(); }).filter(function(x) { return !!x; });
+    // STAGING is a test site: only the businesses on the list may use it, so no
+    // real owner is ever sent to Thumbtack's test login.
+    out.staging_clients = stagingClients;
     return out;
 }
 
@@ -51265,7 +51271,7 @@ async function thumbtackAccessToken(env, cfg, clientId) {
 
 // What the card shows. Never a token, and never Thumbtack's own error text.
 async function thumbtackStatusPayload(env, clientId) {
-    var cfg = thumbtackSettings(env);
+    var cfg = thumbtackSettings(env, clientId);
     if (!cfg.ready || !thumbtackClientAllowed(cfg, clientId) || !(await thumbtackTablesReady(env))) { return { available: false, connected: false, businesses: [] }; }
     var conn = await env.DB.prepare("SELECT connected_by, connected_at, needs_reconnect FROM gm_thumbtack_connections WHERE client_id = ?").bind(clientId).first();
     if (!conn) { return { available: true, connected: false, businesses: [] }; }
@@ -51392,7 +51398,7 @@ async function handlePostGmThumbtackConnect(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         var state = gmEstNewToken();
         await env.DB.prepare(
@@ -51411,7 +51417,7 @@ async function handlePostGmThumbtackDisconnect(id, request, env) {
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
         if (!(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
-        await thumbtackRemoveConnection(env, thumbtackSettings(env), id);
+        await thumbtackRemoveConnection(env, thumbtackSettings(env, id), id);
         return jsonOk(await thumbtackStatusPayload(env, id));
     } catch (e) {
         return jsonErr("Error disconnecting Thumbtack: " + metaScrub(e && e.message), 500);
@@ -51425,7 +51431,7 @@ async function handleGetGmThumbtackPhones(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         var conn = await env.DB.prepare("SELECT client_id FROM gm_thumbtack_connections WHERE client_id = ?").bind(id).first();
         if (!conn) { return jsonErr2("O Thumbtack não está conectado.", "Thumbtack is not connected.", 409); }
@@ -51470,7 +51476,7 @@ async function handlePostGmThumbtackPhones(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
@@ -51498,7 +51504,7 @@ async function handlePostGmThumbtackTestLead(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         if (cfg.mode !== "staging") { return jsonErr2("O lead de teste s\u00f3 existe no ambiente de testes.", "The test lead only exists in the testing environment.", 403); }
         var biz = await env.DB.prepare(
@@ -51519,8 +51525,9 @@ async function handlePostGmThumbtackTestLead(id, request, env) {
 // was. With no state or code (Thumbtack's own address check, or the Request
 // Access form) it answers the plain note it always did.
 async function handleGetThumbtackCallback(request, env) {
-    var cfg = thumbtackSettings(env);
-    var secrets = [cfg.client_secret];
+    // The business is known only after the state row is read. Until then scrub both pairs.
+    var cfg = null;
+    var secrets = [env && env.THUMBTACK_CLIENT_SECRET, env && env.THUMBTACK_STAGING_CLIENT_SECRET].map(function(x) { return String(x || "").trim(); }).filter(function(x) { return !!x; });
     var url = null;
     try { url = new URL(request.url); } catch (e0) { url = null; }
     var code = url ? String(url.searchParams.get("code") || "") : "";
@@ -51533,10 +51540,12 @@ async function handleGetThumbtackCallback(request, env) {
     }
     try {
         if (code) { secrets.push(code); }
-        if (!cfg.ready || !(await thumbtackTablesReady(env))) { return thumbtackBack("failed"); }
+        if (!(await thumbtackTablesReady(env))) { return thumbtackBack("failed"); }
         var st = await thumbtackStateUse(env, stateParam);
         if (!st || !code || url.searchParams.get("error")) { return thumbtackBack("failed"); }
         var clientId = st.client_id;
+        cfg = thumbtackSettings(env, clientId);
+        if (!cfg.ready) { return thumbtackBack("failed"); }
 
         var t = await thumbtackTokenCall(cfg, { grant_type: "authorization_code", code: code, redirect_uri: thumbtackRedirectUri() }, secrets);
         secrets.push(t.access);
@@ -51617,7 +51626,7 @@ async function handlePostGmThumbtackFinish(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env)) || !(await connectFinishReady(env))) { return thumbtackNotAvailable(); }
         var held = await connectFinishTake(env, "thumbtack", id, await connectFinishCode(request));
         if (!held) { return jsonErr2("O Thumbtack n\u00e3o foi conectado. Nada mudou.", "Thumbtack was not connected. Nothing changed.", 409); }
@@ -51734,8 +51743,8 @@ async function thumbtackProcessEvent(env, negotiationId) {
 // The event is stored first, so a lead is never lost; the lead is created
 // right after, and a failure is tried again by the 4-hour job.
 async function handlePostThumbtackWebhook(webhookToken, request, env) {
-    var cfg = thumbtackSettings(env);
-    if (!cfg.ready) { return metaPlain(THUMBTACK_NA_EN, 503); }
+    // Neither system set up: say so before looking anything up.
+    if (!thumbtackSettings(env).ready && !(env && env.THUMBTACK_STAGING_CLIENT_ID && env.THUMBTACK_STAGING_CLIENT_SECRET)) { return metaPlain(THUMBTACK_NA_EN, 503); }
     if (!/^[a-f0-9]{48}$/.test(String(webhookToken || ""))) { return metaPlain("Not found", 404); }
     var biz = null;
     try {
@@ -51744,6 +51753,8 @@ async function handlePostThumbtackWebhook(webhookToken, request, env) {
         return metaPlain("Try again later", 503);
     }
     if (!biz) { return metaPlain("Not found", 404); }
+    var cfg = thumbtackSettings(env, biz.client_id);
+    if (!cfg.ready) { return metaPlain(THUMBTACK_NA_EN, 503); }
     var header = String(request.headers.get(THUMBTACK.header_name) || "").trim();
     var expect = await thumbtackHeaderValue(cfg, webhookToken);
     if (!header || !metaSafeEqual(header, expect)) { return metaPlain("Bad signature", 401); }

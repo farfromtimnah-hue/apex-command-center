@@ -254,5 +254,11 @@ ok((await w.as("POST", "/api/gm/people", { name: "Later Seller", role: "seller",
   ok(me.status === 200 && me.json.perms === null && me.json.client_files === false, "before the migration: the portal is told there is no Files screen", me.text);
 }
 
+// The portal must not ask for what the server refuses without money: that sent the person back to sign in.
+{
+  const portal = readFileSync(new URL("../portal.html", import.meta.url), "utf8");
+  ok(portal.indexOf("(portalNoMoney() ? Promise.resolve(null) : loadEntryState())") !== -1, "portal boot skips the daily log for a sign in without money");
+}
+
 log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

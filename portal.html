@@ -92,6 +92,9 @@
   <script src="calendar-grid.js?v=1794238445"></script>
   <!-- Stored keys -> displayed labels. Must load BEFORE gm.js, which uses it. -->
   <script src="gm-labels.js?v=1796509382"></script>
+  <!-- Client files: before the boot script, which may answer before later scripts load. -->
+  <script src="pdf-text.js?v=1797472734"></script>
+  <script src="files-view.js?v=1797473421"></script>
   <!-- The single implementation of the Analytics view, shared with the admin
        per-client analytics page so the two can never drift apart. -->
   <script src="analytics-view.js?v=1797441620"></script>
@@ -3217,7 +3220,7 @@
       if (isSeller()) { showPortal(); return; }
       // Staff (passkey login build): the monthly goals and daily-log gates are
       // the owner's own routine, not theirs. Straight to the portal.
-      if (isStaffSession()) { showPortal(); return; }
+      if (isStaffSession() || portalNoMoney()) { showPortal(); return; }
       // A lead never sees the goal or daily-entry gates — those belong to the
       // full client engagement. They land on Assigned (showPortal picks it).
       // The moment clients.status flips to 'active', this branch stops firing
@@ -5958,7 +5961,7 @@
     };
     function portalTabEnabled(t) {
       // Money switched off for this person: no Finances or Invoices.
-      if (t && window.PORTAL_PERMS && !window.PORTAL_PERMS.money && (t.tab === "gmfinance" || t.tab === "gminvoices")) { return false; }
+      if (t && window.PORTAL_PERMS && !window.PORTAL_PERMS.money && ["gmfinance", "gminvoices", "analytics", "goals"].indexOf(t.tab) !== -1) { return false; }
       if (!t || !t.gate) { return true; }
       var list = PORTAL_TAB_GATES[t.gate];
       if (list === null || list === undefined) { return true; }
@@ -6015,6 +6018,7 @@
     var portalLoginRole = "client";
     function isPartnerSession() { return portalLoginRole === "partner"; }
     function isStaffSession() { return portalLoginRole === "staff_finance" || portalLoginRole === "staff"; }
+    function portalNoMoney() { return window.PORTAL_PERMS ? !window.PORTAL_PERMS.money : portalLoginRole === "staff"; }
     function isStaffNoFinance() { return window.PORTAL_PERMS ? (isStaffSession() && !window.PORTAL_PERMS.money) : portalLoginRole === "staff"; }
 
     // The two staff roles (passkey login build), DERIVED from PORTAL_TABS by
@@ -8815,9 +8819,10 @@
           }
           return Promise.all([
             apiFetch("/api/clients/" + clientId + "/field-config").then(function(r) { return r.json(); }),
-            loadEntryState(),
-            // Staff without finance cannot read the goal numbers (money).
-            (isStaffNoFinance() ? Promise.resolve(null) : loadGoalState()).catch(function() { goalState = null; }),
+            // Without money the server refuses the daily log and the goal numbers
+            // (both show revenue). Asking anyway sent that person back to sign in.
+            (portalNoMoney() ? Promise.resolve(null) : loadEntryState()),
+            (portalNoMoney() ? Promise.resolve(null) : loadGoalState()).catch(function() { goalState = null; }),
             loadAssessmentList().catch(function() { xrayAssigned = false; })
           ]);
         })
@@ -8892,8 +8897,6 @@
   <script src="gm-measure.js?v=1796704226"></script>
   <script src="owner-doc-lang.js?v=1797460000"></script>
   <script src="gm.js?v=1797473236"></script>
-  <script src="pdf-text.js?v=1797472734"></script>
-  <script src="files-view.js?v=1797473421"></script>
   <script src="nav.js?v=1796855207"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>

@@ -17667,12 +17667,49 @@ function gmEstVoidOpen() {
   }, '<div class="gm-derived-note">' + gmT("O orçamento fica guardado como anulado; nada é apagado.", "The estimate is kept as void; nothing is deleted.") + '</div>', null, ["Escreva o motivo.", "Write the reason."]);
 }
 
+// A revision asks for its own "Valid until" date. The date offered keeps the
+// length the estimate had; the old date can be kept only while it has not passed.
+var gmEstValidAsk = null;
+function gmEstValidSuggest(est) {
+  var from = Date.parse(String(est.created_at || "").slice(0, 10) + "T12:00:00");
+  var to = Date.parse(String(est.valid_until || "") + "T12:00:00");
+  var days = Math.round((to - from) / 86400000);
+  if (!(days > 0 && days <= 365)) { days = 30; }
+  var d = new Date(); d.setDate(d.getDate() + days);
+  return localDateStr(d);
+}
+function gmEstAskValidUntil(est, then) {
+  var old = est.valid_until || "";
+  var passed = !!old && old < localDateStr();
+  gmEstValidAsk = { then: then, old: old };
+  var h = '<p class="gm-derived-note">' + gmT("Até quando esta revisão vale?", "Until when is this revision valid?") + '</p>' +
+    '<label class="gm-field-label" for="gmEstNewValid">' + gmT("Válido até", "Valid until") + '</label>' +
+    '<input type="date" id="gmEstNewValid" class="gm-input" min="' + escHtml(localDateStr()) + '" value="' + escHtml(gmEstValidSuggest(est)) + '">' +
+    (passed ? '<p class="gm-derived-note">' + gmT("A data anterior, " + formatDate(old) + ", já passou.", "The old date, " + formatDate(old) + ", has passed.") + '</p>' : "") +
+    '<div class="gm-est-actions">' +
+    '<button type="button" class="gm-btn-primary" onclick="gmEstValidPick(false)">' + gmT("Criar revisão", "Create revision") + '</button>' +
+    (old && !passed ? '<button type="button" class="gm-btn-secondary" onclick="gmEstValidPick(true)">' + gmT("Manter " + formatDate(old), "Keep " + formatDate(old)) + '</button>' : "") +
+    '</div>';
+  gmSheetOpen(gmT("Data da revisão", "Revision date"), h);
+}
+function gmEstValidPick(keep) {
+  var a = gmEstValidAsk; if (!a) { return; }
+  var el = document.getElementById("gmEstNewValid");
+  var date = keep ? a.old : (el ? el.value : "");
+  if (!date || date < localDateStr()) { gmToast(gmT("Escolha uma data de hoje em diante.", "Pick a date from today on.")); return; }
+  gmEstValidAsk = null;
+  gmSheetClose();
+  a.then(date);
+}
+
 function gmEstRevise() {
   var est = gmEstDetail;
   if (!est) { return; }
-  gmApi("estimates/" + encodeURIComponent(est.id) + "/revise", { method: "POST" })
-    .then(function(d) { gmToast(gmT("Revisão criada", "Revision created")); gmOpenEstimate(d.estimate.id); })
-    .catch(function(e) { gmToast(e.message); console.error(e); });
+  gmEstAskValidUntil(est, function(date) {
+    gmApi("estimates/" + encodeURIComponent(est.id) + "/revise", { method: "POST", body: { valid_until: date } })
+      .then(function(d) { gmToast(gmT("Revisão criada", "Revision created")); gmOpenEstimate(d.estimate.id); })
+      .catch(function(e) { gmToast(e.message); console.error(e); });
+  });
 }
 
 // ── Send (2e): Text message or WhatsApp, message from the template ──────
@@ -18478,9 +18515,11 @@ function gmEstWizApplyBrazil() {
   }
 }
 
-function gmEstEditOpen() {
+function gmEstEditOpen(validUntil) {
   var est = gmEstDetail;
   if (!est) { return; }
+  // Editing a draft keeps its date; a revision of a sent one asks first.
+  if (["sent", "viewed", "changes_requested"].indexOf(est.stored_status) !== -1 && !validUntil) { gmEstAskValidUntil(est, gmEstEditOpen); return; }
   // G1b: the lead as it is NOW, to offer its details when they differ from
   // the ones this estimate carried.
   var leadNow = null;
@@ -18492,6 +18531,7 @@ function gmEstEditOpen() {
     gmPricingData = res[0];
     gmEstDraftFlush();
     gmEstWiz = gmEstWizFromDetail(est);
+    if (validUntil) { gmEstWiz.valid_until = validUntil; gmEstWiz.validPicked = true; }
     gmEstWiz.brazil = !!(gmPricingData && gmPricingData.is_brazil) && gmEstWiz.extraRule;
     var l = res[1];
     if (l) {

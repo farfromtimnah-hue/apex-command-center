@@ -38162,12 +38162,16 @@ async function handlePostGmEstimateRevise(id, estId, request, env) {
         var actor = actorName(user);
         var newId = crypto.randomUUID();
         var token = gmEstNewToken();
+        // The portal asks for the new revision's date; an older app sends none and keeps the old one.
+        var asked = null;
+        try { asked = gmStr(((await request.json()) || {}).valid_until, 10); } catch (eAsked) { asked = null; }
+        if (asked && !/^\d{4}-\d{2}-\d{2}$/.test(asked)) { return jsonErr("valid_until must be YYYY-MM-DD", 400); }
         await env.DB.prepare(
             "INSERT INTO gm_estimates (id, client_id, lead_id, job_id, number, revision, status, mode, job_name, customer_name, customer_email, customer_phone, customer_address, " +
             "valid_until, discount_type, discount_value, schedule_json, terms_included, terms_excluded, customer_notes, internal_notes, public_token, created_by) " +
             "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(newId, id, est.lead_id, est.job_id, est.number, rev, est.mode, est.job_name, est.customer_name, est.customer_email, est.customer_phone, est.customer_address,
-               est.valid_until, est.discount_type, est.discount_value, est.schedule_json, est.terms_included, est.terms_excluded, est.customer_notes, est.internal_notes, token, actor).run();
+               asked || est.valid_until, est.discount_type, est.discount_value, est.schedule_json, est.terms_included, est.terms_excluded, est.customer_notes, est.internal_notes, token, actor).run();
         var newEst = { id: newId, number: est.number, revision: rev, discount_type: est.discount_type, discount_value: est.discount_value };
         await gmEstWriteExtraFields(env, newId, Number(est.extra_rule) === 1, est.start_date, est.end_date);
         await gmEstWriteOptions(env, newEst, est.options.map(function(o) {

@@ -19317,7 +19317,7 @@ function clientRequestAllowed(path, method, clientId) {
                 // never on the seller list, the handler refuses sellers too).
                 if (/^(jobs|leads)\/[A-Za-z0-9-]+\/value-history$/.test(gmRest)) { return true; }
                 // Dispute-prevention tools.
-                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|punch|lienors|affidavit)$/.test(gmRest)) { return true; }
+                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|punch|lienors|suppliers|affidavit)$/.test(gmRest)) { return true; }
                 if (/^jobs\/[A-Za-z0-9-]+\/condition-photos\/[A-Za-z0-9-]+\/file$/.test(gmRest)) { return true; }
                 if (/^acks\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 if (/^punch\/[A-Za-z0-9-]+\/photo$/.test(gmRest)) { return true; }
@@ -19428,7 +19428,7 @@ function clientRequestAllowed(path, method, clientId) {
                 if (/^contracts\/[A-Za-z0-9-]+\/(company-sign|route|send|send-link|signed-copy|void|revise|custom-clause)$/.test(gmRest)) { return true; }
                 if (/^jobs\/[A-Za-z0-9-]+\/(change-orders|contract-notice)$/.test(gmRest)) { return true; }
                 if (/^change-orders\/[A-Za-z0-9-]+\/(company-sign|send|signed-copy|void)$/.test(gmRest)) { return true; }
-                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|acks|punch|lienors|subcontractors|affidavit\/notarized|affidavit\/generate)$/.test(gmRest)) { return true; }
+                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|acks|punch|lienors|subcontractors|suppliers|affidavit\/notarized|affidavit\/generate)$/.test(gmRest)) { return true; }
                 if (gmRest === "subcontractors") { return true; }
                 if (/^payments\/[A-Za-z0-9-]+\/(verify|reject|reverse|receipt-message)$/.test(gmRest)) { return true; }
                 if (/^base-ouro\/[A-Za-z0-9-]+\/reactivate$/.test(gmRest)) { return true; }
@@ -56670,6 +56670,8 @@ async function handleGetGmJobSuppliers(id, jobId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        if (sessionSellerName(user)) { return jsonErr("Forbidden", 403); }
+        if (!(await gmJobBelongsToClient(env, id, jobId))) { return jsonErr("Project not found", 404); }
         var rows = [];
         try { rows = (await env.DB.prepare("SELECT id, name, address, phone, supplies, created_at FROM gm_job_suppliers WHERE client_id = ? AND job_id = ? AND removed_at IS NULL ORDER BY name").bind(id, jobId).all()).results || []; }
         catch (eT) { return jsonOk({ suppliers: [], ready: false }); }

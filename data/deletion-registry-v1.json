@@ -1307,6 +1307,44 @@
    "action": "delete",
    "where": "client_id = ?1",
    "order": 50
+  },
+  "cf_files": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "r2_key",
+     "picture": "image",
+     "type_col": "content_type"
+    }
+   ]
+  },
+  "cf_file_meta": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_folders": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_slots": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_settings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_person_perms": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
   }
  },
  "export": {
@@ -2353,6 +2391,65 @@
    "last_lead_at",
    "created_at",
    "updated_at"
+  ],
+  "cf_files": [
+   "id",
+   "client_id",
+   "file_name",
+   "content_type",
+   "size_bytes",
+   "uploaded_by",
+   "created_at"
+  ],
+  "cf_file_meta": [
+   "client_id",
+   "source",
+   "source_id",
+   "type_key",
+   "folder_id",
+   "title",
+   "expires_on",
+   "expiry_skipped",
+   "private",
+   "updated_by",
+   "updated_at"
+  ],
+  "cf_folders": [
+   "id",
+   "client_id",
+   "job_id",
+   "parent_id",
+   "name",
+   "private",
+   "created_by",
+   "created_at",
+   "removed_at"
+  ],
+  "cf_slots": [
+   "id",
+   "client_id",
+   "side",
+   "type_key",
+   "label_en",
+   "label_pt",
+   "sort",
+   "removed_at"
+  ],
+  "cf_settings": [
+   "client_id",
+   "same_setup"
+  ],
+  "cf_person_perms": [
+   "client_id",
+   "person_key",
+   "files_own",
+   "files_all",
+   "files_private",
+   "money",
+   "costs",
+   "prices",
+   "updated_by",
+   "updated_at"
   ]
  },
  "prefixes": [
@@ -2444,6 +2541,11 @@
   {
    "bucket": "TASK_FILES",
    "re": "^tasks/{child:tasks}/",
+   "picture": "image"
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^client-files/{client}/",
    "picture": "image"
   }
  ],

@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
+       native-bridge.js?v=1788495974, so it is installed before anything that can throw.
+
+       WHY: the log showed "⚡️ JS Eval error A JavaScript exception occurred"
+       with no detail, and every downstream symptom (no WIRE-INIT, no WIRE-POLL,
+       no replay block, hasListeners=false forever) is consistent with a script
+       dying early. Capacitor only prints that generic string, so the actual
+       message, file, line and stack have to be captured here.
+
+       Buffers into a cookie as well as the console, because the native log is
+       only reachable once the Capacitor plugin exists -- which is exactly what
+       may not have happened yet when the error fires. native-bridge.js?v=1788495974 replays
+       this buffer into the native log once the plugin appears. -->
+  <script>
+  (function () {
+    var P = String(window.location.protocol || "").toLowerCase();
+    if (P !== "capacitor:" && P !== "ionic:" && P !== "file:") { return; }
+
+    function stash(kind, detail) {
+      var line = "[" + kind + "] " + detail;
+      try { if (window.console && console.log) { console.log("[APEXERR] " + line); } } catch (e) {}
+      // Same cookie the trace buffer uses, so one replay surfaces both.
+      try {
+        var name = "apextrace=";
+        var parts = String(document.cookie || "").split(";");
+        var buf = "";
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i];
+          while (p.charAt(0) === " ") { p = p.substring(1); }
+          if (p.indexOf(name) === 0) { buf = decodeURIComponent(p.substring(name.length)); break; }
+        }
+        buf = buf + (buf ? "\n" : "") + "ERR " + line;
+        if (buf.length > 7000) { buf = buf.slice(buf.length - 7000); }
+        document.cookie = "apextrace=" + encodeURIComponent(buf) + "; max-age=86400; path=/";
+      } catch (e) {}
+      // And straight to native if the plugin is already up.
+      try {
+        var C = window.Capacitor;
+        if (C && C.Plugins && C.Plugins.ApexLockCover && C.Plugins.ApexLockCover.trace) {
+          C.Plugins.ApexLockCover.trace({ message: "JSERROR " + line });
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener("error", function (ev) {
+      // Resource load failures (img/script 404) surface here with no ev.error;
+      // they are worth seeing too, since a failed script tag would explain a
+      // missing function just as well as a thrown exception.
+      if (ev && ev.target && ev.target !== window && ev.target.tagName) {
+        stash("RESOURCE", ev.target.tagName + " failed to load: " +
+          (ev.target.src || ev.target.href || "?"));
+        return;
+      }
+      var e = ev && ev.error;
+      stash("ERROR",
+        (ev && ev.message ? ev.message : "?") +
+        " @ " + (ev && ev.filename ? ev.filename : "?") +
+        ":" + (ev && ev.lineno !== undefined ? ev.lineno : "?") +
+        ":" + (ev && ev.colno !== undefined ? ev.colno : "?") +
+        " | stack=" + (e && e.stack ? String(e.stack).slice(0, 400) : "none"));
+    }, true);
+
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      stash("REJECTION",
+        (r && r.message ? r.message : String(r)) +
+        " | stack=" + (r && r.stack ? String(r.stack).slice(0, 400) : "none"));
+    });
+
+    window.__apexErrHookInstalled = true;
+  })();
+  </script>
+  <script src="native-bridge.js?v=1797441620"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a1a1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
+  <link rel="stylesheet" href="mobile.css">
+  <script src="pwa.js?v=1797441620" defer></script>
+  <script src="datetime.js"></script>
+  <title data-title-pt="Apex — Arquivos dos clientes" data-title-en="Apex &#8212; Client files">Apex — Arquivos dos clientes</title>
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --surface:  #f9f7f4;
+      --header:   #1a1a1d;
+      --gold:     #C9A43A;
+      --gold-dim: rgba(201,164,58,0.14);
+      --brown:    #7a5c2e;
+      --text:     #1a1a1d;
+      --muted:    #6b6660;
+      --border:   #e8e2d9;
+      --card:     #ffffff;
+      --radius:   10px;
+      --shadow:   0 2px 16px rgba(26,26,29,0.08);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--surface);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Bilingual ───────────────────────────────────────────────────────── */
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+    #appHeader {
+      background: var(--header);
+      height: 64px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      gap: 16px;
+    }
+    .logo-img { height: 32px; width: auto; display: block; }
+    .header-right { display: flex; align-items: center; gap: 14px; }
+    .user-pill { display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.7); font-size: 13px; }
+    .role-badge {
+      background: var(--gold-dim); border: 1px solid rgba(201,164,58,0.4); color: var(--gold);
+      font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;
+      padding: 2px 8px; border-radius: 10px;
+    }
+    .btn-header {
+      background: transparent; border: 1.5px solid rgba(255,255,255,0.18);
+      color: rgba(255,255,255,0.75); font-family: 'Inter', sans-serif; font-size: 12px;
+      font-weight: 500; padding: 5px 13px; border-radius: 20px; cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .btn-header:hover { border-color: rgba(255,255,255,0.45); color: #fff; }
+    .lang-btn {
+      background: transparent; border: 1.5px solid var(--gold); color: var(--gold);
+      font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+      padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s;
+    }
+    .lang-btn:hover { background: var(--gold-dim); }
+
+    /* ── Loading screen ──────────────────────────────────────────────────── */
+    #loadingScreen {
+      flex: 1; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px; color: var(--muted); font-size: 14px;
+    }
+    #loadingScreen[hidden] { display: none !important; }
+    .spinner {
+      width: 32px; height: 32px; border: 3px solid var(--border);
+      border-top-color: var(--gold); border-radius: 50%; animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── App main ────────────────────────────────────────────────────────── */
+    #appMain {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Hero photo section ──────────────────────────────────────────────── */
+    .hero-section {
+      position: relative;
+      padding: 32px 32px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      overflow: hidden;
+    }
+
+    #heroBgImage {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 0;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      transform-origin: center center;
+    }
+
+    @keyframes kenburns {
+      from { transform: scale(1.0) translate(0, 0); }
+      to   { transform: scale(1.06) translate(1.5%, 0.8%); }
+    }
+
+    #heroBgImage.is-loaded {
+      animation: kenburns 28s ease-in-out infinite alternate;
+    }
+
+    #heroBgScrim {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 1;
+      background: rgba(20, 18, 16, 0.62);
+    }
+
+    .hero-content {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .page-heading-hero {
+      font-size: 22px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    /* ── Glass tiles ─────────────────────────────────────────────────────── */
+    .glass-tile-row {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .glass-tile {
+      background: rgba(26, 22, 18, 0.52);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 12px;
+      padding: 20px 24px;
+      flex: 1;
+      min-width: 130px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .glass-tile-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.55);
+    }
+
+    .glass-tile-value {
+      font-size: 34px;
+      font-weight: 700;
+      color: #fff;
+      line-height: 1;
+    }
+
+    .glass-tile-value.is-gold { color: var(--gold); }
+
+    /* ── Tab pills (in hero, same pattern as sessions.html) ──────────────── */
+    .tab-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tab-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 15px;
+      border-radius: 20px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1.5px solid rgba(255,255,255,0.18);
+      background: transparent;
+      color: rgba(255,255,255,0.75);
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .tab-pill:hover { border-color: rgba(255,255,255,0.5); color: #fff; }
+    .tab-pill.active {
+      background: var(--gold);
+      border-color: var(--gold);
+      color: #1a1a1d;
+      font-weight: 600;
+    }
+
+    /* ── Below-hero section ──────────────────────────────────────────────── */
+    .below-section {
+      padding: 28px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .below-section[hidden] { display: none !important; }
+
+    .below-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 16px;
+    }
+
+    .content-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    /* ── Tables ──────────────────────────────────────────────────────────── */
+    /* Stacked sections in the resource hub — the same treatment the client
+       Documentos sections use on client.html, so the two pages read alike. */
+    .res-section + .res-section,
+    .res-section:not(.is-first) {
+      border-top: 1px solid var(--border);
+      margin-top: 22px;
+    }
+    .res-section-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 18px 20px 2px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .res-section.is-first > .res-section-title { padding-top: 4px; }
+    .res-section-count {
+      font-weight: 600;
+      opacity: 0.55;
+      letter-spacing: 0;
+    }
+    .res-section-sub {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 20px 8px;
+    }
+    /* The second section repeats the same column headers; hiding them keeps
+       the two groups reading as one list split in two, not two tables. */
+    .res-section:not(.is-first) .list-table thead { display: none; }
+
+    .list-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .list-table th {
+      padding: 10px 20px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: var(--muted);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .list-table td {
+      padding: 14px 20px;
+      font-size: 13px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    .list-table tr:last-child td { border-bottom: none; }
+    .list-table tbody tr:hover td { background: #fdf7eb; }
+
+    .resource-title { font-weight: 600; }
+    .resource-desc  { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    .category-lozenge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      background: var(--gold-dim);
+      border: 1px solid rgba(201,164,58,0.5);
+      color: var(--brown);
+    }
+
+    .type-lozenge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .type-lozenge[data-type="contact"] { background: #dce8fd; color: #1a4a8a; }
+    .type-lozenge[data-type="file"]    { background: #ddfaec; color: #1a6640; }
+    .type-lozenge[data-type="link"]    { background: #fdf3dc; color: #8a6200; }
+
+    body.lang-pt .type-lozenge[data-type="contact"]::before { content: "Contato"; }
+    body.lang-pt .type-lozenge[data-type="file"]::before    { content: "Arquivo"; }
+    body.lang-pt .type-lozenge[data-type="link"]::before    { content: "Link"; }
+    body.lang-en .type-lozenge[data-type="contact"]::before { content: "Contact"; }
+    body.lang-en .type-lozenge[data-type="file"]::before    { content: "File"; }
+    body.lang-en .type-lozenge[data-type="link"]::before    { content: "Link"; }
+
+    .detail-text { font-size: 12px; color: var(--muted); }
+    .detail-text a { color: var(--brown); }
+
+    .btn-row-action {
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 12px;
+      font-family: 'Inter', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+    .btn-row-action:hover { border-color: var(--gold); color: var(--brown); }
+
+    /* ── Empty / error states ────────────────────────────────────────────── */
+    .empty-state {
+      padding: 52px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .error-msg {
+      padding: 20px;
+      color: #b44040;
+      font-size: 13px;
+    }
+
+    /* ── Add button ──────────────────────────────────────────────────────── */
+    .btn-add {
+      background: var(--gold);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 18px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .btn-add:hover { opacity: 0.88; }
+
+    /* ── Modal ───────────────────────────────────────────────────────────── */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(26,26,29,0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+    .modal-overlay[hidden] { display: none !important; }
+
+    .modal-box {
+      background: var(--card);
+      border-radius: 12px;
+      box-shadow: 0 8px 48px rgba(26,26,29,0.22);
+      width: 100%;
+      max-width: 500px;
+      max-height: 90vh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 24px 16px;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      background: var(--card);
+      z-index: 1;
+    }
+    .modal-header h3 { font-size: 16px; font-weight: 700; }
+
+    .modal-close {
+      background: none;
+      border: none;
+      font-size: 22px;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0 4px;
+      line-height: 1;
+    }
+    .modal-close:hover { color: var(--text); }
+
+    .modal-body {
+      padding: 20px 24px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .field-group { display: flex; flex-direction: column; gap: 5px; }
+    .field-group label { font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
+    .field-group input,
+    .field-group select,
+    .field-group textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 11px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface);
+      transition: border-color 0.15s;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .field-group textarea { resize: vertical; min-height: 60px; }
+    .field-group input:focus,
+    .field-group select:focus,
+    .field-group textarea:focus { outline: none; border-color: var(--gold); }
+
+    .field-row { display: flex; gap: 12px; }
+    .field-row .field-group { flex: 1; }
+
+    .btn-primary {
+      background: var(--gold);
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 11px 16px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+      width: 100%;
+    }
+    .btn-primary:hover    { opacity: 0.88; }
+    .btn-primary:disabled { opacity: 0.42; cursor: not-allowed; }
+
+    .form-status {
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 16px;
+    }
+    .form-status.is-error { color: #b44040; }
+    .form-status.is-ok    { color: #1a6640; }
+
+    /* ── Responsive ──────────────────────────────────────────────────────── */
+    @media (max-width: 600px) {
+      .hero-section { padding: 20px 16px; }
+      .below-section { padding: 16px; }
+      .glass-tile { min-width: 100px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #heroBgImage.is-loaded { animation: none; }
+    }
+    .cf-page.below-section, #cfBody.below-section { padding: 0; gap: 12px; }
+
+    /* ── Client files (approved drawing staff-screen, 2026-12-16) ─────────── */
+    .cf-page { max-width: 640px; width: 100%; margin: 0 auto; }
+    .cf-page h1 { font-size: 22px; font-weight: 700; }
+    .cf-search { width: 100%; border: 1px solid var(--border); border-radius: 22px; padding: 11px 16px; font-family: 'Inter', sans-serif; font-size: 16px; background: var(--card); color: var(--text); }
+    .cf-tabs { display: flex; gap: 4px; background: var(--border); border-radius: 22px; padding: 3px; }
+    .cf-tabs button { flex: 1; border: 0; border-radius: 20px; background: transparent; min-height: 40px; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14px; color: var(--text); cursor: pointer; }
+    .cf-tabs button.active { background: var(--card); }
+    .cf-pick { background: var(--header); color: #fff; border-radius: 16px; padding: 12px 16px; }
+    .cf-pick label { display: block; font-size: 13px; opacity: 0.75; }
+    .cf-pick select { width: 100%; background: transparent; color: #fff; border: 0; font-family: 'Inter', sans-serif; font-size: 20px; font-weight: 700; }
+    .cf-pick option { color: var(--text); }
+    .cf-list { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .cf-slot { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-radius: 12px; background: var(--surface); padding: 10px 12px; min-height: 56px; font-family: 'Inter', sans-serif; color: var(--text); cursor: pointer; }
+    .cf-slot.is-empty { background: var(--card); border: 2px dashed var(--border); cursor: default; }
+    .cf-text { flex: 1; min-width: 0; }
+    .cf-name { display: block; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+    .cf-sub { display: block; font-size: 13px; color: var(--muted); }
+    .cf-ic { flex: none; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; }
+    .cf-ic.is-ok { background: rgba(63,125,78,0.14); color: #2f6b3e; }
+    .cf-ic.is-auto { background: var(--gold); color: #1a1a1d; }
+    .cf-ic.is-empty { border: 2px solid var(--border); color: var(--muted); }
+    .cf-tag { font-size: 12px; font-weight: 600; color: var(--brown); }
+    .cf-chev { color: var(--muted); font-size: 20px; }
+    .cf-up { border: 0; border-radius: 999px; background: var(--header); color: #fff; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 13px; padding: 0 14px; min-height: 36px; cursor: pointer; }
+    .cf-wide { border: 0; border-radius: 999px; background: var(--header); color: #fff; font-family: 'Inter', sans-serif; font-weight: 700; font-size: 15px; min-height: 48px; width: 100%; cursor: pointer; }
+    .cf-link { border: 0; background: transparent; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14px; min-height: 40px; cursor: pointer; color: var(--text); width: 100%; }
+    .cf-files { display: flex; flex-direction: column; gap: 5px; margin-left: 22px; }
+    .cf-file { text-align: left; border: 0; border-left: 3px solid var(--gold); background: var(--surface); padding: 10px 12px; font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text); cursor: pointer; }
+    .cf-note { font-size: 14px; color: var(--muted); padding: 0 4px; }
+    @media (max-width: 600px) { .cf-page { max-width: none; } }
+  </style>
+</head>
+<body class="lang-pt">
+
+  <header id="appHeader">
+    <div class="header-right">
+      <div class="user-pill">
+        <span id="headerEmail"></span>
+        <span class="role-badge" id="headerRole"></span>
+      </div>
+      <button class="lang-btn" data-help="admin-menu-language-learn#menu#2" onclick="apexNavToggleLang()">
+        <span class="show-pt">EN</span>
+        <span class="show-en">PT</span>
+      </button>
+      <button class="btn-header" onclick="handleSignOut()">
+        <span class="show-pt">Sair</span>
+        <span class="show-en">Sign out</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="pageWrapper">
+    <div id="navSidebar"></div>
+    <div id="contentArea">
+      <div id="loadingScreen">
+        <div class="spinner"></div>
+        <span class="show-pt">Carregando...</span>
+        <span class="show-en">Loading...</span>
+      </div>
+      <main id="appMain" hidden>
+        <div class="below-section">
+          <div class="cf-page below-section">
+            <h1>
+              <span class="show-pt">Arquivos dos clientes</span>
+              <span class="show-en">Client files</span>
+            </h1>
+            <input type="search" id="cfSearch" class="cf-search" autocomplete="off" data-ph-pt="Buscar em todos os arquivos" data-ph-en="Search all files" placeholder="Buscar em todos os arquivos" oninput="searchInput(this.value)">
+            <div class="cf-tabs">
+              <button type="button" id="cfByClient" class="active" onclick="setMode('client')"><span class="show-pt">Por cliente</span><span class="show-en">By client</span></button>
+              <button type="button" id="cfByType" onclick="setMode('type')"><span class="show-pt">Por tipo</span><span class="show-en">By type</span></button>
+            </div>
+            <div id="cfBody" class="below-section"><p class="cf-note"><span class="show-pt">Carregando…</span><span class="show-en">Loading…</span></p></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="cfDialog" class="modal-overlay" hidden>
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="cfDialogTitle"></h3>
+        <button class="modal-close" type="button" onclick="dialogClose()">&#215;</button>
+      </div>
+      <div class="modal-body" id="cfDialogBody"></div>
+    </div>
+  </div>
+  <input type="file" id="cfPickFile" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv" hidden>
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
+    integrity="sha384-5y/1XyjXGriVPCsfTI3ap84Bg9Db2y/GiQjR3nbrVJE03bworx9G08uSJEMme/mI"
+    crossorigin="anonymous"></script>
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
+    integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
+    crossorigin="anonymous"></script>
+  <script src="nav.js?v=1796855207"></script>
+  <script src="help-config.js"></script>
+  <script src="help-core.js"></script>
+  <script src="help-widget.js"></script>
+  <script src="pdf-text.js?v=1797472734"></script>
+
+  <script>
+    var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+
+    var FIREBASE_CONFIG = {
+      apiKey:            "AIzaSyB_OFg5ouKAu61vObNsHJaGQO0TikaIhy8",
+      authDomain:        "apex-command-center-4b038.firebaseapp.com",
+      projectId:         "apex-command-center-4b038",
+      storageBucket:     "apex-command-center-4b038.firebasestorage.app",
+      messagingSenderId: "894743550437",
+      appId:             "1:894743550437:web:45041f841f7e8196db770c"
+    };
+
+
+    var auth          = null;
+    var currentUser   = null;
+
+    function handleSignOut() {
+      if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      auth.signOut().then(function () {
+        sessionStorage.removeItem("apex_role");
+        sessionStorage.removeItem("apex_email");
+        sessionStorage.removeItem("apex_display_name");
+        sessionStorage.removeItem("apex_avatar_url");
+        window.location.href = "index.html";
+      });
+    }
+
+    function getToken() {
+      if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
+      return currentUser.getIdToken();
+    }
+
+    function populateHeaderUser(email, displayName, avatarUrl) {
+      var emailEl = document.getElementById("headerEmail");
+      if (!emailEl) { return; }
+      var firstName;
+      if (displayName && displayName.trim()) {
+        var dn = displayName.trim();
+        firstName = dn.indexOf(" ") > -1 ? dn.split(" ")[0] : dn;
+      } else {
+        var atIdx = email ? email.indexOf("@") : -1;
+        firstName = atIdx > -1 ? email.slice(0, atIdx) : (email || "");
+      }
+      var label = firstName || email;
+      var imgHtml = "";
+      if (avatarUrl) {
+        var src = WORKER_URL + "/api/users/" + encodeURIComponent(email) + "/avatar-image";
+        imgHtml = "<img src=\"" + src + "\" alt=\"\" style=\"width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;\">";
+      } else {
+        var initial = (label.charAt(0) || "?").toUpperCase();
+        imgHtml = "<span style=\"display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(201,164,58,0.25);color:#c9a43a;font-size:13px;font-weight:700;vertical-align:middle;margin-right:6px;\">" + escHtml(initial) + "</span>";
+      }
+      emailEl.innerHTML = imgHtml + "<span style=\"vertical-align:middle;\">" + escHtml(firstName) + "</span>";
+    }
+
+    function isEn() {
+      return window.apexIsEn ? window.apexIsEn() : document.body.classList.contains("lang-en");
+    }
+    function t(pt, en) { return isEn() ? en : pt; }
+    function escHtml(str) {
+      return String(str === null || str === undefined ? "" : str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+
+    var data = null, mode = "client", clientId = null, typeKey = null, openType = null, openRow = null, query = "", results = null, timer = null, indexed = {};
+    var AUTO = [
+      { key: "agreement", en: "Agreement", pt: "Contrato", sub_en: "Signed in Apex", sub_pt: "Assinado no Apex" },
+      { key: "xray", en: "X-ray", pt: "Raio X", sub_en: "Done in Apex", sub_pt: "Feito no Apex" },
+      { key: "sessions", en: "Sessions", pt: "Sessões", sub_en: "", sub_pt: "" }
+    ];
+    var UNSORTED = { key: "unsorted", en: "Not sorted yet", pt: "Sem tipo ainda" };
+
+    function apiFetch(path, opts) {
+      opts = opts || {};
+      return getToken().then(function (token) {
+        var o = { method: opts.method || "GET", headers: { "Authorization": "Bearer " + token } };
+        if (opts.body) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(opts.body); }
+        if (opts.formData) { o.body = opts.formData; }
+        return fetch(WORKER_URL + path, o);
+      });
+    }
+    function api(path, opts) {
+      return apiFetch(path, opts).then(function (res) {
+        return res.json().then(function (d) {
+          if (!res.ok) { throw new Error((isEn() ? d.error_en : d.error_pt) || d.error || ("HTTP " + res.status)); }
+          return d;
+        });
+      });
+    }
+    function attr(v) { return escHtml(JSON.stringify(v === undefined ? null : v)); }
+    function setupPage(role) {
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden = false;
+      var roleEl = document.getElementById("headerRole");
+      if (roleEl) { roleEl.textContent = role; }
+      window.initNav && window.initNav();
+      load();
+    }
+    function load() {
+      return api("/api/gm/cf/staff").then(function (d) {
+        data = d;
+        if (!clientId || !d.clients.some(function (c) { return c.id === clientId; })) {
+          var want = new URLSearchParams(window.location.search).get("client");
+          clientId = d.clients.some(function (c) { return c.id === want; }) ? want : (d.clients[0] ? d.clients[0].id : null);
+        }
+        render();
+        indexOld();
+      }).catch(function (e) {
+        document.getElementById("cfBody").innerHTML = '<p class="cf-note">' + escHtml(e.message) + '</p>';
+      });
+    }
+    // Older typed PDFs have no search words yet: read a few each visit.
+    function indexOld() {
+      var todo = data.items.filter(function (i) { return i.needs_text && !indexed[i.id]; }).slice(0, 4);
+      todo.reduce(function (p, it) {
+        indexed[it.id] = true;
+        return p.then(function () {
+          return apiFetch("/api/clients/" + encodeURIComponent(it.client_id) + "/documents/" + encodeURIComponent(it.id) + "/file")
+            .then(function (r) { return r.ok ? r.arrayBuffer() : null; })
+            .then(function (b) { return b ? apexPdfText(b) : null; })
+            .then(function (text) { if (text !== null) { return api("/api/gm/cf/staff/meta", { method: "PUT", body: { client_id: it.client_id, id: it.id, text: text } }); } })
+            .catch(function () {});
+        });
+      }, Promise.resolve());
+    }
+    function canEdit() { var r = sessionStorage.getItem("apex_role"); return r === "rafa" || r === "alice" || r === "developer"; }
+    function label(s) { return isEn() ? s.en : s.pt; }
+    function allTypes() { return AUTO.concat(data.slots).concat([UNSORTED]); }
+    function typeByKey(k) { return allTypes().filter(function (x) { return x.key === k; })[0] || UNSORTED; }
+    function clientName(id) { var c = data.clients.filter(function (x) { return x.id === id; })[0]; return c ? c.name : ""; }
+    function count(n) { return n === 0 ? t("Nenhum arquivo ainda", "No files yet") : n === 1 ? t("1 arquivo", "1 file") : t(n + " arquivos", n + " files"); }
+    function itemTitle(i) {
+      if (i.kind === "session") { return t("Sessão ", "Session ") + formatDate(i.date); }
+      return i.title || i.file_name || t("Arquivo", "File");
+    }
+    function itemLine(i) {
+      var bits = [itemTitle(i)];
+      if (i.expires_on) { bits.push((i.expires_on < localDateStr() ? t("venceu ", "expired ") : t("vence ", "expires ")) + formatDate(i.expires_on)); }
+      if (i.kind === "doc" && !i.has_file) { bits.push(t("sem arquivo ainda", "no file yet")); }
+      if (i.kind === "doc" && !i.client_visible) { bits.push(t("o cliente não vê", "client cannot see it")); }
+      return bits.join(" · ");
+    }
+    function fileButton(i, withClient) {
+      return '<button type="button" class="cf-file" onclick="openItem(' + attr(i.kind) + ',' + attr(i.id) + ')">' +
+        escHtml((withClient ? clientName(i.client_id) + " · " : "") + itemLine(i)) + '</button>';
+    }
+    function render() {
+      if (!data) { return; }
+      document.getElementById("cfByClient").classList.toggle("active", mode === "client");
+      document.getElementById("cfByType").classList.toggle("active", mode === "type");
+      var body = document.getElementById("cfBody");
+      if (query) { body.innerHTML = searchHtml(); return; }
+      body.innerHTML = mode === "client" ? clientHtml() : typeHtml();
+    }
+    function searchHtml() {
+      if (results === null) { return '<p class="cf-note">' + t("Buscando…", "Searching…") + '</p>'; }
+      if (!results.length) { return '<p class="cf-note">' + t("Nada encontrado.", "Nothing found.") + '</p>'; }
+      return '<div class="content-card cf-list">' + results.map(function (i) { return fileButton(i, true); }).join("") + '</div>';
+    }
+    function clientHtml() {
+      var mine = data.items.filter(function (i) { return i.client_id === clientId; });
+      var html = '<div class="cf-pick"><label for="cfClient">' + t("Cliente", "Client") + '</label><select id="cfClient" onchange="clientId=this.value;openRow=null;render()">' +
+        data.clients.map(function (c) { return '<option value="' + escHtml(c.id) + '"' + (c.id === clientId ? " selected" : "") + '>' + escHtml(c.name) + '</option>'; }).join("") + '</select></div>';
+      var rows = allTypes().map(function (s) {
+        var files = mine.filter(function (i) { return i.slot === s.key; });
+        var auto = AUTO.some(function (a) { return a.key === s.key; });
+        if (s.key === "unsorted" && !files.length) { return ""; }
+        var sub = auto ? (s.key === "sessions" ? (files.length === 1 ? t("1 sessão", "1 session") : t(files.length + " sessões", files.length + " sessions")) : (files.length ? (isEn() ? s.sub_en : s.sub_pt) : t("Ainda não", "Not yet")))
+          : (files.length ? count(files.length) : t("Vazio", "Empty"));
+        var icon = auto ? "&#9889;" : (files.length ? "&#10003;" : "+");
+        var kind = auto ? "is-auto" : (files.length ? "is-ok" : "is-empty");
+        var inner = '<span class="cf-ic ' + kind + '" aria-hidden="true">' + icon + '</span><span class="cf-text"><span class="cf-name">' + escHtml(label(s)) + '</span><span class="cf-sub">' + escHtml(sub) + '</span></span>';
+        if (!files.length && !auto) {
+          return '<div class="cf-slot is-empty">' + inner + (canEdit() ? '<button type="button" class="cf-up" onclick="pickFile(' + attr(s.key) + ')">' + t("Enviar", "Upload") + '</button>' : "") + '</div>';
+        }
+        var row = '<button type="button" class="cf-slot" onclick="toggleRow(' + attr(s.key) + ')">' + inner + (auto ? '<span class="cf-tag">' + t("preenche sozinho", "fills itself") + '</span>' : "") +
+          '<span class="cf-chev" aria-hidden="true">' + (openRow === s.key ? "&#9662;" : "&rsaquo;") + '</span></button>';
+        if (openRow === s.key) {
+          row += '<div class="cf-files">' + (files.length ? files.map(function (i) { return fileButton(i); }).join("") : '<span class="cf-note">' + t("Nada ainda.", "Nothing yet.") + '</span>') +
+            (!auto && canEdit() && s.key !== "unsorted" ? '<button type="button" class="cf-link" onclick="pickFile(' + attr(s.key) + ')">' + t("+ Enviar outro", "+ Upload another") + '</button>' : "") +
+            (s.custom && canEdit() ? '<button type="button" class="cf-link" onclick="slotRename(' + attr(s.id) + ')">' + t("Renomear item", "Rename slot") + '</button><button type="button" class="cf-link" onclick="slotRemove(' + attr(s.id) + ')">' + t("Remover item", "Remove slot") + '</button>' : "") + '</div>';
+        }
+        return row;
+      }).join("");
+      return html + '<div class="content-card cf-list">' + rows + (canEdit() ? '<button type="button" class="cf-link" onclick="slotAdd()">' + t("+ Adicionar um item", "+ Add a slot") + '</button>' : "") + '</div>' +
+        (canEdit() ? '<button type="button" class="cf-wide" onclick="pickFile(null)">' + t("Enviar um arquivo", "Upload a file") + '</button>' : "");
+    }
+    function typeHtml() {
+      if (!typeKey) { typeKey = data.slots[0].key; }
+      var html = '<div class="cf-pick"><label for="cfType">' + t("Tipo", "Type") + '</label><select id="cfType" onchange="typeKey=this.value;openType=null;render()">' +
+        allTypes().map(function (s) { return '<option value="' + escHtml(s.key) + '"' + (s.key === typeKey ? " selected" : "") + '>' + escHtml(label(s)) + '</option>'; }).join("") + '</select></div>' +
+        '<p class="cf-note">' + t("Escolha um cliente", "Pick a client") + '</p><div class="content-card cf-list">';
+      var by = {};
+      data.items.forEach(function (i) { if (i.slot === typeKey) { (by[i.client_id] = by[i.client_id] || []).push(i); } });
+      var clients = data.clients.slice().sort(function (a, b) { return (by[b.id] ? 1 : 0) - (by[a.id] ? 1 : 0) || a.name.localeCompare(b.name); });
+      html += clients.map(function (c) {
+        var files = by[c.id] || [];
+        var row = '<button type="button" class="cf-slot" onclick="toggleClient(' + attr(c.id) + ')"><span class="cf-text"><span class="cf-name">' + escHtml(c.name) + '</span><span class="cf-sub">' + escHtml(count(files.length)) + '</span></span>' +
+          '<span class="cf-chev" aria-hidden="true">' + (openType === c.id ? "&#9662;" : "&rsaquo;") + '</span></button>';
+        if (openType === c.id) { row += '<div class="cf-files">' + files.map(function (i) { return fileButton(i); }).join("") + '</div>'; }
+        return row;
+      }).join("");
+      return html + '</div>';
+    }
+    function setMode(m) { mode = m; query = ""; document.getElementById("cfSearch").value = ""; render(); }
+    function toggleRow(k) { openRow = openRow === k ? null : k; render(); }
+    function toggleClient(id) { openType = openType === id ? null : id; render(); }
+    function searchInput(v) {
+      query = v.trim(); results = null; clearTimeout(timer); render();
+      if (!query) { return; }
+      timer = setTimeout(function () {
+        var asked = query;
+        api("/api/gm/cf/staff?q=" + encodeURIComponent(asked)).then(function (d) { if (query === asked) { results = d.items; render(); } })
+          .catch(function (e) { pageNotice(e.message); });
+      }, 300);
+    }
+
+    // ── Dialog ────────────────────────────────────────────────────────────
+    function dialogClose() { document.getElementById("cfDialog").hidden = true; }
+    function dialog(title, body) {
+      document.getElementById("cfDialogTitle").textContent = title;
+      document.getElementById("cfDialogBody").innerHTML = body;
+      document.getElementById("cfDialog").hidden = false;
+    }
+    function group(labelText, control) { return '<div class="field-group"><label>' + escHtml(labelText) + '</label>' + control + '</div>'; }
+    function options(list, chosen) {
+      return list.map(function (o) { return '<option value="' + escHtml(o[0]) + '"' + (o[0] === chosen ? " selected" : "") + '>' + escHtml(o[1]) + '</option>'; }).join("");
+    }
+    function slotOptions(chosen) {
+      var list = data.slots.map(function (s) { return [s.key, label(s)]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); });
+      list.unshift(["", t("Escolha", "Choose")]);
+      list.push(["unsorted", t("Outra coisa", "Something else")]);
+      return options(list, chosen || "");
+    }
+    function findItem(kind, id) {
+      return data.items.concat(results || []).filter(function (i) { return i.kind === kind && i.id === id; })[0];
+    }
+    function openItem(kind, id) {
+      var i = findItem(kind, id);
+      if (!i) { return; }
+      if (i.kind !== "doc") { window.location.href = i.open; return; }
+      var body = '<p class="cf-note">' + escHtml([clientName(i.client_id), i.file_name, formatDateUTC(i.date)].filter(Boolean).join(" · ")) + '</p>' +
+        (i.has_file ? '<button type="button" class="btn-primary" onclick="openDoc(' + attr(i.client_id) + ',' + attr(i.id) + ')">' + t("Abrir", "Open") + '</button>' : '<p class="cf-note">' + t("Sem arquivo ainda. Abra o cliente para enviar.", "No file yet. Open the client to upload it.") + '</p>');
+      if (canEdit()) {
+        body += group(t("Que tipo é?", "What type is it?"), '<select id="cfEType">' + slotOptions(i.slot === "unsorted" || i.slot === "agreement" ? "" : i.slot) + '</select>') +
+          group(t("Vence em (pode ficar vazio)", "Expires on (can stay empty)"), '<input type="date" id="cfEDate" value="' + escHtml(i.expires_on || "") + '">') +
+          '<div class="form-status" id="cfStatus"></div><button type="button" class="btn-primary" onclick="saveItem(' + attr(i.id) + ')">' + t("Salvar", "Save") + '</button>';
+      }
+      dialog(itemTitle(i), body);
+    }
+    function openDoc(cid, id) {
+      var tab = window.apexIsNative && apexIsNative() ? null : window.open("", "_blank");
+      apiFetch("/api/clients/" + encodeURIComponent(cid) + "/documents/" + encodeURIComponent(id) + "/file")
+        .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.blob(); })
+        .then(function (blob) {
+          var url = URL.createObjectURL(blob);
+          if (tab) { tab.location = url; } else { window.location = url; }
+          setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+        })
+        .catch(function () { if (tab) { tab.close(); } pageNotice(t("Não foi possível abrir o arquivo.", "Could not open the file.")); });
+    }
+    function saveItem(id) {
+      var i = findItem("doc", id);
+      var change = { client_id: i.client_id, id: id };
+      var type = document.getElementById("cfEType").value;
+      var date = document.getElementById("cfEDate").value;
+      if (type && type !== i.slot) { change.staff_type_key = type === "unsorted" ? null : type; }
+      if (date !== (i.expires_on || "")) { change.expires_on = date || null; }
+      if (Object.keys(change).length === 2) { dialogClose(); return; }
+      api("/api/gm/cf/staff/meta", { method: "PUT", body: change })
+        .then(function () { dialogClose(); query = ""; document.getElementById("cfSearch").value = ""; return load(); })
+        .catch(function (e) { var s = document.getElementById("cfStatus"); s.textContent = e.message; s.className = "form-status is-error"; });
+    }
+
+    // ── Upload: pick the file, then the type and where it goes ────────────
+    var pending = null;
+    function pickFile(slot) {
+      var input = document.getElementById("cfPickFile");
+      input.value = "";
+      input.onchange = function () { if (input.files && input.files[0]) { uploadDialog(input.files[0], slot); } };
+      input.click();
+    }
+    function uploadDialog(file, slot) {
+      if (file.size > 20 * 1024 * 1024) { pageNotice(t("Arquivo muito grande. Máximo 20 MB.", "File too large. Maximum 20 MB.")); return; }
+      pending = { file: file, busy: false };
+      dialog(t("Enviar um arquivo", "Upload a file"),
+        '<p class="cf-note">' + escHtml(file.name) + '</p>' +
+        group(t("Que tipo é?", "What type is it?"), '<select id="cfUType">' + slotOptions(slot) + '</select>') +
+        group(t("Cliente", "Client"), '<select id="cfUClient">' + options(data.clients.map(function (c) { return [c.id, c.name]; }), clientId) + '</select>') +
+        group(t("Onde o cliente vê", "Where the client sees it"), '<select id="cfUWhere">' + options([["client", t("Documentos do cliente", "Client documents")], ["seller", t("Material de vendas (vendedores também veem)", "Sales material (salespeople see it too)")],
+          ["hidden", t("Só a equipe Apex", "Apex staff only")]], slot === "s:sales_training" ? "seller" : "client") + '</select>') +
+        group(t("Isto vence? Se sim, quando?", "Does this expire? If so, when?"), '<input type="date" id="cfUDate">') +
+        '<button type="button" class="cf-link" onclick="skipDate()" id="cfSkip">' + t("Pular", "Skip") + '</button>' +
+        '<div class="form-status" id="cfStatus"></div><button type="button" class="btn-primary" id="cfSend" onclick="sendUpload()">' + t("Enviar", "Upload") + '</button>');
+    }
+    function skipDate() {
+      var d = document.getElementById("cfUDate");
+      d.value = ""; d.parentNode.hidden = true;
+      document.getElementById("cfSkip").textContent = t("Sem data. Pode adicionar depois.", "No date. You can add it later.");
+    }
+    function sendUpload() {
+      if (!pending || pending.busy) { return; }
+      var status = document.getElementById("cfStatus"), btn = document.getElementById("cfSend");
+      var type = document.getElementById("cfUType").value;
+      var cid = document.getElementById("cfUClient").value;
+      var where = document.getElementById("cfUWhere").value;
+      var date = document.getElementById("cfUDate").value;
+      if (!type) { status.textContent = t("Escolha o tipo.", "Choose the type."); status.className = "form-status is-error"; return; }
+      var file = pending.file;
+      pending.busy = true; btn.disabled = true; status.className = "form-status"; status.textContent = t("Enviando…", "Uploading…");
+      var fd = new FormData();
+      fd.append("file", file);
+      fd.append("visibility", where === "seller" ? "seller" : "client");
+      if (where === "hidden") { fd.append("client_visible", "0"); }
+      var words = file.type === "application/pdf" ? file.arrayBuffer().then(apexPdfText).catch(function () { return ""; }) : Promise.resolve(null);
+      api("/api/clients/" + encodeURIComponent(cid) + "/documents", { method: "POST", formData: fd }).then(function (d) {
+        return words.then(function (text) {
+          var meta = { client_id: cid, id: d.document.id, staff_type_key: type === "unsorted" ? null : type };
+          if (date) { meta.expires_on = date; }
+          if (text !== null) { meta.text = text; }
+          return api("/api/gm/cf/staff/meta", { method: "PUT", body: meta });
+        });
+      }).then(function () {
+        dialogClose(); clientId = cid; return load();
+      }).catch(function (e) {
+        pending.busy = false; btn.disabled = false; status.textContent = e.message; status.className = "form-status is-error";
+      });
+    }
+
+    // ── Extra slots ───────────────────────────────────────────────────────
+    function slotName(title, value, send) {
+      pageDialog({ message: title, field: { value: value || "" }, yes: t("Salvar", "Save"), keep: t("Cancelar", "Cancel"), onYes: function (v) {
+        v = String(v || "").trim();
+        if (v) { send(v).then(load).catch(function (e) { pageNotice(e.message); }); }
+      } });
+    }
+    function slotAdd() { slotName(t("Nome do novo item", "Name of the new slot"), "", function (v) { return api("/api/gm/cf/staff/slots", { method: "POST", body: { name: v } }); }); }
+    function slotRename(id) {
+      var s = data.slots.filter(function (x) { return x.id === id; })[0];
+      slotName(t("Renomear item", "Rename slot"), label(s), function (v) { return api("/api/gm/cf/staff/slots/" + encodeURIComponent(id), { method: "PUT", body: { name: v } }); });
+    }
+    function slotRemove(id) {
+      pageDialog({ message: t("Remover este item? Os arquivos continuam guardados.", "Remove this slot? Its files stay saved."), yes: t("Sim, remover", "Yes, remove"), keep: t("Manter", "Keep it"), onYes: function () {
+        api("/api/gm/cf/staff/slots/" + encodeURIComponent(id), { method: "DELETE" }).then(load).catch(function (e) { pageNotice(e.message); });
+      } });
+    }
+    document.addEventListener("apex:langchange", function () { render(); });
+    document.addEventListener("click", function (e) { if (e.target === document.getElementById("cfDialog")) { dialogClose(); } });
+
+
+    function fetchAndApplyRole() {
+      return getToken().then(function(token) {
+        return fetch(WORKER_URL + "/api/role", {
+          headers: { "Authorization": "Bearer " + token },
+          cache: "no-store"
+        });
+      }).then(function(res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      }).then(function(data) {
+        sessionStorage.setItem("apex_role",         data.role);
+        sessionStorage.setItem("apex_email",        data.email);
+        sessionStorage.setItem("apex_display_name", data.display_name || "");
+        sessionStorage.setItem("apex_avatar_url",   data.avatar_url   || "");
+        if (window.apexApplyRoleLanguage) { window.apexApplyRoleLanguage(data); }
+        var roleEl = document.getElementById("headerRole");
+        if (roleEl) { roleEl.textContent = data.role; }
+        populateHeaderUser(data.email, data.display_name || null, data.avatar_url || null);
+        return data;
+      });
+    }
+
+    function init() {
+      firebase.initializeApp(FIREBASE_CONFIG);
+      auth = firebase.auth();
+      auth.onAuthStateChanged(function (user) {
+        if (!user) {
+          var hadCachedRole = sessionStorage.getItem("apex_role");
+          if (hadCachedRole) {
+            // WAIT, THEN EITHER BOOT OR BAIL -- never neither.
+            //
+            // Firebase reports a momentary null user during a token refresh
+            // and then restores the session. The old code only handled the bad
+            // outcome: if the user came back within the second it did NOTHING,
+            // and because this branch returns, setupPage() had already been
+            // skipped. The page sat on "Carregando..." with no navigation,
+            // forever, and a refresh replayed the same race -- only retyping
+            // the URL and logging in again cleared it.
+            //
+            // Seen live 2026-08-30, on every page at once, right after a
+            // worker deploy forced exactly that token refresh.
+            setTimeout(function () {
+              if (!auth.currentUser) { window.location.href = "index.html"; return; }
+              // Session came back. Boot the page the callback skipped.
+              currentUser = auth.currentUser;
+              try { setupPage(hadCachedRole); } catch (e) {}
+              if (typeof fetchAndApplyRole === "function") {
+                fetchAndApplyRole().catch(function () {});
+              }
+            }, 1000);
+            return;
+          }
+          window.location.href = "index.html";
+          return;
+        }
+        currentUser = user;
+        var cached = sessionStorage.getItem("apex_role");
+        if (cached) {
+          setupPage(cached);
+        }
+
+        fetchAndApplyRole().then(function(data) {
+          if (!cached) {
+            setupPage(data.role);
+          }
+        }).catch(function () {
+          if (!cached) { window.location.href = "index.html"; }
+        });
+      });
+
+      window.addEventListener("pageshow", function(evt) {
+        if (evt.persisted && currentUser) {
+          fetchAndApplyRole().catch(function() {});
+        }
+      });
+    }
+
+    window.onload = function () { init(); };
+
+    // ── Bilingual attributes ──────────────────────────────────────────────
+    // placeholder, title and <option> text cannot hold .show-pt/.show-en
+    // spans, so they carry both languages as data attributes and are swapped
+    // here — on load and on every apex:langchange.
+    function applyPageBilingualAttrs() {
+      var en = window.apexIsEn ? window.apexIsEn() : document.body.classList.contains("lang-en");
+      var ph = document.querySelectorAll("[data-ph-pt][data-ph-en]");
+      for (var i = 0; i < ph.length; i++) {
+        ph[i].setAttribute("placeholder", ph[i].getAttribute(en ? "data-ph-en" : "data-ph-pt"));
+      }
+      var op = document.querySelectorAll("[data-opt-pt][data-opt-en]");
+      for (var j = 0; j < op.length; j++) {
+        op[j].textContent = op[j].getAttribute(en ? "data-opt-en" : "data-opt-pt");
+      }
+      var ti = document.querySelectorAll("[data-title-attr-pt][data-title-attr-en]");
+      for (var k = 0; k < ti.length; k++) {
+        ti[k].setAttribute("title", ti[k].getAttribute(en ? "data-title-attr-en" : "data-title-attr-pt"));
+      }
+    }
+    document.addEventListener("apex:langchange", applyPageBilingualAttrs);
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", applyPageBilingualAttrs);
+    } else { applyPageBilingualAttrs(); }
+
+
+    // BEGIN PAGE DIALOG
+    // In-page replacement for the browser's confirm box, alert box and prompt box.
+    // One helper, called from every place that used to open a browser box.
+    //   message  text shown (already in the page's language; \n is kept)
+    //   title    optional heading
+    //   yes      label of the button that does the action ("Yes, delete")
+    //   keep     label of the button that walks away ("Keep it")
+    //   field    optional {value, placeholder, readonly}: an input in the same card
+    //   onYes    called ONCE, synchronously inside the tap, with the field text
+    //   onKeep   optional, called when Keep, Escape or a tap outside closes it
+    // With no `yes` it is a plain note with one button (used to show a link
+    // that must be copied by hand). Escape and a tap outside both mean keep.
+    var PAGE_DIALOG_CLASSES = {"overlay": "modal-overlay", "overlayStyle": "", "box": "modal-box", "boxStyle": "", "body": "modal-body", "title": "", "titleStyle": "font-size:16px;font-weight:700;", "text": "", "textStyle": "font-size:14px;line-height:1.5;", "actionsStyle": "display:flex;flex-direction:column;gap:10px;margin-top:16px;", "yes": "btn-primary", "yesStyle": "", "keep": "", "keepStyle": "background:transparent;color:#1a1a1d;border:1px solid #e8e2d9;border-radius:7px;padding:10px 16px;font-family:'Inter',sans-serif;font-size:13px;font-weight:500;cursor:pointer;", "keepFirst": false};
+    var pageDialogOpen = null;
+    function pageDialog(o) {
+      if (pageDialogOpen) { return false; }
+      var C = PAGE_DIALOG_CLASSES;
+      var prevFocus = document.activeElement;
+      var done = false;
+      var ov = document.createElement("div");
+      ov.className = C.overlay;
+      ov.style.zIndex = "10000";
+      if (C.overlayStyle) { ov.style.cssText += ";" + C.overlayStyle; }
+      ov.setAttribute("role", "dialog");
+      ov.setAttribute("aria-modal", "true");
+      var box = document.createElement("div");
+      box.className = C.box;
+      if (C.boxStyle) { box.style.cssText = C.boxStyle; }
+      box.addEventListener("click", function(e) { e.stopPropagation(); });
+      var holder = box;
+      if (C.body) {
+        holder = document.createElement("div");
+        holder.className = C.body;
+        box.appendChild(holder);
+      }
+      if (o.title) {
+        var h = document.createElement("div");
+        h.className = C.title;
+        if (C.titleStyle) { h.style.cssText = C.titleStyle; }
+        h.textContent = o.title;
+        holder.appendChild(h);
+      }
+      var p = document.createElement("div");
+      p.className = C.text;
+      p.style.cssText = (C.textStyle || "") + ";white-space:pre-line;";
+      p.textContent = o.message || "";
+      holder.appendChild(p);
+      var input = null;
+      if (o.field) {
+        input = document.createElement("input");
+        input.type = "text";
+        input.value = o.field.value || "";
+        if (o.field.placeholder) { input.placeholder = o.field.placeholder; }
+        if (o.field.readonly) { input.readOnly = true; }
+        input.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #d8d2c8;border-radius:8px;font-family:inherit;font-size:14px;margin-top:12px;";
+        holder.appendChild(input);
+      }
+      var row = document.createElement("div");
+      row.style.cssText = C.actionsStyle;
+      var yesBtn = null;
+      var keepBtn = null;
+      if (o.yes) {
+        yesBtn = document.createElement("button");
+        yesBtn.type = "button";
+        yesBtn.className = C.yes;
+        if (C.yesStyle) { yesBtn.style.cssText = C.yesStyle; }
+        yesBtn.textContent = o.yes;
+      }
+      if (o.keep) {
+        keepBtn = document.createElement("button");
+        keepBtn.type = "button";
+        keepBtn.className = C.keep;
+        if (C.keepStyle) { keepBtn.style.cssText = C.keepStyle; }
+        keepBtn.textContent = o.keep;
+      }
+      var order = C.keepFirst ? [keepBtn, yesBtn] : [yesBtn, keepBtn];
+      for (var i = 0; i < order.length; i++) { if (order[i]) { row.appendChild(order[i]); } }
+      holder.appendChild(row);
+      ov.appendChild(box);
+
+      function finish(isYes) {
+        if (done) { return; }
+        done = true;
+        document.removeEventListener("keydown", onKey, true);
+        if (ov.parentNode) { ov.parentNode.removeChild(ov); }
+        pageDialogOpen = null;
+        if (prevFocus && prevFocus.focus) { try { prevFocus.focus(); } catch (e) {} }
+        if (isYes) {
+          if (o.onYes) { o.onYes(input ? input.value : ""); }
+        } else if (o.onKeep) {
+          o.onKeep();
+        }
+      }
+      function onKey(e) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+        } else if (e.key === "Enter" && input && yesBtn && e.target === input) {
+          e.preventDefault();
+          finish(true);
+        }
+      }
+      if (yesBtn) { yesBtn.addEventListener("click", function() { finish(true); }); }
+      if (keepBtn) { keepBtn.addEventListener("click", function() { finish(false); }); }
+      ov.addEventListener("click", function(e) { if (e.target === ov) { finish(false); } });
+      document.addEventListener("keydown", onKey, true);
+      pageDialogOpen = { finish: finish };
+      document.body.appendChild(ov);
+      // Focus lands inside: the input when there is one, otherwise the safe
+      // button (Keep), never the one that does the action.
+      var first = input || keepBtn || yesBtn;
+      if (first && first.focus) { first.focus(); }
+      return true;
+    }
+    // END PAGE DIALOG
+
+    // In-page message for what used to be an alert box. Same wording, shown as a
+    // pill at the bottom of the screen that goes away by itself.
+    function pageNotice(msg) {
+      var el = document.getElementById("pageNotice");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "pageNotice";
+        el.setAttribute("role", "alert");
+        el.style.cssText = "position:fixed;left:50%;bottom:26px;transform:translateX(-50%);max-width:92vw;background:#1a1a1d;color:#fff;font-family:'Inter',sans-serif;font-size:13px;line-height:1.4;padding:11px 18px;border-radius:24px;box-shadow:0 4px 20px rgba(0,0,0,0.24);z-index:10001;display:none;";
+        document.body.appendChild(el);
+      }
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(el._timer);
+      el._timer = setTimeout(function() { el.style.display = "none"; }, 8000);
+    }
+  </script>
+  <!-- Mobile nav containers: static HTML on purpose. A previous runtime-
+       injected fixed-position nav broke the desktop flex layout, so these
+       must exist in the markup from page load. nav.js only fills them in;
+       mobile.css alone controls their visibility and positioning. -->
+  <div id="mobile-tab-bar"></div>
+  <div id="mobile-more-menu"></div>
+</body>
+</html>

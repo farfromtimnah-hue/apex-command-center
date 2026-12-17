@@ -326,3 +326,7 @@ html.portal-ui .cf-switch input { width: 22px; height: 22px; flex: none; }
 html.portal-ui .cf-switch small { display: block; font-size: 13px; color: var(--label2); }
 html.portal-ui .cf-perms { margin: 4px 0 12px; }
 html.portal-ui .cf-over { z-index: 1150; }
+/* A list with no title over it keeps the rounded top. */
+html.portal-ui #cfRoot .gm-stage-section > .gm-row:first-child { border-radius: var(--rc) var(--rc) 0 0; }
+html.portal-ui #cfRoot .gm-stage-section > .gm-row:last-child { border-radius: 0 0 var(--rc) var(--rc); }
+html.portal-ui #cfRoot .gm-stage-section > .gm-row:only-child { border-radius: var(--rc); }

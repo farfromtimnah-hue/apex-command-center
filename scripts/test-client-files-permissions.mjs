@@ -145,14 +145,20 @@ const put = await w.as("PUT", FA + "/gm/leads/" + w.leadA, { material: 1 }, "sta
 ok(put.status === 403 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "staff without costs cannot type a cost over the stored one", put.status);
 const blank = await w.as("PUT", FA + "/gm/leads/" + w.leadA, { cliente: "Jordan Rivers", material: "" }, "staff1");
 ok(blank.status === 200 && d.one("SELECT material FROM gm_leads WHERE id = ?", w.leadA).material === 4321, "a blank cost field never wipes it", blank.text);
-w.perms("staff1", { costs: 1 });
+w.perms("staff1", { see_costs: 1 });
 ok(await cost("staff1"), "staff with costs switched on see them");
 d.x("UPDATE clients SET seller_sees_costs = 'yes' WHERE id = ?", A);
 d.x("DELETE FROM cf_person_perms");
 ok(await cost("seller-sam"), "the business's own 'salespeople see costs: yes' still counts");
-w.perms("seller-sam", { costs: 0 });
+w.perms("seller-sam", { see_costs: 0 });
 ok(!(await cost("seller-sam")), "a person's own switch wins over it");
 d.x("DELETE FROM cf_person_perms"); d.x("UPDATE clients SET seller_sees_costs = NULL WHERE id = ?", A);
+
+// The switch names survive the cost filter (a field called "costs" would be stripped from the answer).
+{
+  const me = await w.as("GET", "/api/portal/me", undefined, "staff1");
+  ok(me.json.perms && me.json.perms.see_costs === false && me.json.perms.money === false, "the portal is told each switch, the off ones too", JSON.stringify(me.json.perms));
+}
 
 // Prices
 d.x("INSERT INTO gm_pricing (id, client_id, item, price) VALUES ('price-1', ?, 'Pavers', 10)", A);
@@ -199,8 +205,8 @@ ok((await w.as("GET", "/api/gm/people/old-logins/seller-b/perms", undefined, "ow
 ok((await w.as("PUT", "/api/gm/people/old-logins/seller-sam/perms", { files_all: true }, "owner1")).status === 200 && (await w.index("seller-sam")).ids.indexOf("jf-nina") !== -1, "an old style salesperson login has switches too");
 d.x("DELETE FROM cf_person_perms");
 
-const added = await w.as("POST", "/api/gm/people", { name: "New Helper", role: "staff", phone: "4075550999", perms: { costs: true, money: false } }, "owner1");
-ok(added.status === 200 && d.one("SELECT costs FROM cf_person_perms WHERE person_key = ?", added.json.person.id).costs === 1, "switches chosen on the add person page are stored with the person", added.text);
+const added = await w.as("POST", "/api/gm/people", { name: "New Helper", role: "staff", phone: "4075550999", perms: { see_costs: true, money: false } }, "owner1");
+ok(added.status === 200 && d.one("SELECT see_costs FROM cf_person_perms WHERE person_key = ?", added.json.person.id).see_costs === 1, "switches chosen on the add person page are stored with the person", added.text);
 w.perms("partner1", { money: 0 });
 ok((await w.as("POST", "/api/gm/people", { name: "Other Helper", role: "staff", phone: "4075550998", perms: { money: true } }, "partner1")).status === 403 && !d.one("SELECT 1 AS x FROM login_people WHERE display_name = 'Other Helper'"), "a partner without money cannot add a person with money");
 

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS cf_person_perms (
   files_all     INTEGER,
   files_private INTEGER,
   money         INTEGER,
-  costs         INTEGER,
+  see_costs     INTEGER,
   prices        INTEGER,
   as_before     INTEGER,
   updated_by    TEXT,

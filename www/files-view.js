@@ -502,7 +502,7 @@ function cfOpenItem(source, id) {
   if (i.auto) { gmOpenDocLink(i.open_url); return; }
   var sub = source === "sub_coi" || source === "sub_wc";
   var removable = i.can_delete || (!window.PORTAL_IS_SELLER && (source === "lead" || source === "job"));
-  var body = '<p class="u-ws-normal muted">' + escHtml([i.file_name, i.uploaded_by, i.created_at ? formatDate(String(i.created_at).slice(0, 10)) : ""].filter(Boolean).join(" · ")) + '</p>' +
+  var body = '<p class="u-ws-normal muted">' + escHtml([i.file_name, i.uploaded_by, i.created_at ? formatDateUTC(i.created_at) : ""].filter(Boolean).join(" · ")) + '</p>' +
     '<button type="button" class="gm-btn-primary cf-wide" onclick="' + cfCall("gmOpenAuthedFile", i.url) + '">' + gmT("Abrir", "Open") + '</button>' +
     cfField(gmT("Que tipo é?", "What type is it?"), '<select id="cfEType">' + cfTypeOptions(i.type_key) + '</select>', "cfEType") +
     cfField(gmT("Pasta", "Folder"), '<select id="cfEFolder">' + cfFolderOptions(i.job_id, i.folder_id, false) + '</select>', "cfEFolder") +
@@ -626,20 +626,20 @@ var CF_SWITCHES = [
   ["files_all", "Arquivos das obras de todos", "Files on everyone's jobs"],
   ["files_private", "Arquivos privados", "Private files"],
   ["money", "Dinheiro: faturas e finanças", "Money: invoices and finances"],
-  ["costs", "Custos e margens", "Costs and margins"],
+  ["see_costs", "Custos e margens", "Costs and margins"],
   ["prices", "Alterar preços nos orçamentos", "Change prices on estimates"]
 ];
 // The approved default table (the server holds the real one).
 var CF_DEFAULT_SWITCHES = {
-  seller: { files_own: true, files_all: false, files_private: false, money: false, costs: false, prices: true },
-  staff: { files_own: true, files_all: true, files_private: false, money: false, costs: false, prices: true },
-  staff_finance: { files_own: true, files_all: true, files_private: false, money: true, costs: true, prices: true },
-  partner: { files_own: true, files_all: true, files_private: true, money: true, costs: true, prices: true }
+  seller: { files_own: true, files_all: false, files_private: false, money: false, see_costs: false, prices: true },
+  staff: { files_own: true, files_all: true, files_private: false, money: false, see_costs: false, prices: true },
+  staff_finance: { files_own: true, files_all: true, files_private: false, money: true, see_costs: true, prices: true },
+  partner: { files_own: true, files_all: true, files_private: true, money: true, see_costs: true, prices: true }
 };
 var cfAdd = { open: false, role: "", set: {} };
 function cfDefaultsFor(role) {
   var d = Object.assign({}, CF_DEFAULT_SWITCHES[role] || {});
-  if (role === "seller" && window.PORTAL_SELLER_COSTS === "yes") { d.costs = true; }
+  if (role === "seller" && window.PORTAL_SELLER_COSTS === "yes") { d.see_costs = true; }
   return d;
 }
 function cfSwitchesHtml(role, values, onchange) {

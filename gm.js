@@ -35,7 +35,7 @@ function gmIsSeller() { return window.PORTAL_IS_SELLER === true; }
 // margins". "no": the server sends no cost figure, so no place for one is drawn
 // (never a false $0 or 100%). "yes": they see them on their own work and on the
 // price list. Not chosen: each screen behaves as it did before.
-function gmCostsHidden() { return (gmIsSeller() && window.PORTAL_SELLER_COSTS === "no") || !!(window.PORTAL_PERMS && !window.PORTAL_PERMS.costs); }
+function gmCostsHidden() { return (gmIsSeller() && window.PORTAL_SELLER_COSTS === "no") || !!(window.PORTAL_PERMS && !window.PORTAL_PERMS.see_costs); }
 function gmSellerSeesCosts() { return gmIsSeller() && window.PORTAL_SELLER_COSTS === "yes"; }
 // A salesperson on a screen that never showed them the money rows.
 function gmNoMoneyRows() { return gmIsSeller() && !gmSellerSeesCosts(); }

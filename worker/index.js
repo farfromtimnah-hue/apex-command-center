@@ -941,7 +941,7 @@ async function handleFetch(request, env, ctx) {
     var routed = request;
     if (user && user.role === "client" && !sessionSellerName(user)) {
         var hide = (cfp ? !cfp.money : user.login_role === "staff") ? STAFF_NO_MONEY_HIDDEN_KEYS : [];
-        if (cfp && !cfp.costs) {
+        if (cfp && !cfp.see_costs) {
             var cleanedStaff = await cleanCostRequest(request, user, method);
             if (cleanedStaff.refused) { return jsonErr("Forbidden", 403); }
             routed = cleanedStaff.request;
@@ -949,11 +949,11 @@ async function handleFetch(request, env, ctx) {
         }
         if (!hide.length) { return handleFetchRoutes(routed, env, ctx); }
         var staffRes = await handleFetchRoutes(routed, env, ctx);
-        return sellerFilterAnswer(staffRes, hide, !!(cfp && !cfp.costs) && /\/gm\/leads\/[^\/]+\/events$/.test(path));
+        return sellerFilterAnswer(staffRes, hide, !!(cfp && !cfp.see_costs) && /\/gm\/leads\/[^\/]+\/events$/.test(path));
     }
     // A real salesperson session. Staff previewing as one are not.
     if (!sessionSellerName(user)) { return handleFetchRoutes(request, env, ctx); }
-    var setting = cfp ? (cfp.costs ? "yes" : "no") : await sellerCostsSetting(env, user.client_id, "no");
+    var setting = cfp ? (cfp.see_costs ? "yes" : "no") : await sellerCostsSetting(env, user.client_id, "no");
     if (setting === "no") {
         var cleaned = await cleanCostRequest(request, user, method);
         if (cleaned.refused) { return jsonErr("Forbidden", 403); }
@@ -22991,7 +22991,7 @@ async function handleGetPortalMe(request, env) {
             // Which side the business is on: "consulting" or "business_system".
             plan: client.plan || null,
             // Whether salespeople see costs: "yes", "no" or null (not chosen).
-            seller_costs: mePerms && sessionSellerName(user) ? (mePerms.costs ? "yes" : "no") : await sellerCostsSetting(env, client.id),
+            seller_costs: mePerms && sessionSellerName(user) ? (mePerms.see_costs ? "yes" : "no") : await sellerCostsSetting(env, client.id),
             // This person's own switches (null: the owner, or before the migration).
             perms: mePerms,
             // Whether the Files screen exists yet.
@@ -32588,15 +32588,15 @@ async function handleDeleteGmLeadFile(id, leadId, fileId, request, env) {
 // route and every permission behaves exactly as before this build.
 // ===========================================================================
 
-var CF_PERM_KEYS = ["files_own", "files_all", "files_private", "money", "costs", "prices"];
+var CF_PERM_KEYS = ["files_own", "files_all", "files_private", "money", "see_costs", "prices"];
 // The default table Nicole approved 2026-12-16. The owner has everything.
 var CF_ROLE_DEFAULTS = {
-    seller:        { files_own: true, files_all: false, files_private: false, money: false, costs: false, prices: true },
-    staff:         { files_own: true, files_all: true,  files_private: false, money: false, costs: false, prices: true },
-    staff_finance: { files_own: true, files_all: true,  files_private: false, money: true,  costs: true,  prices: true },
-    partner:       { files_own: true, files_all: true,  files_private: true,  money: true,  costs: true,  prices: true }
+    seller:        { files_own: true, files_all: false, files_private: false, money: false, see_costs: false, prices: true },
+    staff:         { files_own: true, files_all: true,  files_private: false, money: false, see_costs: false, prices: true },
+    staff_finance: { files_own: true, files_all: true,  files_private: false, money: true,  see_costs: true,  prices: true },
+    partner:       { files_own: true, files_all: true,  files_private: true,  money: true,  see_costs: true,  prices: true }
 };
-var CF_ALL_PERMS = { files_own: true, files_all: true, files_private: true, money: true, costs: true, prices: true };
+var CF_ALL_PERMS = { files_own: true, files_all: true, files_private: true, money: true, see_costs: true, prices: true };
 
 // Types of file. expires: true asks for the date (with Skip), "ask" asks "does this expire?".
 var CF_TYPES = [
@@ -32658,7 +32658,7 @@ async function cfReady(env) {
 function cfRoleDefaults(role, sellerCosts) {
     var d = Object.assign({}, CF_ROLE_DEFAULTS[role] || {});
     // The business's own "salespeople see costs" answer stays their default.
-    if (role === "seller" && sellerCosts === "yes") { d.costs = true; }
+    if (role === "seller" && sellerCosts === "yes") { d.see_costs = true; }
     return d;
 }
 // The defaults, then what was stored. as_before (migrations/optional_cf_keep_todays_access.sql)
@@ -32667,8 +32667,8 @@ function cfRoleDefaults(role, sellerCosts) {
 function cfApplyOverrides(base, row, role, sellerCosts) {
     var out = Object.assign({}, base);
     if (row && row.as_before === 1) {
-        if (role === "staff") { out.costs = true; }
-        if (role === "seller") { out.costs = sellerCosts !== "no"; out.money = true; }
+        if (role === "staff") { out.see_costs = true; }
+        if (role === "seller") { out.see_costs = sellerCosts !== "no"; out.money = true; }
     }
     CF_PERM_KEYS.forEach(function(k) { if (row && (row[k] === 0 || row[k] === 1)) { out[k] = row[k] === 1; } });
     return out;
@@ -32835,7 +32835,8 @@ async function cfFilterRows(env, user, request, clientId, source, rows, parentOf
 
 // ── Search text ──────────────────────────────────────────────────────────
 function cfNorm(s) {
-    return String(s === null || s === undefined ? "" : s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+    // NFKD also opens ligatures (a PDF's "fi"), then the accents go.
+    return String(s === null || s === undefined ? "" : s).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 function cfTypeInfo(key, slots) {
     var t = CF_TYPES.filter(function(x) { return x.key === key; })[0];
@@ -35253,7 +35254,7 @@ async function handleGetGmPricing(id, request, env) {
         // Run B phase 12: a business that answered yes sends its salespeople
         // the whole list. It stays read only for them either way.
         var sellerSwitches = sellerView ? await cfGatePerms(env, user) : null;
-        var sellerTrim = sellerView && (sellerSwitches ? !sellerSwitches.costs : (await sellerCostsSetting(env, id)) !== "yes");
+        var sellerTrim = sellerView && (sellerSwitches ? !sellerSwitches.see_costs : (await sellerCostsSetting(env, id)) !== "yes");
 
         var existing = await env.DB.prepare(
             "SELECT COUNT(*) AS c FROM gm_pricing WHERE client_id = ?"
@@ -37868,7 +37869,7 @@ async function handlePostGmEstimate(id, request, env) {
             return jsonErr("Complete the document settings (license number) before creating an estimate", 400);
         }
         var cfPost = await cfGatePerms(env, user);
-        settings._trust_body_costs = !sessionSellerName(user) && !(cfPost && !cfPost.costs);
+        settings._trust_body_costs = !sessionSellerName(user) && !(cfPost && !cfPost.see_costs);
         settings._lock_prices = !!(cfPost && !cfPost.prices);
         var rule = await gmExtraReady(env);
         if (settings._lock_prices) {
@@ -37922,7 +37923,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
         try { body = await request.json(); } catch (e2) { body = {}; }
         var settings = await gmDocSettingsRow(env, id);
         var cfPut = await cfGatePerms(env, user);
-        settings._trust_body_costs = !sessionSellerName(user) && !(cfPut && !cfPut.costs);
+        settings._trust_body_costs = !sessionSellerName(user) && !(cfPut && !cfPut.see_costs);
         settings._lock_prices = !!(cfPut && !cfPut.prices);
         if (settings._lock_prices) {
             var lockedChange = cfPriceChange(body, est);

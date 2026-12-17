@@ -95,7 +95,7 @@
   <script src="doc-hero.js?v=1790547506"></script>
   <script src="gm-labels.js?v=1796509382"></script>
   <script src="gm-measure.js?v=1796704226"></script>
-  <script src="gm.js?v=1797472816"></script>
+  <script src="gm.js?v=1797473236"></script>
   <script src="data/us-br-states.js?v=1791950001"></script>
   <script src="client-places.js?v=1791950001"></script>
   <script src="apex-contract.js?v=1794253764"></script>
@@ -2669,6 +2669,10 @@
             <button class="btn-sm" id="btnUploadDoc" onclick="document.getElementById('docFileInput').click()" style="display:none;">
               <span class="show-pt">Enviar Arquivo</span>
               <span class="show-en">Upload File</span>
+            </button>
+            <button class="btn-sm" type="button" onclick="window.location.href='client-files.html?client=' + encodeURIComponent(CLIENT_ID)">
+              <span class="show-pt">Por tipo</span>
+              <span class="show-en">By type</span>
             </button>
             <button data-help="admin-client-record#open#3" class="collapse-btn" onclick="toggleSection('docs')" id="collapseDocs" data-title-attr-pt="Recolher" data-title-attr-en="Collapse" title="Recolher">&#9660;</button>
           </div>

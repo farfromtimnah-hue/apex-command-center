@@ -1785,3 +1785,7 @@ textarea.gm-input { min-height: 90px; resize: vertical; }
 /* The owner's preview in Portuguese (owner-doc-lang.js). */
 .gm-app-viewer-note { flex: 0 0 auto; margin: 0; padding: 10px 14px; background: #fff4d6; color: #6b4d00; font-size: 14px; line-height: 1.4; text-align: center; }
 .gm-app-viewer-note a { display: inline-block; color: inherit; font-weight: 700; text-decoration: underline; }
+
+/* The Send bar of the estimate send screen is pinned to the bottom of the sheet. The sheet has bottom padding, so
+   without this the form scrolled into view under the bar. The bar reaches into the padding instead. */
+#gmEstFlowBar { bottom: calc(-20px - env(safe-area-inset-bottom, 0px)); padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }

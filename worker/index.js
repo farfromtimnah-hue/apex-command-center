@@ -30883,6 +30883,8 @@ async function handlePostReferralLead(slug, request, env) {
         var pRow = await env.DB.prepare("SELECT lead_id, seller_name FROM gm_partners WHERE id = ?").bind(partner.id).first();
         var isCustomerRef = !!(pRow && pRow.lead_id);
         var notReferrer = isCustomerRef && body.not_referrer === true;
+        var noteClient = await env.DB.prepare("SELECT language FROM clients WHERE id = ?").bind(partner.client_id).first();
+        var notePt = !noteClient || noteClient.language !== "en";
         var newLeadId = await gmInsertLead(env, partner.client_id, {
             cliente: nome,
             telefone: telefone,
@@ -30893,8 +30895,11 @@ async function handlePostReferralLead(slug, request, env) {
             data_lead: now.year + "-" + now.month + "-" + now.day + "T" + now.hour + ":" + now.minute,
             mes_lead: mesLead,
             vendedor: isCustomerRef ? (pRow.seller_name || null) : undefined,
-            observacao: notReferrer ? "Recebido pelo link de indicação de um cliente. Indicação de uma indicação: o cliente que indicou precisa ser confirmado."
-                : (isCustomerRef ? "Recebido pelo link de indicação de um cliente." : "Recebido pelo link de indicação do parceiro.")
+            observacao: notePt
+                ? (notReferrer ? "Recebido pelo link de indicação de um cliente. Indicação de uma indicação: o cliente que indicou precisa ser confirmado."
+                    : (isCustomerRef ? "Recebido pelo link de indicação de um cliente." : "Recebido pelo link de indicação do parceiro."))
+                : (notReferrer ? "Received through a customer's referral link. A referral of a referral: the customer who referred them needs to be confirmed."
+                    : (isCustomerRef ? "Received through a customer's referral link." : "Received through the partner's referral link."))
         });   // no actor: the public referral form has no authenticated user
         if (notReferrer && newLeadId) {
             await env.DB.prepare("UPDATE gm_leads SET referrer_to_confirm = 1 WHERE id = ? AND client_id = ?").bind(newLeadId, partner.client_id).run();
@@ -31049,7 +31054,7 @@ async function handlePostLinkPageLead(slug, request, env) {
             estagio: "novo_lead",
             data_lead: now.year + "-" + now.month + "-" + now.day + "T" + now.hour + ":" + now.minute,
             mes_lead: mesLead,
-            observacao: "Recebido pela página pública (link na bio)."
+            observacao: (client.language === "en") ? "Received through the public page (link in bio)." : "Recebido pela página pública (link na bio)."
         });   // no actor: public form, no authenticated user
         // Deliberately no lead id / no data in the public response.
         return jsonOk({ created: true });
@@ -31117,9 +31122,10 @@ async function handlePostWebsiteLead(slug, request, env) {
         var config = await gmGetConfig(env, client.id);
         if (config.cycle_months.indexOf(mesLead) === -1) { mesLead = null; }
 
-        var obs = ["Recebido pelo formulário do site."];
-        if (service) { obs.push("Serviço: " + service); }
-        if (message) { obs.push("Mensagem: " + message); }
+        var siteEn = client.language === "en";
+        var obs = [siteEn ? "Received through the website form." : "Recebido pelo formulário do site."];
+        if (service) { obs.push((siteEn ? "Service: " : "Serviço: ") + service); }
+        if (message) { obs.push((siteEn ? "Message: " : "Mensagem: ") + message); }
         await gmInsertLead(env, client.id, {
             cliente: nome, telefone: telefone, email: email,
             address: address,
@@ -31185,16 +31191,17 @@ async function handlePostLeadIn(source, slug, request, env) {
         var zip = pick(["postalCode", "zip", "zipcode", "zip_code", "postal_code"], 20);
         var fullAddr = [street, city, [stateP, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || null;
         var leadId = pick(["leadOid", "lead_id", "leadId", "id"], 80);
-        var obs = [angi ? "Recebido do Angi." : "Recebido do Roofle."];
+        var leadEn = client.language === "en";
+        var obs = [leadEn ? (angi ? "Received from Angi." : "Received from Roofle.") : (angi ? "Recebido do Angi." : "Recebido do Roofle.")];
         // Security pass 2026-12-08: the id is matched with LIKE below; "%" or "_" in it matched
         // ANY earlier lead and returned that lead's id. Anything but letters, digits, - and _ is dropped.
         if (leadId && !/^[A-Za-z0-9_-]{1,80}$/.test(leadId)) { leadId = null; }
         if (leadId) { obs.push((angi ? "Angi" : "Roofle") + " lead ID: " + leadId); }
         if (angi) {
             var task = pick(["taskName"], 300), desc = pick(["leadDescription"], 600), notes = pick(["comments"], 2000);
-            if (task) { obs.push("Serviço: " + task); }
+            if (task) { obs.push((leadEn ? "Service: " : "Serviço: ") + task); }
             if (desc && desc !== task) { obs.push(desc); }
-            if (notes) { obs.push("Notas do cliente: " + notes); }
+            if (notes) { obs.push((leadEn ? "Customer notes: " : "Notas do cliente: ") + notes); }
             if (Array.isArray(body.interview)) {
                 body.interview.slice(0, 20).forEach(function(q) {
                     if (q && q.question) { obs.push(String(q.question).slice(0, 200) + ": " + String(q.answer || "").slice(0, 300)); }

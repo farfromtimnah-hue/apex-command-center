@@ -3885,7 +3885,7 @@ function gmRenderLeadEstimates(leadId, failedMsg) {
   var h = "";
   list.forEach(function(e) {
     var st = gmEstResponseState(e);
-    var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<br><span class="gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(e.change_request_text) + '</span>' : "";
+    var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<br><span class="gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(gmChangeAsk(e.change_request_text)) + '</span>' : "";
     h += gmSheetRowHtml("tag", escHtml(e.display_number) + ' · ' + escHtml(e.job_name), gmEstPillHtml(e) + ' ' + gmMoney(e.total_cents),
       "gmOpenEstimate('" + escHtml(e.id) + "')", null,
       (st.reminders.length ? '<span class="gm-warn">' + st.reminders.map(escHtml).join(" · ") + '</span>' : (e.valid_until ? gmT("válido até ", "valid until ") + escHtml(formatDate(e.valid_until)) : "")) + ask);
@@ -15868,7 +15868,7 @@ function gmDocFieldSave(key, payload) {
     .then(function(r) {
       var prev = gmDocSettings || {};
       gmDocSettings = r.settings || gmDocSettings;
-      ["has_logo", "has_hero", "prefill"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
+      ["has_logo", "has_hero", "prefill", "link_slug"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
       if (typeof referralSettings !== "undefined" && referralSettings) {
         referralSettings.referral_bg_color = gmDocSettings.brand_primary || null;
         referralSettings.referral_text_color = gmDocSettings.brand_accent || null;
@@ -16263,10 +16263,18 @@ function gmDocLicenseNotRequiredHtml(d, st) {
 // the saved tick: it hides on untick and comes back if the tick is restored
 // before saving. Job 2: mutually exclusive with license numbers -- ticking
 // it clears the numbers (inputs disable via gmDocLicensesHtml's "off" flag).
+var gmDocLicHeld = null;
 function gmDocLicenseNotRequiredSet(on) {
   if (!gmDocDraft) { return; }
   gmDocDraft.license_not_required = !!on;
-  if (on) { gmDocDraft.licenses = [""]; }
+  if (on) {
+    // Keep what was typed, so a tick by mistake never costs a number (the setup wizard does the same).
+    var heldNums = gmDocDraft.licenses.map(function(x) { return String(x || "").trim(); }).filter(Boolean);
+    if (heldNums.length) { gmDocLicHeld = heldNums; }
+    gmDocDraft.licenses = [""];
+  } else if (gmDocLicHeld && gmDocLicHeld.length) {
+    gmDocDraft.licenses = gmDocLicHeld.slice();
+  }
   var star = document.getElementById("gmDocLicenseStar");
   if (star) { star.hidden = !!on; }
   var stated = document.getElementById("gmDocLicenseNotRequiredStated");
@@ -16274,6 +16282,13 @@ function gmDocLicenseNotRequiredSet(on) {
   var addBtn = document.getElementById("gmDocAddLicenseBtn");
   if (addBtn) { addBtn.disabled = !!on; }
   gmDocRepaintLicenses();
+  if (!on && !(gmDocLicHeld && gmDocLicHeld.length)) {
+    // Nothing to put back: unticking alone would be refused (no license answer left) and leave the boxes locked.
+    // Unlock the boxes now; the first number typed saves and replaces the tick.
+    var firstBox = document.querySelector("#gmDocLicenses input");
+    if (firstBox) { firstBox.focus(); }
+    return;
+  }
   gmDocLicenseNotRequiredSave();
 }
 // A choice, not typing: saves the moment it is ticked or unticked. If the
@@ -16288,6 +16303,11 @@ function gmDocLicenseNotRequiredSave() {
   if (on) {
     payload.license_numbers = [];
     gmDocLastSavedScalar.license_numbers = JSON.stringify([]);
+  } else if (gmDocLicHeld && gmDocLicHeld.length) {
+    // Untick: the held numbers go back in the same save.
+    payload.license_numbers = gmDocLicHeld.slice();
+    gmDocLastSavedScalar.license_numbers = JSON.stringify(gmDocLicHeld);
+    gmDocLicHeld = null;
   }
   gmDocFieldSave("license_not_required", payload)
     .then(function(r) {
@@ -16316,15 +16336,15 @@ function gmDocPresetsHtml() {
     h += '<div class="gm-doc-preset">' +
       '<div class="gm-cost-line">' +
       '<input type="text" class="gm-input gm-cost-label" value="' + escHtml(p.name) + '" placeholder="' + gmT("Nome do modelo", "Preset name") + '" ' +
-        'aria-label="' + gmT("Nome do modelo", "Preset name") + '" oninput="gmDocPresetSet(' + pi + ', this.value)">' +
+        'aria-label="' + gmT("Nome do modelo", "Preset name") + '" oninput="gmDocPresetSet(' + pi + ', this.value)" onblur="gmDocPresetInputBlur(event)">' +
       '<button type="button" class="gm-cost-del" aria-label="' + gmT("Remover modelo", "Remove preset") + '" onclick="gmDocRemovePreset(' + pi + ')">&times;</button>' +
       '</div>';
     p.steps.forEach(function(st, si) {
       h += '<div class="gm-cost-line gm-doc-step">' +
         '<input type="text" class="gm-input gm-cost-label" value="' + escHtml(st.label) + '" placeholder="' + gmT("Etapa (ex.: Deposit)", "Step (e.g. Deposit)") + '" ' +
-          'aria-label="' + gmT("Etapa", "Step") + '" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'label\', this.value)">' +
+          'aria-label="' + gmT("Etapa", "Step") + '" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'label\', this.value)" onblur="gmDocPresetInputBlur(event)">' +
         '<input type="text" inputmode="decimal" class="gm-input gm-cost-amount" value="' + escHtml(st.pct) + '" placeholder="%" ' +
-          'aria-label="%" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'pct\', this.value)">' +
+          'aria-label="%" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'pct\', this.value)" onblur="gmDocPresetInputBlur(event)">' +
         '<button type="button" class="gm-cost-del" aria-label="' + gmT("Remover etapa", "Remove step") + '" onclick="gmDocRemoveStep(' + pi + ', ' + si + ')">&times;</button>' +
         '</div>';
     });
@@ -16461,6 +16481,7 @@ function gmDocLicensesBlur() {
   var cur = JSON.stringify(licenses);
   var payload = { license_numbers: licenses };
   if (uncheckLnr) { payload.license_not_required = false; }
+  if (licenses.length) { gmDocLicHeld = null; }
   if (!uncheckLnr && gmDocLastSavedScalar.license_numbers === cur) { return; }
   gmDocLastSavedScalar.license_numbers = cur;
   gmDocFieldSave("license_numbers", payload)
@@ -16727,6 +16748,17 @@ function gmDocPresetsBlur() {
     .then(function() { if (!bad.length) { gmDocFieldStatus[statusKey] = { ok: true }; gmDocFieldMarkDraw(statusKey); } })
     .catch(function(e) { console.error("doc-settings presets save: " + e.message); });
 }
+// Leaving a preset box saves, but only when every preset is complete: a half-typed one is never sent, so it
+// can never wipe its saved version. Moving to another box inside the presets says nothing yet.
+function gmDocPresetInputBlur(ev) {
+  if (!gmDocDraft) { return; }
+  var allOk = gmDocDraft.presets.every(function(p) { return String(p.name || "").trim() && gmDocStepsOk(p.steps); });
+  if (allOk) { gmDocPresetsBlur(); return; }
+  var box = document.getElementById("gmDocPresets");
+  if (ev && ev.relatedTarget && box && box.contains(ev.relatedTarget)) { return; }
+  gmDocFieldStatus.schedule_presets = { ok: false, text: gmT("Todo modelo precisa de um nome, e as etapas somarem 100%.", "Every preset needs a name, with its steps totalling 100%.") };
+  gmDocFieldMarkDraw("schedule_presets");
+}
 function gmDocPmDetailBlur(i) {
   gmDocPaymentMethodsSave();
 }
@@ -16851,7 +16883,7 @@ function gmDocSettingsSave() {
       // them, or the saved logo and hero redraw as "Upload" (D1).
       var prev = gmDocSettings || {};
       gmDocSettings = r.settings || gmDocSettings;
-      ["has_logo", "has_hero", "prefill"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
+      ["has_logo", "has_hero", "prefill", "link_slug"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
       // D3: the referral page shares these two colors; keep its loaded copy in step.
       if (typeof referralSettings !== "undefined" && referralSettings) {
         referralSettings.referral_bg_color = gmDocSettings.brand_primary || null;
@@ -17210,7 +17242,7 @@ function gmHeroSave(body, okPt, okEn) {
   gmApi("doc-hero-choice", { method: "PUT", body: body })
     .then(function(r) {
       var keep = gmDocSettings || {};
-      gmDocSettings = Object.assign({}, keep, r.settings || {}, { prefill: keep.prefill, has_logo: keep.has_logo, has_hero: keep.has_hero, hero_url: r.hero_url, hero: r.hero });
+      gmDocSettings = Object.assign({}, keep, r.settings || {}, { prefill: keep.prefill, has_logo: keep.has_logo, has_hero: keep.has_hero, link_slug: keep.link_slug, hero_url: r.hero_url, hero: r.hero });
       gmHeroUi.saving = false;
       gmHeroRepaint();
       gmToast(gmT(okPt, okEn));
@@ -17404,7 +17436,7 @@ function gmEstRowHtml(e) {
   var line2 = [e.customer_name || e.lead_cliente, e.vendedor, gmMoney(e.total_cents)].filter(function(x) { return !!x; }).map(escHtml).join(" · ");
   var line3 = [e.valid_until ? gmT("válido até ", "valid until ") + formatDate(e.valid_until) : null].concat(s.reminders).filter(function(x) { return !!x; }).map(escHtml).join(" · ");
   // The customer's own words stay on the row while changes are requested (C15).
-  var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<div class="gm-lead-sub gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(e.change_request_text) + '</div>' : "";
+  var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<div class="gm-lead-sub gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(gmChangeAsk(e.change_request_text)) + '</div>' : "";
   return '<button type="button" class="gm-row" onclick="gmOpenEstimate(\'' + escHtml(e.id) + '\')">' +
     '<span class="gm-lead-main">' +
     '<span class="u-ws-normal gm-lead-name">' + escHtml(e.display_number) + ' · ' + escHtml(e.job_name) + '</span>' +
@@ -17548,7 +17580,7 @@ function gmRenderEstimateSheet() {
     (est.vendedor ? gmSheetRowHtml("person", gmT("Vendedor", "Salesperson"), escHtml(est.vendedor)) : "") +
     (est.sent_at ? gmSheetRowHtml("clock", gmT("Enviado", "Sent"), escHtml(formatDateTimeUTC(est.sent_at))) : "") +
     (est.first_viewed_at ? gmSheetRowHtml("eye", gmT("Aberto pelo cliente", "Opened by customer"), escHtml(formatDateTimeUTC(est.first_viewed_at))) : "") +
-    (est.change_request_text ? gmSheetRowHtml("sms", gmT("Pedido de mudança", "Change request"), escHtml(est.change_request_text)) : "") +
+    (est.change_request_text ? gmSheetRowHtml("sms", gmT("Pedido de mudança", "Change request"), escHtml(gmChangeAsk(est.change_request_text))) : "") +
     (est.decline_reason ? gmSheetRowHtml("sms", gmT("Motivo da recusa", "Decline reason"), escHtml(est.decline_reason)) : "") +
     (est.void_reason ? gmSheetRowHtml("sms", gmT("Motivo da anulação", "Void reason"), escHtml(est.void_reason) + ' <span class="muted">' + escHtml(est.voided_by || "") + '</span>') : ""));
 
@@ -18055,6 +18087,10 @@ function gmEstSendOpen() {
   });
 }
 
+// The one sentence the Worker itself writes into change_request_text (a customer asked for a new estimate after expiry).
+function gmChangeAsk(t) {
+  return t === "Customer requested an updated estimate after expiry" ? gmT("Cliente pediu um orçamento atualizado depois de vencer", t) : t;
+}
 function gmEstSendText(est) {
   var tpl = (gmDocMessages && gmDocMessages.messages && gmDocMessages.messages.estimate_message) || "";
   return gmDocFillMessage(tpl, gmEstMessageVars(est));

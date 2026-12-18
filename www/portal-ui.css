@@ -330,3 +330,6 @@ html.portal-ui .cf-over { z-index: 1150; }
 html.portal-ui #cfRoot .gm-stage-section > .gm-row:first-child { border-radius: var(--rc) var(--rc) 0 0; }
 html.portal-ui #cfRoot .gm-stage-section > .gm-row:last-child { border-radius: 0 0 var(--rc) var(--rc); }
 html.portal-ui #cfRoot .gm-stage-section > .gm-row:only-child { border-radius: var(--rc); }
+
+/* Same as gm.css: the sheet's bottom padding is 30px in the approved look. */
+html.portal-ui #gmEstFlowBar { bottom: calc(-30px - env(safe-area-inset-bottom, 0px)); padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px)); }

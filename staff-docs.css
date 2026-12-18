@@ -13,6 +13,11 @@ html.staff-docs .gm-app-viewer-bar, html.staff-docs :is(.task-sheet-attachrow, .
 /* ── Cards and titles ─────────────────────────────────────────────────── */
 html.staff-docs .content-card.doc-look, html.staff-docs .doc-look .content-card { background: #fff; border: 0; border-radius: var(--rc); box-shadow: none; }
 html.staff-docs .doc-look .content-card-title { font-size: 16px; font-weight: 700; }
+/* Title, filing choice and buttons wrap on a phone instead of running off the card. */
+html.staff-docs .content-card.doc-look > .content-card-header { flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+html.staff-docs .content-card.doc-look > .content-card-header .content-card-title { margin-right: 4px; }
+html.staff-docs .content-card.doc-look > .content-card-header .collapse-btn { margin-left: auto; }
+html.staff-docs .content-card.doc-look > .content-card-header select.btn-sm { max-width: 150px; min-width: 0; text-overflow: ellipsis; }
 html.staff-docs .doc-look .doc-section-title, html.staff-docs .doc-look .res-section-title {
   text-transform: none; letter-spacing: 0; font-size: 16px; font-weight: 700; color: var(--label); border: 0; padding: 14px 16px 7px;
 }
@@ -59,17 +64,17 @@ html.staff-docs .gm-sheet-overlay:has(#gmLeadFilesSection, #gmJobPhotosSection, 
   background-color: var(--fill); color: var(--label); border: 1px solid transparent; border-radius: 14px; font-size: 16px;
 }
 html.staff-docs .doc-look :is(.field-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .field-group select) { min-height: 46px; }
-html.staff-docs .doc-look .field-group select { -webkit-appearance: menulist; appearance: auto; }
+html.staff-docs .doc-look .field-group select { -webkit-appearance: menulist; appearance: auto; width: 100%; }
 html.staff-docs .doc-look :is(input, select, textarea):focus { border-color: var(--gold); }
 html.staff-docs .doc-look :is(.field-group label, .cr-field label) { font-weight: 400; color: var(--label2); text-transform: none; letter-spacing: 0; font-size: 13px; }
 
 /* Two or three choices as one control (the resource pop up). */
 .doc-seg { display: flex; gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
-html.staff-docs .doc-look .doc-seg > button {
+html.staff-docs .doc-look .doc-seg > button.btn-primary {
   flex: 1; background: transparent; color: var(--label); border: 0; border-radius: 20px; min-height: 40px; font-size: 14px; font-weight: 600; opacity: 1 !important;
 }
 /* setAttachMode fades the choice not picked (inline opacity .55). */
-html.staff-docs .doc-look .doc-seg > button:not([style*="0.55"]) { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+html.staff-docs .doc-look .doc-seg > button.btn-primary:not([style*="0.55"]) { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
 .doc-pair { display: flex; gap: 12px; }
 .doc-pair > .field-group { flex: 1; min-width: 0; }
 
@@ -84,6 +89,8 @@ html.staff-docs .modal-overlay.doc-look .modal-header { background: var(--surfac
 html.staff-docs .modal-overlay.doc-look .modal-header h3 { font-size: 22px; font-weight: 700; }
 html.staff-docs .modal-overlay.doc-look .modal-close { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: #fff; color: var(--label); }
 html.staff-docs .modal-overlay.doc-look .modal-body { padding: 4px 16px 30px; }
+
+html.staff-docs .modal-overlay.doc-look .modal-box > .modal-body:first-child { padding-top: 18px; }
 
 /* Confirm: the approved centred card. */
 html.staff-docs .modal-overlay.doc-look.doc-ask { align-items: center; padding: 24px; }
@@ -103,6 +110,13 @@ html.staff-docs .doc-look .list-table th { background: transparent; font-size: 1
 html.staff-docs .doc-look .list-table td { border-bottom-width: .5px; }
 html.staff-docs .doc-look .resource-title { font-size: 15px; }
 @media (min-width: 769px) {
+  /* Same column positions in the client table and the internal table (the five column resource tables only). */
+  html.staff-docs .doc-look .list-table:has(th:nth-child(5)) { table-layout: fixed; }
+  html.staff-docs .doc-look .list-table:has(th:nth-child(5)) :is(th, td):nth-child(1) { width: 26%; }
+  html.staff-docs .doc-look .list-table:has(th:nth-child(5)) :is(th, td):nth-child(2) { width: 19%; }
+  html.staff-docs .doc-look .list-table:has(th:nth-child(5)) :is(th, td):nth-child(3) { width: 11%; }
+  html.staff-docs .doc-look .list-table:has(th:nth-child(5)) :is(th, td):nth-child(5) { width: 150px; }
+  html.staff-docs .doc-look .list-table td { overflow-wrap: anywhere; }
   html.staff-docs .doc-look .list-table { background: #fff; border-collapse: separate; border-spacing: 0; border-radius: var(--rc); overflow: hidden; }
 }
 @media (max-width: 768px) {
@@ -133,6 +147,7 @@ html.staff-docs .gm-sheet-overlay:has(#gmLeadFilesSection, #gmJobPhotosSection, 
 html.staff-docs .gm-sheet-overlay:has(#gmLeadFilesSection, #gmJobPhotosSection, input[type="file"]) .gm-file-ico { border: 0; border-radius: 12px; background: var(--fill); }
 html.staff-docs .gm-sheet-overlay:has(#gmLeadFilesSection, #gmJobPhotosSection, input[type="file"]) .gm-photo { border-radius: var(--rc); overflow: hidden; }
 html.staff-docs .gm-sheet-overlay:has(#gmLeadFilesSection, #gmJobPhotosSection, input[type="file"]) .gm-photo-del { border-radius: 50%; }
+html.staff-docs .gm-sheet-overlay:has(#gmLeadFilesSection, #gmJobPhotosSection, input[type="file"]) .btn-outline[class~="u-c-red"] { color: var(--red); border-color: rgba(180,45,40,.45); }
 html.staff-docs .gm-app-viewer-bar button { border-radius: 999px; }
 
 /* ── Task attachments (task sheet) ────────────────────────────────────── */
@@ -141,3 +156,8 @@ html.staff-docs .task-sheet-attachitem { background: var(--surface); border-radi
 /* ── Compliance PDFs (contract review, staff panel) ───────────────────── */
 html.staff-docs .doc-look .cr-state-doc { margin-top: 8px; background: var(--surface); border-radius: 14px; padding: 10px 12px; }
 .doc-look input[type="file"] { min-height: 44px; font-family: inherit; font-size: 14px; max-width: 100%; }
+html.staff-docs .doc-look input[type="file"]::file-selector-button {
+  background: #fff; color: var(--label); border: 1px solid rgba(17,17,18,.3); border-radius: 999px; padding: 8px 14px; margin-right: 10px; font: inherit; font-weight: 700; cursor: pointer;
+}
+/* A checkbox keeps its own size (the page's field rules made it a tall box); the inline width needs !important to lose. */
+html.staff-docs .doc-look input[type="checkbox"] { width: 22px !important; height: 22px !important; min-height: 0 !important; padding: 0; accent-color: var(--ink); }

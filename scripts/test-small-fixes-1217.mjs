@@ -23,6 +23,7 @@ for (const f of ["gm.js", "ios/App/App/public/gm.js"]) {
   run.set(false);
   ok(saved === null && focused && ctx.gmDocDraft.license_not_required === false, f + ": unticking with nothing to restore does not save a refusal and unlocks the boxes");
   ok(src.includes("payload.license_numbers = gmDocLicHeld.slice();"), f + ": the untick save sends the held numbers");
+  ok(/gmDocLastSavedScalar = \{\};\n\s*gmDocLicHeld = null;/.test(src), f + ": numbers held by a tick are dropped when the settings draft is rebuilt");
   // Presets
   ok((src.match(/onblur="gmDocPresetInputBlur\(event\)"/g) || []).length === 3, f + ": the three preset boxes save on leaving");
   // link in bio
@@ -33,6 +34,8 @@ for (const f of ["gm.js", "ios/App/App/public/gm.js"]) {
 }
 const w = read("worker/index.js");
 ok(w.includes('"Received through a customer\'s referral link."') && w.includes('client.language === "en") ? "Received through the public page') && w.includes('"Received through the website form."') && w.includes('leadEn ? (angi ? "Received from Angi."'), "worker: automatic lead notes have an English version by business language");
+ok(w.includes('(leadEn ? "Roofle data: " : "Dados do Roofle: ")') && w.includes('leadEn ? (angi ? "Angi lead" : "Roofle lead")'), "worker: the Roofle data line and the nameless lead name follow the business language");
+ok(w.includes('var notePt = partner.language !== "en";') , "worker: the referral note reads the language gmPartnerBySlug already carries");
 ok(read("partner.html").includes("--tint:#1c1c1e") && !read("partner.html").includes("#80600B"), "partner.html: no brown text colour");
 ok(read("portal.html").includes("the Finances monthly") , "portal.html: English help names Finances");
 ok(read("gm.css").includes("#gmEstFlowBar") && read("portal-ui.css").includes("#gmEstFlowBar"), "send bar reaches into the sheet padding");

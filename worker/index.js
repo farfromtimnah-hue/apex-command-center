@@ -30883,8 +30883,7 @@ async function handlePostReferralLead(slug, request, env) {
         var pRow = await env.DB.prepare("SELECT lead_id, seller_name FROM gm_partners WHERE id = ?").bind(partner.id).first();
         var isCustomerRef = !!(pRow && pRow.lead_id);
         var notReferrer = isCustomerRef && body.not_referrer === true;
-        var noteClient = await env.DB.prepare("SELECT language FROM clients WHERE id = ?").bind(partner.client_id).first();
-        var notePt = !noteClient || noteClient.language !== "en";
+        var notePt = partner.language !== "en";   // gmPartnerBySlug already carries the business language
         var newLeadId = await gmInsertLead(env, partner.client_id, {
             cliente: nome,
             telefone: telefone,
@@ -31208,7 +31207,7 @@ async function handlePostLeadIn(source, slug, request, env) {
                 });
             }
         } else {
-            obs.push("Dados do Roofle: " + JSON.stringify(body).slice(0, 1800));
+            obs.push((leadEn ? "Roofle data: " : "Dados do Roofle: ") + JSON.stringify(body).slice(0, 1800));
         }
         if (!nome && !telefone && !email) { return angi ? jsonErr("No contact details", 400) : jsonOk({ created: false }); }
         if (leadId) {
@@ -31222,7 +31221,7 @@ async function handlePostLeadIn(source, slug, request, env) {
         var mesLead = GM_MONTH_NAMES_PT[Number(now.month) - 1];
         if (config.cycle_months.indexOf(mesLead) === -1) { mesLead = null; }
         var newId = await gmInsertLead(env, client.id, {
-            cliente: nome || (angi ? "Lead do Angi" : "Lead do Roofle"), telefone: telefone, email: email,
+            cliente: nome || (leadEn ? (angi ? "Angi lead" : "Roofle lead") : (angi ? "Lead do Angi" : "Lead do Roofle")), telefone: telefone, email: email,
             address: fullAddr, city: city,
             origem: angi ? "Angi" : "Roofle", estagio: "novo_lead",
             data_lead: now.year + "-" + now.month + "-" + now.day + "T" + now.hour + ":" + now.minute,

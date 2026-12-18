@@ -15753,6 +15753,7 @@ function gmDocDraftFromSettings() {
   // load; seed that baseline from what the server already has so simply
   // opening and leaving a field does not fire a no-op save.
   gmDocLastSavedScalar = {};
+  gmDocLicHeld = null;   // numbers held by a tick belong to the draft they were typed in
   GM_DOC_SCALAR_FIELDS.forEach(function(k) { gmDocLastSavedScalar[k] = JSON.stringify(gmDocDraft[k]); });
   gmDocLastSavedScalar.license_numbers = JSON.stringify((st.license_numbers || []).slice());
   gmDocLastSavedScalar.payment_methods = JSON.stringify(st.payment_methods || {});

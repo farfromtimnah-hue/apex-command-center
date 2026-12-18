@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="pt" class="staff-docs">
 <head>
   <meta charset="UTF-8">
   <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
@@ -311,6 +311,7 @@
     @page { size: letter; margin: 0.75in; }
     @media print { body { background:#fff; } .cr-doc { font-size:12px; } }
   </style>
+  <link rel="stylesheet" href="staff-docs.css?v=1797520000">
 </head>
 <body class="lang-pt">
 
@@ -378,7 +379,7 @@
           </div>
         </div>
 
-        <div id="crAdminPanel" class="content-card" hidden>
+        <div id="crAdminPanel" class="content-card doc-look" hidden>
           <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Dados de conformidade (Apex)</span><span class="show-en">Compliance data (Apex)</span></h2></div>
           <div class="content-card-body">
             <p style="font-size:13px;color:var(--muted);margin-bottom:6px;"><span class="show-pt">Preenchidos uma vez pela Apex; nenhum cliente digita isto. Um contrato que precise do aviso do Recovery Fund (L2) n&atilde;o pode ser enviado enquanto o bloco de contato estiver vazio; um contrato de piscina (L6) n&atilde;o pode ser enviado sem os dois PDFs.</span><span class="show-en">Filled once by Apex; no client types this. A contract that needs the Recovery Fund notice (L2) cannot be sent while the contact block is empty; a pool contract (L6) cannot be sent without both PDFs.</span></p>
@@ -830,7 +831,7 @@
       var box = document.getElementById("crStateDocs");
       if (!box) { return; }
       box.innerHTML = crStateSlots.map(function(sl, i) {
-        return '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #ddd;"><div><strong>' + escHtml(sl.state_name) + '</strong>: ' + escHtml(sl.title) + (sl.cite ? ' (' + escHtml(sl.cite) + ')' : "") + '</div>' +
+        return '<div class="cr-state-doc"><div><strong>' + escHtml(sl.state_name) + '</strong>: ' + escHtml(sl.title) + (sl.cite ? ' (' + escHtml(sl.cite) + ')' : "") + '</div>' +
           '<div class="cr-meta">' + (sl.loaded ? '<a data-help="admin-contract-review#review#2" href="#" onclick="crOpenStateDoc(' + i + '); return false;">' + escHtml(sl.version || "PDF") + '</a>' : '<span class="cr-err">' + t("Aguardando: documento oficial n\u00e3o carregado", "Waiting: official document not loaded") + '</span>') +
           (sl.shipped ? ' &middot; ' + t("arquivo oficial inclu\u00eddo no site", "official file shipped with the site") : "") +
           (sl.ack ? ' &middot; ' + t("o cliente assina o recibo", "the customer signs an acknowledgment") : "") + '</div>' +

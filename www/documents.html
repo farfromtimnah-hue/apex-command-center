@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="pt" class="staff-docs">
 <head>
   <meta charset="UTF-8">
   <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
@@ -567,6 +567,7 @@
       #heroBgImage.is-loaded { animation: none; }
     }
   </style>
+  <link rel="stylesheet" href="staff-docs.css?v=1797555787">
 </head>
 <body class="lang-pt">
 
@@ -595,7 +596,7 @@
         <span class="show-pt">Carregando...</span>
         <span class="show-en">Loading...</span>
       </div>
-      <main id="appMain" hidden>
+      <main id="appMain" class="doc-look" hidden>
 
         <!-- Hero section with background photo and glass tiles -->
         <div class="hero-section">
@@ -665,7 +666,7 @@
               <span class="show-en">+ Add Resource</span>
             </button>
           </div>
-          <div class="content-card">
+          <div class="content-card doc-flat">
             <div id="resourceListContainer">
               <div class="empty-state show-pt">Carregando recursos...</div>
               <div class="empty-state show-en">Loading resources...</div>
@@ -675,7 +676,7 @@
 
         <!-- Tab: PDF Archive -->
         <div class="below-section" id="tabPdf" hidden>
-          <div class="content-card">
+          <div class="content-card doc-flat">
             <div id="pdfListContainer">
               <div class="empty-state show-pt">Carregando PDFs...</div>
               <div class="empty-state show-en">Loading PDFs...</div>
@@ -688,7 +689,7 @@
   </div>
 
   <!-- ══ MODAL: Novo Recurso / Add Resource ═══════════════════════════════ -->
-  <div id="modalResource" class="modal-overlay" hidden>
+  <div id="modalResource" class="modal-overlay doc-look" hidden>
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>
@@ -1023,6 +1024,8 @@ function escHtml(str) {
                 .catch(function (e) { pageNotice("Erro: " + e.message); });
             }
           });
+          var asks = document.querySelectorAll(".modal-overlay[role=dialog]");
+          if (asks.length) { asks[asks.length - 1].classList.add("doc-look"); }
         })
         .catch(function (e) { pageNotice("Erro: " + e.message); });
     }
@@ -1076,7 +1079,7 @@ function escHtml(str) {
           (isStagedDeliverable(r)
             ? '<button data-help="admin-resources-documents#hub#10" class="btn-row-action" onclick="openAttachToClient(\'' + escHtml(r.id) + '\')">' +
               '<span class="show-pt">Anexar a cliente</span><span class="show-en">Attach to client</span>' +
-              '</button> '
+              (window.apexMcIcon ? window.apexMcIcon("link") : "") + '</button> '
             : '') +
           '<button data-help="admin-resources-documents#hub#9" class="btn-row-action" onclick="openResourceModal(\'' + escHtml(r.id) + '\')">' +
           '<span class="show-pt">Editar</span><span class="show-en">Edit</span>' +
@@ -1572,7 +1575,7 @@ function escHtml(str) {
     //   onKeep   optional, called when Keep, Escape or a tap outside closes it
     // With no `yes` it is a plain note with one button (used to show a link
     // that must be copied by hand). Escape and a tap outside both mean keep.
-    var PAGE_DIALOG_CLASSES = {"overlay": "modal-overlay", "overlayStyle": "", "box": "modal-box", "boxStyle": "", "body": "modal-body", "title": "", "titleStyle": "font-size:16px;font-weight:700;", "text": "", "textStyle": "font-size:14px;line-height:1.5;", "actionsStyle": "display:flex;flex-direction:column;gap:10px;margin-top:16px;", "yes": "btn-primary", "yesStyle": "", "keep": "", "keepStyle": "background:transparent;color:#1a1a1d;border:1px solid #e8e2d9;border-radius:7px;padding:10px 16px;font-family:'Inter',sans-serif;font-size:13px;font-weight:500;cursor:pointer;", "keepFirst": false};
+    var PAGE_DIALOG_CLASSES = {"overlay": "modal-overlay", "overlayStyle": "", "box": "modal-box", "boxStyle": "", "body": "modal-body", "title": "", "titleStyle": "font-size:16px;font-weight:700;", "text": "", "textStyle": "font-size:14px;line-height:1.5;", "actionsStyle": "display:flex;flex-direction:column;gap:10px;margin-top:16px;", "yes": "btn-primary", "yesStyle": "", "keep": "btn-secondary", "keepStyle": "", "keepFirst": false};
     var pageDialogOpen = null;
     function pageDialog(o) {
       if (pageDialogOpen) { return false; }

@@ -37,7 +37,7 @@ async function revise(body) {
     jsonOk: (d) => d, jsonErr: (m, s) => { status = s || 400; return m; } };
   const env = { DB: { prepare: (sql) => ({ bind: (...a) => ({ first: async () => ({ r: 1 }), run: async () => { if (sql.startsWith("INSERT INTO gm_estimates")) { stored = a[12]; } } }) }) } };
   vm.createContext(ctx);
-  vm.runInContext(cut(worker, "handlePostGmEstimateRevise"), ctx);
+  vm.runInContext(cut(worker, "gmEstNextRevision") + cut(worker, "handlePostGmEstimateRevise"), ctx);
   await ctx.handlePostGmEstimateRevise("c", "e", { json: async () => { if (body === undefined) { throw new Error("no body"); } return body; } }, env);
   return { stored, status };
 }

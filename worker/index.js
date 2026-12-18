@@ -38125,7 +38125,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
         // Sent-ish: new revision, old one superseded (guarded).
         var newId = crypto.randomUUID();
         var token = gmEstNewToken();
-        var rev = est.revision + 1;
+        var rev = await gmEstNextRevision(env, id, est.number, est.revision);
         await env.DB.prepare(
             "INSERT INTO gm_estimates (id, client_id, lead_id, job_id, number, revision, status, mode, job_name, customer_name, customer_email, customer_phone, customer_address, " +
             "valid_until, discount_type, discount_value, schedule_json, terms_included, terms_excluded, customer_notes, internal_notes, public_token, created_by) " +
@@ -38151,6 +38151,13 @@ async function handlePutGmEstimate(id, estId, request, env) {
 // "Create revision" on an accepted / declined / expired estimate: a fresh
 // draft copy under the same number. The signed row is never touched here; it
 // is marked superseded only when the new revision is SENT.
+// The next free revision number of an estimate: one above the highest that
+// exists, so revising the same estimate twice never makes two of the same -R.
+async function gmEstNextRevision(env, clientId, number, fallback) {
+    var latest = await env.DB.prepare("SELECT MAX(revision) AS r FROM gm_estimates WHERE client_id = ? AND number = ?").bind(clientId, number).first();
+    return Math.max((latest && latest.r) || 0, fallback || 0) + 1;
+}
+
 async function handlePostGmEstimateRevise(id, estId, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -38163,8 +38170,7 @@ async function handlePostGmEstimateRevise(id, estId, request, env) {
         if (est.status === "void" || est.status === "superseded" || est.status === "draft") {
             return jsonErr("A " + est.status + " estimate cannot be revised from here", 409);
         }
-        var latest = await env.DB.prepare("SELECT MAX(revision) AS r FROM gm_estimates WHERE client_id = ? AND number = ?").bind(id, est.number).first();
-        var rev = ((latest && latest.r) || est.revision) + 1;
+        var rev = await gmEstNextRevision(env, id, est.number, est.revision);
         var actor = actorName(user);
         var newId = crypto.randomUUID();
         var token = gmEstNewToken();

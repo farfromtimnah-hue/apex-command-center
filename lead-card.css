@@ -1,0 +1,180 @@
+/* The lead card, new look (lead card redesign, phase 2). Loaded after bs.css and portal-ui.css.
+   Every rule is scoped to html:is(.bs-ui, .portal-ui), so pages on plain gm.css keep the old card exactly as it was.
+   Tokens (--surface, --ink, --label, --label2, --fill, --track, --border, --red, --rc) come from bs.css.
+   The only colors that belong to this file are the fourteen named properties below: the eleven section icon colors
+   and the three contact tile colors Nicole approved on the mockup. Use them only through their names. */
+
+html:is(.bs-ui, .portal-ui) {
+  --lc-about: #7b5cf0;
+  --lc-job: #e8590c;
+  --lc-money: #2e9d57;
+  --lc-est: #3478f6;
+  --lc-src: #0c8599;
+  --lc-hist: #c2255c;
+  --lc-book: #f08c00;
+  --lc-note: #5c7cfa;
+  --lc-file: #868e96;
+  --lc-status: #d6336c;
+  --lc-hist2: #495057;
+  --lc-call: #2e9d57;
+  --lc-text: #3478f6;
+  --lc-wa: #128c7e;
+}
+
+html:is(.bs-ui, .portal-ui) .lc [hidden] { display: none !important; }
+html:is(.bs-ui, .portal-ui) .lc { color: var(--label); font-size: 15px; }
+html:is(.bs-ui, .portal-ui) .lc :is(button, a):focus-visible,
+html:is(.bs-ui, .portal-ui) .lc-dots:focus-visible,
+html:is(.bs-ui, .portal-ui) .gm-sheet :is(.lc-btn, .lc-radio, .lc-seg button, .lc-person):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html:is(.bs-ui, .portal-ui) .lc-svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* Header */
+html:is(.bs-ui, .portal-ui) .lc-family { font-size: 14px; color: var(--label2); margin: 2px 0 12px; }
+html:is(.bs-ui, .portal-ui) .lc-link { border: 0; background: none; padding: 0; min-height: 0; font: inherit; font-size: 14px; color: var(--label2); text-decoration: underline; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-pillrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+html:is(.bs-ui, .portal-ui) .lc-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 11px; border: 0; border-radius: 14px; background: #fff; color: var(--label); font: inherit; font-size: 12px; font-weight: 600; }
+html:is(.bs-ui, .portal-ui) button.lc-pill { cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-pill-stage { background: var(--ink); color: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-empty { color: var(--label2); font-weight: 400; }
+
+/* Person toggle */
+html:is(.bs-ui, .portal-ui) .lc-people { display: flex; gap: 8px; margin-bottom: 6px; }
+html:is(.bs-ui, .portal-ui) .lc-person { flex: 1 1 0; min-width: 0; min-height: 62px; border: 0; border-radius: 18px; background: var(--fill); color: var(--label); padding: 10px 12px; text-align: left; font: inherit; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-person.lc-on { background: var(--ink); color: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-pn { display: block; font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lc-ps { display: block; font-size: 12px; opacity: .78; margin-top: 2px; }
+html:is(.bs-ui, .portal-ui) .lc-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+html:is(.bs-ui, .portal-ui) .lc-tag { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 10px; padding: 2px 8px; background: rgba(120,120,128,.18); }
+html:is(.bs-ui, .portal-ui) .lc-person.lc-on .lc-tag { background: rgba(255,255,255,.22); }
+html:is(.bs-ui, .portal-ui) .lc-hint { font-size: 13px; color: var(--label2); margin: 6px 2px 12px; }
+html:is(.bs-ui, .portal-ui) .lc-hint-tight { margin-top: 0; }
+html:is(.bs-ui, .portal-ui) .lc-note { font-size: 13px; color: var(--label2); margin: 0; padding: 12px 16px; }
+
+/* Call, Text, WhatsApp */
+html:is(.bs-ui, .portal-ui) .lc-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+html:is(.bs-ui, .portal-ui) .lc-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 76px; padding: 8px 4px; border: 0; border-radius: 16px; background: #fff; color: var(--label); font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-tile.lc-pref { background: var(--ink); color: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-tile.lc-off { opacity: .5; cursor: default; }
+html:is(.bs-ui, .portal-ui) .lc-tic { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; color: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-tic svg { width: 20px; height: 20px; }
+html:is(.bs-ui, .portal-ui) .lc-tile-call .lc-tic { background: var(--lc-call); }
+html:is(.bs-ui, .portal-ui) .lc-tile-text .lc-tic { background: var(--lc-text); }
+html:is(.bs-ui, .portal-ui) .lc-tile-whatsapp .lc-tic { background: var(--lc-wa); }
+html:is(.bs-ui, .portal-ui) .lc-pf { font-size: 11px; font-weight: 600; opacity: .85; }
+
+/* Buttons */
+html:is(.bs-ui, .portal-ui) .lc-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: #fff; font: inherit; font-size: 15px; font-weight: 700; text-decoration: none; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-btn-block { width: 100%; }
+html:is(.bs-ui, .portal-ui) .lc-btn-two { background: #fff; color: var(--label); border-color: rgba(17,17,18,.3); }
+html:is(.bs-ui, .portal-ui) .lc-btn-danger { background: #fff; color: var(--red); border-color: rgba(180,45,40,.45); }
+html:is(.bs-ui, .portal-ui) .lc-btn:is([disabled], .lc-off) { opacity: .5; cursor: default; }
+html:is(.bs-ui, .portal-ui) .lc-gap { margin-top: 10px; }
+html:is(.bs-ui, .portal-ui) .lc-booking:not(:empty) { margin-bottom: 10px; }
+html:is(.bs-ui, .portal-ui) .lc-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+html:is(.bs-ui, .portal-ui) .lc-duo .lc-btn { min-width: 0; padding: 0 10px; font-size: 14px; }
+html:is(.bs-ui, .portal-ui) .lc-btn:active,
+html:is(.bs-ui, .portal-ui) .lc-tile:active,
+html:is(.bs-ui, .portal-ui) .lc-person:active { transform: scale(.97); }
+html:is(.bs-ui, .portal-ui) .lc-btn,
+html:is(.bs-ui, .portal-ui) .lc-tile,
+html:is(.bs-ui, .portal-ui) .lc-person { transition: transform 120ms ease-out; }
+
+/* Next step: the hero */
+html:is(.bs-ui, .portal-ui) .lc-card { background: #fff; border-radius: var(--rc); padding: 18px; margin-bottom: 14px; }
+html:is(.bs-ui, .portal-ui) .lc-next-title { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lc-next-sentence { margin: 0 0 14px; font-size: 14px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-needs { margin-top: 16px; border-top: .5px solid var(--border); padding-top: 8px; }
+html:is(.bs-ui, .portal-ui) .lc-needs-head { display: flex; justify-content: space-between; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-need { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 10px 0; border: 0; border-bottom: .5px solid var(--border); background: none; color: var(--label); font: inherit; text-align: left; }
+html:is(.bs-ui, .portal-ui) button.lc-need { cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-need:last-of-type { border-bottom: 0; }
+html:is(.bs-ui, .portal-ui) .lc-dot { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; border: 2px solid rgba(60,60,67,.35); border-radius: 50%; }
+html:is(.bs-ui, .portal-ui) .lc-dot .lc-svg { width: 14px; height: 14px; stroke-width: 3; color: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-done .lc-dot { background: var(--ink); border-color: var(--ink); }
+html:is(.bs-ui, .portal-ui) .lc-done .lc-nl { color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-wait .lc-dot { border-style: dotted; }
+html:is(.bs-ui, .portal-ui) .lc-nl { min-width: 0; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lc-add { margin-left: auto; font-size: 13px; font-weight: 600; }
+html:is(.bs-ui, .portal-ui) .lc-foot { margin: 8px 0 0; font-size: 12px; color: var(--label2); }
+
+/* Folded sections */
+html:is(.bs-ui, .portal-ui) .lc-fold { margin-bottom: 8px; }
+html:is(.bs-ui, .portal-ui) .lc-fold-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 12px 14px; border: 0; border-radius: var(--rc); background: #fff; color: var(--label); font: inherit; text-align: left; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-fold.lc-open .lc-fold-head { border-radius: var(--rc) var(--rc) 0 0; }
+html:is(.bs-ui, .portal-ui) .lc-fi { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: none; border-radius: 11px; color: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-fold-about .lc-fi { background: var(--lc-about); }
+html:is(.bs-ui, .portal-ui) .lc-fold-job .lc-fi { background: var(--lc-job); }
+html:is(.bs-ui, .portal-ui) .lc-fold-money .lc-fi { background: var(--lc-money); }
+html:is(.bs-ui, .portal-ui) .lc-fold-est .lc-fi { background: var(--lc-est); }
+html:is(.bs-ui, .portal-ui) .lc-fold-src .lc-fi { background: var(--lc-src); }
+html:is(.bs-ui, .portal-ui) .lc-fold-hist .lc-fi { background: var(--lc-hist); }
+html:is(.bs-ui, .portal-ui) .lc-fold-book .lc-fi { background: var(--lc-book); }
+html:is(.bs-ui, .portal-ui) .lc-fold-note .lc-fi { background: var(--lc-note); }
+html:is(.bs-ui, .portal-ui) .lc-fold-file .lc-fi { background: var(--lc-file); }
+html:is(.bs-ui, .portal-ui) .lc-fold-status .lc-fi { background: var(--lc-status); }
+html:is(.bs-ui, .portal-ui) .lc-fold-hist2 .lc-fi { background: var(--lc-hist2); }
+html:is(.bs-ui, .portal-ui) .lc-fold-text { flex: 1 1 auto; min-width: 0; }
+html:is(.bs-ui, .portal-ui) .lc-ft { display: block; font-size: 16px; font-weight: 600; }
+html:is(.bs-ui, .portal-ui) .lc-fs { display: block; margin-top: 1px; font-size: 13px; color: var(--label2); overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lc-chev { display: flex; flex: none; color: rgba(60,60,67,.4); transition: transform 150ms ease-out; }
+html:is(.bs-ui, .portal-ui) .lc-chev .lc-svg { width: 18px; height: 18px; stroke-width: 2.4; }
+html:is(.bs-ui, .portal-ui) .lc-fold.lc-open .lc-chev { transform: rotate(90deg); }
+html:is(.bs-ui, .portal-ui) .lc-fold-body { background: #fff; border-top: .5px solid var(--border); border-radius: 0 0 var(--rc) var(--rc); padding-bottom: 6px; overflow: hidden; }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-section { margin: 0; }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-section-title { font-size: 13px; font-weight: 400; color: var(--label2); margin: 14px 16px 4px; }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-group { background: transparent; border: 0; border-radius: 0; }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row { padding: 13px 16px; min-height: 52px; background: none; border-radius: 0; }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row-icon { display: none; }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row-label { font-size: 15px; font-weight: 400; color: var(--label); }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row-value { font-size: 15px; font-weight: 400; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row-chev { color: rgba(60,60,67,.4); }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row-sub { font-size: 12px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-add-btn,
+html:is(.bs-ui, .portal-ui) .lc-fold-body .btn-gold { margin: 12px 16px; width: calc(100% - 32px); }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .lc-btn-block { width: calc(100% - 32px); margin-left: 16px; margin-right: 16px; }
+html:is(.bs-ui, .portal-ui) .lc-addr { background: var(--surface); }
+html:is(.bs-ui, .portal-ui) .lc-recent { border-top: .5px solid var(--border); }
+
+/* The three dots next to the sheet's close button */
+html:is(.bs-ui, .portal-ui) .lc-dots { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; margin-left: auto; border: 0; border-radius: 50%; background: #fff; color: var(--label); cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-dots .lc-svg { width: 22px; height: 22px; fill: currentColor; stroke: none; }
+html:is(.bs-ui, .portal-ui) .gm-sheet-head:has(.lc-dots) { gap: 8px; }
+html:is(.bs-ui, .portal-ui) .gm-sheet-head:has(.lc-dots) .gm-sheet-title { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .gm-sheet-head:has(.lc-dots) .lc-dots { margin-left: 0; }
+
+/* Booking card in the What happened? sheet */
+html:is(.bs-ui, .portal-ui) .lc-booknow { margin: 6px 0 10px; padding: 14px; }
+html:is(.bs-ui, .portal-ui) .lc-booknow h4 { margin: 0 0 4px; font-size: 16px; }
+html:is(.bs-ui, .portal-ui) .lc-booknow .lc-next-sentence { margin-bottom: 10px; }
+
+/* People sheet */
+html:is(.bs-ui, .portal-ui) .lc-pcard { background: #fff; border-radius: var(--rc); padding: 14px; margin-bottom: 12px; }
+html:is(.bs-ui, .portal-ui) .lc-pcard h4 { margin: 0 0 10px; font-size: 16px; }
+html:is(.bs-ui, .portal-ui) .lc-field { margin-bottom: 12px; }
+html:is(.bs-ui, .portal-ui) .lc-field :is(label, .lc-label) { display: block; margin-bottom: 4px; font-size: 13px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-field :is(input, select) { width: 100%; min-width: 0; min-height: 46px; padding: 0 14px; border: 1px solid transparent; border-radius: 14px; background: var(--fill); color: var(--label); font: inherit; font-size: 16px; }
+html:is(.bs-ui, .portal-ui) .lc-field :is(input, select):focus-visible { border-color: var(--ink); outline: 2px solid var(--ink); outline-offset: 1px; }
+html:is(.bs-ui, .portal-ui) .lc-seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html:is(.bs-ui, .portal-ui) .lc-seg button { flex: 1 1 auto; min-height: 40px; padding: 0 10px; border: 0; border-radius: 20px; background: transparent; color: var(--label); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-seg button.lc-on { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+html:is(.bs-ui, .portal-ui) .lc-radio { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 0; border: 0; background: none; color: var(--label); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-radio i { position: relative; width: 22px; height: 22px; flex: none; border: 2px solid rgba(60,60,67,.4); border-radius: 50%; }
+html:is(.bs-ui, .portal-ui) .lc-radio.lc-on i { border-color: var(--ink); }
+html:is(.bs-ui, .portal-ui) .lc-radio.lc-on i::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--ink); }
+html:is(.bs-ui, .portal-ui) .lc-error { min-height: 1.2em; margin: 0 0 10px; font-size: 14px; color: var(--red); }
+
+/* Hover only where a pointer can hover */
+@media (hover: hover) {
+  html:is(.bs-ui, .portal-ui) .lc-fold-head:hover,
+  html:is(.bs-ui, .portal-ui) .lc-tile:hover { background: var(--fill); }
+  html:is(.bs-ui, .portal-ui) .lc-tile.lc-pref:hover { background: var(--ink); }
+  html:is(.bs-ui, .portal-ui) .lc-btn:not([disabled], .lc-off):hover { opacity: .88; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:is(.bs-ui, .portal-ui) .lc-btn,
+  html:is(.bs-ui, .portal-ui) .lc-tile,
+  html:is(.bs-ui, .portal-ui) .lc-person,
+  html:is(.bs-ui, .portal-ui) .lc-chev { transition: none; }
+  html:is(.bs-ui, .portal-ui) :is(.lc-btn, .lc-tile, .lc-person):active { transform: none; }
+}

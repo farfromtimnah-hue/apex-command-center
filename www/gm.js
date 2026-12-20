@@ -845,8 +845,8 @@ function gmCallHref(tel) {
 // silent no-op on a device without it, which is how this button shipped dead.
 //
 // Returns true in a browser so the plain tel: href navigates exactly as before.
-function gmStartCall(ev, tel) {
-  gmLogOutreach("Phone call");
+function gmStartCall(ev, tel, who) {
+  gmLogOutreach("Phone call", who);
   if (window.apexStartCall && window.apexIsNative && apexIsNative()) {
     if (ev && ev.preventDefault) { ev.preventDefault(); }
     apexStartCall(tel);
@@ -3069,7 +3069,10 @@ function gmPendingWrite(v) {
 }
 function gmPendingClear() { gmPendingWrite(null); }
 
-function gmLogOutreach(method) {
+// who is optional: the name of the person this contact went to, written into the
+// contact row's notes as "To: Camila" so the log shows who was reached when a
+// lead has two people. With no name the notes stay empty, as they always were.
+function gmLogOutreach(method, who) {
   if (!gmDetailLead) { return; }
   var lead = gmDetailLead;
   // Written BEFORE the round trip and independently of it: if the OS suspends
@@ -3079,6 +3082,7 @@ function gmLogOutreach(method) {
     lead_id: lead.id,
     lead_name: lead.cliente || "",
     method: method,
+    to: who || null,
     at: Date.now(),
     contact_id: null
   });
@@ -3086,7 +3090,7 @@ function gmLogOutreach(method) {
   // it, block it, or surface an error over the top of it.
   gmApi("leads/" + lead.id + "/contacts", {
     method: "POST",
-    body: { method: method, result: null, objection: null, notes: null }
+    body: { method: method, result: null, objection: null, notes: who ? "To: " + who : null }
   })
     .then(function(r) {
       var p = gmPendingRead();
@@ -3187,6 +3191,7 @@ function gmOpenOutcomeModal(method, pending) {
   gmOutcomeDraft = {
     method: method, result: null, objection: null, notes: "",
     contact_id: pending ? pending.contact_id : null,
+    to:         pending ? (pending.to || null) : null,
     lead_id:    pending ? pending.lead_id : null,
     lead_name:  pending ? pending.lead_name : null,
     at:         pending ? pending.at : null,
@@ -3226,6 +3231,11 @@ function gmRenderOutcomeModal() {
       (on ? '✓ ' : '') + gmT(r.pt, r.en) + '</button>';
   });
   body += '</div>';
+
+  // New card only (lead-card.js): "Book the visit while they are on your mind".
+  if (d.result === "Answered" && typeof gmLcOutcomeBookingCardHtml === "function") {
+    body += gmLcOutcomeBookingCardHtml(d);
+  }
 
   // The objection and the note only appear once a result is picked: they are
   // about what came back, and there is nothing to explain before then.
@@ -3309,8 +3319,15 @@ function gmOutcomeSetNotes(v) {
 function gmResumeContact(contactId, method) {
   if (!gmDetailLead) { return; }
   gmSheetClose();
+  // A row logged with a person's name already says "To: Camila" in its notes.
+  var to = null;
+  (gmLeadContacts || []).forEach(function(c) {
+    var m = c.id === contactId && c.notes ? String(c.notes).match(/^To: ([^.]+)/) : null;
+    if (m) { to = m[1]; }
+  });
   gmOpenOutcomeModal(method, {
     contact_id: contactId,
+    to: to,
     lead_id: gmDetailLead.id,
     lead_name: gmDetailLead.cliente || "",
     at: null
@@ -3351,6 +3368,9 @@ function gmSaveOutreach() {
   // to POST when there is no pending row: either the modal was opened some
   // other way, or the attempt POST failed while the rep was on the call, and
   // in that case writing it now is exactly right.
+  // The contact row already says who it went to ("To: Camila"); the PATCH replaces
+  // the notes, so the name goes back in front of whatever the rep wrote.
+  if (d.to) { notes = ("To: " + d.to + (notes ? ". " + notes : "")).slice(0, 2000); }
   var pendingId = d.isPending ? d.contact_id : null;
   var leadId = (d.isPending && d.lead_id) ? d.lead_id : lead.id;
   var req = pendingId

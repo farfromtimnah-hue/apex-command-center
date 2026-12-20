@@ -4657,3 +4657,6 @@ Library ships EMPTY. Settings (Estimates) has a Text templates card (owner only:
 
 ## 2026-12-20 Lead card redesign, phase 4: duplicates, past work, merge and undo
 New card only (flag still false). lead-card-merge.js: banner "May be the same lead" (Same job, merge / New job, same customer / Not the same lead), Past work strip, Merge with another lead (pick, page confirm, result with left behind notes and conflicts), Undo right after and from the merged survivor, sources row reads "Thumbtack and Instagram". The list is read again after a merge or undo so the hidden copy leaves every view. No Worker change. Verified on the test client with two test leads (merge, undo, seller view, same customer).
+
+## 2026-12-20 Lead card redesign, phase 5: review requests
+New card only (flag still off). lead-card-reviews.js: gmLcReviewPress(google|thumbtack) opens Messages or WhatsApp with the review text (links from gmLcSendHref), writes the request only after a press and shows "Review requested 10/05/2026 by Maria" only after the server answers. Thumbtack button only for a lead with thumbtack_review_link, on the Closed card and on the project (small hook in gm.js). Never on an estimate. Nothing reads an objection, a note, a sentiment or a rating (test). No Worker change. Verified on the test client with a test Thumbtack link, which is cleared again.

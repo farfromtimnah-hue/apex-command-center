@@ -1025,7 +1025,7 @@ function gmRenderLeadSheetV2() {
     '<div id="lcActions">' + gmLcContactActionsHtml(lead) + '</div>' +
     '<div class="lc-card lc-next" id="lcNext">' + gmLcNextInnerHtml(lead) + '</div>' +
     '<div id="lcQuickTextsSlot" data-lc-slot="quick-texts">' + (typeof gmTplQuickHtml === "function" ? gmTplQuickHtml(lead) : "") + '</div>' +
-    '<div id="lcReviewSlot" data-lc-slot="review"></div>';
+    '<div id="lcReviewSlot" data-lc-slot="review">' + (typeof gmLcReviewSlotHtml === "function" ? gmLcReviewSlotHtml(lead) : "") + '</div>';
   GM_LC_FOLDS.forEach(function(f) {
     var content = "";
     if (f.id === "about") { content = gmLcAboutHtml(lead); }
@@ -1059,6 +1059,7 @@ function gmRenderLeadSheetV2() {
   gmLcLoadBooking(lead.id);
   if (typeof gmTplLoad === "function") { gmTplLoad(); }
   if (typeof gmLcRelLoad === "function") { gmLcRelLoad(lead.id); }
+  if (typeof gmLcReviewLoad === "function") { gmLcReviewLoad(lead.id); }
   gmLoadLeadFiles(lead.id);
   gmLoadNotes("lead", lead.id);
   gmLoadLeadHistory(lead.id);

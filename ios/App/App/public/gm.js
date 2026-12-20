@@ -1766,6 +1766,8 @@ function gmReviewLineHtml(jobId) {
 function gmReviewLineDraw(jobId) {
   var el = document.getElementById("gmReviewLine");
   if (el && gmSheetKind === "job" && gmSheetRow && gmSheetRow.id === jobId) { el.innerHTML = gmReviewLineHtml(jobId); }
+  // The Thumbtack part of the same answer (lead card redesign, phase 5): its button shows once the answer says the lead has a link.
+  if (typeof gmLcTtProjectDraw === "function") { gmLcTtProjectDraw(jobId); }
 }
 function gmReviewLoad(jobId) {
   gmApi("jobs/" + encodeURIComponent(jobId) + "/review-request")
@@ -13694,7 +13696,8 @@ function gmJobSheetBody(row, spec) {
   // the line under it shows the most recent press.
   if (row && row.id) {
     body += '<button type="button" class="u-w-100 u-m-6px-0-4px gm-btn-secondary" id="gmReviewBtn" onclick="gmReviewOpen(\'' + escHtml(row.id) + '\')">' + gmReviewBtnLabel() + '</button>' +
-      '<p class="u-m-0-0-10px gm-derived-note" id="gmReviewLine">' + gmReviewLineHtml(row.id) + '</p>';
+      '<p class="u-m-0-0-10px gm-derived-note" id="gmReviewLine">' + gmReviewLineHtml(row.id) + '</p>' +
+      '<div id="gmLcTtSlot">' + (typeof gmLcTtProjectHtml === "function" ? gmLcTtProjectHtml(row.id) : "") + '</div>';
   }
   // G6b: the job name, apart from the customer's name.
   // G5e: a project made by hand becomes a lead in one step.

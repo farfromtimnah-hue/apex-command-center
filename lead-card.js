@@ -1018,8 +1018,8 @@ function gmRenderLeadSheetV2() {
   var html = '<div class="lc" id="lcRoot" data-lead="' + escHtml(lead.id) + '" data-tour="crm-lead-hero">' +
     gmLcHeaderHtml(lead) +
     gmPauseBannerHtml(lead) +
-    '<div id="lcBannerSlot" data-lc-slot="banners"></div>' +
-    '<div id="lcPastWorkSlot" data-lc-slot="past-work"></div>' +
+    '<div id="lcBannerSlot" data-lc-slot="banners">' + (typeof gmLcBannerHtml === "function" ? gmLcBannerHtml(lead) : "") + '</div>' +
+    '<div id="lcPastWorkSlot" data-lc-slot="past-work">' + (typeof gmLcPastWorkHtml === "function" ? gmLcPastWorkHtml(lead) : "") + '</div>' +
     '<div id="lcPerson">' + gmLcPeopleToggleHtml(lead, who) + gmLcTilesHtml(lead, who) + '</div>' +
     gmLcBookingButtonHtml(lead) +
     '<div id="lcActions">' + gmLcContactActionsHtml(lead) + '</div>' +
@@ -1058,6 +1058,7 @@ function gmRenderLeadSheetV2() {
   gmLcLoadSignals(lead.id);
   gmLcLoadBooking(lead.id);
   if (typeof gmTplLoad === "function") { gmTplLoad(); }
+  if (typeof gmLcRelLoad === "function") { gmLcRelLoad(lead.id); }
   gmLoadLeadFiles(lead.id);
   gmLoadNotes("lead", lead.id);
   gmLoadLeadHistory(lead.id);
@@ -1071,6 +1072,7 @@ function gmLcRefreshLive(leadId) {
   gmLcSet("lcNext", gmLcNextInnerHtml(lead));
   gmLcSet("lcRecent", gmLcRecentContactsHtml(lead));
   gmLcSet("lcActions", gmLcContactActionsHtml(lead));
+  if (typeof gmLcRelDraw === "function") { gmLcRelDraw(leadId); }
   if (typeof gmTplQuickDraw === "function") { gmTplQuickDraw(); }
 }
 

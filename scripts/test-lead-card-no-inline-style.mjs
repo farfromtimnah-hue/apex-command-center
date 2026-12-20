@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
-const JS_FILES = ["lead-card.js", "lead-card-templates.js", "text-templates.js"];
+const JS_FILES = ["lead-card.js", "lead-card-templates.js", "text-templates.js", "lead-card-merge.js"];
 const jsBy = JS_FILES.map((f) => ({ f, src: readFileSync(new URL(f, root), "utf8") }));
 const js = jsBy.map((x) => x.src).join("\n");
 const css = readFileSync(new URL("lead-card.css", root), "utf8");

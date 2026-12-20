@@ -12753,12 +12753,14 @@ function taskNotePushText(recipientRole, authorRole, authorName, noteBody) {
 // it has them: each recipient is sent the words in their own language.
 async function taskNoteNotify(env, taskId, task, authorRole, authorName, noteBody, noteEn, notePt) {
     var roles = taskNoteRecipients(task.assigned_to, task.created_by_role, authorRole);
+    // A task on a TEST client tells only the developer, once (see pushRolesForClient).
+    // Unlike a real task, the developer author is not skipped, so the push can be seen.
+    if (pushRolesForClient(task.client_id, roles) !== roles) { roles = ["developer"]; }
     for (var i = 0; i < roles.length; i++) {
         try {
             var text = taskNotePushText(roles[i], authorRole, authorName,
                 taskWordsForRole(roles[i], noteBody, noteEn, notePt));
-            var res = await env.DB.prepare("SELECT email FROM users WHERE role = ?").bind(roles[i]).all();
-            var emails = (res.results || []).map(function(r) { return r.email; });
+            var emails = await pushRecipientsForClient(env, task.client_id, [roles[i]]);
             if (!emails.length) { continue; }
             await pushToUsers(env, emails, {
                 title: text.title, body: text.body,
@@ -18965,8 +18967,7 @@ async function handlePostHelpRequest(id, request, env) {
         // already saved, so a push that fails never fails the request.
         if (!isAdminRole(user)) {
             try {
-                var helpTo = await env.DB.prepare("SELECT email FROM users WHERE role = 'rafa'").all();
-                var helpEmails = (helpTo.results || []).map(function(r) { return r.email; });
+                var helpEmails = await pushRecipientsForClient(env, id, ["rafa"]);
                 if (helpEmails.length) {
                     await pushToUsers(env, helpEmails, {
                         title: "Pedido de ajuda",
@@ -41739,8 +41740,7 @@ async function billingAlertPush(env, alertId, kind, clientId, fallbackName) {
         await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
         return true;
     }
-    var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer', 'rafa')").all()).results || [])
-        .map(function(r) { return r.email; }).filter(Boolean);
+    var emails = await pushRecipientsForClient(env, clientId, ["developer", "rafa"]);
     if (!emails.length) { console.log("billing alert: no developer or rafa user to tell"); return false; }
     var name = fallbackName || "";
     if (clientId) {
@@ -41788,7 +41788,7 @@ async function billingAlertBackup(env, row) {
     try { claim = await env.DB.prepare("UPDATE billing_alerts SET backup_at = ? WHERE id = ? AND backup_at IS NULL AND pushed_at IS NULL").bind(new Date().toISOString(), row.id).run(); }
     catch (e) { return false; }
     if (!claim || !claim.meta || claim.meta.changes !== 1) { return false; }
-    var staff = ((await env.DB.prepare("SELECT email, role FROM users WHERE role IN ('developer', 'rafa')").all()).results || []);
+    var staff = await pushStaffRowsForClient(env, row.client_id, ["developer", "rafa"]);
     var got = ((await env.DB.prepare("SELECT user_email FROM billing_alert_deliveries WHERE alert_id = ?").bind(row.id).all()).results || []).map(function(r) { return r.user_email; });
     var notReached = staff.filter(function(u) { return got.indexOf(u.email) === -1; }).map(function(u) { return u.role; });
     var name = "";
@@ -51185,7 +51185,7 @@ async function handlePostGmContractCustomClause(id, cid, request, env) {
         await gmRunUpdate(env, "UPDATE gm_contracts SET selections_json = ?, has_custom_clause = 1, updated_at = datetime('now') WHERE id = ? AND client_id = ?", [JSON.stringify(c.selections), cid, id]);
         await gmContractEvent(env, id, cid, actorName(user), "custom_clause_added", { area: area, custom_clause_id: ccid });
         try {
-            var emails = (await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer','rafa')").all()).results.map(function(r) { return r.email; }).filter(Boolean);
+            var emails = await pushRecipientsForClient(env, id, ["developer", "rafa"]);
             var client = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(id).first();
             if (emails.length && !user.preview_client) { await pushToUsers(env, emails, { title: "Cláusula personalizada", body: (client ? client.name : id) + " escreveu uma cláusula própria em " + area + " (" + contractDisplayNumber(c) + ")", url: "/dashboard.html" }); }
         } catch (e3) { console.error("custom clause push failed", e3 && e3.message); }
@@ -65798,6 +65798,27 @@ async function pushBlockedAddresses(env) {
         }
     }
     return out;
+}
+
+// Staff pushes about ONE client go through here, so the test rule lives in one place.
+// A TEST client (id starts with "test-") never pings real people: its staff pushes go
+// only to users with role 'developer' (Nicole), so a new notice can be seen working
+// without telling Rafa or Alice. Any other client id, or none, keeps the roles asked for.
+// Nicole 2026-12-19: "re-route the push on just the test client to come to me".
+function pushRolesForClient(clientId, roles) {
+    if (typeof clientId === "string" && /^test-/.test(clientId)) { return ["developer"]; }
+    return roles;
+}
+// [{ email, role }] of the staff to tell about a notice on this client. Never throws on empty.
+async function pushStaffRowsForClient(env, clientId, roles) {
+    var use = pushRolesForClient(clientId, roles);
+    if (!use || !use.length) { return []; }
+    var stmt = env.DB.prepare("SELECT email, role FROM users WHERE role IN (" + use.map(function() { return "?"; }).join(",") + ")");
+    var res = await stmt.bind.apply(stmt, use).all();
+    return (res.results || []).filter(function(r) { return r && r.email; });
+}
+async function pushRecipientsForClient(env, clientId, roles) {
+    return (await pushStaffRowsForClient(env, clientId, roles)).map(function(r) { return r.email; });
 }
 
 // opts.skipBlocked (closure warnings and the Done push to ONE business's owner addresses
@@ -82785,8 +82806,7 @@ async function handlePostApexContractAskRafael(clientId, cid, request, env) {
         var problems = apxProblems(apxClean(apxParse(r.data_json, {})));
         if (problems.length) { return jsonErr2("Complete o contrato antes de pedir a assinatura.", "Complete the contract first.", 400, { problems: problems }); }
         // The test fixture never pings Rafael; the developer gets it instead.
-        var askRole = /^test-/.test(clientId) ? "developer" : "rafa";
-        var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role = ?").bind(askRole).all()).results || []).map(function(x) { return x.email; }).filter(Boolean);
+        var emails = await pushRecipientsForClient(env, clientId, ["rafa"]);
         if (emails.length) {
             await pushToUsers(env, emails, { title: "Contrato para assinar", body: r.number + " · " + a.client.name + ": abra o lead e toque em Assinar pela Apex", url: "/client.html?id=" + encodeURIComponent(clientId) });
         }
@@ -83049,8 +83069,7 @@ function apxAfterSigned(request, env, contractId) {
                     await env.DB.prepare("UPDATE apex_contracts SET document_id = ? WHERE id = ? AND document_id IS NULL").bind(docId, r.id).run();
                 }
             }
-            var pushRoles = /^test-/.test(r.client_id) ? "('developer')" : "('rafa','alice','developer')";
-            var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN " + pushRoles).all()).results || []).map(function(x) { return x.email; }).filter(Boolean);
+            var emails = await pushRecipientsForClient(env, r.client_id, ["rafa", "alice", "developer"]);
             if (emails.length) { await pushToUsers(env, emails, { title: "Contrato assinado", body: r.number + " · " + ((client && client.name) || "") + " assinou o contrato.", url: "/client.html?id=" + encodeURIComponent(r.client_id) }); }
         } catch (e) {
             console.error("[apex-contract] after-sign job failed: " + (e && e.message));

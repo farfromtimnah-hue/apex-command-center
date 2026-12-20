@@ -27,6 +27,10 @@ const env = { DB: { prepare: (sql) => {
   if (/^SELECT l\.\*, p\.name AS parceiro_name/.test(sql)) {
     return { bind: () => ({ all: async () => ({ results: database.q("SELECT * FROM gm_leads WHERE client_id = 'c1' ORDER BY id") }) }) };
   }
+  if (/^SELECT l\.id AS id, /.test(sql)) {
+    // The derived columns (counts, estimates, prices) are a second query since D1 caps a result at 100 columns.
+    return { bind: () => ({ all: async () => ({ results: [] }) }) };
+  }
   return realPrepare(sql);
 }, batch: database.DB.batch } };
 const W = loadWorker(makeStubs(state));

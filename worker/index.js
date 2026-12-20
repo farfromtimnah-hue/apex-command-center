@@ -27488,10 +27488,18 @@ async function handleGetGmLeads(id, request, env) {
         // icon on the row (estimates build, 2i). One correlated subquery per
         // field off the same MAX(created_at) row.
         var estPick = "(SELECT e.id FROM gm_estimates e WHERE e.lead_id = l.id AND e.status NOT IN ('void','superseded') ORDER BY e.created_at DESC LIMIT 1)";
+        // D1 refuses a result set of more than 100 columns. gm_leads alone is
+        // 95 wide now, so the derived columns come from a second query keyed
+        // by lead id and are merged below. Both queries carry the SAME filter.
         var rows = await env.DB.prepare(
-            "SELECT l.*, p.name AS parceiro_name, p.lead_id AS parceiro_lead_id, " +
-            // Part I6: a customer's own referral partner, how many leads came
-            // through it and what closed.
+            "SELECT l.*, p.name AS parceiro_name, p.lead_id AS parceiro_lead_id " +
+            "FROM gm_leads l " +
+            "LEFT JOIN gm_partners p ON p.id = l.parceiro_id " +
+            "WHERE l.client_id = ? AND l.merged_into_lead_id IS NULL" + sellerFilter + " " +
+            "ORDER BY COALESCE(l.data_lead, l.created_at) DESC"
+        ).bind(...leadBinds).all();
+        var derivedRows = await env.DB.prepare(
+            "SELECT l.id AS id, " +
             "(SELECT mp.id FROM gm_partners mp WHERE mp.client_id = l.client_id AND mp.lead_id = l.id) AS my_partner_id, " +
             "(SELECT COUNT(*) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.merged_into_lead_id IS NULL) AS referrals_count, " +
             "(SELECT COALESCE(SUM(rl.valor), 0) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.estagio = 'fechado' AND rl.merged_into_lead_id IS NULL) AS referrals_closed_value, " +
@@ -27509,10 +27517,11 @@ async function handleGetGmLeads(id, request, env) {
             // Part H1: the three prices (estimate computed; contract and final stored).
             gmEstimatePriceSql("l.id") + " AS estimate_price_cents " +
             "FROM gm_leads l " +
-            "LEFT JOIN gm_partners p ON p.id = l.parceiro_id " +
-            "WHERE l.client_id = ? AND l.merged_into_lead_id IS NULL" + sellerFilter + " " +
-            "ORDER BY COALESCE(l.data_lead, l.created_at) DESC"
+            "WHERE l.client_id = ? AND l.merged_into_lead_id IS NULL" + sellerFilter
         ).bind(...leadBinds).all();
+        var derivedById = {};
+        (derivedRows.results || []).forEach(function(d) { derivedById[d.id] = d; });
+        rows = { results: (rows.results || []).map(function(r) { return Object.assign({}, r, derivedById[r.id] || {}); }) };
         // Paused leads (paused_until later than the client's LOCAL today) leave
         // out the live figures. Worked out here on every read, never stored.
         var summary = await gmLeadsSummaryRow(env, id, sellerName, gmLocalTodayFor(await resolveRequestZone(request, env, id)));

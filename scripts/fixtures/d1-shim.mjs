@@ -68,6 +68,20 @@ export function makeDb(extraMigrations) {
     }
     if (stmt.trim()) { db.exec(stmt); }
   });
+  // The lead card redesign (migrations/lead_card_redesign.sql): 18 gm_leads columns, three tables and
+  // two indexes. Same rule: a column is added only when gm_leads exists and lacks it; an index on a table
+  // this test does not have is skipped.
+  readFileSync(new URL("migrations/lead_card_redesign.sql", root), "utf8").replace(/--[^\n]*$/gm, "").split(";").forEach(function (stmt) {
+    if (!stmt.trim()) { return; }
+    const add = /^\s*ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(stmt);
+    if (add) {
+      const cols = db.prepare("PRAGMA table_info(" + add[1] + ")").all();
+      if (!cols.length || cols.some(function (c) { return c.name === add[2]; })) { return; }
+    }
+    const idx = /^\s*CREATE INDEX IF NOT EXISTS \w+ ON (\w+)/.exec(stmt);
+    if (idx && !db.prepare("PRAGMA table_info(" + idx[1] + ")").all().length) { return; }
+    db.exec(stmt);
+  });
   const log = [];
   const writes = [];   // every run()/batch statement with its bound values
   function prepared(sql, args) {

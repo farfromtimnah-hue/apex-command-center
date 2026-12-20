@@ -1064,6 +1064,16 @@
     }
    ]
   },
+  "gm_lead_links": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_lead_merge_rows": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
   "gm_lead_other_log": {
    "action": "delete",
    "where": "client_id = ?1",
@@ -1172,6 +1182,11 @@
      "picture": false
     }
    ]
+  },
+  "gm_text_templates": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
   },
   "gm_thumbtack_businesses": {
    "action": "delete",
@@ -2161,6 +2176,24 @@
    "uploaded_by",
    "created_at"
   ],
+  "gm_lead_links": [
+   "id",
+   "client_id",
+   "lead_id",
+   "other_lead_id",
+   "kind",
+   "created_at",
+   "created_by"
+  ],
+  "gm_lead_merge_rows": [
+   "id",
+   "client_id",
+   "survivor_lead_id",
+   "merged_lead_id",
+   "table_name",
+   "row_id",
+   "created_at"
+  ],
   "gm_lead_other_log": [
    "id",
    "client_id",
@@ -2249,7 +2282,25 @@
    "meta_adset_name",
    "meta_campaign_objective",
    "meta_form_name",
-   "meta_lead_created_at"
+   "meta_lead_created_at",
+   "is_couple",
+   "spouse_name",
+   "spouse_phone",
+   "has_kids",
+   "kids_names",
+   "decision_maker",
+   "default_contact",
+   "pref_method_primary",
+   "pref_method_spouse",
+   "lang_primary",
+   "lang_spouse",
+   "phone_key",
+   "spouse_phone_key",
+   "email_key",
+   "sources_json",
+   "merged_into_lead_id",
+   "merged_at",
+   "thumbtack_review_link"
   ],
   "gm_material_settings": [
    "client_id",
@@ -2380,6 +2431,22 @@
    "updated_at",
    "address",
    "phone"
+  ],
+  "gm_text_templates": [
+   "id",
+   "client_id",
+   "group_name",
+   "title",
+   "body_en",
+   "body_pt",
+   "body_es",
+   "objection_key",
+   "favorite",
+   "sort_order",
+   "archived",
+   "created_at",
+   "updated_at",
+   "updated_by"
   ],
   "gm_thumbtack_businesses": [
    "id",

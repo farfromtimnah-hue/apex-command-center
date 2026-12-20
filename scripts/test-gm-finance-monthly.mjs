@@ -272,7 +272,7 @@ const MIG_OB = readFileSync(new URL("../migrations/2026-11-05_gm_opening_balance
 ok((MIG_OB.match(/ALTER TABLE gm_config ADD COLUMN/g) || []).length === 2 && !/DROP|CREATE|RENAME/i.test(MIG_OB), "migration: exactly two ALTER TABLE gm_config ADD COLUMN statements, no rebuild");
 const MIG_SM = readFileSync(new URL("../migrations/2026-10-07_clients_staff_manage.sql", import.meta.url), "utf8");
 
-const WNAMES = ["handlePutGmConfig", "gmSellerCardRevokeUnlisted", "gmSellerCardRevoke", "handleGetGmConfig", "gmGetConfig", "gmOpeningBalanceAvailable", "gmOpeningBalanceParse", "gmEnsureConfigRow",
+const WNAMES = ["handlePutGmConfig", "gmSellerCardRevokeUnlisted", "gmSellerCardRevoke", "handleGetGmConfig", "gmStageNeedsResolve", "gmGetConfig", "gmOpeningBalanceAvailable", "gmOpeningBalanceParse", "gmEnsureConfigRow",
   "gmRunUpdate", "gmStr", "gmNum", "gmParseJsonList", "gmParseJsonListNonEmpty", "isAdminRole", "requireClientAccess", "previewWriteGate"];
 const WVARS = ["GM_DEFAULT_FINANCE_CATEGORIES", "GM_DEFAULT_VIEW_THRESHOLD", "gmOpeningColumnsKnown", "gmOpeningColumnsCheckedAt", "PREVIEW_READONLY_MSG", "STAFF_MANAGE_BLOCKED_MSG"];
 function cfgWorld(withColumns, asUser) {
@@ -286,7 +286,7 @@ function cfgWorld(withColumns, asUser) {
   const WW = build(WNAMES, WVARS, Object.assign({}, baseStubs, {
     URL: globalThis.URL, authenticate: async () => asUser,
     GM_STAGES: [], GM_STAGE_DEFS: [], GM_ACTIVE_PIPELINE_STAGES: [], GM_LIVE_STAGES: [], GM_ORIGENS: [], GM_ROADMAP_STATUSES: [], GM_FRENTES: [],
-    GM_BASE_OURO_STATUSES: [], GM_PARTNER_STATUSES: [], GM_JOB_STATUSES: [], DEFAULT_WHATSAPP_TEMPLATES: { partner_referral_share: "x" }
+    GM_BASE_OURO_STATUSES: [], GM_PARTNER_STATUSES: [], GM_JOB_STATUSES: [], GM_LEAD_STAGE_NEEDS: { version: 1, generic: {}, overrides: {} }, DEFAULT_WHATSAPP_TEMPLATES: { partner_referral_share: "x" }
   }));
   return { dd, WW, env: { DB: dd.DB } };
 }

@@ -64,6 +64,8 @@ function makeDb(opts) {
   // The clause library the live database holds.
   db.exec(readFileSync(new URL("migrations/contracts_a_library.sql", root), "utf8"));
   db.exec(readFileSync(new URL("migrations/2026-12-08_job_run_by.sql", root), "utf8"));
+  // The lead card redesign (migrations/lead_card_redesign.sql): the live database gets it once, before the Worker deploy.
+  db.exec(readFileSync(new URL("migrations/lead_card_redesign.sql", root), "utf8"));
   ((opts && opts.migrations) || []).forEach(function (m) { db.exec(readFileSync(new URL(m, root), "utf8")); });
   function prepared(sql, args) {
     return {

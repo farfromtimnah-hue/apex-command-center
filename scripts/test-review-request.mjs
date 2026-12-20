@@ -18,7 +18,7 @@ const FNS = ["gmReviewLinkParse", "gmReviewMessage", "gmReviewLinkColumnReady", 
   "gmStr", "gmNum", "gmRunUpdate", "gmDocHexColor", "gmDocParseLicenses", "gmDocParsePaymentMethods", "gmDocParseLateFeePct", "gmDocParseSchedulePresets", "gmDocScheduleStepsError",
   "gmDocSettingsOwnerOnly", "handlePutGmDocSettings", "gmTermsColumnsReady", "gmTermsDefaultsRead", "gmTermsText", "gmEstApplyDefaultTerms", "clientRequestAllowed", "sellerRequestAllowed",
   // Job 40: the settings save also reads the license-not-required columns.
-  "gmLicenseNotRequiredColumnReady", "gmLicenseNotRequiredRead"];
+  "gmLicenseNotRequiredColumnReady", "gmLicenseNotRequiredRead", "gmThumbtackReviewLinkParse", "gmThumbtackReviewMessage", "gmReviewTarget"];
 const VARS = ["GM_REVIEW_LINK_HOSTS", "GM_REVIEW_LINK_BAD_PT", "GM_REVIEW_LINK_BAD_EN", "GM_SEND_CHANNELS", "GM_DOC_SETTINGS_FIELDS", "GM_DOC_PAYMENT_METHODS", "GM_DOC_LATE_FEE_MAX_PCT", "GM_DOC_LATE_FEE_CAP_MESSAGE", "GM_LICENSE_NEEDED_PT", "GM_LICENSE_NEEDED_EN", "GM_TERMS_DEFAULT_KEYS"];
 
 const OWNER = { role: "client", client_id: "c1", login_role: "client", display_name: "ZETA POOLS", username: "zeta" };
@@ -34,7 +34,7 @@ function world(opts) {
   d.raw.exec("CREATE TABLE gm_doc_settings (client_id TEXT PRIMARY KEY, brand_primary TEXT, brand_accent TEXT, legal_name TEXT, address TEXT, phone TEXT, email TEXT, license_numbers TEXT, estimate_valid_days INTEGER, default_terms_days INTEGER, payment_methods_json TEXT, late_fee_annual_pct REAL, late_fee_grace_days INTEGER, schedule_presets_json TEXT, estimate_message TEXT, invoice_message TEXT, receipt_message TEXT, contract_message TEXT, setup_completed_at TEXT, updated_at TEXT, updated_by TEXT)");
   d.raw.exec("CREATE TABLE gm_doc_settings_history (id TEXT PRIMARY KEY, client_id TEXT, field TEXT, old_value TEXT, new_value TEXT, actor TEXT, created_at TEXT DEFAULT (datetime('now')))");
   d.raw.exec("CREATE TABLE gm_config (client_id TEXT PRIMARY KEY, target_margin REAL)");
-  d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT, cliente TEXT, telefone TEXT, vendedor TEXT, vendedor_secundario TEXT)");
+  d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT, cliente TEXT, telefone TEXT, vendedor TEXT, vendedor_secundario TEXT, thumbtack_review_link TEXT)");
   d.raw.exec("CREATE TABLE gm_jobs (id TEXT PRIMARY KEY, client_id TEXT, obra TEXT, lead_id TEXT, run_by TEXT)");
   if (opts.migrated !== false) {
     migration.replace(/^\s*--[^\n]*$/gm, "").split(";").forEach((stmt) => { if (stmt.trim()) { d.raw.exec(stmt); } });

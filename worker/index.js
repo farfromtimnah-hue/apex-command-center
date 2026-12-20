@@ -8,6 +8,7 @@ import LICENSE_TABLE_V1 from "../data/license-table-v1.json";
 import LICENSE_NOTES_PT_V1 from "../data/license-notes-pt-v1.json";
 import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
+import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
@@ -7186,7 +7187,7 @@ async function handleGetVaultLeads(request, env) {
             "servico_desc, observacao, vendedor, valor, estagio, followups, " +
             "proxima_acao, data_lead, data_contato, data_estimate, mes_lead, " +
             "mes_fechamento, stage_changed_at, created_at, updated_at " +
-            "FROM gm_leads WHERE client_id = ?1" +
+            "FROM gm_leads WHERE client_id = ?1 AND merged_into_lead_id IS NULL" +
             (stage ? " AND estagio = ?2" : "") +
             " ORDER BY COALESCE(data_lead, created_at) DESC LIMIT 200";
 
@@ -19322,6 +19323,8 @@ function clientRequestAllowed(path, method, clientId) {
                 if (gmRest === "wizard" || gmRest === "wizard/license" || gmRest === "wizard/logo-proxy") { return true; }
                 // A lead's booking block (the handler scopes a seller to their own leads).
                 if (/^leads\/[A-Za-z0-9-]+\/booking$/.test(gmRest)) { return true; }
+                // Lead card redesign: the possible duplicates and past work of one lead, the review request, and the business's text templates.
+                if (/^leads\/[A-Za-z0-9-]+\/(related|review-request)$/.test(gmRest) || gmRest === "text-templates") { return true; }
                 // Card payments: the owner's own Stripe connection status
                 // (owner only; the seller list never names it).
                 if (gmRest === "stripe/status" || gmRest === "stripe/tap") { return true; }
@@ -19447,6 +19450,10 @@ function clientRequestAllowed(path, method, clientId) {
                 if (/^jobs\/[A-Za-z0-9-]+\/review-request$/.test(gmRest)) { return true; }
                 // Online booking: send a lead the booking link, mark it sent.
                 if (/^leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(gmRest)) { return true; }
+                // Lead card redesign: merge, undo a merge, same customer, not a duplicate, one press of the review request.
+                if (/^leads\/[A-Za-z0-9-]+\/(merge|unmerge|same-customer|not-duplicate|review-request)$/.test(gmRest)) { return true; }
+                // Text templates: the owner writes them (the staff roles are refused by LOGIN_ROLE_DENY_SETTINGS).
+                if (gmRest === "text-templates") { return true; }
                 if (/^seller-profiles\/[^\/]+\/photo$/.test(gmRest)) { return true; }
                 // A salesperson's own digital business card (the handler refuses another seller's).
                 if (/^seller-profiles\/[^\/]+\/card$/.test(gmRest)) { return true; }
@@ -19505,6 +19512,7 @@ function clientRequestAllowed(path, method, clientId) {
             }
             if (method === "PUT") {
                 if (gmRest === "config/view-mode") { return true; }
+                if (/^text-templates\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 // Part I: the owner edits a salesperson's phone / email / title.
                 if (/^seller-profiles\/[^\/]+$/.test(gmRest)) { return true; }
                 // Document settings for the client's own estimates/invoices.
@@ -19531,6 +19539,7 @@ function clientRequestAllowed(path, method, clientId) {
                 if (/^events\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
             }
             if (method === "DELETE") {
+                if (/^text-templates\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 if (/^(leads|roadmap|base-ouro|partners|finance|jobs|pricing)\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 // Their own project's photo. Consistent with being able to
                 // delete the project itself; the handler removes the R2 object
@@ -19667,6 +19676,8 @@ function sellerRequestAllowed(path, method, clientId) {
         // The lead's online-booking block. handleGetGmLeadBooking re-checks the
         // lead is this seller's (bkPortalLead) before returning anything.
         if (/^gm\/leads\/[A-Za-z0-9-]+\/booking$/.test(rest)) { return true; }
+        // Lead card redesign: duplicates and past work of a lead they may see, the review request, and the templates (read only).
+        if (/^gm\/leads\/[A-Za-z0-9-]+\/(related|review-request)$/.test(rest) || rest === "gm/text-templates") { return true; }
         // Notes and attachments on a lead. A salesperson owns their lead end
         // to end -- they carry the customer relationship and are paid
         // commission on it -- so they read and write the whole record, not a
@@ -19734,6 +19745,9 @@ function sellerRequestAllowed(path, method, clientId) {
         // Online booking: send the link for a lead they can already see
         // (bkPortalLead re-checks in the handler). Settings stay owner-only.
         if (/^gm\/leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(rest)) { return true; }
+        // Lead card redesign: merge, undo, same customer, not a duplicate, a review request press. The handlers
+        // require the lead (and the other lead) to be the seller's own. Text template writes are NOT here.
+        if (/^gm\/leads\/[A-Za-z0-9-]+\/(merge|unmerge|same-customer|not-duplicate|review-request)$/.test(rest)) { return true; }
         if (/^gm\/seller-profiles\/[^\/]+\/photo$/.test(rest)) { return true; }
         // A salesperson's own digital business card (the handler refuses another seller's).
         if (/^gm\/seller-profiles\/[^\/]+\/card$/.test(rest)) { return true; }
@@ -21769,7 +21783,7 @@ async function gmHandoverTarget(env, user, kind, key) {
 async function gmHandoverWork(env, clientId, name) {
     if (!name) { return { leads: [], projects: [], events: [] }; }
     var leadRows = (await env.DB.prepare(
-        "SELECT id, cliente, estagio, vendedor, vendedor_secundario FROM gm_leads WHERE client_id = ? AND (TRIM(vendedor) = ? OR TRIM(vendedor_secundario) = ?) ORDER BY cliente"
+        "SELECT id, cliente, estagio, vendedor, vendedor_secundario FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL AND (TRIM(vendedor) = ? OR TRIM(vendedor_secundario) = ?) ORDER BY cliente"
     ).bind(clientId, name, name).all()).results || [];
     var jobRows = (await env.DB.prepare(
         "SELECT j.id, j.obra, j.job_name, j.vendedor, j.run_by, j.lead_id, l.estagio AS lead_estagio " +
@@ -22909,6 +22923,10 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "DELETE", base: /^gm\/abc\// },
     { m: "POST", base: /^gm\/pricing\/[A-Za-z0-9-]+\/abc-(link|unlink)$/ },
     { m: "POST", base: /^gm\/thumbtack\/(connect|finish|disconnect|phones|test-lead)$/ },
+    // Lead card redesign: the business's text templates are written by the owner alone.
+    { m: "POST", base: /^gm\/text-templates$/ },
+    { m: "PUT", base: /^gm\/text-templates\/[A-Za-z0-9-]+$/ },
+    { m: "DELETE", base: /^gm\/text-templates\/[A-Za-z0-9-]+$/ },
     { m: "PUT", base: /^gm\/material-settings$/ },
     { m: "POST", base: /^gm\/material-settings\/apply$/ },
     { m: "PUT", base: /^gm\/seller-profiles\/[^\/]+$/ },
@@ -23842,7 +23860,7 @@ async function handleGetPipelineGap(request, env) {
             "THEN substr(trim(data_lead),1,10) ELSE date(created_at) END)";
         var entered = await env.DB.prepare(
             "SELECT client_id, COUNT(*) AS n, MAX(" + GAP_LEAD_DAY + ") AS last_day " +
-            "FROM gm_leads WHERE " + GAP_LEAD_DAY + " >= ? " +
+            "FROM gm_leads WHERE merged_into_lead_id IS NULL AND " + GAP_LEAD_DAY + " >= ? " +
             "AND " + GAP_LEAD_DAY + " <= ? GROUP BY client_id"
         ).bind(since, today).all();
 
@@ -24150,13 +24168,13 @@ async function handleGetEntrySuggestions(id, request, env) {
             "AVG(CASE WHEN " + onDay + " AND data_lead IS NOT NULL AND trim(data_lead) <> '' " +
             "         AND data_contato IS NOT NULL AND trim(data_contato) <> '' " +
             "         THEN (julianday(data_contato) - julianday(data_lead)) * 24 END) AS velocidade_resposta " +
-            "FROM gm_leads WHERE client_id = ?"
+            "FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL"
         ).bind(date, win.start, win.end, date, gmLocalTodayFor(zone), date, win.start, win.end, id).first();
 
         // The leads counted above, by name, so staff can see the pipeline is in
         // the log. Capped; the rest is reported as a number.
         var nameRows = await env.DB.prepare(
-            "SELECT id, cliente FROM gm_leads WHERE client_id = ? AND " + onDay + " " +
+            "SELECT id, cliente FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL AND " + onDay + " " +
             "ORDER BY COALESCE(NULLIF(trim(data_lead), ''), created_at), created_at LIMIT 20"
         ).bind(id, date, win.start, win.end).all();
         var leadNames = (nameRows.results || []).map(function(r) { return { id: r.id, cliente: r.cliente }; });
@@ -27172,6 +27190,28 @@ async function gmRunUpdate(env, sql, binds) {
 // Route: GET /api/clients/:id/gm/config — configurable lists + method constants
 // ---------------------------------------------------------------------------
 
+// The "Next step" content of the lead card for ONE trade: the generic set, with the trade's own
+// per stage replacements (hero and/or items) on top. `industry` is clients.industry exactly as stored;
+// a trade with no entry, or none at all, gets the generic set. Stages the file does not know are
+// ignored. Never changes the data it is given.
+function gmStageNeedsResolve(data, industry) {
+    var out = { version: data && data.version ? data.version : null, tokens: (data && data.tokens) || [], conditions: (data && data.conditions) || [], stages: {} };
+    var generic = (data && data.generic && typeof data.generic === "object") ? data.generic : {};
+    var over = (data && data.overrides && typeof industry === "string" && Object.prototype.hasOwnProperty.call(data.overrides, industry)) ? data.overrides[industry] : null;
+    Object.keys(generic).forEach(function(stage) {
+        var base = generic[stage] || {};
+        var o = over && over[stage] && typeof over[stage] === "object" ? over[stage] : null;
+        var merged = JSON.parse(JSON.stringify(base));
+        if (o) {
+            if (o.hero && typeof o.hero === "object") { merged.hero = Object.assign({}, merged.hero || {}, JSON.parse(JSON.stringify(o.hero))); }
+            if (Array.isArray(o.items)) { merged.items = JSON.parse(JSON.stringify(o.items)); }
+            if (o.note && typeof o.note === "object") { merged.note = JSON.parse(JSON.stringify(o.note)); }
+        }
+        out.stages[stage] = merged;
+    });
+    return out;
+}
+
 async function handleGetGmConfig(id, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -27184,9 +27224,19 @@ async function handleGetGmConfig(id, request, env) {
         var referralTemplateText = (referralTemplateRow && referralTemplateRow.template_text)
             ? referralTemplateRow.template_text
             : DEFAULT_WHATSAPP_TEMPLATES.partner_referral_share;
+        // The Next step content for this business's own trade (clients.industry as stored).
+        // A failed read must not take the whole config down: the card then shows the generic set.
+        var needsIndustry = null;
+        try {
+            var needsRow = await env.DB.prepare("SELECT industry FROM clients WHERE id = ?").bind(id).first();
+            needsIndustry = needsRow ? needsRow.industry : null;
+        } catch (eNeeds) {
+            console.error("stage needs: could not read the trade: " + (eNeeds && eNeeds.message));
+        }
         return jsonOk({
             config: config,
             referral_share_template: referralTemplateText,
+            stage_needs: gmStageNeedsResolve(GM_LEAD_STAGE_NEEDS, needsIndustry),
             method: {
                 // Keys, not labels. stage_defs carries the pt/en pair so a
                 // client that has not reloaded gm-labels.js still renders.
@@ -27443,10 +27493,11 @@ async function handleGetGmLeads(id, request, env) {
             // Part I6: a customer's own referral partner, how many leads came
             // through it and what closed.
             "(SELECT mp.id FROM gm_partners mp WHERE mp.client_id = l.client_id AND mp.lead_id = l.id) AS my_partner_id, " +
-            "(SELECT COUNT(*) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id) AS referrals_count, " +
-            "(SELECT COALESCE(SUM(rl.valor), 0) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.estagio = 'fechado') AS referrals_closed_value, " +
+            "(SELECT COUNT(*) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.merged_into_lead_id IS NULL) AS referrals_count, " +
+            "(SELECT COALESCE(SUM(rl.valor), 0) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.estagio = 'fechado' AND rl.merged_into_lead_id IS NULL) AS referrals_closed_value, " +
             "(SELECT COUNT(*) FROM gm_lead_contacts c WHERE c.lead_id = l.id) AS contatos_count, " +
             "(SELECT MIN(c.logged_at) FROM gm_lead_contacts c WHERE c.lead_id = l.id) AS primeiro_contato, " +
+            "(SELECT MAX(c.logged_at) FROM gm_lead_contacts c WHERE c.lead_id = l.id) AS ultimo_contato, " +
             "(SELECT e.status FROM gm_estimates e WHERE e.id = " + estPick + ") AS est_status, " +
             "(SELECT e.number || CASE WHEN e.revision > 1 THEN '-R' || e.revision ELSE '' END FROM gm_estimates e WHERE e.id = " + estPick + ") AS est_number, " +
             "(SELECT e.sent_at FROM gm_estimates e WHERE e.id = " + estPick + ") AS est_sent_at, " +
@@ -27459,7 +27510,7 @@ async function handleGetGmLeads(id, request, env) {
             gmEstimatePriceSql("l.id") + " AS estimate_price_cents " +
             "FROM gm_leads l " +
             "LEFT JOIN gm_partners p ON p.id = l.parceiro_id " +
-            "WHERE l.client_id = ?" + sellerFilter + " " +
+            "WHERE l.client_id = ? AND l.merged_into_lead_id IS NULL" + sellerFilter + " " +
             "ORDER BY COALESCE(l.data_lead, l.created_at) DESC"
         ).bind(...leadBinds).all();
         // Paused leads (paused_until later than the client's LOCAL today) leave
@@ -27975,6 +28026,31 @@ function gmLeadEmailOk(v) {
     return typeof v === "string" && v.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
 }
 
+// ---------------------------------------------------------------------------
+// MATCHING KEYS (lead card redesign, 2026-12-20). The ONE normalizer. The display
+// phone and email stay exactly as typed; these keys exist only so two leads of
+// one business can be compared (duplicates, past work).
+//   gmPhoneKey: digits only, the last 10 of them; nothing when fewer than 7.
+//   gmEmailKey: trimmed and lowercased; nothing unless it is a plain address.
+// gmLeadKeyFields turns a lead's values into the three key columns. Every
+// gm_leads INSERT and every save of a phone or email goes through these.
+// ---------------------------------------------------------------------------
+function gmPhoneKey(v) {
+    if (typeof v !== "string" && typeof v !== "number") { return null; }
+    var digits = String(v).replace(/\D/g, "");
+    if (digits.length < 7) { return null; }
+    return digits.slice(-10);
+}
+function gmEmailKey(v) {
+    if (typeof v !== "string") { return null; }
+    var e = v.trim().toLowerCase();
+    return gmLeadEmailOk(e) ? e : null;
+}
+function gmLeadKeyFields(f) {
+    f = f || {};
+    return { phone_key: gmPhoneKey(f.telefone), spouse_phone_key: gmPhoneKey(f.spouse_phone), email_key: gmEmailKey(f.email) };
+}
+
 // ==== LEAD REASON PAUSE FINANCE BEGIN ====
 // ---------------------------------------------------------------------------
 // LOST REASON, PAUSED and FINANCE STATUS on a lead (2026-11-14).
@@ -28186,7 +28262,7 @@ async function gmLeadsSummaryRow(env, clientId, sellerName, today) {
         "SUM(CASE WHEN data_lead IS NOT NULL AND data_estimate IS NOT NULL " +
         "AND (julianday(data_estimate) - julianday(data_lead)) > 1.0 AND " + np + " THEN 1 ELSE 0 END) AS fora_sla_estimate, " +
         "SUM(CASE WHEN estagio NOT IN ('fechado','perdido') AND " + np + " THEN 1 ELSE 0 END) AS live_count " +
-        "FROM gm_leads WHERE client_id = ?" +
+        "FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL" +
         (sellerName ? " AND (vendedor = ? OR vendedor_secundario = ?)" : "")
     );
     return stmt.bind.apply(stmt, binds).first();
@@ -28245,6 +28321,71 @@ async function handleGetDevLeadOtherLog(request, env) {
     }
 }
 // ==== LEAD REASON PAUSE FINANCE END ====
+
+// ---------------------------------------------------------------------------
+// The people on a lead (lead card redesign, 2026-12-20): a couple is ONE lead with
+// two people. All of these are the business's own lead data, scoped by client_id like
+// every other lead field. Over long or unlisted values are refused with a 400, never
+// cut or repaired.
+// ---------------------------------------------------------------------------
+var GM_LEAD_METHODS = ["call", "text", "whatsapp"];
+var GM_LEAD_LANGS = ["en", "pt", "es"];
+var GM_LEAD_DECISION = ["primary", "spouse"];
+
+// Reads the people fields of a body into `out`. Returns an error sentence for a bad
+// value, otherwise null. Only keys present in the body are touched.
+function gmLeadPeopleFields(body, out) {
+    function has(k) { return Object.prototype.hasOwnProperty.call(body, k); }
+    var flags = ["is_couple", "has_kids"];
+    for (var i = 0; i < flags.length; i++) {
+        var fk = flags[i];
+        if (!has(fk)) { continue; }
+        var fv = body[fk];
+        if (fv === null || fv === 0 || fv === false) { out[fk] = 0; }
+        else if (fv === 1 || fv === true) { out[fk] = 1; }
+        else { return "Invalid " + fk; }
+    }
+    var texts = [["spouse_name", 120], ["spouse_phone", 40], ["kids_names", 300]];
+    for (var j = 0; j < texts.length; j++) {
+        var tk = texts[j][0];
+        if (!has(tk)) { continue; }
+        var tv = body[tk];
+        if (tv === null) { out[tk] = null; continue; }
+        if (typeof tv !== "string") { return "Invalid " + tk; }
+        var trimmed = tv.trim();
+        if (trimmed.length > texts[j][1]) { return "Invalid " + tk; }
+        out[tk] = trimmed === "" ? null : trimmed;
+    }
+    var lists = [["decision_maker", GM_LEAD_DECISION, true], ["default_contact", GM_LEAD_DECISION, false],
+                 ["pref_method_primary", GM_LEAD_METHODS, true], ["pref_method_spouse", GM_LEAD_METHODS, true],
+                 ["lang_primary", GM_LEAD_LANGS, true], ["lang_spouse", GM_LEAD_LANGS, true]];
+    for (var m = 0; m < lists.length; m++) {
+        var lk = lists[m][0];
+        if (!has(lk)) { continue; }
+        var lv = body[lk];
+        if (lv === null || lv === "") {
+            // default_contact is never empty: clearing it means the first person.
+            out[lk] = lists[m][2] ? null : "primary";
+        } else if (typeof lv === "string" && lists[m][1].indexOf(lv) !== -1) { out[lk] = lv; }
+        else { return "Invalid " + lk; }
+    }
+    if (has("sources_json")) {
+        var sv = body.sources_json;
+        if (sv === null) { out.sources_json = null; }
+        else {
+            if (!Array.isArray(sv) || sv.length > 8) { return "Invalid sources_json"; }
+            var list = [];
+            for (var q = 0; q < sv.length; q++) {
+                if (typeof sv[q] !== "string") { return "Invalid sources_json"; }
+                var one = sv[q].trim();
+                if (one.length > 60) { return "Invalid sources_json"; }
+                if (one) { list.push(one); }
+            }
+            out.sources_json = list.length ? JSON.stringify(list) : null;
+        }
+    }
+    return null;
+}
 
 // Shared field extraction for lead create/update. Returns { fields, error }.
 // partial=true (PUT) only touches keys present in the body.
@@ -28311,6 +28452,12 @@ async function gmLeadFields(body, config, partial, env, clientId) {
         var k = strFields[i][0];
         if (has(k)) { out[k] = body[k] === null ? null : gmStr(body[k], strFields[i][1]); }
     }
+    var peopleErr = gmLeadPeopleFields(body, out);
+    if (peopleErr) { return { error: peopleErr }; }
+    // The matching keys follow the phone and the email on every save; they are never taken from the body.
+    if (has("telefone")) { out.phone_key = gmPhoneKey(out.telefone); }
+    if (has("spouse_phone")) { out.spouse_phone_key = gmPhoneKey(out.spouse_phone); }
+    if (has("email")) { out.email_key = gmEmailKey(out.email); }
     if (has("valor")) { out.valor = gmNum(body.valor); }
     // The five cost inputs, identical in name and meaning to gm_jobs so
     // gmJobComputed() can be reused verbatim against a lead row. gmNum returns
@@ -28358,7 +28505,10 @@ var GM_LEAD_LOGGED_FIELDS = [
     "data_estimate", "mes_lead", "mes_fechamento", "address", "city",
     "addr_street", "addr_city", "addr_state", "addr_zip", "addr_access",
     "servico_desc", "status_financiamento", "followups",
-    "lost_reason", "lost_reason_detail", "paused_until", "paused_reason", "finance_status", "finance_status_other"
+    "lost_reason", "lost_reason_detail", "paused_until", "paused_reason", "finance_status", "finance_status_other",
+    // Lead card redesign: the people on the lead.
+    "is_couple", "spouse_name", "spouse_phone", "has_kids", "kids_names", "decision_maker", "default_contact",
+    "pref_method_primary", "pref_method_spouse", "lang_primary", "lang_spouse", "sources_json"
 ].concat(GM_LEAD_COST_FIELDS);
 
 // Append one or more events. Accepts an array so a multi-field edit is a
@@ -28420,11 +28570,13 @@ async function gmInsertLead(env, clientId, f, actor, zone, otherLog) {
     var reasonBinds = GM_LEAD_REASON_COLS.map(function(k) {
         return f[k] !== undefined ? f[k] : null;
     });
+    var keys = gmLeadKeyFields(f);
     await env.DB.prepare(
         "INSERT INTO gm_leads (id, client_id, mes_lead, data_lead, cliente, telefone, email, origem, parceiro_id, servico, " +
         "observacao, vendedor, data_contato, data_estimate, valor, estagio, followups, proxima_acao, mes_fechamento, " +
-        "address, city, addr_street, addr_city, addr_state, addr_zip, addr_access, addr_lat, addr_lon, addr_located, created_by, updated_by, " + costCols + ", " + reasonCols + ") " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " + costMarks + ", " + reasonMarks + ")"
+        "address, city, addr_street, addr_city, addr_state, addr_zip, addr_access, addr_lat, addr_lon, addr_located, created_by, updated_by, " + costCols + ", " + reasonCols + ", " +
+        "phone_key, spouse_phone_key, email_key) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " + costMarks + ", " + reasonMarks + ", ?, ?, ?)"
     ).bind(
         leadId, clientId,
         f.mes_lead !== undefined ? f.mes_lead : null,
@@ -28457,7 +28609,8 @@ async function gmInsertLead(env, clientId, f, actor, zone, otherLog) {
         actor || null,
         actor || null,
         ...costBinds,
-        ...reasonBinds
+        ...reasonBinds,
+        keys.phone_key, keys.spouse_phone_key, keys.email_key
     ).run();
     var createEvents = [{ action: "created", field: "estagio", old_value: null, new_value: f.estagio }];
     ["lost_reason", "lost_reason_detail", "paused_until", "paused_reason", "finance_status", "finance_status_other"].forEach(function(k) {
@@ -28665,6 +28818,571 @@ async function handlePutGmLead(id, leadId, request, env) {
 // The method/result vocabularies are the SAME constants the Apex side
 // validates against, so one word means one thing across both tiers.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// RELATED LEADS, MERGE, UNMERGE, SAME CUSTOMER, NOT A DUPLICATE (lead card redesign, 2026-12-20).
+//
+// Two leads of ONE business match when a phone key, a spouse phone key or an email key is equal.
+// A merge keeps the lead in the URL (the survivor) and hides the other (the copy) with
+// merged_into_lead_id, so it can be undone. Every query is scoped by the verified client_id;
+// a seller only ever reads or touches leads that are theirs.
+// ---------------------------------------------------------------------------
+
+// Every table a merge moves rows in: the column that holds the lead id. unique: the table has
+// a unique index that allows one row per lead, so when the survivor already has one the copy's
+// row stays on the hidden copy (and is reported). where: only those rows move.
+var GM_MERGE_CHILD_TABLES = [
+    { t: "gm_estimates", c: "lead_id" }, { t: "gm_invoices", c: "lead_id" }, { t: "gm_contracts", c: "lead_id" },
+    { t: "gm_change_orders", c: "lead_id" }, { t: "gm_job_acks", c: "lead_id" }, { t: "gm_homeowner_responses", c: "lead_id" },
+    { t: "gm_partners", c: "lead_id", unique: true }, { t: "gm_booking_requests", c: "lead_id" }, { t: "gm_events", c: "lead_id" },
+    { t: "gm_jobs", c: "lead_id", unique: true }, { t: "gm_lead_contacts", c: "lead_id" }, { t: "gm_lead_events", c: "lead_id" },
+    { t: "gm_lead_files", c: "lead_id" }, { t: "gm_send_log", c: "lead_id" }, { t: "gm_job_value_history", c: "lead_id" },
+    { t: "gm_meta_events", c: "lead_id" }, { t: "gm_thumbtack_events", c: "lead_id" }, { t: "leads_grid_events", c: "lead_id" },
+    { t: "gm_lead_other_log", c: "lead_id" }, { t: "gm_base_ouro", c: "reactivated_lead_id" },
+    { t: "gm_notes", c: "parent_id", where: "parent_type = 'lead'" }
+];
+// The survivor's own value is kept; the copy fills it only when it is empty. A different value
+// from the copy goes to History. Money and the salesperson are never overwritten by a merge.
+var GM_MERGE_FILL_ONLY = ["vendedor", "vendedor_secundario", "valor", "material", "mao_de_obra", "outros", "custo_administrativo", "comissao", "imposto"];
+// Both filled and different: the newest lead's value wins, the other goes to History.
+var GM_MERGE_NEWEST_WINS = ["servico", "servico_desc", "observacao", "proxima_acao", "data_estimate", "email", "parceiro_id", "status_financiamento",
+    "finance_status", "finance_status_other", "spouse_name", "kids_names", "decision_maker", "pref_method_primary", "pref_method_spouse",
+    "lang_primary", "lang_spouse", "actual_referrer", "addr_access", "property_county", "property_type"];
+// The address moves as one block, so a street never lands next to another lead's city.
+var GM_MERGE_ADDRESS_GROUP = ["address", "city", "addr_street", "addr_city", "addr_state", "addr_zip", "addr_lat", "addr_lon", "addr_located"];
+
+function gmMergeEmpty(v) { return v === null || v === undefined || v === ""; }
+
+function gmLeadSourcesList(lead) {
+    var list = [];
+    try { var p = lead && lead.sources_json ? JSON.parse(lead.sources_json) : null; if (Array.isArray(p)) { list = p.filter(function(x) { return typeof x === "string" && x; }); } } catch (e) { list = []; }
+    if (!list.length && lead && lead.origem) { list = [lead.origem]; }
+    return list;
+}
+
+// Pure: what a merge does to the survivor's row. Returns { sets, conflicts } where sets is
+// column -> new value and conflicts is [{ field, old_value, new_value }] (old_value is the one
+// that lost, so History keeps it).
+function gmMergePlan(survivor, other) {
+    var sets = {}, conflicts = [];
+    var otherNewer = String(other.updated_at || other.created_at || "") > String(survivor.updated_at || survivor.created_at || "");
+    GM_MERGE_FILL_ONLY.forEach(function(k) {
+        if (gmMergeEmpty(other[k])) { return; }
+        if (gmMergeEmpty(survivor[k])) { sets[k] = other[k]; }
+        else if (String(survivor[k]) !== String(other[k])) { conflicts.push({ field: k, old_value: other[k], new_value: survivor[k] }); }
+    });
+    GM_MERGE_NEWEST_WINS.forEach(function(k) {
+        if (gmMergeEmpty(other[k])) { return; }
+        if (gmMergeEmpty(survivor[k])) { sets[k] = other[k]; }
+        else if (String(survivor[k]) !== String(other[k])) {
+            if (otherNewer) { sets[k] = other[k]; conflicts.push({ field: k, old_value: survivor[k], new_value: other[k] }); }
+            else { conflicts.push({ field: k, old_value: other[k], new_value: survivor[k] }); }
+        }
+    });
+    ["is_couple", "has_kids"].forEach(function(k) { if (Number(other[k]) === 1 && Number(survivor[k]) !== 1) { sets[k] = 1; } });
+    // The address as a block.
+    var sHas = !gmMergeEmpty(survivor.addr_street) || !gmMergeEmpty(survivor.address);
+    var oHas = !gmMergeEmpty(other.addr_street) || !gmMergeEmpty(other.address);
+    var sLine = survivor.addr_street || survivor.address, oLine = other.addr_street || other.address;
+    if (oHas && (!sHas || (String(sLine) !== String(oLine) && otherNewer))) {
+        GM_MERGE_ADDRESS_GROUP.forEach(function(k) { sets[k] = other[k] === undefined ? null : other[k]; });
+        if (sHas) { conflicts.push({ field: survivor.addr_street ? "addr_street" : "address", old_value: sLine, new_value: oLine }); }
+    } else if (oHas && sHas && String(sLine) !== String(oLine)) {
+        conflicts.push({ field: other.addr_street ? "addr_street" : "address", old_value: oLine, new_value: sLine });
+    }
+    // The spouse phone, then the main phone: two different numbers are both kept.
+    var spouse = survivor.spouse_phone;
+    if (!gmMergeEmpty(other.spouse_phone)) {
+        if (gmMergeEmpty(spouse)) { spouse = other.spouse_phone; sets.spouse_phone = spouse; }
+        else if (gmPhoneKey(spouse) !== gmPhoneKey(other.spouse_phone) && String(spouse) !== String(other.spouse_phone)) {
+            if (otherNewer) { conflicts.push({ field: "spouse_phone", old_value: spouse, new_value: other.spouse_phone }); spouse = other.spouse_phone; sets.spouse_phone = spouse; }
+            else { conflicts.push({ field: "spouse_phone", old_value: other.spouse_phone, new_value: spouse }); }
+        }
+    }
+    var phone = survivor.telefone;
+    if (!gmMergeEmpty(other.telefone)) {
+        if (gmMergeEmpty(phone)) { phone = other.telefone; sets.telefone = phone; }
+        else {
+            var kA = gmPhoneKey(phone), kB = gmPhoneKey(other.telefone);
+            var same = kA && kB ? kA === kB : String(phone) === String(other.telefone);
+            var spouseKey = gmPhoneKey(spouse);
+            if (!same && !(kB && kB === spouseKey)) {
+                if (gmMergeEmpty(spouse)) { spouse = other.telefone; sets.spouse_phone = spouse; }
+                else {
+                    var obs = sets.observacao !== undefined ? sets.observacao : survivor.observacao;
+                    sets.observacao = ((obs ? obs + "\n" : "") + "Second phone: " + other.telefone).slice(0, 2000);
+                }
+            }
+        }
+    }
+    // Sources: a list, the survivor's first. origem stays the first one.
+    var union = gmLeadSourcesList(survivor);
+    gmLeadSourcesList(other).forEach(function(x) {
+        if (union.length < 8 && !union.some(function(y) { return y.toLowerCase() === x.toLowerCase(); })) { union.push(x); }
+    });
+    if (union.length) {
+        sets.sources_json = JSON.stringify(union);
+        if (gmMergeEmpty(survivor.origem) && GM_ORIGENS.indexOf(union[0]) !== -1) { sets.origem = union[0]; }
+    }
+    var final = Object.assign({}, survivor, sets);
+    sets.phone_key = gmPhoneKey(final.telefone);
+    sets.spouse_phone_key = gmPhoneKey(final.spouse_phone);
+    sets.email_key = gmEmailKey(final.email);
+    return { sets: sets, conflicts: conflicts };
+}
+
+function gmLeadBodyId(body) {
+    var v = body && body.other_lead_id;
+    return typeof v === "string" && /^[A-Za-z0-9-]{1,64}$/.test(v) ? v : null;
+}
+
+// Who is calling and which two leads: { block } with the answer to send, or { lead, other, user }.
+// A seller must own BOTH leads; the owner and staff can use any lead of the business.
+async function gmLeadPairGuard(env, user, clientId, leadId, body) {
+    if (!user) { return { block: jsonErr("Unauthorized", 401) }; }
+    if (!requireClientAccess(user, clientId)) { return { block: jsonErr("Forbidden", 403) }; }
+    var lead = await gmOwnedRow(env, "gm_leads", leadId, clientId);
+    if (!lead) { return { block: jsonErr("Lead not found", 404) }; }
+    var seller = sessionSellerName(user);
+    if (seller && !sellerCanActOnLead(lead, seller)) { return { block: jsonErr("Forbidden", 403) }; }
+    var otherId = gmLeadBodyId(body);
+    if (!otherId || otherId === leadId) { return { block: jsonErr("Invalid lead", 400) }; }
+    var other = await gmOwnedRow(env, "gm_leads", otherId, clientId);
+    if (!other) { return { block: jsonErr("Lead not found", 404) }; }
+    if (seller && !sellerCanActOnLead(other, seller)) { return { block: jsonErr("Forbidden", 403) }; }
+    return { lead: lead, other: other, user: user };
+}
+
+async function gmReadJsonBody(request) {
+    try { var b = await request.json(); return b && typeof b === "object" ? b : {}; } catch (e) { return {}; }
+}
+
+// The other live leads that look like this one, and the earlier closed work of the same
+// customer. Only what the banner and the strip need.
+async function gmLeadRelatedRows(env, clientId, lead, sellerName) {
+    var phones = [];
+    [lead.phone_key || gmPhoneKey(lead.telefone), lead.spouse_phone_key || gmPhoneKey(lead.spouse_phone)].forEach(function(k) { if (k && phones.indexOf(k) === -1) { phones.push(k); } });
+    var email = lead.email_key || gmEmailKey(lead.email);
+    var conds = [], binds = [clientId, lead.id];
+    if (phones.length) {
+        var marks = phones.map(function() { return "?"; }).join(", ");
+        conds.push("l.phone_key IN (" + marks + ")", "l.spouse_phone_key IN (" + marks + ")");
+        binds = binds.concat(phones, phones);
+    }
+    if (email) { conds.push("l.email_key = ?"); binds.push(email); }
+    if (!conds.length) { return { duplicates: [], past_work: [] }; }
+    var sellerSql = sellerName ? " AND (l.vendedor = ? OR l.vendedor_secundario = ?)" : "";
+    if (sellerName) { binds.push(sellerName, sellerName); }
+    var relStmt = env.DB.prepare(
+        "SELECT l.id, l.cliente, l.estagio, l.valor, l.data_lead, l.created_at, l.stage_changed_at, l.origem, l.sources_json, l.phone_key, l.spouse_phone_key, " +
+        "j.id AS project_id, COALESCE(j.job_name, j.obra) AS project_name " +
+        "FROM gm_leads l LEFT JOIN gm_jobs j ON j.lead_id = l.id AND j.client_id = l.client_id " +
+        "WHERE l.client_id = ? AND l.id != ? AND l.merged_into_lead_id IS NULL AND (" + conds.join(" OR ") + ")" + sellerSql + " " +
+        "ORDER BY COALESCE(l.data_lead, l.created_at) DESC LIMIT 100"
+    );
+    var res = await relStmt.bind.apply(relStmt, binds).all();
+    var links = (await env.DB.prepare(
+        "SELECT lead_id, other_lead_id, kind FROM gm_lead_links WHERE client_id = ? AND (lead_id = ? OR other_lead_id = ?)"
+    ).bind(clientId, lead.id, lead.id).all()).results || [];
+    var hidden = {}, notSame = {};
+    links.forEach(function(k) {
+        var oid = k.lead_id === lead.id ? k.other_lead_id : k.lead_id;
+        hidden[oid] = true;
+        if (k.kind === "not_duplicate") { notSame[oid] = true; }
+    });
+    var out = { duplicates: [], past_work: [] };
+    (res.results || []).forEach(function(r) {
+        var sources = gmLeadSourcesList(r);
+        var item = {
+            id: r.id, name: r.cliente, stage: r.estagio, value: r.valor === undefined ? null : r.valor,
+            date: r.data_lead || r.created_at || null, source: r.origem || sources[0] || null, sources: sources
+        };
+        if (r.estagio === "fechado") {
+            if (notSame[r.id]) { return; }
+            item.closed_at = r.stage_changed_at || null;
+            item.project_id = r.project_id || null;
+            item.project_name = r.project_name || null;
+            out.past_work.push(item);
+        } else if (r.estagio !== "perdido") {
+            if (hidden[r.id]) { return; }
+            item.match = (r.phone_key && phones.indexOf(r.phone_key) !== -1) || (r.spouse_phone_key && phones.indexOf(r.spouse_phone_key) !== -1) ? "phone" : "email";
+            out.duplicates.push(item);
+        }
+    });
+    return out;
+}
+
+// GET /api/clients/:id/gm/leads/:leadId/related   -> { duplicates: [...], past_work: [...] }
+async function handleGetGmLeadRelated(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        var lead = await gmOwnedRow(env, "gm_leads", leadId, id);
+        if (!lead) { return jsonErr("Lead not found", 404); }
+        var seller = sessionSellerName(user);
+        if (seller && !sellerCanActOnLead(lead, seller)) { return jsonErr("Forbidden", 403); }
+        return jsonOk(await gmLeadRelatedRows(env, id, lead, seller));
+    } catch (e) {
+        console.error("lead related failed: " + (e && e.message));
+        return jsonErr("Could not load related leads", 500);
+    }
+}
+
+// The statements that move every child row of the copy to the survivor, each guarded so they
+// do nothing unless the copy is marked as merged into THIS survivor in the same batch.
+function gmMergeChildStmts(env, clientId, survivorId, otherId) {
+    var stmts = [];
+    var guard = "EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?)";
+    GM_MERGE_CHILD_TABLES.forEach(function(c) {
+        var where = c.t + "." + c.c + " = ? AND " + c.t + ".client_id = ?" + (c.where ? " AND " + c.where : "") + " AND " + guard;
+        var wBinds = [otherId, clientId, otherId, clientId, survivorId];
+        if (c.unique) {
+            where += " AND NOT EXISTS (SELECT 1 FROM " + c.t + " x WHERE x." + c.c + " = ? AND x.client_id = ?)";
+            wBinds = wBinds.concat([survivorId, clientId]);
+        }
+        var logSql = "INSERT INTO gm_lead_merge_rows (id, client_id, survivor_lead_id, merged_lead_id, table_name, row_id, created_at) " +
+            "SELECT lower(hex(randomblob(16))), ?, ?, ?, ?, " + c.t + ".id, datetime('now') FROM " + c.t + " WHERE " + where;
+        var moveSql = "UPDATE " + c.t + " SET " + c.c + " = ? WHERE " + where.replace(new RegExp(c.t + "\\.", "g"), "");
+        var s1 = env.DB.prepare(logSql);
+        stmts.push(s1.bind.apply(s1, [clientId, survivorId, otherId, c.t].concat(wBinds)));
+        var s2 = env.DB.prepare(moveSql);
+        stmts.push(s2.bind.apply(s2, [survivorId].concat(wBinds)));
+    });
+    return stmts;
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/merge  { other_lead_id }
+async function handlePostGmLeadMerge(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var body = await gmReadJsonBody(request);
+        var g = await gmLeadPairGuard(env, user, id, leadId, body);
+        if (g.block) { return g.block; }
+        var survivor = g.lead, other = g.other;
+        if (survivor.merged_into_lead_id || other.merged_into_lead_id) { return jsonErr("One of these leads is already merged", 409); }
+        var actor = actorName(user);
+        var plan = gmMergePlan(survivor, other);
+        // Which one-per-lead rows will stay behind on the hidden copy.
+        var leftBehind = [];
+        for (var i = 0; i < GM_MERGE_CHILD_TABLES.length; i++) {
+            var c = GM_MERGE_CHILD_TABLES[i];
+            if (!c.unique) { continue; }
+            var sHas = await env.DB.prepare("SELECT 1 AS x FROM " + c.t + " WHERE " + c.c + " = ? AND client_id = ? LIMIT 1").bind(leadId, id).first();
+            var oHas = await env.DB.prepare("SELECT 1 AS x FROM " + c.t + " WHERE " + c.c + " = ? AND client_id = ? LIMIT 1").bind(other.id, id).first();
+            if (sHas && oHas) { leftBehind.push({ table: c.t, reason: "survivor_has_one" }); }
+        }
+        var stmts = [];
+        // 1. The mark, guarded: only one merge of this copy can win.
+        stmts.push(env.DB.prepare(
+            "UPDATE gm_leads SET merged_into_lead_id = ?, merged_at = datetime('now') WHERE id = ? AND client_id = ? AND merged_into_lead_id IS NULL " +
+            "AND EXISTS (SELECT 1 FROM gm_leads s WHERE s.id = ? AND s.client_id = ? AND s.merged_into_lead_id IS NULL)"
+        ).bind(leadId, other.id, id, leadId, id));
+        // 2. The survivor's fields, only while the copy is marked as merged into it.
+        var cols = Object.keys(plan.sets);
+        var upd = env.DB.prepare(
+            "UPDATE gm_leads SET " + cols.map(function(k) { return k + " = ?"; }).concat(["updated_by = ?", "updated_at = datetime('now')"]).join(", ") +
+            " WHERE id = ? AND client_id = ? AND EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?)"
+        );
+        stmts.push(upd.bind.apply(upd, cols.map(function(k) { return plan.sets[k] === undefined ? null : plan.sets[k]; }).concat([actor, leadId, id, other.id, id, leadId])));
+        // 3. The child rows, each logged as it moves; 4. the marker row that makes the merge undoable.
+        stmts = stmts.concat(gmMergeChildStmts(env, id, leadId, other.id));
+        stmts.push(env.DB.prepare(
+            "INSERT INTO gm_lead_merge_rows (id, client_id, survivor_lead_id, merged_lead_id, table_name, row_id, created_at) " +
+            "SELECT lower(hex(randomblob(16))), client_id, ?, id, 'gm_leads', id, datetime('now') FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?"
+        ).bind(leadId, other.id, id, leadId));
+        var results = await env.DB.batch(stmts);
+        if (!results || !results[0] || !results[0].meta || Number(results[0].meta.changes) !== 1) { return jsonErr("One of these leads is already merged", 409); }
+        var events = [{ action: "lead_merged", field: "merge", old_value: null, new_value: other.cliente }];
+        plan.conflicts.forEach(function(k) { events.push({ action: "merge_conflict", field: k.field, old_value: k.old_value, new_value: k.new_value }); });
+        leftBehind.forEach(function(k) { events.push({ action: "merge_left_behind", field: "merge", old_value: null, new_value: k.table }); });
+        await gmLogLeadEvents(env, id, leadId, actor, events);
+        var counts = (await env.DB.prepare(
+            "SELECT table_name, COUNT(*) AS n FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? AND table_name != 'gm_leads' GROUP BY table_name"
+        ).bind(id, leadId, other.id).all()).results || [];
+        var moved = {};
+        counts.forEach(function(r) { moved[r.table_name] = r.n; });
+        return jsonOk({ merged: true, survivor_id: leadId, merged_id: other.id, moved: moved, left_behind: leftBehind,
+            conflicts: plan.conflicts.map(function(k) { return k.field; }), lead: await gmOwnedRow(env, "gm_leads", leadId, id) });
+    } catch (e) {
+        console.error("lead merge failed: " + (e && e.message));
+        return jsonErr("Could not merge the leads", 500);
+    }
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/unmerge  { other_lead_id? }  (the last merge by default)
+async function handlePostGmLeadUnmerge(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        var lead = await gmOwnedRow(env, "gm_leads", leadId, id);
+        if (!lead) { return jsonErr("Lead not found", 404); }
+        var seller = sessionSellerName(user);
+        if (seller && !sellerCanActOnLead(lead, seller)) { return jsonErr("Forbidden", 403); }
+        var body = await gmReadJsonBody(request);
+        var wantId = null;
+        if (body.other_lead_id !== undefined && body.other_lead_id !== null) {
+            wantId = gmLeadBodyId(body);
+            if (!wantId) { return jsonErr("Invalid lead", 400); }
+        }
+        var copyStmt = env.DB.prepare(
+            "SELECT * FROM gm_leads WHERE client_id = ? AND merged_into_lead_id = ?" + (wantId ? " AND id = ?" : "") + " ORDER BY merged_at DESC, rowid DESC LIMIT 1"
+        );
+        var copy = await copyStmt.bind.apply(copyStmt, wantId ? [id, leadId, wantId] : [id, leadId]).first();
+        if (!copy) { return jsonErr("There is no merge to undo", 409); }
+        if (seller && !sellerCanActOnLead(copy, seller)) { return jsonErr("Forbidden", 403); }
+        var counts = (await env.DB.prepare(
+            "SELECT table_name, COUNT(*) AS n FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? GROUP BY table_name"
+        ).bind(id, leadId, copy.id).all()).results || [];
+        if (!counts.length) { return jsonErr("There is no merge to undo", 409); }
+        var moved = {};
+        counts.forEach(function(r) { if (r.table_name !== "gm_leads") { moved[r.table_name] = r.n; } });
+        var guard = "EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?)";
+        var stmts = [];
+        GM_MERGE_CHILD_TABLES.forEach(function(c) {
+            var sql = "UPDATE " + c.t + " SET " + c.c + " = ? WHERE " + c.c + " = ? AND client_id = ?" + (c.where ? " AND " + c.where : "") +
+                " AND id IN (SELECT row_id FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? AND table_name = ?) AND " + guard;
+            var binds = [copy.id, leadId, id, id, leadId, copy.id, c.t, copy.id, id, leadId];
+            if (c.unique) { sql += " AND NOT EXISTS (SELECT 1 FROM " + c.t + " x WHERE x." + c.c + " = ? AND x.client_id = ?)"; binds = binds.concat([copy.id, id]); }
+            var s = env.DB.prepare(sql);
+            stmts.push(s.bind.apply(s, binds));
+        });
+        stmts.push(env.DB.prepare(
+            "DELETE FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? AND " + guard
+        ).bind(id, leadId, copy.id, copy.id, id, leadId));
+        stmts.push(env.DB.prepare(
+            "UPDATE gm_leads SET merged_into_lead_id = NULL, merged_at = NULL WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?"
+        ).bind(copy.id, id, leadId));
+        var results = await env.DB.batch(stmts);
+        var last = results && results[results.length - 1];
+        if (!last || !last.meta || Number(last.meta.changes) !== 1) { return jsonErr("There is no merge to undo", 409); }
+        await gmLogLeadEvents(env, id, leadId, actorName(user), [{ action: "lead_unmerged", field: "merge", old_value: null, new_value: copy.cliente }]);
+        return jsonOk({ unmerged: true, survivor_id: leadId, restored_id: copy.id, moved: moved,
+            lead: await gmOwnedRow(env, "gm_leads", leadId, id), restored_lead: await gmOwnedRow(env, "gm_leads", copy.id, id) });
+    } catch (e) {
+        console.error("lead unmerge failed: " + (e && e.message));
+        return jsonErr("Could not undo the merge", 500);
+    }
+}
+
+// One link row, once: the same pair and kind (in either direction) is never written twice.
+function gmLeadLinkStmt(env, clientId, leadId, otherId, kind, actor) {
+    return env.DB.prepare(
+        "INSERT INTO gm_lead_links (id, client_id, lead_id, other_lead_id, kind, created_at, created_by) " +
+        "SELECT ?, ?, ?, ?, ?, datetime('now'), ? WHERE NOT EXISTS (SELECT 1 FROM gm_lead_links WHERE client_id = ? AND kind = ? AND " +
+        "((lead_id = ? AND other_lead_id = ?) OR (lead_id = ? AND other_lead_id = ?)))"
+    ).bind(crypto.randomUUID(), clientId, leadId, otherId, kind, actor, clientId, kind, leadId, otherId, otherId, leadId);
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/same-customer  { other_lead_id }
+async function handlePostGmLeadSameCustomer(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var g = await gmLeadPairGuard(env, user, id, leadId, await gmReadJsonBody(request));
+        if (g.block) { return g.block; }
+        var lead = g.lead, other = g.other, actor = actorName(user);
+        var sets = {}, copied = [];
+        ["is_couple", "has_kids"].forEach(function(k) { if (Number(other[k]) === 1 && Number(lead[k]) !== 1) { sets[k] = 1; } });
+        ["spouse_name", "spouse_phone", "kids_names", "decision_maker", "pref_method_primary", "pref_method_spouse", "lang_primary", "lang_spouse"].forEach(function(k) {
+            if (!gmMergeEmpty(other[k]) && gmMergeEmpty(lead[k])) { sets[k] = other[k]; }
+        });
+        if (Number(lead.is_couple) !== 1 && !gmMergeEmpty(other.default_contact) && other.default_contact !== lead.default_contact) { sets.default_contact = other.default_contact; }
+        if (sets.spouse_phone !== undefined) { sets.spouse_phone_key = gmPhoneKey(sets.spouse_phone); }
+        var cols = Object.keys(sets);
+        var stmts = [gmLeadLinkStmt(env, id, leadId, other.id, "same_customer", actor)];
+        if (cols.length) {
+            var upd = env.DB.prepare("UPDATE gm_leads SET " + cols.map(function(k) { return k + " = ?"; }).concat(["updated_by = ?", "updated_at = datetime('now')"]).join(", ") + " WHERE id = ? AND client_id = ?");
+            stmts.push(upd.bind.apply(upd, cols.map(function(k) { return sets[k]; }).concat([actor, leadId, id])));
+        }
+        await env.DB.batch(stmts);
+        var events = [{ action: "same_customer_marked", field: "merge", old_value: null, new_value: other.cliente }];
+        cols.forEach(function(k) {
+            if (k === "spouse_phone_key") { return; }
+            copied.push(k);
+            events.push({ action: "updated", field: k, old_value: lead[k], new_value: sets[k] });
+        });
+        await gmLogLeadEvents(env, id, leadId, actor, events);
+        return jsonOk({ linked: true, copied: copied, lead: await gmOwnedRow(env, "gm_leads", leadId, id) });
+    } catch (e) {
+        console.error("lead same customer failed: " + (e && e.message));
+        return jsonErr("Could not save", 500);
+    }
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/not-duplicate  { other_lead_id }
+async function handlePostGmLeadNotDuplicate(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var g = await gmLeadPairGuard(env, user, id, leadId, await gmReadJsonBody(request));
+        if (g.block) { return g.block; }
+        var actor = actorName(user);
+        await env.DB.batch([gmLeadLinkStmt(env, id, leadId, g.other.id, "not_duplicate", actor)]);
+        await gmLogLeadEvents(env, id, leadId, actor, [{ action: "not_duplicate_marked", field: "merge", old_value: null, new_value: g.other.cliente }]);
+        return jsonOk({ marked: true });
+    } catch (e) {
+        console.error("lead not duplicate failed: " + (e && e.message));
+        return jsonErr("Could not save", 500);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TEXT TEMPLATES (lead card redesign, 2026-12-20). The business's own messages, per business, with
+// favorites. Nothing is sent by Apex: the page opens Messages or WhatsApp with the merged text and the
+// seller presses Send. The library ships empty. Reading is for the owner and the sellers of the business;
+// creating, editing, starring and archiving is the owner's alone. Separate from message_templates
+// (Apex's own system templates).
+// The eight objection keys are the contact log's eight objections (GM_LEAD_OBJECTIONS) in the same order,
+// written the way the lost reasons write them.
+// ---------------------------------------------------------------------------
+var GM_TEXT_OBJECTION_KEYS = ["too_expensive", "others_cheaper", "cant_afford", "need_to_think", "need_to_talk", "getting_quotes", "already_have_someone", "dont_need_it"];
+var GM_TEXT_MERGE_FIELDS = ["{name}", "{seller}", "{company}", "{service}", "{link}"];
+var GM_TEXT_TEMPLATE_COLS = "id, group_name, title, body_en, body_pt, body_es, objection_key, favorite, sort_order, archived";
+
+// The fields of a template from a request body, merged over `existing` (null for a create).
+// Returns { fields } with the full row values, or { error }.
+function gmTextTemplateFields(body, existing) {
+    function has(k) { return Object.prototype.hasOwnProperty.call(body, k); }
+    var out = {
+        group_name: existing ? existing.group_name : null, title: existing ? existing.title : null,
+        body_en: existing ? existing.body_en : null, body_pt: existing ? existing.body_pt : null, body_es: existing ? existing.body_es : null,
+        objection_key: existing ? existing.objection_key : null, favorite: existing ? existing.favorite : 0,
+        sort_order: existing ? existing.sort_order : 0, archived: existing ? existing.archived : 0
+    };
+    var changed = 0;
+    if (has("title")) {
+        if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 80) { return { error: "Invalid title" }; }
+        out.title = body.title.trim(); changed++;
+    }
+    if (has("group_name")) {
+        if (body.group_name === null || body.group_name === "") { out.group_name = null; }
+        else if (typeof body.group_name !== "string" || body.group_name.trim().length > 60) { return { error: "Invalid group" }; }
+        else { out.group_name = body.group_name.trim() || null; }
+        changed++;
+    }
+    ["body_en", "body_pt", "body_es"].forEach(function(k) {
+        if (out.error || !has(k)) { return; }
+        if (body[k] === null || body[k] === "") { out[k] = null; }
+        else if (typeof body[k] !== "string" || body[k].length > 600) { out.error = "Invalid " + k; return; }
+        else { out[k] = body[k].trim() ? body[k] : null; }
+        changed++;
+    });
+    if (out.error) { return { error: out.error }; }
+    if (has("objection_key")) {
+        if (body.objection_key === null || body.objection_key === "") { out.objection_key = null; }
+        else if (typeof body.objection_key !== "string" || GM_TEXT_OBJECTION_KEYS.indexOf(body.objection_key) === -1) { return { error: "Invalid objection" }; }
+        else { out.objection_key = body.objection_key; }
+        changed++;
+    }
+    ["favorite", "archived"].forEach(function(k) {
+        if (out.error || !has(k)) { return; }
+        if (body[k] === 0 || body[k] === false || body[k] === null) { out[k] = 0; }
+        else if (body[k] === 1 || body[k] === true) { out[k] = 1; }
+        else { out.error = "Invalid " + k; return; }
+        changed++;
+    });
+    if (out.error) { return { error: out.error }; }
+    if (has("sort_order")) {
+        if (typeof body.sort_order !== "number" || !isFinite(body.sort_order) || body.sort_order < 0 || body.sort_order > 9999 || Math.floor(body.sort_order) !== body.sort_order) { return { error: "Invalid order" }; }
+        out.sort_order = body.sort_order; changed++;
+    }
+    if (!out.title) { return { error: "Invalid title" }; }
+    if (!out.body_en && !out.body_pt && !out.body_es) { return { error: "A template needs some text" }; }
+    if (!changed) { return { error: "Nothing to update" }; }
+    return { fields: out };
+}
+
+// GET /api/clients/:id/gm/text-templates  -> { templates: [...], objection_keys, merge_fields }
+async function handleGetGmTextTemplates(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        // Only the owner side may ask for the archived ones (to bring one back).
+        var withArchived = !sessionSellerName(user) && new URL(request.url).searchParams.get("include_archived") === "1";
+        var res = await env.DB.prepare(
+            "SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE client_id = ?" + (withArchived ? "" : " AND archived = 0") +
+            " ORDER BY COALESCE(group_name, ''), sort_order, title, rowid"
+        ).bind(id).all();
+        return jsonOk({ templates: res.results || [], objection_keys: GM_TEXT_OBJECTION_KEYS, merge_fields: GM_TEXT_MERGE_FIELDS });
+    } catch (e) {
+        console.error("text templates read failed: " + (e && e.message));
+        return jsonErr("Could not load the templates", 500);
+    }
+}
+
+// The caller, once they are known to be the owner side of this business.
+function gmTextTemplateOwnerGuard(user, clientId) {
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (!requireClientAccess(user, clientId)) { return jsonErr("Forbidden", 403); }
+    if (sessionSellerName(user)) { return jsonErr("Forbidden", 403); }
+    return null;
+}
+
+// POST /api/clients/:id/gm/text-templates   (owner only)
+async function handlePostGmTextTemplate(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = gmTextTemplateOwnerGuard(user, id);
+        if (block) { return block; }
+        var body = await gmReadJsonBody(request);
+        var parsed = gmTextTemplateFields(body, null);
+        if (parsed.error === "Nothing to update") { parsed = { error: "Invalid template" }; }
+        if (parsed.error) { return jsonErr(parsed.error, 400); }
+        var live = await env.DB.prepare("SELECT COUNT(*) AS n FROM gm_text_templates WHERE client_id = ? AND archived = 0").bind(id).first();
+        if (live && live.n >= 200) { return jsonErr("Too many templates", 400); }
+        var f = parsed.fields, tid = crypto.randomUUID();
+        await env.DB.prepare(
+            "INSERT INTO gm_text_templates (id, client_id, group_name, title, body_en, body_pt, body_es, objection_key, favorite, sort_order, archived, created_at, updated_at, updated_by) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, datetime('now'), datetime('now'), ?)"
+        ).bind(tid, id, f.group_name, f.title, f.body_en, f.body_pt, f.body_es, f.objection_key, f.favorite, f.sort_order, actorName(user)).run();
+        var row = await env.DB.prepare("SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(tid, id).first();
+        return jsonOk({ template: row });
+    } catch (e) {
+        console.error("text template create failed: " + (e && e.message));
+        return jsonErr("Could not save the template", 500);
+    }
+}
+
+// PUT /api/clients/:id/gm/text-templates/:templateId   (owner only; one statement scoped by id and client)
+async function handlePutGmTextTemplate(id, templateId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = gmTextTemplateOwnerGuard(user, id);
+        if (block) { return block; }
+        var existing = await env.DB.prepare("SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(templateId, id).first();
+        if (!existing) { return jsonErr("Template not found", 404); }
+        var body = await gmReadJsonBody(request);
+        var parsed = gmTextTemplateFields(body, existing);
+        if (parsed.error) { return jsonErr(parsed.error, 400); }
+        var f = parsed.fields;
+        await env.DB.prepare(
+            "UPDATE gm_text_templates SET group_name = ?, title = ?, body_en = ?, body_pt = ?, body_es = ?, objection_key = ?, favorite = ?, sort_order = ?, archived = ?, " +
+            "updated_at = datetime('now'), updated_by = ? WHERE id = ? AND client_id = ?"
+        ).bind(f.group_name, f.title, f.body_en, f.body_pt, f.body_es, f.objection_key, f.favorite, f.sort_order, f.archived, actorName(user), templateId, id).run();
+        var row = await env.DB.prepare("SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(templateId, id).first();
+        return jsonOk({ template: row });
+    } catch (e) {
+        console.error("text template update failed: " + (e && e.message));
+        return jsonErr("Could not save the template", 500);
+    }
+}
+
+// DELETE /api/clients/:id/gm/text-templates/:templateId   (owner only; archives, never removes)
+async function handleDeleteGmTextTemplate(id, templateId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = gmTextTemplateOwnerGuard(user, id);
+        if (block) { return block; }
+        var existing = await env.DB.prepare("SELECT id FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(templateId, id).first();
+        if (!existing) { return jsonErr("Template not found", 404); }
+        await env.DB.prepare("UPDATE gm_text_templates SET archived = 1, updated_at = datetime('now'), updated_by = ? WHERE id = ? AND client_id = ?").bind(actorName(user), templateId, id).run();
+        return jsonOk({ archived: true });
+    } catch (e) {
+        console.error("text template archive failed: " + (e && e.message));
+        return jsonErr("Could not archive the template", 500);
+    }
+}
 
 // GET /api/clients/:id/gm/leads/:leadId/events — the lead's history.
 //
@@ -29082,12 +29800,13 @@ async function handlePostGmBaseOuroReactivate(id, rowId, request, env) {
         if (!dataLead || !String(dataLead).trim()) { dataLead = tzLocalNowStamp(await resolveRequestZone(request, env, id)); }
         var mesLead = gmStr(body.mes_lead, 40);
         var leadId = crypto.randomUUID();
+        var baseKeys = gmLeadKeyFields({ telefone: row.telefone });
         await env.DB.prepare(
             "INSERT INTO gm_leads (id, client_id, mes_lead, data_lead, cliente, telefone, servico, origem, estagio, " +
-            "created_by, updated_by) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 'Base de Clientes', 'novo_lead', ?, ?)"
+            "created_by, updated_by, phone_key, spouse_phone_key, email_key) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'Base de Clientes', 'novo_lead', ?, ?, ?, ?, ?)"
         ).bind(leadId, id, mesLead, dataLead, row.cliente, row.telefone, null,
-               actorName(user), actorName(user)).run();
+               actorName(user), actorName(user), baseKeys.phone_key, baseKeys.spouse_phone_key, baseKeys.email_key).run();
         // The SECOND lead-insert path, easy to miss: reactivating a dormant
         // customer creates a real lead, so it gets a real 'created' event.
         await gmLogLeadEvents(env, id, leadId, actorName(user), [
@@ -29151,8 +29870,8 @@ async function handleGetGmPartners(id, request, env) {
         }
         var rows = await env.DB.prepare(
             "SELECT p.*, " +
-            "(SELECT COUNT(*) FROM gm_leads l WHERE l.parceiro_id = p.id) AS leads_indicados, " +
-            "(SELECT COALESCE(SUM(l.valor), 0) FROM gm_leads l WHERE l.parceiro_id = p.id AND l.estagio = 'fechado') AS receita_gerada " +
+            "(SELECT COUNT(*) FROM gm_leads l WHERE l.parceiro_id = p.id AND l.merged_into_lead_id IS NULL) AS leads_indicados, " +
+            "(SELECT COALESCE(SUM(l.valor), 0) FROM gm_leads l WHERE l.parceiro_id = p.id AND l.estagio = 'fechado' AND l.merged_into_lead_id IS NULL) AS receita_gerada " +
             "FROM gm_partners p WHERE p.client_id = ? ORDER BY p.name COLLATE NOCASE"
         ).bind(id).all();
         return jsonOk({ partners: rows.results || [] });
@@ -29607,6 +30326,34 @@ function gmReviewMessage(lang, firstName, businessName, link) {
         ". Would you share your experience in a Google review? It takes about a minute: " + link;
 }
 
+// Thumbtack's own review link for one customer (NegotiationV4.requestReviewLink). Only an https
+// address whose host is thumbtack.com or a subdomain of it; anything else is nothing.
+// Returns the address or null.
+function gmThumbtackReviewLinkParse(v) {
+    if (typeof v !== "string") { return null; }
+    var s = v.trim();
+    if (!s || s.length > 500 || /[\s<>"'`\\]/.test(s) || !/^https:\/\//i.test(s)) { return null; }
+    var u = null;
+    try { u = new URL(s); } catch (e) { return null; }
+    if (u.protocol !== "https:" || u.username || u.password || u.port) { return null; }
+    var host = String(u.hostname || "").toLowerCase();
+    if (host !== "thumbtack.com" && host.slice(-".thumbtack.com".length) !== ".thumbtack.com") { return null; }
+    return u.href;
+}
+
+// The Thumbtack message: the same neutral wording as the Google one (their experience, never a good
+// review), the same language rule, the business name and the link.
+function gmThumbtackReviewMessage(lang, firstName, businessName, link) {
+    var first = String(firstName || "").trim();
+    var biz = String(businessName || "").trim();
+    if (lang === "pt") {
+        return "Ol\u00e1" + (first ? " " + first : "") + ", obrigado por escolher a " + biz +
+            ". Voc\u00ea pode contar como foi a sua experi\u00eancia em uma avalia\u00e7\u00e3o no Thumbtack? Leva cerca de um minuto: " + link;
+    }
+    return "Hi" + (first ? " " + first : "") + ", thank you for choosing " + biz +
+        ". Would you share your experience in a review on Thumbtack? It takes about a minute: " + link;
+}
+
 // Does gm_doc_settings have the column yet? False until the migration runs.
 async function gmReviewLinkColumnReady(env) {
     try {
@@ -29694,11 +30441,13 @@ async function gmEstApplyDefaultTerms(env, clientId, body, fields) {
 // The most recent press on this project, or null (also null when the table is
 // not there yet). requested_by passes through jsonOk's actor filter, so a
 // developer's name never reaches a screen.
-async function gmReviewLast(env, clientId, jobId) {
+async function gmReviewLast(env, clientId, subjectId, by) {
+    // A project press reads by project_id, a lead press by lead_id.
+    var col = by === "lead_id" ? "lead_id" : "project_id";
     try {
         var row = await env.DB.prepare(
-            "SELECT created_at, actor_name, channel FROM gm_send_log WHERE client_id = ? AND kind = 'review_request' AND project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
-        ).bind(clientId, jobId).first();
+            "SELECT created_at, actor_name, channel FROM gm_send_log WHERE client_id = ? AND kind = 'review_request' AND " + col + " = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).bind(clientId, subjectId).first();
         if (!row) { return null; }
         return { requested_at: row.created_at, requested_by: row.actor_name || null, channel: row.channel || null };
     } catch (e) {
@@ -29721,17 +30470,25 @@ async function gmReviewJobFor(env, user, clientId, jobId) {
 
 // What the send sheet needs. The customer and the phone come from the
 // project's lead, the same place the contact card takes them from.
-async function gmReviewPayload(env, clientId, job) {
+async function gmReviewPayload(env, clientId, job, leadArg) {
+    // job is the project row (project route) or null; leadArg is the lead row (lead route).
+    var byLead = !job;
     var link = await gmReviewLinkRead(env, clientId);
-    var last = await gmReviewLast(env, clientId, job.id);
-    if (!link) { return { has_link: false, link: null, message: null, phone: null, last: last }; }
-    var lead = job.lead_id ? await gmOwnedRow(env, "gm_leads", job.lead_id, clientId) : null;
+    var last = await gmReviewLast(env, clientId, byLead ? leadArg.id : job.id, byLead ? "lead_id" : "project_id");
+    var lead = byLead ? leadArg : (job.lead_id ? await gmOwnedRow(env, "gm_leads", job.lead_id, clientId) : null);
+    var ttLink = gmThumbtackReviewLinkParse(lead && lead.thumbtack_review_link);
+    var thumbtack = { has_link: false, link: null, message: null };
+    if (!link && !ttLink) { return { has_link: false, link: null, message: null, phone: null, last: last, thumbtack: thumbtack }; }
     var client = await env.DB.prepare("SELECT name, language FROM clients WHERE id = ?").bind(clientId).first();
     var doc = await gmDocSettingsRow(env, clientId);
     var company = doc.legal_name || (client && client.name) || "";
     // The customer reads it: the client's customer language, English unless
     // explicitly 'pt' (the contact card's rule).
     var lang = client && client.language === "pt" ? "pt" : "en";
+    if (ttLink) {
+        thumbtack = { has_link: true, link: ttLink, message: gmThumbtackReviewMessage(lang, gmFirstName(lead && lead.cliente), company, ttLink) };
+    }
+    if (!link) { return { has_link: false, link: null, message: null, phone: null, last: last, thumbtack: thumbtack }; }
     return {
         has_link: true,
         link: link,
@@ -29740,8 +30497,16 @@ async function gmReviewPayload(env, clientId, job) {
         phone: (lead && lead.telefone) || null,
         email: gmDocSendEmail(lead, null),
         business_name: company,
-        last: last
+        last: last,
+        thumbtack: thumbtack
     };
+}
+
+// One press: which link was used. Google unless the body says thumbtack.
+function gmReviewTarget(body) {
+    var t = body && body.target;
+    if (t === undefined || t === null || t === "google") { return "google"; }
+    return t === "thumbtack" ? "thumbtack" : null;
 }
 
 // GET /api/clients/:id/gm/jobs/:jobId/review-request   (owner, or the
@@ -29769,9 +30534,11 @@ async function handlePostGmJobReviewRequest(id, jobId, request, env) {
         try { body = await request.json(); } catch (e2) { body = {}; }
         var channel = String((body && body.channel) || "");
         if (GM_SEND_CHANNELS.indexOf(channel) === -1) { return jsonErr("Invalid channel", 400); }
+        var target = gmReviewTarget(body);
+        if (!target) { return jsonErr("Invalid target", 400); }
         var out = await gmReviewPayload(env, id, found.job);
         // No link, nothing was sent: nothing is recorded.
-        if (!out.has_link) { out.logged = false; return jsonOk(out); }
+        if (!(target === "thumbtack" ? out.thumbtack.has_link : out.has_link)) { out.logged = false; return jsonOk(out); }
         var logged = false;
         try {
             await env.DB.prepare(
@@ -29782,10 +30549,69 @@ async function handlePostGmJobReviewRequest(id, jobId, request, env) {
             console.error("review request log failed: " + (e3 && e3.message));
         }
         out.logged = logged;
-        if (logged) { out.last = await gmReviewLast(env, id, found.job.id); }
+        if (logged) { out.last = await gmReviewLast(env, id, found.job.id, "project_id"); }
         return jsonOk(out);
     } catch (e) {
         return jsonErr("Error recording the review request: " + e.message, 500);
+    }
+}
+
+// The lead, once the caller is known to be allowed to open it: it belongs to this
+// business, and a salesperson is on it. Returns { lead } or { block: Response }.
+async function gmReviewLeadFor(env, user, clientId, leadId) {
+    if (!user) { return { block: jsonErr("Unauthorized", 401) }; }
+    if (!requireClientAccess(user, clientId)) { return { block: jsonErr("Forbidden", 403) }; }
+    var lead = await gmOwnedRow(env, "gm_leads", leadId, clientId);
+    if (!lead) { return { block: jsonErr("Lead not found", 404) }; }
+    var seller = sessionSellerName(user);
+    if (seller && !sellerCanActOnLead(lead, seller)) { return { block: jsonErr("Forbidden", 403) }; }
+    return { lead: lead };
+}
+
+// GET /api/clients/:id/gm/leads/:leadId/review-request   (owner, or the lead's salesperson)
+// The same answer as the project's, plus the thumbtack part. Nothing here depends on an
+// objection or any sentiment: every customer is asked the same way.
+async function handleGetGmLeadReviewRequest(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var found = await gmReviewLeadFor(env, user, id, leadId);
+        if (found.block) { return found.block; }
+        return jsonOk(await gmReviewPayload(env, id, null, found.lead));
+    } catch (e) {
+        console.error("lead review request read failed: " + (e && e.message));
+        return jsonErr("Error preparing the review request", 500);
+    }
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/review-request   { channel, target? }
+// One press: one gm_send_log row with lead_id (project_id empty). A failed write is logged:false.
+async function handlePostGmLeadReviewRequest(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var found = await gmReviewLeadFor(env, user, id, leadId);
+        if (found.block) { return found.block; }
+        var body = await gmReadJsonBody(request);
+        var channel = String((body && body.channel) || "");
+        if (GM_SEND_CHANNELS.indexOf(channel) === -1) { return jsonErr("Invalid channel", 400); }
+        var target = gmReviewTarget(body);
+        if (!target) { return jsonErr("Invalid target", 400); }
+        var out = await gmReviewPayload(env, id, null, found.lead);
+        if (!(target === "thumbtack" ? out.thumbtack.has_link : out.has_link)) { out.logged = false; return jsonOk(out); }
+        var logged = false;
+        try {
+            await env.DB.prepare(
+                "INSERT INTO gm_send_log (id, client_id, kind, project_id, lead_id, channel, actor_user_id, actor_name) VALUES (?, ?, 'review_request', NULL, ?, ?, ?, ?)"
+            ).bind(crypto.randomUUID(), id, found.lead.id, channel, user.username || user.email || null, actorName(user)).run();
+            logged = true;
+        } catch (e3) {
+            console.error("lead review request log failed: " + (e3 && e3.message));
+        }
+        out.logged = logged;
+        if (logged) { out.last = await gmReviewLast(env, id, found.lead.id, "lead_id"); }
+        return jsonOk(out);
+    } catch (e) {
+        console.error("lead review request press failed: " + (e && e.message));
+        return jsonErr("Error recording the review request", 500);
     }
 }
 
@@ -31644,7 +32470,7 @@ async function handleGetGmSellerDiagnostics(id, request, env) {
             // `cliente` is the lead's own name and comes back aliased as `nome`
             // so the biggest-win/biggest-loss tiles can name the actual deal.
             "SELECT id, cliente AS nome, vendedor, estagio, valor, origem, data_lead, data_contato, data_estimate, " +
-            "stage_changed_at, created_at FROM gm_leads WHERE client_id = ?" +
+            "stage_changed_at, created_at FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL" +
             (sellerFilter ? " AND vendedor = ?" : "")
         ).bind(...leadBinds).all();
         var leads = leadRows.results || [];
@@ -31980,7 +32806,7 @@ async function handleGetGmSellerDiagnostics(id, request, env) {
         // the row says so, so nobody reads a lopsided row as performance.
         var origemRows = await env.DB.prepare(
             "SELECT vendedor, origem, COUNT(*) AS n FROM gm_leads " +
-            "WHERE client_id = ? AND vendedor IS NOT NULL AND vendedor <> '' " +
+            "WHERE client_id = ? AND merged_into_lead_id IS NULL AND vendedor IS NOT NULL AND vendedor <> '' " +
             "GROUP BY vendedor, origem"
         ).bind(id).all();
         var origemBySeller = {};
@@ -34426,7 +35252,7 @@ async function gmDerivedLeadEvents(env, clientId, fromDate, toDate) {
         // vendedor is selected so the caller can redact another seller's lead
         // down to a bare time slot. See gmRedactEventsForSeller.
         "SELECT id, cliente, data_lead, data_estimate, estagio, valor, servico, address, city, vendedor " +
-        "FROM gm_leads WHERE client_id = ?"
+        "FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL"
     ).bind(clientId).all();
 
     var out = [];
@@ -35186,12 +36012,14 @@ async function handlePostGmJobMakeLead(id, jobId, request, env) {
         var leadId = crypto.randomUUID();
         var actor = actorName(user);
         var costCols = GM_LEAD_COST_FIELDS.join(", ");
+        var makeKeys = gmLeadKeyFields({});
         // No date on the project's lead means today, on the saving device's clock.
         var leadStamp = tzLocalNowStamp(await resolveRequestZone(request, env, id));
         await env.DB.batch([
-            env.DB.prepare("INSERT INTO gm_leads (id, client_id, data_lead, cliente, vendedor, valor, estagio, stage_changed_at, created_by, updated_by, " + costCols + ") " +
-                "SELECT ?, client_id, ?, obra, vendedor, valor, 'fechado', datetime('now'), ?, ?, " + GM_LEAD_COST_FIELDS.join(", ") + " FROM gm_jobs WHERE id = ? AND client_id = ? AND lead_id IS NULL")
-                .bind(leadId, leadStamp, actor, actor, jobId, id),
+            // A project has no phone or email, so the three matching keys start empty (gmLeadKeyFields of nothing).
+            env.DB.prepare("INSERT INTO gm_leads (id, client_id, data_lead, cliente, vendedor, valor, estagio, stage_changed_at, created_by, updated_by, " + costCols + ", phone_key, spouse_phone_key, email_key) " +
+                "SELECT ?, client_id, ?, obra, vendedor, valor, 'fechado', datetime('now'), ?, ?, " + GM_LEAD_COST_FIELDS.join(", ") + ", ?, ?, ? FROM gm_jobs WHERE id = ? AND client_id = ? AND lead_id IS NULL")
+                .bind(leadId, leadStamp, actor, actor, makeKeys.phone_key, makeKeys.spouse_phone_key, makeKeys.email_key, jobId, id),
             env.DB.prepare("UPDATE gm_jobs SET lead_id = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ? AND lead_id IS NULL AND EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ?)")
                 .bind(leadId, jobId, id, leadId, id)
         ]);
@@ -52090,8 +52918,8 @@ async function metaProcessEvent(env, leadgenId) {
         }
         var rawLead = JSON.stringify(lead);
         // A lead this event already created (the claim was lost half way).
-        var made = await env.DB.prepare("SELECT id FROM gm_leads WHERE client_id = ? AND meta_leadgen_id = ?").bind(clientId, leadgenId).first();
-        var leadId = made ? made.id : null;
+        var made = await env.DB.prepare("SELECT id, merged_into_lead_id FROM gm_leads WHERE client_id = ? AND meta_leadgen_id = ?").bind(clientId, leadgenId).first();
+        var leadId = made ? (made.merged_into_lead_id || made.id) : null;
         var f = metaLeadFields(lead);
         if (!leadId) {
             var config = await gmGetConfig(env, clientId);
@@ -52621,7 +53449,7 @@ async function thumbtackRemoveConnection(env, cfg, clientId) {
     }
     await env.DB.batch([
         env.DB.prepare("UPDATE gm_thumbtack_events SET raw_event = NULL WHERE client_id = ?").bind(clientId),
-        env.DB.prepare("UPDATE gm_leads SET thumbtack_details_json = NULL, thumbtack_lead_price = NULL WHERE client_id = ? AND thumbtack_negotiation_id IS NOT NULL").bind(clientId),
+        env.DB.prepare("UPDATE gm_leads SET thumbtack_details_json = NULL, thumbtack_lead_price = NULL, thumbtack_review_link = NULL WHERE client_id = ? AND thumbtack_negotiation_id IS NOT NULL").bind(clientId),
         env.DB.prepare("DELETE FROM gm_thumbtack_businesses WHERE client_id = ?").bind(clientId),
         env.DB.prepare("DELETE FROM gm_thumbtack_connections WHERE client_id = ?").bind(clientId)
     ]);
@@ -52942,7 +53770,9 @@ function thumbtackLeadFields(data) {
         category: cat,
         details: details.slice(0, 60),
         price: d.leadPrice !== undefined && d.leadPrice !== null ? gmStr(String(d.leadPrice), 40) : null,
-        created_time: d.createdAt || null
+        created_time: d.createdAt || null,
+        // The customer's review link from Thumbtack (a top level field of the negotiation), kept only when it is a thumbtack.com https address.
+        review_link: gmThumbtackReviewLinkParse(d.requestReviewLink)
     };
 }
 
@@ -52969,8 +53799,8 @@ async function thumbtackProcessEvent(env, negotiationId) {
         try { data = ev.raw_event ? JSON.parse(ev.raw_event) : null; } catch (eJ) { data = null; }
         if (!clientId || !data) { throw new Error("The stored Thumbtack event could not be read"); }
         // A lead this event already created (the claim was lost half way).
-        var made = await env.DB.prepare("SELECT id FROM gm_leads WHERE client_id = ? AND thumbtack_negotiation_id = ?").bind(clientId, negotiationId).first();
-        var leadId = made ? made.id : null;
+        var made = await env.DB.prepare("SELECT id, merged_into_lead_id FROM gm_leads WHERE client_id = ? AND thumbtack_negotiation_id = ?").bind(clientId, negotiationId).first();
+        var leadId = made ? (made.merged_into_lead_id || made.id) : null;
         var f = thumbtackLeadFields(data);
         if (!leadId) {
             var config = await gmGetConfig(env, clientId);
@@ -52983,8 +53813,8 @@ async function thumbtackProcessEvent(env, negotiationId) {
                 servico: f.servico, origem: THUMBTACK_LEAD_ORIGEM, estagio: "novo_lead", data_lead: when.stamp, mes_lead: mesLead
             }, THUMBTACK_ACTOR);
             await env.DB.prepare(
-                "UPDATE gm_leads SET thumbtack_negotiation_id = ?, thumbtack_category = ?, thumbtack_details_json = ?, thumbtack_lead_price = ? WHERE id = ? AND client_id = ?"
-            ).bind(negotiationId, f.category, f.details.length ? JSON.stringify(f.details) : null, f.price, leadId, clientId).run();
+                "UPDATE gm_leads SET thumbtack_negotiation_id = ?, thumbtack_category = ?, thumbtack_details_json = ?, thumbtack_lead_price = ?, thumbtack_review_link = ? WHERE id = ? AND client_id = ?"
+            ).bind(negotiationId, f.category, f.details.length ? JSON.stringify(f.details) : null, f.price, f.review_link, leadId, clientId).run();
         }
         await env.DB.batch([
             env.DB.prepare("UPDATE gm_thumbtack_events SET status = 'created', error = NULL, lead_id = ?, processed_at = datetime('now') WHERE negotiation_id = ?").bind(leadId, negotiationId),
@@ -70818,7 +71648,7 @@ async function bkBusy(env, clientId, tz, fromDate, toDate, durationMin, skip) {
         perDay[r.slot_date] = (perDay[r.slot_date] || 0) + 1;
     });
     var ld = (await env.DB.prepare(
-        "SELECT id, data_estimate FROM gm_leads WHERE client_id = ? AND data_estimate >= ? AND data_estimate < ? AND COALESCE(estagio, '') <> 'perdido'"
+        "SELECT id, data_estimate FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL AND data_estimate >= ? AND data_estimate < ? AND COALESCE(estagio, '') <> 'perdido'"
     ).bind(clientId, fromDate, schedAddDays(toDate, 1)).all()).results || [];
     ld.forEach(function(r) {
         if (skip.lead_id && r.id === skip.lead_id) { return; }
@@ -78298,6 +79128,19 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 8 && gmCol === "leads" && segs[6] === "pause-banner" && segs[7] === "clear" && method === "POST") {
                     return handlePostGmLeadPauseBannerClear(cid, segs[5], request, env);
                 }
+                // Lead card redesign: related leads, merge, undo, same customer, not a duplicate, review request.
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "related" && method === "GET") { return handleGetGmLeadRelated(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "merge" && method === "POST") { return handlePostGmLeadMerge(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "unmerge" && method === "POST") { return handlePostGmLeadUnmerge(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "same-customer" && method === "POST") { return handlePostGmLeadSameCustomer(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "not-duplicate" && method === "POST") { return handlePostGmLeadNotDuplicate(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "review-request" && method === "GET") { return handleGetGmLeadReviewRequest(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "review-request" && method === "POST") { return handlePostGmLeadReviewRequest(cid, segs[5], request, env); }
+                // Text templates: read (owner and seller), write (owner only).
+                if (segs.length === 5 && gmCol === "text-templates" && method === "GET") { return handleGetGmTextTemplates(cid, request, env); }
+                if (segs.length === 5 && gmCol === "text-templates" && method === "POST") { return handlePostGmTextTemplate(cid, request, env); }
+                if (segs.length === 6 && gmCol === "text-templates" && method === "PUT") { return handlePutGmTextTemplate(cid, segs[5], request, env); }
+                if (segs.length === 6 && gmCol === "text-templates" && method === "DELETE") { return handleDeleteGmTextTemplate(cid, segs[5], request, env); }
                 // /gm/leads/:leadId/promote — a won lead becomes a project.
                 if (segs.length === 7 && gmCol === "leads" && segs[6] === "promote" && method === "POST") {
                     return handlePromoteGmLead(cid, segs[5], request, env);
@@ -80752,7 +81595,7 @@ async function loadKickoffToday(env, clientId, today) {
     var kickZone = clientZoneFor(await env.DB.prepare("SELECT timezone, location_state FROM clients WHERE id = ?").bind(clientId).first());
     var pipe = await env.DB.prepare(
         "SELECT COUNT(*) AS n, COALESCE(SUM(valor), 0) AS total FROM gm_leads " +
-        "WHERE client_id = ? AND estagio NOT IN ('fechado', 'perdido') AND " + GM_NOT_PAUSED_SQL
+        "WHERE client_id = ? AND merged_into_lead_id IS NULL AND estagio NOT IN ('fechado', 'perdido') AND " + GM_NOT_PAUSED_SQL
     ).bind(clientId, gmLocalTodayFor(kickZone)).first();
 
     return {

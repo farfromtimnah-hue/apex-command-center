@@ -373,8 +373,8 @@ if (okSrc) {
 {
   const calls = { prepare: 0, batch: 0, run: 0 };
   const DB = { prepare() { calls.prepare++; return { bind() { return this; }, run() { calls.run++; return {}; }, first() { return null; } }; }, batch() { calls.batch++; return []; } };
-  const FNS = ["handlePutGmLead", "gmLeadFields", "gmManualPosition", "gmLeadEmailOk", "gmStr", "gmNum"];
-  const VARS = ["GM_LEAD_COST_FIELDS"];
+  const FNS = ["handlePutGmLead", "gmLeadFields", "gmLeadPeopleFields", "gmPhoneKey", "gmEmailKey", "gmManualPosition", "gmLeadEmailOk", "gmStr", "gmNum"];
+  const VARS = ["GM_LEAD_COST_FIELDS", "GM_LEAD_METHODS", "GM_LEAD_LANGS", "GM_LEAD_DECISION"];
   const stubs = Object.assign({}, baseStubs, {
     authenticate: async () => ({ role: "client", client_id: "c1", display_name: "ZETA" }),
     requireClientAccess: () => true,

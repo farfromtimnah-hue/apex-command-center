@@ -3981,7 +3981,13 @@ var GM_HIST_ACTIONS = {
   conditions_acknowledged:           { pt: "Cliente confirmou as condições", en: "Customer acknowledged the conditions" },
   completion_sent:                   { pt: "Conclusão enviada ao cliente", en: "Completion sent to the customer" },
   completion_signed:                 { pt: "Cliente assinou a conclusão", en: "Customer signed the completion" },
-  affidavit_notarized_uploaded:      { pt: "Declaração autenticada anexada", en: "Notarized affidavit uploaded" }
+  affidavit_notarized_uploaded:      { pt: "Declaração autenticada anexada", en: "Notarized affidavit uploaded" },
+  lead_merged:                       { pt: "Lead unido a outro", en: "Lead merged with another", show: "value" },
+  lead_unmerged:                     { pt: "União desfeita", en: "Merge undone", show: "value" },
+  merge_conflict:                    { pt: "Valor antigo guardado na união", en: "Older value kept in the merge", show: "conflict" },
+  merge_left_behind:                 { pt: "Ficou na cópia escondida", en: "Left on the hidden copy", show: "value" },
+  same_customer_marked:              { pt: "Mesmo cliente, outro serviço", en: "Same customer, new job", show: "value" },
+  not_duplicate_marked:              { pt: "Marcado como não duplicado", en: "Marked as not a duplicate", show: "value" }
 };
 
 // A payment_recorded row whose "field" is one of these is not money: it is a
@@ -4014,6 +4020,8 @@ function gmLeadActionLine(e) {
   if (a.show === "until" && e.old_value) { detail = formatDate(e.old_value); }
   if (a.show === "change") { detail = (e.old_value || "") + " → " + v; }
   if (a.show === "decision") { detail = gmT(GM_HIST_DECISIONS[v] || v, v); }
+  if (a.show === "value") { detail = v; }
+  if (a.show === "conflict") { detail = gmLeadFieldLabel(e.field) + ": " + gmLeadHistValue(e.field, e.old_value) + " → " + gmLeadHistValue(e.field, e.new_value); }
   if (a.show === "pay") { detail = (e.field || "") + (v ? " · " + fmtNum(Number(v), "currency") : ""); }
   if (a.show === "credit") {
     var parts = v.split(" ");   // "CR-0001 25.00"
@@ -4074,7 +4082,19 @@ function gmLeadFieldLabel(field) {
     servico_desc:         [ "O que o cliente quer", "What the client wants" ],
     status_financiamento: [ "Status financiamento", "Financing status" ],
     followups:            [ "Follow-ups",           "Follow-ups" ],
-    estagio:              [ "Estágio",              "Stage" ]
+    estagio:              [ "Estágio",              "Stage" ],
+    is_couple:            [ "Casal",                "Couple" ],
+    spouse_name:          [ "Nome da segunda pessoa", "Second person's name" ],
+    spouse_phone:         [ "Telefone da segunda pessoa", "Second person's phone" ],
+    has_kids:             [ "Tem filhos",           "Has kids" ],
+    kids_names:           [ "Nomes dos filhos",     "Kids' names" ],
+    decision_maker:       [ "Quem decide",          "Decision maker" ],
+    default_contact:      [ "Pessoa padrão para contato", "Default person to contact" ],
+    pref_method_primary:  [ "Contato preferido (pessoa 1)", "Preferred contact (first person)" ],
+    pref_method_spouse:   [ "Contato preferido (pessoa 2)", "Preferred contact (second person)" ],
+    lang_primary:         [ "Idioma (pessoa 1)",    "Language (first person)" ],
+    lang_spouse:          [ "Idioma (pessoa 2)",    "Language (second person)" ],
+    sources_json:         [ "Origens",              "Sources" ]
   };
   var m = map[field];
   return m ? gmT(m[0], m[1]) : (field || "");
@@ -4095,6 +4115,19 @@ function gmLeadHistValue(field, v) {
   if (field === "lost_reason")    { return gmLostReasonLabel(v); }
   if (field === "finance_status") { return gmFinanceLabel(v); }
   if (field === "parceiro_id")    { return gmHistPartnerName(v); }
+  if (field === "is_couple" || field === "has_kids") { return String(v) === "1" ? gmT("Sim", "Yes") : gmT("Não", "No"); }
+  if (field === "decision_maker" || field === "default_contact") {
+    return String(v) === "spouse" ? gmT("Segunda pessoa", "Second person") : gmT("Primeira pessoa", "First person");
+  }
+  if (field === "pref_method_primary" || field === "pref_method_spouse") {
+    return { call: gmT("Ligar", "Call"), text: gmT("Mensagem", "Text"), whatsapp: "WhatsApp" }[String(v)] || String(v);
+  }
+  if (field === "lang_primary" || field === "lang_spouse") {
+    return { en: gmT("Inglês", "English"), pt: gmT("Português", "Portuguese"), es: gmT("Espanhol", "Spanish") }[String(v)] || String(v);
+  }
+  if (field === "sources_json") {
+    try { var srcList = JSON.parse(String(v)); if (Array.isArray(srcList)) { return srcList.join(", "); } } catch (eSrc) { /* shown as stored */ }
+  }
   return String(v);
 }
 

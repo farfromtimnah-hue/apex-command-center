@@ -4639,3 +4639,9 @@ Apply migrations/two_views.sql ONCE before this Worker (new login_session_passke
 - Publish order: see the line below (Nicole: existing logins keep today's access).
 - Report: ~/code-reports/client-files/build-report.md
 - Security review fixes (11) on 2026-12-16. Publish order now: 2026-12-16_client_files.sql, optional_cf_keep_todays_access.sql (required), Worker, pages. Rollback: CF_SCREENS=off before any Worker rollback.
+
+## 2026-12-20: Lead card redesign, phase 1 (Worker and database only; nothing visible changes)
+- Migration migrations/lead_card_redesign.sql (additive: 18 gm_leads columns, gm_lead_links, gm_lead_merge_rows, gm_text_templates, two key indexes), applied ONCE by hand before the Worker deploy. The one key normalizer (gmPhoneKey, gmEmailKey) is on all three lead inserts and on every save; scripts/backfill-lead-keys.mjs fills old leads (dry run, then one write).
+- New routes: leads/:id/related, merge, unmerge, same-customer, not-duplicate, review-request (GET and POST, with a thumbtack part, also on the project route); gm/text-templates (GET owner and seller, POST PUT DELETE owner only, delete archives). Thumbtack review link stored at lead creation and cleared on disconnect. gm/config carries stage_needs (data/lead-stage-needs-v1.json, resolved per trade).
+- A merged copy (merged_into_lead_id) is left out of every list and count; test scripts/test-merged-copies-guard.mjs lists every query on gm_leads and its decision.
+- gm.js: only the history labels for the new fields and actions (no screen change).

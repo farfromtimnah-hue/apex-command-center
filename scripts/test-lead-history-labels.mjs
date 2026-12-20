@@ -46,6 +46,9 @@ const EVENTS = [
   ...["conditions_sent", "completion_sent"].map((a) => ev(a, "acknowledgment", null, "https://example.test/a?t=" + UUID)),
   ...["conditions_acknowledged", "completion_signed"].map((a) => ev(a, "acknowledgment", null, "before_photos")),
   ev("affidavit_notarized_uploaded", "affidavit", null, UUID),
+  // Lead card redesign: merge, unmerge, same customer, not a duplicate.
+  ...["lead_merged", "lead_unmerged", "merge_left_behind", "same_customer_marked", "not_duplicate_marked"].map((a) => ev(a, "merge", null, "Maria Silva")),
+  ev("merge_conflict", "email", "old@example.com", "new@example.com"),
 ];
 
 // Every action the Worker writes is in the list above.

@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "note": "The Next step card of the lead card: one headline, one sentence and one main button per stage, then 'What this stage needs'. The items only remind; nothing here blocks anything. 'generic' is for every trade. 'overrides' maps clients.industry, exactly as stored, to per stage replacements of 'hero' and/or 'items' (empty for now). The Worker returns the set already resolved for the business's own trade inside GET gm/config.",
+  "tokens": ["{name}", "{waiting}", "{lastContact}", "{visit}", "{address}", "{estimate}", "{views}", "{touch}", "{days}", "{objection}", "{amount}", "{decider}", "{signedDate}", "{reason}", "{lostFrom}", "{lostDate}"],
+  "conditions": ["has_address", "no_address", "has_views", "has_objection", "decider_known", "deposit_received"],
+  "generic": {
+    "novo_lead": {
+      "hero": {
+        "title": { "en": "Call {name} now", "pt": "Ligue para {name} agora" },
+        "sentence": { "en": "Waiting {waiting}. Nobody has contacted this lead yet.", "pt": "Esperando há {waiting}. Ninguém falou com este lead ainda." },
+        "button": { "en": "Call {name}", "pt": "Ligar para {name}" },
+        "action": "call"
+      },
+      "note": {
+        "en": "Tap Send contact card above first, so your calls and texts do not come from an unknown number.",
+        "pt": "Toque primeiro em Enviar cartão de contato, acima, para que suas ligações e mensagens não venham de um número desconhecido."
+      },
+      "items": [
+        { "key": "first_contact", "tick": "first_contact_logged", "label": { "en": "First contact logged", "pt": "Primeiro contato registrado" }, "field": "contact_log" },
+        { "key": "phone", "tick": "phone", "label": { "en": "Phone number", "pt": "Número de telefone" }, "field": "phone" },
+        { "key": "address", "tick": "address", "label": { "en": "Address", "pt": "Endereço" }, "field": "address" },
+        { "key": "service", "tick": "service", "label": { "en": "Service", "pt": "Serviço" }, "field": "service" },
+        { "key": "contact_card", "tick": "contact_card_sent", "label": { "en": "Contact card sent", "pt": "Cartão de contato enviado" }, "field": "contact_card" }
+      ]
+    },
+    "contato_feito": {
+      "hero": {
+        "title": { "en": "Find out what they need", "pt": "Descubra do que eles precisam" },
+        "sentence": { "en": "Last contact {lastContact}. Book a visit next.", "pt": "Último contato {lastContact}. Agende uma visita em seguida." },
+        "button": { "en": "Send booking link", "pt": "Enviar link de agendamento" },
+        "action": "booking"
+      },
+      "items": [
+        { "key": "needs_budget", "tick": "needs_budget_noted", "label": { "en": "What they need and budget noted", "pt": "O que precisam e orçamento anotados" }, "field": "notes" },
+        { "key": "decision_maker", "tick": "decision_maker", "only_when": "couple", "label": { "en": "Decision maker marked", "pt": "Quem decide marcado" }, "field": "decision_maker" },
+        { "key": "visit_booked", "tick": "visit_booked", "label": { "en": "Visit booked", "pt": "Visita agendada" }, "field": "estimate_date" },
+        { "key": "address", "tick": "address", "label": { "en": "Address", "pt": "Endereço" }, "field": "address" }
+      ]
+    },
+    "visita_agendada": {
+      "hero": {
+        "title": { "en": "Visit {visit}", "pt": "Visita {visit}" },
+        "sentence": { "en": "{address}", "pt": "{address}" },
+        "variants": [
+          { "when": "has_address", "sentence": { "en": "{address}", "pt": "{address}" } },
+          { "when": "no_address", "sentence": { "en": "No address yet", "pt": "Ainda sem endereço" } }
+        ],
+        "button": { "en": "Build the estimate", "pt": "Montar o orçamento" },
+        "action": "estimate"
+      },
+      "items": [
+        { "key": "address_gate", "tick": "address_and_gate", "label": { "en": "Address and gate notes", "pt": "Endereço e notas do portão" }, "field": "address" },
+        { "key": "photos", "tick": "photos", "label": { "en": "Photos and measurements", "pt": "Fotos e medidas" }, "field": "files" },
+        { "key": "visit_date", "tick": "visit_date", "label": { "en": "Visit date set", "pt": "Data da visita definida" }, "field": "estimate_date" }
+      ]
+    },
+    "estimate_enviado": {
+      "hero": {
+        "title": { "en": "Estimate {estimate} sent", "pt": "Orçamento {estimate} enviado" },
+        "sentence": { "en": "Waiting for their answer.", "pt": "Esperando a resposta deles." },
+        "variants": [
+          { "when": "has_views", "title": { "en": "Estimate {estimate} viewed {views}", "pt": "Orçamento {estimate} visto {views}" }, "sentence": { "en": "Last contact {lastContact}. No reply yet.", "pt": "Último contato {lastContact}. Sem resposta ainda." } }
+        ],
+        "button": { "en": "Follow up now", "pt": "Fazer o follow-up agora" },
+        "action": "quick_texts"
+      },
+      "items": [
+        { "key": "viewed", "tick": "estimate_viewed", "label": { "en": "Estimate viewed", "pt": "Orçamento visualizado" }, "field": "estimates" },
+        { "key": "follow_date", "tick": "follow_up_date", "label": { "en": "Follow up date set", "pt": "Data do follow-up definida" }, "field": "next_action" },
+        { "key": "decision_maker", "tick": "decision_maker", "only_when": "couple", "label": { "en": "Decision maker marked", "pt": "Quem decide marcado" }, "field": "decision_maker" },
+        { "key": "finance", "tick": "finance_status", "label": { "en": "Finance status", "pt": "Situação do financiamento" }, "field": "finance_status" }
+      ]
+    },
+    "follow_up": {
+      "hero": {
+        "title": { "en": "Follow up number {touch}", "pt": "Follow-up número {touch}" },
+        "sentence": { "en": "Last contact {days} ago. No objection logged yet.", "pt": "Último contato há {days}. Nenhuma objeção registrada ainda." },
+        "variants": [
+          { "when": "has_objection", "sentence": { "en": "Last contact {days} ago. They said: {objection}.", "pt": "Último contato há {days}. Eles disseram: {objection}." } }
+        ],
+        "button": { "en": "Send follow up", "pt": "Enviar follow-up" },
+        "action": "quick_texts"
+      },
+      "items": [
+        { "key": "follow_date", "tick": "follow_up_date", "label": { "en": "Follow up date set", "pt": "Data do follow-up definida" }, "field": "next_action" },
+        { "key": "objection", "tick": "objection_logged", "label": { "en": "Objection logged", "pt": "Objeção registrada" }, "field": "contact_log" },
+        { "key": "decision_maker", "tick": "decision_maker", "only_when": "couple", "label": { "en": "Decision maker marked", "pt": "Quem decide marcado" }, "field": "decision_maker" }
+      ]
+    },
+    "negociacao": {
+      "hero": {
+        "title": { "en": "Negotiating {amount}", "pt": "Negociando {amount}" },
+        "sentence": { "en": "Waiting on the customer.", "pt": "Esperando o cliente." },
+        "variants": [
+          { "when": "decider_known", "sentence": { "en": "{decider} has the final say.", "pt": "{decider} tem a palavra final." } }
+        ],
+        "button": { "en": "Open contract", "pt": "Abrir o contrato" },
+        "action": "contract"
+      },
+      "items": [
+        { "key": "contract_sent", "tick": "contract_sent", "label": { "en": "Contract sent", "pt": "Contrato enviado" }, "field": "contract" },
+        { "key": "finance", "tick": "finance_status", "label": { "en": "Finance status", "pt": "Situação do financiamento" }, "field": "finance_status" },
+        { "key": "margin", "tick": "margin_on_target", "label": { "en": "Margin on target", "pt": "Margem dentro da meta" }, "field": "costs" }
+      ]
+    },
+    "fechado": {
+      "hero": {
+        "title": { "en": "Won. Contract signed {signedDate}", "pt": "Ganhou. Contrato assinado em {signedDate}" },
+        "sentence": { "en": "Deposit not recorded yet.", "pt": "Depósito ainda não registrado." },
+        "variants": [
+          { "when": "deposit_received", "sentence": { "en": "Deposit received.", "pt": "Depósito recebido." } }
+        ],
+        "button": { "en": "Ask for a Google review", "pt": "Pedir uma avaliação no Google" },
+        "thumbtack_button": { "en": "Ask for a Thumbtack review", "pt": "Pedir uma avaliação no Thumbtack" },
+        "action": "review"
+      },
+      "items": [
+        { "key": "contract_signed", "tick": "contract_signed", "label": { "en": "Contract signed", "pt": "Contrato assinado" }, "field": "contract" },
+        { "key": "deposit", "tick": "deposit_received", "tappable": false, "label": { "en": "Deposit received", "pt": "Depósito recebido" }, "field": null },
+        { "key": "review", "tick": "review_asked", "label": { "en": "Review asked", "pt": "Avaliação pedida" }, "field": "review" }
+      ]
+    },
+    "perdido": {
+      "hero": {
+        "title": { "en": "Lost: {reason}", "pt": "Perdido: {reason}" },
+        "sentence": { "en": "Lost from {lostFrom} on {lostDate}.", "pt": "Perdido em {lostFrom} no dia {lostDate}." },
+        "button": { "en": "Send a win back text", "pt": "Enviar uma mensagem para reconquistar" },
+        "action": "quick_texts"
+      },
+      "items": [
+        { "key": "reason", "tick": "reason_recorded", "label": { "en": "Reason recorded", "pt": "Motivo registrado" }, "field": "lost_reason" },
+        { "key": "win_back", "tick": "win_back_date", "label": { "en": "Win back date", "pt": "Data para reconquistar" }, "field": "next_action" }
+      ]
+    }
+  },
+  "overrides": {}
+}

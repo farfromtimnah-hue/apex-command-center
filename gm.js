@@ -16063,6 +16063,8 @@ function gmDocSettingsFormHtml() {
     gmReviewSettingsFieldHtml(d) +
     gmBioLinkFieldHtml() +
     '</div>';
+  // Text templates (lead card redesign, phase 3): the library the owner writes. The card itself is in lead-card-templates.js.
+  if (typeof gmTplSettingsHtml === "function") { html += gmTplSettingsHtml(); }
 
   // ── Lead sources (inbound pipeline connections) ──
   html += '<div class="gm-sheet-section">' +

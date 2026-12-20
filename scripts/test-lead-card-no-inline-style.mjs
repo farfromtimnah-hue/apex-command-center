@@ -9,7 +9,9 @@
 import { readFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
-const js = readFileSync(new URL("lead-card.js", root), "utf8");
+const JS_FILES = ["lead-card.js", "lead-card-templates.js", "text-templates.js"];
+const jsBy = JS_FILES.map((f) => ({ f, src: readFileSync(new URL(f, root), "utf8") }));
+const js = jsBy.map((x) => x.src).join("\n");
 const css = readFileSync(new URL("lead-card.css", root), "utf8");
 
 let fails = 0;
@@ -21,8 +23,8 @@ const t = (label, ok, detail) => {
 // Run time inline styles that are allowed, each with the reason. Today: none.
 const RUNTIME_INLINE = [];
 
-const inlineStyleAttr = js.split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => /style\s*=\s*\\?["']|\.style\.|setAttribute\(\s*["']style["']|cssText/.test(x.l));
-t("lead-card.js writes no style attribute and sets no element style", inlineStyleAttr.length === RUNTIME_INLINE.length,
+const inlineStyleAttr = jsBy.flatMap((x) => x.src.split("\n").map((l, i) => ({ l, n: x.f + ":" + (i + 1) }))).filter((x) => /style\s*=\s*\\?["']|\.style\.|setAttribute\(\s*["']style["']|cssText/.test(x.l));
+t("lead-card.js, lead-card-templates.js and text-templates.js write no style attribute and sets no element style", inlineStyleAttr.length === RUNTIME_INLINE.length,
   inlineStyleAttr.map((x) => "line " + x.n + ": " + x.l.trim().slice(0, 100)).join("\n        "));
 
 const named = ["--lc-about", "--lc-job", "--lc-money", "--lc-est", "--lc-src", "--lc-hist", "--lc-book", "--lc-note", "--lc-file", "--lc-status", "--lc-hist2", "--lc-call", "--lc-text", "--lc-wa"];

@@ -574,6 +574,7 @@ function gmLcRefreshBooking(leadId) {
   gmLcSet("lcf-bk", gmLcBookingFoldInner(lead));
   gmLcSet("lcs-bk", gmLcBookingSummary(lead));
   gmLcSet("lcNext", gmLcNextInnerHtml(lead));
+  if (typeof gmTplQuickDraw === "function") { gmTplQuickDraw(); }
 }
 
 function gmLcContactActionsHtml(lead) {
@@ -672,6 +673,7 @@ function gmLcRenderPersonBlocks(lead) {
   var who = gmLcWho(lead);
   gmLcSet("lcPerson", gmLcPeopleToggleHtml(lead, who) + gmLcTilesHtml(lead, who));
   gmLcSet("lcNext", gmLcNextInnerHtml(lead));
+  if (typeof gmTplQuickDraw === "function") { gmTplQuickDraw(); }
 }
 
 // ── Hooks for the later phases ─────────────────────────────────────────────────
@@ -679,7 +681,7 @@ function gmLcInfoSheet(title, text) {
   gmSheetOpen(escHtml(title), '<p class="muted">' + escHtml(text) + '</p>' +
     '<button type="button" class="lc-btn lc-btn-block lc-gap" onclick="gmRenderLeadSheet()">' + escHtml(gmT("Voltar", "Back")) + '</button>', "lc-info");
 }
-// All templates and Quick texts open here until phase 3 builds the library.
+// Fallbacks: lead-card-templates.js (loaded after this file) replaces both with the real All templates sheet and Quick texts.
 function gmLcTemplatesOpen() { gmLcInfoSheet(gmT("Modelos de mensagem", "Message templates"), gmT("Ainda não disponível.", "Not available yet.")); }
 function gmLcQuickTextsOpen() { gmLcTemplatesOpen(); }
 // Google and Thumbtack review buttons: phase 5.
@@ -1022,7 +1024,7 @@ function gmRenderLeadSheetV2() {
     gmLcBookingButtonHtml(lead) +
     '<div id="lcActions">' + gmLcContactActionsHtml(lead) + '</div>' +
     '<div class="lc-card lc-next" id="lcNext">' + gmLcNextInnerHtml(lead) + '</div>' +
-    '<div id="lcQuickTextsSlot" data-lc-slot="quick-texts"></div>' +
+    '<div id="lcQuickTextsSlot" data-lc-slot="quick-texts">' + (typeof gmTplQuickHtml === "function" ? gmTplQuickHtml(lead) : "") + '</div>' +
     '<div id="lcReviewSlot" data-lc-slot="review"></div>';
   GM_LC_FOLDS.forEach(function(f) {
     var content = "";
@@ -1055,6 +1057,7 @@ function gmRenderLeadSheetV2() {
   if (keepScroll !== null) { var nb = document.querySelector(".gm-sheet"); if (nb) { nb.scrollTop = keepScroll; } }
   gmLcLoadSignals(lead.id);
   gmLcLoadBooking(lead.id);
+  if (typeof gmTplLoad === "function") { gmTplLoad(); }
   gmLoadLeadFiles(lead.id);
   gmLoadNotes("lead", lead.id);
   gmLoadLeadHistory(lead.id);
@@ -1068,6 +1071,7 @@ function gmLcRefreshLive(leadId) {
   gmLcSet("lcNext", gmLcNextInnerHtml(lead));
   gmLcSet("lcRecent", gmLcRecentContactsHtml(lead));
   gmLcSet("lcActions", gmLcContactActionsHtml(lead));
+  if (typeof gmTplQuickDraw === "function") { gmTplQuickDraw(); }
 }
 
 function gmLcLoadSignals(leadId) {

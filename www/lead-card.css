@@ -163,11 +163,56 @@ html:is(.bs-ui, .portal-ui) .lc-radio.lc-on i { border-color: var(--ink); }
 html:is(.bs-ui, .portal-ui) .lc-radio.lc-on i::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--ink); }
 html:is(.bs-ui, .portal-ui) .lc-error { min-height: 1.2em; margin: 0 0 10px; font-size: 14px; color: var(--red); }
 
+/* Text templates: Quick texts, All templates, the Settings card and its editor (phase 3) */
+html:is(.bs-ui, .portal-ui) .lc-fold-quick .lc-fi { background: var(--lc-text); }
+html:is(.bs-ui, .portal-ui) .lc-group { background: #fff; border-radius: var(--rc); overflow: hidden; margin-bottom: 12px; }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .lc-group { background: transparent; border-radius: 0; margin: 0; }
+html:is(.bs-ui, .portal-ui) .lc-gtitle { margin: 14px 4px 6px; font-size: 13px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-fold-body .lc-gtitle { margin: 12px 16px 4px; }
+html:is(.bs-ui, .portal-ui) .lc-qt-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: .5px solid var(--border); }
+html:is(.bs-ui, .portal-ui) .lc-qt-row:last-child { border-bottom: 0; }
+html:is(.bs-ui, .portal-ui) .lc-qt-t { flex: 1 1 auto; min-width: 0; }
+html:is(.bs-ui, .portal-ui) .lc-qt-t b { display: block; font-size: 15px; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lc-qt-t span { display: block; font-size: 13px; color: var(--label2); overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lc-qt-t .lc-qt-one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html:is(.bs-ui, .portal-ui) .lc-qt-t .lc-qt-two { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+html:is(.bs-ui, .portal-ui) .lc-sq { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 14px; background: var(--fill); color: var(--label); text-decoration: none; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-sq svg { width: 20px; height: 20px; }
+html:is(.bs-ui, .portal-ui) .lc-sq-main { background: var(--ink); color: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-sq.lc-off { opacity: .45; cursor: default; }
+html:is(.bs-ui, .portal-ui) .lc-star { display: flex; align-items: center; justify-content: center; width: 40px; height: 44px; flex: none; border: 0; background: none; padding: 0; color: var(--label); }
+html:is(.bs-ui, .portal-ui) button.lc-star { cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-star .lc-svg { width: 22px; height: 22px; stroke-width: 1.8; fill: none; }
+html:is(.bs-ui, .portal-ui) .lc-star.lc-on .lc-svg { fill: var(--ink); stroke: var(--ink); }
+html:is(.bs-ui, .portal-ui) .lc-star[disabled] { opacity: .5; }
+html:is(.bs-ui, .portal-ui) .lc-qt-all { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 52px; padding: 12px 16px; border: 0; border-top: .5px solid var(--border); background: none; color: var(--label); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lc-qt-all .lc-svg { width: 18px; height: 18px; color: rgba(60,60,67,.4); }
+html:is(.bs-ui, .portal-ui) .lc-note-line { margin: 0 0 8px; }
+html:is(.bs-ui, .portal-ui) #gmTplSettings .lc-note { padding: 0 0 8px; }
+html:is(.bs-ui, .portal-ui) .lc-note-err { color: var(--red); }
+html:is(.bs-ui, .portal-ui) .lc-mini { min-height: 44px; padding: 0 14px; border: 0; border-radius: 14px; background: var(--fill); color: var(--label); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; flex: none; }
+html:is(.bs-ui, .portal-ui) .lc-label { margin: 0 0 6px; font-size: 13px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+html:is(.bs-ui, .portal-ui) .lc-field textarea { display: block; width: 100%; min-width: 0; min-height: 96px; padding: 12px 14px; border: 1px solid transparent; border-radius: 14px; background: var(--fill); color: var(--label); font: inherit; font-size: 16px; resize: vertical; }
+html:is(.bs-ui, .portal-ui) .lc-field textarea:focus-visible { border-color: var(--ink); outline: 2px solid var(--ink); outline-offset: 1px; }
+html:is(.bs-ui, .portal-ui) .lc-count { margin: 4px 2px 0; font-size: 12px; color: var(--label2); text-align: right; }
+html:is(.bs-ui, .portal-ui) .lc-preview { margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; background: #fff; }
+html:is(.bs-ui, .portal-ui) .lc-prev-k { display: block; margin-bottom: 4px; font-size: 12px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lc-prev-t { display: block; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lc-sendto { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+html:is(.bs-ui, .portal-ui) .gm-sheet .gm-contact-btn.lc-off { opacity: .45; pointer-events: none; }
+html:is(.bs-ui, .portal-ui) .gm-sheet :is(.lc-sq, .lc-star, .lc-mini, .lc-qt-all):focus-visible,
+html:is(.bs-ui, .portal-ui) .lc-fold-quick :is(button, a):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html:is(.bs-ui, .portal-ui) .lc-sq:active, html:is(.bs-ui, .portal-ui) .lc-mini:active { transform: scale(.97); }
+html:is(.bs-ui, .portal-ui) .lc-sq, html:is(.bs-ui, .portal-ui) .lc-mini { transition: transform 120ms ease-out; }
+
 /* Hover only where a pointer can hover */
 @media (hover: hover) {
   html:is(.bs-ui, .portal-ui) .lc-fold-head:hover,
   html:is(.bs-ui, .portal-ui) .lc-tile:hover { background: var(--fill); }
   html:is(.bs-ui, .portal-ui) .lc-tile.lc-pref:hover { background: var(--ink); }
+  html:is(.bs-ui, .portal-ui) .lc-sq:not(.lc-sq-main, .lc-off):hover,
+  html:is(.bs-ui, .portal-ui) .lc-mini:hover { background: var(--track); }
   html:is(.bs-ui, .portal-ui) .lc-btn:not([disabled], .lc-off):hover { opacity: .88; }
 }
 
@@ -175,6 +220,8 @@ html:is(.bs-ui, .portal-ui) .lc-error { min-height: 1.2em; margin: 0 0 10px; fon
   html:is(.bs-ui, .portal-ui) .lc-btn,
   html:is(.bs-ui, .portal-ui) .lc-tile,
   html:is(.bs-ui, .portal-ui) .lc-person,
-  html:is(.bs-ui, .portal-ui) .lc-chev { transition: none; }
-  html:is(.bs-ui, .portal-ui) :is(.lc-btn, .lc-tile, .lc-person):active { transform: none; }
+  html:is(.bs-ui, .portal-ui) .lc-chev,
+  html:is(.bs-ui, .portal-ui) .lc-sq,
+  html:is(.bs-ui, .portal-ui) .lc-mini { transition: none; }
+  html:is(.bs-ui, .portal-ui) :is(.lc-btn, .lc-tile, .lc-person, .lc-sq, .lc-mini):active { transform: none; }
 }

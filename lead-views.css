@@ -1,0 +1,103 @@
+/* Pipeline views: Today, Board and the Rail stage dashboard (lead card redesign, phase 6). Loaded after bs.css, portal-ui.css and lead-card.css.
+   Every rule is scoped to html:is(.bs-ui, .portal-ui), so pages on plain gm.css look exactly as before.
+   Tokens only (--surface, --ink, --label, --label2, --fill, --track, --border, --rc); white is the one literal color. */
+
+html:is(.bs-ui, .portal-ui) :is(.lv-today, .lv-board, .lv-dash) [hidden] { display: none !important; }
+html:is(.bs-ui, .portal-ui) :is(.lv-today, .lv-board, .lv-dash, .lv-move-list) :is(button, a):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html:is(.bs-ui, .portal-ui) .lv-svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+html:is(.bs-ui, .portal-ui) .lv-svg circle { fill: currentColor; stroke: none; }
+
+/* The two view buttons next to Stacked and Spreadsheet */
+html:is(.bs-ui, .portal-ui) .lv-viewbtn.lv-on { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+/* Shared: count pill, quiet text, link button, buttons */
+html:is(.bs-ui, .portal-ui) .lv-count { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 8px; border-radius: 12px; background: var(--fill); color: var(--label); font-size: 13px; font-weight: 600; }
+html:is(.bs-ui, .portal-ui) .lv-quiet { color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lv-link { border: 0; background: none; padding: 0; min-height: 44px; font: inherit; font-size: 13px; color: var(--label2); text-decoration: underline; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: #fff; font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-btn-two { background: #fff; color: var(--label); border-color: rgba(17, 17, 18, .3); }
+html:is(.bs-ui, .portal-ui) .lv-btn.lv-off { opacity: .55; cursor: default; }
+html:is(.bs-ui, .portal-ui) .lv-more { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 0; border-radius: 14px; background: var(--fill); color: var(--label); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-empty p { margin: 0 0 6px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lv-empty .lv-empty-title { color: var(--label); font-size: 16px; font-weight: 600; }
+
+/* Today */
+html:is(.bs-ui, .portal-ui) .lv-group-head { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--label); }
+html:is(.bs-ui, .portal-ui) .lv-group-head > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lv-list { list-style: none; margin: 0; padding: 0; }
+html:is(.bs-ui, .portal-ui) .lv-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 0 12px; border-bottom: .5px solid var(--border); }
+html:is(.bs-ui, .portal-ui) .lv-row:last-child { border-bottom: 0; }
+html:is(.bs-ui, .portal-ui) .lv-row-main { grid-column: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: var(--label); cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-row-name { font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lv-row-why { font-size: 14px; color: var(--label2); overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lv-days { grid-column: 2; align-self: start; margin-top: 2px; padding: 4px 10px; border-radius: 12px; background: var(--fill); color: var(--label); font-size: 13px; font-weight: 600; white-space: nowrap; }
+html:is(.bs-ui, .portal-ui) .lv-row-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+html:is(.bs-ui, .portal-ui) .lv-row-acts .lv-btn { flex: 1 1 140px; min-width: 0; padding: 0 12px; }
+@media (min-width: 720px) {
+  html:is(.bs-ui, .portal-ui) .lv-row { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
+  html:is(.bs-ui, .portal-ui) .lv-days { grid-column: 2; align-self: center; margin-top: 0; }
+  html:is(.bs-ui, .portal-ui) .lv-row-acts { grid-column: 3; flex-wrap: nowrap; }
+  html:is(.bs-ui, .portal-ui) .lv-row-acts .lv-btn { flex: 0 0 auto; }
+}
+
+/* Board: one column at a time on a phone, every column side by side from 641px */
+html:is(.bs-ui, .portal-ui) .lv-tabs { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -2px 10px; padding: 2px; scrollbar-width: none; }
+html:is(.bs-ui, .portal-ui) .lv-tabs::-webkit-scrollbar { display: none; }
+html:is(.bs-ui, .portal-ui) .lv-tab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-tab.lv-tab-on { background: var(--ink); color: #fff; }
+html:is(.bs-ui, .portal-ui) .lv-tab .lv-tab-n { font-weight: 400; opacity: .75; }
+html:is(.bs-ui, .portal-ui) .lv-cols { display: block; }
+html:is(.bs-ui, .portal-ui) .lv-col { display: none; background: var(--fill); border-radius: var(--rc); padding: 12px; min-width: 0; }
+html:is(.bs-ui, .portal-ui) .lv-col.lv-col-on { display: block; }
+html:is(.bs-ui, .portal-ui) .lv-col-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-width: 0; }
+html:is(.bs-ui, .portal-ui) .lv-col-name { font-size: 15px; font-weight: 700; color: var(--label); overflow-wrap: anywhere; min-width: 0; }
+html:is(.bs-ui, .portal-ui) .lv-col-total { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--label2); white-space: nowrap; }
+html:is(.bs-ui, .portal-ui) .lv-col-body { display: flex; flex-direction: column; gap: 8px; min-height: 80px; }
+html:is(.bs-ui, .portal-ui) .lv-col-empty { margin: 0; padding: 14px 4px; font-size: 14px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lv-col-note { margin: 4px 0 0; font-size: 13px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lv-card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 36px; grid-template-areas: "open grip" "move move"; gap: 4px 4px; padding: 10px 10px 10px 12px; border-radius: 14px; background: #fff; user-select: none; -webkit-user-select: none; }
+html:is(.bs-ui, .portal-ui) .lv-card-open { grid-area: open; display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: var(--label); cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-card-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lv-card-value { font-size: 15px; font-weight: 700; }
+html:is(.bs-ui, .portal-ui) .lv-card-meta, html:is(.bs-ui, .portal-ui) .lv-card-next { font-size: 13px; color: var(--label2); overflow-wrap: anywhere; }
+html:is(.bs-ui, .portal-ui) .lv-grip { grid-area: grip; display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 10px; color: var(--label2); cursor: grab; touch-action: none; }
+html:is(.bs-ui, .portal-ui) .lv-move { grid-area: move; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 0; border-radius: 12px; background: var(--fill); color: var(--label); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-move[disabled] { opacity: .5; cursor: default; }
+html:is(.bs-ui, .portal-ui) .lv-card-busy { opacity: .6; }
+html:is(.bs-ui, .portal-ui) .lv-card-lifted { opacity: .35; }
+html:is(.bs-ui, .portal-ui) .lv-ghost { position: fixed; left: 0; top: 0; z-index: 2000; pointer-events: none; opacity: .96; box-shadow: 0 10px 24px rgba(17, 17, 18, .22); }
+html:is(.bs-ui, .portal-ui) .lv-col.lv-drop-on { outline: 2px solid var(--ink); outline-offset: -2px; }
+html:is(.bs-ui, .portal-ui) .lv-tab.lv-drop-on { outline: 2px solid var(--ink); outline-offset: 1px; }
+html:is(.bs-ui, .portal-ui) body.lv-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+html:is(.bs-ui, .portal-ui) .lv-live { margin: 8px 0 0; font-size: 13px; color: var(--label2); }
+html:is(.bs-ui, .portal-ui) .lv-live:empty { display: none; }
+html:is(.bs-ui, .portal-ui) .lv-move-list .lv-here { margin-left: 8px; font-size: 13px; color: var(--label2); }
+
+@media (min-width: 641px) {
+  html:is(.bs-ui, .portal-ui) .lv-tabs { display: none; }
+  html:is(.bs-ui, .portal-ui) .lv-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 10px; align-items: start; overflow-x: auto; padding-bottom: 8px; }
+  html:is(.bs-ui, .portal-ui) .lv-col { display: block; }
+  html:is(.bs-ui, .portal-ui) .lv-col-body { max-height: calc(100dvh - 300px); overflow-y: auto; }
+}
+
+/* Rail dashboard */
+html:is(.bs-ui, .portal-ui) .lv-dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+html:is(.bs-ui, .portal-ui) .lv-dash .gm-metric-value { font-size: 18px; font-weight: 700; }
+@media (min-width: 641px) {
+  html:is(.bs-ui, .portal-ui) .lv-dash-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+html:is(.bs-ui, .portal-ui) .lv-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+html:is(.bs-ui, .portal-ui) .lv-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+html:is(.bs-ui, .portal-ui) .lv-chip.lv-chip-on { background: var(--ink); color: #fff; }
+html:is(.bs-ui, .portal-ui) .lv-chip .lv-chip-n { font-weight: 400; opacity: .75; }
+html:is(.bs-ui, .portal-ui) .lv-rail-days { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--label2); white-space: nowrap; }
+
+/* Press feedback and hover: no motion on touch, none when the person asked for less */
+@media (hover: hover) {
+  html:is(.bs-ui, .portal-ui) .lv-btn:not(.lv-off):hover { opacity: .88; }
+  html:is(.bs-ui, .portal-ui) :is(.lv-move, .lv-more, .lv-chip, .lv-tab):not(.lv-chip-on, .lv-tab-on):hover { background: var(--track); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:is(.bs-ui, .portal-ui) :is(.lv-btn, .lv-move, .lv-chip, .lv-tab, .lv-more) { transition: transform 120ms ease-out; }
+  html:is(.bs-ui, .portal-ui) :is(.lv-btn, .lv-move, .lv-chip, .lv-tab, .lv-more):not([disabled]):active { transform: scale(.97); }
+}

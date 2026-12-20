@@ -2766,15 +2766,16 @@ function gmRenderCrm() {
 
   html += '<div class="gm-view-toggle">' +
     '<span class="muted">' +
-    (mode === "stacked"
+    ((typeof gmLvHint === "function" && gmLvHint()) || (mode === "stacked"
       ? gmT("Pipeline completo em uma rolagem", "Whole pipeline in one scroll")
-      : gmT("Toque em um estágio para filtrar", "Tap a stage to filter")) + '</span>' +
+      : gmT("Toque em um estágio para filtrar", "Tap a stage to filter"))) + '</span>' +
     '<span class="gm-view-btns">' +
     '<button data-help="lead-fields#fields#9" type="button" class="btn-outline" data-tour="crm-view-toggle" onclick="gmToggleViewMode()">' +
     (mode === "stacked"
       ? gmT("Ver por estágio", "View by stage")
       : gmT("Ver tudo empilhado", "View stacked")) + '</button>' +
     '<button type="button" class="btn-outline" onclick="gmGridOpen()">' + gmT("Planilha", "Spreadsheet") + '</button>' +
+    (typeof gmLvButtonsHtml === "function" ? gmLvButtonsHtml() : "") +
     gmShowPausedSwitchHtml() +
     '</span></div>';
 
@@ -2827,6 +2828,9 @@ function gmCrmListHtml() {
     return html;
   }
 
+  // Today and Board are extra choices (lead-views.js); Stacked and Rail below are untouched.
+  if (typeof gmLvActive === "function" && gmLvActive()) { return gmLvListHtml(); }
+
   if (mode === "stacked") {
     html += '<div class="content-card">';
     stages.forEach(function(stage, i) {
@@ -2851,8 +2855,11 @@ function gmCrmListHtml() {
         '" onclick="gmPickStage(\'' + escHtml(String(stage).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\')">' +
         escHtml(gmStageLabel(stage)) + ' <span class="gm-chip-count">' + n + '</span></button>';
     });
-    html += '</div><div class="content-card">';
+    html += '</div>';
     var filtered = gmLeadsInStage(gmActiveStage);
+    // Rail only: the small stage dashboard (lead-views.js), and its Lost reason chips narrow the list.
+    if (typeof gmLvRailDashHtml === "function") { html += gmLvRailDashHtml(gmActiveStage, filtered); filtered = gmLvRailFilter(filtered); }
+    html += '<div class="content-card">';
     if (!filtered.length) {
       // Under a search, "nothing in this stage" is misleading on its own: the
       // matches usually exist one chip over, and the counts alone are easy to
@@ -2862,7 +2869,7 @@ function gmCrmListHtml() {
       // this branch, because it renders one flat cross-stage list above.
       html += '<p class="muted">' + gmT("Nenhum lead neste estágio", "No leads in this stage") + '</p>';
     } else {
-      filtered.forEach(function(l) { html += gmLeadRowHtml(l); });
+      filtered.forEach(function(l) { html += (typeof gmLvRailRowHtml === "function" ? gmLvRailRowHtml(l) : gmLeadRowHtml(l)); });
     }
     html += '</div>';
   }
@@ -4522,17 +4529,18 @@ function gmOpenStagePicker() {
   gmSheetOpen(escHtml(lead.cliente) + ' — ' + gmT("Estágio", "Stage"), body, "crm-stage-picker");
 }
 
-function gmSetStage(stage) {
+// hooks (optional, the Board in lead-views.js): { after, onFail } replace the redraw of the lead card and the plain error toast.
+function gmSetStage(stage, hooks) {
   // Every move INTO Perdido asks why first. The same step is used by the grid.
   if (stage === "perdido" && gmDetailLead && gmDetailLead.estagio !== "perdido") { gmLeadOpenLostFlow(gmDetailLead, false); return; }
   gmSaveLeadField("estagio", stage, function() {
-    gmRenderLeadSheet();
+    if (hooks && hooks.after) { hooks.after(); } else { gmRenderLeadSheet(); }
     // A won lead BECOMES a project, the way a lead becomes an active client on
     // the Apex side. Fired after the stage save succeeds, never before: a
     // project created against a stage change that then failed would be a
     // project for a lead nobody actually won.
     if (stage === "fechado") { gmPromoteLead(); }
-  });
+  }, null, null, null, hooks && hooks.onFail);
 }
 
 // Carry the open lead forward into a project. The server does the field copy

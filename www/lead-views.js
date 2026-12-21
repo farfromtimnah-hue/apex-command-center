@@ -401,6 +401,9 @@ function gmLvMoveOpen(id) {
   });
   body += '</div><button type="button" class="btn-outline gm-add-btn" onclick="gmSheetClose()">' + gmT("Cancelar", "Cancel") + '</button>';
   gmSheetOpen(gmLvEsc(gmT("Mover ", "Move ") + lead.cliente), body, "crm-lv-move");
+  // Keyboard: the focus goes to the first stage in the list so Tab and Enter work inside the sheet (Escape already closes it).
+  var firstOpt = document.querySelector(".lv-move-opt:not([aria-current])") || document.querySelector(".lv-move-opt");
+  if (firstOpt && typeof firstOpt.focus === "function") { firstOpt.focus(); }
 }
 
 function gmLvMoveTo(i) {

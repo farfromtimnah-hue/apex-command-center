@@ -10,6 +10,17 @@ html:is(.bs-ui, .portal-ui) .lv-svg circle { fill: currentColor; stroke: none; }
 /* The two view buttons next to Stacked and Spreadsheet */
 html:is(.bs-ui, .portal-ui) .lv-viewbtn.lv-on { background: var(--ink); border-color: var(--ink); color: #fff; }
 
+/* On a phone the four view buttons sit in a tidy two by two grid and "Show paused" gets its own line, instead of a ragged wrap. */
+@media (max-width: 560px) {
+  html:is(.bs-ui, .portal-ui) .gm-view-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  html:is(.bs-ui, .portal-ui) .gm-view-btns > button { min-width: 0; padding-left: 8px; padding-right: 8px; }
+  html:is(.bs-ui, .portal-ui) .gm-view-btns > :not(button) { grid-column: 1 / -1; }
+}
+/* The round add button floats over the bottom right on a phone: leave room under the last card so it never covers it. */
+@media (max-width: 767px) {
+  html:is(.bs-ui, .portal-ui) .lv-today, html:is(.bs-ui, .portal-ui) .lv-board { padding-bottom: 92px; }
+}
+
 /* Shared: count pill, quiet text, link button, buttons */
 html:is(.bs-ui, .portal-ui) .lv-count { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 8px; border-radius: 12px; background: var(--fill); color: var(--label); font-size: 13px; font-weight: 600; }
 html:is(.bs-ui, .portal-ui) .lv-quiet { color: var(--label2); }
@@ -32,7 +43,8 @@ html:is(.bs-ui, .portal-ui) .lv-row-name { font-size: 16px; font-weight: 500; ov
 html:is(.bs-ui, .portal-ui) .lv-row-why { font-size: 14px; color: var(--label2); overflow-wrap: anywhere; }
 html:is(.bs-ui, .portal-ui) .lv-days { grid-column: 2; align-self: start; margin-top: 2px; padding: 4px 10px; border-radius: 12px; background: var(--fill); color: var(--label); font-size: 13px; font-weight: 600; white-space: nowrap; }
 html:is(.bs-ui, .portal-ui) .lv-row-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
-html:is(.bs-ui, .portal-ui) .lv-row-acts .lv-btn { flex: 1 1 140px; min-width: 0; padding: 0 12px; }
+html:is(.bs-ui, .portal-ui) .lv-row-acts .lv-btn { flex: 0 0 auto; min-width: 0; padding: 0 16px; white-space: nowrap; }
+html:is(.bs-ui, .portal-ui) .lv-row-acts .lv-btn-two { flex: 1 1 auto; }
 @media (min-width: 720px) {
   html:is(.bs-ui, .portal-ui) .lv-row { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
   html:is(.bs-ui, .portal-ui) .lv-days { grid-column: 2; align-self: center; margin-top: 0; }
@@ -71,6 +83,8 @@ html:is(.bs-ui, .portal-ui) .lv-tab.lv-drop-on { outline: 2px solid var(--ink); 
 html:is(.bs-ui, .portal-ui) body.lv-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
 html:is(.bs-ui, .portal-ui) .lv-live { margin: 8px 0 0; font-size: 13px; color: var(--label2); }
 html:is(.bs-ui, .portal-ui) .lv-live:empty { display: none; }
+/* The stage the lead is in now: light with a dark ring, so its colored stage pill stays readable (the shared chip turns black). */
+html:is(.bs-ui, .portal-ui) .lv-move-list .lv-move-opt.gm-chip-sel { background: #fff; color: var(--label); border: 2px solid var(--ink); }
 html:is(.bs-ui, .portal-ui) .lv-move-list .lv-here { margin-left: 8px; font-size: 13px; color: var(--label2); }
 
 @media (min-width: 641px) {

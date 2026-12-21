@@ -985,7 +985,7 @@ function gmLcFilesFoldHtml(lead) {
 function gmLcSummaries(lead) {
   var n = gmLcIsCouple(lead) ? 2 : 1;
   var kids = Number(lead.has_kids) === 1 ? gmLcKidNames(lead).length : 0;
-  var about = (n === 2 ? gmT("2 pessoas", "2 people") : gmT("1 pessoa", "1 person")) + (kids ? ", " + kids + " " + gmT("filhos", "kids") : "") + (gmLcLangLabel(lead.lang_primary) ? ", " + gmLcLangLabel(lead.lang_primary) : "");
+  var about = (n === 2 ? gmT("2 pessoas", "2 people") : gmT("1 pessoa", "1 person")) + (kids ? ", " + kids + " " + (kids === 1 ? gmT("filho", "kid") : gmT("filhos", "kids")) : "") + (gmLcLangLabel(lead.lang_primary) ? ", " + gmLcLangLabel(lead.lang_primary) : "");
   var svc = gmLeadFieldDisplay(lead, gmLcDef("servico"));
   var addr = gmLeadAddressLine(lead);
   var price = lead.valor ? fmtNum(lead.valor, "currency") : gmT("Sem preço ainda", "No price yet");
@@ -994,7 +994,7 @@ function gmLcSummaries(lead) {
   var cnt = lead.contatos_count || 0;
   return {
     about: escHtml(about),
-    job: svc + (svc && addr ? escHtml(", ") : "") + escHtml(addr || gmT("sem endereço ainda", "no address yet")),
+    job: svc + (svc ? escHtml(", ") : "") + escHtml(addr || (svc ? gmT("sem endereço ainda", "no address yet") : gmT("Sem endereço ainda", "No address yet"))),
     money: money,
     est: lead.est_number ? escHtml(lead.est_number) + (lead.valor ? escHtml(", " + fmtNum(lead.valor, "currency")) : "") : escHtml(gmT("Nenhum orçamento ainda", "No estimates yet")),
     src: escHtml(gmLcSourcesList(lead).map(function(s) { return gmStatusLabel(s); }).join(gmT(" e ", " and ")) || gmT("Origem não definida", "Source not set")),

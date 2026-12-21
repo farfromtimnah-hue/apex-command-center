@@ -39281,8 +39281,8 @@
                 "en": "Tap Business (1) at the top."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-01.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-01.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-01r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-01r2.en.jpg"
               }
             },
             {
@@ -39292,8 +39292,8 @@
                 "en": "In the menu, tap Estimates (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-02.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-02.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-02r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-02r2.en.jpg"
               }
             },
             {
@@ -39303,8 +39303,8 @@
                 "en": "Tap the Settings tab (1), next to Estimates."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-03.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-03.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-03r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-03r2.en.jpg"
               }
             },
             {
@@ -39314,8 +39314,8 @@
                 "en": "Scroll down to Text templates (1). Your saved templates are listed here. Only the business owner sees this section: a salesperson uses the texts on a lead but cannot change them."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-04.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-04.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-04r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-04r2.en.jpg"
               }
             },
             {
@@ -39325,41 +39325,41 @@
                 "en": "Tap Add template (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-05.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-05.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-05r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-05r2.en.jpg"
               }
             },
             {
               "n": 6,
               "text": {
-                "pt": "A ficha Novo modelo abre. Escreva um Título (1) para achar depois, como Olá rápido. Se quiser, escreva um Grupo (2) para juntar textos parecidos.",
-                "en": "The New template sheet opens. Write a Title (1) so you can find it later, like Quick hello. If you want, write a Group (2) to keep similar texts together."
+                "pt": "Na ficha do modelo, escreva um Título (1) para achar depois, como Price answer. Se quiser, escreva um Grupo (2), como Answers, para juntar textos parecidos.",
+                "en": "In the template sheet, write a Title (1) so you can find it later, like Price answer. If you want, write a Group (2), like Answers, to keep similar texts together."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-06.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-06.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-06r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-06r2.en.jpg"
               }
             },
             {
               "n": 7,
               "text": {
-                "pt": "Uma objeção é um motivo que o cliente dá para ainda não fechar. Este passo é opcional. Em Resposta a uma objeção (1) você pode escolher uma, aqui Muito caro, ou deixar em Nenhuma.",
-                "en": "An objection is a reason a customer gives for not saying yes yet. This step is optional. Under Answer to an objection (1) you can pick one, here Too expensive, or leave None."
+                "pt": "Resposta a uma objeção (opcional) (1) liga este texto a um motivo que o cliente dá para ainda não fechar. Aqui está em Muito caro. Você pode deixar em Nenhuma.",
+                "en": "Answer to an objection (optional) (1) links this text to a reason a customer gives for not saying yes yet. Here it is set to Too expensive. You can leave None."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-07.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-07.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-07r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-07r2.en.jpg"
               }
             },
             {
               "n": 8,
               "text": {
-                "pt": "As oito objeções são: Muito caro, Os outros são mais baratos, Não tem como pagar, Preciso pensar, Preciso falar com alguém, Pegando outros orçamentos, Já tem alguém e Não precisamos.",
-                "en": "The eight objections are: Too expensive, The other guys are cheaper, Can't afford it, Need to think about it, Need to talk to someone, Getting other quotes, Already have someone, and We don't need it."
+                "pt": "Toque na lista de objeções (1) para ver as oito: Muito caro, Os outros são mais baratos, Não tem como pagar, Preciso pensar, Preciso falar com alguém, Pegando outros orçamentos, Já tem alguém, Não precisamos.",
+                "en": "Tap the objection list (1) to see all eight: Too expensive, The other guys are cheaper, Can't afford it, Need to think about it, Need to talk to someone, Getting other quotes, Already have someone, We don't need it."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-08.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-08.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-08r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-08r2.en.jpg"
               }
             },
             {
@@ -39369,8 +39369,8 @@
                 "en": "Under Insert a field (1), tap {name}, {seller}, {company}, {service} or {link} to add it to the text. When you send, Apex fills in the customer's name, your name, your company, the service and your booking link."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-09.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-09.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-09r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-09r2.en.jpg"
               }
             },
             {
@@ -39380,8 +39380,8 @@
                 "en": "Write the Text in English (1) and the Text in Portuguese (2). One language is enough. There is a Text in Spanish box too."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-10.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-10.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-10r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-10r2.en.jpg"
               }
             },
             {
@@ -39391,41 +39391,41 @@
                 "en": "Under the English text, a Preview (1) shows how the message will read with the names filled in."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-11.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-11.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-11r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-11r2.en.jpg"
               }
             },
             {
               "n": 12,
               "text": {
-                "pt": "Toque em Salvar (1). Aparece Modelo salvo.",
-                "en": "Tap Save (1). You see Template saved."
+                "pt": "Toque em Salvar (1) para guardar o Price answer. Abaixo ficam Arquivar modelo e Cancelar.",
+                "en": "Tap Save (1) to keep Price answer. Below it are Archive template and Cancel."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-12.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-12.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-12r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-12r2.en.jpg"
               }
             },
             {
               "n": 13,
               "text": {
-                "pt": "O modelo aparece na lista (1). A linha embaixo do título mostra o grupo e os idiomas que você escreveu.",
-                "en": "Your template is in the list (1). The line under its title shows its group and the languages you wrote."
+                "pt": "Seus modelos salvos aparecem na lista. A linha do Quick hello (1) mostra o grupo e os idiomas que você escreveu.",
+                "en": "Your saved templates are in the list. The row for Quick hello (1) shows its group and the languages you wrote."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-13.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-13.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-13r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-13r2.en.jpg"
               }
             },
             {
               "n": 14,
               "text": {
-                "pt": "Toque em Editar (1) quando quiser mudar o modelo.",
-                "en": "Tap Edit (1) whenever you want to change it."
+                "pt": "Toque em Editar (1) ao lado do Quick hello quando quiser mudar o modelo.",
+                "en": "Tap Edit (1) next to Quick hello whenever you want to change it."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/write-14.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/write-14.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/write-14r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/write-14r2.en.jpg"
               }
             }
           ]
@@ -39444,8 +39444,8 @@
                 "en": "Now open a lead and tap All templates (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/send-01.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/send-01.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/send-01r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/send-01r2.en.jpg"
               }
             },
             {
@@ -39455,8 +39455,8 @@
                 "en": "In the Message templates sheet, tap the star (1) next to a template to make it a favorite. Favorites go to Quick texts. Tap Back when you are done."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/send-02.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/send-02.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/send-02r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/send-02r2.en.jpg"
               }
             },
             {
@@ -39466,8 +39466,8 @@
                 "en": "Back on the lead, tap Quick texts (1) to open it. Tap it again and it folds closed."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/send-03.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/send-03.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/send-03r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/send-03r2.en.jpg"
               }
             },
             {
@@ -39477,8 +39477,8 @@
                 "en": "Each favorite has two round buttons. The Text button (1) opens Messages with the words already written for the person you picked."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/send-04.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/send-04.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/send-04r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/send-04r2.en.jpg"
               }
             },
             {
@@ -39488,8 +39488,8 @@
                 "en": "The WhatsApp button (1) opens WhatsApp the same way. You press Send yourself. Apex sends nothing."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/send-05.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/send-05.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/send-05r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/send-05r2.en.jpg"
               }
             },
             {
@@ -39499,8 +39499,8 @@
                 "en": "When a customer has given an objection, a Suggested answer (1) shows at the top of Quick texts, from the template you linked to that objection."
               },
               "image": {
-                "pt": "help/img/guides/lead-text-templates/send-06.pt.jpg",
-                "en": "help/img/guides/lead-text-templates/send-06.en.jpg"
+                "pt": "help/img/guides/lead-text-templates/send-06r2.pt.jpg",
+                "en": "help/img/guides/lead-text-templates/send-06r2.en.jpg"
               }
             }
           ]
@@ -39574,18 +39574,6 @@
           },
           "section": "write",
           "step": 9
-        },
-        {
-          "labels": {
-            "pt": [
-              "Todos os modelos"
-            ],
-            "en": [
-              "All templates"
-            ]
-          },
-          "section": "send",
-          "step": 1
         },
         {
           "labels": {

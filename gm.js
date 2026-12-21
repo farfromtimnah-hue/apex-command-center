@@ -3895,7 +3895,7 @@ function gmLeadEstimatesSectionHtml(lead) {
   if (review) {
     h += '<p class="gm-warn">' + gmT("Valor mudou de " + gmMoney(review.from_cents) + " para " + gmMoney(review.to_cents) + " depois de a comissão ter sido definida. Revise a comissão.",
         "Value changed from " + gmMoney(review.from_cents) + " to " + gmMoney(review.to_cents) + " after commission was set. Review commission.") +
-      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#45" type="button" class="u-minh-36px u-p-4px-10px btn-outline" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
+      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#50" type="button" class="u-minh-36px u-p-4px-10px btn-outline" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
   }
   h += '<div class="gm-sheet-group" id="gmLeadEstimatesList"><p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p></div>' +
     '<button data-help="estimate#create-send#5" type="button" class="btn-gold gm-add-btn" onclick="gmEstWizardOpenForLead(gmDetailLead)">' + gmT("+ Criar orçamento", "+ Create estimate") + '</button>' +

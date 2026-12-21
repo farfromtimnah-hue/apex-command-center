@@ -1056,7 +1056,7 @@ function gmRenderLeadSheetV2() {
     dots.type = "button";
     dots.className = "lc-dots";
     dots.setAttribute("aria-label", gmT("Mais opções", "More options"));
-    dots.setAttribute("data-help", "pipeline#lead-sheet#39");
+    dots.setAttribute("data-help", "pipeline#lead-sheet#42");
     dots.setAttribute("onclick", "gmLcMenuOpen()");
     dots.innerHTML = gmLcIcon("dots");
     head.insertBefore(dots, closeBtn);

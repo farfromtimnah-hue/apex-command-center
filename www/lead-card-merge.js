@@ -92,10 +92,10 @@ function gmLcDupBannerHtml(lead, item) {
     '<b>' + gmLcMEsc(gmT("Pode ser o mesmo lead", "May be the same lead")) + '</b>' +
     '<p>' + gmLcMEsc(gmLcDupText(item)) + ' ' + gmLcMEsc(gmT("Mesmo trabalho, ou um novo trabalho para o mesmo cliente?", "Same job, or a new job for the same customer?")) + '</p>' +
     '<div class="lc-acts">' +
-      '<button type="button" class="lc-btn"' + off + ' onclick="gmLcMergePick(\'' + id + '\')">' + gmLcMEsc(gmT("Mesmo trabalho, unir", "Same job, merge")) + '</button>' +
-      '<button type="button" class="lc-btn lc-btn-two"' + off + ' onclick="gmLcSameCustomer(\'' + id + '\')">' + gmLcMEsc(gmT("Novo trabalho, mesmo cliente", "New job, same customer")) + '</button>' +
+      '<button data-help="lead-duplicates-and-past-work#merge#2" type="button" class="lc-btn"' + off + ' onclick="gmLcMergePick(\'' + id + '\')">' + gmLcMEsc(gmT("Mesmo trabalho, unir", "Same job, merge")) + '</button>' +
+      '<button data-help="lead-duplicates-and-past-work#other#1" type="button" class="lc-btn lc-btn-two"' + off + ' onclick="gmLcSameCustomer(\'' + id + '\')">' + gmLcMEsc(gmT("Novo trabalho, mesmo cliente", "New job, same customer")) + '</button>' +
     '</div>' +
-    '<button type="button" class="lc-link lc-banner-no"' + off + ' onclick="gmLcNotDuplicate(\'' + id + '\')">' + gmLcMEsc(gmT("Não é o mesmo lead", "Not the same lead")) + '</button>' +
+    '<button data-help="lead-duplicates-and-past-work#other#2" type="button" class="lc-link lc-banner-no"' + off + ' onclick="gmLcNotDuplicate(\'' + id + '\')">' + gmLcMEsc(gmT("Não é o mesmo lead", "Not the same lead")) + '</button>' +
   '</div>';
 }
 
@@ -108,7 +108,7 @@ function gmLcUndoLineHtml(lead) {
   return '<div class="lc-banner lc-banner-quiet" role="group">' +
     '<b>' + gmLcMEsc(gmT("Unido com ", "Merged with ") + info.name) + '</b>' +
     '<p>' + gmLcMEsc(gmT("A outra cópia está escondida, não apagada. Dá para desfazer.", "The other copy is hidden, not deleted. You can undo it.")) + '</p>' +
-    '<button type="button" class="lc-btn lc-btn-two"' + (busy ? ' disabled aria-busy="true"' : "") + ' onclick="gmLcUndoRun(\'' + gmLcJs(lead.id) + '\')">' +
+    '<button data-help="lead-duplicates-and-past-work#merge#9" type="button" class="lc-btn lc-btn-two"' + (busy ? ' disabled aria-busy="true"' : "") + ' onclick="gmLcUndoRun(\'' + gmLcJs(lead.id) + '\')">' +
       gmLcMEsc(busy ? gmT("Desfazendo…", "Undoing…") : gmT("Desfazer a união", "Undo merge")) + '</button>' +
   '</div>';
 }
@@ -244,7 +244,7 @@ function gmLcMergePickerRender() {
   gmSheetOpen(gmLcMEsc(gmT("Unir com outro lead", "Merge with another lead")),
     '<div class="lc-merge"><p class="lc-next-sentence">' + gmLcMEsc(gmT("Escolha o outro lead. Este lead fica, e a outra cópia é escondida.", "Pick the other lead. This lead stays and the other copy is hidden.")) + '</p>' +
     '<div class="lc-field"><label for="lcMergeQ">' + gmLcMEsc(gmT("Buscar por nome, telefone ou email", "Search by name, phone or email")) + '</label>' +
-      '<input type="search" id="lcMergeQ" value="' + gmLcMEsc(st.query) + '" autocomplete="off" oninput="gmLcMergeSearch(this.value)"></div>' +
+      '<input data-help="lead-duplicates-and-past-work#manual#4" type="search" id="lcMergeQ" value="' + gmLcMEsc(st.query) + '" autocomplete="off" oninput="gmLcMergeSearch(this.value)"></div>' +
     '<div id="lcMergeList">' + gmLcMergeListHtml(lead) + '</div>' +
     '<button type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap" onclick="gmRenderLeadSheet()">' + gmLcMEsc(gmT("Voltar", "Back")) + '</button></div>', "lc-merge");
 }
@@ -296,7 +296,7 @@ function gmLcMergeConfirmRender() {
     '<div class="lc-merge"><div class="lc-card"><h3 class="lc-next-title">' + gmLcMEsc(lead.cliente + gmT(" e ", " and ") + st.other.cliente) + '</h3>' +
     '<p class="lc-next-sentence">' + gmLcMEsc(gmT("O que vai ficar:", "What will be kept:")) + '</p><ul class="lc-list">' + lines + '</ul></div>' +
     '<p class="lc-error" id="lcMergeErr" role="alert">' + gmLcMEsc(st.err) + '</p>' +
-    '<button type="button" class="lc-btn lc-btn-block" id="lcMergeGo"' + (st.busy ? ' disabled aria-busy="true"' : "") + ' onclick="gmLcMergeRun()">' + gmLcMEsc(st.busy ? gmT("Unindo…", "Merging…") : st.err ? gmT("Tentar de novo", "Try again") : gmT("Unir estes leads", "Merge these leads")) + '</button>' +
+    '<button data-help="lead-duplicates-and-past-work#merge#4" type="button" class="lc-btn lc-btn-block" id="lcMergeGo"' + (st.busy ? ' disabled aria-busy="true"' : "") + ' onclick="gmLcMergeRun()">' + gmLcMEsc(st.busy ? gmT("Unindo…", "Merging…") : st.err ? gmT("Tentar de novo", "Try again") : gmT("Unir estes leads", "Merge these leads")) + '</button>' +
     '<button type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap"' + (st.busy ? " disabled" : "") + ' onclick="gmLcMergeOpen()">' + gmLcMEsc(gmT("Voltar", "Back")) + '</button></div>', "lc-merge");
 }
 
@@ -336,8 +336,8 @@ function gmLcMergeResultHtml(r, otherName) {
   if (left) { s += '<p class="lc-label">' + gmLcMEsc(gmT("O que ficou para trás", "What was left behind")) + '</p><ul class="lc-list">' + left + '</ul>'; }
   if (conf.length) { s += '<p class="lc-label">' + gmLcMEsc(gmT("Valores antigos guardados no Histórico", "Older values kept in History")) + '</p><p class="lc-next-sentence">' + gmLcMEsc(gmLcJoinList(conf)) + '</p>'; }
   s += '</div>' +
-    '<button type="button" class="lc-btn lc-btn-two lc-btn-block" onclick="gmLcUndoRun(\'' + gmLcJs(r.survivor_id) + '\', \'' + gmLcJs(r.merged_id) + '\')">' + gmLcMEsc(gmT("Desfazer a união", "Undo merge")) + '</button>' +
-    '<button type="button" class="lc-btn lc-btn-block lc-gap" onclick="gmLcMergeDone()">' + gmLcMEsc(gmT("Pronto", "Done")) + '</button></div>';
+    '<button data-help="lead-duplicates-and-past-work#merge#9" type="button" class="lc-btn lc-btn-two lc-btn-block" onclick="gmLcUndoRun(\'' + gmLcJs(r.survivor_id) + '\', \'' + gmLcJs(r.merged_id) + '\')">' + gmLcMEsc(gmT("Desfazer a união", "Undo merge")) + '</button>' +
+    '<button data-help="lead-duplicates-and-past-work#merge#7" type="button" class="lc-btn lc-btn-block lc-gap" onclick="gmLcMergeDone()">' + gmLcMEsc(gmT("Pronto", "Done")) + '</button></div>';
   return s;
 }
 

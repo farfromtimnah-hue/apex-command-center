@@ -699,10 +699,10 @@ function gmLcMergeOpen() { gmLcInfoSheet(gmT("Unir com outro lead", "Merge with 
 function gmLcMenuOpen() {
   var lead = gmDetailLead;
   if (!lead) { return; }
-  var row = function(label, js) { return gmSheetRowHtml("chevron", escHtml(label), "<span></span>", js); };
+  var row = function(label, js, help) { return gmSheetRowHtml("chevron", escHtml(label), "<span></span>", js, "", "", help); };
   var rows = row(gmT("Editar pessoas, filhos e preferências", "Edit people, kids and preferences"), "gmLcPeopleOpen()") +
     row(gmT("Enviar cartão de contato", "Send contact card"), "gmCardSendOpen('" + gmLcJs(lead.id) + "')") +
-    row(gmT("Unir com outro lead", "Merge with another lead"), "gmLcMergeOpen()") +
+    row(gmT("Unir com outro lead", "Merge with another lead"), "gmLcMergeOpen()", "lead-duplicates-and-past-work#manual#2") +
     (lead.estagio !== "perdido" && lead.estagio !== "fechado" ? row(gmT("Pausar este lead", "Pause this lead"), "gmLeadOpenPause()") : "");
   gmSheetOpen(escHtml(gmT("Mais", "More")), '<div class="gm-sheet-group lc-menu">' + rows + '</div>' +
     '<button type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap" onclick="gmRenderLeadSheet()">' + escHtml(gmT("Voltar", "Back")) + '</button>', "lc-menu");

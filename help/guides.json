@@ -39603,6 +39603,400 @@
           "step": 6
         }
       ]
+    },
+    {
+      "id": "lead-duplicates-and-past-work",
+      "audience": "client",
+      "who": [
+        "all"
+      ],
+      "title": {
+        "pt": "O mesmo cliente duas vezes: unir, novo trabalho, desfazer e trabalhos anteriores",
+        "en": "Same customer twice: merge, new job, undo and past work"
+      },
+      "summary": {
+        "pt": "Quando o Apex vê dois leads da mesma pessoa, você decide: mesmo trabalho (unir) ou trabalho novo. Dá para desfazer a união, e um cliente que volta mostra os trabalhos anteriores.",
+        "en": "When Apex sees two leads for the same person, you decide: same job (merge) or a new job. You can undo a merge, and a returning customer shows past work."
+      },
+      "keywords": {
+        "pt": [
+          "duplicado",
+          "lead duplicado",
+          "mesmo lead",
+          "unir",
+          "unir leads",
+          "desfazer a união",
+          "novo trabalho mesmo cliente",
+          "não é o mesmo lead",
+          "trabalhos anteriores",
+          "cliente que voltou",
+          "mesmo telefone",
+          "mesmo email",
+          "mais opções"
+        ],
+        "en": [
+          "duplicate",
+          "duplicate lead",
+          "same lead",
+          "merge",
+          "merge leads",
+          "undo merge",
+          "new job same customer",
+          "not the same lead",
+          "past work",
+          "returning customer",
+          "same phone",
+          "same email",
+          "more options"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "merge",
+          "title": {
+            "pt": "Unir dois leads",
+            "en": "Merge two leads"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Abra um lead. Se outro lead em andamento tem o mesmo telefone ou email, uma caixa chamada Pode ser o mesmo lead (1) aparece no alto. Ela diz qual é esse lead e pergunta: mesmo trabalho, ou um novo trabalho para o mesmo cliente?",
+                "en": "Open a lead. If another lead you are still working has the same phone number or email, a box called May be the same lead (1) shows at the top. It names that lead and asks: same job, or a new job for the same customer?"
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-01.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Se é o mesmo trabalho, toque em Mesmo trabalho, unir (1). Abre uma ficha para você conferir antes de mudar qualquer coisa.",
+                "en": "If it is the same job, tap Same job, merge (1). A sheet opens so you can check before anything changes."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-02.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "A ficha Unir estes leads? mostra O que vai ficar (1): este lead fica, a outra cópia é escondida, não apagada, e orçamentos, contratos, arquivos, notas e contatos passam para cá. Dá para desfazer.",
+                "en": "The sheet Merge these leads? shows What will be kept (1): this lead stays, the other copy is hidden, not deleted, and estimates, contracts, files, notes and contacts move here. You can undo it."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-03.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Toque em Unir estes leads (1). Voltar, logo abaixo, leva a uma lista para escolher outro lead.",
+                "en": "Tap Merge these leads (1). Back, just below it, goes to a list where you can pick a different lead."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-04.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Uma ficha chamada Unido mostra Unido com e o nome do outro lead (1). A outra cópia está escondida, não apagada.",
+                "en": "A sheet called Merged shows Merged with and the other lead's name (1). The other copy is hidden, not deleted."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-05.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "O que passou para este lead (1) lista o que veio para cá. Se algo ficou na cópia escondida, uma lista chamada O que ficou para trás avisa.",
+                "en": "What moved to this lead (1) lists what came over. If something stayed on the hidden copy, a list called What was left behind says so."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-06.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Toque em Pronto (1) para fechar a ficha. Você ainda pode desfazer a união depois.",
+                "en": "Tap Done (1) to close the sheet. You can still undo the merge later."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-07.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "Para desfazer uma união mais tarde, abra o lead unido. A linha Unido com e o nome do outro lead (1) diz que a outra cópia está escondida.",
+                "en": "To take a merge back later, open the merged lead. The line Merged with and the other lead's name (1) says the other copy is hidden."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-08.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "Toque em Desfazer a união (1). Os dois leads voltam.",
+                "en": "Tap Undo merge (1). Both leads come back."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/merge-09.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/merge-09.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "other",
+          "title": {
+            "pt": "As outras duas respostas",
+            "en": "The other two answers"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Se a pessoa voltou para outro trabalho, toque em Novo trabalho, mesmo cliente (1). O Apex copia detalhes do trabalho anterior, como as pessoas, os filhos, quem decide, o idioma e os jeitos preferidos de falar, e diz o que copiou.",
+                "en": "If the person is back for a different job, tap New job, same customer (1) instead. Apex copies details from the earlier job, such as the people, kids, decision maker, language and preferred ways to reach, and says what it copied."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/other-01.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/other-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Se os dois leads não são a mesma pessoa, toque em Não é o mesmo lead (1). A caixa some e não volta para este par.",
+                "en": "If the two leads are not the same person, tap Not the same lead (1). The box goes away and does not come back for this pair."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/other-02.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/other-02.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "past-work",
+          "title": {
+            "pt": "Trabalhos anteriores com este cliente",
+            "en": "Past work with this customer"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Quando este cliente tem trabalhos que você já terminou, uma faixa chamada Trabalhos anteriores com este cliente (1) fica no alto do cartão.",
+                "en": "When this customer has work you already finished, a strip called Past work with this customer (1) sits at the top of the card."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/past-work-01.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/past-work-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Cada linha mostra o estágio e a data (1) do trabalho anterior, por exemplo Fechado com a data.",
+                "en": "Each row shows the stage and date (1) of the earlier job, for example Closed with its date."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/past-work-02.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/past-work-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "O preço (1) fica à direita. Toque em uma linha para abrir esse trabalho anterior.",
+                "en": "The price (1) is on the right. Tap a row to open that earlier job."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/past-work-03.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/past-work-03.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "manual",
+          "title": {
+            "pt": "Unir quando a caixa não aparece",
+            "en": "Merge when no box shows"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Não apareceu a caixa, mas você sabe que é a mesma pessoa? Toque em Mais opções (1), os três pontos no alto à direita do cartão.",
+                "en": "No box, but you know it is the same person? Tap More options (1), the three dots at the top right of the card."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/manual-01.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/manual-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "No menu Mais, toque em Unir com outro lead (1).",
+                "en": "In the More menu, tap Merge with another lead (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/manual-02.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/manual-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Abre uma lista dos seus outros leads. O que tem o mesmo telefone vem marcado como Mesmo telefone (1), ou Mesmo email. Toque nesse lead. A ficha Unir estes leads? abre.",
+                "en": "A list of your other leads opens. The one with the same phone is marked Same phone (1), or Same email. Tap that lead. The Merge these leads? sheet opens."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/manual-03.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/manual-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Para achar outro lead, digite um nome, telefone ou email na caixa de busca (1).",
+                "en": "To find a different lead, type a name, phone or email in the search box (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-duplicates-and-past-work/manual-04.pt.jpg",
+                "en": "help/img/guides/lead-duplicates-and-past-work/manual-04.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Mesmo trabalho, unir"
+            ],
+            "en": [
+              "Same job, merge"
+            ]
+          },
+          "section": "merge",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Unir estes leads"
+            ],
+            "en": [
+              "Merge these leads"
+            ]
+          },
+          "section": "merge",
+          "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Pronto"
+            ],
+            "en": [
+              "Done"
+            ]
+          },
+          "section": "merge",
+          "step": 7
+        },
+        {
+          "labels": {
+            "pt": [
+              "Desfazer a união"
+            ],
+            "en": [
+              "Undo merge"
+            ]
+          },
+          "section": "merge",
+          "step": 9
+        },
+        {
+          "labels": {
+            "pt": [
+              "Novo trabalho, mesmo cliente"
+            ],
+            "en": [
+              "New job, same customer"
+            ]
+          },
+          "section": "other",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Não é o mesmo lead"
+            ],
+            "en": [
+              "Not the same lead"
+            ]
+          },
+          "section": "other",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Mais opções"
+            ],
+            "en": [
+              "More options"
+            ]
+          },
+          "section": "manual",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Unir com outro lead"
+            ],
+            "en": [
+              "Merge with another lead"
+            ]
+          },
+          "section": "manual",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Buscar por nome, telefone ou email"
+            ],
+            "en": [
+              "Search by name, phone or email"
+            ]
+          },
+          "section": "manual",
+          "step": 4
+        }
+      ]
     }
   ],
   "pages": {
@@ -39705,6 +40099,7 @@
         "pipeline",
         "lead-couple-and-people",
         "lead-text-templates",
+        "lead-duplicates-and-past-work",
         "estimate",
         "contact-a-lead",
         "lead-notes-files-history",

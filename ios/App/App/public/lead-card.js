@@ -423,7 +423,7 @@ function gmLcFoldIsOpen(leadId, id) { return !!(gmLcFoldOpen[leadId] && gmLcFold
 function gmLcFoldHtml(lead, f, summary, content) {
   var open = gmLcFoldIsOpen(lead.id, f.id);
   return '<section class="lc-fold lc-fold-' + f.cls + (open ? " lc-open" : "") + '" id="lcfold-' + f.id + '">' +
-    '<button type="button" class="lc-fold-head" id="lch-' + f.id + '" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="lcf-' + f.id + '" onclick="gmLcToggleFold(\'' + f.id + '\')">' +
+    '<button' + (f.id === "ch" ? ' data-help="contact-a-lead#contact#18"' : "") + ' type="button" class="lc-fold-head" id="lch-' + f.id + '" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="lcf-' + f.id + '" onclick="gmLcToggleFold(\'' + f.id + '\')">' +
       '<span class="lc-fi">' + gmLcIcon(f.icon) + '</span>' +
       '<span class="lc-fold-text"><span class="lc-ft">' + escHtml(gmT(f.pt, f.en)) + '</span><span class="lc-fs" id="lcs-' + f.id + '">' + summary + '</span></span>' +
       '<span class="lc-chev">' + gmLcIcon("chev") + '</span></button>' +
@@ -486,7 +486,7 @@ function gmLcPeopleToggleHtml(lead, who) {
   var s = '<div class="lc-people" role="group" aria-label="' + escHtml(gmT("Quem vai receber o contato", "Who the buttons go to")) + '">';
   ["primary", "spouse"].forEach(function(w) {
     var p = gmLcPerson(lead, w);
-    s += '<button type="button" class="lc-person' + (who === w ? " lc-on" : "") + '" aria-pressed="' + (who === w ? "true" : "false") + '" onclick="gmLcSelectPerson(\'' + w + '\')">' +
+    s += '<button data-help="contact-a-lead#contact#9" type="button" class="lc-person' + (who === w ? " lc-on" : "") + '" aria-pressed="' + (who === w ? "true" : "false") + '" onclick="gmLcSelectPerson(\'' + w + '\')">' +
       '<span class="lc-pn">' + escHtml(p.first) + '</span><span class="lc-ps">' + escHtml(p.phone ? gmFmtPhone(p.phone) : gmT("Sem telefone", "No phone")) + '</span>' +
       '<span class="lc-tags">' + gmLcTagsHtml(lead, w) + '</span></button>';
   });
@@ -505,16 +505,17 @@ function gmLcTilesHtml(lead, who) {
   var icons = { call: "phone", text: "sms", whatsapp: "wa" };
   var s = '<div class="lc-tiles" data-tour="crm-detail-contact">';
   tiles.forEach(function(x) {
+    var hl = ' data-help="contact-a-lead#contact#' + ({ call: 5, text: 6, whatsapp: 7 }[x.key] || 5) + '"';
     var cls = "lc-tile lc-tile-" + x.key + (x.preferred ? " lc-pref" : "");
     var inner = '<span class="lc-tic">' + gmIcon(icons[x.key]) + '</span><span class="lc-tl">' + escHtml(x.label) + '</span>' +
       (x.preferred ? '<span class="lc-pf">' + escHtml(gmT("Preferido", "Preferred")) + '</span>' : "");
-    if (x.disabled) { s += '<span class="' + cls + ' lc-off" role="link" aria-disabled="true">' + inner + '</span>'; return; }
+    if (x.disabled) { s += '<span' + hl + ' class="' + cls + ' lc-off" role="link" aria-disabled="true">' + inner + '</span>'; return; }
     if (x.key === "call") {
-      s += '<a class="' + cls + '" href="' + gmCallHref(p.phone) + '" onclick="return gmStartCall(event, \'' + escHtml(String(p.phone).replace(/[^\d+() .-]/g, "")) + '\', \'' + gmLcJs(to) + '\')">' + inner + '</a>';
+      s += '<a' + hl + ' class="' + cls + '" href="' + gmCallHref(p.phone) + '" onclick="return gmStartCall(event, \'' + escHtml(String(p.phone).replace(/[^\d+() .-]/g, "")) + '\', \'' + gmLcJs(to) + '\')">' + inner + '</a>';
     } else if (x.key === "text") {
-      s += '<a class="' + cls + '" href="' + escHtml(gmLcSendHref("text", p.phone, "")) + '" onclick="gmLogOutreach(\'Text message\', \'' + gmLcJs(to) + '\')">' + inner + '</a>';
+      s += '<a' + hl + ' class="' + cls + '" href="' + escHtml(gmLcSendHref("text", p.phone, "")) + '" onclick="gmLogOutreach(\'Text message\', \'' + gmLcJs(to) + '\')">' + inner + '</a>';
     } else {
-      s += '<a class="' + cls + '" href="' + escHtml(gmLcSendHref("whatsapp", p.phone, "")) + '" target="_blank" rel="noopener" onclick="gmLogOutreach(\'WhatsApp\', \'' + gmLcJs(to) + '\')">' + inner + '</a>';
+      s += '<a' + hl + ' class="' + cls + '" href="' + escHtml(gmLcSendHref("whatsapp", p.phone, "")) + '" target="_blank" rel="noopener" onclick="gmLogOutreach(\'WhatsApp\', \'' + gmLcJs(to) + '\')">' + inner + '</a>';
     }
   });
   s += '</div><p class="lc-hint lc-hint-tight">';
@@ -526,9 +527,9 @@ function gmLcTilesHtml(lead, who) {
   }
   s += "</p><p class=\"lc-hint lc-hint-tight\">";
   if (gmLcHas(lead.email)) {
-    s += '<a class="lc-link" href="mailto:' + escHtml(lead.email) + '" onclick="gmLogOutreach(\'Email\', \'' + gmLcJs(to) + '\')">' + escHtml(gmT("Enviar email para ", "Email ") + (gmLcIsCouple(lead) ? p.first : "")).trim() + '</a>';
+    s += '<a data-help="contact-a-lead#contact#8" class="lc-link" href="mailto:' + escHtml(lead.email) + '" onclick="gmLogOutreach(\'Email\', \'' + gmLcJs(to) + '\')">' + escHtml(gmT("Enviar email para ", "Email ") + (gmLcIsCouple(lead) ? p.first : "")).trim() + '</a>';
   } else {
-    s += escHtml(gmT("Nenhum email cadastrado", "No email on file")) + ' <button type="button" class="lc-link" onclick="' + gmLcEditJs("email") + '">' + escHtml(gmT("Adicionar", "Add")) + '</button>';
+    s += escHtml(gmT("Nenhum email cadastrado", "No email on file")) + ' <button data-help="contact-a-lead#contact#8" type="button" class="lc-link" onclick="' + gmLcEditJs("email") + '">' + escHtml(gmT("Adicionar", "Add")) + '</button>';
   }
   return s + '</p>';
 }
@@ -1113,7 +1114,7 @@ function gmLcOutcomeBookingCardHtml(d) {
   if (!st || !st.enabled) { return ""; }
   return '<div class="lc-card lc-booknow"><h4>' + escHtml(gmT("Marque a visita enquanto eles ainda estão com você", "Book the visit while they are on your mind")) + '</h4>' +
     '<p class="lc-next-sentence">' + escHtml(gmT("Abre o link de agendamento, pronto para enviar por mensagem ou WhatsApp.", "Opens the booking link, ready to send by text or WhatsApp.")) + '</p>' +
-    '<button type="button" class="lc-btn lc-btn-block" onclick="gmLcOutcomeBook(\'' + gmLcJs(lead.id) + '\')">' + escHtml(gmT("Enviar o link agora", "Send booking link now")) + '</button></div>';
+    '<button data-help="contact-a-lead#contact#13" type="button" class="lc-btn lc-btn-block" onclick="gmLcOutcomeBook(\'' + gmLcJs(lead.id) + '\')">' + escHtml(gmT("Enviar o link agora", "Send booking link now")) + '</button></div>';
 }
 
 // Saves the answer first (the same routes as Save contact), so the prompt does not ask again, then opens the booking sheet.

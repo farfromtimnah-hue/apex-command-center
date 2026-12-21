@@ -8642,19 +8642,8 @@
             {
               "n": 3,
               "text": {
-                "pt": "Digite o nome do lead na caixa de busca (1).",
-                "en": "Type the lead's name in the search box (1)."
-              },
-              "image": {
-                "pt": "help/img/guides/contact-a-lead/contact-02.pt.jpg",
-                "en": "help/img/guides/contact-a-lead/contact-02.en.jpg"
-              }
-            },
-            {
-              "n": 4,
-              "text": {
-                "pt": "Toque na linha do lead (2). A ficha do lead abre.",
-                "en": "Tap the lead's row (2). The lead sheet opens."
+                "en": "Type the lead's name in the search box (1).",
+                "pt": "Digite o nome do lead na caixa de busca (1)."
               },
               "image": {
                 "pt": "help/img/guides/contact-a-lead/contact-03.pt.jpg",
@@ -8662,10 +8651,10 @@
               }
             },
             {
-              "n": 5,
+              "n": 4,
               "text": {
-                "pt": "No alto da ficha do lead, toque em Ligar (1) para discar para o lead, ou em WhatsApp (2) para abrir uma conversa. O Apex anota a tentativa sozinho, no momento em que você toca, então você nunca digita.",
-                "en": "At the top of the lead sheet, tap Call (1) to dial the lead, or WhatsApp (2) to open a chat. Apex notes the attempt by itself the moment you tap, so you never type it in."
+                "en": "Tap the lead's row (1). The lead sheet opens.",
+                "pt": "Toque na linha do lead (1). A ficha do lead abre."
               },
               "image": {
                 "pt": "help/img/guides/contact-a-lead/contact-04.pt.jpg",
@@ -8673,10 +8662,10 @@
               }
             },
             {
-              "n": 6,
+              "n": 5,
               "text": {
-                "pt": "Ou toque em Mais formas de contato para mostrar Mensagem de texto (1) e Email (2). Quando o lead não tem email, o Email fica apagado e diz Nenhum email cadastrado. Tocar em qualquer um deles também anota a tentativa sozinho.",
-                "en": "Or tap More ways to reach out to show Text message (1) and Email (2). When the lead has no email, Email is grayed out and says No email on file. Tapping either one also notes the attempt by itself."
+                "en": "At the top of the lead sheet, tap Call (1) to dial the lead. Apex notes the attempt by itself the moment you tap, so you never type it in.",
+                "pt": "No alto da ficha do lead, toque em Ligar (1) para discar para o lead. O Apex anota a tentativa sozinho, no momento em que você toca, então você nunca digita."
               },
               "image": {
                 "pt": "help/img/guides/contact-a-lead/contact-05.pt.jpg",
@@ -8684,7 +8673,62 @@
               }
             },
             {
+              "n": 6,
+              "text": {
+                "en": "Tap Text (1) to start a text message. Apex only opens your messages app, and you press Send there. The attempt is noted by itself too.",
+                "pt": "Toque em SMS (1) para começar uma mensagem de texto. O Apex só abre o seu app de mensagens, e é lá que você aperta Enviar. A tentativa também é anotada sozinha."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-06.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-06.en.jpg"
+              }
+            },
+            {
               "n": 7,
+              "text": {
+                "en": "Tap WhatsApp (1) to open a chat. Apex only opens WhatsApp, and you press Send there. The attempt is noted by itself too.",
+                "pt": "Toque em WhatsApp (1) para abrir uma conversa. O Apex só abre o WhatsApp, e é lá que você aperta Enviar. A tentativa também é anotada sozinha."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-07.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "en": "Email is a link under the buttons (1). When the lead has no email, it says No email on file, with Add. Tapping Email also notes the attempt by itself.",
+                "pt": "O email fica em um link embaixo dos botões (1). Quando o lead não tem email, aparece Nenhum email cadastrado, com Adicionar. Tocar em Email também anota a tentativa sozinho."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-08.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "en": "If the lead is a couple, both names show above the buttons (1). The buttons go to the person marked Calls go here.",
+                "pt": "Se o lead é um casal, os dois nomes aparecem acima dos botões (1). Os botões vão para quem está marcado com Ligações vão aqui."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-09.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-09.en.jpg"
+              }
+            },
+            {
+              "n": 10,
+              "text": {
+                "en": "Tap the other name (1) to reach that person this time only. The next time you open the lead, it goes back to the first person.",
+                "pt": "Toque no outro nome (1) para falar com essa pessoa só desta vez. Na próxima vez que você abrir o lead, volta para a primeira pessoa."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-10.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-10.en.jpg"
+              }
+            },
+            {
+              "n": 11,
               "text": {
                 "pt": "Volte e diga o que aconteceu. Quando você volta ao Apex, uma tela pergunta o que aconteceu (1).",
                 "en": "Come back and say what happened. When you return to Apex, a screen asks what happened (1)."
@@ -8695,7 +8739,7 @@
               }
             },
             {
-              "n": 8,
+              "n": 12,
               "text": {
                 "pt": "Toque em um resultado, por exemplo Atendeu (1). Os outros são Sem resposta, Deixou recado, Remarcado e Sem interesse.",
                 "en": "Tap one result, for example Answered (1). The others are No response, Left voicemail, Rescheduled and Not interested."
@@ -8706,7 +8750,18 @@
               }
             },
             {
-              "n": 9,
+              "n": 13,
+              "text": {
+                "en": "If Online booking is on in Settings, a card also shows after you pick Answered, with Send booking link now (1). It opens the booking link, ready to send by text or WhatsApp.",
+                "pt": "Se o agendamento online estiver ligado em Ajustes, depois de Atendeu também aparece um cartão com Enviar o link agora (1). Ele abre o link de agendamento, pronto para enviar por mensagem ou WhatsApp."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-13.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-13.en.jpg"
+              }
+            },
+            {
+              "n": 14,
               "text": {
                 "pt": "Se não quiser responder agora, toque em Agora não (1). A pergunta fica por 6 horas.",
                 "en": "If you do not want to answer now, tap Not now (1). The question stays for 6 hours."
@@ -8717,18 +8772,7 @@
               }
             },
             {
-              "n": 10,
-              "text": {
-                "pt": "Escolha o resultado (1).",
-                "en": "Pick the result (1)."
-              },
-              "image": {
-                "pt": "help/img/guides/contact-a-lead/contact-07a.pt.jpg",
-                "en": "help/img/guides/contact-a-lead/contact-07a.en.jpg"
-              }
-            },
-            {
-              "n": 11,
+              "n": 15,
               "text": {
                 "pt": "Depois aparece a lista de Objeção (1). Use quando o cliente deu um motivo, por exemplo Muito caro. Você pode pular.",
                 "en": "Then an Objection list (1) shows. Use it when the customer gave a reason, for example Too expensive. You can skip it."
@@ -8739,7 +8783,7 @@
               }
             },
             {
-              "n": 12,
+              "n": 16,
               "text": {
                 "pt": "Escreva o que o cliente disse em Observações (1). Se você escolheu uma objeção, escreva as palavras do próprio cliente.",
                 "en": "Write what the customer said in Notes (1). If you picked an objection, write the customer's own words."
@@ -8750,7 +8794,7 @@
               }
             },
             {
-              "n": 13,
+              "n": 17,
               "text": {
                 "pt": "Toque em Salvar contato (1). O contato é adicionado ao lead.",
                 "en": "Tap Save contact (1). The contact is added to the lead."
@@ -8761,21 +8805,43 @@
               }
             },
             {
-              "n": 14,
+              "n": 18,
               "text": {
-                "en": "On the lead sheet, scroll to Contact activity. # follow-ups (1) counts your attempts, and First contacted shows when you first reached the lead. Tap # follow-ups to open the history.",
-                "pt": "Na ficha do lead, role até Atividade de contato. Nº follow-ups (1) conta as suas tentativas, e 1º contato mostra quando você falou com o lead pela primeira vez. Toque em Nº follow-ups para abrir o histórico."
+                "en": "On the lead sheet, scroll to Contact history (1) and tap it to open it.",
+                "pt": "Na ficha do lead, role até Histórico de contatos (1) e toque para abrir."
               },
               "image": {
-                "pt": "help/img/guides/contact-a-lead/contact-09.pt.jpg",
-                "en": "help/img/guides/contact-a-lead/contact-09.en.jpg"
+                "pt": "help/img/guides/contact-a-lead/contact-18.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-18.en.jpg"
               }
             },
             {
-              "n": 15,
+              "n": 19,
               "text": {
-                "pt": "O Histórico de contatos abre. Quando nada foi registrado ainda, ele diz Nenhum contato registrado ainda (1) e que cada Ligar, WhatsApp, SMS ou Email que você usa é registrado aqui.",
-                "en": "The Contact history opens. When nothing was logged yet, it says No contacts logged yet (1) and that each Call, WhatsApp, SMS or Email you use is logged here."
+                "en": "# follow-ups (1) counts your attempts.",
+                "pt": "Nº follow-ups (1) conta as suas tentativas."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-19.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-19.en.jpg"
+              }
+            },
+            {
+              "n": 20,
+              "text": {
+                "en": "First contacted (1) shows when you first reached the lead.",
+                "pt": "1º contato (1) mostra quando você falou com o lead pela primeira vez."
+              },
+              "image": {
+                "pt": "help/img/guides/contact-a-lead/contact-20.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-20.en.jpg"
+              }
+            },
+            {
+              "n": 21,
+              "text": {
+                "en": "Tap # follow-ups and the Contact history opens. When nothing was logged yet, it says No contacts logged yet (1), and that each Call, WhatsApp, SMS or Email you use is logged here.",
+                "pt": "Toque em Nº follow-ups e o Histórico de contatos abre. Quando nada foi registrado ainda, ele diz Nenhum contato registrado ainda (1), e que cada Ligar, WhatsApp, SMS ou Email que você usa é registrado aqui."
               },
               "image": {
                 "pt": "help/img/guides/contact-a-lead/contact-10a.pt.jpg",
@@ -8783,7 +8849,7 @@
               }
             },
             {
-              "n": 16,
+              "n": 22,
               "text": {
                 "pt": "Voltar (1) volta ao lead.",
                 "en": "Back (1) returns to the lead."
@@ -8794,7 +8860,7 @@
               }
             },
             {
-              "n": 17,
+              "n": 23,
               "text": {
                 "pt": "Leia o histórico de contatos (1). Cada linha mostra como você falou com o lead (por exemplo WhatsApp), o resultado, a data e a hora, e quem registrou.",
                 "en": "Read the contact history (1). Each line shows how you reached the lead (for example WhatsApp), the result, the date and time, and who logged it."
@@ -8805,7 +8871,7 @@
               }
             },
             {
-              "n": 18,
+              "n": 24,
               "text": {
                 "pt": "Toque em Voltar (1) para voltar ao lead.",
                 "en": "Tap Back (1) to return to the lead."
@@ -8829,7 +8895,43 @@
             ]
           },
           "section": "contact",
-          "step": 4
+          "step": 5
+        },
+        {
+          "labels": {
+            "pt": [
+              "SMS"
+            ],
+            "en": [
+              "Text"
+            ]
+          },
+          "section": "contact",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "WhatsApp"
+            ],
+            "en": [
+              "WhatsApp"
+            ]
+          },
+          "section": "contact",
+          "step": 7
+        },
+        {
+          "labels": {
+            "pt": [
+              "Enviar o link agora"
+            ],
+            "en": [
+              "Send booking link now"
+            ]
+          },
+          "section": "contact",
+          "step": 13
         },
         {
           "labels": {
@@ -8841,7 +8943,19 @@
             ]
           },
           "section": "contact",
-          "step": 8
+          "step": 17
+        },
+        {
+          "labels": {
+            "pt": [
+              "Histórico de contatos"
+            ],
+            "en": [
+              "Contact history"
+            ]
+          },
+          "section": "contact",
+          "step": 18
         }
       ]
     },

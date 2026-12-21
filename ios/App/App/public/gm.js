@@ -300,10 +300,10 @@ var GM_SHEET_HELP = [
   ["Novo aditivo", "New change order", "change-order#send-change-order#2"],
   ["Enviar cópia assinada", "Send signed copy", "contract#more#1"],
   ["Cartão do vendedor", "Salesperson card", "salespeople-and-lists#lists"],
-  ["Histórico de contatos", "Contact history", "contact-a-lead#contact#10"],
+  ["Histórico de contatos", "Contact history", "contact-a-lead#contact#21"],
   ["Criar contrato", "Create contract", "contract#send-contract#3"],
   ["Revisão do advogado", "Attorney review", "contract-price-values-and-clauses#clauses#12"],
-  ["Resultado do contato", "Contact outcome", "contact-a-lead#contact#6"],
+  ["Resultado do contato", "Contact outcome", "contact-a-lead#contact#11"],
   ["Notice to Owner", "Notice to Owner", "liens-and-final-affidavit#liens#1"],
   ["Enviar orçamento", "Send estimate", "estimate#create-send#14"],
   ["Marcar como aceito", "Mark accepted", "estimate#mark-accepted#1"],
@@ -3281,7 +3281,7 @@ function gmRenderOutcomeModal() {
       escHtml(d.notes || "") + '</textarea>' +
       '<p id="gmOutcomeErr" class="u-c-danger-c0392b u-fs-12px u-m-6px-0-0 muted"></p>' +
       '</div>' +
-      '<button type="button" class="btn-gold gm-add-btn" onclick="gmSaveOutreach()">' +
+      '<button data-help="contact-a-lead#contact#17" type="button" class="btn-gold gm-add-btn" onclick="gmSaveOutreach()">' +
       gmT("Salvar contato", "Save contact") + '</button>';
   }
 
@@ -3290,7 +3290,7 @@ function gmRenderOutcomeModal() {
   // so, and the attempt stays in the log marked as awaiting an outcome. A
   // prompt with no way out is what makes people stop tapping the button at all,
   // and losing the method data is worse than losing the result.
-  body += '<button data-help="contact-a-lead#contact#6" type="button" class="btn-outline gm-add-btn" onclick="gmCancelOutcome()">' +
+  body += '<button data-help="contact-a-lead#contact#14" type="button" class="btn-outline gm-add-btn" onclick="gmCancelOutcome()">' +
     (d.isPending ? gmT("Agora não", "Not now") : gmT("Cancelar", "Cancel")) + '</button>';
   gmSheetOpen(gmT("Resultado do contato", "Contact outcome"), body, "crm-outcome");
   // Restore focus and caret if the note was mid-edit before a re-render.

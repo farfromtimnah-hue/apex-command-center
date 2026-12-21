@@ -462,7 +462,7 @@ function gmLcHeaderHtml(lead) {
   var days = gmDaysSince(lead.stage_changed_at);
   var valor = gmLeadFieldDisplay(lead, gmLcDef("valor"));
   var fam = gmLcFamilyLine(lead);
-  var famBtn = '<button data-help="lead-couple-and-people#people#3" type="button" class="lc-link" onclick="gmLcPeopleOpen()">' + escHtml(fam || gmLcIsCouple(lead) ? gmT("Editar", "Edit") : gmT("Adicionar cônjuge ou filhos", "Add spouse or kids")) + '</button>';
+  var famBtn = '<button data-help="lead-couple-and-people#people#4" type="button" class="lc-link" onclick="gmLcPeopleOpen()">' + escHtml(fam || gmLcIsCouple(lead) ? gmT("Editar", "Edit") : gmT("Adicionar cônjuge ou filhos", "Add spouse or kids")) + '</button>';
   return '<p class="lc-family">' + (fam ? escHtml(fam) + ". " : "") + famBtn + '</p>' +
     '<div class="lc-pillrow">' +
       '<button data-help="pipeline#lead-sheet#8" type="button" class="lc-pill lc-pill-stage" data-tour="crm-stage-change" aria-label="' + escHtml(gmT("Mudar estágio", "Change stage")) + '" onclick="gmOpenStagePicker()">' + escHtml(gmStageLabel(lead.estagio)) + '</button>' +
@@ -747,18 +747,18 @@ function gmLcPeopleRender() {
     });
     s += '</select></div>';
     if (d.couple) {
-      s += '<button data-help="lead-couple-and-people#people#9" type="button" class="lc-radio' + (d.def === w ? " lc-on" : "") + '" aria-pressed="' + (d.def === w ? "true" : "false") + '" onclick="gmLcDraftDefault(\'' + w + '\')"><i></i>' + escHtml(gmT("Ligações e mensagens vão para esta pessoa", "Calls and texts go to this person")) + '</button>' +
-        '<button data-help="lead-couple-and-people#people#10" type="button" class="lc-radio' + (d.dec === w ? " lc-on" : "") + '" aria-pressed="' + (d.dec === w ? "true" : "false") + '" onclick="gmLcDraftDecider(\'' + w + '\')"><i></i>' + escHtml(gmT("Quem decide", "Decision maker")) + '</button>';
+      s += '<button data-help="lead-couple-and-people#people#10" type="button" class="lc-radio' + (d.def === w ? " lc-on" : "") + '" aria-pressed="' + (d.def === w ? "true" : "false") + '" onclick="gmLcDraftDefault(\'' + w + '\')"><i></i>' + escHtml(gmT("Ligações e mensagens vão para esta pessoa", "Calls and texts go to this person")) + '</button>' +
+        '<button data-help="lead-couple-and-people#people#11" type="button" class="lc-radio' + (d.dec === w ? " lc-on" : "") + '" aria-pressed="' + (d.dec === w ? "true" : "false") + '" onclick="gmLcDraftDecider(\'' + w + '\')"><i></i>' + escHtml(gmT("Quem decide", "Decision maker")) + '</button>';
     }
     s += '</div>';
   }
   s += d.couple
     ? '<button type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap" onclick="gmLcDraftCouple(false)">' + escHtml(gmT("Remover a segunda pessoa", "Remove second person")) + '</button>'
-    : '<button data-help="lead-couple-and-people#people#6" type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap" onclick="gmLcDraftCouple(true)">' + escHtml(gmT("Adicionar cônjuge ou parceiro(a)", "Add spouse or partner")) + '</button>';
-  s += '<div class="lc-pcard"><h4>' + escHtml(gmT("Filhos", "Kids")) + '</h4><button data-help="lead-couple-and-people#people#11" type="button" class="lc-radio' + (d.kids ? " lc-on" : "") + '" aria-pressed="' + (d.kids ? "true" : "false") + '" onclick="gmLcDraftKidsToggle()"><i></i>' + escHtml(gmT("Tem filhos", "Has kids")) + '</button>' +
+    : '<button data-help="lead-couple-and-people#people#7" type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap" onclick="gmLcDraftCouple(true)">' + escHtml(gmT("Adicionar cônjuge ou parceiro(a)", "Add spouse or partner")) + '</button>';
+  s += '<div class="lc-pcard"><h4>' + escHtml(gmT("Filhos", "Kids")) + '</h4><button data-help="lead-couple-and-people#people#12" type="button" class="lc-radio' + (d.kids ? " lc-on" : "") + '" aria-pressed="' + (d.kids ? "true" : "false") + '" onclick="gmLcDraftKidsToggle()"><i></i>' + escHtml(gmT("Tem filhos", "Has kids")) + '</button>' +
     (d.kids ? '<div class="lc-field"><label for="lcpk">' + escHtml(gmT("Nomes (opcional, ajuda você a lembrar)", "Names (optional, helps you remember them)")) + '</label><input id="lcpk" type="text" maxlength="300" autocomplete="off" value="' + escHtml(d.kidNames) + '" oninput="gmLcDraftKids(this.value)"></div>' : "") + '</div>';
   s += '<p class="lc-error" id="lcPeopleErr" role="alert">' + escHtml(d.err) + '</p>' +
-    '<button data-help="lead-couple-and-people#people#13" type="button" class="lc-btn lc-btn-block"' + (d.busy ? ' disabled aria-busy="true"' : "") + ' onclick="gmLcPeopleSave()">' + escHtml(d.busy ? gmT("Salvando…", "Saving…") : gmT("Salvar", "Save")) + '</button>' +
+    '<button data-help="lead-couple-and-people#people#14" type="button" class="lc-btn lc-btn-block"' + (d.busy ? ' disabled aria-busy="true"' : "") + ' onclick="gmLcPeopleSave()">' + escHtml(d.busy ? gmT("Salvando…", "Saving…") : gmT("Salvar", "Save")) + '</button>' +
     '<button type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap"' + (d.busy ? " disabled" : "") + ' onclick="gmRenderLeadSheet()">' + escHtml(gmT("Cancelar", "Cancel")) + '</button>';
   gmSheetOpen(escHtml(gmT("Pessoas", "People")), s, "lc-people");
 }

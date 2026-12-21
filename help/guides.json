@@ -39997,6 +39997,279 @@
           "step": 4
         }
       ]
+    },
+    {
+      "id": "pipeline-today-and-board",
+      "audience": "client",
+      "who": [
+        "all"
+      ],
+      "title": {
+        "pt": "Hoje e Quadro: duas outras formas de ver seus leads",
+        "en": "Today and Board: two more ways to see your leads"
+      },
+      "summary": {
+        "pt": "Hoje mostra quem você deve contatar agora. Quadro mostra cada estágio como uma coluna e deixa você mover um lead.",
+        "en": "Today tells you who to contact next. Board shows every stage as a column and lets you move a lead."
+      },
+      "keywords": {
+        "pt": [
+          "hoje",
+          "quadro",
+          "kanban",
+          "o que fazer agora",
+          "quem ligar",
+          "colunas de estágio",
+          "mover para",
+          "mover um lead",
+          "arrastar",
+          "motivo da perda",
+          "novos leads esperando",
+          "leads parados",
+          "formas de ver o pipeline"
+        ],
+        "en": [
+          "today",
+          "board",
+          "kanban",
+          "what to do next",
+          "who to call",
+          "stage columns",
+          "move to",
+          "move a lead",
+          "drag",
+          "lost reason",
+          "new leads waiting",
+          "quiet leads",
+          "pipeline views"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "views",
+          "title": {
+            "pt": "Hoje e Quadro",
+            "en": "Today and Board"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Toque em Negócio (1) e depois em Pipeline (2).",
+                "en": "Tap Business (1), then Pipeline (2)."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-01.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Acima da lista há duas outras formas de ver seus leads: Hoje (1) e Quadro (2). Toque primeiro em Hoje (1).",
+                "en": "Above the list are two more ways to look at your leads: Today (1) and Board (2). Tap Today (1) first."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-02.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "A linha no alto diz O que fazer agora (1). Seus leads ficam em grupos: Novos leads esperando, Visitas hoje e amanhã, Orçamentos para acompanhar e Leads parados. Um grupo sem leads não aparece.",
+                "en": "The line at the top says What to do next (1). Your leads sit in groups: New leads waiting, Visits today and tomorrow, Estimates to follow up and Quiet leads. A group with no leads is not shown."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-03.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "O número ao lado do nome de um grupo (1) conta os leads desse grupo.",
+                "en": "The number next to a group name (1) counts the leads in that group."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-04.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Cada linha diz por que o lead está aqui (1), por exemplo Sem contato ainda. Esperando há 55 dias. Outros motivos são uma visita hoje ou amanhã, um orçamento enviado sem contato desde então e um lead parado.",
+                "en": "Each row says why the lead is here (1), for example No contact yet. Waiting 55 days. Other reasons are a visit today or tomorrow, an estimate sent with no contact since, and a quiet lead."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-05.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Toque em Ligar (1) para ligar para o lead. Em um casal, liga para a pessoa marcada com Ligações vão aqui.",
+                "en": "Tap Call (1) to call the lead. For a couple, it calls the person marked Calls go here."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-06.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Enviar link de agendamento (1) só aparece se você usa o agendamento online. Ele abre a ficha para enviar o link.",
+                "en": "Send booking link (1) shows only if you use online booking. It opens the sheet to send the link."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-07.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "Toque em uma linha (1) para abrir o cartão do lead.",
+                "en": "Tap a row (1) to open that lead's card."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-08.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "Para voltar à lista normal, toque em Hoje (1) de novo. O Apex lembra a forma de ver que você escolhe neste aparelho.",
+                "en": "To go back to the normal list, tap Today (1) again. Apex remembers the view you pick on this device."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-09.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-09.en.jpg"
+              }
+            },
+            {
+              "n": 10,
+              "text": {
+                "pt": "Toque em Quadro (1) para ver cada estágio como uma coluna.",
+                "en": "Tap Board (1) to see every stage as a column."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-10.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-10.en.jpg"
+              }
+            },
+            {
+              "n": 11,
+              "text": {
+                "pt": "Cada coluna é um estágio. O cabeçalho (1) mostra o nome do estágio, quantos leads ele tem e o valor total deles. Se as colunas não cabem, role para o lado.",
+                "en": "Each column is a stage. Its header (1) shows the stage name, how many leads it holds and their total value. If the columns do not fit, scroll sideways."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-11.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-11.en.jpg"
+              }
+            },
+            {
+              "n": 12,
+              "text": {
+                "pt": "Todo card mostra o nome, o valor se tiver, os dias no estágio e a próxima ação. Toque em Mover para (1) em um card.",
+                "en": "Every card shows the name, the value if it has one, the days in the stage and the next action. Tap Move to (1) on a card."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-12.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-12.en.jpg"
+              }
+            },
+            {
+              "n": 13,
+              "text": {
+                "pt": "A ficha Mover lista os estágios (1). Toque no estágio que você quer. Cancelar fecha a ficha e nada muda.",
+                "en": "The Move sheet lists the stages (1). Tap the stage you want. Cancel closes the sheet and nothing moves."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-13.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-13.en.jpg"
+              }
+            },
+            {
+              "n": 14,
+              "text": {
+                "pt": "O estágio onde o lead está agora diz Aqui agora (1).",
+                "en": "The stage the lead is in now says Here now (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-14.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-14.en.jpg"
+              }
+            },
+            {
+              "n": 15,
+              "text": {
+                "pt": "Se você mover um lead para Perdido, o Apex pergunta o motivo antes. Os motivos (1) começam com Muito caro e a lista continua abaixo, então role. O X fecha a ficha e o lead fica onde estava.",
+                "en": "If you move a lead to Lost, Apex asks why first. The reasons (1) start with Too expensive and the list goes on below, so scroll. The X closes the sheet and the lead stays where it was."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-15.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-15.en.jpg"
+              }
+            },
+            {
+              "n": 16,
+              "text": {
+                "pt": "Com o mouse você também pode arrastar um card de uma coluna (1) e soltar em outra coluna (2). Ele vai para esse estágio, como no Mover para.",
+                "en": "With a mouse you can also drag a card out of one column (1) and drop it on another column (2). It moves to that stage, the same as Move to."
+              },
+              "image": {
+                "pt": "help/img/guides/pipeline-today-and-board/views-16.pt.jpg",
+                "en": "help/img/guides/pipeline-today-and-board/views-16.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Hoje"
+            ],
+            "en": [
+              "Today"
+            ]
+          },
+          "section": "views",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Quadro"
+            ],
+            "en": [
+              "Board"
+            ]
+          },
+          "section": "views",
+          "step": 10
+        },
+        {
+          "labels": {
+            "pt": [
+              "Mover para"
+            ],
+            "en": [
+              "Move to"
+            ]
+          },
+          "section": "views",
+          "step": 12
+        }
+      ]
     }
   ],
   "pages": {
@@ -40100,6 +40373,7 @@
         "lead-couple-and-people",
         "lead-text-templates",
         "lead-duplicates-and-past-work",
+        "pipeline-today-and-board",
         "estimate",
         "contact-a-lead",
         "lead-notes-files-history",

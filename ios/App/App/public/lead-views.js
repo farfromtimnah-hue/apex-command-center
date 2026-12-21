@@ -74,7 +74,7 @@ function gmLvButtonsHtml() {
   gmLvInit();
   function btn(which, label) {
     var on = gmLv.choice === which;
-    return '<button type="button" class="btn-outline lv-viewbtn' + (on ? " lv-on" : "") + '" data-lv-view="' + which + '" aria-pressed="' + (on ? "true" : "false") +
+    return '<button data-help="pipeline-today-and-board#views#' + (which === "board" ? "10" : "2") + '" type="button" class="btn-outline lv-viewbtn' + (on ? " lv-on" : "") + '" data-lv-view="' + which + '" aria-pressed="' + (on ? "true" : "false") +
       '" onclick="gmLvChoose(\'' + which + '\')">' + gmLvEsc(label) + '</button>';
   }
   return btn("today", gmT("Hoje", "Today")) + btn("board", gmT("Quadro", "Board"));
@@ -238,10 +238,10 @@ function gmLvTodayRowHtml(item, bookingOn) {
   var t = gmLvCallTarget(lead);
   var days = item.why === "visit_today" || item.why === "visit_tomorrow" ? gmLvDaysInStage(lead, Date.now()) : item.days;
   var call = t.phone
-    ? '<a class="lv-btn" href="' + gmLvEsc(gmCallHref(t.phone)) + '" onclick="return gmLvCall(event, \'' + id + '\')">' + gmLvIcon("phone") + gmLvEsc(gmT("Ligar", "Call")) + '</a>'
+    ? '<a data-help="pipeline-today-and-board#views#6" class="lv-btn" href="' + gmLvEsc(gmCallHref(t.phone)) + '" onclick="return gmLvCall(event, \'' + id + '\')">' + gmLvIcon("phone") + gmLvEsc(gmT("Ligar", "Call")) + '</a>'
     : '<span class="lv-btn lv-off" role="link" aria-disabled="true">' + gmLvIcon("phone") + gmLvEsc(gmT("Sem telefone", "No phone number")) + '</span>';
   var book = bookingOn === true
-    ? '<button type="button" class="lv-btn lv-btn-two" onclick="gmLvBook(\'' + id + '\')">' + gmLvIcon("link") + gmLvEsc(gmT("Enviar link de agendamento", "Send booking link")) + '</button>'
+    ? '<button data-help="pipeline-today-and-board#views#7" type="button" class="lv-btn lv-btn-two" onclick="gmLvBook(\'' + id + '\')">' + gmLvIcon("link") + gmLvEsc(gmT("Enviar link de agendamento", "Send booking link")) + '</button>'
     : "";
   return '<li class="lv-row" data-lead="' + gmLvEsc(lead.id) + '">' +
     '<button type="button" class="lv-row-main" onclick="gmLvOpenLead(\'' + id + '\')">' +
@@ -327,7 +327,7 @@ function gmLvCardHtml(lead, stage) {
         (days === null ? "" : gmLvEsc(isEn() ? days + (days === 1 ? " day in stage" : " days in stage") : days + (days === 1 ? " dia no estágio" : " dias no estágio")))) + '</span>' +
       '<span class="lv-card-next">' + next + '</span>' +
     '</button>' +
-    '<button type="button" class="lv-move"' + (busy ? " disabled" : "") + ' onclick="gmLvMoveOpen(\'' + id + '\')" aria-label="' + gmLvEsc(gmT("Mover ", "Move ") + lead.cliente) + '">' +
+    '<button data-help="pipeline-today-and-board#views#12" type="button" class="lv-move"' + (busy ? " disabled" : "") + ' onclick="gmLvMoveOpen(\'' + id + '\')" aria-label="' + gmLvEsc(gmT("Mover ", "Move ") + lead.cliente) + '">' +
       gmLvIcon("move") + gmLvEsc(gmT("Mover para", "Move to")) + '</button>' +
   '</article>';
 }

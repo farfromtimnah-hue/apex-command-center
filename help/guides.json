@@ -38811,6 +38811,386 @@
           "step": 2
         }
       ]
+    },
+    {
+      "id": "lead-couple-and-people",
+      "audience": "client",
+      "who": [
+        "all"
+      ],
+      "title": {
+        "pt": "Casal, filhos e quem decide, em um só lead",
+        "en": "A couple, kids and who decides, on one lead"
+      },
+      "summary": {
+        "pt": "Coloque duas pessoas em um só lead, diga quem recebe as ligações e quem decide, e anote os filhos.",
+        "en": "Put two people on one lead, say who gets the calls and who decides, and note the kids."
+      },
+      "keywords": {
+        "pt": [
+          "casal",
+          "cônjuge",
+          "esposo",
+          "esposa",
+          "marido",
+          "parceiro",
+          "parceira",
+          "filhos",
+          "crianças",
+          "quem decide",
+          "decisor",
+          "pessoas",
+          "segunda pessoa",
+          "idioma",
+          "jeito preferido de falar",
+          "ligações e mensagens",
+          "família",
+          "lead"
+        ],
+        "en": [
+          "couple",
+          "spouse",
+          "partner",
+          "husband",
+          "wife",
+          "kids",
+          "children",
+          "decision maker",
+          "who decides",
+          "people",
+          "second person",
+          "language",
+          "preferred way to reach",
+          "calls and texts",
+          "family",
+          "lead"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "people",
+          "title": {
+            "pt": "Adicionar pessoas e filhos ao lead",
+            "en": "Add people and kids to a lead"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Toque em Negócio (1) no alto e depois em Pipeline (2) no menu.",
+                "en": "Tap Business (1) at the top, then Pipeline (2) in the menu."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-01.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Encontre o lead na lista e toque nele (1) para abrir o cartão.",
+                "en": "Find the lead in the list and tap it (1) to open its card."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-02.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Embaixo do nome fica uma linha sobre a família. Toque em Adicionar cônjuge ou filhos (1). Se o lead já tem essa linha, o mesmo link diz Editar.",
+                "en": "Under the name is a line about the family. Tap Add spouse or kids (1). If the lead already has a family line, the same link says Edit."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-03.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "A ficha Pessoas abre. Em Pessoa 1, confira o Nome (1) e o Telefone (2).",
+                "en": "The People sheet opens. Under Person 1, check the Name (1) and the Phone (2)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-04.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Em Jeito preferido de falar (1), escolha Nenhum, Ligar, SMS ou WhatsApp. É o jeito que essa pessoa mais gosta de ser contatada.",
+                "en": "Under Preferred way to reach (1), pick None, Call, Text or WhatsApp. It is how that person likes to be contacted."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-05.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Para pôr duas pessoas neste lead, toque em Adicionar cônjuge ou parceiro(a) (1). Abre uma caixa chamada Pessoa 2.",
+                "en": "To put two people on this lead, tap Add spouse or partner (1). A box called Person 2 opens."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-06.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Na caixa da Pessoa 2, escreva o Nome (1) e, se tiver, o Telefone (2). O telefone é opcional.",
+                "en": "In the Person 2 box, write the Name (1) and, if you have it, the Phone (2). The phone is optional."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-07.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "Escolha o Idioma (1) de cada pessoa: Inglês, Português ou Espanhol. Para a Pessoa 2 você pode deixar Igual à primeira pessoa.",
+                "en": "Pick the Language (1) for each person: English, Portuguese or Spanish. For Person 2 you can leave Same as the first person."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-08.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "Role para baixo. Na caixa da pessoa que deve receber suas ligações e mensagens, toque em Ligações e mensagens vão para esta pessoa (1). Os botões Ligar, SMS e WhatsApp usam essa pessoa.",
+                "en": "Scroll down. In the box of the person who should get your calls and texts, tap Calls and texts go to this person (1). The Call, Text and WhatsApp buttons will use that person."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-09.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-09.en.jpg"
+              }
+            },
+            {
+              "n": 10,
+              "text": {
+                "pt": "Em Quem decide (1), toque na pessoa que dá o sim final. Cada uma das duas escolhas vale para uma pessoa só.",
+                "en": "Under Decision maker (1), tap the person who gives the final yes. Each of the two choices is for one person only."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-10.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-10.en.jpg"
+              }
+            },
+            {
+              "n": 11,
+              "text": {
+                "pt": "Em Filhos, toque em Tem filhos (1) se a família tem filhos.",
+                "en": "Under Kids, tap Has kids (1) if the family has children."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-11.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-11.en.jpg"
+              }
+            },
+            {
+              "n": 12,
+              "text": {
+                "pt": "Escreva os Nomes (1) dos filhos, como Ana, Leo. Os nomes são opcionais e só ajudam você a lembrar.",
+                "en": "Write the Names (1) of the kids, like Ana, Leo. The names are optional and only help you remember them."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-12.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-12.en.jpg"
+              }
+            },
+            {
+              "n": 13,
+              "text": {
+                "pt": "Toque em Salvar (1) para guardar o que você preencheu.",
+                "en": "Tap Save (1) to keep what you entered."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/people-13.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/people-13.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "card",
+          "title": {
+            "pt": "O que o cartão mostra",
+            "en": "What the card shows"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "O alto do cartão agora mostra os dois nomes (1).",
+                "en": "The top of the card now shows both names (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-01.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Embaixo, uma linha (1) resume a família, como Casal, Inglês, 2 filhos: Ana, Leo. O link Editar ao lado abre a ficha Pessoas de novo.",
+                "en": "Under them, a line (1) sums up the family, like Couple, English, 2 kids: Ana, Leo. The Edit link next to it opens the People sheet again."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-02.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Em seguida vêm dois botões com os nomes (1), um para cada pessoa. O escuro é a pessoa que os botões Ligar, SMS e WhatsApp usam agora.",
+                "en": "Two buttons with the names (1) come next, one for each person. The dark one is the person the Call, Text and WhatsApp buttons use now."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-03.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "A etiqueta Ligações vão aqui (1) marca quem recebe as ligações e mensagens.",
+                "en": "The tag Calls go here (1) marks who gets the calls and texts."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-04.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "A etiqueta Decide (1) marca quem dá o sim final.",
+                "en": "The tag Decides (1) marks who gives the final yes."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-05.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Para falar com a outra pessoa desta vez, toque no nome dela (1).",
+                "en": "To reach the other person this time, tap their name (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-06.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "A linha embaixo dos botões (1) diz Só desta vez e o nome. Na próxima vez que você abrir o cartão, volta para a primeira escolha.",
+                "en": "The line under the buttons (1) says This time only and the name. Next time you open the card, it goes back to the first choice."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-07.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "Ligar, SMS e WhatsApp (1) vão para a pessoa escolhida. Cada um só abre o seu telefone, o Mensagens ou o WhatsApp. Nada é enviado até você tocar em Enviar lá.",
+                "en": "Call, Text and WhatsApp (1) go to the person who is selected. Each one only opens your phone, Messages or WhatsApp. Nothing is sent until you press Send there."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-08.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "O jeito que essa pessoa mais gosta fica preenchido de preto e diz Preferido (1).",
+                "en": "The way that person likes best is filled in black and says Preferred (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-couple-and-people/card-09.pt.jpg",
+                "en": "help/img/guides/lead-couple-and-people/card-09.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Adicionar cônjuge ou filhos"
+            ],
+            "en": [
+              "Add spouse or kids"
+            ]
+          },
+          "section": "people",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Adicionar cônjuge ou parceiro(a)"
+            ],
+            "en": [
+              "Add spouse or partner"
+            ]
+          },
+          "section": "people",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "Ligações e mensagens vão para esta pessoa"
+            ],
+            "en": [
+              "Calls and texts go to this person"
+            ]
+          },
+          "section": "people",
+          "step": 9
+        },
+        {
+          "labels": {
+            "pt": [
+              "Quem decide"
+            ],
+            "en": [
+              "Decision maker"
+            ]
+          },
+          "section": "people",
+          "step": 10
+        },
+        {
+          "labels": {
+            "pt": [
+              "Tem filhos"
+            ],
+            "en": [
+              "Has kids"
+            ]
+          },
+          "section": "people",
+          "step": 11
+        }
+      ]
     }
   ],
   "pages": {
@@ -38910,6 +39290,7 @@
       },
       "guides": [
         "pipeline",
+        "lead-couple-and-people",
         "estimate",
         "contact-a-lead",
         "lead-notes-files-history",

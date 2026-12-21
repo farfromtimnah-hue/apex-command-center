@@ -26723,8 +26723,8 @@
                 "en": "To find a Thumbtack lead, type the customer's name in the search box (1)."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-02c.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-02c.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-04.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-04.en.jpg"
               }
             },
             {
@@ -26734,8 +26734,8 @@
                 "en": "A Thumbtack lead is a normal row (1) in the New Lead stage, with the customer's name, the service and a tag if nobody is assigned yet."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-02d.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-02d.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-05.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-05.en.jpg"
               }
             },
             {
@@ -26745,56 +26745,67 @@
                 "en": "Tap the row (1) to open the lead sheet."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-03a.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-03a.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-06.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-06.en.jpg"
               }
             },
             {
               "n": 7,
               "text": {
-                "pt": "Role até a parte Do Thumbtack. Veio de (1) diz Thumbtack, então você sempre sabe de onde o lead veio.",
-                "en": "Scroll to the part called From Thumbtack. Came from (1) says Thumbtack, so you always know where the lead came from."
+                "pt": "Toque em De onde veio (1). A seção abre.",
+                "en": "Tap Where it came from (1). The section opens."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-03b.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-03b.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-07.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-07.en.jpg"
               }
             },
             {
               "n": 8,
               "text": {
-                "pt": "Serviço (1) é o que o cliente precisa.",
-                "en": "Service (1) is what the customer needs."
+                "pt": "Role até a parte Do Thumbtack. Veio de (1) diz Thumbtack, então você sempre sabe de onde o lead veio.",
+                "en": "Scroll to the part called From Thumbtack. Came from (1) says Thumbtack, so you always know where the lead came from."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-03c.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-03c.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-08.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-08.en.jpg"
               }
             },
             {
               "n": 9,
               "text": {
-                "pt": "Preço do lead (1) é o que o Thumbtack cobrou pelo lead.",
-                "en": "Lead price (1) is what Thumbtack charged for the lead."
+                "pt": "Serviço (1) é o que o cliente precisa.",
+                "en": "Service (1) is what the customer needs."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-03d.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-03d.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-09.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-09.en.jpg"
               }
             },
             {
               "n": 10,
               "text": {
-                "pt": "Embaixo ficam as respostas do cliente no Thumbtack, começando pela Descrição (1), depois por exemplo a frequência, o CEP e as preferências de deslocamento.",
-                "en": "Below are the customer's answers on Thumbtack, starting with Description (1), then for example how often, the zip code and travel preferences."
+                "pt": "Preço do lead (1) é o que o Thumbtack cobrou pelo lead.",
+                "en": "Lead price (1) is what Thumbtack charged for the lead."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-03e.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-03e.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-10.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-10.en.jpg"
               }
             },
             {
               "n": 11,
+              "text": {
+                "pt": "Embaixo ficam as respostas do cliente no Thumbtack, começando pela Descrição (1), depois por exemplo a frequência, o CEP e as preferências de deslocamento.",
+                "en": "Below are the customer's answers on Thumbtack, starting with Description (1), then for example how often, the zip code and travel preferences."
+              },
+              "image": {
+                "pt": "help/img/guides/thumbtack-leads/leads-11.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-11.en.jpg"
+              }
+            },
+            {
+              "n": 12,
               "text": {
                 "pt": "Responda ao lead como a qualquer outro lead: os botões de contato no alto da ficha e o guia Falar com um lead funcionam do mesmo jeito. Um lead que você já recebeu continua no seu funil mesmo se você desconectar o Thumbtack depois.",
                 "en": "Answer the lead like any other lead: the contact buttons at the top of the lead sheet, and the guide Contact a lead, work the same way. A lead you already received stays in your pipeline even if you disconnect Thumbtack later."

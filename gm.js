@@ -98,7 +98,8 @@ var GM_API_ERR_PT = {
   "Invalid finance status": "Status de financiamento inválido.",
   "Other needs 3 to 120 characters": "Escreva de 3 a 120 letras.",
   "Only Other takes a text": "Só a opção Outro leva texto.",
-  "The finance text needs a finance status": "O texto precisa de um status de financiamento."
+  "The finance text needs a finance status": "O texto precisa de um status de financiamento.",
+  "This contact already has an outcome": "Este contato já tem um resultado."
 };
 // The older validation routes answer in Portuguese only, or as one
 // "Português / English" string. An English screen gets the English (N8).

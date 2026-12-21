@@ -136,6 +136,8 @@ html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row-chev { color: rgba(60,60
 html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-sheet-row-sub { font-size: 12px; color: var(--label2); }
 html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-add-btn,
 html:is(.bs-ui, .portal-ui) .lc-fold-body .btn-gold { margin: 12px 16px; width: calc(100% - 32px); }
+/* The Notes add row is a flex row (box, then Add). The full width button rule above would give the Add button the whole row and squeeze the box to nothing, so the Add button keeps its own size here. */
+html:is(.bs-ui, .portal-ui) .lc-fold-body .gm-note-save { margin: 0; width: auto; }
 html:is(.bs-ui, .portal-ui) .lc-fold-body .lc-btn-block { width: calc(100% - 32px); margin-left: 16px; margin-right: 16px; }
 html:is(.bs-ui, .portal-ui) .lc-addr { background: var(--surface); }
 html:is(.bs-ui, .portal-ui) .lc-recent { border-top: .5px solid var(--border); }

@@ -896,7 +896,7 @@ function gmLcMoneyHtml(lead) {
     (noCosts ? "" : gmSheetRowHtml("dollar", gmT("Custo total", "Total cost"), escHtml(fmtNum(lead.custo_total, "currency")))) +
     gmSheetRowHtml("users", gmT("Comissão (%)", "Commission (%)"), lead.comissao_pct === null || lead.comissao_pct === undefined ? "" : escHtml(fmtNum(lead.comissao_pct, "percent")),
       editable ? "gmEditLeadComissaoPct()" : null, null,
-      editable ? gmT("de " + fmtNum(lead.valor, "currency") + " (valor bruto). Toque para mudar.", "of " + fmtNum(lead.valor, "currency") + " (gross sale). Tap to change.") : gmT("toque em Valor não definido, no alto do card, para definir o valor primeiro", "tap Value not set at the top of the card to set the value first")) +
+      editable ? gmT("de " + fmtNum(lead.valor, "currency") + " (valor bruto). Toque para mudar.", "of " + fmtNum(lead.valor, "currency") + " (gross sale). Tap to change.") : gmT("Toque em Valor não definido, no alto do card, para definir o valor primeiro.", "Tap Value not set at the top of the card to set the value first.")) +
     (noCosts ? "" : gmSheetRowHtml("dollar", gmT("Lucro", "Profit"), lead.lucro === null || lead.lucro === undefined ? "" : escHtml(fmtNum(lead.lucro, "currency"))) +
       gmSheetRowHtml("compass", gmT("Margem", "Margin"), mg.html, null, null, mg.sub)),
     gmT("calculado automaticamente", "calculated automatically"));
@@ -1003,7 +1003,7 @@ function gmLcSummaries(lead) {
     money: money,
     est: lead.est_number ? escHtml(lead.est_number) + (lead.valor ? escHtml(", " + fmtNum(lead.valor, "currency")) : "") : escHtml(gmT("Nenhum orçamento ainda", "No estimates yet")),
     src: escHtml(gmLcSourcesList(lead).map(function(s) { return gmStatusLabel(s); }).join(gmT(" e ", " and ")) || gmT("Origem não definida", "Source not set")),
-    ch: escHtml(isEn() ? gmLcPlural(cnt, "follow-up", "follow-ups") : gmLcPlural(cnt, "follow-up", "follow-ups")) + (lead.ultimo_contato ? escHtml(", " + gmT("último ", "last ") + gmLcAgo(lead.ultimo_contato, Date.now())) : ""),
+    ch: escHtml(isEn() ? gmLcPlural(cnt, "follow-up", "follow-ups") : gmLcPlural(cnt, "acompanhamento", "acompanhamentos")) + (lead.ultimo_contato ? escHtml(", " + gmT("último ", "last ") + gmLcAgo(lead.ultimo_contato, Date.now())) : ""),
     st: escHtml(gmStageLabel(lead.estagio) + (paused ? gmT(", pausado", ", paused") : "")),
     bk: gmLcBookingSummary(lead),
     notes: escHtml(gmT("Notas com data", "Dated notes")),

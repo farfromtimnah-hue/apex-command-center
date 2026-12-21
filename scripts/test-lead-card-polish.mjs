@@ -56,5 +56,22 @@ t("room under the last card for the add button", /@media \(max-width: 767px\)[\s
 t("Send booking link does not wrap", /\.lv-row-acts \.lv-btn \{[^}]*white-space: nowrap/.test(css));
 t("the stage the lead is in stays readable in the Move to list", /\.lv-move-opt\.gm-chip-sel \{ background: #fff;/.test(css));
 
+// 4. Notes fold: the Add button must not take the whole row (found taking the Aprenda pictures, 2026-12-21).
+//    The rule "lc-fold-body .btn-gold { width: calc(100% - 32px) }" also hit the Add button inside the flex row
+//    .gm-note-add and squeezed the text box to about 25 px. A later rule of the same strength gives it back its size.
+const lcCss = readFileSync(new URL("lead-card.css", root), "utf8");
+const gmCss = readFileSync(new URL("gm.css", root), "utf8");
+const gmJs = readFileSync(new URL("gm.js", root), "utf8");
+const wideAt = lcCss.indexOf(".lc-fold-body .btn-gold { margin: 12px 16px; width: calc(100% - 32px); }");
+const noteAt = lcCss.search(/\.lc-fold-body \.gm-note-save \{ margin: 0; width: auto; \}/);
+t("the Add button of the Notes fold keeps its own width, after the full width button rule", wideAt > 0 && noteAt > wideAt);
+t("the note box still takes the free room in its row", /\.gm-note-input \{[^}]*flex: 1; min-width: 0;/.test(gmCss) && /\.gm-note-add \{ display: flex;/.test(gmCss));
+
+// 5. Portuguese wording: no English word in the contact history line, a capital letter on the commission hint,
+//    and the Worker's English "already has an outcome" error has its Portuguese.
+t("contact history says acompanhamentos in Portuguese", /gmLcPlural\(cnt, "acompanhamento", "acompanhamentos"\)/.test(card));
+t("commission hint starts with a capital in both languages", /gmT\("Toque em Valor não definido, no alto do card, para definir o valor primeiro\.", "Tap Value not set at the top of the card to set the value first\."\)/.test(card));
+t("this contact already has an outcome is translated", /"This contact already has an outcome": "Este contato já tem um resultado\."/.test(gmJs));
+
 console.log(fails ? "\n" + fails + " FAILED" : "\nall checks passed");
 process.exit(fails ? 1 : 0);

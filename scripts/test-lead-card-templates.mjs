@@ -51,6 +51,7 @@ function load(opts) {
   vm.runInContext(read("lead-card.js"), ctx);
   vm.runInContext(read("lead-card-templates.js"), ctx);
   ctx.gmLcPreviewOn = opts.preview !== false;   // the new card is on for this browser (?leadcard=2)
+  vm.runInContext("GM_LEAD_CARD_V2 = " + (opts.preview !== false ? "true" : "false") + ";", ctx);   // the shipped flag is true; "the new card off" means the flag false too
   return ctx;
 }
 

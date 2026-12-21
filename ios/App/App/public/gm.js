@@ -571,8 +571,11 @@ function gmAsk(o) {
   }
   // A button that removes something is marked, so the portal can draw it red.
   var danger = !!o.yes && /^(?:(?:yes|sim),\s*)?(delete|remove|discard|void|apagar|excluir|remover|descartar|anular)/i.test(o.yes);
-  if (o.yes) { h += '<button type="button" class="gm-btn-primary' + (danger ? ' gm-ask-danger' : '') + '" id="gmAskYes">' + escHtml(o.yes) + '</button>'; }
-  h += '<button type="button" class="gm-btn-secondary" id="gmAskKeep">' + escHtml(o.keep) + '</button></div>';
+  // Optional o.help: one tag for both buttons, or { yes: tag, keep: tag }.
+  var helpYes = o.help ? ' data-help="' + escHtml(typeof o.help === "string" ? o.help : (o.help.yes || "")) + '"' : "";
+  var helpKeep = o.help ? ' data-help="' + escHtml(typeof o.help === "string" ? o.help : (o.help.keep || "")) + '"' : "";
+  if (o.yes) { h += '<button' + helpYes + ' type="button" class="gm-btn-primary' + (danger ? ' gm-ask-danger' : '') + '" id="gmAskYes">' + escHtml(o.yes) + '</button>'; }
+  h += '<button' + helpKeep + ' type="button" class="gm-btn-secondary" id="gmAskKeep">' + escHtml(o.keep) + '</button></div>';
   overlay.innerHTML = h;
   overlay.addEventListener("click", function(ev) {
     if (ev.target === overlay) { gmAskClose(); }
@@ -4287,7 +4290,7 @@ function gmRenderLeadFiles(leadId, failed) {
                'onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();gmOpenAuthedFile(' +
                  JSON.stringify(f.file_url).replace(/"/g, "&quot;") + ');}">' +
           (f.caption ? '<figcaption>' + escHtml(f.caption) + '</figcaption>' : "") +
-          '<button type="button" class="gm-photo-del" ' +
+          '<button data-help="lead-notes-files-history#lead#11" type="button" class="gm-photo-del" ' +
             'aria-label="' + escHtml(gmT("Remover arquivo", "Remove file")) + '" ' +
             'onclick="event.stopPropagation();gmDeleteLeadFile(' + JSON.stringify(leadId).replace(/"/g, "&quot;") + ',' +
                       JSON.stringify(f.id).replace(/"/g, "&quot;") + ')">&times;</button>' +
@@ -4304,7 +4307,7 @@ function gmRenderLeadFiles(leadId, failed) {
 
   inner += '<input type="file" id="gmLeadFileInput" accept="image/*,application/pdf" hidden ' +
     'onchange="gmUploadLeadFile(' + JSON.stringify(leadId).replace(/"/g, "&quot;") + ', this)">' +
-    '<button type="button" class="btn-gold gm-add-btn" ' +
+    '<button data-help="lead-notes-files-history#lead#8" type="button" class="btn-gold gm-add-btn" ' +
       'onclick="document.getElementById(\'gmLeadFileInput\').click()">' +
     gmT("+ Adicionar PDF ou foto", "+ Add PDF or photo") + '</button>';
 
@@ -4359,7 +4362,7 @@ function gmRenderNotes(parentType, parentId, failed) {
     '<textarea id="gmNoteInput" class="gm-note-input" rows="2" ' +
       'placeholder="' + escHtml(gmT("Escrever uma nota\u2026", "Write a note\u2026")) + '" ' +
       'aria-label="' + escHtml(gmT("Nova nota", "New note")) + '"></textarea>' +
-    '<button type="button" class="btn-gold gm-note-save" ' +
+    '<button data-help="lead-notes-files-history#lead#4" type="button" class="btn-gold gm-note-save" ' +
       'onclick="gmAddNote(' + pj + ',' + idj + ')">' +
       gmT("Adicionar", "Add") + '</button></div>';
 
@@ -4382,9 +4385,9 @@ function gmRenderNotes(parentType, parentId, failed) {
         // else's regardless -- this hides a button that would only ever 403.
         (n.is_mine ?
           '<div class="gm-note-actions">' +
-            '<button type="button" class="gm-note-act" onclick="gmEditNote(' + pj + ',' + idj + ',' +
+            '<button data-help="lead-notes-files-history#lead#6" type="button" class="gm-note-act" onclick="gmEditNote(' + pj + ',' + idj + ',' +
               JSON.stringify(n.id).replace(/"/g, "&quot;") + ')">' + gmT("Editar", "Edit") + '</button>' +
-            '<button type="button" class="gm-note-act gm-note-act-del" onclick="gmDeleteNote(' + pj + ',' + idj + ',' +
+            '<button data-help="lead-notes-files-history#lead#6" type="button" class="gm-note-act gm-note-act-del" onclick="gmDeleteNote(' + pj + ',' + idj + ',' +
               JSON.stringify(n.id).replace(/"/g, "&quot;") + ')">' + gmT("Excluir", "Delete") + '</button>' +
           '</div>' : "") +
         '</div>';
@@ -4500,6 +4503,7 @@ function gmDeleteLeadFile(leadId, fileId) {
   gmAsk({
     message: gmT("Remover este arquivo?", "Remove this file?"),
     yes: gmT("Sim, remover", "Yes, remove"), keep: gmT("Manter", "Keep it"),
+    help: "lead-notes-files-history#lead#12",
     onYes: function() { gmDeleteLeadFileDo(leadId, fileId); }
   });
 }
@@ -4811,6 +4815,7 @@ function gmDeleteLead() {
     message: gmT("Excluir o lead \"" + lead.cliente + "\"? Essa ação não pode ser desfeita.",
                           "Delete lead \"" + lead.cliente + "\"? This cannot be undone."),
     yes: gmT("Sim, excluir o lead", "Yes, delete the lead"), keep: gmT("Manter o lead", "Keep the lead"),
+    help: { yes: "lead-notes-files-history#lead#16", keep: "lead-notes-files-history#lead#17" },
     onYes: function() { gmDeleteLeadDo(); }
   });
 }

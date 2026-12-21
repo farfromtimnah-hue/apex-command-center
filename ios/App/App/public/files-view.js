@@ -421,7 +421,7 @@ function cfUploadSheet(p) {
       '<div id="cfExpiry"></div>' +
       (cfState.data.can.private ? '<label class="cf-switch"><input type="checkbox" id="cfPrivate"><span>' + gmT("Privado", "Private") + '</span></label>' : "") +
       '<div class="err-msg" id="cfErr"></div>' +
-      '<button type="button" class="gm-btn-primary cf-wide" id="cfSend" onclick="cfUploadSend()">' + gmT("Enviar", "Upload") + '</button>';
+      '<button' + (p.lead_id ? ' data-help="lead-notes-files-history#lead#9"' : "") + ' type="button" class="gm-btn-primary cf-wide" id="cfSend" onclick="cfUploadSend()">' + gmT("Enviar", "Upload") + '</button>';
     cfOver(gmT("Enviar arquivo", "Upload a file"), body);
     cfUploadRefresh();
   }).catch(function (e) { gmToast(e.message); });

@@ -423,7 +423,7 @@ function gmLcFoldIsOpen(leadId, id) { return !!(gmLcFoldOpen[leadId] && gmLcFold
 function gmLcFoldHtml(lead, f, summary, content) {
   var open = gmLcFoldIsOpen(lead.id, f.id);
   return '<section class="lc-fold lc-fold-' + f.cls + (open ? " lc-open" : "") + '" id="lcfold-' + f.id + '">' +
-    '<button' + ({ ch: ' data-help="contact-a-lead#contact#18"', about: ' data-help="lead-salesperson-and-filter#seller#3"', src: ' data-help="what-a-referred-person-sees#referral#14"', money: ' data-help="lead-salesperson-and-filter#seller#11"', job: ' data-help="lead-fields#fields#4"' }[f.id] || "") + ' type="button" class="lc-fold-head" id="lch-' + f.id + '" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="lcf-' + f.id + '" onclick="gmLcToggleFold(\'' + f.id + '\')">' +
+    '<button' + ({ ch: ' data-help="contact-a-lead#contact#18"', about: ' data-help="lead-salesperson-and-filter#seller#3"', src: ' data-help="what-a-referred-person-sees#referral#14"', money: ' data-help="lead-salesperson-and-filter#seller#11"', job: ' data-help="lead-fields#fields#4"', notes: ' data-help="lead-notes-files-history#lead#2"', files: ' data-help="lead-notes-files-history#lead#7"', hist: ' data-help="lead-notes-files-history#lead#13"' }[f.id] || "") + ' type="button" class="lc-fold-head" id="lch-' + f.id + '" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="lcf-' + f.id + '" onclick="gmLcToggleFold(\'' + f.id + '\')">' +
       '<span class="lc-fi">' + gmLcIcon(f.icon) + '</span>' +
       '<span class="lc-fold-text"><span class="lc-ft">' + escHtml(gmT(f.pt, f.en)) + '</span><span class="lc-fs" id="lcs-' + f.id + '">' + summary + '</span></span>' +
       '<span class="lc-chev">' + gmLcIcon("chev") + '</span></button>' +
@@ -1047,7 +1047,7 @@ function gmRenderLeadSheetV2() {
     else if (f.id === "hist") { content = '<div id="gmLeadHistorySection"></div>'; }
     html += gmLcFoldHtml(lead, f, sums[f.id], content);
   });
-  html += '<button type="button" class="lc-btn lc-btn-danger lc-btn-block lc-gap" onclick="gmDeleteLead()">' + escHtml(gmT("Excluir lead", "Delete lead")) + '</button></div>';
+  html += '<button data-help="lead-notes-files-history#lead#15" type="button" class="lc-btn lc-btn-danger lc-btn-block lc-gap" onclick="gmDeleteLead()">' + escHtml(gmT("Excluir lead", "Delete lead")) + '</button></div>';
   gmSheetOpen(escHtml(gmLcNames(lead).title), html, "crm-lead-detail");
   var head = document.querySelector(".gm-sheet-head");
   var closeBtn = head && head.querySelector(".gm-sheet-close");

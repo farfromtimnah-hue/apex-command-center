@@ -16225,38 +16225,49 @@
             {
               "n": 14,
               "text": {
-                "pt": "No alto da ficha, a parte chamada Indicação mostra Indicado por (1) com o nome de quem indicou. O vendedor desse cliente recebe o lead.",
-                "en": "At the top of the sheet, the part called Referral shows Referred by (1) with the name of who referred them. The salesperson of that customer gets the lead."
+                "pt": "Toque em De onde veio (1). A seção abre.",
+                "en": "Tap Where it came from (1). The section opens."
               },
               "image": {
-                "pt": "help/img/guides/what-a-referred-person-sees/referral-s11b.pt.jpg",
-                "en": "help/img/guides/what-a-referred-person-sees/referral-s11b.en.jpg"
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-14.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-14.en.jpg"
               }
             },
             {
               "n": 15,
               "text": {
-                "pt": "Quando a pessoa tocou em Não foi, o lead continua ligado a quem tinha o link, mas ganha a linha Indicação de uma indicação (1) com a etiqueta confirmar quem indicou.",
-                "en": "For a person who tapped Not, the lead stays linked to whoever had the link, but gets the row Referral of a referral (1) with the tag referrer to confirm."
+                "pt": "A parte chamada Indicação mostra Indicado por (1) com o nome de quem indicou. O vendedor desse cliente recebe o lead.",
+                "en": "The part called Referral shows Referred by (1) with the name of who referred them. The salesperson of that customer gets the lead."
               },
               "image": {
-                "pt": "help/img/guides/what-a-referred-person-sees/referral-s12.pt.jpg",
-                "en": "help/img/guides/what-a-referred-person-sees/referral-s12.en.jpg"
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-15.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-15.en.jpg"
               }
             },
             {
               "n": 16,
               "text": {
-                "pt": "Registre quem realmente indicou. Toque na linha Indicação de uma indicação (1).",
-                "en": "Record who really referred them. Tap the row Referral of a referral (1)."
+                "pt": "Quando a pessoa tocou em Não foi, o lead continua ligado a quem tinha o link, mas ganha a linha Indicação de uma indicação (1) com a etiqueta confirmar quem indicou.",
+                "en": "For a person who tapped Not, the lead stays linked to whoever had the link, but gets the row Referral of a referral (1) with the tag referrer to confirm."
               },
               "image": {
-                "pt": "help/img/guides/what-a-referred-person-sees/referral-s13a.pt.jpg",
-                "en": "help/img/guides/what-a-referred-person-sees/referral-s13a.en.jpg"
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-16.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-16.en.jpg"
               }
             },
             {
               "n": 17,
+              "text": {
+                "pt": "Registre quem realmente indicou. Toque na linha Indicação de uma indicação (1).",
+                "en": "Record who really referred them. Tap the row Referral of a referral (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-17.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-17.en.jpg"
+              }
+            },
+            {
+              "n": 18,
               "text": {
                 "pt": "Abre uma janela, Quem indicou de verdade. Digite o nome na caixa (1).",
                 "en": "A window opens, Who actually referred them. Type the name in the box (1)."
@@ -16267,7 +16278,7 @@
               }
             },
             {
-              "n": 18,
+              "n": 19,
               "text": {
                 "pt": "Digite o nome na caixa e toque em Salvar (1).",
                 "en": "Type the name in the box, then tap Save (1)."
@@ -16278,53 +16289,89 @@
               }
             },
             {
-              "n": 19,
-              "text": {
-                "pt": "A linha agora mostra o nome que você digitou (1).",
-                "en": "The row now shows the name you typed (1)."
-              },
-              "image": {
-                "pt": "help/img/guides/what-a-referred-person-sees/referral-s15.pt.jpg",
-                "en": "help/img/guides/what-a-referred-person-sees/referral-s15.en.jpg"
-              }
-            },
-            {
               "n": 20,
               "text": {
-                "pt": "Veja o que um cliente trouxe. Toque em Indicado por (1) para abrir o lead do cliente que indicou pessoas.",
-                "en": "See what a customer sent you. Tap Referred by (1) to open the lead of the customer who referred people."
+                "pt": "Toque no lead para abri-lo de novo. Em De onde veio, a linha Indicação de uma indicação (1) agora mostra o nome que você digitou. A etiqueta confirmar quem indicou some.",
+                "en": "Tap the lead to open it again. In Where it came from, the row Referral of a referral (1) now shows the name you typed. The tag referrer to confirm is gone."
               },
               "image": {
-                "pt": "help/img/guides/what-a-referred-person-sees/referral-s16a.pt.jpg",
-                "en": "help/img/guides/what-a-referred-person-sees/referral-s16a.en.jpg"
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-20.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-20.en.jpg"
               }
             },
             {
               "n": 21,
               "text": {
-                "pt": "Uma seção (1) diz Indicações, quantos leads e quanto foi fechado, por exemplo 8 leads · $0.00 fechado. Embaixo há uma linha para cada lead que veio desse cliente, com a etapa.",
-                "en": "A section (1) says Referrals, how many leads and how much was closed, for example 8 leads · $0.00 closed. Under it is one row for each lead that came from this customer, with its stage."
+                "pt": "Veja o que um cliente trouxe. Toque em Indicado por (1) para abrir o lead do cliente que indicou pessoas.",
+                "en": "See what a customer sent you. Tap Referred by (1) to open the lead of the customer who referred people."
               },
               "image": {
-                "pt": "help/img/guides/what-a-referred-person-sees/referral-s16b.pt.jpg",
-                "en": "help/img/guides/what-a-referred-person-sees/referral-s16b.en.jpg"
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-21.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-21.en.jpg"
               }
             },
             {
               "n": 22,
               "text": {
+                "pt": "A ficha do cliente que indicou pessoas abre. Toque em De onde veio (1) para abrir a seção dela.",
+                "en": "The lead sheet of the customer who referred people opens. Tap Where it came from (1) to open its section."
+              },
+              "image": {
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-22.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-22.en.jpg"
+              }
+            },
+            {
+              "n": 23,
+              "text": {
+                "pt": "Uma seção (1) diz Indicações, quantos leads e quanto foi fechado, por exemplo 8 leads · $0.00 fechado. Embaixo há uma linha para cada lead que veio desse cliente, com a etapa.",
+                "en": "A section (1) says Referrals, how many leads and how much was closed, for example 8 leads · $0.00 closed. Under it is one row for each lead that came from this customer, with its stage."
+              },
+              "image": {
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-23.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-23.en.jpg"
+              }
+            },
+            {
+              "n": 24,
+              "text": {
                 "pt": "Toque em uma linha (1) para abrir esse lead.",
                 "en": "Tap a row (1) to open that lead."
               },
               "image": {
-                "pt": "help/img/guides/what-a-referred-person-sees/referral-s17.pt.jpg",
-                "en": "help/img/guides/what-a-referred-person-sees/referral-s17.en.jpg"
+                "pt": "help/img/guides/what-a-referred-person-sees/referral-24.pt.jpg",
+                "en": "help/img/guides/what-a-referred-person-sees/referral-24.en.jpg"
               }
             }
           ]
         }
       ],
-      "buttons": []
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "De onde veio"
+            ],
+            "en": [
+              "Where it came from"
+            ]
+          },
+          "section": "referral",
+          "step": 14
+        },
+        {
+          "labels": {
+            "pt": [
+              "Indicado por"
+            ],
+            "en": [
+              "Referred by"
+            ]
+          },
+          "section": "referral",
+          "step": 21
+        }
+      ]
     },
     {
       "id": "cover-image",

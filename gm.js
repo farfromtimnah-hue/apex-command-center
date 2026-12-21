@@ -936,13 +936,13 @@ function gmLeadReferralHtml(lead) {
   var rows = "";
   if (lead.parceiro_lead_id && lead.parceiro_name) {
     rows += gmSheetRowHtml("users", gmT("Indicado por", "Referred by"), '<span class="u-text-decoration-underline">' + escHtml(lead.parceiro_name) + '</span>',
-      "gmOpenLeadById('" + escHtml(lead.parceiro_lead_id) + "')", null, gmT("abre o lead de quem indicou", "opens the referring customer's lead"));
+      "gmOpenLeadById('" + escHtml(lead.parceiro_lead_id) + "')", null, gmT("abre o lead de quem indicou", "opens the referring customer's lead"), "what-a-referred-person-sees#referral#21");
   }
   if (lead.referrer_to_confirm) {
     rows += gmSheetRowHtml("users", gmT("Indicação de uma indicação", "Referral of a referral"),
       lead.actual_referrer ? escHtml(lead.actual_referrer) : '<span class="gm-pill gm-gold">● ' + gmT("confirmar quem indicou", "referrer to confirm") + '</span>',
       "gmEditActualReferrer('" + escHtml(lead.id) + "')", null,
-      gmT("o cliente disse que não foi " + escHtml(lead.parceiro_name || "") + "; anote quem indicou", "the prospect said it was not " + escHtml(lead.parceiro_name || "") + "; record who referred them"));
+      gmT("o cliente disse que não foi " + escHtml(lead.parceiro_name || "") + "; anote quem indicou", "the prospect said it was not " + escHtml(lead.parceiro_name || "") + "; record who referred them"), "what-a-referred-person-sees#referral#17");
   }
   var html = rows ? gmSheetSection(gmT("Indicação", "Referral"), rows) : "";
   if (lead.referrals_count) {
@@ -3582,10 +3582,10 @@ function gmLeadFieldDisplay(lead, def) {
 // One icon+label+value row inside a grouped sheet section. Same tap-to-edit
 // contract as gmFieldRowHtml — this is the grouped presentation of it, not a
 // second editing mechanism. Shared with the Partner sheet via .gm-sheet-*.
-function gmSheetRowHtml(icon, label, valueHtml, onclickJs, tourKey, subHtml) {
+function gmSheetRowHtml(icon, label, valueHtml, onclickJs, tourKey, subHtml, helpTag) {
   var tag = onclickJs ? "button" : "div";
   return '<' + tag + (onclickJs ? ' type="button"' : ' style="cursor:default;"') +
-    ' class="gm-sheet-row"' + (tourKey ? ' data-tour="' + tourKey + '"' : '') +
+    ' class="gm-sheet-row"' + (tourKey ? ' data-tour="' + tourKey + '"' : '') + (helpTag ? ' data-help="' + helpTag + '"' : '') +
     (onclickJs ? ' onclick="' + onclickJs + '"' : '') + '>' +
     '<span class="gm-sheet-row-icon">' + gmIcon(icon) + '</span>' +
     '<span class="gm-sheet-row-body">' +

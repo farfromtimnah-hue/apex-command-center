@@ -2178,7 +2178,7 @@ function gmLoadPipeline() {
 // range. Proven in production here, unlike a novel codepoint would be.
 function gmPipelineFabHtml() {
   var onLeads = gmPipelineSection === "leads";
-  return '<button data-help="pipeline#see-leads#1" type="button" class="gm-fab' + (onLeads ? "" : " gm-fab-menu") +
+  return '<button data-help="pipeline#new-lead#1" type="button" class="gm-fab' + (onLeads ? "" : " gm-fab-menu") +
     '" data-tour="crm-quick-add" aria-label="' +
     (onLeads ? gmT("Adicionar lead", "Add lead")
              : gmT("Adicionar registro", "Add record")) +
@@ -2778,7 +2778,7 @@ function gmRenderCrm() {
     (mode === "stacked"
       ? gmT("Ver por estágio", "View by stage")
       : gmT("Ver tudo empilhado", "View stacked")) + '</button>' +
-    '<button type="button" class="btn-outline" onclick="gmGridOpen()">' + gmT("Planilha", "Spreadsheet") + '</button>' +
+    '<button data-help="pipeline#see-leads#9" type="button" class="btn-outline" onclick="gmGridOpen()">' + gmT("Planilha", "Spreadsheet") + '</button>' +
     (typeof gmLvButtonsHtml === "function" ? gmLvButtonsHtml() : "") +
     gmShowPausedSwitchHtml() +
     '</span></div>';
@@ -2807,7 +2807,7 @@ function gmCrmListHtml() {
       '<div class="gm-search-empty-sub">' +
       gmT("Nenhum lead corresponde a “", "No lead matches “") + escHtml(gmLeadSearch) + '”. ' +
       gmT("Tente outro nome.", "Try another name.") + '</div>' +
-      '<button data-help="pipeline#see-leads#8" type="button" class="btn-outline" onclick="gmLeadSearchClear()">' +
+      '<button data-help="pipeline#see-leads#19" type="button" class="btn-outline" onclick="gmLeadSearchClear()">' +
       gmT("Limpar busca", "Clear search") + '</button></div></div>';
   }
 
@@ -3895,7 +3895,7 @@ function gmLeadEstimatesSectionHtml(lead) {
   if (review) {
     h += '<p class="gm-warn">' + gmT("Valor mudou de " + gmMoney(review.from_cents) + " para " + gmMoney(review.to_cents) + " depois de a comissão ter sido definida. Revise a comissão.",
         "Value changed from " + gmMoney(review.from_cents) + " to " + gmMoney(review.to_cents) + " after commission was set. Review commission.") +
-      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#15" type="button" class="u-minh-36px u-p-4px-10px btn-outline" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
+      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#45" type="button" class="u-minh-36px u-p-4px-10px btn-outline" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
   }
   h += '<div class="gm-sheet-group" id="gmLeadEstimatesList"><p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p></div>' +
     '<button type="button" class="btn-gold gm-add-btn" onclick="gmEstWizardOpenForLead(gmDetailLead)">' + gmT("+ Criar orçamento", "+ Create estimate") + '</button>' +
@@ -23403,7 +23403,7 @@ function gmShowPausedToggle() {
 }
 function gmShowPausedSwitchHtml() {
   gmShowPausedInit();
-  return '<label class="gm-show-paused"><input type="checkbox" ' + (gmShowPaused ? "checked " : "") + 'onchange="gmShowPausedToggle()"><span>' + escHtml(gmT("Mostrar pausados", "Show paused")) + '</span></label>';
+  return '<label class="gm-show-paused" data-help="pipeline#see-leads#12"><input type="checkbox" ' + (gmShowPaused ? "checked " : "") + 'onchange="gmShowPausedToggle()"><span>' + escHtml(gmT("Mostrar pausados", "Show paused")) + '</span></label>';
 }
 
 // Small pills under the stage pill on a stacked or rail row.

@@ -465,9 +465,9 @@ function gmLcHeaderHtml(lead) {
   var famBtn = '<button type="button" class="lc-link" onclick="gmLcPeopleOpen()">' + escHtml(fam || gmLcIsCouple(lead) ? gmT("Editar", "Edit") : gmT("Adicionar cônjuge ou filhos", "Add spouse or kids")) + '</button>';
   return '<p class="lc-family">' + (fam ? escHtml(fam) + ". " : "") + famBtn + '</p>' +
     '<div class="lc-pillrow">' +
-      '<button type="button" class="lc-pill lc-pill-stage" data-tour="crm-stage-change" aria-label="' + escHtml(gmT("Mudar estágio", "Change stage")) + '" onclick="gmOpenStagePicker()">' + escHtml(gmStageLabel(lead.estagio)) + '</button>' +
+      '<button data-help="pipeline#lead-sheet#8" type="button" class="lc-pill lc-pill-stage" data-tour="crm-stage-change" aria-label="' + escHtml(gmT("Mudar estágio", "Change stage")) + '" onclick="gmOpenStagePicker()">' + escHtml(gmStageLabel(lead.estagio)) + '</button>' +
       (days !== null ? '<span class="lc-pill">' + escHtml(isEn() ? days + " day(s) in this stage" : days + " dia(s) neste estágio") + '</span>' : "") +
-      '<button type="button" class="lc-pill lc-pill-value" aria-label="' + escHtml(gmT("Mudar valor estimado", "Change estimate value")) + '" onclick="' + gmLcEditJs("valor") + '">' +
+      '<button data-help="pipeline#lead-sheet#10" type="button" class="lc-pill lc-pill-value" aria-label="' + escHtml(gmT("Mudar valor estimado", "Change estimate value")) + '" onclick="' + gmLcEditJs("valor") + '">' +
         (valor ? valor : '<span class="lc-empty">' + escHtml(gmT("Valor não definido", "Value not set")) + '</span>') + '</button>' +
     '</div>';
 }
@@ -545,7 +545,7 @@ function gmLcBookingInnerHtml(lead) {
     return "";
   }
   if (st.enabled) {
-    return '<button type="button" class="lc-btn lc-btn-block" onclick="gmBkSendOpen(\'' + gmLcJs(lead.id) + '\')">' + escHtml(gmT("Enviar link de agendamento", "Send booking link")) + '</button>';
+    return '<button data-help="pipeline#lead-sheet#3" type="button" class="lc-btn lc-btn-block" onclick="gmBkSendOpen(\'' + gmLcJs(lead.id) + '\')">' + escHtml(gmT("Enviar link de agendamento", "Send booking link")) + '</button>';
   }
   if (gmIsSeller()) { return ""; }
   return '<p class="lc-hint"><button type="button" class="lc-link" onclick="gmLcOpenBookingSettings()">' + escHtml(gmT("Configurar o agendamento em Ajustes", "Set up booking in Settings")) + '</button></p>';
@@ -588,7 +588,7 @@ function gmLcContactActionsHtml(lead) {
   var sent = sig.loaded.events && (sig.events || []).some(function(e) { return e.action === "contact_card_sent"; });
   return '<div class="lc-duo">' +
     '<button data-help="contact-card#card#8" type="button" class="lc-btn lc-btn-two" onclick="gmCardSendOpen(\'' + gmLcJs(lead.id) + '\')">' + escHtml(sent ? gmT("Cartão de contato enviado", "Contact card sent") : gmT("Enviar cartão de contato", "Send contact card")) + '</button>' +
-    '<button type="button" class="lc-btn lc-btn-two" onclick="gmLcTemplatesOpen()">' + escHtml(gmT("Todos os modelos", "All templates")) + '</button></div>';
+    '<button data-help="pipeline#lead-sheet#5" type="button" class="lc-btn lc-btn-two" onclick="gmLcTemplatesOpen()">' + escHtml(gmT("Todos os modelos", "All templates")) + '</button></div>';
 }
 
 // ── Next step card: the one hero ──────────────────────────────────────────────
@@ -1047,7 +1047,7 @@ function gmRenderLeadSheetV2() {
     else if (f.id === "hist") { content = '<div id="gmLeadHistorySection"></div>'; }
     html += gmLcFoldHtml(lead, f, sums[f.id], content);
   });
-  html += '<button data-help="lead-notes-files-history#lead#15" type="button" class="lc-btn lc-btn-danger lc-btn-block lc-gap" onclick="gmDeleteLead()">' + escHtml(gmT("Excluir lead", "Delete lead")) + '</button></div>';
+  html += '<button data-help="pipeline#lead-sheet#15" type="button" class="lc-btn lc-btn-danger lc-btn-block lc-gap" onclick="gmDeleteLead()">' + escHtml(gmT("Excluir lead", "Delete lead")) + '</button></div>';
   gmSheetOpen(escHtml(gmLcNames(lead).title), html, "crm-lead-detail");
   var head = document.querySelector(".gm-sheet-head");
   var closeBtn = head && head.querySelector(".gm-sheet-close");
@@ -1056,6 +1056,7 @@ function gmRenderLeadSheetV2() {
     dots.type = "button";
     dots.className = "lc-dots";
     dots.setAttribute("aria-label", gmT("Mais opções", "More options"));
+    dots.setAttribute("data-help", "pipeline#lead-sheet#39");
     dots.setAttribute("onclick", "gmLcMenuOpen()");
     dots.innerHTML = gmLcIcon("dots");
     head.insertBefore(dots, closeBtn);

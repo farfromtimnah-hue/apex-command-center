@@ -27102,8 +27102,8 @@
                 "en": "To find a Thumbtack lead, type the customer's name in the search box (1)."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-04r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-04r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-04r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-04r4.en.jpg"
               }
             },
             {
@@ -27113,8 +27113,8 @@
                 "en": "A Thumbtack lead is a normal row (1) in the New Lead stage, with the customer's name, the service and a tag if nobody is assigned yet."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-05r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-05r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-05r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-05r4.en.jpg"
               }
             },
             {
@@ -27124,8 +27124,8 @@
                 "en": "Tap the row (1) to open the lead sheet."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-06r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-06r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-06r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-06r4.en.jpg"
               }
             },
             {
@@ -27135,8 +27135,8 @@
                 "en": "Tap Where it came from (1). The section opens."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-07r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-07r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-07r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-07r4.en.jpg"
               }
             },
             {
@@ -27146,8 +27146,8 @@
                 "en": "Scroll to the part called From Thumbtack. Came from (1) says Thumbtack, so you always know where the lead came from."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-08r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-08r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-08r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-08r4.en.jpg"
               }
             },
             {
@@ -27157,8 +27157,8 @@
                 "en": "Service (1) is what the customer needs."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-09r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-09r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-09r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-09r4.en.jpg"
               }
             },
             {
@@ -27168,8 +27168,8 @@
                 "en": "Lead price (1) is what Thumbtack charged for the lead."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-10r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-10r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-10r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-10r4.en.jpg"
               }
             },
             {
@@ -27179,19 +27179,19 @@
                 "en": "Below are the customer's answers on Thumbtack, starting with Description (1), then for example how often, the zip code and travel preferences."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-11r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-11r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-11r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-11r4.en.jpg"
               }
             },
             {
               "n": 12,
               "text": {
-                "en": "These Thumbtack details stay in Where it came from on the lead. To answer, use the contact buttons at the top of the sheet, as in the guide Contact a lead. A lead you already received stays in your Pipeline even if you disconnect Thumbtack later.",
-                "pt": "Esses dados do Thumbtack ficam em De onde veio, no lead. Para responder, use os botões de contato no alto da ficha, como no guia Falar com um lead. Um lead que você já recebeu continua no seu Pipeline mesmo se você desconectar o Thumbtack depois."
+                "en": "The Thumbtack details, such as the Description (1), stay in Where it came from on the lead. Answer with the contact buttons at the top of the sheet (see the guide Contact a lead). A lead you already received stays in your Pipeline if you disconnect Thumbtack.",
+                "pt": "Os dados do Thumbtack, como a Descrição (1), ficam em De onde veio, no lead. Responda com os botões de contato no alto da ficha, como no guia Falar com um lead. Um lead que você já recebeu continua no seu Pipeline se você desconectar o Thumbtack."
               },
               "image": {
-                "pt": "help/img/guides/thumbtack-leads/leads-12r3.pt.jpg",
-                "en": "help/img/guides/thumbtack-leads/leads-12r3.en.jpg"
+                "pt": "help/img/guides/thumbtack-leads/leads-12r4.pt.jpg",
+                "en": "help/img/guides/thumbtack-leads/leads-12r4.en.jpg"
               }
             }
           ]

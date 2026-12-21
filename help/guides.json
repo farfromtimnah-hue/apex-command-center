@@ -996,8 +996,8 @@
                 "en": "The lead sheet opens. Tap Estimates and contract (1)."
               },
               "image": {
-                "pt": "help/img/guides/estimate/create-send-04.pt.jpg",
-                "en": "help/img/guides/estimate/create-send-04.en.jpg"
+                "pt": "help/img/guides/estimate/create-send-04r2.pt.jpg",
+                "en": "help/img/guides/estimate/create-send-04r2.en.jpg"
               }
             },
             {
@@ -1007,8 +1007,8 @@
                 "en": "Tap + Create estimate (1). The button sits right below the lead's list of estimates."
               },
               "image": {
-                "pt": "help/img/guides/estimate/create-send-05.pt.jpg",
-                "en": "help/img/guides/estimate/create-send-05.en.jpg"
+                "pt": "help/img/guides/estimate/create-send-05r2.pt.jpg",
+                "en": "help/img/guides/estimate/create-send-05r2.en.jpg"
               }
             },
             {
@@ -1608,19 +1608,19 @@
                 "pt": "Abra de novo o lead do cliente e olhe em Orçamentos e contrato. O orçamento aparece como Aceito (1), com a linha Documento assinado embaixo."
               },
               "image": {
-                "pt": "help/img/guides/estimate/mark-accepted-04.pt.jpg",
-                "en": "help/img/guides/estimate/mark-accepted-04.en.jpg"
+                "pt": "help/img/guides/estimate/mark-accepted-04r2.pt.jpg",
+                "en": "help/img/guides/estimate/mark-accepted-04r2.en.jpg"
               }
             },
             {
               "n": 5,
               "text": {
-                "en": "Now you can create the contract, same as path A. The customer did not have to sign the estimate.",
-                "pt": "Agora você pode criar o contrato, igual ao caminho A. O cliente não precisou assinar o orçamento."
+                "en": "The Accepted estimate (1) is ready for a contract. Create it the same way as in path A. The customer did not have to sign the estimate.",
+                "pt": "O orçamento Aceito (1) está pronto para virar contrato. Crie o contrato do mesmo jeito do caminho A. O cliente não precisou assinar o orçamento."
               },
               "image": {
-                "pt": "help/img/guides/estimate/mark-accepted-05.pt.jpg",
-                "en": "help/img/guides/estimate/mark-accepted-05.en.jpg"
+                "pt": "help/img/guides/estimate/mark-accepted-05r2.pt.jpg",
+                "en": "help/img/guides/estimate/mark-accepted-05r2.en.jpg"
               }
             }
           ]

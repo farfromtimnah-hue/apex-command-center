@@ -12412,8 +12412,96 @@
             {
               "n": 9,
               "text": {
-                "pt": "Agora abra o projeto. Toque em Negócio (1).",
-                "en": "Now open the project. Tap Business (1)."
+                "en": "Reviews are asked once the sale is won. Open the lead (see the Contact a lead guide), then tap its stage (1).",
+                "pt": "A avaliação é pedida depois que a venda é fechada. Abra o lead (veja o guia Fale com um lead) e toque no estágio (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-09.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-09.en.jpg"
+              }
+            },
+            {
+              "n": 10,
+              "text": {
+                "en": "In the list of stages, tap Closed (1). Choose it only when the sale is won.",
+                "pt": "Na lista de estágios, toque em Fechado (1). Escolha só quando a venda estiver fechada."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-10.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-10.en.jpg"
+              }
+            },
+            {
+              "n": 11,
+              "text": {
+                "en": "On the Closed lead, tap Ask for a Google review (1). The button shows only after the lead is Closed.",
+                "pt": "No lead Fechado, toque em Pedir avaliação no Google (1). O botão só aparece depois que o lead está Fechado."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-11.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-11.en.jpg"
+              }
+            },
+            {
+              "n": 12,
+              "text": {
+                "en": "A window opens. Tap Text message (1) to open your messages app with the request. Nothing is sent until you press Send there.",
+                "pt": "Abre uma janela. Toque em Mensagem de texto (1) para abrir o seu app de mensagens com o pedido. Nada é enviado até você apertar Enviar lá."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-12.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-12.en.jpg"
+              }
+            },
+            {
+              "n": 13,
+              "text": {
+                "en": "Or tap WhatsApp (1) to open the chat with the request. Nothing is sent until you press Send in WhatsApp.",
+                "pt": "Ou toque em WhatsApp (1) para abrir a conversa com o pedido. Nada é enviado até você apertar Enviar no WhatsApp."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-13.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-13.en.jpg"
+              }
+            },
+            {
+              "n": 14,
+              "text": {
+                "en": "The message (1) is already written with the customer's name, your business name and your review link.",
+                "pt": "A mensagem (1) já vem escrita com o nome do cliente, o nome da sua empresa e o seu link de avaliação."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-14.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-14.en.jpg"
+              }
+            },
+            {
+              "n": 15,
+              "text": {
+                "en": "Or tap Copy message (1) to paste the request somewhere else.",
+                "pt": "Ou toque em Copiar mensagem (1) para colar o pedido em outro lugar."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-15.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-15.en.jpg"
+              }
+            },
+            {
+              "n": 16,
+              "text": {
+                "en": "Under the message, Review requested (1) shows the date and who asked. Apex records it only when you tap Text message, WhatsApp or Copy message.",
+                "pt": "Embaixo da mensagem, Avaliação pedida (1) mostra a data e quem pediu. O Apex só registra quando você toca em Mensagem de texto, WhatsApp ou Copiar mensagem."
+              },
+              "image": {
+                "pt": "help/img/guides/ask-for-google-review/review-16.pt.jpg",
+                "en": "help/img/guides/ask-for-google-review/review-16.en.jpg"
+              }
+            },
+            {
+              "n": 17,
+              "text": {
+                "en": "You can also ask from the project. Tap Business (1).",
+                "pt": "Você também pode pedir pelo projeto. Toque em Negócio (1)."
               },
               "image": {
                 "pt": "help/img/guides/ask-for-google-review/review-s09a.pt.jpg",
@@ -12421,7 +12509,7 @@
               }
             },
             {
-              "n": 10,
+              "n": 18,
               "text": {
                 "pt": "Toque em Projetos (1).",
                 "en": "Tap Projects (1)."
@@ -12432,7 +12520,7 @@
               }
             },
             {
-              "n": 11,
+              "n": 19,
               "text": {
                 "pt": "Toque no projeto (1) na lista.",
                 "en": "Tap the project (1) in the list."
@@ -12443,7 +12531,7 @@
               }
             },
             {
-              "n": 12,
+              "n": 20,
               "text": {
                 "pt": "Perto do topo da ficha, toque em Pedir avaliação no Google (1).",
                 "en": "Near the top of the sheet, tap Ask for a Google review (1)."
@@ -12454,7 +12542,7 @@
               }
             },
             {
-              "n": 13,
+              "n": 21,
               "text": {
                 "pt": "O botão ao lado, Enviar cartão de contato (1), é explicado no guia do cartão de contato.",
                 "en": "The button next to it, Send contact card (1), is explained in the contact card guide."
@@ -12465,7 +12553,7 @@
               }
             },
             {
-              "n": 14,
+              "n": 22,
               "text": {
                 "pt": "Envie o pedido. Escolha como: Mensagem de texto ou WhatsApp (1).",
                 "en": "Send the request. Choose how: Text message or WhatsApp (1)."
@@ -12476,7 +12564,7 @@
               }
             },
             {
-              "n": 15,
+              "n": 23,
               "text": {
                 "pt": "Ou escolha Abrir meu email (1) ou Copiar para enviar pelo navegador (2).",
                 "en": "Or choose Open my email app (1) or Copy to send from a web email (2)."
@@ -12487,7 +12575,7 @@
               }
             },
             {
-              "n": 16,
+              "n": 24,
               "text": {
                 "pt": "A mensagem (1) já vem escrita com o nome do cliente, o nome da sua empresa e o seu link de avaliação.",
                 "en": "The message (1) is already written with the customer's name, your business name and your review link."
@@ -12498,7 +12586,7 @@
               }
             },
             {
-              "n": 17,
+              "n": 25,
               "text": {
                 "pt": "Toque em Copiar mensagem (1) para colar em outro lugar.",
                 "en": "Tap Copy message (1) to paste it somewhere else."
@@ -12509,7 +12597,7 @@
               }
             },
             {
-              "n": 18,
+              "n": 26,
               "text": {
                 "pt": "A linha acima da mensagem (1) mostra qual número o WhatsApp vai abrir.",
                 "en": "The line above the message (1) shows which number WhatsApp will open."

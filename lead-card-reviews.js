@@ -94,7 +94,7 @@ function gmLcReviewSheetHtml(st) {
   return '<div class="gm-sheet-section">' + to + send +
     '<div class="u-mt-12px gm-field-label">' + gmLcRvEsc(gmT("Mensagem", "Message")) + '</div>' +
     '<p class="u-ws-pre-wrap gm-derived-note">' + gmLcRvEsc(text) + '</p>' +
-    '<button type="button" class="gm-btn-secondary" onclick="gmLcReviewCopy()">' + gmLcRvEsc(gmT("Copiar mensagem", "Copy message")) + '</button>' +
+    '<button data-help="ask-for-google-review#review#15" type="button" class="gm-btn-secondary" onclick="gmLcReviewCopy()">' + gmLcRvEsc(gmT("Copiar mensagem", "Copy message")) + '</button>' +
     (st.note ? '<p class="gm-warn" role="alert">' + gmLcRvEsc(st.note) + '</p>' : "") +
     (last && last.requested_at ? '<p class="gm-derived-note" id="gmLcRvLine">' + gmLcRvEsc(gmLcReviewLineText(last)) + '</p>' : "") +
     back + '</div>';

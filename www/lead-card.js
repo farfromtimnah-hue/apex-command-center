@@ -609,7 +609,7 @@ function gmLcHeroButtonHtml(lead, hero) {
     contract: "gmLcContractOpen()", review: "gmLcReviewPress('google')" }[action];
   if (!fn) { return ""; }
   var wait = action === "booking" && !st && !gmLcBkFailed[lead.id];
-  return '<button type="button" class="lc-btn lc-btn-block"' + (wait ? ' disabled aria-busy="true"' : "") + ' onclick="' + fn + '">' + escHtml(hero.button) + '</button>';
+  return '<button' + (action === "review" ? ' data-help="ask-for-google-review#review#11"' : "") + ' type="button" class="lc-btn lc-btn-block"' + (wait ? ' disabled aria-busy="true"' : "") + ' onclick="' + fn + '">' + escHtml(hero.button) + '</button>';
 }
 
 function gmLcNextInnerHtml(lead) {

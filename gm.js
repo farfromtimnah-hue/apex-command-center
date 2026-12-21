@@ -1868,7 +1868,7 @@ function gmReviewSheetRender() {
     (!phone ? '<p class="gm-warn">' + gmT("Sem telefone do cliente no lead.", "No customer phone on the lead.") + '</p>' : gmDocSendPhoneNote(phone)) +
     '<div class="u-mt-12px gm-field-label">' + gmT("Mensagem", "Message") + '</div>' +
     '<p class="u-ws-pre-wrap gm-derived-note" id="gmReviewPreview">' + escHtml(text) + '</p>' +
-    '<button type="button" class="gm-btn-secondary" id="gmReviewCopyBtn" onclick="gmReviewCopy()">' + escHtml(gmT("Copiar mensagem", "Copy message")) + '</button>' +
+    '<button data-help="ask-for-google-review#review#25" type="button" class="gm-btn-secondary" id="gmReviewCopyBtn" onclick="gmReviewCopy()">' + escHtml(gmT("Copiar mensagem", "Copy message")) + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmReviewBack()">' + gmT("Voltar", "Back") + '</button></div>';
   gmSheetOpen(escHtml(gmReviewTitle()), body);
 }
@@ -13704,7 +13704,7 @@ function gmJobSheetBody(row, spec) {
   // Job 37: ask the customer for a Google review. On every saved project;
   // the line under it shows the most recent press.
   if (row && row.id) {
-    body += '<button type="button" class="u-w-100 u-m-6px-0-4px gm-btn-secondary" id="gmReviewBtn" onclick="gmReviewOpen(\'' + escHtml(row.id) + '\')">' + gmReviewBtnLabel() + '</button>' +
+    body += '<button data-help="ask-for-google-review#review#20" type="button" class="u-w-100 u-m-6px-0-4px gm-btn-secondary" id="gmReviewBtn" onclick="gmReviewOpen(\'' + escHtml(row.id) + '\')">' + gmReviewBtnLabel() + '</button>' +
       '<p class="u-m-0-0-10px gm-derived-note" id="gmReviewLine">' + gmReviewLineHtml(row.id) + '</p>' +
       '<div id="gmLcTtSlot">' + (typeof gmLcTtProjectHtml === "function" ? gmLcTtProjectHtml(row.id) : "") + '</div>';
   }

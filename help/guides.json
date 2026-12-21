@@ -8863,45 +8863,34 @@
             {
               "n": 21,
               "text": {
-                "en": "Tap # follow-ups and the Contact history opens. When nothing was logged yet, it says No contacts logged yet (1), and that each Call, WhatsApp, SMS or Email you use is logged here.",
-                "pt": "Toque em Nº follow-ups e o Histórico de contatos abre. Quando nada foi registrado ainda, ele diz Nenhum contato registrado ainda (1), e que cada Ligar, WhatsApp, SMS ou Email que você usa é registrado aqui."
+                "en": "Tap # follow-ups (1). The Contact history opens.",
+                "pt": "Toque em Nº follow-ups (1). O Histórico de contatos abre."
               },
               "image": {
-                "pt": "help/img/guides/contact-a-lead/contact-21r5.pt.jpg",
-                "en": "help/img/guides/contact-a-lead/contact-21r5.en.jpg"
+                "pt": "help/img/guides/contact-a-lead/contact-21r6.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-21r6.en.jpg"
               }
             },
             {
               "n": 22,
               "text": {
-                "pt": "Voltar (1) volta ao lead.",
-                "en": "Back (1) returns to the lead."
+                "en": "Read the contact history (1). Each line shows how you reached the lead (for example WhatsApp), the result, the date and time, and who logged it.",
+                "pt": "Leia o histórico de contatos (1). Cada linha mostra como você falou com o lead (por exemplo WhatsApp), o resultado, a data e a hora, e quem registrou."
               },
               "image": {
-                "pt": "help/img/guides/contact-a-lead/contact-22r5.pt.jpg",
-                "en": "help/img/guides/contact-a-lead/contact-22r5.en.jpg"
+                "pt": "help/img/guides/contact-a-lead/contact-22r6.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-22r6.en.jpg"
               }
             },
             {
               "n": 23,
               "text": {
-                "pt": "Leia o histórico de contatos (1). Cada linha mostra como você falou com o lead (por exemplo WhatsApp), o resultado, a data e a hora, e quem registrou.",
-                "en": "Read the contact history (1). Each line shows how you reached the lead (for example WhatsApp), the result, the date and time, and who logged it."
+                "en": "Tap Back (1) to return to the lead.",
+                "pt": "Toque em Voltar (1) para voltar ao lead."
               },
               "image": {
-                "pt": "help/img/guides/contact-a-lead/contact-23r5.pt.jpg",
-                "en": "help/img/guides/contact-a-lead/contact-23r5.en.jpg"
-              }
-            },
-            {
-              "n": 24,
-              "text": {
-                "pt": "Toque em Voltar (1) para voltar ao lead.",
-                "en": "Tap Back (1) to return to the lead."
-              },
-              "image": {
-                "pt": "help/img/guides/contact-a-lead/contact-24r5.pt.jpg",
-                "en": "help/img/guides/contact-a-lead/contact-24r5.en.jpg"
+                "pt": "help/img/guides/contact-a-lead/contact-23r6.pt.jpg",
+                "en": "help/img/guides/contact-a-lead/contact-23r6.en.jpg"
               }
             }
           ]

@@ -156,6 +156,11 @@ const other = mk({ id: "L2", cliente: "Camila Lima", telefone: "(813) 555-0199",
   const same = load({ leads: [me, mk({ id: "L2", origem: "Thumbtack" })] }); same.gmDetailLead = me; same.gmLcMergePick("L2");
   has("confirm: the same phone says so", same.__log.sheets.at(-1).html, "Same phone number");
   hasNot("confirm: one source stays one source, no 'and'", same.__log.sheets.at(-1).html, "Thumbtack and Thumbtack");
+  const nosrc = load({ leads: [mk({ id: "L1", origem: "", sources_json: null }), mk({ id: "L3", origem: "", sources_json: null })] });
+  nosrc.gmDetailLead = nosrc.gmLeadsData.leads[0]; nosrc.gmLcMergePick("L3");
+  hasNot("confirm: two leads with no source show no empty Sources line", nosrc.__log.sheets.at(-1).html, "Sources:");
+  has("confirm: ...but the other lines are still there", nosrc.__log.sheets.at(-1).html, "stays");
+  has("confirm: a lead with a source still shows the Sources line", html, "Sources: ");
 }
 
 // ── 5. the merge: success only after the server answers ──────────────────────────────────

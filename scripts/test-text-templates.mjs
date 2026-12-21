@@ -50,6 +50,16 @@ t("all five fields fill in", T.gmTplMerge("Hi {name}, it's {seller} from {compan
 t("a field used twice fills twice", T.gmTplMerge("{name} {name}", vals), "Camila Camila");
 t("an empty name does not leave a hole before a comma", T.gmTplMerge("Hi {name}, it's {seller}.", Object.assign({}, vals, { name: "" })), "Hi, it's Maria.");
 t("an empty service does not leave a double space", T.gmTplMerge("About your {service} job.", Object.assign({}, vals, { service: "" })), "About your job.");
+// A lead with no service: a possessive right before {service} at the end of a sentence gets the plain word, not a hole.
+const noSvc = Object.assign({}, vals, { service: "" });
+t("no service: 'about your {service}?' reads 'about your project?'", T.gmTplMerge("Do you have a minute to talk about your {service}?", noSvc), "Do you have a minute to talk about your project?");
+t("no service: Portuguese 'sobre o seu {service}.' reads 'sobre o seu projeto.'", T.gmTplMerge("Posso falar sobre o seu {service}.", noSvc), "Posso falar sobre o seu projeto.");
+t("no service: Spanish 'su {service}' at the end of the line", T.gmTplMerge("Hablemos de su {service}", noSvc), "Hablemos de su proyecto");
+t("no service: 'your {service} project' just closes up (no 'project project')", T.gmTplMerge("Talk about your {service} project.", noSvc), "Talk about your project.");
+t("no service: a field not after a possessive still closes up", T.gmTplMerge("Still need help with {service}?", noSvc), "Still need help with?");
+t("with a service: 'about your {service}?' reads 'about your pool deck?'", T.gmTplMerge("Talk about your {service}?", Object.assign({}, vals, { service: "pool deck" })), "Talk about your pool deck?");
+t("with a service: 'your {service} project' reads 'your pool deck project'", T.gmTplMerge("Talk about your {service} project.", Object.assign({}, vals, { service: "pool deck" })), "Talk about your pool deck project.");
+t("a whitespace-only service counts as no service", T.gmTplMerge("about your {service}?", Object.assign({}, vals, { service: "  " })), "about your project?");
 t("a field that is not one of the five is left alone", T.gmTplMerge("Hi {nickname}", vals), "Hi {nickname}");
 t("a value that holds a dollar sign or a brace is not read as a pattern", T.gmTplMerge("Hi {name} {service}", { name: "$&", service: "{link}" }), "Hi $& {link}");
 

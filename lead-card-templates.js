@@ -366,7 +366,7 @@ function gmTplSettingsDraw() {
 }
 
 // ── The editor ────────────────────────────────────────────────────────────────────────
-var GM_TPL_SAMPLE = { name: "Alex", seller: "Sam", service: { en: "your project", pt: "seu projeto", es: "su proyecto" }, link: "https://example.com/book/abc" };
+var GM_TPL_SAMPLE = { name: "Alex", seller: "Sam", service: { en: "pool deck", pt: "deck de piscina", es: "terraza de piscina" }, link: "https://example.com/book/abc" };
 
 function gmTplEditOpen(templateId) {
   if (gmTplIsSeller()) { return; }

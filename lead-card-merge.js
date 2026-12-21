@@ -262,7 +262,7 @@ function gmLcMergeKeepLines(lead, other) {
   lines.push(gmT("Este lead fica. A cópia de ", "This lead stays. The copy of ") + other.cliente + gmT(" é escondida, não apagada.", " is hidden, not deleted."));
   var src = gmLcSourcesList(lead).slice();
   gmLcSourcesList(other).forEach(function(s) { if (src.indexOf(s) === -1) { src.push(s); } });
-  lines.push(gmT("Origens: ", "Sources: ") + gmLcJoinList(src.map(function(s) { return gmStatusLabel(s); })));
+  if (src.length) { lines.push(gmT("Origens: ", "Sources: ") + gmLcJoinList(src.map(function(s) { return gmStatusLabel(s); }))); }   // a lead with no source has nothing to say here
   var a = gmLcPhoneDigits(lead.telefone), b = gmLcPhoneDigits(other.telefone);
   if (a && b && a !== b) { lines.push(gmT("Os dois telefones ficam guardados: ", "Both phone numbers are kept: ") + lead.telefone + gmT(" e ", " and ") + other.telefone + "."); }
   else if (a || b) { lines.push(gmT("Mesmo telefone.", "Same phone number.")); }

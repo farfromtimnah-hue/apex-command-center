@@ -73,5 +73,10 @@ t("contact history says acompanhamentos in Portuguese", /gmLcPlural\(cnt, "acomp
 t("commission hint starts with a capital in both languages", /gmT\("Toque em Valor não definido, no alto do card, para definir o valor primeiro\.", "Tap Value not set at the top of the card to set the value first\."\)/.test(card));
 t("this contact already has an outcome is translated", /"This contact already has an outcome": "Este contato já tem um resultado\."/.test(gmJs));
 
+// 6. Help-picture fixes (2026-12-21): the template editor preview, and the Lost reason sheet's lead name.
+const tplJs = readFileSync(new URL("lead-card-templates.js", root), "utf8");
+t("the editor preview's sample service is a plain service name, not 'your project' (that made 'about your your project')", /GM_TPL_SAMPLE = \{[^}]*service: \{ en: "pool deck", pt: "deck de piscina", es: "terraza de piscina" \}/.test(tplJs) && !/service: \{ en: "your project"/.test(tplJs));
+t("the Lost reason sheet's lead name uses the app font (Inter), not the serif", /\.gm-lr-who \{[^}]*font-family: 'Inter', sans-serif;/.test(gmCss) && !/\.gm-lr-who \{[^}]*Newsreader/.test(gmCss));
+
 console.log(fails ? "\n" + fails + " FAILED" : "\nall checks passed");
 process.exit(fails ? 1 : 0);

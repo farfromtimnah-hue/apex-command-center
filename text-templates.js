@@ -52,6 +52,14 @@ function gmTplMerge(body, vals) {
     });
     text = kept.join("\n");
   }
+  // A lead with no service: "about your {service}?" must not end up as "about your?". When the field has no value and a
+  // possessive stands right before it at the end of a sentence, the field becomes the plain word for it (your project).
+  if (!gmTplHasText(vals.service)) {
+    var NOUN = { your: "project", seu: "projeto", sua: "projeto", su: "proyecto" };
+    text = text.replace(/\b(your|seu|sua|su)[ \t]+\{service\}(?=[ \t]*(?:[.,!?;:]|$))/gim, function(all, pos) {
+      return pos + " " + NOUN[pos.toLowerCase()];
+    });
+  }
   text = text.replace(/([ \t]*)\{(name|seller|company|service|link)\}/g, function(all, space, field) {
     var v = field === "link" ? link : (gmTplHasText(vals[field]) ? String(vals[field]).trim() : "");
     return v ? space + v : "";

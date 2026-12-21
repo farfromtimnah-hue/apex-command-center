@@ -151,7 +151,7 @@ function gmTplSendBtnHtml(kind, tpl, plan) {
   if (!plan.hasPhone || plan.pending || !plan.text) {
     return '<span class="' + cls + ' lc-off" role="link" aria-disabled="true"' + (plan.pending ? ' aria-busy="true"' : "") + ' aria-label="' + gmTplEsc(aria) + '">' + gmIcon(icon) + '</span>';
   }
-  return '<a class="' + cls + '" href="' + gmTplEsc(kind === "whatsapp" ? plan.hrefWa : plan.hrefText) + '"' + (kind === "whatsapp" ? ' target="_blank" rel="noopener"' : "") +
+  return '<a data-help="lead-text-templates#send#' + (kind === "whatsapp" ? "5" : "4") + '" class="' + cls + '" href="' + gmTplEsc(kind === "whatsapp" ? plan.hrefWa : plan.hrefText) + '"' + (kind === "whatsapp" ? ' target="_blank" rel="noopener"' : "") +
     ' aria-label="' + gmTplEsc(aria) + '" onclick="gmTplSent(\'' + gmLcJs(tpl.id) + '\', \'' + kind + '\')">' + gmIcon(icon) + '</a>';
 }
 
@@ -159,9 +159,9 @@ function gmTplStarHtml(tpl) {
   var on = Number(tpl.favorite) === 1;
   var label = on ? gmT("Favorito", "Favorite") : gmT("Não é favorito", "Not a favorite");
   var svg = '<svg class="lc-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1 5.800L12 16.800l-5.200 2.800 1-5.800L3.500 9.700l5.900-.8z"/></svg>';
-  if (gmTplIsSeller()) { return '<span class="lc-star' + (on ? ' lc-on' : "") + '" role="img" aria-label="' + gmTplEsc(label) + '">' + svg + '</span>'; }
+  if (gmTplIsSeller()) { return '<span data-help="lead-text-templates#send#2" class="lc-star' + (on ? ' lc-on' : "") + '" role="img" aria-label="' + gmTplEsc(label) + '">' + svg + '</span>'; }
   var busy = !!gmTplStarBusy[tpl.id];
-  return '<button type="button" class="lc-star' + (on ? ' lc-on' : "") + '" aria-pressed="' + (on ? "true" : "false") + '"' + (busy ? ' disabled aria-busy="true"' : "") +
+  return '<button data-help="lead-text-templates#send#2" type="button" class="lc-star' + (on ? ' lc-on' : "") + '" aria-pressed="' + (on ? "true" : "false") + '"' + (busy ? ' disabled aria-busy="true"' : "") +
     ' aria-label="' + gmTplEsc(gmT("Favorito: ", "Favorite: ") + tpl.title) + '" onclick="gmTplToggleStar(\'' + gmLcJs(tpl.id) + '\')">' + svg + '</button>';
 }
 
@@ -243,7 +243,7 @@ function gmTplQuickBodyHtml(lead, who) {
   var s = "";
   var sug = gmTplSuggested(lead);
   var favs = gmTplFavorites(gmTplState.list).filter(function(t) { return !sug || t.id !== sug.id; });
-  if (sug) { s += '<p class="lc-gtitle">' + gmTplEsc(gmT("Resposta sugerida", "Suggested answer")) + '</p><div class="lc-group">' + gmTplRowHtml(sug, lead, who, false) + '</div>'; }
+  if (sug) { s += '<p data-help="lead-text-templates#send#6" class="lc-gtitle">' + gmTplEsc(gmT("Resposta sugerida", "Suggested answer")) + '</p><div class="lc-group">' + gmTplRowHtml(sug, lead, who, false) + '</div>'; }
   if (favs.length) { s += '<div class="lc-group">' + favs.map(function(t) { return gmTplRowHtml(t, lead, who, false); }).join("") + '</div>'; }
   else if (!sug) {
     s += '<p class="lc-note">' + gmTplEsc(gmTplIsSeller()
@@ -261,7 +261,7 @@ function gmTplQuickHtml(lead) {
   var open = !!gmTplQuickOpen[lead.id];
   var who = gmLcWho(lead);
   return '<section class="lc-fold lc-fold-quick' + (open ? " lc-open" : "") + '" id="lcQuick">' +
-    '<button type="button" class="lc-fold-head" id="lcQuickHead" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="lcQuickBody" onclick="gmTplQuickToggle()">' +
+    '<button data-help="lead-text-templates#send#3" type="button" class="lc-fold-head" id="lcQuickHead" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="lcQuickBody" onclick="gmTplQuickToggle()">' +
       '<span class="lc-fi">' + gmLcIcon("chat") + '</span>' +
       '<span class="lc-fold-text"><span class="lc-ft">' + gmTplEsc(gmT("Textos rápidos", "Quick texts")) + '</span><span class="lc-fs" id="lcQuickSum">' + gmTplEsc(gmTplQuickSummary(lead)) + '</span></span>' +
       '<span class="lc-chev">' + gmLcIcon("chev") + '</span></button>' +
@@ -318,7 +318,7 @@ function gmTplAllDraw() {
   var st = gmTplStateHtml();
   if (st) { box.innerHTML = s + st; return; }
   var sug = gmTplSuggested(lead);
-  if (sug) { s += '<p class="lc-gtitle">' + gmTplEsc(gmT("Resposta sugerida", "Suggested answer")) + '</p><div class="lc-group">' + gmTplRowHtml(sug, lead, who, true) + '</div>'; }
+  if (sug) { s += '<p data-help="lead-text-templates#send#6" class="lc-gtitle">' + gmTplEsc(gmT("Resposta sugerida", "Suggested answer")) + '</p><div class="lc-group">' + gmTplRowHtml(sug, lead, who, true) + '</div>'; }
   gmTplGroups(gmTplState.list).forEach(function(g) {
     var title = g.objection ? gmT("Respostas a objeções", "Answers to objections") : (g.name || gmT("Sem grupo", "No group"));
     s += '<p class="lc-gtitle">' + gmTplEsc(title) + '</p><div class="lc-group">' + g.items.map(function(t) { return gmTplRowHtml(t, lead, who, true); }).join("") + '</div>';
@@ -334,7 +334,7 @@ function gmTplSettingsInner() {
   var head = '<p class="u-m-0-0-8px muted">' + gmTplEsc(gmT(
     "Textos que você e a sua equipe enviam com um toque. Os favoritos aparecem em Textos rápidos no lead. Use {name}, {seller}, {company}, {service} e {link}.",
     "Texts you and your team send with one tap. Favorites show in Quick texts on a lead. Use {name}, {seller}, {company}, {service} and {link}.")) + '</p>';
-  var add = '<button type="button" class="lc-btn lc-btn-two lc-gap" onclick="gmTplEditOpen(\'\')">' + gmTplEsc(gmT("Adicionar modelo", "Add template")) + '</button>';
+  var add = '<button data-help="lead-text-templates#write#5" type="button" class="lc-btn lc-btn-two lc-gap" onclick="gmTplEditOpen(\'\')">' + gmTplEsc(gmT("Adicionar modelo", "Add template")) + '</button>';
   if (gmTplState.failed || !gmTplState.list) { return head + st; }
   if (!gmTplState.list.length) { return head + '<p class="lc-note">' + gmTplEsc(gmT("Nenhum modelo ainda.", "No templates yet.")) + '</p>' + add; }
   var rows = gmTplSorted(gmTplState.list).map(function(t) {
@@ -348,7 +348,7 @@ function gmTplSettingsInner() {
     meta.push(langs.join(" "));
     return '<div class="lc-qt-row">' + gmTplStarHtml(t) +
       '<div class="lc-qt-t"><b>' + gmTplEsc(t.title) + '</b><span class="lc-qt-one">' + gmTplEsc(meta.join(" · ")) + '</span></div>' +
-      '<button type="button" class="lc-mini" onclick="gmTplEditOpen(\'' + gmLcJs(t.id) + '\')">' + gmTplEsc(gmT("Editar", "Edit")) + '</button></div>';
+      '<button data-help="lead-text-templates#write#14" type="button" class="lc-mini" onclick="gmTplEditOpen(\'' + gmLcJs(t.id) + '\')">' + gmTplEsc(gmT("Editar", "Edit")) + '</button></div>';
   }).join("");
   return head + '<div class="lc-group">' + rows + '</div>' + add;
 }
@@ -397,9 +397,9 @@ function gmTplFormDraw() {
   var s = gmTplFieldHtml("lcTplTitle", gmT("Título", "Title"), '<input type="text" id="lcTplTitle" maxlength="80" value="' + gmTplEsc(d.title) + '" oninput="gmTplDraftSet(\'title\', this.value)" autocomplete="off">', "title") +
     gmTplFieldHtml("lcTplGroup", gmT("Grupo (opcional)", "Group (optional)"), '<input type="text" id="lcTplGroup" maxlength="60" list="lcTplGroups" value="' + gmTplEsc(d.group) + '" oninput="gmTplDraftSet(\'group\', this.value)" autocomplete="off">' +
       '<datalist id="lcTplGroups">' + groups.map(function(g) { return '<option value="' + gmTplEsc(g) + '">'; }).join("") + '</datalist>', "group") +
-    gmTplFieldHtml("lcTplObj", gmT("Resposta a uma objeção (opcional)", "Answer to an objection (optional)"), '<select id="lcTplObj" onchange="gmTplDraftSet(\'objection\', this.value)">' + objOpts + '</select>', "objection") +
+    gmTplFieldHtml("lcTplObj", gmT("Resposta a uma objeção (opcional)", "Answer to an objection (optional)"), '<select data-help="lead-text-templates#write#7" id="lcTplObj" onchange="gmTplDraftSet(\'objection\', this.value)">' + objOpts + '</select>', "objection") +
     '<p class="lc-label">' + gmTplEsc(gmT("Inserir campo", "Insert a field")) + '</p><div class="lc-chips">' +
-    GM_TPL_FIELDS.map(function(f) { return '<button type="button" class="lc-mini" onclick="gmTplInsertField(\'' + f + '\')">{' + f + '}</button>'; }).join("") + '</div>';
+    GM_TPL_FIELDS.map(function(f) { return '<button data-help="lead-text-templates#write#9" type="button" class="lc-mini" onclick="gmTplInsertField(\'' + f + '\')">{' + f + '}</button>'; }).join("") + '</div>';
   langs.forEach(function(l) {
     var id = "lcTplBody-" + l[0];
     s += gmTplFieldHtml(id, gmT("Texto em ", "Text in ") + l[1], '<textarea id="' + id + '" rows="4" maxlength="600" onfocus="gmTplLastField = \'' + l[0] + '\'" oninput="gmTplDraftBody(\'' + l[0] + '\', this.value)">' + gmTplEsc(d.body[l[0]]) + '</textarea>' +
@@ -407,7 +407,7 @@ function gmTplFormDraw() {
       '<div class="lc-preview" id="lcTplPrev-' + l[0] + '" hidden></div>';
   });
   s += '<p class="lc-error" id="lcTplFormErr" role="alert">' + gmTplEsc(d.err.form || "") + '</p>' +
-    '<button type="button" class="lc-btn lc-btn-block" id="lcTplSave" onclick="gmTplSave()"' + (d.busy ? ' disabled aria-busy="true"' : "") + '>' + gmTplEsc(d.busy ? gmT("Salvando…", "Saving…") : gmT("Salvar", "Save")) + '</button>' +
+    '<button data-help="lead-text-templates#write#12" type="button" class="lc-btn lc-btn-block" id="lcTplSave" onclick="gmTplSave()"' + (d.busy ? ' disabled aria-busy="true"' : "") + '>' + gmTplEsc(d.busy ? gmT("Salvando…", "Saving…") : gmT("Salvar", "Save")) + '</button>' +
     (d.id ? '<button type="button" class="lc-btn lc-btn-danger lc-btn-block lc-gap" onclick="gmTplArchiveAsk()"' + (d.busy ? " disabled" : "") + '>' + gmTplEsc(gmT("Arquivar modelo", "Archive template")) + '</button>' : "") +
     '<button type="button" class="lc-btn lc-btn-two lc-btn-block lc-gap" onclick="gmSheetClose()">' + gmTplEsc(gmT("Cancelar", "Cancel")) + '</button>';
   box.innerHTML = s;

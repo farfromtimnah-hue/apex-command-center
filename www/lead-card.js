@@ -1,8 +1,10 @@
 // The lead card, new look (lead card redesign, phase 2). Loaded after gm.js by portal.html and client.html.
 //
 // gmRenderLeadSheet (gm.js) is the old card and is not touched. This file adds gmRenderLeadSheetV2 and one switch:
-//   * GM_LEAD_CARD_V2 below is THE flag. false = nobody sees the new card unless their own browser asked for the
-//     preview (open the app with ?leadcard=2; it is remembered in localStorage until ?leadcard=0).
+//   * GM_LEAD_CARD_V2 below is THE flag. true = everybody sees the new card, false = nobody does, unless their own
+//     browser asked: open the app with ?leadcard=2 (new card) or ?leadcard=0 (old card). The choice is remembered in
+//     localStorage on that browser, and ?leadcard=default forgets it. A browser that chose 0 keeps the old card even
+//     while the flag is true.
 //   * The new card only ever shows inside the portal look (html.bs-ui or html.portal-ui). Pages on plain gm.css
 //     keep the old card.
 //   * Rolling back is the one line below.
@@ -15,16 +17,18 @@
 // Everything a person reads goes through gmT(pt, en). Nothing here sends anything by itself: Call, Text and WhatsApp
 // open the person's own phone apps, exactly as the old card does.
 
-var GM_LEAD_CARD_V2 = false;
+var GM_LEAD_CARD_V2 = true;
 var GM_LC_PREVIEW_KEY = "apex_leadcard_preview";
 var gmLcPreviewOn = false;
+var gmLcPreviewOff = false;
 
 // ═══ The switch ═════════════════════════════════════════════════════════════
 function gmLcPreviewResolve(search, stored) {
   var m = /[?&]leadcard=([^&#]*)/.exec(String(search || ""));
-  if (m && m[1] === "2") { return { on: true, write: "2" }; }
-  if (m && m[1] === "0") { return { on: false, write: "0" }; }
-  return { on: stored === "2", write: null };
+  if (m && m[1] === "2") { return { on: true, off: false, write: "2" }; }
+  if (m && m[1] === "0") { return { on: false, off: true, write: "0" }; }
+  if (m && m[1] === "default") { return { on: false, off: false, write: "default" }; }
+  return { on: stored === "2", off: stored === "0", write: null };
 }
 
 function gmLcPreviewInit() {
@@ -32,10 +36,11 @@ function gmLcPreviewInit() {
   try { stored = window.localStorage.getItem(GM_LC_PREVIEW_KEY); } catch (e) { stored = null; }   // storage blocked: this visit only
   var r = gmLcPreviewResolve(window.location ? window.location.search : "", stored);
   try {
-    if (r.write === "2") { window.localStorage.setItem(GM_LC_PREVIEW_KEY, "2"); }
-    if (r.write === "0") { window.localStorage.removeItem(GM_LC_PREVIEW_KEY); }
+    if (r.write === "2" || r.write === "0") { window.localStorage.setItem(GM_LC_PREVIEW_KEY, r.write); }
+    if (r.write === "default") { window.localStorage.removeItem(GM_LC_PREVIEW_KEY); }
   } catch (e2) { r.write = null; }                                                                 // storage blocked: this visit only
   gmLcPreviewOn = r.on;
+  gmLcPreviewOff = r.off;
 }
 
 function gmLcPortalLook() {
@@ -45,7 +50,7 @@ function gmLcPortalLook() {
   } catch (e) { return false; }
 }
 
-function gmLeadCardV2On() { return gmLcPortalLook() && (GM_LEAD_CARD_V2 === true || gmLcPreviewOn === true); }
+function gmLeadCardV2On() { return gmLcPortalLook() && gmLcPreviewOff !== true && (GM_LEAD_CARD_V2 === true || gmLcPreviewOn === true); }
 
 // ═══ Small pure helpers (no page needed, so tests can run them) ═════════════
 var gmLcSel = "";          // who the buttons go to this time: "" (the default person), "primary" or "spouse"

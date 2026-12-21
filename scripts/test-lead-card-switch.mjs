@@ -41,6 +41,8 @@ function load(o) {
   vm.runInContext("function gmT(pt, en) { return isEn() ? en : pt; }", ctx);
   vm.runInContext("function gmRenderLeadSheet() { __log.push('old'); }\nfunction gmOpenLead(idx) { __log.push('open' + idx); gmDetailLead = gmLeadsData.leads[idx]; gmRenderLeadSheet(); }", ctx);
   vm.runInContext(src, ctx);
+  // The tests below that say "flag off" set it off here; the ones that say "flag on" pass flag: true (the shipped value is checked once, below).
+  vm.runInContext("GM_LEAD_CARD_V2 = " + (o.flag === true ? "true" : "false") + ";", ctx);
   // The real new card needs the whole page; here it only records that it was chosen (or throws, to prove the fallback).
   vm.runInContext(o.v2throws ? "gmRenderLeadSheetV2 = function() { throw new Error('boom'); };" : "gmRenderLeadSheetV2 = function() { __log.push('new'); };", ctx);
   ctx.__store = store;
@@ -48,7 +50,7 @@ function load(o) {
 }
 const run = (ctx) => { ctx.__log.length = 0; vm.runInContext("gmRenderLeadSheet()", ctx); return ctx.__log.slice(); };
 
-t("the flag exists and is OFF in this phase", /\nvar GM_LEAD_CARD_V2 = false;/.test("\n" + src), true);
+t("the flag exists and is ON (phase 8: the new card is the default in the portal look)", /\nvar GM_LEAD_CARD_V2 = true;/.test("\n" + src), true);
 t("gm.js still has gmRenderLeadSheet, untouched by the switch", /\nfunction gmRenderLeadSheet\(\) \{\n  var lead = gmDetailLead;/.test("\n" + gm), true);
 t("gm.js does not mention the new card's render function inside gmRenderLeadSheet", !/function gmRenderLeadSheet\(\)[\s\S]{0,400}V2/.test(gm), true);
 
@@ -56,7 +58,9 @@ t("gm.js does not mention the new card's render function inside gmRenderLeadShee
 {
   const c = load({ classes: ["portal-ui"] });
   t("?leadcard=2 turns the preview on and stores it", [c.gmLcPreviewResolve("?leadcard=2", null).on, c.gmLcPreviewResolve("?leadcard=2", null).write], [true, "2"]);
-  t("?leadcard=0 turns it off and clears the stored choice", [c.gmLcPreviewResolve("?leadcard=0", "2").on, c.gmLcPreviewResolve("?leadcard=0", "2").write], [false, "0"]);
+  t("?leadcard=0 turns it off and remembers that choice on this browser", [c.gmLcPreviewResolve("?leadcard=0", "2").on, c.gmLcPreviewResolve("?leadcard=0", "2").off, c.gmLcPreviewResolve("?leadcard=0", "2").write], [false, true, "0"]);
+  t("?leadcard=default forgets the choice", [c.gmLcPreviewResolve("?leadcard=default", "0").on, c.gmLcPreviewResolve("?leadcard=default", "0").off, c.gmLcPreviewResolve("?leadcard=default", "0").write], [false, false, "default"]);
+  t("a stored 0 stays off on the next visit", [c.gmLcPreviewResolve("", "0").on, c.gmLcPreviewResolve("", "0").off, c.gmLcPreviewResolve("", "0").write], [false, true, null]);
   t("no parameter keeps what was stored (on)", [c.gmLcPreviewResolve("", "2").on, c.gmLcPreviewResolve("", "2").write], [true, null]);
   t("no parameter and nothing stored is off", c.gmLcPreviewResolve("", null).on, false);
   t("other values do nothing", c.gmLcPreviewResolve("?leadcard=7", null).on, false);
@@ -70,7 +74,17 @@ t("preview on, staff look (bs-ui): the new card", run(load({ classes: ["bs-ui"],
 t("if the new card ever throws, the old card shows instead", (() => { const c = load({ classes: ["portal-ui"], search: "?leadcard=2", v2throws: true }); c.console = { error() {} }; return run(c); })(), ["old"]);
 t("preview on but a page with plain gm.css: the old card", run(load({ classes: [], search: "?leadcard=2" })), ["old"]);
 t("a stored preview survives a reload", run(load({ classes: ["portal-ui"], store: { apex_leadcard_preview: "2" } })), ["new"]);
-t("?leadcard=0 wipes the stored preview and the old card shows", (() => { const c = load({ classes: ["portal-ui"], search: "?leadcard=0", store: { apex_leadcard_preview: "2" } }); return [run(c), "apex_leadcard_preview" in c.__store]; })(), [["old"], false]);
+t("?leadcard=0 stores 0 in place of the preview and the old card shows", (() => { const c = load({ classes: ["portal-ui"], search: "?leadcard=0", store: { apex_leadcard_preview: "2" } }); return [run(c), c.__store.apex_leadcard_preview]; })(), [["old"], "0"]);
+t("?leadcard=default removes the stored choice", (() => { const c = load({ classes: ["portal-ui"], search: "?leadcard=default", store: { apex_leadcard_preview: "0" } }); return "apex_leadcard_preview" in c.__store; })(), false);
+// the flag is ON: everyone in the portal look gets the new card, except a browser that chose the old one
+t("flag on, nothing stored: the new card", run(load({ classes: ["portal-ui"], flag: true })), ["new"]);
+t("flag on, staff look (bs-ui): the new card", run(load({ classes: ["bs-ui"], flag: true })), ["new"]);
+t("flag on, plain gm.css page: the old card", run(load({ classes: [], flag: true })), ["old"]);
+t("flag on, this browser chose ?leadcard=0: the old card", run(load({ classes: ["portal-ui"], flag: true, search: "?leadcard=0" })), ["old"]);
+t("flag on, a stored 0 from an earlier visit: the old card", run(load({ classes: ["portal-ui"], flag: true, store: { apex_leadcard_preview: "0" } })), ["old"]);
+t("flag on, ?leadcard=default after a 0: the new card again", run(load({ classes: ["portal-ui"], flag: true, search: "?leadcard=default", store: { apex_leadcard_preview: "0" } })), ["new"]);
+t("flag on, new card throws: the old card shows instead", (() => { const c = load({ classes: ["portal-ui"], flag: true, v2throws: true }); c.console = { error() {} }; return run(c); })(), ["old"]);
+t("flag on, blocked storage: the new card", run(load({ classes: ["portal-ui"], flag: true, storageBroken: true })), ["new"]);
 t("?leadcard=2 writes the preview to localStorage", load({ classes: ["portal-ui"], search: "?leadcard=2" }).__store.apex_leadcard_preview, "2");
 t("blocked storage never breaks the card: the old card still shows", run(load({ classes: ["portal-ui"], storageBroken: true })), ["old"]);
 t("blocked storage with ?leadcard=2 still shows the new card for this visit", run(load({ classes: ["portal-ui"], storageBroken: true, search: "?leadcard=2" })), ["new"]);

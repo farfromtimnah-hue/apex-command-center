@@ -2663,7 +2663,7 @@ function gmLeadSellerFilterHtml() {
   leads.forEach(function(l) { if (gmLeadIsUnassigned(l)) { unassigned++; } });
 
   return '<div class="gm-month-filter">' +
-    '<select id="gmLeadSeller" aria-label="' +
+    '<select data-help="lead-salesperson-and-filter#seller#18" id="gmLeadSeller" aria-label="' +
       escHtml(gmT("Filtrar por vendedor", "Filter by salesperson")) + '" ' +
       'onchange="gmLeadSellerChange(this.value)">' +
       '<option value="">' +

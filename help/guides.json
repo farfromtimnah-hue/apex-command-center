@@ -13003,8 +13003,8 @@
             {
               "n": 18,
               "text": {
-                "pt": "Toque em Salvar (1). Para colocar a foto, abra Cartão de novo e toque em Enviar foto.",
-                "en": "Tap Save (1). To add the photo, open Card again and tap Upload photo."
+                "pt": "Toque em Salvar (1). Para colocar ou trocar a foto, abra Cartão de novo e toque em Enviar foto ou Trocar foto.",
+                "en": "Tap Save (1). To add or replace the photo, open Card again and then tap Upload photo or Change photo."
               },
               "image": {
                 "pt": "help/img/guides/contact-card/card-18r5.pt.jpg",

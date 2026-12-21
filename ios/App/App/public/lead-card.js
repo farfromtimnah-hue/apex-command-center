@@ -587,7 +587,7 @@ function gmLcContactActionsHtml(lead) {
   var sig = gmLcSignalsFor(lead.id);
   var sent = sig.loaded.events && (sig.events || []).some(function(e) { return e.action === "contact_card_sent"; });
   return '<div class="lc-duo">' +
-    '<button type="button" class="lc-btn lc-btn-two" onclick="gmCardSendOpen(\'' + gmLcJs(lead.id) + '\')">' + escHtml(sent ? gmT("Cartão de contato enviado", "Contact card sent") : gmT("Enviar cartão de contato", "Send contact card")) + '</button>' +
+    '<button data-help="contact-card#card#8" type="button" class="lc-btn lc-btn-two" onclick="gmCardSendOpen(\'' + gmLcJs(lead.id) + '\')">' + escHtml(sent ? gmT("Cartão de contato enviado", "Contact card sent") : gmT("Enviar cartão de contato", "Send contact card")) + '</button>' +
     '<button type="button" class="lc-btn lc-btn-two" onclick="gmLcTemplatesOpen()">' + escHtml(gmT("Todos os modelos", "All templates")) + '</button></div>';
 }
 

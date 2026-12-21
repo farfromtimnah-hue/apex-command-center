@@ -296,7 +296,7 @@ var GM_SHEET_HELP = [
   ["Assinatura da empresa", "Company signature", "contract#send-contract#11"],
   ["Reunião com a Apex", "Meeting with Apex", "calendar#more#2"],
   ["Orçamento aceito", "Estimate accepted", "estimate#mark-accepted#3"],
-  ["Enviar cartão de contato", "Send contact card", "contact-card#card#5"],
+  ["Enviar cartão de contato", "Send contact card", "contact-card#card#9"],
   ["Novo aditivo", "New change order", "change-order#send-change-order#2"],
   ["Enviar cópia assinada", "Send signed copy", "contract#more#1"],
   ["Cartão do vendedor", "Salesperson card", "salespeople-and-lists#lists"],
@@ -982,9 +982,9 @@ function gmCardSendRender() {
   var extra = document.createElement("div");
   extra.className = "gm-sheet-section";
   extra.innerHTML = '<p class="u-fs-13px muted">' + gmT("O cartão salva o seu contato no telefone do cliente, com o link de indicação dele.", "The card saves your contact on the customer's phone, with their own referral link.") + '</p>' +
-    '<a data-help="contact-card#card#8" class="gm-btn-secondary" href="' + escHtml(s.d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a>' +
+    '<a data-help="contact-card#card#12" class="gm-btn-secondary" href="' + escHtml(s.d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a>' +
     (gmIsSeller() ? '<input type="file" id="gmMyPhotoInput" accept="image/png,image/jpeg,image/webp" hidden onchange="gmSellerPhotoUpload(this, gmSellerDisplayName(), function() { gmCardSendRender(); })">' +
-      '<button data-help="contact-card#card#9" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmMyPhotoInput\').click()">' + gmT("Trocar minha foto", "Change my photo") + '</button>' : "");
+      '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmMyPhotoInput\').click()">' + gmT("Trocar minha foto", "Change my photo") + '</button>' : "");
   body.appendChild(extra);
 }
 
@@ -3623,7 +3623,7 @@ function gmRenderLeadSheet() {
   body += gmContactMoreHtml(lead.telefone, lead.email);
   // Part I4: the salesperson's contact card (with this customer's own
   // referral link), sent the same way the estimate is.
-  body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(lead.id) + '\')">' +
+  body += '<button data-help="contact-card#card#8" type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(lead.id) + '\')">' +
     gmT("Enviar cartão de contato", "Send contact card") + '</button>';
   // Online booking: the send button and the Booking block (own block at the end of this file).
   body += gmBkLeadHtml(lead);
@@ -13698,7 +13698,7 @@ function gmJobSheetBody(row, spec) {
   // project too (both live on the project's lead).
   if (row && row.lead_id) {
     var pl = gmLeadById(row.lead_id);
-    body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(row.lead_id) + '\')">' + gmT("Enviar cartão de contato", "Send contact card") + '</button>';
+    body += '<button data-help="contact-card#card#4" type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(row.lead_id) + '\')">' + gmT("Enviar cartão de contato", "Send contact card") + '</button>';
     if (pl) { body += gmLeadReferralHtml(pl); }
   }
   // Job 37: ask the customer for a Google review. On every saved project;

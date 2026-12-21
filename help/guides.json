@@ -12651,23 +12651,23 @@
             {
               "n": 7,
               "text": {
-                "pt": "Toque no lead (1).",
-                "en": "Tap the lead (1)."
+                "en": "Tap the lead (1).",
+                "pt": "Toque no lead (1)."
               },
               "image": {
-                "pt": "help/img/guides/contact-card/card-s03c.pt.jpg",
-                "en": "help/img/guides/contact-card/card-s03c.en.jpg"
+                "pt": "help/img/guides/contact-card/card-07.pt.jpg",
+                "en": "help/img/guides/contact-card/card-07.en.jpg"
               }
             },
             {
               "n": 8,
               "text": {
-                "pt": "Em um lead, Enviar cartão de contato (1) fica perto do topo da ficha, embaixo de Ligar e SMS.",
-                "en": "On a lead, Send contact card (1) is near the top of the sheet, under Call and Text."
+                "en": "On a lead, Send contact card (1) is under the Call, Text and WhatsApp buttons, next to All templates. You can send it at any stage. It works best on a New Lead, before your first call.",
+                "pt": "Em um lead, Enviar cartão de contato (1) fica embaixo dos botões Ligar, SMS e WhatsApp, ao lado de Todos os modelos. Você pode enviar em qualquer estágio. O melhor é com o lead em Novo Lead, antes da primeira ligação."
               },
               "image": {
-                "pt": "help/img/guides/contact-card/card-s04.pt.jpg",
-                "en": "help/img/guides/contact-card/card-s04.en.jpg"
+                "pt": "help/img/guides/contact-card/card-08.pt.jpg",
+                "en": "help/img/guides/contact-card/card-08.en.jpg"
               }
             },
             {
@@ -12794,7 +12794,7 @@
             ]
           },
           "section": "card",
-          "step": 2
+          "step": 8
         },
         {
           "labels": {
@@ -12806,7 +12806,7 @@
             ]
           },
           "section": "card",
-          "step": 8
+          "step": 12
         }
       ]
     },

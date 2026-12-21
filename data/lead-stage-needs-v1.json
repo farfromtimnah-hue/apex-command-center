@@ -106,12 +106,12 @@
     "fechado": {
       "hero": {
         "title": { "en": "Won. Contract signed {signedDate}", "pt": "Ganhou. Contrato assinado em {signedDate}" },
-        "sentence": { "en": "Deposit not recorded yet.", "pt": "Depósito ainda não registrado." },
+        "sentence": { "en": "Ask for a review while they are happy.", "pt": "Peça uma avaliação enquanto o cliente está satisfeito." },
         "variants": [
           { "when": "deposit_received", "sentence": { "en": "Deposit received.", "pt": "Depósito recebido." } }
         ],
-        "button": { "en": "Ask for a Google review", "pt": "Pedir uma avaliação no Google" },
-        "thumbtack_button": { "en": "Ask for a Thumbtack review", "pt": "Pedir uma avaliação no Thumbtack" },
+        "button": { "en": "Ask for a Google review", "pt": "Pedir avaliação no Google" },
+        "thumbtack_button": { "en": "Ask for a Thumbtack review", "pt": "Pedir avaliação no Thumbtack" },
         "action": "review"
       },
       "items": [

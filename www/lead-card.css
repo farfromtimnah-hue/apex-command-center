@@ -48,6 +48,11 @@ html:is(.bs-ui, .portal-ui) .lc-tag { display: inline-block; font-size: 11px; fo
 html:is(.bs-ui, .portal-ui) .lc-person.lc-on .lc-tag { background: rgba(255,255,255,.22); }
 html:is(.bs-ui, .portal-ui) .lc-hint { font-size: 13px; color: var(--label2); margin: 6px 2px 12px; }
 html:is(.bs-ui, .portal-ui) .lc-hint-tight { margin-top: 0; }
+html:is(.bs-ui, .portal-ui) .lc-hint:empty { display: none; }
+/* Notes, Files and History fold titles already name the fold: hide the second, inner title of the same name. */
+html:is(.bs-ui, .portal-ui) .lc-fold-body #gmNotesSection > .gm-sheet-section > .gm-sheet-section-title,
+html:is(.bs-ui, .portal-ui) .lc-fold-body #gmLeadFilesSection > .gm-sheet-section > .gm-sheet-section-title,
+html:is(.bs-ui, .portal-ui) .lc-fold-body #gmLeadHistorySection > .gm-sheet-section > .gm-sheet-section-title { display: none; }
 html:is(.bs-ui, .portal-ui) .lc-note { font-size: 13px; color: var(--label2); margin: 0; padding: 12px 16px; }
 
 /* Call, Text, WhatsApp */

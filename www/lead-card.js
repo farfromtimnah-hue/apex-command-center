@@ -414,7 +414,7 @@ var GM_LC_FOLDS = [
   { id: "st",     cls: "status", icon: "cal",    pt: "Situação e pausa", en: "Status and pause" },
   { id: "bk",     cls: "book",   icon: "cal",    pt: "Agendamento", en: "Booking" },
   { id: "notes",  cls: "note",   icon: "note",   pt: "Notas", en: "Notes" },
-  { id: "files",  cls: "file",   icon: "folder", pt: "Arquivos e arquivos do cliente", en: "Files and customer files" },
+  { id: "files",  cls: "file",   icon: "folder", pt: "Arquivos", en: "Files and customer files" },
   { id: "hist",   cls: "hist2",  icon: "clock",  pt: "Histórico", en: "History" }
 ];
 
@@ -524,7 +524,7 @@ function gmLcTilesHtml(lead, who) {
     var pl = { call: gmT("ligar", "call"), text: gmT("mensagem", "text"), whatsapp: "WhatsApp" }[p.pref] || p.pref;
     s += escHtml(gmT(p.first + " prefere " + pl + ". ", p.first + " likes " + pl + " best. ")) + '<button type="button" class="lc-link" onclick="gmLcPeopleOpen()">' + escHtml(gmT("Mudar", "Change")) + '</button>';
   }
-  if (gmLcHas(lead.email) || gmLcHas(p.phone)) { s += "</p><p class=\"lc-hint lc-hint-tight\">"; }
+  s += "</p><p class=\"lc-hint lc-hint-tight\">";
   if (gmLcHas(lead.email)) {
     s += '<a class="lc-link" href="mailto:' + escHtml(lead.email) + '" onclick="gmLogOutreach(\'Email\', \'' + gmLcJs(to) + '\')">' + escHtml(gmT("Enviar email para ", "Email ") + (gmLcIsCouple(lead) ? p.first : "")).trim() + '</a>';
   } else {
@@ -884,7 +884,7 @@ function gmLcMarginHtml(lead) {
 function gmLcMoneyHtml(lead) {
   var noCosts = gmCostsHidden();
   var s = gmThreePricesHtml(lead);
-  s += gmSheetSection(noCosts ? gmT("Comissão", "Commission") : gmT("Valores", "Costs"),
+  s += gmSheetSection(noCosts ? gmT("Comissão", "Commission") : gmT("Custos", "Costs"),
     (noCosts ? "" : gmLcFieldRow(lead, "material", "tag") + gmLcFieldRow(lead, "mao_de_obra", "users") + gmLcFieldRow(lead, "outros", "tag") + gmLcFieldRow(lead, "custo_administrativo", "tag")) +
     gmLcFieldRow(lead, "comissao", "users") +
     (lead.comissao_dividida && lead.comissao_vendedor !== null && lead.comissao_vendedor !== undefined
@@ -896,7 +896,7 @@ function gmLcMoneyHtml(lead) {
     (noCosts ? "" : gmSheetRowHtml("dollar", gmT("Custo total", "Total cost"), escHtml(fmtNum(lead.custo_total, "currency")))) +
     gmSheetRowHtml("users", gmT("Comissão (%)", "Commission (%)"), lead.comissao_pct === null || lead.comissao_pct === undefined ? "" : escHtml(fmtNum(lead.comissao_pct, "percent")),
       editable ? "gmEditLeadComissaoPct()" : null, null,
-      editable ? gmT("de " + fmtNum(lead.valor, "currency") + " (valor bruto). Toque para mudar.", "of " + fmtNum(lead.valor, "currency") + " (gross sale). Tap to change.") : gmT("defina o Valor do orçamento ($) primeiro", "set the Estimate value ($) first")) +
+      editable ? gmT("de " + fmtNum(lead.valor, "currency") + " (valor bruto). Toque para mudar.", "of " + fmtNum(lead.valor, "currency") + " (gross sale). Tap to change.") : gmT("toque em Valor não definido, no alto do card, para definir o valor primeiro", "tap Value not set at the top of the card to set the value first")) +
     (noCosts ? "" : gmSheetRowHtml("dollar", gmT("Lucro", "Profit"), lead.lucro === null || lead.lucro === undefined ? "" : escHtml(fmtNum(lead.lucro, "currency"))) +
       gmSheetRowHtml("compass", gmT("Margem", "Margin"), mg.html, null, null, mg.sub)),
     gmT("calculado automaticamente", "calculated automatically"));
@@ -904,7 +904,7 @@ function gmLcMoneyHtml(lead) {
   var finSub = lead.finance_status === "not_approved" && lead.estagio !== "perdido"
     ? gmT("Se você perder este lead, o motivo provavelmente é: ", "If you lose this lead, the reason is probably: ") + gmLostReasonLabel("cant_afford") + "." : "";
   s += gmSheetSection(gmT("Financiamento", "Finance"),
-    gmSheetRowHtml("dollar", gmT("Status do financiamento", "Finance status"), fin ? escHtml(fin) : "", "gmLeadOpenFinance()", null, finSub ? escHtml(finSub) : "") +
+    gmSheetRowHtml("dollar", gmT("Situação do financiamento", "Finance status"), fin ? escHtml(fin) : "", "gmLeadOpenFinance()", null, finSub ? escHtml(finSub) : "") +
     gmLcFieldRow(lead, "status_financiamento", "tag"));
   return s;
 }

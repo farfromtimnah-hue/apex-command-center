@@ -66,7 +66,7 @@ function gmLvHint() {
   if (!gmLvActive()) { return ""; }
   return gmLv.choice === "today"
     ? gmT("O que fazer agora", "What to do next")
-    : gmT("Arraste um card ou toque em Mover para", "Drag a card or tap Move to");
+    : gmT("Arraste um card ou toque em Mover para trocar o estágio", "Drag a card or tap Move to change its stage");
 }
 
 function gmLvButtonsHtml() {

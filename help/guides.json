@@ -992,23 +992,23 @@
             {
               "n": 4,
               "text": {
-                "pt": "A ficha do lead abre. Role a tela para baixo até a seção Orçamentos.",
-                "en": "The lead sheet opens. Scroll down to the Estimates section."
+                "pt": "A ficha do lead abre. Toque em Orçamentos e contrato (1).",
+                "en": "The lead sheet opens. Tap Estimates and contract (1)."
               },
               "image": {
-                "pt": "help/img/guides/estimate/create-send-03.pt.jpg",
-                "en": "help/img/guides/estimate/create-send-03.en.jpg"
+                "pt": "help/img/guides/estimate/create-send-04.pt.jpg",
+                "en": "help/img/guides/estimate/create-send-04.en.jpg"
               }
             },
             {
               "n": 5,
               "text": {
-                "pt": "Toque em + Criar orçamento. O botão fica logo abaixo da lista de orçamentos do lead.",
-                "en": "Tap + Create estimate. The button sits right below the lead's list of estimates."
+                "pt": "Toque em + Criar orçamento (1). O botão fica logo abaixo da lista de orçamentos do lead.",
+                "en": "Tap + Create estimate (1). The button sits right below the lead's list of estimates."
               },
               "image": {
-                "pt": "help/img/guides/estimate/create-send-04.pt.jpg",
-                "en": "help/img/guides/estimate/create-send-04.en.jpg"
+                "pt": "help/img/guides/estimate/create-send-05.pt.jpg",
+                "en": "help/img/guides/estimate/create-send-05.en.jpg"
               }
             },
             {
@@ -1604,12 +1604,23 @@
             {
               "n": 4,
               "text": {
-                "pt": "Abra de novo o lead do cliente. O orçamento aparece como Aceito. Agora você pode criar o contrato, igual ao caminho A. O cliente não precisou assinar o orçamento.",
-                "en": "Open the customer's lead again. The estimate shows as Accepted. Now you can create the contract, same as path A. The customer did not have to sign the estimate."
+                "en": "Open the customer's lead again and look under Estimates and contract. The estimate shows as Accepted (1), with the line Signed document below it.",
+                "pt": "Abra de novo o lead do cliente e olhe em Orçamentos e contrato. O orçamento aparece como Aceito (1), com a linha Documento assinado embaixo."
               },
               "image": {
                 "pt": "help/img/guides/estimate/mark-accepted-04.pt.jpg",
                 "en": "help/img/guides/estimate/mark-accepted-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Now you can create the contract, same as path A. The customer did not have to sign the estimate.",
+                "pt": "Agora você pode criar o contrato, igual ao caminho A. O cliente não precisou assinar o orçamento."
+              },
+              "image": {
+                "pt": "help/img/guides/estimate/mark-accepted-05.pt.jpg",
+                "en": "help/img/guides/estimate/mark-accepted-05.en.jpg"
               }
             }
           ]
@@ -1626,6 +1637,18 @@
             ]
           },
           "section": "create-send",
+          "step": 5
+        },
+        {
+          "labels": {
+            "pt": [
+              "Orçamentos e contrato"
+            ],
+            "en": [
+              "Estimates and contract"
+            ]
+          },
+          "section": "create-send",
           "step": 4
         },
         {
@@ -1638,7 +1661,7 @@
             ]
           },
           "section": "create-send",
-          "step": 13
+          "step": 22
         },
         {
           "labels": {
@@ -1662,7 +1685,7 @@
             ]
           },
           "section": "create-send",
-          "step": 6
+          "step": 8
         },
         {
           "labels": {
@@ -1674,7 +1697,7 @@
             ]
           },
           "section": "create-send",
-          "step": 6
+          "step": 8
         },
         {
           "labels": {
@@ -1686,7 +1709,7 @@
             ]
           },
           "section": "create-send",
-          "step": 9
+          "step": 13
         },
         {
           "labels": {
@@ -1698,7 +1721,7 @@
             ]
           },
           "section": "create-send",
-          "step": 13
+          "step": 22
         },
         {
           "labels": {
@@ -1734,7 +1757,7 @@
             ]
           },
           "section": "create-send",
-          "step": 23
+          "step": 32
         },
         {
           "labels": {
@@ -1746,7 +1769,7 @@
             ]
           },
           "section": "create-send",
-          "step": 24
+          "step": 33
         },
         {
           "labels": {
@@ -1758,7 +1781,7 @@
             ]
           },
           "section": "create-send",
-          "step": 19
+          "step": 28
         }
       ]
     },

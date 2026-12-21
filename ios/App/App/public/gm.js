@@ -3898,7 +3898,7 @@ function gmLeadEstimatesSectionHtml(lead) {
       (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#45" type="button" class="u-minh-36px u-p-4px-10px btn-outline" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
   }
   h += '<div class="gm-sheet-group" id="gmLeadEstimatesList"><p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p></div>' +
-    '<button type="button" class="btn-gold gm-add-btn" onclick="gmEstWizardOpenForLead(gmDetailLead)">' + gmT("+ Criar orçamento", "+ Create estimate") + '</button>' +
+    '<button data-help="estimate#create-send#5" type="button" class="btn-gold gm-add-btn" onclick="gmEstWizardOpenForLead(gmDetailLead)">' + gmT("+ Criar orçamento", "+ Create estimate") + '</button>' +
     '</div>';
   return h;
 }
@@ -11755,7 +11755,7 @@ function gmSignReqOpen(ix) {
     '<label class="gm-field-label" for="gmSrName">' + gmT("Seu nome completo", "Your full name") + '</label><input type="text" class="gm-input" id="gmSrName" autocomplete="name" value="' + escHtml(name) + '">' +
     '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmSrConsent" class="u-w-22px u-height-22px"> <span>' + gmEstFlowConsentText() + '</span></label>' +
     '<p class="gm-warn" id="gmSrMsg" hidden></p>' +
-    '<button data-help="estimate#create-send#26" type="button" class="u-w-100 u-mb-8px gm-btn-primary" onclick="gmSignReqDo(' + ix + ', false)">' + gmT("Assinar", "Sign") + '</button>' +
+    '<button data-help="estimate#create-send#35" type="button" class="u-w-100 u-mb-8px gm-btn-primary" onclick="gmSignReqDo(' + ix + ', false)">' + gmT("Assinar", "Sign") + '</button>' +
     (r.can_grant && r.seller ? '<button type="button" class="u-w-100 gm-btn-secondary" onclick="gmSignReqDo(' + ix + ', true)">' + gmT("Assinar e permitir que " + escHtml(r.seller) + " assine por conta própria daqui para frente", "Sign and let " + escHtml(r.seller) + " sign on their own from now on") + '</button>' : "") + '</div>';
   gmSheetOpen(gmT("Contrato aguardando a sua assinatura", "Contract waiting for your signature"), body);
 }
@@ -16021,7 +16021,7 @@ function gmDocTermsSectionHtml(d) {
         "These start every new estimate. You can change them on any single estimate. Estimates you already made keep their own text.") + '</p>';
   GM_DOC_TERMS_FIELDS.forEach(function(t) {
     html += gmDocField(t.id, t.pt, t.en,
-      '<textarea id="' + t.id + '" class="gm-input" rows="6" maxlength="' + t.max + '" data-help="estimate#create-send#1" oninput="gmDocDraftSet(\'' + t.key + '\', this.value)" onblur="gmDocFieldBlur(\'' + t.key + '\')">' + escHtml(d[t.key] || "") + '</textarea>', t.key);
+      '<textarea id="' + t.id + '" class="gm-input" rows="6" maxlength="' + t.max + '" oninput="gmDocDraftSet(\'' + t.key + '\', this.value)" onblur="gmDocFieldBlur(\'' + t.key + '\')">' + escHtml(d[t.key] || "") + '</textarea>', t.key);
   });
   return html + '</div>';
 }
@@ -17634,7 +17634,7 @@ function gmRenderEstimateSheet() {
   if (est.stored_status !== "draft" && est.stored_status !== "void") { body += gmLinkControlBtn("estimate", est.id, !!est.link_disabled_at || !!est.link_expired); }
   if (gmEstCanEdit(est)) {
     body += '<button data-help="revise-or-void-estimate#manage#3" type="button" class="gm-btn-secondary" onclick="gmEstEditOpen()">' + (est.stored_status === "draft" ? gmT("Editar", "Edit") : gmT("Criar revisão", "Create revision")) + '</button>';
-    body += '<button type="button" class="gm-btn-secondary" onclick="gmEstMarkAcceptedOpen()">' + gmT("Marcar como aceito", "Mark accepted") + '</button>';
+    body += '<button data-help="estimate#mark-accepted#1" type="button" class="gm-btn-secondary" onclick="gmEstMarkAcceptedOpen()">' + gmT("Marcar como aceito", "Mark accepted") + '</button>';
   } else if (["accepted", "declined", "expired"].indexOf(est.stored_status) !== -1 || est.status === "expired") {
     body += '<button data-help="revise-or-void-estimate#manage#3" type="button" class="gm-btn-secondary" onclick="gmEstRevise()">' + gmT("Criar revisão", "Create revision") + '</button>';
   }
@@ -18004,7 +18004,7 @@ function gmEstFlowFormHtml() {
       else { h += '<input type="text"' + (t === "number" ? ' inputmode="numeric"' : "") + ' id="gmEstFlowIn_' + k + '" class="gm-input" value="' + escHtml(val) + '" oninput="gmEstFlowType(\'' + k + '\', this.value)">'; }
       h += gmEstFlowErr(k);
       if (q.remember && t !== "date") {
-        h += '<label style="display:flex;gap:10px;align-items:center;min-height:36px;font-size:14px;"><input type="checkbox" class="u-w-20px u-height-20px"' + (f.remember[k] ? " checked" : "") + ' onchange="gmEstFlowRemember(\'' + k + '\', this.checked)"> ' + gmT("Lembrar para a próxima vez", "Remember for next time") + '</label>';
+        h += '<label data-help="estimate#create-send#28" style="display:flex;gap:10px;align-items:center;min-height:36px;font-size:14px;"><input type="checkbox" class="u-w-20px u-height-20px"' + (f.remember[k] ? " checked" : "") + ' onchange="gmEstFlowRemember(\'' + k + '\', this.checked)"> ' + gmT("Lembrar para a próxima vez", "Remember for next time") + '</label>';
       }
     });
     if (p.need_oral_notice) {
@@ -18100,12 +18100,12 @@ function gmEstFlowBarRender() {
   // The fallback: send the estimate alone now; the contract is made and signed later from the project.
   if (f.estimateOnly) { el.innerHTML = gmEstSendChannelsHtml(est); return; }
   var r = gmEstFlowCheckLocal();
-  if (f.plan && f.plan.signature === "pending") { el.innerHTML = '<button type="button" class="u-w-100 gm-btn-secondary" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>'; return; }
+  if (f.plan && f.plan.signature === "pending") { el.innerHTML = '<button data-help="estimate#create-send#33" type="button" class="u-w-100 gm-btn-secondary" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>'; return; }
   if (!r.ok || (f.mode === "ask" && !(f.plan && f.plan.signature === "approved"))) {
     var ask = f.mode === "ask";
     var label = ask ? gmT("Pedir assinatura", "Ask to sign") : gmT("Enviar", "Send");
-    el.innerHTML = '<button type="button" class="u-w-100 gm-btn-primary"' + (f.busy ? " disabled" : "") + ' onclick="' + (ask ? "gmEstFlowAskTap()" : "gmEstFlowSendTap()") + '">' + label + '</button>' +
-      (ask ? '<button type="button" class="u-w-100 u-mt-8px gm-btn-secondary" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>' : "");
+    el.innerHTML = '<button' + (ask ? ' data-help="estimate#create-send#32"' : "") + ' type="button" class="u-w-100 gm-btn-primary"' + (f.busy ? " disabled" : "") + ' onclick="' + (ask ? "gmEstFlowAskTap()" : "gmEstFlowSendTap()") + '">' + label + '</button>' +
+      (ask ? '<button data-help="estimate#create-send#33" type="button" class="u-w-100 u-mt-8px gm-btn-secondary" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>' : "");
     return;
   }
   el.innerHTML = gmEstSendChannelsHtml(est);
@@ -18197,7 +18197,7 @@ function gmEstRenderSendSheet() {
   var body;
   if (flow) {
     body = '<div class="gm-sheet-section"><div id="gmEstFlowForm">' + gmEstFlowFormHtml() + '</div>' + gmEstSendMessageHtml(est) +
-      '<button data-help="estimate#create-send#22" type="button" class="gm-btn-secondary" onclick="gmEstFlowMarkTap()">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
+      '<button type="button" class="gm-btn-secondary" onclick="gmEstFlowMarkTap()">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmRenderEstimateSheet()">' + gmT("Voltar", "Back") + '</button></div>' +
       '<div id="gmEstFlowBar" class="u-pos-sticky u-bottom-0 u-z-index-3 u-background-card-bg-bg-fff u-p-10px-0-4px u-bt-1px-solid-border-rgba-128-128-128-3"></div>';
   } else {
@@ -18205,7 +18205,7 @@ function gmEstRenderSendSheet() {
       '<p class="muted">' + gmT("Abre o app de mensagens do seu telefone com o texto e o link prontos. O orçamento fica como enviado.",
         "Opens your phone's messaging app with the text and link ready. The estimate is marked as sent.") + '</p>' +
       gmEstDepositSwitchHtml(est) + gmEstSendChannelsHtml(est) + gmEstSendMessageHtml(est) +
-      '<button data-help="estimate#create-send#22" type="button" class="gm-btn-secondary" onclick="gmEstSendMark(true)">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
+      '<button type="button" class="gm-btn-secondary" onclick="gmEstSendMark(true)">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmRenderEstimateSheet()">' + gmT("Voltar", "Back") + '</button>' +
       '</div>';
   }
@@ -18729,7 +18729,7 @@ function gmEstWizStep1() {
     gmEstWizField("gmEwAddr", "customer_address", "Endereço da obra", "Job address", w.customer_address) +
     (gmEstWizLeadDiffers() ? '<p class="gm-derived-note">' + gmT("O lead tem dados mais recentes: ", "The lead has newer details: ") +
       escHtml([w.leadNow.customer_name, w.leadNow.customer_phone, w.leadNow.customer_email, w.leadNow.customer_address].filter(function(x) { return !!x; }).join(" · ")) + '</p>' +
-      '<button data-help="estimate#create-send#5" type="button" class="gm-btn-secondary" onclick="gmEstWizUseLead()">' + gmT("Usar os dados atuais do lead", "Use the lead's current details") + '</button>' : "") +
+      '<button type="button" class="gm-btn-secondary" onclick="gmEstWizUseLead()">' + gmT("Usar os dados atuais do lead", "Use the lead's current details") + '</button>' : "") +
     (w.vendedor ? '<p class="muted">' + gmT("Vendedor: ", "Salesperson: ") + escHtml(w.vendedor) + '</p>' : "") +
     '</div>';
 }
@@ -18737,8 +18737,8 @@ function gmEstWizStep1() {
 function gmEstWizStep2() {
   var w = gmEstWiz;
   return '<div class="gm-sheet-section"><div class="gm-chip-set">' +
-    '<button type="button" class="gm-choice-chip' + (w.mode === "single" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'single\')">' + gmT("Único", "Single") + '</button>' +
-    '<button type="button" class="gm-choice-chip' + (w.mode === "tiered" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'tiered\')">' + gmT("Em opções: Best / Better / Good", "Tiered: Best / Better / Good") + '</button>' +
+    '<button data-help="estimate#create-send#8" type="button" class="gm-choice-chip' + (w.mode === "single" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'single\')">' + gmT("Único", "Single") + '</button>' +
+    '<button data-help="estimate#create-send#8" type="button" class="gm-choice-chip' + (w.mode === "tiered" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'tiered\')">' + gmT("Em opções: Best / Better / Good", "Tiered: Best / Better / Good") + '</button>' +
     '</div><p class="muted">' + gmT("Em opções, as três aparecem sempre nesta ordem: Best (maior preço), Better, Good. Monte uma e duplique nas outras.",
       "With tiers, the three always appear in this order: Best (highest price), Better, Good. Build one and duplicate it into the others.") + '</p></div>';
 }
@@ -19067,7 +19067,7 @@ function gmEstWizStep5() {
   var optName = w.mode === "tiered" ? " · " + escHtml(opt.label || opt.tier) : "";
   h += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Desconto", "Discount") + optName + ' <span class="gm-sheet-section-note">' + gmT("um só, sobre o total desta opção, nunca por linha", "one only, on this option's total, never per line") + '</span></p>' +
     '<div class="gm-chip-set">' +
-    '<button type="button" class="gm-choice-chip' + (!opt.discount_type ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(null)">' + gmT("Sem desconto", "No discount") + '</button>' +
+    '<button data-help="estimate#create-send#13" type="button" class="gm-choice-chip' + (!opt.discount_type ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(null)">' + gmT("Sem desconto", "No discount") + '</button>' +
     '<button type="button" class="gm-choice-chip' + (opt.discount_type === "amount" ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(\'amount\')">$</button>' +
     '<button type="button" class="gm-choice-chip' + (opt.discount_type === "pct" ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(\'pct\')">%</button></div>' +
     (opt.discount_type ? '<input type="text" inputmode="decimal" class="gm-input" value="' + escHtml(opt.discount_value) + '" placeholder="' + (opt.discount_type === "pct" ? "10" : "500.00") + '" onchange="gmEstWizDiscountValue(this.value)">' : "") +
@@ -19243,8 +19243,8 @@ function gmEstWizStep8() {
       'Your full name · Signature (type my name / draw) · "I agree to sign electronically" · Accept and sign · Or: Request changes / Decline') + '</small></p>';
   h += '</div></div>';
   h += '<div class="gm-sheet-section">' +
-    '<button type="button" class="gm-btn-primary" id="gmEstWizSaveSend" onclick="gmEstWizSave(true)">' + gmT("Salvar e enviar", "Save and send") + '</button>' +
-    '<button type="button" class="gm-btn-secondary" id="gmEstWizSaveDraft" onclick="gmEstWizSave(false)">' + gmT("Salvar rascunho", "Save draft") + '</button></div>';
+    '<button data-help="estimate#create-send#22" type="button" class="gm-btn-primary" id="gmEstWizSaveSend" onclick="gmEstWizSave(true)">' + gmT("Salvar e enviar", "Save and send") + '</button>' +
+    '<button data-help="estimate#create-send#22" type="button" class="gm-btn-secondary" id="gmEstWizSaveDraft" onclick="gmEstWizSave(false)">' + gmT("Salvar rascunho", "Save draft") + '</button></div>';
   return h;
 }
 

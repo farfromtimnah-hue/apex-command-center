@@ -2771,7 +2771,7 @@ function gmRenderCrm() {
       ? gmT("Pipeline completo em uma rolagem", "Whole pipeline in one scroll")
       : gmT("Toque em um estágio para filtrar", "Tap a stage to filter"))) + '</span>' +
     '<span class="gm-view-btns">' +
-    '<button data-help="lead-fields#fields#9" type="button" class="btn-outline" data-tour="crm-view-toggle" onclick="gmToggleViewMode()">' +
+    '<button data-help="' + (mode === "stacked" ? "pipeline#see-leads#7" : "pipeline#see-leads#8") + '" type="button" class="btn-outline" data-tour="crm-view-toggle" onclick="gmToggleViewMode()">' +
     (mode === "stacked"
       ? gmT("Ver por estágio", "View by stage")
       : gmT("Ver tudo empilhado", "View stacked")) + '</button>' +

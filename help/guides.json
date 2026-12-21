@@ -25551,30 +25551,30 @@
                 "en": "Tap the lead (1) to open it."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-01c.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-01c.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-03.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-03.en.jpg"
               }
             },
             {
               "n": 4,
               "text": {
-                "pt": "Role até Dados do lead. Serviço(s) (1) pode ter mais de um serviço.",
-                "en": "Scroll down to Lead details. Service(s) (1) can hold more than one service."
+                "pt": "Toque em O trabalho (1) para abrir.",
+                "en": "Tap The job (1) to open it."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-01d.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-01d.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-04.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-04.en.jpg"
               }
             },
             {
               "n": 5,
               "text": {
-                "pt": "Toque em Serviço(s) (1).",
-                "en": "Tap Service(s) (1)."
+                "pt": "Serviço(s) (1) pode ter mais de um serviço. Toque em Serviço(s).",
+                "en": "Service(s) (1) can hold more than one service. Tap Service(s)."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-02a.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-02a.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-05.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-05.en.jpg"
               }
             },
             {
@@ -25602,49 +25602,192 @@
             {
               "n": 8,
               "text": {
-                "pt": "Depois vêm Vendedor, Origem, Parceiro, Telefone, Email, Rua, Cidade e Estado (1). Toque em uma linha, digite e salve. Uma linha vazia diz Toque para preencher.",
-                "en": "Then come Salesperson, Source, Partner, Phone, Email, Street, City and State (1). Tap a row, type and save. An empty row says Tap to fill in."
+                "pt": "Toque em Sobre eles (1) para abrir. Ali ficam as pessoas e os contatos. Toque em uma linha, digite e salve. Uma linha vazia diz Toque para preencher. As linhas de vendedor aparecem depois que você adiciona vendedores em Ajustes.",
+                "en": "Tap About them (1) to open it. It holds the people and their contact details. Tap a row, type and save. An empty row says Tap to fill in. Salesperson rows show once you add salespeople in Settings."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-03.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-03.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-08.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-08.en.jpg"
               }
             },
             {
               "n": 9,
               "text": {
-                "pt": "Depois vem CEP / ZIP (1), e embaixo a linha Usar minha localização.",
-                "en": "Next is ZIP (1), and under it the row Use my location."
+                "pt": "Toque em De onde veio (1) para abrir.",
+                "en": "Tap Where it came from (1) to open it."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-04a.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-04a.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-09.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-09.en.jpg"
               }
             },
             {
               "n": 10,
               "text": {
-                "pt": "Instruções de acesso (1) é para dizer como entrar, por exemplo o código do portão.",
-                "en": "Access notes (1) is for how to get in, for example a gate code."
+                "pt": "Origem e Parceiro (1) ficam aqui. Toque em uma linha para mudar.",
+                "en": "Source and Partner (1) are here. Tap a row to change it."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-04b.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-04b.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-10.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-10.en.jpg"
               }
             },
             {
               "n": 11,
               "text": {
-                "pt": "Embaixo de Dados do lead fica a parte Outros campos (1). Data/hora do orçamento é o dia e a hora da visita do orçamento. O que o cliente quer é onde você escreve o que o seu cliente pediu. Status financiamento é onde você anota se o cliente precisa de financiamento. Data/hora lead é quando o lead entrou. Há também Vendedor secundário (opcional), Observação do trabalho e o nome do cliente.",
-                "en": "Below Lead details is a part called Other fields (1). Estimate date/time is the day and hour of the estimate visit. What the client wants is where you write what your customer asked for. Financing status is where you note if the customer needs financing. Lead date/time is when the lead came in. There are also Second salesperson (optional), Job notes and the customer name."
+                "pt": "Em O trabalho, toque em Endereço (1). Rua / Endereço, Cidade, Estado e CEP / ZIP abrem embaixo.",
+                "en": "Under The job, tap Address (1). Street, City, State and ZIP open under it."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-05.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-05.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-11.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-11.en.jpg"
               }
             },
             {
               "n": 12,
+              "text": {
+                "pt": "Rua / Endereço, Cidade, Estado e CEP / ZIP (1) são as quatro linhas do endereço. Toque em uma linha, digite e salve.",
+                "en": "Street, City, State and ZIP (1) are the four rows of the address. Tap a row, type and save."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-12.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-12.en.jpg"
+              }
+            },
+            {
+              "n": 13,
+              "text": {
+                "pt": "Depois vem a linha Usar minha localização (1).",
+                "en": "Next is the row Use my location (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-13.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-13.en.jpg"
+              }
+            },
+            {
+              "n": 14,
+              "text": {
+                "pt": "Instruções de acesso (portão, código) (1) é para dizer como entrar, por exemplo o código do portão.",
+                "en": "Access notes (gate, code) (1) is for how to get in, for example a gate code."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-14.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-14.en.jpg"
+              }
+            },
+            {
+              "n": 15,
+              "text": {
+                "pt": "Em O trabalho, O que o cliente quer (1) é onde você escreve o que o seu cliente pediu.",
+                "en": "In The job, What the client wants (1) is where you write what your customer asked for."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-15.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-15.en.jpg"
+              }
+            },
+            {
+              "n": 16,
+              "text": {
+                "pt": "Observação do trabalho (1) é para notas sobre a obra.",
+                "en": "Job notes (1) is for notes about the work."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-16.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-16.en.jpg"
+              }
+            },
+            {
+              "n": 17,
+              "text": {
+                "pt": "Data/hora do orçamento (1) é o dia e a hora da visita do orçamento.",
+                "en": "Estimate date/time (1) is the day and hour of the estimate visit."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-17.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-17.en.jpg"
+              }
+            },
+            {
+              "n": 18,
+              "text": {
+                "pt": "Data/hora lead (1) é quando o lead entrou.",
+                "en": "Lead date/time (1) is when the lead came in."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-18.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-18.en.jpg"
+              }
+            },
+            {
+              "n": 19,
+              "text": {
+                "pt": "Toque em Valores (1) para abrir.",
+                "en": "Tap Money (1) to open it."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-19.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-19.en.jpg"
+              }
+            },
+            {
+              "n": 20,
+              "text": {
+                "pt": "Em Valores, na parte Financiamento, Situação do financiamento (1) é uma lista para escolher o status.",
+                "en": "In Money, under Finance, Finance status (1) is a list where you pick the status."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-20.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-20.en.jpg"
+              }
+            },
+            {
+              "n": 21,
+              "text": {
+                "pt": "Status financiamento (1) é um texto onde você anota se o cliente precisa de financiamento.",
+                "en": "Financing status (1) is a text where you note if the customer needs financing."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-21.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-21.en.jpg"
+              }
+            },
+            {
+              "n": 22,
+              "text": {
+                "pt": "Para mudar o nome do cliente, toque em Pessoas (1) em Sobre eles.",
+                "en": "To change the customer name, tap People (1) in About them."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-22.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-22.en.jpg"
+              }
+            },
+            {
+              "n": 23,
+              "text": {
+                "pt": "Mude o Nome (1) da pessoa.",
+                "en": "Change the Name (1) of the person."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-23.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-23.en.jpg"
+              }
+            },
+            {
+              "n": 24,
+              "text": {
+                "pt": "Role para baixo e toque em Salvar (1). Cancelar fecha a tela sem mudar nada.",
+                "en": "Scroll down and tap Save (1). Cancel closes the sheet without changing anything."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-24.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-24.en.jpg"
+              }
+            },
+            {
+              "n": 25,
               "text": {
                 "pt": "Os campos de mês são para quem trabalha por temporada. Toque em Ajustes (1), no alto à direita.",
                 "en": "The month fields are for a business that works by season. Tap Settings (1), at the top right."
@@ -25655,7 +25798,7 @@
               }
             },
             {
-              "n": 13,
+              "n": 26,
               "text": {
                 "pt": "Role até Suas listas, em Meses do ciclo (1). Enquanto essa lista estiver vazia, as linhas de mês ficam escondidas nos leads.",
                 "en": "Scroll to Your lists, down to Cycle months (1). While this list is empty, the month rows stay hidden on leads."
@@ -25666,7 +25809,7 @@
               }
             },
             {
-              "n": 14,
+              "n": 27,
               "text": {
                 "pt": "Em Meses do ciclo, toque em + Adicionar (1).",
                 "en": "Under Cycle months, tap + Add (1)."
@@ -25677,7 +25820,7 @@
               }
             },
             {
-              "n": 15,
+              "n": 28,
               "text": {
                 "pt": "Digite o mês (1), por exemplo Outubro.",
                 "en": "Type the month (1), for example Outubro (the month names are in Portuguese)."
@@ -25688,7 +25831,7 @@
               }
             },
             {
-              "n": 16,
+              "n": 29,
               "text": {
                 "pt": "Toque em Salvar ajustes (1).",
                 "en": "Tap Save settings (1)."
@@ -25699,7 +25842,7 @@
               }
             },
             {
-              "n": 17,
+              "n": 30,
               "text": {
                 "pt": "Toque em Negócio (1).",
                 "en": "Tap Business (1)."
@@ -25710,7 +25853,7 @@
               }
             },
             {
-              "n": 18,
+              "n": 31,
               "text": {
                 "pt": "Toque em Pipeline (1).",
                 "en": "Tap Pipeline (1)."
@@ -25721,73 +25864,51 @@
               }
             },
             {
-              "n": 19,
+              "n": 32,
               "text": {
                 "pt": "Toque em um lead (1) para abrir.",
                 "en": "Tap a lead (1) to open it."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-06h.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-06h.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-32.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-32.en.jpg"
               }
             },
             {
-              "n": 20,
+              "n": 33,
               "text": {
-                "pt": "Role até Outros campos. Há uma linha nova, Mês fechamento (1).",
-                "en": "Scroll to Other fields. There is a new row, Closing month (1)."
+                "pt": "Role O trabalho até as linhas de data. Duas linhas novas aparecem: Mês lead e Mês fechamento (1).",
+                "en": "Scroll The job to the date rows. Two new rows show: Lead month and Closing month (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-06i.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-06i.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-33.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-33.en.jpg"
               }
             },
             {
-              "n": 21,
+              "n": 34,
               "text": {
-                "pt": "E uma segunda linha nova, Mês lead (1).",
-                "en": "And a second new row, Lead month (1)."
+                "pt": "Abra De onde veio. Na parte Indicação, Indicado por (1) mostra o cliente ou parceiro cujo link trouxe este lead. Toque para abrir o lead dessa pessoa.",
+                "en": "Open Where it came from. In the part Referral, Referred by (1) names the customer or partner whose link brought this lead. Tap it to open that person's lead."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-06j.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-06j.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-34.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-34.en.jpg"
               }
             },
             {
-              "n": 22,
+              "n": 35,
               "text": {
-                "pt": "No alto da ficha do lead, a parte Indicação pode ter duas linhas. Indicado por (1) mostra o cliente ou parceiro cujo link trouxe este lead. Toque para abrir o lead dessa pessoa.",
-                "en": "At the top of the lead sheet, the part called Referral can show two rows. Referred by (1) names the customer or partner whose link brought this lead. Tap it to open that person's lead."
+                "pt": "Indicação de uma indicação (1) é usada quando a pessoa tocou em Não foi essa pessoa na página de indicação. Uma dica diz que não foi aquela pessoa: anote quem indicou. Toque na linha.",
+                "en": "Referral of a referral (1) is used when the person tapped Not (the name) on the referral page. A hint says it was not that person: record who referred them. Tap the row."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-07a.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-07a.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-35.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-35.en.jpg"
               }
             },
             {
-              "n": 23,
-              "text": {
-                "pt": "Indicação de uma indicação (1) mostra uma etiqueta, confirmar quem indicou, quando a pessoa tocou em Não foi essa pessoa na página de indicação.",
-                "en": "Referral of a referral (1) shows a tag, referrer to confirm, when the person tapped Not (the name) on the referral page."
-              },
-              "image": {
-                "pt": "help/img/guides/lead-fields/fields-07b.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-07b.en.jpg"
-              }
-            },
-            {
-              "n": 24,
-              "text": {
-                "pt": "Toque na linha Indicação de uma indicação (1).",
-                "en": "Tap the row Referral of a referral (1)."
-              },
-              "image": {
-                "pt": "help/img/guides/lead-fields/fields-07c.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-07c.en.jpg"
-              }
-            },
-            {
-              "n": 25,
+              "n": 36,
               "text": {
                 "pt": "Digite quem indicou de verdade (1).",
                 "en": "Type who really referred them (1)."
@@ -25798,7 +25919,7 @@
               }
             },
             {
-              "n": 26,
+              "n": 37,
               "text": {
                 "pt": "Toque em Salvar (1).",
                 "en": "Tap Save (1)."
@@ -25809,42 +25930,66 @@
               }
             },
             {
-              "n": 27,
+              "n": 38,
               "text": {
-                "pt": "Veja o que um cliente mandou para você. No lead de quem indicou outros, uma parte chamada Indicações mostra quantos leads essa pessoa mandou e quanto fechou, por exemplo Indicações: 2 leads · $0.00 fechado. Embaixo há uma linha para cada lead, com o estágio. Toque em uma linha para abrir esse lead.",
-                "en": "See what a customer sent you. On the lead of the person who referred others, a part called Referrals shows how many leads that person sent and how much of it closed, for example Referrals: 2 leads · $0.00 closed. Under it is one row for each lead, with its stage. Tap a row to open that lead."
+                "pt": "Veja o que um cliente mandou para você. No lead de quem indicou outros, a parte Indicações mostra quantos leads essa pessoa mandou e quanto fechou (1), por exemplo Indicações: 8 leads · $0.00 fechado.",
+                "en": "See what a customer sent you. On the lead of the person who referred others, the part Referrals shows how many leads they sent and how much closed (1), for example Referrals: 8 leads · $0.00 closed."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-08.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-08.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-38.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-38.en.jpg"
               }
             },
             {
-              "n": 28,
+              "n": 39,
               "text": {
-                "pt": "No Pipeline, embaixo dos números à direita, o primeiro botão diz Ver tudo empilhado (1) quando você está na visão por estágio: toque em um estágio para ver só os leads dele. Toque em Ver tudo empilhado.",
-                "en": "In the Pipeline, under the numbers on the right, the first button says View stacked (1) when you are in the by-stage view: tap a stage to see only its leads. Tap View stacked."
+                "pt": "Embaixo há uma linha para cada lead, com o estágio (1). Toque em uma linha para abrir esse lead.",
+                "en": "Under it is one row for each lead, with its stage (1). Tap a row to open that lead."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-09.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-09.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-39.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-39.en.jpg"
               }
             },
             {
-              "n": 29,
+              "n": 40,
+              "text": {
+                "pt": "No Pipeline, o primeiro botão acima da lista diz Ver tudo empilhado (1) na visão por estágio, em que você toca em um estágio para ver só os leads dele. Ao lado ficam Planilha, Hoje e Quadro. Toque em Ver tudo empilhado.",
+                "en": "In the Pipeline, the first button above the list says View stacked (1) in the by-stage view, where you tap a stage to see only its leads. Next to it are Spreadsheet, Today and Board. Tap View stacked."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-fields/fields-40.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-40.en.jpg"
+              }
+            },
+            {
+              "n": 41,
               "text": {
                 "pt": "Todos os estágios aparecem um embaixo do outro, em uma rolagem só, e o botão passa a dizer Ver por estágio (1). Toque nele para voltar.",
                 "en": "Every stage shows one under the other in one scroll, and the button now says View by stage (1). Tap it to go back."
               },
               "image": {
-                "pt": "help/img/guides/lead-fields/fields-10.pt.jpg",
-                "en": "help/img/guides/lead-fields/fields-10.en.jpg"
+                "pt": "help/img/guides/lead-fields/fields-41.pt.jpg",
+                "en": "help/img/guides/lead-fields/fields-41.en.jpg"
               }
             }
           ]
         }
       ],
-      "buttons": []
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "O trabalho"
+            ],
+            "en": [
+              "The job"
+            ]
+          },
+          "section": "fields",
+          "step": 4
+        }
+      ]
     },
     {
       "id": "seller-your-portal",

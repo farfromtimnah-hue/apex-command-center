@@ -15827,8 +15827,8 @@
                 "en": "In the Leads list, a lead with nobody chosen shows the tag unassigned (1). Apex never picks someone for you. A lead that a salesperson creates is always set to that salesperson."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-01.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-01.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-01r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-01r2.en.jpg"
               }
             },
             {
@@ -15838,8 +15838,8 @@
                 "en": "Tap the lead (1) to open it."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-02.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-02.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-02r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-02r2.en.jpg"
               }
             },
             {
@@ -15849,8 +15849,8 @@
                 "en": "In the lead, tap About them (1) to open it."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-03.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-03.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-03r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-03r2.en.jpg"
               }
             },
             {
@@ -15860,8 +15860,8 @@
                 "en": "Tap the Salesperson row (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-04.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-04.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-04r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-04r2.en.jpg"
               }
             },
             {
@@ -15904,8 +15904,8 @@
                 "en": "When two people did the visit together, tap Second salesperson (optional) (1) in About them."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-08.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-08.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-08r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-08r2.en.jpg"
               }
             },
             {
@@ -15937,8 +15937,8 @@
                 "en": "To see the split, the lead needs a commission. Tap Money (1) to open it."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-11.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-11.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-11r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-11r2.en.jpg"
               }
             },
             {
@@ -15948,8 +15948,8 @@
                 "en": "Under Costs, tap Sales commission ($) (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-12.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-12.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-12r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-12r2.en.jpg"
               }
             },
             {
@@ -15981,8 +15981,8 @@
                 "en": "Close the lead: tap the X (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-15.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-15.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-15r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-15r2.en.jpg"
               }
             },
             {
@@ -15992,8 +15992,8 @@
                 "en": "Open the lead again (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-16.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-16.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-16r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-16r2.en.jpg"
               }
             },
             {
@@ -16003,63 +16003,85 @@
                 "en": "In Money, a read only row appears: Split 50/50 (1), with the amount for each person, for example $200.00 to each salesperson. If you have not typed the commission yet, the row does not show."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-17.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-17.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-17r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-17r2.en.jpg"
               }
             },
             {
               "n": 18,
               "text": {
-                "pt": "Para filtrar o Pipeline por vendedor, toque no filtro de vendedor (1) perto do alto da lista de Leads. Ele mostra Todos os vendedores, cada nome com o número de leads, e Sem vendedor para leads sem ninguém. Aparece quando dois vendedores têm leads.",
-                "en": "To filter the Pipeline by salesperson, tap the salesperson filter (1) near the top of the Leads list. It shows All salespeople, each name with its number of leads, and Unassigned for leads with nobody chosen. It shows once two salespeople have leads."
+                "pt": "Para filtrar o Pipeline por vendedor, toque no filtro de vendedor (1) perto do alto da lista de Leads.",
+                "en": "To filter the Pipeline by salesperson, tap the salesperson filter (1) near the top of the Leads list."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-18.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-18.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-18r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-18r2.en.jpg"
               }
             },
             {
               "n": 19,
               "text": {
-                "pt": "Escolha um nome. A lista mostra só os leads dessa pessoa (1).",
-                "en": "Pick a name. The list shows only that person's leads (1)."
+                "pt": "Ele mostra Todos os vendedores, cada nome com o número de leads, e Sem vendedor para leads sem ninguém escolhido. Aparece quando dois vendedores têm leads.",
+                "en": "It shows All salespeople, each name with its number of leads, and Unassigned for leads with nobody chosen. It shows once two salespeople have leads."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-19.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-19.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-19r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-19r2.en.jpg"
               }
             },
             {
               "n": 20,
               "text": {
-                "pt": "Toque no x (1) para voltar a Todos os vendedores.",
-                "en": "Tap the x (1) to go back to All salespeople."
+                "pt": "Escolha um nome. A lista mostra só os leads dessa pessoa (1).",
+                "en": "Pick a name. The list shows only that person's leads (1)."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-20.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-20.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-20r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-20r2.en.jpg"
               }
             },
             {
               "n": 21,
               "text": {
-                "pt": "Vendedor que saiu. Se você tira um nome da lista de vendedores (Ajustes, depois Suas listas, depois Vendedores, depois Salvar ajustes), os leads dele continuam no Pipeline. Toque no filtro de vendedor (1).",
-                "en": "A salesperson who left. If you remove a name from your list of salespeople (Settings, then Your lists, then Salespeople, then Save settings), their leads stay in the Pipeline. Tap the salesperson filter (1)."
+                "pt": "Toque no x (1) para voltar a Todos os vendedores.",
+                "en": "Tap the x (1) to go back to All salespeople."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-21.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-21.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-21r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-21r2.en.jpg"
               }
             },
             {
               "n": 22,
               "text": {
+                "pt": "Vendedor que saiu. Se você tira um nome da lista de vendedores (Ajustes, depois Suas listas, depois Vendedores, depois Salvar ajustes), os leads dele continuam no Pipeline.",
+                "en": "A salesperson who left. If you remove a name from your list of salespeople (Settings, then Your lists, then Salespeople, then Save settings), their leads stay in the Pipeline."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-22r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-22r2.en.jpg"
+              }
+            },
+            {
+              "n": 23,
+              "text": {
+                "pt": "Toque no filtro de vendedor (1).",
+                "en": "Tap the salesperson filter (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-23r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-23r2.en.jpg"
+              }
+            },
+            {
+              "n": 24,
+              "text": {
                 "pt": "Escolha esse nome. O filtro mostra o nome com a marca ex-vendedor (1), então os leads dele continuam fáceis de achar.",
                 "en": "Choose that name. The filter shows it marked former (1), so their leads are still easy to find."
               },
               "image": {
-                "pt": "help/img/guides/lead-salesperson-and-filter/seller-22.pt.jpg",
-                "en": "help/img/guides/lead-salesperson-and-filter/seller-22.en.jpg"
+                "pt": "help/img/guides/lead-salesperson-and-filter/seller-24r2.pt.jpg",
+                "en": "help/img/guides/lead-salesperson-and-filter/seller-24r2.en.jpg"
               }
             }
           ]

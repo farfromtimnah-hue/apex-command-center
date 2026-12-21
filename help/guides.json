@@ -32492,8 +32492,8 @@
             {
               "n": 4,
               "text": {
-                "pt": "O Pipeline abre em Leads. As abas na caixa (1) são Leads, a primeira, Parceiros e Base de Ouro.",
-                "en": "The Pipeline opens on Leads. The tabs in box (1) are Leads, the first one, Partners and Golden Base."
+                "pt": "O Pipeline abre em Leads. As três abas na caixa (1) são Leads, Parceiros e Base de Ouro.",
+                "en": "The Pipeline opens on Leads. The three tabs in box (1) are Leads, Partners and Golden Base."
               },
               "image": {
                 "pt": "help/img/guides/pipeline/see-leads-03.pt.jpg",
@@ -32525,23 +32525,23 @@
             {
               "n": 7,
               "text": {
-                "pt": "Se aparecer a lista inteira em uma rolagem, toque em Ver por estágio (1).",
-                "en": "If you see the whole list in one scroll, tap View by stage (1)."
+                "pt": "O botão no alto da lista muda de nome. Com a lista inteira em uma rolagem, ele diz Ver por estágio (1). Toque nele para ver um estágio por vez.",
+                "en": "The button above the list changes its name. When the whole list is in one scroll, it reads View by stage (1). Tap it to see one stage at a time."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-07r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-07r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-07r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-07r3.en.jpg"
               }
             },
             {
               "n": 8,
               "text": {
-                "pt": "Ver tudo empilhado (1) mostra a lista inteira em uma rolagem. Quando você está nela, o botão passa a dizer Ver por estágio e leva de volta a um estágio por vez.",
-                "en": "View stacked (1) shows the whole list in one scroll. While you are there, the button reads View by stage and takes you back to one stage at a time."
+                "pt": "Na visão por estágio, o mesmo botão diz Ver tudo empilhado (1). Toque nele para ver a lista inteira em uma rolagem.",
+                "en": "In the stage view, the same button reads View stacked (1). Tap it to see the whole list in one scroll."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-08r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-08r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-08r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-08r3.en.jpg"
               }
             },
             {
@@ -32551,8 +32551,8 @@
                 "en": "Spreadsheet (1) opens your leads as a table, like a spreadsheet."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-09r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-09r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-09r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-09r3.en.jpg"
               }
             },
             {
@@ -32562,8 +32562,8 @@
                 "en": "Today (1) lists who to contact next. The guide Today and Board: two more ways to see your leads shows how it works."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-10r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-10r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-10r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-10r3.en.jpg"
               }
             },
             {
@@ -32573,8 +32573,8 @@
                 "en": "Board (1) shows each stage as a column. The same guide, Today and Board, shows how to use it."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-11r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-11r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-11r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-11r3.en.jpg"
               }
             },
             {
@@ -32584,8 +32584,8 @@
                 "en": "Show paused (1) starts ticked, so paused leads stay in the list. Untick it to hide them."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-12r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-12r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-12r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-12r3.en.jpg"
               }
             },
             {
@@ -32595,8 +32595,8 @@
                 "en": "The row of stages (1) shows New Lead, Contacted, Visit Scheduled, Estimate Sent, Follow-up, Negotiation, Closed and Lost. Swipe the row to see them all. The number on each stage is how many leads it has."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-13r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-13r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-13r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-13r3.en.jpg"
               }
             },
             {
@@ -32606,8 +32606,8 @@
                 "en": "Tap a stage (1) to see only the leads in it. Here, Estimate Sent."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-14r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-14r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-14r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-14r3.en.jpg"
               }
             },
             {
@@ -32617,8 +32617,8 @@
                 "en": "Only the leads in that stage show (1). Here Estimate Sent shows its 4 leads. Each row also shows the days in the stage on the right."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-15r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-15r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-15r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-15r3.en.jpg"
               }
             },
             {
@@ -32628,8 +32628,8 @@
                 "en": "Above the list, four boxes (1) describe the stage you picked: Leads, Total value, Oldest and Average in stage."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-16r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-16r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-16r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-16r3.en.jpg"
               }
             },
             {
@@ -32639,8 +32639,8 @@
                 "en": "Choose the Lost stage. The chips (1) show why leads were lost, with a count on each. Tap a chip to see only those leads, or All to see every lost lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/see-leads-17r2.pt.jpg",
-                "en": "help/img/guides/pipeline/see-leads-17r2.en.jpg"
+                "pt": "help/img/guides/pipeline/see-leads-17r3.pt.jpg",
+                "en": "help/img/guides/pipeline/see-leads-17r3.en.jpg"
               }
             },
             {
@@ -32769,8 +32769,8 @@
                 "en": "At the top of the lead sheet, the three buttons (1) are Call, Text and WhatsApp. Each one opens your phone or that app, and you finish there."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-01r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-01r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-01r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-01r3.en.jpg"
               }
             },
             {
@@ -32780,8 +32780,8 @@
                 "en": "Under the buttons, the line No email on file (1) has an Add link. Tap Add to type an email. Once one is saved, the line becomes a link that opens your email app."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-02r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-02r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-02r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-02r3.en.jpg"
               }
             },
             {
@@ -32791,8 +32791,8 @@
                 "en": "In the first two stages, New Lead and Contacted, Send booking link (1) sends your booking page. It shows when online booking is turned on."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-03r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-03r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-03r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-03r3.en.jpg"
               }
             },
             {
@@ -32802,8 +32802,8 @@
                 "en": "Send contact card (1) lets you send your contact card, so your calls and texts do not come from an unknown number. It shows at every stage."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-04r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-04r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-04r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-04r3.en.jpg"
               }
             },
             {
@@ -32813,8 +32813,8 @@
                 "en": "All templates (1) opens your ready made messages, so you can pick one and send it. It shows at every stage."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-05r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-05r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-05r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-05r3.en.jpg"
               }
             },
             {
@@ -32824,8 +32824,8 @@
                 "en": "Scroll down the sheet and open Where it came from (1). Under Referral, Referred by shows who sent this customer. Tap the name to open that person's lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-06r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-06r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-06r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-06r3.en.jpg"
               }
             },
             {
@@ -32835,8 +32835,8 @@
                 "en": "Referral of a referral (1) means the customer named someone else. The row asks you to record who referred them."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-07r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-07r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-07r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-07r3.en.jpg"
               }
             },
             {
@@ -32846,8 +32846,8 @@
                 "en": "Tap the black pill (1), here New Lead, to change the stage of the lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-08r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-08r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-08r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-08r3.en.jpg"
               }
             },
             {
@@ -32857,8 +32857,8 @@
                 "en": "The next pill (1) says how many days the lead has been in this stage."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-09r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-09r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-09r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-09r3.en.jpg"
               }
             },
             {
@@ -32868,8 +32868,8 @@
                 "en": "The last pill (1) is the estimate value, here $4,800.00. It says Value not set until you set one. Tap it to change it."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-10r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-10r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-10r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-10r3.en.jpg"
               }
             },
             {
@@ -32879,8 +32879,8 @@
                 "en": "Under the buttons, a big card (1) tells you what to do at this stage, here Call Marina now."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-11r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-11r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-11r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-11r3.en.jpg"
               }
             },
             {
@@ -32890,8 +32890,8 @@
                 "en": "The main button (1) on the card, here Call Marina, is the next thing to do."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-12r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-12r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-12r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-12r3.en.jpg"
               }
             },
             {
@@ -32901,8 +32901,8 @@
                 "en": "What this stage needs (1) lists reminders that get a check as you fill things in. They only remind you: nothing here stops you from moving the lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-13r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-13r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-13r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-13r3.en.jpg"
               }
             },
             {
@@ -32912,8 +32912,8 @@
                 "en": "The rest of the sheet is in folded sections. Each one has a short line under its name, like the value and margin under Money (1). Tap a section to open it."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-14r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-14r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-14r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-14r3.en.jpg"
               }
             },
             {
@@ -32923,8 +32923,8 @@
                 "en": "Delete lead (1) is at the very end of the sheet. Tap it only when you want to remove the lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-15r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-15r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-15r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-15r3.en.jpg"
               }
             },
             {
@@ -32934,8 +32934,8 @@
                 "en": "Open Estimates and contract (1). It holds the estimates of this lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-16r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-16r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-16r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-16r3.en.jpg"
               }
             },
             {
@@ -32945,8 +32945,8 @@
                 "en": "Under Estimates (1) you see the estimates of this lead, for example EST-0072 with its status and validity date."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-17r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-17r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-17r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-17r3.en.jpg"
               }
             },
             {
@@ -32956,8 +32956,8 @@
                 "en": "+ Create estimate (1) is how an estimate starts: the guide Create and send an estimate shows the steps."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-18r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-18r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-18r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-18r3.en.jpg"
               }
             },
             {
@@ -32967,8 +32967,8 @@
                 "en": "Open Status and pause (1). It has the Stage, Pause and Next action rows."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-19r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-19r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-19r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-19r3.en.jpg"
               }
             },
             {
@@ -32978,8 +32978,8 @@
                 "en": "Next action (1) is where you note what happens next. Every row that says Tap to fill in can be filled by tapping it."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-20r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-20r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-20r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-20r3.en.jpg"
               }
             },
             {
@@ -32989,8 +32989,8 @@
                 "en": "Open Money (1). It holds the costs and the result of this lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-21r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-21r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-21r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-21r3.en.jpg"
               }
             },
             {
@@ -33000,8 +33000,8 @@
                 "en": "Under Costs (1): Materials ($), Labor ($), Other ($), Administrative cost ($), Sales commission ($) and Tax ($). Tap a row to fill it in."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-22r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-22r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-22r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-22r3.en.jpg"
               }
             },
             {
@@ -33010,19 +33010,19 @@
                 "en": "Further down in Money, the Result section (1) is calculated by Apex. You never type in it: it shows Total cost, Commission (%), Profit and Margin."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-23r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-23r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-23r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-23r3.en.jpg"
               },
               "n": 23
             },
             {
               "text": {
-                "pt": "A margem mostra um aviso quando fica abaixo da margem mínima que você definiu.",
-                "en": "The margin shows a warning when it is under the minimum margin you set."
+                "pt": "A Margem mostra um visto verde e a porcentagem, aqui 91.7%. O Apex mostra um aviso ali quando a margem fica abaixo da margem mínima que você definiu.",
+                "en": "Margin shows a green check and a percent, here 91.7%. Apex shows a warning there when the margin falls under the minimum margin you set."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-24r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-24r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-24r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-24r3.en.jpg"
               },
               "n": 24
             },
@@ -33033,8 +33033,8 @@
                 "en": "The commission has its own percent row (1), Commission (%). Tap it to set the commission as a percent of the estimate value."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-25r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-25r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-25r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-25r3.en.jpg"
               }
             },
             {
@@ -33050,23 +33050,23 @@
             },
             {
               "text": {
-                "pt": "Você também pode digitar os dólares em Comissão vendedor ($) e o Apex mostra a porcentagem.",
-                "en": "You can also type the dollars in Sales commission ($) and Apex shows the percent."
+                "pt": "Você também pode digitar os dólares na caixa Comissão vendedor ($) (1) e o Apex mostra a porcentagem.",
+                "en": "You can also type the dollars in the Sales commission ($) box (1) and Apex shows the percent."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-09a.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-09a.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-27r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-27r3.en.jpg"
               },
               "n": 27
             },
             {
               "text": {
-                "pt": "Sem valor definido, toque antes em Valor não definido, no topo da ficha.",
-                "en": "With no value set, tap Value not set at the top of the sheet first."
+                "pt": "Sem valor definido, toque antes em Valor não definido (1), no topo da ficha.",
+                "en": "With no value set, tap Value not set (1) at the top of the sheet first."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-09a.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-09a.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-28r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-28r3.en.jpg"
               },
               "n": 28
             },
@@ -33099,8 +33099,8 @@
                 "en": "Open Contact history (1). It holds the contacts logged for this lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-31r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-31r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-31r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-31r3.en.jpg"
               }
             },
             {
@@ -33110,8 +33110,8 @@
                 "en": "# follow-ups (1) shows how many follow-ups were logged, and says Tap to see the history. Below it, First contacted shows when the first contact happened."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-32r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-32r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-32r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-32r3.en.jpg"
               }
             },
             {
@@ -33121,8 +33121,8 @@
                 "en": "In Where it came from, Source (1) and Partner (2) tell where the lead came from. Tap a row to change it. A lead can have more than one source."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-33r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-33r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-33r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-33r3.en.jpg"
               }
             },
             {
@@ -33132,8 +33132,8 @@
                 "en": "Open About them (1). People holds the customer's name, and Phone and Email are below it. Tap a row to fill it in."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-34r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-34r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-34r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-34r3.en.jpg"
               }
             },
             {
@@ -33143,8 +33143,8 @@
                 "en": "The owner also sees Salesperson and Second salesperson (optional) (1) here. Tap a row to change it."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-35r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-35r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-35r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-35r3.en.jpg"
               }
             },
             {
@@ -33154,8 +33154,8 @@
                 "en": "Open The job and tap Address (1). The Street, City, State and ZIP rows show. Tap a row to fill it in."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-36r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-36r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-36r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-36r3.en.jpg"
               }
             },
             {
@@ -33165,8 +33165,8 @@
                 "en": "Access notes (1) keeps how to get in at the job, for example the gate. Tap the row to fill it in."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-37r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-37r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-37r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-37r3.en.jpg"
               }
             },
             {
@@ -33176,8 +33176,8 @@
                 "en": "The job (1) also has Service(s), What the client wants, Job notes, Estimate date/time and Lead date/time. Tap a row to fill it in."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-38r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-38r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-38r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-38r3.en.jpg"
               }
             },
             {
@@ -33187,8 +33187,8 @@
                 "en": "Open Files and customer files (1) to see the photos and PDFs of this lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-39r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-39r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-39r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-39r3.en.jpg"
               }
             },
             {
@@ -33198,8 +33198,8 @@
                 "en": "Tap + Add PDF or photo (1) to attach a file."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-40r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-40r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-40r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-40r3.en.jpg"
               }
             },
             {
@@ -33209,8 +33209,8 @@
                 "en": "Tap the X (1) at the top right to close the lead sheet."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-41r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-41r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-41r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-41r3.en.jpg"
               }
             },
             {
@@ -33220,8 +33220,8 @@
                 "en": "The three dots (1) next to the X open more choices."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-42r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-42r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-42r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-42r3.en.jpg"
               }
             },
             {
@@ -33231,8 +33231,8 @@
                 "en": "Edit people, kids and preferences (1) lets you change who is on the lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-43r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-43r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-43r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-43r3.en.jpg"
               }
             },
             {
@@ -33242,8 +33242,8 @@
                 "en": "Send contact card (1) is in this menu too."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-44r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-44r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-44r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-44r3.en.jpg"
               }
             },
             {
@@ -33253,8 +33253,8 @@
                 "en": "Merge with another lead (1) joins this lead with another one. The guide Same customer twice: merge, new job, undo and past work shows the steps."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-45r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-45r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-45r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-45r3.en.jpg"
               }
             },
             {
@@ -33264,8 +33264,8 @@
                 "en": "Pause this lead (1) pauses the lead. In the list, untick Show paused to hide paused leads."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/lead-sheet-46r2.pt.jpg",
-                "en": "help/img/guides/pipeline/lead-sheet-46r2.en.jpg"
+                "pt": "help/img/guides/pipeline/lead-sheet-46r3.pt.jpg",
+                "en": "help/img/guides/pipeline/lead-sheet-46r3.en.jpg"
               }
             },
             {
@@ -33423,12 +33423,12 @@
             {
               "n": 10,
               "text": {
-                "pt": "Depois de salvar, uma mensagem diz Lead salvo com o botão Adicionar detalhes. O lead novo fica no estágio Novo Lead.",
-                "en": "After you save, a message says Lead saved with an Add details button. The new lead is in the New Lead stage."
+                "pt": "Depois de salvar, uma mensagem diz Lead salvo, com o botão Adicionar detalhes (1). O lead novo fica no estágio Novo Lead.",
+                "en": "After you save, a message says Lead saved, with an Add details button (1). The new lead is in the New Lead stage."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/new-lead-06b.pt.jpg",
-                "en": "help/img/guides/pipeline/new-lead-06b.en.jpg"
+                "pt": "help/img/guides/pipeline/new-lead-10r3.pt.jpg",
+                "en": "help/img/guides/pipeline/new-lead-10r3.en.jpg"
               }
             }
           ]
@@ -33480,8 +33480,8 @@
                 "en": "How the first contact is recorded. Open a lead and tap Call, Text or WhatsApp (1). Apex asks what happened and saves the date, the time and the result in the contact log of the lead."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/sla-04r2.pt.jpg",
-                "en": "help/img/guides/pipeline/sla-04r2.en.jpg"
+                "pt": "help/img/guides/pipeline/sla-04r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-04r3.en.jpg"
               }
             },
             {
@@ -33491,8 +33491,8 @@
                 "en": "Even if you never answer, the time you pressed the button is still saved. The first contact is the earliest time in that log. A lead with no contact logged yet is not counted as late."
               },
               "image": {
-                "pt": "help/img/guides/pipeline/sla-05r2.pt.jpg",
-                "en": "help/img/guides/pipeline/sla-05r2.en.jpg"
+                "pt": "help/img/guides/pipeline/sla-05r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-05r3.en.jpg"
               }
             },
             {
@@ -33501,63 +33501,63 @@
                 "en": "The 24 hour tile. The box Outside 24h SLA (estimate) (1) counts the leads whose estimate was sent more than 24 hours after the lead arrived."
               },
               "image": {
-                "en": "help/img/guides/pipeline/sla-03.en.jpg",
-                "pt": "help/img/guides/pipeline/sla-03.pt.jpg"
+                "pt": "help/img/guides/pipeline/sla-06r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-06r3.en.jpg"
               },
               "n": 6
             },
             {
               "text": {
-                "pt": "A frase embaixo do número diz: orçamento em até 24 horas.",
-                "en": "The sentence under the number says: estimate within 24 hours."
+                "pt": "A frase embaixo do número (1) diz: orçamento em até 24 horas.",
+                "en": "The sentence under the number (1) says: estimate within 24 hours."
               },
               "image": {
-                "en": "help/img/guides/pipeline/sla-03.en.jpg",
-                "pt": "help/img/guides/pipeline/sla-03.pt.jpg"
+                "pt": "help/img/guides/pipeline/sla-07r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-07r3.en.jpg"
               },
               "n": 7
             },
             {
               "text": {
-                "pt": "Na imagem aparece um ! vermelho e 4, então 4 leads receberam o orçamento tarde.",
-                "en": "In the picture it shows a red ! and 4, so 4 leads got their estimate late."
+                "pt": "Um ! vermelho e um número (1), por exemplo 8, quer dizer que tantos leads receberam o orçamento tarde.",
+                "en": "A red ! and a number (1), for example 8, means that many leads got their estimate late."
               },
               "image": {
-                "en": "help/img/guides/pipeline/sla-03.en.jpg",
-                "pt": "help/img/guides/pipeline/sla-03.pt.jpg"
+                "pt": "help/img/guides/pipeline/sla-08r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-08r3.en.jpg"
               },
               "n": 8
             },
             {
               "text": {
-                "pt": "Como voltar ao visto verde. Um lead contatado tarde continua contado: a hora do primeiro contato não muda.",
-                "en": "How to get back to the green check. A lead that was contacted late stays counted: the first contact time does not change."
+                "pt": "Como voltar ao visto verde. Em uma caixa como esta (1), um lead contatado tarde continua contado: a hora do primeiro contato não muda.",
+                "en": "How to get back to the green check. On a box like this one (1), a lead that was contacted late stays counted: the first contact time does not change."
               },
               "image": {
-                "en": "help/img/guides/pipeline/sla-03.en.jpg",
-                "pt": "help/img/guides/pipeline/sla-03.pt.jpg"
+                "pt": "help/img/guides/pipeline/sla-09r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-09r3.en.jpg"
               },
               "n": 9
             },
             {
               "text": {
-                "pt": "Então, daqui para a frente, toque em Ligar em cada lead novo assim que ele chegar, em até 5 minutos, e responda o que aconteceu. Envie cada orçamento em até 24 horas.",
-                "en": "So from now on tap Call on every new lead as soon as it arrives, within 5 minutes, and answer what happened. Send each estimate within 24 hours."
+                "pt": "Daqui para a frente, toque em Ligar (1) em cada lead novo assim que ele chegar, em até 5 minutos, e responda o que aconteceu. Envie cada orçamento em até 24 horas.",
+                "en": "From now on, tap Call (1) on every new lead as soon as it arrives, within 5 minutes, and answer what happened. Send each estimate within 24 hours."
               },
               "image": {
-                "en": "help/img/guides/pipeline/sla-03.en.jpg",
-                "pt": "help/img/guides/pipeline/sla-03.pt.jpg"
+                "pt": "help/img/guides/pipeline/sla-10r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-10r3.en.jpg"
               },
               "n": 10
             },
             {
               "text": {
-                "pt": "Os números seguem os seus filtros, então escolha um mês sem lead atrasado para ver o visto verde.",
-                "en": "The numbers follow your filters, so pick a month with no late lead to see the green check mark."
+                "pt": "Os números das caixas seguem os seus filtros, como Todos os meses (1). Escolha um mês sem lead atrasado para ver o visto verde.",
+                "en": "The numbers in the boxes follow your filters, such as All months (1). Pick a month with no late lead to see the green check mark."
               },
               "image": {
-                "en": "help/img/guides/pipeline/sla-03.en.jpg",
-                "pt": "help/img/guides/pipeline/sla-03.pt.jpg"
+                "pt": "help/img/guides/pipeline/sla-11r3.pt.jpg",
+                "en": "help/img/guides/pipeline/sla-11r3.en.jpg"
               },
               "n": 11
             }

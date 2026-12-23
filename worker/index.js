@@ -58547,6 +58547,8 @@ async function handlePostPublicContractSign(token, request, env) {
             try { await gmContractChainInvoice(env, request, c, signer); }
             catch (eInv) { console.error("one-link flow: invoice step failed", eInv && eInv.message); await gmContractChainInvoiceStopped(env, c, "unexpected error: " + (eInv && eInv.message)); }
         }
+        // The owner hears about every signature. A stopped flow already pushed "Contract signed, the invoice needs you".
+        if (!c.flow_stopped) { await gmContractSignedPush(env, c, signer); }
         // The materials order draft: ABC linked lines of the accepted estimate become a draft the owner reviews.
         // It never makes signing fail and never calls ABC.
         try { await abcDraftEnsureForContract(env, c.client_id, c.id, "contract signed"); }
@@ -58592,7 +58594,22 @@ async function gmContractChainInvoice(env, request, c, customerName) {
     await gmContractEvent(env, c.client_id, c.id, actor, "flow_invoice_sent", { invoice: inv.number, customer: customerName });
 }
 
+// The customer signed the contract: one push to the owner. Never fails the signing.
+async function gmContractSignedPush(env, c, signer) {
+    try {
+        var targets = await gmClientPushTargets(env, c.client_id, { owner: true });
+        if (!targets.length) { return; }
+        var en = (await gmOwnerPushLang(env, c.client_id)) === "en";
+        await pushToUsers(env, targets, {
+            title: en ? "Contract signed" : "Contrato assinado",
+            body: signer + (en ? " signed the contract " : " assinou o contrato ") + contractDisplayNumber(c),
+            url: c.lead_id ? "/portal.html?tab=gmcrm&lead=" + encodeURIComponent(c.lead_id) : "/portal.html?tab=analytics"
+        });
+    } catch (e) { console.error("contract signed push failed", e && e.message); }
+}
+
 async function gmContractChainInvoiceStopped(env, c, reasonBoth) {
+    c.flow_stopped = true;
     var reason = gmReasonIn(reasonBoth, "en");
     try {
         await gmContractEvent(env, c.client_id, c.id, "system", "flow_stopped", { step: "invoice", reason: reason });

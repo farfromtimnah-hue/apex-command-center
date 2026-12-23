@@ -58328,6 +58328,8 @@ async function gmEstimateLinePairs(env, clientId, options) {
 // username/password login pushes under "login:<username>" once its device
 // has registered with that session (handlePostApnsToken / subscribe).
 async function gmClientPushTargets(env, clientId, who) {
+    // A TEST client never pings its own logins: the notice goes to the developer (see pushRolesForClient).
+    if (typeof clientId === "string" && /^test-/.test(clientId)) { return pushRecipientsForClient(env, clientId, ["developer"]); }
     var out = [];
     if (!who || who.owner) {
         var us = (await env.DB.prepare("SELECT email FROM users WHERE client_id = ? AND role = 'client'").bind(clientId).all()).results || [];

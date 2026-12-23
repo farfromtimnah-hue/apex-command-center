@@ -4669,3 +4669,6 @@ GM_LEAD_CARD_V2 is now true (first lines of lead-card.js): the new card shows in
 
 ## 2026-12-23 Owner alert when a customer signs a contract
 DONE: handlePostPublicContractSign now pushes "Contract signed" to the owner (gmContractSignedPush). A stopped one link flow keeps its own push only. Test scripts/test-contract-signed-push.mjs. NOT done: not seen on a phone; no alert for a signed change order or a paid invoice (not asked); deploy.sh vault gate test not run (no VAULT_SERVICE_TOKEN in this session).
+
+## 2026-12-23 Test client owner alerts go to the developer
+gmClientPushTargets returns the developer for a test- client (Nicole 2026-12-19 re-route rule). Full test run: 337 passed.

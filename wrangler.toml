@@ -94,8 +94,8 @@ new_sqlite_classes = ["ClaudeBudget"]
 [vars]
 FIREBASE_PROJECT_ID          = "apex-command-center-4b038"
 # Apex connector for Claude: the kill switch. "0" means every connector route
-# answers 404. It stays "0" until the connector is finished and reviewed.
-MCP_ENABLED = "0"
+# answers 404. "1" since 2026-12-26: on for the test client only (the allow list in worker/index.js).
+MCP_ENABLED = "1"
 # The connector's permanent public address (decided 2026-12-07). Owners paste <this>/mcp into Claude.
 MCP_PUBLIC_ORIGIN = "https://mcp.resonateai.online"
 # Run B phase 11: where a consulting business that staff turned off is sent

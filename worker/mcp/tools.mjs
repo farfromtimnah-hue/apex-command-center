@@ -191,10 +191,10 @@ const DEFINITIONS = [
     {
         name: "place_estimate_draft",
         title: "Put the estimate into Apex as a draft",
-        area: "estimates", effects: ["add"],
+        area: "estimates", effects: ["change"],
         description: "Makes a complete estimate draft (see save_estimate_draft) a draft estimate in Apex, with the app's own checks, made by Claude (AI). It stays a draft: the owner reviews it in Apex and does the steps that finish it (sending, the contract, signing). Nothing is sent to the customer.",
         inputSchema: { type: "object", properties: { draft_id: RECORD_ID }, required: ["draft_id"], additionalProperties: false },
-        annotations: ACTION
+        annotations: CHANGE
     },
     {
         name: "create_draft_invoices",

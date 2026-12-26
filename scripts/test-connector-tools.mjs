@@ -43,9 +43,9 @@ const tools = allTools.slice(0, 6);
 const HASH = createHash("sha256").update(JSON.stringify(tools)).digest("hex");
 ok(HASH === "e78790766b875ca8f40c524f0e4d3759b92086e7e66de4d4944afe2e566a84ab", "the SHA-256 of the six read tool objects (names, titles, descriptions, schemas, annotations) is the pinned one of run 3", HASH);
 const HASH_ALL = createHash("sha256").update(JSON.stringify(allTools)).digest("hex");
-ok(HASH_ALL === "56896322d6a98e76d93d85d3df6b023b5d0fee2f30a029a4bd9aabf713260598", "the SHA-256 of the whole list with the actions is the pinned one (stage 1 2026-12-26: the three tools that modify a record say destructiveHint true)", HASH_ALL);
+ok(HASH_ALL === "d78ef76d2986cf50390af5648ebdf107d52c31feeb98beef05ff017a54b9482e", "the SHA-256 of the whole list with the actions is the pinned one (stage 1 2026-12-26: the four tools that modify a record say destructiveHint true, place_estimate_draft among them: it changes the lead's value, costs and job name)", HASH_ALL);
 const actionTools = allTools.slice(6);
-ok(actionTools.every((t) => t.name === "get_estimate_drafts" ? (t.annotations.readOnlyHint === true && Object.keys(t.annotations).length === 2) : JSON.stringify(t.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: ["update_lead", "log_lead_follow_up", "save_estimate_draft"].includes(t.name), idempotentHint: false, openWorldHint: false })),
+ok(actionTools.every((t) => t.name === "get_estimate_drafts" ? (t.annotations.readOnlyHint === true && Object.keys(t.annotations).length === 2) : JSON.stringify(t.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: ["update_lead", "log_lead_follow_up", "save_estimate_draft", "place_estimate_draft"].includes(t.name), idempotentHint: false, openWorldHint: false })),
   "every action declares readOnlyHint false, idempotentHint false, openWorldHint false, and destructiveHint true only when it modifies; the drafts read is read only");
 ok(actionTools.every((t) => t.inputSchema.type === "object" && t.inputSchema.additionalProperties === false), "each action's input schema sets additionalProperties false");
 ok(tools.every((t) => JSON.stringify(Object.keys(t)) === JSON.stringify(["name", "title", "description", "inputSchema", "annotations"])), "each tool carries name, title, description, inputSchema and annotations and nothing else");

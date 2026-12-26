@@ -1951,6 +1951,7 @@ function gmReviewFallback() {
   });
 }
 
+// I2: a salesperson photo, taken or chosen and framed in the page.
 // ── The salesperson's photo screen (Nicole 2026-12-26) ───────────────────
 // Line up the face inside the real card frame: live camera, or a chosen photo
 // dragged and zoomed. Only the square under the circle is uploaded (512px

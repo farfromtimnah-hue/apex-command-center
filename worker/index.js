@@ -765,6 +765,12 @@ function mcpToolNoText() { return ""; }
 // The record of a lead, with the days since the last logged contact (the
 // contact date, or the day the lead was created when there is none).
 function mcpToolLeadRecord(kind, row, scope) {
+    // No source: the person who typed the lead in (see gmAddedByNames). An
+    // email is never handed to the assistant.
+    var by = String(row.created_by || "").trim();
+    if (!row.origem && by && by.indexOf("@") === -1 && ["client", BK_ACTOR, META_ACTOR, THUMBTACK_ACTOR].indexOf(by) === -1 && gmDisplayActor(by)) {
+        row = Object.assign({}, row, { origem: "Added by " + by });
+    }
     var last = scope.shape.mcpPlainOk("day", row.data_contato) ? row.data_contato : scope.shape.mcpEasternDay(row.created_at);
     return scope.shape.mcpRecord(kind, row, scope.finances, { days_without_contact: scope.shape.mcpDaysBetween(last, scope.today) });
 }
@@ -29939,6 +29945,32 @@ async function handlePutGmViewMode(id, request, env) {
 //     formulas were #REF! and silently returned 0 — do not "preserve" that)
 //   - live_count feeds the view-mode threshold and EXCLUDES Fechado/Perdido
 
+// A lead with no source counts the person who typed it in as the source. The
+// name is read from created_by and is never stored in origem, so a source
+// chosen later replaces it. An email is swapped for its display name. Rows
+// with no creator (old and imported ones) and automatic writers get nothing.
+async function gmAddedByNames(env, clientId, rows) {
+    var names = {};
+    var notAPerson = ["system", "developer", "client", BK_ACTOR, META_ACTOR, THUMBTACK_ACTOR];
+    for (var i = 0; i < rows.length; i++) {
+        var by = String(rows[i].created_by || "").trim();
+        if (!by || names[by] !== undefined || notAPerson.indexOf(by) !== -1) { continue; }
+        names[by] = by;
+        if (by.indexOf("@") === -1) { continue; }
+        var u = await env.DB.prepare("SELECT display_name FROM users WHERE email = ?").bind(by).first();
+        if (!u || !u.display_name) {
+            u = await env.DB.prepare("SELECT seller_name AS display_name FROM client_logins WHERE client_id = ? AND username = ?").bind(clientId, by).first();
+        }
+        if (u && u.display_name) { names[by] = u.display_name; }
+    }
+    return names;
+}
+
+function gmAddedBy(row, names) {
+    if (gmLeadSourcesList(row).length) { return null; }
+    return names[String(row.created_by || "").trim()] || null;
+}
+
 async function handleGetGmLeads(id, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -30060,9 +30092,10 @@ async function handleGetGmLeads(id, request, env) {
         // no_prazo comes back null for every lead — a lead has no
         // prazo_previsto/entrega_real — and the sheet does not render that row.
         var leadCfg = await gmGetConfig(env, id);
+        var addedNames = await gmAddedByNames(env, id, rows.results || []);
         var leadRows = (rows.results || []).map(function(r) {
             var computed = gmJobComputed(r, leadCfg.target_margin);
-            return Object.assign({}, r, computed);
+            return Object.assign({ added_by: gmAddedBy(r, addedNames) }, r, computed);
         });
         return jsonOk({
             leads: leadRows,
@@ -31479,7 +31512,7 @@ async function gmLeadRelatedRows(env, clientId, lead, sellerName) {
     var sellerSql = sellerName ? " AND (l.vendedor = ? OR l.vendedor_secundario = ?)" : "";
     if (sellerName) { binds.push(sellerName, sellerName); }
     var relStmt = env.DB.prepare(
-        "SELECT l.id, l.cliente, l.estagio, l.valor, l.data_lead, l.created_at, l.stage_changed_at, l.origem, l.sources_json, l.phone_key, l.spouse_phone_key, " +
+        "SELECT l.id, l.cliente, l.estagio, l.valor, l.data_lead, l.created_at, l.stage_changed_at, l.origem, l.sources_json, l.created_by, l.phone_key, l.spouse_phone_key, " +
         "j.id AS project_id, COALESCE(j.job_name, j.obra) AS project_name " +
         "FROM gm_leads l LEFT JOIN gm_jobs j ON j.lead_id = l.id AND j.client_id = l.client_id " +
         "WHERE l.client_id = ? AND l.id != ? AND l.merged_into_lead_id IS NULL AND (" + conds.join(" OR ") + ")" + sellerSql + " " +
@@ -31496,12 +31529,15 @@ async function gmLeadRelatedRows(env, clientId, lead, sellerName) {
         if (k.kind === "not_duplicate") { notSame[oid] = true; }
     });
     var out = { duplicates: [], past_work: [] };
+    var addedNames = await gmAddedByNames(env, clientId, res.results || []);
     (res.results || []).forEach(function(r) {
         var sources = gmLeadSourcesList(r);
         var item = {
             id: r.id, name: r.cliente, stage: r.estagio, value: r.valor === undefined ? null : r.valor,
             date: r.data_lead || r.created_at || null, source: r.origem || sources[0] || null, sources: sources
         };
+        var addedBy = gmAddedBy(r, addedNames);
+        if (addedBy) { item.added_by = addedBy; }
         if (r.estagio === "fechado") {
             if (notSame[r.id]) { return; }
             item.closed_at = r.stage_changed_at || null;
@@ -35310,14 +35346,22 @@ async function handleGetGmSellerDiagnostics(id, request, env) {
         // implied: where a seller's leads come overwhelmingly from one source,
         // the row says so, so nobody reads a lopsided row as performance.
         var origemRows = await env.DB.prepare(
-            "SELECT vendedor, origem, COUNT(*) AS n FROM gm_leads " +
+            "SELECT vendedor, origem, sources_json, created_by, COUNT(*) AS n FROM gm_leads " +
             "WHERE client_id = ? AND merged_into_lead_id IS NULL AND vendedor IS NOT NULL AND vendedor <> '' " +
-            "GROUP BY vendedor, origem"
+            "GROUP BY vendedor, origem, sources_json, created_by"
         ).bind(id).all();
         var origemBySeller = {};
+        var addedNames = await gmAddedByNames(env, id, origemRows.results || []);
+        var origemGroups = {};
         (origemRows.results || []).forEach(function(r) {
-            if (!origemBySeller[r.vendedor]) { origemBySeller[r.vendedor] = []; }
-            origemBySeller[r.vendedor].push({ origem: r.origem || "(sem origem)", n: r.n });
+            var by = gmDisplayActor(gmAddedBy(r, addedNames));
+            var key = JSON.stringify([r.vendedor, r.origem || "", by || ""]);
+            if (!origemGroups[key]) {
+                origemGroups[key] = { origem: r.origem || "(sem origem)", added_by: by, n: 0 };
+                if (!origemBySeller[r.vendedor]) { origemBySeller[r.vendedor] = []; }
+                origemBySeller[r.vendedor].push(origemGroups[key]);
+            }
+            origemGroups[key].n += r.n;
         });
 
         var sellerMoney = sellers.map(function(name) {
@@ -35336,7 +35380,7 @@ async function handleGetGmSellerDiagnostics(id, request, env) {
                 var top = mine.slice().sort(function(a, b) { return b.n - a.n; })[0];
                 if (top && top.n / totalOrigem >= 0.6) {
                     conc = {
-                        origem: top.origem, count: top.n, of: totalOrigem,
+                        origem: top.origem, added_by: top.added_by, count: top.n, of: totalOrigem,
                         pct: Math.round((top.n / totalOrigem) * 100)
                     };
                 }

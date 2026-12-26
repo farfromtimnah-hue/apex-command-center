@@ -453,7 +453,7 @@ function gmLcSourcesList(lead) {
 // The sources row. A lead can have more than one source once a merge keeps both (phase 4 fills sources_json).
 function gmLcSourcesRowHtml(lead) {
   var list = gmLcSourcesList(lead).map(function(s) { return gmStatusLabel(s); });
-  return gmSheetRowHtml("compass", gmT("Origem", "Source"), escHtml(list.join(gmT(" e ", " and "))), gmLcEditJs("origem"), null,
+  return gmSheetRowHtml("compass", gmT("Origem", "Source"), escHtml(list.join(gmT(" e ", " and ")) || (typeof gmLeadSourceFallback === "function" ? gmLeadSourceFallback(lead) : "")), gmLcEditJs("origem"), null,
     list.length > 1 ? "" : escHtml(gmT("Um lead pode ter mais de uma origem", "A lead can have more than one source")));
 }
 

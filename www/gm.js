@@ -2388,6 +2388,7 @@ function gmLeadSearchRank(lead) {
     if (v == null || v === "") { continue; }
     if (gmSearchNorm(v).indexOf(q) !== -1) { return 1; }
   }
+  if (typeof gmLeadSourceFallback === "function" && gmSearchNorm(gmLeadSourceFallback(lead)).indexOf(q) !== -1) { return 1; }
 
   // The stage as the reader sees it, not the raw key.
   if (gmSearchNorm(gmStageLabel(lead.estagio)).indexOf(q) !== -1) { return 1; }
@@ -2905,6 +2906,11 @@ function gmQuickAddOpen() {
     chips += '<button type="button" class="gm-choice-chip' + (gmQuickServicos.indexOf(s) !== -1 ? " gm-chip-sel" : "") +
       '" data-opt-idx="' + i + '" onclick="gmQuickPickServico(this)">' + escHtml(s) + '</button>';
   });
+  var origens = (gmConfig.method && gmConfig.method.origens) || [];
+  var origemOptions = '<option value="">—</option>';
+  origens.forEach(function(o) {
+    origemOptions += '<option value="' + escHtml(o) + '"' + (o === draft.origem ? " selected" : "") + '>' + escHtml(gmStatusLabel(o)) + '</option>';
+  });
   var body =
     '<label class="field-label">' + gmT("Nome", "Name") + ' *</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaNome" value="' + escHtml(draft.nome || "") + '" oninput="gmQuickDraftSave()"></div>' +
@@ -2920,6 +2926,9 @@ function gmQuickAddOpen() {
     '<div class="gm-editor-input"><input type="text" id="gmQaCity" value="' + escHtml(draft.city || "") + '" oninput="gmQuickDraftSave()"></div>' +
     '<label class="u-mt-12px field-label">' + gmT("Serviço", "Service") + '</label>' +
     '<div class="gm-chip-set" id="gmQaServicos">' + chips + '</div>' +
+    '<label class="u-mt-12px field-label">' + gmT("De onde veio este lead? (opcional)", "Where did this lead come from? (optional)") + '</label>' +
+    '<div class="gm-editor-input"><select id="gmQaOrigem" onchange="gmQuickDraftSave()">' + origemOptions + '</select></div>' +
+    '<div class="gm-derived-note">' + gmT("Em branco, conta como adicionado por você.", "Left blank, it counts as added by you.") + '</div>' +
     '<div class="gm-derived-note">' +
     // The stage name is interpolated from the label table rather than written
     // into the sentence: the English copy used to read "Stage: Novo Lead",
@@ -2953,12 +2962,14 @@ function gmQuickDraftSave() {
   var telEl = document.getElementById("gmQaTel");
   var addrEl = document.getElementById("gmQaAddress");
   var cityEl = document.getElementById("gmQaCity");
+  var origemEl = document.getElementById("gmQaOrigem");
   try {
     localStorage.setItem(gmQuickDraftKey(), JSON.stringify({
       nome: nomeEl ? nomeEl.value : "",
       telefone: telEl ? telEl.value : "",
       address: addrEl ? addrEl.value : "",
       city: cityEl ? cityEl.value : "",
+      origem: origemEl ? origemEl.value : "",
       servico: gmQuickServicos.length ? gmQuickServicos.join(", ") : null
     }));
   } catch (e) {}
@@ -2971,6 +2982,7 @@ function gmQuickAddSave() {
   var cityEl = document.getElementById("gmQaCity");
   var addr = addrEl ? (addrEl.value || "").trim() : "";
   var city = cityEl ? (cityEl.value || "").trim() : "";
+  var origemEl = document.getElementById("gmQaOrigem");
   if (!nome) {
     gmToast(gmT("O nome é obrigatório.", "Name is required."));
     return;
@@ -2985,6 +2997,7 @@ function gmQuickAddSave() {
     telefone: tel || null,
     address: addr || null,
     city: city || null,
+    origem: (origemEl && origemEl.value) || null,
     servico: gmQuickServicos.length ? gmQuickServicos.join(", ") : null,
     estagio: "novo_lead",
     data_lead: gmNowLocalIso(),
@@ -3568,6 +3581,14 @@ function gmLeadFieldDefs() {
   ];
 }
 
+// No source chosen: whoever typed the lead in counts as the source. added_by
+// comes from the server; it is empty for imported and old rows with no creator.
+function gmLeadSourceFallback(lead) {
+  if (!lead || !lead.added_by || lead.origem) { return ""; }
+  try { var s = JSON.parse(lead.sources_json || "null"); if (Array.isArray(s) && s.length) { return ""; } } catch (e) {}
+  return gmT("Adicionado por ", "Added by ") + lead.added_by;
+}
+
 function gmLeadFieldDisplay(lead, def) {
   var v = lead[def.key];
   if (v === null || v === undefined || v === "") { return ""; }
@@ -3807,7 +3828,7 @@ function gmRenderLeadSheet() {
     gmSheetRowHtml("briefcase", gmT("Serviço(s)", "Service(s)"), val("servico"), edit("servico")) +
     ((window.PORTAL_IS_SELLER === true) || gmListEmpty(gmConfig.config.vendedores) ? "" :
       gmSheetRowHtml("person", gmT("Vendedor", "Salesperson"), val("vendedor"), edit("vendedor"))) +
-    gmSheetRowHtml("compass", gmT("Origem", "Source"), val("origem"), edit("origem")) +
+    gmSheetRowHtml("compass", gmT("Origem", "Source"), val("origem") || escHtml(gmLeadSourceFallback(lead)), edit("origem")) +
     gmSheetRowHtml("handshake", gmT("Parceiro", "Partner"), val("parceiro_id"), edit("parceiro_id"),
       "crm-lead-partner") +
     gmSheetRowHtml("phone", gmT("Telefone", "Phone"), val("telefone"), edit("telefone")) +
@@ -20778,6 +20799,7 @@ function gmGridRaw(lead, key, ctx) {
       // The same rule as the Pipeline's month filter: when the lead arrived,
       // falling back to when the row was created.
       return String(lead.data_lead || lead.created_at || "").slice(0, 7);
+    case "origem":   return lead.origem || (ctx.sourceFallback ? ctx.sourceFallback(lead) : "");
     case "parceiro": return lead.parceiro_name || "";
     case "servico":  return gmServicoList(lead.servico).join(", ");
     case "paused_until": return gmGridLocalMs(lead.paused_until);
@@ -20800,7 +20822,7 @@ function gmGridLabel(lead, key, ctx) {
     case "followups":
     case "dias_estagio": return String(r);
     case "estagio":      return ctx.stageLabel(lead.estagio);
-    case "origem":       return ctx.statusLabel(lead.origem);
+    case "origem":       return ctx.statusLabel(r);
     case "mes_lead":     return ctx.monthLabel(r);
     case "telefone":     return ctx.fmtPhone(lead.telefone);
     case "data_lead":    return ctx.fmtDateTime(lead.data_lead);
@@ -21330,6 +21352,7 @@ function gmGridCtx() {
     stageOrder: stages,
     stageLabel: function(k) { return gmStageLabel(k); },
     statusLabel: function(v) { return gmStatusLabel(v); },
+    sourceFallback: function(lead) { return gmLeadSourceFallback(lead); },
     monthLabel: function(k) { return gmMonthLabel(k); },
     fmtMoney: function(n) { return gmMoney(Math.round(n * 100)); },
     fmtDay: function(ms) {

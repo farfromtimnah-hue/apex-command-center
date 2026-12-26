@@ -92,10 +92,11 @@ const OPTIONAL_FNS = ["gmReasonUiHeader", "gmLostReasonCheck", "gmOtherLogStmt",
   "gmMergePlan", "gmMergeChildStmts", "gmMergeEmpty", "gmLeadSourcesList", "gmLeadBodyId", "gmReadJsonBody", "gmLeadLinkStmt", "handlePostGmLeadMerge", "handlePostGmLeadUnmerge", "handlePostGmLeadSameCustomer", "handlePostGmLeadNotDuplicate",
   "gmTextTemplateFields", "gmTextTemplateOwnerGuard", "handleGetGmTextTemplates", "handlePostGmTextTemplate", "handlePutGmTextTemplate", "handleDeleteGmTextTemplate",
   "gmThumbtackReviewLinkParse", "gmThumbtackReviewMessage", "gmReviewLinkParse", "gmReviewMessage", "gmReviewLinkRead", "gmReviewLast", "gmReviewPayload",
-  "gmFirstName", "gmReviewLeadFor", "gmReviewTarget", "handleGetGmLeadReviewRequest", "handlePostGmLeadReviewRequest", "gmStageNeedsResolve", "handleGetGmConfig"];
+  "gmAddedByNames", "gmAddedBy", "gmFirstName", "gmReviewLeadFor", "gmReviewTarget", "handleGetGmLeadReviewRequest", "handlePostGmLeadReviewRequest", "gmStageNeedsResolve", "handleGetGmConfig"];
 const OPTIONAL_VARS = ["GM_LEAD_LOST_REASONS", "GM_US_STATES", "GM_FINANCE_STATUSES", "GM_LEAD_REASON_COLS", "GM_NOT_PAUSED_SQL", "GM_LEAD_RULE_BODY_KEYS",
   "GM_LEAD_METHODS", "GM_LEAD_LANGS", "GM_LEAD_DECISION", "GM_MERGE_CHILD_TABLES", "GM_MERGE_FILL_ONLY", "GM_MERGE_NEWEST_WINS", "GM_MERGE_ADDRESS_GROUP", "GM_ORIGENS",
-  "GM_TEXT_OBJECTION_KEYS", "GM_TEXT_MERGE_FIELDS", "GM_TEXT_TEMPLATE_COLS", "GM_REVIEW_LINK_HOSTS", "GM_SEND_CHANNELS", "GM_LEAD_STAGE_NEEDS"];
+  "GM_TEXT_OBJECTION_KEYS", "GM_TEXT_MERGE_FIELDS", "GM_TEXT_TEMPLATE_COLS", "GM_REVIEW_LINK_HOSTS", "GM_SEND_CHANNELS", "GM_LEAD_STAGE_NEEDS",
+  "BK_ACTOR", "META_ACTOR", "THUMBTACK_ACTOR"];
 
 // Loads the real functions. Pieces that do not exist yet are simply left out,
 // so a test written before the change fails on its assertions, not on setup.

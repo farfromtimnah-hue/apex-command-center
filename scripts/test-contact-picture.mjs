@@ -6,7 +6,8 @@
 //
 //   node scripts/test-contact-picture.mjs
 import { deflateSync } from "node:zlib";
-import { build, workerSrc } from "./fixtures/d1-shim.mjs";
+import { readFileSync } from "node:fs";
+import { build } from "./fixtures/d1-shim.mjs";
 import { CARD, composeContactPicture, readPng, coveragePng, nameOverlay, plateFor, rgbOf } from "../worker/contact-picture.mjs";
 
 let fail = 0;
@@ -189,8 +190,7 @@ for (const [label, w, h] of [["very wide", 1200, 80], ["very tall", 100, 700]]) 
 
 // ── through the real vCard builder ────────────────────────────────────────
 {
-  const src = workerSrc.replace('import("./contact-picture.mjs")', 'import("' + new URL("../worker/contact-picture.mjs", import.meta.url).href + '")');
-  const F = build(["gmVcardPhotoBytes", "gmContactPictureBytes", "gmBuildVcard", "gmVcardEsc", "gmVcardFold", "gmBytesToB64", "referralHexOrNull"], ["GM_VCARD_PHOTO_SIZE", "GM_VCARD_PHOTO_PAD_BG"], {}, src);
+  const F = build(["gmVcardPhotoBytes", "gmContactPictureBytes", "gmBuildVcard", "gmVcardEsc", "gmVcardFold", "gmBytesToB64", "referralHexOrNull"], ["GM_VCARD_PHOTO_SIZE", "GM_VCARD_PHOTO_PAD_BG"], {});
   const files = { [PHOTO]: face(), logo: logo(600, 140, GOLD) };
   const card = async (lang, brand, env) => F.gmBuildVcard(env, { company: "Marlow Pool & Patio", first: "Lucas", phone: "4075550100", urls: [],
     note: lang === "pt" ? "Conhece alguém que precisa disso?" : "Know someone who needs this?", logoKey: "logo", sellerPhotoKey: PHOTO, brandHex: brand });
@@ -207,6 +207,50 @@ for (const [label, w, h] of [["very wide", 1200, 80], ["very tall", 100, 700]]) 
   ok(logoLayer(swapped.log[0]).w === logoLayer(swapped.log[0]).h, "a new logo is on the very next card");
   const noDraw = world(files); noDraw.env.IMAGES = { info: noDraw.env.IMAGES.info, input: () => { throw new Error("Images is down"); } };
   ok(photoOf(await card("en", TEAL, noDraw.env)).equals(Buffer.from(files[PHOTO])), "if Images fails, the card still carries the salesperson's photo as before");
+}
+
+// ── composed once, kept, recomposed on any change, never a fallback ───────
+{
+  const files = { [PHOTO]: face(), logo: logo(600, 140, GOLD) };
+  const store = new Map(), tags = new Map();
+  const w = world(files);
+  const plain = w.env.ASSETS.get;
+  w.env.ASSETS = {
+    get: async (k) => store.get(k) || plain(k),
+    head: async (k) => (files[k] ? { etag: tags.get(k) || "1" } : null),
+    put: async (k, buf, o) => store.set(k, { customMetadata: o.customMetadata, arrayBuffer: async () => buf })
+  };
+  const o = { clientId: "c", photoKey: PHOTO, logoKey: "logo", brandHex: TEAL, name: "Marlow Pool & Patio" };
+  const composed = () => w.log.length;
+  const first = await composeContactPicture(w.env, o), again = await composeContactPicture(w.env, o);
+  ok(composed() === 1 && Buffer.from(first.buf).equals(Buffer.from(again.buf)), "a second download is served from the kept copy, not composed again");
+  ok([...store.keys()].join() === "contact-cards/c/lucas.jpg", "one kept picture per salesperson, under the business's own folder");
+  let n = 1;
+  const changes = [
+    ["a new photo in the same file name", () => tags.set(PHOTO, "2"), o],
+    ["a new logo file", () => tags.set("logo", "2"), o],
+    ["a new colour", () => {}, { ...o, brandHex: "#aa2200" }],
+    ["a new company name", () => {}, { ...o, name: "Marlow Pools" }],
+    ["a new template version", () => { CARD.version++; }, o]
+  ];
+  for (const [label, change, opts] of changes) {
+    change(); await composeContactPicture(w.env, opts);
+    ok(composed() === ++n && store.size === 1, label + " recomposes, over the same kept file");
+  }
+  CARD.version--;
+  store.clear();
+  await composeContactPicture(world(files).env, o);
+  w.env.ASSETS.get = async (k) => store.get(k) || (k === "logo" ? { arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer } : plain(k));
+  ok((await composeContactPicture(w.env, o)) !== null && store.size === 0, "a picture that had to use the name instead of the logo is not kept");
+  w.env.ASSETS.get = async (k) => store.get(k) || (k === PHOTO ? null : plain(k));
+  await composeContactPicture(w.env, o);
+  ok(store.size === 0, "a picture made without a photo that is on file is not kept");
+  w.env.ASSETS.get = async (k) => store.get(k) || plain(k);
+  w.env.IMAGES = { info: w.env.IMAGES.info, input: () => { throw new Error("Images is down"); } };
+  await composeContactPicture(w.env, o).catch(() => null);
+  ok(store.size === 0, "nothing is kept when Images fails");
+  const registry = JSON.parse(readFileSync(new URL("../data/deletion-registry-v1.json", import.meta.url), "utf8"));
+  ok(registry.prefixes.some((p) => p.re === "^contact-cards/{client}/" && p.picture === true), "the kept pictures are in the business deletion list");
 }
 
 console.log(fail ? ("\n" + fail + " FAILED") : "\nALL PASS");

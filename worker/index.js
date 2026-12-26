@@ -5512,7 +5512,11 @@ async function deletionRemovePerson(env, clientId, username, person, role) {
     var addr = "login:" + username;
     if (role === "seller") {
         var seat = await env.DB.prepare("SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?").bind(username, clientId).first();
-        await gmSellerCardRevoke(env, clientId, (seat && seat.seller_name) || (person && person.display_name));
+        var gone = (seat && seat.seller_name) || (person && person.display_name);
+        await gmSellerCardRevoke(env, clientId, gone);
+        // The stored contact picture carries their face (worker/contact-picture.mjs).
+        try { if (gone) { await env.ASSETS.delete("contact-cards/" + clientId + "/" + (await sha256Hex(gone)).slice(0, 24) + ".jpg"); } }
+        catch (eCard) { console.error("contact picture not removed: " + (eCard && eCard.message)); }
     }
     var stmts = [
         env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND username = ?").bind(clientId, username),
@@ -32692,7 +32696,7 @@ async function gmContactPictureBytes(env, opts) {
     try {
         // Loaded when needed, like the connector's modules; wrangler bundles it.
         var composeContactPicture = (await import("./contact-picture.mjs")).composeContactPicture;
-        var made = await composeContactPicture(env, { photoKey: opts.sellerPhotoKey, logoKey: opts.logoKey, brandHex: opts.brandHex, name: opts.company });
+        var made = await composeContactPicture(env, { clientId: opts.clientId, photoKey: opts.sellerPhotoKey, logoKey: opts.logoKey, brandHex: opts.brandHex, name: opts.company });
         if (made) { return made; }
     } catch (e) { console.error("[vcard] composed picture failed: " + (e && e.message)); }
     return gmVcardPhotoBytes(env, opts.sellerPhotoKey, opts.logoKey, opts.brandHex);
@@ -33198,7 +33202,7 @@ async function handleGetPublicCard(token, kind, request, env) {
         if (kind === "vcf") {
             var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_first, title: ctx.title, phone: ctx.phone, email: ctx.email,
                 urls: ctx.urls, note: ctx.language === "pt" ? "Conhece alguém que precisa disso? Toque em Indique um amigo acima." : "Know someone who needs this? Tap Refer a friend above.",
-                logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+                clientId: p.client_id, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
             return gmVcardResponse(v, [ctx.seller_first, ctx.company].filter(Boolean).join(" "));
         }
         return jsonOk({ card: {
@@ -33388,7 +33392,7 @@ async function handleGetPublicSellerCard(token, kind, request, env) {
         var link = DEFAULT_ORIGIN + "/card?s=" + token;
         if (kind === "vcf") {
             var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_name, title: ctx.title, phone: ctx.phone, email: ctx.email,
-                urls: ctx.urls, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+                urls: ctx.urls, clientId: p.client_id, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
             return gmVcardResponse(v, [ctx.seller_name, ctx.company].filter(Boolean).join(" "));
         }
         if (kind === "pkpass") {
@@ -33587,7 +33591,7 @@ async function handleGetReferralExtra(slug, kind, request, env) {
         if (kind === "photo") { return gmSellerPhotoResponse(env, full.client_id, full.seller_name); }
         var ctx = await gmCardContext(env, new URL(request.url).origin, full, false);
         var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_first, title: ctx.title, phone: ctx.phone, email: ctx.email,
-            urls: ctx.urls, note: null, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+            urls: ctx.urls, note: null, clientId: full.client_id, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
         return gmVcardResponse(v, [ctx.seller_first, ctx.company].filter(Boolean).join(" "));
     } catch (e) {
         return jsonErr("Error loading the contact: " + e.message, 500);

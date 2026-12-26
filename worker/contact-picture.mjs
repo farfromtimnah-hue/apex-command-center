@@ -2,9 +2,11 @@
 // circle, the whole company logo (or name) under it, all inside the round crop
 // a phone draws around a contact picture (Nicole, 2026-12-26).
 //
-// Composed on every vCard request from whatever is on file right now, so a new
-// photo, logo or colour shows on the next save with nothing to invalidate and
-// no copy of anyone's face stored anywhere.
+// Composed once, then kept in R2 as contact-cards/<business>/<salesperson>.jpg
+// with a fingerprint of the photo, logo, colour, name and template version. A
+// change to any of them recomposes on the next download. Only a complete picture
+// is kept, never a fallback. The stored copy holds a face: it is in the business
+// deletion registry and is removed when a salesperson deletes their sign in.
 //
 // The Images binding does the pixel work (resize, draw, JPEG). JavaScript only
 // makes the small overlays (colour, circle cut out, plate, letters) and reads a
@@ -20,6 +22,7 @@
 import FONT from "./contact-font.mjs";
 
 export const CARD = {
+    version: 1,                          // raise on any change to the look
     size: 512,
     circle: { x: 103, y: 42, d: 306 },
     under: { cy: 404, w: 290, h: 96 },   // logo or name below the photo
@@ -68,18 +71,22 @@ async function pipe(bytes, transform) {
     return new Uint8Array(await new Response(new Response(bytes).body.pipeThrough(transform)).arrayBuffer());
 }
 // One colour, an 8 bit coverage per pixel (null = solid). Small and cheap.
-export async function coveragePng(w, h, rgb, cover) {
+async function packRows(w, h, cover) {
+    const stride = cover ? w : Math.ceil(w / 8), rows = new Uint8Array(h * (stride + 1));
+    if (cover) { for (let y = 0; y < h; y++) { rows.set(cover.subarray(y * w, (y + 1) * w), y * (w + 1) + 1); } }
+    return pipe(rows, new CompressionStream("deflate"));
+}
+export async function coveragePng(w, h, rgb, cover, packed) {
     const head = new Uint8Array(13), view = new DataView(head.buffer);
     // A solid colour needs one bit a pixel and one palette entry.
     view.setUint32(0, w); view.setUint32(4, h); head[8] = cover ? 8 : 1; head[9] = 3;
-    const colours = cover ? 256 : 1, stride = cover ? w : Math.ceil(w / 8);
+    const colours = cover || packed ? 256 : 1;
+    if (packed) { head[8] = 8; }
     const palette = new Uint8Array(colours * 3), alpha = new Uint8Array(256);
     for (let i = 0; i < 256; i++) { if (i < colours) { palette.set(rgb, i * 3); } alpha[i] = i; }
-    const rows = new Uint8Array(h * (stride + 1));
-    if (cover) { for (let y = 0; y < h; y++) { rows.set(cover.subarray(y * w, (y + 1) * w), y * (w + 1) + 1); } }
     const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("PLTE", palette)];
-    if (cover) { parts.push(chunk("tRNS", alpha)); }
-    parts.push(chunk("IDAT", await pipe(rows, new CompressionStream("deflate"))), chunk("IEND", new Uint8Array(0)));
+    if (cover || packed) { parts.push(chunk("tRNS", alpha)); }
+    parts.push(chunk("IDAT", packed || await packRows(w, h, cover)), chunk("IEND", new Uint8Array(0)));
     return join(parts);
 }
 // Any non interlaced PNG to { w, h, rgba }. Only ever fed the small logo copies.
@@ -200,13 +207,22 @@ export function plateFor(img, bg) {
 // ── shapes and letters ────────────────────────────────────────────────────
 function circleCut(d) {
     const cover = new Uint8Array(d * d), r = d / 2;
+    const clear = (r - 0.5) * (r - 0.5), solid = (r + 0.5) * (r + 0.5);
     for (let y = 0; y < d; y++) {
         for (let x = 0; x < d; x++) {
-            const outside = Math.hypot(x + 0.5 - r, y + 0.5 - r) - r + 0.5;
-            cover[y * d + x] = outside <= 0 ? 0 : outside >= 1 ? 255 : Math.round(outside * 255);
+            const d2 = (x + 0.5 - r) * (x + 0.5 - r) + (y + 0.5 - r) * (y + 0.5 - r);
+            if (d2 > clear) { cover[y * d + x] = d2 >= solid ? 255 : Math.round((Math.sqrt(d2) - r + 0.5) * 255); }
         }
     }
     return cover;
+}
+// The cut out has the same shape for every business, only its colour differs:
+// its pixels are compressed once per running Worker. (Bytes are kept, never a
+// promise: a Worker may not share pending work between requests.)
+let circlePacked = null;
+async function circlePng(d, rgb) {
+    if (!circlePacked) { circlePacked = await packRows(d, d, circleCut(d)); }
+    return coveragePng(d, d, rgb, null, circlePacked);
 }
 function roundedRect(w, h, r) {
     const cover = new Uint8Array(w * h);
@@ -312,7 +328,7 @@ async function pngOf(env, bytes, transforms) {
 async function prepareLogo(env, bytes, box, bg) {
     try {
         const info = await env.IMAGES.info(stream(bytes));
-        const probe = await readPng(await pngOf(env, bytes, [{ width: 160, height: 160, fit: "scale-down" }]));
+        const probe = await readPng(await pngOf(env, bytes, [{ width: 128, height: 128, fit: "scale-down" }]));
         const found = contentBox(probe);
         const transforms = [];
         // A rotated photo style file reports its sides swapped: never trim then.
@@ -330,20 +346,53 @@ async function prepareLogo(env, bytes, box, bg) {
         const pad = plate ? 10 : 0;
         transforms.push({ width: box.w - 2 * pad, height: box.h - 2 * pad, fit: "contain" });
         const png = await pngOf(env, bytes, transforms);
-        const size = await readPng(png);
-        return { png: png, w: size.w, h: size.h, plate: plate, pad: pad };
+        // Only its size is needed, and that is in the header: no decode.
+        const head = new DataView(png);
+        return { png: png, w: head.getUint32(16), h: head.getUint32(20), plate: plate, pad: pad };
     } catch (e) {
         console.error("[contact picture] logo left out: " + (e && e.message));
         return null;
     }
 }
 
+// Where this picture is kept and what it must match. null = do not keep it:
+// no business id, or a file that cannot be identified.
+async function cacheSlot(env, opts, bgHex) {
+    if (!opts.clientId || !env.ASSETS.head || !env.ASSETS.put) { return null; }
+    try {
+        const parts = [CARD.version, bgHex, String(opts.name || "")];
+        for (const key of [opts.photoKey, opts.logoKey]) {
+            if (!key) { parts.push(""); continue; }
+            const head = await env.ASSETS.head(key);
+            if (!head || !head.etag) { return null; }
+            parts.push(key + "@" + head.etag);
+        }
+        const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)));
+        const who = opts.photoKey ? String(opts.photoKey).split("/").pop().replace(/\.[a-z]+$/i, "") : "logo";
+        return { key: "contact-cards/" + opts.clientId + "/" + who + ".jpg",
+            fp: Array.from(new Uint8Array(sum), function (b) { return b.toString(16).padStart(2, "0"); }).join("") };
+    } catch (e) {
+        console.error("[contact picture] cache not used: " + (e && e.message));
+        return null;
+    }
+}
+async function cached(env, slot) {
+    try {
+        const obj = await env.ASSETS.get(slot.key);
+        if (obj && obj.customMetadata && obj.customMetadata.fp === slot.fp) { return { buf: await obj.arrayBuffer(), type: "JPEG" }; }
+    } catch (e) { console.error("[contact picture] cache read failed: " + (e && e.message)); }
+    return null;
+}
+
 export async function composeContactPicture(env, opts) {
     if (!env.IMAGES) { return null; }
+    const bgHex = /^#[0-9a-fA-F]{6}$/.test(String(opts.brandHex || "")) ? opts.brandHex : CARD.fallbackBg;
+    const slot = opts.photoKey || opts.logoKey ? await cacheSlot(env, opts, bgHex) : null;
+    const kept = slot ? await cached(env, slot) : null;
+    if (kept) { return kept; }
     const photo = await readAsset(env, opts.photoKey);
     const logoBytes = await readAsset(env, opts.logoKey);
     if (!photo && !logoBytes) { return null; }
-    const bgHex = /^#[0-9a-fA-F]{6}$/.test(String(opts.brandHex || "")) ? opts.brandHex : CARD.fallbackBg;
     const bg = rgbOf(bgHex), size = CARD.size, c = CARD.circle;
     const box = photo ? CARD.under : CARD.alone;
 
@@ -354,7 +403,7 @@ export async function composeContactPicture(env, opts) {
     const layers = [];
     if (photo) {
         layers.push({ image: env.IMAGES.input(stream(photo)).transform({ width: c.d, height: c.d, fit: "cover" }), at: { left: c.x, top: c.y } });
-        layers.push({ image: stream(await coveragePng(c.d, c.d, bg, circleCut(c.d))), at: { left: c.x, top: c.y } });
+        layers.push({ image: stream(await circlePng(c.d, bg)), at: { left: c.x, top: c.y } });
     }
     if (logo) {
         const left = Math.round((size - logo.w) / 2), top = Math.round(box.cy - logo.h / 2);
@@ -375,7 +424,14 @@ export async function composeContactPicture(env, opts) {
     for (const layer of layers) { chain = chain.draw(layer.image, layer.at); }
     const out = await chain.output({ format: "image/jpeg", quality: 85 });
     const buf = await out.response().arrayBuffer();
-    if (buf.byteLength && buf.byteLength <= CARD.maxBytes) { return { buf: buf, type: "JPEG" }; }
-    console.error("[contact picture] empty or over the size limit, left out");
-    return null;
+    if (!buf.byteLength || buf.byteLength > CARD.maxBytes) {
+        console.error("[contact picture] empty or over the size limit, left out");
+        return null;
+    }
+    // Kept only when everything on file made it into the picture.
+    if (slot && (!opts.photoKey || photo) && (!opts.logoKey || logo)) {
+        try { await env.ASSETS.put(slot.key, buf, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: { fp: slot.fp } }); }
+        catch (e) { console.error("[contact picture] not cached: " + (e && e.message)); }
+    }
+    return { buf: buf, type: "JPEG" };
 }

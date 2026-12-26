@@ -114,7 +114,10 @@ export function build(names, vars, stubs, src) {
   const stubNames = Object.keys(stubs || {});
   const body = (vars || []).map(function (v) { return varSrc(v, src); }).concat(names.map(function (n) { return fnSrc(n, src); })).join("\n") +
     "\nreturn { " + names.join(", ") + " };";
-  return new Function(...stubNames, body)(...stubNames.map(function (k) { return stubs[k]; }));
+  // A relative dynamic import leads nowhere inside new Function, so the contact
+  // picture module becomes the file's own address.
+  const here = body.replace(/import\("\.\/contact-picture\.mjs"\)/g, "import(" + JSON.stringify(new URL("worker/contact-picture.mjs", root).href) + ")");
+  return new Function(...stubNames, here)(...stubNames.map(function (k) { return stubs[k]; }));
 }
 
 export const baseStubs = {

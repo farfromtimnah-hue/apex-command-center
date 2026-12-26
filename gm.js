@@ -3586,7 +3586,14 @@ function gmLeadFieldDefs() {
 function gmLeadSourceFallback(lead) {
   if (!lead || !lead.added_by || lead.origem) { return ""; }
   try { var s = JSON.parse(lead.sources_json || "null"); if (Array.isArray(s) && s.length) { return ""; } } catch (e) {}
-  return gmT("Adicionado por ", "Added by ") + lead.added_by;
+  return gmAddedByText(lead.added_by);
+}
+
+// The server sends a name, or "@owner" / "@team" where there is no name to show.
+function gmAddedByText(by) {
+  if (by === "@owner") { return gmT("Adicionado pelo dono", "Added by the owner"); }
+  if (by === "@team") { return gmT("Adicionado pela sua equipe", "Added by your team"); }
+  return gmT("Adicionado por ", "Added by ") + by;
 }
 
 function gmLeadFieldDisplay(lead, def) {

@@ -765,11 +765,12 @@ function mcpToolNoText() { return ""; }
 // The record of a lead, with the days since the last logged contact (the
 // contact date, or the day the lead was created when there is none).
 function mcpToolLeadRecord(kind, row, scope) {
-    // No source: the person who typed the lead in (see gmAddedByNames). An
-    // email is never handed to the assistant.
+    // No source: someone added the lead by hand. The connector's reads can not
+    // tell a person's name from a login or the business name, so only the
+    // assistant itself is named.
     var by = String(row.created_by || "").trim();
-    if (!row.origem && by && by.indexOf("@") === -1 && ["client", BK_ACTOR, META_ACTOR, THUMBTACK_ACTOR].indexOf(by) === -1 && gmDisplayActor(by)) {
-        row = Object.assign({}, row, { origem: "Added by " + by });
+    if (!row.origem && by && [BK_ACTOR, META_ACTOR, THUMBTACK_ACTOR].indexOf(by) === -1 && gmDisplayActor(by)) {
+        row = Object.assign({}, row, { origem: "Added by " + (by === MCP_AI_ACTOR ? by : "your team") });
     }
     var last = scope.shape.mcpPlainOk("day", row.data_contato) ? row.data_contato : scope.shape.mcpEasternDay(row.created_at);
     return scope.shape.mcpRecord(kind, row, scope.finances, { days_without_contact: scope.shape.mcpDaysBetween(last, scope.today) });
@@ -29947,21 +29948,56 @@ async function handlePutGmViewMode(id, request, env) {
 
 // A lead with no source counts the person who typed it in as the source. The
 // name is read from created_by and is never stored in origem, so a source
-// chosen later replaces it. An email is swapped for its display name. Rows
-// with no creator (old and imported ones) and automatic writers get nothing.
+// chosen later replaces it. Never an email, a login name, a role word or the
+// business name: those read as "@owner" or "@team", which the screens word.
+// Rows with no creator (old and imported ones) and automatic writers get nothing.
+var GM_ADDED_BY_ROLES = ["alice", "rafa", "seller", "partner", "staff_finance", "staff", "ai_assistant", "vault-service", "unknown"];
+
+// The owner's own name, only when the data has exactly one: their person row,
+// else the one structured owner on the business.
+async function gmOwnerRealName(env, clientId, business) {
+    var bizName = String((business && business.name) || "").trim();
+    var names = [];
+    try {
+        var people = (await env.DB.prepare("SELECT DISTINCT display_name FROM login_people WHERE client_id = ? AND role = 'client' AND status <> 'disabled'").bind(clientId).all()).results || [];
+        names = people.map(function(p) { return String(p.display_name || "").trim(); });
+    } catch (e) { names = []; }
+    names = names.filter(function(n) { return n && n !== bizName && n.indexOf("@") === -1; });
+    if (!names.length) {
+        var list = [];
+        try { list = JSON.parse((business && business.owners_json) || "[]"); } catch (e2) { list = []; }
+        if (Array.isArray(list) && list.length === 1) { names = [((list[0].first || "") + " " + (list[0].last || "")).trim()].filter(Boolean); }
+    }
+    return names.length === 1 ? names[0] : "@owner";
+}
+
 async function gmAddedByNames(env, clientId, rows) {
     var names = {};
-    var notAPerson = ["system", "developer", "client", BK_ACTOR, META_ACTOR, THUMBTACK_ACTOR];
+    var notAPerson = ["system", "developer", BK_ACTOR, META_ACTOR, THUMBTACK_ACTOR];
+    var business = null, ownerName = null;
+    var owner = async function() {
+        if (ownerName === null) { ownerName = await gmOwnerRealName(env, clientId, business); }
+        return ownerName;
+    };
     for (var i = 0; i < rows.length; i++) {
         var by = String(rows[i].created_by || "").trim();
-        if (!by || names[by] !== undefined || notAPerson.indexOf(by) !== -1) { continue; }
-        names[by] = by;
-        if (by.indexOf("@") === -1) { continue; }
-        var u = await env.DB.prepare("SELECT display_name FROM users WHERE email = ?").bind(by).first();
-        if (!u || !u.display_name) {
-            u = await env.DB.prepare("SELECT seller_name AS display_name FROM client_logins WHERE client_id = ? AND username = ?").bind(clientId, by).first();
+        if (!by || names[by] !== undefined || notAPerson.indexOf(by) !== -1 || !gmDisplayActor(by)) { continue; }
+        if (by === "client") { if (!business) { business = await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(clientId).first() || {}; } names[by] = await owner(); continue; }
+        if (GM_ADDED_BY_ROLES.indexOf(by) !== -1) { names[by] = "@team"; continue; }
+        if (!business) { business = await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(clientId).first() || {}; }
+        if (by === String(business.name || "").trim()) { names[by] = await owner(); continue; }
+        // No display name at sign in: created_by is the login name itself.
+        var login = await env.DB.prepare("SELECT role, seller_name FROM client_logins WHERE client_id = ? AND username = ?").bind(clientId, by).first();
+        if (login && login.seller_name !== by) {
+            var seller = String(login.seller_name || "");
+            names[by] = seller && seller.indexOf("@") === -1 ? seller : (!login.role || login.role === "client" ? await owner() : "@team");
+            continue;
         }
-        if (u && u.display_name) { names[by] = u.display_name; }
+        if (by.indexOf("@") === -1) { names[by] = by; continue; }
+        var u = await env.DB.prepare("SELECT role, display_name FROM users WHERE email = ?").bind(by).first();
+        var shown = String((u && u.display_name) || "");
+        if (shown && shown.indexOf("@") === -1 && shown !== String(business.name || "").trim()) { names[by] = shown; }
+        else { names[by] = u && u.role === "client" ? await owner() : "@team"; }
     }
     return names;
 }

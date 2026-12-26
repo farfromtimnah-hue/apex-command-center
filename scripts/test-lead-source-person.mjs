@@ -53,16 +53,47 @@ await list(USERS.owner);
 t("no creator (old or imported row): left as before", by("Old Row").added_by, null);
 t("an automatic writer is not a person", by("Ad Row").added_by, null);
 t("an email creator reads as the display name", by("Email Row").added_by, "Pat Owner");
+// Owner password logins are stamped with the business name.
+database.raw.exec(`ALTER TABLE clients ADD COLUMN owners_json TEXT;
+CREATE TABLE login_people (id TEXT, client_id TEXT, role TEXT, display_name TEXT, status TEXT);`);
+database.raw.prepare("INSERT INTO clients (id, name) VALUES ('c1', 'Piscinas Sol')").run();
+put("biz", "Business Row", "Piscinas Sol");
+await list(USERS.owner);
+t("business name with no owner name on file reads as the owner", by("Business Row").added_by, "@owner");
+database.raw.prepare("UPDATE clients SET owners_json = ?").run('[{"first":"Carla","last":"Souza"}]');
+await list(USERS.owner);
+t("one owner on the business: the real name", by("Business Row").added_by, "Carla Souza");
+database.raw.prepare("INSERT INTO login_people VALUES ('p1','c1','client','Carla M. Souza','accepted')").run();
+await list(USERS.owner);
+t("the owner's own person row comes first", by("Business Row").added_by, "Carla M. Souza");
+
+put("nomail", "No Name Email", "someone@sol.test");
+database.raw.prepare("INSERT INTO client_logins (client_id, role, seller_name, username) VALUES ('c1', 'staff', NULL, 'help@sol.test')").run();
+put("staffmail", "Staff Email Login", "help@sol.test");
+put("rolerow", "Role Row", "staff");
+put("alicerow", "Alice Row", "alice");
+await list(USERS.owner);
+t("an email with no display name is never shown", [by("No Name Email").added_by, by("Staff Email Login").added_by], ["@team", "@team"]);
+t("an unnamed staff role is not a name", [by("Role Row").added_by, by("Alice Row").added_by], ["@team", "@team"]);
+t("no list value is an email or the business name", rows.filter((l) => /@[a-z]+\.|Piscinas Sol/.test(String(l.added_by))).length, 0);
+
 await list(USERS.seller);
 t("a salesperson still sees only their own leads", rows.map((l) => l.cliente), ["No Source"]);
 
 const g = readFileSync(new URL("../gm.js", import.meta.url), "utf8");
-const at = g.indexOf("function gmLeadSourceFallback");
-const src = g.slice(at, g.indexOf("\n}\n", at) + 3);
-for (const [en, want] of [[true, "Added by Pat"], [false, "Adicionado por Pat"]]) {
-  const fn = new Function("gmT", src + "return gmLeadSourceFallback;")((pt, e) => (en ? e : pt));
-  t("screen wording " + (en ? "English" : "Portuguese"), fn({ added_by: "Pat" }), want);
-  t("a chosen or merged source hides the name " + (en ? "(en)" : "(pt)"), [fn({ added_by: "Pat", origem: "Google" }), fn({ added_by: "Pat", sources_json: '["Google"]' }), fn({})], ["", "", ""]);
+const cut = (src, name) => { const at = src.indexOf("function " + name + "("); return src.slice(at, src.indexOf("\n}\n", at) + 3); };
+const card = readFileSync(new URL("../lead-card.js", import.meta.url), "utf8");
+const header = card.split("\n").find((l) => l.startsWith("    src: escHtml("));
+for (const [en, name, owner, team] of [[true, "Added by Pat", "Added by the owner", "Added by your team"], [false, "Adicionado por Pat", "Adicionado pelo dono", "Adicionado pela sua equipe"]]) {
+  const tag = en ? " (en)" : " (pt)";
+  const gmT = (pt, e) => (en ? e : pt);
+  const fn = new Function("gmT", cut(g, "gmLeadSourceFallback") + cut(g, "gmAddedByText") + "return gmLeadSourceFallback;")(gmT);
+  t("screen wording" + tag, [fn({ added_by: "Pat" }), fn({ added_by: "@owner" }), fn({ added_by: "@team" })], [name, owner, team]);
+  t("a chosen or merged source hides the name" + tag, [fn({ added_by: "Pat", origem: "Google" }), fn({ added_by: "Pat", sources_json: '["Google"]' }), fn({})], ["", "", ""]);
+  // The closed "Where it came from" header on the lead card.
+  const head = new Function("gmT", "gmLeadSourceFallback", "lead", "escHtml", "gmLcSourcesList", "gmStatusLabel", "return ({" + header + "}).src;");
+  const run = (lead) => head(gmT, fn, lead, (x) => x, (l) => (l.origem ? [l.origem] : []), (x) => x);
+  t("closed card header" + tag, [run({ added_by: "Pat" }), run({ origem: "Google" }), run({})], [name, "Google", en ? "Source not set" : "Origem não definida"]);
 }
 
 console.log(fails ? "FAILED " + fails : "ALL PASS");

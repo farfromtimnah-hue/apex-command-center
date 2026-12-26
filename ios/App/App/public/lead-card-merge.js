@@ -78,7 +78,7 @@ function gmLcDupText(item) {
   var from = gmLcJoinList(src);
   var date = gmLcDateOf(item.date);
   var same = item.match === "email" ? gmT("o mesmo email", "the same email") : gmT("o mesmo telefone", "the same phone number");
-  var added = !from && item.added_by ? gmT(" Adicionado por ", " Added by ") + item.added_by + "." : "";
+  var added = !from && item.added_by ? " " + gmAddedByText(item.added_by) + "." : "";
   if (isEn()) {
     var art = /^[aeiou]/i.test(from) ? "an" : "a";
     return item.name + ", " + art + " " + (from ? from + " " : "") + "lead" + (date ? " from " + date : "") + ", has " + same + "." + added;

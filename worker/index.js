@@ -33494,6 +33494,17 @@ async function gmSellerPhotoResponse(env, clientId, sellerName) {
 // GET  gm/seller-profiles               owner: every salesperson; seller: own
 // PUT  gm/seller-profiles/:name         owner: phone, email, title
 // POST gm/seller-profiles/:name/photo   owner any; a seller only their own
+// The company's name, colour and logo, as the contact picture uses them.
+async function gmSellerCardLook(env, clientId, origin) {
+    var client = await env.DB.prepare("SELECT name, logo_url, referral_bg_color FROM clients WHERE id = ?").bind(clientId).first();
+    var doc = await gmDocSettingsRow(env, clientId);
+    return {
+        company: doc.legal_name || (client && client.name) || "",
+        brand: doc.brand_primary || referralHexOrNull(client && client.referral_bg_color) || null,
+        logo_url: client && client.logo_url ? origin + "/api/clients/" + clientId + "/logo-image" + logoVersionParam(client.logo_url) : null
+    };
+}
+
 async function handleGetGmSellerProfiles(id, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -33504,7 +33515,11 @@ async function handleGetGmSellerProfiles(id, request, env) {
         var names = seller ? [seller] : ((cfg && cfg.vendedores) || []);
         var rows = (await env.DB.prepare("SELECT seller_name, phone, email, title, photo_r2_key, updated_at FROM gm_seller_profiles WHERE client_id = ?").bind(id).all()).results || [];
         var by = {}; rows.forEach(function(r) { by[r.seller_name] = r; });
-        return jsonOk({ profiles: names.map(function(n) {
+        // What the photo screen draws around the face (salespeople see it too).
+        var look = null;
+        try { look = await gmSellerCardLook(env, id, new URL(request.url).origin); }
+        catch (eLook) { console.error("card look: " + (eLook && eLook.message)); }
+        return jsonOk({ card_look: look, profiles: names.map(function(n) {
             var r = by[n] || {};
             return { seller_name: n, phone: r.phone || null, email: r.email || null, title: r.title || null, has_photo: !!r.photo_r2_key,
                 photo_url: r.photo_r2_key ? "/api/clients/" + id + "/gm/seller-profiles/" + encodeURIComponent(n) + "/photo?ts=" + encodeURIComponent(r.updated_at || "") : null };

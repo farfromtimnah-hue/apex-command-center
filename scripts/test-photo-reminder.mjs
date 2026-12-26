@@ -13,7 +13,7 @@ const gm = readFileSync(new URL("../gm.js", import.meta.url), "utf8");
 function sheet({ lang, seller, d }) {
   let html = "", sent = 0;
   const body = { appendChild: (el) => { html = el.innerHTML; } };
-  const input = {};
+  const button = {};
   const uploads = [];
   const src = [fnSrc("gmPhotoReminderHtml", gm), fnSrc("gmCardSendRender", gm)].join("\n") + "\ngmCardSendRender();";
   const stubs = {
@@ -21,11 +21,11 @@ function sheet({ lang, seller, d }) {
     gmT: (pt, en) => (lang === "pt" ? pt : en), escHtml: (s) => String(s),
     gmIsSeller: () => !!seller, gmSellerDisplayName: () => seller || "", gmLeadById: () => null,
     gmDocSendSheetRender: () => { sent++; }, gmSheetClose: () => {}, gmRenderLeadSheet: () => {},
-    gmSellerPhotoUpload: (i, name) => uploads.push(name),
-    document: { querySelector: () => body, createElement: () => ({}), getElementById: () => input }
+    gmPhotoScreenOpen: (name) => uploads.push(name),
+    document: { querySelector: () => body, createElement: () => ({}), getElementById: () => button }
   };
   new Function(...Object.keys(stubs), src)(...Object.values(stubs));
-  if (input.onchange) { input.onchange(); }
+  if (button.onclick) { button.onclick(); }
   return { html, sent, uploads };
 }
 

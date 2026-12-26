@@ -4730,3 +4730,7 @@ scripts/connector-workerd-proof.mjs was not run; its made up businesses are not 
 ## 2026-12-26 Composed contact card picture and photo reminder (branch contact-picture-template, NOT pushed, NOT deployed)
 DONE: the vCard PHOTO is now company colour + salesperson photo in a circle + logo (or company name), made per request by worker/contact-picture.mjs, older single picture as fallback. Card with no photo asks for one (send sheet, digital card sheet, salesperson profile), never blocks. gm.js copied to ios/App/App/public (copies were identical).
 NOT done / unverified: never run against the real Cloudflare Images binding (the local simulator has no draw); trim on the real service; CPU time on the live Worker (about 5 to 10 ms of JavaScript measured in Node); not saved on a real iPhone; reminder not seen on a screen.
+
+## 2026-12-26 Contact picture cached; salesperson photo screen (same branch, NOT pushed, NOT deployed)
+DONE: composed picture kept in R2 (contact-cards/, fingerprinted, in the deletion registry). Photo screen in gm.js: live camera inside the real frame, or choose + drag/zoom, round preview, retake, 512px crop saved through the existing upload route. Driven in headless Chrome with a fake camera (live, capture, drag, zoom, save, refused).
+NOT verified: a real camera, a real iPhone, the live view inside the iOS app (usage string is already in Info.plist; Capacitor 8.5 grants web camera capture; needs a new app build), Safari, HEIC files.

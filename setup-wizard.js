@@ -32,7 +32,7 @@ var SW_DAY_LETTER_EN = ["S", "M", "T", "W", "T", "F", "S"];
 
 var SW = { queue: Promise.resolve(), open: false, stage: 1, ready: false, loadErr: "", d: null, doc: null, cs: null, bk: null, lic: null, licKey: "", licBusy: false, stripe: null,
   pending: 0, saveErr: "", saveRetry: null, savedAt: 0, timers: {}, web: { url: "", st: "idle", res: null, use: {}, err: "" },
-  swatches: [], logoTs: 0, upErr: "", people: false, tt: null, ttBusy: false, confirmSave: false, finishing: false, finishErr: "", copied: false, ownBusy: false };
+  swatches: [], logoTs: 0, upErr: "", people: false, tt: null, ttBusy: false, meta: null, metaBusy: false, confirmSave: false, finishing: false, finishErr: "", copied: false, ownBusy: false };
 
 function swEl(id) { return document.getElementById(id); }
 function swT(pt, en) { return isEn() ? en : pt; }
@@ -795,6 +795,11 @@ function swLoadTt() {
   SW.ttLoading = true;
   gmApi("thumbtack/status").then(function(d) { SW.tt = d || { available: false, connected: false }; }).catch(function() { SW.tt = { available: false, connected: false, error: true }; }).then(function() { SW.ttLoading = false; if (SW.open && SW.stage === 8) { swRender(); } });
 }
+function swLoadMeta() {
+  if (SW.meta || SW.metaLoading) { return; }
+  SW.metaLoading = true;
+  gmApi("meta/status").then(function(d) { SW.meta = d || { available: false, connected: false }; }).catch(function() { SW.meta = { available: false, connected: false, error: true }; }).then(function() { SW.metaLoading = false; if (SW.open && SW.stage === 8) { swRender(); } });
+}
 function swLoadAbc() {
   if (SW.abc || SW.abcLoading) { return; }
   SW.abcLoading = true;
@@ -806,6 +811,7 @@ function swLogoTile(brand, letter) {
 }
 function swConnections() {
   swLoadTt();
+  swLoadMeta();
   swLoadAbc();
   var bk = SW.bk || {}, on = bk.exists !== undefined ? !!bk.enabled : true;
   var lang = (SW.d.answers.ref_lang) || (isEn() ? "en" : "pt");
@@ -813,7 +819,9 @@ function swConnections() {
   var tt = SW.tt;
   h += '<div class="sw-card">' + swLogoTile("thumbtack", "T") + '<div class="u-flex-1"><b>Thumbtack</b><p>' + swT("Todos os seus leads do Thumbtack em um só lugar. Você pode pedir uma avaliação a cada cliente pelo lead.", "All your Thumbtack leads in one place. You can ask each customer for a review from the lead.") + '</p></div>' +
     (!tt ? '<span class="sw-soon">…</span>' : (tt.connected ? '<span class="sw-soon">' + swT("Conectado", "Connected") + '</span>' : (tt.available === false ? '<span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span>' : '<button type="button" class="sw-chip" data-act="tt-connect"' + swH("connections", 1) + (SW.ttBusy ? " disabled" : "") + '>' + swT("Conectar", "Connect") + '</button>'))) + '</div>';
-  h += '<div class="sw-card soon">' + swLogoTile("meta", "M") + '<div class="u-flex-1"><b>' + swT("Facebook e Instagram", "Facebook and Instagram") + '</b><p>' + swT("Traga os leads dos seus anúncios do Facebook e Instagram para a Apex.", "Pull the leads from your Facebook and Instagram ads into Apex.") + '</p></div><span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span></div>';
+  var mt = SW.meta;
+  h += '<div class="sw-card' + (mt && mt.available !== false ? '' : ' soon') + '">' + swLogoTile("meta", "M") + '<div class="u-flex-1"><b>' + swT("Facebook e Instagram", "Facebook and Instagram") + '</b><p>' + swT("Traga os leads dos seus anúncios do Facebook e Instagram para a Apex.", "Pull the leads from your Facebook and Instagram ads into Apex.") + '</p></div>' +
+    (!mt ? '<span class="sw-soon">…</span>' : (mt.connected ? '<span class="sw-soon">' + swT("Conectado", "Connected") + '</span>' : (mt.available === false ? '<span class="sw-soon">' + swT("Em breve", "Coming soon") + '</span>' : '<button type="button" class="sw-chip" data-act="meta-connect"' + swH("connections", 1) + (SW.metaBusy ? " disabled" : "") + '>' + swT("Conectar", "Connect") + '</button>'))) + '</div>';
   // Supplier links for roofers. The ABC card is a Connect button like Thumbtack's and stays "Coming soon" whenever the Worker says it is not available. SRS and QXO stay "Coming soon" until each supplier approves Apex and the connection works end to end.
   var abc = SW.abc;
   h += '<div class="sw-card' + (abc && abc.available !== false ? '' : ' soon') + '">' + swLogoTile("abc", "A") + '<div class="u-flex-1"><b>ABC Supply</b><p>' + swT("Veja os seus preços e faça pedidos de material direto da Apex. Você conecta a sua própria conta da ABC.", "See your own prices and send material orders from Apex. You connect your own ABC account.") + '</p></div>' +
@@ -1025,6 +1033,7 @@ function swBind(root) {
       swSaveQuiet("own-confirm", function() { return gmApi("contract-own-templates/" + encodeURIComponent(tpl.id) + "/reviewed", { method: "POST" }).then(function() { SW.ownTpl = null; return gmApi("contract-settings").then(function(d) { SW.cs = d; }); })}).then(function() { swRender(); }); return;
     }
     if (act === "abc-connect") { SW.abcBusy = true; swFlush(); swSave("before-abc", function() { return swStageSave(8); }).then(function() { return gmApi("abc/connect", { method: "POST", body: {} }); }).then(function(d) { if (!d || !d.url || String(d.url).indexOf("https://") !== 0) { throw new Error(swT("A ABC Supply não respondeu.", "ABC Supply did not answer.")); } if (gmInApp()) { apexOpenExternal(d.url); SW.abcBusy = false; swRender(); } else { window.location.href = d.url; } }).catch(function(e) { SW.abcBusy = false; SW.saveErr = e.message; swStatusRender(); swRender(); }); return; }
+    if (act === "meta-connect") { SW.metaBusy = true; swFlush(); swSave("before-facebook", function() { return swStageSave(8); }).then(function() { return gmApi("meta/connect", { method: "POST", body: {} }); }).then(function(d) { if (!d || !d.url || String(d.url).indexOf("https://www.facebook.com/") !== 0) { throw new Error(swT("O Facebook não respondeu.", "Facebook did not answer.")); } if (gmInApp()) { apexOpenExternal(d.url); SW.metaBusy = false; swRender(); } else { window.location.href = d.url; } }).catch(function(e) { SW.metaBusy = false; SW.saveErr = e.message; swStatusRender(); swRender(); }); return; }
     if (act === "tt-connect") { SW.ttBusy = true; swFlush(); swSave("before-thumbtack", function() { return swStageSave(8); }).then(function() { return gmApi("thumbtack/connect", { method: "POST", body: {} }); }).then(function(d) { if (!d || !d.url || String(d.url).indexOf("https://") !== 0) { throw new Error(swT("O Thumbtack não respondeu.", "Thumbtack did not answer.")); } if (gmInApp()) { apexOpenExternal(d.url); SW.ttBusy = false; swRender(); } else { window.location.href = d.url; } }).catch(function(e) { SW.ttBusy = false; SW.saveErr = e.message; swStatusRender(); swRender(); }); return; }
     if (act === "booking") { var bk = SW.bk || {}, cur = bk.exists !== undefined ? !!bk.enabled : true; SW.bk = Object.assign({}, bk, { enabled: !cur, exists: true }); swSaveQuiet("booking", function() { return gmApi("booking-settings", { method: "PUT", body: { enabled: !cur } }); }); swRender(); return; }
     if (act === "reflang") { a.ref_lang = v; swSaveQuiet("reflang", function() { return apiFetch("/api/clients/" + clientId + "/referral-settings", { method: "PUT", body: { language: v } }).then(function(r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return gmApi("wizard", { method: "PUT", body: { answers: { ref_lang: v } } }); }); }); swRender(); return; }

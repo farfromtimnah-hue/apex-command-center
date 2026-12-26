@@ -630,27 +630,36 @@ var CF_SWITCHES = [
   ["files_private", "Arquivos privados", "Private files"],
   ["money", "Dinheiro: faturas e finanças", "Money: invoices and finances"],
   ["see_costs", "Custos e margens", "Costs and margins"],
-  ["prices", "Alterar preços nos orçamentos", "Change prices on estimates"]
+  ["prices", "Alterar preços nos orçamentos", "Change prices on estimates"],
+  ["connect_ai", "Conectar o Claude", "Connect Claude"],
+  ["ai_others", "Ver e desconectar o Claude de outras pessoas", "See and disconnect other people's Claude"]
 ];
+// The two Claude switches show only when the server offers them.
+var CF_CLAUDE_SWITCHES = ["connect_ai", "ai_others"];
 // The approved default table (the server holds the real one).
 var CF_DEFAULT_SWITCHES = {
   seller: { files_own: true, files_all: false, files_private: false, money: false, see_costs: false, prices: true },
-  staff: { files_own: true, files_all: true, files_private: false, money: false, see_costs: false, prices: true },
-  staff_finance: { files_own: true, files_all: true, files_private: false, money: true, see_costs: true, prices: true },
-  partner: { files_own: true, files_all: true, files_private: true, money: true, see_costs: true, prices: true }
+  staff: { files_own: true, files_all: true, files_private: false, money: false, see_costs: false, prices: true, connect_ai: false, ai_others: false },
+  staff_finance: { files_own: true, files_all: true, files_private: false, money: true, see_costs: true, prices: true, connect_ai: false, ai_others: false },
+  partner: { files_own: true, files_all: true, files_private: true, money: true, see_costs: true, prices: true, connect_ai: true, ai_others: true }
 };
 var cfAdd = { open: false, role: "", set: {} };
 function cfDefaultsFor(role) {
   var d = Object.assign({}, CF_DEFAULT_SWITCHES[role] || {});
+  if (!window.PORTAL_CONNECT_SWITCHES) { CF_CLAUDE_SWITCHES.forEach(function (k) { delete d[k]; }); }
   if (role === "seller" && window.PORTAL_SELLER_COSTS === "yes") { d.see_costs = true; }
   return d;
 }
 function cfSwitchesHtml(role, values, onchange) {
-  return CF_SWITCHES.map(function (s) {
+  // A Claude switch is drawn only when the values hold it (never for a salesperson).
+  var shown = CF_SWITCHES.filter(function (s) { return CF_CLAUDE_SWITCHES.indexOf(s[0]) === -1 || typeof values[s[0]] === "boolean"; });
+  var notYet = role === "seller" && window.PORTAL_CONNECT_SWITCHES ?
+    '<label class="cf-switch"><input type="checkbox" disabled><span>' + escHtml(gmT("Conectar o Claude", "Connect Claude")) + '<small>' + escHtml(gmT("Ainda não disponível", "Not available yet")) + '</small></span></label>' : "";
+  return shown.map(function (s) {
     var hint = s[0] === "money" && role === "seller" ? gmT("Para vendedor: faturas das próprias obras. A tela Finanças continua fechada.", "For a salesperson: invoices on their own jobs. The Finances screen stays closed.") : "";
     return '<label class="cf-switch"><input type="checkbox" data-perm="' + s[0] + '"' + (values[s[0]] ? " checked" : "") + (onchange ? ' onchange="' + onchange + '"' : "") + '>' +
       '<span>' + escHtml(isEn() ? s[2] : s[1]) + (hint ? '<small>' + escHtml(hint) + '</small>' : "") + '</span></label>';
-  }).join("");
+  }).join("") + notYet;
 }
 // The Advanced block of the Add a person card, for the role that is picked.
 function cfAddPermsHtml(role) {

@@ -81,7 +81,8 @@
         open: ["Open Apex", "Abrir a Apex"],
         signIn: ["Sign in to Apex in a new tab, then come back to this tab and press Try again.", "Entre na Apex em uma nova aba, depois volte para esta aba e toque em Tentar de novo."],
         expired: ["This request has expired. Start again from Claude.", "Este pedido expirou. Comece novamente pelo Claude."],
-        owner: ["Only the owner of the business can connect Claude.", "Somente quem \u00e9 dono ou dona da empresa pode conectar o Claude."],
+        owner: ["Your access does not let you connect Claude. The owner can change that in Apex.", "Seu acesso n\u00e3o permite conectar o Claude. Quem \u00e9 dono ou dona pode mudar isso na Apex."],
+        notYet: ["Connecting Claude is not available yet for salespeople.", "Conectar o Claude ainda n\u00e3o est\u00e1 dispon\u00edvel para vendedores."],
         app: ["This app cannot connect to Apex.", "Este aplicativo n\u00e3o pode se conectar \u00e0 Apex."],
         browser: ["This request was not started in this browser. Start again from Claude.", "Este pedido n\u00e3o foi iniciado neste navegador. Comece novamente pelo Claude."],
         busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]
@@ -225,7 +226,8 @@
         if (status === 403) { return "owner"; }
         return "busy";
       }
-      function refused(status, blob) {
+      function refused(status, blob, data) {
+        if (data && data.code === "not_available") { showLine("notYet"); return; }
         if (lineFor(status) === "signIn") { showSignIn(blob); } else { showLine(lineFor(status)); }
       }
 
@@ -241,7 +243,7 @@
         post("/api/claude/requests", { p: blob.p, g: blob.g }).then(function (answer) {
           asking = false;
           var d = answer.data;
-          if (answer.status !== 200 || !d || typeof d.id !== "string") { refused(answer.status === 200 ? 0 : answer.status, blob); return; }
+          if (answer.status !== 200 || !d || typeof d.id !== "string") { refused(answer.status === 200 ? 0 : answer.status, blob, d); return; }
           var keep = { id: d.id, business_name: d.business_name, signed_in_name: d.signed_in_name, requested_at: d.requested_at, app_name: d.app_name, return_host: d.return_host };
           sessionSet("apex_claude_req:" + blob.id, JSON.stringify(keep));
           showAsk(blob, keep);
@@ -290,7 +292,7 @@
           sessionSet("apex_claude_done:" + blob.id, "1");
           post("/api/claude/requests/" + encodeURIComponent(request.id) + "/decision", { allow: yes }).then(function (answer) {
             var d = answer.data;
-            if (answer.status !== 200 || !d) { refused(answer.status === 200 ? 0 : answer.status, blob); return; }
+            if (answer.status !== 200 || !d) { refused(answer.status === 200 ? 0 : answer.status, blob, d); return; }
             var next = yes ? goodComplete(d.complete) : goodDenied(d.redirect);
             if (!next) { showLine("busy"); return; }
             location.replace(next);

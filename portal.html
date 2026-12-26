@@ -94,7 +94,7 @@
   <script src="gm-labels.js?v=1798312916"></script>
   <!-- Client files: before the boot script, which may answer before later scripts load. -->
   <script src="pdf-text.js?v=1798312933"></script>
-  <script src="files-view.js?v=1798312934"></script>
+  <script src="files-view.js?v=1798483200"></script>
   <!-- The single implementation of the Analytics view, shared with the admin
        per-client analytics page so the two can never drift apart. -->
   <script src="analytics-view.js?v=1798312931"></script>
@@ -3341,6 +3341,8 @@
     // for the DOM to exist: the cards are built as a string here and do not
     // exist until this resolves, so a plain #anchor would land on nothing.
     function loadWorkSettings() {
+      // A staff person opens Settings only for the Claude card: the work settings are not theirs.
+      if (isStaffSession()) { return; }
       var body = document.getElementById("workschedBody");
       body.innerHTML = '<div class="content-card"><p class="muted">' +
         (isEn() ? "Loading…" : "Carregando…") + '</p></div>';
@@ -3479,8 +3481,9 @@
     // BEGIN CLAUDE CARD
     // The owner's card for the Claude connector (connector run 3). It is drawn
     // ONLY after GET /api/clients/<id>/claude answers 200 with enabled true.
-    // Any other answer, or a failure, draws nothing: a salesperson, staff or
-    // an admin never sees it. Every text goes in through textContent.
+    // Any other answer, or a failure, draws nothing: a salesperson, a person who
+    // may not connect or an admin never sees it. A person sees their own
+    // connection and log; "others" are the connections they may manage. Every text goes in through textContent.
     var CLAUDE_CARD_WORDS = {
       title: ["Claude", "Claude"],
       connected: ["Connected", "Conectado"],
@@ -3499,6 +3502,11 @@
       disconnect: ["Disconnect", "Desconectar"],
       again: ["Press again to disconnect", "Toque de novo para desconectar"],
       cancel: ["Cancel", "Cancelar"],
+      others: ["Other people's connections", "Conex\u00f5es de outras pessoas"],
+      activity: ["What Claude did", "O que o Claude fez"],
+      noActivity: ["Nothing yet.", "Nada ainda."],
+      noAccess: ["Connecting Claude is switched off for you.", "Conectar o Claude est\u00e1 desligado para voc\u00ea."],
+      notForAccess: ["This person's access does not include money, so Claude cannot either.", "O acesso desta pessoa n\u00e3o inclui dinheiro, ent\u00e3o o Claude tamb\u00e9m n\u00e3o."],
       disconnected: ["Disconnected.", "Desconectado."],
       saved: ["Saved.", "Salvo."],
       busy: ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."],
@@ -3599,15 +3607,49 @@
       status.setAttribute("style", "margin-bottom:10px;");
       card.appendChild(status);
       if (d.connected !== true) {
-        card.appendChild(claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.address));
-        var address = claudeCardEl("p", "", typeof d.address === "string" ? d.address : "");
-        address.setAttribute("style", "font-size:14px;font-weight:600;overflow-wrap:anywhere;margin-top:4px;");
-        card.appendChild(address);
-        card.appendChild(noteLine);
-        say(note);
-        wrap.appendChild(card);
-        return;
+        if (d.may_connect === false) {
+          card.appendChild(claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.noAccess));
+        } else {
+          card.appendChild(claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.address));
+          var address = claudeCardEl("p", "", typeof d.address === "string" ? d.address : "");
+          address.setAttribute("style", "font-size:14px;font-weight:600;overflow-wrap:anywhere;margin-top:4px;");
+          card.appendChild(address);
+        }
+      } else {
+        claudeCardConnection(card, d, "", say);
       }
+      if (Array.isArray(d.others) && d.others.length) {
+        var title = claudeCardBoth("div", "card-title", CLAUDE_CARD_WORDS.others);
+        title.setAttribute("style", "margin-top:16px;");
+        card.appendChild(title);
+        d.others.forEach(function(other) {
+          var name = claudeCardEl("p", "toggle-state", typeof other.name === "string" ? other.name : "");
+          name.setAttribute("style", "margin-top:12px;");
+          card.appendChild(name);
+          claudeCardConnection(card, other, "?connection=" + encodeURIComponent(other.id), say);
+        });
+      }
+      if (Array.isArray(d.log)) { claudeCardActivity(card, d.log); }
+      card.appendChild(noteLine);
+      say(note);
+      wrap.appendChild(card);
+    }
+    // The last things Claude did, with who when it was somebody else's Claude.
+    function claudeCardActivity(card, log) {
+      var title = claudeCardBoth("div", "card-title", CLAUDE_CARD_WORDS.activity);
+      title.setAttribute("style", "margin-top:16px;");
+      card.appendChild(title);
+      if (!log.length) { card.appendChild(claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.noActivity)); return; }
+      log.forEach(function(line) {
+        var row = claudeCardEl("p", "muted", (line.who ? line.who + " \u00b7 " : "") + String(line.tool || "").replace(/_/g, " ") + (line.result === "ok" ? "" : " (" + String(line.result || "").replace(/_/g, " ") + ")") + " \u00b7 ");
+        row.appendChild(claudeCardEl("span", "show-en", claudeCardWhen(line.at, "en-US")));
+        row.appendChild(claudeCardEl("span", "show-pt", claudeCardWhen(line.at, "pt-BR")));
+        card.appendChild(row);
+      });
+    }
+    // One connection: when, its switches and Disconnect. query: "" for the
+    // caller's own, "?connection=<id>" for somebody else's.
+    function claudeCardConnection(card, d, query, say) {
       var on = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.connectedOn);
       on.appendChild(claudeCardEl("span", "show-en", " " + claudeCardWhen(d.connected_at, "en-US")));
       on.appendChild(claudeCardEl("span", "show-pt", " " + claudeCardWhen(d.connected_at, "pt-BR")));
@@ -3650,12 +3692,12 @@
           value = next;
           paint();
           say("");
-          apiFetch("/api/clients/" + clientId + "/claude/controls", { method: "PUT", body: claudeCardSave(area.key, next === "draftOnly" ? "draft" : next) })
+          apiFetch("/api/clients/" + clientId + "/claude/controls" + query, { method: "PUT", body: claudeCardSave(area.key, next === "draftOnly" ? "draft" : next) })
             .then(function(res) {
               if (res.status === 200) { return "saved"; }
               // Letting Claude draft needs a fresh sign in: the server says so with the app's code.
               if (res.status !== 403) { return "busy"; }
-              return res.json().then(function(d) { return d && d.code === "fresh_signin" ? "fresh" : "busy"; }, function() { return "busy"; });
+              return res.json().then(function(d) { return d && d.code === "fresh_signin" ? "fresh" : (d && d.code === "not_for_access" ? "notForAccess" : "busy"); }, function() { return "busy"; });
             }, function() { return "busy"; })
             .then(function(how) {
               sending = false;
@@ -3675,12 +3717,14 @@
         row.appendChild(pair);
         card.appendChild(row);
       });
-      var neverLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.never);
-      neverLine.setAttribute("style", "margin-top:12px;");
-      card.appendChild(neverLine);
-      var areasLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.areas);
-      areasLine.setAttribute("style", "margin-top:12px;");
-      card.appendChild(areasLine);
+      if (!query) {
+        var neverLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.never);
+        neverLine.setAttribute("style", "margin-top:12px;");
+        card.appendChild(neverLine);
+        var areasLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.areas);
+        areasLine.setAttribute("style", "margin-top:12px;");
+        card.appendChild(areasLine);
+      }
       // Disconnect: two presses on the page, never a pop up.
       var actions = claudeCardEl("div", "");
       actions.setAttribute("style", "display:flex;flex-direction:column;gap:8px;margin-top:14px;");
@@ -3695,7 +3739,7 @@
         actions.appendChild(claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.again, function() {
           if (leaving) { return; }
           leaving = true;
-          apiFetch("/api/clients/" + clientId + "/claude/connection", { method: "DELETE" })
+          apiFetch("/api/clients/" + clientId + "/claude/connection" + query, { method: "DELETE" })
             .then(function(res) { return res.status === 200; }, function() { return false; })
             .then(function(gone) {
               leaving = false;
@@ -3708,9 +3752,6 @@
       }
       firstStep();
       card.appendChild(actions);
-      card.appendChild(noteLine);
-      say(note);
-      wrap.appendChild(card);
     }
     // END CLAUDE CARD
 
@@ -6276,7 +6317,8 @@
     });
     function portalRoleTabList() {
       if (isSeller()) { return SELLER_TABS; }
-      if (isStaffSession()) { return isStaffNoFinance() ? STAFF_TABS : STAFF_FINANCE_TABS; }
+      // A staff person who may connect Claude gets Settings for that card only.
+      if (isStaffSession()) { var staffTabs = isStaffNoFinance() ? STAFF_TABS : STAFF_FINANCE_TABS; return window.PORTAL_CLAUDE_CONNECT ? staffTabs.concat(["worksched"]) : staffTabs; }
       return null;
     }
 
@@ -9026,6 +9068,8 @@
           // This person's own switches, and whether the Files screen exists.
           // A server without the feature sends neither: nothing changes.
           window.PORTAL_PERMS = me.perms || null;
+          window.PORTAL_CONNECT_SWITCHES = me.connect_switches === true;
+          window.PORTAL_CLAUDE_CONNECT = me.claude_connect === true;
           window.PORTAL_SHARE_OWNER = me.client_id + "|" + (me.username || (auth && auth.currentUser && auth.currentUser.email) || me.auth_method || "");
           if (me.client_files === true && window.cfEnable) { cfEnable(); }
           helpRequestTemplate = me.help_request_template || null;

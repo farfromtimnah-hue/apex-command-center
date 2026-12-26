@@ -46,7 +46,7 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   // (100,000, was 1,500), and the rows of the request are added afterwards.
   ok(w.ns.calls.length === 4 && w.ns.calls[0].name === BIZ("biz_1") && w.ns.calls[1].name === GLOBAL() && w.ns.calls[2].name === BIZ("biz_1") && w.ns.calls[3].name === GLOBAL(), "the per business object is asked first, then the global object; the rows are added to both afterwards", w.ns.calls.map((c) => c.name));
   ok(w.ns.calls.map((c) => c.method).join() === "mcpCall,mcpCount,mcpAddRows,mcpAddRowsGlobal", "the calls are mcpCall, mcpCount, mcpAddRows and mcpAddRowsGlobal, never check", w.ns.calls.map((c) => c.method));
-  ok(JSON.stringify(w.ns.calls[0].args) === JSON.stringify([today(), minuteNow(), 0, clock.now]), "the business count is mcpCall with the day, the minute, the generation of the credential and the time", w.ns.calls[0].args);
+  ok(JSON.stringify(w.ns.calls[0].args) === JSON.stringify([today(), minuteNow(), 0, clock.now, "aic_1"]), "the business count is mcpCall with the day, the minute, the generation of the credential and the time", w.ns.calls[0].args);
   ok(w.ns.calls[1].args[0] === "mcp_calls" && w.ns.calls[1].args[1] === 100000 && w.ns.calls[1].args[2] === undefined, "the global count is kind mcp_calls, limit 100000 (the breaker), with no generation", w.ns.calls[1].args);
   ok(countOf(w, BIZ("biz_1"), "mcp_calls:" + today()) === 1 && countOf(w, GLOBAL(), "mcp_calls") === 1, "each object counted one call");
   ok(w.ns.state(BIZ("biz_1")).alarm === null, "the business object sets no delete alarm");
@@ -381,7 +381,7 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const countSrc = block.slice(block.indexOf("async function mcpCountCall("), block.indexOf("async function mcpCountOwner("));
   const passed = (countSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
   // Run 3 (G5) changed this rule: the business count is mcpCall, which names its own kinds inside the object.
-  ok(JSON.stringify(passed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_calls"']) && /"mcpCall", \[day, minute, gen, now\]/.test(countSrc), "the object names are mcpb: and mcpg:, the business count is mcpCall and the global kind is mcp_calls", passed);
+  ok(JSON.stringify(passed) === JSON.stringify(['"mcpb:"', '"mcpg:"', '"mcp_calls"']) && /"mcpCall", \[day, minute, gen, now, credential\.connectionId\]/.test(countSrc), "the object names are mcpb: and mcpg:, the business count is mcpCall and the global kind is mcp_calls", passed);
   // The same for the count of an owner's route (run 2).
   const ownerSrc = block.slice(block.indexOf("async function mcpCountOwner("), block.indexOf("async function mcpNet("));
   const ownerPassed = (ownerSrc.match(/"[a-z_]+:?" \+|\["[a-z_]+:?"/g) || []).map((x) => x.replace(/[\[ +]/g, ""));
@@ -391,7 +391,7 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const netNames = (netSrc.match(/"[a-z_]+:?" \+/g) || []).map((x) => x.replace(/[ +]/g, ""));
   ok(netNames.length === 2 && netNames.every((n) => n === '"mcpb:"') && /"mcpPause"/.test(netSrc), "the net pauses the object of the business itself and no other", netNames);
   // Every row key the three methods of the class read or write.
-  const classSrc = workerSrc.slice(workerSrc.indexOf("    async mcpCount(kind, limit, gen) {"), workerSrc.indexOf("\n}\n", workerSrc.indexOf("    async mcpPause(day) {")));
+  const classSrc = workerSrc.slice(workerSrc.indexOf("    async mcpCount(kind, limit, gen, conn) {"), workerSrc.indexOf("\n}\n", workerSrc.indexOf("    async mcpPause(day) {")));
   const rowKeys = (classSrc.match(/'[a-z_]+:?'|"[a-z_]+:" \+/g) || []).map((x) => x.replace(/['" +]/g, ""));
   ok(rowKeys.length >= 6 && rowKeys.every((k) => k.indexOf("mcp_") === 0), "every row key of the three class methods starts with mcp_", rowKeys);
   const budgetTest = fileURLToPath(new URL("./test-claude-budget.mjs", import.meta.url));

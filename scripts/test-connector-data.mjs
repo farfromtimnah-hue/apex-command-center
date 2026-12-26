@@ -4,6 +4,7 @@
 // No network, no production data.
 //
 //   node scripts/test-connector-data.mjs
+import { readFileSync } from "node:fs";
 import { readdirSync } from "node:fs";
 import { ORIGIN, mod, credential, makeWorld, makeDb, plant, plantBusiness, connectorBlock, mcpFile, makeChecker, today, allDbs, bindsBusiness, ownValues, planOf, planProblems } from "./fixtures/connector-world.mjs";
 // What a call of /mcp may run: the limits the Worker passes (MCP_LIMITS.statements).
@@ -31,10 +32,10 @@ const names = Object.keys(S);
 // Run 2 changed this rule: data.mjs now also holds the owner checks and the
 // connector's own writes. The exact list of statement names is pinned here.
 // Run 3 pinned the list again (checkpoint 1: personById, activePeople, alertMark).
-const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "personById", "activePeople", "requestInsert", "requestRead", "requestAllow", "requestDeny",
+const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peopleOfLogin", "peopleOfOwner", "personById", "activePeople", "personPerms", "requestInsert", "requestRead", "requestAllow", "requestDeny",
   "completeUser", "completeConnection", "completeRevokeOthers", "completeEndOthers", "completeUse",
   "connectionFull", "exchangeActivate", "exchangeRevokeOthers", "exchangeEndOthers", "exchangeFinish", "revokeOne",
-  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "controlsOff", "controlsOn", "cardConnection", "cardPerson", "cardLog", "logLast", "logInsert", "logInsertCall",
+  "revokeAll", "revokeByKey", "revokeByPerson", "revokeByKind", "revokeMine", "controlsOff", "controlsOn", "cardConnection", "cardLog", "cardLogMine", "logLast", "logInsert", "logInsertCall",
   // Run 3 (section J): the reads of the six tools.
   "leadsPage", "leadsPageFinance", "leadOne", "leadOneFinance", "leadNotes", "leadContacts", "eventsPage", "jobOne", "jobOneFinance", "jobsPage", "jobsPageFinance",
   "estimatesPage", "estimateOptions", "pricesFirst", "pricesFirstFinance", "pricesAfter", "pricesAfterFinance",
@@ -70,6 +71,8 @@ ok(/ FROM ai_connections c JOIN ai_users u ON u\.id = c\.ai_user_id AND u\.clien
   "the connection is read by its id AND its business, with the assistant row joined on both keys; the Run 1 statement is gone", expected);
 const FULL_CHECK = [S.connectionFull, S.approverLogin, S.peopleOfLogin];
 const plain = makeDb({ full: true });
+// The per person switches table (client files) and the connector's two columns on it.
+["migrations/2026-12-16_client_files.sql", "migrations/2026-12-26_claude_connector_assistants.sql"].forEach((m) => plain.raw.exec(readFileSync(new URL("../" + m, import.meta.url), "utf8")));
 for (const n of names) {
   const sql = S[n];
   if (NO_BUSINESS.indexOf(n) === -1) { ok(bindsBusiness(sql), n + ": the statement binds the business id (client_id = ?, or the client_id column of an INSERT)"); }
@@ -270,7 +273,7 @@ const capDbs = [];
   const done = await capped.revokeConnection("aic_1", "test", "2026-12-07T15:00:00.000Z");
   ok(done.changed === 1 && d.all("SELECT revoked_at FROM ai_connections WHERE id = 'aic_1'")[0].revoked_at !== null, "a revoke statement still runs over the cap");
   const free = mod.mcpData({ DB: d.DB }, "biz_1", "", { statements: 10, readCap: null });
-  for (let i = 0; i < 5; i++) { await free.card(); }
+  for (let i = 0; i < 5; i++) { await free.connections(); }
   ok(free.finish().rowsRead >= 150, "a read cap of null is no cap at all (Disconnect, an off only save, the hooks)");
   let noCap = false;
   try { mod.mcpData({ DB: d.DB }, cred, ORIGIN, { statements: 3, extra: 1 }); } catch (e) { noCap = true; }

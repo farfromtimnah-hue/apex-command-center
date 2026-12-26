@@ -163,7 +163,7 @@ export class ClaudeBudget extends DurableObject {
     // The generation is checked only when one is passed: a missing or different
     // mcp_gen row refuses and adds nothing. The pause is checked for every
     // "mcp_calls:" count and never for the other two.
-    async mcpCount(kind, limit, gen) {
+    async mcpCount(kind, limit, gen, conn) {
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
         if (typeof kind !== "string" || kind.indexOf("mcp_") !== 0 || !(limit > 0)) { return { ok: false, why: "bad" }; }
         var perBusiness = kind !== "mcp_calls";
@@ -174,7 +174,7 @@ export class ClaudeBudget extends DurableObject {
             day = kind.slice(cut + 1);
             if ((base !== "mcp_calls:" && base !== "mcp_owner:" && base !== "mcp_requests:") || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { return { ok: false, why: "bad" }; }
             if (gen !== undefined && gen !== null) {
-                var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+                var stored = this.mcpGenRow(conn);
                 if (typeof gen !== "number" || !stored.length || stored[0].n !== gen) { return { ok: false, why: "gen", stale: typeof gen === "number" && stored.length > 0 && gen < stored[0].n }; }
             }
             if (base === "mcp_calls:" && this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_paused:" + day).toArray().length) { return { ok: false, why: "paused" }; }
@@ -193,6 +193,21 @@ export class ClaudeBudget extends DurableObject {
             await this.ctx.storage.setAlarm(Date.now() + 2 * 86400000);
         }
         return { ok: true, n: n + 1 };
+    }
+    // ---- the generation and the refresh hashes are kept PER CONNECTION, so
+    // one person's sign in, refresh or Disconnect never touches another's. A
+    // connection made before that has no row of its own and reads the row of
+    // its business until it gets one.
+    mcpKey(name, conn) {
+        return typeof conn === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(conn) ? name + ":" + conn : name;
+    }
+    mcpGenRow(conn) {
+        var own = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", this.mcpKey("mcp_gen", conn)).toArray();
+        return own.length ? own : this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+    }
+    mcpHashRow(name, conn) {
+        var own = this.sql.exec("SELECT v, at FROM mcp_state WHERE name = ?", this.mcpKey(name, conn)).toArray();
+        return own.length ? own : this.sql.exec("SELECT v, at FROM mcp_state WHERE name = ?", name).toArray();
     }
     // Stores n in the mcp_gen row only when it is higher than what is stored.
     async mcpSetGen(n) {
@@ -215,11 +230,11 @@ export class ClaudeBudget extends DurableObject {
     // (mcp_state: name, a text value, a time in ms). It holds only SHA-256
     // hashes, never a credential. None of these awaits: each is atomic.
     // mcp_gen = (stored or 0) + 1. Answers the new number.
-    async mcpBumpGen() {
+    async mcpBumpGen(conn) {
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
-        var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+        var stored = this.mcpGenRow(conn);
         var n = (stored.length ? stored[0].n : 0) + 1;
-        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_gen', ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", n);
+        this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", this.mcpKey("mcp_gen", conn), n);
         return { ok: true, n: n };
     }
     // A name (a ticket or a code, by its hash) may be stored once until it
@@ -236,20 +251,20 @@ export class ClaudeBudget extends DurableObject {
     // Raises mcp_gen to gen as mcpSetGen does. When the stored generation then
     // equals gen, refreshHash becomes the current refresh hash and the previous
     // one is cleared. Answers the stored generation.
-    async mcpStartFamily(gen, refreshHash, now) {
+    async mcpStartFamily(gen, refreshHash, now, conn) {
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
         if (typeof gen !== "number" || !Number.isInteger(gen) || gen < 0 || typeof refreshHash !== "string" || !/^[0-9a-f]{64}$/.test(refreshHash) ||
             typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
-        var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+        var stored = this.mcpGenRow(conn);
         var have = stored.length ? stored[0].n : -1;
-        if (have < gen) {
-            this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_gen', ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", gen);
+        if (have <= gen) {
+            this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", this.mcpKey("mcp_gen", conn), gen);
             have = gen;
         }
         if (have === gen) {
-            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES ('mcp_refresh', ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", refreshHash, now);
-            this.sql.exec("DELETE FROM mcp_state WHERE name = 'mcp_refresh_prev'");
+            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", this.mcpKey("mcp_refresh", conn), refreshHash, now);
+            this.sql.exec("DELETE FROM mcp_state WHERE name = ?", this.mcpKey("mcp_refresh_prev", conn));
         }
         return { ok: true, n: have };
     }
@@ -257,21 +272,21 @@ export class ClaudeBudget extends DurableObject {
     // newHash and becomes the previous one. The previous hash, offered again
     // inside the window, changes nothing ("just_rotated"). Anything else is
     // "old": the caller revokes the connection.
-    async mcpRotate(gen, presentedHash, newHash, now) {
+    async mcpRotate(gen, presentedHash, newHash, now, conn) {
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
         var hex = /^[0-9a-f]{64}$/;
         if (typeof presentedHash !== "string" || !hex.test(presentedHash) || typeof newHash !== "string" || !hex.test(newHash) ||
             typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
-        var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+        var stored = this.mcpGenRow(conn);
         if (typeof gen !== "number" || !stored.length || stored[0].n !== gen) { return { ok: false, why: "gen" }; }
-        var current = this.sql.exec("SELECT v FROM mcp_state WHERE name = 'mcp_refresh'").toArray();
+        var current = this.mcpHashRow("mcp_refresh", conn);
         if (current.length && current[0].v === presentedHash) {
-            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES ('mcp_refresh_prev', ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", presentedHash, now);
-            this.sql.exec("UPDATE mcp_state SET v = ?, at = ? WHERE name = 'mcp_refresh'", newHash, now);
+            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", this.mcpKey("mcp_refresh_prev", conn), presentedHash, now);
+            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", this.mcpKey("mcp_refresh", conn), newHash, now);
             return { ok: true };
         }
-        var previous = this.sql.exec("SELECT v, at FROM mcp_state WHERE name = 'mcp_refresh_prev'").toArray();
+        var previous = this.mcpHashRow("mcp_refresh_prev", conn);
         if (previous.length && previous[0].v === presentedHash && now - previous[0].at < MCP_LIMITS.justRotatedSeconds * MCP_MS_PER_SECOND) { return { ok: false, why: "just_rotated" }; }
         return { ok: false, why: "old" };
     }
@@ -351,14 +366,14 @@ export class ClaudeBudget extends DurableObject {
     // day and for the minute. A refused call counts nothing. alert is true only
     // the first time that limit (or the pause) refuses on this UTC day.
     // Atomic: no await between the reads and the writes.
-    async mcpCall(day, minute, gen, now) {
+    async mcpCall(day, minute, gen, now, conn) {
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
         if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof minute !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(minute) ||
             minute.indexOf(day) !== 0 || typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
         this.mcpSweep(day, minute);
         this.mcpPromotePeople(day);
         if (gen !== undefined && gen !== null) {
-            var stored = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
+            var stored = this.mcpGenRow(conn);
             if (typeof gen !== "number" || !stored.length || stored[0].n !== gen) { return { ok: false, why: "gen", stale: typeof gen === "number" && stored.length > 0 && gen < stored[0].n }; }
         }
         if (this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", "mcp_paused:" + day).toArray().length) { return { ok: false, why: "paused", alert: this.mcpFirstRefusal("paused", day) }; }
@@ -680,10 +695,10 @@ var MCP_FINANCE_KEYS = ["valor", "contract_price_cents", "final_total_cents", "s
 // today: the Eastern date. shape: the shaping functions. cursorRead and
 // cursorMake: the cursors, with the current key and the business bound.
 // fail(code): the fixed error of this call. The app helpers are passed in.
-function mcpToolScope(mod, data, settings, credential, switches, env) {
+function mcpToolScope(mod, data, settings, credential, switches, env, person) {
     var state = { code: null, recordIds: [], reason: null };
     var scope = {
-        read: data.tools, switches: switches, finances: switches.finances === true, today: gmEasternToday(), shape: mod, limits: MCP_LIMITS,
+        read: data.tools, switches: switches, finances: switches.finances === true, costs: person.role === "client" || person.perms.see_costs === true, today: gmEasternToday(), shape: mod, limits: MCP_LIMITS,
         budget: { left: MCP_LIMITS.answerBytesMost - MCP_ANSWER_RESERVE },
         gmEstDerivedStatus: gmEstDerivedStatus, gmEstHeadlineOption: gmEstHeadlineOption, gmPricingComputed: gmPricingComputed,
         sellerStripKeys: sellerStripKeys, SELLER_COST_KEYS: SELLER_COST_KEYS, SELLER_ALWAYS_HIDDEN_KEYS: SELLER_ALWAYS_HIDDEN_KEYS,
@@ -710,7 +725,7 @@ function mcpToolScope(mod, data, settings, credential, switches, env) {
             state.code = "rejected";
             return Object.assign({ error: "rejected", reason: mod.wrapUntrusted("reason", String(reason || "").slice(0, 300)) }, extra || {});
         },
-        call: function(handler, path, body, args) { return mcpActionCall(env, data, credential.businessId, handler, path, body, args); },
+        call: function(handler, path, body, args) { return mcpActionCall(env, data, credential.businessId, handler, path, body, args, person); },
         // SECURITY: a name that works once for some seconds, in the business object (atomic). true only for the first
         // caller: the same action on the same record, sent twice at once, runs once. Throws when the object fails.
         once: async function(name, seconds) {
@@ -738,6 +753,7 @@ function mcpToolScope(mod, data, settings, credential, switches, env) {
 // any depth. An answer over the size limit is a failure, never sent.
 function mcpToolDone(scope, answer) {
     if (!scope.finances) { scope.sellerStripKeys(answer, scope.SELLER_COST_KEYS.concat(scope.SELLER_ALWAYS_HIDDEN_KEYS, MCP_FINANCE_KEYS)); }
+    else if (!scope.costs) { scope.sellerStripKeys(answer, scope.SELLER_COST_KEYS.concat(scope.SELLER_ALWAYS_HIDDEN_KEYS)); }
     if (scope.shape.mcpBytes(answer) > scope.limits.answerBytesMost) { throw new Error("mcp tool: answer too large"); }
     return answer;
 }
@@ -914,7 +930,7 @@ async function mcpToolPrices(args, scope) {
 // ---------------------------------------------------------------------------
 // ACTIONS BUILD. One action = one call of ONE app handler, chosen in code from
 // a fixed list, never from the request (see the comment inside).
-async function mcpActionCall(env, data, businessId, handler, path, body, args) {
+async function mcpActionCall(env, data, businessId, handler, path, body, args, person) {
     // It runs:
     //   * as the assistant: a Request made here, never reachable from outside,
     //     whose session is planted in AUTH_CACHE as a client-role user of THIS
@@ -933,10 +949,18 @@ async function mcpActionCall(env, data, businessId, handler, path, body, args) {
     var request = new Request("https://mcp-action.invalid/api/clients/" + encodeURIComponent(businessId) + "/" + path, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {})
     });
-    AUTH_CACHE.set(request, Object.freeze({
+    var session = {
         role: "client", client_id: businessId, display_name: MCP_AI_ACTOR, email: null, username: null,
         login_role: "ai_assistant", seller_name: null, auth_method: "mcp", must_change_password: false, access_ended: false
-    }));
+    };
+    // The assistant of a person who is not the owner carries that person's role
+    // and switches, so the app's own handler holds it to them (prices, costs).
+    if (person.role !== "client") {
+        session.username = person.key;
+        session.login_role = person.role;
+        session._cfPerms = person.perms;
+    }
+    AUTH_CACHE.set(request, Object.freeze(session));
     var response = await handler.apply(null, [businessId].concat(args || [], [request, actionEnv]));
     var text = await response.text();
     var json = null;
@@ -1389,15 +1413,15 @@ function mcpBudgetCall(env, name, method, args) {
     var ns = env && env.CLAUDE_BUDGET;
     if (!ns) { throw new Error("CLAUDE_BUDGET binding missing"); }
     var stub = ns.get(ns.idFromName(name));
-    if (method === "mcpCount") { return stub.mcpCount(args[0], args[1], args[2]); }
+    if (method === "mcpCount") { return stub.mcpCount(args[0], args[1], args[2], args[3]); }
     if (method === "mcpSetGen") { return stub.mcpSetGen(args[0]); }
     if (method === "mcpPause") { return stub.mcpPause(args[0]); }
-    if (method === "mcpBumpGen") { return stub.mcpBumpGen(); }
+    if (method === "mcpBumpGen") { return stub.mcpBumpGen(args[0]); }
     if (method === "mcpUseOnce") { return stub.mcpUseOnce(args[0], args[1], args[2]); }
-    if (method === "mcpStartFamily") { return stub.mcpStartFamily(args[0], args[1], args[2]); }
-    if (method === "mcpRotate") { return stub.mcpRotate(args[0], args[1], args[2], args[3]); }
+    if (method === "mcpStartFamily") { return stub.mcpStartFamily(args[0], args[1], args[2], args[3]); }
+    if (method === "mcpRotate") { return stub.mcpRotate(args[0], args[1], args[2], args[3], args[4]); }
     if (method === "mcpCountRequest") { return stub.mcpCountRequest(args[0], args[1], args[2], args[3], args[4]); }
-    if (method === "mcpCall") { return stub.mcpCall(args[0], args[1], args[2], args[3]); }
+    if (method === "mcpCall") { return stub.mcpCall(args[0], args[1], args[2], args[3], args[4]); }
     if (method === "mcpSetPeople") { return stub.mcpSetPeople(args[0], args[1]); }
     if (method === "mcpAddRows") { return stub.mcpAddRows(args[0], args[1], args[2]); }
     if (method === "mcpAddRowsGlobal") { return stub.mcpAddRowsGlobal(args[0], args[1], args[2], args[3]); }
@@ -1585,13 +1609,13 @@ async function mcpCountCall(env, credential, ctx) {
     var all = "mcpg:" + day;
     // A code and a ticket carry generation 0 and are counted without one.
     var gen = credential.kind === "a" || credential.kind === "r" ? credential.generation : undefined;
-    if (gen !== undefined && mcpRefusedNow(mine + ":" + gen + ":" + day, now)) { return "gen"; }
+    if (gen !== undefined && mcpRefusedNow(mine + ":" + credential.connectionId + ":" + gen + ":" + day, now)) { return "gen"; }
     if (mcpRefusedNow(mine + ":" + day, now) || mcpRefusedNow(all, now)) { return "busy"; }
     if (mcpRefusedNow(mine + ":burst", now)) { return "burst"; }
-    var own = await mcpBudget(env, mine, "mcpCall", [day, minute, gen, now]);
+    var own = await mcpBudget(env, mine, "mcpCall", [day, minute, gen, now, credential.connectionId]);
     if (!own || own.ok !== true) {
         if (own && own.why === "gen") {
-            if (own.stale === true) { mcpRemember(mine + ":" + gen + ":" + day, now); }
+            if (own.stale === true) { mcpRemember(mine + ":" + credential.connectionId + ":" + gen + ":" + day, now); }
             return "gen";
         }
         if (own && (own.why === "paused" || (own.why === "limit" && typeof own.limit === "string"))) {
@@ -1882,24 +1906,90 @@ async function mcpBlobRead(mod, settings, body, nowMs) {
     return blob;
 }
 
-// THE OWNER CHECK of every signed in connector route, in the handler itself.
-// The verified session must be the business owner's own: role client, login
-// role client or none, no salesperson name, a business id (equal to the one
-// in the path when there is one), no document render token, no forced change
-// of the sign in secret, not an ended business, and no preview parameter.
-// Partner, staff, salesperson, an unknown role, a render token, a staff admin,
-// preview mode and manage mode get 403. Not signed in is 401. It runs no
-// connector statement. Answers { user } or { answer }.
-async function mcpOwner(request, env, clientId) {
+// THE PERSON CHECK of every signed in connector route, in the handler itself.
+// The verified session must be the business's own: the owner (role client,
+// login role client or none, no salesperson name) or a partner, staff_finance
+// or staff person signed in as themselves; a business id (equal to the one in
+// the path when there is one), no document render token, no forced change of
+// the sign in secret, not an ended business, and no preview parameter.
+// A salesperson gets 403 not_available. An unknown role, a render token, a
+// staff admin, preview mode and manage mode get 403. Not signed in is 401.
+// Whether a person who is not the owner MAY connect is their own switch,
+// checked against the database by the caller. It runs no statement.
+// Answers { user, role } or { answer }.
+async function mcpPerson(request, env, clientId) {
     var user = await authenticate(request, env);
     if (!user) { return { answer: mcpJson(401, { error: "unauthorized" }) }; }
     var q = new URL(request.url).searchParams;
-    var ownerSession = user.role === "client" && (!user.login_role || user.login_role === "client") && !user.seller_name &&
-        typeof user.client_id === "string" && !!user.client_id && (clientId === null || user.client_id === clientId) &&
-        (user.auth_method === "password" || user.auth_method === "google") &&
+    var plain = user.role === "client" && typeof user.client_id === "string" && !!user.client_id && (clientId === null || user.client_id === clientId) &&
         user.must_change_password === false && !user.access_ended && !q.has("previewAs") && !q.has("previewSeller");
-    if (!ownerSession) { return { answer: mcpJson(403, { error: "forbidden" }) }; }
-    return { user: user };
+    if (plain && user.login_role === "seller" && user.auth_method === "password") { return { answer: mcpJson(403, { error: "forbidden", code: "not_available" }) }; }
+    var ownerSession = plain && (!user.login_role || user.login_role === "client") && !user.seller_name &&
+        (user.auth_method === "password" || user.auth_method === "google");
+    var personSession = plain && PASSKEY_NEW_LOGIN_ROLES.indexOf(user.login_role) !== -1 && user.auth_method === "password" && !!user.username;
+    if (!ownerSession && !personSession) { return { answer: mcpJson(403, { error: "forbidden" }) }; }
+    return { user: user, role: ownerSession ? "client" : user.login_role };
+}
+
+// A person's switches as the connector reads them: the app's own role defaults
+// and stored values, plus the two connector switches. row: what is stored, or null.
+function mcpPermsOf(role, row) {
+    return Object.assign(cfApplyOverrides(cfRoleDefaults(role, null), row, role, null), cfAiPerms(role, row));
+}
+
+// The signed in person's own switches: null for the owner (nothing applies),
+// { } when there is no switch table yet (then only the owner may connect).
+async function mcpActorPerms(data, person) {
+    if (person.role === "client") { return null; }
+    return (await data.personPerms(person.role, person.user.username, mcpPermsOf)) || {};
+}
+function mcpMayConnect(perms) { return perms === null || perms.connect_ai === true; }
+// May this person see and end the connection of somebody else? The owner:
+// everybody's. Anybody else needs the "other people's Claude" switch, and never
+// reaches the owner's or a partner's.
+function mcpMayManage(person, perms, target) {
+    if (person.role === "client") { return true; }
+    return !!perms && perms.ai_others === true && target.role !== "client" && target.role !== "partner";
+}
+function mcpIsMine(person, target) {
+    return person.role === "client" ? target.role === "client" : target.role !== "client" && target.key === person.user.username;
+}
+
+// A person who is not the owner is refused before anything is counted or read
+// from the request when their "can connect Claude" switch is off.
+async function mcpSwitchedOn(env, person) {
+    if (person.role === "client") { return true; }
+    var mod = await mcpDataModule();
+    var data = mod.mcpData(env, person.user.client_id, "", { statements: MCP_LIMITS.statements.other, readCap: null });
+    try {
+        return mcpMayConnect(await mcpActorPerms(data, person));
+    } finally {
+        data.finish();
+    }
+}
+
+// THE ASSISTANT DOES ONLY WHAT ITS PERSON MAY. The route each tool stands for,
+// checked with the app's own role rules.
+var MCP_TOOL_ROUTES = {
+    list_leads_needing_attention: ["GET", "gm/leads"], get_lead: ["GET", "gm/leads"], list_calendar: ["GET", "gm/events"],
+    get_project_status: ["GET", "gm/jobs"], list_estimates: ["GET", "gm/estimates"], list_price_list: ["GET", "gm/pricing"],
+    create_lead: ["POST", "gm/leads"], update_lead: ["PUT", "gm/leads/x"], add_lead_note: ["POST", "gm/leads/x/notes"],
+    log_lead_follow_up: ["POST", "gm/leads/x/contacts"], create_calendar_entry: ["POST", "gm/events"], add_project_note: ["POST", "gm/jobs/x/notes"],
+    save_estimate_draft: ["POST", "gm/estimates"], get_estimate_drafts: ["GET", "gm/estimates"], place_estimate_draft: ["POST", "gm/estimates"],
+    create_draft_invoices: ["POST", "gm/jobs/x/invoices-from-estimate"]
+};
+// person: { role, perms } of the connection (perms null for the owner).
+function mcpToolRefused(name, person, businessId) {
+    if (person.role === "client") { return false; }
+    var route = MCP_TOOL_ROUTES[name];
+    if (!route) { return true; }
+    var path = "/api/clients/" + businessId + "/" + route[1];
+    return !clientRequestAllowed(path, route[0], businessId) || loginRoleDenied(person.role, path, route[0], businessId, person.perms);
+}
+// The connection's switches AND the person's. No money: no invoices and no finances.
+function mcpPersonSwitches(switches, person) {
+    if (person.role === "client" || person.perms.money === true) { return switches; }
+    return Object.freeze(Object.assign({}, switches, { finances: false, invoices: false, invoices_draft: false }));
 }
 
 // Who approves, as the owner checks name them: the login by its username, or
@@ -1960,10 +2050,11 @@ async function mcpReadJson(request) {
 async function mcpRequestCreate(request, env) {
     var settings = mcpSettings(env);
     if (!settings.on) { return mcpJson(404, { error: "not_found" }); }
-    var owner = await mcpOwner(request, env, null);
-    if (owner.answer) { return owner.answer; }
-    var user = owner.user;
+    var person = await mcpPerson(request, env, null);
+    if (person.answer) { return person.answer; }
+    var user = person.user;
     if (!mcpBusinessAllowed(user.client_id)) { return mcpJson(404, { error: "not_found" }); }
+    if (!(await mcpSwitchedOn(env, person))) { return mcpJson(403, { error: "forbidden" }); }
     var now = Date.now();
     if (!mcpFreshSignIn(user, now)) { return mcpJson(401, { error: "sign_in_again", code: "sign_in_again" }); }
     var mod = await mcpModule();
@@ -1972,7 +2063,7 @@ async function mcpRequestCreate(request, env) {
     if ((await mcpCountOwner(env, user.client_id, blob.id)) !== "ok") { return mcpBusy(); }
     var data = mod.mcpData(env, user.client_id, settings.origin, { statements: MCP_LIMITS.statements.other, readCap: MCP_LIMITS.rowCaps.request[0] });
     try {
-        var check = await data.ownerCheck(mcpApprover(user));
+        var check = await data.ownerCheck(mcpApprover(user), person.role, mcpPermsOf);
         if (!check.ok) { return mcpJson(403, { error: "forbidden" }); }
         var row = await data.requestCreate(blob, new Date(now).toISOString());
         if (!row) { return mcpJson(400, { error: "expired", code: "expired" }); }
@@ -1991,10 +2082,11 @@ async function mcpRequestCreate(request, env) {
 async function mcpRequestDecision(request, env, requestId) {
     var settings = mcpSettings(env);
     if (!settings.on) { return mcpJson(404, { error: "not_found" }); }
-    var owner = await mcpOwner(request, env, null);
-    if (owner.answer) { return owner.answer; }
-    var user = owner.user;
+    var person = await mcpPerson(request, env, null);
+    if (person.answer) { return person.answer; }
+    var user = person.user;
     if (!mcpBusinessAllowed(user.client_id)) { return mcpJson(404, { error: "not_found" }); }
+    if (!(await mcpSwitchedOn(env, person))) { return mcpJson(403, { error: "forbidden" }); }
     var now = Date.now();
     if (!mcpFreshSignIn(user, now)) { return mcpJson(401, { error: "sign_in_again", code: "sign_in_again" }); }
     var body = await mcpReadJson(request);
@@ -2006,7 +2098,7 @@ async function mcpRequestDecision(request, env, requestId) {
     var data = mod.mcpData(env, user.client_id, settings.origin, { statements: MCP_LIMITS.statements.other, readCap: MCP_LIMITS.rowCaps.decision[0] });
     try {
         var approver = mcpApprover(user);
-        var check = await data.ownerCheck(approver);
+        var check = await data.ownerCheck(approver, person.role, mcpPermsOf);
         if (!check.ok) { return mcpJson(403, { error: "forbidden" }); }
         var nowIso = new Date(now).toISOString();
         if (body.allow !== true) {
@@ -2024,7 +2116,7 @@ async function mcpRequestDecision(request, env, requestId) {
             kind: "t", expiry: Math.floor(now / 1000) + MCP_LIMITS.ticketSeconds, businessId: user.client_id, connectionId: requestId, generation: 0
         }, settings.keys[0]);
         var allowed = await data.requestDecide(requestId, true, {
-            approverKind: approver.kind, approverKey: approver.key, approverPersonId: check.personId, ticketHash: await sha256Hex(ticket)
+            approverKind: approver.kind, approverKey: approver.key, approverPersonId: check.personId, approverRole: person.role, ticketHash: await sha256Hex(ticket)
         }, nowIso);
         if (!allowed.changed) { return mcpJson(400, { error: "expired", code: "expired" }); }
         return mcpJson(200, { complete: settings.origin + "/oauth/complete?req=" + requestId + "&t=" + ticket });
@@ -2126,10 +2218,18 @@ function mcpInvalidGrant() {
 async function mcpRevokeOne(env, data, businessId, connectionId, reason, nowIso, noBump) {
     var revoked = await data.revokeConnection(connectionId, reason, nowIso);
     if (noBump === true || revoked.exchanged !== true) { return; }
-    try {
-        await mcpBudget(env, "mcpb:" + businessId, "mcpBumpGen", []);
-    } catch (e) {
-        console.error("mcp_bump " + (e && e.name));
+    await mcpBumpEach(env, businessId, revoked.ids);
+}
+
+// The generation of each ended connection is raised in the business object,
+// each in its own try: the revoke in D1 has already happened.
+async function mcpBumpEach(env, businessId, ids) {
+    for (var i = 0; i < (ids || []).length; i++) {
+        try {
+            await mcpBudget(env, "mcpb:" + businessId, "mcpBumpGen", [ids[i]]);
+        } catch (e) {
+            console.error("mcp_bump " + (e && e.name));
+        }
     }
 }
 
@@ -2150,13 +2250,7 @@ async function mcpRevokeFor(env, clientId, who, reason) {
         var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other, readCap: null });
         var revoked = await data.revokeFor(who, reason, new Date().toISOString());
         if (revoked.changed > 0) { data.finish(); }
-        if (revoked.exchanged === true) {
-            try {
-                await mcpBudget(env, "mcpb:" + clientId, "mcpBumpGen", []);
-            } catch (e) {
-                console.error("mcp_bump " + (e && e.name));
-            }
-        }
+        await mcpBumpEach(env, clientId, revoked.ids);
     } catch (e) {
         if (/no such table/i.test(String((e && e.message) || ""))) { return; }
         console.error("mcp_hook " + (e && e.name));
@@ -2164,20 +2258,48 @@ async function mcpRevokeFor(env, clientId, who, reason) {
     }
 }
 
-// DELETE /api/clients/:id/claude/connection: Disconnect. The owner check,
-// then the revoke. No count is taken and it runs when the flag is off. It
-// answers ok whether or not a row changed, also when the connector's TABLES
-// are missing, and never fails because of the counter object. Any other
-// failure of the revoke, a missing column included, is never an ok: the
-// answer is UNAVAILABLE and the urgent alert goes out.
+// The connection named in ?connection=, or "". null: not the shape of an id.
+function mcpTargetId(request) {
+    var all = new URL(request.url).searchParams.getAll("connection");
+    if (!all.length) { return ""; }
+    return all.length === 1 && /^[A-Za-z0-9_-]{1,64}$/.test(all[0]) ? all[0] : null;
+}
+
+// DELETE /api/clients/:id/claude/connection[?connection=ID]: Disconnect.
+// With no id: the owner ends EVERY connection of the business (as before);
+// anybody else ends their own. With an id: that one, when it is the caller's
+// own or the caller may manage that person. No count is taken and it runs when
+// the flag is off. It answers ok whether or not a row changed, also when the
+// connector's TABLES are missing, and never fails because of the counter
+// object. Any other failure of the revoke, a missing column included, is never
+// an ok: the answer is UNAVAILABLE and the urgent alert goes out.
 async function mcpDisconnect(request, env, clientId) {
-    var owner = await mcpOwner(request, env, clientId);
-    if (owner.answer) { return owner.answer; }
+    var person = await mcpPerson(request, env, clientId);
+    if (person.answer) { return person.answer; }
+    var target = mcpTargetId(request);
+    if (target === null) { return mcpJson(400, { error: "bad_request" }); }
     var mod = await mcpDataModule();
     var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other, readCap: null });
     var revoked = null;
     try {
-        revoked = await data.revokeFor({ all: true }, "disconnect", new Date().toISOString());
+        var owner = person.role === "client";
+        if (owner && !target) {
+            revoked = await data.revokeFor({ all: true }, "disconnect", new Date().toISOString());
+        } else {
+            var perms = await mcpActorPerms(data, person);
+            var live = await data.connections();
+            var mine = live.filter(function(c) { return mcpIsMine(person, c); });
+            if (target) {
+                var one = live.filter(function(c) { return c.id === target; })[0];
+                if (!one || !(mcpIsMine(person, one) || mcpMayManage(person, perms, one))) { data.finish(); return mcpJson(403, { error: "forbidden" }); }
+                var ended = await data.revokeConnection(target, "disconnect", new Date().toISOString());
+                revoked = { changed: ended.changed, exchanged: ended.exchanged, ids: ended.ids };
+            } else {
+                // Their own Disconnect works even after their permission was switched off.
+                if (!mine.length && !mcpMayConnect(perms)) { data.finish(); return mcpJson(403, { error: "forbidden" }); }
+                revoked = await data.revokeFor({ mine: { owner: owner, key: person.user.username } }, "disconnect", new Date().toISOString());
+            }
+        }
     } catch (e) {
         if (/no such table/i.test(String((e && e.message) || ""))) { return mcpJson(200, { ok: true }); }
         console.error("mcp_disconnect " + (e && e.name));
@@ -2186,18 +2308,12 @@ async function mcpDisconnect(request, env, clientId) {
         return mcpUnavailable();
     }
     try {
-        if (revoked.exchanged === true) {
-            try {
-                await mcpBudget(env, "mcpb:" + clientId, "mcpBumpGen", []);
-            } catch (e) {
-                console.error("mcp_bump " + (e && e.name));
-            }
-        }
+        await mcpBumpEach(env, clientId, revoked.ids);
         if (revoked.changed > 0) {
             try {
                 await data.logAppend("disconnect", "ok", null);
             } catch (e) {
-                // The connection is already ended. The owner's Disconnect does not fail for the log.
+                // The connection is already ended. The Disconnect does not fail for the log.
                 console.error("mcp_log " + (e && e.name));
             }
         }
@@ -2207,16 +2323,19 @@ async function mcpDisconnect(request, env, clientId) {
     }
 }
 
-// PUT /api/clients/:id/claude/controls: the six switches. All the offs of a
-// save are one statement and take NO count. Any on takes the owner count and
-// the global count first: if the count refuses or throws, the offs are still
-// applied, no on is, and the answer is BUSY or UNAVAILABLE.
+// PUT /api/clients/:id/claude/controls[?connection=ID]: the switches of ONE
+// connection: the caller's own, or one they may manage. A switch can never give
+// the assistant more than its person has: that is also held on every call.
+// All the offs of a save are one statement and take NO count. Any on takes the
+// owner count and the global count first: if the count refuses or throws, the
+// offs are still applied, no on is, and the answer is BUSY or UNAVAILABLE.
 async function mcpControls(request, env, clientId) {
     var settings = mcpSettings(env);
     if (!settings.on) { return mcpJson(404, { error: "not_found" }); }
-    var owner = await mcpOwner(request, env, clientId);
-    if (owner.answer) { return owner.answer; }
+    var person = await mcpPerson(request, env, clientId);
+    if (person.answer) { return person.answer; }
     if (!mcpBusinessAllowed(clientId)) { return mcpJson(404, { error: "not_found" }); }
+    var target = mcpTargetId(request);
     var body = await mcpReadJson(request);
     // Actions build: two more look areas and one draft key per area that has
     // actions. A draft switch on turns its look switch on with it; a look
@@ -2224,7 +2343,7 @@ async function mcpControls(request, env, clientId) {
     var drafted = ["leads", "calendar", "projects", "estimates", "invoices", "documents"];
     var areas = ["leads", "calendar", "projects", "estimates", "prices", "finances", "invoices", "documents"].concat(drafted.map(function(a) { return a + "_draft"; }));
     var keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
-    if (keys.length === 0 || keys.some(function(k) { return areas.indexOf(k) === -1 || typeof body[k] !== "boolean"; })) { return mcpJson(400, { error: "bad_request" }); }
+    if (target === null || keys.length === 0 || keys.some(function(k) { return areas.indexOf(k) === -1 || typeof body[k] !== "boolean"; })) { return mcpJson(400, { error: "bad_request" }); }
     var flags = {};
     keys.forEach(function(k) { flags[k] = body[k]; });
     // Look off and draft on in the same save contradict each other: refused.
@@ -2236,10 +2355,33 @@ async function mcpControls(request, env, clientId) {
     var sentKeys = keys;
     keys = Object.keys(flags);
     var anyOn = keys.some(function(k) { return flags[k] === true; });
+    // Whose switches: the named connection (checked here), or the caller's own.
+    var who = { id: target, owner: person.role === "client", key: person.user.username };
+    if (person.role !== "client" || target) {
+        var checkMod = await mcpDataModule();
+        var check = checkMod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other, readCap: null });
+        try {
+            var actorPerms = await mcpActorPerms(check, person);
+            var live = await check.connections();
+            var one = live.filter(function(c) { return target ? c.id === target : mcpIsMine(person, c); })[0];
+            var mine = !!one && mcpIsMine(person, one);
+            if (target && !(mine || (!!one && mcpMayManage(person, actorPerms, one)))) { return mcpJson(403, { error: "forbidden" }); }
+            if (!target && !mine && !mcpMayConnect(actorPerms)) { return mcpJson(403, { error: "forbidden" }); }
+            // Turning on: one's own switches need the permission to connect.
+            if (mine && anyOn && !mcpMayConnect(actorPerms)) { return mcpJson(403, { error: "forbidden" }); }
+            // Never more than the person of that connection has: no money, no invoices or finances.
+            if (one && one.role !== "client" && ["finances", "invoices", "invoices_draft"].some(function(k) { return flags[k] === true; })) {
+                var theirs = await check.personPerms(one.role, one.key, mcpPermsOf);
+                if (!theirs || theirs.money !== true) { return mcpJson(403, { error: "forbidden", code: "not_for_access" }); }
+            }
+        } finally {
+            check.finish();
+        }
+    }
     // SECURITY (review 2026-12-07): letting Claude WRITE needs a fresh sign in, as approving the connection did.
     // A save that turns a draft switch on with an older session applies its offs, applies no on, and answers
     // the app's own "sign in again" refusal (403, code fresh_signin). It takes no count.
-    var stale = drafted.some(function(a) { return flags[a + "_draft"] === true; }) && !mcpFreshSignIn(owner.user, Date.now());
+    var stale = drafted.some(function(a) { return flags[a + "_draft"] === true; }) && !mcpFreshSignIn(person.user, Date.now());
     var counted = "ok";
     if (anyOn && !stale) {
         try {
@@ -2255,8 +2397,8 @@ async function mcpControls(request, env, clientId) {
     // A save that only turns areas off has no read cap at run time.
     var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other, readCap: anyOn && !stale ? MCP_LIMITS.rowCaps.controls[0] : null });
     try {
-        var changed = await data.controlsSave(flags, 0);
-        if (anyOn && counted === "ok" && !stale) { changed += await data.controlsSave(flags, 1); }
+        var changed = await data.controlsSave(flags, 0, who);
+        if (anyOn && counted === "ok" && !stale) { changed += await data.controlsSave(flags, 1, who); }
         if (changed > 0) { await data.logAppend("controls", "ok", sentKeys); }
         if (stale) { return mcpJson(403, { error: "forbidden", code: "fresh_signin" }); }
         if (counted === "busy") { return mcpBusy(); }
@@ -2269,31 +2411,54 @@ async function mcpControls(request, env, clientId) {
     }
 }
 
-// GET /api/clients/:id/claude: what the owner's card shows (run 3 builds the
-// card). Off: { enabled: false }, after the owner check, reading no
-// connector table and loading no connector module.
+// GET /api/clients/:id/claude: what the card shows. The caller's own
+// connection and log; "others" lists the connections they may manage (the
+// owner: all of them, and the whole log). Off: { enabled: false }, after the
+// person check, reading no connector table and loading no connector module.
 async function mcpCard(request, env, clientId) {
-    var owner = await mcpOwner(request, env, clientId);
-    if (owner.answer) { return owner.answer; }
+    var person = await mcpPerson(request, env, clientId);
+    if (person.answer) { return person.answer; }
     var settings = mcpSettings(env);
     if (!settings.on || !mcpBusinessAllowed(clientId)) { return mcpJson(200, { enabled: false }); }
-    if ((await mcpCountOwner(env, clientId, null)) !== "ok") { return mcpBusy(); }
+    var owner = person.role === "client";
     var mod = await mcpDataModule();
-    var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.card, readCap: MCP_LIMITS.rowCaps.card[0] });
+    // The card may now list up to 20 connections (6 rows each at most, index and joins) before it reads the log.
+    var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.card, readCap: MCP_LIMITS.rowCaps.card[0] + 6 * 20 });
+    var counted = false;
     try {
-        var card = await data.card();
-        var answer = { enabled: true, address: settings.origin + "/mcp", connected: card.connected };
-        if (card.connected) {
-            answer.connected_at = card.connectedAt;
-            answer.approver_name = card.approverName;
-            // Empty in run 2: nothing writes it until run 3.
-            answer.last_used_at = card.lastUsedAt;
-            answer.switches = card.switches;
-            answer.log = card.log;
+        var perms = await mcpActorPerms(data, person);
+        if (!mcpMayConnect(perms) && !(perms && perms.ai_others === true)) { return mcpJson(403, { error: "forbidden" }); }
+        if ((await mcpCountOwner(env, clientId, null)) !== "ok") { return mcpBusy(); }
+        counted = true;
+        var live = await data.connections();
+        var mine = live.filter(function(c) { return mcpIsMine(person, c); })[0] || null;
+        var others = live.filter(function(c) { return !mcpIsMine(person, c) && mcpMayManage(person, perms, c); });
+        var answer = { enabled: true, address: settings.origin + "/mcp", connected: !!mine };
+        if (mine) {
+            answer.connected_at = mine.connectedAt;
+            answer.approver_name = mine.name;
+            answer.last_used_at = mine.lastUsedAt;
+            answer.switches = mine.switches;
+        }
+        if (mine || (owner && others.length)) {
+            var names = {};
+            others.forEach(function(c) { names[c.id] = c.name || c.key; });
+            var log = owner ? await data.cardLog(null) : await data.cardLog(mine.id);
+            answer.log = log.map(function(r) {
+                var line = { at: r.at, tool: r.tool, result: r.result };
+                if (names[r.connection_id]) { line.who = names[r.connection_id]; }
+                return line;
+            });
+        }
+        if (!mcpMayConnect(perms)) { answer.may_connect = false; }
+        if (perms && perms.money !== true) { answer.no_money = true; }
+        if (others.length) {
+            answer.others = others.map(function(c) { return { id: c.id, name: c.name || c.key, connected_at: c.connectedAt, switches: c.switches }; });
         }
         return mcpJson(200, answer);
     } finally {
-        await mcpAddRows(env, null, clientId, data.finish());
+        var tally = data.finish();
+        if (counted) { await mcpAddRows(env, null, clientId, tally); }
     }
 }
 
@@ -2328,7 +2493,7 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
             await mcpRevokeOne(env, data, code.businessId, code.connectionId, "code_replay", nowIso, false);
             return mcpInvalidGrant();
         }
-        if (!(await data.ownerOf(row)).ok) {
+        if (!(await data.ownerOf(row, mcpPermsOf)).ok) {
             await mcpRevokeOne(env, data, code.businessId, code.connectionId, "owner_check", nowIso, false);
             return mcpInvalidGrant();
         }
@@ -2348,13 +2513,15 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
         // 5. One batch, the connection update last.
         var done = await data.exchange(nowIso);
         if (!done.ok) { return mcpInvalidGrant(); }
+        // The same person's earlier connection ended in that batch.
+        await mcpBumpEach(env, code.businessId, done.replaced);
         // 6. The tokens, then the family in the business object.
         var fields = { businessId: code.businessId, connectionId: code.connectionId, generation: done.generation };
         var refresh = await mod.mcpSign(Object.assign({ kind: "r", expiry: Math.floor(now / 1000) + MCP_LIMITS.refreshSeconds }, fields), settings.keys[0]);
         var access = await mod.mcpSign(Object.assign({ kind: "a", expiry: Math.floor(now / 1000) + MCP_LIMITS.accessSeconds }, fields), settings.keys[0]);
         var family = null;
         try {
-            family = await mcpBudget(env, business, "mcpStartFamily", [done.generation, await sha256Hex(refresh), now]);
+            family = await mcpBudget(env, business, "mcpStartFamily", [done.generation, await sha256Hex(refresh), now, code.connectionId]);
         } catch (e) {
             console.error("mcp_family " + (e && e.name));
         }
@@ -2396,13 +2563,13 @@ async function mcpTokenFromRefresh(env, settings, form, ctx) {
     var nowIso = new Date(now).toISOString();
     var data = mod.mcpData(env, old, settings.origin, { statements: MCP_LIMITS.statements.refresh, extra: MCP_LIMITS.statements.revokeExtra, readCap: MCP_LIMITS.rowCaps.refresh[0] });
     try {
-        var check = await data.fullCheck();
+        var check = await data.fullCheck(mcpPermsOf);
         if (!check.ok) {
             if (check.revoke === true) { await mcpRevokeOne(env, data, old.businessId, old.connectionId, "owner_check", nowIso, false); }
             return mcpInvalidGrant();
         }
         // 4. The rotation, in the business object.
-        var rotated = await mcpBudget(env, "mcpb:" + old.businessId, "mcpRotate", [old.generation, await sha256Hex(text), await sha256Hex(refresh), now]);
+        var rotated = await mcpBudget(env, "mcpb:" + old.businessId, "mcpRotate", [old.generation, await sha256Hex(text), await sha256Hex(refresh), now, old.connectionId]);
         if (rotated && rotated.ok === true) {
             var access = await mod.mcpSign(Object.assign({ kind: "a", expiry: Math.floor(now / 1000) + MCP_LIMITS.accessSeconds }, fields), settings.keys[0]);
             return mcpTokenAnswer(access, refresh);
@@ -2541,7 +2708,7 @@ async function mcpDoor(request, env, ctx) {
         readCap: isAction ? MCP_LIMITS.rowCaps.toolAction[0] : (isCall ? MCP_LIMITS.rowCaps.toolCall[0] : MCP_LIMITS.rowCaps.mcp[0])
     });
     try {
-        var connection = await data.fullCheck();
+        var connection = await data.fullCheck(mcpPermsOf);
         if (!connection || connection.ok !== true) {
             // A CONFIRMED refusal of the owner checks ends the connection.
             if (connection && connection.revoke === true) {
@@ -2552,10 +2719,14 @@ async function mcpDoor(request, env, ctx) {
         // 10. The protocol. A tool call gets its scope: the six handlers, bound to
         //     this business and this call. Any other method gets no handler.
         var failed = null;
-        var call = isCall ? mcpToolScope(mod, data, settings, credential, connection.switches, env) : null;
+        // What Claude may do = this connection's switches AND its person's own permissions.
+        var person = connection.person;
+        var switches = mcpPersonSwitches(connection.switches, person);
+        var call = isCall ? mcpToolScope(mod, data, settings, credential, switches, env, person) : null;
         var answer = await mod.mcpProtocol(message, {
             origin: settings.origin, headers: request.headers,
-            switches: connection.switches, handlers: call ? call.handlers : {},
+            switches: switches, handlers: call ? call.handlers : {},
+            refused: function(name) { return mcpToolRefused(name, person, credential.businessId); },
             onerror: function(e) { console.error("mcp_protocol " + (e && e.name)); },
             onfail: function(e) { failed = e || new Error("mcp tool"); console.error("mcp_tool " + (e && e.name)); }
         });
@@ -3941,7 +4112,7 @@ function staffManageBlockedRest(rest) {
     if (/^gm\/contracts\/[^\/]+\/company-sign$/.test(rest)) { return true; }
     if (/^gm\/change-orders\/[^\/]+\/company-sign$/.test(rest)) { return true; }
     if (rest === "login") { return true; }
-    // Apex connector for Claude: only the owner connects, sets the switches or disconnects.
+    // Apex connector for Claude: nobody but the business's own people connects, sets switches or disconnects.
     if (/^claude(\/.*)?$/.test(rest)) { return true; }
     return false;
 }
@@ -21636,9 +21807,9 @@ function clientRequestAllowed(path, method, clientId) {
     // Run B phase 12: whether salespeople see costs (owner and partner; the
     // settings deny list keeps staff logins out).
     if (path === "/api/clients/" + clientId + "/seller-costs" && (method === "GET" || method === "PUT")) { return true; }
-    // Apex connector for Claude: the owner approves a connection, sets the six
-    // switches and disconnects. Also in LOGIN_ROLE_DENY_OWNER_ONLY; each handler
-    // checks the owner itself (mcpOwner).
+    // Apex connector for Claude: a person approves their own connection, sets its
+    // switches and disconnects. Each handler checks the person itself (mcpPerson)
+    // and their "can connect Claude" switch.
     if (path === "/api/claude/requests" && method === "POST") { return true; }
     if (/^\/api\/claude\/requests\/[A-Za-z0-9_-]{43}\/decision$/.test(path) && method === "POST") { return true; }
     if (path === "/api/clients/" + clientId + "/claude" && method === "GET") { return true; }
@@ -22057,6 +22228,10 @@ function clientRequestAllowed(path, method, clientId) {
 // ---------------------------------------------------------------------------
 
 function sellerRequestAllowed(path, method, clientId) {
+    // Apex connector for Claude: a salesperson is told "not available yet" by the handler (mcpPerson).
+    if (path === "/api/claude/requests" && method === "POST") { return true; }
+    if (/^\/api\/claude\/requests\/[A-Za-z0-9_-]{43}\/decision$/.test(path) && method === "POST") { return true; }
+    if (path === "/api/clients/" + clientId + "/claude" && method === "GET") { return true; }
     // Terms download: a salesperson gets the published Terms and Privacy only (handleGetTermsLink).
     if (path === "/api/terms/link" && method === "GET") { return true; }
     if (path === "/api/role" && method === "GET") { return true; }
@@ -24130,6 +24305,9 @@ async function handlePostGmPeople(request, env) {
         // The Advanced switches, when any was changed on the page.
         var wantPerms = cfCleanPerms(body.perms);
         if (await cfReady(env)) {
+            if (CF_AI_KEYS.some(function(k) { return k in wantPerms; }) && (role === "seller" || !(await cfAiReady(env)))) {
+                return jsonErr2("Conectar o Claude ainda não está disponível para este acesso.", "Connecting Claude is not available for this access yet.", 409);
+            }
             var fresh = Object.assign(await cfPermsWith(env, actor.clientId, role, null), wantPerms);
             if (await cfGrantRefused(env, actor, user, {}, fresh)) {
                 return jsonErr2("Você não pode dar um acesso que não tem. Desligue-o em Avançado.", "You cannot give access you do not have. Switch it off under Advanced.", 403);
@@ -24676,7 +24854,8 @@ async function handlePostGmPersonRole(personId, request, env) {
         }
         await env.DB.prepare("UPDATE login_people SET role = ? WHERE id = ?").bind(newRole, p.id).run();
         if (roleChanges) {
-            await env.DB.prepare("UPDATE cf_person_perms SET " + CF_PERM_KEYS.map(function(k) { return k + " = NULL"; }).join(", ") + " WHERE client_id = ? AND person_key IN (?, ?)")
+            var resetKeys = (await cfAiReady(env)) ? CF_PERM_KEYS.concat(CF_AI_KEYS) : CF_PERM_KEYS;
+            await env.DB.prepare("UPDATE cf_person_perms SET " + resetKeys.map(function(k) { return k + " = NULL"; }).join(", ") + " WHERE client_id = ? AND person_key IN (?, ?)")
                 .bind(p.client_id, p.id, "login:" + (p.username || "")).run();
         }
         if (p.username) {
@@ -25371,10 +25550,7 @@ var LOGIN_ROLE_DENY_OWNER_ONLY = [
     { m: "DELETE", base: /^$/ },
     { m: "PUT", base: /^$/ },
     { m: "PATCH", base: /^$/ },
-    { m: "PUT", base: /^archive$/ },
-    // Apex connector for Claude: approving, the switches and Disconnect belong to the owner alone.
-    { m: "*", base: /^claude(\/.*)?$/ },
-    { m: "*", absRe: /^\/api\/claude\// }
+    { m: "PUT", base: /^archive$/ }
 ];
 var LOGIN_ROLE_DENY_SETTINGS = [
     // Ajustes (Settings): working days, blocked periods, referral page and
@@ -25521,7 +25697,22 @@ async function handleGetPortalMe(request, env) {
             ? helpTemplateRow.template_text
             : DEFAULT_WHATSAPP_TEMPLATES.portal_help_request;
         var mePerms = await cfGatePerms(env, user);
-        return jsonOk({
+        // Claude connector: whether the add person page shows its switches, and
+        // whether this person (not the owner) has a Claude card to open. These
+        // two flags are optional: a failure here never breaks the portal.
+        var meClaude = {};
+        try {
+            if (mcpSettings(env).on && mcpBusinessAllowed(client.id) && await cfAiReady(env)) {
+                meClaude.connect_switches = true;
+                if (user && !previewId && PASSKEY_NEW_LOGIN_ROLES.indexOf(user.login_role) !== -1 && user.username) {
+                    var meAi = cfAiPerms(user.login_role, await cfStoredPerms(env, client.id, user.username));
+                    if (meAi.connect_ai || meAi.ai_others) { meClaude.claude_connect = true; }
+                }
+            }
+        } catch (eClaude) {
+            console.log("portal me: Claude switches not read (" + (eClaude && eClaude.name) + ")");
+        }
+        return jsonOk(Object.assign(meClaude, {
             client_id: client.id, name: client.name,
             status: client.status || "active",
             // Which side the business is on: "consulting" or "business_system".
@@ -25544,7 +25735,7 @@ async function handleGetPortalMe(request, env) {
             preview_write: !!previewId && previewTestClientWriter(user, previewId),
             preview_billing: !!previewId && previewTestClientWriter(user, previewId) && await previewTestBillingSandbox(env),
             preview_ended: !!previewId && previewTestClientWriter(user, previewId) && (await clientAccessState(env, previewId)).source === "ended"
-        });
+        }));
     } catch (e) {
         return jsonErr("Error fetching portal profile: " + e.message, 500);
     }
@@ -35955,6 +36146,29 @@ var CF_ROLE_DEFAULTS = {
     staff_finance: { files_own: true, files_all: true,  files_private: false, money: true,  see_costs: true,  prices: true },
     partner:       { files_own: true, files_all: true,  files_private: true,  money: true,  see_costs: true,  prices: true }
 };
+// The two connector switches (their own columns, added by their own
+// migration): may this person connect Claude, and may they see and end other
+// people's connections. A salesperson has neither: not available yet.
+var CF_AI_KEYS = ["connect_ai", "ai_others"];
+var CF_AI_DEFAULTS = {
+    partner:       { connect_ai: true,  ai_others: true },
+    staff_finance: { connect_ai: false, ai_others: false },
+    staff:         { connect_ai: false, ai_others: false },
+    seller:        { connect_ai: false, ai_others: false }
+};
+function cfAiPerms(role, row) {
+    var out = {};
+    CF_AI_KEYS.forEach(function(k) {
+        out[k] = role !== "seller" && !!CF_AI_DEFAULTS[role] && (row && (row[k] === 0 || row[k] === 1) ? row[k] === 1 : CF_AI_DEFAULTS[role][k]);
+    });
+    return out;
+}
+var CF_AI_READY = new WeakSet();
+async function cfAiReady(env) {
+    if (CF_AI_READY.has(env.DB)) { return true; }
+    try { await env.DB.prepare("SELECT connect_ai, ai_others FROM cf_person_perms LIMIT 1").first(); CF_AI_READY.add(env.DB); return true; }
+    catch (e) { if (cfNoTable(e) || /no such column/i.test(String((e && e.message) || ""))) { return false; } throw e; }
+}
 var CF_ALL_PERMS = { files_own: true, files_all: true, files_private: true, money: true, see_costs: true, prices: true };
 
 // Types of file. expires: true asks for the date (with Skip), "ask" asks "does this expire?".
@@ -36769,7 +36983,7 @@ async function cfRoute(clientId, rest, request, env) {
 function cfCleanPerms(body) {
     var out = {};
     if (!body || typeof body !== "object") { return out; }
-    CF_PERM_KEYS.forEach(function(k) { if (typeof body[k] === "boolean") { out[k] = body[k]; } });
+    CF_PERM_KEYS.concat(CF_AI_KEYS).forEach(function(k) { if (typeof body[k] === "boolean") { out[k] = body[k]; } });
     return out;
 }
 // Nobody hands out what they do not have themselves: a partner's change may not
@@ -36777,12 +36991,15 @@ function cfCleanPerms(body) {
 async function cfGrantRefused(env, actor, user, before, after) {
     if (actor.kind !== "partner") { return false; }
     var mine = await cfEffectivePerms(env, actor.clientId, "partner", user.username);
-    return CF_PERM_KEYS.some(function(k) { return !!after[k] && !before[k] && !mine[k]; });
+    if (await cfAiReady(env)) { Object.assign(mine, cfAiPerms("partner", await cfStoredPerms(env, actor.clientId, user.username))); }
+    return CF_PERM_KEYS.concat(CF_AI_KEYS).some(function(k) { return !!after[k] && !before[k] && !mine[k]; });
 }
 // The switches a person of this role would have with this stored row.
 async function cfPermsWith(env, clientId, role, row) {
     var sellerCosts = role === "seller" ? await sellerCostsSetting(env, clientId, "no") : null;
-    return cfApplyOverrides(cfRoleDefaults(role, sellerCosts), row, role, sellerCosts);
+    var out = cfApplyOverrides(cfRoleDefaults(role, sellerCosts), row, role, sellerCosts);
+    if (role !== "seller" && await cfAiReady(env)) { Object.assign(out, cfAiPerms(role, row)); }
+    return out;
 }
 async function cfSavePerms(env, clientId, personKey, wanted, by) {
     var cols = Object.keys(wanted);
@@ -36810,6 +37027,7 @@ async function handleGmPersonPerms(kind, key, request, env) {
             clientId = actor.clientId; role = row.role; personKey = "login:" + row.username; username = row.username;
         }
         if (CF_PERSON_ROLES.indexOf(role) === -1 || !passkeyMayManage(actor, role, "role")) { return passkeyForbidden(); }
+        var aiReady = role !== "seller" && await cfAiReady(env);
         if (request.method === "PUT") {
             var body = await request.json().catch(function() { return null; });
             var now = await cfPermsWith(env, clientId, role, await cfStoredPerms(env, clientId, username, kind === "person" ? personKey : null));
@@ -36818,6 +37036,7 @@ async function handleGmPersonPerms(kind, key, request, env) {
                 await env.DB.prepare("DELETE FROM cf_person_perms WHERE client_id = ? AND person_key IN (?, ?)").bind(clientId, personKey, "login:" + (username || "")).run();
             } else {
                 var wanted = cfCleanPerms(body);
+                if (!aiReady) { CF_AI_KEYS.forEach(function(k) { delete wanted[k]; }); }
                 if (!Object.keys(wanted).length) { return jsonErr2("Nada para salvar.", "Nothing to update.", 400); }
                 var next = Object.assign({}, now, wanted);
                 if (await cfGrantRefused(env, actor, user, now, next)) { return passkeyForbidden(); }
@@ -36827,7 +37046,16 @@ async function handleGmPersonPerms(kind, key, request, env) {
         var sellerCosts = role === "seller" ? await sellerCostsSetting(env, clientId, "no") : null;
         var stored = await cfStoredPerms(env, clientId, username, kind === "person" ? personKey : null);
         var defaults = cfRoleDefaults(role, sellerCosts);
-        return jsonOk({ role: role, defaults: defaults, perms: cfApplyOverrides(defaults, stored, role, sellerCosts), custom: !!stored });
+        var perms = cfApplyOverrides(defaults, stored, role, sellerCosts);
+        if (aiReady) {
+            Object.assign(perms, cfAiPerms(role, stored));
+            Object.assign(defaults, cfAiPerms(role, null));
+            // Switched off: their own Claude connection ends now.
+            if (request.method === "PUT" && !perms.connect_ai) {
+                await mcpRevokeFor(env, clientId, { personId: kind === "person" ? personKey : "", login: username }, "connect_off");
+            }
+        }
+        return jsonOk({ role: role, defaults: defaults, perms: perms, custom: !!stored });
     } catch (e) {
         console.log("person perms failed: " + (e && e.message));
         return jsonErr2("Não foi possível salvar. Tente novamente.", "Could not save. Try again.", 500);
@@ -80767,8 +80995,8 @@ async function handleFetchRoutes(request, env, ctx) {
         var sellerCostsMatch = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/seller-costs$/);
         if (sellerCostsMatch && (method === "GET" || method === "PUT")) { return handleSellerCostsSetting(sellerCostsMatch[1], request, env); }
 
-        // Apex connector for Claude: the owner's approval routes. Owner only,
-        // checked inside (mcpOwner). 404 while MCP_ENABLED is not "1".
+        // Apex connector for Claude: the approval routes and the card. The person
+        // is checked inside (mcpPerson). 404 while MCP_ENABLED is not "1".
         if (path === "/api/claude/requests" && method === "POST") { return mcpOwnerRoute(mcpRequestCreate, request, env, null); }
         var claudeDecisionMatch = path.match(/^\/api\/claude\/requests\/([A-Za-z0-9_-]{43})\/decision$/);
         if (claudeDecisionMatch && method === "POST") { return mcpOwnerRoute(mcpRequestDecision, request, env, claudeDecisionMatch[1]); }

@@ -46,7 +46,7 @@ const pageScript = /<script>([\s\S]*?)<\/script>/.exec(page)[1];
     ["Allow", "Permitir"], ["Deny", "Recusar"], ["Try again", "Tentar de novo"], ["Open Apex", "Abrir a Apex"],
     ["Sign in to Apex in a new tab, then come back to this tab and press Try again.", "Entre na Apex em uma nova aba, depois volte para esta aba e toque em Tentar de novo."],
     ["This request has expired. Start again from Claude.", "Este pedido expirou. Comece novamente pelo Claude."],
-    ["Only the owner of the business can connect Claude.", "Somente quem é dono ou dona da empresa pode conectar o Claude."],
+    ["Your access does not let you connect Claude. The owner can change that in Apex.", "Seu acesso não permite conectar o Claude. Quem é dono ou dona pode mudar isso na Apex."],
     ["This app cannot connect to Apex.", "Este aplicativo não pode se conectar à Apex."],
     ["This request was not started in this browser. Start again from Claude.", "Este pedido não foi iniciado neste navegador. Comece novamente pelo Claude."],
     ["Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos."]
@@ -115,7 +115,7 @@ const two = (en, pt) => en + " " + pt;
 const LINES = {
   signIn: two("Sign in to Apex in a new tab, then come back to this tab and press Try again.", "Entre na Apex em uma nova aba, depois volte para esta aba e toque em Tentar de novo."),
   expired: two("This request has expired. Start again from Claude.", "Este pedido expirou. Comece novamente pelo Claude."),
-  owner: two("Only the owner of the business can connect Claude.", "Somente quem é dono ou dona da empresa pode conectar o Claude."),
+  owner: two("Your access does not let you connect Claude. The owner can change that in Apex.", "Seu acesso não permite conectar o Claude. Quem é dono ou dona pode mudar isso na Apex."),
   app: two("This app cannot connect to Apex.", "Este aplicativo não pode se conectar à Apex."),
   browser: two("This request was not started in this browser. Start again from Claude.", "Este pedido não foi iniciado neste navegador. Comece novamente pelo Claude."),
   busy: two("Too busy right now. Try again in a few minutes.", "Muito movimento agora. Tente de novo em alguns minutos.")

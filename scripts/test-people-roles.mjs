@@ -49,8 +49,10 @@ const OWNER_ONLY = [
 // Billing S4 (owner only). Kept apart from OWNER_ONLY: the comparison with main below
 // covers paths main already had; these are new, and the owner reaches them.
 const BILLING_OWNER_ONLY = [["GET", "/api/billing/status"], ["POST", "/api/billing/cancel"], ["POST", "/api/billing/portal"], ["POST", "/api/billing/apple/token"], ["POST", "/api/billing/apple/transaction"]];
-// Apex connector for Claude, run 2 (owner only). Kept apart for the same reason as the billing list.
-const CLAUDE_OWNER_ONLY = [["POST", "/api/claude/requests"], ["POST", "/api/claude/requests/" + "A".repeat(43) + "/decision"],
+// Apex connector for Claude. Kept apart for the same reason as the billing list. Until 2026-12-26 owner only;
+// now each person connects with their own sign in: the gate lets the business's people reach the handler, which
+// checks their own "Connect Claude" switch (scripts/test-connector-assistants.mjs).
+const CLAUDE_PATHS = [["POST", "/api/claude/requests"], ["POST", "/api/claude/requests/" + "A".repeat(43) + "/decision"],
   ["GET", B + "/claude"], ["PUT", B + "/claude/controls"], ["DELETE", B + "/claude/connection"]];
 const SETTINGS = [
   ["PUT", B + "/work-settings"], ["POST", B + "/blocked-ranges"], ["DELETE", B + "/blocked-ranges/r1"],
@@ -104,10 +106,12 @@ const listBad = (rows, s) => rows.filter((r) => r[2] !== s).map((r) => r[0] + " 
   ok(allIs(pOwner, 403) && allIs(fOwner, 403) && allIs(sOwner, 403), "owner-only list (" + OWNER_ONLY.length + " paths): 403 for partner, staff_finance and staff " + listBad(pOwner.concat(fOwner, sOwner), 403));
   const pBill = await statuses(partner, BILLING_OWNER_ONLY), fBill = await statuses(sf, BILLING_OWNER_ONLY), sBill = await statuses(st, BILLING_OWNER_ONLY);
   ok(allIs(pBill, 403) && allIs(fBill, 403) && allIs(sBill, 403), "billing owner-only list (" + BILLING_OWNER_ONLY.length + " paths): 403 for partner, staff_finance and staff " + listBad(pBill.concat(fBill, sBill), 403));
-  const pAi = await statuses(partner, CLAUDE_OWNER_ONLY), fAi = await statuses(sf, CLAUDE_OWNER_ONLY), sAi = await statuses(st, CLAUDE_OWNER_ONLY);
-  ok(allIs(pAi, 403) && allIs(fAi, 403) && allIs(sAi, 403), "Claude connector owner-only list (" + CLAUDE_OWNER_ONLY.length + " paths): 403 for partner, staff_finance and staff " + listBad(pAi.concat(fAi, sAi), 403));
-  const oAi = await statuses(sess("client"), CLAUDE_OWNER_ONLY), gAi = await statuses({ role: "client", client_id: C, auth_method: "google" }, CLAUDE_OWNER_ONLY);
-  ok(allIs(oAi, 200) && allIs(gAi, 200) && allIs(await statuses(sess("seller"), CLAUDE_OWNER_ONLY), 403) && allIs(await statuses(sess("weird_role"), CLAUDE_OWNER_ONLY), 403), "Claude connector paths: the owner (password and Google) is let through, a salesperson and an unknown role are not");
+  const pAi = await statuses(partner, CLAUDE_PATHS), fAi = await statuses(sf, CLAUDE_PATHS), sAi = await statuses(st, CLAUDE_PATHS);
+  ok(allIs(pAi, 200) && allIs(fAi, 200) && allIs(sAi, 200), "Claude connector paths (" + CLAUDE_PATHS.length + "): partner, staff_finance and staff reach the handler " + listBad(pAi.concat(fAi, sAi), 200));
+  const oAi = await statuses(sess("client"), CLAUDE_PATHS), gAi = await statuses({ role: "client", client_id: C, auth_method: "google" }, CLAUDE_PATHS);
+  // A salesperson reaches only what answers "not available yet": asking, deciding and the card, never the switches or Disconnect.
+  const sellerAi = await statuses(sess("seller"), CLAUDE_PATHS);
+  ok(allIs(oAi, 200) && allIs(gAi, 200) && sellerAi.map((r) => r[2]).join() === "200,200,200,403,403" && allIs(await statuses(sess("weird_role"), CLAUDE_PATHS), 403), "Claude connector paths: the owner (password and Google) is let through, a salesperson only to the not available answer, an unknown role not at all " + JSON.stringify(sellerAi));
   const otherAi = await statuses(sess("client"), [["GET", "/api/clients/other-biz/claude"], ["PUT", "/api/clients/other-biz/claude/controls"], ["DELETE", "/api/clients/other-biz/claude/connection"], ["GET", B + "/claude/anything-else"], ["POST", B + "/claude"]]);
   ok(allIs(otherAi, 403), "Claude connector paths of another business, and any other path under /claude, are closed to the owner " + listBad(otherAi, 403));
   const oBill = await statuses(sess("client"), BILLING_OWNER_ONLY), gBill = await statuses({ role: "client", client_id: C, auth_method: "google" }, BILLING_OWNER_ONLY);

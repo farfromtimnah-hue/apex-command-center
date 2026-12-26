@@ -72,6 +72,8 @@ async function callTool(params, options) {
     const name = params && typeof params.name === "string" ? params.name : "";
     if (!MCP_TOOLS.has(name)) { return toolError("not_found"); }
     const switches = options.switches || {};
+    // The person's own role rules (a tool the person could not do in Apex is off for their assistant).
+    if (typeof options.refused === "function" && options.refused(name) === true) { return toolError("area_off"); }
     if (switches[MCP_TOOLS.areaOf(name)] !== true) { return toolError("area_off"); }
     // An action also needs the draft switch of its area (actions build).
     if (MCP_TOOLS.isWrite(name) && switches[MCP_TOOLS.areaOf(name) + "_draft"] !== true) { return toolError("draft_off"); }

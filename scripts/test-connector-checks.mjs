@@ -2,6 +2,7 @@
 // check (the connection, then the owner checks b to e), what a confirmed
 // refusal does, what a failed read does, and the shape of every statement.
 // Real router, fake counter namespace, SQLite in memory. Nothing live is touched.
+import { readFileSync } from "node:fs";
 import { readdirSync } from "node:fs";
 import { ORIGIN, KEY, mod, makeWorld, makeDb, plant, credential, connectorBlock, mcpFile, stripComments, bindsBusiness, ownValues, planOf, planProblems, allDbs, makeChecker } from "./fixtures/connector-world.mjs";
 
@@ -229,6 +230,8 @@ for (const kind of ["login", "google"]) {
 // 4. Every statement text of data.mjs.
 // ======================================================================
 const plain = makeDb();
+// The per person switches table (client files) and the connector's two columns on it.
+["migrations/2026-12-16_client_files.sql", "migrations/2026-12-26_claude_connector_assistants.sql"].forEach((m) => plain.raw.exec(readFileSync(new URL("../" + m, import.meta.url), "utf8")));
 const LIMITS = (await world("login")).W.MCP_LIMITS;
 // Every subselect, cut out with its brackets.
 function subselects(q) {
@@ -249,7 +252,8 @@ function subselects(q) {
 // 55 after checkpoint 4 (the log row of a tool call and the 17 reads of the six tools).
 // Actions build changed this rule: 9 more (the action log row with record ids, the five of the estimate drafts table, three small checks).
 // Stage 1 (2026-12-26): 1 more (leadMerged).
-ok(names.length === 68, "data.mjs holds " + names.length + " statements", names.length);
+// Assistants' own sign in (2026-12-26): personPerms, revokeMine and cardLogMine added, cardPerson gone (the card reads the names in cardConnection).
+ok(names.length === 70, "data.mjs holds " + names.length + " statements", names.length);
 // THE ONLY EXCEPTIONS of the rule "binds the business with client_id = ? and
 // ends with LIMIT 50 or less" (E6). Each carries its own fixed bound, checked
 // here by its exact text. businessExists is not an exception of the bound: it
@@ -322,7 +326,7 @@ ok(subselects("a (SELECT 1 FROM t WHERE client_id = ?) b").length === 1 && !/ LI
   // Actions build changed this rule: the app's database of an action (appDatabase) prepares and batches through data.mjs too.
   ok((all["worker/mcp/data.mjs"].match(/env\.DB\.prepare\(/g) || []).length === 4 && (all["worker/mcp/data.mjs"].match(/env\.DB\.batch\(/g) || []).length === 2, "data.mjs prepares in four places (a statement and a batch, its own and the app's of an action) and batches in two");
   const door = block.slice(block.indexOf("async function mcpDoor("), block.indexOf("\n}\n", block.indexOf("async function mcpDoor(")));
-  ok(/await data\.fullCheck\(\)/.test(door) && door.indexOf("connectionFor") === -1 && /connection\.revoke === true/.test(door), "the door runs the full check and revokes on a confirmed refusal");
+  ok(/await data\.fullCheck\(mcpPermsOf\)/.test(door) && door.indexOf("connectionFor") === -1 && /connection\.revoke === true/.test(door), "the door runs the full check and revokes on a confirmed refusal");
 }
 
 // ======================================================================

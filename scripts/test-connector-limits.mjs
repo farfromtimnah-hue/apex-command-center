@@ -569,7 +569,7 @@ clock.now = START;
 {
   const block = stripComments(connectorBlock());
   const fn = (name) => { const a = block.indexOf("async function " + name + "("); return a < 0 ? "" : block.slice(a, block.indexOf("\n}\n", a)); };
-  ok(/"mcpCall", \[day, minute, gen, now\]/.test(fn("mcpCountCall")) && !/mcp_calls:/.test(fn("mcpCountCall")) && /"mcpCount", \["mcp_calls", MCP_LIMITS\.callsPerDay\]/.test(fn("mcpCountCall")), "mcpCountCall uses mcpCall for the business and the global count only as the breaker");
+  ok(/"mcpCall", \[day, minute, gen, now, credential\.connectionId\]/.test(fn("mcpCountCall")) && !/mcp_calls:/.test(fn("mcpCountCall")) && /"mcpCount", \["mcp_calls", MCP_LIMITS\.callsPerDay\]/.test(fn("mcpCountCall")), "mcpCountCall uses mcpCall for the business and the global count only as the breaker");
   for (const name of ["mcpRevokeFor", "mcpDisconnect"]) { ok(fn(name).indexOf("mcpAddRows") === -1 && fn(name).indexOf("mcpCount") === -1 && fn(name).indexOf("mcpNet") === -1, name + " takes no count and adds no rows"); }
   for (const name of ["mcpRequestCreate", "mcpRequestDecision", "mcpComplete", "mcpTokenFromCode", "mcpCard", "mcpControls"]) { ok(/mcpAddRows\(env, /.test(fn(name)), name + " adds its rows"); }
   ok(/mcpAddRows\(env, /.test(fn("mcpNet")) && /mcpNet\(env, /.test(fn("mcpDoor")) && /mcpNet\(env, /.test(fn("mcpTokenFromRefresh")), "mcpNet adds the rows of /mcp and of a refresh");

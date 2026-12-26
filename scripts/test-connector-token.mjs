@@ -123,11 +123,11 @@ const H1 = sha("one"), H2 = sha("two"), H3 = sha("three");
 }
 {
   // The source of the four methods: atomic (no await), and no call of check(kind).
-  const a = workerSrc.indexOf("    async mcpBumpGen() {");
+  const a = workerSrc.indexOf("    async mcpBumpGen(conn) {");
   // Run 3 added more methods after these four: the slice ends where they start.
   const b = workerSrc.indexOf("    mcpFirstRefusal(name, day) {", a);
   const src = stripComments(workerSrc.slice(a, b));
-  ok(a > 0 && ["async mcpBumpGen()", "async mcpUseOnce(name, ttlSeconds, now)", "async mcpStartFamily(gen, refreshHash, now)", "async mcpRotate(gen, presentedHash, newHash, now)"].every((n) => src.indexOf(n) !== -1), "the class holds mcpBumpGen, mcpUseOnce, mcpStartFamily and mcpRotate");
+  ok(a > 0 && ["async mcpBumpGen(conn)", "async mcpUseOnce(name, ttlSeconds, now)", "async mcpStartFamily(gen, refreshHash, now, conn)", "async mcpRotate(gen, presentedHash, newHash, now, conn)"].every((n) => src.indexOf(n) !== -1), "the class holds mcpBumpGen, mcpUseOnce, mcpStartFamily and mcpRotate");
   ok(!/\bawait\b/.test(src), "none of the four methods awaits between its read and its write (each is atomic)");
   ok(!/\.check\(|\bcounts\b(?<!mcp_counts)|CLAUDE_BUDGET_LIMITS/.test(src), "none of them touches check(kind) or the counts table");
   const ns = makeNamespace();
@@ -207,7 +207,7 @@ await named("code_exchange_ok", async (say) => {
   say(a.ok && a.connectionId === c.connectionId && a.businessId === "biz_1" && a.expiry === nowSeconds() + 600 && a.generation === row.token_gen, "the access token: kind a, 600 seconds, the connection and its generation", a);
   say(f.ok && f.connectionId === c.connectionId && f.expiry === nowSeconds() + 30 * 86400 && f.generation === row.token_gen, "the refresh token: kind r, 30 days, the same connection and generation", f);
   say(row.exchanged_at === new Date(clock.now).toISOString() && row.token_gen === 1 && row.revoked_at === null && aiUser(w, c.connectionId).status === "active", "the connection is exchanged with generation 1 and its assistant row is active", row);
-  say(w.ns.gen("mcpb:biz_1") === 1 && w.ns.stateRows("mcpb:biz_1").some((x) => x.name === "mcp_refresh" && x.v === sha256(r.json.refresh_token)), "the object holds generation 1 and the hash of the refresh token");
+  say(w.ns.gen("mcpb:biz_1") === 1 && w.ns.stateRows("mcpb:biz_1").some((x) => x.name === "mcp_refresh:" + c.connectionId && x.v === sha256(r.json.refresh_token)), "the object holds generation 1 and the hash of the refresh token");
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
   // Run 3 (G5): the business count is mcpCall, and the rows are added afterwards.
   say(JSON.stringify(names) === JSON.stringify(["mcpCall " + today(), "mcpCount mcp_calls", "mcpUseOnce code", "mcpStartFamily 1", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]) && w.ns.calls[calls].args[2] === undefined, "object calls in order: the business count without a generation, the global count, the single use, the family; then the rows are added", names);
@@ -372,7 +372,7 @@ await named("refresh_rotates", async (say) => {
   say(f.ok && f.generation === 1 && f.connectionId === c.connectionId && f.expiry === nowSeconds() + 30 * 86400 && a.ok && a.generation === 1 && a.expiry === nowSeconds() + 600, "the same connection and the SAME generation: a rotation does not raise it", [f, a]);
   say(w.ns.gen("mcpb:biz_1") === 1 && conn(w, c.connectionId).token_gen === 1, "the generation did not move, in the object or in D1");
   const rows = Object.fromEntries(w.ns.stateRows("mcpb:biz_1").map((x) => [x.name, x.v]));
-  say(rows.mcp_refresh === sha256(r.json.refresh_token) && rows.mcp_refresh_prev === sha256(tokens.refresh_token), "the object holds the hash of the new token as current and of the old one as previous");
+  say(rows["mcp_refresh:" + c.connectionId] === sha256(r.json.refresh_token) && rows["mcp_refresh_prev:" + c.connectionId] === sha256(tokens.refresh_token), "the object holds the hash of the new token as current and of the old one as previous");
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
   // Run 3 (G5): the business count is mcpCall, and the rows are added afterwards.
   say(JSON.stringify(names) === JSON.stringify(["mcpCall " + today(), "mcpCount mcp_calls", "mcpRotate 1", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]) && w.ns.calls[calls].args[2] === 1, "object calls: the business count WITH the generation, the global count, the rotation; then the rows are added", names);
@@ -405,7 +405,7 @@ await named("refresh_two_at_once_one_wins_other_429", async (say) => {
 await named("refresh_just_rotated_changes_nothing", async (say) => {
   const { w, c, tokens } = await connected();
   const first = await refresh(w, tokens.refresh_token);
-  const snapshot = () => JSON.stringify([w.ns.rows("mcpb:biz_1").filter((x) => x.kind === "mcp_gen"), w.ns.stateRows("mcpb:biz_1"), conn(w, c.connectionId)]);
+  const snapshot = () => JSON.stringify([w.ns.rows("mcpb:biz_1").filter((x) => x.kind.indexOf("mcp_gen") === 0), w.ns.stateRows("mcpb:biz_1"), conn(w, c.connectionId)]);
   const before = snapshot();
   clock.now += 59000;
   const r = await refresh(w, tokens.refresh_token);
@@ -438,7 +438,7 @@ await named("refresh_after_revoke_refused", async (say) => {
   const st = w.d.statements.length;
   const r = await refresh(w, tokens.refresh_token);
   say(isGrant(r) && connectorWrites(w, st).length === 0, "a refresh for a revoked connection: invalid_grant, nothing written (the object still held the old generation)", r.text);
-  say(!w.ns.stateRows("mcpb:biz_1").some((x) => x.name === "mcp_refresh_prev"), "and no rotation happened");
+  say(!w.ns.stateRows("mcpb:biz_1").some((x) => x.name.indexOf("mcp_refresh_prev") === 0), "and no rotation happened");
   const other = await connected();
   other.w.d.raw.prepare("INSERT INTO client_login_off (username, client_id, off_at, off_by) VALUES ('owner1', 'biz_1', '2026-12-07T15:00:01.000Z', 'staff')").run();
   const r2 = await refresh(other.w, other.tokens.refresh_token);
@@ -545,7 +545,7 @@ await named("start_family_answering_another_generation_revokes_and_returns_no_to
   const r = await exchange(w, c.code);
   const row = conn(w, c.connectionId);
   say(isUnavailable(r) && r.text.indexOf("apxai_") === -1, "the object answers generation 9 for a connection of generation 1: UNAVAILABLE, no token", r.text);
-  say(row.revoked_at !== null && row.revoked_reason === "family_failed" && w.ns.gen("mcpb:biz_1") === 9 && !w.ns.stateRows("mcpb:biz_1").some((x) => x.name === "mcp_refresh"), "the new connection is revoked in D1, the object is not bumped and holds no refresh hash", row);
+  say(row.revoked_at !== null && row.revoked_reason === "family_failed" && w.ns.gen("mcpb:biz_1") === 9 && !w.ns.stateRows("mcpb:biz_1").some((x) => x.name.indexOf("mcp_refresh") === 0), "the new connection is revoked in D1, the object is not bumped and holds no refresh hash", row);
   const again = await connectToCode(w, w.A.token);
   await exchange(w, again.code);
   const third = await connectToCode(w, w.A.token);

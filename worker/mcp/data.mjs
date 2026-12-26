@@ -37,6 +37,22 @@ const REQUEST_GUARD = "EXISTS (SELECT 1 FROM ai_auth_requests WHERE id = ? AND c
 // revoked and never exchanged.
 const EXCHANGE_GUARD = "EXISTS (SELECT 1 FROM ai_connections WHERE id = ? AND client_id = ? AND revoked_at IS NULL AND exchanged_at IS NULL LIMIT 1)";
 
+// The roles that may connect besides the owner ("client"). A salesperson is
+// not one yet: the tools read the whole business.
+const PERSON_ROLES = Object.freeze(["partner", "staff_finance", "staff"]);
+
+// THE SAME PERSON. The owner is one person however they sign in. Anybody else is their sign in name. Binds: owner (1 or 0), owner
+// (1 or 0), the sign in name.
+const SAME_PERSON = "((? = 1 AND COALESCE(approver_role, 'client') = 'client') OR (? = 0 AND COALESCE(approver_role, 'client') <> 'client' AND approver_key = ?))";
+
+// The same rule between a connection row and the NEW one (by its id and its
+// business). Binds: the new connection id, the business.
+const SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n WHERE n.id = ? AND n.client_id = ? AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(ai_connections.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = ai_connections.approver_key) LIMIT 1)";
+
+// The assistant row of a connection of the same person as the new one.
+// Binds: the new connection id, the business, the business.
+const USER_OF_SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n CROSS JOIN ai_connections c WHERE n.id = ? AND n.client_id = ? AND c.client_id = ? AND c.ai_user_id = ai_users.id AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(c.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = c.approver_key) LIMIT 1)";
+
 // The six switches, by area name. In code the price list area is prices.
 // Actions build: two more LOOK switches (invoices, documents) and one DRAFT
 // switch per area that has draft or change actions (the key is the area name
@@ -53,7 +69,7 @@ const AREAS = Object.freeze(Object.keys(SWITCH_COLUMNS));
 function controlsText(to) {
     const from = to === 1 ? 0 : 1;
     return "UPDATE ai_users SET " + AREAS.map(function (a) { return SWITCH_COLUMNS[a] + " = CASE WHEN ? = 1 THEN " + to + " ELSE " + SWITCH_COLUMNS[a] + " END"; }).join(", ") +
-        " WHERE client_id = ? AND id = (SELECT ai_user_id FROM ai_connections WHERE client_id = ? AND revoked_at IS NULL AND exchanged_at IS NOT NULL LIMIT 1) AND (" +
+        " WHERE client_id = ? AND id = (SELECT ai_user_id FROM ai_connections WHERE client_id = ? AND revoked_at IS NULL AND exchanged_at IS NOT NULL AND (id = ? OR (? = 1 AND " + SAME_PERSON + ")) LIMIT 1) AND (" +
         AREAS.map(function (a) { return "(? = 1 AND " + SWITCH_COLUMNS[a] + " = " + from + ")"; }).join(" OR ") + ")";
 }
 
@@ -72,6 +88,9 @@ export const MCP_STATEMENTS = Object.freeze({
     // The ACTIVE people of a business, read once when its owner approves a
     // connection. At most 16 index entries (MCP_LIMITS.activePeopleMost).
     activePeople: "SELECT COUNT(*) AS n FROM (SELECT 1 FROM login_people WHERE client_id = ? AND status = 'active' LIMIT 16) LIMIT 1",
+    // A person's own switches: the row of their old style login and the row of
+    // their person record. Only the owner needs none.
+    personPerms: "SELECT person_key, files_own, files_all, files_private, money, see_costs, prices, as_before, connect_ai, ai_others FROM cf_person_perms WHERE client_id = ? AND person_key IN (?, (SELECT id FROM login_people WHERE client_id = ? AND username = ? LIMIT 1)) LIMIT 2",
     // ---- a request to connect
     requestInsert: "INSERT OR IGNORE INTO ai_auth_requests (id, client_identity, redirect_uri, state, code_challenge, resource, scope, cookie_hash, client_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     requestRead: "SELECT id, client_id, created_at, expires_at, decided_at FROM ai_auth_requests WHERE id = ? AND client_id = ? LIMIT 1",
@@ -80,29 +99,30 @@ export const MCP_STATEMENTS = Object.freeze({
     // ---- complete: one batch, every statement under the same guard
     completeUser: "INSERT INTO ai_users (id, client_id, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status, created_at, updated_at) SELECT ?, ?, 0, 0, 0, 0, 0, 0, 'pending', ?, ? WHERE " + REQUEST_GUARD,
     completeConnection: "INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, approver_person_id, approver_role, client_identity, redirect_uri, resource, code_challenge, approved_at, token_gen) SELECT r.id, r.id, r.client_id, r.approver_kind, r.approver_key, r.approver_person_id, r.approver_role, r.client_identity, r.redirect_uri, r.resource, r.code_challenge, r.approved_at, 0 FROM ai_auth_requests r WHERE r.id = ? AND r.client_id = ? AND r.cookie_hash = ? AND r.ticket_hash = ? AND r.decision = 'allow' AND r.used_at IS NULL AND r.expires_at > ? LIMIT 1",
-    completeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND exchanged_at IS NULL AND " + REQUEST_GUARD,
-    completeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status = 'pending' AND status <> 'ended' AND client_id = ? AND id <> ? AND " + REQUEST_GUARD,
+    completeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND exchanged_at IS NULL AND " + SAME_AS_NEW + " AND " + REQUEST_GUARD,
+    completeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status = 'pending' AND status <> 'ended' AND client_id = ? AND id <> ? AND " + USER_OF_SAME_AS_NEW + " AND " + REQUEST_GUARD,
     completeUse: "UPDATE ai_auth_requests SET used_at = ? WHERE id = ? AND client_id = ? AND cookie_hash = ? AND ticket_hash = ? AND decision = 'allow' AND used_at IS NULL AND expires_at > ? RETURNING state",
     // ---- one connection with its assistant row, its business and the access switch
-    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, c.approver_person_id, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
+    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, c.approver_person_id, c.approver_role, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
     // ---- the code exchange: one batch, the connection update LAST
     exchangeActivate: "UPDATE ai_users SET status = 'active', updated_at = ? WHERE id = ? AND client_id = ? AND " + EXCHANGE_GUARD,
-    exchangeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND " + EXCHANGE_GUARD,
-    exchangeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status <> 'ended' AND client_id = ? AND id <> ? AND " + EXCHANGE_GUARD,
+    exchangeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND " + SAME_AS_NEW + " AND " + EXCHANGE_GUARD + " RETURNING id, exchanged_at",
+    exchangeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status <> 'ended' AND client_id = ? AND id <> ? AND " + USER_OF_SAME_AS_NEW + " AND " + EXCHANGE_GUARD,
     exchangeFinish: "UPDATE ai_connections SET exchanged_at = ?, token_gen = (SELECT COALESCE(MAX(token_gen), 0) + 1 FROM ai_connections WHERE client_id = ? LIMIT 1) WHERE id = ? AND client_id = ? AND revoked_at IS NULL AND exchanged_at IS NULL RETURNING token_gen",
     // ---- the revoke: writes only when something changes
-    revokeOne: REVOKE + " AND id = ? RETURNING exchanged_at",
-    revokeAll: REVOKE + " RETURNING exchanged_at",
-    revokeByKey: REVOKE + " AND approver_key = ? AND approver_kind = ? RETURNING exchanged_at",
-    revokeByPerson: REVOKE + " AND approver_person_id = ? RETURNING exchanged_at",
-    revokeByKind: REVOKE + " AND approver_kind = ? RETURNING exchanged_at",
-    // ---- the owner's switches: all the offs are one statement, all the ons are one
+    revokeOne: REVOKE + " AND id = ? RETURNING id, exchanged_at",
+    revokeAll: REVOKE + " RETURNING id, exchanged_at",
+    revokeByKey: REVOKE + " AND approver_key = ? AND approver_kind = ? RETURNING id, exchanged_at",
+    revokeByPerson: REVOKE + " AND approver_person_id = ? RETURNING id, exchanged_at",
+    revokeByKind: REVOKE + " AND approver_kind = ? RETURNING id, exchanged_at",
+    revokeMine: REVOKE + " AND " + SAME_PERSON + " RETURNING id, exchanged_at",
+    // ---- a connection's switches: all the offs are one statement, all the ons are one
     controlsOff: controlsText(0),
     controlsOn: controlsText(1),
-    // ---- the owner's card (read only)
-    cardConnection: "SELECT c.id, c.exchanged_at, c.last_used_at, c.approver_person_id, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id WHERE c.client_id = ? AND c.revoked_at IS NULL AND c.exchanged_at IS NOT NULL LIMIT 1",
-    cardPerson: "SELECT display_name FROM login_people WHERE id = ? AND client_id = ? LIMIT 1",
-    cardLog: "SELECT at, tool, result FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 20",
+    // ---- the card (read only): every live connection of the business, with the person's name
+    cardConnection: "SELECT c.id, c.exchanged_at, c.last_used_at, c.approver_key, c.approver_role, p.display_name, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN login_people p ON p.id = c.approver_person_id AND p.client_id = c.client_id WHERE c.client_id = ? AND c.revoked_at IS NULL AND c.exchanged_at IS NOT NULL LIMIT 20",
+    cardLog: "SELECT at, tool, result, connection_id FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 20",
+    cardLogMine: "SELECT at, tool, result, connection_id FROM ai_action_log WHERE client_id = ? AND connection_id = ? ORDER BY seq DESC LIMIT 20",
     // ---- the log: add only
     logLast: "SELECT seq FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 1",
     logInsert: "INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES (?, ?, ?, ?, ?, ?)",
@@ -169,7 +189,7 @@ export const MCP_STATEMENTS = Object.freeze({
 
 // The statements that run whatever the request has read so far: ending a
 // connection and marking an alert are never stopped by the read cap.
-const NO_READ_CAP = Object.freeze([MCP_STATEMENTS.revokeOne, MCP_STATEMENTS.revokeAll, MCP_STATEMENTS.revokeByKey, MCP_STATEMENTS.revokeByPerson, MCP_STATEMENTS.revokeByKind, MCP_STATEMENTS.alertMark]);
+const NO_READ_CAP = Object.freeze([MCP_STATEMENTS.revokeOne, MCP_STATEMENTS.revokeAll, MCP_STATEMENTS.revokeByKey, MCP_STATEMENTS.revokeByPerson, MCP_STATEMENTS.revokeByKind, MCP_STATEMENTS.revokeMine, MCP_STATEMENTS.alertMark]);
 
 function rowsOf(meta, key) {
     const n = meta ? meta[key] : undefined;
@@ -208,7 +228,8 @@ export function mcpData(env, who, origin, limits) {
     if (!limits || typeof limits.statements !== "number" || !(limits.statements > 0)) { throw new Error("mcpData: no statement limit"); }
     if (!("readCap" in limits) || (limits.readCap !== null && !(typeof limits.readCap === "number" && limits.readCap >= 0))) { throw new Error("mcpData: no read cap"); }
     const businessId = alertForm || purgeForm ? "" : (ownerForm ? who : credential.businessId);
-    const statementLimit = limits.statements;
+    // One more for the one read of a person's own switches (never for the owner).
+    let statementLimit = limits.statements;
     const extraLimit = typeof limits.extra === "number" && limits.extra > 0 ? limits.extra : 0;
     const readCap = limits.readCap;
     const tally = { statements: 0, rowsRead: 0, rowsWritten: 0 };
@@ -266,12 +287,37 @@ export function mcpData(env, who, origin, limits) {
         return answers.map(count);
     }
 
-    // The owner checks c, d and e, and the first half of b. approver:
+    // A person's own switches, as permsOf(role, row) makes them. null when
+    // the table or its connector columns are not there: then only the owner
+    // may connect. Any other failed read throws: UNAVAILABLE.
+    async function personPerms(role, username, permsOf) {
+        if (typeof permsOf !== "function") { return null; }
+        const login = "login:" + username;
+        let rows = null;
+        statementLimit++;
+        try {
+            rows = await read(MCP_STATEMENTS.personPerms, [businessId, login, businessId, username]);
+        } catch (e) {
+            if (/no such (table|column)/i.test(String((e && e.message) || ""))) { return null; }
+            throw e;
+        }
+        // The old login's row first, the person's own values on top.
+        const merged = {};
+        rows.slice().sort(function (x) { return x.person_key === login ? -1 : 1; }).forEach(function (row) {
+            Object.keys(row).forEach(function (k) { if (row[k] !== null) { merged[k] = row[k]; } });
+        });
+        return permsOf(role, rows.length ? merged : null);
+    }
+
+    // The person checks c, d and e, and the first half of b. approver:
     // { kind: "login" | "google", key: the username or the email }.
-    // Three statements. A failed read throws: the caller answers UNAVAILABLE.
+    // role: "client" (the owner) or a role of PERSON_ROLES, from the VERIFIED
+    // session. Three statements, and the switches of a person who is not the
+    // owner. A failed read throws: the caller answers UNAVAILABLE.
     // Answers { ok: false } for a CONFIRMED refusal, else
-    // { ok: true, businessName, personId }.
-    async function ownerCheck(approver) {
+    // { ok: true, businessName, personId, perms } (perms null for the owner).
+    async function ownerCheck(approver, role, permsOf) {
+        const as = role || "client";
         if (!approver || (approver.kind !== "login" && approver.kind !== "google") || typeof approver.key !== "string" || !approver.key) { return { ok: false }; }
         const business = await read(MCP_STATEMENTS.ownerBusiness, [businessId, businessId]);
         const who2 = approver.kind === "login"
@@ -280,9 +326,14 @@ export function mcpData(env, who, origin, limits) {
         const people = approver.kind === "login"
             ? await read(MCP_STATEMENTS.peopleOfLogin, [businessId, approver.key])
             : await read(MCP_STATEMENTS.peopleOfOwner, [businessId]);
-        const verdict = ownerVerdict(approver.kind, business, who2, people);
+        const verdict = ownerVerdict(approver.kind, business, who2, people, as);
         if (!verdict.ok) { return { ok: false }; }
-        return { ok: true, businessName: typeof business[0].name === "string" ? business[0].name : "", personId: verdict.personId };
+        let perms = null;
+        if (as !== "client") {
+            perms = await personPerms(as, approver.key, permsOf);
+            if (!perms || perms.connect_ai !== true) { return { ok: false }; }
+        }
+        return { ok: true, businessName: typeof business[0].name === "string" ? business[0].name : "", personId: verdict.personId, perms: perms };
     }
 
     // A request to connect: written once by its id, then read back with the
@@ -301,7 +352,7 @@ export function mcpData(env, who, origin, limits) {
     // exactly one row changed.
     async function requestDecide(requestId, allow, fields, nowIso) {
         const done = allow === true
-            ? await run(MCP_STATEMENTS.requestAllow, [nowIso, fields.approverKind, fields.approverKey, fields.approverPersonId, "client", nowIso, fields.ticketHash, requestId, businessId, nowIso])
+            ? await run(MCP_STATEMENTS.requestAllow, [nowIso, fields.approverKind, fields.approverKey, fields.approverPersonId, fields.approverRole || "client", nowIso, fields.ticketHash, requestId, businessId, nowIso])
             : await run(MCP_STATEMENTS.requestDeny, [nowIso, requestId, businessId, nowIso]);
         if (done.rows.length !== 1) { return { changed: false }; }
         return { changed: true, state: typeof done.rows[0].state === "string" ? done.rows[0].state : "" };
@@ -317,8 +368,8 @@ export function mcpData(env, who, origin, limits) {
         const done = await batch([
             [MCP_STATEMENTS.completeUser, [requestId, businessId, nowIso, nowIso].concat(guard)],
             [MCP_STATEMENTS.completeConnection, guard],
-            [MCP_STATEMENTS.completeRevokeOthers, [nowIso, "replaced", businessId, requestId].concat(guard)],
-            [MCP_STATEMENTS.completeEndOthers, [nowIso, businessId, requestId].concat(guard)],
+            [MCP_STATEMENTS.completeRevokeOthers, [nowIso, "replaced", businessId, requestId, requestId, businessId].concat(guard)],
+            [MCP_STATEMENTS.completeEndOthers, [nowIso, businessId, requestId, requestId, businessId, businessId].concat(guard)],
             [MCP_STATEMENTS.completeUse, [nowIso].concat(guard)]
         ]);
         const last = done[done.length - 1];
@@ -333,18 +384,22 @@ export function mcpData(env, who, origin, limits) {
         return rows.length === 1 ? rows[0] : null;
     }
 
-    // The owner checks b to e for a connection row. Two statements. A failed
-    // read throws. { ok: false } is a CONFIRMED refusal.
+    // The person checks b to e for a connection row. Two statements, and the
+    // switches of a person who is not the owner. A failed read throws.
+    // { ok: false } is a CONFIRMED refusal.
     // When the row names the person who approved (approver_person_id), that
     // ONE person is read by its id, never the people of the business: the row
     // must exist for this business, must not be disabled, and must still be
     // the approver's (the same username for a login, the owner role for a
     // Google account). When it names nobody, the people rows are read.
-    async function ownerOf(row) {
-        if (!("off_since" in row) || !("approver_kind" in row) || !("approver_key" in row) || !("approver_person_id" in row)) { throw new Error("mcpData: owner column missing"); }
+    // A person who is not the owner must still have the role they approved
+    // with and still have the permission to connect.
+    async function ownerOf(row, permsOf) {
+        if (!("off_since" in row) || !("approver_kind" in row) || !("approver_key" in row) || !("approver_person_id" in row) || !("approver_role" in row)) { throw new Error("mcpData: owner column missing"); }
         if (!empty(row.off_since)) { return { ok: false }; }
         const kind = row.approver_kind;
         const key = row.approver_key;
+        const role = empty(row.approver_role) ? "client" : row.approver_role;
         if ((kind !== "login" && kind !== "google") || typeof key !== "string" || !key) { return { ok: false }; }
         const who2 = kind === "login"
             ? await read(MCP_STATEMENTS.approverLogin, [key, businessId, key, businessId])
@@ -356,12 +411,19 @@ export function mcpData(env, who, origin, limits) {
             const p = named[0];
             if (!("status" in p) || !("username" in p) || !("role" in p)) { throw new Error("mcpData: owner column missing"); }
             if (p.status === "disabled" || (kind === "login" ? p.username !== key : p.role !== "client")) { return { ok: false }; }
-            return ownerVerdict(kind, [row], who2, []).ok ? { ok: true } : { ok: false };
+            if (role !== "client" && p.role !== role) { return { ok: false }; }
+            if (!ownerVerdict(kind, [row], who2, [], role).ok) { return { ok: false }; }
+        } else {
+            const people = kind === "login"
+                ? await read(MCP_STATEMENTS.peopleOfLogin, [businessId, key])
+                : await read(MCP_STATEMENTS.peopleOfOwner, [businessId]);
+            const verdict = ownerVerdict(kind, [row], who2, people, role);
+            if (!verdict.ok) { return { ok: false }; }
         }
-        const people = kind === "login"
-            ? await read(MCP_STATEMENTS.peopleOfLogin, [businessId, key])
-            : await read(MCP_STATEMENTS.peopleOfOwner, [businessId]);
-        return ownerVerdict(kind, [row], who2, people).ok ? { ok: true } : { ok: false };
+        if (role === "client") { return { ok: true, person: { role: role, key: key, perms: null } }; }
+        const perms = await personPerms(role, key, permsOf);
+        if (!perms || perms.connect_ai !== true) { return { ok: false }; }
+        return { ok: true, person: { role: role, key: key, perms: perms } };
     }
 
     function switchesOf(row) {
@@ -378,7 +440,7 @@ export function mcpData(env, who, origin, limits) {
     // most three statements. A failed read throws: UNAVAILABLE, nothing is
     // revoked. { ok: false } refuses. { ok: false, revoke: true } is a
     // CONFIRMED refusal of the owner checks: the caller revokes.
-    async function fullCheck() {
+    async function fullCheck(permsOf) {
         const row = await connectionRow();
         if (!row) { return { ok: false }; }
         if (!("revoked_at" in row) || !("exchanged_at" in row)) { throw new Error("mcpData: connection column missing"); }
@@ -387,9 +449,9 @@ export function mcpData(env, who, origin, limits) {
         if (row.status !== "active") { return { ok: false }; }
         // The second generation check. (The first one is in the counter object.)
         if (mcpGenerationOk(credential, row) !== true) { return { ok: false }; }
-        const owner = await ownerOf(row);
+        const owner = await ownerOf(row, permsOf);
         if (!owner.ok) { return { ok: false, revoke: true }; }
-        return { ok: true, switches: switchesOf(row) };
+        return { ok: true, switches: switchesOf(row), person: owner.person };
     }
 
     // The code exchange: one batch of four. { ok: true, generation } only
@@ -399,13 +461,18 @@ export function mcpData(env, who, origin, limits) {
         const guard = [id, businessId];
         const done = await batch([
             [MCP_STATEMENTS.exchangeActivate, [nowIso, id, businessId].concat(guard)],
-            [MCP_STATEMENTS.exchangeRevokeOthers, [nowIso, "replaced", businessId, id].concat(guard)],
-            [MCP_STATEMENTS.exchangeEndOthers, [nowIso, businessId, id].concat(guard)],
+            [MCP_STATEMENTS.exchangeRevokeOthers, [nowIso, "replaced", businessId, id, id, businessId].concat(guard)],
+            [MCP_STATEMENTS.exchangeEndOthers, [nowIso, businessId, id, id, businessId, businessId].concat(guard)],
             [MCP_STATEMENTS.exchangeFinish, [nowIso, businessId, id, businessId]]
         ]);
         const last = done[done.length - 1];
         if (last.rows.length !== 1 || typeof last.rows[0].token_gen !== "number") { return { ok: false }; }
-        return { ok: true, generation: last.rows[0].token_gen };
+        // The connections this one replaced that had tokens: their generations are raised by the caller.
+        return { ok: true, generation: last.rows[0].token_gen, replaced: exchangedIds(done[1].rows) };
+    }
+
+    function exchangedIds(rows) {
+        return rows.filter(function (r) { return !empty(r.exchanged_at); }).map(function (r) { return r.id; });
     }
 
     // THE REVOKE of one connection, in D1. It writes only when the connection
@@ -413,11 +480,12 @@ export function mcpData(env, who, origin, limits) {
     // exchanged (only then does the caller raise the generation in the object).
     async function revokeConnection(connectionId, reason, nowIso) {
         const done = await run(MCP_STATEMENTS.revokeOne, [nowIso, reason, businessId, connectionId], true);
-        return { changed: done.rows.length, exchanged: done.rows.some(function (r) { return !empty(r.exchanged_at); }) };
+        return { changed: done.rows.length, exchanged: exchangedIds(done.rows).length > 0, ids: exchangedIds(done.rows) };
     }
 
     // THE REVOKE for a hook or for Disconnect. who:
     //   { all: true }                    every unrevoked connection of the business
+    //   { mine: { owner, key } }         those of ONE person (their own Disconnect)
     //   { login, personId, owner }       only those that this login or this
     //                                    person approved; for the owner person
     //                                    also the Google approved ones
@@ -427,46 +495,53 @@ export function mcpData(env, who, origin, limits) {
         const sets = [];
         if (who && who.all === true) {
             sets.push([MCP_STATEMENTS.revokeAll, [nowIso, reason, businessId]]);
+        } else if (who && who.mine) {
+            const owner = who.mine.owner === true ? 1 : 0;
+            sets.push([MCP_STATEMENTS.revokeMine, [nowIso, reason, businessId, owner, owner, String(who.mine.key || "")]]);
         } else if (who) {
             if (typeof who.login === "string" && who.login) { sets.push([MCP_STATEMENTS.revokeByKey, [nowIso, reason, businessId, who.login, "login"]]); }
             if (typeof who.personId === "string" && who.personId) { sets.push([MCP_STATEMENTS.revokeByPerson, [nowIso, reason, businessId, who.personId]]); }
             if (who.google === true || who.owner === true) { sets.push([MCP_STATEMENTS.revokeByKind, [nowIso, reason, businessId, "google"]]); }
         }
         let changed = 0;
-        let exchanged = false;
+        const ids = [];
         for (let i = 0; i < sets.length; i++) {
             const done = await run(sets[i][0], sets[i][1]);
             changed += done.rows.length;
-            if (done.rows.some(function (r) { return !empty(r.exchanged_at); })) { exchanged = true; }
+            exchangedIds(done.rows).forEach(function (id) { if (ids.indexOf(id) === -1) { ids.push(id); } });
         }
-        return { changed: changed, exchanged: exchanged };
+        return { changed: changed, exchanged: ids.length > 0, ids: ids };
     }
 
-    // A save of the switches. flags: { area: true | false } for the areas the
-    // owner sent. to: 0 applies every false of the save, 1 every true. One
-    // statement. Answers how many rows changed (0 or 1).
-    async function controlsSave(flags, to) {
+    // A save of the switches of ONE connection. flags: { area: true | false }
+    // for the areas sent. to: 0 applies every false of the save, 1 every true.
+    // target: { id } a named connection, or { owner, key } the caller's own.
+    // One statement. Answers how many rows changed (0 or 1).
+    async function controlsSave(flags, to, target) {
         const picked = AREAS.map(function (a) { return flags[a] === (to === 1) ? 1 : 0; });
         if (picked.indexOf(1) === -1) { return 0; }
-        const done = await run(to === 1 ? MCP_STATEMENTS.controlsOn : MCP_STATEMENTS.controlsOff, picked.concat([businessId, businessId], picked));
+        const id = target && typeof target.id === "string" ? target.id : "";
+        const owner = target && target.owner === true ? 1 : 0;
+        const who = [id, id ? 0 : 1, owner, owner, String((target && target.key) || "")];
+        const done = await run(to === 1 ? MCP_STATEMENTS.controlsOn : MCP_STATEMENTS.controlsOff, picked.concat([businessId, businessId], who, picked));
         return done.changes;
     }
 
-    // The owner's card: at most three statements.
-    async function card() {
+    // Every live connection of the business. One statement.
+    async function connections() {
         const rows = await read(MCP_STATEMENTS.cardConnection, [businessId]);
-        if (rows.length !== 1) { return { connected: false }; }
-        const row = rows[0];
-        let name = "";
-        if (typeof row.approver_person_id === "string" && row.approver_person_id) {
-            const people = await read(MCP_STATEMENTS.cardPerson, [row.approver_person_id, businessId]);
-            if (people.length === 1 && typeof people[0].display_name === "string") { name = people[0].display_name; }
-        }
-        const log = await read(MCP_STATEMENTS.cardLog, [businessId]);
-        return {
-            connected: true, connectedAt: row.exchanged_at, lastUsedAt: empty(row.last_used_at) ? "" : row.last_used_at, approverName: name, switches: switchesOf(row),
-            log: log.map(function (r) { return { at: r.at, tool: r.tool, result: r.result }; })
-        };
+        return rows.map(function (r) {
+            return {
+                id: r.id, role: empty(r.approver_role) ? "client" : r.approver_role, key: String(r.approver_key || ""),
+                name: typeof r.display_name === "string" ? r.display_name : "",
+                connectedAt: r.exchanged_at, lastUsedAt: empty(r.last_used_at) ? "" : r.last_used_at, switches: switchesOf(r)
+            };
+        });
+    }
+
+    // The log of the card, newest first: the whole business, or one connection. One statement.
+    async function cardLog(connectionId) {
+        return connectionId === null ? read(MCP_STATEMENTS.cardLog, [businessId]) : read(MCP_STATEMENTS.cardLogMine, [businessId, connectionId]);
     }
 
     // THE LOG WRITER: the only code that writes ai_action_log, and it can only
@@ -777,7 +852,7 @@ export function mcpData(env, who, origin, limits) {
     return {
         ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
         connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection,
-        revokeFor: revokeFor, controlsSave: controlsSave, card: card, activePeople: activePeople, logAppend: logAppend, finish: finish,
+        revokeFor: revokeFor, controlsSave: controlsSave, connections: connections, cardLog: cardLog, personPerms: personPerms, activePeople: activePeople, logAppend: logAppend, finish: finish,
         // The reads of the tools exist only for a verified credential.
         tools: credential ? Object.freeze(tools) : null,
         drafts: credential ? Object.freeze(drafts) : null,
@@ -796,7 +871,11 @@ export function mcpData(env, who, origin, limits) {
 //     all disabled (no person row at all passes).
 //  e: the Google account is the owner's for this business, the business has
 //     no legacy cutover row, and the owner person rows are not all disabled.
-export function ownerVerdict(kind, business, approver, people) {
+// role (default "client", the owner): a person of PERSON_ROLES signs in with
+// their own login only, which must still hold that role. A salesperson and an
+// unknown role are refused.
+export function ownerVerdict(kind, business, approver, people, role) {
+    const as = role || "client";
     const no = { ok: false };
     if (!Array.isArray(business) || business.length !== 1 || !Array.isArray(approver) || approver.length !== 1 || !Array.isArray(people)) { return no; }
     const b = business[0];
@@ -805,8 +884,13 @@ export function ownerVerdict(kind, business, approver, people) {
     const a = approver[0];
     if (kind === "login") {
         if (!("role" in a) || !("seller_name" in a) || !("login_off" in a)) { throw new Error("mcpData: owner column missing"); }
-        if (!(empty(a.role) || a.role === "client") || !empty(a.seller_name) || !empty(a.login_off)) { return no; }
-    } else if (kind === "google") {
+        if (!empty(a.login_off)) { return no; }
+        if (as === "client") {
+            if (!(empty(a.role) || a.role === "client") || !empty(a.seller_name)) { return no; }
+        } else if (PERSON_ROLES.indexOf(as) === -1 || a.role !== as) {
+            return no;
+        }
+    } else if (kind === "google" && as === "client") {
         if (!("role" in a) || !("cutover" in a)) { throw new Error("mcpData: owner column missing"); }
         if (a.role !== "client" || !empty(a.cutover)) { return no; }
     } else {

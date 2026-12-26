@@ -21,7 +21,7 @@ const LOGIN_TABLES = ["client_logins", "login_people", "users", "client_auth_tok
 // write, and client_auth_tokens is still not named at all. (2) data.mjs writes
 // the connector's own tables: every write names a table that starts with ai_.
 // (3) The owner check of the block reads the verified session of the OWNER
-// (mcpOwner, mcpApprover, mcpFreshSignIn): outside those three functions the
+// (mcpPerson, mcpApprover, mcpFreshSignIn): outside those three functions the
 // old rule holds unchanged. The assistant itself still has none of these.
 const statements = Object.values((await import(new URL("../worker/mcp/data.mjs", import.meta.url).href)).MCP_STATEMENTS);
 function cut(src, name) {
@@ -55,12 +55,12 @@ for (const k of Object.keys(all)) {
   }
   // Actions build changed this rule: mcpActionCall is the ONE function that plants the assistant's session
   // (AUTH_CACHE, login_role "ai_assistant") for the one app handler an action calls.
-  const rest = k === "the connector block" ? ["mcpOwner", "mcpApprover", "mcpFreshSignIn", "mcpActionCall"].reduce(cut, src) : src;
+  const rest = k === "the connector block" ? ["mcpPerson", "mcpApprover", "mcpFreshSignIn", "mcpActionCall"].reduce(cut, src) : src;
   ok(!/login_role|password|passkey|authenticateClientToken|verifyFirebaseToken|AUTH_CACHE/.test(rest), k + ": no password, passkey, login_role or login helper" + (k === "the connector block" ? " outside the three functions that check the OWNER's session" : ""));
 }
 // Those three functions only READ the session: they hold no statement, no token and no helper that makes a session.
 {
-  const three = ["mcpOwner", "mcpApprover", "mcpFreshSignIn"].map((n) => { const a = block.indexOf("function " + n + "("); return block.slice(a, block.indexOf("\n}\n", a)); }).join("\n");
+  const three = ["mcpPerson", "mcpApprover", "mcpFreshSignIn"].map((n) => { const a = block.indexOf("function " + n + "("); return block.slice(a, block.indexOf("\n}\n", a)); }).join("\n");
   ok(!/authenticateClientToken|verifyFirebaseToken|AUTH_CACHE|passkey|token_hash|\.prepare\(|env\.DB|=\s*"client"\s*;|user\.\w+\s*=[^=]/.test(three), "the three owner functions read the verified session and change nothing");
   ok((three.match(/await authenticate\(request, env\)/g) || []).length === 1, "and reach the session only through authenticate()");
 }

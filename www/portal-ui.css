@@ -1,0 +1,335 @@
+/* Client portal in the approved look (bs.css, taken from affiliates.html).
+   Portal only: every rule is under html.portal-ui, so staff pages that share
+   gm.css never change. Design only. Elements with no approved design yet
+   (sheets, toast, add button, charts, tiles, calendar, banners, badges,
+   rating scales) are not styled here. */
+
+/* ── Cards ────────────────────────────────────────────────────────────── */
+html.portal-ui .gm-partner-card { background: #fff; border: 0; border-radius: var(--rc); padding: 16px; }
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+html.portal-ui :is(.gm-btn-primary, .gm-btn-secondary) { border-radius: 999px; min-height: 44px; font-weight: 700; }
+html.portal-ui .gm-btn-primary { background: var(--ink); border: 1px solid var(--ink); color: #fff; }
+html.portal-ui .gm-btn-secondary { background: #fff; border: 1px solid rgba(17,17,18,.3); color: var(--label); }
+html.portal-ui :is(.btn-gold, .btn-outline):hover:not(:disabled) { opacity: .88; }
+
+/* ── Fields ───────────────────────────────────────────────────────────── */
+/* The spreadsheet grid, the setup wizard and help keep their own fields. */
+html.portal-ui :is(input[type="text"], input[type="number"], input[type="password"], input[type="email"],
+  input[type="tel"], input[type="date"], input[type="time"], input[type="month"], select,
+  textarea):not(:where([class*="gm-grid"], [class*="sw-"], [class*="aphelp"])) {
+  background-color: var(--fill); color: var(--label); border: 1px solid transparent; border-radius: 14px;
+  font-size: 16px;
+}
+html.portal-ui :is(.gm-input, .gm-editor-input input, .gm-editor-input select, .gm-editor-input textarea) { min-height: 46px; }
+
+/* ── Contact buttons: Call and Text ───────────────────────────────────── */
+html.portal-ui .gm-contact-btn.gm-text { background: #fff; color: var(--label); border: 1px solid rgba(17,17,18,.3); }
+
+/* ── Segmented controls ───────────────────────────────────────────────── */
+html.portal-ui :is(.gm-subnav, .portal-steps) { gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui .gm-subnav .gm-stage-chip,
+html.portal-ui .portal-steps .portal-step {
+  flex: 1 0 auto; justify-content: center; min-height: 40px; border: 0; border-radius: 20px;
+  background: transparent; color: var(--label); font-size: 14px; font-weight: 600;
+}
+html.portal-ui .gm-subnav .gm-stage-chip.gm-chip-active,
+html.portal-ui .portal-steps .portal-step.active { background: #fff; color: var(--label); box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+
+/* ── Chips (filter and choice) ────────────────────────────────────────── */
+html.portal-ui :is(.gm-stage-chip, .gm-choice-chip, .pace-chip) { border: 0; border-radius: 999px; background: var(--fill); color: var(--label); }
+html.portal-ui :is(.gm-stage-chip.gm-chip-active, .gm-choice-chip.gm-chip-sel, .pace-chip.active) { background: var(--ink); color: #fff; }
+html.portal-ui .gm-stage-chip .gm-chip-count { background: transparent; font-weight: 400; opacity: .7; }
+html.portal-ui .gm-seg-btn { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+html.portal-ui .gm-seg-btn.gm-seg-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: #fff; }
+
+/* ── Pills: colour, glyph and word stay as they are; only the shape ───── */
+html.portal-ui :is(.gm-pill, .badge, .att-pill, .xray-pill) {
+  border-radius: 14px; padding: 5px 11px; font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none;
+}
+
+/* ── Search ───────────────────────────────────────────────────────────── */
+html.portal-ui .gm-lead-search-input { min-height: 44px; border: 0; border-radius: 22px; background: var(--track); font-size: 16px; }
+html.portal-ui .gm-lead-search-input:focus { box-shadow: 0 0 0 2px var(--gold); }
+html.portal-ui .gm-month-filter select { border: 1px solid transparent; }
+
+/* ── Row lists: a title over a white box of rows ──────────────────────── */
+html.portal-ui .content-card:has(> .gm-stage-section) { background: transparent; padding: 0; }
+html.portal-ui .gm-stage-section { margin-bottom: 16px; }
+html.portal-ui .gm-stage-head { justify-content: flex-start; align-items: baseline; border: 0; padding: 0 16px; margin-bottom: 7px; }
+html.portal-ui .gm-stage-name { font-size: 16px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+html.portal-ui .gm-stage-count { border: 0; background: transparent; padding: 0; font-size: 14px; font-weight: 400; }
+html.portal-ui .gm-stage-section > :is(.gm-lead-row, .gm-row) { background: #fff; padding: 12px 16px; border-bottom-width: .5px; }
+html.portal-ui .gm-stage-head + :is(.gm-lead-row, .gm-row) { border-radius: var(--rc) var(--rc) 0 0; }
+html.portal-ui .gm-stage-section > :is(.gm-lead-row, .gm-row):last-child { border-radius: 0 0 var(--rc) var(--rc); }
+html.portal-ui .gm-stage-head + :is(.gm-lead-row, .gm-row):last-child { border-radius: var(--rc); }
+html.portal-ui .gm-stage-section > .gm-stage-empty { background: #fff; border-radius: var(--rc); padding: 16px; text-align: center; font-size: 14px; }
+html.portal-ui :is(.gm-lead-row, .gm-row, .list-row) { border-bottom-width: .5px; }
+html.portal-ui .gm-lead-name { font-size: 16px; font-weight: 500; }
+html.portal-ui .gm-lead-sub { font-size: 14px; }
+html.portal-ui .list-title { font-size: 16px; font-weight: 500; }
+html.portal-ui .list-sub { font-size: 14px; }
+
+/* ── Tables ───────────────────────────────────────────────────────────── */
+html.portal-ui table.hist th { background: transparent; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2); }
+html.portal-ui table.hist :is(th, td) { border-bottom-width: .5px; }
+
+/* ── Empty states ─────────────────────────────────────────────────────── */
+html.portal-ui .goal-empty { border: 0; color: var(--label2); font-size: 15px; }
+
+/* The add button stays above the phone dock, at every width that shows it. */
+@media (max-width: 768px) {
+  html.portal-ui .gm-fab { bottom: calc(78px + env(safe-area-inset-bottom)); }
+}
+
+/* ── Bottom sheet, after the approved full lead (partner.html .sheet) ──── */
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) { background: rgba(0,0,0,.32); }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) > .gm-sheet { background: var(--surface); border-radius: 32px 32px 0 0; padding: 8px 16px calc(30px + env(safe-area-inset-bottom)); }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) .gm-sheet-grabber { width: 38px; height: 5px; border-radius: 3px; background: rgba(60,60,67,.3); }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) .gm-sheet-title { font-size: 22px; font-weight: 700; }
+html.portal-ui .gm-sheet-overlay:not(.gm-ask) .gm-sheet-close { width: 44px; height: 44px; border: 0; border-radius: 50%; background: #fff; }
+/* Call and Text: the approved action tiles, icon over word. */
+html.portal-ui .gm-contact-row > .gm-contact-btn { flex-direction: column; gap: 4px; min-height: 62px; border-radius: 16px; }
+html.portal-ui .gm-contact-row > .gm-contact-btn svg { width: 22px; height: 22px; }
+html.portal-ui .gm-contact-row > .gm-contact-btn.gm-call { background: var(--ink); color: #fff; }
+html.portal-ui .gm-contact-row > .gm-contact-btn.gm-text { border: 0; }
+html.portal-ui .gm-contact-more-panel > .gm-contact-btn { border-radius: 16px; min-height: 48px; }
+html.portal-ui .gm-contact-more-panel > .gm-contact-btn.gm-wa { background: #1faa53; color: #fff; }
+/* Sections: a plain title over a white box of rows. */
+html.portal-ui .gm-sheet :is(.gm-sheet-section-title, .gm-partner-section-title, .gm-sheet-band-title) {
+  font-size: 17px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--label); border: 0; margin: 22px 16px 8px; padding: 0;
+}
+html.portal-ui .gm-sheet :is(.gm-sheet-group, .gm-partner-group) { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .gm-sheet .gm-field-label { font-size: 13px; font-weight: 400; color: var(--label2); }
+html.portal-ui .gm-sheet .gm-field-value { font-size: 16px; font-weight: 500; }
+
+/* ── Number tiles, after the approved Business System Financials ──────── */
+html.portal-ui .gm-metric { background: var(--surface); border: 0; border-radius: 18px; padding: 12px; }
+html.portal-ui .gm-metric .gm-metric-name { font-size: 13px; color: var(--label2); }
+html.portal-ui .gm-contact-row > .gm-contact-btn.gm-text { color: #80600B; }
+html.portal-ui .pace-tile { background: var(--surface); border: 0; border-radius: 18px; }
+html.portal-ui .pace-tile-big { background: rgba(201,164,58,.12); }
+html.portal-ui .pace-emph { box-shadow: 0 0 0 1px var(--gold) inset; }
+html.portal-ui :is(.pace-tile-label, .gm-partner-stat-label) { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+html.portal-ui .gm-partner-card { border: .5px solid var(--border); }
+
+/* ── Shared classes for portal.html (replace inline styles) ───────────────
+   Added section by section. Classes for markup drawn by gm.js live in
+   gm.css, "Shared layout classes". */
+
+/* ══ Containers ═══════════════════════════════════════════════════════════ */
+/* Confirm: a centred card. (gm.css also uses .gm-ask for a question card, so
+   the overlay's card styles are reset here.) */
+html.portal-ui .gm-sheet-overlay.gm-ask { align-items: center; padding: 24px; margin: 0; border: 0; border-radius: 0; background: rgba(0,0,0,.32); }
+html.portal-ui .gm-ask > .gm-sheet { background: var(--surface); border-radius: 28px; max-width: 360px; padding: 22px 20px 18px; box-shadow: 0 16px 48px rgba(0,0,0,.28); text-align: center; }
+html.portal-ui .gm-ask .gm-sheet-grabber { display: none; }
+html.portal-ui .gm-ask .gm-sheet-head { justify-content: center; }
+html.portal-ui .gm-ask .gm-sheet-title { font-size: 20px; font-weight: 700; }
+html.portal-ui .gm-ask :is(.gm-btn-primary, .gm-btn-secondary) { display: block; width: 100%; margin: 8px 0 0; }
+/* Field editor */
+html.portal-ui .gm-editor-input :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]) { background-color: #fff; }
+/* Toast */
+html.portal-ui .gm-toast { background: var(--ink); border-radius: 26px; min-height: 52px; padding: 8px 10px 8px 18px; gap: 8px; box-shadow: 0 16px 40px rgba(0,0,0,.28); }
+html.portal-ui .gm-toast button { color: var(--gold-hi); min-width: 36px; min-height: 36px; }
+/* Centre pop-ups */
+html.portal-ui :is(.support-overlay, .modal-overlay) { background: rgba(0,0,0,.32); }
+html.portal-ui :is(.support-box, .modal-box) { background: var(--surface); border-radius: 28px; box-shadow: 0 16px 48px rgba(0,0,0,.28); }
+/* Add button and its menu */
+html.portal-ui .gm-fab { background: var(--ink); color: #fff; box-shadow: 0 10px 26px rgba(0,0,0,.3); }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) { justify-content: flex-end; background: rgba(0,0,0,.18); }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) > .gm-sheet {
+  width: 262px; max-width: calc(100vw - 32px); margin: 0 16px 96px 0; padding: 6px 0; border-radius: 22px; background: #fcfcfd; box-shadow: 0 16px 40px rgba(0,0,0,.28);
+}
+@media (max-width: 768px) {
+  html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) > .gm-sheet { margin-bottom: calc(146px + env(safe-area-inset-bottom)); }
+}
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-grabber { display: none; }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-head { margin: 0; padding: 0 8px 0 18px; }
+html.portal-ui .gm-sheet-overlay:has(.gm-create-menu) .gm-sheet-title { font-size: 13px; font-weight: 400; color: var(--label2); }
+html.portal-ui .gm-create-menu { gap: 0; }
+html.portal-ui .gm-create-menu .gm-create-choice { justify-content: flex-start; text-align: left; border: 0; border-radius: 0; background: transparent; min-height: 48px; padding: 0 18px; font-size: 16px; font-weight: 400; }
+
+/* ══ Shell ════════════════════════════════════════════════════════════════ */
+html.portal-ui .lang-btn, html.portal-ui .signout-btn { letter-spacing: 0; font-size: 12px; min-height: 32px; }
+html.portal-ui .hero { border-radius: var(--rc); }
+html.portal-ui .hero-shell { border-radius: var(--rc); }
+html.portal-ui .hero-logo { border-radius: 14px; }
+html.portal-ui .hero-eyebrow { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: rgba(255,255,255,.72); }
+html.portal-ui .hero-title { font-size: 24px; line-height: 1.15; }
+html.portal-ui .hero-support svg, html.portal-ui .hero-support-ico { color: var(--gold-hi); }
+/* Group strip: the approved segmented control, like the tool strip under it. */
+html.portal-ui .portal-groups { gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui .portal-groups .portal-group-tab { flex: 1 0 auto; justify-content: center; min-height: 40px; border: 0; border-radius: 20px; background: transparent; color: var(--label); }
+html.portal-ui .portal-groups .portal-group-tab.active { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+/* The older one-row strip (lead accounts) */
+html.portal-ui .portal-tab { border: 0; background: var(--fill); color: var(--label); }
+html.portal-ui .portal-tab.active { background: var(--ink); color: #fff; }
+/* Drop menus */
+html.portal-ui .portal-gear-menu { border: 0; border-radius: 22px; background: #fcfcfd; box-shadow: 0 16px 40px rgba(0,0,0,.28); padding: 6px 0; min-width: 220px; }
+html.portal-ui .portal-gear-item { border-radius: 0; padding: 0 18px; min-height: 46px; font-weight: 400; font-size: 16px; }
+html.portal-ui .pg-panel { border-radius: var(--rc); }
+html.portal-ui .pg-title { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2); }
+html.portal-ui .pg-item { border-radius: 14px; }
+html.portal-ui .pg-item.active { background: var(--fill); color: var(--label); }
+html.portal-ui .pg-item.active svg { color: var(--label); }
+/* Badges */
+html.portal-ui :is(.portal-nav-count, .portal-nav-dot) { background: var(--red); }
+html.portal-ui .portal-new-pill { font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; background: var(--gold-hi); }
+
+/* ══ Home and Pipeline ════════════════════════════════════════════════════ */
+html.portal-ui .content-card .meeting-card { gap: 12px; }
+html.portal-ui #pendingBanner .list-title, html.portal-ui #homeEmpty .list-title { font-size: 16px; font-weight: 700; }
+html.portal-ui .gm-unassigned { font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; border-radius: 14px; padding: 3px 9px; }
+html.portal-ui .gm-field-chev, html.portal-ui .gm-sheet-hero-chev { color: rgba(60,60,67,.4); }
+html.portal-ui .gm-sheet-hero { background: #fff; border: 0; border-radius: var(--rc); overflow: hidden; }
+html.portal-ui .gm-sheet-hero-label { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--label2); }
+html.portal-ui .gm-ask .gm-btn-primary.gm-ask-danger { background: #fff; color: var(--red); border: 1px solid rgba(180,45,40,.45); }
+
+/* ══ Projects, contracts, estimates, invoices, pricing, material orders ══ */
+html.portal-ui :is(.gm-callout, .gm-calc, .gm-pb, .gm-br-card, .gm-mat-loc, .gm-rep-pick) { border-radius: 18px; }
+html.portal-ui :is(.gm-br-card, .gm-calc, .gm-mat-loc) { background: #fff; border-color: var(--border); border-width: .5px; }
+html.portal-ui .gm-br-photo { border-radius: 12px; }
+html.portal-ui .gm-ask:not(.gm-sheet-overlay) { border: 0; border-radius: 18px; background: #fff; }
+html.portal-ui .gm-pricing-total-label, html.portal-ui .gm-est-preview-cat { font-size: 13px; letter-spacing: 0; text-transform: none; }
+html.portal-ui .gm-sheet-row-icon, html.portal-ui .gm-partner-row-icon { border: 0; border-radius: 12px; background: var(--fill); }
+html.portal-ui :is(.gm-note-input) { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+html.portal-ui .gm-note-act { border: 0; border-radius: 999px; background: var(--fill); }
+
+/* ══ Numbers: analytics, history, pace, entry and goal forms, finance ════ */
+html.portal-ui .kpi-card { background: var(--surface); border: 0; border-radius: 18px; }
+html.portal-ui :is(.kpi-section-title, .wins-title, .attention-title) { font-size: 16px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--label); }
+html.portal-ui .attention-title { color: var(--red); }
+html.portal-ui .kpi-bar, html.portal-ui .chart-a-track, html.portal-ui .progress-track { background: var(--track); }
+html.portal-ui .progress-fill { background: var(--ink); }
+html.portal-ui .field-tile { background: #fff; border: .5px solid var(--border); border-radius: 18px; }
+html.portal-ui .goal-row { border-bottom-width: .5px; }
+html.portal-ui .goal-next-note { border-radius: 18px; }
+html.portal-ui .goal-pending-badge { text-transform: none; letter-spacing: 0; font-size: 12px; border-radius: 14px; }
+html.portal-ui .month-nav button { width: 44px; height: 44px; border: 0; background: var(--fill); }
+html.portal-ui .gm-month-card { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .content-card .gm-month-card { background: var(--surface); border-radius: 18px; }
+
+/* ══ Agenda ══ (weather tiles stay as they are) */
+html.portal-ui :is(.gm-cal-nav, .cgrid-nav) { border: 0; border-radius: 50%; background: #fff; width: 44px; height: 44px; }
+html.portal-ui :has(> .gm-cal-view-btn) { display: flex; gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui .gm-cal-view-btn { flex: 1; border: 0; border-radius: 20px; min-height: 40px; background: transparent; color: var(--label); font-weight: 600; }
+html.portal-ui .gm-cal-view-btn:is(.active, .gm-cal-view-on, [aria-pressed="true"]) { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); color: var(--label); }
+html.portal-ui :is(.cgrid-wrap, .cgrid-week-wrap, .cgrid-day-wrap) { background: #fff; border: 0; border-radius: var(--rc); overflow: hidden; }
+html.portal-ui .cgrid-mini-wrap { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .cgrid-mini-cell.is-selected .cgrid-mini-num { background: var(--ink); color: #fff; }
+html.portal-ui .cgrid-agenda-list .cgrid-chip { border-radius: 14px; }
+
+/* ══ Apex group: tasks, documents, terms, assessments, locked preview ═════ */
+html.portal-ui :is(.xray-yn button, .xray-scale button, .xray-choice button, .rating10 .r10-btn) { border: 0; border-radius: 14px; background: var(--fill); min-height: 46px; }
+html.portal-ui :is(.xray-yn button[class*="sel-"], .xray-scale button[class*="sel-"], .xray-choice button.sel-choice, .rating10 .r10-btn[class*="sel"]) { background: var(--ink); color: #fff; }
+html.portal-ui :is(.xray-yn button[class*="sel-"], .xray-scale button[class*="sel-"])::before { content: "\2713"; margin-right: 8px; color: var(--gold-hi); }
+html.portal-ui :is(.xray-question, .xray-section-row, .xray-activity) { border-bottom-width: .5px; }
+html.portal-ui .xray-q-label { font-size: 16px; }
+html.portal-ui .xray-help { border-left: 0; border-radius: 14px; }
+html.portal-ui .xray-dim textarea { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+
+/* ══ Settings, integrations, people and the setup wizard ══════════════════ */
+html.portal-ui .toggle-switch { background: var(--track); }
+html.portal-ui .toggle-switch.on { background: var(--green); }
+/* The wizard is a dark screen with its own colours: only the shapes change. */
+html.portal-ui #swRoot :is(.sw-btn, .sw-file) { border-radius: 999px; }
+html.portal-ui #swRoot .sw-tile { border-radius: 18px; }
+html.portal-ui #swRoot .sw-ctl { border-radius: 14px; }
+html.portal-ui #swRoot .sw-day { border-radius: 999px; }
+
+/* ── Remaining pieces of agenda, documents, history and settings ───────── */
+html.portal-ui .gm-cal-legend i { border-radius: 50%; }
+html.portal-ui .cgrid-mini-dot.has-events { background: var(--gold); }
+html.portal-ui .gm-cal-view-toggle { gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui :is(.gm-club-flyer, .gm-photo, .section-hero) { border-radius: var(--rc); overflow: hidden; }
+html.portal-ui .gm-file-ico { border: 0; border-radius: 12px; background: var(--fill); }
+html.portal-ui :is(.gm-photo-del, .gm-cost-del, .gm-search-results-clear) { border-radius: 50%; }
+html.portal-ui .gm-app-viewer-bar button { border-radius: 999px; }
+html.portal-ui :is(.gm-partner-ref-url, .gm-lr-in, .gm-lr-note) { border: 1px solid transparent; border-radius: 14px; background: var(--fill); }
+html.portal-ui :is(.gm-partner-ref-btn, .btn-expand) { border-radius: 999px; min-height: 44px; }
+html.portal-ui :is(.gm-lr-opt, .gm-lr-detail, .gm-lr-small) { border-radius: 14px; }
+html.portal-ui .pending-day-row { background: #fff; border: .5px solid var(--border); border-radius: 18px; }
+html.portal-ui :is(.pending-day-tag, .hist-status, .pace-status, .win-chip) { border-radius: 14px; letter-spacing: 0; text-transform: none; font-size: 12px; font-weight: 600; }
+html.portal-ui select.chart-b-picker { border: 1px solid transparent; border-radius: 14px; background-color: var(--fill); min-height: 46px; }
+html.portal-ui .assigned-dot { background: var(--red); }
+/* Help chooser and the "More" menu */
+html.portal-ui .support-choice { background: #fff; border: 0; border-radius: var(--rc); }
+html.portal-ui .support-ctx { border: 0; border-radius: 18px; }
+html.portal-ui #mobile-more-menu .mm-item { border-radius: 14px; }
+html.portal-ui #mobile-more-menu .mm-close { border: 0; border-radius: 50%; background: var(--fill); }
+html.portal-ui .xray-help-btn { border-color: var(--ink); color: var(--ink); }
+html.portal-ui .xray-help-btn.open { background: var(--ink); color: #fff; }
+
+/* ── The setup wizard in the approved look (light). Portal only. ───────── */
+html.portal-ui #swRoot {
+  --sw-bg: #f4f2ee; --sw-surface: #fff; --sw-raise: #ebe9e4; --sw-line: rgba(60,60,67,.17); --sw-field: rgba(60,60,67,.2);
+  --sw-text: #1c1c1e; --sw-muted: #6c6a70; --sw-gold: #c9a43a; --sw-ink: #111112; --sw-err: #b42d28;
+  background: var(--sw-bg); color: var(--sw-text); font-family: 'Inter', system-ui, sans-serif;
+}
+html.portal-ui #swRoot :is(h1, h2.sw-h) { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; }
+html.portal-ui #swRoot :is(.sw-btn.solid) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; }
+html.portal-ui #swRoot :is(.sw-btn:not(.solid), .sw-file) { border-color: rgba(17,17,18,.3); color: var(--sw-text); }
+html.portal-ui #swRoot :is(.sw-chip[aria-pressed="true"], .sw-day[aria-pressed="true"]) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; }
+html.portal-ui #swRoot :is(.sw-stagename, .sw-chip, .sw-day) { font-family: 'Inter', system-ui, sans-serif; }
+
+/* An empty checkbox must look empty (on the light screens the browser drew it
+   as a solid dark square). Ticked boxes keep the browser's own drawing. */
+:where(html.portal-ui input[type="checkbox"]:not(:checked)) { width: 18px; height: 18px; flex: none; }
+html.portal-ui input[type="checkbox"]:not(:checked):not(:where([class*="gm-grid"])) {
+  -webkit-appearance: none; appearance: none; background: #fff; border: 2px solid rgba(60,60,67,.45); border-radius: 6px;
+}
+
+/* ── Wizard: black main buttons and the approved font (the serif was the wizard's own before this work). ── */
+html.portal-ui #swRoot :is(.sw-go, .sw-finish-card button, .sw-pick .gm-btn-primary) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; border-radius: 999px; }
+html.portal-ui #swRoot .sw-pick :is(.gm-stage-chip.gm-chip-active, .gm-btn-secondary.gm-chip-active) { background: var(--sw-ink); border-color: var(--sw-ink); color: #fff; }
+html.portal-ui #swRoot :is(.sw-sent, .sw-rv, .sw-lg em, .sw-herocol, .sw-rk, .sw-lt, h3) { font-family: 'Inter', system-ui, sans-serif; }
+
+/* ── Small spacing: a hint above the next label; the price button level with its field. ── */
+html.portal-ui .gm-sheet .gm-sms-note { margin-bottom: 12px; }
+html.portal-ui .gm-sheet :is(p.muted, .gm-derived-note, .gm-sms-note) + .gm-field-label { display: block; margin-top: 12px; }
+html.portal-ui .gm-cost-line > :is(.gm-btn-secondary, .gm-btn-primary) { margin: 0; align-self: flex-start; height: 46px; min-height: 46px; padding-top: 0; padding-bottom: 0; }
+html.portal-ui #swRoot .sw-close { padding: 0 14px; border-radius: 999px; }
+
+/* ══ Files (client files) ═════════════════════════════════════════════════ */
+html.portal-ui .cf-wide { display: block; width: 100%; margin-top: 12px; }
+html.portal-ui .cf-back { margin-bottom: 12px; padding: 8px 16px; }
+html.portal-ui .cf-switcher { display: flex; margin: 12px 0; }
+html.portal-ui #cfRoot .gm-stage-section { margin-top: 12px; }
+html.portal-ui .cf-chev { color: var(--label2); font-size: 20px; }
+html.portal-ui .cf-pair { display: flex; gap: 8px; margin-top: 12px; }
+html.portal-ui .cf-pair > button { flex: 1; }
+html.portal-ui .cf-link { background: transparent; border: 0; color: var(--label2); font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 12px; cursor: pointer; }
+html.portal-ui .cf-folder-tools { display: flex; flex-wrap: wrap; margin-top: -10px; }
+html.portal-ui .cf-hero { background: var(--ink); color: #fff; border-radius: var(--rc); padding: 14px 18px; margin-bottom: 12px; }
+html.portal-ui .cf-hero-small { display: block; font-size: 14px; opacity: .75; }
+html.portal-ui .cf-hero-big { display: block; font-size: 21px; font-weight: 700; overflow-wrap: anywhere; }
+html.portal-ui .cf-bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+html.portal-ui .cf-bar > span { display: block; height: 100%; border-radius: 4px; background: var(--ink); }
+html.portal-ui .cf-line { font-size: 14px; color: var(--label2); margin: 8px 2px; }
+html.portal-ui .cf-slots { padding: 8px; }
+html.portal-ui .cf-slot { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; text-align: left; border: 0; border-radius: 14px;
+  background: var(--surface); padding: 10px 12px; margin-bottom: 6px; min-height: 56px; font: inherit; color: var(--label); cursor: pointer; }
+html.portal-ui .cf-slot-warn { background: rgba(201,164,58,.18); }
+html.portal-ui .cf-slot-empty { background: #fff; border: 2px dashed var(--border); padding: 8px 10px; cursor: default; }
+html.portal-ui .cf-slot-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; background: transparent; border: 0; padding: 0; text-align: left; font: inherit; color: var(--label); cursor: pointer; }
+html.portal-ui .cf-slot-btn { border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 600; padding: 0 16px; min-height: 44px; cursor: pointer; }
+html.portal-ui .cf-slot-text { flex: 1; min-width: 0; }
+html.portal-ui .cf-slot-name { display: block; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+html.portal-ui .cf-slot-sub { display: block; font-size: 14px; color: var(--label2); }
+html.portal-ui .cf-ic { flex: none; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+html.portal-ui .cf-ic-ok { background: rgba(63,125,78,0.14); color: #2f6b3e; }
+html.portal-ui .cf-ic-warn { background: rgba(201,164,58,0.18); color: #7a5f18; }
+html.portal-ui .cf-ic-empty { border: 2px solid var(--border); color: var(--label2); box-sizing: border-box; }
+html.portal-ui .cf-add { display: block; width: 100%; background: transparent; border: 0; font: inherit; font-weight: 700; min-height: 44px; cursor: pointer; color: var(--label); }
+html.portal-ui .cf-switch { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; cursor: pointer; }
+html.portal-ui .cf-switch input { width: 22px; height: 22px; flex: none; }
+html.portal-ui .cf-switch small { display: block; font-size: 13px; color: var(--label2); }
+html.portal-ui .cf-perms { margin: 4px 0 12px; }
+html.portal-ui .cf-over { z-index: 1150; }
+/* A list with no title over it keeps the rounded top. */
+html.portal-ui #cfRoot .gm-stage-section > .gm-row:first-child { border-radius: var(--rc) var(--rc) 0 0; }
+html.portal-ui #cfRoot .gm-stage-section > .gm-row:last-child { border-radius: 0 0 var(--rc) var(--rc); }
+html.portal-ui #cfRoot .gm-stage-section > .gm-row:only-child { border-radius: var(--rc); }
+
+/* Same as gm.css: the sheet's bottom padding is 30px in the approved look. */
+html.portal-ui #gmEstFlowBar { bottom: calc(-30px - env(safe-area-inset-bottom, 0px)); padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px)); }

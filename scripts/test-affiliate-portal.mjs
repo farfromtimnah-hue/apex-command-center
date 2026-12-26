@@ -16,7 +16,7 @@ import { newBilling, check } from "./fixtures/billing-world.mjs";
 const log = console.log; console.log = function (...a) { const s = a.join(" "); if (/^(PASS|FAIL)/.test(s)) { log(s); } };
 console.error = function () {};
 const root = new URL("../", import.meta.url);
-const MIG = ["migrations/affiliates_core.sql", "migrations/affiliate_login.sql", "migrations/bs_promo_multi.sql", "migrations/affiliate_followups.sql"];
+const MIG = ["migrations/affiliates_core.sql", "migrations/2026-12-08_affiliate_payouts.sql", "migrations/affiliate_login.sql", "migrations/bs_promo_multi.sql", "migrations/affiliate_followups.sql"];
 const PHONE_A = "+14075550201", PHONE_B = "+14075550202";
 
 async function world(opts) {
@@ -133,6 +133,21 @@ async function world(opts) {
   check("me: the share text carries the link", m.share_pt.indexOf(m.link) !== -1 && m.share_en.indexOf(m.link_en) !== -1);
   check("me: without the Wallet secrets the card is not available yet", m.wallet && m.wallet.ready === false);
   check("me: dates are kept as the stored day (the page shows MM/DD/YYYY)", (m.people || []).every((p) => p.since === "2026-11-03"));
+  w.d.x("INSERT INTO affiliate_events (id, client_id, partner_id, kind, commission_cents, livemode, occurred_at, stripe_event_id) VALUES ('m1', 'b1', 'ap1', 'paid', 1234, 1, '2026-01-02T12:00:00Z', 'm1'), ('m2', 'b9', 'ap2', 'paid', 9876, 1, '2026-01-02T12:00:00Z', 'm2')");
+  const mm = await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok));
+  check("me: money is this affiliate's own totals only", mm.json.money.ready === true && mm.json.money.earned_cents === 1234 && mm.json.money.ready_cents === null && mm.text.indexOf("9876") === -1, mm.text);
+  check("me: money carries totals and the date only", JSON.stringify(Object.keys(mm.json.money).sort()) === '["earned_cents","in_delay_cents","next_payout_date","paid_cents","ready","ready_cents","to_deduct_cents"]', JSON.stringify(mm.json.money));
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  const dow = ((new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7) + 1;
+  await w.req("PUT", "/api/affiliates/payout-defaults", { schedule: "weekly", day: ((dow - 1 + 3) % 7) + 1, delay_days: 10 }, { who: "rafa" });
+  w.d.x("INSERT INTO affiliate_events (id, client_id, partner_id, kind, commission_cents, livemode, occurred_at, stripe_event_id) VALUES ('m3', 'b1', 'ap1', 'paid', 700, 1, ?, 'm3'), ('m4', 'b1', 'ap1', 'paid', 900, 1, ?, 'm4')", new Date(Date.now() - 8 * 86400000).toISOString(), new Date(Date.now() - 2 * 86400000).toISOString());
+  const nx = (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok))).json.money;
+  check("me: the next payout counts what is past its delay on that date", nx.ready_cents === 1934 && nx.in_delay_cents === 900, JSON.stringify(nx));
+  const dm = (await w.req("GET", "/api/affiliate-portal/me", undefined, w.as(tok))).json;
+  const um = dm.people.find((p) => p.name === "Limpeza Carla Um");
+  const refs = dm.people.map((p) => p.ref);
+  check("me: detail is this affiliate's own commission, by person ref only", dm.detail && dm.detail.people[um.ref].earned_cents === 2834 && dm.detail.people[um.ref].payments === 3 && Object.keys(dm.detail.people).every((r) => refs.indexOf(r) !== -1) && JSON.stringify(dm.detail).indexOf("9876") === -1, JSON.stringify(dm.detail));
+  check("me: detail has six months and the payout rule", dm.detail.months.length === 6 && dm.detail.payout.delay_days === 10 && dm.detail.months.reduce((a, x) => a + x.cents, 0) >= 1600, JSON.stringify(dm.detail.months));
   const q = await w.req("GET", "/api/affiliate-portal/me?partner=ap2&partner_id=ap2", undefined, w.as(tok));
   check("me: a partner id in the request is ignored", q.text.indexOf("Bruno") === -1 && q.status === 200);
 
@@ -498,4 +513,14 @@ if (!ssl) {
   let parsed = true;
   blocks.forEach((b) => { try { new Function(b.replace(/^<script>|<\/script>$/g, "")); } catch (e) { parsed = false; } });
   check("page: its script parses", blocks.length > 0 && parsed);
+  // Runs the page's own lines that build a person's WhatsApp link.
+  const line = (page.match(/var waBtn = pContactButton\("pri".*\);/) || [""])[0];
+  const msg = page.slice(page.indexOf("function pMessage(p)"), page.indexOf("function pWhen(p)"));
+  const href = (wa, en, p = { name: "Marcos Lima", business: "Lima Limpeza" }) => new Function("pContactButton", "ICON_WA", "wa", "p", "pIsEn", "pMe", msg + line + " return waBtn;")(
+    (c, i, l, h) => h, "", wa, p, () => en, { share_pt: "Oi! Tudo bem? https://x/pt", share_en: "Hi! How are you? https://x/en" });
+  const url = (text) => "https://wa.me/18135550100?text=" + encodeURIComponent(text);
+  check("person: WhatsApp greets by first name with the link, in Portuguese", href("18135550100", false) === url("Oi, Marcos! Tudo bem? https://x/pt"));
+  check("person: and in English", href("18135550100", true) === url("Hi Marcos! How are you? https://x/en"));
+  check("person: a business with no contact name is not greeted by it", href("18135550100", true, { name: "Lima Limpeza", business: "" }) === url("Hi! How are you? https://x/en"));
+  check("person: no number, no link", href("", true) === "");
 }

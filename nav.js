@@ -329,7 +329,10 @@ function navSvg(type) {
       ".apex-side-menu-note { font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: rgba(255,255,255,0.35); padding: 6px 12px 4px; }" +
       /* Phone: the sidebar is hidden, so the same switch sits in the page header */
       ".apex-side-hbtn { display: none; align-items: center; gap: 6px; background: transparent; border: 1.5px solid rgba(255,255,255,0.18); color: #C9A43A; font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; padding: 0 10px; height: 36px; border-radius: 18px; cursor: pointer; flex-shrink: 0; white-space: nowrap; }" +
-      "@media (max-width: 720px) { .apex-side-hbtn { display: inline-flex; } }" +
+      /* 768px, the same width where mobile.css takes the sidebar away. The
+         email pill is dropped there: with it the row was wider than a phone and
+         pushed this button off the left edge, where it could not be tapped. */
+      "@media (max-width: 768px) { .apex-side-hbtn { display: inline-flex; } #appHeader.apex-has-side { padding-left: 12px; padding-right: 12px; } #appHeader.apex-has-side .header-right { gap: 8px; } #appHeader.apex-has-side .user-pill { display: none; } }" +
       /* Business System look: a lighter charcoal header and menu. Pages keep
          their own copy of the black header, so the override lives here once. */
       "body.apex-side-bs { --header: #2b2b30; }" +
@@ -376,6 +379,20 @@ function navSvg(type) {
       "body.lang-en .show-pt { display: none; }" +
 
       /* Mobile: hide the nav rail entirely */
+      /* Wide screens: the header and the rail stay put while the page scrolls,
+         and a long menu scrolls inside itself. overflow: clip (not hidden) on
+         the wrapper is what lets the rail stick. */
+      "@media (min-width: 721px) {" +
+      " #appHeader { position: sticky; top: 0; z-index: 90; }" +
+      " #pageWrapper:has(> #navSidebar) { overflow: clip; }" +
+      " #navSidebar { position: sticky; top: 64px; height: calc(100vh - 64px); min-height: 0; }" +
+      " #navSidebar .apex-nav-items { flex: 1 1 0; min-height: 0; }" +
+      /* The "back to meeting prep" bar (41px) sits above the header. */
+      " body:has(> #prepReturn) #appHeader { top: 41px; }" +
+      " body:has(> #prepReturn) #navSidebar { top: 105px; height: calc(100vh - 105px); }" +
+      /* The iPad app's header is taller by the status bar. */
+      " html.apex-native #navSidebar { top: calc(64px + env(safe-area-inset-top)); height: calc(100vh - 64px - env(safe-area-inset-top)); }" +
+      " }" +
       "@media (max-width: 720px) { #navSidebar { display: none; } }";
 
     document.head.appendChild(el);
@@ -751,13 +768,14 @@ function navSvg(type) {
     closeSideMenu();
   }
 
-  // Phone: the sidebar is hidden below 720px, so the same switch sits in the
+  // Phone: the sidebar is hidden at 768px and below, so the same switch sits in the
   // page header (CSS shows it only there), next to the settings gear.
   function placeSideHeaderButton() {
     var header = document.getElementById("appHeader");
     if (!header || !sideAllowed()) { return; }
     var host = header.querySelector(".header-right") || header;
     var b = document.getElementById("apexSideHBtn");
+    header.classList.add("apex-has-side");
     if (!b) {
       b = document.createElement("button");
       b.type = "button";

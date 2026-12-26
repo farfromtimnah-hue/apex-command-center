@@ -150,7 +150,8 @@ export async function newBilling(opts) {
         return w.sessions[m[1]] ? { json: w.sessions[m[1]] } : { status: 404, json: { error: { message: "No such session" } } };
       }
       if ((m = rec.path.match(/^\/v1\/subscriptions\/([^/]+)$/))) {
-        if (rec.method === "POST") { if (w.subs[m[1]]) { w.subs[m[1]].payment_settings = { save_default_payment_method: "on_subscription" }; } return { json: w.subs[m[1]] || {} }; }
+        if (rec.method === "POST") { if (w.subs[m[1]]) { w.subs[m[1]].payment_settings = { save_default_payment_method: "on_subscription" }; }
+          if (w.subs[m[1]] && rec.params.get("cancel_at_period_end") === "true") { w.subs[m[1]].cancel_at_period_end = true; w.subs[m[1]].cancel_at = w.subs[m[1]].items.data[0].current_period_end; } return { json: w.subs[m[1]] || {} }; }
         if (w.stripeFail.subscription) { w.stripeFail.subscription--; return { status: 500, json: { error: { message: "down" } } }; }
         return w.subs[m[1]] ? { json: w.subs[m[1]] } : { status: 404, json: { error: { message: "No such subscription" } } };
       }

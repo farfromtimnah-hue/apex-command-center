@@ -346,7 +346,7 @@ var gmEstWiz = null;
 var gmSheetEl = null;
 var sheets = [];
 function gmSheetOpen(titleHtml, bodyHtml, tourKey) {
-  gmSheetCloseNow(tourKey === "gm-estimate-wizard");
+  gmSheetCloseNow(tourKey === "gm-estimate-wizard" || (tourKey === "gm-field-editor" && !!gmEstWiz));
   var el = { parentNode: { removeChild: function() {} }, html: bodyHtml, tour: tourKey,
     querySelector: function(sel) { return (this.tour === "gm-estimate-wizard" && sel.indexOf("gm-estimate-wizard") !== -1) ? {} : null; } };
   gmSheetEl = el; sheets.push(el);
@@ -537,7 +537,7 @@ const LEAD = { id: "l1", cliente: "Ana Souza", telefone: "555", email: "", servi
 }
 
 // the real gm.js wiring
-ok(/gmSheetCloseNow\(tourKey === "gm-estimate-wizard"\)/.test(gmSrc), "(d) the real gmSheetOpen keeps the wizard alive across its own steps");
+ok(/gmSheetCloseNow\(tourKey === "gm-estimate-wizard" \|\| \(tourKey === "gm-field-editor" && !!gmEstWiz\)\)/.test(gmSrc), "(d) the real gmSheetOpen keeps the wizard alive across its own steps");
 ok(/gmSheetCloseNow\(\);/.test(fnSrc("gmSheetClose", gmSrc)), "(d) the real gmSheetClose ends the wizard");
 
 console.log("\n" + passed + " passed, " + failed + " failed");

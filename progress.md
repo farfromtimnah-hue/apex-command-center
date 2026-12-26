@@ -1,3 +1,8 @@
+# R2 saves try again on a short Cloudflare outage, 2026-12-11
+- A public estimate acceptance answered 500 on R2 error 10043 (ServiceUnavailable). The customer's second try worked.
+- New helper r2PutWithRetry in worker/index.js, used at all 32 R2 saves. Retries 10001, 10043 and 10058 only, up to 3 times (300, 1200, 2500 ms). The last error is thrown unchanged.
+- Any new R2 save must go through r2PutWithRetry (scripts/test-r2-put-retry.mjs fails on a direct put). No page, wording or database change.
+
 # Weather by job site, 2026-11-05: regional address layers, project address, count, Use my location
 
 ## What changed
@@ -4673,3 +4678,51 @@ A number that already signs in to a business can be invited as an affiliate (and
 
 ## 2026-12-07: two views, security fixes (NOT deployed)
 Apply migrations/two_views.sql ONCE before this Worker (new login_session_passkeys table; login_passkeys rebuilt so one passkey can sit on two businesses; compare row counts). Switching needs the key that made the session; business device removal closes the partner copy; link and code never carries access to the other role.
+
+## 2026-12-16: Client files (branch client-files, NOT pushed, NOT deployed, D1 NOT migrated)
+- Built: job slots, folders and templates, upload question, skippable expiry and reminders, search (typed PDFs read in the browser), private files, Advanced switches enforced on the server, Apex staff screen (client-files.html), iPhone share extension (own commit, never on a device).
+- Publish order: see the line below (Nicole: existing logins keep today's access).
+- Report: ~/code-reports/client-files/build-report.md
+- Security review fixes (11) on 2026-12-16. Publish order now: 2026-12-16_client_files.sql, optional_cf_keep_todays_access.sql (required), Worker, pages. Rollback: CF_SCREENS=off before any Worker rollback.
+
+## 2026-12-20: Lead card redesign, phase 1 (Worker and database only; nothing visible changes)
+- Migration migrations/lead_card_redesign.sql (additive: 18 gm_leads columns, gm_lead_links, gm_lead_merge_rows, gm_text_templates, two key indexes), applied ONCE by hand before the Worker deploy. The one key normalizer (gmPhoneKey, gmEmailKey) is on all three lead inserts and on every save; scripts/backfill-lead-keys.mjs fills old leads (dry run, then one write).
+- New routes: leads/:id/related, merge, unmerge, same-customer, not-duplicate, review-request (GET and POST, with a thumbtack part, also on the project route); gm/text-templates (GET owner and seller, POST PUT DELETE owner only, delete archives). Thumbtack review link stored at lead creation and cleared on disconnect. gm/config carries stage_needs (data/lead-stage-needs-v1.json, resolved per trade).
+- A merged copy (merged_into_lead_id) is left out of every list and count; test scripts/test-merged-copies-guard.mjs lists every query on gm_leads and its decision.
+- gm.js: only the history labels for the new fields and actions (no screen change).
+
+## 2026-12-20: Lead card redesign, phase 2 (the new card, behind a switch; nothing changes for anyone yet)
+- New files lead-card.js (gmRenderLeadSheetV2, the people sheet, the Next step card from gm/config stage_needs, the folded sections) and lead-card.css (scoped to html:is(.bs-ui,.portal-ui); the 11 section colors and 3 tile colors are named custom properties). Loaded after gm.js by portal.html and client.html; both added to VERSIONED_ASSETS in scripts/pre-commit and to sw.js PRECACHE_URLS.
+- The switch: GM_LEAD_CARD_V2 (top of lead-card.js) is the one flag and is OFF. A browser can preview with ?leadcard=2 (kept in localStorage until ?leadcard=0). gmRenderLeadSheet in gm.js is untouched; lead-card.js puts a wrapper in front of it, and if the new card ever throws the old card draws instead.
+- gm.js: gmLogOutreach(method, who) and gmStartCall(ev, tel, who) take an optional person name written as "To: Camila" in the contact notes; the What happened? sheet calls gmLcOutcomeBookingCardHtml (the "Book the visit while they are on your mind" card, new card only). Nothing else changed.
+- Tests: test-lead-card-keep-list, -logic, -no-inline-style, -switch. Hooks for later phases: lcBannerSlot, lcPastWorkSlot, lcQuickTextsSlot, gmLcTemplatesOpen, gmLcQuickTextsOpen, gmLcReviewPress, gmLcSourcesRowHtml, gmLcMergeOpen.
+
+## 2026-12-20 Lead card redesign, phase 3: text templates
+Library ships EMPTY. Settings (Estimates) has a Text templates card (owner only: add, edit with live preview, star, archive). The new card (preview only, flag still false) has Quick texts (folded, starred, Suggested answer first for a logged objection) and the All templates sheet. One pure function (text-templates.js) merges {name} {seller} {company} {service} {link} and picks the language. Every template, contact card and booking send writes a contact row (gmLogOutreach) and points at the selected person. Files: text-templates.js, lead-card-templates.js. Verified on the test client; its 3 test templates are archived.
+
+## 2026-12-20 Lead card redesign, phase 4: duplicates, past work, merge and undo
+New card only (flag still false). lead-card-merge.js: banner "May be the same lead" (Same job, merge / New job, same customer / Not the same lead), Past work strip, Merge with another lead (pick, page confirm, result with left behind notes and conflicts), Undo right after and from the merged survivor, sources row reads "Thumbtack and Instagram". The list is read again after a merge or undo so the hidden copy leaves every view. No Worker change. Verified on the test client with two test leads (merge, undo, seller view, same customer).
+
+## 2026-12-20 Lead card redesign, phase 5: review requests
+New card only (flag still off). lead-card-reviews.js: gmLcReviewPress(google|thumbtack) opens Messages or WhatsApp with the review text (links from gmLcSendHref), writes the request only after a press and shows "Review requested 10/05/2026 by Maria" only after the server answers. Thumbtack button only for a lead with thumbtack_review_link, on the Closed card and on the project (small hook in gm.js). Never on an estimate. Nothing reads an objection, a note, a sentiment or a rating (test). No Worker change. Verified on the test client with a test Thumbtack link, which is cleared again.
+
+## 2026-12-20 Lead card redesign, phase 6: Today, Board and the Rail dashboard
+lead-views-logic.js (pure, tested first), lead-views.js, lead-views.css. Today and Board are two extra buttons in the portal look only, remembered per device in localStorage (nothing sent to the server; handlePutGmViewMode and the automatic Stacked or Rail choice untouched). Today: four groups, Call and Send booking link on each row. Board: columns on wide screens, one column with stage tabs on a phone, drag with the pointer or Move to; every move runs gmSetStage (Lost asks the reason, Closed makes the project, a refused move restores the card). Rail: stage dashboard and Lost reason chips, N days on rail rows. Not behind GM_LEAD_CARD_V2. No Worker change. Verified on the test client.
+
+## 2026-12-20 Lead card redesign, phases 7 and 8: checked on the test client, new card turned on
+GM_LEAD_CARD_V2 is now true (first lines of lead-card.js): the new card shows in the portal look (html.bs-ui, html.portal-ui) for everyone. Rolling back is that one line. Pages on plain gm.css keep the old card. A browser can still choose: ?leadcard=0 keeps the old card on that browser even with the flag on (stored as 0), ?leadcard=2 the new one, ?leadcard=default forgets the choice. Today, Board and the Rail dashboard were never behind the flag. Phase 7 fixes: view buttons in a two by two grid on a phone, Send booking link on one line, room above the round add button, Move to list takes the keyboard focus, "1 kid" and "Roof repair, no address yet" wording, readable current stage in the Move to list. Checked for real on test-client-temp-001 (new card, every stage, couple on and off, person toggle, templates, contact card, booking, merge and undo, Closed from the Board made a project, Lost, paused banners, seller with a real token, English and Portuguese, 390 and desktop). Not proven: a real iPhone, a live Thumbtack lead.
+
+## 2026-12-23 Owner alert when a customer signs a contract
+DONE: handlePostPublicContractSign now pushes "Contract signed" to the owner (gmContractSignedPush). A stopped one link flow keeps its own push only. Test scripts/test-contract-signed-push.mjs. NOT done: not seen on a phone; no alert for a signed change order or a paid invoice (not asked); deploy.sh vault gate test not run (no VAULT_SERVICE_TOKEN in this session).
+
+## 2026-12-23 Test client owner alerts go to the developer
+gmClientPushTargets returns the developer for a test- client (Nicole 2026-12-19 re-route rule). Full test run: 337 passed.
+
+## 2026-12-26 Claude connector, stage 1 (branch connector-security, NOT deployed, NOT pushed)
+Done: merged main (f851e3ca). Allow list in worker/index.js (test client only). Second app id "apex-claude" to paste in claude.ai.
+Merged leads hidden and not writable. destructiveHint true on the three tools that modify. Address mcp.resonateai.online in
+wrangler.toml (MCP_ENABLED still "0"). New unapplied file migrations/2026-12-26_claude_connector_changes.sql (change table,
+author columns for stage 2).
+NOT done (needs her or the live system): apply the three database files, set MCP_TOKEN_KEY, set MCP_ENABLED "1", merge the
+pages to main (approval page, Settings card), deploy, confirm claude.ai's app id and a scheduled Duet run.
+scripts/connector-workerd-proof.mjs was not run; its made up businesses are not on the allow list.

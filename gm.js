@@ -35,7 +35,7 @@ function gmIsSeller() { return window.PORTAL_IS_SELLER === true; }
 // margins". "no": the server sends no cost figure, so no place for one is drawn
 // (never a false $0 or 100%). "yes": they see them on their own work and on the
 // price list. Not chosen: each screen behaves as it did before.
-function gmCostsHidden() { return gmIsSeller() && window.PORTAL_SELLER_COSTS === "no"; }
+function gmCostsHidden() { return (gmIsSeller() && window.PORTAL_SELLER_COSTS === "no") || !!(window.PORTAL_PERMS && !window.PORTAL_PERMS.see_costs); }
 function gmSellerSeesCosts() { return gmIsSeller() && window.PORTAL_SELLER_COSTS === "yes"; }
 // A salesperson on a screen that never showed them the money rows.
 function gmNoMoneyRows() { return gmIsSeller() && !gmSellerSeesCosts(); }
@@ -98,7 +98,8 @@ var GM_API_ERR_PT = {
   "Invalid finance status": "Status de financiamento inválido.",
   "Other needs 3 to 120 characters": "Escreva de 3 a 120 letras.",
   "Only Other takes a text": "Só a opção Outro leva texto.",
-  "The finance text needs a finance status": "O texto precisa de um status de financiamento."
+  "The finance text needs a finance status": "O texto precisa de um status de financiamento.",
+  "This contact already has an outcome": "Este contato já tem um resultado."
 };
 // The older validation routes answer in Portuguese only, or as one
 // "Português / English" string. An English screen gets the English (N8).
@@ -295,14 +296,14 @@ var GM_SHEET_HELP = [
   ["Assinatura da empresa", "Company signature", "contract#send-contract#11"],
   ["Reunião com a Apex", "Meeting with Apex", "calendar#more#2"],
   ["Orçamento aceito", "Estimate accepted", "estimate#mark-accepted#3"],
-  ["Enviar cartão de contato", "Send contact card", "contact-card#card#5"],
+  ["Enviar cartão de contato", "Send contact card", "contact-card#card#9"],
   ["Novo aditivo", "New change order", "change-order#send-change-order#2"],
   ["Enviar cópia assinada", "Send signed copy", "contract#more#1"],
   ["Cartão do vendedor", "Salesperson card", "salespeople-and-lists#lists"],
-  ["Histórico de contatos", "Contact history", "contact-a-lead#contact#10"],
+  ["Histórico de contatos", "Contact history", "contact-a-lead#contact#21"],
   ["Criar contrato", "Create contract", "contract#send-contract#3"],
   ["Revisão do advogado", "Attorney review", "contract-price-values-and-clauses#clauses#12"],
-  ["Resultado do contato", "Contact outcome", "contact-a-lead#contact#6"],
+  ["Resultado do contato", "Contact outcome", "contact-a-lead#contact#11"],
   ["Notice to Owner", "Notice to Owner", "liens-and-final-affidavit#liens#1"],
   ["Enviar orçamento", "Send estimate", "estimate#create-send#14"],
   ["Marcar como aceito", "Mark accepted", "estimate#mark-accepted#1"],
@@ -339,7 +340,8 @@ function gmSheetHelpFor(titleHtml) {
 
 function gmSheetOpen(titleHtml, bodyHtml, tourKey, helpDefault) {
   gmSheetOnUserClose = null;
-  gmSheetCloseNow(tourKey === "gm-estimate-wizard");
+  // The wizard's own "why did the rate change?" card is a sheet too: opening it must not end the wizard.
+  gmSheetCloseNow(tourKey === "gm-estimate-wizard" || (tourKey === "gm-field-editor" && !!gmEstWiz));
   var overlay = document.createElement("div");
   overlay.className = "gm-sheet-overlay";
   overlay.innerHTML =
@@ -561,14 +563,19 @@ function gmAsk(o) {
   overlay.setAttribute("aria-modal", "true");
   var h = '<div class="gm-sheet"><div class="gm-sheet-grabber"></div>' +
     '<div class="gm-sheet-head"><div class="gm-sheet-title">' + escHtml(title) + '</div></div>';
-  if (rest) { h += '<p style="white-space:pre-line;margin:0 0 6px;font-size:14px;line-height:1.5;">' + escHtml(rest) + '</p>'; }
+  if (rest) { h += '<p class="u-ws-pre-line u-m-0-0-6px u-fs-14px u-lh-1-5">' + escHtml(rest) + '</p>'; }
   if (inp) {
     h += '<div class="gm-editor-input">' + (inp.multiline
       ? '<textarea id="gmAskInput"' + (inp.readonly ? ' readonly' : '') + '>' + escHtml(inp.value || "") + '</textarea>'
       : '<input type="text" id="gmAskInput"' + (inp.readonly ? ' readonly' : '') + ' value="' + escHtml(inp.value || "") + '">') + '</div>';
   }
-  if (o.yes) { h += '<button type="button" class="gm-btn-primary" id="gmAskYes">' + escHtml(o.yes) + '</button>'; }
-  h += '<button type="button" class="gm-btn-secondary" id="gmAskKeep">' + escHtml(o.keep) + '</button></div>';
+  // A button that removes something is marked, so the portal can draw it red.
+  var danger = !!o.yes && /^(?:(?:yes|sim),\s*)?(delete|remove|discard|void|apagar|excluir|remover|descartar|anular)/i.test(o.yes);
+  // Optional o.help: one tag for both buttons, or { yes: tag, keep: tag }.
+  var helpYes = o.help ? ' data-help="' + escHtml(typeof o.help === "string" ? o.help : (o.help.yes || "")) + '"' : "";
+  var helpKeep = o.help ? ' data-help="' + escHtml(typeof o.help === "string" ? o.help : (o.help.keep || "")) + '"' : "";
+  if (o.yes) { h += '<button' + helpYes + ' type="button" class="gm-btn-primary' + (danger ? ' gm-ask-danger' : '') + '" id="gmAskYes">' + escHtml(o.yes) + '</button>'; }
+  h += '<button' + helpKeep + ' type="button" class="gm-btn-secondary" id="gmAskKeep">' + escHtml(o.keep) + '</button></div>';
   overlay.innerHTML = h;
   overlay.addEventListener("click", function(ev) {
     if (ev.target === overlay) { gmAskClose(); }
@@ -798,7 +805,7 @@ function gmFieldRowHtml(label, valueHtml, onclickJs, tourKey) {
   return '<button type="button" class="gm-field-row"' +
     (tourKey ? ' data-tour="' + tourKey + '"' : '') +
     ' onclick="' + onclickJs + '">' +
-    '<span style="min-width:0;flex:1;"><span class="gm-field-label">' + label + '</span>' +
+    '<span class="u-minw-0 u-flex-1"><span class="gm-field-label">' + label + '</span>' +
     '<div class="gm-field-value' + (valueHtml ? "" : " gm-empty") + '">' +
     (valueHtml || gmT("Toque para preencher", "Tap to fill in")) + '</div></span>' +
     '<span class="gm-field-chev">&#9654;</span></button>';
@@ -842,8 +849,8 @@ function gmCallHref(tel) {
 // silent no-op on a device without it, which is how this button shipped dead.
 //
 // Returns true in a browser so the plain tel: href navigates exactly as before.
-function gmStartCall(ev, tel) {
-  gmLogOutreach("Phone call");
+function gmStartCall(ev, tel, who) {
+  gmLogOutreach("Phone call", who);
   if (window.apexStartCall && window.apexIsNative && apexIsNative()) {
     if (ev && ev.preventDefault) { ev.preventDefault(); }
     apexStartCall(tel);
@@ -852,8 +859,28 @@ function gmStartCall(ev, tel) {
   return true;
 }
 
+// On the client portal the two main buttons are Call and Text, and WhatsApp sits
+// under "More ways to reach out": most clients' customers are American. Staff
+// pages keep Call and WhatsApp.
+function gmContactTextFirst() {
+  return typeof document !== "undefined" && !!document.documentElement &&
+    !!document.documentElement.classList && document.documentElement.classList.contains("portal-ui");
+}
+
+function gmWaContactHtml(tel) {
+  return '<a class="gm-contact-btn gm-wa"' + (tel ? "" : ' aria-disabled="true"') +
+    ' href="https://wa.me/' + gmWaDigits(tel) + '" target="_blank" rel="noopener"' +
+    ' onclick="gmLogOutreach(\'WhatsApp\')">' +
+    gmIcon("wa") + 'WhatsApp</a>';
+}
+
+function gmSmsContactHtml(tel, cls, label) {
+  return '<a class="gm-contact-btn ' + cls + (tel ? "" : " gm-reason") + '"' + (tel ? "" : ' aria-disabled="true"') +
+    ' href="sms:' + escHtml(String(tel || "").replace(/[^\d+]/g, "")) + '" onclick="gmLogOutreach(\'Text message\')">' +
+    gmIcon("sms") + label + '</a>';
+}
+
 function gmContactButtonsHtml(tel) {
-  var digits = gmWaDigits(tel);
   var dis = tel ? "" : ' aria-disabled="true"';
   return '<div class="gm-contact-row" data-tour="crm-detail-contact">' +
     // In the app the click is intercepted so a missing OpenPhone falls back to
@@ -862,9 +889,7 @@ function gmContactButtonsHtml(tel) {
     '<a class="gm-contact-btn gm-call"' + dis + ' href="' + gmCallHref(tel) + '"' +
       ' onclick="return gmStartCall(event, \'' + escHtml(String(tel || "").replace(/[^\d+() .-]/g, "")) + '\')">' +
       gmIcon("phone") + gmT("Ligar", "Call") + '</a>' +
-    '<a class="gm-contact-btn gm-wa"' + dis + ' href="https://wa.me/' + digits + '" target="_blank" rel="noopener"' +
-      ' onclick="gmLogOutreach(\'WhatsApp\')">' +
-      gmIcon("wa") + 'WhatsApp</a>' +
+    (gmContactTextFirst() ? gmSmsContactHtml(tel, "gm-text", gmT("SMS", "Text")) : gmWaContactHtml(tel)) +
     '</div>';
 }
 
@@ -876,22 +901,20 @@ function gmContactButtonsHtml(tel) {
 // A channel with nothing on file does NOT render a dead-looking button: the
 // label becomes the reason, because an unexplained greyed control reads as a
 // bug rather than as missing data.
-function gmContactMoreHtml(tel, email) {
-  var smsDis = tel ? "" : ' aria-disabled="true"';
+// noEmail leaves the Email slot out, for records that have no email field.
+function gmContactMoreHtml(tel, email, noEmail) {
   var mailDis = email ? "" : ' aria-disabled="true"';
   return '<div class="gm-contact-more">' +
     '<button type="button" class="gm-contact-more-btn" id="gmContactMoreBtn" ' +
       'aria-expanded="false" aria-controls="gmContactMorePanel" onclick="gmToggleContactMore()">' +
       gmIcon("chevron") + gmT("Mais formas de contato", "More ways to reach out") + '</button>' +
     '<div class="gm-contact-more-panel" id="gmContactMorePanel" hidden>' +
-      '<a class="gm-contact-btn gm-sms' + (tel ? "" : " gm-reason") + '"' + smsDis +
-        ' href="sms:' + escHtml(String(tel || "").replace(/[^\d+]/g, "")) + '" onclick="gmLogOutreach(\'Text message\')">' +
-        gmIcon("sms") + (tel ? gmT("Mensagem de texto", "Text message")
-                             : gmT("Nenhum telefone cadastrado", "No phone number on file")) + '</a>' +
-      '<a class="gm-contact-btn gm-email' + (email ? "" : " gm-reason") + '"' + mailDis +
+      (gmContactTextFirst() ? gmWaContactHtml(tel) : gmSmsContactHtml(tel, "gm-sms",
+        tel ? gmT("Mensagem de texto", "Text message") : gmT("Nenhum telefone cadastrado", "No phone number on file"))) +
+      (noEmail ? "" : '<a class="gm-contact-btn gm-email' + (email ? "" : " gm-reason") + '"' + mailDis +
         ' href="mailto:' + escHtml(email || "") + '" onclick="gmLogOutreach(\'Email\')">' +
         gmIcon("mail") + (email ? "Email"
-                                : gmT("Nenhum email cadastrado", "No email on file")) + '</a>' +
+                                : gmT("Nenhum email cadastrado", "No email on file")) + '</a>') +
     '</div></div>';
 }
 
@@ -915,14 +938,14 @@ function gmOpenLeadById(id) {
 function gmLeadReferralHtml(lead) {
   var rows = "";
   if (lead.parceiro_lead_id && lead.parceiro_name) {
-    rows += gmSheetRowHtml("users", gmT("Indicado por", "Referred by"), '<span style="text-decoration:underline;">' + escHtml(lead.parceiro_name) + '</span>',
-      "gmOpenLeadById('" + escHtml(lead.parceiro_lead_id) + "')", null, gmT("abre o lead de quem indicou", "opens the referring customer's lead"));
+    rows += gmSheetRowHtml("users", gmT("Indicado por", "Referred by"), '<span class="u-text-decoration-underline">' + escHtml(lead.parceiro_name) + '</span>',
+      "gmOpenLeadById('" + escHtml(lead.parceiro_lead_id) + "')", null, gmT("abre o lead de quem indicou", "opens the referring customer's lead"), "what-a-referred-person-sees#referral#21");
   }
   if (lead.referrer_to_confirm) {
     rows += gmSheetRowHtml("users", gmT("Indicação de uma indicação", "Referral of a referral"),
       lead.actual_referrer ? escHtml(lead.actual_referrer) : '<span class="gm-pill gm-gold">● ' + gmT("confirmar quem indicou", "referrer to confirm") + '</span>',
       "gmEditActualReferrer('" + escHtml(lead.id) + "')", null,
-      gmT("o cliente disse que não foi " + escHtml(lead.parceiro_name || "") + "; anote quem indicou", "the prospect said it was not " + escHtml(lead.parceiro_name || "") + "; record who referred them"));
+      gmT("o cliente disse que não foi " + escHtml(lead.parceiro_name || "") + "; anote quem indicou", "the prospect said it was not " + escHtml(lead.parceiro_name || "") + "; record who referred them"), "what-a-referred-person-sees#referral#17");
   }
   var html = rows ? gmSheetSection(gmT("Indicação", "Referral"), rows) : "";
   if (lead.referrals_count) {
@@ -931,7 +954,7 @@ function gmLeadReferralHtml(lead) {
       sent.map(function(l) {
         return gmSheetRowHtml("users", escHtml(l.cliente || ""), escHtml(gmStageLabel(l.estagio)) + (l.valor ? " · " + gmMoney(Math.round(Number(l.valor) * 100)) : ""), "gmOpenLeadById('" + escHtml(l.id) + "')", null,
           l.referrer_to_confirm ? gmT("indicação de uma indicação", "referral of a referral") : "");
-      }).join("") || '<p class="muted" style="padding:10px 12px;">' + gmT("Leads fora da sua lista.", "Leads outside your list.") + '</p>');
+      }).join("") || '<p class="u-p-10px-12px muted">' + gmT("Leads fora da sua lista.", "Leads outside your list.") + '</p>');
   }
   return html;
 }
@@ -961,10 +984,10 @@ function gmCardSendRender() {
   if (!body) { return; }
   var extra = document.createElement("div");
   extra.className = "gm-sheet-section";
-  extra.innerHTML = '<p class="muted" style="font-size:13px;">' + gmT("O cartão salva o seu contato no telefone do cliente, com o link de indicação dele.", "The card saves your contact on the customer's phone, with their own referral link.") + '</p>' +
-    '<a data-help="contact-card#card#8" class="gm-btn-secondary" href="' + escHtml(s.d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a>' +
+  extra.innerHTML = '<p class="u-fs-13px muted">' + gmT("O cartão salva o seu contato no telefone do cliente, com o link de indicação dele.", "The card saves your contact on the customer's phone, with their own referral link.") + '</p>' +
+    '<a data-help="contact-card#card#12" class="gm-btn-secondary" href="' + escHtml(s.d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a>' +
     (gmIsSeller() ? '<input type="file" id="gmMyPhotoInput" accept="image/png,image/jpeg,image/webp" hidden onchange="gmSellerPhotoUpload(this, gmSellerDisplayName(), function() { gmCardSendRender(); })">' +
-      '<button data-help="contact-card#card#9" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmMyPhotoInput\').click()">' + gmT("Trocar minha foto", "Change my photo") + '</button>' : "");
+      '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmMyPhotoInput\').click()">' + gmT("Trocar minha foto", "Change my photo") + '</button>' : "");
   body.appendChild(extra);
 }
 
@@ -981,7 +1004,48 @@ var gmMetaNotice = "";        // "failed" | "nopages" | "" : how the sign-in cam
 var gmMetaFocus = false;      // Settings is opening to show the card
 var gmMetaAwaiting = false;   // the sign-in was opened outside the app
 var gmMetaReturnDone = false;
+var gmMetaFinishing = false;  // the finish step is on its way
 var gmMetaDeepLeadDone = false;
+
+// The finish step of a Facebook, Thumbtack or ABC Supply sign-in (security bug
+// S3, 2026-12-16). The Worker's return no longer connects anything by itself:
+// it comes back with ?<kind>=finish and a one-time code after the #, and the
+// connection is written only when THIS signed-in portal posts that code to
+// <kind>/finish. portal.html moves the code into this tab's sessionStorage as
+// soon as the page opens (so it also survives a trip through the sign in
+// page); this hands it out once. An older Worker still answers "connected",
+// "pages" or "failed" at the return, and every reader below keeps those.
+var GM_CONNECT_FINISH_KEY = "apex_connect_finish";
+function gmConnectFinishTake(kind) {
+  var code = "";
+  try {
+    var m = new RegExp("[#&]" + kind + "fc=([a-f0-9]{48})(&|$)").exec(window.location.hash || "");
+    if (m) {
+      code = m[1];
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  } catch (e) {}
+  try {
+    var held = JSON.parse(window.sessionStorage.getItem(GM_CONNECT_FINISH_KEY) || "null");
+    if (held && held.kind === kind) {
+      window.sessionStorage.removeItem(GM_CONNECT_FINISH_KEY);
+      if (!code && /^[a-f0-9]{48}$/.test(String(held.code || "")) && Date.now() - Number(held.at || 0) < 15 * 60000) { code = held.code; }
+    }
+  } catch (e2) {}
+  return code;
+}
+// Posts the code. done(word): the Worker's result word, or "failed".
+function gmConnectFinish(kind, done) {
+  var code = gmConnectFinishTake(kind);
+  if (!code) { return false; }
+  gmApi(kind + "/finish", { method: "POST", body: { code: code } })
+    .then(function(d) { done(d && d.result ? String(d.result) : "failed"); })
+    .catch(function(e) { console.error(kind + " finish: " + e.message); done("failed"); });
+  return true;
+}
+function gmConnectFinishingHtml(pt, en) {
+  return '<p class="muted">' + escHtml(gmT(pt, en)) + '</p></div>';
+}
 
 // Read once: how the Facebook sign-in came back (?meta=...). The word is
 // taken out of the address so a reload does not repeat the message.
@@ -994,6 +1058,13 @@ function gmMetaReturnRead() {
   gmMetaFocus = true;
   gmMetaStatus = null;
   gmMetaNotice = (m[1] === "failed" || m[1] === "nopages") ? m[1] : "";
+  if (m[1] === "finish") {
+    gmMetaFinishing = gmConnectFinish("meta", function(word) {
+      gmMetaFinishing = false; gmMetaStatus = null; gmMetaFocus = true;
+      gmMetaNotice = word === "failed" ? "failed" : "";
+      gmRenderEstimatesTab();
+    });
+  }
   try {
     var rest = (window.location.search || "").replace(/([?&])meta=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; });
     window.history.replaceState(null, "", window.location.pathname + rest + window.location.hash);
@@ -1021,14 +1092,14 @@ function gmMetaLoad(force) {
 function gmMetaPagesHtml(st, ticks) {
   var h = "";
   (st.pages || []).forEach(function(p) {
-    var problem = p.problem ? '<p class="gm-warn" style="margin:0 0 6px;">' + escHtml(gmT(
+    var problem = p.problem ? '<p class="u-m-0-0-6px gm-warn">' + escHtml(gmT(
       "O Facebook n\u00e3o deixou conectar esta P\u00e1gina. Quem entra precisa ter permiss\u00e3o de anunciar nela.",
       "Facebook did not let this Page connect. The person who signs in needs permission to advertise on it.")) + '</p>' : "";
     if (ticks) {
       h += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="gm-meta-page-pick" value="' + escHtml(p.page_id) + '"' +
         (p.subscribed ? " checked" : "") + ' style="width:22px;height:22px;"> <span>' + escHtml(p.name) + '</span></label>' + problem;
     } else if (p.subscribed) {
-      h += '<p style="margin:4px 0;"><strong>' + escHtml(p.name) + '</strong></p>';
+      h += '<p class="u-m-4px-0"><strong>' + escHtml(p.name) + '</strong></p>';
     }
   });
   return h;
@@ -1038,9 +1109,10 @@ function gmMetaCardHtml() {
   var st = gmMetaStatus;
   var h = '<div class="content-card" id="gmMetaCard"><div class="card-title">' +
     escHtml(gmT("An\u00fancios de leads do Facebook e Instagram", "Facebook and Instagram lead ads")) + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;">' + escHtml(gmT(
+    '<p class="u-mb-12px muted">' + escHtml(gmT(
       "Conecte a sua P\u00e1gina do Facebook e cada lead dos seus an\u00fancios cai direto no seu funil.",
       "Connect your Facebook Page and every lead from your lead ads lands in your pipeline by itself.")) + '</p>';
+  if (gmMetaFinishing) { return h + gmConnectFinishingHtml("Concluindo a conex\u00e3o com o Facebook...", "Finishing the Facebook connection..."); }
   if (!st) {
     gmMetaLoad(false);
     return h + '<p class="muted">' + escHtml(gmT("Verificando o Facebook...", "Checking Facebook...")) + '</p></div>';
@@ -1050,11 +1122,11 @@ function gmMetaCardHtml() {
   }
   var tryAgain = '<button type="button" class="gm-btn-primary" onclick="gmMetaConnect(this)">' + escHtml(gmT("Tentar de novo", "Try again")) + '</button>';
   if (gmMetaNotice === "failed") {
-    h += '<p class="gm-warn" style="margin:0 0 10px;">' + escHtml(gmT("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.")) + '</p>';
+    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.")) + '</p>';
     if (!st.connected) { return h + tryAgain + '</div>'; }
   }
   if (gmMetaNotice === "nopages") {
-    h += '<p class="gm-warn" style="margin:0 0 10px;">' + escHtml(gmT(
+    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT(
       "O Facebook n\u00e3o liberou nenhuma P\u00e1gina. Nada mudou. Entre de novo e escolha a P\u00e1gina da sua empresa.",
       "Facebook did not share any Page. Nothing changed. Sign in again and choose your business Page.")) + '</p>';
     if (!st.connected) { return h + tryAgain + '</div>'; }
@@ -1064,27 +1136,27 @@ function gmMetaCardHtml() {
       (gmMetaAwaiting ? ' <button type="button" class="gm-btn-secondary" onclick="gmMetaLoad(true)">' + escHtml(gmT("Atualizar status", "Refresh status")) + '</button>' : "") + '</div>';
   }
   if (st.needs_reconnect) {
-    h += '<p class="gm-warn" style="margin:0 0 8px;">' + escHtml(gmT("O Facebook precisa ser reconectado", "Facebook needs to be reconnected")) + '</p>' +
-      '<p style="margin:0 0 12px;"><button type="button" class="gm-btn-primary" onclick="gmMetaConnect(this)">' + escHtml(gmT("Reconectar", "Reconnect")) + '</button></p>';
+    h += '<p class="u-m-0-0-8px gm-warn">' + escHtml(gmT("O Facebook precisa ser reconectado", "Facebook needs to be reconnected")) + '</p>' +
+      '<p class="u-m-0-0-12px"><button type="button" class="gm-btn-primary" onclick="gmMetaConnect(this)">' + escHtml(gmT("Reconectar", "Reconnect")) + '</button></p>';
   }
   var pages = st.pages || [];
   var on = st.subscribed_count || 0;
   var ticks = pages.length > 1 || on === 0;
   if (on === 0) {
-    h += '<p class="gm-warn" style="margin:0 0 8px;">' + escHtml(gmT("Escolha as P\u00e1ginas que devem enviar os leads.", "Choose the Pages that should send their leads.")) + '</p>';
+    h += '<p class="u-m-0-0-8px gm-warn">' + escHtml(gmT("Escolha as P\u00e1ginas que devem enviar os leads.", "Choose the Pages that should send their leads.")) + '</p>';
   }
   if (ticks && pages.length) {
-    h += '<p class="muted" style="margin:0 0 8px;">' + escHtml(gmT(
+    h += '<p class="u-m-0-0-8px muted">' + escHtml(gmT(
       "O Apex mant\u00e9m acesso a todas as P\u00e1ginas que voc\u00ea compartilhou com o Facebook. S\u00f3 as marcadas enviam leads.",
       "Apex keeps access to all the Pages you shared with Facebook. Only the ones you tick send leads.")) + '</p>';
   }
   h += gmMetaPagesHtml(st, ticks);
   if (ticks && pages.length) {
-    h += '<p style="margin:8px 0 12px;"><button type="button" class="gm-btn-primary" onclick="gmMetaSavePages(this)">' + escHtml(gmT("Salvar P\u00e1ginas", "Save Pages")) + '</button></p>';
+    h += '<p class="u-m-8px-0-12px"><button type="button" class="gm-btn-primary" onclick="gmMetaSavePages(this)">' + escHtml(gmT("Salvar P\u00e1ginas", "Save Pages")) + '</button></p>';
   }
-  h += '<p class="muted" style="margin:8px 0 2px;">' + escHtml(gmT("Conectado em ", "Connected ") + formatDateUTC(st.connected_at) +
+  h += '<p class="u-m-8px-0-2px muted">' + escHtml(gmT("Conectado em ", "Connected ") + formatDateUTC(st.connected_at) +
     (st.connected_by ? gmT(" por ", " by ") + st.connected_by : "")) + '</p>' +
-    '<p class="muted" style="margin:0 0 12px;">' + escHtml(st.last_lead_at
+    '<p class="u-m-0-0-12px muted">' + escHtml(st.last_lead_at
       ? gmT("\u00daltimo lead: ", "Last lead: ") + formatDateTimeUTC(st.last_lead_at)
       : gmT("Nenhum lead recebido ainda", "No leads received yet")) + '</p>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmMetaDisconnect()">' + escHtml(gmT("Desconectar", "Disconnect")) + '</button>';
@@ -1104,6 +1176,7 @@ var gmTtNotice = "";        // "failed" | "nobusinesses" | "nowebhook" | "" : ho
 var gmTtFocus = false;      // Settings is opening to show the card
 var gmTtAwaiting = false;   // the sign-in was opened outside the app
 var gmTtReturnDone = false;
+var gmTtFinishing = false;  // the finish step is on its way
 var gmTtPhones = null;      // last GET gm/thumbtack/phones
 var gmTtPhonesLoading = false;
 
@@ -1118,6 +1191,13 @@ function gmTtReturnRead() {
   gmTtFocus = true;
   gmTtStatus = null;
   gmTtNotice = (m[1] === "failed" || m[1] === "nobusinesses" || m[1] === "nowebhook") ? m[1] : "";
+  if (m[1] === "finish") {
+    gmTtFinishing = gmConnectFinish("thumbtack", function(word) {
+      gmTtFinishing = false; gmTtStatus = null; gmTtFocus = true;
+      gmTtNotice = (word === "failed" || word === "nowebhook") ? word : "";
+      gmRenderEstimatesTab();
+    });
+  }
   try {
     var rest = (window.location.search || "").replace(/([?&])thumbtack=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; });
     window.history.replaceState(null, "", window.location.pathname + rest + window.location.hash);
@@ -1145,10 +1225,10 @@ function gmTtLoad(force) {
 function gmTtBusinessesHtml(st) {
   var h = "";
   (st.businesses || []).forEach(function(b) {
-    h += '<p style="margin:4px 0;"><strong>' + escHtml(b.name) + '</strong> ' +
+    h += '<p class="u-m-4px-0"><strong>' + escHtml(b.name) + '</strong> ' +
       (b.subscribed ? '<span class="muted">' + escHtml(gmT("recebendo leads", "receiving leads")) + '</span>' : "") + '</p>';
     if (b.problem || !b.subscribed) {
-      h += '<p class="gm-warn" style="margin:0 0 6px;">' + escHtml(gmT(
+      h += '<p class="u-m-0-0-6px gm-warn">' + escHtml(gmT(
         "O Thumbtack não deixou ligar os leads deste negócio. Toque em Reconectar e tente novamente.",
         "Thumbtack did not let the leads of this business connect. Tap Reconnect and try again.")) + '</p>';
     }
@@ -1160,9 +1240,10 @@ function gmThumbtackCardHtml() {
   var st = gmTtStatus;
   var h = '<div class="content-card" id="gmThumbtackCard"><div class="card-title">' +
     escHtml(gmT("Leads do Thumbtack", "Thumbtack leads")) + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;">' + escHtml(gmT(
+    '<p class="u-mb-12px muted">' + escHtml(gmT(
       "Conecte o Thumbtack e os leads caem direto no seu funil, automaticamente.",
       "Connect Thumbtack and its leads land in your pipeline automatically.")) + '</p>';
+  if (gmTtFinishing) { return h + gmConnectFinishingHtml("Concluindo a conex\u00e3o com o Thumbtack...", "Finishing the Thumbtack connection..."); }
   if (!st) {
     gmTtLoad(false);
     return h + '<p class="muted">' + escHtml(gmT("Verificando o Thumbtack...", "Checking Thumbtack...")) + '</p></div>';
@@ -1172,17 +1253,17 @@ function gmThumbtackCardHtml() {
   }
   var tryAgain = '<button type="button" class="gm-btn-primary" onclick="gmTtConnect(this)">' + escHtml(gmT("Tentar de novo", "Try again")) + '</button>';
   if (gmTtNotice === "failed") {
-    h += '<p class="gm-warn" style="margin:0 0 10px;">' + escHtml(gmT("O Thumbtack não foi conectado. Nada mudou.", "Thumbtack was not connected. Nothing changed.")) + '</p>';
+    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT("O Thumbtack não foi conectado. Nada mudou.", "Thumbtack was not connected. Nothing changed.")) + '</p>';
     if (!st.connected) { return h + tryAgain + '</div>'; }
   }
   if (gmTtNotice === "nobusinesses") {
-    h += '<p class="gm-warn" style="margin:0 0 10px;">' + escHtml(gmT(
+    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT(
       "O Thumbtack não liberou nenhum negócio. Nada mudou. Entre de novo com a conta do negócio.",
       "Thumbtack did not share any business. Nothing changed. Sign in again with your business account.")) + '</p>';
     if (!st.connected) { return h + tryAgain + '</div>'; }
   }
   if (gmTtNotice === "nowebhook") {
-    h += '<p class="gm-warn" style="margin:0 0 10px;">' + escHtml(gmT(
+    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT(
       "Conectado, mas o Thumbtack não ligou o envio de leads. Toque em Reconectar.",
       "Connected, but Thumbtack did not turn lead delivery on. Tap Reconnect.")) + '</p>';
   }
@@ -1191,18 +1272,18 @@ function gmThumbtackCardHtml() {
       (gmTtAwaiting ? ' <button type="button" class="gm-btn-secondary" onclick="gmTtLoad(true)">' + escHtml(gmT("Atualizar status", "Refresh status")) + '</button>' : "") + '</div>';
   }
   if (st.needs_reconnect) {
-    h += '<p class="gm-warn" style="margin:0 0 8px;">' + escHtml(gmT("O Thumbtack precisa ser reconectado", "Thumbtack needs to be reconnected")) + '</p>' +
-      '<p style="margin:0 0 12px;"><button type="button" class="gm-btn-primary" onclick="gmTtConnect(this)">' + escHtml(gmT("Reconectar", "Reconnect")) + '</button></p>';
+    h += '<p class="u-m-0-0-8px gm-warn">' + escHtml(gmT("O Thumbtack precisa ser reconectado", "Thumbtack needs to be reconnected")) + '</p>' +
+      '<p class="u-m-0-0-12px"><button type="button" class="gm-btn-primary" onclick="gmTtConnect(this)">' + escHtml(gmT("Reconectar", "Reconnect")) + '</button></p>';
   }
   h += gmTtBusinessesHtml(st);
-  h += '<p class="muted" style="margin:8px 0 2px;">' + escHtml(gmT("Conectado em ", "Connected ") + formatDateUTC(st.connected_at) +
+  h += '<p class="u-m-8px-0-2px muted">' + escHtml(gmT("Conectado em ", "Connected ") + formatDateUTC(st.connected_at) +
     (st.connected_by ? gmT(" por ", " by ") + st.connected_by : "")) + '</p>' +
-    '<p class="muted" style="margin:0 0 12px;">' + escHtml(st.last_lead_at
+    '<p class="u-m-0-0-12px muted">' + escHtml(st.last_lead_at
       ? gmT("Último lead: ", "Last lead: ") + formatDateTimeUTC(st.last_lead_at)
       : gmT("Nenhum lead recebido ainda", "No leads received yet")) + '</p>';
   h += gmTtPhonesHtml(st);
   if (st.mode === "staging" && !st.needs_reconnect && st.subscribed_count) {
-    h += '<div style="margin:0 0 14px;"><p class="muted" style="margin:0 0 8px;">' + escHtml(gmT(
+    h += '<div class="u-m-0-0-14px"><p class="u-m-0-0-8px muted">' + escHtml(gmT(
       "Somente no ambiente de testes: pede ao Thumbtack um lead de exemplo.",
       "Testing environment only: asks Thumbtack for a sample lead.")) + '</p>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmTtTestLead(this)">' + escHtml(gmT("Enviar lead de teste", "Send a test lead")) + '</button></div>';
@@ -1213,8 +1294,8 @@ function gmThumbtackCardHtml() {
 // The phone numbers Thumbtack holds for the business: listed on request, and
 // one number is added only when the owner types it and taps Add.
 function gmTtPhonesHtml(st) {
-  var h = '<div style="margin:0 0 14px;"><p style="margin:0 0 6px;"><strong>' + escHtml(gmT("Telefones no Thumbtack", "Phone numbers on Thumbtack")) + '</strong></p>' +
-    '<p class="muted" style="margin:0 0 8px;">' + escHtml(gmT(
+  var h = '<div class="u-m-0-0-14px"><p class="u-m-0-0-6px"><strong>' + escHtml(gmT("Telefones no Thumbtack", "Phone numbers on Thumbtack")) + '</strong></p>' +
+    '<p class="u-m-0-0-8px muted">' + escHtml(gmT(
       "O Thumbtack usa estes números para o identificador de chamadas e a comunicação com o cliente.",
       "Thumbtack uses these numbers for caller ID and for talking to the customer.")) + '</p>';
   if (!gmTtPhones) {
@@ -1224,18 +1305,18 @@ function gmTtPhonesHtml(st) {
   (gmTtPhones.businesses || []).forEach(function(b) {
     opts += '<option value="' + escHtml(b.business_id) + '">' + escHtml(b.name) + '</option>';
     if (!(b.numbers || []).length) {
-      h += '<p class="muted" style="margin:2px 0;">' + escHtml(b.name + ": " + gmT("nenhum telefone", "no phone numbers")) + '</p>';
+      h += '<p class="u-m-2px-0 muted">' + escHtml(b.name + ": " + gmT("nenhum telefone", "no phone numbers")) + '</p>';
     }
     (b.numbers || []).forEach(function(n) {
-      h += '<p style="margin:2px 0;">' + escHtml((n.name || "") + (n.name && n.phone ? " · " : "") + (n.phone || "")) + '</p>';
+      h += '<p class="u-m-2px-0">' + escHtml((n.name || "") + (n.name && n.phone ? " · " : "") + (n.phone || "")) + '</p>';
     });
   });
-  h += '<div style="margin:10px 0 0;">' +
-    ((gmTtPhones.businesses || []).length > 1 ? '<label class="muted" for="gmTtPhoneBiz">' + escHtml(gmT("Negócio", "Business")) + '</label><select id="gmTtPhoneBiz" style="min-height:44px;width:100%;margin-bottom:8px;">' + opts + '</select>' : '') +
+  h += '<div class="u-m-10px-0-0">' +
+    ((gmTtPhones.businesses || []).length > 1 ? '<label class="muted" for="gmTtPhoneBiz">' + escHtml(gmT("Negócio", "Business")) + '</label><select id="gmTtPhoneBiz" class="u-minh-44px u-w-100 u-mb-8px">' + opts + '</select>' : '') +
     '<label class="muted" for="gmTtPhoneName">' + escHtml(gmT("Nome da pessoa", "Person's name")) + '</label>' +
-    '<input id="gmTtPhoneName" type="text" autocomplete="off" style="min-height:44px;width:100%;margin-bottom:8px;">' +
+    '<input id="gmTtPhoneName" type="text" autocomplete="off" class="u-minh-44px u-w-100 u-mb-8px">' +
     '<label class="muted" for="gmTtPhoneNum">' + escHtml(gmT("Telefone (EUA)", "Phone (US)")) + '</label>' +
-    '<input id="gmTtPhoneNum" type="tel" inputmode="tel" autocomplete="off" style="min-height:44px;width:100%;margin-bottom:8px;">' +
+    '<input id="gmTtPhoneNum" type="tel" inputmode="tel" autocomplete="off" class="u-minh-44px u-w-100 u-mb-8px">' +
     '<button type="button" class="gm-btn-secondary" onclick="gmTtPhoneAdd(this)">' + escHtml(gmT("Adicionar telefone", "Add phone number")) + '</button></div></div>';
   return h;
 }
@@ -1273,7 +1354,7 @@ function gmTtConnect(btn) {
     if (gmInApp()) {
       apexOpenExternal(d.url);
       gmTtAwaiting = true; gmTtNotice = "";
-      gmToast(gmT("Termine no Thumbtack, volte aqui e toque em Atualizar status.", "Finish on Thumbtack, come back here and tap Refresh status."));
+      gmToast(gmT("Termine no Thumbtack. Se o navegador pedir, entre na Apex ali para concluir. Depois volte aqui e toque em Atualizar status.", "Finish on Thumbtack. If the browser asks, sign in to Apex there to finish. Then come back here and tap Refresh status."));
       gmRenderEstimatesTab();
       return;
     }
@@ -1314,6 +1395,7 @@ function gmTtDisconnectDo() {
 var gmAbcStatus = null;      // last GET gm/abc/status
 var gmAbcLoading = false;
 var gmAbcBusy = false;
+var gmAbcFinishing = false;  // the finish step is on its way
 var gmAbcNotice = "";        // "failed" | "" : how the sign-in came back
 var gmAbcFocus = false;      // Settings is opening to show the card
 var gmAbcAwaiting = false;   // the sign-in was opened outside the app
@@ -1332,6 +1414,13 @@ function gmAbcReturnRead() {
   gmAbcFocus = true;
   gmAbcStatus = null;
   gmAbcNotice = m[1] === "failed" ? "failed" : "";
+  if (m[1] === "finish") {
+    gmAbcFinishing = gmConnectFinish("abc", function(word) {
+      gmAbcFinishing = false; gmAbcStatus = null; gmAbcFocus = true;
+      gmAbcNotice = word === "failed" ? "failed" : "";
+      gmRenderEstimatesTab();
+    });
+  }
   if (window.history && typeof window.history.replaceState === "function") {
     var rest = (window.location.search || "").replace(/([?&])abc=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; });
     window.history.replaceState(null, "", window.location.pathname + rest + window.location.hash);
@@ -1362,9 +1451,10 @@ function gmAbcCardHtml() {
   var help = ' data-help="setup-wizard#connections#1"';
   var h = '<div class="content-card" id="gmAbcCard"><div class="card-title">' +
     escHtml(gmT("ABC Supply", "ABC Supply")) + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;">' + escHtml(gmT(
+    '<p class="u-mb-12px muted">' + escHtml(gmT(
       "Conecte a sua conta da ABC Supply para ver os seus preços e, mais para frente, enviar pedidos de material direto da Apex.",
       "Connect your ABC Supply account to see your own prices and, later, send material orders from Apex.")) + '</p>';
+  if (gmAbcFinishing) { return h + gmConnectFinishingHtml("Concluindo a conex\u00e3o com a ABC Supply...", "Finishing the ABC Supply connection..."); }
   if (!st) {
     gmAbcLoad(false);
     return h + '<p class="muted">' + escHtml(gmT("Verificando a ABC Supply...", "Checking ABC Supply...")) + '</p></div>';
@@ -1374,7 +1464,7 @@ function gmAbcCardHtml() {
   }
   var tryAgain = '<button type="button" class="gm-btn-primary"' + help + ' onclick="gmAbcConnect(this)">' + escHtml(gmT("Tentar de novo", "Try again")) + '</button>';
   if (gmAbcNotice === "failed") {
-    h += '<p class="gm-warn" style="margin:0 0 10px;">' + escHtml(gmT("A ABC Supply não foi conectada. Nada mudou.", "ABC Supply was not connected. Nothing changed.")) + '</p>';
+    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT("A ABC Supply não foi conectada. Nada mudou.", "ABC Supply was not connected. Nothing changed.")) + '</p>';
     if (!st.connected) { return h + tryAgain + '</div>'; }
   }
   if (!st.connected) {
@@ -1382,19 +1472,19 @@ function gmAbcCardHtml() {
       (gmAbcAwaiting ? ' <button type="button" class="gm-btn-secondary"' + help + ' onclick="gmAbcLoad(true)">' + escHtml(gmT("Atualizar status", "Refresh status")) + '</button>' : "") + '</div>';
   }
   if (st.needs_reconnect) {
-    h += '<p class="gm-warn" style="margin:0 0 8px;">' + escHtml(gmT("A ABC Supply precisa ser reconectada", "ABC Supply needs to be reconnected")) + '</p>' +
-      '<p style="margin:0 0 12px;"><button type="button" class="gm-btn-primary"' + help + ' onclick="gmAbcConnect(this)">' + escHtml(gmT("Reconectar", "Reconnect")) + '</button></p>';
+    h += '<p class="u-m-0-0-8px gm-warn">' + escHtml(gmT("A ABC Supply precisa ser reconectada", "ABC Supply needs to be reconnected")) + '</p>' +
+      '<p class="u-m-0-0-12px"><button type="button" class="gm-btn-primary"' + help + ' onclick="gmAbcConnect(this)">' + escHtml(gmT("Reconectar", "Reconnect")) + '</button></p>';
   }
   if (st.pairs && st.pairs.length) {
     h += gmBrCardPairsHtml(st);
   } else if (st.ship_to && st.branch) {
-    h += '<p style="margin:4px 0;"><strong>' + escHtml(gmT("Conta: ", "Account: ") + st.ship_to) + '</strong></p>' +
-      '<p class="muted" style="margin:0 0 6px;">' + escHtml(gmT("Filial: ", "Branch: ") + st.branch) + '</p>';
+    h += '<p class="u-m-4px-0"><strong>' + escHtml(gmT("Conta: ", "Account: ") + st.ship_to) + '</strong></p>' +
+      '<p class="u-m-0-0-6px muted">' + escHtml(gmT("Filial: ", "Branch: ") + st.branch) + '</p>';
   } else if (!st.needs_reconnect) {
-    h += '<p class="gm-warn" style="margin:0 0 8px;">' + escHtml(gmT("Escolha a conta e a filial da ABC que a Apex vai usar.", "Choose the ABC account and branch Apex will use.")) + '</p>';
+    h += '<p class="u-m-0-0-8px gm-warn">' + escHtml(gmT("Escolha a conta e a filial da ABC que a Apex vai usar.", "Choose the ABC account and branch Apex will use.")) + '</p>';
   }
   if (!st.needs_reconnect) { h += gmAbcPickerHtml(st, help); }
-  h += '<p class="muted" style="margin:8px 0 12px;">' + escHtml(gmT("Conectado em ", "Connected ") + formatDateUTC(st.connected_at) +
+  h += '<p class="u-m-8px-0-12px muted">' + escHtml(gmT("Conectado em ", "Connected ") + formatDateUTC(st.connected_at) +
     (st.connected_by ? gmT(" por ", " by ") + st.connected_by : "")) + '</p>';
   h += '<button type="button" class="gm-btn-secondary"' + help + ' onclick="gmAbcDisconnect()">' + escHtml(gmT("Desconectar", "Disconnect")) + '</button>';
   return h + '</div>';
@@ -1404,18 +1494,18 @@ function gmAbcPickerHtml(st, help) {
   if (!gmAbcAccounts) {
     // Branches (2026-11-16): a quiet link adds another account or branch instead of replacing the one in use.
     var addLink = st.branches_ready && st.ship_to ? ' <button type="button" class="gm-link-btn"' + help + ' onclick="gmBrAddAnother(this)">' + escHtml(gmT("Adicionar outra filial", "Add another branch")) + '</button>' : "";
-    return '<p style="margin:0 0 12px;"><button type="button" class="gm-btn-secondary"' + help + ' onclick="gmAbcAdding = false; gmAbcAccountsLoad(this)">' +
+    return '<p class="u-m-0-0-12px"><button type="button" class="gm-btn-secondary"' + help + ' onclick="gmAbcAdding = false; gmAbcAccountsLoad(this)">' +
       escHtml(st.ship_to ? gmT("Trocar conta ou filial", "Change account or branch") : gmT("Escolher conta e filial", "Choose account and branch")) + '</button>' + addLink + '</p>';
   }
   var list = gmAbcAccounts.accounts || [];
   if (!list.length) {
-    return '<p class="muted" style="margin:0 0 12px;">' + escHtml(gmT("A ABC não mostrou nenhuma conta ativa para você.", "ABC did not show any active account for you.")) + '</p>';
+    return '<p class="u-m-0-0-12px muted">' + escHtml(gmT("A ABC não mostrou nenhuma conta ativa para você.", "ABC did not show any active account for you.")) + '</p>';
   }
-  var h = '<div style="margin:0 0 12px;">';
+  var h = '<div class="u-m-0-0-12px">';
   list.forEach(function(a, i) {
-    h += '<p style="margin:8px 0 4px;"><strong>' + escHtml(a.name) + '</strong> <span class="muted">' + escHtml(a.ship_to) + '</span></p>';
+    h += '<p class="u-m-8px-0-4px"><strong>' + escHtml(a.name) + '</strong> <span class="muted">' + escHtml(a.ship_to) + '</span></p>';
     (a.branches || []).forEach(function(b, j) {
-      h += '<button type="button" class="gm-btn-secondary"' + help + ' style="margin:0 6px 6px 0;" onclick="gmAbcPick(' + i + ',' + j + ',this)">' + escHtml(b.name + " · " + b.number) + '</button>';
+      h += '<button type="button" class="u-m-0-6px-6px-0 gm-btn-secondary"' + help + ' onclick="gmAbcPick(' + i + ',' + j + ',this)">' + escHtml(b.name + " · " + b.number) + '</button>';
     });
   });
   return h + '</div>';
@@ -1454,7 +1544,7 @@ function gmAbcConnect(btn) {
     if (gmInApp()) {
       apexOpenExternal(d.url);
       gmAbcAwaiting = true; gmAbcNotice = "";
-      gmToast(gmT("Termine na ABC Supply, volte aqui e toque em Atualizar status.", "Finish on ABC Supply, come back here and tap Refresh status."));
+      gmToast(gmT("Termine na ABC Supply. Se o navegador pedir, entre na Apex ali para concluir. Depois volte aqui e toque em Atualizar status.", "Finish on ABC Supply. If the browser asks, sign in to Apex there to finish. Then come back here and tap Refresh status."));
       gmRenderEstimatesTab();
       return;
     }
@@ -1503,7 +1593,7 @@ function gmMetaConnect(btn) {
     if (gmInApp()) {
       apexOpenExternal(d.url);
       gmMetaAwaiting = true; gmMetaNotice = "";
-      gmToast(gmT("Termine no Facebook, volte aqui e toque em Atualizar status.", "Finish on Facebook, come back here and tap Refresh status."));
+      gmToast(gmT("Termine no Facebook. Se o navegador pedir, entre na Apex ali para concluir. Depois volte aqui e toque em Atualizar status.", "Finish on Facebook. If the browser asks, sign in to Apex there to finish. Then come back here and tap Refresh status."));
       gmRenderEstimatesTab();
       return;
     }
@@ -1635,10 +1725,10 @@ function gmReviewSettingsFieldHtml(d) {
   return gmDocField("gmDocReviewLink", "Link de avalia\u00e7\u00e3o do Google", "Google review link",
       gmDocTextInput("gmDocReviewLink", "google_review_link", d.google_review_link, 'inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://g.page/r/.../review"'),
       "google_review_link") +
-    '<p class="gm-warn" id="gmDocReviewLinkErr" style="margin:4px 0 0;"' + (gmReviewLinkOk(d.google_review_link) ? ' hidden' : '') + '>' + escHtml(gmT(GM_REVIEW_LINK_BAD_PT, GM_REVIEW_LINK_BAD_EN)) + '</p>' +
-    '<p class="muted" style="margin:4px 0 2px;">' + escHtml(gmT("No seu Perfil da Empresa no Google, escolha Pedir avalia\u00e7\u00f5es, copie o link e cole aqui. O cliente que tocar nele vai direto para o formul\u00e1rio de avalia\u00e7\u00e3o.",
+    '<p class="u-m-4px-0-0 gm-warn" id="gmDocReviewLinkErr"' + (gmReviewLinkOk(d.google_review_link) ? ' hidden' : '') + '>' + escHtml(gmT(GM_REVIEW_LINK_BAD_PT, GM_REVIEW_LINK_BAD_EN)) + '</p>' +
+    '<p class="u-m-4px-0-2px muted">' + escHtml(gmT("No seu Perfil da Empresa no Google, escolha Pedir avalia\u00e7\u00f5es, copie o link e cole aqui. O cliente que tocar nele vai direto para o formul\u00e1rio de avalia\u00e7\u00e3o.",
         "In your Google Business Profile, choose Ask for reviews, copy the link and paste it here. Customers who tap it go straight to your review form.")) + '</p>' +
-    '<p style="margin:0 0 8px;"><a href="' + GM_REVIEW_HELP_URL + '" target="_blank" rel="noopener">' + escHtml(gmT("Como encontrar", "How to find it")) + '</a></p>';
+    '<p class="u-m-0-0-8px"><a href="' + GM_REVIEW_HELP_URL + '" target="_blank" rel="noopener">' + escHtml(gmT("Como encontrar", "How to find it")) + '</a></p>';
 }
 
 // The read-only bio URL plus a copy button, in the Marketing section. The
@@ -1652,7 +1742,7 @@ function gmBioLinkUrl() {
 function gmBioLinkFieldHtml() {
   var url = gmBioLinkUrl();
   if (!url) { return ""; }
-  return '<div class="gm-field-label" style="margin-top:14px;">' + gmT("Link da sua p\u00e1gina (link na bio)", "Your page link (link-in-bio)") + '</div>' +
+  return '<div class="u-mt-14px gm-field-label">' + gmT("Link da sua p\u00e1gina (link na bio)", "Your page link (link-in-bio)") + '</div>' +
     '<div class="gm-doc-image-row">' +
       '<input type="text" class="gm-input" value="' + escHtml(url) + '" readonly onclick="this.select()">' +
       '<button type="button" class="gm-btn-secondary" onclick="gmDCopyLink(gmBioLinkUrl())">' + gmT("Copiar link", "Copy link") + '</button>' +
@@ -1680,6 +1770,8 @@ function gmReviewLineHtml(jobId) {
 function gmReviewLineDraw(jobId) {
   var el = document.getElementById("gmReviewLine");
   if (el && gmSheetKind === "job" && gmSheetRow && gmSheetRow.id === jobId) { el.innerHTML = gmReviewLineHtml(jobId); }
+  // The Thumbtack part of the same answer (lead card redesign, phase 5): its button shows once the answer says the lead has a link.
+  if (typeof gmLcTtProjectDraw === "function") { gmLcTtProjectDraw(jobId); }
 }
 function gmReviewLoad(jobId) {
   gmApi("jobs/" + encodeURIComponent(jobId) + "/review-request")
@@ -1777,9 +1869,9 @@ function gmReviewSheetRender() {
     '</div>' +
     gmEmailButtonsHtml({ to: gmEmailResolve(s.d.email || "", row && row.lead_id ? row.lead_id : ""), subject: gmEmailSubject("review", "", s.d.business_name), text: text, leadId: row && row.lead_id ? row.lead_id : "", mark: function(ch) { gmReviewPress(ch); }, redraw: function() { gmReviewSheetRender(); } }) +
     (!phone ? '<p class="gm-warn">' + gmT("Sem telefone do cliente no lead.", "No customer phone on the lead.") + '</p>' : gmDocSendPhoneNote(phone)) +
-    '<div class="gm-field-label" style="margin-top:12px;">' + gmT("Mensagem", "Message") + '</div>' +
-    '<p class="gm-derived-note" id="gmReviewPreview" style="white-space:pre-wrap;">' + escHtml(text) + '</p>' +
-    '<button type="button" class="gm-btn-secondary" id="gmReviewCopyBtn" onclick="gmReviewCopy()">' + escHtml(gmT("Copiar mensagem", "Copy message")) + '</button>' +
+    '<div class="u-mt-12px gm-field-label">' + gmT("Mensagem", "Message") + '</div>' +
+    '<p class="u-ws-pre-wrap gm-derived-note" id="gmReviewPreview">' + escHtml(text) + '</p>' +
+    '<button data-help="ask-for-google-review#review#25" type="button" class="gm-btn-secondary" id="gmReviewCopyBtn" onclick="gmReviewCopy()">' + escHtml(gmT("Copiar mensagem", "Copy message")) + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmReviewBack()">' + gmT("Voltar", "Back") + '</button></div>';
   gmSheetOpen(escHtml(gmReviewTitle()), body);
 }
@@ -1898,12 +1990,12 @@ function gmSellerCardHtml(d) {
     ? '<a style="display:block;width:max-content;margin:0 auto;" href="' + escHtml(d.wallet_url) + '" target="_blank" rel="noopener"><img src="icons/add-to-apple-wallet-' + gmT("pt", "en") + '.svg" alt="' + gmT("Adicionar à Apple Wallet", "Add to Apple Wallet") + '" style="display:block;height:48px;width:auto;"></a>'
     : '<button type="button" class="gm-btn-secondary" disabled>' + gmT("Apple Wallet: ainda não disponível", "Apple Wallet: not available yet") + '</button>';
   return '<div class="gm-sheet-section">' + wallet +
-    '<div class="gm-contact-row" style="margin-top:12px;">' +
+    '<div class="u-mt-12px gm-contact-row">' +
       '<a class="gm-contact-btn gm-sms" href="sms:' + amp + 'body=' + encodeURIComponent(d.message) + '">' + gmIcon("sms") + gmT("Mensagem de texto", "Text message") + '</a>' +
       '<a class="gm-contact-btn gm-wa" href="https://wa.me/?text=' + encodeURIComponent(d.message) + '" target="_blank" rel="noopener">' + gmIcon("wa") + 'WhatsApp</a>' +
     '</div>' +
-    '<div class="gm-field-label" style="margin-top:12px;">' + gmT("Mensagem", "Message") + '</div>' +
-    '<p class="gm-derived-note" style="white-space:pre-wrap;word-break:break-word;">' + escHtml(d.message) + '</p>' +
+    '<div class="u-mt-12px gm-field-label">' + gmT("Mensagem", "Message") + '</div>' +
+    '<p class="u-ws-pre-wrap u-word-break-break-word gm-derived-note">' + escHtml(d.message) + '</p>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmSellerCardCopy()">' + gmT("Copiar mensagem", "Copy message") + '</button>' +
     '<a class="gm-btn-secondary" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box;" href="' + escHtml(d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a></div>';
 }
@@ -1930,7 +2022,7 @@ function gmSellerProfileOpen(name) {
       '<label class="gm-field-label" for="gmSpPhone">' + gmT("Telefone", "Phone") + '</label><input type="text" inputmode="tel" id="gmSpPhone" class="gm-input" value="' + escHtml(p.phone || "") + '">' +
       '<label class="gm-field-label" for="gmSpEmail">' + gmT("Email", "Email") + '</label><input type="text" inputmode="email" id="gmSpEmail" class="gm-input" value="' + escHtml(p.email || "") + '">' +
       '<label class="gm-field-label" for="gmSpTitle">' + gmT("Cargo (no cartão, em inglês)", "Title (on the card)") + '</label><input type="text" id="gmSpTitle" class="gm-input" value="' + escHtml(p.title || "") + '">' +
-      '<p class="muted" style="font-size:13px;">' + gmT("Em branco, o cartão usa o telefone, o email e o logo da empresa.", "Left blank, the card uses the business phone, email and logo.") + '</p>' +
+      '<p class="u-fs-13px muted">' + gmT("Em branco, o cartão usa o telefone, o email e o logo da empresa.", "Left blank, the card uses the business phone, email and logo.") + '</p>' +
       '<p class="gm-warn" id="gmSpMsg" hidden></p>' +
       '<button type="button" class="gm-btn-primary" onclick="gmSellerProfileSave(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ')">' + gmT("Salvar", "Save") + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmSellerCardOpen(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ')">' + gmT("Cartão digital", "Digital card") + '</button></div>';
@@ -2086,7 +2178,7 @@ function gmLoadPipeline() {
 // range. Proven in production here, unlike a novel codepoint would be.
 function gmPipelineFabHtml() {
   var onLeads = gmPipelineSection === "leads";
-  return '<button data-help="pipeline#see-leads#1" type="button" class="gm-fab' + (onLeads ? "" : " gm-fab-menu") +
+  return '<button data-help="pipeline#new-lead#1" type="button" class="gm-fab' + (onLeads ? "" : " gm-fab-menu") +
     '" data-tour="crm-quick-add" aria-label="' +
     (onLeads ? gmT("Adicionar lead", "Add lead")
              : gmT("Adicionar registro", "Add record")) +
@@ -2574,7 +2666,7 @@ function gmLeadSellerFilterHtml() {
   leads.forEach(function(l) { if (gmLeadIsUnassigned(l)) { unassigned++; } });
 
   return '<div class="gm-month-filter">' +
-    '<select id="gmLeadSeller" aria-label="' +
+    '<select data-help="lead-salesperson-and-filter#seller#18" id="gmLeadSeller" aria-label="' +
       escHtml(gmT("Filtrar por vendedor", "Filter by salesperson")) + '" ' +
       'onchange="gmLeadSellerChange(this.value)">' +
       '<option value="">' +
@@ -2678,15 +2770,16 @@ function gmRenderCrm() {
 
   html += '<div class="gm-view-toggle">' +
     '<span class="muted">' +
-    (mode === "stacked"
+    ((typeof gmLvHint === "function" && gmLvHint()) || (mode === "stacked"
       ? gmT("Pipeline completo em uma rolagem", "Whole pipeline in one scroll")
-      : gmT("Toque em um estágio para filtrar", "Tap a stage to filter")) + '</span>' +
+      : gmT("Toque em um estágio para filtrar", "Tap a stage to filter"))) + '</span>' +
     '<span class="gm-view-btns">' +
-    '<button data-help="lead-fields#fields#9" type="button" class="btn-outline" data-tour="crm-view-toggle" onclick="gmToggleViewMode()">' +
+    '<button data-help="' + (mode === "stacked" ? "pipeline#see-leads#7" : "pipeline#see-leads#8") + '" type="button" class="btn-outline" data-tour="crm-view-toggle" onclick="gmToggleViewMode()">' +
     (mode === "stacked"
       ? gmT("Ver por estágio", "View by stage")
       : gmT("Ver tudo empilhado", "View stacked")) + '</button>' +
-    '<button type="button" class="btn-outline" onclick="gmGridOpen()">' + gmT("Planilha", "Spreadsheet") + '</button>' +
+    '<button data-help="pipeline#see-leads#9" type="button" class="btn-outline" onclick="gmGridOpen()">' + gmT("Planilha", "Spreadsheet") + '</button>' +
+    (typeof gmLvButtonsHtml === "function" ? gmLvButtonsHtml() : "") +
     gmShowPausedSwitchHtml() +
     '</span></div>';
 
@@ -2714,7 +2807,7 @@ function gmCrmListHtml() {
       '<div class="gm-search-empty-sub">' +
       gmT("Nenhum lead corresponde a “", "No lead matches “") + escHtml(gmLeadSearch) + '”. ' +
       gmT("Tente outro nome.", "Try another name.") + '</div>' +
-      '<button data-help="pipeline#see-leads#8" type="button" class="btn-outline" onclick="gmLeadSearchClear()">' +
+      '<button data-help="pipeline#see-leads#19" type="button" class="btn-outline" onclick="gmLeadSearchClear()">' +
       gmT("Limpar busca", "Clear search") + '</button></div></div>';
   }
 
@@ -2739,6 +2832,9 @@ function gmCrmListHtml() {
     return html;
   }
 
+  // Today and Board are extra choices (lead-views.js); Stacked and Rail below are untouched.
+  if (typeof gmLvActive === "function" && gmLvActive()) { return gmLvListHtml(); }
+
   if (mode === "stacked") {
     html += '<div class="content-card">';
     stages.forEach(function(stage, i) {
@@ -2760,11 +2856,14 @@ function gmCrmListHtml() {
     stages.forEach(function(stage) {
       var n = gmLeadsInStage(stage).length;
       html += '<button type="button" class="gm-stage-chip' + (stage === gmActiveStage ? " gm-chip-active" : "") +
-        '" onclick="gmPickStage(\'' + escHtml(stage).replace(/'/g, "\\'") + '\')">' +
+        '" onclick="gmPickStage(\'' + escHtml(String(stage).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\')">' +
         escHtml(gmStageLabel(stage)) + ' <span class="gm-chip-count">' + n + '</span></button>';
     });
-    html += '</div><div class="content-card">';
+    html += '</div>';
     var filtered = gmLeadsInStage(gmActiveStage);
+    // Rail only: the small stage dashboard (lead-views.js), and its Lost reason chips narrow the list.
+    if (typeof gmLvRailDashHtml === "function") { html += gmLvRailDashHtml(gmActiveStage, filtered); filtered = gmLvRailFilter(filtered); }
+    html += '<div class="content-card">';
     if (!filtered.length) {
       // Under a search, "nothing in this stage" is misleading on its own: the
       // matches usually exist one chip over, and the counts alone are easy to
@@ -2774,7 +2873,7 @@ function gmCrmListHtml() {
       // this branch, because it renders one flat cross-stage list above.
       html += '<p class="muted">' + gmT("Nenhum lead neste estágio", "No leads in this stage") + '</p>';
     } else {
-      filtered.forEach(function(l) { html += gmLeadRowHtml(l); });
+      filtered.forEach(function(l) { html += (typeof gmLvRailRowHtml === "function" ? gmLvRailRowHtml(l) : gmLeadRowHtml(l)); });
     }
     html += '</div>';
   }
@@ -2809,17 +2908,17 @@ function gmQuickAddOpen() {
   var body =
     '<label class="field-label">' + gmT("Nome", "Name") + ' *</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaNome" value="' + escHtml(draft.nome || "") + '" oninput="gmQuickDraftSave()"></div>' +
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Telefone", "Phone") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Telefone", "Phone") + '</label>' +
     '<div class="gm-editor-input"><input type="tel" inputmode="tel" autocomplete="tel" id="gmQaTel" value="' + escHtml(draft.telefone || "") + '" oninput="gmQuickDraftSave()"></div>' +
     gmSmsConsentNote() +
     // Job site. Optional like every other quick-add field except the name —
     // most leads arrive as a name and a number long before anyone knows where
     // the pool goes, so a blank here is normal and saves without complaint.
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Endereço", "Address") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Endereço", "Address") + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaAddress" value="' + escHtml(draft.address || "") + '" oninput="gmQuickDraftSave()"></div>' +
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Cidade", "City") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Cidade", "City") + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaCity" value="' + escHtml(draft.city || "") + '" oninput="gmQuickDraftSave()"></div>' +
-    '<label class="field-label" style="margin-top:12px;">' + gmT("Serviço", "Service") + '</label>' +
+    '<label class="u-mt-12px field-label">' + gmT("Serviço", "Service") + '</label>' +
     '<div class="gm-chip-set" id="gmQaServicos">' + chips + '</div>' +
     '<div class="gm-derived-note">' +
     // The stage name is interpolated from the label table rather than written
@@ -2983,7 +3082,10 @@ function gmPendingWrite(v) {
 }
 function gmPendingClear() { gmPendingWrite(null); }
 
-function gmLogOutreach(method) {
+// who is optional: the name of the person this contact went to, written into the
+// contact row's notes as "To: Camila" so the log shows who was reached when a
+// lead has two people. With no name the notes stay empty, as they always were.
+function gmLogOutreach(method, who) {
   if (!gmDetailLead) { return; }
   var lead = gmDetailLead;
   // Written BEFORE the round trip and independently of it: if the OS suspends
@@ -2993,6 +3095,7 @@ function gmLogOutreach(method) {
     lead_id: lead.id,
     lead_name: lead.cliente || "",
     method: method,
+    to: who || null,
     at: Date.now(),
     contact_id: null
   });
@@ -3000,7 +3103,7 @@ function gmLogOutreach(method) {
   // it, block it, or surface an error over the top of it.
   gmApi("leads/" + lead.id + "/contacts", {
     method: "POST",
-    body: { method: method, result: null, objection: null, notes: null }
+    body: { method: method, result: null, objection: null, notes: who ? "To: " + who : null }
   })
     .then(function(r) {
       var p = gmPendingRead();
@@ -3101,6 +3204,7 @@ function gmOpenOutcomeModal(method, pending) {
   gmOutcomeDraft = {
     method: method, result: null, objection: null, notes: "",
     contact_id: pending ? pending.contact_id : null,
+    to:         pending ? (pending.to || null) : null,
     lead_id:    pending ? pending.lead_id : null,
     lead_name:  pending ? pending.lead_name : null,
     at:         pending ? pending.at : null,
@@ -3126,12 +3230,12 @@ function gmRenderOutcomeModal() {
   var body = '<p class="gm-derived-note">' +
     (d.isPending
       ? (gmT("Você contatou ", "You contacted ") + '<strong>' + escHtml(d.lead_name || "") +
-         '</strong>' + gmT(" por ", " by ") + '<strong>' + gmMethodLabel(d.method) + '</strong> ' +
-         (d.at ? escHtml(gmPendingAgo(d.at)) : "") + '. ' +
+         '</strong>' + gmT(" por ", " by ") + '<strong>' + gmMethodLabel(d.method) + '</strong>' +
+         (d.at ? " " + escHtml(gmPendingAgo(d.at)) : "") + '. ' +
          gmT("O que aconteceu?", "What happened?"))
       : (gmT("Registrando: ", "Logging: ") + '<strong>' + gmMethodLabel(d.method) + '</strong>. ' +
          gmT("Escolha o resultado.", "Pick the outcome."))) + '</p>' +
-    '<div class="gm-chip-set" style="flex-direction:column;align-items:stretch;">';
+    '<div class="u-fd-column u-ai-stretch gm-chip-set">';
   GM_CONTACT_RESULTS.forEach(function(r) {
     var on = d.result === r.key;
     body += '<button type="button" class="gm-choice-chip' + (on ? ' selected' : '') + '" ' +
@@ -3141,13 +3245,18 @@ function gmRenderOutcomeModal() {
   });
   body += '</div>';
 
+  // New card only (lead-card.js): "Book the visit while they are on your mind".
+  if (d.result === "Answered" && typeof gmLcOutcomeBookingCardHtml === "function") {
+    body += gmLcOutcomeBookingCardHtml(d);
+  }
+
   // The objection and the note only appear once a result is picked: they are
   // about what came back, and there is nothing to explain before then.
   if (d.result) {
-    body += '<div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px;">' +
+    body += '<div class="u-bt-1px-solid-border u-mt-16px u-pt-14px">' +
       '<label class="field-label">' +
       gmT("Objeção (opcional)", "Objection (optional)") + '</label>' +
-      '<div class="gm-chip-set" style="flex-direction:column;align-items:stretch;">';
+      '<div class="u-fd-column u-ai-stretch gm-chip-set">';
     GM_OBJECTIONS.forEach(function(o) {
       var on = d.objection === o.key;
       body += '<button type="button" class="gm-choice-chip' + (on ? ' selected' : '') + '" ' +
@@ -3161,11 +3270,11 @@ function gmRenderOutcomeModal() {
     // had a UI — a known open bug, fixed here. The objection field is useless
     // without the note beside it: the gap between the label the rep picked and
     // what they actually wrote is the whole diagnostic.
-    body += '<label class="field-label" style="margin-top:14px;">' +
+    body += '<label class="u-mt-14px field-label">' +
       gmT("Observações", "Notes") +
-      (d.objection ? ' <span style="color:var(--gold);">*</span>' : '') + '</label>';
+      (d.objection ? ' <span class="u-c-gold">*</span>' : '') + '</label>';
     if (d.objection) {
-      body += '<p class="muted" style="font-size:12px;margin:0 0 6px;">' +
+      body += '<p class="u-fs-12px u-m-0-0-6px muted">' +
         gmT("Obrigatório quando você marca uma objeção — escreva com as palavras do cliente.",
             "Required when you select an objection — write it in the customer's own words.") + '</p>';
     }
@@ -3173,9 +3282,9 @@ function gmRenderOutcomeModal() {
       'oninput="gmOutcomeSetNotes(this.value)" placeholder="' +
       gmT("O que o cliente disse?", "What did the customer say?") + '">' +
       escHtml(d.notes || "") + '</textarea>' +
-      '<p id="gmOutcomeErr" class="muted" style="color:var(--danger,#c0392b);font-size:12px;margin:6px 0 0;"></p>' +
+      '<p id="gmOutcomeErr" class="u-c-danger-c0392b u-fs-12px u-m-6px-0-0 muted"></p>' +
       '</div>' +
-      '<button type="button" class="btn-gold gm-add-btn" onclick="gmSaveOutreach()">' +
+      '<button data-help="contact-a-lead#contact#17" type="button" class="btn-gold gm-add-btn" onclick="gmSaveOutreach()">' +
       gmT("Salvar contato", "Save contact") + '</button>';
   }
 
@@ -3184,7 +3293,7 @@ function gmRenderOutcomeModal() {
   // so, and the attempt stays in the log marked as awaiting an outcome. A
   // prompt with no way out is what makes people stop tapping the button at all,
   // and losing the method data is worse than losing the result.
-  body += '<button data-help="contact-a-lead#contact#6" type="button" class="btn-outline gm-add-btn" onclick="gmCancelOutcome()">' +
+  body += '<button data-help="contact-a-lead#contact#14" type="button" class="btn-outline gm-add-btn" onclick="gmCancelOutcome()">' +
     (d.isPending ? gmT("Agora não", "Not now") : gmT("Cancelar", "Cancel")) + '</button>';
   gmSheetOpen(gmT("Resultado do contato", "Contact outcome"), body, "crm-outcome");
   // Restore focus and caret if the note was mid-edit before a re-render.
@@ -3223,8 +3332,15 @@ function gmOutcomeSetNotes(v) {
 function gmResumeContact(contactId, method) {
   if (!gmDetailLead) { return; }
   gmSheetClose();
+  // A row logged with a person's name already says "To: Camila" in its notes.
+  var to = null;
+  (gmLeadContacts || []).forEach(function(c) {
+    var m = c.id === contactId && c.notes ? String(c.notes).match(/^To: ([^.]+)/) : null;
+    if (m) { to = m[1]; }
+  });
   gmOpenOutcomeModal(method, {
     contact_id: contactId,
+    to: to,
     lead_id: gmDetailLead.id,
     lead_name: gmDetailLead.cliente || "",
     at: null
@@ -3235,9 +3351,11 @@ function gmCancelOutcome() {
   // Dismissing the ask-on-return prompt drops the QUESTION, never the contact:
   // the attempt row is already in D1 with its method and timestamp. Clearing
   // the pending record stops it re-firing on every tab focus for six hours.
-  if (gmOutcomeDraft && gmOutcomeDraft.isPending) { gmPendingClear(); }
+  var d = gmOutcomeDraft;
+  if (d && d.isPending) { gmPendingClear(); }
   gmOutcomeDraft = null;
-  gmRenderLeadSheet();
+  if (gmDetailLead && (!d || !d.isPending || d.lead_id === gmDetailLead.id)) { gmRenderLeadSheet(); }
+  else { gmSheetClose(); }
 }
 
 function gmSaveOutreach() {
@@ -3263,6 +3381,9 @@ function gmSaveOutreach() {
   // to POST when there is no pending row: either the modal was opened some
   // other way, or the attempt POST failed while the rep was on the call, and
   // in that case writing it now is exactly right.
+  // The contact row already says who it went to ("To: Camila"); the PATCH replaces
+  // the notes, so the name goes back in front of whatever the rep wrote.
+  if (d.to) { notes = ("To: " + d.to + (notes ? ". " + notes : "")).slice(0, 2000); }
   var pendingId = d.isPending ? d.contact_id : null;
   var leadId = (d.isPending && d.lead_id) ? d.lead_id : lead.id;
   var req = pendingId
@@ -3333,7 +3454,7 @@ function gmOpenContactLog() {
               '<span class="gm-sheet-row-label">' + gmMethodLabel(c.method) +
               (res ? ' · ' + escHtml(res) : "") +
               (awaiting
-                ? ' · <em style="opacity:0.7;font-style:normal;">' +
+                ? ' · <em class="u-op-0-7 u-fst-normal">' +
                   gmT("aguardando resultado", "awaiting outcome") + '</em>'
                 : "") + '</span>' +
               '<span class="gm-sheet-row-value">' + escHtml(formatDateTimeUTC(c.logged_at)) +
@@ -3464,10 +3585,10 @@ function gmLeadFieldDisplay(lead, def) {
 // One icon+label+value row inside a grouped sheet section. Same tap-to-edit
 // contract as gmFieldRowHtml — this is the grouped presentation of it, not a
 // second editing mechanism. Shared with the Partner sheet via .gm-sheet-*.
-function gmSheetRowHtml(icon, label, valueHtml, onclickJs, tourKey, subHtml) {
+function gmSheetRowHtml(icon, label, valueHtml, onclickJs, tourKey, subHtml, helpTag) {
   var tag = onclickJs ? "button" : "div";
   return '<' + tag + (onclickJs ? ' type="button"' : ' style="cursor:default;"') +
-    ' class="gm-sheet-row"' + (tourKey ? ' data-tour="' + tourKey + '"' : '') +
+    ' class="gm-sheet-row"' + (tourKey ? ' data-tour="' + tourKey + '"' : '') + (helpTag ? ' data-help="' + helpTag + '"' : '') +
     (onclickJs ? ' onclick="' + onclickJs + '"' : '') + '>' +
     '<span class="gm-sheet-row-icon">' + gmIcon(icon) + '</span>' +
     '<span class="gm-sheet-row-body">' +
@@ -3505,10 +3626,13 @@ function gmRenderLeadSheet() {
   body += gmContactMoreHtml(lead.telefone, lead.email);
   // Part I4: the salesperson's contact card (with this customer's own
   // referral link), sent the same way the estimate is.
-  body += '<button type="button" class="gm-btn-secondary" style="width:100%;margin:6px 0 10px;" onclick="gmCardSendOpen(\'' + escHtml(lead.id) + '\')">' +
+  body += '<button data-help="contact-card#card#8" type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(lead.id) + '\')">' +
     gmT("Enviar cartão de contato", "Send contact card") + '</button>';
   // Online booking: the send button and the Booking block (own block at the end of this file).
   body += gmBkLeadHtml(lead);
+  if (window.PORTAL_CLIENT_FILES) {
+    body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="cfOpenFor(null,\'' + escHtml(lead.id) + '\')">' + gmT("Arquivos do cliente", "Customer files") + '</button>';
+  }
   // Part I3/I6: who referred this lead, and who this customer referred.
   body += gmLeadReferralHtml(lead);
 
@@ -3751,7 +3875,7 @@ function gmRenderLeadSheet() {
   // a person chose to write, history is what the system recorded.
   body += '<div id="gmLeadHistorySection"></div>';
 
-  body += '<button type="button" class="btn-outline gm-add-btn" style="color:var(--red);border-color:var(--red);" onclick="gmDeleteLead()">' +
+  body += '<button type="button" class="u-c-red u-bc-red btn-outline gm-add-btn" onclick="gmDeleteLead()">' +
     gmT("Excluir lead", "Delete lead") + '</button>';
   gmSheetOpen(escHtml(lead.cliente), body, "crm-lead-detail");
   gmLoadLeadFiles(lead.id);
@@ -3771,10 +3895,10 @@ function gmLeadEstimatesSectionHtml(lead) {
   if (review) {
     h += '<p class="gm-warn">' + gmT("Valor mudou de " + gmMoney(review.from_cents) + " para " + gmMoney(review.to_cents) + " depois de a comissão ter sido definida. Revise a comissão.",
         "Value changed from " + gmMoney(review.from_cents) + " to " + gmMoney(review.to_cents) + " after commission was set. Review commission.") +
-      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#15" type="button" class="btn-outline" style="min-height:36px;padding:4px 10px;" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
+      (gmIsSeller() ? "" : ' <button data-help="pipeline#lead-sheet#50" type="button" class="u-minh-36px u-p-4px-10px btn-outline" onclick="gmLeadCommissionReviewDismiss(\'' + escHtml(lead.id) + '\')">' + gmT("Dispensar", "Dismiss") + '</button>') + '</p>';
   }
-  h += '<div class="gm-sheet-group" id="gmLeadEstimatesList"><p class="muted" style="padding:10px 12px;">' + gmT("Carregando…", "Loading…") + '</p></div>' +
-    '<button type="button" class="btn-gold gm-add-btn" onclick="gmEstWizardOpenForLead(gmDetailLead)">' + gmT("+ Criar orçamento", "+ Create estimate") + '</button>' +
+  h += '<div class="gm-sheet-group" id="gmLeadEstimatesList"><p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p></div>' +
+    '<button data-help="estimate#create-send#5" type="button" class="btn-gold gm-add-btn" onclick="gmEstWizardOpenForLead(gmDetailLead)">' + gmT("+ Criar orçamento", "+ Create estimate") + '</button>' +
     '</div>';
   return h;
 }
@@ -3789,12 +3913,12 @@ function gmRenderLeadEstimates(leadId, failedMsg) {
   var box = document.getElementById("gmLeadEstimatesList");
   if (!box) { return; }
   var list = gmLeadEstimates[leadId] || [];
-  if (failedMsg) { box.innerHTML = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(failedMsg) + '</p>'; return; }
-  if (!list.length) { box.innerHTML = '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhum orçamento ainda.", "No estimates yet.") + '</p>'; return; }
+  if (failedMsg) { box.innerHTML = '<p class="u-p-10px-12px gm-warn">' + escHtml(failedMsg) + '</p>'; return; }
+  if (!list.length) { box.innerHTML = '<p class="u-p-10px-12px muted">' + gmT("Nenhum orçamento ainda.", "No estimates yet.") + '</p>'; return; }
   var h = "";
   list.forEach(function(e) {
     var st = gmEstResponseState(e);
-    var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<br><span class="gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(e.change_request_text) + '</span>' : "";
+    var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<br><span class="gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(gmChangeAsk(e.change_request_text)) + '</span>' : "";
     h += gmSheetRowHtml("tag", escHtml(e.display_number) + ' · ' + escHtml(e.job_name), gmEstPillHtml(e) + ' ' + gmMoney(e.total_cents),
       "gmOpenEstimate('" + escHtml(e.id) + "')", null,
       (st.reminders.length ? '<span class="gm-warn">' + st.reminders.map(escHtml).join(" · ") + '</span>' : (e.valid_until ? gmT("válido até ", "valid until ") + escHtml(formatDate(e.valid_until)) : "")) + ask);
@@ -3830,6 +3954,10 @@ function gmLoadLeadHistory(leadId) {
     .then(function(d) {
       gmLeadHistory[leadId] = d.events || [];
       gmRenderLeadHistory(leadId);
+      // A partner change stores the partner's id; its name is in the list.
+      if (!gmPartnersData && gmLeadHistory[leadId].some(function(e) { return e.field === "parceiro_id"; })) {
+        gmLoadPartnersList().then(function() { gmRenderLeadHistory(leadId); }).catch(function() {});
+      }
     })
     .catch(function() {
       gmLeadHistory[leadId] = [];
@@ -3837,11 +3965,138 @@ function gmLoadLeadHistory(leadId) {
     });
 }
 
+// ==== LEAD HISTORY LABELS BEGIN ====
+// Display only: the stored events are not changed, so old rows read well too.
+var GM_HIST_DATE_FIELDS = ["data_contato", "data_estimate", "paused_until"];
+var GM_HIST_MONTH_FIELDS = ["mes_lead", "mes_fechamento"];
+var GM_HIST_MONEY_FIELDS = ["valor", "material", "mao_de_obra", "outros", "custo_administrativo", "comissao", "imposto"];
+
+// Every action the Worker writes besides stage_changed, created, deleted,
+// updated and estimate_*. "show" says what follows the label.
+var GM_HIST_ACTIONS = {
+  promoted:                          { pt: "Projeto criado", en: "Project created" },
+  pause_ended_early:                 { pt: "Pausa encerrada antes da data", en: "Pause ended early", show: "until" },
+  pause_banner_cleared:              { pt: "Aviso de pausa removido", en: "Pause note cleared" },
+  commission_review_dismissed:       { pt: "Revisão de comissão dispensada", en: "Commission review dismissed" },
+  contact_card_sent:                 { pt: "Cartão de contato enviado", en: "Contact card sent" },
+  cancellation_notice_shown:         { pt: "Aviso de cancelamento mostrado", en: "Cancellation notice shown", show: "doc" },
+  contract_created:                  { pt: "Contrato criado", en: "Contract created", show: "doc" },
+  contract_company_signed:           { pt: "Contrato assinado pela empresa", en: "Contract signed by the company", show: "doc" },
+  contract_sent:                     { pt: "Contrato enviado", en: "Contract sent", show: "doc" },
+  contract_signed_copy_sent:         { pt: "Cópia assinada do contrato enviada", en: "Signed contract copy sent", show: "doc" },
+  contract_voided:                   { pt: "Contrato anulado", en: "Contract voided", show: "doc" },
+  contract_signed:                   { pt: "Contrato assinado pelo cliente", en: "Contract signed by the customer", show: "doc" },
+  contract_second_signer_signed:     { pt: "Segunda pessoa assinou o contrato", en: "Second signer signed the contract", show: "doc" },
+  contract_changes_requested:        { pt: "Cliente pediu mudanças no contrato", en: "Customer requested contract changes", show: "doc" },
+  contract_declined:                 { pt: "Contrato recusado", en: "Contract declined", show: "doc" },
+  contract_flow_stopped:             { pt: "Envio do contrato interrompido", en: "Contract sending stopped", show: "doc" },
+  invoice_flow_sent:                 { pt: "Fatura enviada automaticamente", en: "Invoice sent automatically", show: "doc" },
+  invoice_flow_stopped:              { pt: "Envio da fatura interrompido", en: "Invoice sending stopped", show: "doc" },
+  invoices_created:                  { pt: "Faturas criadas", en: "Invoices created", show: "doc" },
+  invoice_sent:                      { pt: "Fatura enviada", en: "Invoice sent", show: "doc" },
+  invoice_voided:                    { pt: "Fatura anulada", en: "Invoice voided", show: "doc" },
+  payment_recorded:                  { pt: "Pagamento registrado", en: "Payment recorded", show: "pay" },
+  payment_reported:                  { pt: "Pagamento informado", en: "Payment reported", show: "pay" },
+  payment_verified:                  { pt: "Pagamento confirmado", en: "Payment verified", show: "pay" },
+  payment_rejected:                  { pt: "Pagamento rejeitado", en: "Payment rejected", show: "pay" },
+  payment_reversed:                  { pt: "Pagamento estornado", en: "Payment reversed", show: "pay" },
+  late_fee_added:                    { pt: "Multa por atraso adicionada", en: "Late fee added", show: "pay" },
+  refund_recorded:                   { pt: "Reembolso registrado", en: "Refund recorded", show: "credit" },
+  credit_recorded:                   { pt: "Crédito registrado", en: "Credit recorded", show: "credit" },
+  change_order_created:              { pt: "Ordem de mudança criada", en: "Change order created", show: "doc" },
+  change_order_sent:                 { pt: "Ordem de mudança enviada", en: "Change order sent", show: "doc" },
+  change_order_signed_copy_sent:     { pt: "Cópia assinada da ordem de mudança enviada", en: "Signed change order copy sent", show: "doc" },
+  change_order_signed:               { pt: "Ordem de mudança assinada, novo preço", en: "Change order signed, new price", show: "change" },
+  no_contract_accepted:              { pt: "Seguir sem contrato assinado", en: "Continued without a signed contract", show: "doc" },
+  no_contract_seller_notified_owner: { pt: "Vendedor avisou o dono: sem contrato", en: "Salesperson told the owner: no contract", show: "doc" },
+  no_contract_resolved_in_meeting:   { pt: "Falta de contrato resolvida em reunião", en: "Missing contract resolved in a meeting", show: "decision" },
+  conditions_sent:                   { pt: "Fotos de antes enviadas ao cliente", en: "Before photos sent to the customer" },
+  conditions_acknowledged:           { pt: "Cliente confirmou as condições", en: "Customer acknowledged the conditions" },
+  completion_sent:                   { pt: "Conclusão enviada ao cliente", en: "Completion sent to the customer" },
+  completion_signed:                 { pt: "Cliente assinou a conclusão", en: "Customer signed the completion" },
+  affidavit_notarized_uploaded:      { pt: "Declaração autenticada anexada", en: "Notarized affidavit uploaded" },
+  lead_merged:                       { pt: "Lead unido a outro", en: "Lead merged with another", show: "value" },
+  lead_unmerged:                     { pt: "União desfeita", en: "Merge undone", show: "value" },
+  merge_conflict:                    { pt: "Valor antigo guardado na união", en: "Older value kept in the merge", show: "conflict" },
+  merge_left_behind:                 { pt: "Ficou na cópia escondida", en: "Left on the hidden copy", show: "value" },
+  same_customer_marked:              { pt: "Mesmo cliente, outro serviço", en: "Same customer, new job", show: "value" },
+  not_duplicate_marked:              { pt: "Marcado como não duplicado", en: "Marked as not a duplicate", show: "value" }
+};
+
+// A payment_recorded row whose "field" is one of these is not money: it is a
+// detail the customer shared at Tap to Pay.
+var GM_HIST_SHARED = {
+  email: [ "Email", "Email" ], phone: [ "Telefone", "Phone" ], address_line1: [ "Endereço", "Address" ],
+  city: [ "Cidade", "City" ], state: [ "Estado", "State" ], postal_code: [ "CEP", "ZIP code" ]
+};
+
+// The stored meeting decision is the Worker's English text.
+var GM_HIST_DECISIONS = {
+  "Contract will be sent": "Contrato será enviado",
+  "Continue without a contract (owner's decision)": "Seguir sem contrato (decisão do dono)",
+  "Other": "Outro"
+};
+
+function gmHistStrong(t) { return "<strong>" + escHtml(t) + "</strong>"; }
+
+// The line for one of the actions above, or "" when the action is not listed.
+function gmLeadActionLine(e) {
+  if (e.action === "payment_recorded" && GM_HIST_SHARED[e.field]) {
+    return gmHistStrong(gmT("Informado pelo cliente", "Shared by the customer")) + ": " +
+           escHtml(gmT(GM_HIST_SHARED[e.field][0], GM_HIST_SHARED[e.field][1])) + " " + escHtml(e.new_value || "");
+  }
+  var a = GM_HIST_ACTIONS[e.action];
+  if (!a) { return ""; }
+  var v = e.new_value || "";
+  var detail = "";
+  if (a.show === "doc") { detail = v; }
+  if (a.show === "until" && e.old_value) { detail = formatDate(e.old_value); }
+  if (a.show === "change") { detail = (e.old_value || "") + " → " + v; }
+  if (a.show === "decision") { detail = gmT(GM_HIST_DECISIONS[v] || v, v); }
+  if (a.show === "value") { detail = v; }
+  if (a.show === "conflict") { detail = gmLeadFieldLabel(e.field) + ": " + gmLeadHistValue(e.field, e.old_value) + " → " + gmLeadHistValue(e.field, e.new_value); }
+  if (a.show === "pay") { detail = (e.field || "") + (v ? " · " + fmtNum(Number(v), "currency") : ""); }
+  if (a.show === "credit") {
+    var parts = v.split(" ");   // "CR-0001 25.00"
+    detail = (e.field || "") + " · " + parts[0] + (parts[1] ? " · " + fmtNum(Number(parts[1]), "currency") : "");
+  }
+  return gmHistStrong(gmT(a.pt, a.en)) + (detail ? ": " + escHtml(detail) : "");
+}
+
+// The partner's name: the open lead carries it, or the partner list does.
+function gmHistPartnerName(id) {
+  if (gmDetailLead && gmDetailLead.parceiro_id === id && gmDetailLead.parceiro_name) { return gmDetailLead.parceiro_name; }
+  var list = (gmPartnersData && gmPartnersData.partners) || [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === id) { return list[i].name || "-"; }
+  }
+  return "-";
+}
+// ==== LEAD HISTORY LABELS END ====
+
 // The human-readable field name. Falls back to the raw column for anything
 // not listed, which is honest rather than blank.
 function gmLeadFieldLabel(field) {
   var map = {
     cliente:              [ "Nome",                 "Name" ],
+    vendedor_secundario:  [ "Segundo vendedor",     "Second salesperson" ],
+    material:             [ "Material",             "Materials" ],
+    mao_de_obra:          [ "Mão de obra",          "Labor" ],
+    outros:               [ "Outros custos",        "Other costs" ],
+    custo_administrativo: [ "Custo administrativo", "Administrative cost" ],
+    comissao:             [ "Comissão",             "Commission" ],
+    imposto:              [ "Imposto",              "Tax" ],
+    addr_street:          [ "Rua",                  "Street" ],
+    addr_city:            [ "Cidade da obra",       "Job city" ],
+    addr_state:           [ "Estado",               "State" ],
+    addr_zip:             [ "CEP",                  "ZIP code" ],
+    addr_access:          [ "Acesso ao local",      "Site access" ],
+    lost_reason:          [ "Motivo da perda",      "Lost reason" ],
+    lost_reason_detail:   [ "Detalhe da perda",     "Lost reason details" ],
+    paused_until:         [ "Pausado até",          "Paused until" ],
+    paused_reason:        [ "Motivo da pausa",      "Pause reason" ],
+    finance_status:       [ "Status do financiamento", "Finance status" ],
+    finance_status_other: [ "Financiamento (outro)", "Financing (other)" ],
     telefone:             [ "Telefone",             "Phone" ],
     email:                [ "Email",                "Email" ],
     origem:               [ "Origem",               "Source" ],
@@ -3860,7 +4115,19 @@ function gmLeadFieldLabel(field) {
     servico_desc:         [ "O que o cliente quer", "What the client wants" ],
     status_financiamento: [ "Status financiamento", "Financing status" ],
     followups:            [ "Follow-ups",           "Follow-ups" ],
-    estagio:              [ "Estágio",              "Stage" ]
+    estagio:              [ "Estágio",              "Stage" ],
+    is_couple:            [ "Casal",                "Couple" ],
+    spouse_name:          [ "Nome da segunda pessoa", "Second person's name" ],
+    spouse_phone:         [ "Telefone da segunda pessoa", "Second person's phone" ],
+    has_kids:             [ "Tem filhos",           "Has kids" ],
+    kids_names:           [ "Nomes dos filhos",     "Kids' names" ],
+    decision_maker:       [ "Quem decide",          "Decision maker" ],
+    default_contact:      [ "Pessoa padrão para contato", "Default person to contact" ],
+    pref_method_primary:  [ "Contato preferido (pessoa 1)", "Preferred contact (first person)" ],
+    pref_method_spouse:   [ "Contato preferido (pessoa 2)", "Preferred contact (second person)" ],
+    lang_primary:         [ "Idioma (pessoa 1)",    "Language (first person)" ],
+    lang_spouse:          [ "Idioma (pessoa 2)",    "Language (second person)" ],
+    sources_json:         [ "Origens",              "Sources" ]
   };
   var m = map[field];
   return m ? gmT(m[0], m[1]) : (field || "");
@@ -3873,7 +4140,27 @@ function gmLeadHistValue(field, v) {
   if (v === null || v === undefined || v === "") { return gmT("(vazio)", "(empty)"); }
   if (field === "estagio") { return gmStageLabel(v); }
   if (field === "origem")  { return gmStatusLabel(v); }
-  if (field === "valor")   { return fmtNum(Number(v), "currency"); }
+  if (GM_HIST_MONEY_FIELDS.indexOf(field) !== -1) { return fmtNum(Number(v), "currency"); }
+  if (GM_HIST_DATE_FIELDS.indexOf(field) !== -1) {
+    return /[T ]\d\d:/.test(String(v)) ? formatDateTime(v) : formatDate(v);
+  }
+  if (GM_HIST_MONTH_FIELDS.indexOf(field) !== -1) { return String(v).replace(/^(\d{4})-(\d\d)$/, "$2/$1"); }
+  if (field === "lost_reason")    { return gmLostReasonLabel(v); }
+  if (field === "finance_status") { return gmFinanceLabel(v); }
+  if (field === "parceiro_id")    { return gmHistPartnerName(v); }
+  if (field === "is_couple" || field === "has_kids") { return String(v) === "1" ? gmT("Sim", "Yes") : gmT("Não", "No"); }
+  if (field === "decision_maker" || field === "default_contact") {
+    return String(v) === "spouse" ? gmT("Segunda pessoa", "Second person") : gmT("Primeira pessoa", "First person");
+  }
+  if (field === "pref_method_primary" || field === "pref_method_spouse") {
+    return { call: gmT("Ligar", "Call"), text: gmT("Mensagem", "Text"), whatsapp: "WhatsApp" }[String(v)] || String(v);
+  }
+  if (field === "lang_primary" || field === "lang_spouse") {
+    return { en: gmT("Inglês", "English"), pt: gmT("Português", "Portuguese"), es: gmT("Espanhol", "Spanish") }[String(v)] || String(v);
+  }
+  if (field === "sources_json") {
+    try { var srcList = JSON.parse(String(v)); if (Array.isArray(srcList)) { return srcList.join(", "); } } catch (eSrc) { /* shown as stored */ }
+  }
   return String(v);
 }
 
@@ -3883,7 +4170,10 @@ function gmLeadEstEventLabel(action) {
     estimate_revised: ["Revisão do orçamento", "Estimate revised"], estimate_accepted: ["Orçamento aceito", "Estimate accepted"],
     estimate_declined: ["Orçamento recusado", "Estimate declined"], estimate_changes_requested: ["Cliente pediu mudanças", "Customer requested changes"],
     estimate_update_requested: ["Cliente pediu orçamento atualizado", "Customer requested an updated estimate"],
-    estimate_voided: ["Orçamento anulado", "Estimate voided"], estimate_rate_override: ["Preço da tabela alterado", "Price-list rate changed"]
+    estimate_voided: ["Orçamento anulado", "Estimate voided"], estimate_rate_override: ["Preço da tabela alterado", "Price-list rate changed"],
+    estimate_signature_requested: ["Assinatura da empresa pedida", "Company signature requested"],
+    estimate_signature_given: ["Orçamento assinado pela empresa", "Estimate signed for the company"],
+    estimate_full_flow_authorized: ["Envio completo autorizado", "Full flow authorized"]
   };
   return m[action] ? gmT(m[action][0], m[action][1]) : action;
 }
@@ -3895,12 +4185,12 @@ function gmRenderLeadHistory(leadId, failed) {
 
   var inner = "";
   if (failed) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("Não foi possível carregar o histórico.", "Could not load the history.") + '</p>';
   } else if (!events.length) {
     // True for every lead created before this shipped: the row exists, the
     // history does not. Says so plainly rather than implying nothing happened.
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("Nenhum registro ainda.", "Nothing recorded yet.") + '</p>';
   } else {
     events.forEach(function(e) {
@@ -3909,7 +4199,10 @@ function gmRenderLeadHistory(leadId, failed) {
       var who = e.actor || "";
       var when = e.created_at ? formatDateTimeUTC(e.created_at) : "";
       var line;
-      if (e.action === "stage_changed") {
+      var actionLine = gmLeadActionLine(e);
+      if (actionLine) {
+        line = actionLine;
+      } else if (e.action === "stage_changed") {
         line = gmT("Movido para ", "Moved to ") + "<strong>" +
                escHtml(gmStageLabel(e.new_value)) + "</strong>" +
                (e.old_value ? gmT(" (de ", " (from ") + escHtml(gmStageLabel(e.old_value)) + ")" : "");
@@ -3923,8 +4216,14 @@ function gmRenderLeadHistory(leadId, failed) {
                escHtml(gmLeadHistValue(e.field, e.new_value));
       }
       if (e.action && e.action.indexOf("estimate_") === 0) {
-        line = "<strong>" + escHtml(gmLeadEstEventLabel(e.action)) + "</strong>" + (e.new_value ? ": " + escHtml(e.new_value) : "") +
-               (e.field && e.action === "estimate_rate_override" ? " · " + escHtml(e.field) + " " + escHtml(e.old_value || "") + " → " + escHtml(e.new_value || "") : "");
+        line = "<strong>" + escHtml(gmLeadEstEventLabel(e.action)) + "</strong>";
+        if (e.action === "estimate_rate_override") {
+          // field = the item's name, values = the two prices.
+          line += (e.field ? ": " + escHtml(e.field) : "") + " " +
+                  escHtml(gmLeadHistValue("valor", e.old_value)) + " → " + escHtml(gmLeadHistValue("valor", e.new_value));
+        } else if (e.new_value) {
+          line += ": " + escHtml(e.new_value);
+        }
       }
       inner += '<div class="gm-hist">' +
         '<div class="gm-hist-line">' + line + '</div>' +
@@ -3971,10 +4270,10 @@ function gmRenderLeadFiles(leadId, failed) {
 
   var inner = "";
   if (failed) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("N\u00e3o foi poss\u00edvel carregar os arquivos.", "Could not load the files.") + '</p>';
   } else if (!files.length) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("Nenhum arquivo ainda.", "No files yet.") + '</p>';
   } else {
     var images = files.filter(function(f) { return f.is_image !== false; });
@@ -3991,7 +4290,7 @@ function gmRenderLeadFiles(leadId, failed) {
                'onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();gmOpenAuthedFile(' +
                  JSON.stringify(f.file_url).replace(/"/g, "&quot;") + ');}">' +
           (f.caption ? '<figcaption>' + escHtml(f.caption) + '</figcaption>' : "") +
-          '<button type="button" class="gm-photo-del" ' +
+          '<button data-help="lead-notes-files-history#lead#11" type="button" class="gm-photo-del" ' +
             'aria-label="' + escHtml(gmT("Remover arquivo", "Remove file")) + '" ' +
             'onclick="event.stopPropagation();gmDeleteLeadFile(' + JSON.stringify(leadId).replace(/"/g, "&quot;") + ',' +
                       JSON.stringify(f.id).replace(/"/g, "&quot;") + ')">&times;</button>' +
@@ -4008,7 +4307,7 @@ function gmRenderLeadFiles(leadId, failed) {
 
   inner += '<input type="file" id="gmLeadFileInput" accept="image/*,application/pdf" hidden ' +
     'onchange="gmUploadLeadFile(' + JSON.stringify(leadId).replace(/"/g, "&quot;") + ', this)">' +
-    '<button type="button" class="btn-gold gm-add-btn" ' +
+    '<button data-help="lead-notes-files-history#lead#8" type="button" class="btn-gold gm-add-btn" ' +
       'onclick="document.getElementById(\'gmLeadFileInput\').click()">' +
     gmT("+ Adicionar PDF ou foto", "+ Add PDF or photo") + '</button>';
 
@@ -4063,15 +4362,15 @@ function gmRenderNotes(parentType, parentId, failed) {
     '<textarea id="gmNoteInput" class="gm-note-input" rows="2" ' +
       'placeholder="' + escHtml(gmT("Escrever uma nota\u2026", "Write a note\u2026")) + '" ' +
       'aria-label="' + escHtml(gmT("Nova nota", "New note")) + '"></textarea>' +
-    '<button type="button" class="btn-gold gm-note-save" ' +
+    '<button data-help="lead-notes-files-history#lead#4" type="button" class="btn-gold gm-note-save" ' +
       'onclick="gmAddNote(' + pj + ',' + idj + ')">' +
       gmT("Adicionar", "Add") + '</button></div>';
 
   if (failed) {
-    inner += '<p class="muted" style="padding:10px 12px;">' +
+    inner += '<p class="u-p-10px-12px muted">' +
       gmT("N\u00e3o foi poss\u00edvel carregar as notas.", "Could not load the notes.") + '</p>';
   } else if (!notes.length) {
-    inner += '<p class="muted" style="padding:10px 12px;">' +
+    inner += '<p class="u-p-10px-12px muted">' +
       gmT("Nenhuma nota ainda.", "No notes yet.") + '</p>';
   } else {
     notes.forEach(function(n) {
@@ -4086,9 +4385,9 @@ function gmRenderNotes(parentType, parentId, failed) {
         // else's regardless -- this hides a button that would only ever 403.
         (n.is_mine ?
           '<div class="gm-note-actions">' +
-            '<button type="button" class="gm-note-act" onclick="gmEditNote(' + pj + ',' + idj + ',' +
+            '<button data-help="lead-notes-files-history#lead#6" type="button" class="gm-note-act" onclick="gmEditNote(' + pj + ',' + idj + ',' +
               JSON.stringify(n.id).replace(/"/g, "&quot;") + ')">' + gmT("Editar", "Edit") + '</button>' +
-            '<button type="button" class="gm-note-act gm-note-act-del" onclick="gmDeleteNote(' + pj + ',' + idj + ',' +
+            '<button data-help="lead-notes-files-history#lead#6" type="button" class="gm-note-act gm-note-act-del" onclick="gmDeleteNote(' + pj + ',' + idj + ',' +
               JSON.stringify(n.id).replace(/"/g, "&quot;") + ')">' + gmT("Excluir", "Delete") + '</button>' +
           '</div>' : "") +
         '</div>';
@@ -4166,6 +4465,11 @@ function gmDeleteNoteDo(parentType, parentId, noteId) {
 function gmUploadLeadFile(leadId, input) {
   if (!input.files || !input.files[0]) { return; }
   var file = input.files[0];
+  if (window.PORTAL_CLIENT_FILES && window.cfUploadStart) {
+    input.value = "";
+    cfUploadStart({ file: file, lead_id: leadId, done: function() { gmLoadLeadFiles(leadId); } });
+    return;
+  }
 
   // Checked here as well as in the Worker so a phone user gets an immediate
   // answer instead of waiting out a 15 MB upload to be told no.
@@ -4199,6 +4503,7 @@ function gmDeleteLeadFile(leadId, fileId) {
   gmAsk({
     message: gmT("Remover este arquivo?", "Remove this file?"),
     yes: gmT("Sim, remover", "Yes, remove"), keep: gmT("Manter", "Keep it"),
+    help: "lead-notes-files-history#lead#12",
     onYes: function() { gmDeleteLeadFileDo(leadId, fileId); }
   });
 }
@@ -4218,10 +4523,10 @@ function gmDeleteLeadFileDo(leadId, fileId) {
 function gmOpenStagePicker() {
   var lead = gmDetailLead;
   var stages = gmConfig.method.stages;
-  var body = '<div class="gm-chip-set" style="flex-direction:column;align-items:stretch;">';
+  var body = '<div class="u-fd-column u-ai-stretch gm-chip-set">';
   stages.forEach(function(stage) {
     body += '<button type="button" class="gm-choice-chip' + (stage === lead.estagio ? " gm-chip-sel" : "") +
-      '" style="text-align:left;" onclick="gmSetStage(\'' + escHtml(stage).replace(/'/g, "\\'") + '\')">' +
+      '" style="text-align:left;" onclick="gmSetStage(\'' + escHtml(String(stage).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\')">' +
       gmPillHtml(gmStageLabel(stage), GM_STAGE_PILL[stage]) + '</button>';
   });
   body += '</div>' +
@@ -4229,17 +4534,18 @@ function gmOpenStagePicker() {
   gmSheetOpen(escHtml(lead.cliente) + ' — ' + gmT("Estágio", "Stage"), body, "crm-stage-picker");
 }
 
-function gmSetStage(stage) {
+// hooks (optional, the Board in lead-views.js): { after, onFail } replace the redraw of the lead card and the plain error toast.
+function gmSetStage(stage, hooks) {
   // Every move INTO Perdido asks why first. The same step is used by the grid.
   if (stage === "perdido" && gmDetailLead && gmDetailLead.estagio !== "perdido") { gmLeadOpenLostFlow(gmDetailLead, false); return; }
   gmSaveLeadField("estagio", stage, function() {
-    gmRenderLeadSheet();
+    if (hooks && hooks.after) { hooks.after(); } else { gmRenderLeadSheet(); }
     // A won lead BECOMES a project, the way a lead becomes an active client on
     // the Apex side. Fired after the stage save succeeds, never before: a
     // project created against a stage change that then failed would be a
     // project for a lead nobody actually won.
     if (stage === "fechado") { gmPromoteLead(); }
-  });
+  }, null, null, null, hooks && hooks.onFail);
 }
 
 // Carry the open lead forward into a project. The server does the field copy
@@ -4421,7 +4727,8 @@ function gmSaveLeadField(key, value, after, reason, leadOverride, extra, onFail)
       // lookup missed from the second quick edit on and the open sheet kept
       // redrawing the old values while D1 had the new ones.
       var idx = -1;
-      gmLeadsData.leads.forEach(function(l, i) { if (l.id === lead.id) { idx = i; } });
+      // The list is not loaded when the send sheet is reached without the Pipeline.
+      ((gmLeadsData && gmLeadsData.leads) || []).forEach(function(l, i) { if (l.id === lead.id) { idx = i; } });
       if (gmDetailLead && gmDetailLead.id === lead.id) { lead = gmDetailLead; }
       if (d.lead) {
         // keep the joined partner name fresh
@@ -4508,13 +4815,20 @@ function gmDeleteLead() {
     message: gmT("Excluir o lead \"" + lead.cliente + "\"? Essa ação não pode ser desfeita.",
                           "Delete lead \"" + lead.cliente + "\"? This cannot be undone."),
     yes: gmT("Sim, excluir o lead", "Yes, delete the lead"), keep: gmT("Manter o lead", "Keep the lead"),
+    help: { yes: "lead-notes-files-history#lead#16", keep: "lead-notes-files-history#lead#17" },
     onYes: function() { gmDeleteLeadDo(); }
   });
 }
 function gmDeleteLeadDo() {
   var lead = gmDetailLead;
   gmApi("leads/" + lead.id, { method: "DELETE" })
-    .then(function() { gmSheetClose(); gmLoadCrmSilent(); })
+    .then(function() {
+      var p = gmPendingRead();
+      if (p && p.lead_id === lead.id) { gmPendingClear(); }
+      gmDetailLead = null;
+      gmSheetClose();
+      gmLoadCrmSilent();
+    })
     .catch(function(e) {
       console.error(e);
       if (e && e.data && e.data.code === "lead_has_project") { gmLeadHasProjectCard(e.data.job_id); return; }
@@ -4570,12 +4884,12 @@ function gmRenderRoadmap() {
       gmT("ações realizadas", "actions done") + " · " + (s.completion_pct || 0) + '%</div></div>';
   }
   if (!items.length) {
-    html += '<p class="muted" style="margin-top:10px;">' + gmT("Nenhuma ação cadastrada ainda.", "No actions yet.") + '</p>';
+    html += '<p class="u-mt-10px muted">' + gmT("Nenhuma ação cadastrada ainda.", "No actions yet.") + '</p>';
   } else {
     items.forEach(function(item, i) {
       html += '<button type="button" class="gm-row" data-tour="roadmap-row" onclick="gmOpenRoadmap(' + i + ')">' +
         '<span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(item.acao) + '</span>' +
+        '<span class="u-ws-normal gm-lead-name">' + escHtml(item.acao) + '</span>' +
         '<div class="gm-lead-sub">' +
         [item.mes ? gmStatusLabel(item.mes) : null, item.frente, item.responsavel].filter(function(x) { return !!x; }).map(escHtml).join(" · ") +
         '</div></span>' +
@@ -4615,9 +4929,9 @@ function gmRenderBase() {
   var items = gmBaseData.items;
   var html = '<div class="content-card">' +
     '<div class="card-title">' + gmT("Clientes antigos para reativar", "Dormant customers to reactivate") + '</div>' +
-    '<p class="muted" style="margin-bottom:8px;">' +
+    '<p class="u-mb-8px muted">' +
     gmT("Marcar como Reativado cria um novo lead no CRM com origem “Base de Clientes”.",
-        "Marking as Reativado creates a new CRM lead with source “Base de Clientes”.") + '</p>';
+        "Marking as Reactivated creates a new CRM lead with source “Customer base”.") + '</p>';
   if (!items.length) {
     html += '<p class="muted">' + gmT("Nenhum cliente cadastrado ainda.", "No customers yet.") + '</p>';
   } else {
@@ -4653,7 +4967,7 @@ function gmReactivateBase() {
   gmAsk({
     message: gmT(
     "Reativar \"" + row.cliente + "\"?\n\nIsso cria um novo lead no CRM com origem “Base de Clientes” e marca este cliente como Reativado.",
-    "Reactivate \"" + row.cliente + "\"?\n\nThis creates a new CRM lead with source “Base de Clientes” and marks this customer as Reativado."),
+    "Reactivate \"" + row.cliente + "\"?\n\nThis creates a new CRM lead with source “Customer base” and marks this customer as Reactivated."),
     yes: gmT("Sim, criar o lead", "Yes, create the lead"), keep: gmT("N\u00e3o criar", "Do not create it"),
     onYes: function() { gmReactivateBaseDo(); }
   });
@@ -4794,7 +5108,7 @@ function gmIcon(name) {
     return '<svg viewBox="0 0 24 24" fill="currentColor">' +
       '<path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.16-.17.2-.35.22-.65.07' +
       '-.3-.15-1.25-.46-2.38-1.47-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5' +
-      '.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48' +
+      '.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 ' +
       '0 1.46 1.06 2.87 1.21 3.07.15.2 2.1 3.2 5.08 4.49.71.3 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.09 1.76-.72 2.01-1.41' +
       '.25-.7.25-1.29.17-1.42-.07-.12-.27-.2-.57-.35z"/>' +
       '<path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5.05-1.32A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.18-1.14l-.3-.18-3 .78.8-2.92' +
@@ -4809,7 +5123,7 @@ function gmRenderPartners() {
   var partners = gmPartnersData.partners;
   var html = '<div class="content-card">' +
     '<div class="card-title">' + gmT("Parceiros de indicação", "Referral partners") + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;" data-tour="partners-attribution">' +
+    '<p class="u-mb-12px muted" data-tour="partners-attribution">' +
     gmT("Leads indicados e receita gerada são calculados automaticamente do CRM pelo vínculo do lead com o parceiro.",
         "Referred leads and revenue are calculated automatically from the CRM via each lead's partner link.") + '</p>';
   if (!partners.length) {
@@ -5199,17 +5513,17 @@ function gmFinFilterCardHtml() {
     '<div class="card-title">' + gmT("Período", "Period") + '</div>' +
     chipsHtml;
   if (months.length) {
-    html += '<select id="gmFinMonthPick" class="gm-input" style="margin-top:8px;" onchange="gmFinMonthPick(this.value)">' +
+    html += '<select id="gmFinMonthPick" class="u-mt-8px gm-input" onchange="gmFinMonthPick(this.value)">' +
       monthOpts + '</select>';
   }
   html += '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;">' +
-    '<div style="flex:1 1 130px;min-width:130px;"><label class="gm-field-label" for="gmFinFrom">' + gmT("De", "From") + '</label>' +
+    '<div class="u-flex-1-1-130px u-minw-130px"><label class="gm-field-label" for="gmFinFrom">' + gmT("De", "From") + '</label>' +
     '<input type="date" id="gmFinFrom" class="gm-input" value="' + escHtml(gmFinFrom) + '" onchange="gmFinDateInputChange()"></div>' +
-    '<div style="flex:1 1 130px;min-width:130px;"><label class="gm-field-label" for="gmFinTo">' + gmT("Até", "To") + '</label>' +
+    '<div class="u-flex-1-1-130px u-minw-130px"><label class="gm-field-label" for="gmFinTo">' + gmT("Até", "To") + '</label>' +
     '<input type="date" id="gmFinTo" class="gm-input" value="' + escHtml(gmFinTo) + '" onchange="gmFinDateInputChange()"></div>' +
     '</div>';
   if (invalid) {
-    html += '<p class="muted" style="color:var(--danger,#c0392b);font-size:12px;margin:6px 0 0;">' +
+    html += '<p class="u-c-danger-c0392b u-fs-12px u-m-6px-0-0 muted">' +
       gmT("A data inicial deve ser antes da final. Mostrando o período anterior.",
           "The start date must be before the end date. Showing the previous period.") + '</p>';
   }
@@ -5326,7 +5640,15 @@ function gmFinOpeningLiveText(cents, monthIso) {
     ": " + fmtNum(cents / 100, "currency");
 }
 
+// The starting balance belongs to Consulting. Staff on the Business System side (html.bs-ui, set by bs-ui.js)
+// never see it; a client's own screen is not affected.
+function gmFinOpeningHiddenForStaff() {
+  return typeof document !== "undefined" && !!document.documentElement && !!document.documentElement.classList &&
+    document.documentElement.classList.contains("bs-ui");
+}
+
 function gmFinOpeningCardHtml() {
+  if (gmFinOpeningHiddenForStaff()) { return ""; }
   var cfg = gmFinOpeningCfg();
   var avail = cfg.opening_balance_available === true;
   var has = gmFinOpeningHas(cfg);
@@ -5346,7 +5668,7 @@ function gmFinOpeningCardHtml() {
   }
   var html = '<div class="content-card' + (asked ? ' gm-opening-hl' : '') + '" data-tour="finance-opening">' +
     '<div class="card-title">' + gmT("Saldo de abertura", "Starting balance") + '</div>' +
-    '<p class="muted" style="margin:0 0 8px;">' + escHtml(line) + '</p>';
+    '<p class="u-m-0-0-8px muted">' + escHtml(line) + '</p>';
   if (avail && !preview) {
     html += '<button data-help="finances#balance#' + (has ? '6' : '1') + '" type="button" class="' + (asked ? 'btn-gold' : 'btn-outline') + ' gm-add-btn" onclick="gmFinOpeningOpen()">' +
       (asked ? gmT("Informar saldo", "Enter balance") : (has ? gmT("Alterar", "Change") : gmT("Definir", "Set"))) + '</button>';
@@ -5356,8 +5678,8 @@ function gmFinOpeningCardHtml() {
 
 // The short line under the month cards while nothing has been answered.
 function gmFinUnansweredNoteHtml(cfg) {
-  if (cfg.opening_balance_available !== true || gmFinOpeningAnswered(cfg)) { return ""; }
-  return '<p class="muted" style="font-size:12px;margin:8px 0 0;">' +
+  if (gmFinOpeningHiddenForStaff() || cfg.opening_balance_available !== true || gmFinOpeningAnswered(cfg)) { return ""; }
+  return '<p class="u-fs-12px u-m-8px-0-0 muted">' +
     escHtml(gmT("Este saldo só conta os lançamentos do Apex. Informe o saldo de abertura para corrigir.",
                 "This balance only counts entries in Apex. Enter your starting balance to correct it.")) + '</p>';
 }
@@ -5369,7 +5691,7 @@ var gmFinOpeningAskedMem = false;
 // answered. sessionStorage remembers it; when storage fails the in-page flag
 // still keeps it to once per page load.
 function gmFinOpeningAutoOpen() {
-  if (gmFinOpeningAskedMem) { return; }
+  if (gmFinOpeningHiddenForStaff() || gmFinOpeningAskedMem) { return; }
   if (!gmFinOpeningNeedsAnswer(gmFinOpeningCfg(), gmFinIsPreview())) { return; }
   var key = "gmFinOpeningAsked:" + clientId;
   gmFinOpeningAskedMem = true;
@@ -5411,7 +5733,7 @@ function gmFinOpeningOpen() {
     yearOpts += '<option value="' + k + '"' + (k === selY ? " selected" : "") + '>' + k + '</option>';
   }
   var body =
-    '<div class="gm-chip-set" style="margin-bottom:10px;">' +
+    '<div class="u-mb-10px gm-chip-set">' +
     '<button data-help="finances#balance#3" type="button" id="gmFinObTabMonth" class="gm-choice-chip gm-chip-sel" onclick="gmFinOpeningMode(\'month\')">' +
       gmT("Sei o saldo do início de um mês", "I know the balance at the start of a month") + '</button>' +
     '<button data-help="finances#balance#4" type="button" id="gmFinObTabToday" class="gm-choice-chip" onclick="gmFinOpeningMode(\'today\')">' +
@@ -5423,13 +5745,13 @@ function gmFinOpeningOpen() {
     '<select id="gmFinObMonth" class="gm-input">' + monthOpts + '</select>' +
     '<label class="gm-field-label" for="gmFinObYear">' + gmT("Ano", "Year") + '</label>' +
     '<select id="gmFinObYear" class="gm-input">' + yearOpts + '</select>' +
-    '<p class="muted" style="font-size:12px;margin:8px 0;">' +
+    '<p class="u-fs-12px u-m-8px-0 muted">' +
     gmT("Este é o dinheiro que a empresa já tinha no início desse mês, antes do primeiro lançamento no Apex.",
         "This is the money the company already had at the start of that month, before the first entry in Apex.") + '</p></div>' +
     '<div id="gmFinObTodayBox" style="display:none;">' +
     '<label class="gm-field-label" for="gmFinObTodayAmt">' + gmT("Saldo de hoje", "Balance today") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmFinObTodayAmt" class="gm-input" placeholder="0.00" oninput="gmFinOpeningLive()">' +
-    '<p class="muted" id="gmFinObLive" style="font-size:12px;margin:8px 0;"></p></div>' +
+    '<p class="u-fs-12px u-m-8px-0 muted" id="gmFinObLive"></p></div>' +
     '<div class="gm-editor-actions">' +
     '<button type="button" class="btn-outline" onclick="gmSheetClose()">' + gmT("Cancelar", "Cancel") + '</button>' +
     (answered ? '' : '<button data-help="finances#balance#5" type="button" class="btn-outline" id="gmFinObZero" onclick="gmFinOpeningZero()">' + gmT("Comecei do zero", "I started from zero") + '</button>') +
@@ -5556,7 +5878,7 @@ function gmRenderFinance() {
   if (monthly.some(function(m) { return m.saldo_inicial !== undefined; })) { html += gmFinUnansweredNoteHtml(cfg); }
   var undated = gmFinUndatedCount(allEntries);
   if (undated > 0) {
-    html += '<p class="muted" style="font-size:12px;margin:8px 0 0;">' + escHtml(gmFinUndatedNoteText(undated, isEn())) + '</p>';
+    html += '<p class="u-fs-12px u-m-8px-0-0 muted">' + escHtml(gmFinUndatedNoteText(undated, isEn())) + '</p>';
   }
   html += '</div>';
 
@@ -5569,16 +5891,16 @@ function gmRenderFinance() {
       var isIn = e.tipo === "Entrada";
       html += '<button type="button" class="gm-row" data-tour="finance-row" onclick="gmOpenFinance(' + i + ')">' +
         '<span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(e.descricao) + '</span>' +
+        '<span class="u-ws-normal gm-lead-name">' + escHtml(e.descricao) + '</span>' +
         '<div class="gm-lead-sub">' +
         [e.data ? formatDate(e.data) : null, e.categoria, e.obra_name].filter(function(x) { return !!x; }).map(escHtml).join(" · ") +
         '</div></span>' +
-        '<span class="gm-lead-side"><span class="' + (isIn ? "gm-ok" : "gm-warn") + '" style="font-size:14px;">' +
+        '<span class="gm-lead-side"><span class="u-fs-14px ' + (isIn ? "gm-ok" : "gm-warn") + '">' +
         (isIn ? "▲ " : "▼ ") + fmtNum(e.valor, "currency") + '</span>' +
         '<div class="gm-lead-sub">' + escHtml(e.tipo) + '</div></span>' +
         '</button>';
     });
-    html += '<p class="muted" style="margin-top:8px;">' +
+    html += '<p class="u-mt-8px muted">' +
       (filtered.length === 1
         ? gmT("1 lançamento", "1 entry")
         : gmT(filtered.length + " lançamentos", filtered.length + " entries")) + '</p>';
@@ -5843,11 +6165,11 @@ function gmRenderJobs() {
   var html = '<div class="content-card">' +
     '<div class="card-title">' + (gmIsSeller() ? gmT("Projetos", "Projects") : gmT("Projetos e margem", "Projects & margin")) + '</div>' +
     (gmIsSeller() ? "" : (target === null || target === undefined
-      ? '<p class="muted" style="margin-bottom:8px;">' +
+      ? '<p class="u-mb-8px muted">' +
         '<strong>' + gmT("Margem mínima: não definida (opcional).", "Minimum margin: not set (optional).") + '</strong> ' +
         gmT("Defina em Ajustes ou nas configurações de documentos; o assistente avisa quando um orçamento ou projeto fica abaixo dela.",
             "Set it in Settings or in the document settings; the assistant warns when an estimate or project falls below it.") + '</p>'
-      : '<p class="muted" style="margin-bottom:8px;">' +
+      : '<p class="u-mb-8px muted">' +
         gmT("Margem mínima: ", "Minimum margin: ") + fmtNum(target, "percent") +
         gmT(" — opcional; o assistente avisa abaixo disso, nada é bloqueado.", " — optional; the assistant warns below it, nothing is blocked.") + '</p>'));
   html += gmJobMonthFilterHtml();
@@ -5873,7 +6195,7 @@ function gmRenderJobs() {
     return !own && !viaLead;
   }).length;
   if (jobs.length && noCoords) {
-    html += '<p class="muted" style="margin-top:4px;">' +
+    html += '<p class="u-mt-4px muted">' +
       gmT(noCoords + " de " + jobs.length + " projetos sem coordenadas de mapa.",
           noCoords + " of " + jobs.length + " projects have no map coordinates.") + '</p>';
   }
@@ -5909,7 +6231,7 @@ function gmRenderJobs() {
       }
       html += '<button type="button" class="gm-row" data-tour="jobs-row" onclick="gmOpenJob(' + i + ')">' +
         '<span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(j.obra) + '</span>' +
+        '<span class="u-ws-normal gm-lead-name">' + escHtml(j.obra) + '</span>' +
         '<div class="gm-lead-sub">' +
         [j.valor !== null && j.valor !== undefined ? fmtNum(j.valor, "currency") : null, j.mes_entrega ? gmStatusLabel(j.mes_entrega) : null]
           .filter(function(x) { return !!x; }).map(escHtml).join(" · ") + '</div>' +
@@ -6048,13 +6370,13 @@ function gmRenderPricing() {
   if (gmIsSeller()) {
     // A seller sees the price list only (C13): no costs exist on their side.
     html += '<div class="card-title">' + gmT("Tabela de preços", "Price list") + '</div>' +
-      '<p class="muted" style="margin-bottom:12px;">' + escHtml(String(items.length)) + " " + gmT("itens · os preços que você usa nos orçamentos", "items · the prices you use on estimates") + '</p>';
+      '<p class="u-mb-12px muted">' + escHtml(String(items.length)) + " " + gmT("itens · os preços que você usa nos orçamentos", "items · the prices you use on estimates") + '</p>';
   } else {
     html += '<div class="card-title">' + gmT("Tabela de preços e custos", "Pricing & costs") + '</div>' +
-      '<p class="muted" style="margin-bottom:8px;">' +
+      '<p class="u-mb-8px muted">' +
       gmT("O que cada item custa contra o que você cobra.",
           "What each item costs against what you charge.") + '</p>' +
-      '<p class="muted" style="margin-bottom:12px;">' +
+      '<p class="u-mb-12px muted">' +
       escHtml(String(items.length)) + " " + gmT("itens", "items") + " · " +
       escHtml(String(withCosts)) + " " + gmT("com custos preenchidos", "with costs filled in") +
       '</p>';
@@ -6071,7 +6393,7 @@ function gmRenderPricing() {
   // customer description. A badge, never a block.
   var needsCount = items.filter(function(it) { return it.needs_info; }).length;
   if (needsCount) {
-    html += '<div class="gm-subnav" role="tablist" style="margin-bottom:10px;">' +
+    html += '<div class="u-mb-10px gm-subnav" role="tablist">' +
       '<button type="button" role="tab" class="gm-stage-chip' + (!gmPricingNeedsOnly ? " gm-chip-active" : "") + '" aria-selected="' + (!gmPricingNeedsOnly ? "true" : "false") + '" onclick="gmPricingNeedsOnly = false; gmRenderPricing();">' + gmT("Todos", "All") + ' <span class="gm-chip-count">' + items.length + '</span></button>' +
       '<button type="button" role="tab" class="gm-stage-chip' + (gmPricingNeedsOnly ? " gm-chip-active" : "") + '" aria-selected="' + (gmPricingNeedsOnly ? "true" : "false") + '" onclick="gmPricingNeedsOnly = true; gmRenderPricing();">' + gmT("Faltam dados", "Needs info") + ' <span class="gm-chip-count">' + needsCount + '</span></button></div>';
   }
@@ -6089,7 +6411,7 @@ function gmRenderPricing() {
       var kindWord = GmLabels.pricingKindLabel(it.kind || "product", isEn());
       html += '<button type="button" class="gm-row" onclick="gmOpenPricing(' + i + ')">' +
         '<span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(it.item) + (it.needs_info ? ' <span class="gm-pill gm-gold">● ' + gmT("Faltam dados", "Needs info") + '</span>' : "") +
+        '<span class="u-ws-normal gm-lead-name">' + escHtml(it.item) + (it.needs_info ? ' <span class="gm-pill gm-gold">● ' + gmT("Faltam dados", "Needs info") + '</span>' : "") +
         (!ro && it.abc_item_number ? ' <span class="gm-pill gm-muted">ABC</span>' : "") + '</span>' +
         '<div class="gm-lead-sub">' +
         [it.category || null, it.kind === "addon" ? kindWord : null, it.unit,
@@ -6110,7 +6432,7 @@ function gmRenderPricing() {
   }
 
   if (!ro) { html += gmAbcPlPricingHtml(items); }
-  if (!ro) { html += '<div style="margin:6px 0;">' + gmMatPricingButtonsHtml() + (gmAbcPlReady() ? '<button type="button" class="btn-gold gm-add-btn" onclick="gmMatOrdersOpen()">' + gmT("Pedidos de material", "Materials orders") + '</button>' : "") + '</div>'; }
+  if (!ro) { html += '<div class="u-m-6px-0">' + gmMatPricingButtonsHtml() + (gmAbcPlReady() ? '<button type="button" class="btn-gold gm-add-btn" onclick="gmMatOrdersOpen()">' + gmT("Pedidos de material", "Materials orders") + '</button>' : "") + '</div>'; }
   if (!ro) {
     html += '<button type="button" class="btn-gold gm-add-btn" onclick="gmOpenPricing(-1)">' +
       gmT("+ Novo item", "+ New item") + '</button>' +
@@ -6137,7 +6459,7 @@ function gmRenderPricingReadOnlySheet(it) {
         gmSheetRowHtml("compass", gmT("Margem", "Margin"), gmPricingMarginHtml(it.margin, it.margin_pct))
       : ""));
   body += gmSheetSection(gmT("Descrição para o cliente", "Customer description"),
-    '<div class="gm-sheet-row" style="cursor:default;"><span class="gm-sheet-row-body"><span class="gm-sheet-row-value' +
+    '<div class="u-cur-default gm-sheet-row"><span class="gm-sheet-row-body"><span class="gm-sheet-row-value' +
     (it.description ? "" : " gm-empty") + '" style="white-space:pre-wrap;">' +
     (it.description ? escHtml(it.description) : "—") + '</span></span></div>');
   gmSheetOpen(escHtml(it.item || gmT("Item", "Item")), body, null, "pricing-item-and-import#item");
@@ -6211,19 +6533,19 @@ function gmRenderPricingSheet() {
       'oninput="gmPricingDraftSet(\'description\', this.value)">' + escHtml(d.description) + '</textarea>' +
     '</div>';
 
-  body += '<div class="gm-sheet-section">' +
+  if (!gmCostsHidden()) { body += '<div class="gm-sheet-section">' +
     '<div class="gm-field-label">' + gmT("Custos", "Costs") + '</div>' +
     '<div id="gmPricingLines">' + gmPricingLinesHtml() + '</div>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmPricingAddLine()">' +
     gmT("+ Adicionar custo", "+ Add cost") + '</button>' +
-    '</div>';
+    '</div>'; }
 
   body += '<div class="gm-sheet-section">' +
     '<label class="gm-field-label" for="gmPricingPrice">' + gmT("Preço de venda ($)", "Sale price ($)") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmPricingPrice" class="gm-input" value="' + escHtml(d.price) + '" ' +
       'oninput="gmPricingDraftSet(\'price\', this.value)">' +
     gmExtraPriceHtml(d) +
-    '<div id="gmPricingTotals">' + gmPricingTotalsHtml() + '</div>' +
+    (gmCostsHidden() ? "" : '<div id="gmPricingTotals">' + gmPricingTotalsHtml() + '</div>') +
     '</div>';
 
   body += '<div class="gm-sheet-section">' +
@@ -6248,7 +6570,7 @@ function gmRenderPricingSheet() {
 function gmPricingLinesHtml() {
   var d = gmPricingDraft;
   if (!d.lines.length) {
-    return '<p class="muted" style="padding:4px 0;">' +
+    return '<p class="u-p-4px-0 muted">' +
       gmT("Nenhum custo lançado.", "No costs entered.") + '</p>';
   }
   var h = "";
@@ -6366,6 +6688,7 @@ function gmPricingSave() {
     cost_breakdown: lines
   };
   if (payload.price !== null && !isFinite(payload.price)) { payload.price = null; }
+  if (gmCostsHidden()) { delete payload.cost_breakdown; }
   var mat = gmMatSavePayload(d);
   if (mat === null) { gmToast(gmT("Use um número de 0 a 100, com uma casa decimal, no material extra.", "Use a number from 0 to 100, with one decimal, for the extra material.")); return; }
   var isNew = !d.id, extraTyped = GM_MEASURE.parseExtraPercent(d.extra);
@@ -6467,16 +6790,16 @@ function gmAbcPlPricingHtml(items) {
   if (!gmAbcPlReady()) { return ""; }
   var linked = (items || []).filter(function(it) { return !!it.abc_item_number; });
   var last = gmAbcPlLastSync(items);
-  var h = '<div style="margin:14px 0 4px;">' +
+  var h = '<div class="u-m-14px-0-4px">' +
     '<button type="button" class="btn-gold gm-add-btn"' + GM_ABC_PL_HELP + ' onclick="gmAbcPlOpen()">' + escHtml(gmT("Adicionar da ABC Supply", "Add from ABC Supply")) + '</button>';
   if (linked.length) {
     h += '<button type="button" class="btn-gold gm-add-btn"' + GM_ABC_PL_HELP + (gmAbcPlBusy ? " disabled" : "") + ' onclick="gmAbcPlRefresh(this)">' + escHtml(gmT("Atualizar custos da ABC (reserva)", "Update costs from ABC (backup)")) + '</button>' +
-      '<p class="muted" style="margin:6px 0 0;">' + escHtml(last ? gmT("Última atualização da ABC: ", "Last update from ABC: ") + formatDateUTC(last) : gmT("Ainda sem atualização da ABC.", "No update from ABC yet.")) + '</p>';
+      '<p class="u-m-6px-0-0 muted">' + escHtml(last ? gmT("Última atualização da ABC: ", "Last update from ABC: ") + formatDateUTC(last) : gmT("Ainda sem atualização da ABC.", "No update from ABC yet.")) + '</p>';
   }
-  h += '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT(
+  h += '<p class="u-m-6px-0-0 muted">' + escHtml(gmT(
     "Atualizar muda só a tabela de preços. Orçamentos, contratos e faturas que você já fez mantêm os valores que salvaram.",
     "Updating changes the Price list only. Estimates, contracts and invoices you already made keep the rates they saved.")) + '</p>';
-  if (gmAbcPlMsg) { h += '<p style="margin:8px 0 0;">' + escHtml(gmAbcPlMsg) + '</p>'; }
+  if (gmAbcPlMsg) { h += '<p class="u-m-8px-0-0">' + escHtml(gmAbcPlMsg) + '</p>'; }
   return h + '</div>';
 }
 function gmAbcPlRefresh(btn) {
@@ -6531,9 +6854,9 @@ function gmAbcPlRenderSheet() {
       'placeholder="' + escHtml(gmT("Pelo menos 3 letras", "At least 3 characters")) + '" ' +
       'oninput="gmAbcPlFind.q = this.value" onkeydown="if (event.key === \'Enter\') { gmAbcPlSearch(null); }">' +
     '<button type="button" class="gm-btn-primary"' + GM_ABC_PL_HELP + (f.loading ? " disabled" : "") + ' onclick="gmAbcPlSearch(this)">' + escHtml(gmT("Buscar", "Search")) + '</button>' +
-    '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("Os custos mostrados são os da sua própria conta da ABC.", "The costs shown are those of your own ABC account.")) + '</p>' +
+    '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("Os custos mostrados são os da sua própria conta da ABC.", "The costs shown are those of your own ABC account.")) + '</p>' +
     gmBrSheetTopHtml(f) + '</div>';
-  if (f.error) { body += '<p class="gm-warn" style="margin:0 0 10px;">' + escHtml(f.error) + '</p>'; }
+  if (f.error) { body += '<p class="u-m-0-0-10px gm-warn">' + escHtml(f.error) + '</p>'; }
   if (f.loading) { body += '<p class="muted">' + escHtml(gmT("Buscando...", "Searching...")) + '</p>'; }
   if (f.items && !f.items.length && !f.loading) {
     body += '<p class="muted">' + escHtml(gmT("Nenhum item encontrado.", "No items found.")) + '</p>';
@@ -6546,7 +6869,7 @@ function gmAbcPlRenderSheet() {
   (f.items || []).forEach(function(it, i) {
     var on = !!f.picked[i];
     if (on) { pickedCount++; }
-    body += '<div class="gm-sheet-section" style="margin-bottom:8px;">' +
+    body += '<div class="u-mb-8px gm-sheet-section">' +
       '<label style="display:block;"><input type="checkbox"' + (on ? " checked" : "") + (it.has_price ? "" : " disabled") + ' onchange="gmAbcPlPick(' + i + ', this.checked)"> ' +
       '<strong>' + escHtml(it.description) + '</strong></label>' +
       '<div class="muted">' + escHtml([it.item_number, it.category,
@@ -6578,11 +6901,11 @@ function gmAbcPlRenderSheet() {
   }
   body += gmBrCantFindHtml(f);
   if (f.result) {
-    if (f.result.created.length) { body += '<p style="margin:10px 0 4px;">' + escHtml(f.result.created.length + gmT(" itens adicionados. O preço de venda fica em branco para você preencher.", " items added. The sale price stays empty for you to fill in.")) + '</p>'; }
+    if (f.result.created.length) { body += '<p class="u-m-10px-0-4px">' + escHtml(f.result.created.length + gmT(" itens adicionados. O preço de venda fica em branco para você preencher.", " items added. The sale price stays empty for you to fill in.")) + '</p>'; }
     f.result.skipped.forEach(function(s) {
       // An item that is already on the Price list is named, never skipped in silence.
       var nm = s.item_number; (f.items || []).forEach(function(x) { if (x.item_number === s.item_number) { nm = x.description || s.item_number; } });
-      body += '<p class="' + (s.reason === "already_linked" ? "" : "muted") + '" style="margin:2px 0;">' + escHtml(s.reason === "already_linked" ? gmT("Já está na sua lista de preços: ", "Already on your Price list: ") + nm : s.item_number + ": " + gmAbcPlReasonText(s.reason)) + '</p>';
+      body += '<p class="u-m-2px-0 ' + (s.reason === "already_linked" ? "" : "muted") + '">' + escHtml(s.reason === "already_linked" ? gmT("Já está na sua lista de preços: ", "Already on your Price list: ") + nm : s.item_number + ": " + gmAbcPlReasonText(s.reason)) + '</p>';
     });
   }
   gmSheetOpen(escHtml(f.draftId ? gmT("Adicionar linha da ABC", "Add a line from ABC") : gmT("Adicionar da ABC Supply", "Add from ABC Supply")), body, null, "pricing-item-and-import#item");
@@ -6662,16 +6985,16 @@ function gmAbcPlItemSectionHtml(d) {
   var h = '<div class="gm-sheet-section"><div class="gm-field-label">' + escHtml(gmT("ABC Supply", "ABC Supply")) + '</div>';
   if (linked) {
     var costed = d.abc_cost !== null && d.abc_cost !== undefined;
-    h += '<p style="margin:2px 0;"><strong>' + escHtml(gmT("Item da ABC: ", "ABC item: ") + d.abc_item_number) + '</strong></p>' +
-      '<p class="muted" style="margin:2px 0;">' + escHtml(gmT("Unidade da ABC: ", "ABC unit: ") + (d.abc_unit || "")) + '</p>' +
-      '<p class="muted" style="margin:2px 0;">' + escHtml(d.abc_units_per_apex_unit !== null && d.abc_units_per_apex_unit !== undefined
+    h += '<p class="u-m-2px-0"><strong>' + escHtml(gmT("Item da ABC: ", "ABC item: ") + d.abc_item_number) + '</strong></p>' +
+      '<p class="u-m-2px-0 muted">' + escHtml(gmT("Unidade da ABC: ", "ABC unit: ") + (d.abc_unit || "")) + '</p>' +
+      '<p class="u-m-2px-0 muted">' + escHtml(d.abc_units_per_apex_unit !== null && d.abc_units_per_apex_unit !== undefined
         ? gmT("Conversão: ", "Conversion: ") + d.abc_units_per_apex_unit + gmT(" da sua unidade em 1 da ABC", " of your unit in 1 ABC unit")
         : (costed ? gmT("Mesma unidade, sem conversão", "Same unit, no conversion") : "")) + '</p>';
     if (costed) {
-      h += '<p class="muted" style="margin:2px 0;">' + escHtml(gmT("Custo ABC: ", "ABC cost: ") + gmMoney(Math.round(d.abc_cost * 100)) + (d.unit ? gmT(" por ", " per ") + d.unit : "")) + '</p>' +
-        '<p class="muted" style="margin:2px 0 8px;">' + (gmAbcLiveLabelHtml(gmPricingRowById(d.id) || { id: d.id, abc_item_number: d.abc_item_number, abc_cost_synced_at: d.abc_cost_synced_at }) || escHtml(d.abc_cost_synced_at ? gmT("Última atualização da ABC: ", "Last update from ABC: ") + formatDateUTC(d.abc_cost_synced_at) : "")) + '</p>';
+      h += '<p class="u-m-2px-0 muted">' + escHtml(gmT("Custo ABC: ", "ABC cost: ") + gmMoney(Math.round(d.abc_cost * 100)) + (d.unit ? gmT(" por ", " per ") + d.unit : "")) + '</p>' +
+        '<p class="u-m-2px-0-8px muted">' + (gmAbcLiveLabelHtml(gmPricingRowById(d.id) || { id: d.id, abc_item_number: d.abc_item_number, abc_cost_synced_at: d.abc_cost_synced_at }) || escHtml(d.abc_cost_synced_at ? gmT("Última atualização da ABC: ", "Last update from ABC: ") + formatDateUTC(d.abc_cost_synced_at) : "")) + '</p>';
     } else {
-      h += '<p class="gm-warn" style="margin:6px 0;">' + escHtml(gmT("Informe a conversão de unidade", "Set the unit conversion")) + '</p>' +
+      h += '<p class="u-m-6px-0 gm-warn">' + escHtml(gmT("Informe a conversão de unidade", "Set the unit conversion")) + '</p>' +
         '<label class="gm-field-label" for="gmAbcPlConvItem">' + escHtml(gmT("Quantas ", "How many ") + (d.unit || "") + gmT(" cabem em 1 ", " are in 1 ") + (d.abc_unit || "")) + '</label>' +
         '<input type="text" inputmode="decimal" id="gmAbcPlConvItem" class="gm-input" value="">' +
         '<button type="button" class="gm-btn-primary"' + GM_ABC_PL_HELP + ' onclick="gmAbcPlItemLink(true)">' + escHtml(gmT("Salvar conversão", "Save conversion")) + '</button>';
@@ -6681,7 +7004,7 @@ function gmAbcPlItemSectionHtml(d) {
     }
     h += '<button type="button" class="gm-btn-secondary"' + GM_ABC_PL_HELP + ' onclick="gmAbcPlUnlinkAsk()">' + escHtml(gmT("Desligar da ABC", "Unlink from ABC")) + '</button>';
   } else {
-    h += '<p class="muted" style="margin:2px 0 8px;">' + escHtml(gmT("Salve as mudanças do item antes de ligar. O custo da ABC entra como uma linha de custo; o preço de venda não muda.",
+    h += '<p class="u-m-2px-0-8px muted">' + escHtml(gmT("Salve as mudanças do item antes de ligar. O custo da ABC entra como uma linha de custo; o preço de venda não muda.",
       "Save the item's changes before linking. The ABC cost is added as one cost line; the sale price does not change.")) + '</p>' +
       '<label class="gm-field-label" for="gmAbcPlNum">' + escHtml(gmT("Número do item na ABC", "ABC item number")) + '</label>' +
       '<input type="text" id="gmAbcPlNum" class="gm-input" maxlength="30" value="">' +
@@ -6895,7 +7218,7 @@ function gmMatItemSectionHtml(d) {
       kinds.map(function(k) { return '<option value="' + k[0] + '"' + ((d.measure_kind || "") === k[0] ? " selected" : "") + '>' + escHtml(k[1]) + '</option>'; }).join("") +
     '</select>';
   if (eff === "counted") {
-    h += '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("Item contado: não leva material extra.", "Counted item: no extra material.")) + '</p>';
+    h += '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("Item contado: não leva material extra.", "Counted item: no extra material.")) + '</p>';
   } else {
     h += '<button type="button" class="gm-btn-secondary" onclick="gmMatWizOpenFromSheet()">' + escHtml(gmT("Configurar material medido", "Set up measured material")) + '</button>';
   }
@@ -6907,9 +7230,9 @@ function gmExtraPriceHtml(d) {
   var parsed = GM_MEASURE.parseExtraPercent(d.extra);
   var h = '<label class="gm-field-label" for="gmMatExtra">' + gmT("Material extra (por cento)", "Extra material (percent)") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmMatExtra" class="gm-input" maxlength="5" value="' + escHtml(d.extra || "") + '" placeholder="' + escHtml(gmT("vazio = sem extra", "empty = no extra")) + '" oninput="gmMatExtraInput(this.value)">' +
-    '<p class="muted" id="gmMatExtraNote" style="margin:4px 0 0;">' + escHtml(gmMatExtraNoteText(d)) + '</p>';
+    '<p class="u-m-4px-0-0 muted" id="gmMatExtraNote">' + escHtml(gmMatExtraNoteText(d)) + '</p>';
   if (gmExtraReady()) {
-    h += '<p class="muted" style="margin:4px 0 0;">' + escHtml(gmT("Informe o preço sem material extra. O Apex soma o extra em cada orçamento.", "Enter your price without extra material. Apex adds the extra on each estimate.")) + '</p>' +
+    h += '<p class="u-m-4px-0-0 muted">' + escHtml(gmT("Informe o preço sem material extra. O Apex soma o extra em cada orçamento.", "Enter your price without extra material. Apex adds the extra on each estimate.")) + '</p>' +
       '<div id="gmExtraLive">' + gmExtraLiveHtml(d) + '</div>';
   }
   if (gmMatStd !== null && gmMatStd !== undefined && !(parsed === gmMatStd && d.extra_source === "standard")) {
@@ -6925,15 +7248,15 @@ function gmExtraLiveHtml(d) {
   var pct = GM_MEASURE.parseExtraPercent(d.extra);
   if (!(pct > 0)) { return h; }
   if (orig && Number(orig.extra_priced) !== 1) {
-    h += '<p class="gm-warn" style="margin:4px 0 0;">' + escHtml(gmT("O material extra está desligado neste item até você salvar.", "Extra material is off for this item until you save it.")) + '</p>';
+    h += '<p class="u-m-4px-0-0 gm-warn">' + escHtml(gmT("O material extra está desligado neste item até você salvar.", "Extra material is off for this item until you save it.")) + '</p>';
   }
   var price = d.price === "" || d.price === null ? null : Number(d.price);
   var x = GM_MEASURE.extraCharge(pct, 100, price > 0 ? Math.round(price * 100) : 0, GM_MEASURE.itemCosts({ cost_breakdown: d.lines }));
   if (x && x.missing) {
-    h += '<button type="button" class="gm-btn-secondary" style="text-align:left;" onclick="gmExtraAddCosts()">' + escHtml(gmExtraMissingText()) + '</button>';
+    h += '<button type="button" class="u-ta-left gm-btn-secondary" onclick="gmExtraAddCosts()">' + escHtml(gmExtraMissingText()) + '</button>';
   } else if (x) {
     var base = Math.round(price * 100) * 100, unit = String(d.unit || "").trim();
-    h += '<p class="muted" style="margin:4px 0 0;">' + escHtml(gmT(
+    h += '<p class="u-m-4px-0-0 muted">' + escHtml(gmT(
       "Em 100 " + unit + ": " + gmMoney(base) + " de preço, mais " + gmMoney(x.amount_cents) + " de material extra, total " + gmMoney(base + x.amount_cents) + ".",
       "On 100 " + unit + ": " + gmMoney(base) + " price, plus " + gmMoney(x.amount_cents) + " extra material, total " + gmMoney(base + x.amount_cents) + ".")) + '</p>';
   }
@@ -7040,7 +7363,7 @@ function gmMatAskApply(count) {
 function gmMatStdOpen() {
   var body = '<div class="gm-sheet-section"><label class="gm-field-label" for="gmMatStdInput">' + gmT("Material extra padrão (por cento)", "Standard extra material (percent)") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmMatStdInput" class="gm-input" maxlength="5" value="' + escHtml(gmMatStd === null || gmMatStd === undefined ? "" : String(gmMatStd)) + '" placeholder="' + escHtml(gmT("vazio = sem padrão", "empty = no standard")) + '">' +
-    '<p class="muted" style="margin:4px 0 0;">' + escHtml(gmT("Vale só para itens medidos. Itens novos começam com este número.", "Applies to measured items only. New items start with this number.")) + '</p>' +
+    '<p class="u-m-4px-0-0 muted">' + escHtml(gmT("Vale só para itens medidos. Itens novos começam com este número.", "Applies to measured items only. New items start with this number.")) + '</p>' +
     '<button type="button" class="gm-btn-primary" onclick="gmMatStdSubmit()">' + escHtml(gmT("Salvar", "Save")) + '</button></div>';
   gmSheetOpen(escHtml(gmT("Material extra padrão", "Standard extra material")), body, null, "pricing-item-and-import#item");
 }
@@ -7102,8 +7425,8 @@ function gmMatWizFoot(w, canBack, nextLabel) {
 function gmMatWizRender() {
   var w = gmMatWiz; if (!w) { return; }
   var abc = !!w.row.abc_item_number;
-  var h = '<p class="muted" style="margin:0 0 8px;">' + escHtml(gmT("Passo ", "Step ") + w.step + gmT(" de 4. Você pode pular qualquer passo.", " of 4. You can skip any step.")) + '</p>';
-  if (w.err) { h += '<p class="gm-warn" style="margin:0 0 8px;">' + escHtml(w.err) + '</p>'; }
+  var h = '<p class="u-m-0-0-8px muted">' + escHtml(gmT("Passo ", "Step ") + w.step + gmT(" de 4. Você pode pular qualquer passo.", " of 4. You can skip any step.")) + '</p>';
+  if (w.err) { h += '<p class="u-m-0-0-8px gm-warn">' + escHtml(w.err) + '</p>'; }
   var next = gmT("Próximo", "Next");
   if (w.step === 1) {
     var opts = [["area", gmT("Área", "Area"), gmT("Ladrilho, pavers, piso, telhas", "Tile, pavers, flooring, shingles")], ["length", gmT("Comprimento", "Length"), gmT("Rodapé, calha, tubo", "Trim, gutter, pipe")],
@@ -7118,7 +7441,7 @@ function gmMatWizRender() {
           '<div class="gm-mat-row"><input type="text" inputmode="decimal" class="gm-input" aria-label="' + escHtml(gmT("Comprimento", "Length")) + '" placeholder="' + escHtml(gmT("Comprimento", "Length")) + '" value="' + escHtml(w.pl) + '" oninput="gmMatWiz.pl = this.value; gmMatWizCovNote()">' +
           (w.kind === "area" ? '<span class="gm-est-x">×</span><input type="text" inputmode="decimal" class="gm-input" aria-label="' + escHtml(gmT("Largura", "Width")) + '" placeholder="' + escHtml(gmT("Largura", "Width")) + '" value="' + escHtml(w.pw) + '" oninput="gmMatWiz.pw = this.value; gmMatWizCovNote()">' : "") +
           '<select class="gm-input" aria-label="' + escHtml(gmT("Unidade do tamanho", "Size unit")) + '" onchange="gmMatWiz.pu = this.value; gmMatWizCovNote()"><option value="in"' + (w.pu === "in" ? " selected" : "") + '>' + escHtml(gmT("polegadas", "inches")) + '</option><option value="ft"' + (w.pu === "ft" ? " selected" : "") + '>' + escHtml(gmT("pés", "feet")) + '</option></select></div>' +
-          '<p class="muted" id="gmMatCovNote" style="margin:6px 0;">' + escHtml(gmMatWizCovText(w)) + '</p>' +
+          '<p class="u-m-6px-0 muted" id="gmMatCovNote">' + escHtml(gmMatWizCovText(w)) + '</p>' +
           '<button type="button" class="gm-btn-secondary" onclick="gmMatWiz.direct = true; gmMatWizRender()">' + escHtml(gmT("Sei quanto uma caixa ou palete cobre", "I know how much one box or pallet covers")) + '</button>';
       } else {
         h += '<label class="gm-field-label" for="gmMatCovDirect">' + escHtml(gmT("Quanto uma caixa ou palete cobre, em ", "How much one box or pallet covers, in ") + gmMatWizUnitWord(w)) + '</label>' +
@@ -7160,7 +7483,7 @@ function gmMatWizRender() {
     var n = GM_MEASURE.parseExtraPercent(w.extra);
     h += '<label class="gm-field-label" for="gmMatWizExtra">' + escHtml(gmT("Material extra (por cento)", "Extra material (percent)")) + '</label>' +
       '<input type="text" inputmode="decimal" id="gmMatWizExtra" class="gm-input" maxlength="5" value="' + escHtml(w.extra) + '" placeholder="' + escHtml(gmT("vazio = sem extra", "empty = no extra")) + '" oninput="gmMatWiz.extra = this.value; gmMatWizExtraNote()">' +
-      '<p class="muted" id="gmMatWizExtraNote" style="margin:4px 0 0;">' + escHtml(n === undefined ? gmT("Use um número de 0 a 100, com uma casa decimal.", "Use a number from 0 to 100, with one decimal.") : gmMatExtraLabel(n, n === null ? null : gmMatSourceFor(n))) + '</p>' +
+      '<p class="u-m-4px-0-0 muted" id="gmMatWizExtraNote">' + escHtml(n === undefined ? gmT("Use um número de 0 a 100, com uma casa decimal.", "Use a number from 0 to 100, with one decimal.") : gmMatExtraLabel(n, n === null ? null : gmMatSourceFor(n))) + '</p>' +
       gmMatWizFoot(w, true, gmT("Concluir", "Done"));
   }
   gmSheetOpen(escHtml(gmT("Material medido: ", "Measured material: ") + (w.row.item || "")), h, null, "pricing-item-and-import#item");
@@ -7284,7 +7607,7 @@ function gmEstCalcResult(it) {
   var txt = GM_MEASURE.calcLabel(c.unit, gmEstCalcNum(c.length), gmEstCalcNum(c.width), gmEstCalcNum(c.depth), isEn() ? "en" : "pt");
   var row = gmEstLineRow(it);
   var warn = row && row.unit && GM_MEASURE.normUnit(row.unit) !== GM_MEASURE.normUnit(GM_MEASURE.CALC_UNITS[c.unit].label)
-    ? '<div class="gm-warn" style="font-weight:600;">' + escHtml(gmT("A tabela de preços cobra por " + row.unit + ". Confira o preço unitário.", "The Price list rate is per " + row.unit + ". Check the unit rate.")) + '</div>' : "";
+    ? '<div class="u-fw-600 gm-warn">' + escHtml(gmT("A tabela de preços cobra por " + row.unit + ". Confira o preço unitário.", "The Price list rate is per " + row.unit + ". Check the unit rate.")) + '</div>' : "";
   return escHtml(txt) + warn;
 }
 function gmEstCalcHtml(it, i) {
@@ -7410,7 +7733,7 @@ function gmMatField(id, label, value, handler, o) {
   o = o || {};
   return '<label class="gm-field-label" for="' + id + '">' + escHtml(label) + '</label>' +
     '<input type="' + (o.type || "text") + '"' + (o.inputmode ? ' inputmode="' + o.inputmode + '"' : "") + ' id="' + id + '" class="gm-input" maxlength="' + (o.max || 80) + '" value="' + escHtml(value || "") + '"' +
-    (o.placeholder ? ' placeholder="' + escHtml(o.placeholder) + '"' : "") + ' oninput="' + handler + '">' + (o.hint ? '<p class="muted" style="margin:4px 0 0;">' + escHtml(o.hint) + '</p>' : "");
+    (o.placeholder ? ' placeholder="' + escHtml(o.placeholder) + '"' : "") + ' oninput="' + handler + '">' + (o.hint ? '<p class="u-m-4px-0-0 muted">' + escHtml(o.hint) + '</p>' : "");
 }
 function gmMatServiceSelect(id, value, handler) {
   return '<label class="gm-field-label" for="' + id + '">' + escHtml(gmT("Tipo de entrega", "Delivery type")) + '</label>' +
@@ -7454,8 +7777,8 @@ function gmMatDraftsLoad(cb) {
 // The Home card.
 function gmMatOrdersCardHtml() {
   if (gmIsSeller() || !gmMatWaiting) { return ""; }
-  return '<div class="card-title" style="margin-top:12px;">' + gmT("Pedidos de material", "Materials orders") + ' <span class="goal-pending-badge">' + gmMatWaiting + '</span></div>' +
-    '<button type="button" class="gm-row" onclick="gmMatOrdersOpen()"><span class="gm-lead-main"><span class="gm-lead-name" style="white-space:normal;">' +
+  return '<div class="u-mt-12px card-title">' + gmT("Pedidos de material", "Materials orders") + ' <span class="goal-pending-badge">' + gmMatWaiting + '</span></div>' +
+    '<button type="button" class="gm-row" onclick="gmMatOrdersOpen()"><span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' +
     escHtml(gmMatWaiting === 1 ? gmT("1 pedido da ABC está pronto para revisar", "1 ABC order is ready to review") : gmT(gmMatWaiting + " pedidos da ABC estão prontos para revisar", gmMatWaiting + " ABC orders are ready to review")) +
     '</span></span><span class="gm-lead-side"><span class="gm-pill gm-gold">● ' + escHtml(gmT("revisar", "review")) + '</span></span></button>';
 }
@@ -7506,7 +7829,7 @@ function gmMatNewRender() {
     h = gmMatField("gmMatNewName", gmT("Nome do trabalho", "Job name"), m.name, "gmMatNew.name = this.value; gmMatNewPaint()", { max: 60 });
     if (!m.items.length) { h += '<p class="muted">' + escHtml(gmT("Nenhum item da ABC na sua lista de preços ainda. Adicione itens de Adicionar da ABC Supply.", "No ABC items on your Price list yet. Add some with Add from ABC Supply.")) + '</p>'; }
     else {
-      h += '<div class="gm-field-label" style="margin-top:10px;">' + escHtml(gmT("Quantos de cada item?", "How many of each item?")) + '</div><p class="muted" style="margin:0 0 6px;">' + escHtml(gmT("Na unidade que a ABC vende (por exemplo paletes ou fardos).", "In the unit ABC sells (for example pallets or bundles).")) + '</p>';
+      h += '<div class="u-mt-10px gm-field-label">' + escHtml(gmT("Quantos de cada item?", "How many of each item?")) + '</div><p class="u-m-0-0-6px muted">' + escHtml(gmT("Na unidade que a ABC vende (por exemplo paletes ou fardos).", "In the unit ABC sells (for example pallets or bundles).")) + '</p>';
       m.items.forEach(function(it) {
         h += '<div class="gm-mat-line"><div class="gm-br-name"><strong>' + escHtml(it.item) + '</strong></div><div class="gm-lead-sub">' + escHtml(it.abc_item_number) + '</div>' +
           gmMatField("gmMatNewQ_" + it.id, gmT("Quantidade (", "Quantity (") + it.abc_unit + ")", m.qty[it.id] || "", "gmMatNew.qty['" + escHtml(it.id) + "'] = this.value; gmMatNewPaint()", { max: 9, inputmode: "decimal" }) + '</div>';
@@ -7549,7 +7872,7 @@ function gmMatOrdersRender() {
     o.list.forEach(function(d, i) {
       h += '<div class="gm-mat-item">' +
         (d.status === "draft" ? '<input type="checkbox" class="gm-mat-check" aria-label="' + escHtml(gmT("Escolher para pedido em lote", "Pick for a batch order")) + '"' + (o.picked[d.id] ? " checked" : "") + ' onchange="gmMatOrd.picked[\'' + escHtml(d.id) + '\'] = this.checked; gmMatOrdersRender()">' : '<span class="gm-mat-check"></span>') +
-        '<button type="button" class="gm-row" style="flex:1;" onclick="gmMatDraftOpen(\'' + escHtml(d.id) + '\')"><span class="gm-lead-main"><span class="gm-lead-name" style="white-space:normal;">' + escHtml(d.job_name || gmT("Sem nome", "No name")) + '</span>' +
+        '<button type="button" class="u-flex-1 gm-row" onclick="gmMatDraftOpen(\'' + escHtml(d.id) + '\')"><span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' + escHtml(d.job_name || gmT("Sem nome", "No name")) + '</span>' +
         '<div class="gm-lead-sub">' + escHtml([gmMatDraftNumber(d), d.line_count + " " + gmT(d.line_count === 1 ? "linha" : "linhas", d.line_count === 1 ? "line" : "lines"), d.abc_confirmation ? gmT("confirmação ", "confirmation ") + d.abc_confirmation : null].filter(function(x) { return !!x; }).join(" · ")) + '</div></span>' +
         '<span class="gm-lead-side">' + gmMatStatusPill(d) + '</span></button></div>';
     });
@@ -7661,12 +7984,12 @@ function gmMatEditHtml(m) {
   h += gmBrBranchSectionHtml(m);
   // Lines.
   h += '<div class="gm-sheet-section" id="gmMatLinesBox"><div class="gm-field-label">' + escHtml(gmT("Linhas do pedido", "Order lines")) + '</div>' +
-    '<p class="muted gm-abc-live" id="gmMatPriceNote" style="margin:0 0 6px;">' + escHtml(gmMatPriceNoteText(m)) + '</p>';
+    '<p class="u-m-0-0-6px muted gm-abc-live" id="gmMatPriceNote">' + escHtml(gmMatPriceNoteText(m)) + '</p>';
   var total = 0, allPriced = true, any = false;
   d.lines.forEach(function(l, i) {
     var lf = f.lines[l.id]; if (!lf) { return; }
     if (lf.removed) {
-      h += '<div class="gm-mat-line gm-mat-removed"><span class="muted">' + escHtml(l.description) + '</span><button type="button" class="gm-btn-secondary" style="width:auto;margin:0;" onclick="gmMatLineRemove(\'' + escHtml(l.id) + '\', false)">' + escHtml(gmT("Desfazer", "Undo")) + '</button></div>';
+      h += '<div class="gm-mat-line gm-mat-removed"><span class="muted">' + escHtml(l.description) + '</span><button type="button" class="u-w-auto u-m-0 gm-btn-secondary" onclick="gmMatLineRemove(\'' + escHtml(l.id) + '\', false)">' + escHtml(gmT("Desfazer", "Undo")) + '</button></div>';
       return;
     }
     any = true;
@@ -7675,38 +7998,38 @@ function gmMatEditHtml(m) {
     h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(l.description) + '</strong>' +
       '<button type="button" class="gm-cost-del" aria-label="' + escHtml(gmT("Remover linha", "Remove line")) + '" onclick="gmMatLineRemove(\'' + escHtml(l.id) + '\', true)">&times;</button></div>' +
       '<div class="gm-lead-sub">' + escHtml(l.item_number + " · " + gmMatExtraLabel(l.extra_percent_used, l.extra_source)) + '</div>' +
-      '<div class="gm-mat-row"><input type="text" inputmode="decimal" class="gm-input" style="max-width:110px;" aria-label="' + escHtml(gmT("Quantidade", "Quantity")) + '" value="' + escHtml(lf.qty) + '" oninput="gmMatLineQty(\'' + escHtml(l.id) + '\', this.value)">' +
+      '<div class="gm-mat-row"><input type="text" inputmode="decimal" class="u-max-width-110px gm-input" aria-label="' + escHtml(gmT("Quantidade", "Quantity")) + '" value="' + escHtml(lf.qty) + '" oninput="gmMatLineQty(\'' + escHtml(l.id) + '\', this.value)">' +
       '<span class="muted">' + escHtml(l.uom) + (l.unit_price !== null && l.unit_price !== undefined ? " × " + gmMatOrderMoney(l.unit_price) : (m.prices === "ok" ? " · " + gmT("sem preço da ABC", "no ABC price") : "")) + '</span>' +
       '<span class="gm-mat-total" id="gmMatLT_' + escHtml(l.id) + '">' + (t === null ? "" : escHtml(gmMatOrderMoney(t))) + '</span></div>' +
-      (lf.qty === "" ? '<div class="gm-warn" style="font-weight:600;font-size:13px;">' + escHtml(gmT("Defina a quantidade. A conversão de unidade está faltando.", "Set the quantity. The unit conversion is missing.")) + '</div>' : "") + '</div>';
+      (lf.qty === "" ? '<div class="u-fw-600 u-fs-13px gm-warn">' + escHtml(gmT("Defina a quantidade. A conversão de unidade está faltando.", "Set the quantity. The unit conversion is missing.")) + '</div>' : "") + '</div>';
   });
   if (!any) { h += '<p class="muted">' + escHtml(gmT("Nenhuma linha no pedido.", "No lines on the order.")) + '</p>'; }
   h += '<div class="gm-mat-sum"><span>' + escHtml(gmT("Total", "Total")) + '</span><strong id="gmMatSum">' + (any && allPriced ? escHtml(gmMatOrderMoney(total)) : gmT("n/d", "n/a")) + '</strong></div>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmMatLineAddOpen()">' + escHtml(gmT("+ Adicionar linha da ABC", "+ Add a line from ABC")) + '</button>';
   if (d.not_from_abc && d.not_from_abc.length) {
-    h += '<p class="muted" style="margin:10px 0 0;">' + escHtml(gmT("Fora do pedido, não são da ABC: ", "Not from ABC, left out: ") + d.not_from_abc.map(function(x) { return x.item_name; }).join(", ")) + '</p>';
+    h += '<p class="u-m-10px-0-0 muted">' + escHtml(gmT("Fora do pedido, não são da ABC: ", "Not from ABC, left out: ") + d.not_from_abc.map(function(x) { return x.item_name; }).join(", ")) + '</p>';
   }
   h += '</div>';
   // Delivery. With the branches migration the questions come first (one at a time, the box right there) and every field stays below.
   var aboveDelivery = h; h = "";
   h += '<div class="gm-sheet-section"><div class="gm-field-label">' + escHtml(gmT("Entrega", "Delivery")) + '</div>' +
     gmMatServiceSelect("gmMatSvc", f.service, "gmMatDraft.form.service = this.value") +
-    '<div class="gm-field-label" id="gmMatLocBox" style="margin-top:10px;">' + escHtml(gmT("Para onde vai", "Where it goes")) + '</div>' +
+    '<div class="u-mt-10px gm-field-label" id="gmMatLocBox">' + escHtml(gmT("Para onde vai", "Where it goes")) + '</div>' +
     '<div class="gm-seg"><button type="button" class="gm-seg-btn' + (m.locMode === "job" ? " gm-seg-on" : "") + '" onclick="gmMatLocMode(\'job\')"><strong>' + escHtml(gmT("Endereço da obra", "Job address")) + '</strong></button>' +
     '<button type="button" class="gm-seg-btn' + (m.locMode === "saved" ? " gm-seg-on" : "") + '" onclick="gmMatLocMode(\'saved\')"><strong>' + escHtml(gmT("Local salvo", "Saved location")) + '</strong></button>' +
     '<button type="button" class="gm-seg-btn' + (m.locMode === "new" ? " gm-seg-on" : "") + '" onclick="gmMatLocMode(\'new\')"><strong>' + escHtml(gmT("Novo local", "New location")) + '</strong></button></div>';
   if (m.locMode === "job") {
-    h += '<p class="muted" style="margin:6px 0;">' + escHtml(gmT("Você pode mudar o endereço só para este pedido. O projeto não muda.", "You can change the address for this order only. The project does not change.")) + '</p>' + gmMatAddrFields("ja", f.ja);
+    h += '<p class="u-m-6px-0 muted">' + escHtml(gmT("Você pode mudar o endereço só para este pedido. O projeto não muda.", "You can change the address for this order only. The project does not change.")) + '</p>' + gmMatAddrFields("ja", f.ja);
   } else if (m.locMode === "saved") {
     h += gmMatSavedListHtml(m);
   } else if (m.locMode === "new") {
     h += gmMatAddrFields("nl", f.nl, true) +
       '<button type="button" class="gm-btn-secondary" onclick="gmMatUseBusinessAddress(\'nl\')">' + escHtml(gmT("Usar o endereço da minha empresa", "Use my business address")) + '</button>' +
-      '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("O novo local é salvo ao ser usado e aparece na lista da próxima vez.", "The new location is saved when it is used and appears in the list next time.")) + '</p>';
+      '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("O novo local é salvo ao ser usado e aparece na lista da próxima vez.", "The new location is saved when it is used and appears in the list next time.")) + '</p>';
   }
   if (m.ready) {
     // F5: a date or an explicit TBD, never chosen for the owner. Then the on-site person and the instructions.
-    h += '<div style="margin-top:10px;">' + gmBrDeliveryHtml(f, "draft", "gmMat") + '</div></div>';
+    h += '<div class="u-mt-10px">' + gmBrDeliveryHtml(f, "draft", "gmMat") + '</div></div>';
   } else {
     h += gmMatField("gmMatDate", gmT("Data de entrega (opcional)", "Delivery date (optional)"), f.date, "gmMatDraft.form.date = this.value", { placeholder: "MM/DD/YYYY", max: 10, inputmode: "numeric",
       hint: gmT("Em branco: a filial da ABC escolhe a data.", "Left blank, the ABC branch decides the date.") }) + '</div>';
@@ -7944,14 +8267,14 @@ function gmMatShipText(d) {
 }
 function gmMatReviewHtml(m) {
   var d = m.data, dr = d.draft, rv = m.rv, h = "";
-  h += '<p class="muted gm-abc-live" id="gmMatPriceNote" style="margin:0 0 8px;">' + escHtml(gmMatPriceNoteText(m)) + '</p>';
+  h += '<p class="u-m-0-0-8px muted gm-abc-live" id="gmMatPriceNote">' + escHtml(gmMatPriceNoteText(m)) + '</p>';
   if (rv.note) { h += gmMatCalloutHtml(gmT("Os preços não foram confirmados", "Prices were not confirmed"), [[gmT("Motivo", "Reason"), rv.note]]); }
   if (rv.changes.length) {
     h += gmMatCalloutHtml(gmT("Um preço mudou desde a sua revisão", "A price changed since you reviewed"),
       rv.changes.map(function(c) { return [c.description, gmMatOrderMoney(c.was) + " → " + gmMatOrderMoney(c.now)]; }),
       '<label class="gm-mat-ack"><input type="checkbox"' + (rv.ack ? " checked" : "") + ' onchange="gmMatDraft.rv.ack = this.checked; gmMatDraftRender()"> ' + escHtml(gmT("Conferi os novos preços", "I checked the new prices")) + '</label>');
   }
-  if (rv.refusal) { h += gmMatCalloutHtml(gmT("A ABC recusou o pedido", "ABC refused the order"), [[gmT("Palavras da ABC", "ABC says"), rv.refusal]], '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("Volte e escolha outro tipo de entrega, se for o caso.", "Go back and pick another delivery type if that is the reason.")) + '</p>'); }
+  if (rv.refusal) { h += gmMatCalloutHtml(gmT("A ABC recusou o pedido", "ABC refused the order"), [[gmT("Palavras da ABC", "ABC says"), rv.refusal]], '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("Volte e escolha outro tipo de entrega, se for o caso.", "Go back and pick another delivery type if that is the reason.")) + '</p>'); }
   if (rv.err) { h += gmMatCalloutHtml(gmT("Não foi possível enviar", "Could not send"), [[gmT("O que houve", "What happened"), rv.err]]); }
   h += '<div class="gm-sheet-section"><div class="gm-field-label">' + escHtml(gmT("Resumo do pedido", "Order summary")) + '</div>' +
     gmMatSumRow(gmT("Entrega", "Delivery"), gmMatServiceName(dr.delivery_service)) +
@@ -7976,7 +8299,7 @@ function gmMatReviewHtml(m) {
   var backBtn = '<button type="button" class="gm-btn-secondary"' + (rv.sending ? " disabled" : "") + ' onclick="gmMatDraft.view = \'edit\'; gmMatDraft.rv = null; gmMatDraftRender()">' + escHtml(gmT("Voltar e editar", "Back to edit")) + '</button>';
   return h + (m.ready ? backBtn + '<div class="gm-bar">' + sendBtn + '</div>' : sendBtn + backBtn);
 }
-function gmMatSumRow(k, v) { return '<div class="gm-callout-row" style="padding:3px 0;"><span class="gm-callout-k">' + escHtml(k) + '</span><span>' + escHtml(v || "") + '</span></div>'; }
+function gmMatSumRow(k, v) { return '<div class="u-p-3px-0 gm-callout-row"><span class="gm-callout-k">' + escHtml(k) + '</span><span>' + escHtml(v || "") + '</span></div>'; }
 function gmMatSend() {
   var m = gmMatDraft; if (!m || !m.rv || m.rv.sending) { return; }
   var prices = {}; m.data.lines.forEach(function(l) { if (!l.removed && l.unit_price !== null && l.unit_price !== undefined) { prices[l.id] = l.unit_price; } });
@@ -8077,7 +8400,7 @@ function gmMatBatchRender() {
   if (b.loading) { h = '<p class="muted">' + escHtml(gmT("Carregando…", "Loading…")) + '</p>'; }
   else if (b.err) { h = gmMatCalloutHtml(gmT("Não foi possível abrir o lote", "Could not open the batch"), [[gmT("Motivo", "Reason"), b.err]]); }
   else if (b.step === "choice") {
-    h = '<div class="gm-field-label" style="font-size:16px;">' + escHtml(gmT("Como estes pedidos devem ser entregues?", "How should these orders be delivered?")) + '</div>' +
+    h = '<div class="u-fs-16px gm-field-label">' + escHtml(gmT("Como estes pedidos devem ser entregues?", "How should these orders be delivered?")) + '</div>' +
       '<p class="muted">' + escHtml(b.ids.length + gmT(" pedidos escolhidos.", " orders picked.")) + '</p><div class="gm-seg">' +
       '<button type="button" class="gm-seg-btn" onclick="gmMatBatch.step = \'A\'; gmMatBatchRender()"><strong>' + escHtml(gmT("Cada pedido no seu local de entrega", "Each order to its own delivery location")) + '</strong></button>' +
       '<button type="button" class="gm-seg-btn" onclick="gmMatBatch.step = \'B\'; gmMatBatchRender()"><strong>' + escHtml(gmT("Todos os pedidos em um só local", "All orders to one location")) + '</strong></button></div>' +
@@ -8092,7 +8415,7 @@ function gmMatBatchRender() {
 function gmMatBatchResultsHtml(b) {
   var h = '<div class="gm-field-label">' + escHtml(gmT("Resultado de cada pedido", "Result of each order")) + '</div>';
   (b.results || []).forEach(function(r) {
-    h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(r.name) + '</strong><span class="gm-pill ' + (r.ok ? "gm-green" : "gm-red") + '">' + escHtml(r.ok ? gmT("Enviado", "Sent") : gmT("Não enviado", "Not sent")) + '</span></div><div class="gm-lead-sub" style="white-space:normal;">' + escHtml(r.text) + '</div></div>';
+    h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(r.name) + '</strong><span class="gm-pill ' + (r.ok ? "gm-green" : "gm-red") + '">' + escHtml(r.ok ? gmT("Enviado", "Sent") : gmT("Não enviado", "Not sent")) + '</span></div><div class="u-ws-normal gm-lead-sub">' + escHtml(r.text) + '</div></div>';
   });
   return h + '<button type="button" class="gm-btn-primary" onclick="gmMatOrdersOpen()">' + escHtml(gmT("Voltar à lista", "Back to the list")) + '</button>';
 }
@@ -8104,9 +8427,9 @@ function gmMatBatchAHtml(b) {
     var needsDelivery = miss.indexOf("delivery_service") !== -1 || miss.indexOf("delivery_place") !== -1 || miss.indexOf("address") !== -1;
     var e = b.edit[id] || (b.edit[id] = { service: dr.delivery_service, place: dr.delivery_to === "saved" ? dr.location_id : (dr.delivery_to === "job" ? "job" : "") });
     h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(dr.job_name) + '</strong></div>' +
-      '<div class="gm-lead-sub" style="white-space:normal;">' + escHtml(needsDelivery ? gmT("Falta a entrega.", "Delivery is missing.") : gmMatServiceName(dr.delivery_service) + " · " + gmMatShipText(d)) + '</div>';
+      '<div class="u-ws-normal gm-lead-sub">' + escHtml(needsDelivery ? gmT("Falta a entrega.", "Delivery is missing.") : gmMatServiceName(dr.delivery_service) + " · " + gmMatShipText(d)) + '</div>';
     var other = miss.filter(function(k) { return ["delivery_service", "delivery_place", "address"].indexOf(k) === -1; });
-    if (other.length) { h += '<div class="gm-warn" style="font-weight:600;font-size:13px;">' + escHtml(gmT("Também falta: ", "Also needed: ") + gmMatMissingText(other)) + '</div>'; }
+    if (other.length) { h += '<div class="u-fw-600 u-fs-13px gm-warn">' + escHtml(gmT("Também falta: ", "Also needed: ") + gmMatMissingText(other)) + '</div>'; }
     // A date or TBD, the on-site person, the branch: fixed here, without leaving the batch.
     if (b.ready && (miss.indexOf("delivery_date") !== -1 || miss.indexOf("delivery_contact_name") !== -1 || miss.indexOf("delivery_contact_phone") !== -1 || miss.indexOf("contact_name") !== -1)) {
       if (!e.dl) { e.dl = gmBrNewDl(dr, d.access_notes); e.cn = dr.contact_name || d.suggested_contact_name || ""; }
@@ -8268,7 +8591,7 @@ function gmMatBatchReviewHtml(b) {
       if (!ok) { all = false; } else { grand += t; }
       h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(gmMatBatchName(id)) + '</strong><span>' + (ok ? escHtml(gmMatOrderMoney(t)) : gmT("n/d", "n/a")) + '</span></div>' +
         (b.mode === "sep" ? gmMatField("gmMatPo_" + escHtml(id), gmT("Número do pedido de compra", "Purchase order number"), b.pos[id], "gmMatBatch.pos['" + escHtml(id) + "'] = this.value", { max: 16 }) :
-          '<div class="gm-lead-sub" style="white-space:normal;">' + escHtml(gmMatServiceName(b.det[id].draft.delivery_service) + " · " + gmMatShipText(b.det[id]) + " · " + b.det[id].draft.order_ref) + '</div>') + '</div>';
+          '<div class="u-ws-normal gm-lead-sub">' + escHtml(gmMatServiceName(b.det[id].draft.delivery_service) + " · " + gmMatShipText(b.det[id]) + " · " + b.det[id].draft.order_ref) + '</div>') + '</div>';
     });
   }
   h += '<div class="gm-mat-sum"><span>' + escHtml(gmT("Total", "Total")) + '</span><strong>' + (all ? escHtml(gmMatOrderMoney(grand)) : gmT("n/d", "n/a")) + '</strong></div>' +
@@ -8444,7 +8767,7 @@ function gmBrSheetTopHtml(f) {
     return gmBrTabsHtml(cur ? gmBrKey(cur) : "", "gmBrSheetTab", !!f.draftId, gmT("Este pedido é feito em " + gmBrShort(gmBrFind(cur && cur.ship_to, cur && cur.branch)) + ".", "This order is placed at " + gmBrShort(gmBrFind(cur && cur.ship_to, cur && cur.branch)) + "."));
   }
   if (pairs.length === 1) {
-    return '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("Mostrando itens da filial ", "Showing items carried at branch ") + gmBrLabel(pairs[0]).replace(/^(Filial|Branch) /, "")) + '</p>';
+    return '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("Mostrando itens da filial ", "Showing items carried at branch ") + gmBrLabel(pairs[0]).replace(/^(Filial|Branch) /, "")) + '</p>';
   }
   return "";
 }
@@ -8461,9 +8784,9 @@ function gmBrSearchQs(f) {
 }
 function gmBrSheetCountsHtml(f) {
   var m = f.meta; if (!m || f.loading) { return ""; }
-  var h = '<p class="muted" style="margin:6px 0;">' + escHtml(m.shown + gmT(" de ", " of ") + m.total + gmT(" mostrados", " shown") + (m.more ? gmT(". Digite mais letras para afinar.", ". Type more letters to narrow it.") : ".")) + '</p>';
-  if (m.hidden > 0) { h += '<p class="muted" style="margin:2px 0 6px;">' + escHtml(m.hidden + gmT(" itens não são vendidos nesta filial e estão ocultos.", " items not carried at this branch are hidden.")) + '</p>'; }
-  if (m.checked === false) { h += '<p class="muted" style="margin:2px 0 6px;">' + escHtml(gmT("Não deu para conferir quais itens esta filial vende.", "We could not check which items this branch carries.")) + '</p>'; }
+  var h = '<p class="u-m-6px-0 muted">' + escHtml(m.shown + gmT(" de ", " of ") + m.total + gmT(" mostrados", " shown") + (m.more ? gmT(". Digite mais letras para afinar.", ". Type more letters to narrow it.") : ".")) + '</p>';
+  if (m.hidden > 0) { h += '<p class="u-m-2px-0-6px muted">' + escHtml(m.hidden + gmT(" itens não são vendidos nesta filial e estão ocultos.", " items not carried at this branch are hidden.")) + '</p>'; }
+  if (m.checked === false) { h += '<p class="u-m-2px-0-6px muted">' + escHtml(gmT("Não deu para conferir quais itens esta filial vende.", "We could not check which items this branch carries.")) + '</p>'; }
   return h;
 }
 // The "Can't find it?" button and the groups it brings back.
@@ -8696,9 +9019,9 @@ function gmBrDateHtml(o, t, idp) {
       '<label class="gm-field-label" for="' + idp + 'Pick">' + escHtml(gmT("Ou escolha no calendário", "Or pick from the calendar")) + '</label>' +
       '<input type="date" id="' + idp + 'Pick" class="gm-input" min="' + gmBrTodayIso() + '" onchange="gmBrSetR(\'' + t + '\', \'date\', gmMatUsDate(this.value))">';
   } else if (o.dateMode === "tbd") {
-    h += '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("A filial vai segurar o pedido até você dar uma data.", "The branch will hold the order until you give it a date.")) + '</p>';
+    h += '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("A filial vai segurar o pedido até você dar uma data.", "The branch will hold the order until you give it a date.")) + '</p>';
   }
-  return h + '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("A filial da ABC precisa de uma data, ou de A definir se o pedido deve esperar.", "The ABC branch needs a date, or TBD if the order should wait.")) + '</p>';
+  return h + '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("A filial da ABC precisa de uma data, ou de A definir se o pedido deve esperar.", "The ABC branch needs a date, or TBD if the order should wait.")) + '</p>';
 }
 function gmBrContactsLoad() {
   if (gmBr.contacts !== null || gmBr.contactsLoading) { return; }
@@ -8710,8 +9033,8 @@ function gmBrRepaintOpen() { if (gmMatBatch && gmMatBatch.step && gmMatBatch.ste
 function gmBrPeopleHtml(o, t, idp) {
   gmBrContactsLoad();
   var list = gmBr.contacts || [];
-  var h = '<div class="gm-field-label" id="' + idp + 'DcBox" style="margin-top:10px;">' + escHtml(gmT("Quem vai estar na obra na entrega?", "Who will be at the job when it is delivered?")) + '</div>' +
-    '<p class="muted" style="margin:0 0 6px;">' + escHtml(gmT("A filial pode ligar para esta pessoa.", "The branch may call this person.")) + '</p>';
+  var h = '<div class="u-mt-10px gm-field-label" id="' + idp + 'DcBox">' + escHtml(gmT("Quem vai estar na obra na entrega?", "Who will be at the job when it is delivered?")) + '</div>' +
+    '<p class="u-m-0-0-6px muted">' + escHtml(gmT("A filial pode ligar para esta pessoa.", "The branch may call this person.")) + '</p>';
   list.forEach(function(p, i) {
     var on = o.dcName === p.name && String(o.dcPhone || "").replace(/\D/g, "") === p.phone;
     h += '<div class="gm-mat-loc' + (on ? " gm-mat-loc-on" : "") + '"><div><strong>' + escHtml(p.name) + '</strong><div class="gm-lead-sub">' + escHtml(gmBrPhone(p.phone) + (p.email ? " · " + p.email : "")) + '</div></div>' +
@@ -8772,11 +9095,11 @@ function gmBrInstrHtml(o, t, idp) {
   var len = String(o.instr || "").length;
   var h = '<label class="gm-field-label" for="' + idp + 'Instr">' + escHtml(gmT("Instruções de entrega (opcional)", "Delivery instructions (optional)")) + '</label>' +
     '<textarea id="' + idp + 'Instr" class="gm-input" rows="3" maxlength="255" oninput="gmBrSet(\'' + t + '\', \'instr\', this.value); var c = document.getElementById(\'' + idp + 'Count\'); if (c) { c.textContent = this.value.length + \' / 255\'; }">' + escHtml(o.instr || "") + '</textarea>' +
-    '<p class="muted" style="margin:2px 0 6px;" id="' + idp + 'Count">' + len + ' / 255</p><div class="gm-br-quick">';
+    '<p class="u-m-2px-0-6px muted" id="' + idp + 'Count">' + len + ' / 255</p><div class="gm-br-quick">';
   if (o.access) { h += '<button type="button" class="gm-btn-secondary" onclick="gmBrQuick(\'' + t + '\', \'gate\')">' + escHtml(gmT("Adicionar código do portão", "Add gate code")) + '</button>'; }
   h += '<button type="button" class="gm-btn-secondary" onclick="gmBrQuick(\'' + t + '\', \'call\')">' + escHtml(gmT("Ligar antes de entregar", "Call before delivery")) + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmBrQuick(\'' + t + '\', \'garage\')">' + escHtml(gmT("Deixar na garagem", "Leave at the garage")) + '</button></div>';
-  if (o.instrMsg) { h += '<p class="gm-warn" style="margin:6px 0 0;">' + escHtml(o.instrMsg) + '</p>'; }
+  if (o.instrMsg) { h += '<p class="u-m-6px-0-0 gm-warn">' + escHtml(o.instrMsg) + '</p>'; }
   return h;
 }
 // The whole delivery block: date or TBD, the on-site person, the instructions.
@@ -8830,13 +9153,13 @@ function gmBrCardsHtml(cmp, curKey, orderFn) {
       h += '<div class="gm-br-line' + (l.carried === false ? " gm-br-line-no" : "") + '"><span>' + escHtml(cmp.names && cmp.names[l.line_id] ? cmp.names[l.line_id] : l.item_number) + '</span><span>' + escHtml(txt) + '</span></div>';
     });
     if (p.complete) { h += '<div class="gm-mat-sum"><span>' + escHtml(gmT("Total", "Total")) + '</span><strong>' + escHtml(gmBrMoney(p.total)) + '</strong></div>'; }
-    else { h += '<p class="muted" style="margin:6px 0;">' + escHtml(gmT("Vende ", "Carries ") + p.carried_count + gmT(" de ", " of ") + p.line_count + gmT(" itens", " items")) + '</p>'; }
-    if (words[1] && p.reason_code) { h += '<p class="muted" style="margin:2px 0 6px;">' + escHtml(words[1]) + '</p>'; }
+    else { h += '<p class="u-m-6px-0 muted">' + escHtml(gmT("Vende ", "Carries ") + p.carried_count + gmT(" de ", " of ") + p.line_count + gmT(" itens", " items")) + '</p>'; }
+    if (words[1] && p.reason_code) { h += '<p class="u-m-2px-0-6px muted">' + escHtml(words[1]) + '</p>'; }
     h += '<button type="button" class="gm-btn-' + (rec ? "primary" : "secondary") + '" onclick="' + orderFn + '(' + i + ')">' + escHtml(gmT("Pedir da filial ", "Order from ") + gmBrShort(p)) + '</button></div>';
   });
   h += '</div>';
   if (cmp.saving_vs_next !== null && cmp.saving_vs_next !== undefined && cmp.saving_vs_next > 0 && total > 1) {
-    h += '<p style="margin:6px 0;">' + escHtml(gmT("A filial mais barata custa " + gmBrMoney(cmp.saving_vs_next) + " a menos que a outra.", gmBrMoney(cmp.saving_vs_next) + " less than the other branch.")) + '</p>';
+    h += '<p class="u-m-6px-0">' + escHtml(gmT("A filial mais barata custa " + gmBrMoney(cmp.saving_vs_next) + " a menos que a outra.", gmBrMoney(cmp.saving_vs_next) + " less than the other branch.")) + '</p>';
   }
   if (cmp.availability_checked === false) { h += '<p class="muted">' + escHtml(gmT("Não deu para conferir o que cada filial vende.", "We could not check what each branch carries.")) + '</p>'; }
   return h;
@@ -8845,7 +9168,7 @@ function gmBrBranchSectionHtml(m) {
   if (!m.ready || !m.multi) { return ""; }
   var cur = gmBrDraftPair(m);
   var h = '<div class="gm-sheet-section" id="gmBrBranchBox"><div class="gm-field-label">' + escHtml(gmT("Filial", "Branch")) + '</div>' +
-    '<p style="margin:0 0 6px;"><strong>' + escHtml(gmBrPairNameIn(m, cur)) + '</strong></p>' +
+    '<p class="u-m-0-0-6px"><strong>' + escHtml(gmBrPairNameIn(m, cur)) + '</strong></p>' +
     '<button type="button" class="gm-btn-secondary"' + (m.cmpLoading ? " disabled" : "") + ' onclick="gmBrCmpLoad(gmMatDraft)">' + escHtml(m.cmpLoading ? gmT("Comparando...", "Comparing...") : gmT("Comparar minhas filiais", "Compare my branches")) + '</button>';
   if (m.cmpErr) { h += '<p class="gm-warn">' + escHtml(m.cmpErr) + '</p>'; }
   if (m.cmp && m.cmp.pairs && m.cmp.pairs.length) {
@@ -8905,24 +9228,24 @@ function gmBrConflictHtml(m) {
     if (!gmBrFixOk(fx)) { allFixed = false; }
     h += '<div class="gm-br-line"><span class="gm-br-name">' + escHtml(names[l.line_id] || l.item_number) + '</span></div>';
     if (fx) {
-      h += '<p style="margin:0 0 6px;"><strong>' + escHtml(gmBrFixText(fx)) + '</strong></p>';
+      h += '<p class="u-m-0-0-6px"><strong>' + escHtml(gmBrFixText(fx)) + '</strong></p>';
       if (fx !== "remove") {
         h += gmMatField("gmBrRepQty_" + l.line_id, gmT("Quantidade (", "Quantity (") + fx.uom + ")", fx.qty, "gmMatDraft.cf.fix['" + lid + "'].qty = this.value; gmBrConflictPaint()", { max: 9, inputmode: "decimal" }) +
-          (fx.cost !== null && fx.cost !== undefined ? '<p class="muted" style="margin:2px 0 6px;">' + escHtml(gmBrMoney(fx.cost) + gmT(" por ", " per ") + fx.uom) + '</p>' : "");
+          (fx.cost !== null && fx.cost !== undefined ? '<p class="u-m-2px-0-6px muted">' + escHtml(gmBrMoney(fx.cost) + gmT(" por ", " per ") + fx.uom) + '</p>' : "");
       }
-      h += '<div class="gm-mat-loc-actions" style="margin:0 0 8px;"><button type="button" class="gm-btn-secondary" onclick="gmBrFixUndo(\'' + lid + '\')">' + escHtml(gmT("Desfazer", "Undo")) + '</button></div>';
+      h += '<div class="u-m-0-0-8px gm-mat-loc-actions"><button type="button" class="gm-btn-secondary" onclick="gmBrFixUndo(\'' + lid + '\')">' + escHtml(gmT("Desfazer", "Undo")) + '</button></div>';
     } else if (cf.pick && cf.pick.lineId === l.line_id) {
       h += gmBrRepPickHtml(m, cf.pick, o);
     } else {
-      h += '<div class="gm-mat-loc-actions" style="margin:0 0 8px;"><button type="button" class="gm-btn-secondary" onclick="gmBrRepOpen(\'' + lid + '\')">' + escHtml(gmT("Trocar este item", "Replace this item")) + '</button>' +
+      h += '<div class="u-m-0-0-8px gm-mat-loc-actions"><button type="button" class="gm-btn-secondary" onclick="gmBrRepOpen(\'' + lid + '\')">' + escHtml(gmT("Trocar este item", "Replace this item")) + '</button>' +
         '<button type="button" class="gm-btn-secondary" onclick="gmMatDraft.cf.fix[\'' + lid + '\'] = \'remove\'; gmMatDraftRender()">' + escHtml(gmT("Remover", "Remove")) + '</button></div>';
     }
   });
   h += '<button type="button" class="gm-btn-primary" id="gmBrConflictGo"' + (allFixed && !m.busy ? "" : " disabled") + ' onclick="gmBrConflictMove()">' + escHtml(gmT("Pedir tudo de ", "Order everything from ") + gmBrShort(o)) + '</button>' +
-    (allFixed ? "" : '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("Troque (escolhendo o item) ou remova cada item que esta filial não vende.", "Replace (choose the item) or remove each item this branch cannot supply.")) + '</p>') + '</div>';
+    (allFixed ? "" : '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("Troque (escolhendo o item) ou remova cada item que esta filial não vende.", "Replace (choose the item) or remove each item this branch cannot supply.")) + '</p>') + '</div>';
   var carriedIds = o.lines.filter(function(l) { return l.carried === true; }).map(function(l) { return l.line_id; });
   h += '<div class="gm-sheet-section"><div class="gm-field-label">' + escHtml(gmT("3. Dividir em dois pedidos", "3. Split into two orders")) + '</div>' +
-    '<p class="muted" style="margin:0 0 6px;">' + escHtml(gmT("Os itens que " + gmBrShort(o) + " vende vão para lá. Os outros ficam. Serão dois pedidos, um por filial, com a mesma data, contato e instruções.", "The items " + gmBrShort(o) + " carries go there. The others stay. Two orders will be made, one per branch, with the same date, contact and instructions.")) + '</p>' +
+    '<p class="u-m-0-0-6px muted">' + escHtml(gmT("Os itens que " + gmBrShort(o) + " vende vão para lá. Os outros ficam. Serão dois pedidos, um por filial, com a mesma data, contato e instruções.", "The items " + gmBrShort(o) + " carries go there. The others stay. Two orders will be made, one per branch, with the same date, contact and instructions.")) + '</p>' +
     '<button type="button" class="gm-btn-secondary"' + (carriedIds.length && !m.busy ? "" : " disabled") + ' onclick="gmBrConflictSplit()">' + escHtml(gmT("Dividir em dois pedidos", "Split into two orders")) + '</button></div>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmMatDraft.view = \'edit\'; gmMatDraft.cf = null; gmMatDraftRender()">' + escHtml(gmT("Voltar", "Back")) + '</button>';
   return h;
@@ -9123,8 +9446,8 @@ function gmBrAskBody(m, g) {
       h += gmBrAskInput("gmAskDate", gmT("Data de entrega (MM/DD/AAAA)", "Delivery date (MM/DD/YYYY)"), f.date, "gmBrSet('draft', 'date', this.value)", { placeholder: "MM/DD/YYYY", max: 10, inputmode: "numeric" }) +
         '<label class="gm-field-label" for="gmAskPick">' + escHtml(gmT("Ou escolha no calendário", "Or pick from the calendar")) + '</label>' +
         '<input type="date" id="gmAskPick" class="gm-input" min="' + gmBrTodayIso() + '" onchange="gmBrSetR(\'draft\', \'date\', gmMatUsDate(this.value))">';
-      if (String(f.date || "").trim() && !gmMatIsoDate(f.date)) { h += '<p class="gm-warn" style="margin:6px 0 0;">' + escHtml(gmT("Escreva a data como MM/DD/AAAA.", "Write the date as MM/DD/YYYY.")) + '</p>'; }
-    } else if (f.dateMode === "tbd") { h += '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("A filial vai segurar o pedido até você dar uma data.", "The branch will hold the order until you give it a date.")) + '</p>'; }
+      if (String(f.date || "").trim() && !gmMatIsoDate(f.date)) { h += '<p class="u-m-6px-0-0 gm-warn">' + escHtml(gmT("Escreva a data como MM/DD/AAAA.", "Write the date as MM/DD/YYYY.")) + '</p>'; }
+    } else if (f.dateMode === "tbd") { h += '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("A filial vai segurar o pedido até você dar uma data.", "The branch will hold the order until you give it a date.")) + '</p>'; }
   } else if (g === "person") {
     gmBrContactsLoad();
     (gmBr.contacts || []).forEach(function(p, i) {
@@ -9134,17 +9457,17 @@ function gmBrAskBody(m, g) {
     });
     h += gmBrAskInput("gmAskDcName", gmT("Nome da pessoa", "Name"), f.dcName, "gmBrSet('draft', 'dcName', this.value)", { max: 60 }) +
       gmBrAskInput("gmAskDcPhone", gmT("Telefone", "Phone"), gmBrPhone(f.dcPhone), "gmBrSet('draft', 'dcPhone', this.value)", { max: 30, inputmode: "tel" }) +
-      '<p class="muted" style="margin:4px 0 0;">' + escHtml(gmT("A filial pode ligar para esta pessoa.", "The branch may call this person.")) + '</p>';
+      '<p class="u-m-4px-0-0 muted">' + escHtml(gmT("A filial pode ligar para esta pessoa.", "The branch may call this person.")) + '</p>';
   } else if (g === "place") {
     var mo = function(k) { return m.locMode === k ? " gm-seg-on" : ""; };
     h += '<div class="gm-seg"><button type="button" class="gm-seg-btn' + mo("job") + '" aria-pressed="' + (m.locMode === "job") + '" onclick="gmMatLocMode(\'job\')"><strong>' + escHtml(gmT("Endereço da obra", "Job address")) + '</strong></button>' +
       '<button type="button" class="gm-seg-btn' + mo("saved") + '" aria-pressed="' + (m.locMode === "saved") + '" onclick="gmMatLocMode(\'saved\')"><strong>' + escHtml(gmT("Local salvo", "Saved location")) + '</strong></button>' +
       '<button type="button" class="gm-seg-btn' + mo("new") + '" aria-pressed="' + (m.locMode === "new") + '" onclick="gmMatLocMode(\'new\')"><strong>' + escHtml(gmT("Novo local", "New location")) + '</strong></button></div>';
-    if (m.locMode === "job") { h += '<p class="muted" style="margin:6px 0;">' + escHtml(gmT("Rua, cidade, estado com 2 letras e CEP. Vale só para este pedido.", "Street, city, 2 letter state and zip code. This order only.")) + '</p>' + gmMatAddrFields("ja", f.ja); }
+    if (m.locMode === "job") { h += '<p class="u-m-6px-0 muted">' + escHtml(gmT("Rua, cidade, estado com 2 letras e CEP. Vale só para este pedido.", "Street, city, 2 letter state and zip code. This order only.")) + '</p>' + gmMatAddrFields("ja", f.ja); }
     else if (m.locMode === "saved") { h += gmMatSavedListHtml(m); }
     else if (m.locMode === "new") { h += gmMatAddrFields("nl", f.nl, true); }
     if (((m.data.draft && m.data.draft.missing) || []).indexOf("location_name_taken") !== -1 && m.locMode === "new") {
-      h += '<p class="gm-warn" style="margin:6px 0 0;">' + escHtml(gmT("Já existe um local salvo com esse nome e outro endereço. Use outro nome, ou escolha o local salvo.", "A saved location with that name and another address already exists. Use another name, or choose the saved one.")) + '</p>';
+      h += '<p class="u-m-6px-0-0 gm-warn">' + escHtml(gmT("Já existe um local salvo com esse nome e outro endereço. Use outro nome, ou escolha o local salvo.", "A saved location with that name and another address already exists. Use another name, or choose the saved one.")) + '</p>';
     }
   } else if (g === "contact") {
     h += gmBrAskInput("gmAskCName", gmT("Seu nome", "Your name"), f.contact_name, "gmMatDraft.form.contact_name = this.value", { max: 60, hint: gmT("O nome de uma pessoa, não o da empresa.", "A person's name, not the business name.") }) +
@@ -9160,15 +9483,15 @@ function gmBrAskBody(m, g) {
       (m.descTried ? '<button type="button" class="gm-btn-secondary" onclick="gmBrDescRetry()">' + escHtml(gmT("Tentar de novo", "Try again")) + '</button>' : "");
   } else if (g === "len") {
     gmBrActiveLines(m).filter(function(l) { return l.abc_dimensional; }).forEach(function(l) {
-      h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(l.description) + '</strong><button type="button" class="gm-btn-secondary" style="width:auto;margin:0;" onclick="gmMatLineRemove(\'' + escHtml(l.id) + '\', true)">' + escHtml(gmT("Remover", "Remove")) + '</button></div></div>';
+      h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(l.description) + '</strong><button type="button" class="u-w-auto u-m-0 gm-btn-secondary" onclick="gmMatLineRemove(\'' + escHtml(l.id) + '\', true)">' + escHtml(gmT("Remover", "Remove")) + '</button></div></div>';
     });
-    h += '<p class="muted" style="margin:6px 0 0;">' + escHtml(gmT("Ainda não dá para escolher o comprimento aqui. Remova o item ou peça à filial.", "Choosing a length is not possible here yet. Remove the item or ask the branch.")) + '</p>';
+    h += '<p class="u-m-6px-0-0 muted">' + escHtml(gmT("Ainda não dá para escolher o comprimento aqui. Remova o item ou peça à filial.", "Choosing a length is not possible here yet. Remove the item or ask the branch.")) + '</p>';
   } else if (g === "price") {
     if (m.prices === "loading") { h += '<p class="muted">' + escHtml(gmT("Buscando os preços na ABC…", "Getting the prices from ABC…")) + '</p>'; }
     else if (m.prices === "fail") { h += '<p class="gm-warn">' + escHtml(gmT("Não foi possível buscar os preços da ABC.", "ABC prices could not be loaded.")) + '</p><button type="button" class="gm-btn-secondary" onclick="gmMatDraftPrices()">' + escHtml(gmT("Tentar de novo", "Try again")) + '</button>'; }
     else {
       gmBrActiveLines(m).filter(function(l) { return l.unit_price === null || l.unit_price === undefined; }).forEach(function(l) {
-        h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(l.description) + '</strong><button type="button" class="gm-btn-secondary" style="width:auto;margin:0;" onclick="gmMatLineRemove(\'' + escHtml(l.id) + '\', true)">' + escHtml(gmT("Remover", "Remove")) + '</button></div>' +
+        h += '<div class="gm-mat-line"><div class="gm-mat-line-head"><strong>' + escHtml(l.description) + '</strong><button type="button" class="u-w-auto u-m-0 gm-btn-secondary" onclick="gmMatLineRemove(\'' + escHtml(l.id) + '\', true)">' + escHtml(gmT("Remover", "Remove")) + '</button></div>' +
           '<div class="gm-lead-sub">' + escHtml(gmT("A ABC não devolveu preço para este item nesta filial.", "ABC returned no price for this item at this branch.")) + '</div></div>';
       });
     }
@@ -9192,7 +9515,7 @@ function gmBrAskHtml(m) {
   if (!groups.length) {
     var checking = m.sync === "pending" || m.sync === "stale";
     return '<div class="gm-ask gm-ask-ok" id="gmBrAsk"><div class="gm-ask-q">' + escHtml(checking ? gmT("Conferindo…", "Checking…") : (m.sync === "err" ? gmT("Não deu para conferir agora", "Could not check just now") : gmT("Pronto para enviar", "Ready to send"))) + '</div>' +
-      (m.sync === "err" ? '<p class="muted" style="margin:4px 0 0;">' + escHtml(gmT("Toque em Revisar e enviar para tentar de novo.", "Tap Review and send to try again.")) + '</p>' : "") + '</div>';
+      (m.sync === "err" ? '<p class="u-m-4px-0-0 muted">' + escHtml(gmT("Toque em Revisar e enviar para tentar de novo.", "Tap Review and send to try again.")) + '</p>' : "") + '</div>';
   }
   var g = groups[0];
   return '<div class="gm-ask" id="gmBrAsk"><div class="gm-ask-step">' + escHtml(gmT("Pergunta 1 de ", "Question 1 of ") + groups.length) + '</div><div class="gm-ask-q">' + escHtml(gmBrAskTitle(g)) + '</div>' + gmBrAskBody(m, g) + '</div>';
@@ -9352,7 +9675,7 @@ function gmBrEstSearchHtml(w) {
   if (e.loading) { h += '<p class="muted">' + escHtml(gmT("Buscando nas outras filiais...", "Searching your other branches...")) + '</p>'; }
   if (e.err) { h += '<p class="gm-warn">' + escHtml(e.err) + '</p>'; }
   (e.others || []).forEach(function(g, gi) {
-    h += '<div class="gm-field-label" style="margin-top:8px;">' + escHtml(gmBrName(g)) + '</div>';
+    h += '<div class="u-mt-8px gm-field-label">' + escHtml(gmBrName(g)) + '</div>';
     if (g.failed) { h += '<p class="muted">' + escHtml(gmT("Não deu para buscar nesta filial.", "We could not search this branch.")) + '</p>'; }
     else if (!g.items.length) { h += '<p class="muted">' + escHtml(gmT("Nada encontrado nesta filial.", "Nothing found at this branch.")) + '</p>'; }
     g.items.forEach(function(it, ii) {
@@ -9448,17 +9771,17 @@ function gmBrEstPanelHtml(w) {
     '<div class="gm-br-cards">' + cardFor(cf.curP, curName) + cardFor(cf.othP, othName) + '</div>' +
     '<div class="gm-field-label">' + escHtml(gmT("1. Pedir tudo de ", "1. Order everything from ") + gmBrShort(gmBrFind(cf.cur && cf.cur.ship_to, cf.cur && cf.cur.branch) || {})) + '</div>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmBrEstDone()">' + escHtml(gmT("Manter a filial atual (o item novo não entra)", "Keep the current branch (the new item is not added)")) + '</button>' +
-    '<div class="gm-field-label" style="margin-top:10px;">' + escHtml(gmT("2. Pedir tudo de ", "2. Order everything from ") + gmBrShort(cf.g)) + '</div>';
+    '<div class="u-mt-10px gm-field-label">' + escHtml(gmT("2. Pedir tudo de ", "2. Order everything from ") + gmBrShort(cf.g)) + '</div>';
   var all = true;
   cf.missing.forEach(function(l, i) {
     var fx = cf.fix[i]; if (!fx) { all = false; }
     h += '<div class="gm-br-line"><span>' + escHtml(l.name) + '</span><span>' + escHtml(fx ? (fx === "replace" ? gmT("Será trocado", "Will be replaced") : gmT("Será removido", "Will be removed")) : "") + '</span></div>' +
-      '<div class="gm-mat-loc-actions" style="margin:0 0 8px;"><button type="button" class="gm-btn-secondary" onclick="gmBrEst.cf.fix[' + i + '] = \'replace\'; gmEstWizRender()">' + escHtml(gmT("Trocar este item", "Replace this item")) + '</button>' +
+      '<div class="u-m-0-0-8px gm-mat-loc-actions"><button type="button" class="gm-btn-secondary" onclick="gmBrEst.cf.fix[' + i + '] = \'replace\'; gmEstWizRender()">' + escHtml(gmT("Trocar este item", "Replace this item")) + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmBrEst.cf.fix[' + i + '] = \'remove\'; gmEstWizRender()">' + escHtml(gmT("Remover", "Remove")) + '</button></div>';
   });
   h += '<button type="button" class="gm-btn-primary"' + (all && !e.busy ? "" : " disabled") + ' onclick="gmBrEstConflictMove()">' + escHtml(gmT("Pedir tudo de ", "Order everything from ") + gmBrShort(cf.g)) + '</button>' +
     (all ? "" : '<p class="muted">' + escHtml(gmT("Troque ou remova cada item que esta filial não vende.", "Replace or remove each item this branch cannot supply.")) + '</p>') +
-    '<div class="gm-field-label" style="margin-top:10px;">' + escHtml(gmT("3. Dividir em dois pedidos", "3. Split into two orders")) + '</div>' +
+    '<div class="u-mt-10px gm-field-label">' + escHtml(gmT("3. Dividir em dois pedidos", "3. Split into two orders")) + '</div>' +
     '<p class="muted">' + escHtml(gmT("Os itens que " + gmBrShort(cf.g) + " não vende ficam na filial atual. O item novo e os que ela vende vão para " + gmBrShort(cf.g) + ". Serão dois pedidos, um por filial, com a mesma data, contato e instruções.",
       "The items " + gmBrShort(cf.g) + " cannot supply stay with the current branch. The new item and the ones it can supply go to " + gmBrShort(cf.g) + ". Two orders will be made, one per branch, with the same date, contact and instructions.")) + '</p>' +
     '<button type="button" class="gm-btn-secondary"' + (e.busy ? " disabled" : "") + ' onclick="gmBrEstConflictSplit()">' + escHtml(gmT("Dividir em dois pedidos", "Split into two orders")) + '</button></div>';
@@ -9627,7 +9950,7 @@ function gmPricingWorkbookChosen(wb) {
 function gmRenderPricingSheetPicker(names) {
   var box = document.getElementById("gmPricingImportBody");
   if (!box) { return; }
-  var h = '<p class="muted" style="margin-top:12px;">' +
+  var h = '<p class="u-mt-12px muted">' +
     gmT("Essa planilha tem várias abas. Qual tem a tabela de preços?", "That workbook has more than one sheet. Which one has the price list?") +
     '</p>' +
     '<select id="gmPricingSheetSelect" class="gm-input">' +
@@ -9674,7 +9997,7 @@ function gmRenderPricingHeaderRowConfirm() {
   var rows = gmPricingSheetRows || [];
   var i = gmPricingHeaderRow || 0;
   var preview = (rows[i] || []).filter(function(c) { return String(c).trim() !== ""; }).slice(0, 6).join(", ");
-  var h = '<p class="muted" style="margin-top:12px;">' +
+  var h = '<p class="u-mt-12px muted">' +
     gmT("Linha de cabeçalho usada: linha " + (i + 1) + " (" + escHtml(preview) + "). Errado?", "Header row used: row " + (i + 1) + " (" + escHtml(preview) + "). Wrong?") +
     '</p>' +
     '<label class="gm-field-label" for="gmPricingHeaderRowInput">' + gmT("Número da linha do cabeçalho", "Header row number") + '</label>' +
@@ -9730,7 +10053,7 @@ function gmRenderPricingMapping() {
   var sugg = d.suggested || {};
   var sample = d.sample || [];
   var map = gmPricingColumnMap || {};
-  var h = '<p class="muted" style="margin-top:12px;">' + gmT("Confirme cada campo. Só as combinações exatas de nome vêm pré-selecionadas.", "Confirm every field. Only exact header matches are pre-selected.") + '</p>';
+  var h = '<p class="u-mt-12px muted">' + gmT("Confirme cada campo. Só as combinações exatas de nome vêm pré-selecionadas.", "Confirm every field. Only exact header matches are pre-selected.") + '</p>';
   GM_PRICING_MAP_FIELDS.forEach(function(f) {
     var cur = map[f.role] !== undefined ? map[f.role] : (sugg[f.role] || "");
     h += '<label class="gm-field-label" for="gmMap_' + f.role + '">' + gmT(f.pt, f.en) + '</label>' +
@@ -9760,13 +10083,13 @@ function gmPricingMapChanged() {
   var rest = headers.filter(function(hd) { return hd && !used[hd]; });
   if (!rest.length) { box.innerHTML = ""; return; }
   var types = gmPricingCostTypes || {};
-  var h = '<p class="gm-sheet-section-title" style="margin-top:12px;">' + gmT("Colunas de custo", "Cost columns") + '</p>' +
+  var h = '<p class="u-mt-12px gm-sheet-section-title">' + gmT("Colunas de custo", "Cost columns") + '</p>' +
     '<p class="muted">' + gmT("Cada uma das outras colunas pode virar uma linha de custo. Diga o tipo, ou ignore.", "Each remaining column can become a cost line. Say its type, or ignore it.") + '</p>';
   rest.forEach(function(hd) {
     var guess = types[hd] || (/labor|m[aã]o|obra|crew|install/i.test(hd) ? "labor" : (/permit|other|outro|fee|tax/i.test(hd) ? "other" : "material"));
     var si = headers.indexOf(hd);
     var s = (si !== -1 && sample[si]) ? " (" + escHtml(sample[si]) + ")" : "";
-    h += '<div class="gm-cost-line"><span class="gm-cost-label" style="align-self:center;">' + escHtml(hd) + s + '</span>' +
+    h += '<div class="gm-cost-line"><span class="u-as-center gm-cost-label">' + escHtml(hd) + s + '</span>' +
       '<select class="gm-input gm-cost-type" data-cost-col="' + escHtml(hd) + '" aria-label="' + escHtml(hd) + '">' +
       [["material", gmT("Material", "Material")], ["labor", gmT("Mão de obra", "Labor")], ["other", gmT("Outros", "Other")], ["ignore", gmT("Ignorar", "Ignore")]].map(function(o) {
         return '<option value="' + o[0] + '"' + (guess === o[0] ? " selected" : "") + '>' + escHtml(o[1]) + '</option>';
@@ -9927,11 +10250,11 @@ function gmConOwnTemplateHtml() {
     return '<div class="gm-sheet-section"><p class="muted">' + gmT("Carregando…", "Loading…") + '</p></div>';
   }
   var h = '<div class="gm-sheet-section">' +
-    '<p class="muted" style="font-size:13px;">' +
+    '<p class="u-fs-13px muted">' +
     gmT("Um sistema de inteligência artificial (Claude, da Anthropic) lê este arquivo para organizar as cláusulas. Você revisa o resultado e confirma que ele corresponde ao seu contrato original.",
         "An artificial intelligence system (Claude, by Anthropic) reads this file to organize the clauses. You review the result and confirm it matches your original contract.") +
     '</p>' +
-    '<p class="gm-field-label" style="margin-top:10px;">' + gmT("Um advogado já revisou este contrato?", "Has a lawyer reviewed this contract?") + '</p>' +
+    '<p class="u-mt-10px gm-field-label">' + gmT("Um advogado já revisou este contrato?", "Has a lawyer reviewed this contract?") + '</p>' +
     '<div style="display:flex;gap:8px;margin-bottom:8px;">' +
     '<button type="button" class="gm-choice-chip' + (gmConOwnLawyer === "yes" ? " gm-chip-sel" : "") + '" onclick="gmConOwnLawyer = \'yes\'; gmRenderEstimatesTab();">' + gmT("Sim", "Yes") + '</button>' +
     '<button type="button" class="gm-choice-chip' + (gmConOwnLawyer === "no" ? " gm-chip-sel" : "") + '" onclick="gmConOwnLawyer = \'no\'; gmRenderEstimatesTab();">' + gmT("Não", "No") + '</button>' +
@@ -9939,8 +10262,8 @@ function gmConOwnTemplateHtml() {
     '<input type="file" id="gmConOwnTemplateFile" accept="application/pdf" style="display:none;" onchange="gmConOwnTemplateUpload(this.files[0])">' +
     '<button data-help="own-contract-upload#upload#8" type="button" class="gm-btn-secondary"' + ((gmConOwnTemplateUploading || gmConOwnLawyer === null) ? " disabled" : "") + ' onclick="document.getElementById(\'gmConOwnTemplateFile\').click();">' +
     (gmConOwnTemplateUploading ? gmT("Enviando…", "Uploading…") : gmT("Enviar PDF do meu contrato", "Upload my contract PDF")) + '</button>' +
-    (gmConOwnLawyer === null ? '<span class="muted" style="font-size:12px;margin-left:8px;">' + gmT("Responda a pergunta acima primeiro.", "Answer the question above first.") + '</span>' : '') +
-    '<div id="gmConOwnTemplateMsg" class="gm-warn" style="margin-top:6px;"></div>';
+    (gmConOwnLawyer === null ? '<span class="u-fs-12px u-ml-8px muted">' + gmT("Responda a pergunta acima primeiro.", "Answer the question above first.") + '</span>' : '') +
+    '<div id="gmConOwnTemplateMsg" class="u-mt-6px gm-warn"></div>';
   (gmConOwnTemplates || []).forEach(function(t) {
     h += gmConOwnTemplateRowHtml(t);
   });
@@ -9950,25 +10273,25 @@ function gmConOwnTemplateHtml() {
 function gmConOwnTemplateRowHtml(t) {
   var m = t.mapping || {};
   var areaRows = (m.areas || []).map(function(a) {
-    return '<div style="padding:6px 0;border-bottom:1px solid var(--border);">' +
-      '<div style="font-weight:600;font-size:13px;">' + escHtml(a.name) + '</div>' +
+    return '<div class="u-p-6px-0 u-border-bottom-1px-solid-border">' +
+      '<div class="u-fw-600 u-fs-13px">' + escHtml(a.name) + '</div>' +
       (a.excerpt
-        ? '<div class="muted" style="font-size:12px;white-space:pre-wrap;">' + escHtml(String(a.excerpt).slice(0, 400)) + '</div>'
-        : '<div style="font-size:12px;color:var(--red);">' + gmT("Não encontrado", "Not found") + '</div>') +
+        ? '<div class="u-fs-12px u-ws-pre-wrap muted">' + escHtml(String(a.excerpt).slice(0, 400)) + '</div>'
+        : '<div class="u-fs-12px u-c-red">' + gmT("Não encontrado", "Not found") + '</div>') +
       '</div>';
   }).join("");
   var unmatchedHtml = (m.unmatched || []).length
-    ? '<div style="margin-top:8px;"><p class="gm-field-label">' + gmT("Cláusulas sem área correspondente", "Clauses with no matching area") + '</p>' +
-      (m.unmatched || []).map(function(u) { return '<div class="muted" style="font-size:12px;">' + escHtml(u) + '</div>'; }).join("") + '</div>'
+    ? '<div class="u-mt-8px"><p class="gm-field-label">' + gmT("Cláusulas sem área correspondente", "Clauses with no matching area") + '</p>' +
+      (m.unmatched || []).map(function(u) { return '<div class="u-fs-12px muted">' + escHtml(u) + '</div>'; }).join("") + '</div>'
     : "";
-  return '<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px;">' +
+  return '<div class="u-border-1px-solid-border u-border-radius-10px u-p-10px-12px u-mt-10px">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
-    '<div><strong>' + escHtml(t.original_name || "") + '</strong> <span class="muted" style="font-size:12px;">' + (m.page_count ? m.page_count + " " + gmT("páginas", "pages") : "") + '</span></div>' +
+    '<div><strong>' + escHtml(t.original_name || "") + '</strong> <span class="u-fs-12px muted">' + (m.page_count ? m.page_count + " " + gmT("páginas", "pages") : "") + '</span></div>' +
     '<span class="gm-pill' + (t.status === "reviewed" ? " gm-chip-sel" : "") + '">' + (t.status === "reviewed" ? gmT("Confirmado por você", "Confirmed by you") : gmT("Aguardando a sua confirmação", "Waiting for your confirmation")) + '</span>' +
     '</div>' +
-    '<div class="muted" style="font-size:12px;margin-top:4px;">' + (t.lawyer_reviewed === 1 ? gmT("Revisado por advogado: sim", "Reviewed by a lawyer: yes") : t.lawyer_reviewed === 0 ? gmT("Revisado por advogado: não", "Reviewed by a lawyer: no") : "") + '</div>' + areaRows + unmatchedHtml +
+    '<div class="u-fs-12px u-mt-4px muted">' + (t.lawyer_reviewed === 1 ? gmT("Revisado por advogado: sim", "Reviewed by a lawyer: yes") : t.lawyer_reviewed === 0 ? gmT("Revisado por advogado: não", "Reviewed by a lawyer: no") : "") + '</div>' + areaRows + unmatchedHtml +
     (t.status === "pending_review"
-      ? '<button type="button" class="gm-btn-secondary" style="margin-top:8px;" onclick="gmConOwnTemplateMarkReviewed(\'' + escHtml(t.id) + '\')">' + gmT("Confirmar que corresponde ao meu contrato", "Confirm it matches my contract") + '</button>'
+      ? '<button type="button" class="u-mt-8px gm-btn-secondary" onclick="gmConOwnTemplateMarkReviewed(\'' + escHtml(t.id) + '\')">' + gmT("Confirmar que corresponde ao meu contrato", "Confirm it matches my contract") + '</button>'
       : "") +
     '</div>';
 }
@@ -10028,12 +10351,12 @@ function gmConNoContractHtml() {
   var sent = gmConReq.done || !!(gmConSettings && gmConSettings.contract && gmConSettings.contract.requested);
   var h = '<div class="gm-sheet-section"><p class="gm-derived-note" id="gmConNoContract">' +
     gmT("Um contrato para este tipo de trabalho ainda não está disponível na Apex. Orçamentos, faturas e pagamentos funcionam do mesmo jeito.", "A contract for this kind of work is not available in Apex yet. Estimates, invoices and payments work the same for you.") + '</p>' +
-    '<div class="gm-est-actions"><button type="button" class="gm-btn-secondary" id="gmConAskBtn" style="min-height:44px;" data-help="setup-wizard#nocontract#1"' + (sent ? " disabled" : "") + ' onclick="gmConReq.open = true; gmConReq.err = \'\'; gmRenderEstimatesTab();">' + gmT("Pedir à Apex um contrato para o meu negócio", "Ask Apex for a contract for my business") + '</button></div>';
-  if (sent) { h += '<p class="muted" id="gmConReqSent" style="font-size:13px;">' + gmT("Pedido enviado. A Apex vai ver o seu pedido.", "Request sent. Apex will see your request.") + '</p>'; }
+    '<div class="gm-est-actions"><button type="button" class="u-minh-44px gm-btn-secondary" id="gmConAskBtn" data-help="setup-wizard#nocontract#1"' + (sent ? " disabled" : "") + ' onclick="gmConReq.open = true; gmConReq.err = \'\'; gmRenderEstimatesTab();">' + gmT("Pedir à Apex um contrato para o meu negócio", "Ask Apex for a contract for my business") + '</button></div>';
+  if (sent) { h += '<p class="u-fs-13px muted" id="gmConReqSent">' + gmT("Pedido enviado. A Apex vai ver o seu pedido.", "Request sent. Apex will see your request.") + '</p>'; }
   else if (gmConReq.open) {
     h += '<label class="gm-field-label" for="gmConReqNote">' + gmT("Uma linha sobre o contrato que você quer", "One line about the contract you want") + '</label>' +
       '<input type="text" id="gmConReqNote" class="gm-input" maxlength="200" data-help="setup-wizard#nocontract#2" value="' + escHtml(gmConReq.note) + '" oninput="gmConReq.note = this.value">' +
-      '<button type="button" class="gm-btn-primary" id="gmConReqSend" style="min-height:44px;margin-top:8px;" data-help="setup-wizard#nocontract#2"' + (gmConReq.busy ? " disabled" : "") + ' onclick="gmConRequestSend()">' + (gmConReq.busy ? gmT("Enviando…", "Sending…") : gmT("Enviar o pedido", "Send the request")) + '</button>' +
+      '<button type="button" class="u-minh-44px u-mt-8px gm-btn-primary" id="gmConReqSend" data-help="setup-wizard#nocontract#2"' + (gmConReq.busy ? " disabled" : "") + ' onclick="gmConRequestSend()">' + (gmConReq.busy ? gmT("Enviando…", "Sending…") : gmT("Enviar o pedido", "Send the request")) + '</button>' +
       (gmConReq.err ? '<p class="gm-warn">' + escHtml(gmConReq.err) + '</p>' : '');
   }
   return h + '</div>';
@@ -10058,7 +10381,7 @@ function gmConSettingsHtml() {
     return '<div class="content-card" id="gmConSettingsCard"><div class="card-title">' + gmT("Contrato", "Contract") + '</div>' + gmConNoContractHtml() + '</div>';
   }
   var h = '<div class="content-card" id="gmConSettingsCard"><div class="card-title">' + gmT("Contrato", "Contract") + '</div>' +
-    '<p class="muted" style="margin-bottom:8px;">' + gmT("O que entra no contrato que fica entre o orçamento aceito e a obra. Marca, logo, imagem, licença, nome legal e formas de pagamento vêm das configurações dos documentos acima; nada é pedido duas vezes.",
+    '<p class="u-mb-8px muted">' + gmT("O que entra no contrato que fica entre o orçamento aceito e a obra. Marca, logo, imagem, licença, nome legal e formas de pagamento vêm das configurações dos documentos acima; nada é pedido duas vezes.",
       "What goes into the contract that sits between the accepted estimate and the work. Brand, logo, hero, license, legal name and payment methods come from the document settings above; nothing is asked twice.") + '</p>';
   var noContract = !!(S.contract && S.contract.available === false);
   if (noContract) { h += gmConNoContractHtml(); }
@@ -10078,7 +10401,7 @@ function gmConSettingsHtml() {
       '<select id="gmConDef_' + a.id + '" class="gm-input" onchange="gmConDraft.defaults[\'' + a.id + '\'] = this.value; gmConRenderDesc(\'' + a.id + '\');">' +
       '<option value="">' + gmT("— usar a escolha padrão da Apex —", "— use Apex's standard choice —") + '</option>' +
       opts.map(function(o) { return '<option value="' + escHtml(o.id) + '"' + (o.id === cur ? " selected" : "") + '>' + escHtml(o.id + " · " + gmConOptTitle(o)) + (o.private ? " · " + gmT("sua cláusula", "your clause") : "") + '</option>'; }).join("") + '</select>' +
-      '<p class="muted" id="gmConDesc_' + a.id + '" style="margin:-4px 0 10px;font-size:13px;">' + escHtml(sel ? gmConOptDesc(sel) : "") + '</p>';
+      '<p class="u-m-n4px-0-10px u-fs-13px muted" id="gmConDesc_' + a.id + '">' + escHtml(sel ? gmConOptDesc(sel) : "") + '</p>';
     if (a.id === "C10") { h += '<div id="gmConTile">' + gmConTileHtml() + '</div>'; }
   });
   h += noContract ? '' : '</div>';
@@ -10086,20 +10409,20 @@ function gmConSettingsHtml() {
   h += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Quem assina pela empresa", "Authorized signers") + '</p>' +
     '<label class="gm-field-label">' + gmT("Dono (assina por padrão)", "Owner (default signer)") + '</label>' +
     '<div class="gm-cost-line"><input type="text" class="gm-input gm-cost-label" placeholder="' + gmT("Nome", "Name") + '" value="' + escHtml(d.owner_signer_name) + '" oninput="gmConDraft.owner_signer_name = this.value">' +
-    '<input type="text" inputmode="tel" class="gm-input gm-cost-amount" style="flex:0 0 11em;" placeholder="' + gmT("Telefone", "Phone") + '" value="' + escHtml(gmFmtPhone(d.owner_signer_phone)) + '" oninput="gmConDraft.owner_signer_phone = this.value" onblur="this.value = gmFmtPhone(this.value)"></div>' +
+    '<input type="text" inputmode="tel" class="u-flex-0-0-11em gm-input gm-cost-amount" placeholder="' + gmT("Telefone", "Phone") + '" value="' + escHtml(gmFmtPhone(d.owner_signer_phone)) + '" oninput="gmConDraft.owner_signer_phone = this.value" onblur="this.value = gmFmtPhone(this.value)"></div>' +
     '<label class="gm-field-label" for="gmConSignerTitle">' + gmT("Cargo de quem assina pela empresa", "Title of the company signer") + '</label>' +
     '<input type="text" id="gmConSignerTitle" class="gm-input" placeholder="' + gmT("ex.: Presidente, Gerente (em inglês, como vai no documento)", "e.g. President, Managing Member") + '" value="' + escHtml(d.values.company_signer_title || "") + '" oninput="gmConDraft.values.company_signer_title = this.value">' +
-    '<p class="muted" style="font-size:13px;margin-top:-4px;">' + gmT("Usado na declaração de pagamento final. Em branco, sai \"Authorized Representative\".", "Used on the final payment affidavit. Left blank, it prints \"Authorized Representative\".") + '</p>' +
+    '<p class="u-fs-13px u-mt-n4px muted">' + gmT("Usado na declaração de pagamento final. Em branco, sai \"Authorized Representative\".", "Used on the final payment affidavit. Left blank, it prints \"Authorized Representative\".") + '</p>' +
     '<div id="gmConSigners">' + gmConSignersHtml() + '</div>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmConDraft.signers.push({name:\'\',phone:\'\'}); var b = document.getElementById(\'gmConSigners\'); if (b) { b.innerHTML = gmConSignersHtml(); }">' + gmT("+ Pessoa autorizada", "+ Authorized person") + '</button>' +
-    '<p class="muted" style="font-size:13px;">' + gmT("Telefone obrigatório: quando o contrato precisa da assinatura dessa pessoa, quem envia abre uma mensagem para esse número.", "Phone required: when the contract needs this person's signature, the sender opens a message to this number.") + '</p></div>';
+    '<p class="u-fs-13px muted">' + gmT("Telefone obrigatório: quando o contrato precisa da assinatura dessa pessoa, quem envia abre uma mensagem para esse número.", "Phone required: when the contract needs this person's signature, the sender opens a message to this number.") + '</p></div>';
   // Source (a business that needs no contract picks its own contract from the line above instead)
   if (!noContract) {
   h += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Origem do contrato", "Contract source") + '</p><div class="gm-chip-set">' +
     '<button data-help="contract-settings#csettings#12" type="button" class="gm-choice-chip' + (d.source === "apex" ? " gm-chip-sel" : "") + '" onclick="gmConPickSource(\'apex\')">' + gmT("Modelo padrão Apex", "Apex standard template") + '</button>' +
     '<button type="button" class="gm-choice-chip' + (d.source === "client" ? " gm-chip-sel" : "") + '"' + (gmConOwnAvailable() ? "" : " disabled") + ' onclick="gmConPickSource(\'client\')">' + gmT("Meu próprio contrato", "My own contract") + '</button></div>' +
     (gmConOwnAvailable() ? "" : '<p class="gm-warn" id="gmConOwnUnavailable">' + gmT("Meu próprio contrato ainda não está disponível. Use o modelo padrão Apex por enquanto.", "My own contract is not available yet. Use the Apex standard template for now.") + '</p>') +
-    '<p class="muted" style="font-size:13px;">' + gmT("O seu próprio contrato é convertido uma vez pela Apex em um modelo limpo; o texto nunca é editado aqui.", "Your own contract is converted once by Apex into a clean template; the text is never edited here.") + '</p>' +
+    '<p class="u-fs-13px muted">' + gmT("O seu próprio contrato é convertido uma vez pela Apex em um modelo limpo; o texto nunca é editado aqui.", "Your own contract is converted once by Apex into a clean template; the text is never edited here.") + '</p>' +
     (d.source === "client" ? gmConOwnTemplateHtml() : "") +
     '</div>';
   }
@@ -10126,7 +10449,7 @@ function gmConSettingsHtml() {
   if (d.trades.indexOf("cleaning") !== -1) { h += gmConCleaningAreasHtml(S); }
   if (d.trades.indexOf("cleaning") !== -1) { h += gmConCleaningSettingsHtml(d); }
   if (!noContract) {
-  h += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Para o seu advogado", "For your lawyer") + '</p><p class="muted" style="font-size:13px;">' + gmT("Um PDF com o seu contrato inteiro e os seus valores preenchidos. A Apex não dá aconselhamento jurídico.", "A PDF of your whole contract with your own values filled in. Apex does not give legal advice.") + '</p><button type="button" class="gm-btn-secondary" id="gmConLawyerBtn" style="min-height:44px;" onclick="gmConLawyerPdf()">' + gmT("Exportar um PDF para o meu advogado", "Export a PDF for my lawyer") + '</button><p class="gm-warn" id="gmConLawyerMsg" hidden></p></div>';
+  h += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Para o seu advogado", "For your lawyer") + '</p><p class="u-fs-13px muted">' + gmT("Um PDF com o seu contrato inteiro e os seus valores preenchidos. A Apex não dá aconselhamento jurídico.", "A PDF of your whole contract with your own values filled in. Apex does not give legal advice.") + '</p><button type="button" class="u-minh-44px gm-btn-secondary" id="gmConLawyerBtn" onclick="gmConLawyerPdf()">' + gmT("Exportar um PDF para o meu advogado", "Export a PDF for my lawyer") + '</button><p class="gm-warn" id="gmConLawyerMsg" hidden></p></div>';
   }
   h += '<p class="gm-warn" id="gmConMsg" hidden></p><button type="button" class="gm-btn-primary" id="gmConSaveBtn" onclick="gmConSettingsSave()">' + gmT("Salvar contrato", "Save contract settings") + '</button></div>';
   return h;
@@ -10148,7 +10471,7 @@ function gmConBizFactsHtml(d, S) {
       h += '<label class="gm-field-label" for="gmConVal_' + escHtml(x.key) + '">' + escHtml(isEn() ? x.en : x.pt) + '</label><input type="text" id="gmConVal_' + escHtml(x.key) + '" class="gm-input" value="' + escHtml(d.values[x.key] || "") + '" oninput="gmConDraft.values[\'' + escHtml(x.key) + '\'] = this.value">';
     });
   });
-  if (h) { h += '<p class="muted" style="font-size:13px;margin-top:-4px;">' + gmT("Alguns estados exigem uma declara\u00e7\u00e3o sobre o seguro da empresa. O contrato imprime a que vale para voc\u00ea.", "Some states require a statement about your business's insurance. The contract prints the one that is true for you.") + '</p>'; }
+  if (h) { h += '<p class="u-fs-13px u-mt-n4px muted">' + gmT("Alguns estados exigem uma declara\u00e7\u00e3o sobre o seguro da empresa. O contrato imprime a que vale para voc\u00ea.", "Some states require a statement about your business's insurance. The contract prints the one that is true for you.") + '</p>'; }
   return h;
 }
 // G3b: authorized signers are picked from the salesperson list (linked by
@@ -10157,9 +10480,11 @@ function gmConBizFactsHtml(d, S) {
 function gmConSignerSelectHtml(s, i) {
   var people = (gmConSettings && gmConSettings.salespeople) || [];
   var cur = s.username ? "u:" + s.username : (s.name ? "n:" + s.name : "");
-  var opts = '<option value="">' + gmT("— escolher vendedor —", "— pick a salesperson —") + '</option>' + people.map(function(p) {
+  // A partner or staff person can be picked too (they sign only when they are on this list).
+  var roleWord = { partner: gmT("sócio", "partner"), staff_finance: gmT("equipe com financeiro", "staff with finance"), staff: gmT("equipe", "staff") };
+  var opts = '<option value="">' + gmT("— escolher pessoa —", "— pick a person —") + '</option>' + people.map(function(p) {
     var v = p.username ? "u:" + p.username : "n:" + p.name;
-    return '<option value="' + escHtml(v) + '"' + (v === cur ? " selected" : "") + '>' + escHtml(p.name) + (p.username ? "" : " · " + gmT("sem login", "no login")) + '</option>';
+    return '<option value="' + escHtml(v) + '"' + (v === cur ? " selected" : "") + '>' + escHtml(p.name) + (p.role && roleWord[p.role] ? " · " + roleWord[p.role] : "") + (p.username ? "" : " · " + gmT("sem login", "no login")) + '</option>';
   }).join("");
   if (cur && !people.some(function(p) { return (p.username ? "u:" + p.username : "n:" + p.name) === cur; })) {
     opts += '<option value="' + escHtml(cur) + '" selected>' + escHtml(s.name) + ' · ' + gmT("digitado", "typed") + '</option>';
@@ -10176,7 +10501,7 @@ function gmConPickSigner(i, v) {
 function gmConSignersHtml() {
   return gmConDraft.signers.map(function(s, i) {
     return '<div class="gm-cost-line">' + gmConSignerSelectHtml(s, i) +
-      '<input type="text" inputmode="tel" class="gm-input gm-cost-amount" style="flex:0 0 11em;" placeholder="' + gmT("Telefone *", "Phone *") + '" value="' + escHtml(gmFmtPhone(s.phone)) + '" oninput="gmConDraft.signers[' + i + '].phone = this.value" onblur="this.value = gmFmtPhone(this.value)">' +
+      '<input type="text" inputmode="tel" class="u-flex-0-0-11em gm-input gm-cost-amount" placeholder="' + gmT("Telefone *", "Phone *") + '" value="' + escHtml(gmFmtPhone(s.phone)) + '" oninput="gmConDraft.signers[' + i + '].phone = this.value" onblur="this.value = gmFmtPhone(this.value)">' +
       '<button type="button" class="gm-cost-del" aria-label="' + gmT("Remover", "Remove") + '" onclick="gmConDraft.signers.splice(' + i + ', 1); var b = document.getElementById(\'gmConSigners\'); if (b) { b.innerHTML = gmConSignersHtml(); }">&times;</button></div>';
   }).join("");
 }
@@ -10265,7 +10590,7 @@ function gmJobCreateContractKind(jobId) {
   if (!gmConCreateKind || kinds.indexOf(gmConCreateKind) === -1) { gmConCreateKind = kinds[0]; }
   var h = '<div class="gm-sheet-section">';
   if (kinds.length > 1) {
-    h += '<div class="gm-chip-set"><span class="gm-field-label" style="flex-basis:100%;">' + gmT("Que tipo de contrato \u00e9 este?", "What kind of contract is this?") + '</span>' +
+    h += '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + gmT("Que tipo de contrato \u00e9 este?", "What kind of contract is this?") + '</span>' +
       kinds.map(function(k) { return '<button type="button" class="gm-choice-chip' + (k === gmConCreateKind ? " gm-chip-sel" : "") + '" onclick="gmConCreateKind = \'' + k + '\'; gmJobCreateContractKind(\'' + escHtml(jobId) + '\')">' + escHtml(gmConKindLabel(k)) + '</button>'; }).join("") + '</div>';
   }
   if (gmConCreateKind === "cleaning") {
@@ -10275,7 +10600,7 @@ function gmJobCreateContractKind(jobId) {
   if (ests.length > 1) {
     h += '<p class="muted">' + gmT("Este lead tem mais de um or\u00e7amento aceito. Marque o que entra neste contrato.", "This lead has more than one accepted estimate. Tick what this contract includes.") + '</p>' +
       ests.map(function(e) {
-        return '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="gm-con-est-pick" value="' + escHtml(e.id) + '" data-cents="' + e.total_cents + '" checked style="width:22px;height:22px;" onchange="gmJobCreateContractTotal()"> <span><strong>' + escHtml(e.display_number) + '</strong> \u00b7 ' + gmMoney(e.total_cents) + '</span></label>';
+        return '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="u-w-22px u-height-22px gm-con-est-pick" value="' + escHtml(e.id) + '" data-cents="' + e.total_cents + '" checked onchange="gmJobCreateContractTotal()"> <span><strong>' + escHtml(e.display_number) + '</strong> \u00b7 ' + gmMoney(e.total_cents) + '</span></label>';
       }).join("") + '<div class="gm-sheet-group">' + gmSheetRowHtml("dollar", gmT("Total do contrato", "Contract total"), '<strong id="gmConEstTotal"></strong>') + '</div>';
   }
   h += '<p class="gm-warn" id="gmConEstMsg" hidden></p>' +
@@ -10312,9 +10637,9 @@ function gmConKindChipsHtml(c) {
   var kinds = c.contract_kinds || [];
   if (kinds.length < 2) { return ""; }
   var cur = c.kind === "cleaning" ? "cleaning" : "construction";
-  return '<div class="gm-chip-set"><span class="gm-field-label" style="flex-basis:100%;">' + gmT("Tipo de contrato", "Kind of contract") + '</span>' +
+  return '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + gmT("Tipo de contrato", "Kind of contract") + '</span>' +
     kinds.map(function(k) { return '<button type="button" class="gm-choice-chip' + (k === cur ? " gm-chip-sel" : "") + '" onclick="gmConSetKind(\'' + k + '\')">' + escHtml(gmConKindLabel(k)) + '</button>'; }).join("") + '</div>' +
-    '<p class="muted" style="margin:-4px 0 10px;font-size:13px;">' + gmT("Trocar o tipo recome\u00e7a as cl\u00e1usulas. Depois que a empresa assina, o tipo n\u00e3o muda mais.", "Changing the kind starts the clauses over. Once the company signs, the kind cannot change.") + '</p>';
+    '<p class="u-m-n4px-0-10px u-fs-13px muted">' + gmT("Trocar o tipo recome\u00e7a as cl\u00e1usulas. Depois que a empresa assina, o tipo n\u00e3o muda mais.", "Changing the kind starts the clauses over. Once the company signs, the kind cannot change.") + '</p>';
 }
 function gmConSetKind(k) {
   var c = gmConDetail; if (!c) { return; }
@@ -10322,7 +10647,7 @@ function gmConSetKind(k) {
   gmConSave({ flags: k === "cleaning" ? { kind: "cleaning", cleaning_template: "T1" } : { kind: "construction" } });
 }
 function gmConYesNoHtml(label, flag, val) {
-  return '<div class="gm-chip-set"><span class="gm-field-label" style="flex-basis:100%;">' + label + '</span>' +
+  return '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + label + '</span>' +
     '<button type="button" class="gm-choice-chip' + (val === true ? " gm-chip-sel" : "") + '" onclick="gmConSetFlag(\'' + flag + '\', true)">' + gmT("Sim", "Yes") + '</button>' +
     '<button type="button" class="gm-choice-chip' + (val === false ? " gm-chip-sel" : "") + '" onclick="gmConSetFlag(\'' + flag + '\', false)">' + gmT("N\u00e3o", "No") + '</button></div>';
 }
@@ -10358,7 +10683,7 @@ function gmConCleaningQuestionsHtml(c, ro) {
   q += gmConKindChipsHtml(c);
   q += '<label class="gm-field-label" for="gmConTpl">' + gmT("Modelo do contrato de limpeza *", "Cleaning agreement template *") + '</label><select id="gmConTpl" class="gm-input" onchange="gmConSave({ flags: { cleaning_template: this.value } })">' +
     (c.cleaning_templates || []).map(function(t) { return '<option value="' + escHtml(t.key) + '"' + (t.key === tpl ? " selected" : "") + '>' + escHtml(gmConTemplateLabel(t.key)) + '</option>'; }).join("") + '</select>' +
-    '<p class="muted" style="margin:-4px 0 10px;font-size:13px;">' + gmT("Trocar o modelo troca as cl\u00e1usulas oferecidas. Depois que a empresa assina, n\u00e3o muda mais.", "Changing the template changes the clauses offered. Once the company signs, it cannot change.") + '</p>';
+    '<p class="u-m-n4px-0-10px u-fs-13px muted">' + gmT("Trocar o modelo troca as cl\u00e1usulas oferecidas. Depois que a empresa assina, n\u00e3o muda mais.", "Changing the template changes the clauses offered. Once the company signs, it cannot change.") + '</p>';
   q += gmConYesNoHtml(Q.consumer, "consumer", consumer);
   q += gmConYesNoHtml(Q.sold, "sold_in_home", f.sold_in_home !== false);
   if (outFl) { q += gmConStateFactsHtml(c, false) + gmConStateValuesHtml(c, false); }
@@ -10369,12 +10694,12 @@ function gmConCleaningQuestionsHtml(c, ro) {
   if (tpl === "T4" && !outFl) { q += gmConYesNoHtml(Q.tax, "sales_tax_registered", f.sales_tax_registered === true ? true : (f.sales_tax_registered === false ? false : null)); }
   if (tpl === "T3") {
     var lab = ((c.fields || []).filter(function(x) { return x.field === "customer_label"; })[0] || {}).value || "Customer";
-    q += '<div class="gm-chip-set"><span class="gm-field-label" style="flex-basis:100%;">' + Q.label + '</span>' +
+    q += '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + Q.label + '</span>' +
       ["Customer", "Owner", "Manager"].map(function(w) { return '<button type="button" class="gm-choice-chip' + (w === lab ? " gm-chip-sel" : "") + '" onclick="gmConSave({ answers: { customer_label: \'' + w + '\' } })">' + w + '</button>'; }).join("") + '</div>';
   }
   if (R.LC2 && R.LC2.on) {
-    q += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" style="width:22px;height:22px;" ' + (f.oral_notice && f.oral_notice.at ? "checked" : "") + ' onchange="gmConSetFlag(\'oral_notice_done\', this.checked)"> ' + Q.oral + '</label>' +
-      (f.oral_notice && f.oral_notice.at ? '<p class="muted" style="margin:-4px 0 10px;font-size:13px;">' + escHtml(f.oral_notice.by || "") + " \u00b7 " + escHtml(formatDateTimeUTC(f.oral_notice.at)) + '</p>' : "");
+    q += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="u-w-22px u-height-22px" ' + (f.oral_notice && f.oral_notice.at ? "checked" : "") + ' onchange="gmConSetFlag(\'oral_notice_done\', this.checked)"> ' + Q.oral + '</label>' +
+      (f.oral_notice && f.oral_notice.at ? '<p class="u-m-n4px-0-10px u-fs-13px muted">' + escHtml(f.oral_notice.by || "") + " \u00b7 " + escHtml(formatDateTimeUTC(f.oral_notice.at)) + '</p>' : "");
   }
   if ((R.LC1 && R.LC1.on) || (R.LC2 && R.LC2.on)) {
     q += '<p class="gm-derived-note">' + gmT("Prazo de cancelamento: meia-noite do 3\u00ba dia \u00fatil depois de o cliente assinar. O aplicativo conta s\u00e1bado e pula domingos e feriados federais; se essa contagem vale para o aviso de servi\u00e7os cont\u00ednuos \u00e9 pergunta em aberto para o advogado. ", "Cancellation deadline: midnight of the 3rd business day after the customer signs. The app counts Saturday and skips Sundays and federal holidays; whether that count applies to the continuing-services notice is an open attorney question. ") +
@@ -10382,15 +10707,15 @@ function gmConCleaningQuestionsHtml(c, ro) {
   }
   q += '<label class="gm-field-label" for="gmConJobState">' + gmT("Estado onde o servi\u00e7o ser\u00e1 feito *", "State where the work is done *") + '</label><select id="gmConJobState" class="gm-input" onchange="gmConSetFlag(\'job_state\', this.value)">' +
     (c.states || []).map(function(x) { return '<option value="' + escHtml(x.code) + '"' + (c.job_state === x.code ? " selected" : "") + '>' + escHtml(x.name) + '</option>'; }).join("") + '</select>' +
-    (c.job_state_confirmed ? "" : '<p class="gm-warn" style="margin:-4px 0 10px;font-size:13px;">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
+    (c.job_state_confirmed ? "" : '<p class="u-m-n4px-0-10px u-fs-13px gm-warn">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
   q += '<label class="gm-field-label" for="gmConExpiry">' + gmT("Proposta v\u00e1lida at\u00e9", "Offer valid until") + '</label><input type="date" id="gmConExpiry" class="gm-input" value="' + escHtml(c.offer_expiry_date || "") + '" onchange="gmConSave({ offer_expiry_date: this.value })">';
   // Product guardrails and notes; then what came from the online booking.
-  (c.guardrails || []).forEach(function(g) { q += '<p class="gm-warn" style="margin:8px 0;font-size:13px;">' + escHtml(isEn() ? g.en : g.pt) + '</p>'; });
-  (c.cleaning_notes || []).forEach(function(n) { q += '<p class="' + (n.level === "warn" ? "gm-warn" : "muted") + '" style="margin:8px 0;font-size:13px;">' + escHtml(isEn() ? n.en : n.pt) + '</p>'; });
+  (c.guardrails || []).forEach(function(g) { q += '<p class="u-m-8px-0 u-fs-13px gm-warn">' + escHtml(isEn() ? g.en : g.pt) + '</p>'; });
+  (c.cleaning_notes || []).forEach(function(n) { q += '<p class="u-m-8px-0 u-fs-13px ' + (n.level === "warn" ? "gm-warn" : "muted") + '">' + escHtml(isEn() ? n.en : n.pt) + '</p>'; });
   if (cz.booking && cz.booking.facts && cz.booking.facts.length) {
-    q += '<p class="gm-sheet-section-title" style="margin-top:12px;">' + gmT("Do agendamento online", "From the online booking") + (cz.booking.booked_at ? ' <span class="gm-sheet-section-note">' + escHtml(formatDateTimeUTC(cz.booking.booked_at)) + '</span>' : "") + '</p>' +
+    q += '<p class="u-mt-12px gm-sheet-section-title">' + gmT("Do agendamento online", "From the online booking") + (cz.booking.booked_at ? ' <span class="gm-sheet-section-note">' + escHtml(formatDateTimeUTC(cz.booking.booked_at)) + '</span>' : "") + '</p>' +
       cz.booking.facts.map(function(x) {
-        return '<p class="muted" style="margin:4px 0;font-size:13px;">' + escHtml(isEn() ? x.en : x.pt) + ": " + escHtml(x.value) + (x.field ? ' \u00b7 ' + gmT("preencheu: ", "pre-filled: ") + escHtml(gmConFieldLabel(x.field)) : "") + '</p>';
+        return '<p class="u-m-4px-0 u-fs-13px muted">' + escHtml(isEn() ? x.en : x.pt) + ": " + escHtml(x.value) + (x.field ? ' \u00b7 ' + gmT("preencheu: ", "pre-filled: ") + escHtml(gmConFieldLabel(x.field)) : "") + '</p>';
       }).join("");
   }
   return q;
@@ -10424,18 +10749,18 @@ function gmConCleaningAreasHtml(S) {
   var h = '<div class="gm-sheet-section" id="gmConCleaningAreas"><p class="gm-sheet-section-title">' + gmT("Cláusulas do contrato de limpeza", "Cleaning agreement clauses") +
     ' <span class="gm-sheet-section-note">' + gmT("a escolha padrão da Apex vem marcada; cada contrato pode trocar", "the Apex standard choice is marked; each agreement can change it") + '</span></p>';
   areas.forEach(function(a) {
-    h += '<p class="gm-field-label" style="margin-top:12px;"><b>' + escHtml(a.id + " · " + gmConAreaTitle(a)) + '</b></p>';
+    h += '<p class="u-mt-12px gm-field-label"><b>' + escHtml(a.id + " · " + gmConAreaTitle(a)) + '</b></p>';
     a.slots.forEach(function(sl) {
       if (sl.virtual) { return; }
-      if (sl.title && sl.title !== a.title && a.slots.length > 1) { h += '<p class="muted" style="font-size:13px;margin:6px 0 2px;">' + escHtml(GmLabels && GmLabels.contractAreaTitle ? GmLabels.contractAreaTitle(sl.id, sl.title, isEn()) : sl.title) + '</p>'; }
+      if (sl.title && sl.title !== a.title && a.slots.length > 1) { h += '<p class="u-fs-13px u-m-6px-0-2px muted">' + escHtml(GmLabels && GmLabels.contractAreaTitle ? GmLabels.contractAreaTitle(sl.id, sl.title, isEn()) : sl.title) + '</p>'; }
       sl.options.forEach(function(o) {
         var std = (o.standard_for || []).length && !o.locked;
         h += '<div style="margin:2px 0 8px;padding:6px 10px;border-left:3px solid ' + (std ? "#c9a43a" : "#8884") + ';">' +
           '<div style="font-weight:' + (std ? "700" : "500") + ';">' + escHtml(o.id + " · " + gmConOptTitle(o)) +
-          (std ? ' <span style="font-size:12px;background:rgba(201,164,58,.2);border-radius:10px;padding:1px 8px;">' + (o.private ? gmT("Sua cláusula", "Your clause") : gmT("Padrão Apex", "Apex standard")) + ' · ' + escHtml(o.standard_for.map(tpl).join(", ")) + '</span>' : '') +
-          (sl.need === "optional" ? ' <span class="muted" style="font-size:12px;">' + gmT("(opcional)", "(optional)") + '</span>' : '') + '</div>' +
-          '<div class="muted" style="font-size:13px;">' + escHtml(gmConOptDesc(o)) + '</div>' +
-          (o.locked ? '<div class="muted" style="font-size:12px;">' + gmT("Ainda não disponível: ", "Not available yet: ") + escHtml(isEn() ? o.locked.en : o.locked.pt) + '</div>' : '') + '</div>';
+          (std ? ' <span class="u-fs-12px u-background-rgba-201-164-58-2 u-border-radius-10px u-p-1px-8px">' + (o.private ? gmT("Sua cláusula", "Your clause") : gmT("Padrão Apex", "Apex standard")) + ' · ' + escHtml(o.standard_for.map(tpl).join(", ")) + '</span>' : '') +
+          (sl.need === "optional" ? ' <span class="u-fs-12px muted">' + gmT("(opcional)", "(optional)") + '</span>' : '') + '</div>' +
+          '<div class="u-fs-13px muted">' + escHtml(gmConOptDesc(o)) + '</div>' +
+          (o.locked ? '<div class="u-fs-12px muted">' + gmT("Ainda não disponível: ", "Not available yet: ") + escHtml(isEn() ? o.locked.en : o.locked.pt) + '</div>' : '') + '</div>';
       });
     });
   });
@@ -10555,7 +10880,7 @@ function gmConTabContractRow(c) {
     : (c.status === "declined" && c.decline_reason ? gmT("Motivo: ", "Reason: ") + c.decline_reason
     : (c.status === "awaiting_company" && c.routed_to_name ? gmT("Aguardando: ", "Waiting on: ") + c.routed_to_name : ""));
   return '<button type="button" class="gm-row" onclick="gmOpenContract(\'' + escHtml(c.id) + '\')"><span class="gm-lead-main">' +
-    '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(c.display_number || "") + ' · ' + escHtml(c.job_name || "") + gmMatContractBadgeHtml(c) + '</span>' +
+    '<span class="u-ws-normal gm-lead-name">' + escHtml(c.display_number || "") + ' · ' + escHtml(c.job_name || "") + gmMatContractBadgeHtml(c) + '</span>' +
     '<div class="gm-lead-sub">' + line2 + '</div>' +
     (note ? '<div class="gm-lead-sub gm-warn">' + escHtml(note) + '</div>' : "") +
     '</span><span class="gm-lead-side">' + gmConPill(c.status) + '</span></button>' + gmMatContractSendBtnHtml(c);
@@ -10564,7 +10889,7 @@ function gmConTabJobRow(x) {
   var j = x.job;
   var has = (gmConTabList || []).filter(function(c) { return c.job_id === j.id && c.status !== "void" && c.status !== "superseded"; })[0];
   return '<button type="button" class="gm-row" onclick="gmOpenJob(' + x.idx + ')"><span class="gm-lead-main">' +
-    '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(j.obra || "") + '</span>' +
+    '<span class="u-ws-normal gm-lead-name">' + escHtml(j.obra || "") + '</span>' +
     '<div class="gm-lead-sub">' + [j.valor !== null && j.valor !== undefined ? fmtNum(j.valor, "currency") : null, j.status ? gmStatusLabel(j.status) : null].filter(function(v) { return !!v; }).map(escHtml).join(" · ") + '</div>' +
     '</span><span class="gm-lead-side">' + (has ? gmConPill(has.status) : '<span class="gm-pill gm-red">! ' + escHtml(gmT("Sem contrato", "No contract")) + '</span>') + '</span></button>';
 }
@@ -10611,11 +10936,11 @@ function gmRenderContractsTab() {
       if (g[0] === "other" && !n) { return; }
       var shut = gmConTabCollapsed(g[0]);
       html += '<div class="content-card">' +
-        '<button type="button" class="kpi-section-head" style="margin:0;" aria-expanded="' + (shut ? "false" : "true") + '" onclick="gmConTabToggleSection(\'' + g[0] + '\')">' +
-        '<div class="card-title" style="margin:0;">' + escHtml(gmT(g[1], g[2])) + ' <span class="goal-pending-badge"' + (n ? "" : ' style="opacity:0.45;"') + '>' + n + '</span></div>' +
+        '<button type="button" class="u-m-0 kpi-section-head" aria-expanded="' + (shut ? "false" : "true") + '" onclick="gmConTabToggleSection(\'' + g[0] + '\')">' +
+        '<div class="u-m-0 card-title">' + escHtml(gmT(g[1], g[2])) + ' <span class="u-op-0-45 goal-pending-badge"' + (n ? "" : '') + '>' + n + '</span></div>' +
         '<span class="section-head-right"><span class="section-chevron">' + (shut ? "&#9660;" : "&#9650;") + '</span></span></button>' +
-        (shut ? "" : '<div style="margin-top:12px;">' +
-          (g[0] === "unsigned" ? '<p class="muted" style="margin:0 0 8px;">' + gmT("Projetos em aberto sem contrato assinado pelo cliente.", "Open projects with no contract signed by the customer.") + '</p>' : "") +
+        (shut ? "" : '<div class="u-mt-12px">' +
+          (g[0] === "unsigned" ? '<p class="u-m-0-0-8px muted">' + gmT("Projetos em aberto sem contrato assinado pelo cliente.", "Open projects with no contract signed by the customer.") + '</p>' : "") +
           gmConTabGroupRows(g) + '</div>') +
         '</div>';
     });
@@ -10631,13 +10956,13 @@ function gmRenderContractsTab() {
     html += '</div>';
     var grp = GM_CON_TAB_GROUPS.filter(function(g) { return g[0] === gmConTabFilter; })[0] || GM_CON_TAB_GROUPS[0];
     if (grp[0] === "unsigned") {
-      html += '<p class="muted" style="margin:4px 0 10px;">' + gmT("Projetos em aberto sem contrato assinado pelo cliente. Abra o projeto para criar ou acompanhar o contrato.", "Open projects with no contract signed by the customer. Open the project to create or follow up on the contract.") + '</p>';
+      html += '<p class="u-m-4px-0-10px muted">' + gmT("Projetos em aberto sem contrato assinado pelo cliente. Abra o projeto para criar ou acompanhar o contrato.", "Open projects with no contract signed by the customer. Open the project to create or follow up on the contract.") + '</p>';
     }
     if (list.length || grp[0] === "unsigned") { html += gmConTabGroupRows(grp); }
     html += '</div>';
   }
   if (!gmIsSeller()) {
-    html += '<button data-help="contract-settings#csettings#21" type="button" class="gm-btn-secondary" style="margin-top:4px;" onclick="gmEstimatesSection = \'settings\'; switchTab(\'gmestimates\');">' +
+    html += '<button data-help="contract-settings#csettings#21" type="button" class="u-mt-4px gm-btn-secondary" onclick="gmEstimatesSection = \'settings\'; switchTab(\'gmestimates\');">' +
       gmT("Configurações de contrato", "Contract settings") + '</button>';
   }
   body.innerHTML = html;
@@ -10652,8 +10977,8 @@ function gmRenderJobContracts(jobId, failedMsg) {
   // a contract built; say why instead of offering a button that fails.
   var noEstimate = ests && !ests.error && !(ests.estimates || []).length;
   var inner = "";
-  if (failedMsg) { inner = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(failedMsg) + '</p>'; }
-  else if (!list.length) { inner = '<p class="muted" style="padding:10px 12px;">' + (noEstimate ? gmT("Este projeto não veio de um lead com orçamento aceito; o contrato é montado a partir do orçamento.", "This project did not come from a lead with an accepted estimate; the contract is built from the estimate.") : gmT("Nenhum contrato ainda. O contrato é montado a partir do orçamento aceito.", "No contract yet. The contract is built from the accepted estimate.")) + '</p>'; }
+  if (failedMsg) { inner = '<p class="u-p-10px-12px gm-warn">' + escHtml(failedMsg) + '</p>'; }
+  else if (!list.length) { inner = '<p class="u-p-10px-12px muted">' + (noEstimate ? gmT("Este projeto não veio de um lead com orçamento aceito; o contrato é montado a partir do orçamento.", "This project did not come from a lead with an accepted estimate; the contract is built from the estimate.") : gmT("Nenhum contrato ainda. O contrato é montado a partir do orçamento aceito.", "No contract yet. The contract is built from the accepted estimate.")) + '</p>'; }
   else {
     list.forEach(function(c) {
       // F37: "awaiting <name>" only while the contract actually waits for that person.
@@ -10687,7 +11012,7 @@ function gmJobCreateContract(jobId) {
   if (d && d.contract_kinds && d.contract_kinds.length) { gmConCreateKind = null; gmJobCreateContractKind(jobId); return; }
   if (ests.length <= 1) { gmJobCreateContractDo(jobId, null); return; }
   var rows = ests.map(function(e) {
-    return '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="gm-con-est-pick" value="' + escHtml(e.id) + '" data-cents="' + e.total_cents + '" checked style="width:22px;height:22px;" onchange="gmJobCreateContractTotal()"> <span><strong>' + escHtml(e.display_number) + '</strong> · ' + gmMoney(e.total_cents) + (e.job_name ? ' <span class="muted">' + escHtml(e.job_name) + '</span>' : "") + '</span></label>';
+    return '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="u-w-22px u-height-22px gm-con-est-pick" value="' + escHtml(e.id) + '" data-cents="' + e.total_cents + '" checked onchange="gmJobCreateContractTotal()"> <span><strong>' + escHtml(e.display_number) + '</strong> · ' + gmMoney(e.total_cents) + (e.job_name ? ' <span class="muted">' + escHtml(e.job_name) + '</span>' : "") + '</span></label>';
   }).join("");
   gmSheetOpen(gmT("Criar contrato", "Create contract"), '<div class="gm-sheet-section"><p class="muted">' + gmT("Este lead tem mais de um orçamento aceito. Marque o que entra neste contrato.", "This lead has more than one accepted estimate. Tick what this contract includes.") + '</p>' + rows +
     '<div class="gm-sheet-group">' + gmSheetRowHtml("dollar", gmT("Total do contrato", "Contract total"), '<strong id="gmConEstTotal"></strong>') + '</div>' +
@@ -10770,7 +11095,7 @@ function gmConProblemsHtml(blockers, missingFields) {
   if (!items.length) { return ""; }
   // N12: wrapped as a sheet section so it gets the same space below it as
   // every other section and never runs into the next heading.
-  return '<div class="gm-sheet-section"><div class="gm-warn"><strong>' + gmT("Resolva antes de assinar:", "Fix these before signing:") + '</strong><ul style="margin:6px 0 0 18px;">' + items.map(function(t) { return '<li>' + escHtml(t) + '</li>'; }).join("") + '</ul></div></div>';
+  return '<div class="gm-sheet-section"><div class="gm-warn"><strong>' + gmT("Resolva antes de assinar:", "Fix these before signing:") + '</strong><ul class="u-m-6px-0-0-18px">' + items.map(function(t) { return '<li>' + escHtml(t) + '</li>'; }).join("") + '</ul></div></div>';
 }
 // The "fix these before signing" screens used to end in "back to the contract",
 // leaving the person to find the form alone (Nicole, 2026-10-24: "it should
@@ -10805,7 +11130,7 @@ function gmRenderContractSheet() {
   var body = '<div class="gm-sheet-hero">' +
     '<div class="gm-sheet-hero-half"><span class="gm-sheet-hero-body"><span class="gm-sheet-hero-label">' + gmT("Status", "Status") + '</span><span class="gm-sheet-hero-pill">' + gmConPill(c.status) + '</span></span></div>' +
     '<div class="gm-sheet-hero-half"><span class="gm-sheet-hero-body"><span class="gm-sheet-hero-label">' + gmT("Valor atual", "Current amount") + '</span><span class="gm-sheet-hero-value">' + gmMoney(cur) + '</span>' +
-    (orig !== cur ? '<span class="gm-sheet-hero-label" style="margin-top:4px;">' + gmT("Valor original ", "Original amount ") + gmMoney(orig) + '</span>' : "") + '</span></div></div>';
+    (orig !== cur ? '<span class="u-mt-4px gm-sheet-hero-label">' + gmT("Valor original ", "Original amount ") + gmMoney(orig) + '</span>' : "") + '</span></div></div>';
   // Part H3: the contract price. It starts as the estimate price; a price
   // renegotiated after the estimate is typed here (until the contract is
   // signed), and the contract is built from it. The difference prints as ONE
@@ -10820,8 +11145,8 @@ function gmRenderContractSheet() {
     body += '<div class="gm-sheet-section"><label class="gm-field-label" for="gmConPrice">' + gmT("Preço do contrato ($)", "Contract price ($)") + '</label>' +
       '<div class="gm-cost-line"><input type="text" inputmode="decimal" id="gmConPrice" class="gm-input gm-cost-label" value="' + escHtml((cpVal / 100).toFixed(2)) + '">' +
       '<button type="button" class="gm-btn-secondary" onclick="gmConSavePrice()">' + gmT("Salvar preço", "Save price") + '</button></div>' +
-      '<p class="muted" style="margin:4px 0 0;font-size:13px;">' + escHtml(cpNote) + '. ' + gmT("Mude só se renegociou depois do orçamento; as parcelas seguem este preço.", "Change it only if you renegotiated after the estimate; the payment schedule follows this price.") + '</p>' +
-      (c.contract_price_set ? '<button type="button" class="gm-btn-secondary" style="margin-top:6px;" onclick="gmConSave({ contract_price_cents: null })">' + gmT("Voltar ao preço do orçamento", "Back to the estimate price") + '</button>' : "") +
+      '<p class="u-m-4px-0-0 u-fs-13px muted">' + escHtml(cpNote) + '. ' + gmT("Mude só se renegociou depois do orçamento; as parcelas seguem este preço.", "Change it only if you renegotiated after the estimate; the payment schedule follows this price.") + '</p>' +
+      (c.contract_price_set ? '<button type="button" class="u-mt-6px gm-btn-secondary" onclick="gmConSave({ contract_price_cents: null })">' + gmT("Voltar ao preço do orçamento", "Back to the estimate price") + '</button>' : "") +
       '</div>';
   }
   // Actions
@@ -10837,7 +11162,7 @@ function gmRenderContractSheet() {
   }
   // 4(b): the way to send the materials order is the FIRST thing on a signed contract, above Preview as customer.
   if (c.status === "completed") { body += gmMatContractSendBtnHtml(c); }
-  body += '<a class="gm-btn-secondary" href="' + escHtml(c.preview_link) + '" target="_blank" rel="noopener" onclick="return gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
+  body += '<a class="gm-btn-secondary" href="' + escHtml(c.preview_link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href) && gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
   if (c.status !== "draft" && c.status !== "awaiting_company") { body += '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(c.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>'; }
   if (!c.routed_only && ["draft", "awaiting_company", "void"].indexOf(c.status) === -1) { body += gmLinkControlBtn("contract", c.id, !!c.link_disabled_at); }
   if (!c.routed_only && c.status === "completed") { body += '<button type="button" class="gm-btn-primary" onclick="gmSignedCopyOpen(\'contract\', \'' + escHtml(c.id) + '\', \'' + escHtml(c.display_number) + '\')">' + gmT("Enviar cópia assinada", "Send signed copy") + '</button>'; }
@@ -10876,11 +11201,11 @@ function gmRenderContractSheet() {
     if (outFl) { q += gmConStateFactsHtml(c, true) + gmConStateValuesHtml(c, true); }
     if (c.builds_pools) {
       q += gmSheetRowHtml("tag", gmT("Obra de piscina", "Pool job"), f.is_pool ? gmT("Sim", "Yes") : gmT("Não", "No"));
-      if (f.is_pool && !outFl) { q += gmSheetRowHtml("tag", gmT("Recurso de segurança da piscina", "Pool safety feature"), escHtml(f.pool_safety_feature || "")); }
+      if (f.is_pool && !outFl) { q += gmSheetRowHtml("tag", gmT("Recurso de segurança da piscina", "Pool safety feature"), escHtml(GmLabels.poolSafetyFeature(f.pool_safety_feature, isEn()))); }
     }
     q += gmSheetRowHtml("clock", gmT("Proposta v\u00e1lida at\u00e9", "Offer valid until"), c.offer_expiry_date ? escHtml(formatDate(c.offer_expiry_date)) : "");
   } else {
-    q += '<div class="gm-chip-set"><span class="gm-field-label" style="flex-basis:100%;">' + gmT("Vendido durante uma visita à casa do cliente?", "Was this sold during a visit to the customer's home?") + '</span>' +
+    q += '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + gmT("Vendido durante uma visita à casa do cliente?", "Was this sold during a visit to the customer's home?") + '</span>' +
       '<button type="button" class="gm-choice-chip' + (f.sold_in_home !== false ? " gm-chip-sel" : "") + '" onclick="gmConSetFlag(\'sold_in_home\', true)">' + gmT("Sim", "Yes") + '</button>' +
       '<button type="button" class="gm-choice-chip' + (f.sold_in_home === false ? " gm-chip-sel" : "") + '" onclick="gmConSetFlag(\'sold_in_home\', false)">' + gmT("Não", "No") + '</button></div>';
     if (outFl) { q += gmConStateFactsHtml(c, false) + gmConStateValuesHtml(c, false); }
@@ -10897,14 +11222,14 @@ function gmRenderContractSheet() {
   if (!ro) {
     q += '<label class="gm-field-label" for="gmConJobState">' + gmT("Estado onde o servi\u00e7o ser\u00e1 feito *", "State where the work is done *") + '</label><select id="gmConJobState" class="gm-input" onchange="gmConSetFlag(\'job_state\', this.value)">' +
       (c.states || []).map(function(x) { return '<option value="' + escHtml(x.code) + '"' + (c.job_state === x.code ? " selected" : "") + '>' + escHtml(x.name) + '</option>'; }).join("") + '</select>' +
-      (c.job_state_confirmed ? "" : '<p class="gm-warn" style="margin:-4px 0 10px;font-size:13px;">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
+      (c.job_state_confirmed ? "" : '<p class="u-m-n4px-0-10px u-fs-13px gm-warn">' + gmT("Confira o estado. Ele foi sugerido pelo endere\u00e7o do im\u00f3vel ou pelo estado da empresa; escolha na lista para confirmar.", "Check the state. It was suggested from the property address or your business's state; pick it in the list to confirm.") + '</p>');
     q += '<label class="gm-field-label" for="gmConPropType">' + gmT("Tipo do imóvel", "Property type") + '</label><select id="gmConPropType" class="gm-input" onchange="gmConSetFlag(\'property_type\', this.value)"><option value="">' + gmT("— escolher —", "— choose —") + '</option>' +
       GM_CON_PROPERTY_TYPES.map(function(p) { return '<option value="' + p[0] + '"' + (f.property_type === p[0] ? " selected" : "") + '>' + escHtml(gmT(p[1], p[2])) + '</option>'; }).join("") + '</select>';
     if (c.builds_pools) {
-      q += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" style="width:22px;height:22px;" ' + (f.is_pool ? "checked" : "") + ' onchange="gmConSetFlag(\'is_pool\', this.checked)"> ' + (outFl ? gmT("Obra de piscina", "Pool job") : gmT("Obra de piscina (anexa os dois documentos do Capítulo 515)", "Pool job (attaches the two Chapter 515 documents)")) + '</label>';
+      q += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="u-w-22px u-height-22px" ' + (f.is_pool ? "checked" : "") + ' onchange="gmConSetFlag(\'is_pool\', this.checked)"> ' + (outFl ? gmT("Obra de piscina", "Pool job") : gmT("Obra de piscina (anexa os dois documentos do Capítulo 515)", "Pool job (attaches the two Chapter 515 documents)")) + '</label>';
       if (f.is_pool && !outFl) {
         q += '<label class="gm-field-label" for="gmConSafety">' + gmT("Recurso de segurança da piscina (s. 515.27) *", "Pool safety feature (s. 515.27) *") + '</label><select id="gmConSafety" class="gm-input" onchange="gmConSetFlag(\'pool_safety_feature\', this.value)"><option value="">' + gmT("— escolher —", "— choose —") + '</option>' +
-          (c.safety_features || []).map(function(s) { return '<option value="' + escHtml(s) + '"' + (f.pool_safety_feature === s ? " selected" : "") + '>' + escHtml(s) + '</option>'; }).join("") + '</select>';
+          (c.safety_features || []).map(function(s) { return '<option value="' + escHtml(s) + '"' + (f.pool_safety_feature === s ? " selected" : "") + '>' + escHtml(GmLabels.poolSafetyFeature(s, isEn())) + '</option>'; }).join("") + '</select>';
       }
     }
     q += '<label class="gm-field-label" for="gmConExpiry">' + gmT("Proposta válida até", "Offer valid until") + '</label><input type="date" id="gmConExpiry" class="gm-input" value="' + escHtml(c.offer_expiry_date || "") + '" onchange="gmConSave({ offer_expiry_date: this.value })">';
@@ -10939,7 +11264,7 @@ function gmRenderContractSheet() {
       var inp = t === "date" ? '<input type="date" id="gmConAns_' + m.field + '" class="gm-input" value="' + escHtml(gmConUsToIso(val)) + '" data-con-field="' + escHtml(m.field) + '" data-con-type="date">' :
         (t === "textarea" ? '<textarea id="gmConAns_' + m.field + '" class="gm-input" rows="3" data-con-field="' + escHtml(m.field) + '">' + escHtml(val) + '</textarea>' :
         '<input type="text"' + (t === "number" ? ' inputmode="numeric"' : "") + ' id="gmConAns_' + m.field + '" class="gm-input" value="' + escHtml(val) + '" data-con-field="' + escHtml(m.field) + '">');
-      mh += '<label class="gm-field-label" for="gmConAns_' + m.field + '">' + escHtml(gmConFieldLabel(m.field)) + ' <span class="muted" style="font-weight:400;font-size:12px;">' + escHtml(m.used_in.join(", ")) + '</span></label>' + inp;
+      mh += '<label class="gm-field-label" for="gmConAns_' + m.field + '">' + escHtml(gmConFieldLabel(m.field)) + ' <span class="u-fw-400 u-fs-12px muted">' + escHtml(m.used_in.join(", ")) + '</span></label>' + inp;
     });
     if (mh) { body += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Faltam estes dados", "Missing information") + ' <span class="gm-sheet-section-note">' + gmT("só o que não veio do lead, do orçamento ou das configurações", "only what did not come from the lead, the estimate or the settings") + '</span></p>' + mh + '<button type="button" class="gm-btn-primary" onclick="gmConSaveAnswers()">' + gmT("Salvar dados", "Save") + '</button></div>'; }
   }
@@ -10959,7 +11284,7 @@ function gmRenderContractSheet() {
     var toLead = c.lead_id ? fields.filter(function(fd) { return fd.overridden && fd.value && GM_CON_TO_LEAD[fd.field]; }) : [];
     if (toLead.length) {
       body += '<div class="gm-sheet-section">' + toLead.map(function(fd) {
-        return '<button type="button" class="gm-btn-secondary" style="margin:0 8px 8px 0;" onclick="gmConSaveToLead(\'' + escHtml(fd.field) + '\')">' +
+        return '<button type="button" class="u-m-0-8px-8px-0 gm-btn-secondary" onclick="gmConSaveToLead(\'' + escHtml(fd.field) + '\')">' +
           gmT("Salvar no cliente: ", "Save to the customer: ") + escHtml(gmConFieldLabel(fd.field)) + '</button>';
       }).join("") + '</div>';
     }
@@ -10976,8 +11301,8 @@ function gmRenderContractSheet() {
     // State riders: an option the research flags in this state, and an option
     // that prints in its state-neutral version.
     var optWarn = outFl && c.option_warnings ? c.option_warnings[cur2] : null;
-    var optNote = (optWarn ? '<p class="gm-warn" style="margin:0 0 8px;font-size:13px;">' + escHtml(isEn() ? optWarn.en : optWarn.pt) + '</p>' : "") +
-      (outFl && sel && (c.state_neutral_options || []).indexOf(sel.id) !== -1 ? '<p class="muted" style="margin:0 0 8px;font-size:13px;">' + gmT("Em " + escHtml(c.job_state_name) + " esta op\u00e7\u00e3o \u00e9 impressa sem o texto da Fl\u00f3rida. Veja em \"Ver como o cliente\".", "In " + escHtml(c.job_state_name) + " this option prints without its Florida wording. See it in \"Preview as customer\".") + '</p>' : "");
+    var optNote = (optWarn ? '<p class="u-m-0-0-8px u-fs-13px gm-warn">' + escHtml(isEn() ? optWarn.en : optWarn.pt) + '</p>' : "") +
+      (outFl && sel && (c.state_neutral_options || []).indexOf(sel.id) !== -1 ? '<p class="u-m-0-0-8px u-fs-13px muted">' + gmT("Em " + escHtml(c.job_state_name) + " esta op\u00e7\u00e3o \u00e9 impressa sem o texto da Fl\u00f3rida. Veja em \"Ver como o cliente\".", "In " + escHtml(c.job_state_name) + " this option prints without its Florida wording. See it in \"Preview as customer\".") + '</p>' : "");
     if (ro) {
       body += gmSheetRowHtml("file", escHtml(a.id + " · " + gmConAreaTitle(a)), sel ? escHtml(sel.id + " · " + gmConOptTitle(sel)) : (cur2 === "custom" && custom ? gmT("Cláusula personalizada (", "Custom clause (") + escHtml(gmT(cst[0], cst[1])) + ')' : '<span class="muted">' + gmT("fora deste contrato", "not in this contract") + '</span>'));
       body += optNote;
@@ -10988,9 +11313,9 @@ function gmRenderContractSheet() {
       '<select id="gmConSel_' + a.id + '" class="gm-input" onchange="gmConSelect(\'' + a.id + '\', this.value)"><option value="">' + gmT("— fora deste contrato —", "— not in this contract —") + '</option>' +
       a.options.map(function(o) { return '<option value="' + escHtml(o.id) + '"' + (o.id === cur2 ? " selected" : "") + (o.locked && o.id !== cur2 ? " disabled" : "") + '>' + escHtml(o.id + " \u00b7 " + gmConOptTitle(o)) + (o.locked ? " \u00b7 " + gmT("indispon\u00edvel", "not available") : "") + (o.private ? " \u00b7 " + gmT("sua cl\u00e1usula", "your clause") : "") + (outFl && c.option_warnings && c.option_warnings[o.id] ? " \u00b7 " + gmT("aten\u00e7\u00e3o neste estado", "caution in this state") : "") + '</option>'; }).join("") +
       (custom ? '<option value="custom"' + (cur2 === "custom" ? " selected" : "") + '>' + gmT("Cláusula personalizada (", "Custom clause (") + escHtml(gmT(cst[0], cst[1])) + ')</option>' : "") + '</select>' +
-      '<p class="muted" style="margin:-4px 0 6px;font-size:13px;">' + escHtml(sel ? gmConOptDesc(sel) : (cur2 === "custom" ? gmT("Texto escrito por você; este contrato não terá a linha 'revisado por advogado'.", "Text you wrote; this contract will not carry the 'reviewed by an attorney' line.") : "")) + '</p>' + optNote +
-      a.options.filter(function(o) { return o.locked; }).map(function(o) { return '<p class="muted" style="margin:0 0 6px;font-size:13px;">' + escHtml(o.id + ": " + (isEn() ? o.locked.en : o.locked.pt)) + '</p>'; }).join("") +
-      (!gmIsSeller() && !custom && !a.no_custom ? '<button data-help="contract-price-values-and-clauses#clauses#4" type="button" class="gm-btn-secondary" style="margin:0 0 10px;" onclick="gmConCustomOpen(\'' + a.id + '\')">' + gmT("Escrever cl\u00e1usula pr\u00f3pria nesta \u00e1rea", "Write a custom clause for this area") + '</button>' : "") +
+      '<p class="u-m-n4px-0-6px u-fs-13px muted">' + escHtml(sel ? gmConOptDesc(sel) : (cur2 === "custom" ? gmT("Texto escrito por você; este contrato não terá a linha 'revisado por advogado'.", "Text you wrote; this contract will not carry the 'reviewed by an attorney' line.") : "")) + '</p>' + optNote +
+      a.options.filter(function(o) { return o.locked; }).map(function(o) { return '<p class="u-m-0-0-6px u-fs-13px muted">' + escHtml(o.id + ": " + (isEn() ? o.locked.en : o.locked.pt)) + '</p>'; }).join("") +
+      (!gmIsSeller() && !custom && !a.no_custom ? '<button data-help="contract-price-values-and-clauses#clauses#4" type="button" class="u-m-0-0-10px gm-btn-secondary" onclick="gmConCustomOpen(\'' + a.id + '\')">' + gmT("Escrever cl\u00e1usula pr\u00f3pria nesta \u00e1rea", "Write a custom clause for this area") + '</button>' : "") +
       (custom ? gmConCustomHtml(custom) : "");
   });
   body += '</div>';
@@ -11007,8 +11332,8 @@ function gmRenderContractSheet() {
     if (c.cancellation_deadline) { sig += gmSheetRowHtml("clock", gmT("Pode cancelar até", "May cancel until"), escHtml(formatDate(c.cancellation_deadline))); }
   }
   sig += gmMatContractSheetRow(c);
-  if (c.content_hash) { sig += gmSheetRowHtml("tag", "SHA-256", '<span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;overflow-wrap:anywhere;">' + escHtml(c.content_hash) + '</span>'); }
-  if (c.public && c.public.signed_render_hash) { sig += gmSheetRowHtml("tag", gmT("SHA-256 da versão assinada", "SHA-256 of the signed render"), '<span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;overflow-wrap:anywhere;">' + escHtml(c.public.signed_render_hash) + '</span>'); }
+  if (c.content_hash) { sig += gmSheetRowHtml("tag", "SHA-256", '<span class="u-font-family-ui-monospace-menlo-monospace u-fs-11px u-overflow-wrap-anywhere">' + escHtml(c.content_hash) + '</span>'); }
+  if (c.public && c.public.signed_render_hash) { sig += gmSheetRowHtml("tag", gmT("SHA-256 da versão assinada", "SHA-256 of the signed render"), '<span class="u-font-family-ui-monospace-menlo-monospace u-fs-11px u-overflow-wrap-anywhere">' + escHtml(c.public.signed_render_hash) + '</span>'); }
   if (c.void_reason) { sig += gmSheetRowHtml("sms", gmT("Motivo da anulação", "Void reason"), escHtml(c.void_reason) + ' <span class="muted">' + escHtml(c.voided_by || "") + '</span>'); }
   if (sig) { body += gmSheetSection(gmT("Assinaturas e registro", "Signatures and audit"), sig); }
   body += '<p class="gm-derived-note">' + escHtml((window.GmLabels && GmLabels.contractDisclaimer) ? GmLabels.contractDisclaimer(c.disclaimer_line, isEn()) : (c.disclaimer_line || "")) + '</p>';
@@ -11036,8 +11361,8 @@ function gmConEditField(field) {
 
 function gmConCustomHtml(cc) {
   var st = { pending: ["gm-gold", gmT("aguardando o seu advogado", "awaiting your attorney")], approved: ["gm-green", gmT("aprovada", "approved")], approved_with_edits: ["gm-green", gmT("aprovada com edições", "approved with edits")], not_approved: ["gm-red", gmT("não aprovada", "not approved")] }[cc.status] || ["gm-muted", cc.status];
-  var h = '<div class="gm-derived-note" style="white-space:pre-wrap;">' + escHtml(cc.status === "approved_with_edits" && cc.revised_text ? cc.revised_text : cc.text) + '</div>' +
-    '<p style="margin:4px 0 8px;"><span class="gm-pill ' + st[0] + '">● ' + escHtml(st[1]) + '</span>' + (cc.attorney_name ? ' <span class="muted">' + escHtml(cc.attorney_name) + " · Bar #" + escHtml(cc.attorney_bar_number || "") + " · " + escHtml(cc.attorney_review_date || "") + '</span>' : "") + '</p>';
+  var h = '<div class="u-ws-pre-wrap gm-derived-note">' + escHtml(cc.status === "approved_with_edits" && cc.revised_text ? cc.revised_text : cc.text) + '</div>' +
+    '<p class="u-m-4px-0-8px"><span class="gm-pill ' + st[0] + '">● ' + escHtml(st[1]) + '</span>' + (cc.attorney_name ? ' <span class="muted">' + escHtml(cc.attorney_name) + " · Bar #" + escHtml(cc.attorney_bar_number || "") + " · " + escHtml(cc.attorney_review_date || "") + '</span>' : "") + '</p>';
   if (cc.status === "pending" && !gmIsSeller()) {
     h += '<div class="gm-est-actions"><button type="button" class="gm-btn-secondary" onclick="gmConCustomPdf(\'' + escHtml(cc.id) + '\')">' + gmT("Baixar PDF para o seu advogado", "Download PDF for your attorney") + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmConCustomReviewOpen(\'' + escHtml(cc.id) + '\')">' + gmT("Registrar revisão do advogado", "Record attorney review") + '</button></div>';
@@ -11070,7 +11395,7 @@ function gmConStateFactsHtml(c, ro) {
     if (ro || q.known) {
       return gmSheetRowHtml("tag", label, q.answer ? escHtml(names[q.answer]) : "", null, null, q.known ? gmT("O projeto j\u00e1 registra isto.", "The project already records this.") : (q.answer ? "" : gmT("Sem resposta", "Not answered")));
     }
-    return '<div class="gm-chip-set"><span class="gm-field-label" style="flex-basis:100%;">' + label + '</span>' +
+    return '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + label + '</span>' +
       ["yes", "no", "unsure"].map(function(v) {
         return '<button type="button" class="gm-choice-chip' + (q.answer === v ? " gm-chip-sel" : "") + '" onclick="gmConSetFact(\'' + escHtml(q.key) + '\', \'' + v + '\')">' + names[v] + '</button>';
       }).join("") + '</div>';
@@ -11120,19 +11445,19 @@ function gmConStateCardHtml(c) {
         '<input type="checkbox" id="' + boxId + '" style="width:22px;height:22px;flex:0 0 auto;margin-top:1px;"' + (a.sys.done ? " checked" : "") + ' disabled aria-describedby="' + boxId + 'Sys">' :
         '<input type="checkbox" id="' + boxId + '" style="width:22px;height:22px;flex:0 0 auto;margin-top:1px;"' + (a.done ? " checked" : "") + (canTick ? "" : " disabled") + ' onchange="gmConStateCheck(' + i + ', this.checked)">';
       var under = sysLine ?
-        '<div id="' + boxId + 'Sys" class="muted" style="font-size:12px;margin-top:2px;">' +
+        '<div id="' + boxId + 'Sys" class="u-fs-12px u-mt-2px muted">' +
           (a.sys.done ? '<span class="gm-pill gm-green">\u2713 ' + gmT("Feito pelo sistema", "Done by the system") + '</span>' + (a.sys.who_en ? ' <strong>' + escHtml(isEn() ? a.sys.who_en : (a.sys.who_pt || a.sys.who_en)) + '</strong>' : (a.sys.at ? " " + escHtml(formatDateTimeUTC(a.sys.at)) : "")) + '<br>' : "") +
           escHtml(isEn() ? a.sys.en : a.sys.pt) + '</div>' :
-        (a.done ? '<div class="muted" style="font-size:12px;margin-top:2px;">' + escHtml((a.done.by ? a.done.by + ", " : "") + formatDateTimeUTC(a.done.at)) + '</div>' : "");
+        (a.done ? '<div class="u-fs-12px u-mt-2px muted">' + escHtml((a.done.by ? a.done.by + ", " : "") + formatDateTimeUTC(a.done.at)) + '</div>' : "");
       // The official page or document behind the line, right on the line and
       // named for what it opens (a.links, from the Worker). One tap; nothing
       // is recorded for it.
       under += gmConStateLinksHtml(a);
       // Apex staff only (the Worker leaves it out for everyone else): the
       // agency's own document for this line has not been loaded yet.
-      if (a.staff_en) { under += '<div class="gm-warn" style="font-size:12px;margin-top:2px;">' + escHtml(isEn() ? a.staff_en : (a.staff_pt || a.staff_en)) + (a.staff_slot ? " (" + escHtml(a.staff_slot) + ")" : "") + '</div>'; }
+      if (a.staff_en) { under += '<div class="u-fs-12px u-mt-2px gm-warn">' + escHtml(isEn() ? a.staff_en : (a.staff_pt || a.staff_en)) + (a.staff_slot ? " (" + escHtml(a.staff_slot) + ")" : "") + '</div>'; }
       h += '<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--border);">' + box +
-        '<div style="flex:1 1 auto;min-width:0;"><label for="' + boxId + '">' + escHtml(isEn() ? a.en : a.pt) + '</label> ' +
+        '<div class="u-flex-1-1-auto u-minw-0"><label for="' + boxId + '">' + escHtml(isEn() ? a.en : a.pt) + '</label> ' +
         '<a data-help="contracts-tab#contracts#2" href="#" role="button" aria-expanded="false" aria-controls="' + ctxId + '" onclick="return gmConStateCtx(this, \'' + ctxId + '\')">(' + escHtml(ref) + ')</a>' +
         under +
         '<div id="' + ctxId + '" hidden><p class="muted" style="font-size:13px;margin:6px 0;">' + escHtml(isEn() ? a.context_en : a.context_pt) + '</p>' +
@@ -11141,9 +11466,9 @@ function gmConStateCardHtml(c) {
     });
   }
   if (more.length) {
-    h += '<details style="margin-top:' + (acts.length ? "10" : "0") + 'px;"><summary style="cursor:pointer;padding:10px 0;">' + gmT("Mais sobre " + name, "More about " + name) + '</summary>' +
+    h += '<details style="margin-top:' + (acts.length ? "10" : "0") + 'px;"><summary class="u-cur-pointer u-p-10px-0">' + gmT("Mais sobre " + name, "More about " + name) + '</summary>' +
       more.map(function(l) {
-        return '<p class="' + (l.level === "warn" ? "gm-warn" : "muted") + '" style="margin:6px 0;font-size:13px;">' + escHtml(isEn() ? l.en : l.pt) + '</p>';
+        return '<p class="u-m-6px-0 u-fs-13px ' + (l.level === "warn" ? "gm-warn" : "muted") + '">' + escHtml(isEn() ? l.en : l.pt) + '</p>';
       }).join("") +
       '<p class="gm-derived-note">' + gmT("Os dados legais (cita\u00e7\u00f5es e n\u00fameros) v\u00eam da pesquisa e ficam em ingl\u00eas. Nenhum advogado revisou.", "The legal facts (cites and numbers) come from the research on file. No lawyer has reviewed them.") + '</p></details>';
   }
@@ -11153,9 +11478,9 @@ function gmConStateLinksHtml(a) {
   var h = "";
   (a.links || []).forEach(function(k) {
     if (!/^https:\/\//.test(String(k.url || ""))) { return; }
-    h += '<div style="font-size:14px;margin-top:4px;"><a href="' + escHtml(k.url) + '" target="_blank" rel="noopener" onclick="return gmConOpenStateLink(this.href)">' + escHtml(isEn() ? k.en : (k.pt || k.en)) + '</a></div>';
+    h += '<div class="u-fs-14px u-mt-4px"><a href="' + escHtml(k.url) + '" target="_blank" rel="noopener" onclick="return gmConOpenStateLink(this.href)">' + escHtml(isEn() ? k.en : (k.pt || k.en)) + '</a></div>';
   });
-  if (a.link_note_en) { h += '<div class="muted" style="font-size:12px;margin-top:2px;">' + escHtml(isEn() ? a.link_note_en : (a.link_note_pt || a.link_note_en)) + '</div>'; }
+  if (a.link_note_en) { h += '<div class="u-fs-12px u-mt-2px muted">' + escHtml(isEn() ? a.link_note_en : (a.link_note_pt || a.link_note_en)) + '</div>'; }
   return h;
 }
 // In the browser the link opens in a new tab by itself; inside the iOS app it
@@ -11209,7 +11534,7 @@ function gmConCustomOpen(areaId) {
   var body = '<div class="gm-sheet-section"><p class="gm-warn">' + gmT("Este contrato vai dizer que a cláusula personalizada não foi revisada por advogado e deixa de trazer a linha \"revisado por\". A Apex será avisada. Depois você pode registrar a revisão do seu advogado; uma cláusula aprovada fica salva palavra por palavra na sua biblioteca privada.",
       "This contract will say the custom clause was not reviewed by an attorney and will drop the \"reviewed by\" line. Apex will be notified. You can record your attorney's review afterwards; an approved clause is saved word for word into your private library.") + '</p>' +
     '<label class="gm-field-label" for="gmConCustomText">' + gmT("Texto da cláusula (inglês, como vai no contrato)", "Clause text (English, as it goes in the contract)") + '</label><textarea id="gmConCustomText" class="gm-input" rows="8"></textarea>' +
-    '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmConCustomAck" style="width:22px;height:22px;"> <span>' + gmT("Entendi o aviso acima.", "I understand the warning above.") + '</span></label>' +
+    '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmConCustomAck" class="u-w-22px u-height-22px"> <span>' + gmT("Entendi o aviso acima.", "I understand the warning above.") + '</span></label>' +
     '<p class="gm-warn" id="gmConCustomMsg" hidden></p>' +
     '<button type="button" class="gm-btn-primary" onclick="gmConCustomSave(\'' + areaId + '\')">' + gmT("Salvar cláusula", "Save clause") + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmRenderContractSheet()">' + gmT("Cancelar", "Cancel") + '</button></div>';
@@ -11278,7 +11603,7 @@ function gmConSignOpen() {
   var body = '<div class="gm-sheet-section"><p class="muted">' + gmT("Você assina primeiro como ", "You sign first as ") + '<strong>' + escHtml(c.signer_name || "") + '</strong>' + (isCo ? gmT("; depois o aditivo vai ao cliente.", "; then the change order goes to the homeowner.") : gmT("; depois o contrato vai ao cliente.", "; then the contract goes to the homeowner.")) + '</p>' +
     '<div class="gm-chip-set"><button type="button" class="gm-choice-chip gm-chip-sel" id="gmConChipTyped" onclick="gmConSetSig(\'typed\')">' + gmT("Nome digitado", "Type my name") + '</button><button data-help="contract#send-contract#16" type="button" class="gm-choice-chip" id="gmConChipDrawn" onclick="gmConSetSig(\'drawn\')">' + gmT("Desenhar", "Draw") + '</button></div>' +
     '<div id="gmConSigDrawn" hidden><canvas id="gmConSigCanvas" style="width:100%;height:160px;border:2px dashed var(--border);border-radius:10px;background:#fff;touch-action:none;display:block;"></canvas><button type="button" class="gm-btn-secondary" onclick="gmConClearSig()">' + gmT("Limpar", "Clear") + '</button></div>' +
-    '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmConConsent" style="width:22px;height:22px;"> <span>' + (isCo ? gmT("Concordo em assinar eletronicamente este aditivo em nome da empresa.", "I agree to sign this change order electronically on behalf of the company.") : gmT("Concordo em assinar eletronicamente este contrato em nome da empresa.", "I agree to sign this contract electronically on behalf of the company.")) + '</span></label>' +
+    '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmConConsent" class="u-w-22px u-height-22px"> <span>' + (isCo ? gmT("Concordo em assinar eletronicamente este aditivo em nome da empresa.", "I agree to sign this change order electronically on behalf of the company.") : gmT("Concordo em assinar eletronicamente este contrato em nome da empresa.", "I agree to sign this contract electronically on behalf of the company.")) + '</span></label>' +
     '<p class="gm-warn" id="gmConSignMsg" hidden></p>' +
     '<button type="button" class="gm-btn-primary" id="gmConSignBtn" onclick="gmConSignSave()">' + gmT("Assinar pela empresa", "Sign as company") + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="' + (c._co ? "gmRenderChangeOrderSheet()" : "gmRenderContractSheet()") + '">' + gmT("Cancelar", "Cancel") + '</button></div>';
@@ -11417,9 +11742,9 @@ function gmConLoadAwaiting() {
 }
 function gmConSignReqCardHtml() {
   if (!gmConSignReqs.length) { return ""; }
-  return '<div class="card-title" style="margin-top:12px;">' + gmT("Contrato aguardando a sua assinatura", "Contract waiting for your signature") + ' <span class="goal-pending-badge">' + gmConSignReqs.length + '</span></div>' +
+  return '<div class="u-mt-12px card-title">' + gmT("Contrato aguardando a sua assinatura", "Contract waiting for your signature") + ' <span class="goal-pending-badge">' + gmConSignReqs.length + '</span></div>' +
     gmConSignReqs.map(function(r, ix) {
-      return '<button type="button" class="gm-row" onclick="gmSignReqOpen(' + ix + ')"><span class="gm-lead-main"><span class="gm-lead-name" style="white-space:normal;">' + escHtml(r.number) + ' · ' + escHtml(r.customer_name || r.job_name || "") + '</span>' +
+      return '<button type="button" class="gm-row" onclick="gmSignReqOpen(' + ix + ')"><span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' + escHtml(r.number) + ' · ' + escHtml(r.customer_name || r.job_name || "") + '</span>' +
         '<div class="gm-lead-sub">' + escHtml(r.requested_by || "") + '</div></span></button>';
     }).join("");
 }
@@ -11428,10 +11753,10 @@ function gmSignReqOpen(ix) {
   var name = gmEstFlowSigner();
   var body = '<div class="gm-sheet-section"><p><strong>' + escHtml(r.number) + '</strong> · ' + escHtml(r.customer_name || r.job_name || "") + '</p><p class="muted">' + escHtml(r.requested_by || "") + '</p>' +
     '<label class="gm-field-label" for="gmSrName">' + gmT("Seu nome completo", "Your full name") + '</label><input type="text" class="gm-input" id="gmSrName" autocomplete="name" value="' + escHtml(name) + '">' +
-    '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmSrConsent" style="width:22px;height:22px;"> <span>' + gmEstFlowConsentText() + '</span></label>' +
+    '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmSrConsent" class="u-w-22px u-height-22px"> <span>' + gmEstFlowConsentText() + '</span></label>' +
     '<p class="gm-warn" id="gmSrMsg" hidden></p>' +
-    '<button data-help="estimate#create-send#26" type="button" class="gm-btn-primary" style="width:100%;margin-bottom:8px;" onclick="gmSignReqDo(' + ix + ', false)">' + gmT("Assinar", "Sign") + '</button>' +
-    (r.can_grant && r.seller ? '<button type="button" class="gm-btn-secondary" style="width:100%;" onclick="gmSignReqDo(' + ix + ', true)">' + gmT("Assinar e permitir que " + escHtml(r.seller) + " assine por conta própria daqui para frente", "Sign and let " + escHtml(r.seller) + " sign on their own from now on") + '</button>' : "") + '</div>';
+    '<button data-help="estimate#create-send#35" type="button" class="u-w-100 u-mb-8px gm-btn-primary" onclick="gmSignReqDo(' + ix + ', false)">' + gmT("Assinar", "Sign") + '</button>' +
+    (r.can_grant && r.seller ? '<button type="button" class="u-w-100 gm-btn-secondary" onclick="gmSignReqDo(' + ix + ', true)">' + gmT("Assinar e permitir que " + escHtml(r.seller) + " assine por conta própria daqui para frente", "Sign and let " + escHtml(r.seller) + " sign on their own from now on") + '</button>' : "") + '</div>';
   gmSheetOpen(gmT("Contrato aguardando a sua assinatura", "Contract waiting for your signature"), body);
 }
 function gmSignReqDo(ix, grant) {
@@ -11453,12 +11778,12 @@ function gmConAwaitingCardHtml() {
   var mine = gmConAwaiting.filter(function(c) { return c.mine; });
   var others = gmConAwaiting.filter(function(c) { return !c.mine; });
   function row(c, pill) {
-    return '<button type="button" class="gm-row" onclick="switchTab(\'gmjobs\'); gmOpenContract(\'' + escHtml(c.id) + '\')"><span class="gm-lead-main"><span class="gm-lead-name" style="white-space:normal;">' + escHtml(c.display_number) + ' · ' + escHtml(c.job_name || "") + '</span>' +
+    return '<button type="button" class="gm-row" onclick="switchTab(\'gmjobs\'); gmOpenContract(\'' + escHtml(c.id) + '\')"><span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' + escHtml(c.display_number) + ' · ' + escHtml(c.job_name || "") + '</span>' +
       '<div class="gm-lead-sub">' + (c.mine ? "" : gmT("Aguardando assinatura de ", "Awaiting the signature of ") + escHtml(c.routed_to_name || "") + " · ") + gmT("encaminhado ", "routed ") + escHtml(formatDateTimeUTC(c.routed_at)) + '</div></span><span class="gm-lead-side"><span class="gm-pill gm-gold">● ' + escHtml(pill) + '</span></span></button>';
   }
   var h = gmConSignReqCardHtml();
-  if (mine.length) { h += '<div class="card-title" style="margin-top:12px;">' + gmT("Contratos aguardando a sua assinatura", "Contracts awaiting your signature") + ' <span class="goal-pending-badge">' + mine.length + '</span></div>' + mine.map(function(c) { return row(c, gmT("assinar", "sign")); }).join(""); }
-  if (others.length) { h += '<div class="card-title" style="margin-top:12px;">' + gmT("Contratos aguardando assinatura de outra pessoa", "Contracts awaiting someone else's signature") + ' <span class="goal-pending-badge">' + others.length + '</span></div>' + others.map(function(c) { return row(c, gmT("aguardando", "waiting")); }).join(""); }
+  if (mine.length) { h += '<div class="u-mt-12px card-title">' + gmT("Contratos aguardando a sua assinatura", "Contracts awaiting your signature") + ' <span class="goal-pending-badge">' + mine.length + '</span></div>' + mine.map(function(c) { return row(c, gmT("assinar", "sign")); }).join(""); }
+  if (others.length) { h += '<div class="u-mt-12px card-title">' + gmT("Contratos aguardando assinatura de outra pessoa", "Contracts awaiting someone else's signature") + ' <span class="goal-pending-badge">' + others.length + '</span></div>' + others.map(function(c) { return row(c, gmT("aguardando", "waiting")); }).join(""); }
   return h;
 }
 
@@ -11540,11 +11865,11 @@ function gmDRenderConditions(jobId) {
   if (!box) { return; }
   var d = gmDTools[jobId] && gmDTools[jobId].cond;
   var inner = "";
-  if (!d) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Carregando…", "Loading…") + '</p>'; }
-  else if (d.error) { inner = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(d.error) + '</p>'; }
+  if (!d) { inner = '<p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p>'; }
+  else if (d.error) { inner = '<p class="u-p-10px-12px gm-warn">' + escHtml(d.error) + '</p>'; }
   else {
     var photos = d.photos || [];
-    if (!photos.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Fotografe rachaduras, manchas, calçadas, grama e cercas ANTES de começar. O cliente confirma que já estavam assim.", "Photograph cracks, stains, driveways, lawn and fences BEFORE starting. The homeowner confirms they were already like this.") + '</p>'; }
+    if (!photos.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Fotografe rachaduras, manchas, calçadas, grama e cercas ANTES de começar. O cliente confirma que já estavam assim.", "Photograph cracks, stains, driveways, lawn and fences BEFORE starting. The homeowner confirms they were already like this.") + '</p>'; }
     else {
       inner = '<div class="gm-photo-grid">' + photos.map(function(p) {
         return '<figure class="gm-photo"><img id="gmCondImg_' + escHtml(p.id) + '" class="gm-photo-loading" alt="' + escHtml(p.note || gmT("Condição existente", "Existing condition")) + '">' + (p.note ? '<figcaption>' + escHtml(p.note) + '</figcaption>' : "") + '</figure>';
@@ -11618,34 +11943,34 @@ function gmDRenderPunch(jobId) {
   if (!box) { return; }
   var d = gmDTools[jobId] && gmDTools[jobId].punch;
   var inner = "";
-  if (!d) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Carregando…", "Loading…") + '</p>'; }
-  else if (d.error) { inner = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(d.error) + '</p>'; }
+  if (!d) { inner = '<p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p>'; }
+  else if (d.error) { inner = '<p class="u-p-10px-12px gm-warn">' + escHtml(d.error) + '</p>'; }
   else {
     var items = d.items || [];
-    if (!items.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Ande pela obra com o cliente e anote cada pendência. Quando tudo estiver feito, envie o aceite de conclusão.", "Walk the job with the homeowner and note each item. When everything is done, send the completion sign-off.") + '</p>'; }
+    if (!items.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Ande pela obra com o cliente e anote cada pendência. Quando tudo estiver feito, envie o aceite de conclusão.", "Walk the job with the homeowner and note each item. When everything is done, send the completion sign-off.") + '</p>'; }
     items.forEach(function(it) {
       // F30: the whole row (44px) toggles done / not done, not a 12px box.
       // F29: remove asks for a reason, sits apart from the checkbox, and can be undone.
-      inner += '<div class="gm-sheet-row" style="align-items:center;gap:10px;">' +
+      inner += '<div class="u-ai-center u-gap-10px gm-sheet-row">' +
         // N17: the item text is the wide part; the buttons keep their own
         // width (gm-btn-secondary is width:100% by default) so the text never
         // wraps a word per line and nothing is pushed past the edge at 390px.
-        '<label style="display:flex;align-items:center;gap:12px;flex:1 1 auto;min-width:0;min-height:44px;cursor:pointer;"><input type="checkbox" style="width:22px;height:22px;flex:0 0 auto;" ' + (it.done ? "checked" : "") + ' aria-label="' + gmT("Feito", "Done") + '" onchange="gmDPunchToggle(' + JSON.stringify(jobId).replace(/"/g, "&quot;") + ',' + JSON.stringify(it.id).replace(/"/g, "&quot;") + ', this.checked)">' +
-        '<span class="gm-lead-main" style="flex:1;"><span class="gm-lead-name" style="white-space:normal;' + (it.done ? "text-decoration:line-through;opacity:.7;" : "") + '">' + escHtml(it.text) + '</span>' +
+        '<label style="display:flex;align-items:center;gap:12px;flex:1 1 auto;min-width:0;min-height:44px;cursor:pointer;"><input type="checkbox" class="u-w-22px u-height-22px u-flex-0-0-auto" ' + (it.done ? "checked" : "") + ' aria-label="' + gmT("Feito", "Done") + '" onchange="gmDPunchToggle(' + JSON.stringify(jobId).replace(/"/g, "&quot;") + ',' + JSON.stringify(it.id).replace(/"/g, "&quot;") + ', this.checked)">' +
+        '<span class="u-flex-1 gm-lead-main"><span class="gm-lead-name" style="white-space:normal;' + (it.done ? "text-decoration:line-through;opacity:.7;" : "") + '">' + escHtml(it.text) + '</span>' +
         (it.done_at ? '<div class="gm-lead-sub">' + gmT("feito ", "done ") + escHtml(formatDateTimeUTC(it.done_at)) + (it.done_by ? " · " + escHtml(it.done_by) : "") + '</div>' : "") + '</span></label>' +
-        (it.photo_url ? '<button data-help="punch-list-and-completion#ack#2" type="button" class="gm-btn-secondary" style="padding:4px 8px;width:auto;flex:0 0 auto;min-height:36px;" onclick="gmDOpenPunchPhoto(' + JSON.stringify(it.photo_url).replace(/"/g, "&quot;") + ')">' + gmT("Foto", "Photo") + '</button>' : "") +
-        '<button type="button" class="gm-btn-secondary" style="padding:4px 10px;min-height:36px;width:auto;flex:0 0 auto;" onclick="gmDPunchRemove(' + JSON.stringify(jobId).replace(/"/g, "&quot;") + ',' + JSON.stringify(it.id).replace(/"/g, "&quot;") + ')">' + gmT("Remover", "Remove") + '</button></div>';
+        (it.photo_url ? '<button data-help="punch-list-and-completion#ack#2" type="button" class="u-p-4px-8px u-w-auto u-flex-0-0-auto u-minh-36px gm-btn-secondary" onclick="gmDOpenPunchPhoto(' + JSON.stringify(it.photo_url).replace(/"/g, "&quot;") + ')">' + gmT("Foto", "Photo") + '</button>' : "") +
+        '<button type="button" class="u-p-4px-10px u-minh-36px u-w-auto u-flex-0-0-auto gm-btn-secondary" onclick="gmDPunchRemove(' + JSON.stringify(jobId).replace(/"/g, "&quot;") + ',' + JSON.stringify(it.id).replace(/"/g, "&quot;") + ')">' + gmT("Remover", "Remove") + '</button></div>';
     });
     var removedItems = d.removed || [];
     if (removedItems.length) {
-      inner += '<details style="padding:4px 12px 8px;"><summary class="muted" style="min-height:44px;line-height:44px;cursor:pointer;">' + gmT("Removidos", "Removed") + ' (' + removedItems.length + ')</summary>' +
+      inner += '<details class="u-p-4px-12px-8px"><summary class="u-minh-44px u-lh-44px u-cur-pointer muted">' + gmT("Removidos", "Removed") + ' (' + removedItems.length + ')</summary>' +
         removedItems.map(function(it) {
-          return '<div class="gm-sheet-row" style="align-items:center;gap:10px;"><span class="gm-lead-main" style="flex:1 1 auto;min-width:0;"><span class="gm-lead-name" style="white-space:normal;text-decoration:line-through;opacity:.7;">' + escHtml(it.text) + '</span>' +
+          return '<div class="u-ai-center u-gap-10px gm-sheet-row"><span class="u-flex-1-1-auto u-minw-0 gm-lead-main"><span class="u-ws-normal u-text-decoration-line-through u-op-7 gm-lead-name">' + escHtml(it.text) + '</span>' +
             '<div class="gm-lead-sub">' + gmT("removido ", "removed ") + escHtml(formatDateTimeUTC(it.removed_at)) + (it.removed_by ? " · " + escHtml(it.removed_by) : "") + (it.removed_reason ? ' · "' + escHtml(it.removed_reason) + '"' : "") + '</div></span>' +
-            '<button data-help="punch-list-and-completion#completion#12" type="button" class="gm-btn-secondary" style="padding:4px 10px;min-height:36px;width:auto;flex:0 0 auto;" onclick="gmDPunchRestore(' + JSON.stringify(jobId).replace(/"/g, "&quot;") + ',' + JSON.stringify(it.id).replace(/"/g, "&quot;") + ')">' + gmT("Restaurar", "Restore") + '</button></div>';
+            '<button data-help="punch-list-and-completion#completion#12" type="button" class="u-p-4px-10px u-minh-36px u-w-auto u-flex-0-0-auto gm-btn-secondary" onclick="gmDPunchRestore(' + JSON.stringify(jobId).replace(/"/g, "&quot;") + ',' + JSON.stringify(it.id).replace(/"/g, "&quot;") + ')">' + gmT("Restaurar", "Restore") + '</button></div>';
         }).join("") + '</details>';
     }
-    if (d.completion) { inner += '<p class="gm-derived-note" style="padding:0 12px 10px;">✓ ' + gmT("Conclusão aceita por ", "Completion signed by ") + escHtml(d.completion.signer_name) + ' · ' + escHtml(formatDateTimeUTC(d.completion.signed_at)) + '</p>'; }
+    if (d.completion) { inner += '<p class="u-p-0-12px-10px gm-derived-note">✓ ' + gmT("Conclusão aceita por ", "Completion signed by ") + escHtml(d.completion.signer_name) + ' · ' + escHtml(formatDateTimeUTC(d.completion.signed_at)) + '</p>'; }
     // The completion sign-offs sent for this project, with a decline reason (F28).
     ((gmDTools[jobId].cond && gmDTools[jobId].cond.acks) || []).filter(function(a) { return a.kind === "completion" && a.status !== "signed"; }).forEach(function(a) {
       inner += gmSheetRowHtml("file", gmT("Aceite de conclusão", "Completion sign-off"), gmDAckPill(a), "gmOpenDocLink(" + JSON.stringify(a.preview_link).replace(/"/g, "&quot;") + ")", null, gmDAckSub(a));
@@ -11697,18 +12022,18 @@ function gmDRenderLienors(jobId) {
   if (!box) { return; }
   var d = gmDTools[jobId] && gmDTools[jobId].lienors;
   var inner = "";
-  if (!d) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Carregando…", "Loading…") + '</p>'; }
-  else if (d.error) { inner = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(d.error) + '</p>'; }
+  if (!d) { inner = '<p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p>'; }
+  else if (d.error) { inner = '<p class="u-p-10px-12px gm-warn">' + escHtml(d.error) + '</p>'; }
   else {
     var rows = d.lienors || [];
-    if (!rows.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Quando um fornecedor ou subempreiteiro mandar um Notice to Owner, registre aqui. Antes do pagamento final, peça a liberação (release) de cada um.", "When a supplier or subcontractor serves a Notice to Owner, record it here. Before the final payment, get a release from each one.") + '</p>'; }
+    if (!rows.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Quando um fornecedor ou subempreiteiro mandar um Notice to Owner, registre aqui. Antes do pagamento final, peça a liberação (release) de cada um.", "When a supplier or subcontractor serves a Notice to Owner, record it here. Before the final payment, get a release from each one.") + '</p>'; }
     rows.forEach(function(l) {
       var pill = l.release_status === "unconditional" ? '<span class="gm-pill gm-green">✓ ' + gmT("Liberação final", "Final release") + '</span>' : (l.release_status === "conditional" ? '<span class="gm-pill gm-gold">● ' + gmT("Condicional: aguardando liberação final", "Conditional: waiting for the final release") + '</span>' : '<span class="gm-pill gm-red">! ' + gmT("Sem liberação", "No release") + '</span>');
       inner += gmSheetRowHtml("file", escHtml(l.name), pill + (l.amount_claimed_cents ? " " + gmMoney(l.amount_claimed_cents) : ""), "gmDLienorOpen(" + JSON.stringify(jobId).replace(/"/g, "&quot;") + "," + JSON.stringify(l.id).replace(/"/g, "&quot;") + ")", null,
         (l.notice_date ? gmT("Notice to Owner ", "Notice to Owner ") + escHtml(formatDate(l.notice_date)) : "") + (l.note ? " · " + escHtml(l.note) : ""));
     });
     // A conditional release keeps the warning until the final release is on file.
-    if (d.open_count) { inner += '<p class="gm-warn" style="margin:0 12px 10px;">' + d.open_count + " " + gmT("sem liberação final" + (d.conditional_count ? " (" + d.conditional_count + " só com a condicional)" : "") + ". Não faça o pagamento final antes de receber a liberação final de cada um.", "without a final release" + (d.conditional_count ? " (" + d.conditional_count + " with the conditional one only)" : "") + ". Do not make the final payment before you have a final release from each one.") + '</p>'; }
+    if (d.open_count) { inner += '<p class="u-m-0-12px-10px gm-warn">' + d.open_count + " " + gmT("sem liberação final" + (d.conditional_count ? " (" + d.conditional_count + " só com a condicional)" : "") + ". Não faça o pagamento final antes de receber a liberação final de cada um.", "without a final release" + (d.conditional_count ? " (" + d.conditional_count + " with the conditional one only)" : "") + ". Do not make the final payment before you have a final release from each one.") + '</p>'; }
   }
   box.innerHTML = gmSheetSection(gmT("Notices to Owner e liberações", "Notices to Owner and lien releases"), inner, d && !d.error ? '<span class="muted">' + gmT("Na Flórida, em geral, o subempreiteiro ou fornecedor precisa ser pago em até 45 dias depois que você recebe pelo trabalho dele, salvo disputa real.", "Florida generally requires paying a subcontractor or supplier within 45 days after you are paid for their work, unless there is a genuine dispute.") + '</span>' : null) +
     '<div class="gm-est-actions"><button type="button" class="gm-btn-secondary" onclick="gmDLienorAdd(' + JSON.stringify(jobId).replace(/"/g, "&quot;") + ')">' + gmT("Registrar Notice to Owner", "Record a Notice to Owner") + '</button>' +
@@ -11808,7 +12133,7 @@ function gmDRenderJobSubs(jobId) {
   if (!box || !gmDSubs) { return; }
   var mine = (gmDSubs.assignments || []).filter(function(a) { return a.job_id === jobId; });
   var inner = "";
-  if (!mine.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhum subempreiteiro neste projeto.", "No subcontractor on this project.") + '</p>'; }
+  if (!mine.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Nenhum subempreiteiro neste projeto.", "No subcontractor on this project.") + '</p>'; }
   mine.forEach(function(a) {
     var s = (gmDSubs.subcontractors || []).filter(function(x) { return x.id === a.subcontractor_id; })[0] || { name: "?" , warnings: [] };
     inner += gmSheetRowHtml("user", escHtml(s.name), (s.warnings && s.warnings.length ? '<span class="gm-pill gm-red">! ' + s.warnings.length + '</span>' : '<span class="gm-pill gm-green">✓</span>'), "gmDSubOpen(" + JSON.stringify(s.id).replace(/"/g, "&quot;") + ")", null, escHtml(gmDSubMsgs(s.warning_codes).join("; ")));
@@ -11824,7 +12149,7 @@ function gmDSuppliersHtml(jobId) {
   var d = gmDTools[jobId] && gmDTools[jobId].suppliers;
   if (!d || d.ready === false) { return ""; }
   var rows = d.suppliers || [], jid = JSON.stringify(jobId).replace(/"/g, "&quot;"), inner = "";
-  if (!rows.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhum fornecedor neste projeto.", "No supplier on this project.") + '</p>'; }
+  if (!rows.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Nenhum fornecedor neste projeto.", "No supplier on this project.") + '</p>'; }
   rows.forEach(function(s) {
     var gaps = [];
     if (!s.address) { gaps.push(gmT("falta o endere\u00e7o", "address missing")); }
@@ -11958,7 +12283,7 @@ function gmDSubsSettingsHtml() {
   if (!gmDSubs) { gmDSubsReload().then(function() { gmRenderEstimatesTab(); }).catch(function(e) { console.error(e); }); return ""; }
   var rows = (gmDSubs.subcontractors || []).map(function(s) {
     return gmSheetRowHtml("user", escHtml(s.name), (s.warnings && s.warnings.length ? '<span class="gm-pill gm-red">! ' + s.warnings.length + '</span>' : '<span class="gm-pill gm-green">✓</span>'), "gmDSubOpen(" + JSON.stringify(s.id).replace(/"/g, "&quot;") + ")", null, escHtml(gmDSubMsgs((s.expiring_codes || []).concat(s.warning_codes || [])).join("; ")));
-  }).join("") || '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhum subempreiteiro cadastrado.", "No subcontractors yet.") + '</p>';
+  }).join("") || '<p class="u-p-10px-12px muted">' + gmT("Nenhum subempreiteiro cadastrado.", "No subcontractors yet.") + '</p>';
   return '<div class="content-card">' + gmSheetSection(gmT("Subempreiteiros (licença e seguro)", "Subcontractors (license and insurance)"), rows) +
     '<button type="button" class="btn-gold gm-add-btn" onclick="gmDSubNew()">' + gmT("Cadastrar subempreiteiro", "Add subcontractor") + '</button></div>';
 }
@@ -11973,8 +12298,8 @@ function gmDSubsCardHtml() {
   var expired = subs.filter(function(s) { return active[s.id] && (s.warning_codes || []).some(function(c) { return /^(coi|wc)_expired:/.test(c); }); });
   var soon = subs.filter(function(s) { return s.expiring && s.expiring.length && expired.indexOf(s) === -1; });
   if (!expired.length && !soon.length) { return ""; }
-  function row(s, codes, red) { return '<button type="button" class="gm-row" onclick="gmDSubOpen(\'' + escHtml(s.id) + '\')"><span class="gm-lead-main"><span class="gm-lead-name" style="white-space:normal;">' + escHtml(s.name) + '</span><div class="gm-lead-sub"' + (red ? ' style="color:var(--red, #a63d3d);font-weight:600;"' : "") + '>' + escHtml(gmDSubMsgs(codes).join("; ")) + '</div></span>' + (red ? '<span class="gm-lead-side"><span class="gm-pill gm-red">! ' + escHtml(gmT("vencido", "expired")) + '</span></span>' : "") + '</button>'; }
-  return '<div class="card-title" style="margin-top:12px;">' + gmT("Documentos de subempreiteiros vencendo", "Subcontractor documents expiring") + ' <span class="goal-pending-badge">' + (expired.length + soon.length) + '</span></div>' +
+  function row(s, codes, red) { return '<button type="button" class="gm-row" onclick="gmDSubOpen(\'' + escHtml(s.id) + '\')"><span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' + escHtml(s.name) + '</span><div class="u-c-red-a63d3d u-fw-600 gm-lead-sub"' + (red ? '' : "") + '>' + escHtml(gmDSubMsgs(codes).join("; ")) + '</div></span>' + (red ? '<span class="gm-lead-side"><span class="gm-pill gm-red">! ' + escHtml(gmT("vencido", "expired")) + '</span></span>' : "") + '</button>'; }
+  return '<div class="u-mt-12px card-title">' + gmT("Documentos de subempreiteiros vencendo", "Subcontractor documents expiring") + ' <span class="goal-pending-badge">' + (expired.length + soon.length) + '</span></div>' +
     expired.map(function(s) { return row(s, (s.warning_codes || []).filter(function(c) { return /^(coi|wc)_expired:/.test(c); }), true); }).join("") +
     soon.map(function(s) { return row(s, s.expiring_codes, false); }).join("");
 }
@@ -12004,14 +12329,14 @@ function gmLoadValueHistory(kind, rowId, boxId) {
   var box = document.getElementById(boxId);
   if (!box) { return; }
   if (gmNoFinanceView()) { box.innerHTML = ""; return; }
-  box.innerHTML = gmSheetSection(gmT("Histórico de valores", "Value history"), '<p class="muted" style="padding:10px 12px;">' + gmT("Carregando…", "Loading…") + '</p>');
+  box.innerHTML = gmSheetSection(gmT("Histórico de valores", "Value history"), '<p class="u-p-10px-12px muted">' + gmT("Carregando…", "Loading…") + '</p>');
   gmApi(kind + "/" + encodeURIComponent(rowId) + "/value-history")
     .then(function(d) {
       var b = document.getElementById(boxId);
       if (!b) { return; }
       var rows = d.history || [];
       var inner = "";
-      if (!rows.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhuma alteração registrada ainda.", "No changes recorded yet.") + '</p>'; }
+      if (!rows.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Nenhuma alteração registrada ainda.", "No changes recorded yet.") + '</p>'; }
       rows.forEach(function(h) {
         var src = GmLabels.valueHistorySourceLabel(h.source, isEn()) + (h.source_ref ? " " + h.source_ref : "");
         inner += '<div class="gm-hist">' +
@@ -12019,11 +12344,11 @@ function gmLoadValueHistory(kind, rowId, boxId) {
             escHtml(gmValueHistoryValue(h.field, h.old_value)) + ' → ' + escHtml(gmValueHistoryValue(h.field, h.new_value)) + '</div>' +
           '<div class="gm-hist-meta">' + escHtml(formatDateTimeUTC(h.created_at)) + ' · ' + escHtml(src) + (h.actor ? ' · ' + escHtml(h.actor) : "") + '</div></div>';
       });
-      b.innerHTML = gmSheetSection(gmT("Histórico de valores", "Value history"), '<div style="padding:4px 12px 8px;">' + inner + '</div>');
+      b.innerHTML = gmSheetSection(gmT("Histórico de valores", "Value history"), '<div class="u-p-4px-12px-8px">' + inner + '</div>');
     })
     .catch(function(e) {
       var b = document.getElementById(boxId);
-      if (b) { b.innerHTML = gmSheetSection(gmT("Histórico de valores", "Value history"), '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(e.message) + '</p>'); }
+      if (b) { b.innerHTML = gmSheetSection(gmT("Histórico de valores", "Value history"), '<p class="u-p-10px-12px gm-warn">' + escHtml(e.message) + '</p>'); }
       console.error("value history: " + e.message);
     });
 }
@@ -12040,8 +12365,8 @@ function gmRenderJobChangeOrders(jobId, failedMsg) {
   if (!box) { return; }
   var list = gmJobCOs[jobId] || [];
   var inner = "";
-  if (failedMsg) { inner = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(failedMsg) + '</p>'; }
-  else if (!list.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhum aditivo.", "No change orders.") + '</p>'; }
+  if (failedMsg) { inner = '<p class="u-p-10px-12px gm-warn">' + escHtml(failedMsg) + '</p>'; }
+  else if (!list.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Nenhum aditivo.", "No change orders.") + '</p>'; }
   else {
     list.forEach(function(co) {
       inner += gmSheetRowHtml("file", escHtml(co.number) + (co.description ? ' · ' + escHtml(co.description.slice(0, 40)) : ""), gmConPill(co.status) + ' ' + gmSignedMoney(co.amount_cents), "gmOpenChangeOrder('" + escHtml(co.id) + "')", null,
@@ -12162,7 +12487,7 @@ function gmCOWizardRender() {
   }
   h += '<div class="gm-sheet-section"><div class="gm-sheet-group">' + gmSheetRowHtml("dollar", gmT("Mudança no preço", "Change in price"), "<strong>" + gmSignedMoney(total) + "</strong>") + '</div>' +
     '<label class="gm-field-label" for="gmCODays">' + gmT("Impacto no prazo (dias úteis; negativo encurta)", "Schedule impact (working days; negative shortens)") + '</label><input type="text" inputmode="numeric" id="gmCODays" class="gm-input" value="' + escHtml(w.schedule_days) + '" oninput="gmCOWiz.schedule_days = this.value">' +
-    '<p class="gm-sheet-section-title" style="margin-top:10px;">' + gmT("Parcelas", "Payment schedule") + '</p><div class="gm-chip-set">' +
+    '<p class="u-mt-10px gm-sheet-section-title">' + gmT("Parcelas", "Payment schedule") + '</p><div class="gm-chip-set">' +
     '<button data-help="change-order#send-change-order#4" type="button" class="gm-choice-chip' + (w.payment_change === "adjust_remaining" ? " gm-chip-sel" : "") + '" onclick="gmCOWiz.payment_change = \'adjust_remaining\'; gmCOWizardRender();">' + gmT("Ajustar as faturas em aberto", "Adjust the unpaid invoices") + '</button>' +
     '<button data-help="change-order#send-change-order#4" type="button" class="gm-choice-chip' + (w.payment_change === "new_step" ? " gm-chip-sel" : "") + '" onclick="gmCOWiz.payment_change = \'new_step\'; gmCOWizardRender();">' + gmT("Nova parcela só para o aditivo", "New invoice step for the change") + '</button></div>' +
     '<p class="gm-warn" id="gmCOMsg" hidden></p>' +
@@ -12203,7 +12528,7 @@ function gmRenderChangeOrderSheet() {
   body += '<div class="gm-sheet-section"><div class="gm-est-actions">';
   if (co.status === "draft" && co.can_sign_as_company) { body += '<button type="button" class="gm-btn-primary" onclick="gmCOSignOpen()">' + gmT("Assinar pela empresa", "Sign as company") + '</button>'; }
   if (["company_signed", "sent", "viewed"].indexOf(co.status) !== -1) { body += '<button type="button" class="gm-btn-primary" onclick="gmCOSendOpen()">' + gmT("Enviar ao cliente", "Send to the homeowner") + '</button>'; }
-  body += '<a class="gm-btn-secondary" href="' + escHtml(co.status === "draft" ? (DEFAULT_ORIGIN_PORTAL() + "/change-order-view?preview=" + co.id) : co.link) + '" target="_blank" rel="noopener" onclick="return gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
+  body += '<a class="gm-btn-secondary" href="' + escHtml(co.status === "draft" ? (DEFAULT_ORIGIN_PORTAL() + "/change-order-view?preview=" + co.id) : co.link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href) && gmOpenDocLink(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>';
   if (co.status !== "draft") { body += '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(co.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>'; }
   if (co.status !== "draft" && co.status !== "void") { body += gmLinkControlBtn("change-order", co.id, !!co.link_disabled_at); }
   if (co.status === "completed") { body += '<button type="button" class="gm-btn-primary" onclick="gmSignedCopyOpen(\'co\', \'' + escHtml(co.id) + '\', \'' + escHtml(co.number) + '\')">' + gmT("Enviar cópia assinada", "Send signed copy") + '</button>'; }
@@ -12231,7 +12556,7 @@ function gmRenderChangeOrderSheet() {
   if (co.company_signature) { sig += gmSheetRowHtml("check", gmT("Empresa", "Company"), escHtml(co.company_signature.signer_name || ""), null, null, escHtml(formatDateTimeUTC(co.company_signature.signed_at))); }
   if (co.homeowner_signature) { sig += gmSheetRowHtml("check", gmT("Cliente", "Homeowner"), escHtml(co.homeowner_signature.signer_name || ""), null, null, escHtml(formatDateTimeUTC(co.homeowner_signature.signed_at)) + (co.homeowner_signature.device ? " · " + escHtml(co.homeowner_signature.device) : "")); }
   if (co.applied) { sig += gmSheetRowHtml("dollar", gmT("Aplicado", "Applied"), (co.applied.invoices || []).map(function(x) { return escHtml(x.number) + " " + gmMoney(x.delta_cents) + (x.changed_after_send ? ' <span class="gm-pill gm-red">! ' + gmT("reenviar", "resend") + '</span>' : ""); }).join("<br>") || gmT("sem faturas", "no invoices"), null, null, escHtml(formatDateTimeUTC(co.applied_at))); }
-  if (co.content_hash) { sig += gmSheetRowHtml("tag", "SHA-256", '<span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;overflow-wrap:anywhere;">' + escHtml(co.content_hash) + '</span>'); }
+  if (co.content_hash) { sig += gmSheetRowHtml("tag", "SHA-256", '<span class="u-font-family-ui-monospace-menlo-monospace u-fs-11px u-overflow-wrap-anywhere">' + escHtml(co.content_hash) + '</span>'); }
   if (sig) { body += gmSheetSection(gmT("Assinaturas", "Signatures"), sig); }
   body += '<p class="gm-derived-note">' + escHtml((window.GmLabels && GmLabels.contractDisclaimer) ? GmLabels.contractDisclaimer(co.disclaimer_line, isEn()) : (co.disclaimer_line || "")) + '</p>';
   gmSheetOpen(escHtml(co.number) + " · " + escHtml(co.job_name || ""), body, null, "change-order#read#1");
@@ -12289,7 +12614,7 @@ function gmContractGuard(jobId, trigger, proceed) {
       if (st.is_seller) {
         var digits = gmWaDigits(st.owner_phone || "");
         body += '<p class="muted">' + gmT("Para continuar, avise o dono. Abre uma mensagem no seu telefone com este texto fixo:", "To continue, notify the owner. This opens a message from your phone with this fixed text:") + '</p>' +
-          '<p class="gm-derived-note" style="white-space:pre-wrap;">' + escHtml(st.seller_message) + '</p>' +
+          '<p class="u-ws-pre-wrap gm-derived-note">' + escHtml(st.seller_message) + '</p>' +
           (!st.owner_phone ? '<p class="gm-warn">' + gmT("O dono não tem telefone cadastrado; a mensagem abre sem número.", "The owner has no phone on file; the message opens without a number.") + '</p>' : "") +
           '<div class="gm-contact-row"><a class="gm-contact-btn gm-sms" href="sms:' + escHtml(String(st.owner_phone || "").replace(/[^\d+]/g, "")) + (/iPhone|iPad|Macintosh/.test(navigator.userAgent) ? "&" : "?") + 'body=' + encodeURIComponent(st.seller_message) + '" onclick="gmContractGuardTap(\'' + escHtml(jobId) + '\', \'' + escHtml(trigger) + '\')">' + gmIcon("sms") + gmT("Avisar o dono e continuar", "Notify owner and continue") + '</a>' +
           '<a class="gm-contact-btn gm-wa" href="https://wa.me/' + digits + '?text=' + encodeURIComponent(st.seller_message) + '" target="_blank" rel="noopener" onclick="gmContractGuardTap(\'' + escHtml(jobId) + '\', \'' + escHtml(trigger) + '\')">' + gmIcon("wa") + 'WhatsApp</a></div>' +
@@ -12297,9 +12622,9 @@ function gmContractGuard(jobId, trigger, proceed) {
       } else {
         body += '<div class="gm-est-actions">' +
           (st.can_build_contract ? '<button type="button" class="gm-btn-primary" onclick="gmSheetClose(); switchTab(\'gmjobs\'); gmContractGuardSend(\'' + escHtml(jobId) + '\')">' + gmT("Enviar contrato", "Send contract") + '</button>' :
-            '<p class="gm-derived-note" style="flex-basis:100%;">' + gmT("Este projeto não veio de um lead com orçamento aceito; o contrato é montado a partir do orçamento.", "This project did not come from a lead with an accepted estimate; the contract is built from the estimate.") + '</p>') +
+            '<p class="u-flex-basis-100 gm-derived-note">' + gmT("Este projeto não veio de um lead com orçamento aceito; o contrato é montado a partir do orçamento.", "This project did not come from a lead with an accepted estimate; the contract is built from the estimate.") + '</p>') +
           '<button type="button" class="gm-btn-secondary" onclick="gmContractGuardContinue(\'' + escHtml(jobId) + '\', \'' + escHtml(trigger) + '\')">' + gmT("Continuar sem contrato", "Continue without contract") + '</button></div>' +
-          '<p class="muted" style="font-size:13px;">' + gmT("Continuar fica registrado com o seu nome e a hora.", "Continuing is logged with your name and the time.") + '</p></div>';
+          '<p class="u-fs-13px muted">' + gmT("Continuar fica registrado com o seu nome e a hora.", "Continuing is logged with your name and the time.") + '</p></div>';
       }
       gmContractGuardProceed = proceed;
       gmSheetOpen(gmT("Sem contrato assinado", "No signed contract"), body);
@@ -12341,23 +12666,43 @@ function gmConLoadResponses() {
   return gmApi("homeowner-responses").then(function(d) { gmConResponses = d.responses || []; return gmConResponses; }).catch(function(e) { console.error(e); return []; });
 }
 var GM_CON_RESP_DOC = { contract: ["o contrato", "the contract"], change_order: ["o aditivo", "the change order"], ack_before_photos: ["as fotos de antes", "the before-work photos"], ack_completion: ["o aceite de conclusão", "the completion sign-off"], estimate: ["o orçamento", "the estimate"] };
-// The reason of a stopped flow holds English, a record separator and Portuguese (one language only for an older row): the owner's language is shown.
+// The reason of a stopped flow holds English, a record separator and Portuguese; an older row (or a reason the
+// server only wrote in English) holds English alone, so the known sentences are put into Portuguese here.
 function gmConReasonText(reason) {
   var parts = String(reason === null || reason === undefined ? "" : reason).split("\u001e");
-  return gmT(parts.length > 1 ? parts[1] : parts[0], parts[0]);
+  return gmT(parts.length > 1 ? parts[1] : gmConReasonPt(parts[0]), parts[0]);
+}
+function gmConReasonPt(en) {
+  var status = { draft: "rascunho", awaiting_company: "aguardando a empresa", company_signed: "assinado pela empresa", sent: "enviado", viewed: "visto", completed: "assinado pelos dois",
+    changes_requested: "mudanças pedidas", declined: "recusado", expired: "expirado", void: "anulado", superseded: "substituído" };
+  var known = {
+    "the project was not created": "o projeto não foi criado",
+    "the project was not found": "o projeto não foi encontrado",
+    "no invoice to send": "não há fatura para enviar",
+    "no invoice of its own to send for this estimate (invoices already exist on the project)": "este orçamento não tem uma fatura própria para enviar (o projeto já tem faturas)",
+    "the owner's signature for this estimate is missing or no longer matches it": "a assinatura do dono neste orçamento está faltando ou não corresponde mais a ele"
+  };
+  if (Object.prototype.hasOwnProperty.call(known, en)) { return known[en]; }
+  var m = /^This project already has contract (\S+) \((\w+)\)\. Open it from the project\.$/.exec(en);
+  if (m) { return "Este projeto já tem o contrato " + m[1] + " (" + (status[m[2]] || m[2]) + "). Abra pelo projeto."; }
+  m = /^(unexpected error|the cancellation notice could not be built): ([\s\S]*)$/.exec(en);
+  if (m) { return (m[1] === "unexpected error" ? "erro inesperado: " : "o aviso de cancelamento não pôde ser montado: ") + m[2]; }
+  m = /^refused \((\d+)\)$/.exec(en);
+  if (m) { return "recusado (" + m[1] + ")"; }
+  return en;
 }
 function gmConResponsesCardHtml() {
   if (!gmConResponses.length) { return ""; }
-  return '<div class="card-title" style="margin-top:12px;">' + gmT("Respostas dos clientes", "Customer responses") + ' <span class="goal-pending-badge">' + gmConResponses.length + '</span></div>' +
+  return '<div class="u-mt-12px card-title">' + gmT("Respostas dos clientes", "Customer responses") + ' <span class="goal-pending-badge">' + gmConResponses.length + '</span></div>' +
     gmConResponses.map(function(r) {
       var d = GM_CON_RESP_DOC[r.doc_kind] || ["o documento", "the document"];
       var flowStop = r.response === "contract_not_ready" || r.response === "invoice_not_ready";
       var verb = flowStop ? gmT(" assinou ", " signed ") : (r.response === "changes_requested" ? gmT(" pediu mudanças em ", " asked for changes to ") : gmT(" recusou ", " declined "));
-      return '<div class="gm-row" style="cursor:default;"><span class="gm-lead-main"><span class="gm-lead-name" style="white-space:normal;">' + escHtml(r.customer_name || r.job_name || "") + verb + escHtml(gmT(d[0], d[1])) + (r.doc_number ? " " + escHtml(r.doc_number) : "") + '</span>' +
-        (flowStop ? '<div class="gm-lead-sub" style="white-space:normal;">' + gmT("O próximo passo não foi enviado automaticamente: ", "The next step was not sent automatically: ") + escHtml(gmConReasonText(r.reason)) + '</div>' :
-          (r.reason ? '<div class="gm-lead-sub" style="white-space:normal;">"' + escHtml(r.reason) + '"</div>' : '<div class="gm-lead-sub">' + gmT("sem motivo escrito", "no reason given") + '</div>')) +
+      return '<div class="u-cur-default gm-row"><span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' + escHtml(r.customer_name || r.job_name || "") + verb + escHtml(gmT(d[0], d[1])) + (r.doc_number ? " " + escHtml(r.doc_number) : "") + '</span>' +
+        (flowStop ? '<div class="u-ws-normal gm-lead-sub">' + gmT("O próximo passo não foi enviado automaticamente: ", "The next step was not sent automatically: ") + escHtml(gmConReasonText(r.reason)) + '</div>' :
+          (r.reason ? '<div class="u-ws-normal gm-lead-sub">"' + escHtml(r.reason) + '"</div>' : '<div class="gm-lead-sub">' + gmT("sem motivo escrito", "no reason given") + '</div>')) +
         '<div class="gm-lead-sub">' + escHtml(r.job_name || "") + ' · ' + escHtml(formatDateTimeUTC(r.created_at)) + '</div>' +
-        '<div class="gm-est-actions" style="margin-top:6px;">' + (r.job_id ? '<button data-help="projects#overview#7" type="button" class="gm-btn-primary" onclick="switchTab(\'gmjobs\'); gmContractGuardSend(\'' + escHtml(r.job_id) + '\')">' + gmT("Abrir o projeto", "Open the project") + '</button>' : "") +
+        '<div class="u-mt-6px gm-est-actions">' + (r.job_id ? '<button data-help="projects#overview#7" type="button" class="gm-btn-primary" onclick="switchTab(\'gmjobs\'); gmContractGuardSend(\'' + escHtml(r.job_id) + '\')">' + gmT("Abrir o projeto", "Open the project") + '</button>' : "") +
         '<button type="button" class="gm-btn-secondary" onclick="gmConResponseSeen(\'' + escHtml(r.id) + '\', this)">' + gmT("Marcar como visto", "Mark as seen") + '</button></div></span></div>';
     }).join("");
 }
@@ -12850,10 +13195,10 @@ function gmRenderJobPhotos(jobId, failed) {
 
   var inner = "";
   if (failed) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("N\u00e3o foi poss\u00edvel carregar as fotos.", "Could not load the photos.") + '</p>';
   } else if (!photos.length) {
-    inner = '<p class="muted" style="padding:10px 12px;">' +
+    inner = '<p class="u-p-10px-12px muted">' +
       gmT("Nenhuma foto ainda.", "No photos yet.") + '</p>';
   } else {
     // Images go in the thumbnail grid; PDFs are listed underneath as file
@@ -12894,7 +13239,7 @@ function gmRenderJobPhotos(jobId, failed) {
     '<button type="button" class="btn-gold gm-add-btn" ' +
       'onclick="document.getElementById(\'gmJobPhotoInput\').click()">' +
     gmT("+ Adicionar foto ou PDF", "+ Add photo or PDF") + '</button>' +
-    '<p class="muted" style="font-size:11px;padding:0 12px 8px;">' +
+    '<p class="u-fs-11px u-p-0-12px-8px muted">' +
     gmT("Vis\u00edvel no portal do seu neg\u00f3cio, para as pessoas que entram pelo seu neg\u00f3cio.",
         "Visible in your business portal, to the people who sign in for your business.") + '</p>';
 
@@ -12950,6 +13295,19 @@ function gmAppViewer(src, isImage) {
   body.src = src;
   wrap.appendChild(body);
   document.body.appendChild(wrap);
+}
+// "Preview as customer" on the client portal in Portuguese: the app's own
+// copy of the document opens in the viewer and owner-doc-lang.js puts its
+// labels in Portuguese, inside this signed-in screen only. The customer's
+// page is not changed. True = not handled, follow the link as before (English
+// portal, staff pages, or a page without owner-doc-lang.js).
+function gmOwnerPreview(url) {
+  if (isEn() || !window.ApexOwnerDocLang) { return true; }
+  var local = window.ApexOwnerDocLang.localSrc(url);
+  if (!local) { return true; }
+  gmAppViewer(local, false);
+  window.ApexOwnerDocLang.attach(document.getElementById("gmAppViewer"), url);
+  return false;
 }
 // Owner preview links (contract, change order, acknowledgment). On the web
 // the link opens in a new tab as before; in the app a ?preview= link opens
@@ -13011,6 +13369,11 @@ function gmUploadJobPhoto(jobId, input) {
   }
   if (!input.files || !input.files[0]) { return; }
   var file = input.files[0];
+  if (window.PORTAL_CLIENT_FILES && window.cfUploadStart) {
+    input.value = "";
+    cfUploadStart({ file: file, job_id: jobId, done: function() { gmLoadJobPhotos(jobId); } });
+    return;
+  }
 
   // Checked here as well as in the Worker so a phone user gets an immediate
   // answer instead of waiting out a 15 MB upload to be told no.
@@ -13268,13 +13631,13 @@ function gmPartnerSheetBody(row, spec) {
     '<div class="gm-partner-group">' +
       gmPartnerRowHtml("calendar", gmT("Última interação", "Last interaction"),
         val("ultima_interacao"), edit("ultima_interacao")) +
-      '<div class="gm-partner-row" style="cursor:default;">' +
+      '<div class="u-cur-default gm-partner-row">' +
         '<span class="gm-partner-row-icon">' + gmIcon("users") + '</span>' +
         '<span class="gm-partner-row-body">' +
           '<span class="gm-partner-row-label">' + gmT("Leads indicados", "Referrals sent") + '</span>' +
           '<span class="gm-partner-row-value' + (leads ? '' : ' gm-empty') + '">' + leads + '</span>' +
         '</span></div>' +
-      '<div class="gm-partner-row" style="cursor:default;">' +
+      '<div class="u-cur-default gm-partner-row">' +
         '<span class="gm-partner-row-icon">' + gmIcon("dollar") + '</span>' +
         '<span class="gm-partner-row-body">' +
           '<span class="gm-partner-row-label">' + gmT("Receita gerada", "Revenue generated") + '</span>' +
@@ -13340,22 +13703,23 @@ function gmJobSheetBody(row, spec) {
   // project too (both live on the project's lead).
   if (row && row.lead_id) {
     var pl = gmLeadById(row.lead_id);
-    body += '<button type="button" class="gm-btn-secondary" style="width:100%;margin:6px 0 10px;" onclick="gmCardSendOpen(\'' + escHtml(row.lead_id) + '\')">' + gmT("Enviar cartão de contato", "Send contact card") + '</button>';
+    body += '<button data-help="contact-card#card#4" type="button" class="gm-btn-secondary gm-wide-gap" onclick="gmCardSendOpen(\'' + escHtml(row.lead_id) + '\')">' + gmT("Enviar cartão de contato", "Send contact card") + '</button>';
     if (pl) { body += gmLeadReferralHtml(pl); }
   }
   // Job 37: ask the customer for a Google review. On every saved project;
   // the line under it shows the most recent press.
   if (row && row.id) {
-    body += '<button type="button" class="gm-btn-secondary" id="gmReviewBtn" style="width:100%;margin:6px 0 4px;" onclick="gmReviewOpen(\'' + escHtml(row.id) + '\')">' + gmReviewBtnLabel() + '</button>' +
-      '<p class="gm-derived-note" id="gmReviewLine" style="margin:0 0 10px;">' + gmReviewLineHtml(row.id) + '</p>';
+    body += '<button data-help="ask-for-google-review#review#20" type="button" class="u-w-100 u-m-6px-0-4px gm-btn-secondary" id="gmReviewBtn" onclick="gmReviewOpen(\'' + escHtml(row.id) + '\')">' + gmReviewBtnLabel() + '</button>' +
+      '<p class="u-m-0-0-10px gm-derived-note" id="gmReviewLine">' + gmReviewLineHtml(row.id) + '</p>' +
+      '<div id="gmLcTtSlot">' + (typeof gmLcTtProjectHtml === "function" ? gmLcTtProjectHtml(row.id) : "") + '</div>';
   }
   // G6b: the job name, apart from the customer's name.
   // G5e: a project made by hand becomes a lead in one step.
   if (row && row.id) {
     body += gmSheetSection(gmT("Trabalho", "Job"),
       gmSheetRowHtml("file", gmT("Nome do trabalho", "Job name"), val("job_name"), edit("job_name")) +
-      (!row.lead_id && !ro ? '<div style="padding:8px 12px;"><button type="button" class="gm-btn-secondary" onclick="gmJobMakeLead(\'' + escHtml(row.id) + '\')">' +
-        gmT("Criar lead deste projeto", "Make this project a lead") + '</button><p class="muted" style="font-size:13px;margin:4px 0 0;">' +
+      (!row.lead_id && !ro ? '<div class="u-p-8px-12px"><button type="button" class="gm-btn-secondary" onclick="gmJobMakeLead(\'' + escHtml(row.id) + '\')">' +
+        gmT("Criar lead deste projeto", "Make this project a lead") + '</button><p class="u-fs-13px u-m-4px-0-0 muted">' +
         gmT("Para fazer orçamento, contrato e fatura sem digitar o cliente de novo.", "So it can get an estimate, a contract and invoices without typing the customer again.") + '</p></div>' : ""));
   }
 
@@ -13463,7 +13827,11 @@ function gmRenderSimpleSheet(kind) {
   if (!row) { gmRenderSimpleCreate(spec); return; }
 
   var body = "";
-  if (spec.contactTel) { body += gmContactButtonsHtml(row.telefone); }
+  if (spec.contactTel) {
+    body += gmContactButtonsHtml(row.telefone);
+    // Portal: WhatsApp left the main row, so it needs the "More" row here too.
+    if (gmContactTextFirst()) { body += gmContactMoreHtml(row.telefone, row.email, !row.email); }
+  }
   if (kind === "partner") {
     body += gmPartnerSheetBody(row, spec);
   } else if (kind === "job") {
@@ -13546,6 +13914,9 @@ function gmRenderSimpleSheet(kind) {
     // ── Invoices, payments, receipts, credits (estimates build, phase 3) ─
     // Sellers see these on their own projects (their commission depends on
     // them); filled by gmLoadJobInvoices().
+    if (row.id && window.PORTAL_CLIENT_FILES) {
+      body += '<button type="button" class="gm-btn-secondary gm-wide-gap" onclick="cfOpenFor(\'' + escHtml(row.id) + '\')">' + gmT("Arquivos e checklist", "Files and checklist") + '</button>';
+    }
     if (row.id) { body += '<div id="gmJobInvoicesSection"></div>'; }
     // Contract (contracts build): built from the accepted estimate; gated.
     if (row.id && gmContractsActive()) { body += '<div id="gmJobContractSection"></div><div id="gmJobCOSection"></div><div id="gmJobConditionSection"></div><div id="gmJobPunchSection"></div>' + (gmIsSeller() ? "" : '<div id="gmJobLienorSection"></div><div id="gmJobSubsSection"></div>'); }
@@ -13569,7 +13940,7 @@ function gmRenderSimpleSheet(kind) {
   }
   if (kind === "base") {
     if (row.reactivated_lead_id) {
-      body += '<p class="muted" style="margin-top:12px;">✓ ' +
+      body += '<p class="u-mt-12px muted">✓ ' +
         gmT("Já reativado — lead criado no CRM.", "Already reactivated — CRM lead created.") + '</p>';
     } else {
       body += '<button type="button" class="btn-gold gm-add-btn" data-tour="base-ouro-reactivate" onclick="gmReactivateBase()">' +
@@ -13587,7 +13958,7 @@ function gmRenderSimpleSheet(kind) {
   // The server already refuses a seller's delete (403); the button is not
   // drawn for them either (C13).
   if (!(kind === "job" && gmIsSeller())) {
-    body += '<button type="button" class="btn-outline gm-add-btn" style="color:var(--red);border-color:var(--red);" onclick="gmDeleteSimple()">' +
+    body += '<button type="button" class="u-c-red u-bc-red btn-outline gm-add-btn" onclick="gmDeleteSimple()">' +
       gmT("Excluir", "Delete") + '</button>';
   }
   gmSheetOpen(escHtml(row[spec.nameKey] || ""), body, kind + "-detail");
@@ -13600,7 +13971,7 @@ function gmRenderSimpleCreate(spec) {
   spec.fields.forEach(function(def, i) {
     if (!def.required) { return; }
     inputs.push(def);
-    body += '<label class="field-label" style="margin-top:10px;">' + gmT(def.pt, def.en) + ' *</label>';
+    body += '<label class="u-mt-10px field-label">' + gmT(def.pt, def.en) + ' *</label>';
     if (def.type === "choice") {
       body += '<div class="gm-editor-input"><select id="gmNew_' + def.key + '"><option value="">—</option>';
       (def.options || []).forEach(function(opt) {
@@ -14106,8 +14477,8 @@ function gmPartnerReferralHtml(row) {
   // icons on the buttons instead of plain text.
   return '<div class="gm-partner-section" data-tour="partners-referral-link">' +
     '<p class="gm-partner-section-title">' + gmT("Link de indicação", "Referral link") + '</p>' +
-    '<div class="gm-partner-group" style="padding:13px 14px;">' +
-    '<p class="muted" style="font-size:12px;margin:0 0 9px;">' +
+    '<div class="u-p-13px-14px gm-partner-group">' +
+    '<p class="u-fs-12px u-m-0-0-9px muted">' +
     gmT("Quem preencher este link vira lead no CRM já vinculado a este parceiro — sem digitação manual.",
         "Anyone who fills in this link becomes a CRM lead already linked to this partner — no manual matching.") + '</p>' +
     '<div class="gm-partner-ref-url" id="gmRefUrl">' + escHtml(url) + '</div>' +
@@ -14120,7 +14491,7 @@ function gmPartnerReferralHtml(row) {
     '<div class="gm-partner-qr" data-tour="partners-referral-qr" id="gmRefQrBox">' +
     gmQrSvg(url, 200) +
     '</div>' +
-    '<button type="button" class="gm-partner-ref-btn" style="width:100%;margin-top:12px;" onclick="gmDownloadReferralQr()">' +
+    '<button type="button" class="u-w-100 u-mt-12px gm-partner-ref-btn" onclick="gmDownloadReferralQr()">' +
     gmIcon("download") + gmT("Baixar QR (PNG)", "Download QR (PNG)") + '</button>' +
     // The client is already looking at what their customer will see, so this is
     // where they are most likely to notice the services list is not theirs.
@@ -14207,7 +14578,7 @@ function gmDownloadReferralQr() {
 // the save attempt firing). Reuses the existing small-text style
 // (gmDocFieldMarkHtml's own inline span shape) rather than inventing one.
 function gmSheetUnsavedMarkHtml() {
-  return '<span class="gm-sheet-unsaved-mark muted" style="font-size:11px;margin-left:6px;">' +
+  return '<span class="u-fs-11px u-ml-6px gm-sheet-unsaved-mark muted">' +
     gmT("Não salvo", "Not saved") + '</span>';
 }
 function gmSheetMarkUnsaved(el) {
@@ -14439,10 +14810,10 @@ function gmLoadTextReplies() {
       var meet = r.matched
         ? escHtml(r.name || "") + (r.meeting_date ? " · " + escHtml(r.meeting_date) + " " + escHtml(r.meeting_time || "") : "")
         : gmT("Não associada a uma reunião", "Not matched to a meeting");
-      html += '<div class="gm-text-reply" style="border-top:1px solid var(--border);padding:10px 0;">' +
+      html += '<div class="u-bt-1px-solid-border u-p-10px-0 gm-text-reply">' +
         '<div class="muted" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;"><span>' + escHtml(r.phone) + '</span><span>' + escHtml(gmTextRepliesWhen(r.received_at)) + '</span></div>' +
-        '<div style="margin:4px 0;overflow-wrap:anywhere;">' + escHtml(r.text) + (r.confirmed ? " <strong>" + gmT("(confirmou)", "(confirmed)") + "</strong>" : "") + '</div>' +
-        '<div class="muted" style="font-size:13px;">' + meet + ' · <strong>' + (r.forwarded ? gmT("Avisado", "Forwarded") : gmT("Não avisado", "Not forwarded")) + '</strong></div></div>';
+        '<div class="u-m-4px-0 u-overflow-wrap-anywhere">' + escHtml(r.text) + (r.confirmed ? " <strong>" + gmT("(confirmou)", "(confirmed)") + "</strong>" : "") + '</div>' +
+        '<div class="u-fs-13px muted">' + meet + ' · <strong>' + (r.forwarded ? gmT("Avisado", "Forwarded") : gmT("Não avisado", "Not forwarded")) + '</strong></div></div>';
     }
     box.innerHTML = html + '</div>';
   }).catch(function() { box.innerHTML = ""; });
@@ -14869,7 +15240,7 @@ function gmCalRenderComposer() {
   // 1. Event type — required, first, and the thing that shapes the title.
   body += '<label class="field-label">' + gmT("Tipo de evento", "Event type") + ' *</label>';
   if (!types.length) {
-    body += '<p class="muted" style="font-size:12px;margin:0 0 10px;">' +
+    body += '<p class="u-fs-12px u-m-0-0-10px muted">' +
       gmT("Nenhum tipo configurado ainda. Use “Outro” ou adicione tipos em Ajustes.",
           "No types configured yet. Use “Outro” or add types in Settings.") + '</p>';
   }
@@ -14891,7 +15262,7 @@ function gmCalRenderComposer() {
     var jobs = (gmJobsData && gmJobsData.jobs) || [];
     var leads = (gmLeadsData && gmLeadsData.leads) || [];
     if (jobs.length) {
-      body += '<label class="field-label" style="margin-top:12px;">' +
+      body += '<label class="u-mt-12px field-label">' +
         gmT("Projeto", "Project") + '</label>' +
         '<div class="gm-editor-input"><select id="gmCalJob" onchange="gmCalPickLink(\'job\', this.value)">' +
         '<option value="">' + gmT("— nenhum —", "— none —") + '</option>';
@@ -14902,7 +15273,7 @@ function gmCalRenderComposer() {
       body += '</select></div>';
     }
     if (leads.length) {
-      body += '<label class="field-label" style="margin-top:12px;">' +
+      body += '<label class="u-mt-12px field-label">' +
         gmT("Lead / cliente", "Lead / customer") + '</label>' +
         '<div class="gm-editor-input"><select id="gmCalLead" onchange="gmCalPickLink(\'lead\', this.value)">' +
         '<option value="">' + gmT("— nenhum —", "— none —") + '</option>';
@@ -14918,7 +15289,7 @@ function gmCalRenderComposer() {
 
   // 3. Assigned to — the client's own salespeople, when they have any.
   if (!gmListEmpty(vends)) {
-    body += '<label class="field-label" style="margin-top:12px;">' +
+    body += '<label class="u-mt-12px field-label">' +
       gmT("Responsável", "Assigned to") + '</label>' +
       '<div class="gm-editor-input"><select id="gmCalAssigned" onchange="gmCalDraft.assigned_to=this.value">' +
       '<option value="">' + gmT("— ninguém —", "— nobody —") + '</option>';
@@ -14930,7 +15301,7 @@ function gmCalRenderComposer() {
   }
 
   // 4. When.
-  body += '<label class="field-label" style="margin-top:12px;">' + gmT("Data", "Date") + ' *</label>' +
+  body += '<label class="u-mt-12px field-label">' + gmT("Data", "Date") + ' *</label>' +
     '<div class="gm-editor-input"><input type="date" id="gmCalDate" value="' + escHtml(d.date) +
     '" onchange="gmCalDraft.date=this.value"></div>';
 
@@ -14950,25 +15321,25 @@ function gmCalRenderComposer() {
   }
 
   // 5. Location — pre-filled from the link when there is one.
-  body += '<label class="field-label" style="margin-top:12px;">' + gmT("Local", "Location") + '</label>' +
+  body += '<label class="u-mt-12px field-label">' + gmT("Local", "Location") + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmCalLoc" value="' + escHtml(d.location) +
     '" oninput="gmCalDraft.location=this.value"></div>';
 
   // 6. The generated title, shown live so they see what they are creating.
   //    Editable — an override is their call — but the default is consistent.
   var gen = d.titleTouched ? d.title : (outro ? d.title : gmCalGenTitle(d));
-  body += '<label class="field-label" style="margin-top:12px;">' +
+  body += '<label class="u-mt-12px field-label">' +
     (outro ? gmT("Título", "Title") + " *" : gmT("Título (gerado)", "Title (generated)")) + '</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmCalTitle" value="' + escHtml(gen) +
     '" placeholder="' + escHtml(outro ? gmT("Descreva o evento", "Describe the event") : "") +
     '" oninput="gmCalDraft.title=this.value;gmCalDraft.titleTouched=true;gmCalDraft.title_overridden=true;"></div>';
   if (!outro) {
-    body += '<p class="muted" style="font-size:11px;margin:4px 2px 0;">' +
+    body += '<p class="u-fs-11px u-m-4px-2px-0 muted">' +
       gmT("Gerado a partir das escolhas acima — edite se quiser.",
           "Generated from the choices above — edit if you like.") + '</p>';
   }
 
-  body += '<label class="field-label" style="margin-top:12px;">' + gmT("Notas", "Notes") + '</label>' +
+  body += '<label class="u-mt-12px field-label">' + gmT("Notas", "Notes") + '</label>' +
     '<div class="gm-editor-input"><textarea id="gmCalDesc" rows="2" ' +
     'oninput="gmCalDraft.description=this.value">' + escHtml(d.description) + '</textarea></div>';
 
@@ -15142,13 +15513,13 @@ function gmCalOpenApex(ev) {
       'style="display:block;width:100%;text-align:center;" ' +
       'onclick="window.reopenScheduling(window.apexBookingToken)">' +
       gmT("Reagendar", "Reschedule") + '</button>';
-    body += '<p class="muted" style="font-size:11px;padding:0 2px;">' +
+    body += '<p class="u-fs-11px u-p-0-2px muted">' +
       gmT("Reunião com a Apex.", "A meeting with Apex.") + '</p>';
   } else {
     // No token available (Alice booked this directly, so there is no
     // scheduling request to reopen). Say who to talk to instead of naming a
     // link that does not exist.
-    body += '<p class="muted" style="font-size:11px;padding:0 2px;">' +
+    body += '<p class="u-fs-11px u-p-0-2px muted">' +
       gmT("Reunião com a Apex. Para remarcar, fale com a Alice.",
           "A meeting with Apex. To reschedule, contact Alice.") + '</p>';
   }
@@ -15177,7 +15548,7 @@ function gmCalOpenClub(ev) {
     '<a class="btn-gold gm-add-btn" style="display:block;text-align:center;text-decoration:none;" ' +
       'href="' + escHtml(ev.register_url) + '" target="_blank" rel="noopener">' +
       gmT("Confirmar presença", "Register") + '</a>' +
-    '<p class="muted" style="font-size:11px;padding:0 2px;">' +
+    '<p class="u-fs-11px u-p-0-2px muted">' +
       gmT("Evento do Apex Club — organizado pela Apex.",
           "An Apex Club event — hosted by Apex.") + '</p>';
   gmSheetOpen(escHtml(ev.title || "Apex Club"), body, "gm-club-invite");
@@ -15452,6 +15823,7 @@ function gmDocDraftFromSettings() {
   // load; seed that baseline from what the server already has so simply
   // opening and leaving a field does not fire a no-op save.
   gmDocLastSavedScalar = {};
+  gmDocLicHeld = null;   // numbers held by a tick belong to the draft they were typed in
   GM_DOC_SCALAR_FIELDS.forEach(function(k) { gmDocLastSavedScalar[k] = JSON.stringify(gmDocDraft[k]); });
   gmDocLastSavedScalar.license_numbers = JSON.stringify((st.license_numbers || []).slice());
   gmDocLastSavedScalar.payment_methods = JSON.stringify(st.payment_methods || {});
@@ -15481,19 +15853,19 @@ function gmDocServicosHtml() {
   var items = gmDocServicosDraft || [];
   var html = '';
   if (!items.length) {
-    html += '<p class="muted" style="font-size:12px;margin:0 0 8px;font-style:italic;">' +
+    html += '<p class="u-fs-12px u-m-0-0-8px u-fst-italic muted">' +
       gmT("Vazio — este campo fica desligado.", "Empty — this field is turned off.") + '</p>';
   }
   items.forEach(function(v, i) {
     html += '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">' +
       '<input type="text" maxlength="80" value="' + escHtml(v) + '" ' +
         'oninput="gmDocServicosSet(' + i + ', this.value)" style="flex:1 1 auto;width:auto;min-width:0;">' +
-      '<button type="button" class="gm-btn-secondary" style="flex:0 0 auto;width:auto;min-height:44px;padding:4px 12px;" ' +
+      '<button type="button" class="u-flex-0-0-auto u-w-auto u-minh-44px u-p-4px-12px gm-btn-secondary" ' +
         'aria-label="' + gmT("Remover", "Remove") + '" ' +
         'onclick="gmDocServicosRemove(' + i + ')">&times;</button>' +
       '</div>';
   });
-  html += '<button type="button" class="gm-btn-secondary" style="width:100%;min-height:44px;" ' +
+  html += '<button type="button" class="u-w-100 u-minh-44px gm-btn-secondary" ' +
     'onclick="gmDocServicosAdd()">' + gmT("+ Adicionar", "+ Add") + '</button>';
   return html;
 }
@@ -15515,14 +15887,14 @@ function gmLicenseSatisfiedClient(st) {
 function gmDocSetupStatusHtml() {
   var st = gmDocSettings || {};
   if (st.setup_completed_at) {
-    return '<p class="gm-ok" style="margin:0 0 12px;">✓ ' + gmT("Configura\u00e7\u00e3o conclu\u00edda", "Setup complete") + '</p>';
+    return '<p class="u-m-0-0-12px gm-ok">✓ ' + gmT("Configura\u00e7\u00e3o conclu\u00edda", "Setup complete") + '</p>';
   }
   var items = gmDocOutstandingItems();
   if (!items.length) { return ""; }
-  var html = '<div class="gm-sheet-section" style="padding-top:0;">' +
-    '<p class="gm-field-label" style="margin:0 0 6px;">' + gmT("Falta para concluir a configura\u00e7\u00e3o", "Left to finish setup") + '</p>';
+  var html = '<div class="u-pt-0 gm-sheet-section">' +
+    '<p class="u-m-0-0-6px gm-field-label">' + gmT("Falta para concluir a configura\u00e7\u00e3o", "Left to finish setup") + '</p>';
   items.forEach(function(it) {
-    html += '<p style="margin:0 0 4px;"><a href="#" onclick="gmDocScrollTo(\'' + it.id + '\'); return false;">' + escHtml(it.label) + '</a></p>';
+    html += '<p class="u-m-0-0-4px"><a href="#" onclick="gmDocScrollTo(\'' + it.id + '\'); return false;">' + escHtml(it.label) + '</a></p>';
   });
   return html + '</div>';
 }
@@ -15546,9 +15918,9 @@ function gmDocMaybeScrollToFirstPending() {
 function gmDocFieldMarkHtml(key) {
   var s = gmDocFieldStatus[key];
   if (!s) { return ""; }
-  if (s.saving) { return '<span class="muted" style="font-size:12px;">' + gmT("Salvando\u2026", "Saving…") + '</span>'; }
-  if (s.ok) { return '<span class="gm-ok" style="font-size:12px;">✓ ' + gmT("Salvo", "Saved") + '</span>'; }
-  return '<span class="gm-warn" style="font-size:12px;">' + escHtml(s.text) + '</span>';
+  if (s.saving) { return '<span class="u-fs-12px muted">' + gmT("Salvando\u2026", "Saving…") + '</span>'; }
+  if (s.ok) { return '<span class="u-fs-12px gm-ok">✓ ' + gmT("Salvo", "Saved") + '</span>'; }
+  return '<span class="u-fs-12px gm-warn">' + escHtml(s.text) + '</span>';
 }
 function gmDocFieldMarkDraw(key) {
   var el = document.getElementById("gmDocMark_" + key);
@@ -15567,7 +15939,7 @@ function gmDocFieldSave(key, payload) {
     .then(function(r) {
       var prev = gmDocSettings || {};
       gmDocSettings = r.settings || gmDocSettings;
-      ["has_logo", "has_hero", "prefill"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
+      ["has_logo", "has_hero", "prefill", "link_slug"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
       if (typeof referralSettings !== "undefined" && referralSettings) {
         referralSettings.referral_bg_color = gmDocSettings.brand_primary || null;
         referralSettings.referral_text_color = gmDocSettings.brand_accent || null;
@@ -15644,12 +16016,12 @@ function gmDocTermsSectionHtml(d) {
   if (gmIsSeller()) { return ""; }
   var html = '<div class="gm-sheet-section">' +
     '<p class="gm-sheet-section-title">' + gmT("Termos do orçamento", "Estimate terms") + '</p>' +
-    '<p class="muted" style="font-size:12px;margin:0 0 8px;">' +
+    '<p class="u-fs-12px u-m-0-0-8px muted">' +
     gmT("Estes textos começam todo orçamento novo. Você pode mudá-los em cada orçamento. Os orçamentos que você já fez ficam com o próprio texto.",
         "These start every new estimate. You can change them on any single estimate. Estimates you already made keep their own text.") + '</p>';
   GM_DOC_TERMS_FIELDS.forEach(function(t) {
     html += gmDocField(t.id, t.pt, t.en,
-      '<textarea id="' + t.id + '" class="gm-input" rows="6" maxlength="' + t.max + '" data-help="estimate#create-send#1" oninput="gmDocDraftSet(\'' + t.key + '\', this.value)" onblur="gmDocFieldBlur(\'' + t.key + '\')">' + escHtml(d[t.key] || "") + '</textarea>', t.key);
+      '<textarea id="' + t.id + '" class="gm-input" rows="6" maxlength="' + t.max + '" oninput="gmDocDraftSet(\'' + t.key + '\', this.value)" onblur="gmDocFieldBlur(\'' + t.key + '\')">' + escHtml(d[t.key] || "") + '</textarea>', t.key);
   });
   return html + '</div>';
 }
@@ -15660,7 +16032,7 @@ function gmDocSettingsFormHtml() {
   var st = gmDocSettings || {};
   var html = '<div class="content-card">' +
     '<div class="card-title">' + gmT("Configurações dos documentos", "Document settings") + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;">' +
+    '<p class="u-mb-12px muted">' +
     gmT("O que aparece nos seus orçamentos, faturas e recibos para os seus clientes.",
         "What appears on your estimates, invoices and receipts to your customers.") + '</p>' +
     '<div id="gmDocSetupStatus">' + gmDocSetupStatusHtml() + '</div>';
@@ -15676,7 +16048,7 @@ function gmDocSettingsFormHtml() {
         gmT(st.has_logo ? "Trocar logo" : "Enviar logo", st.has_logo ? "Replace logo" : "Upload logo") + '</button>' +
     '</div>' +
     gmHeroPickerHtml() +
-    '<p class="gm-field-label" style="margin-top:14px;">' + gmT("Cores da marca", "Brand colors") +
+    '<p class="u-mt-14px gm-field-label">' + gmT("Cores da marca", "Brand colors") +
     ' <span class="gm-sheet-section-note">' + gmT("usadas nos documentos do seu cliente", "used on your customer's documents") + '</span></p>' +
     gmDocColorField("brand_primary", "Cor principal", "Primary color", d.brand_primary) +
     gmDocColorField("brand_accent", "Cor de destaque", "Accent color", d.brand_accent) +
@@ -15696,7 +16068,7 @@ function gmDocSettingsFormHtml() {
   html += '<div class="gm-sheet-section">' +
     '<p class="gm-sheet-section-title">' + gmT("Licenciamento", "Licensing") + '</p>' +
     '<div class="gm-field-label">' + gmT("Número(s) de licença", "License number(s)") + ' <span class="gm-warn" id="gmDocLicenseStar"' + (d.license_not_required ? ' hidden' : '') + '>*</span> <span id="gmDocMark_license_numbers">' + gmDocFieldMarkHtml("license_numbers") + '</span></div>' +
-    '<p class="muted" style="margin:2px 0 8px;">' + gmDocLicenseHelpHtml(d) + '</p>' +
+    '<p class="u-m-2px-0-8px muted">' + gmDocLicenseHelpHtml(d) + '</p>' +
     '<div id="gmDocLicenses">' + gmDocLicensesHtml() + '</div>' +
     '<button type="button" class="gm-btn-secondary" id="gmDocAddLicenseBtn"' + (d.license_not_required ? ' disabled' : '') + ' onclick="gmDocAddLicense()">' + gmT("+ Adicionar licença", "+ Add license") + '</button>' +
     gmDocLicenseNotRequiredHtml(d, st) +
@@ -15708,6 +16080,8 @@ function gmDocSettingsFormHtml() {
     gmReviewSettingsFieldHtml(d) +
     gmBioLinkFieldHtml() +
     '</div>';
+  // Text templates (lead card redesign, phase 3): the library the owner writes. The card itself is in lead-card-templates.js.
+  if (typeof gmTplSettingsHtml === "function") { html += gmTplSettingsHtml(); }
 
   // ── Lead sources (inbound pipeline connections) ──
   html += '<div class="gm-sheet-section">' +
@@ -15731,7 +16105,7 @@ function gmDocSettingsFormHtml() {
   // link-in-bio page.
   html += '<div class="gm-sheet-section">' +
     '<p class="gm-sheet-section-title">' + gmT("Serviços", "Services") + '</p>' +
-    '<p class="muted" style="font-size:12px;margin:0 0 8px;">' +
+    '<p class="u-fs-12px u-m-0-0-8px muted">' +
     gmT("Aparecem como opções na sua página pública de indicação e na sua página de link na bio.",
         "These appear as checkboxes on your public referral page and your link-in-bio page.") + '</p>' +
     '<div id="gmDocServicos">' + gmDocServicosHtml() + '</div>' +
@@ -15801,7 +16175,7 @@ function gmDocSettingsFormHtml() {
     '<p class="gm-sheet-section-title">' + gmT("Margem de lucro", "Profit margin") + '</p>' +
     // G6g: ONE minimum margin. It is typed on Projects (target margin); here
     // it is shown, not asked again.
-    '<p class="muted" style="margin:0 0 10px;">' + (d.min_margin_pct !== "" ?
+    '<p class="u-m-0-0-10px muted">' + (d.min_margin_pct !== "" ?
       gmT("Margem mínima: " + d.min_margin_pct + "% (a mesma dos Projetos; o assistente avisa quando um orçamento fica abaixo dela). Mude em Projetos.",
           "Minimum margin: " + d.min_margin_pct + "% (the same as on Projects; the builder warns when an estimate falls below it). Change it on Projects.") :
       gmT("Margem mínima: defina em Projetos (margem alvo); o assistente avisa quando um orçamento fica abaixo dela.",
@@ -15813,7 +16187,7 @@ function gmDocSettingsFormHtml() {
     '<p class="gm-sheet-section-title">' + gmT("Pagamento em atraso", "Late payment") + '</p>' +
     gmDocField("gmDocLateFee", "Juros por atraso (% ao ano)", "Late payment interest (% per year)",
       gmDocTextInput("gmDocLateFee", "late_fee_annual_pct", d.late_fee_annual_pct, 'inputmode="decimal"'), "late_fee_annual_pct") +
-    '<p class="muted" id="gmDocLateFeeNote" style="margin:-4px 0 10px;">' +
+    '<p class="u-m-n4px-0-10px muted" id="gmDocLateFeeNote">' +
       (Number(d.late_fee_annual_pct) > 18 ? '<span class="gm-warn">' + gmDocLateFeeCapHtml(d) + '</span>'
                                           : gmT("Em branco = sem juros. ", "Blank = no penalty. ") + gmDocLateFeeCapHtml(d)) + '</p>' +
     gmDocField("gmDocGrace", "Dias de carência", "Grace days",
@@ -15840,7 +16214,7 @@ function gmDocSettingsFormHtml() {
     '<button data-help="payments-and-terms#terms#1" type="button" class="gm-btn-primary" id="gmDocSaveBtn" onclick="gmDocSettingsSave()">' +
       gmT("Salvar configurações", "Save settings") + '</button>' +
     (st.setup_completed_at
-      ? '<p class="muted" style="margin-top:8px;">' + gmT("Configuração concluída em ", "Setup completed on ") + escHtml(formatDateTimeUTC(st.setup_completed_at)) + '</p>'
+      ? '<p class="u-mt-8px muted">' + gmT("Configuração concluída em ", "Setup completed on ") + escHtml(formatDateTimeUTC(st.setup_completed_at)) + '</p>'
       : '') +
     '</div>';
   return html;
@@ -15860,7 +16234,7 @@ function gmDocColorField(key, labelPt, labelEn, value) {
         'aria-label="' + gmT(labelPt, labelEn) + ' (hex)" oninput="gmDocColorSet(\'' + key + '\', this.value, \'hex\')" onblur="gmDocFieldBlur(\'' + key + '\')">' +
       '<span class="gm-doc-color-swatch" id="gmDocSwatch_' + key + '" style="background:' + escHtml(hex || "#2b2f36") + ';color:' + textOn + ';">Aa</span>' +
     '</div>' +
-    '<p class="muted gm-doc-color-note" id="gmDocColorNote_' + key + '" style="margin:-4px 0 10px;">' +
+    '<p class="u-m-n4px-0-10px muted gm-doc-color-note" id="gmDocColorNote_' + key + '">' +
       (value && !hex ? '<span class="gm-warn">' + gmT("Use 6 dígitos hex, ex.: #1F2A44", "Use a 6-digit hex value, e.g. #1F2A44") + '</span>'
                      : gmT("Em branco = cinza escuro e branco (padrão neutro).", "Blank = dark gray and white (neutral default).")) + '</p>';
 }
@@ -15914,7 +16288,7 @@ function gmDocColorSet(key, value, from) {
 
 function gmDocSaveMsgHtml() {
   if (!gmDocSaveMsg) { return ""; }
-  return '<p class="' + (gmDocSaveMsg.ok ? "gm-ok" : "gm-warn") + '" style="margin:0 0 10px;">' + escHtml(gmDocSaveMsg.text) + '</p>';
+  return '<p class="u-m-0-0-10px ' + (gmDocSaveMsg.ok ? "gm-ok" : "gm-warn") + '">' + escHtml(gmDocSaveMsg.text) + '</p>';
 }
 
 function gmDocLicensesHtml() {
@@ -15955,17 +16329,25 @@ function gmDocLicenseNotRequiredHtml(d, st) {
       '<input type="checkbox" id="gmDocLicenseNotRequired" style="width:22px;height:22px;flex:0 0 auto;margin-top:1px;"' + (d.license_not_required ? ' checked' : '') +
         ' aria-describedby="gmDocLicenseNotRequiredHelp" onchange="gmDocLicenseNotRequiredSet(this.checked)">' +
       ' <span>' + escHtml(gmT(GM_DOC_LNR_LABEL_PT, GM_DOC_LNR_LABEL_EN)) + '</span></label>' +
-    '<p class="muted" id="gmDocLicenseNotRequiredHelp" style="margin:2px 0 4px;font-size:13px;">' + escHtml(gmT(GM_DOC_LNR_HELP_PT, GM_DOC_LNR_HELP_EN)) + '</p>' +
-    '<p class="muted" id="gmDocLicenseNotRequiredStated" style="margin:0 0 8px;font-size:13px;"' + (stated ? '' : ' hidden') + '>' + escHtml(stated) + '</p>';
+    '<p class="u-m-2px-0-4px u-fs-13px muted" id="gmDocLicenseNotRequiredHelp">' + escHtml(gmT(GM_DOC_LNR_HELP_PT, GM_DOC_LNR_HELP_EN)) + '</p>' +
+    '<p class="u-m-0-0-8px u-fs-13px muted" id="gmDocLicenseNotRequiredStated"' + (stated ? '' : ' hidden') + '>' + escHtml(stated) + '</p>';
 }
 // The red star goes while the box is ticked. The "Stated by" line belongs to
 // the saved tick: it hides on untick and comes back if the tick is restored
 // before saving. Job 2: mutually exclusive with license numbers -- ticking
 // it clears the numbers (inputs disable via gmDocLicensesHtml's "off" flag).
+var gmDocLicHeld = null;
 function gmDocLicenseNotRequiredSet(on) {
   if (!gmDocDraft) { return; }
   gmDocDraft.license_not_required = !!on;
-  if (on) { gmDocDraft.licenses = [""]; }
+  if (on) {
+    // Keep what was typed, so a tick by mistake never costs a number (the setup wizard does the same).
+    var heldNums = gmDocDraft.licenses.map(function(x) { return String(x || "").trim(); }).filter(Boolean);
+    if (heldNums.length) { gmDocLicHeld = heldNums; }
+    gmDocDraft.licenses = [""];
+  } else if (gmDocLicHeld && gmDocLicHeld.length) {
+    gmDocDraft.licenses = gmDocLicHeld.slice();
+  }
   var star = document.getElementById("gmDocLicenseStar");
   if (star) { star.hidden = !!on; }
   var stated = document.getElementById("gmDocLicenseNotRequiredStated");
@@ -15973,6 +16355,13 @@ function gmDocLicenseNotRequiredSet(on) {
   var addBtn = document.getElementById("gmDocAddLicenseBtn");
   if (addBtn) { addBtn.disabled = !!on; }
   gmDocRepaintLicenses();
+  if (!on && !(gmDocLicHeld && gmDocLicHeld.length)) {
+    // Nothing to put back: unticking alone would be refused (no license answer left) and leave the boxes locked.
+    // Unlock the boxes now; the first number typed saves and replaces the tick.
+    var firstBox = document.querySelector("#gmDocLicenses input");
+    if (firstBox) { firstBox.focus(); }
+    return;
+  }
   gmDocLicenseNotRequiredSave();
 }
 // A choice, not typing: saves the moment it is ticked or unticked. If the
@@ -15987,6 +16376,11 @@ function gmDocLicenseNotRequiredSave() {
   if (on) {
     payload.license_numbers = [];
     gmDocLastSavedScalar.license_numbers = JSON.stringify([]);
+  } else if (gmDocLicHeld && gmDocLicHeld.length) {
+    // Untick: the held numbers go back in the same save.
+    payload.license_numbers = gmDocLicHeld.slice();
+    gmDocLastSavedScalar.license_numbers = JSON.stringify(gmDocLicHeld);
+    gmDocLicHeld = null;
   }
   gmDocFieldSave("license_not_required", payload)
     .then(function(r) {
@@ -16006,7 +16400,7 @@ function gmDocLicenseNotRequiredSave() {
 function gmDocPresetsHtml() {
   var d = gmDocDraft;
   if (!d.presets.length) {
-    return '<p class="muted" style="padding:4px 0;">' + gmT("Nenhum modelo.", "No presets.") + '</p>';
+    return '<p class="u-p-4px-0 muted">' + gmT("Nenhum modelo.", "No presets.") + '</p>';
   }
   var h = "";
   d.presets.forEach(function(p, pi) {
@@ -16015,20 +16409,20 @@ function gmDocPresetsHtml() {
     h += '<div class="gm-doc-preset">' +
       '<div class="gm-cost-line">' +
       '<input type="text" class="gm-input gm-cost-label" value="' + escHtml(p.name) + '" placeholder="' + gmT("Nome do modelo", "Preset name") + '" ' +
-        'aria-label="' + gmT("Nome do modelo", "Preset name") + '" oninput="gmDocPresetSet(' + pi + ', this.value)">' +
+        'aria-label="' + gmT("Nome do modelo", "Preset name") + '" oninput="gmDocPresetSet(' + pi + ', this.value)" onblur="gmDocPresetInputBlur(event)">' +
       '<button type="button" class="gm-cost-del" aria-label="' + gmT("Remover modelo", "Remove preset") + '" onclick="gmDocRemovePreset(' + pi + ')">&times;</button>' +
       '</div>';
     p.steps.forEach(function(st, si) {
       h += '<div class="gm-cost-line gm-doc-step">' +
         '<input type="text" class="gm-input gm-cost-label" value="' + escHtml(st.label) + '" placeholder="' + gmT("Etapa (ex.: Deposit)", "Step (e.g. Deposit)") + '" ' +
-          'aria-label="' + gmT("Etapa", "Step") + '" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'label\', this.value)">' +
+          'aria-label="' + gmT("Etapa", "Step") + '" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'label\', this.value)" onblur="gmDocPresetInputBlur(event)">' +
         '<input type="text" inputmode="decimal" class="gm-input gm-cost-amount" value="' + escHtml(st.pct) + '" placeholder="%" ' +
-          'aria-label="%" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'pct\', this.value)">' +
+          'aria-label="%" oninput="gmDocStepSet(' + pi + ', ' + si + ', \'pct\', this.value)" onblur="gmDocPresetInputBlur(event)">' +
         '<button type="button" class="gm-cost-del" aria-label="' + gmT("Remover etapa", "Remove step") + '" onclick="gmDocRemoveStep(' + pi + ', ' + si + ')">&times;</button>' +
         '</div>';
     });
     h += '<div class="gm-doc-preset-foot">' +
-      '<button type="button" class="gm-btn-secondary" style="margin:0;" onclick="gmDocAddStep(' + pi + ')">' + gmT("+ Etapa", "+ Step") + '</button>' +
+      '<button type="button" class="u-m-0 gm-btn-secondary" onclick="gmDocAddStep(' + pi + ')">' + gmT("+ Etapa", "+ Step") + '</button>' +
       '<span class="' + (ok ? "gm-ok" : "gm-warn") + '">' +
         (p.steps.length ? gmT("Total: ", "Total: ") + escHtml(fmtNum(total, "percent")) + (ok ? " ✓" : " — " + gmT("precisa ser 100%", "must be 100%"))
                         : gmT("Sem etapas: definidas em cada orçamento", "No steps: set on each estimate")) +
@@ -16160,6 +16554,7 @@ function gmDocLicensesBlur() {
   var cur = JSON.stringify(licenses);
   var payload = { license_numbers: licenses };
   if (uncheckLnr) { payload.license_not_required = false; }
+  if (licenses.length) { gmDocLicHeld = null; }
   if (!uncheckLnr && gmDocLastSavedScalar.license_numbers === cur) { return; }
   gmDocLastSavedScalar.license_numbers = cur;
   gmDocFieldSave("license_numbers", payload)
@@ -16219,10 +16614,10 @@ function gmStripeAgreeHtml() {
 // that is already there. It never disconnects, blocks or hides anything.
 function gmStripeReacceptHtml(st) {
   if (!st || !st.reaccept_needed) { return ""; }
-  return '<div id="gmStripeReacceptBox" style="margin:4px 0 12px;">' +
-    '<p class="gm-warn" style="margin:0 0 8px;">' + gmT("Os Termos foram atualizados. Revise e concorde novamente.", "The Terms were updated. Please review and agree again.") + '</p>' +
+  return '<div id="gmStripeReacceptBox" class="u-m-4px-0-12px">' +
+    '<p class="u-m-0-0-8px gm-warn">' + gmT("Os Termos foram atualizados. Revise e concorde novamente.", "The Terms were updated. Please review and agree again.") + '</p>' +
     '<label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 10px;font-size:14px;cursor:pointer;">' +
-    '<input type="checkbox" id="gmStripeReaccept" style="margin-top:3px;" onchange="var b = document.getElementById(\'gmStripeReacceptBtn\'); if (b) { b.disabled = !this.checked; }">' +
+    '<input type="checkbox" id="gmStripeReaccept" class="u-mt-3px" onchange="var b = document.getElementById(\'gmStripeReacceptBtn\'); if (b) { b.disabled = !this.checked; }">' +
     '<span>' + gmStripeAgreeHtml() + '</span></label>' +
     '<button data-help="card-payments-setup#connect#7" type="button" id="gmStripeReacceptBtn" class="gm-btn-primary" disabled onclick="gmStripeReacceptSend(this)">' + gmT("Concordo", "I agree") + '</button></div>';
 }
@@ -16237,32 +16632,32 @@ function gmStripeReacceptSend(btn) {
 }
 function gmStripeBlockHtml(i, m, hint) {
   var st = gmStripeStatus;
-  if (!st) { gmStripeLoad(false); return '<p class="muted" style="margin:4px 0 8px;">' + gmT("Verificando o Stripe...", "Checking Stripe...") + '</p>'; }
+  if (!st) { gmStripeLoad(false); return '<p class="u-m-4px-0-8px muted">' + gmT("Verificando o Stripe...", "Checking Stripe...") + '</p>'; }
   // Card payments not switched on for Apex yet: keep the old pasted link.
   if (!st.available) {
     return '<input type="text" class="gm-input" value="' + escHtml(m.detail) + '" placeholder="' + escHtml(hint) + '" ' +
       'aria-label="' + escHtml(hint) + '" oninput="gmDocPmDetail(' + i + ', this.value)">';
   }
   if (!st.connected) {
-    return '<p class="muted" style="margin:4px 0 8px;">' + gmT(
+    return '<p class="u-m-4px-0-8px muted">' + gmT(
       "Conecte a sua própria conta Stripe. Cada fatura ganha um botão para o cliente pagar com cartão, com o valor já preenchido. O dinheiro vai direto para a sua conta Stripe, e o Stripe cobra a taxa dele de você. A Apex não processa nem recebe pagamentos. O sistema da Apex lê os pagamentos feitos nas suas faturas da Apex e o status da sua conta Stripe, para que as faturas se marquem como pagas.",
       "Connect your own Stripe account. Every invoice gets a button so the customer can pay by card, with the amount already filled in. The money goes straight to your Stripe account, and Stripe charges its fee to you. Apex does not process or receive payments. The Apex system reads the payments made on your Apex invoices and the status of your Stripe account, so invoices mark themselves paid.") + '</p>' +
       '<label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 10px;font-size:14px;cursor:pointer;">' +
-      '<input type="checkbox" id="gmStripeAccept" style="margin-top:3px;" onchange="document.getElementById(\'gmStripeConnectBtn\').disabled = !this.checked">' +
+      '<input type="checkbox" id="gmStripeAccept" class="u-mt-3px" onchange="document.getElementById(\'gmStripeConnectBtn\').disabled = !this.checked">' +
       '<span>' + gmStripeAgreeHtml() + '</span></label>' +
       '<button type="button" id="gmStripeConnectBtn" class="gm-btn-primary" disabled onclick="gmStripeConnect(this)">' + gmT("Conectar Stripe", "Connect Stripe") + '</button>' +
-      (gmInApp() ? '<p class="muted" style="margin:8px 0 0;font-size:12px;">' + gmT(
+      (gmInApp() ? '<p class="u-m-8px-0-0 u-fs-12px muted">' + gmT(
         "O Stripe abre em uma janela separada. Depois de terminar, volte para a Apex.",
         "Stripe opens in a separate window. When you are done, come back to Apex.") + '</p>' : '');
   }
   if (!st.charges_enabled) {
-    return gmStripeReacceptHtml(st) + '<p class="gm-warn" style="margin:4px 0 8px;">' + gmT(
+    return gmStripeReacceptHtml(st) + '<p class="u-m-4px-0-8px gm-warn">' + gmT(
       "O cadastro no Stripe ainda não terminou. Continue para liberar o pagamento com cartão.",
       "Stripe setup is not finished yet. Continue to turn on card payments.") + '</p>' +
       '<button type="button" class="gm-btn-primary" onclick="gmStripeConnect(this)">' + gmT("Continuar no Stripe", "Continue on Stripe") + '</button> ' +
       '<button type="button" class="gm-btn-secondary" onclick="gmStripeLoad(true)">' + gmT("Atualizar status", "Refresh status") + '</button>';
   }
-  return gmStripeReacceptHtml(st) + '<p class="muted" style="margin:4px 0 8px;">✓ ' + gmT(
+  return gmStripeReacceptHtml(st) + '<p class="u-m-4px-0-8px muted">✓ ' + gmT(
     "Stripe conectado. As faturas já mostram o botão de pagamento com cartão, e o pagamento é registrado automaticamente.",
     "Stripe connected. Invoices now show the card payment button, and the payment is recorded automatically.") + '</p>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmStripeDisconnect()">' + gmT("Desconectar", "Disconnect") + '</button>' +
@@ -16288,12 +16683,12 @@ function gmStripeTapBlockHtml() {
   var st = gmStripeTapStatus;
   if (!st) { gmStripeTapLoad(false); return ""; }
   if (!st.available) { return ""; }
-  var row = '<div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(0,0,0,0.08);">' +
+  var row = '<div class="u-mt-14px u-pt-12px u-bt-1px-solid-rgba-0-0-0-0-08">' +
     '<label style="display:flex;gap:10px;align-items:center;cursor:pointer;">' +
     '<input type="checkbox" id="gmStripeTapSwitch"' + (st.enabled ? ' checked' : '') + ' onchange="gmStripeTapToggle(this)">' +
     '<span>' + gmT("Tap to Pay no iPhone", "Tap to Pay on iPhone") + '</span></label>';
   if (st.enabled) {
-    row += '<p class="muted" style="margin:6px 0 0;font-size:12px;">' + gmT("Ativado", "Turned on") +
+    row += '<p class="u-m-6px-0-0 u-fs-12px muted">' + gmT("Ativado", "Turned on") +
       (st.accepted_at ? (" " + gmT("em", "on") + " " + String(st.accepted_at).slice(0, 10)) : "") + '</p>';
   }
   row += '</div>';
@@ -16426,6 +16821,17 @@ function gmDocPresetsBlur() {
     .then(function() { if (!bad.length) { gmDocFieldStatus[statusKey] = { ok: true }; gmDocFieldMarkDraw(statusKey); } })
     .catch(function(e) { console.error("doc-settings presets save: " + e.message); });
 }
+// Leaving a preset box saves, but only when every preset is complete: a half-typed one is never sent, so it
+// can never wipe its saved version. Moving to another box inside the presets says nothing yet.
+function gmDocPresetInputBlur(ev) {
+  if (!gmDocDraft) { return; }
+  var allOk = gmDocDraft.presets.every(function(p) { return String(p.name || "").trim() && gmDocStepsOk(p.steps); });
+  if (allOk) { gmDocPresetsBlur(); return; }
+  var box = document.getElementById("gmDocPresets");
+  if (ev && ev.relatedTarget && box && box.contains(ev.relatedTarget)) { return; }
+  gmDocFieldStatus.schedule_presets = { ok: false, text: gmT("Todo modelo precisa de um nome, e as etapas somarem 100%.", "Every preset needs a name, with its steps totalling 100%.") };
+  gmDocFieldMarkDraw("schedule_presets");
+}
 function gmDocPmDetailBlur(i) {
   gmDocPaymentMethodsSave();
 }
@@ -16550,7 +16956,7 @@ function gmDocSettingsSave() {
       // them, or the saved logo and hero redraw as "Upload" (D1).
       var prev = gmDocSettings || {};
       gmDocSettings = r.settings || gmDocSettings;
-      ["has_logo", "has_hero", "prefill"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
+      ["has_logo", "has_hero", "prefill", "link_slug"].forEach(function(k) { if (gmDocSettings[k] === undefined && prev[k] !== undefined) { gmDocSettings[k] = prev[k]; } });
       // D3: the referral page shares these two colors; keep its loaded copy in step.
       if (typeof referralSettings !== "undefined" && referralSettings) {
         referralSettings.referral_bg_color = gmDocSettings.brand_primary || null;
@@ -16758,9 +17164,9 @@ function gmHeroPreviewHtml(url, hero) {
       (name ? '<span class="brand-pill">' + escHtml(name) + '</span>' : '') + '</div>' +
     '</div>' +
     '<div class="gm-hero-sample">' +
-      '<div class="gm-hero-sample-meta"><div><div class="gm-hero-sample-k">Prepared for</div><div class="gm-hero-sample-who">Sample Homeowner</div></div>' +
-      '<div class="gm-hero-sample-right"><div class="gm-hero-sample-title">Estimate</div><div class="gm-hero-sample-num">EST-0001</div></div></div>' +
-      '<div class="gm-hero-sample-tile"><div class="gm-hero-sample-tile-label">ESTIMATE TOTAL</div><div class="gm-hero-sample-tile-value">$24,850.00</div></div>' +
+      '<div class="gm-hero-sample-meta"><div><div class="gm-hero-sample-k">' + gmT("Preparado para", "Prepared for") + '</div><div class="gm-hero-sample-who">' + gmT("Cliente de exemplo", "Sample Homeowner") + '</div></div>' +
+      '<div class="gm-hero-sample-right"><div class="gm-hero-sample-title">' + gmT("Orçamento", "Estimate") + '</div><div class="gm-hero-sample-num">EST-0001</div></div></div>' +
+      '<div class="gm-hero-sample-tile"><div class="gm-hero-sample-tile-label">' + gmT("TOTAL DO ORÇAMENTO", "ESTIMATE TOTAL") + '</div><div class="gm-hero-sample-tile-value">$24,850.00</div></div>' +
     '</div></div>';
   return html;
 }
@@ -16909,7 +17315,7 @@ function gmHeroSave(body, okPt, okEn) {
   gmApi("doc-hero-choice", { method: "PUT", body: body })
     .then(function(r) {
       var keep = gmDocSettings || {};
-      gmDocSettings = Object.assign({}, keep, r.settings || {}, { prefill: keep.prefill, has_logo: keep.has_logo, has_hero: keep.has_hero, hero_url: r.hero_url, hero: r.hero });
+      gmDocSettings = Object.assign({}, keep, r.settings || {}, { prefill: keep.prefill, has_logo: keep.has_logo, has_hero: keep.has_hero, link_slug: keep.link_slug, hero_url: r.hero_url, hero: r.hero });
       gmHeroUi.saving = false;
       gmHeroRepaint();
       gmToast(gmT(okPt, okEn));
@@ -17103,10 +17509,10 @@ function gmEstRowHtml(e) {
   var line2 = [e.customer_name || e.lead_cliente, e.vendedor, gmMoney(e.total_cents)].filter(function(x) { return !!x; }).map(escHtml).join(" · ");
   var line3 = [e.valid_until ? gmT("válido até ", "valid until ") + formatDate(e.valid_until) : null].concat(s.reminders).filter(function(x) { return !!x; }).map(escHtml).join(" · ");
   // The customer's own words stay on the row while changes are requested (C15).
-  var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<div class="gm-lead-sub gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(e.change_request_text) + '</div>' : "";
+  var ask = e.stored_status === "changes_requested" && e.change_request_text ? '<div class="gm-lead-sub gm-warn">' + gmT("Pediu mudanças: ", "Requested changes: ") + escHtml(gmChangeAsk(e.change_request_text)) + '</div>' : "";
   return '<button type="button" class="gm-row" onclick="gmOpenEstimate(\'' + escHtml(e.id) + '\')">' +
     '<span class="gm-lead-main">' +
-    '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(e.display_number) + ' · ' + escHtml(e.job_name) + '</span>' +
+    '<span class="u-ws-normal gm-lead-name">' + escHtml(e.display_number) + ' · ' + escHtml(e.job_name) + '</span>' +
     '<div class="gm-lead-sub">' + line2 + '</div>' +
     (line3 ? '<div class="gm-lead-sub' + (s.reminders.length ? " gm-warn" : "") + '">' + line3 + '</div>' : "") + ask +
     '</span>' +
@@ -17145,10 +17551,10 @@ function gmEstOptionSummaryHtml(o, est) {
     escHtml((o.tier === "single" ? gmT("Itens", "Items") : (o.label || GM_EST_TIER_LABEL[o.tier][isEn() ? 1 : 0]))) +
     (est.accepted_option_id === o.id ? ' <span class="gm-sheet-section-note gm-ok">✓ ' + gmT("aceita", "accepted") + '</span>' : "") + '</p><div class="gm-sheet-group">';
   o.sections.forEach(function(sec) {
-    h += '<div class="gm-sheet-row" style="cursor:default;"><span class="gm-sheet-row-body"><span class="gm-sheet-row-label">' + escHtml(sec.category || gmT("Sem categoria", "Uncategorized")) + '</span>';
+    h += '<div class="u-cur-default gm-sheet-row"><span class="gm-sheet-row-body"><span class="gm-sheet-row-label">' + escHtml(sec.category || gmT("Sem categoria", "Uncategorized")) + '</span>';
     sec.lines.forEach(function(ln) {
       var amt = ln.line_type === "included" ? gmT("Incluído", "Included") : (ln.line_type === "allowance" ? gmT("Allowance: ", "Allowance: ") + gmMoney(ln.amount_cents) : gmMoney(ln.amount_cents));
-      h += '<span class="gm-sheet-row-value" style="font-weight:400;">' + escHtml(ln.item_name) +
+      h += '<span class="u-fw-400 gm-sheet-row-value">' + escHtml(ln.item_name) +
         (ln.preset_rate_cents !== null && ln.preset_rate_cents !== undefined ? ' <span class="gm-est-override" title="' + escHtml(ln.rate_override_reason || "") + '">' + gmT("preço alterado", "rate changed") + '</span>' : "") +
         ' <span class="muted">' + escHtml(String(ln.qty)) + (ln.unit ? " " + escHtml(ln.unit) : "") + ' × ' + gmMoney(ln.rate_cents) + ' = ' + escHtml(amt) + '</span>' +
         (ln.extra_amount_cents ? ' <span class="muted">' + escHtml(gmT("Material extra somado: ", "Extra material added: ") + gmMoney(ln.extra_amount_cents)) + '</span>' : "") +
@@ -17167,12 +17573,13 @@ function gmEstOptionSummaryHtml(o, est) {
   var c = i.costs || {};
   var unknown = i.cost_unknown_lines || [];
   h += gmSheetSection(gmT("Interno (não impresso)", "Internal (never printed)"),
-    (unknown.length ? '<p class="gm-warn" style="margin:0;padding:8px 12px;">⚠ ' + gmT("Linhas avulsas sem custo (contam como $0.00 na margem): ", "Custom lines without a cost (counted as $0.00 in the margin): ") + escHtml(unknown.join(", ")) + '</p>' : "") +
+    (unknown.length ? '<p class="u-m-0 u-p-8px-12px gm-warn">⚠ ' + gmT("Linhas avulsas sem custo (contam como $0.00 na margem): ", "Custom lines without a cost (counted as $0.00 in the margin): ") + escHtml(unknown.join(", ")) + '</p>' : "") +
     gmSheetRowHtml("tag", gmT("Custo", "Cost"), gmMoney(c.total_cents) + ' <span class="muted">(' + gmT("mat. ", "mat. ") + gmMoney(c.material_cents) + ' · ' + gmT("m.o. ", "labor ") + gmMoney(c.labor_cents) + ' · ' + gmT("outros ", "other ") + gmMoney(c.other_cents) + ')</span>') +
-    gmSheetRowHtml("users", gmT("Comissão", "Commission"), i.commission_cents === null || i.commission_cents === undefined ? "" : gmMoney(i.commission_cents)) +
+    // Absent (not zero) for a salesperson running someone else's sale.
+    (i.margin_cents === undefined ? "" : gmSheetRowHtml("users", gmT("Comissão", "Commission"), i.commission_cents === null || i.commission_cents === undefined ? "" : gmMoney(i.commission_cents)) +
     gmSheetRowHtml("compass", gmT("Margem", "Margin"),
       (i.below_min_margin ? '<span class="gm-warn">⚠ ' : '<span>') + gmMoney(i.margin_cents) + (i.margin_pct !== null && i.margin_pct !== undefined ? " · " + fmtNum(i.margin_pct, "percent") : "") + '</span>',
-      null, null, i.below_min_margin ? gmT("abaixo da margem mínima de ", "below the minimum margin of ") + fmtNum(est.min_margin_pct, "percent") : "") +
+      null, null, i.below_min_margin ? gmT("abaixo da margem mínima de ", "below the minimum margin of ") + fmtNum(est.min_margin_pct, "percent") : "")) +
     ((i.overrides || []).length ? gmSheetRowHtml("tag", gmT("Preços alterados", "Rate overrides"), (i.overrides || []).map(function(ov) {
       return escHtml(ov.item_name) + ": " + gmMoney(ov.preset_rate_cents) + " → " + gmMoney(ov.rate_cents) + (ov.reason ? " (" + escHtml(ov.reason) + ")" : "");
     }).join("<br>")) : ""),
@@ -17205,7 +17612,7 @@ function gmRenderEstimateSheet() {
       '<span class="gm-sheet-hero-value">' + (head ? gmMoney(head.total_cents) : "—") + '</span>' +
     '</span></div></div>';
   var reminders = gmEstResponseState({ status: est.status, sent_at: est.sent_at, first_viewed_at: est.first_viewed_at, valid_until: est.valid_until }).reminders;
-  if (reminders.length) { body += '<p class="gm-warn" style="margin:0 0 10px;">' + reminders.map(escHtml).join(" · ") + '</p>'; }
+  if (reminders.length) { body += '<p class="u-m-0-0-10px gm-warn">' + reminders.map(escHtml).join(" · ") + '</p>'; }
 
   // Actions
   body += '<div class="gm-sheet-section"><div class="gm-est-actions">';
@@ -17214,7 +17621,7 @@ function gmRenderEstimateSheet() {
   var superseded = est.stored_status === "superseded";
   var current = superseded ? gmEstCurrentRevision(est) : null;
   if (superseded) {
-    body += '<p class="gm-derived-note" style="flex-basis:100%;">' + gmT("Substituído por ", "Replaced by ") +
+    body += '<p class="u-flex-basis-100 gm-derived-note">' + gmT("Substituído por ", "Replaced by ") +
       (current ? '<a href="#" onclick="gmOpenEstimate(\'' + escHtml(current.id) + '\'); return false;">' + escHtml(current.display_number) + '</a>' : gmT("uma revisão mais recente", "a newer revision")) + '</p>';
   }
   if (est.stored_status !== "void" && est.stored_status !== "accepted" && !superseded) {
@@ -17222,12 +17629,12 @@ function gmRenderEstimateSheet() {
   }
   // 2026-11-16: the materials order of an accepted estimate is the FIRST thing here, above Preview as customer.
   body += gmMatEstimateSendBtnHtml(est) + gmMatEstimateCheckBtnHtml(est);
-  body += '<a class="gm-btn-secondary" href="' + escHtml(est.link) + '" target="_blank" rel="noopener">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
+  body += '<a class="gm-btn-secondary" href="' + escHtml(est.link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
     '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(est.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>';
   if (est.stored_status !== "draft" && est.stored_status !== "void") { body += gmLinkControlBtn("estimate", est.id, !!est.link_disabled_at || !!est.link_expired); }
   if (gmEstCanEdit(est)) {
     body += '<button data-help="revise-or-void-estimate#manage#3" type="button" class="gm-btn-secondary" onclick="gmEstEditOpen()">' + (est.stored_status === "draft" ? gmT("Editar", "Edit") : gmT("Criar revisão", "Create revision")) + '</button>';
-    body += '<button type="button" class="gm-btn-secondary" onclick="gmEstMarkAcceptedOpen()">' + gmT("Marcar como aceito", "Mark accepted") + '</button>';
+    body += '<button data-help="estimate#mark-accepted#1" type="button" class="gm-btn-secondary" onclick="gmEstMarkAcceptedOpen()">' + gmT("Marcar como aceito", "Mark accepted") + '</button>';
   } else if (["accepted", "declined", "expired"].indexOf(est.stored_status) !== -1 || est.status === "expired") {
     body += '<button data-help="revise-or-void-estimate#manage#3" type="button" class="gm-btn-secondary" onclick="gmEstRevise()">' + gmT("Criar revisão", "Create revision") + '</button>';
   }
@@ -17246,7 +17653,7 @@ function gmRenderEstimateSheet() {
     (est.vendedor ? gmSheetRowHtml("person", gmT("Vendedor", "Salesperson"), escHtml(est.vendedor)) : "") +
     (est.sent_at ? gmSheetRowHtml("clock", gmT("Enviado", "Sent"), escHtml(formatDateTimeUTC(est.sent_at))) : "") +
     (est.first_viewed_at ? gmSheetRowHtml("eye", gmT("Aberto pelo cliente", "Opened by customer"), escHtml(formatDateTimeUTC(est.first_viewed_at))) : "") +
-    (est.change_request_text ? gmSheetRowHtml("sms", gmT("Pedido de mudança", "Change request"), escHtml(est.change_request_text)) : "") +
+    (est.change_request_text ? gmSheetRowHtml("sms", gmT("Pedido de mudança", "Change request"), escHtml(gmChangeAsk(est.change_request_text))) : "") +
     (est.decline_reason ? gmSheetRowHtml("sms", gmT("Motivo da recusa", "Decline reason"), escHtml(est.decline_reason)) : "") +
     (est.void_reason ? gmSheetRowHtml("sms", gmT("Motivo da anulação", "Void reason"), escHtml(est.void_reason) + ' <span class="muted">' + escHtml(est.voided_by || "") + '</span>') : ""));
 
@@ -17280,7 +17687,7 @@ function gmEstSignedRowsHtml(est, open) {
     (ua ? gmSheetRowHtml("phone", gmT("Dispositivo", "Device"), escHtml(ua)) : "") +
     (est.accepted_ip ? gmSheetRowHtml("compass", "IP", escHtml(est.accepted_ip)) : "") +
     gmSheetRowHtml("tag", gmT("Documento", "Document"), escHtml(est.display_number)) +
-    gmSheetRowHtml("tag", "SHA-256", '<span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;overflow-wrap:anywhere;">' + escHtml(est.content_hash || "") + '</span>');
+    gmSheetRowHtml("tag", "SHA-256", '<span class="u-font-family-ui-monospace-menlo-monospace u-fs-11px u-overflow-wrap-anywhere">' + escHtml(est.content_hash || "") + '</span>');
   return '<details class="gm-sheet-section gm-est-signed"' + (open ? " open" : "") + '><summary class="gm-sheet-section-title">' +
     gmT("Documento assinado", "Signed document") + ' · ' + escHtml(est.display_number) + '</summary><div class="gm-sheet-group">' + rows + '</div></details>';
 }
@@ -17365,12 +17772,49 @@ function gmEstVoidOpen() {
   }, '<div class="gm-derived-note">' + gmT("O orçamento fica guardado como anulado; nada é apagado.", "The estimate is kept as void; nothing is deleted.") + '</div>', null, ["Escreva o motivo.", "Write the reason."]);
 }
 
+// A revision asks for its own "Valid until" date. The date offered keeps the
+// length the estimate had; the old date can be kept only while it has not passed.
+var gmEstValidAsk = null;
+function gmEstValidSuggest(est) {
+  var from = Date.parse(String(est.created_at || "").slice(0, 10) + "T12:00:00");
+  var to = Date.parse(String(est.valid_until || "") + "T12:00:00");
+  var days = Math.round((to - from) / 86400000);
+  if (!(days > 0 && days <= 365)) { days = 30; }
+  var d = new Date(); d.setDate(d.getDate() + days);
+  return localDateStr(d);
+}
+function gmEstAskValidUntil(est, then) {
+  var old = est.valid_until || "";
+  var passed = !!old && old < localDateStr();
+  gmEstValidAsk = { then: then, old: old };
+  var h = '<p class="gm-derived-note">' + gmT("Até quando esta revisão vale?", "Until when is this revision valid?") + '</p>' +
+    '<label class="gm-field-label" for="gmEstNewValid">' + gmT("Válido até", "Valid until") + '</label>' +
+    '<input type="date" id="gmEstNewValid" class="gm-input" min="' + escHtml(localDateStr()) + '" value="' + escHtml(gmEstValidSuggest(est)) + '">' +
+    (passed ? '<p class="gm-derived-note">' + gmT("A data anterior, " + formatDate(old) + ", já passou.", "The old date, " + formatDate(old) + ", has passed.") + '</p>' : "") +
+    '<div class="gm-est-actions">' +
+    '<button type="button" class="gm-btn-primary" onclick="gmEstValidPick(false)">' + gmT("Criar revisão", "Create revision") + '</button>' +
+    (old && !passed ? '<button type="button" class="gm-btn-secondary" onclick="gmEstValidPick(true)">' + gmT("Manter " + formatDate(old), "Keep " + formatDate(old)) + '</button>' : "") +
+    '</div>';
+  gmSheetOpen(gmT("Data da revisão", "Revision date"), h);
+}
+function gmEstValidPick(keep) {
+  var a = gmEstValidAsk; if (!a) { return; }
+  var el = document.getElementById("gmEstNewValid");
+  var date = keep ? a.old : (el ? el.value : "");
+  if (!date || date < localDateStr()) { gmToast(gmT("Escolha uma data de hoje em diante.", "Pick a date from today on.")); return; }
+  gmEstValidAsk = null;
+  gmSheetClose();
+  a.then(date);
+}
+
 function gmEstRevise() {
   var est = gmEstDetail;
   if (!est) { return; }
-  gmApi("estimates/" + encodeURIComponent(est.id) + "/revise", { method: "POST" })
-    .then(function(d) { gmToast(gmT("Revisão criada", "Revision created")); gmOpenEstimate(d.estimate.id); })
-    .catch(function(e) { gmToast(e.message); console.error(e); });
+  gmEstAskValidUntil(est, function(date) {
+    gmApi("estimates/" + encodeURIComponent(est.id) + "/revise", { method: "POST", body: { valid_until: date } })
+      .then(function(d) { gmToast(gmT("Revisão criada", "Revision created")); gmOpenEstimate(d.estimate.id); })
+      .catch(function(e) { gmToast(e.message); console.error(e); });
+  });
 }
 
 // ── Send (2e): Text message or WhatsApp, message from the template ──────
@@ -17515,11 +17959,11 @@ function gmEstFlowRefresh(done) {
     .catch(function(e) { f.busy = false; console.error(e); var b = document.querySelector(".gm-sheet-body"); if (b) { b.innerHTML = '<p class="gm-warn">' + escHtml(e.message) + '</p>'; } });
 }
 function gmEstFlowChips(label, items, onclickName) {
-  return '<div class="gm-chip-set"><span class="gm-field-label" style="flex-basis:100%;">' + label + '</span>' +
+  return '<div class="gm-chip-set"><span class="u-flex-basis-100 gm-field-label">' + label + '</span>' +
     items.map(function(it) { return '<button type="button" class="gm-choice-chip' + (it.sel ? " gm-chip-sel" : "") + '" onclick="' + onclickName + '(' + it.arg + ')">' + escHtml(it.text) + '</button>'; }).join("") + '</div>';
 }
 function gmEstFlowErr(key) {
-  return gmEstFlow.errs[key] ? '<p class="gm-warn" style="margin:2px 0 8px;font-size:13px;">' + gmT("Preencha este campo.", "Fill in this field.") + '</p>' : "";
+  return gmEstFlow.errs[key] ? '<p class="u-m-2px-0-8px u-fs-13px gm-warn">' + gmT("Preencha este campo.", "Fill in this field.") + '</p>' : "";
 }
 function gmEstFlowFormHtml() {
   var f = gmEstFlow, p = f.plan;
@@ -17542,7 +17986,7 @@ function gmEstFlowFormHtml() {
       h += gmEstFlowChips(gmT("Tipo do imóvel", "Property type"), GM_CON_PROPERTY_TYPES.map(function(t) { return { sel: f.flags.property_type === t[0], text: gmT(t[1], t[2]), arg: "'ptype','" + t[0] + "'" }; }), "gmEstFlowPick") + (f.errs.ptype ? gmEstFlowErr("ptype") : "");
     }
     if (p.need_pool_safety && gmEstFlowIsPool()) {
-      h += gmEstFlowChips(gmT("Recurso de segurança da piscina (s. 515.27) *", "Pool safety feature (s. 515.27) *"), p.need_pool_safety.map(function(t, ix) { return { sel: f.flags.pool_safety_feature === t, text: t, arg: "'safety'," + ix }; }), "gmEstFlowPick") + (f.errs.safety ? gmEstFlowErr("safety") : "");
+      h += gmEstFlowChips(gmT("Recurso de segurança da piscina (s. 515.27) *", "Pool safety feature (s. 515.27) *"), p.need_pool_safety.map(function(t, ix) { return { sel: f.flags.pool_safety_feature === t, text: GmLabels.poolSafetyFeature(t, isEn()), arg: "'safety'," + ix }; }), "gmEstFlowPick") + (f.errs.safety ? gmEstFlowErr("safety") : "");
     }
     gmEstFlowQuestions().forEach(function(q) {
       var k = q.field, t = gmConFieldType(k), val = f.answers[k] || "";
@@ -17560,11 +18004,11 @@ function gmEstFlowFormHtml() {
       else { h += '<input type="text"' + (t === "number" ? ' inputmode="numeric"' : "") + ' id="gmEstFlowIn_' + k + '" class="gm-input" value="' + escHtml(val) + '" oninput="gmEstFlowType(\'' + k + '\', this.value)">'; }
       h += gmEstFlowErr(k);
       if (q.remember && t !== "date") {
-        h += '<label style="display:flex;gap:10px;align-items:center;min-height:36px;font-size:14px;"><input type="checkbox" style="width:20px;height:20px;"' + (f.remember[k] ? " checked" : "") + ' onchange="gmEstFlowRemember(\'' + k + '\', this.checked)"> ' + gmT("Lembrar para a próxima vez", "Remember for next time") + '</label>';
+        h += '<label data-help="estimate#create-send#28" style="display:flex;gap:10px;align-items:center;min-height:36px;font-size:14px;"><input type="checkbox" class="u-w-20px u-height-20px"' + (f.remember[k] ? " checked" : "") + ' onchange="gmEstFlowRemember(\'' + k + '\', this.checked)"> ' + gmT("Lembrar para a próxima vez", "Remember for next time") + '</label>';
       }
     });
     if (p.need_oral_notice) {
-      h += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" style="width:22px;height:22px;"' + (f.flags.oral_notice_done ? " checked" : "") + ' onchange="gmEstFlow.flags.oral_notice_done = this.checked; gmEstFlowBarRender();"> ' + gmT("Eu disse ao cliente em voz alta que ele pode cancelar em até três dias úteis.", "I told the customer out loud that they may cancel within three business days.") + '</label>' + (f.errs.oral ? gmEstFlowErr("oral") : "");
+      h += '<label style="display:flex;gap:10px;align-items:center;min-height:44px;"><input type="checkbox" class="u-w-22px u-height-22px"' + (f.flags.oral_notice_done ? " checked" : "") + ' onchange="gmEstFlow.flags.oral_notice_done = this.checked; gmEstFlowBarRender();"> ' + gmT("Eu disse ao cliente em voz alta que ele pode cancelar em até três dias úteis.", "I told the customer out loud that they may cancel within three business days.") + '</label>' + (f.errs.oral ? gmEstFlowErr("oral") : "");
     }
     (p.blockers || []).forEach(function(b) {
       h += '<p class="gm-warn">' + escHtml(gmT(b.pt, b.en)) + '</p>';
@@ -17573,7 +18017,7 @@ function gmEstFlowFormHtml() {
     if (f.mode === "sign") {
       h += '<label class="gm-field-label" for="gmEstFlowName">' + gmT("Seu nome completo", "Your full name") + '</label>' +
         '<input type="text" class="gm-input" id="gmEstFlowName" autocomplete="name" value="' + escHtml(f.name) + '" oninput="gmEstFlow.name = this.value; gmEstFlowBarRender();">' + gmEstFlowErr("name") +
-        '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmEstFlowConsent" style="width:22px;height:22px;"' + (f.consent ? " checked" : "") + ' onchange="gmEstFlow.consent = this.checked; gmEstFlowBarRender();"> <span>' + gmEstFlowConsentText() + '</span></label>' + gmEstFlowErr("consent");
+        '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;margin-top:8px;"><input type="checkbox" id="gmEstFlowConsent" class="u-w-22px u-height-22px"' + (f.consent ? " checked" : "") + ' onchange="gmEstFlow.consent = this.checked; gmEstFlowBarRender();"> <span>' + gmEstFlowConsentText() + '</span></label>' + gmEstFlowErr("consent");
     }
   }
   return h;
@@ -17656,12 +18100,12 @@ function gmEstFlowBarRender() {
   // The fallback: send the estimate alone now; the contract is made and signed later from the project.
   if (f.estimateOnly) { el.innerHTML = gmEstSendChannelsHtml(est); return; }
   var r = gmEstFlowCheckLocal();
-  if (f.plan && f.plan.signature === "pending") { el.innerHTML = '<button type="button" class="gm-btn-secondary" style="width:100%;" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>'; return; }
+  if (f.plan && f.plan.signature === "pending") { el.innerHTML = '<button data-help="estimate#create-send#33" type="button" class="u-w-100 gm-btn-secondary" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>'; return; }
   if (!r.ok || (f.mode === "ask" && !(f.plan && f.plan.signature === "approved"))) {
     var ask = f.mode === "ask";
     var label = ask ? gmT("Pedir assinatura", "Ask to sign") : gmT("Enviar", "Send");
-    el.innerHTML = '<button type="button" class="gm-btn-primary" style="width:100%;"' + (f.busy ? " disabled" : "") + ' onclick="' + (ask ? "gmEstFlowAskTap()" : "gmEstFlowSendTap()") + '">' + label + '</button>' +
-      (ask ? '<button type="button" class="gm-btn-secondary" style="width:100%;margin-top:8px;" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>' : "");
+    el.innerHTML = '<button' + (ask ? ' data-help="estimate#create-send#32"' : "") + ' type="button" class="u-w-100 gm-btn-primary"' + (f.busy ? " disabled" : "") + ' onclick="' + (ask ? "gmEstFlowAskTap()" : "gmEstFlowSendTap()") + '">' + label + '</button>' +
+      (ask ? '<button data-help="estimate#create-send#33" type="button" class="u-w-100 u-mt-8px gm-btn-secondary" onclick="gmEstFlowEstimateOnly()">' + gmT("Enviar só o orçamento, contrato depois", "Send the estimate only, contract later") + '</button>' : "");
     return;
   }
   el.innerHTML = gmEstSendChannelsHtml(est);
@@ -17716,6 +18160,10 @@ function gmEstSendOpen() {
   });
 }
 
+// The one sentence the Worker itself writes into change_request_text (a customer asked for a new estimate after expiry).
+function gmChangeAsk(t) {
+  return t === "Customer requested an updated estimate after expiry" ? gmT("Cliente pediu um orçamento atualizado depois de vencer", t) : t;
+}
 function gmEstSendText(est) {
   var tpl = (gmDocMessages && gmDocMessages.messages && gmDocMessages.messages.estimate_message) || "";
   return gmDocFillMessage(tpl, gmEstMessageVars(est));
@@ -17734,8 +18182,8 @@ function gmEstSendChannelsHtml(est) {
     (!phone ? '<p class="gm-warn">' + gmT("Sem telefone do cliente no lead nem no orçamento; edite o lead para adicionar.", "No customer phone on the lead or the estimate; edit the lead to add one.") + '</p>' : gmDocSendPhoneNote(phone));
 }
 function gmEstSendMessageHtml(est) {
-  return '<div class="gm-field-label" style="margin-top:12px;">' + gmT("Mensagem", "Message") + ' <button type="button" class="tpl-pencil" id="gmEstMsgPencil" aria-label="' + gmT("Editar esta mensagem", "Edit this message") + '">&#9998;</button></div>' +
-    '<p class="gm-derived-note" id="gmEstMsgPreview" style="white-space:pre-wrap;">' + escHtml(gmEstSendText(est)) + '</p>';
+  return '<div class="u-mt-12px gm-field-label">' + gmT("Mensagem", "Message") + ' <button type="button" class="tpl-pencil" id="gmEstMsgPencil" aria-label="' + gmT("Editar esta mensagem", "Edit this message") + '">&#9998;</button></div>' +
+    '<p class="u-ws-pre-wrap gm-derived-note" id="gmEstMsgPreview">' + escHtml(gmEstSendText(est)) + '</p>';
 }
 function gmEstFlowMarkTap() {
   if (gmEstFlow.estimateOnly) { gmEstSendMark(true); return; }
@@ -17749,15 +18197,15 @@ function gmEstRenderSendSheet() {
   var body;
   if (flow) {
     body = '<div class="gm-sheet-section"><div id="gmEstFlowForm">' + gmEstFlowFormHtml() + '</div>' + gmEstSendMessageHtml(est) +
-      '<button data-help="estimate#create-send#22" type="button" class="gm-btn-secondary" onclick="gmEstFlowMarkTap()">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
+      '<button type="button" class="gm-btn-secondary" onclick="gmEstFlowMarkTap()">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmRenderEstimateSheet()">' + gmT("Voltar", "Back") + '</button></div>' +
-      '<div id="gmEstFlowBar" style="position:sticky;bottom:0;z-index:3;background:var(--card-bg,var(--bg,#fff));padding:10px 0 4px;border-top:1px solid var(--border,rgba(128,128,128,.3));"></div>';
+      '<div id="gmEstFlowBar" class="u-pos-sticky u-bottom-0 u-z-index-3 u-background-card-bg-bg-fff u-p-10px-0-4px u-bt-1px-solid-border-rgba-128-128-128-3"></div>';
   } else {
     body = '<div class="gm-sheet-section">' +
       '<p class="muted">' + gmT("Abre o app de mensagens do seu telefone com o texto e o link prontos. O orçamento fica como enviado.",
         "Opens your phone's messaging app with the text and link ready. The estimate is marked as sent.") + '</p>' +
       gmEstDepositSwitchHtml(est) + gmEstSendChannelsHtml(est) + gmEstSendMessageHtml(est) +
-      '<button data-help="estimate#create-send#22" type="button" class="gm-btn-secondary" onclick="gmEstSendMark(true)">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
+      '<button type="button" class="gm-btn-secondary" onclick="gmEstSendMark(true)">' + gmT("Marcar como enviado sem abrir mensagem", "Mark as sent without opening a message") + '</button>' +
       '<button type="button" class="gm-btn-secondary" onclick="gmRenderEstimateSheet()">' + gmT("Voltar", "Back") + '</button>' +
       '</div>';
   }
@@ -18033,7 +18481,7 @@ function gmEstDraftTime(ms) {
 function gmEstDraftCardHtml(offer) {
   var t = gmEstDraftTime(offer.savedAt);
   return '<div class="gm-sheet-section" id="gmEstDraftCard" role="group">' +
-    '<p style="font-weight:700;">' + escHtml(gmT("Você tem um orçamento não salvo de " + t + ". Quer continuar de onde parou?",
+    '<p class="u-fw-700">' + escHtml(gmT("Você tem um orçamento não salvo de " + t + ". Quer continuar de onde parou?",
       "You have an unsaved estimate from " + t + ". Do you want to continue where you left off?")) + '</p>' +
     '<div class="gm-editor-actions">' +
     '<button type="button" class="btn-outline" id="gmEstDraftNew" onclick="gmEstDraftStartOver()">' + gmT("Começar de novo", "Start over") + '</button>' +
@@ -18102,7 +18550,8 @@ function gmEstWizFromDetail(est) {
     var items = [];
     o.sections.forEach(function(sec) {
       sec.lines.forEach(function(ln) {
-        items.push({ pricing_id: ln.pricing_id || null, item_name: ln.item_name, category: sec.category || "", description: ln.description || "",
+        // source_line_id lets the server keep a custom line's stored costs when the editor may not send them.
+        items.push({ source_line_id: ln.id || null, pricing_id: ln.pricing_id || null, item_name: ln.item_name, category: sec.category || "", description: ln.description || "",
           line_type: ln.line_type, qty: String(ln.qty), unit: ln.unit || "", rate_cents: ln.rate_cents,
           preset_rate_cents: ln.preset_rate_cents !== null && ln.preset_rate_cents !== undefined ? ln.preset_rate_cents : (ln.pricing_id ? ln.rate_cents : null),
           rate_override_reason: ln.rate_override_reason || "", is_addon: !!ln.is_addon,
@@ -18175,9 +18624,11 @@ function gmEstWizApplyBrazil() {
   }
 }
 
-function gmEstEditOpen() {
+function gmEstEditOpen(validUntil) {
   var est = gmEstDetail;
   if (!est) { return; }
+  // Editing a draft keeps its date; a revision of a sent one asks first.
+  if (["sent", "viewed", "changes_requested"].indexOf(est.stored_status) !== -1 && !validUntil) { gmEstAskValidUntil(est, gmEstEditOpen); return; }
   // G1b: the lead as it is NOW, to offer its details when they differ from
   // the ones this estimate carried.
   var leadNow = null;
@@ -18189,6 +18640,7 @@ function gmEstEditOpen() {
     gmPricingData = res[0];
     gmEstDraftFlush();
     gmEstWiz = gmEstWizFromDetail(est);
+    if (validUntil) { gmEstWiz.valid_until = validUntil; gmEstWiz.validPicked = true; }
     gmEstWiz.brazil = !!(gmPricingData && gmPricingData.is_brazil) && gmEstWiz.extraRule;
     var l = res[1];
     if (l) {
@@ -18277,7 +18729,7 @@ function gmEstWizStep1() {
     gmEstWizField("gmEwAddr", "customer_address", "Endereço da obra", "Job address", w.customer_address) +
     (gmEstWizLeadDiffers() ? '<p class="gm-derived-note">' + gmT("O lead tem dados mais recentes: ", "The lead has newer details: ") +
       escHtml([w.leadNow.customer_name, w.leadNow.customer_phone, w.leadNow.customer_email, w.leadNow.customer_address].filter(function(x) { return !!x; }).join(" · ")) + '</p>' +
-      '<button data-help="estimate#create-send#5" type="button" class="gm-btn-secondary" onclick="gmEstWizUseLead()">' + gmT("Usar os dados atuais do lead", "Use the lead's current details") + '</button>' : "") +
+      '<button type="button" class="gm-btn-secondary" onclick="gmEstWizUseLead()">' + gmT("Usar os dados atuais do lead", "Use the lead's current details") + '</button>' : "") +
     (w.vendedor ? '<p class="muted">' + gmT("Vendedor: ", "Salesperson: ") + escHtml(w.vendedor) + '</p>' : "") +
     '</div>';
 }
@@ -18285,8 +18737,8 @@ function gmEstWizStep1() {
 function gmEstWizStep2() {
   var w = gmEstWiz;
   return '<div class="gm-sheet-section"><div class="gm-chip-set">' +
-    '<button type="button" class="gm-choice-chip' + (w.mode === "single" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'single\')">' + gmT("Único", "Single") + '</button>' +
-    '<button type="button" class="gm-choice-chip' + (w.mode === "tiered" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'tiered\')">' + gmT("Em opções: Best / Better / Good", "Tiered: Best / Better / Good") + '</button>' +
+    '<button data-help="estimate#create-send#8" type="button" class="gm-choice-chip' + (w.mode === "single" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'single\')">' + gmT("Único", "Single") + '</button>' +
+    '<button data-help="estimate#create-send#8" type="button" class="gm-choice-chip' + (w.mode === "tiered" ? " gm-chip-sel" : "") + '" onclick="gmEstWizMode(\'tiered\')">' + gmT("Em opções: Best / Better / Good", "Tiered: Best / Better / Good") + '</button>' +
     '</div><p class="muted">' + gmT("Em opções, as três aparecem sempre nesta ordem: Best (maior preço), Better, Good. Monte uma e duplique nas outras.",
       "With tiers, the three always appear in this order: Best (highest price), Better, Good. Build one and duplicate it into the others.") + '</p></div>';
 }
@@ -18615,7 +19067,7 @@ function gmEstWizStep5() {
   var optName = w.mode === "tiered" ? " · " + escHtml(opt.label || opt.tier) : "";
   h += '<div class="gm-sheet-section"><p class="gm-sheet-section-title">' + gmT("Desconto", "Discount") + optName + ' <span class="gm-sheet-section-note">' + gmT("um só, sobre o total desta opção, nunca por linha", "one only, on this option's total, never per line") + '</span></p>' +
     '<div class="gm-chip-set">' +
-    '<button type="button" class="gm-choice-chip' + (!opt.discount_type ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(null)">' + gmT("Sem desconto", "No discount") + '</button>' +
+    '<button data-help="estimate#create-send#13" type="button" class="gm-choice-chip' + (!opt.discount_type ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(null)">' + gmT("Sem desconto", "No discount") + '</button>' +
     '<button type="button" class="gm-choice-chip' + (opt.discount_type === "amount" ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(\'amount\')">$</button>' +
     '<button type="button" class="gm-choice-chip' + (opt.discount_type === "pct" ? " gm-chip-sel" : "") + '" onclick="gmEstWizDiscount(\'pct\')">%</button></div>' +
     (opt.discount_type ? '<input type="text" inputmode="decimal" class="gm-input" value="' + escHtml(opt.discount_value) + '" placeholder="' + (opt.discount_type === "pct" ? "10" : "500.00") + '" onchange="gmEstWizDiscountValue(this.value)">' : "") +
@@ -18636,7 +19088,7 @@ function gmEstWizStep5() {
   var why = t.total <= 0 ? gmT("total $0.00", "total is $0.00") : (margin < 0 ? gmT("margem negativa", "negative margin") : (belowMin ? gmT("abaixo da margem mínima de ", "below the minimum margin of ") + fmtNum(minM, "percent") : ""));
   var unknown = opt.items.filter(function(it) { return !it.pricing_id && it.line_type !== "included"; }).map(function(it) { return it.item_name || gmT("(sem nome)", "(unnamed)"); });
   h += gmSheetSection(gmT("Interno (não impresso)", "Internal (never printed)"),
-    (unknown.length ? '<p class="gm-warn" style="margin:0;padding:8px 12px;">⚠ ' + gmT("Linhas avulsas sem custo (contam como $0.00 na margem): ", "Custom lines without a cost (counted as $0.00 in the margin): ") + escHtml(unknown.join(", ")) + '</p>' : "") +
+    (unknown.length ? '<p class="u-m-0 u-p-8px-12px gm-warn">⚠ ' + gmT("Linhas avulsas sem custo (contam como $0.00 na margem): ", "Custom lines without a cost (counted as $0.00 in the margin): ") + escHtml(unknown.join(", ")) + '</p>' : "") +
     gmSheetRowHtml("tag", gmT("Custo", "Cost"), gmMoney(costTotal) + ' <span class="muted">(' + gmT("mat. ", "mat. ") + gmMoney(t.costs.m) + ' · ' + gmT("m.o. ", "labor ") + gmMoney(t.costs.l) + ' · ' + gmT("outros ", "other ") + gmMoney(t.costs.o) + ')</span>') +
     gmSheetRowHtml("users", gmT("Comissão", "Commission"), commission === null ? gmT("não definida", "not set") : gmMoney(commission)) +
     gmSheetRowHtml("compass", gmT("Margem", "Margin"), (below ? '<span class="gm-warn">⚠ ' : "<span>") + gmMoney(margin) + (marginPct !== null ? " · " + fmtNum(marginPct, "percent") : "") + "</span>", null, null, why),
@@ -18724,22 +19176,24 @@ function gmEstWizStep7() {
 // is more than one category, B6), discount and total per option, schedule
 // with amounts, accepted payment methods, terms incl. validity and late fee,
 // and the signature area the customer fills in. Customer documents are
-// English, so the preview is too. A seller's settings slice has no payment
+// English; this preview is the owner's, so its labels and headings follow
+// the portal language. What was typed and the legal wording (late payment,
+// deposit law, consent) show as the customer gets them. A seller's settings slice has no payment
 // or late-fee details; those blocks then say so instead of pretending.
 function gmEstWizStep8() {
   var w = gmEstWiz;
   var ds = gmDocSettings || (gmDocMessages && gmDocMessages.settings_lite) || {};
-  var h = '<div class="gm-sheet-section"><p class="muted">' + gmT("Exatamente o que o cliente vai ver:", "Exactly what the customer will see:") + '</p>';
+  var h = '<div class="gm-sheet-section"><p class="muted">' + gmT("Prévia para você. O cliente recebe este documento em inglês.", "Exactly what the customer will see:") + '</p>';
   var meta = [];
-  (ds.license_numbers || []).forEach(function(l) { meta.push("License " + l); });
+  (ds.license_numbers || []).forEach(function(l) { meta.push(gmT("Licença ", "License ") + l); });
   if (ds.phone) { meta.push(gmFmtPhone(ds.phone)); }
   if (ds.email) { meta.push(ds.email); }
   if (ds.address) { meta.push(ds.address); }
   h += '<div class="gm-est-preview">' +
     '<div class="gm-est-preview-head"><strong>' + escHtml(ds.legal_name || (typeof clientName !== "undefined" ? clientName : "") || "") + '</strong>' +
     (meta.length ? '<br><small>' + meta.map(escHtml).join(" · ") + '</small>' : "") +
-    '<br>Job: ' + escHtml(w.job_name) + ' · Prepared for: ' + escHtml(w.customer_name) + (w.customer_address ? '<br>' + escHtml(w.customer_address) : "") +
-    '<br>Date: ' + escHtml(formatDate(localDateStr(new Date()))) + ' · Valid until ' + escHtml(formatDate(w.valid_until)) + '</div>';
+    "<br>" + gmT("Trabalho: ", "Job: ") + escHtml(w.job_name) + ' · ' + gmT("Preparado para: ", "Prepared for: ") + escHtml(w.customer_name) + (w.customer_address ? '<br>' + escHtml(w.customer_address) : "") +
+    "<br>" + gmT("Data: ", "Date: ") + escHtml(formatDate(localDateStr(new Date()))) + ' · ' + gmT("Válido até ", "Valid until ") + escHtml(formatDate(w.valid_until)) + '</div>';
   w.options.forEach(function(o) {
     var t = gmEstWizTotals(o);
     var multi = t.categories.length > 1;
@@ -18748,47 +19202,49 @@ function gmEstWizStep8() {
       if (c.category) { h += '<div class="gm-est-preview-cat">' + escHtml(c.category) + '</div>'; }
       o.items.filter(function(it) { return (it.category || "") === c.category; }).forEach(function(it) {
         var qty = Number(String(it.qty).replace(",", ".")) || 0;
-        var math = it.line_type === "included" ? "Included" :
+        var math = it.line_type === "included" ? gmT("Incluído", "Included") :
           escHtml(String(it.qty)) + (it.unit ? " " + escHtml(it.unit) : "") + ' × ' + gmMoney(it.rate_cents) + ' = ' + (it.line_type === "allowance" ? "Allowance: " : "") + gmMoney(Math.round(qty * it.rate_cents));
         h += '<div class="gm-est-preview-line"><span>' + escHtml(it.item_name) + (it.description ? '<br><small>' + escHtml(it.description) + '</small>' : "") + '</span><span>' + math + '</span></div>';
       });
       if (multi) { h += '<div class="gm-est-preview-line muted"><span>Subtotal</span><span>' + gmMoney(c.subtotal) + '</span></div>'; }
     });
     h += '<div class="gm-est-preview-line muted"><span>Subtotal</span><span>' + gmMoney(t.subtotal) + '</span></div>';
-    if (t.discount) { h += '<div class="gm-est-preview-line"><span>Discount' + (o.discount_type === "pct" ? " (" + escHtml(String(o.discount_value)) + "%)" : "") + '</span><span>− ' + gmMoney(t.discount) + '</span></div>'; }
+    if (t.discount) { h += '<div class="gm-est-preview-line"><span>' + gmT("Desconto", "Discount") + (o.discount_type === "pct" ? " (" + escHtml(String(o.discount_value)) + "%)" : "") + '</span><span>− ' + gmMoney(t.discount) + '</span></div>'; }
     h += '<div class="gm-est-preview-line"><strong>Total</strong><strong>' + gmMoney(t.total) + '</strong></div></div>';
   });
   var headOpt = w.mode === "tiered" ? (w.options[1] || w.options[0]) : w.options[0];
   var headTotal = gmEstWizTotals(headOpt).total;
-  h += '<div class="gm-est-preview-cat">Payment schedule' + (w.mode === "tiered" ? ' <small class="muted">(amounts shown for ' + escHtml(headOpt.label || headOpt.tier) + ')</small>' : "") + '</div>' +
-    w.schedule.map(function(s) { var pct = Number(String(s.pct).replace(",", ".")) || 0; return '<div class="gm-est-preview-line"><span>' + escHtml(s.label) + ' <small class="muted">' + escHtml(String(s.pct)) + '%</small></span><span>' + gmMoney(Math.round(headTotal * pct / 100)) + '</span></div>'; }).join("");
+  h += '<div class="gm-est-preview-cat">' + gmT("Parcelas", "Payment schedule") + (w.mode === "tiered" ? ' <small class="muted">(' + gmT("valores da opção ", "amounts shown for ") + escHtml(headOpt.label || headOpt.tier) + ')</small>' : "") + '</div>' +
+    w.schedule.map(function(s) { var pct = Number(String(s.pct).replace(",", ".")) || 0; return '<div class="gm-est-preview-line"><span>' + escHtml(gmStepLabel(s.label)) + ' <small class="muted">' + escHtml(String(s.pct)) + '%</small></span><span>' + gmMoney(Math.round(headTotal * pct / 100)) + '</span></div>'; }).join("");
   var pm = ds.payment_methods;
   var pmKeys = pm && typeof pm === "object" ? Object.keys(pm) : [];
-  h += '<div class="gm-est-preview-cat">Accepted payment methods</div>';
+  h += '<div class="gm-est-preview-cat">' + gmT("Formas de pagamento aceitas", "Accepted payment methods") + '</div>';
   if (pmKeys.length) {
-    pmKeys.forEach(function(k) { h += '<div class="gm-est-preview-line"><span>' + escHtml(GmLabels.paymentMethodLabel ? GmLabels.paymentMethodLabel(k, true) : k) + '</span><span>' + escHtml(pm[k] || "") + '</span></div>'; });
+    pmKeys.forEach(function(k) { h += '<div class="gm-est-preview-line"><span>' + escHtml(GmLabels.paymentMethodLabel ? GmLabels.paymentMethodLabel(k, isEn()) : k) + '</span><span>' + escHtml(pm[k] || "") + '</span></div>'; });
   } else {
     h += '<p class="muted"><small>' + (gmIsSeller() ? gmT("Definidas pelo dono nas configurações; aparecem no documento do cliente.", "Set by the owner in Settings; they appear on the customer's document.") : gmT("Nenhuma forma de pagamento definida nas configurações.", "No payment method set in Settings.")) + '</small></p>';
   }
-  h += '<div class="gm-est-preview-cat">Terms</div>';
-  if (w.terms_included) { h += '<p><strong>Included</strong><br>' + escHtml(w.terms_included) + '</p>'; }
-  if (w.terms_excluded) { h += '<p><strong>Not included</strong><br>' + escHtml(w.terms_excluded) + '</p>'; }
-  if (w.customer_notes) { h += '<p style="white-space:pre-wrap;"><strong>Notes</strong><br>' + escHtml(w.customer_notes) + '</p>'; }
-  h += '<p><strong>Validity</strong><br>This estimate is valid until ' + escHtml(formatDate(w.valid_until)) + '.</p>';
+  h += '<div class="gm-est-preview-cat">' + gmT("Condições", "Terms") + '</div>';
+  if (w.terms_included) { h += '<p><strong>' + gmT("Incluído", "Included") + '</strong><br>' + escHtml(w.terms_included) + '</p>'; }
+  if (w.terms_excluded) { h += '<p><strong>' + gmT("Não incluído", "Not included") + '</strong><br>' + escHtml(w.terms_excluded) + '</p>'; }
+  if (w.customer_notes) { h += '<p class="u-ws-pre-wrap"><strong>' + gmT("Observações", "Notes") + '</strong><br>' + escHtml(w.customer_notes) + '</p>'; }
+  h += '<p><strong>' + gmT("Validade", "Validity") + '</strong><br>' + gmT("Este orçamento é válido até ", "This estimate is valid until ") + escHtml(formatDate(w.valid_until)) + '.</p>';
   if (ds.late_fee_annual_pct) {
-    h += '<p><strong>Late payment</strong><br>Payments more than ' + escHtml(String(ds.late_fee_grace_days || 0)) + ' days late accrue interest at ' + escHtml(String(ds.late_fee_annual_pct)) + '% per year.</p>';
+    h += '<p><strong>' + gmT("Atraso no pagamento", "Late payment") + '</strong><br>Payments more than ' + escHtml(String(ds.late_fee_grace_days || 0)) + ' days late accrue interest at ' + escHtml(String(ds.late_fee_annual_pct)) + '% per year.</p>';
   } else if (gmIsSeller()) {
     h += '<p class="muted"><small>' + gmT("Juros de atraso: conforme as configurações do dono.", "Late payment terms: as set by the owner.") + '</small></p>';
   }
   if (window.GM_CONTRACT_NONE !== true && w.schedule.length > 1 && (Number(String(w.schedule[0].pct).replace(",", ".")) || 0) > 10) {
     h += '<p class="muted"><small>' + escHtml(GM_EST_DEPOSIT_LAW_EN) + '</small></p>';
   }
-  h += '<div class="gm-est-preview-cat">Accept this estimate</div>' +
-    '<p><small class="muted">' + (w.mode === "tiered" ? 'Select an option · ' : '') + 'Your full name · Signature (type my name / draw) · "I agree to sign electronically" · Accept and sign · Or: Request changes / Decline</small></p>';
+  h += '<div class="gm-est-preview-cat">' + gmT("Aceitar este orçamento", "Accept this estimate") + '</div>' +
+    '<p><small class="muted">' + (w.mode === "tiered" ? gmT("Escolher uma opção · ", "Select an option · ") : '') +
+    gmT('Nome completo · Assinatura (digitar o nome / desenhar) · "I agree to sign electronically" · Aceitar e assinar · Ou: Pedir alterações / Recusar',
+      'Your full name · Signature (type my name / draw) · "I agree to sign electronically" · Accept and sign · Or: Request changes / Decline') + '</small></p>';
   h += '</div></div>';
   h += '<div class="gm-sheet-section">' +
-    '<button type="button" class="gm-btn-primary" id="gmEstWizSaveSend" onclick="gmEstWizSave(true)">' + gmT("Salvar e enviar", "Save and send") + '</button>' +
-    '<button type="button" class="gm-btn-secondary" id="gmEstWizSaveDraft" onclick="gmEstWizSave(false)">' + gmT("Salvar rascunho", "Save draft") + '</button></div>';
+    '<button data-help="estimate#create-send#22" type="button" class="gm-btn-primary" id="gmEstWizSaveSend" onclick="gmEstWizSave(true)">' + gmT("Salvar e enviar", "Save and send") + '</button>' +
+    '<button data-help="estimate#create-send#22" type="button" class="gm-btn-secondary" id="gmEstWizSaveDraft" onclick="gmEstWizSave(false)">' + gmT("Salvar rascunho", "Save draft") + '</button></div>';
   return h;
 }
 
@@ -18839,7 +19295,7 @@ function gmEstWizPayload() {
         discount_type: dv > 0 ? o.discount_type : null, discount_value: dv > 0 ? (o.discount_type === "amount" ? Math.round(dv * 100) : dv) : null,
         items: o.items.map(function(it) {
         var cp = gmEstCalcPayload(it);
-        return gmCostBody({ pricing_id: it.pricing_id, item_name: it.item_name.trim(), category: it.category || null, description: it.description || null, line_type: it.line_type,
+        return gmCostBody({ source_line_id: it.source_line_id || undefined, pricing_id: it.pricing_id, item_name: it.item_name.trim(), category: it.category || null, description: it.description || null, line_type: it.line_type,
           qty: Number(String(it.qty).replace(",", ".")) || 0, unit: it.unit || null, rate_cents: it.rate_cents, rate_override_reason: it.rate_override_reason || null, is_addon: !!it.is_addon,
           material_cost_cents: it.material_cost_cents, labor_cost_cents: it.labor_cost_cents, other_cost_cents: it.other_cost_cents,
           calc_kind: cp.calc_kind || null, calc_unit: cp.calc_unit || null, calc_length: cp.calc_length === undefined ? null : cp.calc_length,
@@ -18947,7 +19403,7 @@ function gmRenderInvoicesTab() {
     html += '<div class="content-card"><div class="card-title">' + gmT("Pagamentos aguardando verificação", "Payments awaiting verification") + '</div>';
     alerts.forEach(function(a) {
       html += '<button type="button" class="gm-row" onclick="gmOpenInvoice(\'' + escHtml(a.invoice_id) + '\')"><span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + (a.recorded_by ? escHtml(a.recorded_by) + ' ' + gmT("diz que isto foi pago: ", "says this is paid: ") : gmT("Informado como pago: ", "Reported as paid: ")) + gmMoney(a.amount_cents) + '</span>' +
+        '<span class="u-ws-normal gm-lead-name">' + (a.recorded_by ? escHtml(a.recorded_by) + ' ' + gmT("diz que isto foi pago: ", "says this is paid: ") : gmT("Informado como pago: ", "Reported as paid: ")) + gmMoney(a.amount_cents) + '</span>' +
         '<div class="gm-lead-sub">' + escHtml(a.invoice_number) + ' · ' + escHtml(gmInvMethodLabel(a.method)) + (a.reference ? " " + escHtml(a.reference) : "") + ' · ' + escHtml(formatDate(a.paid_date)) + '</div>' +
         '</span><span class="gm-lead-side"><span class="gm-pill gm-gold">● ' + escHtml(gmT("verificar", "verify")) + '</span></span></button>';
     });
@@ -18960,7 +19416,7 @@ function gmRenderInvoicesTab() {
     '<div class="gm-metric"><div class="gm-metric-name">' + gmT("Em aberto", "Balance") + '</div><div class="gm-metric-value">' + gmMoney(s.balance_cents) + '</div></div>' +
     '<div class="gm-metric' + (s.overdue_cents ? " gm-metric-bad" : "") + '"><div class="gm-metric-name">' + gmT("Vencido", "Overdue") + '</div><div class="gm-metric-value">' + gmMoney(s.overdue_cents) + '</div></div>' +
     '</div>';
-  html += '<div class="gm-subnav" role="tablist" style="margin-top:12px;">';
+  html += '<div class="u-mt-12px gm-subnav" role="tablist">';
   GM_INV_STATUS_FILTERS.forEach(function(f) {
     var n = f === "all" ? list.filter(function(i) { return i.derived_status !== "void"; }).length : list.filter(function(i) { return f === "other" ? i.derived_status === "void" : i.derived_status === f; }).length;
     if (f !== "all" && !n) { return; }
@@ -18981,7 +19437,7 @@ function gmInvSetFilter(f) { gmInvFilter = f; gmRenderInvoicesTab(); }
 
 function gmInvRowHtml(inv) {
   return '<button type="button" class="gm-row" onclick="gmOpenInvoice(\'' + escHtml(inv.id) + '\')">' +
-    '<span class="gm-lead-main"><span class="gm-lead-name" style="white-space:normal;">' + escHtml(inv.number) + ' · ' + escHtml(inv.job_name || "") + (inv.step_label ? ' · ' + escHtml(gmStepLabel(inv.step_label)) : "") + '</span>' +
+    '<span class="gm-lead-main"><span class="u-ws-normal gm-lead-name">' + escHtml(inv.number) + ' · ' + escHtml(inv.job_name || "") + (inv.step_label ? ' · ' + escHtml(gmStepLabel(inv.step_label)) : "") + '</span>' +
     // The project is usually named after the customer (C10): print the name once.
     '<div class="gm-lead-sub">' + [(inv.customer_name && inv.customer_name !== inv.job_name) ? inv.customer_name : null, inv.vendedor, gmMoney(inv.amount_cents)].filter(Boolean).map(escHtml).join(" · ") + '</div>' +
     '<div class="gm-lead-sub">' + (inv.due_date ? gmT("vence ", "due ") + escHtml(formatDate(inv.due_date)) : "") + (inv.balance_cents ? ' · ' + gmT("saldo ", "balance ") + gmMoney(inv.balance_cents) : "") + '</div></span>' +
@@ -19013,7 +19469,7 @@ function gmRenderInvoiceSheet() {
       '<button data-help="invoices-and-payments#invoices#8" type="button" class="gm-btn-secondary" onclick="gmInvPaymentOpen()">' + (ro ? gmT("Informar pagamento", "Report payment") : gmT("Registrar pagamento", "Record payment")) + '</button>' +
       gmTapButtonHtml(inv);
   }
-  body += '<a class="gm-btn-secondary" href="' + escHtml(inv.link) + '" target="_blank" rel="noopener">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
+  body += '<a class="gm-btn-secondary" href="' + escHtml(inv.link) + '" target="_blank" rel="noopener" onclick="return gmOwnerPreview(this.href)">' + gmT("Ver como o cliente", "Preview as customer") + '</a>' +
     '<a class="gm-btn-secondary" href="' + escHtml(gmPdfHref(inv.pdf_link)) + '" target="_blank" rel="noopener">' + gmT("Baixar PDF", "Download PDF") + '</a>';
   if (inv.status !== "draft" && inv.status !== "void") { body += gmLinkControlBtn("invoice", inv.id, !!inv.link_disabled_at); }
   if (!ro && inv.status !== "void") {
@@ -19057,17 +19513,17 @@ function gmRenderInvoiceSheet() {
       (p.reject_reason ? '<br>' + gmT("Motivo: ", "Reason: ") + escHtml(p.reject_reason) : "") + (p.reverse_reason ? '<br>' + gmT("Estornado ", "Reversed ") + (p.reversed_at ? escHtml(formatDateTimeUTC(p.reversed_at)) + " · " : "") + gmT("motivo (visível ao cliente): ", "reason (visible to the customer): ") + escHtml(p.reverse_reason) : "");
     var actions = "";
     if (!ro && p.state === "pending_verification") {
-      actions = '<div class="gm-est-actions" style="margin:6px 0 10px;"><button type="button" class="gm-btn-primary" onclick="gmInvPaymentAction(\'' + escHtml(p.id) + '\', \'verify\')">' + gmT("Verificar", "Verify") + '</button>' +
+      actions = '<div class="u-m-6px-0-10px gm-est-actions"><button type="button" class="gm-btn-primary" onclick="gmInvPaymentAction(\'' + escHtml(p.id) + '\', \'verify\')">' + gmT("Verificar", "Verify") + '</button>' +
         '<button type="button" class="gm-btn-secondary" onclick="gmInvPaymentAction(\'' + escHtml(p.id) + '\', \'reject\')">' + gmT("Rejeitar", "Reject") + '</button></div>';
     }
     if (p.state === "verified") {
-      actions = '<div class="gm-est-actions" style="margin:6px 0 10px;">' +
+      actions = '<div class="u-m-6px-0-10px gm-est-actions">' +
         (p.receipt_link ? '<a class="gm-btn-secondary" data-help="receipt#send-receipt#3" href="' + escHtml(p.receipt_link) + '" target="_blank" rel="noopener">' + gmT("Ver recibo", "View receipt") + '</a>' +
           '<button type="button" class="gm-btn-secondary" id="gmRcptSend_' + escHtml(p.id) + '" onclick="gmInvReceiptSendOpen(\'' + escHtml(p.id) + '\')">' + gmT("Enviar recibo", "Send receipt") + '</button>' : "") +
         (!ro ? '<button type="button" class="gm-btn-secondary" onclick="gmInvPaymentAction(\'' + escHtml(p.id) + '\', \'reverse\')">' + gmT("Estornar", "Reverse") + '</button>' : "") + '</div>';
     }
     return gmSheetRowHtml("dollar", gmMoney(p.amount_cents) + ' <span class="gm-pill ' + st[0] + '">' + st[1] + ' ' + escHtml(st[2]) + '</span>', "", null, null, sub) + actions;
-  }).join("") : '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhum pagamento.", "No payments.") + '</p>';
+  }).join("") : '<p class="u-p-10px-12px muted">' + gmT("Nenhum pagamento.", "No payments.") + '</p>';
   body += gmSheetSection(gmT("Pagamentos", "Payments"), ph);
 
   var creds = inv.credits || [];
@@ -19143,7 +19599,7 @@ function gmTapRerenderIfSameInvoice(invId) {
 // line under the button, same visual language as gmDocShowMsg elsewhere.
 function gmTapStatusHtml(kind, text) {
   var cls = kind === "error" ? "gm-warn" : (kind === "success" ? "gm-ok" : "muted");
-  return '<p class="' + cls + '" id="gmTapStatus" style="margin:8px 0 0;">' + escHtml(text) + '</p>';
+  return '<p class="u-m-8px-0-0 ' + cls + '" id="gmTapStatus">' + escHtml(text) + '</p>';
 }
 function gmTapShowStatus(kind, text) {
   var el = document.getElementById("gmTapStatus");
@@ -19257,7 +19713,7 @@ function gmInvPaymentOpen() {
     (gmIsSeller() ? '<p class="muted">' + gmT("Você informa o pagamento; o dono verifica antes de contar como recebido.", "You report the payment; the owner verifies it before it counts as paid.") + '</p>' : "") +
     '<label class="gm-field-label" for="gmPayAmt">' + gmT("Valor ($)", "Amount ($)") + '</label>' +
     '<input type="text" inputmode="decimal" id="gmPayAmt" class="gm-input" value="" placeholder="0.00">' +
-    '<button type="button" class="gm-choice-chip" style="margin:6px 0 10px;" onclick="var a = document.getElementById(\'gmPayAmt\'); if (a) { a.value = \'' + (inv.balance_cents / 100).toFixed(2) + '\'; }">' + gmT("Valor total", "Full amount") + ' · ' + gmMoney(inv.balance_cents) + '</button>' +
+    '<button type="button" class="u-m-6px-0-10px gm-choice-chip" onclick="var a = document.getElementById(\'gmPayAmt\'); if (a) { a.value = \'' + (inv.balance_cents / 100).toFixed(2) + '\'; }">' + gmT("Valor total", "Full amount") + ' · ' + gmMoney(inv.balance_cents) + '</button>' +
     '<label class="gm-field-label" for="gmPayDate">' + gmT("Data", "Date") + '</label><input type="date" id="gmPayDate" class="gm-input" value="' + escHtml(localDateStr()) + '">' +
     '<label class="gm-field-label" for="gmPayMethod">' + gmT("Forma de pagamento *", "Method *") + '</label>' +
     '<select id="gmPayMethod" class="gm-input"><option value="">—</option>' + gmInvAcceptedMethods(inv).map(function(m) { return '<option value="' + m + '">' + escHtml(gmInvMethodLabel(m)) + '</option>'; }).join("") + '</select>' +
@@ -19332,16 +19788,16 @@ function gmAttentionCardHtml() {
     h += '<div class="card-title">' + gmT("Pagamentos aguardando verificação", "Payments awaiting verification") + ' <span class="goal-pending-badge">' + a.pending_alerts.length + '</span></div>';
     a.pending_alerts.forEach(function(x) {
       h += '<button type="button" class="gm-row" onclick="gmAttentionOpenInvoice(\'' + escHtml(x.invoice_id) + '\')"><span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + (x.recorded_by ? escHtml(x.recorded_by) + ' ' + gmT("diz que isto foi pago: ", "says this is paid: ") : gmT("Informado como pago: ", "Reported as paid: ")) + gmMoney(x.amount_cents) + '</span>' +
+        '<span class="u-ws-normal gm-lead-name">' + (x.recorded_by ? escHtml(x.recorded_by) + ' ' + gmT("diz que isto foi pago: ", "says this is paid: ") : gmT("Informado como pago: ", "Reported as paid: ")) + gmMoney(x.amount_cents) + '</span>' +
         '<div class="gm-lead-sub">' + escHtml(x.invoice_number) + ' · ' + escHtml(gmInvMethodLabel(x.method)) + (x.reference ? " " + escHtml(x.reference) : "") + ' · ' + escHtml(formatDate(x.paid_date)) + '</div>' +
         '</span><span class="gm-lead-side"><span class="gm-pill gm-gold">● ' + escHtml(gmT("verificar", "verify")) + '</span></span></button>';
     });
   }
   if (a.online_acceptances.length) {
-    h += '<div class="card-title"' + (a.pending_alerts.length ? ' style="margin-top:12px;"' : '') + '>' + gmT("Assinados online pelo cliente", "Signed online by the customer") + '</div>';
+    h += '<div class="u-mt-12px card-title"' + (a.pending_alerts.length ? '' : '') + '>' + gmT("Assinados online pelo cliente", "Signed online by the customer") + '</div>';
     a.online_acceptances.forEach(function(e) {
       h += '<button type="button" class="gm-row" onclick="gmAttentionOpenEstimate(\'' + escHtml(e.id) + '\')"><span class="gm-lead-main">' +
-        '<span class="gm-lead-name" style="white-space:normal;">' + escHtml(e.accepted_signer_name || e.customer_name || "") + ' ' + gmT("assinou ", "signed ") + escHtml(e.display_number) + ' · ' + gmMoney(e.total_cents) + '</span>' +
+        '<span class="u-ws-normal gm-lead-name">' + escHtml(e.accepted_signer_name || e.customer_name || "") + ' ' + gmT("assinou ", "signed ") + escHtml(e.display_number) + ' · ' + gmMoney(e.total_cents) + '</span>' +
         '<div class="gm-lead-sub">' + escHtml(e.job_name || "") + ' · ' + escHtml(formatDateTimeUTC(e.accepted_at)) + '</div>' +
         '</span><span class="gm-lead-side"><span class="gm-pill gm-green">✓ ' + escHtml(gmT("aceito", "accepted")) + '</span></span></button>';
     });
@@ -19653,8 +20109,8 @@ function gmDocSendSheetRender(title, phone, text, key, onSend, onBack, onRerende
       mark: function() { if (gmDocSendMark) { gmDocSendMark(); } },
       redraw: function(addr) { gmDocSendSheetRender(title, phone, text, key, onSend, onBack, onRerender, addr, bizName, kind, number, leadId, noAddReason); } })) +
     (!phone ? '<p class="gm-warn">' + gmT("Sem telefone do cliente no lead.", "No customer phone on the lead.") + '</p>' : gmDocSendPhoneNote(phone)) +
-    '<div class="gm-field-label" style="margin-top:12px;">' + gmT("Mensagem", "Message") + (key ? ' <button type="button" class="tpl-pencil" id="gmDocSendPencil" aria-label="' + gmT("Editar esta mensagem", "Edit this message") + '">&#9998;</button>' : "") + '</div>' +
-    '<p class="gm-derived-note" id="gmDocSendPreview" style="white-space:pre-wrap;">' + escHtml(text) + '</p>' +
+    '<div class="u-mt-12px gm-field-label">' + gmT("Mensagem", "Message") + (key ? ' <button type="button" class="tpl-pencil" id="gmDocSendPencil" aria-label="' + gmT("Editar esta mensagem", "Edit this message") + '">&#9998;</button>' : "") + '</div>' +
+    '<p class="u-ws-pre-wrap gm-derived-note" id="gmDocSendPreview">' + escHtml(text) + '</p>' +
     (onSend ? '<button type="button" class="gm-btn-secondary" onclick="if (gmDocSendMark) { gmDocSendMark(); } gmSheetClose();">' + gmT("Marcar como enviada sem abrir mensagem", "Mark as sent without opening a message") + '</button>' : "") +
     '<button type="button" class="gm-btn-secondary" id="gmDocSendBack">' + gmT("Voltar", "Back") + '</button></div>';
   gmSheetOpen(title, body);
@@ -19671,7 +20127,7 @@ var gmJobInvoices = {};
 // Passkey login build: a staff session without finance access (portal.html
 // sets window.PORTAL_LOGIN_ROLE). Presentation only: the Worker refuses the
 // same routes for this role (loginRoleDenied).
-function gmNoFinanceView() { return window.PORTAL_LOGIN_ROLE === "staff"; }
+function gmNoFinanceView() { return window.PORTAL_PERMS ? !window.PORTAL_PERMS.money : window.PORTAL_LOGIN_ROLE === "staff"; }
 
 function gmLoadJobInvoices(jobId) {
   if (gmNoFinanceView()) {
@@ -19691,8 +20147,8 @@ function gmRenderJobInvoices(jobId, failedMsg) {
   // in schedule order, so oldest first (C5).
   var list = (gmJobInvoices[jobId] || []).slice().sort(function(a, b) { return a.created_at < b.created_at ? -1 : (a.created_at > b.created_at ? 1 : 0); });
   var inner = "";
-  if (failedMsg) { inner = '<p class="gm-warn" style="padding:10px 12px;">' + escHtml(failedMsg) + '</p>'; }
-  else if (!list.length) { inner = '<p class="muted" style="padding:10px 12px;">' + gmT("Nenhuma fatura ainda.", "No invoices yet.") + '</p>'; }
+  if (failedMsg) { inner = '<p class="u-p-10px-12px gm-warn">' + escHtml(failedMsg) + '</p>'; }
+  else if (!list.length) { inner = '<p class="u-p-10px-12px muted">' + gmT("Nenhuma fatura ainda.", "No invoices yet.") + '</p>'; }
   else {
     list.forEach(function(inv) {
       var pays = (inv.payments || []).filter(function(p) { return p.state === "verified" || p.state === "pending_verification"; });
@@ -19773,15 +20229,15 @@ function gmBkCardHtml() {
   var s = gmBkDraft;
   var h = '<div class="content-card" id="gmBkCard">' +
     '<div class="card-title">' + gmT("Agendamento online", "Online booking") + '</div>' +
-    '<p class="muted" style="margin-bottom:12px;">' + gmT(
+    '<p class="u-mb-12px muted">' + gmT(
       "Seus clientes escolhem o dia e o horário em uma página da sua empresa. Fica desligado até você ligar.",
       "Your customers pick a day and time on a page of your company. It stays off until you switch it on.") + '</p>' +
-    '<div class="gm-chip-set" style="margin-bottom:12px;">' +
+    '<div class="u-mb-12px gm-chip-set">' +
       gmBkChip(s.enabled, "gmBkSet('enabled', true)", gmT("Ligado", "On")) +
       gmBkChip(!s.enabled, "gmBkSet('enabled', false)", gmT("Desligado", "Off")) +
     '</div>';
 
-  h += '<label class="field-label">' + gmT("Dias de trabalho", "Working days") + '</label><div class="gm-chip-set" style="margin-bottom:10px;">' +
+  h += '<label class="field-label">' + gmT("Dias de trabalho", "Working days") + '</label><div class="u-mb-10px gm-chip-set">' +
     GM_BK_DAYS.map(function(d) {
       return gmBkChip(s.work_days.indexOf(parseInt(d[0], 10)) !== -1, "gmBkToggleDay(" + d[0] + ")", gmT(d[1], d[2]));
     }).join("") + '</div>';
@@ -19802,41 +20258,41 @@ function gmBkCardHtml() {
   var types = (gmBkSettings && gmBkSettings.event_types) || [];
   if (types.length) {
     h += '<label class="field-label">' + gmT("Tipo do evento no calendário", "Calendar entry type") + '</label>' +
-      '<select onchange="gmBkSet(\'event_type\', this.value || null, true)" style="margin-bottom:8px;"><option value="">' + gmT("Automático", "Automatic") + '</option>' +
+      '<select onchange="gmBkSet(\'event_type\', this.value || null, true)" class="u-mb-8px"><option value="">' + gmT("Automático", "Automatic") + '</option>' +
       types.map(function(t) { return '<option value="' + escHtml(t.key) + '"' + (s.event_type === t.key ? " selected" : "") + '>' + escHtml(isEn() ? (t.en || t.key) : (t.pt || t.key)) + '</option>'; }).join("") + '</select>';
   }
 
   // Questions
-  h += '<div class="card-title" style="margin-top:14px;">' + gmT("Perguntas", "Questions") + '</div>' +
+  h += '<div class="u-mt-14px card-title">' + gmT("Perguntas", "Questions") + '</div>' +
     '<label class="field-label">' + gmT("Modelo de perguntas", "Question preset") + '</label><div class="gm-chip-set">' +
       gmBkChip(s.preset === "cleaning", "gmBkPreset('cleaning')", gmT("Limpeza residencial", "House cleaning")) +
       gmBkChip(s.preset === "general", "gmBkPreset('general')", gmT("Geral", "General")) +
-    '</div><p class="muted" style="font-size:12px;margin:6px 0 10px;">' + gmT("Escolher um modelo troca as perguntas atuais.", "Choosing a preset replaces the current questions.") + '</p>' +
+    '</div><p class="u-fs-12px u-m-6px-0-10px muted">' + gmT("Escolher um modelo troca as perguntas atuais.", "Choosing a preset replaces the current questions.") + '</p>' +
     (gmBkPresetUndo ? '<p id="gmBkPresetUndoLine" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;"><span>' + gmT("Perguntas trocadas.", "Questions replaced.") + '</span>' +
-      '<button type="button" class="btn-outline" style="min-height:44px;" onclick="gmBkPresetUndoDo()">' + gmT("Desfazer", "Undo") + '</button></p>' : "");
+      '<button type="button" class="u-minh-44px btn-outline" onclick="gmBkPresetUndoDo()">' + gmT("Desfazer", "Undo") + '</button></p>' : "");
   if (!s.questions.length) { h += '<p class="muted">' + gmT("Nenhuma pergunta.", "No questions.") + '</p>'; }
   s.questions.forEach(function(q, i) {
     h += '<div class="list-row"><div class="list-main"><label style="display:flex;gap:10px;align-items:center;min-height:44px;">' +
       '<input type="checkbox"' + (q.enabled !== false ? " checked" : "") + ' onchange="gmBkToggleQ(' + i + ', this.checked)" style="width:22px;height:22px;"> ' +
       '<span>' + escHtml(gmBkQuestionLabel(q)) + '</span></label></div>' +
-      '<button type="button" class="btn-outline" style="min-height:44px;" onclick="gmBkRemoveQ(' + i + ')">' + gmT("Remover", "Remove") + '</button></div>';
+      '<button type="button" class="u-minh-44px btn-outline" onclick="gmBkRemoveQ(' + i + ')">' + gmT("Remover", "Remove") + '</button></div>';
   });
-  h += '<label class="field-label" style="margin-top:12px;">' + gmT("Adicionar pergunta", "Add your own question") + '</label>' +
+  h += '<label class="u-mt-12px field-label">' + gmT("Adicionar pergunta", "Add your own question") + '</label>' +
     '<input type="text" id="gmBkNewQ" maxlength="120" placeholder="' + gmT("Pergunta", "Question") + '" style="margin-bottom:8px;">' +
-    '<select id="gmBkNewType" style="margin-bottom:8px;"><option value="text">' + gmT("Resposta curta", "Short answer") + '</option><option value="number">' + gmT("Número", "Number") + '</option><option value="yesno">' + gmT("Sim ou não", "Yes or no") + '</option></select>' +
-    '<button type="button" class="btn-outline" style="width:100%;min-height:48px;" onclick="gmBkAddQ()">' + gmT("Adicionar", "Add") + '</button>';
+    '<select id="gmBkNewType" class="u-mb-8px"><option value="text">' + gmT("Resposta curta", "Short answer") + '</option><option value="number">' + gmT("Número", "Number") + '</option><option value="yesno">' + gmT("Sim ou não", "Yes or no") + '</option></select>' +
+    '<button type="button" class="u-w-100 u-minh-48px btn-outline" onclick="gmBkAddQ()">' + gmT("Adicionar", "Add") + '</button>';
 
   // The general link
   if (s.enabled && gmBkSettings && gmBkSettings.link) {
-    h += '<div class="card-title" style="margin-top:14px;">' + gmT("Link geral", "General link") + '</div>' +
-      '<p class="muted" style="font-size:12px;margin-bottom:6px;">' + gmT("Poste este link no seu site ou nas redes. Quem agendar vira um lead.", "Post this link on your website or social media. Anyone who books becomes a lead.") + '</p>' +
-      '<p style="overflow-wrap:anywhere;margin-bottom:6px;">' + escHtml(gmBkSettings.link) + '</p>' +
-      '<button type="button" class="btn-outline" style="min-height:44px;" onclick="gmDCopyLink(gmBkSettings.link)">' + gmT("Copiar", "Copy") + '</button>';
+    h += '<div class="u-mt-14px card-title">' + gmT("Link geral", "General link") + '</div>' +
+      '<p class="u-fs-12px u-mb-6px muted">' + gmT("Poste este link no seu site ou nas redes. Quem agendar vira um lead.", "Post this link on your website or social media. Anyone who books becomes a lead.") + '</p>' +
+      '<p class="u-overflow-wrap-anywhere u-mb-6px">' + escHtml(gmBkSettings.link) + '</p>' +
+      '<button type="button" class="u-minh-44px btn-outline" onclick="gmDCopyLink(gmBkSettings.link)">' + gmT("Copiar", "Copy") + '</button>';
   } else if (s.enabled) {
-    h += '<p class="muted" style="margin-top:12px;">' + gmT("O link geral aparece depois de salvar.", "The general link appears after you save.") + '</p>';
+    h += '<p class="u-mt-12px muted">' + gmT("O link geral aparece depois de salvar.", "The general link appears after you save.") + '</p>';
   }
   h += '<div class="err-msg" id="gmBkErr"></div>' +
-    '<button type="button" class="btn-gold" style="width:100%;margin-top:12px;min-height:48px;" onclick="gmBkSave()">' + gmT("Salvar", "Save") + '</button></div>';
+    '<button type="button" class="u-w-100 u-mt-12px u-minh-48px btn-gold" onclick="gmBkSave()">' + gmT("Salvar", "Save") + '</button></div>';
   return h;
 }
 
@@ -19949,12 +20405,12 @@ var GM_BK_FIELD_NAMES = { name: ["Nome", "Name"], phone: ["Telefone", "Phone"], 
 function gmBkLeadInner(lead, d) {
   var h = "";
   if (d.enabled) {
-    h += '<button type="button" class="gm-btn-secondary" style="width:100%;margin:6px 0 10px;" onclick="gmBkSendOpen(\'' + escHtml(lead.id) + '\')">' +
+    h += '<button type="button" class="u-w-100 u-m-6px-0-10px gm-btn-secondary" onclick="gmBkSendOpen(\'' + escHtml(lead.id) + '\')">' +
       gmT("Enviar link de agendamento", "Send booking link") + '</button>';
   }
   var r = d.request;
   if (r) {
-    var inner = '<div style="padding:10px 12px;"><div><strong>' + gmBkStatusText(r) + '</strong></div>';
+    var inner = '<div class="u-p-10px-12px"><div><strong>' + gmBkStatusText(r) + '</strong></div>';
     (r.answers || []).forEach(function(a) {
       inner += '<div class="muted">' + escHtml(isEn() ? a.label_en : a.label_pt) + ': ' + escHtml(isEn() ? a.value_en : a.value_pt) + '</div>';
     });
@@ -20003,8 +20459,8 @@ function gmBkRenderSendSheet() {
       '<a class="gm-contact-btn gm-wa" href="https://wa.me/' + digits + '?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener" onclick="gmBkSendMark()">' + gmIcon("wa") + 'WhatsApp</a>' +
     '</div>' +
     (!phone ? '<p class="gm-warn">' + gmT("Sem telefone no lead; edite o lead para adicionar, ou copie o link.", "No phone on the lead; edit the lead to add one, or copy the link.") + '</p>' : gmDocSendPhoneNote(phone)) +
-    '<div class="gm-field-label" style="margin-top:12px;">' + gmT("Mensagem", "Message") + '</div>' +
-    '<p class="gm-derived-note" style="white-space:pre-wrap;overflow-wrap:anywhere;">' + escHtml(text) + '</p>' +
+    '<div class="u-mt-12px gm-field-label">' + gmT("Mensagem", "Message") + '</div>' +
+    '<p class="u-ws-pre-wrap u-overflow-wrap-anywhere gm-derived-note">' + escHtml(text) + '</p>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmDCopyLink(gmBkSendData.url); gmBkSendMark();">' + gmT("Copiar link", "Copy link") + '</button>' +
     '<button type="button" class="gm-btn-secondary" onclick="gmRenderLeadSheet()">' + gmT("Voltar", "Back") + '</button>' +
     '</div>';
@@ -20079,13 +20535,13 @@ function gmMyDevicesBodyHtml() {
     list.forEach(function(d) {
       html += '<div class="gm-sheet-section" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">' +
         '<div><strong>' + escHtml(d.label || gmT("Aparelho", "Device")) + '</strong><br>' +
-        '<span class="muted" style="font-size:12px;">' + gmT("Adicionado em ", "Added ") + escHtml(String(d.created_at || "").slice(0, 10)) + '</span></div>' +
+        '<span class="u-fs-12px muted">' + gmT("Adicionado em ", "Added ") + escHtml(String(d.created_at || "").slice(0, 10)) + '</span></div>' +
         '<button type="button" class="gm-btn-secondary" onclick="gmMyDevicesRemove(\'' + escHtml(d.id) + '\')">' + gmT("Remover", "Remove") + '</button>' +
         '</div>';
     });
   }
   if (native) {
-    html += '<p class="muted" style="margin-top:14px;">' + gmT(
+    html += '<p class="u-mt-14px muted">' + gmT(
       "Passkeys criadas no site, no iPhone, iPad ou Mac do mesmo Apple ID funcionam no app. Para adicionar um computador, abra o Apex no navegador dele.",
       "Passkeys made on the website, or on an iPhone, iPad or Mac with the same Apple ID, work in the app. To add a computer, open Apex in its browser."
     ) + '</p>';
@@ -20094,10 +20550,10 @@ function gmMyDevicesBodyHtml() {
       html += '<div class="gm-sheet-section">' +
         '<div class="gm-field-label">' + gmT("Nome do aparelho (opcional)", "Device name (optional)") + '</div>' +
         '<input type="text" id="gmMyDeviceName" maxlength="40" value="' + escHtml(gmMyDevicesState.addName || "") + '" style="width:100%;">' +
-        '<button type="button" class="gm-btn-primary" style="margin-top:10px;" ' + (gmMyDevicesState.busy ? "disabled" : "") +
+        '<button type="button" class="u-mt-10px gm-btn-primary" ' + (gmMyDevicesState.busy ? "disabled" : "") +
         ' onclick="gmMyDevicesAdd()">' + gmT("Continuar", "Continue") + '</button></div>';
     } else {
-      html += '<button type="button" class="gm-btn-secondary" style="margin-top:10px;" onclick="gmMyDevicesState.adding=true; gmMyDevicesRender();">' +
+      html += '<button type="button" class="u-mt-10px gm-btn-secondary" onclick="gmMyDevicesState.adding=true; gmMyDevicesRender();">' +
         gmT("Adicionar este aparelho", "Add this device") + '</button>';
     }
   }
@@ -21774,9 +22230,14 @@ function gmGridPlacePop(anchor) {
   var left = Math.max(8, Math.min(r.left, vw - w - 8));
   host.className = "gm-grid-pop";
   host.style.left = left + "px";
-  host.style.top = Math.round(r.bottom + 6) + "px";
+  // Open upward when there is no room below, never past the window's edge.
+  var vh = window.innerHeight || 600;
+  var below = vh - r.bottom - 14, above = r.top - 14;
+  var up = below < 240 && above > below;
+  host.style.top = up ? "auto" : Math.round(r.bottom + 6) + "px";
+  host.style.bottom = up ? Math.round(vh - r.top + 6) + "px" : "auto";
   host.style.width = w + "px";
-  host.style.maxHeight = Math.max(240, (window.innerHeight || 600) - r.bottom - 20) + "px";
+  host.style.maxHeight = Math.round(up ? above : below) + "px";
 }
 function gmGridOpenPop(kind, anchor, key) {
   var host = document.getElementById("gmGridPop");
@@ -22942,7 +23403,7 @@ function gmShowPausedToggle() {
 }
 function gmShowPausedSwitchHtml() {
   gmShowPausedInit();
-  return '<label class="gm-show-paused"><input type="checkbox" ' + (gmShowPaused ? "checked " : "") + 'onchange="gmShowPausedToggle()"><span>' + escHtml(gmT("Mostrar pausados", "Show paused")) + '</span></label>';
+  return '<label class="gm-show-paused" data-help="pipeline#see-leads#12"><input type="checkbox" ' + (gmShowPaused ? "checked " : "") + 'onchange="gmShowPausedToggle()"><span>' + escHtml(gmT("Mostrar pausados", "Show paused")) + '</span></label>';
 }
 
 // Small pills under the stage pill on a stacked or rail row.

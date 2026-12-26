@@ -161,6 +161,24 @@ const missingFrom = (body, plan, typed) => (plan.all_questions || plan.questions
   ok(out.r.status === 200 && out.r.json.sent === true, "and the send succeeds (" + out.r.status + " " + (out.r.json && out.r.json.error_en || "") + ")");
 }
 
+// ── 3c. An installed app from before all_questions: it reads "questions" only ──
+for (const poolOn of [true, false]) {
+  const s = setup();
+  // The old sheet: the plan has no all_questions, so it draws and sends from "questions".
+  const oldRefresh = async () => { await s.refresh(); vm.runInContext("delete gmEstFlow.plan.all_questions;", s.ctx); delete s.ctx.__plan.all_questions; };
+  await oldRefresh();
+  s.pool(poolOn);
+  await oldRefresh();
+  s.fillEmpty();
+  s.ptype("condo");
+  await oldRefresh();
+  const label = "old app, pool " + (poolOn ? "yes" : "no") + ": ";
+  const html = run(s.ctx, "gmEstFlowFormHtml()");
+  ok(Object.keys(s.typed).every((k) => html.indexOf('id="gmEstFlowIn_' + k + '"') !== -1), label + "every typed box is still drawn after a chip tap");
+  const out = await s.sendNow();
+  ok(out.r.status === 200 && out.r.json.sent === true, label + "the send succeeds (" + out.r.status + " " + (out.r.json && out.r.json.error_en || "").slice(0, 80) + ")");
+}
+
 // ── 4. An older Worker without all_questions ─────────────────────────────
 {
   const ctx = sheet();

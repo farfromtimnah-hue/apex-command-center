@@ -25,7 +25,7 @@ const blockEnd = workerSrc.indexOf("// \"Enviar horarios\"");
 const block = workerSrc.slice(blockStart, blockEnd);
 const bkNames = [...block.matchAll(/^(?:async )?function ((?:bk|handle\w*Booking)\w*)\(/gm)].map((m) => m[1]);
 const helpers = ["schedMinutes", "schedHHMM", "schedAddDays", "schedDayOfWeek", "fmtTime12", "tzOffsetMs", "tzShortLabel", "gmStr", "gmNum", "gmDateStr", "gmTimeStr",
-  "gmReferralSlug", "gmEstNewToken", "gmNyNowParts", "gmOwnedRow", "gmInsertLead", "gmLogLeadEvents", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "clientZoneFor", "resolveRequestZone", "gmGetConfig", "gmParseJsonList", "gmParseJsonListNonEmpty", "gmDocSettingsOwnerOnly", "sessionSellerName", "sellerCanActOnLead", "logoVersionParam",
+  "gmReferralSlug", "gmEstNewToken", "gmNyNowParts", "gmOwnedRow", "gmInsertLead", "gmLeadKeyFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "gmLogLeadEvents", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "clientZoneFor", "resolveRequestZone", "gmGetConfig", "gmParseJsonList", "gmParseJsonListNonEmpty", "gmDocSettingsOwnerOnly", "sessionSellerName", "sellerCanActOnLead", "logoVersionParam",
   "docPrettyLink", "docLinkTarget", "docLinkSlugPart", "docLinkRandom", "gmOpeningBalanceAvailable",
   // texts for meetings: switched off in this test, so each returns at once
   "reminderTextsEnabled", "reminderTextDispatch", "reminderTextConfirmed", "reminderTextSnapshots", "reminderTextCancelled", "reminderTextChangedEvent"];

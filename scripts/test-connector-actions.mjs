@@ -48,8 +48,8 @@ function docReady(w, biz) {
   const list = mod.MCP_TOOLS.list;
   ok(list.slice(0, 6).every((t) => t.annotations.readOnlyHint === true), "the six read tools come first and stay read only");
   ok(ACTIONS.every((n) => mod.MCP_TOOLS.isWrite(n)) && !mod.MCP_TOOLS.isWrite("get_estimate_drafts") && !mod.MCP_TOOLS.isWrite("list_estimates"), "the nine actions are actions, the reads are not");
-  ok(list.filter((t) => mod.MCP_TOOLS.isWrite(t.name)).every((t) => JSON.stringify(t.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false })),
-    "every action says readOnlyHint false and destructiveHint false, and nothing else");
+  ok(list.filter((t) => mod.MCP_TOOLS.isWrite(t.name)).every((t) => JSON.stringify(t.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: ["update_lead", "log_lead_follow_up", "save_estimate_draft"].includes(t.name), idempotentHint: false, openWorldHint: false })),
+    "every action says readOnlyHint false, and destructiveHint true only when it modifies, and nothing else");
   const forbidden = ["delete", "remove", "send", "message", "pay", "refund", "charge", "sign", "setting", "people", "invite", "account"];
   ok(list.every((t) => forbidden.every((w) => t.name.indexOf(w) === -1)), "no tool name holds a forbidden word (delete, send, pay, charge, sign...)");
   const base = { name: "make_things", title: "T", area: "leads", description: "x", inputSchema: { type: "object", properties: {}, additionalProperties: false },

@@ -31,7 +31,9 @@ const CURSOR = { type: "string", maxLength: 200, pattern: "^[A-Za-z0-9_-]*$" };
 const RECORD_ID = { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" };
 const DAY = { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" };
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false };
+// An action that only ADDS says destructiveHint false; one that MODIFIES a record says true (directory rule).
 const ACTION = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const CHANGE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 const TEXT = function (most, least) { return least ? { type: "string", minLength: least, maxLength: most } : { type: "string", maxLength: most }; };
 const TIME = { type: "string", pattern: "^[0-9]{2}:[0-9]{2}$" };
 // The lead fields an action may set. Money, costs, the salesperson, the
@@ -127,7 +129,7 @@ const DEFINITIONS = [
         area: "leads", effects: ["change"],
         description: "Changes contact details, notes, the next action or an open stage of one lead of the connected business, by its id. A phone number or an email the lead already has is never replaced (a blank one can be filled in): the owner changes those in Apex. Money, costs, the salesperson and the Closed and Lost stages stay with the owner. Every change is in the lead's history as made by Claude (AI). Nothing is sent to the customer.",
         inputSchema: { type: "object", properties: Object.assign({ id: RECORD_ID, estagio: { type: "string", enum: OPEN_STAGES } }, LEAD_FIELDS), required: ["id"], minProperties: 2, additionalProperties: false },
-        annotations: ACTION
+        annotations: CHANGE
     },
     {
         name: "add_lead_note",
@@ -140,10 +142,10 @@ const DEFINITIONS = [
     {
         name: "log_lead_follow_up",
         title: "Log a follow up",
-        area: "leads", effects: ["add"],
+        area: "leads", effects: ["change"],
         description: "Records a contact attempt or follow up with a lead of the connected business (how, what came of it, a note), logged by Claude (AI). It records what the owner says happened; it does not contact anyone.",
         inputSchema: { type: "object", properties: { lead_id: RECORD_ID, method: { type: "string", enum: CONTACT_METHODS }, result: { type: "string", enum: CONTACT_RESULTS }, notes: TEXT(2000) }, required: ["lead_id", "method"], additionalProperties: false },
-        annotations: ACTION
+        annotations: CHANGE
     },
     {
         name: "create_calendar_entry",
@@ -167,7 +169,7 @@ const DEFINITIONS = [
     {
         name: "save_estimate_draft",
         title: "Build an estimate with the owner",
-        area: "estimates", effects: ["add"],
+        area: "estimates", effects: ["change"],
         description: "Starts or continues an estimate that Claude builds WITH the owner, one answer at a time. Send only the fields you have; a field sent replaces the saved one, and options replace the saved options whole. Give draft_id to continue a saved one. In sources, say where each value you filled without the owner came from (a public page, the price list). The answer lists what is still missing and the question to ask the owner for each. Nothing is sent to the customer; when nothing is missing, place_estimate_draft makes it a draft estimate in Apex.",
         inputSchema: { type: "object", properties: {
             draft_id: RECORD_ID, lead_id: RECORD_ID, job_name: TEXT(200), customer_name: TEXT(200), customer_email: TEXT(120), customer_phone: TEXT(40), customer_address: TEXT(400),
@@ -176,7 +178,7 @@ const DEFINITIONS = [
             terms_included: TEXT(4000), terms_excluded: TEXT(4000), customer_notes: TEXT(12000), internal_notes: TEXT(4000),
             sources: { type: "array", maxItems: 40, items: SOURCE }
         }, additionalProperties: false },
-        annotations: ACTION
+        annotations: CHANGE
     },
     {
         name: "get_estimate_drafts",
@@ -217,7 +219,7 @@ function deepFreeze(value) {
 // effect that is never grantable. A tool that declares no effect must be read
 // only. An ACTION declares exactly one effect of AI_ACTION_EFFECTS, has an area
 // that has a draft switch, and declares readOnlyHint false, destructiveHint
-// false, idempotentHint false and openWorldHint false. The Worker's own list is
+// true when its effect is change and false when it is add, idempotentHint false and openWorldHint false. The Worker's own list is
 // built once, below.
 export function mcpBuildRegistry(definitions) {
     const list = [];
@@ -240,7 +242,7 @@ export function mcpBuildRegistry(definitions) {
         if (isAction) {
             if (declared.length !== 1 || AI_ACTION_EFFECTS.indexOf(declared[0]) === -1) { throw new Error("tool registry: " + name + " declares an effect that is not an action"); }
             if (AI_DRAFT_AREAS.indexOf(def.area) === -1) { throw new Error("tool registry: " + name + " is an action in an area with no draft switch"); }
-            if (!hints || hints.readOnlyHint !== false || hints.destructiveHint !== false || hints.idempotentHint !== false || hints.openWorldHint !== false || Object.keys(hints).length !== 4) {
+            if (!hints || hints.readOnlyHint !== false || hints.destructiveHint !== (declared[0] === "change") || hints.idempotentHint !== false || hints.openWorldHint !== false || Object.keys(hints).length !== 4) {
                 throw new Error("tool registry: " + name + " is an action without the action hints");
             }
         } else if (!hints || hints.readOnlyHint !== true || hints.destructiveHint !== false || Object.keys(hints).length !== 2) { throw new Error("tool registry: " + name + " is not read only"); }
@@ -251,7 +253,7 @@ export function mcpBuildRegistry(definitions) {
         if (typeof def.title !== "string" || !def.title || typeof def.description !== "string" || !def.description) { throw new Error("tool registry: " + name + " has no title or description"); }
         // What tools/list returns: a copy, so no two tools share an object.
         const wire = JSON.parse(JSON.stringify({ name: name, title: def.title, description: def.description, inputSchema: schema,
-            annotations: isAction ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } : { readOnlyHint: true, destructiveHint: false } }));
+            annotations: isAction ? { readOnlyHint: false, destructiveHint: declared[0] === "change", idempotentHint: false, openWorldHint: false } : { readOnlyHint: true, destructiveHint: false } }));
         list.push(wire);
         areas.set(name, def.area);
         schemas.set(name, wire.inputSchema);

@@ -22,7 +22,7 @@ const FNS = [
   "handlePostPasskeyInviteVerifyCode", "passkeyEnsureLogin", "handlePostPasskeyInviteRegister",
   "sendCounterRead", "sendCounterIncrement", "sendCounterDayKey", "sendCounterMonthKey", "sendCounterMaybeAlert", "sendCounterMonthlyCap", "sendCounterMonthlyBlocked", "passkeySmsMonthlyCap", "reminderSmsDailyCap", "reminderSmsMonthlyCap", "easternDateStr",
   "adultConfirmEnabled", "adultConfirmUserKey", "adultConfirmNeeded", "adultConfirmRecord", "handlePostMeAdultConfirm", "handleGetRole", "meLanguageResolve",
-  "passkeyPeopleActor", "passkeyMayManage", "passkeyPublicPerson", "passkeyInviterName", "passkeyInviteResponse",
+  "passkeyPeopleActor", "passkeyMayManage", "passkeyMayView", "passkeyPublicPerson", "passkeyInviterName", "passkeyInviteResponse",
   "passkeyForbidden", "handleGetGmPeople", "handlePostGmPeople", "passkeyLoadPersonFor", "handlePostGmPersonInvite",
   "handlePostGmPersonStatus", "handleGmOwnerInvite", "passkeyIsRoutePath", "passkeyRoute",
   "loginRoleRuleHit", "loginRoleDenied", "enforceClientRoleGate", "enforceClientRoleGateChecks",

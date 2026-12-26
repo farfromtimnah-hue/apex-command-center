@@ -27,7 +27,34 @@
 		A1E5F0051000000000000002 /* ApexTapToPayPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0051000000000000001 /* ApexTapToPayPlugin.swift */; };
 		A1E5F0A11000000000000002 /* ApexPasskeyPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0A11000000000000001 /* ApexPasskeyPlugin.swift */; };
 		A1E5F0A12000000000000002 /* ApexMediaPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5F0A12000000000000001 /* ApexMediaPlugin.swift */; };
+		C5F1CE0000000000000000B1 /* ApexShareInboxPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5F1CE0000000000000000A1 /* ApexShareInboxPlugin.swift */; };
+		C5F1CE0000000000000000B2 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5F1CE0000000000000000A2 /* ShareViewController.swift */; };
+		C5F1CE0000000000000000B3 /* ApexShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C5F1CE0000000000000000A5 /* ApexShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C5F1CE000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C5F1CE000000000000000010;
+			remoteInfo = ApexShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C5F1CE000000000000000020 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C5F1CE0000000000000000B3 /* ApexShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -53,9 +80,21 @@
 		A1E5F0A11000000000000001 /* ApexPasskeyPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexPasskeyPlugin.swift; sourceTree = "<group>"; };
 		A1E5F0A12000000000000001 /* ApexMediaPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexMediaPlugin.swift; sourceTree = "<group>"; };
 		A1E5F0061000000000000001 /* App.Debug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.Debug.entitlements; sourceTree = "<group>"; };
+		C5F1CE0000000000000000A1 /* ApexShareInboxPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApexShareInboxPlugin.swift; sourceTree = "<group>"; };
+		C5F1CE0000000000000000A2 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		C5F1CE0000000000000000A3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C5F1CE0000000000000000A4 /* ApexShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ApexShare.entitlements; sourceTree = "<group>"; };
+		C5F1CE0000000000000000A5 /* ApexShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ApexShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		C5F1CE000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3011FED79650016851F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -73,6 +112,7 @@
 			children = (
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
+				C5F1CE000000000000000030 /* ApexShare */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -81,6 +121,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				C5F1CE0000000000000000A5 /* ApexShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -98,6 +139,7 @@
 				A1E5F0051000000000000001 /* ApexTapToPayPlugin.swift */,
 				A1E5F0A11000000000000001 /* ApexPasskeyPlugin.swift */,
 				A1E5F0A12000000000000001 /* ApexMediaPlugin.swift */,
+				C5F1CE0000000000000000A1 /* ApexShareInboxPlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -113,6 +155,16 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		C5F1CE000000000000000030 /* ApexShare */ = {
+			isa = PBXGroup;
+			children = (
+				C5F1CE0000000000000000A2 /* ShareViewController.swift */,
+				C5F1CE0000000000000000A3 /* Info.plist */,
+				C5F1CE0000000000000000A4 /* ApexShare.entitlements */,
+			);
+			path = ApexShare;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -123,10 +175,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				C5F1CE000000000000000020 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C5F1CE000000000000000002 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -136,6 +190,22 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C5F1CE000000000000000010 /* ApexShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C5F1CE000000000000000040 /* Build configuration list for PBXNativeTarget "ApexShare" */;
+			buildPhases = (
+				C5F1CE000000000000000011 /* Sources */,
+				C5F1CE000000000000000012 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ApexShare;
+			productName = ApexShare;
+			productReference = C5F1CE0000000000000000A5 /* ApexShare.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -149,6 +219,10 @@
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
+						ProvisioningStyle = Automatic;
+					};
+					C5F1CE000000000000000010 = {
+						CreatedOnToolsVersion = 16.0;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -171,6 +245,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				C5F1CE000000000000000010 /* ApexShare */,
 			);
 		};
 /* End PBXProject section */
@@ -208,10 +283,27 @@
 				A1E5F0051000000000000002 /* ApexTapToPayPlugin.swift in Sources */,
 				A1E5F0A11000000000000002 /* ApexPasskeyPlugin.swift in Sources */,
 				A1E5F0A12000000000000002 /* ApexMediaPlugin.swift in Sources */,
+				C5F1CE0000000000000000B1 /* ApexShareInboxPlugin.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C5F1CE000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C5F1CE0000000000000000B2 /* ShareViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C5F1CE000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C5F1CE000000000000000010 /* ApexShare */;
+			targetProxy = C5F1CE000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC30B1FED79650016851F /* Main.storyboard */ = {
@@ -395,6 +487,54 @@
 			};
 			name = Release;
 		};
+		C5F1CE000000000000000041 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ApexShare/ApexShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				DEVELOPMENT_TEAM = 9W5WP66A7Z;
+				INFOPLIST_FILE = ApexShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.resonatebusinesssystems.apexcommandcenter.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C5F1CE000000000000000042 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ApexShare/ApexShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				DEVELOPMENT_TEAM = 9W5WP66A7Z;
+				INFOPLIST_FILE = ApexShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.resonatebusinesssystems.apexcommandcenter.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -412,6 +552,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C5F1CE000000000000000040 /* Build configuration list for PBXNativeTarget "ApexShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C5F1CE000000000000000041 /* Debug */,
+				C5F1CE000000000000000042 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

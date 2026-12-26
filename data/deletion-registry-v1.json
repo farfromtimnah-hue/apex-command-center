@@ -22,6 +22,14 @@
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"
   },
+  "affiliate_payout_items": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "affiliate_payouts": {
+   "action": "none",
+   "reason": "Apex's own data; no row belongs to a customer business"
+  },
   "affiliate_proof": {
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"
@@ -373,6 +381,10 @@
    "reason": "Apex's own billing and tax records of that business"
   },
   "billing_accounts": {
+   "action": "keep",
+   "reason": "Apex's own billing and tax records of that business"
+  },
+  "billing_alert_deliveries": {
    "action": "keep",
    "reason": "Apex's own billing and tax records of that business"
   },
@@ -816,6 +828,11 @@
    "where": "client_id = ?1",
    "order": 50
   },
+  "gm_connect_finish": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
   "gm_contract_custom_clauses": {
    "action": "delete",
    "where": "client_id = ?1",
@@ -1047,6 +1064,16 @@
     }
    ]
   },
+  "gm_lead_links": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "gm_lead_merge_rows": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
   "gm_lead_other_log": {
    "action": "delete",
    "where": "client_id = ?1",
@@ -1155,6 +1182,11 @@
      "picture": false
     }
    ]
+  },
+  "gm_text_templates": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
   },
   "gm_thumbtack_businesses": {
    "action": "delete",
@@ -1291,6 +1323,12 @@
    "where": "client_id = ?1",
    "order": 50
   },
+  "ai_changes": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "key": "id"
+  },
   "ai_estimate_drafts": {
    "action": "delete",
    "where": "client_id = ?1",
@@ -1322,6 +1360,44 @@
   "ai_alert_marks": {
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"
+  },
+  "cf_files": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50,
+   "files": [
+    {
+     "bucket": "ASSETS",
+     "col": "r2_key",
+     "picture": "image",
+     "type_col": "content_type"
+    }
+   ]
+  },
+  "cf_file_meta": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_folders": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_slots": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_settings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "cf_person_perms": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
   }
  },
  "export": {
@@ -2138,6 +2214,24 @@
    "uploaded_by",
    "created_at"
   ],
+  "gm_lead_links": [
+   "id",
+   "client_id",
+   "lead_id",
+   "other_lead_id",
+   "kind",
+   "created_at",
+   "created_by"
+  ],
+  "gm_lead_merge_rows": [
+   "id",
+   "client_id",
+   "survivor_lead_id",
+   "merged_lead_id",
+   "table_name",
+   "row_id",
+   "created_at"
+  ],
   "gm_lead_other_log": [
    "id",
    "client_id",
@@ -2226,7 +2320,25 @@
    "meta_adset_name",
    "meta_campaign_objective",
    "meta_form_name",
-   "meta_lead_created_at"
+   "meta_lead_created_at",
+   "is_couple",
+   "spouse_name",
+   "spouse_phone",
+   "has_kids",
+   "kids_names",
+   "decision_maker",
+   "default_contact",
+   "pref_method_primary",
+   "pref_method_spouse",
+   "lang_primary",
+   "lang_spouse",
+   "phone_key",
+   "spouse_phone_key",
+   "email_key",
+   "sources_json",
+   "merged_into_lead_id",
+   "merged_at",
+   "thumbtack_review_link"
   ],
   "gm_material_settings": [
    "client_id",
@@ -2358,6 +2470,22 @@
    "address",
    "phone"
   ],
+  "gm_text_templates": [
+   "id",
+   "client_id",
+   "group_name",
+   "title",
+   "body_en",
+   "body_pt",
+   "body_es",
+   "objection_key",
+   "favorite",
+   "sort_order",
+   "archived",
+   "created_at",
+   "updated_at",
+   "updated_by"
+  ],
   "gm_thumbtack_businesses": [
    "id",
    "client_id",
@@ -2367,6 +2495,65 @@
    "last_error",
    "last_lead_at",
    "created_at",
+   "updated_at"
+  ],
+  "cf_files": [
+   "id",
+   "client_id",
+   "file_name",
+   "content_type",
+   "size_bytes",
+   "uploaded_by",
+   "created_at"
+  ],
+  "cf_file_meta": [
+   "client_id",
+   "source",
+   "source_id",
+   "type_key",
+   "folder_id",
+   "title",
+   "expires_on",
+   "expiry_skipped",
+   "private",
+   "updated_by",
+   "updated_at"
+  ],
+  "cf_folders": [
+   "id",
+   "client_id",
+   "job_id",
+   "parent_id",
+   "name",
+   "private",
+   "created_by",
+   "created_at",
+   "removed_at"
+  ],
+  "cf_slots": [
+   "id",
+   "client_id",
+   "side",
+   "type_key",
+   "label_en",
+   "label_pt",
+   "sort",
+   "removed_at"
+  ],
+  "cf_settings": [
+   "client_id",
+   "same_setup"
+  ],
+  "cf_person_perms": [
+   "client_id",
+   "person_key",
+   "files_own",
+   "files_all",
+   "files_private",
+   "money",
+   "costs",
+   "prices",
+   "updated_by",
    "updated_at"
   ]
  },
@@ -2459,6 +2646,11 @@
   {
    "bucket": "TASK_FILES",
    "re": "^tasks/{child:tasks}/",
+   "picture": "image"
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^client-files/{client}/",
    "picture": "image"
   }
  ],

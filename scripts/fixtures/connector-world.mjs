@@ -123,7 +123,9 @@ export function makeNamespace(opts) {
 export const INDEX_MIGRATION = "migrations/" + readdirSync(new URL("migrations/", root)).filter(function (f) { return /^\d{4}-\d{2}-\d{2}_login_people_client_status\.sql$/.test(f); })[0];
 export const FULL_SCHEMA = ["scripts/fixtures/live-schema-2026-10-30.sql", "migrations/2026-12-05_client_access_switch.sql", "migrations/2026-12-05_client_login_off.sql", INDEX_MIGRATION,
   // Run 3: the columns the tools read that were added after the schema file was taken.
-  "migrations/2026-11-05_job_address.sql", "migrations/2026-11-13_lead_reason_pause_finance.sql"];
+  "migrations/2026-11-05_job_address.sql", "migrations/2026-11-13_lead_reason_pause_finance.sql",
+  // Main: the lead card columns (merge marks, matching keys) every lead write uses.
+  "migrations/lead_card_redesign.sql"];
 // Every database makeDb made in this process, so a test can check them all.
 export const allDbs = [];
 export function makeDb(opts) {
@@ -226,6 +228,10 @@ const sending = { n: 0, log: null, err: null, fetch: null };
 export function makeWorld(opts) {
   opts = opts || {};
   const W = loadWorker();
+  // Stage 1 allow list: the live Worker lists only the sandbox test client. The made up businesses of these tests are
+  // added here; opts.allow replaces the list (an empty list is nobody). test-connector-stage1.mjs tests the list itself.
+  if (opts.allow) { W.MCP_ALLOWED_BUSINESSES.length = 0; }
+  (opts.allow || ["biz_1", "biz_2", "biz_3"]).forEach(function (b) { W.MCP_ALLOWED_BUSINESSES.push(b); });
   const d = opts.d || makeDb(opts.db);
   const ns = opts.ns || makeNamespace(opts.budget);
   const env = Object.assign({ DB: d.DB, CLAUDE_BUDGET: ns, FIREBASE_PROJECT_ID: "test", MCP_ENABLED: "1", MCP_PUBLIC_ORIGIN: ORIGIN, MCP_TOKEN_KEY: KEY }, opts.env || {});

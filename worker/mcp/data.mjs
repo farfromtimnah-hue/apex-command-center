@@ -112,10 +112,10 @@ export const MCP_STATEMENTS = Object.freeze({
     // columns: never every column, never a token, a link, a commission or a
     // location. A statement whose name ends in Finance is the same read with
     // the money columns: it runs only when the owner switched finances on.
-    leadsPage: "SELECT rowid AS pos, id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, paused_until, cliente, servico, origem, proxima_acao, vendedor, city FROM gm_leads WHERE client_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 50",
-    leadsPageFinance: "SELECT rowid AS pos, id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, valor FROM gm_leads WHERE client_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 50",
-    leadOne: "SELECT id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, data_estimate, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, telefone, email, address, addr_city, addr_state, addr_zip, servico_desc, observacao, lost_reason FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
-    leadOneFinance: "SELECT id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, data_estimate, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, telefone, email, address, addr_city, addr_state, addr_zip, servico_desc, observacao, lost_reason, valor, contract_price_cents, final_total_cents, material, mao_de_obra, outros, custo_administrativo, status_financiamento, finance_status FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
+    leadsPage: "SELECT rowid AS pos, id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, paused_until, cliente, servico, origem, proxima_acao, vendedor, city FROM gm_leads WHERE client_id = ? AND rowid < ? AND merged_into_lead_id IS NULL ORDER BY rowid DESC LIMIT 50",
+    leadsPageFinance: "SELECT rowid AS pos, id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, valor FROM gm_leads WHERE client_id = ? AND rowid < ? AND merged_into_lead_id IS NULL ORDER BY rowid DESC LIMIT 50",
+    leadOne: "SELECT id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, data_estimate, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, telefone, email, address, addr_city, addr_state, addr_zip, servico_desc, observacao, lost_reason FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id IS NULL LIMIT 1",
+    leadOneFinance: "SELECT id, estagio, data_lead, data_contato, followups, stage_changed_at, created_at, data_estimate, paused_until, cliente, servico, origem, proxima_acao, vendedor, city, telefone, email, address, addr_city, addr_state, addr_zip, servico_desc, observacao, lost_reason, valor, contract_price_cents, final_total_cents, material, mao_de_obra, outros, custo_administrativo, status_financiamento, finance_status FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id IS NULL LIMIT 1",
     leadNotes: "SELECT rowid AS pos, created_at, body, created_by FROM gm_notes WHERE parent_type = ? AND parent_id = ? AND client_id = ? AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT 50",
     leadContacts: "SELECT rowid AS pos, method, result, logged_at, notes, objection, logged_by FROM gm_lead_contacts WHERE lead_id = ? AND client_id = ? AND (logged_at, rowid) < (?, ?) ORDER BY logged_at DESC, rowid DESC LIMIT 50",
     eventsPage: "SELECT rowid AS pos, id, event_type, event_date, start_time, end_time, all_day, job_id, lead_id, title, location, assigned_to FROM gm_events WHERE client_id = ? AND event_date >= ? AND event_date <= ? AND (event_date > ? OR rowid > ?) ORDER BY event_date, rowid LIMIT 26",
@@ -148,9 +148,11 @@ export const MCP_STATEMENTS = Object.freeze({
     estDraftRelease: "UPDATE ai_estimate_drafts SET placed_estimate_id = NULL, placed_at = NULL, updated_at = ? WHERE id = ? AND client_id = ? AND placed_estimate_id = ?",
     // ---- small reads a draft action needs before it calls the app
     estimateState: "SELECT id, status, lead_id FROM gm_estimates WHERE id = ? AND client_id = ? LIMIT 1",
-    leadExists: "SELECT id FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
+    leadExists: "SELECT id FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id IS NULL LIMIT 1",
+    // A lead that was merged into another: a hidden copy nothing is written on.
+    leadMerged: "SELECT id FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id IS NOT NULL LIMIT 1",
     // The phone and the email a lead holds now (security review: an action never replaces one that is set).
-    leadContact: "SELECT telefone, email FROM gm_leads WHERE id = ? AND client_id = ? LIMIT 1",
+    leadContact: "SELECT telefone, email FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id IS NULL LIMIT 1",
     priceRates: "SELECT id, price FROM gm_pricing WHERE client_id = ? AND id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) LIMIT 30",
     purgeNextBusiness: "SELECT client_id FROM ai_action_log WHERE client_id > ? ORDER BY client_id LIMIT 1",
     businessExists: "SELECT 1 AS here FROM clients WHERE id = ? LIMIT 1",
@@ -658,6 +660,9 @@ export function mcpData(env, who, origin, limits) {
             if (!idOk(id)) { throw new Error("mcpData: bad id"); }
             const rows = await read(MCP_STATEMENTS.estimateState, [id, businessId]);
             return rows.length === 1 ? rows[0] : null;
+        },
+        leadMerged: async function (id) {
+            return (await read(MCP_STATEMENTS.leadMerged, [id, businessId])).length === 1;
         },
         leadExists: async function (id) {
             if (!idOk(id)) { throw new Error("mcpData: bad id"); }

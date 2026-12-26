@@ -72,13 +72,13 @@ const FN_BASE = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireCli
   "handlePostGmAbcDraftRefreshDescriptions", "abcLenToInches", "abcCoverageHint", "abcCap", "abcItemSafe", "handleGetGmAbcItem", "gmEstimateLinePairs",
   "abcDateOk", "abcTodayUtc",
   "abcNoContractReady", "abcDraftReadiness", "abcDraftEnsureForEstimate", "abcDraftAdoptEstimateDrafts", "handlePostGmAbcDraftNew", "abcFillPairNames", "abcFetchAccounts", "abcEnsurePairNames", "abcDraftLeadId", "abcLeadAddress", "abcDraftPendingLocation",
-  "abcPkcePair", "abcAuthorizeUrl", "abcBack", "abcStateUse", "abcRedirectUri", "abcWebhookUrl", "handlePostGmAbcConnect", "handleGetAbcCallback", "handlePostAbcWebhook",
+  "abcPkcePair", "abcAuthorizeUrl", "abcBack", "abcStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "connectFinishSecondsLeft", "abcConnectApply", "handlePostGmAbcFinish", "abcRedirectUri", "abcWebhookUrl", "handlePostGmAbcConnect", "handleGetAbcCallback", "handlePostAbcWebhook",
   "handleGetAbcSandboxPing", "handleGetAbcProductionPing", "abcPing",
   "handleGetGmAbcAccounts", "handlePostGmAbcAccount", "handlePostGmAbcDisconnect", "abcWebhookRegister", "abcWebhookRemove", "abcStatusPayload", "handleGetGmAbcStatus",
   "gmEstParseOptions", "gmEstWriteOptions", "gmEstOptTotals", "gmCents", "gmEstLineAmountCents", "gmEstParseDiscount", "gmEstOptDiscount", "gmEstOptionTotals", "gmEstDiscountCents",
   "clientRequestAllowed", "sellerRequestAllowed"];
 export const FNS = FN_BASE.filter(hasFn);
-const VARS_ALL = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "ABC", "ABC_NA_PT", "ABC_NA_EN",
+const VARS_ALL = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "CONNECT_FINISH", "ABC", "ABC_NA_PT", "ABC_NA_EN",
   "PUBLIC_READ_HITS", "PUBLIC_READ_HITS_SWEPT", "ABC_REFRESHING", "ABC_SHIPTO_RE", "ABC_BRANCH_RE", "ABC_ITEM_RE", "ABC_UOM_RE",
   "GM_COST_LINE_TYPES", "GM_PRICING_KINDS", "GM_PRICING_SELLER_FIELDS", "ABC_PL_INSERT", "GM_EST_LINE_TYPES", "GM_EST_TIERS", "GM_MATERIAL_FIELDS", "ABC_PO_RE", "ABC_ID_RE", "ABC_STATE_RE", "ABC_ZIP_RE", "ABC_EMAIL_RE", "ABC_BRANCH_READY", "ABC_NOCON_READY", "ABC_NAMES_LAST"];
 export const VARS = VARS_ALL.filter(function (v) { try { varSrc(v); return true; } catch (e) { return false; } });

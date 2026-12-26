@@ -91,7 +91,8 @@ const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const mcpLines = toml.split("\n").filter((l) => /MCP_ENABLED/.test(l));
 ok(mcpLines.length === 1, "wrangler.toml holds exactly one MCP_ENABLED line", mcpLines);
 ok(mcpLines.length === 1 && /^MCP_ENABLED\s*=\s*"[01]"\s*$/.test(mcpLines[0]), "its value is \"0\" or \"1\"", mcpLines);
-ok(toml.split("\n").filter((l) => /MCP/.test(l)).length === 1, "no other line of wrangler.toml names MCP (no origin, no key)");
+const otherMcp = toml.split("\n").filter((l) => /MCP/.test(l) && !/^MCP_ENABLED\s*=/.test(l));
+ok(JSON.stringify(otherMcp) === JSON.stringify(['MCP_PUBLIC_ORIGIN = "https://mcp.resonateai.online"']), "the only other line of wrangler.toml that names MCP is the permanent public address (no key)", otherMcp);
 ok(toml.indexOf(mcpLines[0]) > toml.indexOf("[vars]"), "the line is under [vars]");
 
 T.done();

@@ -372,8 +372,8 @@ for (const tpl of TPLS) {
   const none = (await h.compose(cleanFx("T1"))).comp;
   ok(none.cleaning.booking === null, "no booking for the lead: nothing is pre-filled from one");
   ok(JSON.stringify(F.contractCleaningBookingAnswers("not json")) === "{}" && F.contractCleaningBookingPrefill({ answers: { frequency: "once", pets: "yes" } }).fill.frequency === undefined, "an unreadable booking answer or one with no clause wording fills nothing");
-  ok(/SELECT id, answers_json, booked_at FROM gm_booking_requests WHERE client_id = \? AND lead_id = \? AND status = 'booked' ORDER BY booked_at DESC/.test(workerSrc) && (workerSrc.match(/gm_booking_requests/g) || []).length === (readFileSync(new URL("worker/index.js", root), "utf8").match(/(INSERT INTO|UPDATE|FROM|JOIN) gm_booking_requests/g) || []).length + 0,
-    "the booking table is only read by the contract code (one SELECT of the latest booked request); the appointment reminders also LEFT JOIN it for the text-consent flag (commit 8ccd0fb3)");
+  ok(/SELECT id, answers_json, booked_at FROM gm_booking_requests WHERE client_id = \? AND lead_id = \? AND status = 'booked' ORDER BY booked_at DESC/.test(workerSrc) && (workerSrc.match(/gm_booking_requests/g) || []).length === (readFileSync(new URL("worker/index.js", root), "utf8").match(/(INSERT INTO|UPDATE|FROM|JOIN) gm_booking_requests/g) || []).length + 1,
+    "the booking table is only read by the contract code (one SELECT of the latest booked request); the appointment reminders also LEFT JOIN it for the text-consent flag (commit 8ccd0fb3); the lead merge names it once in GM_MERGE_CHILD_TABLES to move its rows to the surviving lead (+ 1)");
 }
 
 // ── I. Template changes and the stored choice ────────────────────────────

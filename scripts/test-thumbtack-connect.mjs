@@ -14,16 +14,16 @@ const migration = readFileSync(new URL("migrations/thumbtack_connect.sql", root)
 
 const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientAccess", "sessionSellerName", "actorName",
   "tokenEncKey", "tokenIsSealed", "tokenSeal", "tokenOpen", "bytesToB64", "b64ToBytes", "gmStr", "gmEstNewToken",
-  "gmLogLeadEvents", "gmInsertLead", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
+  "gmLogLeadEvents", "gmInsertLead", "gmThumbtackReviewLinkParse", "gmLeadKeyFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
   "metaHex", "metaHmac", "metaSafeEqual", "metaScrub", "metaPlain", "metaAfter", "metaFmtPhone", "contractFmtPhone", "metaNyStamp",
   "thumbtackSettings", "thumbtackClientAllowed", "thumbtackTablesReady", "thumbtackNotAvailable", "thumbtackOwnerGuard", "thumbtackRedirectUri",
   "thumbtackWebhookUrl", "thumbtackHeaderValue", "thumbtackFetch", "thumbtackApi", "thumbtackErrTransient", "thumbtackTokenCall",
-  "thumbtackAuthorizeUrl", "thumbtackBack", "thumbtackStateUse", "thumbtackFlagReconnect", "thumbtackAccessToken",
+  "thumbtackAuthorizeUrl", "thumbtackBack", "thumbtackStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "connectFinishSecondsLeft", "thumbtackConnectApply", "handlePostGmThumbtackFinish", "thumbtackFlagReconnect", "thumbtackAccessToken",
   "thumbtackStatusPayload", "thumbtackSubscribe", "thumbtackRemoveConnection", "thumbtackGrantedBusinesses", "thumbtackAfter",
   "handleGetGmThumbtackStatus", "handlePostGmThumbtackConnect", "handlePostGmThumbtackDisconnect", "handleGetGmThumbtackPhones", "handlePostGmThumbtackTestLead",
   "thumbtackE164", "handlePostGmThumbtackPhones", "handleGetThumbtackCallback", "thumbtackFmtPhone", "thumbtackLeadFields",
   "thumbtackStoreEvent", "thumbtackProcessEvent", "handlePostThumbtackWebhook", "thumbtackCron"];
-const VARS = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE",
+const VARS = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "CONNECT_FINISH", "APEX_TIMEZONE",
   "GM_MONTH_NAMES_PT", "GM_LEAD_COST_FIELDS", "GM_LEAD_REASON_COLS", "GM_ORIGENS", "THUMBTACK", "THUMBTACK_LEAD_ORIGEM", "THUMBTACK_ACTOR", "THUMBTACK_NA_PT", "THUMBTACK_NA_EN"];
 
 const CLIENT_ID = "tt-client-id-123";
@@ -55,7 +55,7 @@ async function read(res) {
 function world(opts) {
   opts = opts || {};
   const d = makeDb();
-  d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, mes_lead TEXT, data_lead TEXT, cliente TEXT NOT NULL, telefone TEXT, email TEXT, origem TEXT, parceiro_id TEXT, servico TEXT, observacao TEXT, vendedor TEXT, data_contato TEXT, data_estimate TEXT, valor REAL, estagio TEXT NOT NULL DEFAULT 'novo_lead', followups INTEGER, proxima_acao TEXT, mes_fechamento TEXT, address TEXT, city TEXT, addr_street TEXT, addr_city TEXT, addr_state TEXT, addr_zip TEXT, addr_access TEXT, addr_lat REAL, addr_lon REAL, addr_located TEXT, created_by TEXT, updated_by TEXT, material REAL, mao_de_obra REAL, outros REAL, custo_administrativo REAL, comissao REAL, imposto REAL, lost_reason TEXT, lost_reason_detail TEXT, lost_reason_source TEXT, parsed_from TEXT, paused_until TEXT, paused_at TEXT, paused_reason TEXT, finance_status TEXT, finance_status_other TEXT, pause_banner_cleared_at TEXT, pause_banner_cleared_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
+  d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, mes_lead TEXT, data_lead TEXT, cliente TEXT NOT NULL, telefone TEXT, email TEXT, origem TEXT, parceiro_id TEXT, servico TEXT, observacao TEXT, vendedor TEXT, data_contato TEXT, data_estimate TEXT, valor REAL, estagio TEXT NOT NULL DEFAULT 'novo_lead', followups INTEGER, proxima_acao TEXT, mes_fechamento TEXT, address TEXT, city TEXT, addr_street TEXT, addr_city TEXT, addr_state TEXT, addr_zip TEXT, addr_access TEXT, addr_lat REAL, addr_lon REAL, addr_located TEXT, created_by TEXT, updated_by TEXT, material REAL, mao_de_obra REAL, outros REAL, custo_administrativo REAL, comissao REAL, imposto REAL, lost_reason TEXT, lost_reason_detail TEXT, lost_reason_source TEXT, parsed_from TEXT, paused_until TEXT, paused_at TEXT, paused_reason TEXT, finance_status TEXT, finance_status_other TEXT, pause_banner_cleared_at TEXT, pause_banner_cleared_by TEXT, is_couple INTEGER DEFAULT 0, spouse_name TEXT, spouse_phone TEXT, has_kids INTEGER DEFAULT 0, kids_names TEXT, decision_maker TEXT, default_contact TEXT DEFAULT 'primary', pref_method_primary TEXT, pref_method_spouse TEXT, lang_primary TEXT, lang_spouse TEXT, phone_key TEXT, spouse_phone_key TEXT, email_key TEXT, sources_json TEXT, merged_into_lead_id TEXT, merged_at TEXT, thumbtack_review_link TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
   d.raw.exec("CREATE TABLE gm_lead_events (id TEXT PRIMARY KEY, lead_id TEXT NOT NULL, client_id TEXT NOT NULL, action TEXT NOT NULL, field TEXT, old_value TEXT, new_value TEXT, actor TEXT, reason TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
   d.raw.exec("CREATE TABLE users (email TEXT, client_id TEXT, role TEXT)");
   d.raw.exec("CREATE TABLE client_logins (username TEXT, client_id TEXT, seller_name TEXT)");
@@ -194,6 +194,15 @@ function hook(w, body, over) {
   const stOnly = world({ env: { THUMBTACK_CLIENT_ID: CLIENT_ID, THUMBTACK_CLIENT_SECRET: SECRET, TOKEN_ENC_KEY: ENV_OK.TOKEN_ENC_KEY } });
   const sst = await read(await stOnly.F.handleGetGmThumbtackStatus("c1", get("/x"), stOnly.env));
   ok(sst.data.available === false, "staging mode with only the PRODUCTION credentials is not available (they are never reused)");
+  // A listed business stays on staging after everyone else moves to production.
+  const both = { THUMBTACK_ENV: "production", THUMBTACK_STAGING_CLIENTS: "c1", THUMBTACK_STAGING_CLIENT_ID: CLIENT_ID, THUMBTACK_STAGING_CLIENT_SECRET: SECRET, THUMBTACK_CLIENT_ID: "prod-id", THUMBTACK_CLIENT_SECRET: "prod-secret", TOKEN_ENC_KEY: ENV_OK.TOKEN_ENC_KEY };
+  const mix = world({ env: both });
+  const m1 = await read(await mix.F.handlePostGmThumbtackConnect("c1", post("/x"), mix.env));
+  ok(new URL(m1.data.url).origin === "https://staging-auth.thumbtack.com" && new URL(m1.data.url).searchParams.get("client_id") === CLIENT_ID, "production on: the listed business still signs in at staging with the staging id");
+  user = RIVAL;
+  const m2 = await read(await mix.F.handlePostGmThumbtackConnect("c2", post("/x"), mix.env));
+  ok(new URL(m2.data.url).origin === "https://auth.thumbtack.com" && new URL(m2.data.url).searchParams.get("client_id") === "prod-id", "production on: every other business signs in at production");
+  user = OWNER;
   const w2 = world({ migrated: false });
   const st2 = await read(await w2.F.handleGetGmThumbtackStatus("c1", get("/x"), w2.env));
   ok(st2.status === 200 && st2.data.available === false, "tables not migrated yet: the status says not available");
@@ -542,6 +551,96 @@ let W = null;
     ok(all.indexOf(h) === -1, "no answer or redirect ever contained " + h.slice(0, 8) + "...");
     ok(log.indexOf(h) === -1, "nothing logged ever contained " + h.slice(0, 8) + "...");
   });
+}
+
+// ── S3 (2026-12-16): the return only HOLDS the sign-in. A browser signed in to
+// the same business finishes it. Every world above has no gm_connect_finish
+// table (a deploy ahead of the migration), so it keeps the old way.
+const finishMigration = readFileSync(new URL("migrations/2026-12-16_connect_finish.sql", root), "utf8");
+function finishWorld(opts) {
+  const w = world(opts);
+  finishMigration.replace(/^\s*--[^\n]*$/gm, "").split(";").forEach((stmt) => { if (stmt.trim()) { w.d.raw.exec(stmt); } });
+  return w;
+}
+{
+  const ttFc = (loc) => (/[?&]thumbtack=finish#thumbtackfc=([a-f0-9]{48})$/.exec(loc || "") || [])[1] || "";
+  const BOTH = Object.assign({}, ENV_OK, { THUMBTACK_STAGING_CLIENTS: "c1,c2" });
+  const startAndReturn = async (w) => {
+    user = OWNER;
+    const started = await read(await w.F.handlePostGmThumbtackConnect("c1", post("/x"), w.env));
+    const state = new URL(started.data.url).searchParams.get("state");
+    user = null;   // the browser that comes back has no Apex sign in
+    const back = await read(await w.F.handleGetThumbtackCallback(get("/api/thumbtack/callback?code=" + CODE + "&state=" + state), w.env));
+    return { back: back, code: ttFc(back.location), state: state };
+  };
+  const finish = (w, id, code) => w.F.handlePostGmThumbtackFinish(id, post("/x", { code: code }), w.env).then(read);
+  const conns = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_thumbtack_connections")[0].c;
+  const bizs = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_thumbtack_businesses")[0].c;
+  const heldRows = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_connect_finish")[0].c;
+
+  // The honest owner.
+  let w = finishWorld();
+  let r = await startAndReturn(w);
+  ok(r.back.status === 302 && /^https:\/\/apex\.resonateai\.online\/portal\.html\?tab=gmestimates&thumbtack=finish#thumbtackfc=[a-f0-9]{48}$/.test(r.back.location), "finish: the return sends the browser to the portal with a finish code after the #");
+  ok(conns(w) === 0 && bizs(w) === 0 && Object.keys(w.tt.webhooks).length === 0, "finish: the return by itself connects nothing and asks Thumbtack for no webhook");
+  const held = JSON.stringify(w.d.q("SELECT * FROM gm_connect_finish"));
+  ok(heldRows(w) === 1 && held.indexOf(r.code) === -1 && held.indexOf(ACCESS) === -1 && held.indexOf(REFRESH) === -1, "finish: held sealed; neither the code nor a token is stored readable");
+  user = OWNER;
+  let f = await finish(w, "c1", r.code);
+  ok(f.status === 200 && f.data.result === "connected", "finish: the signed in owner finishes: 200 connected");
+  const conn = w.d.q("SELECT * FROM gm_thumbtack_connections")[0];
+  ok(conn && conn.client_id === "c1" && conn.thumbtack_user_id === "9001" && conn.connected_by === "Zeta Owner" && conn.connected_login === "zeta" && String(conn.token_sealed).indexOf(ACCESS) === -1, "finish: the connection is written as before, sealed, in the name of who finished");
+  ok(bizs(w) === 1 && Object.keys(w.tt.webhooks).length === 1 && heldRows(w) === 0, "finish: the business and its lead webhook are on, the held row is gone");
+  ok((await finish(w, "c1", r.code)).status === 409 && conns(w) === 1, "finish: the same code a second time: 409");
+
+  // The S3 attack: the owner of c1 sends the link, somebody else signs in at Thumbtack.
+  w = finishWorld({ env: BOTH });
+  r = await startAndReturn(w);
+  user = OWNER;
+  ok((await finish(w, "c1", "")).status === 409 && (await finish(w, "c1", r.state)).status === 409 && (await finish(w, "c1", "0".repeat(48))).status === 409, "attack: no code, the state, a guess: 409 each");
+  ok(conns(w) === 0 && bizs(w) === 0 && Object.keys(w.tt.webhooks).length === 0, "S3 ATTACK held: the other person's Thumbtack business is NOT connected and no lead webhook was made");
+  user = RIVAL;
+  ok((await finish(w, "c2", r.code)).status === 409 && conns(w) === 0 && heldRows(w) === 0, "attack: the code used from another business: 409, nobody connected, code used up");
+  user = OWNER;
+  ok((await finish(w, "c1", r.code)).status === 409 && conns(w) === 0, "attack: the starter cannot use it afterwards");
+  w = finishWorld({ env: BOTH });
+  r = await startAndReturn(w);
+  user = null;
+  ok((await finish(w, "c1", r.code)).status === 401, "attack: no sign in: 401");
+  user = SELLER;
+  ok((await finish(w, "c1", r.code)).status === 403, "attack: a salesperson: 403");
+  user = RIVAL;
+  ok((await finish(w, "c1", r.code)).status === 403, "attack: another business's owner aiming at c1: 403");
+  ok(conns(w) === 0 && heldRows(w) === 1, "attack: none of those connected anything or used the code up");
+  w.d.raw.prepare("UPDATE gm_connect_finish SET expires_at = datetime('now', '-1 minute')").run();
+  user = OWNER;
+  ok((await finish(w, "c1", r.code)).status === 409 && conns(w) === 0 && heldRows(w) === 0, "attack: after 15 minutes: 409");
+
+  // Gates, and the old way without the table.
+  ok(w.F.clientRequestAllowed("/api/clients/c1/gm/thumbtack/finish", "POST", "c1") === true && w.F.clientRequestAllowed("/api/clients/c2/gm/thumbtack/finish", "POST", "c1") !== true, "gate: the owner reaches thumbtack/finish of their own business only");
+  ok(w.F.sellerRequestAllowed("/api/clients/c1/gm/thumbtack/finish", "POST", "c1") !== true, "gate: a salesperson's login does not reach thumbtack/finish");
+  const old = world();
+  user = OWNER;
+  const c = await connect(old);
+  ok(/[?&]thumbtack=connected$/.test(c.back.location) && old.d.q("SELECT COUNT(*) AS c FROM gm_thumbtack_connections")[0].c === 1, "without the table the return still connects (deploy ahead of the migration)");
+  ok((await read(await old.F.handlePostGmThumbtackFinish("c1", post("/x", { code: "a".repeat(48) }), old.env))).status !== 200, "and finish answers not available");
+  user = OWNER;
+}
+
+// A database that fails on the finish table for a reason other than "no such table".
+function brokenFinishDb(w) {
+  const realPrepare = w.env.DB.prepare.bind(w.env.DB);
+  w.env.DB.prepare = function (sql) { if (/gm_connect_finish/.test(sql)) { throw new Error("D1_ERROR: database is overloaded"); } return realPrepare(sql); };
+}
+{
+  const w = finishWorld();
+  brokenFinishDb(w);
+  user = OWNER;
+  const c = await connect(w);
+  ok(/[?&]thumbtack=failed$/.test(c.back.location), "finish: a database error at the return: not connected, try again");
+  ok(w.d.q("SELECT COUNT(*) AS c FROM gm_thumbtack_connections")[0].c === 0 && Object.keys(w.tt.webhooks).length === 0, "finish: and NOTHING is connected (no fall back to the old way)");
+  const f = await read(await w.F.handlePostGmThumbtackFinish("c1", post("/x", { code: "a".repeat(48) }), w.env));
+  ok(f.status >= 500 && w.d.q("SELECT COUNT(*) AS c FROM gm_thumbtack_connections")[0].c === 0, "finish: on a database error the finish route answers an error, nothing connected");
 }
 
 console.log(fail === 0 ? "\nALL PASSED" : "\n" + fail + " FAILED");

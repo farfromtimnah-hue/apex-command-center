@@ -90,7 +90,7 @@ const paySum = (d, id) => d.q("SELECT COALESCE(SUM(amount_cents),0) AS s, COUNT(
 // ── 3. Due date derivation, numbering, overdue ─────────────────────────────
 {
   const d = makeDb(MIGS); const env = { DB: d.DB };
-  const F = build(["formatInvoiceNumber", "allocateInvoiceNumber", "periodKeyFor", "addInterval", "handlePostFinanceNewInvoice", "handleGetFinanceNewInvoices", "planParamOptIn"], [], baseStubs);
+  const F = build(["formatInvoiceNumber", "allocateInvoiceNumber", "periodKeyFor", "addInterval", "handlePostFinanceNewInvoice", "bsValidDate", "handleGetFinanceNewInvoices", "planParamOptIn"], [], baseStubs);
   seedClient(d, "c1", "ALPHA BUILDERS");
   d.raw.prepare("INSERT INTO invoice_counter (id, next_number) VALUES (1, 41)").run();
   let r = await F.handlePostFinanceNewInvoice(req({ client_id: "c1", amount_cents: 2500, issued_at: "2020-01-15", line_description: "  Consultoria  " }), env);

@@ -274,7 +274,7 @@ console.log("--- automatic messages while off");
   ok(w.pushed().length === 0, "a list holding only users of an off business sends nothing to anyone (" + w.pushed().join() + ")");
   for (const list of [[], undefined, null]) {
     w.quiet(); await w.W.pushToUsers(w.env, list, { title: "t", body: "b" });
-    ok(w.pushed().join() === "dev@apex.test,login:owner2", "a broadcast (" + JSON.stringify(list) + ") reaches the others and not the off business (" + w.pushed().join() + ")");
+    ok(w.pushed().length === 0, "no recipients (" + JSON.stringify(list) + ") sends nothing to anyone (" + w.pushed().join() + ")");
   }
   w.quiet(); await w.W.pushToUsers(w.env, ["dev@apex.test", "login:owner2", "login:owner1"], { title: "t", body: "b" });
   ok(w.pushed().join() === "dev@apex.test,login:owner2", "staff alerts and another business still arrive");

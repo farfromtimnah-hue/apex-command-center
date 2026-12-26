@@ -61,17 +61,14 @@ async function world(opts) {
   check("calc: no mode or no value is null, never 0", c(null, 2000, 9900) === null && c("percent", null, 9900) === null && c("bogus", 5, 9900) === null && c("percent", 2000, null) === null);
 }
 
-// ---- the setting is off: nothing is recorded ----
+// ---- the old switch no longer matters: always recorded, nothing earned without a rate ----
 {
-  const w = await world({ on: false }); w.partner("ap1", "percent", 2000, null);
+  const w = await world({ on: false });
   await w.hook(paid("in_off", 9900));
-  check("setting off: a paid invoice writes no event", w.rows().length === 0, JSON.stringify(w.rows()));
   w.setting("affiliates_enabled", "0");
   await w.hook(paid("in_off2", 9900));
-  check("setting '0': still nothing", w.rows().length === 0);
-  w.setting("affiliates_enabled", "yes");
-  await w.hook(paid("in_off3", 9900));
-  check("setting not exactly '1': still nothing", w.rows().length === 0);
+  const rows = w.rows();
+  check("switch off or '0', no rate: both payments are recorded with no commission", rows.length === 2 && rows.every((r) => r.commission_cents === null && r.rate_mode === null && r.amount_cents === 9900), JSON.stringify(rows));
 }
 
 // ---- a paid invoice: percent, terms copied, history never rewritten ----
@@ -174,7 +171,8 @@ async function world(opts) {
   await w.W.billingProcessEvent(w.env, e, 0);
   check("repeat: the event run again directly (retry path) still writes one row", w.rows().length === 1, JSON.stringify(w.rows()));
   await w.hook(paid("in_r", 9900, { id: "evt_other_id" }));
-  check("repeat: a different event for the same invoice is its own row (the event id is the key)", w.rows().length === 2);
+  // Security pass 2026-12-07 changed this rule: one commission per Stripe invoice, whatever the event id.
+  check("repeat: a different event for the same invoice earns nothing more (one commission per invoice)", w.rows().length === 1);
 }
 
 // ---- a partial refund takes back the same share, not the whole commission ----
@@ -227,8 +225,45 @@ async function world(opts) {
   await w.hook(ev("charge.dispute.closed", { id: "dp_1", charge: "ch_in_h", amount: 9900, currency: "usd", status: "lost" }));
   const k = w.rows().map((r) => r.kind);
   check("dispute: a dispute created and a dispute closed each write an event", k.join(",") === "paid,disputed,dispute_closed", k.join(","));
-  check("dispute: they record the charge and the amount and change no commission", w.rows()[1].stripe_charge_id === "ch_in_h" && w.rows()[1].amount_cents === 9900 && w.rows()[1].commission_cents === null && w.rows()[2].commission_cents === null, JSON.stringify(w.rows()[1]));
+  // Security pass 2026-12-07 changed this rule: a LOST dispute takes the commission back, like a refund.
+  check("dispute: opening one records the charge and the amount and changes no commission", w.rows()[1].stripe_charge_id === "ch_in_h" && w.rows()[1].amount_cents === 9900 && w.rows()[1].commission_cents === null, JSON.stringify(w.rows()[1]));
+  check("dispute lost: the commission of that invoice is taken back", w.rows()[2].commission_cents === -1980 && w.rows()[2].stripe_invoice_id === "in_h", JSON.stringify(w.rows()[2]));
+  check("dispute lost: the invoice nets to 0", w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 0);
   check("dispute: the staff alerts still happen", w.alerts().some((a) => a.kind === "dispute"));
+  await w.hook(ev("charge.dispute.closed", { id: "dp_1", charge: "ch_in_h", amount: 9900, currency: "usd", status: "lost" }));
+  check("dispute lost: a second closed event does not take it back twice", w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 0, JSON.stringify(w.rows().map((r) => r.commission_cents)));
+  await w.hook(ev("charge.refunded", { id: "ch_in_h", customer: "cus_1", invoice: "in_h", amount_refunded: 9900, currency: "usd" }));
+  check("dispute lost then refunded: nothing more is taken back", w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 0, JSON.stringify(w.rows().map((r) => r.kind + ":" + r.commission_cents)));
+}
+{
+  const w = await world(); w.partner("ap1", "percent", 2000, null);
+  await w.hook(paid("in_w", 9900));
+  w.charges.ch_in_w = { id: "ch_in_w", customer: "cus_1" };
+  await w.hook(ev("charge.dispute.closed", { id: "dp_2", charge: "ch_in_w", amount: 9900, currency: "usd", status: "won" }));
+  check("dispute won: the commission stays", w.rows()[1].kind === "dispute_closed" && w.rows()[1].commission_cents === null && w.rows().reduce((a, r) => a + (r.commission_cents || 0), 0) === 1980, JSON.stringify(w.rows()[1]));
+}
+{
+  const w = await world(); w.partner("ap1", "percent", 2000, null);
+  await w.hook(paid("in_p", 9900));
+  w.charges.ch_in_p = { id: "ch_in_p", customer: "cus_1" };
+  await w.hook(ev("charge.refunded", { id: "ch_in_p", customer: "cus_1", invoice: "in_p", amount_refunded: 4950, currency: "usd" }));
+  await w.hook(ev("charge.dispute.closed", { id: "dp_3", charge: "ch_in_p", amount: 4950, currency: "usd", status: "lost" }));
+  const c = w.rows().map((r) => r.commission_cents);
+  check("half refunded, then the dispute is lost: only the rest is taken back", c.join(",") === "1980,-990,-990", c.join(","));
+}
+// ---- one commission per Stripe invoice ----
+for (const withIndex of [false, true]) {
+  const w = await world(); w.partner("ap1", "percent", 2000, null);
+  if (withIndex) { w.d.raw.exec((await import("node:fs")).readFileSync(new URL("../migrations/2026-12-07_affiliate_one_commission_per_invoice.sql", import.meta.url), "utf8")); }
+  await w.hook(paid("in_dup", 9900));
+  const second = await w.hook(paid("in_dup", 9900));
+  const both = await Promise.all([w.hook(paid("in_dup2", 9900)), w.hook(paid("in_dup2", 9900))]);
+  const n = w.rows().filter((r) => r.kind === "paid");
+  check("one commission per invoice" + (withIndex ? " (with the unique index)" : " (code alone)") + ": two different events for one invoice earn once", n.length === 2 && second.status === 200 && both[0].status === 200 && both[1].status === 200, n.length + " paid rows, " + second.status);
+  w.charges.ch_in_dup = { id: "ch_in_dup", customer: "cus_1" };
+  await Promise.all([w.hook(ev("charge.refunded", { id: "ch_in_dup", customer: "cus_1", invoice: "in_dup", amount_refunded: 9900 })), w.hook(ev("charge.refunded", { id: "ch_in_dup", customer: "cus_1", invoice: "in_dup", amount_refunded: 9900 }))]);
+  const net = w.rows().filter((r) => r.stripe_invoice_id === "in_dup").reduce((a, r) => a + (r.commission_cents || 0), 0);
+  check("one refund per charge and amount" + (withIndex ? " (with the unique index)" : " (code alone)") + ": two refund events at once take back once", net === 0, String(net));
 }
 
 // ---- no attribution, other side, table not applied ----
@@ -300,7 +335,7 @@ const cli = (w, id) => w.d.one("SELECT source_type, source_detail, referred_by_p
   check("same phone: only the developer and rafa users were pushed", pushed.join(",") === "dev@apex.test,rafa@apex.test", pushed.join(","));
   const w2 = await world({ on: false });
   await w2.W.billingStampSource(w2.env, sign(w2, "p3x", { ref: SLUG, phone: "+14075550188" }));
-  check("same phone with the setting off: no alert is written", !w2.alerts().some((a) => a.kind === "affiliate_review"));
+  check("same phone with the old switch off: the alert is still written", w2.alerts().some((a) => a.kind === "affiliate_review"));
 }
 {
   const w = await world();
@@ -372,11 +407,8 @@ async function routeDoors(w, method, path, body) {
   check("GET partners: the terms, the number of businesses and the sum by month", p && p.commission_mode === "percent" && p.commission_value === 2000 && p.commission_months === 12 && p.businesses.length === 2 && p.by_month.length === 1 && p.by_month[0].cents === 4000, JSON.stringify(p));
   check("GET partners: month is shown as MM/YYYY", p && /^\d\d\/\d{4}$/.test(p.by_month[0].month), JSON.stringify(p && p.by_month));
   check("GET partners: each business shows its commission so far and the total of the partner", p && p.businesses.filter((b) => b.id === w.CID)[0].commission_cents === 4000 && p.businesses.filter((b) => b.id === "c-two")[0].commission_cents === null && p.total_cents === 4000, JSON.stringify(p.businesses));
-  check("GET partners: reports the setting and that the columns exist", r.json.enabled === true && r.json.commission_ready === true && r.json.defaults.mode === null, JSON.stringify([r.json.enabled, r.json.commission_ready, r.json.defaults]));
+  check("GET partners: reports the setting and that the columns exist", r.json.enabled === undefined && r.json.commission_ready === true && r.json.defaults.mode === null, JSON.stringify([r.json.commission_ready, r.json.defaults]));
   check("GET partners: shows no staff name or email", !/dev@apex|rafa@apex|alice@apex/.test(r.text));
-  const w2 = await world({ on: false });
-  const r2 = await w2.req("GET", "/api/affiliates/partners", undefined, { who: "dev" });
-  check("GET partners: with the setting off it says so", r2.json.enabled === false);
   const w3 = await world({ noMig: true });
   const r3 = await w3.req("GET", "/api/affiliates/partners", undefined, { who: "dev" });
   check("GET partners: with the migration missing it answers 200 with commission_ready false", r3.status === 200 && r3.json.commission_ready === false && r3.json.partners.length === 2, r3.text);
@@ -385,7 +417,8 @@ async function routeDoors(w, method, path, body) {
 }
 {
   const w = await world();
-  const put = (id, b, who) => w.req("PUT", "/api/affiliates/partners/" + id + "/commission", b, { who: who || "dev" });
+  // The world already has a business brought in, so a first rate needs the "from today" answer.
+  const put = (id, b, who) => w.req("PUT", "/api/affiliates/partners/" + id + "/commission", b && b.mode ? Object.assign({ include_past: false }, b) : b, { who: who || "dev" });
   const bads = [
     ["mode not allowed", { mode: "bogus", value: 5, months: null }], ["percent over 10000", { mode: "percent", value: 10001, months: null }],
     ["percent negative", { mode: "percent", value: -1, months: null }], ["flat over 1000000", { mode: "flat", value: 1000001, months: null }],
@@ -420,7 +453,7 @@ async function routeDoors(w, method, path, body) {
 }
 {
   const w = await world();
-  const put = (b, who) => w.req("PUT", "/api/affiliates/defaults", b, { who: who || "dev" });
+  const put = (b, who) => w.req("PUT", "/api/affiliates/defaults", Object.assign({ include_past: false }, b), { who: who || "dev" });
   const bad = await put({ mode: "percent", value: 10001, months: null });
   const bad2 = await put({ mode: "flat", value: 5, months: 0 });
   check("PUT defaults: the same validation (400)", bad.status === 400 && bad2.status === 400);

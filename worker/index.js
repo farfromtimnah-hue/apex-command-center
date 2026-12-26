@@ -8,6 +8,7 @@ import LICENSE_TABLE_V1 from "../data/license-table-v1.json";
 import LICENSE_NOTES_PT_V1 from "../data/license-notes-pt-v1.json";
 import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
+import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
@@ -993,13 +994,24 @@ async function mcpActUpdateLead(args, scope) {
             return scope.reject("This lead already has a phone number or an email. Only the owner changes those, in Apex. Nothing was changed.", { fields_not_changed: held });
         }
     }
+    var gone = await mcpLeadGone(scope, args.id);
+    if (gone) { return gone; }
     // The app's own update refuses a lead of another business (404).
     scope.record(args.id);
     var answer = await scope.call(handlePutGmLead, "gm/leads/" + args.id, body, [args.id]);
     return mcpActionResult(scope, answer, function() { return { done: true, lead_id: args.id, changed: Object.keys(body), made_by: MCP_AI_ACTOR }; });
 }
 
+// A lead that was merged into another is a hidden copy: nothing is written on it. Answers the refusal, or null.
+// (A lead that is not this business's at all is refused by the app's own handler, as before.)
+async function mcpLeadGone(scope, leadId) {
+    if (!(await scope.checks.leadMerged(leadId))) { return null; }
+    scope.record(leadId);
+    return scope.reject("This lead was merged into another lead. Use the lead that was kept. Nothing was changed.");
+}
 async function mcpActLeadNote(args, scope) {
+    var gone = await mcpLeadGone(scope, args.lead_id);
+    if (gone) { return gone; }
     var answer = await scope.call(handlePostGmNote, "gm/leads/" + args.lead_id + "/notes", { body: args.body }, ["lead", args.lead_id]);
     return mcpActionResult(scope, answer, function(j) {
         var id = j.note && j.note.id;
@@ -1018,6 +1030,8 @@ async function mcpActProjectNote(args, scope) {
 }
 
 async function mcpActFollowUp(args, scope) {
+    var gone = await mcpLeadGone(scope, args.lead_id);
+    if (gone) { return gone; }
     var answer = await scope.call(handlePostGmLeadContact, "gm/leads/" + args.lead_id + "/contacts", mcpPick(args, ["method", "result", "notes"]), [args.lead_id]);
     return mcpActionResult(scope, answer, function(j) {
         scope.record(args.lead_id); scope.record(j.contact_id);
@@ -1033,6 +1047,8 @@ async function mcpActCalendar(args, scope) {
     // SECURITY: an entry is tied to a lead or a project only when the owner let Claude see that area.
     var cross = (args.lead_id !== undefined ? scope.needs("leads", "look") : null) || (args.project_id !== undefined ? scope.needs("projects", "look") : null);
     if (cross) { return cross; }
+    var gone = args.lead_id !== undefined ? await mcpLeadGone(scope, args.lead_id) : null;
+    if (gone) { return gone; }
     var answer = await scope.call(handlePostGmEvent, "gm/events", body);
     return mcpActionResult(scope, answer, function(j) {
         var id = j.event && j.event.id;
@@ -1235,6 +1251,8 @@ async function mcpActPlaceEstimateDraft(args, scope) {
     // Look and draft.
     var cross = mcpEstimateCross(scope, body) || scope.needs("leads", "draft");
     if (cross) { return cross; }
+    var gone = body.lead_id ? await mcpLeadGone(scope, body.lead_id) : null;
+    if (gone) { return gone; }
     var appBody = mcpPick(body, MCP_EST_FIELDS);
     appBody.mode = body.mode === "tiered" ? "tiered" : "single";
     // A price list line with no price given takes the price list's own price
@@ -1325,6 +1343,17 @@ var MCP_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 // Read from Anthropic's public page by the coordinator on 2026-12-07. Verify
 // it again before the flag turns on. There is no second return address.
 var MCP_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
+// THE FALLBACK (stage 1, 2026-12-26): when claude.ai does not take the address above as its app id, the owner
+// pastes this one into the custom connector's "OAuth Client ID" field (no secret). It is not a secret: the return
+// address stays the one above and PKCE is required, so a copy of it opens nothing.
+var MCP_PASTED_CLIENT_ID = "apex-claude";
+function mcpClientOk(id) { return id === MCP_CLIENT_ID || id === MCP_PASTED_CLIENT_ID; }
+// THE ALLOW LIST (stage 1): the ONLY businesses that may connect or call. TEST CLIENT ONLY until the attack review
+// of the last stage. An empty list means nobody. It is in code on purpose: no setting can widen it.
+var MCP_ALLOWED_BUSINESSES = ["test-client-temp-001"];
+function mcpBusinessAllowed(businessId) {
+    return typeof businessId === "string" && businessId !== "" && MCP_ALLOWED_BUSINESSES.indexOf(businessId) !== -1;
+}
 // The cookie that binds an approval to the browser that started in Claude.
 // The ONE scope. It is the access the owner gives area by area in Settings: looking, and, where the owner chose
 // it, drafting. It is never named "read" (security review 2026-12-07: the connection can write once the owner
@@ -1805,7 +1834,7 @@ async function mcpAuthorize(request, env) {
     var q = new URL(request.url).searchParams;
     // A parameter sent twice counts as not sent.
     var one = function(name) { var all = q.getAll(name); return all.length === 1 ? all[0] : null; };
-    if (one("client_id") !== MCP_CLIENT_ID || one("redirect_uri") !== MCP_REDIRECT_URI) { return mcpPage("app"); }
+    if (!mcpClientOk(one("client_id")) || one("redirect_uri") !== MCP_REDIRECT_URI) { return mcpPage("app"); }
     var state = one("state");
     if (state === null || state === "" || state.length > 512) { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, null)); }
     var challenge = one("code_challenge");
@@ -1818,7 +1847,7 @@ async function mcpAuthorize(request, env) {
     var mod = await mcpModule();
     var cookieValue = mcpRandom();
     var blob = {
-        id: mcpRandom(), client_id: MCP_CLIENT_ID, redirect_uri: MCP_REDIRECT_URI, state: state, code_challenge: challenge,
+        id: mcpRandom(), client_id: one("client_id"), redirect_uri: MCP_REDIRECT_URI, state: state, code_challenge: challenge,
         resource: settings.origin + "/mcp", scope: scope, cookie_hash: await sha256Hex(cookieValue),
         exp: new Date(Date.now() + MCP_LIMITS.requestSeconds * 1000).toISOString()
     };
@@ -1846,7 +1875,7 @@ async function mcpBlobRead(mod, settings, body, nowMs) {
     var keys = ["id", "client_id", "redirect_uri", "state", "code_challenge", "resource", "scope", "cookie_hash", "exp"];
     if (Object.keys(blob).length !== keys.length) { return null; }
     for (var k = 0; k < keys.length; k++) { if (typeof blob[keys[k]] !== "string") { return null; } }
-    if (!/^[A-Za-z0-9_-]{43}$/.test(blob.id) || blob.client_id !== MCP_CLIENT_ID || blob.redirect_uri !== MCP_REDIRECT_URI ||
+    if (!/^[A-Za-z0-9_-]{43}$/.test(blob.id) || !mcpClientOk(blob.client_id) || blob.redirect_uri !== MCP_REDIRECT_URI ||
         blob.state === "" || blob.state.length > 512 || !/^[A-Za-z0-9_-]{43}$/.test(blob.code_challenge) ||
         blob.resource !== settings.origin + "/mcp" || (blob.scope !== "" && blob.scope !== MCP_SCOPE) || !/^[0-9a-f]{64}$/.test(blob.cookie_hash)) { return null; }
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(blob.exp) || !(blob.exp > new Date(nowMs).toISOString())) { return null; }
@@ -1934,6 +1963,7 @@ async function mcpRequestCreate(request, env) {
     var owner = await mcpOwner(request, env, null);
     if (owner.answer) { return owner.answer; }
     var user = owner.user;
+    if (!mcpBusinessAllowed(user.client_id)) { return mcpJson(404, { error: "not_found" }); }
     var now = Date.now();
     if (!mcpFreshSignIn(user, now)) { return mcpJson(401, { error: "sign_in_again", code: "sign_in_again" }); }
     var mod = await mcpModule();
@@ -1964,6 +1994,7 @@ async function mcpRequestDecision(request, env, requestId) {
     var owner = await mcpOwner(request, env, null);
     if (owner.answer) { return owner.answer; }
     var user = owner.user;
+    if (!mcpBusinessAllowed(user.client_id)) { return mcpJson(404, { error: "not_found" }); }
     var now = Date.now();
     if (!mcpFreshSignIn(user, now)) { return mcpJson(401, { error: "sign_in_again", code: "sign_in_again" }); }
     var body = await mcpReadJson(request);
@@ -2185,6 +2216,7 @@ async function mcpControls(request, env, clientId) {
     if (!settings.on) { return mcpJson(404, { error: "not_found" }); }
     var owner = await mcpOwner(request, env, clientId);
     if (owner.answer) { return owner.answer; }
+    if (!mcpBusinessAllowed(clientId)) { return mcpJson(404, { error: "not_found" }); }
     var body = await mcpReadJson(request);
     // Actions build: two more look areas and one draft key per area that has
     // actions. A draft switch on turns its look switch on with it; a look
@@ -2244,7 +2276,7 @@ async function mcpCard(request, env, clientId) {
     var owner = await mcpOwner(request, env, clientId);
     if (owner.answer) { return owner.answer; }
     var settings = mcpSettings(env);
-    if (!settings.on) { return mcpJson(200, { enabled: false }); }
+    if (!settings.on || !mcpBusinessAllowed(clientId)) { return mcpJson(200, { enabled: false }); }
     if ((await mcpCountOwner(env, clientId, null)) !== "ok") { return mcpBusy(); }
     var mod = await mcpDataModule();
     var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.card, readCap: MCP_LIMITS.rowCaps.card[0] });
@@ -2276,12 +2308,12 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
     var clientId = one("client_id"), redirect = one("redirect_uri"), codeText = one("code"), verifier = one("code_verifier");
     if (clientId === null || redirect === null || codeText === null || verifier === null) { return mcpJson(400, { error: "invalid_request" }); }
     // 1. No database and no object.
-    if (clientId !== MCP_CLIENT_ID || redirect !== MCP_REDIRECT_URI || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) { return mcpInvalidGrant(); }
+    if (!mcpClientOk(clientId) || redirect !== MCP_REDIRECT_URI || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) { return mcpInvalidGrant(); }
     var mod = await mcpModule();
     var now = Date.now();
     var nowIso = new Date(now).toISOString();
     var code = await mod.mcpVerify(codeText, settings.keys, "c", Math.floor(now / 1000));
-    if (!code || code.ok !== true) { return mcpInvalidGrant(); }
+    if (!code || code.ok !== true || !mcpBusinessAllowed(code.businessId)) { return mcpInvalidGrant(); }
     // 2. The counts: the business without a generation, then the global one.
     var counted = await mcpCountCall(env, code, ctx);
     if (counted !== "ok") { return mcpBusy(counted); }
@@ -2300,7 +2332,8 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
             await mcpRevokeOne(env, data, code.businessId, code.connectionId, "owner_check", nowIso, false);
             return mcpInvalidGrant();
         }
-        if (row.redirect_uri !== MCP_REDIRECT_URI || row.resource !== settings.origin + "/mcp") { return mcpInvalidGrant(); }
+        // The code is good only for the app id it was asked with.
+        if (row.redirect_uri !== MCP_REDIRECT_URI || row.resource !== settings.origin + "/mcp" || (row.client_identity && row.client_identity !== clientId)) { return mcpInvalidGrant(); }
         var challenge = mcpBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
         if (typeof row.code_challenge !== "string" || row.code_challenge !== challenge) { return mcpInvalidGrant(); }
         // 4. The code works once. The guard is here, in the business object.
@@ -2348,11 +2381,11 @@ async function mcpTokenFromRefresh(env, settings, form, ctx) {
     var clientId = one("client_id"), text = one("refresh_token");
     if (clientId === null || text === null) { return mcpJson(400, { error: "invalid_request" }); }
     // 1. No database and no object. An access token fails here by its kind.
-    if (clientId !== MCP_CLIENT_ID) { return mcpInvalidGrant(); }
+    if (!mcpClientOk(clientId)) { return mcpInvalidGrant(); }
     var mod = await mcpModule();
     var now = Date.now();
     var old = await mod.mcpVerify(text, settings.keys, "r", Math.floor(now / 1000));
-    if (!old || old.ok !== true) { return mcpInvalidGrant(); }
+    if (!old || old.ok !== true || !mcpBusinessAllowed(old.businessId)) { return mcpInvalidGrant(); }
     // 2. The new refresh token is signed now, so its hash can be passed in step 4.
     var fields = { businessId: old.businessId, connectionId: old.connectionId, generation: old.generation };
     var refresh = await mod.mcpSign(Object.assign({ kind: "r", expiry: Math.floor(now / 1000) + MCP_LIMITS.refreshSeconds }, fields), settings.keys[0]);
@@ -2471,7 +2504,7 @@ async function mcpDoor(request, env, ctx) {
     var mod = await mcpModule();
     var auth = request.headers.get("Authorization") || "";
     var credential = auth.indexOf("Bearer ") === 0 ? await mod.mcpVerify(auth.slice(7), settings.keys, "a", Math.floor(Date.now() / 1000)) : null;
-    if (!credential || credential.ok !== true) { return mcpUnauthorized(settings); }
+    if (!credential || credential.ok !== true || !mcpBusinessAllowed(credential.businessId)) { return mcpUnauthorized(settings); }
     // 6b. The request must say its body is JSON. Checked after the credential
     // and before the body is read.
     if (String(request.headers.get("Content-Type") || "").toLowerCase().indexOf("application/json") !== 0) { return mcpPlain(400); }
@@ -2926,6 +2959,23 @@ async function verifyFirebaseToken(token, projectId) {
     return payload;
 }
 
+// A correctly signed token of this Firebase project is a Google sign in only
+// when Firebase says so: provider google.com, an email, and that email
+// verified. Without this, turning on any other sign in method in the Firebase
+// console would let anyone claim a staff or owner email that they do not own
+// (security bug S4, 2026-12-16). A refusal is logged so a lock out can be
+// seen; the line never carries the email address or the token.
+function googleSignInAllowed(payload) {
+    var fb = (payload && payload.firebase) || {};
+    var provider = typeof fb.sign_in_provider === "string" ? fb.sign_in_provider : "";
+    var hasEmail = !!(payload && typeof payload.email === "string" && payload.email.trim());
+    var verified = !!(payload && payload.email_verified === true);
+    if (hasEmail && verified && provider === "google.com") { return true; }
+    console.log("Google sign in refused: provider=" + (provider.replace(/[^a-z0-9._-]/gi, "").slice(0, 40) || "none") +
+        " verified=" + verified + " has_email=" + hasEmail);
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // THE ACCESS SWITCH (run B phase 11). One row in client_access_off means the
 // business is OFF: every client side user of it is refused, whatever the role
@@ -3244,7 +3294,11 @@ var SELLER_COST_KEYS = ["custo_total", "lucro", "margem_pct", "alvo_ok", "materi
     "material_cost_cents", "labor_cost_cents", "other_cost_cents", "material_cents", "labor_cents", "other_cents",
     "margin", "margin_cents", "margin_pct", "below_min_margin", "min_margin_pct",
     "target_margin", "target_margin_set_by", "target_margin_set_at"];
-var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents", "extra_missing", "extra_priced"];
+var SELLER_ALWAYS_HIDDEN_KEYS = ["monthly_amount_cents", "extra_percent", "extra_amount_cents", "extra_cost_cents", "extra_missing", "extra_priced",
+    // Security pass 2026-12-08: the business's opening cash balance (Finance) rode along in gm/config.
+    "opening_balance_cents", "opening_balance_month"];
+// A "staff" login (no money) never gets these either, whatever route carries them.
+var STAFF_NO_MONEY_HIDDEN_KEYS = ["opening_balance_cents", "opening_balance_month"];
 
 async function sellerCostsSetting(env, clientId, onFailedRead) {
     try {
@@ -3282,14 +3336,17 @@ function sellerStripCostHistory(data) {
 // A request body from a salesperson who may not see costs: a cost key that is
 // blank or null is dropped, so it can never overwrite a stored figure. Returns
 // { removed, refused } where refused means a cost key carried a value.
-function sellerCleanCostInput(value) {
+// ignore: a person's own "Costs and margins" switch is off. Whatever cost the
+// request carries (the installed app sends zeros) is dropped and the stored
+// figure stays. Without it (the business's own "no" before this build): refused.
+function sellerCleanCostInput(value, ignore) {
     var out = { removed: false, refused: false };
     (function walk(v) {
         if (Array.isArray(v)) { v.forEach(walk); return; }
         if (!v || typeof v !== "object") { return; }
         Object.keys(v).forEach(function(k) {
             if (SELLER_COST_KEYS.indexOf(k) === -1) { walk(v[k]); return; }
-            if (v[k] === null || (typeof v[k] === "string" && !v[k].trim())) { delete v[k]; out.removed = true; return; }
+            if (ignore || v[k] === null || (typeof v[k] === "string" && !v[k].trim()) || (Array.isArray(v[k]) && !v[k].length)) { delete v[k]; out.removed = true; return; }
             out.refused = true;
         });
     })(value);
@@ -3311,6 +3368,12 @@ async function handleFetch(request, env, ctx) {
         String(request.headers.get("Authorization") || "").indexOf("Bearer ") === 0) {
         try { user = await authenticate(request, env); } catch (e0) { user = null; }
     }
+    // Security pass 2026-12-08: a signed in person whose role is none of the four this Worker
+    // knows (a users row with a leftover, mistyped or later added role) is refused everywhere.
+    // About 25 staff routes only ask "is someone signed in" and rely on the central gate, which
+    // holds back business sessions only; such a person read every business's notes, contacts
+    // and sessions. Refused here, once, so no route can miss it.
+    if (user && KNOWN_USER_ROLES.indexOf(user.role) === -1) { return jsonErr("Forbidden", 403); }
     // The token inside a PDF link reads one customer document. Such a document
     // never prints a cost, so its data never carries one, whoever holds it.
     if (user && user.auth_method === "render" && /\/gm\/(change-orders|contracts|acks)\//.test(path)) {
@@ -3326,25 +3389,51 @@ async function handleFetch(request, env, ctx) {
         }
         return pubRes;
     }
+    // The person's own switches (null for the owner, Apex staff, or before the client files migration).
+    var cfp = null;
+    try { cfp = user ? await cfGatePerms(env, user) : null; }
+    catch (eP) {
+        // Never let a person with switches past them because a read failed.
+        console.log("personal switches read failed: " + (eP && eP.message));
+        return jsonErr2("Tente novamente em instantes.", "Please try again in a moment.", 503);
+    }
+    var routed = request;
+    if (user && user.role === "client" && !sessionSellerName(user)) {
+        var hide = (cfp ? !cfp.money : user.login_role === "staff") ? STAFF_NO_MONEY_HIDDEN_KEYS : [];
+        if (cfp && !cfp.see_costs) {
+            routed = (await cleanCostRequest(request, user, method, true)).request;
+            hide = hide.concat(SELLER_COST_KEYS);
+        }
+        if (!hide.length) { return handleFetchRoutes(routed, env, ctx); }
+        var staffRes = await handleFetchRoutes(routed, env, ctx);
+        return sellerFilterAnswer(staffRes, hide, !!(cfp && !cfp.see_costs) && /\/gm\/leads\/[^\/]+\/events$/.test(path));
+    }
     // A real salesperson session. Staff previewing as one are not.
     if (!sessionSellerName(user)) { return handleFetchRoutes(request, env, ctx); }
-    var setting = await sellerCostsSetting(env, user.client_id, "no");
-    var routed = request;
-    // Whatever the request calls its body: the handlers read it as JSON anyway.
-    // A real upload does not parse as JSON and passes through untouched.
-    if (setting === "no" && method !== "GET" && method !== "HEAD") {
-        var body = null;
-        try { body = await request.clone().json(); } catch (e) { body = null; }
-        var cleaned = sellerCleanCostInput(body);
+    var setting = cfp ? cfCostSetting(cfp) : await sellerCostsSetting(env, user.client_id, "no");
+    if (setting === "no") {
+        var cleaned = await cleanCostRequest(request, user, method, !!cfp && !cfp.costs_refused);
         if (cleaned.refused) { return jsonErr("Forbidden", 403); }
-        if (cleaned.removed) {
-            routed = new Request(request.url, { method: method, headers: request.headers, body: JSON.stringify(body) });
-            AUTH_CACHE.set(routed, user);
-        }
+        routed = cleaned.request;
     }
     var res = await handleFetchRoutes(routed, env, ctx);
     var keys = setting === "no" ? SELLER_ALWAYS_HIDDEN_KEYS.concat(SELLER_COST_KEYS) : SELLER_ALWAYS_HIDDEN_KEYS;
     return sellerFilterAnswer(res, keys, setting === "no" && /\/gm\/leads\/[^\/]+\/events$/.test(path));
+}
+
+// The request of someone who may not see costs, with blank cost keys dropped.
+// refused: a cost was typed. Whatever the request calls its body, the handlers
+// read it as JSON; a real upload does not parse and passes through untouched.
+async function cleanCostRequest(request, user, method, ignore) {
+    if (method === "GET" || method === "HEAD") { return { request: request }; }
+    var body = null;
+    try { body = await request.clone().json(); } catch (e) { body = null; }
+    var cleaned = sellerCleanCostInput(body, ignore);
+    if (cleaned.refused) { return { refused: true }; }
+    if (!cleaned.removed) { return { request: request }; }
+    var routed = new Request(request.url, { method: method, headers: request.headers, body: JSON.stringify(body) });
+    AUTH_CACHE.set(routed, user);
+    return { request: routed };
 }
 
 // A JSON answer with the named keys removed (and, for a lead history, the rows
@@ -3610,6 +3699,7 @@ function serviceCaller(request, env) {
     return null;
 }
 
+var KNOWN_USER_ROLES = ["alice", "rafa", "developer", "client"];
 async function authenticateInner(request, env) {
     var auth = request.headers.get("Authorization") || "";
     if (!auth.startsWith("Bearer ")) { return null; }
@@ -3638,6 +3728,7 @@ async function authenticateInner(request, env) {
     } catch (e) {
         return null;
     }
+    if (!googleSignInAllowed(payload)) { return null; }
     var row = await env.DB.prepare("SELECT role, display_name, avatar_url, client_id FROM users WHERE email = ?")
         .bind(payload.email).first();
     if (!row) { return null; }
@@ -3747,7 +3838,9 @@ async function authenticateClientToken(token, env, request) {
     var isNewRole = PASSKEY_NEW_LOGIN_ROLES.indexOf(row.login_role) !== -1;
     // A value this code does not know fails CLOSED ("unknown" is denied by
     // the gate). 'client' and 'seller' resolve exactly as before.
-    var known = isSeller || isNewRole || !row.login_role || row.login_role === "client" || row.login_role === "seller";
+    // Security pass 2026-12-07: a salesperson row with NO name is not known (it
+    // used to fall through to "client", the owner, and read Finance and every lead).
+    var known = isSeller || isNewRole || !row.login_role || row.login_role === "client";
     return {
         email: null, role: "client",
         display_name: isSeller ? row.seller_name : (isNewRole ? (row.seller_name || row.username) : (row.client_name || row.username)),
@@ -3855,6 +3948,105 @@ function staffManageBlockedRest(rest) {
 
 var PREVIEW_READONLY_MSG = "Modo preview \u00e9 somente leitura / Preview mode is read-only";
 var STAFF_MANAGE_BLOCKED_MSG = "Este ato s\u00f3 pode ser feito pelo pr\u00f3prio cliente / Only the client can do this themselves";
+
+// DEVELOPER PREVIEW OF THE TEST CLIENT (Nicole, 2026-12-09): the one preview
+// that saves, so she and her helpers need a single sign in. Both facts come from
+// the server: the signed in session's role and the test client's fixed id (never
+// its name). Everything that only touches test data or runs on a sandbox works,
+// each sandbox proven from the Worker's own settings, else blocked. Closed:
+// logins, passkeys, people, deletion, anything on the developer's own account,
+// and anything that reaches a real person or a real outside account.
+var PREVIEW_TEST_BLOCKED_MSG = "Bloqueado na prévia: isto alcança uma pessoa ou conta real. / Blocked in preview: this reaches a real person or account.";
+// The Apex subscription routes, answered for the test client. Apple purchases stay
+// closed: they belong to the Apple ID on the device, which is the developer's own.
+var PREVIEW_TEST_BILLING_PATHS = ["/api/billing/status", "/api/billing/cancel", "/api/billing/portal", "/api/billing/cancel-in-app", "/api/billing/restart"];
+
+function previewTestClientWriter(user, clientId) {
+    return !!user && user.role === "developer" && clientId === DELETION_TEST_CLIENT;
+}
+
+// One previewAs naming the test client, no salesperson, a developer session.
+function previewTestClientRequest(user, url) {
+    return url.searchParams.getAll("previewAs").length === 1 && !url.searchParams.has("previewSeller") &&
+        previewTestClientWriter(user, url.searchParams.get("previewAs"));
+}
+
+// Sandbox billing for the test client: the mode is sandbox and no live account row.
+// The cancel and portal routes use the row's own mode, so both are checked.
+async function previewTestBillingSandbox(env) {
+    try {
+        if (billingModeFor(env, await billingSettings(env), DELETION_TEST_CLIENT) !== "sandbox") { return false; }
+        var acct = await env.DB.prepare("SELECT livemode FROM billing_accounts WHERE client_id = ?").bind(DELETION_TEST_CLIENT).first();
+        return !acct || !Number(acct.livemode);
+    } catch (e) { return false; }
+}
+
+// Marks this request's own session object, so the few handlers that accept only
+// the business's sign in (ABC Supply, material settings, Apex billing) answer the
+// developer for the test client. Nothing is stored and no login changes.
+async function previewTestClientMark(request, env) {
+    var url = new URL(request.url);
+    var user = null;
+    try { user = await authenticate(request, env); } catch (e) { return; }
+    if (!previewTestClientRequest(user, url)) { return; }
+    user.preview_client = DELETION_TEST_CLIENT;
+    user.preview_abc = abcSettings(env, DELETION_TEST_CLIENT).mode === "sandbox";
+    if (PREVIEW_TEST_BILLING_PATHS.indexOf(url.pathname) !== -1 && await previewTestBillingSandbox(env)) {
+        var access = await clientAccessState(env, DELETION_TEST_CLIENT);
+        user.preview_billing = { access_ended: !!(access.off && access.source === "ended") };
+    }
+}
+
+// Is the outside system behind this route a sandbox for the test client?
+async function previewTestClientNotSandbox(env, rest) {
+    if (/^gm\/stripe\//.test(rest)) {
+        return !/^(sk|rk)_test_/.test(String(stripeEnvFor(env, DELETION_TEST_CLIENT).STRIPE_SECRET_KEY || "").trim());
+    }
+    if (/^gm\/abc\//.test(rest)) { return abcSettings(env, DELETION_TEST_CLIENT).mode !== "sandbox"; }
+    if (/^gm\/thumbtack\//.test(rest)) {
+        var tt = thumbtackSettings(env, DELETION_TEST_CLIENT);
+        return !(tt.mode === "staging" && thumbtackClientAllowed(tt, DELETION_TEST_CLIENT));
+    }
+    return false;
+}
+
+// A text goes out only for a meeting booked on the public page with the
+// customer's "agreed" (reminderTextFacts). A meeting made in the app never has one.
+async function previewTestClientWouldText(request, env, rest) {
+    var ev = rest.match(/^gm\/events\/([^\/]+)$/);
+    if (!ev) { return false; }
+    try {
+        return !!(await env.DB.prepare("SELECT 1 AS x FROM gm_booking_requests WHERE event_id = ? AND client_id = ? AND sms_consent_status = 'agreed'")
+            .bind(ev[1], DELETION_TEST_CLIENT).first());
+    } catch (e) { return true; }
+}
+
+async function previewTestClientGate(request, env, path) {
+    var url = new URL(request.url);
+    var readOnly = jsonErr(PREVIEW_READONLY_MSG, 403);
+    var blocked = jsonErr(PREVIEW_TEST_BLOCKED_MSG, 403);
+    var base = "/api/clients/" + DELETION_TEST_CLIENT + "/";
+    if (url.searchParams.getAll("previewAs").length !== 1 || url.searchParams.has("previewSeller")) { return readOnly; }
+    var rest = null;
+    if (PREVIEW_TEST_BILLING_PATHS.indexOf(path) !== -1 && request.method === "POST") {
+        if (!(await previewTestBillingSandbox(env))) { return blocked; }
+    } else {
+        if (path.indexOf(base) !== 0 || !clientRequestAllowed(path, request.method, DELETION_TEST_CLIENT)) { return readOnly; }
+        rest = path.slice(base.length);
+        if (rest === "login") { return jsonErr(STAFF_MANAGE_BLOCKED_MSG, 403); }
+        // A push to Apex staff, and the live Facebook account (Meta has no sandbox here).
+        if (rest === "help-request" || /^gm\/meta\//.test(rest)) { return blocked; }
+        if (await previewTestClientNotSandbox(env, rest) || await previewTestClientWouldText(request, env, rest)) { return blocked; }
+    }
+    // The spreadsheet usage log is not a change to the client's data.
+    if (rest !== "gm/leads-grid-events") {
+        await loginActivityRecord(env, request, {
+            client_id: DELETION_TEST_CLIENT, username: "developer-preview", role: "developer", kind: "data_change",
+            detail: { group: loginActivityPathGroup(path), method: request.method, via: "developer_preview" }
+        });
+    }
+    return null;
+}
 
 // Returns null when the write may continue, or the 403 to send. Fail closed:
 // no flag row, a flag that is not 1, or a lookup that throws all give the
@@ -4431,6 +4623,21 @@ async function deletionRequestRecord(env, who, scope) {
     return { received_date: m[1], deletion_date: m[2] };
 }
 
+// null when the owner has just signed in or gave the right password; otherwise the refusal.
+// An owner with no password (passkey only) is told to sign in again, as the delete screens say.
+async function deletionTicketFreshCheck(env, user, body) {
+    var fresh = await closureFreshCheck(env, user, body);
+    if (fresh.ok) { return null; }
+    if (user.auth_method !== "google" && !(body && typeof body.password === "string" && body.password.length > 0)) {
+        var row = await env.DB.prepare("SELECT password_hash FROM client_logins WHERE username = ? AND client_id = ?").bind(user.username, user.client_id).first();
+        if (!row || !row.password_hash || row.password_hash === PASSKEY_ONLY_HASH) {
+            return jsonErr2("Para confirmar que \u00e9 voc\u00ea, saia, entre de novo e volte aqui.",
+                "To confirm it is you, sign out, sign in again, and return here.", 403, { code: "fresh_signin" });
+        }
+    }
+    return fresh.res;
+}
+
 // The checks after identity is known: rate, body, side, scope.
 async function deletionRequestFile(env, who, body, allowedKeys, request) {
     if (await deletionRequestRateLimited(env, who)) {
@@ -4451,6 +4658,14 @@ async function deletionRequestFile(env, who, body, allowedKeys, request) {
     }
     if (body.scope === "me" && who.role === "client") {
         return jsonErr2("O dono exclui a empresa. Pe\u00e7a a exclus\u00e3o da empresa.", "The owner deletes the business. Ask to delete the business.", 403);
+    }
+    // Security pass 2026-12-08: asking to delete the BUSINESS stops the next charge at once,
+    // so it takes the same proof as the owner's delete screens (closureFreshCheck): a sign in
+    // of the last minutes, or the password. Before, any old owner session was enough. The one
+    // time token of a locked out person (no session) is its own proof and is not asked again.
+    if (body.scope === "business" && who.session) {
+        var proof = await deletionTicketFreshCheck(env, who.session, body);
+        if (proof) { return proof; }
     }
     var dates = await deletionRequestRecord(env, who, body.scope);
     // Billing S4: a business deletion stops the next charge. Never blocks the request.
@@ -4494,7 +4709,8 @@ async function handlePostMeDeletionRequest(request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         var who = deletionRequestWho(user);
         if (!who) { return jsonErr("Forbidden", 403); }
-        return await deletionRequestFile(env, who, body, ["scope"], request);
+        who.session = user;
+        return await deletionRequestFile(env, who, body, ["scope", "password"], request);
     } catch (e) {
         console.log("deletion request failed: " + (e && e.message));
         return jsonErr2("N\u00e3o foi poss\u00edvel salvar. Tente novamente.", "Could not save. Try again.", 500);
@@ -4786,7 +5002,7 @@ async function closureDeveloperAddresses(env) {
     var rows = (await env.DB.prepare("SELECT email FROM users WHERE role = 'developer'").all()).results || [];
     return rows.map(function(r) { return r.email; }).filter(Boolean);
 }
-// One push per address, never with an empty list (that would reach every device).
+// One push per address.
 // Returns { result, reason } per address: accepted, refused, no device, blocked.
 async function closurePushOne(env, address, payload, skipBlocked) {
     if (!address) { return { result: "no device" }; }
@@ -5830,7 +6046,7 @@ async function deletionOutside(env, clientId) {
     try { tt = await env.DB.prepare("SELECT refresh_sealed FROM gm_thumbtack_connections WHERE client_id = ?").bind(clientId).first(); } catch (e2) { tt = null; }
     if (tt) {
         try {
-            var cfg = thumbtackSettings(env);
+            var cfg = thumbtackSettings(env, clientId);
             var tb = (await env.DB.prepare("SELECT business_id FROM gm_thumbtack_businesses WHERE client_id = ?").bind(clientId).all()).results || [];
             for (var j = 0; j < tb.length; j++) { await thumbtackSubscribe(env, cfg, clientId, String(tb[j].business_id), false); }
             var token = await thumbtackAccessToken(env, cfg, clientId);
@@ -5923,9 +6139,13 @@ async function closureTick(env, tickAt) {
     // Run B requests of an armed business become the real thing (scope business only), dated from today,
     // each ticket once, resolved in the same batch. A scope me ticket stays a ticket (listed in the report).
     try {
-        var tickets = (await env.DB.prepare("SELECT id, summary_en FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE 'del-%' AND summary_en LIKE '%Scope: business.%' LIMIT 5").all()).results || [];
+        // Security pass 2026-12-08: (1) the login may hold dots (a Google email owner, pat.owner):
+        // the old pattern stopped at the first dot and such a request was never carried out. The
+        // text is written by deletionRequestRecord from the session, never by the person. (2) Up to
+        // 25 tickets, oldest first, so five tickets of unarmed businesses no longer hide a later one.
+        var tickets = (await env.DB.prepare("SELECT id, summary_en FROM support_tickets WHERE kind = 'deletion' AND status = 'open' AND id LIKE 'del-%' AND summary_en LIKE '%Scope: business.%' ORDER BY created_at LIMIT 25").all()).results || [];
         for (var tk = 0; tk < tickets.length; tk++) {
-            var mm = /Business id: ([A-Za-z0-9-]{1,100})\. Login: ([^.]{1,200})\. Role: client\./.exec(String(tickets[tk].summary_en || ""));
+            var mm = /^Account deletion request\. Business id: ([A-Za-z0-9-]{1,100})\. Login: (.{1,200}?)\. Role: client\. Scope: business\. Requested \d{4}-\d{2}-\d{2}\. Deletion date \d{4}-\d{2}-\d{2}\.$/.exec(String(tickets[tk].summary_en || ""));
             if (!mm) { continue; }
             var tg = await deletionGate(env, mm[1]);
             if (!tg.ok) { continue; }
@@ -8083,6 +8303,20 @@ async function handleGetClient(id, request, env) {
 
         if (!client) { return jsonErr("Client not found", 404); }
         if (await clientHasMoved(env, id) && isAdminRole(user)) { client.consulting_moved = true; }
+        // Security pass 2026-12-08: this route had no check of its own (only the central gate),
+        // and a business's logins received Apex's internal sales notes about that business.
+        // A business session gets its own record only, without those; and only the owner and
+        // the partner get the owner's contact list and what the business pays.
+        if (!isAdminRole(user)) {
+            if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+            var CLIENT_RECORD_STAFF_ONLY_KEYS = ["lead_stage", "stage_changed_at", "stage_changed_by", "stage_change_source", "next_step", "next_step_set_by", "next_step_set_at",
+                "source_type", "source_detail", "referred_by_partner_id", "referred_by_partner_name", "lead_temperature", "plan_changed_by",
+                "daily_log_enabled_set_by", "goals_enabled_set_by", "consolidated"];
+            var CLIENT_RECORD_OWNER_ONLY_KEYS = ["contacts", "payment_method", "monthly_amount_cents", "split_mode"];
+            CLIENT_RECORD_STAFF_ONLY_KEYS.forEach(function(k) { delete client[k]; });
+            var lr = user.login_role || "client";
+            if (lr !== "client" && lr !== "partner") { CLIENT_RECORD_OWNER_ONLY_KEYS.forEach(function(k) { delete client[k]; }); }
+        }
         return jsonOk({ client: client });
     } catch (e) {
         return jsonErr("Error fetching client: " + e.message, 500);
@@ -8901,6 +9135,11 @@ async function handleGetClientDocuments(id, request, env) {
             ).bind(id).all();
         }
 
+        var uploadedList = uploadedRows.results || [];
+        if (asClientSide && !isAdminRole(user)) {
+            uploadedList = await cfFilterRows(env, user, request, id, "apex", uploadedList, function(d) { return { client_visible: d.client_visible !== 0, visibility: d.visibility || "client" }; });
+        }
+
         var generated = (generatedRows.results || []).map(function(s) {
             return {
                 kind: "generated",
@@ -8912,7 +9151,7 @@ async function handleGetClientDocuments(id, request, env) {
             };
         });
 
-        var uploaded = (uploadedRows.results || []).map(function(d) {
+        var uploaded = uploadedList.map(function(d) {
             return {
                 kind: "uploaded",
                 id: d.id,
@@ -9054,7 +9293,7 @@ async function handlePostClientDocument(id, request, env) {
             if (target.file_url) { return jsonErr("This document already has a file.", 400); }
 
             var attachKey = "client-documents/" + id + "/" + target.id + "." + ext;
-            await env.ASSETS.put(attachKey, buf, { httpMetadata: { contentType: file.type } });
+            await r2PutWithRetry(env.ASSETS, attachKey, buf, { httpMetadata: { contentType: file.type } });
 
             await env.DB.prepare(
                 "UPDATE client_documents SET file_url = ?, file_name = ?, content_type = ?, " +
@@ -9070,7 +9309,7 @@ async function handlePostClientDocument(id, request, env) {
         var docId = crypto.randomUUID();
         var key = "client-documents/" + id + "/" + docId + "." + ext;
 
-        await env.ASSETS.put(key, buf, {
+        await r2PutWithRetry(env.ASSETS, key, buf, {
             httpMetadata: { contentType: file.type }
         });
 
@@ -9416,7 +9655,7 @@ async function handleGetVaultLeads(request, env) {
             "servico_desc, observacao, vendedor, valor, estagio, followups, " +
             "proxima_acao, data_lead, data_contato, data_estimate, mes_lead, " +
             "mes_fechamento, stage_changed_at, created_at, updated_at " +
-            "FROM gm_leads WHERE client_id = ?1" +
+            "FROM gm_leads WHERE client_id = ?1 AND merged_into_lead_id IS NULL" +
             (stage ? " AND estagio = ?2" : "") +
             " ORDER BY COALESCE(data_lead, created_at) DESC LIMIT 200";
 
@@ -9725,8 +9964,14 @@ async function handlePostVaultSelftest(request, env) {
     var wantFinance = !!(body && body.finance);
     var tables = (wantFinance && caller.scope === "vault-finance") ? VAULT_READ_TABLES_FINANCE : VAULT_READ_TABLES;
     try {
-        var rows = await vaultRead(env, sql, [], tables);
-        return jsonOk({ blocked: false, row_count: rows.length, scope: caller.scope, tables_checked: tables });
+        // Security pass 2026-12-08: the statement is CHECKED, never run. Running caller SQL and
+        // answering its row count was a yes/no oracle over every table ("FROM clients, client_logins"
+        // passed the table check): login hashes, stored tokens and the finance tables could be
+        // read one bit at a time with the non finance token. The real vault reads never take SQL
+        // from a caller; this route was the only place that did.
+        assertVaultReadSql(sql, tables);
+        if (/\b(?:from|join)\s+[A-Za-z_][A-Za-z0-9_]*\s*,/i.test(sql)) { throw vaultReadReject("Refused: more than one table after FROM. Use JOIN, so every table is checked."); }
+        return jsonOk({ blocked: false, executed: false, scope: caller.scope, tables_checked: tables });
     } catch (e) {
         if (e && e.vaultReadRejected) {
             return jsonErr(e.message, 403);
@@ -9802,6 +10047,7 @@ async function handleGetClientDocumentPreview(id, docId, request, env) {
             (asSeller ? " AND visibility = 'seller'" : "") +
             (asClientSide ? " AND client_visible = 1" : "")
         ).bind(docId, id).first();
+        if (row && asClientSide && !isAdminRole(user) && !(await cfCanSee(env, user, request, id, "apex", docId, { client_visible: true, visibility: asSeller ? "seller" : "client" }))) { row = null; }
 
         if (!row || !row.preview_html) {
             return new Response(null, { status: 404, headers: CORS_HEADERS });
@@ -9899,7 +10145,7 @@ async function handlePostClientDocumentFromClaude(id, request, env) {
         var docId = crypto.randomUUID();
         var key = "client-documents/" + id + "/" + docId + "." + ext;
 
-        await env.ASSETS.put(key, buf, {
+        await r2PutWithRetry(env.ASSETS, key, buf, {
             httpMetadata: { contentType: file.type }
         });
 
@@ -9983,6 +10229,7 @@ async function handleGetClientDocumentFile(id, docId, request, env) {
             (fileAsClientSide ? " AND client_visible = 1" : "");
 
         var row = await env.DB.prepare(fileSelect).bind(docId, id).first();
+        if (row && fileAsClientSide && !isAdminRole(user) && !(await cfCanSee(env, user, request, id, "apex", docId, { client_visible: true, visibility: fileAsSeller ? "seller" : "client" }))) { row = null; }
         // No row, or a PLACEHOLDER whose file has not been uploaded yet. Both
         // are a 404 here: there is nothing to serve, and the preview endpoint
         // is what serves the readable version in the meantime.
@@ -10033,6 +10280,10 @@ async function handlePostClientLogo(id, request, env) {
         if (allowed.indexOf(file.type) === -1) {
             return jsonErr("Invalid file type. Upload a JPG, PNG, GIF, or WebP image.", 400);
         }
+        // Security pass 2026-12-08: a logo had no size limit at all.
+        if (typeof file.size === "number" && file.size > TASK_ATTACHMENT_MAX_BYTES) {
+            return jsonErr("File too large. Maximum size is 10 MB.", 400);
+        }
 
         var ext = (file.type === "image/png") ? "png"
                 : (file.type === "image/gif") ? "gif"
@@ -10042,7 +10293,7 @@ async function handlePostClientLogo(id, request, env) {
         // ?v=<key> so a browser never keeps showing the previous logo (2026-09-27).
         var key = "logos/" + id + "-" + Date.now() + "." + ext;
 
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
 
@@ -10453,6 +10704,12 @@ async function handleGetClientTasks(id, request, env) {
 
         var url = new URL(request.url);
         var typeFilter = url.searchParams.get("type");
+        // Security pass 2026-12-08: a business session gets its own business's CLIENT tasks
+        // only. The consultant's own list (type consultant) is Apex staff's.
+        if (!isAdminRole(user)) {
+            if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+            typeFilter = "client";
+        }
 
         var stmt;
         if (typeFilter) {
@@ -14589,7 +14846,7 @@ async function handlePostMyAvatar(request, env) {
         var safeEmail = user.email.replace(/[^a-zA-Z0-9._-]/g, "_");
         var key = "avatars/" + safeEmail + "." + ext;
 
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
 
@@ -14635,7 +14892,7 @@ async function handlePostUserAvatar(email, request, env) {
         var safeEmail = decoded.replace(/[^a-zA-Z0-9._-]/g, "_");
         var key = "avatars/" + safeEmail + "." + ext;
 
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
 
@@ -14960,18 +15217,19 @@ function taskNotePushText(recipientRole, authorRole, authorName, noteBody) {
     };
 }
 
-// One push per recipient role, to every user with that role (never an empty
-// list: pushToUsers would read it as everyone). Never throws: the note is
+// One push per recipient role, to every user with that role. Never throws: the note is
 // already saved. noteEn / notePt are the note's other-language versions, when
 // it has them: each recipient is sent the words in their own language.
 async function taskNoteNotify(env, taskId, task, authorRole, authorName, noteBody, noteEn, notePt) {
     var roles = taskNoteRecipients(task.assigned_to, task.created_by_role, authorRole);
+    // A task on a TEST client tells only the developer, once (see pushRolesForClient).
+    // Unlike a real task, the developer author is not skipped, so the push can be seen.
+    if (pushRolesForClient(task.client_id, roles) !== roles) { roles = ["developer"]; }
     for (var i = 0; i < roles.length; i++) {
         try {
             var text = taskNotePushText(roles[i], authorRole, authorName,
                 taskWordsForRole(roles[i], noteBody, noteEn, notePt));
-            var res = await env.DB.prepare("SELECT email FROM users WHERE role = ?").bind(roles[i]).all();
-            var emails = (res.results || []).map(function(r) { return r.email; });
+            var emails = await pushRecipientsForClient(env, task.client_id, [roles[i]]);
             if (!emails.length) { continue; }
             await pushToUsers(env, emails, {
                 title: text.title, body: text.body,
@@ -15115,7 +15373,7 @@ async function handlePostTaskAttachment(id, request, env) {
         var contentType = String(file.type || "application/octet-stream").slice(0, 100);
         var fileKey = "tasks/" + id + "/" + attId + "-" + originalName.replace(/[^A-Za-z0-9._-]/g, "_");
         var bytes = await file.arrayBuffer();
-        await env.TASK_FILES.put(fileKey, bytes, { httpMetadata: { contentType: contentType } });
+        await r2PutWithRetry(env.TASK_FILES, fileKey, bytes, { httpMetadata: { contentType: contentType } });
         var nowIso = new Date().toISOString();
         await env.DB.prepare(
             "INSERT INTO task_attachments (id, task_id, file_key, original_name, content_type, size_bytes, uploaded_by, created_at) " +
@@ -15347,7 +15605,6 @@ async function taskVoiceNotify(env, created) {
             if (!text) { continue; }
             var res = await env.DB.prepare("SELECT email FROM users WHERE role = ?").bind(roles[i]).all();
             var emails = (res.results || []).map(function(r) { return r.email; });
-            // pushToUsers with an empty list means EVERYONE: never call it so.
             if (!emails.length) { continue; }
             await pushToUsers(env, emails, {
                 title: text.title, body: text.body, url: "/dashboard.html", tag: "apex-assigned-tasks"
@@ -16937,7 +17194,7 @@ async function handlePostBusinessQr(request, env) {
         var ext = isPng ? "png" : isGif ? "gif" : isWebp ? "webp" : "jpg";
         var key = "business/zelle-qr." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "UPDATE business_settings SET zelle_qr_r2_key = ?, updated_at = ? WHERE id = 1"
@@ -17145,7 +17402,7 @@ async function storeResourceFile(env, resourceId, file) {
     var ext = RESOURCE_FILE_TYPES[file.type];
     if (!ext) { throw new Error("Invalid file type. Upload a PDF, image, Word/Excel/PowerPoint document, CSV, or text file."); }
     var key = "resources/" + resourceId + "." + ext;
-    await env.ASSETS.put(key, await file.arrayBuffer(), {
+    await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
         httpMetadata: { contentType: file.type }
     });
     return { key: key, name: file.name || ("resource." + ext) };
@@ -21176,12 +21433,10 @@ async function handlePostHelpRequest(id, request, env) {
         // Tell the consultant at once: one push to every user with role
         // 'rafa'. Only when the CLIENT asked (a staff member pressing the
         // button while managing a portal does not ping him). The task is
-        // already saved, so a push that fails never fails the request, and
-        // pushToUsers is never called with an empty list (that means everyone).
+        // already saved, so a push that fails never fails the request.
         if (!isAdminRole(user)) {
             try {
-                var helpTo = await env.DB.prepare("SELECT email FROM users WHERE role = 'rafa'").all();
-                var helpEmails = (helpTo.results || []).map(function(r) { return r.email; });
+                var helpEmails = await pushRecipientsForClient(env, id, ["rafa"]);
                 if (helpEmails.length) {
                     await pushToUsers(env, helpEmails, {
                         title: "Pedido de ajuda",
@@ -21389,6 +21644,17 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/clients/" + clientId + "/claude" && method === "GET") { return true; }
     if (path === "/api/clients/" + clientId + "/claude/controls" && method === "PUT") { return true; }
     if (path === "/api/clients/" + clientId + "/claude/connection" && method === "DELETE") { return true; }
+    // Client files: the handlers check the person's switches on every file.
+    if (path === "/api/clients/" + clientId + "/cf") { return method === "GET"; }
+    if (path.indexOf("/api/clients/" + clientId + "/cf/") === 0) {
+        var cfr = path.slice(("/api/clients/" + clientId + "/cf/").length);
+        if (cfr === "upload") { return method === "POST"; }
+        if (cfr === "meta") { return method === "PUT"; }
+        if (/^file\/[a-z_]+\/[A-Za-z0-9-]+$/.test(cfr)) { return method === "GET" || method === "DELETE"; }
+        if (cfr === "folders" || cfr === "slots" || cfr === "folders/template") { return method === "POST"; }
+        if (/^(folders\/[A-Za-z0-9%-]+|slots\/[A-Za-z0-9:_%-]+)$/.test(cfr)) { return method === "PUT" || method === "DELETE"; }
+        return false;
+    }
     // Run B phase 6: ask for this sign in (or, owner only, the business) to be deleted.
     if (path === "/api/me/deletion-request" && method === "POST") { return true; }
     // Runs C and D: the closure banner, the owner's delete and keep, the records download, a non owner's own sign in.
@@ -21446,6 +21712,10 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/help/ask" && method === "POST") { return true; }
     // Learn (Aprenda) suggestion: files one support ticket, identity from the session.
     if (path === "/api/help/suggest" && method === "POST") { return true; }
+    // Salesperson handover (the handler checks business, role and that access is off).
+    if (/^\/api\/gm\/people\/(old-logins\/[a-z0-9._-]+|[A-Za-z0-9-]+)\/handover$/.test(path) && (method === "GET" || method === "POST")) { return true; }
+    // The Advanced switches of a person (client files build); the handler decides who may set them.
+    if (/^\/api\/gm\/people\/(old-logins\/[a-z0-9._-]+|[A-Za-z0-9-]+)\/perms$/.test(path) && (method === "GET" || method === "PUT")) { return true; }
     // Learn (Aprenda) phase B: the guide list, the public set and the signed file links.
     if ((path === "/api/help/guides" || path === "/api/help/public") && method === "GET") { return true; }
     if (path.indexOf("/api/help/file/") === 0 && (method === "GET" || method === "HEAD")) { return true; }
@@ -21529,6 +21799,8 @@ function clientRequestAllowed(path, method, clientId) {
                 if (gmRest === "wizard" || gmRest === "wizard/license" || gmRest === "wizard/logo-proxy") { return true; }
                 // A lead's booking block (the handler scopes a seller to their own leads).
                 if (/^leads\/[A-Za-z0-9-]+\/booking$/.test(gmRest)) { return true; }
+                // Lead card redesign: the possible duplicates and past work of one lead, the review request, and the business's text templates.
+                if (/^leads\/[A-Za-z0-9-]+\/(related|review-request)$/.test(gmRest) || gmRest === "text-templates") { return true; }
                 // Card payments: the owner's own Stripe connection status
                 // (owner only; the seller list never names it).
                 if (gmRest === "stripe/status" || gmRest === "stripe/tap") { return true; }
@@ -21571,7 +21843,7 @@ function clientRequestAllowed(path, method, clientId) {
                 // never on the seller list, the handler refuses sellers too).
                 if (/^(jobs|leads)\/[A-Za-z0-9-]+\/value-history$/.test(gmRest)) { return true; }
                 // Dispute-prevention tools.
-                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|punch|lienors|affidavit)$/.test(gmRest)) { return true; }
+                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|punch|lienors|suppliers|affidavit)$/.test(gmRest)) { return true; }
                 if (/^jobs\/[A-Za-z0-9-]+\/condition-photos\/[A-Za-z0-9-]+\/file$/.test(gmRest)) { return true; }
                 if (/^acks\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 if (/^punch\/[A-Za-z0-9-]+\/photo$/.test(gmRest)) { return true; }
@@ -21632,11 +21904,11 @@ function clientRequestAllowed(path, method, clientId) {
                     gmRest === "stripe/tap/connection-token" || gmRest === "stripe/tap/payment-intent" ||
                     gmRest === "stripe/tap/shared-details") { return true; }
                 // Job 38: connect, choose Pages, disconnect Facebook (owner only).
-                if (gmRest === "meta/connect" || gmRest === "meta/pages" || gmRest === "meta/disconnect") { return true; }
+                if (gmRest === "meta/connect" || gmRest === "meta/finish" || gmRest === "meta/pages" || gmRest === "meta/disconnect") { return true; }
                 // Thumbtack leads (2026-10-27): connect, disconnect, add a phone number (owner only).
-                if (gmRest === "thumbtack/connect" || gmRest === "thumbtack/disconnect" || gmRest === "thumbtack/phones" || gmRest === "thumbtack/test-lead") { return true; }
+                if (gmRest === "thumbtack/connect" || gmRest === "thumbtack/finish" || gmRest === "thumbtack/disconnect" || gmRest === "thumbtack/phones" || gmRest === "thumbtack/test-lead") { return true; }
                 // ABC Supply (2026-11-04): connect, disconnect, choose the account, price lines, send an order (owner only).
-                if (gmRest === "abc/connect" || gmRest === "abc/disconnect" || gmRest === "abc/account" || gmRest === "abc/price" || gmRest === "abc/order") { return true; }
+                if (gmRest === "abc/connect" || gmRest === "abc/finish" || gmRest === "abc/disconnect" || gmRest === "abc/account" || gmRest === "abc/price" || gmRest === "abc/order") { return true; }
                 // ABC Supply price list (2026-11-05): add items, refresh costs, link or unlink one item (owner only).
                 if (gmRest === "material-settings/apply" || gmRest === "abc/drafts/ensure" || gmRest === "abc/drafts/combine" || gmRest === "abc/drafts/new" || gmRest === "abc/locations" ||
                     /^abc\/drafts\/[A-Za-z0-9-]+\/(discard|prices|send|split|refresh-descriptions)$/.test(gmRest) || /^abc\/locations\/[A-Za-z0-9-]+\/archive$/.test(gmRest)) { return true; }
@@ -21654,6 +21926,10 @@ function clientRequestAllowed(path, method, clientId) {
                 if (/^jobs\/[A-Za-z0-9-]+\/review-request$/.test(gmRest)) { return true; }
                 // Online booking: send a lead the booking link, mark it sent.
                 if (/^leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(gmRest)) { return true; }
+                // Lead card redesign: merge, undo a merge, same customer, not a duplicate, one press of the review request.
+                if (/^leads\/[A-Za-z0-9-]+\/(merge|unmerge|same-customer|not-duplicate|review-request)$/.test(gmRest)) { return true; }
+                // Text templates: the owner writes them (the staff roles are refused by LOGIN_ROLE_DENY_SETTINGS).
+                if (gmRest === "text-templates") { return true; }
                 if (/^seller-profiles\/[^\/]+\/photo$/.test(gmRest)) { return true; }
                 // A salesperson's own digital business card (the handler refuses another seller's).
                 if (/^seller-profiles\/[^\/]+\/card$/.test(gmRest)) { return true; }
@@ -21682,7 +21958,7 @@ function clientRequestAllowed(path, method, clientId) {
                 if (/^contracts\/[A-Za-z0-9-]+\/(company-sign|route|send|send-link|signed-copy|void|revise|custom-clause)$/.test(gmRest)) { return true; }
                 if (/^jobs\/[A-Za-z0-9-]+\/(change-orders|contract-notice)$/.test(gmRest)) { return true; }
                 if (/^change-orders\/[A-Za-z0-9-]+\/(company-sign|send|signed-copy|void)$/.test(gmRest)) { return true; }
-                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|acks|punch|lienors|subcontractors|affidavit\/notarized|affidavit\/generate)$/.test(gmRest)) { return true; }
+                if (/^jobs\/[A-Za-z0-9-]+\/(condition-photos|acks|punch|lienors|subcontractors|suppliers|affidavit\/notarized|affidavit\/generate)$/.test(gmRest)) { return true; }
                 if (gmRest === "subcontractors") { return true; }
                 if (/^payments\/[A-Za-z0-9-]+\/(verify|reject|reverse|receipt-message)$/.test(gmRest)) { return true; }
                 if (/^base-ouro\/[A-Za-z0-9-]+\/reactivate$/.test(gmRest)) { return true; }
@@ -21712,6 +21988,7 @@ function clientRequestAllowed(path, method, clientId) {
             }
             if (method === "PUT") {
                 if (gmRest === "config/view-mode") { return true; }
+                if (/^text-templates\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 // Part I: the owner edits a salesperson's phone / email / title.
                 if (/^seller-profiles\/[^\/]+$/.test(gmRest)) { return true; }
                 // Document settings for the client's own estimates/invoices.
@@ -21738,6 +22015,7 @@ function clientRequestAllowed(path, method, clientId) {
                 if (/^events\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
             }
             if (method === "DELETE") {
+                if (/^text-templates\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 if (/^(leads|roadmap|base-ouro|partners|finance|jobs|pricing)\/[A-Za-z0-9-]+$/.test(gmRest)) { return true; }
                 // Their own project's photo. Consistent with being able to
                 // delete the project itself; the handler removes the R2 object
@@ -21802,6 +22080,12 @@ function sellerRequestAllowed(path, method, clientId) {
     if (path.indexOf("/api/help/file/") === 0 && (method === "GET" || method === "HEAD")) { return true; }
 
     var base = "/api/clients/" + clientId;
+    // Client files: a salesperson browses, opens, files and uploads within their
+    // switches (checked file by file). No folders, no slots, no delete.
+    if (path === base + "/cf") { return method === "GET"; }
+    if (path === base + "/cf/upload") { return method === "POST"; }
+    if (path === base + "/cf/meta") { return method === "PUT"; }
+    if (path.indexOf(base + "/cf/file/") === 0) { return method === "GET" && /^[a-z_]+\/[A-Za-z0-9-]+$/.test(path.slice(base.length + 9)); }
     // The portal shell reads the client record to boot (name, logo, industry).
     if (path === base && method === "GET") { return true; }
     if (path.indexOf(base + "/") !== 0) { return false; }
@@ -21868,6 +22152,8 @@ function sellerRequestAllowed(path, method, clientId) {
         // The lead's online-booking block. handleGetGmLeadBooking re-checks the
         // lead is this seller's (bkPortalLead) before returning anything.
         if (/^gm\/leads\/[A-Za-z0-9-]+\/booking$/.test(rest)) { return true; }
+        // Lead card redesign: duplicates and past work of a lead they may see, the review request, and the templates (read only).
+        if (/^gm\/leads\/[A-Za-z0-9-]+\/(related|review-request)$/.test(rest) || rest === "gm/text-templates") { return true; }
         // Notes and attachments on a lead. A salesperson owns their lead end
         // to end -- they carry the customer relationship and are paid
         // commission on it -- so they read and write the whole record, not a
@@ -21935,6 +22221,9 @@ function sellerRequestAllowed(path, method, clientId) {
         // Online booking: send the link for a lead they can already see
         // (bkPortalLead re-checks in the handler). Settings stay owner-only.
         if (/^gm\/leads\/[A-Za-z0-9-]+\/booking-(link|sent)$/.test(rest)) { return true; }
+        // Lead card redesign: merge, undo, same customer, not a duplicate, a review request press. The handlers
+        // require the lead (and the other lead) to be the seller's own. Text template writes are NOT here.
+        if (/^gm\/leads\/[A-Za-z0-9-]+\/(merge|unmerge|same-customer|not-duplicate|review-request)$/.test(rest)) { return true; }
         if (/^gm\/seller-profiles\/[^\/]+\/photo$/.test(rest)) { return true; }
         // A salesperson's own digital business card (the handler refuses another seller's).
         if (/^gm\/seller-profiles\/[^\/]+\/card$/.test(rest)) { return true; }
@@ -22070,7 +22359,10 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
     // Google-auth client session, which has no login_role at all) are
     // unaffected — same list, same behavior as before this feature.
     if (sessionSellerName(user)) {
+        var sp = await cfGatePerms(env, user);
+        if (sp && !sp.money && cfSellerMoneyPath(path, user.client_id)) { return jsonErr("Forbidden", 403); }
         if (!sellerRequestAllowed(path, method, user.client_id)) { return jsonErr("Forbidden", 403); }
+        if (sp && await cfDocBlocked(env, user, path, user.client_id, sp)) { return jsonErr("Forbidden", 403); }
         return null;
     }
     // Passkey login build: partner, staff_finance and staff are the owner's
@@ -22080,7 +22372,13 @@ async function enforceClientRoleGateChecks(request, env, path, method, user) {
     var lr = user.login_role;
     if (lr === "partner" || lr === "staff_finance" || lr === "staff") {
         if (!clientRequestAllowed(path, method, user.client_id)) { return jsonErr("Forbidden", 403); }
-        if (loginRoleDenied(lr, path, method, user.client_id)) { return jsonErr("Forbidden", 403); }
+        var np = await cfGatePerms(env, user);
+        if (loginRoleDenied(lr, path, method, user.client_id, np)) { return jsonErr("Forbidden", 403); }
+        if (np && await cfDocBlocked(env, user, path, user.client_id, np)) { return jsonErr("Forbidden", 403); }
+        // "Change prices on estimates" off: no adding, removing or importing price list items either.
+        if (np && !np.prices && (method === "POST" || method === "DELETE") && /\/gm\/pricing(\/import|\/[A-Za-z0-9-]+)?$/.test(path)) {
+            return jsonErr2("Seu acesso não permite alterar preços.", "Your access does not allow changing prices.", 403);
+        }
         return null;
     }
     if (lr && lr !== "client") { return jsonErr("Forbidden", 403); }
@@ -22348,6 +22646,7 @@ async function handlePostClientLinkGoogle(request, env) {
             return jsonErr("Invalid Google token", 401);
         }
         if (!payload.email) { return jsonErr("Google account has no email", 400); }
+        if (!googleSignInAllowed(payload)) { return jsonErr("Invalid Google token", 401); }
         var emailNorm = payload.email.trim();
 
         var existing = await env.DB.prepare("SELECT email, role, client_id FROM users WHERE email = ?")
@@ -23523,6 +23822,15 @@ function passkeyPeopleActor(user, requestedClientId) {
     if (user.login_role === "partner") { return { kind: "partner", clientId: user.client_id }; }
     return null;
 }
+// Security pass 2026-12-07: who may READ a person's sign in history and lost device review.
+// The same line passkeyMayManage draws for changes: a partner sees staff and salespeople (and
+// their own), never the owner or another partner. The owner and Apex staff see everyone.
+function passkeyMayView(actor, user, person) {
+    if (!actor || !person) { return false; }
+    if (actor.kind === "admin" || actor.kind === "owner") { return true; }
+    if (person.role !== "client" && person.role !== "partner") { return true; }
+    return !!(user && user.username && person.username && user.username === person.username);
+}
 // Only the owner and the admin roles may create, re-invite, disable or enable
 // a partner, and only an admin may touch the owner's own login from here
 // (the owner may re-invite themself).
@@ -23819,6 +24127,16 @@ async function handlePostGmPeople(request, env) {
         if (passkeyChannelFor(ph.e164) === "whatsapp" && !passkeyWhatsappEnabled(env)) { return passkeyWhatsappSoonMsg(); }
         var seatBlock = await passkeySeatBlocked(env, actor.clientId);
         if (seatBlock) { return seatBlock; }
+        // The Advanced switches, when any was changed on the page.
+        var wantPerms = cfCleanPerms(body.perms);
+        if (await cfReady(env)) {
+            var fresh = Object.assign(await cfPermsWith(env, actor.clientId, role, null), wantPerms);
+            if (await cfGrantRefused(env, actor, user, {}, fresh)) {
+                return jsonErr2("Você não pode dar um acesso que não tem. Desligue-o em Avançado.", "You cannot give access you do not have. Switch it off under Advanced.", 403);
+            }
+        } else if (Object.keys(wantPerms).length) {
+            return jsonErr2("As opções avançadas ainda não estão disponíveis.", "The advanced options are not available yet.", 409);
+        }
         var person = {
             id: crypto.randomUUID(), client_id: actor.clientId, role: role, display_name: name,
             phone_e164: ph.e164, status: "invited", accepted_at: null, last_passkey_login_at: null
@@ -23827,6 +24145,8 @@ async function handlePostGmPeople(request, env) {
             "INSERT INTO login_people (id, client_id, role, display_name, phone_e164, status, created_by, created_at) " +
             "VALUES (?, ?, ?, ?, ?, 'invited', ?, ?)"
         ).bind(person.id, person.client_id, role, name, ph.e164, actorName(user), passkeyNow().toISOString()).run();
+        // Before the link exists: the person never signs in without their switches.
+        if (Object.keys(wantPerms).length) { await cfSavePerms(env, actor.clientId, person.id, wantPerms, actorName(user)); }
         var invite = await passkeyCreateInvite(env, person.id, "first");
         await passkeySeatUsageBump(env, actor.clientId);
         await loginActivityRecord(env, request, {
@@ -23907,6 +24227,139 @@ async function handlePostGmPersonPasskeyRevoke(personId, keyId, request, env) {
         return jsonErr("Error revoking passkey: " + e.message, 500);
     }
 }
+
+// BEGIN SELLER HANDOVER
+// Removing a salesperson asks who takes over the open work (design approved by
+// Nicole 2026-12-05): open leads, unfinished projects and upcoming
+// appointments go to one person the owner picks. Finished work keeps the old
+// name. Money never moves on a deal already won (Nicole, 2026-12-07): the lead
+// and project keep the seller who closed it, and the new person is only named
+// as the one running the unfinished project (gm_jobs.run_by). A lead still open
+// moves, so whoever closes it gets the commission.
+async function gmHandoverTarget(env, user, kind, key) {
+    var clientId, name, removed;
+    if (kind === "person") {
+        var p = await env.DB.prepare("SELECT * FROM login_people WHERE id = ?").bind(key).first();
+        if (!p || p.role !== "seller") { return { error: jsonErr("Not found", 404) }; }
+        var login = p.username ? await env.DB.prepare("SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?")
+            .bind(p.username, p.client_id).first() : null;
+        clientId = p.client_id;
+        name = (login && login.seller_name) || p.display_name;
+        removed = p.status === "disabled";
+    } else {
+        var row = await env.DB.prepare("SELECT username, client_id, role, seller_name FROM client_logins WHERE username = ?").bind(key).first();
+        if (!row || row.role !== "seller") { return { error: jsonErr("Not found", 404) }; }
+        var person = await env.DB.prepare("SELECT 1 AS x FROM login_people WHERE client_id = ? AND username = ?").bind(row.client_id, key).first();
+        if (person) { return { error: jsonErr("Not found", 404) }; }
+        clientId = row.client_id;
+        name = row.seller_name;
+        removed = await loginSwitchedOff(env, clientId, key);
+    }
+    var actor = passkeyPeopleActor(user, clientId);
+    if (!actor || !passkeyMayManage(actor, "seller", "disable")) { return { error: passkeyForbidden() }; }
+    if (!removed) {
+        return { error: jsonErr2("Desative este acesso primeiro.", "Turn this access off first.", 409) };
+    }
+    return { clientId: clientId, name: String(name || "").trim() };
+}
+
+async function gmHandoverWork(env, clientId, name) {
+    if (!name) { return { leads: [], projects: [], events: [] }; }
+    var leadRows = (await env.DB.prepare(
+        "SELECT id, cliente, estagio, vendedor, vendedor_secundario FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL AND (TRIM(vendedor) = ? OR TRIM(vendedor_secundario) = ?) ORDER BY cliente"
+    ).bind(clientId, name, name).all()).results || [];
+    var jobRows = (await env.DB.prepare(
+        "SELECT j.id, j.obra, j.job_name, j.vendedor, j.run_by, j.lead_id, l.estagio AS lead_estagio " +
+        "FROM gm_jobs j LEFT JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
+        "WHERE j.client_id = ? AND COALESCE(j.status, '') != 'Concluída' AND (TRIM(j.run_by) = ? OR " +
+        "(COALESCE(j.run_by, '') = '' AND (TRIM(j.vendedor) = ? OR TRIM(l.vendedor) = ? OR TRIM(l.vendedor_secundario) = ?))) ORDER BY j.obra"
+    ).bind(clientId, name, name, name, name).all()).results || [];
+    var events = (await env.DB.prepare(
+        "SELECT id, title, event_date FROM gm_events WHERE client_id = ? AND TRIM(assigned_to) = ? AND event_date >= ? ORDER BY event_date, start_time"
+    ).bind(clientId, name, easternDateStr()).all()).results || [];
+    var open = leadRows.filter(function(l) { return gmHandoverStageOpen(l.estagio); });
+    return { leads: open, projects: jobRows, events: events };
+}
+
+function gmHandoverStageOpen(estagio) {
+    var stage = gmStageKey(estagio);
+    return stage !== "fechado" && stage !== "perdido";
+}
+
+// The names on the business's salesperson list, minus the removed person and
+// anyone else who is turned off.
+async function gmHandoverSellers(env, clientId, name) {
+    var cfg = await env.DB.prepare("SELECT vendedores_json FROM gm_config WHERE client_id = ?").bind(clientId).first();
+    var names = [];
+    try { names = JSON.parse((cfg && cfg.vendedores_json) || "[]") || []; } catch (e) { names = []; }
+    var off = {};
+    off[name.toLowerCase()] = true;
+    ((await env.DB.prepare("SELECT display_name FROM login_people WHERE client_id = ? AND role = 'seller' AND status = 'disabled'")
+        .bind(clientId).all()).results || []).forEach(function(r) { off[String(r.display_name || "").trim().toLowerCase()] = true; });
+    (await loginOldSellerLogins(env, clientId)).forEach(function(l) { if (l.off) { off[String(l.name).trim().toLowerCase()] = true; } });
+    return names.map(function(n) { return String(n || "").trim(); }).filter(function(n) { return n && !off[n.toLowerCase()]; });
+}
+
+// Route: GET and POST { to } /api/gm/people/:id/handover and
+// /api/gm/people/old-logins/:username/handover. Owner, partner, admins.
+async function handleGmSellerHandover(kind, key, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        var t = await gmHandoverTarget(env, user, kind, key);
+        if (t.error) { return t.error; }
+        var work = await gmHandoverWork(env, t.clientId, t.name);
+        var sellers = await gmHandoverSellers(env, t.clientId, t.name);
+        if (request.method === "GET") {
+            return jsonOk({
+                name: t.name, sellers: sellers,
+                leads: work.leads.map(function(l) { return l.cliente; }),
+                projects: work.projects.map(function(j) { return j.job_name || j.obra; }),
+                events: work.events.map(function(e) { return { title: e.title, date: e.event_date }; })
+            });
+        }
+        var body = await request.json().catch(function() { return {}; });
+        var to = String((body && body.to) || "").trim();
+        if (sellers.indexOf(to) === -1) {
+            return jsonErr2("Escolha um vendedor da lista.", "Choose a salesperson from the list.", 400);
+        }
+        var by = actorName(user);
+        var stmts = [], logs = [];
+        work.leads.forEach(function(l) {
+            var primary = String(l.vendedor || "").trim(), second = String(l.vendedor_secundario || "").trim();
+            var newPrimary = primary === t.name ? to : primary;
+            var newSecond = second === t.name ? to : second;
+            // The same person is never listed twice on one deal.
+            if (newSecond === newPrimary) { newSecond = ""; }
+            stmts.push(env.DB.prepare("UPDATE gm_leads SET vendedor = ?, vendedor_secundario = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
+                .bind(newPrimary || null, newSecond || null, by, l.id, t.clientId));
+            var changes = [];
+            if (newPrimary !== primary) { changes.push({ action: "updated", field: "vendedor", old_value: primary || null, new_value: newPrimary || null }); }
+            if (newSecond !== second) { changes.push({ action: "updated", field: "vendedor_secundario", old_value: second || null, new_value: newSecond || null }); }
+            logs.push({ leadId: l.id, changes: changes });
+        });
+        work.projects.forEach(function(j) {
+            // A deal still open moves like its lead. A won deal (or a project
+            // with no lead) keeps its seller: only who runs it changes.
+            var open = !!j.lead_id && gmHandoverStageOpen(j.lead_estagio);
+            var seller = open && String(j.vendedor || "").trim() === t.name ? to : j.vendedor;
+            var runner = !open || String(j.run_by || "").trim() === t.name ? to : j.run_by;
+            stmts.push(env.DB.prepare("UPDATE gm_jobs SET vendedor = ?, run_by = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
+                .bind(seller || null, runner || null, j.id, t.clientId));
+        });
+        work.events.forEach(function(e) {
+            stmts.push(env.DB.prepare("UPDATE gm_events SET assigned_to = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?")
+                .bind(to, by, e.id, t.clientId));
+        });
+        if (stmts.length) { await env.DB.batch(stmts); }
+        for (var i = 0; i < logs.length; i++) { await gmLogLeadEvents(env, t.clientId, logs[i].leadId, by, logs[i].changes); }
+        return jsonOk({ done: true, to: to, leads: work.leads.length, projects: work.projects.length, events: work.events.length });
+    } catch (e) {
+        console.log("seller handover failed: " + (e && e.message));
+        return jsonErr2("Não foi possível salvar. Tente novamente.", "Could not save. Try again.", 500);
+    }
+}
+// END SELLER HANDOVER
 
 // Route: POST /api/gm/people/:id/disable and /enable. Disable kills every
 // open session of that login at once.
@@ -24213,7 +24666,19 @@ async function handlePostGmPersonRole(personId, request, env) {
         if (["staff", "staff_finance"].indexOf(newRole) === -1) {
             return jsonErr2("Escolha staff ou staff_finance.", "Choose staff or staff_finance.", 400);
         }
+        // A new role starts from that role's defaults. The mark of a login that
+        // existed before this build stays.
+        var roleChanges = newRole !== p.role && await cfReady(env);
+        if (roleChanges) {
+            var had = await cfStoredPerms(env, p.client_id, p.username, p.id);
+            var keep = had && had.as_before === 1 ? { as_before: 1 } : null;
+            if (await cfGrantRefused(env, got.actor, user, await cfPermsWith(env, p.client_id, p.role, had), await cfPermsWith(env, p.client_id, newRole, keep))) { return passkeyForbidden(); }
+        }
         await env.DB.prepare("UPDATE login_people SET role = ? WHERE id = ?").bind(newRole, p.id).run();
+        if (roleChanges) {
+            await env.DB.prepare("UPDATE cf_person_perms SET " + CF_PERM_KEYS.map(function(k) { return k + " = NULL"; }).join(", ") + " WHERE client_id = ? AND person_key IN (?, ?)")
+                .bind(p.client_id, p.id, "login:" + (p.username || "")).run();
+        }
         if (p.username) {
             await env.DB.prepare("UPDATE client_logins SET role = ? WHERE username = ?").bind(newRole, p.username).run();
             await env.DB.prepare("DELETE FROM client_auth_tokens WHERE username = ?").bind(p.username).run();
@@ -24550,6 +25015,7 @@ async function handleGetGmPersonLossReview(personId, request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         var got = await passkeyLoadPersonFor(env, user, personId, request);
         if (got.error) { return got.error; }
+        if (!passkeyMayView(got.actor, user, got.person)) { return passkeyForbidden(); }
         var row = await env.DB.prepare(
             "SELECT * FROM login_loss_reviews WHERE person_id = ? ORDER BY created_at DESC LIMIT 1"
         ).bind(personId).first();
@@ -24620,6 +25086,7 @@ async function handleGetGmActivity(request, env) {
         if (!personId) { return jsonErr2("Informe a pessoa.", "Specify the person.", 400); }
         var got = await passkeyLoadPersonFor(env, user, personId, request);
         if (got.error) { return got.error; }
+        if (!passkeyMayView(got.actor, user, got.person)) { return passkeyForbidden(); }
         var sql = "SELECT kind, at, country, device_label, detail FROM login_activity WHERE person_id = ?";
         var args = [personId];
         if (since) { sql += " AND at > ?"; args.push(since); }
@@ -24808,6 +25275,10 @@ async function passkeyRoute(request, env, path, method) {
     }
     if (path === "/api/gm/people" && method === "GET") { return handleGetGmPeople(request, env); }
     if (path === "/api/gm/people" && method === "POST") { return handlePostGmPeople(request, env); }
+    var pp = path.match(/^\/api\/gm\/people\/([A-Za-z0-9-]+)\/perms$/);
+    if (pp && (method === "GET" || method === "PUT")) { return handleGmPersonPerms("person", pp[1], request, env); }
+    var op = path.match(/^\/api\/gm\/people\/old-logins\/([a-z0-9._-]{1,120})\/perms$/);
+    if (op && (method === "GET" || method === "PUT")) { return handleGmPersonPerms("old", op[1], request, env); }
     var pm = path.match(/^\/api\/gm\/people\/([A-Za-z0-9-]+)\/(invite|disable|enable|role|device-event|loss-review)$/);
     if (pm) {
         if (pm[2] === "invite" && method === "POST") { return handlePostGmPersonInvite(pm[1], request, env); }
@@ -24816,6 +25287,10 @@ async function passkeyRoute(request, env, path, method) {
         if (pm[2] === "device-event" && method === "POST") { return handlePostGmPersonDeviceEvent(pm[1], request, env); }
         if (pm[2] === "loss-review" && method === "GET") { return handleGetGmPersonLossReview(pm[1], request, env); }
     }
+    var ho = path.match(/^\/api\/gm\/people\/([A-Za-z0-9-]+)\/handover$/);
+    if (ho && (method === "GET" || method === "POST")) { return handleGmSellerHandover("person", ho[1], request, env); }
+    var oh = path.match(/^\/api\/gm\/people\/old-logins\/([a-z0-9._-]{1,120})\/handover$/);
+    if (oh && (method === "GET" || method === "POST")) { return handleGmSellerHandover("old", oh[1], request, env); }
     var pk = path.match(/^\/api\/gm\/people\/([A-Za-z0-9-]+)\/passkeys\/([A-Za-z0-9-]+)\/revoke$/);
     if (pk && method === "POST") { return handlePostGmPersonPasskeyRevoke(pk[1], pk[2], request, env); }
     var ol = path.match(/^\/api\/gm\/people\/old-logins\/([a-z0-9._-]{1,120})\/(disable|enable)$/);
@@ -24913,8 +25388,17 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "PUT", base: /^gm\/booking-settings$/ },
     { m: "PUT", base: /^gm\/wizard(\/(business|work|hours|how))?$/ },
     { m: "POST", base: /^gm\/wizard\/(website|other-work|contract-request|finish|lawyer-pdf)$/ },
+    // Security pass 2026-12-08: the owner's own assessments (leadership and 360 answers,
+    // which a submit freezes) are not the staff's to read or answer.
+    { m: "*", base: /^assessments(\/.*)?$/ },
     // Whether salespeople see costs and margins.
     { m: "*", base: /^seller-costs$/ },
+    // Client files: the job slots and folder setup are the owner's and partner's.
+    { m: "POST", base: /^cf\/slots$/ },
+    { m: "PUT", base: /^cf\/slots\/[^\/]+$/ },
+    { m: "DELETE", base: /^cf\/slots\/[^\/]+$/ },
+    { m: "POST", base: /^cf\/folders\/template$/ },
+    { m: "DELETE", base: /^cf\/folders\/[^\/]+$/ },
     // Estimates > Settings: document settings and branding, contract settings.
     { m: "PUT", base: /^gm\/doc-settings$/ },
     { m: "PUT", base: /^gm\/doc-hero-choice$/ },
@@ -24924,7 +25408,7 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "POST", base: /^gm\/stripe\/(connect|disconnect|reaccept)$/ },
     { m: "POST", base: /^gm\/stripe\/tap\/(enable|disable)$/ },
     // Social integration (Facebook Page) connect / choose / disconnect.
-    { m: "POST", base: /^gm\/meta\/(connect|pages|disconnect)$/ },
+    { m: "POST", base: /^gm\/meta\/(connect|finish|pages|disconnect)$/ },
     // Security pass 2026-12-07: the owner's supplier and lead source
     // connections were missing here. ABC Supply (connect, account, prices,
     // order drafts, orders: every change) and Thumbtack connect / disconnect /
@@ -24934,7 +25418,11 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "PUT", base: /^gm\/abc\// },
     { m: "DELETE", base: /^gm\/abc\// },
     { m: "POST", base: /^gm\/pricing\/[A-Za-z0-9-]+\/abc-(link|unlink)$/ },
-    { m: "POST", base: /^gm\/thumbtack\/(connect|disconnect|phones|test-lead)$/ },
+    { m: "POST", base: /^gm\/thumbtack\/(connect|finish|disconnect|phones|test-lead)$/ },
+    // Lead card redesign: the business's text templates are written by the owner alone.
+    { m: "POST", base: /^gm\/text-templates$/ },
+    { m: "PUT", base: /^gm\/text-templates\/[A-Za-z0-9-]+$/ },
+    { m: "DELETE", base: /^gm\/text-templates\/[A-Za-z0-9-]+$/ },
     { m: "PUT", base: /^gm\/material-settings$/ },
     { m: "POST", base: /^gm\/material-settings\/apply$/ },
     { m: "PUT", base: /^gm\/seller-profiles\/[^\/]+$/ },
@@ -24992,20 +25480,17 @@ function loginRoleRuleHit(rules, path, method, clientId) {
 }
 
 // True when this login role may NOT make this request. Unknown roles: denied.
-function loginRoleDenied(loginRole, path, method, clientId) {
+function loginRoleDenied(loginRole, path, method, clientId, perms) {
+    var denied;
     if (loginRole === "partner") {
-        return loginRoleRuleHit(LOGIN_ROLE_DENY_OWNER_ONLY, path, method, clientId);
-    }
-    if (loginRole === "staff_finance") {
-        return loginRoleRuleHit(LOGIN_ROLE_DENY_OWNER_ONLY, path, method, clientId) ||
+        denied = loginRoleRuleHit(LOGIN_ROLE_DENY_OWNER_ONLY, path, method, clientId);
+    } else if (loginRole === "staff_finance" || loginRole === "staff") {
+        denied = loginRoleRuleHit(LOGIN_ROLE_DENY_OWNER_ONLY, path, method, clientId) ||
             loginRoleRuleHit(LOGIN_ROLE_DENY_SETTINGS, path, method, clientId);
-    }
-    if (loginRole === "staff") {
-        return loginRoleRuleHit(LOGIN_ROLE_DENY_OWNER_ONLY, path, method, clientId) ||
-            loginRoleRuleHit(LOGIN_ROLE_DENY_SETTINGS, path, method, clientId) ||
-            loginRoleRuleHit(LOGIN_ROLE_DENY_MONEY, path, method, clientId);
-    }
-    return true;
+    } else { return true; }
+    // perms: the person's switches, when the build is on. Without them, the role as before.
+    var money = perms ? perms.money : loginRole !== "staff";
+    return denied || (!money && loginRoleRuleHit(LOGIN_ROLE_DENY_MONEY, path, method, clientId));
 }
 
 // ---------------------------------------------------------------------------
@@ -25035,13 +25520,18 @@ async function handleGetPortalMe(request, env) {
         var helpTemplateText = (helpTemplateRow && helpTemplateRow.template_text)
             ? helpTemplateRow.template_text
             : DEFAULT_WHATSAPP_TEMPLATES.portal_help_request;
+        var mePerms = await cfGatePerms(env, user);
         return jsonOk({
             client_id: client.id, name: client.name,
             status: client.status || "active",
             // Which side the business is on: "consulting" or "business_system".
             plan: client.plan || null,
             // Whether salespeople see costs: "yes", "no" or null (not chosen).
-            seller_costs: await sellerCostsSetting(env, client.id),
+            seller_costs: mePerms && sessionSellerName(user) ? cfCostSetting(mePerms) : await sellerCostsSetting(env, client.id),
+            // This person's own switches (null: the owner, or before the migration).
+            perms: mePerms,
+            // Whether the Files screen exists yet.
+            client_files: await cfScreensOn(env),
             has_logo: !!client.logo_url,
             industry: client.industry, location: client.location,
             username: user.username || null,
@@ -25050,7 +25540,10 @@ async function handleGetPortalMe(request, env) {
             help_request_template: helpTemplateText,
             // Only meaningful to an admin previewing this client: tells the
             // portal whether it is in manage mode (see previewWriteGate).
-            staff_manage: !!(previewId && Number(client.staff_manage) === 1)
+            staff_manage: !!(previewId && Number(client.staff_manage) === 1),
+            preview_write: !!previewId && previewTestClientWriter(user, previewId),
+            preview_billing: !!previewId && previewTestClientWriter(user, previewId) && await previewTestBillingSandbox(env),
+            preview_ended: !!previewId && previewTestClientWriter(user, previewId) && (await clientAccessState(env, previewId)).source === "ended"
         });
     } catch (e) {
         return jsonErr("Error fetching portal profile: " + e.message, 500);
@@ -25863,7 +26356,7 @@ async function handleGetPipelineGap(request, env) {
             "THEN substr(trim(data_lead),1,10) ELSE date(created_at) END)";
         var entered = await env.DB.prepare(
             "SELECT client_id, COUNT(*) AS n, MAX(" + GAP_LEAD_DAY + ") AS last_day " +
-            "FROM gm_leads WHERE " + GAP_LEAD_DAY + " >= ? " +
+            "FROM gm_leads WHERE merged_into_lead_id IS NULL AND " + GAP_LEAD_DAY + " >= ? " +
             "AND " + GAP_LEAD_DAY + " <= ? GROUP BY client_id"
         ).bind(since, today).all();
 
@@ -26171,13 +26664,13 @@ async function handleGetEntrySuggestions(id, request, env) {
             "AVG(CASE WHEN " + onDay + " AND data_lead IS NOT NULL AND trim(data_lead) <> '' " +
             "         AND data_contato IS NOT NULL AND trim(data_contato) <> '' " +
             "         THEN (julianday(data_contato) - julianday(data_lead)) * 24 END) AS velocidade_resposta " +
-            "FROM gm_leads WHERE client_id = ?"
+            "FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL"
         ).bind(date, win.start, win.end, date, gmLocalTodayFor(zone), date, win.start, win.end, id).first();
 
         // The leads counted above, by name, so staff can see the pipeline is in
         // the log. Capped; the rest is reported as a number.
         var nameRows = await env.DB.prepare(
-            "SELECT id, cliente FROM gm_leads WHERE client_id = ? AND " + onDay + " " +
+            "SELECT id, cliente FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL AND " + onDay + " " +
             "ORDER BY COALESCE(NULLIF(trim(data_lead), ''), created_at), created_at LIMIT 20"
         ).bind(id, date, win.start, win.end).all();
         var leadNames = (nameRows.results || []).map(function(r) { return { id: r.id, cliente: r.cliente }; });
@@ -29193,6 +29686,28 @@ async function gmRunUpdate(env, sql, binds) {
 // Route: GET /api/clients/:id/gm/config — configurable lists + method constants
 // ---------------------------------------------------------------------------
 
+// The "Next step" content of the lead card for ONE trade: the generic set, with the trade's own
+// per stage replacements (hero and/or items) on top. `industry` is clients.industry exactly as stored;
+// a trade with no entry, or none at all, gets the generic set. Stages the file does not know are
+// ignored. Never changes the data it is given.
+function gmStageNeedsResolve(data, industry) {
+    var out = { version: data && data.version ? data.version : null, tokens: (data && data.tokens) || [], conditions: (data && data.conditions) || [], stages: {} };
+    var generic = (data && data.generic && typeof data.generic === "object") ? data.generic : {};
+    var over = (data && data.overrides && typeof industry === "string" && Object.prototype.hasOwnProperty.call(data.overrides, industry)) ? data.overrides[industry] : null;
+    Object.keys(generic).forEach(function(stage) {
+        var base = generic[stage] || {};
+        var o = over && over[stage] && typeof over[stage] === "object" ? over[stage] : null;
+        var merged = JSON.parse(JSON.stringify(base));
+        if (o) {
+            if (o.hero && typeof o.hero === "object") { merged.hero = Object.assign({}, merged.hero || {}, JSON.parse(JSON.stringify(o.hero))); }
+            if (Array.isArray(o.items)) { merged.items = JSON.parse(JSON.stringify(o.items)); }
+            if (o.note && typeof o.note === "object") { merged.note = JSON.parse(JSON.stringify(o.note)); }
+        }
+        out.stages[stage] = merged;
+    });
+    return out;
+}
+
 async function handleGetGmConfig(id, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -29205,9 +29720,19 @@ async function handleGetGmConfig(id, request, env) {
         var referralTemplateText = (referralTemplateRow && referralTemplateRow.template_text)
             ? referralTemplateRow.template_text
             : DEFAULT_WHATSAPP_TEMPLATES.partner_referral_share;
+        // The Next step content for this business's own trade (clients.industry as stored).
+        // A failed read must not take the whole config down: the card then shows the generic set.
+        var needsIndustry = null;
+        try {
+            var needsRow = await env.DB.prepare("SELECT industry FROM clients WHERE id = ?").bind(id).first();
+            needsIndustry = needsRow ? needsRow.industry : null;
+        } catch (eNeeds) {
+            console.error("stage needs: could not read the trade: " + (eNeeds && eNeeds.message));
+        }
         return jsonOk({
             config: config,
             referral_share_template: referralTemplateText,
+            stage_needs: gmStageNeedsResolve(GM_LEAD_STAGE_NEEDS, needsIndustry),
             method: {
                 // Keys, not labels. stage_defs carries the pt/en pair so a
                 // client that has not reloaded gm-labels.js still renders.
@@ -29360,6 +29885,13 @@ async function handlePutGmConfig(id, request, env) {
         // A name taken off the salesperson list loses its card link.
         var keptSellers = typeof body.vendedores === "undefined" ? null : listOfStrings(body.vendedores);
         if (keptSellers) { await gmSellerCardRevokeUnlisted(env, id, keptSellers); }
+        // And stops running any project handed to them.
+        if (keptSellers) {
+            try {
+                await env.DB.prepare("UPDATE gm_jobs SET run_by = NULL WHERE client_id = ? AND run_by IS NOT NULL AND TRIM(run_by) NOT IN (SELECT value FROM json_each(?))")
+                    .bind(id, JSON.stringify(keptSellers)).run();
+            } catch (eRun) { console.log("run_by clear failed: " + (eRun && eRun.message)); }
+        }
         if (newServicos && newServicos.length) {
             var svcActor = actorName(user);
             await env.DB.batch(newServicos.map(function(nm, si) {
@@ -29452,15 +29984,24 @@ async function handleGetGmLeads(id, request, env) {
         // icon on the row (estimates build, 2i). One correlated subquery per
         // field off the same MAX(created_at) row.
         var estPick = "(SELECT e.id FROM gm_estimates e WHERE e.lead_id = l.id AND e.status NOT IN ('void','superseded') ORDER BY e.created_at DESC LIMIT 1)";
+        // D1 refuses a result set of more than 100 columns. gm_leads alone is
+        // 95 wide now, so the derived columns come from a second query keyed
+        // by lead id and are merged below. Both queries carry the SAME filter.
         var rows = await env.DB.prepare(
-            "SELECT l.*, p.name AS parceiro_name, p.lead_id AS parceiro_lead_id, " +
-            // Part I6: a customer's own referral partner, how many leads came
-            // through it and what closed.
+            "SELECT l.*, p.name AS parceiro_name, p.lead_id AS parceiro_lead_id " +
+            "FROM gm_leads l " +
+            "LEFT JOIN gm_partners p ON p.id = l.parceiro_id " +
+            "WHERE l.client_id = ? AND l.merged_into_lead_id IS NULL" + sellerFilter + " " +
+            "ORDER BY COALESCE(l.data_lead, l.created_at) DESC"
+        ).bind(...leadBinds).all();
+        var derivedRows = await env.DB.prepare(
+            "SELECT l.id AS id, " +
             "(SELECT mp.id FROM gm_partners mp WHERE mp.client_id = l.client_id AND mp.lead_id = l.id) AS my_partner_id, " +
-            "(SELECT COUNT(*) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id) AS referrals_count, " +
-            "(SELECT COALESCE(SUM(rl.valor), 0) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.estagio = 'fechado') AS referrals_closed_value, " +
+            "(SELECT COUNT(*) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.merged_into_lead_id IS NULL) AS referrals_count, " +
+            "(SELECT COALESCE(SUM(rl.valor), 0) FROM gm_leads rl JOIN gm_partners rp ON rp.id = rl.parceiro_id WHERE rp.client_id = l.client_id AND rp.lead_id = l.id AND rl.estagio = 'fechado' AND rl.merged_into_lead_id IS NULL) AS referrals_closed_value, " +
             "(SELECT COUNT(*) FROM gm_lead_contacts c WHERE c.lead_id = l.id) AS contatos_count, " +
             "(SELECT MIN(c.logged_at) FROM gm_lead_contacts c WHERE c.lead_id = l.id) AS primeiro_contato, " +
+            "(SELECT MAX(c.logged_at) FROM gm_lead_contacts c WHERE c.lead_id = l.id) AS ultimo_contato, " +
             "(SELECT e.status FROM gm_estimates e WHERE e.id = " + estPick + ") AS est_status, " +
             "(SELECT e.number || CASE WHEN e.revision > 1 THEN '-R' || e.revision ELSE '' END FROM gm_estimates e WHERE e.id = " + estPick + ") AS est_number, " +
             "(SELECT e.sent_at FROM gm_estimates e WHERE e.id = " + estPick + ") AS est_sent_at, " +
@@ -29472,10 +30013,11 @@ async function handleGetGmLeads(id, request, env) {
             // Part H1: the three prices (estimate computed; contract and final stored).
             gmEstimatePriceSql("l.id") + " AS estimate_price_cents " +
             "FROM gm_leads l " +
-            "LEFT JOIN gm_partners p ON p.id = l.parceiro_id " +
-            "WHERE l.client_id = ?" + sellerFilter + " " +
-            "ORDER BY COALESCE(l.data_lead, l.created_at) DESC"
+            "WHERE l.client_id = ? AND l.merged_into_lead_id IS NULL" + sellerFilter
         ).bind(...leadBinds).all();
+        var derivedById = {};
+        (derivedRows.results || []).forEach(function(d) { derivedById[d.id] = d; });
+        rows = { results: (rows.results || []).map(function(r) { return Object.assign({}, r, derivedById[r.id] || {}); }) };
         // Paused leads (paused_until later than the client's LOCAL today) leave
         // out the live figures. Worked out here on every read, never stored.
         var summary = await gmLeadsSummaryRow(env, id, sellerName, gmLocalTodayFor(await resolveRequestZone(request, env, id)));
@@ -29989,6 +30531,31 @@ function gmLeadEmailOk(v) {
     return typeof v === "string" && v.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
 }
 
+// ---------------------------------------------------------------------------
+// MATCHING KEYS (lead card redesign, 2026-12-20). The ONE normalizer. The display
+// phone and email stay exactly as typed; these keys exist only so two leads of
+// one business can be compared (duplicates, past work).
+//   gmPhoneKey: digits only, the last 10 of them; nothing when fewer than 7.
+//   gmEmailKey: trimmed and lowercased; nothing unless it is a plain address.
+// gmLeadKeyFields turns a lead's values into the three key columns. Every
+// gm_leads INSERT and every save of a phone or email goes through these.
+// ---------------------------------------------------------------------------
+function gmPhoneKey(v) {
+    if (typeof v !== "string" && typeof v !== "number") { return null; }
+    var digits = String(v).replace(/\D/g, "");
+    if (digits.length < 7) { return null; }
+    return digits.slice(-10);
+}
+function gmEmailKey(v) {
+    if (typeof v !== "string") { return null; }
+    var e = v.trim().toLowerCase();
+    return gmLeadEmailOk(e) ? e : null;
+}
+function gmLeadKeyFields(f) {
+    f = f || {};
+    return { phone_key: gmPhoneKey(f.telefone), spouse_phone_key: gmPhoneKey(f.spouse_phone), email_key: gmEmailKey(f.email) };
+}
+
 // ==== LEAD REASON PAUSE FINANCE BEGIN ====
 // ---------------------------------------------------------------------------
 // LOST REASON, PAUSED and FINANCE STATUS on a lead (2026-11-14).
@@ -30200,7 +30767,7 @@ async function gmLeadsSummaryRow(env, clientId, sellerName, today) {
         "SUM(CASE WHEN data_lead IS NOT NULL AND data_estimate IS NOT NULL " +
         "AND (julianday(data_estimate) - julianday(data_lead)) > 1.0 AND " + np + " THEN 1 ELSE 0 END) AS fora_sla_estimate, " +
         "SUM(CASE WHEN estagio NOT IN ('fechado','perdido') AND " + np + " THEN 1 ELSE 0 END) AS live_count " +
-        "FROM gm_leads WHERE client_id = ?" +
+        "FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL" +
         (sellerName ? " AND (vendedor = ? OR vendedor_secundario = ?)" : "")
     );
     return stmt.bind.apply(stmt, binds).first();
@@ -30259,6 +30826,71 @@ async function handleGetDevLeadOtherLog(request, env) {
     }
 }
 // ==== LEAD REASON PAUSE FINANCE END ====
+
+// ---------------------------------------------------------------------------
+// The people on a lead (lead card redesign, 2026-12-20): a couple is ONE lead with
+// two people. All of these are the business's own lead data, scoped by client_id like
+// every other lead field. Over long or unlisted values are refused with a 400, never
+// cut or repaired.
+// ---------------------------------------------------------------------------
+var GM_LEAD_METHODS = ["call", "text", "whatsapp"];
+var GM_LEAD_LANGS = ["en", "pt", "es"];
+var GM_LEAD_DECISION = ["primary", "spouse"];
+
+// Reads the people fields of a body into `out`. Returns an error sentence for a bad
+// value, otherwise null. Only keys present in the body are touched.
+function gmLeadPeopleFields(body, out) {
+    function has(k) { return Object.prototype.hasOwnProperty.call(body, k); }
+    var flags = ["is_couple", "has_kids"];
+    for (var i = 0; i < flags.length; i++) {
+        var fk = flags[i];
+        if (!has(fk)) { continue; }
+        var fv = body[fk];
+        if (fv === null || fv === 0 || fv === false) { out[fk] = 0; }
+        else if (fv === 1 || fv === true) { out[fk] = 1; }
+        else { return "Invalid " + fk; }
+    }
+    var texts = [["spouse_name", 120], ["spouse_phone", 40], ["kids_names", 300]];
+    for (var j = 0; j < texts.length; j++) {
+        var tk = texts[j][0];
+        if (!has(tk)) { continue; }
+        var tv = body[tk];
+        if (tv === null) { out[tk] = null; continue; }
+        if (typeof tv !== "string") { return "Invalid " + tk; }
+        var trimmed = tv.trim();
+        if (trimmed.length > texts[j][1]) { return "Invalid " + tk; }
+        out[tk] = trimmed === "" ? null : trimmed;
+    }
+    var lists = [["decision_maker", GM_LEAD_DECISION, true], ["default_contact", GM_LEAD_DECISION, false],
+                 ["pref_method_primary", GM_LEAD_METHODS, true], ["pref_method_spouse", GM_LEAD_METHODS, true],
+                 ["lang_primary", GM_LEAD_LANGS, true], ["lang_spouse", GM_LEAD_LANGS, true]];
+    for (var m = 0; m < lists.length; m++) {
+        var lk = lists[m][0];
+        if (!has(lk)) { continue; }
+        var lv = body[lk];
+        if (lv === null || lv === "") {
+            // default_contact is never empty: clearing it means the first person.
+            out[lk] = lists[m][2] ? null : "primary";
+        } else if (typeof lv === "string" && lists[m][1].indexOf(lv) !== -1) { out[lk] = lv; }
+        else { return "Invalid " + lk; }
+    }
+    if (has("sources_json")) {
+        var sv = body.sources_json;
+        if (sv === null) { out.sources_json = null; }
+        else {
+            if (!Array.isArray(sv) || sv.length > 8) { return "Invalid sources_json"; }
+            var list = [];
+            for (var q = 0; q < sv.length; q++) {
+                if (typeof sv[q] !== "string") { return "Invalid sources_json"; }
+                var one = sv[q].trim();
+                if (one.length > 60) { return "Invalid sources_json"; }
+                if (one) { list.push(one); }
+            }
+            out.sources_json = list.length ? JSON.stringify(list) : null;
+        }
+    }
+    return null;
+}
 
 // Shared field extraction for lead create/update. Returns { fields, error }.
 // partial=true (PUT) only touches keys present in the body.
@@ -30325,6 +30957,12 @@ async function gmLeadFields(body, config, partial, env, clientId) {
         var k = strFields[i][0];
         if (has(k)) { out[k] = body[k] === null ? null : gmStr(body[k], strFields[i][1]); }
     }
+    var peopleErr = gmLeadPeopleFields(body, out);
+    if (peopleErr) { return { error: peopleErr }; }
+    // The matching keys follow the phone and the email on every save; they are never taken from the body.
+    if (has("telefone")) { out.phone_key = gmPhoneKey(out.telefone); }
+    if (has("spouse_phone")) { out.spouse_phone_key = gmPhoneKey(out.spouse_phone); }
+    if (has("email")) { out.email_key = gmEmailKey(out.email); }
     if (has("valor")) { out.valor = gmNum(body.valor); }
     // The five cost inputs, identical in name and meaning to gm_jobs so
     // gmJobComputed() can be reused verbatim against a lead row. gmNum returns
@@ -30372,7 +31010,10 @@ var GM_LEAD_LOGGED_FIELDS = [
     "data_estimate", "mes_lead", "mes_fechamento", "address", "city",
     "addr_street", "addr_city", "addr_state", "addr_zip", "addr_access",
     "servico_desc", "status_financiamento", "followups",
-    "lost_reason", "lost_reason_detail", "paused_until", "paused_reason", "finance_status", "finance_status_other"
+    "lost_reason", "lost_reason_detail", "paused_until", "paused_reason", "finance_status", "finance_status_other",
+    // Lead card redesign: the people on the lead.
+    "is_couple", "spouse_name", "spouse_phone", "has_kids", "kids_names", "decision_maker", "default_contact",
+    "pref_method_primary", "pref_method_spouse", "lang_primary", "lang_spouse", "sources_json"
 ].concat(GM_LEAD_COST_FIELDS);
 
 // Append one or more events. Accepts an array so a multi-field edit is a
@@ -30434,11 +31075,13 @@ async function gmInsertLead(env, clientId, f, actor, zone, otherLog) {
     var reasonBinds = GM_LEAD_REASON_COLS.map(function(k) {
         return f[k] !== undefined ? f[k] : null;
     });
+    var keys = gmLeadKeyFields(f);
     await env.DB.prepare(
         "INSERT INTO gm_leads (id, client_id, mes_lead, data_lead, cliente, telefone, email, origem, parceiro_id, servico, " +
         "observacao, vendedor, data_contato, data_estimate, valor, estagio, followups, proxima_acao, mes_fechamento, " +
-        "address, city, addr_street, addr_city, addr_state, addr_zip, addr_access, addr_lat, addr_lon, addr_located, created_by, updated_by, " + costCols + ", " + reasonCols + ") " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " + costMarks + ", " + reasonMarks + ")"
+        "address, city, addr_street, addr_city, addr_state, addr_zip, addr_access, addr_lat, addr_lon, addr_located, created_by, updated_by, " + costCols + ", " + reasonCols + ", " +
+        "phone_key, spouse_phone_key, email_key) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " + costMarks + ", " + reasonMarks + ", ?, ?, ?)"
     ).bind(
         leadId, clientId,
         f.mes_lead !== undefined ? f.mes_lead : null,
@@ -30471,7 +31114,8 @@ async function gmInsertLead(env, clientId, f, actor, zone, otherLog) {
         actor || null,
         actor || null,
         ...costBinds,
-        ...reasonBinds
+        ...reasonBinds,
+        keys.phone_key, keys.spouse_phone_key, keys.email_key
     ).run();
     var createEvents = [{ action: "created", field: "estagio", old_value: null, new_value: f.estagio }];
     ["lost_reason", "lost_reason_detail", "paused_until", "paused_reason", "finance_status", "finance_status_other"].forEach(function(k) {
@@ -30607,6 +31251,14 @@ async function handlePutGmLead(id, leadId, request, env) {
         var putActor = actor;
         rules.otherLog.forEach(function(o) { leadBatch.push(gmOtherLogStmt(env, id, leadId, o, putActor)); });
         await env.DB.batch(leadBatch);
+        // Reassigning the lead ends an earlier handover of its project.
+        var reassigned = ["vendedor", "vendedor_secundario"].some(function(k) {
+            return f[k] !== undefined && String(f[k] || "") !== String(existing[k] || "");
+        });
+        if (reassigned) {
+            try { await env.DB.prepare("UPDATE gm_jobs SET run_by = NULL WHERE client_id = ? AND lead_id = ?").bind(id, leadId).run(); }
+            catch (eRun) { console.log("run_by clear failed: " + (eRun && eRun.message)); }
+        }
         // A value typed on a lead with a signed contract did not change it:
         // the event must not say it did.
         if (f.valor !== undefined) {
@@ -30642,7 +31294,10 @@ async function handlePutGmLead(id, leadId, request, env) {
                           reason: GM_LEAD_COST_FIELDS.indexOf(k) !== -1 ? editReason : null });
         });
         await gmLogLeadEvents(env, id, leadId, actor, events.concat(rules.events));
-        if (f.comissao !== undefined && existing.commission_review_json) {
+        // Security pass 2026-12-08: only the owner dismisses a commission review
+        // (commission-review/dismiss refuses a salesperson); a salesperson's own edit of
+        // the commission no longer clears it behind the owner's back.
+        if (f.comissao !== undefined && existing.commission_review_json && !putSeller) {
             await env.DB.prepare("UPDATE gm_leads SET commission_review_json = NULL WHERE id = ? AND client_id = ?").bind(leadId, id).run();
         }
 
@@ -30668,6 +31323,571 @@ async function handlePutGmLead(id, leadId, request, env) {
 // The method/result vocabularies are the SAME constants the Apex side
 // validates against, so one word means one thing across both tiers.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// RELATED LEADS, MERGE, UNMERGE, SAME CUSTOMER, NOT A DUPLICATE (lead card redesign, 2026-12-20).
+//
+// Two leads of ONE business match when a phone key, a spouse phone key or an email key is equal.
+// A merge keeps the lead in the URL (the survivor) and hides the other (the copy) with
+// merged_into_lead_id, so it can be undone. Every query is scoped by the verified client_id;
+// a seller only ever reads or touches leads that are theirs.
+// ---------------------------------------------------------------------------
+
+// Every table a merge moves rows in: the column that holds the lead id. unique: the table has
+// a unique index that allows one row per lead, so when the survivor already has one the copy's
+// row stays on the hidden copy (and is reported). where: only those rows move.
+var GM_MERGE_CHILD_TABLES = [
+    { t: "gm_estimates", c: "lead_id" }, { t: "gm_invoices", c: "lead_id" }, { t: "gm_contracts", c: "lead_id" },
+    { t: "gm_change_orders", c: "lead_id" }, { t: "gm_job_acks", c: "lead_id" }, { t: "gm_homeowner_responses", c: "lead_id" },
+    { t: "gm_partners", c: "lead_id", unique: true }, { t: "gm_booking_requests", c: "lead_id" }, { t: "gm_events", c: "lead_id" },
+    { t: "gm_jobs", c: "lead_id", unique: true }, { t: "gm_lead_contacts", c: "lead_id" }, { t: "gm_lead_events", c: "lead_id" },
+    { t: "gm_lead_files", c: "lead_id" }, { t: "gm_send_log", c: "lead_id" }, { t: "gm_job_value_history", c: "lead_id" },
+    { t: "gm_meta_events", c: "lead_id" }, { t: "gm_thumbtack_events", c: "lead_id" }, { t: "leads_grid_events", c: "lead_id" },
+    { t: "gm_lead_other_log", c: "lead_id" }, { t: "gm_base_ouro", c: "reactivated_lead_id" },
+    { t: "gm_notes", c: "parent_id", where: "parent_type = 'lead'" }
+];
+// The survivor's own value is kept; the copy fills it only when it is empty. A different value
+// from the copy goes to History. Money and the salesperson are never overwritten by a merge.
+var GM_MERGE_FILL_ONLY = ["vendedor", "vendedor_secundario", "valor", "material", "mao_de_obra", "outros", "custo_administrativo", "comissao", "imposto"];
+// Both filled and different: the newest lead's value wins, the other goes to History.
+var GM_MERGE_NEWEST_WINS = ["servico", "servico_desc", "observacao", "proxima_acao", "data_estimate", "email", "parceiro_id", "status_financiamento",
+    "finance_status", "finance_status_other", "spouse_name", "kids_names", "decision_maker", "pref_method_primary", "pref_method_spouse",
+    "lang_primary", "lang_spouse", "actual_referrer", "addr_access", "property_county", "property_type"];
+// The address moves as one block, so a street never lands next to another lead's city.
+var GM_MERGE_ADDRESS_GROUP = ["address", "city", "addr_street", "addr_city", "addr_state", "addr_zip", "addr_lat", "addr_lon", "addr_located"];
+
+function gmMergeEmpty(v) { return v === null || v === undefined || v === ""; }
+
+function gmLeadSourcesList(lead) {
+    var list = [];
+    try { var p = lead && lead.sources_json ? JSON.parse(lead.sources_json) : null; if (Array.isArray(p)) { list = p.filter(function(x) { return typeof x === "string" && x; }); } } catch (e) { list = []; }
+    if (!list.length && lead && lead.origem) { list = [lead.origem]; }
+    return list;
+}
+
+// Pure: what a merge does to the survivor's row. Returns { sets, conflicts } where sets is
+// column -> new value and conflicts is [{ field, old_value, new_value }] (old_value is the one
+// that lost, so History keeps it).
+function gmMergePlan(survivor, other) {
+    var sets = {}, conflicts = [];
+    var otherNewer = String(other.updated_at || other.created_at || "") > String(survivor.updated_at || survivor.created_at || "");
+    GM_MERGE_FILL_ONLY.forEach(function(k) {
+        if (gmMergeEmpty(other[k])) { return; }
+        if (gmMergeEmpty(survivor[k])) { sets[k] = other[k]; }
+        else if (String(survivor[k]) !== String(other[k])) { conflicts.push({ field: k, old_value: other[k], new_value: survivor[k] }); }
+    });
+    GM_MERGE_NEWEST_WINS.forEach(function(k) {
+        if (gmMergeEmpty(other[k])) { return; }
+        if (gmMergeEmpty(survivor[k])) { sets[k] = other[k]; }
+        else if (String(survivor[k]) !== String(other[k])) {
+            if (otherNewer) { sets[k] = other[k]; conflicts.push({ field: k, old_value: survivor[k], new_value: other[k] }); }
+            else { conflicts.push({ field: k, old_value: other[k], new_value: survivor[k] }); }
+        }
+    });
+    ["is_couple", "has_kids"].forEach(function(k) { if (Number(other[k]) === 1 && Number(survivor[k]) !== 1) { sets[k] = 1; } });
+    // The address as a block.
+    var sHas = !gmMergeEmpty(survivor.addr_street) || !gmMergeEmpty(survivor.address);
+    var oHas = !gmMergeEmpty(other.addr_street) || !gmMergeEmpty(other.address);
+    var sLine = survivor.addr_street || survivor.address, oLine = other.addr_street || other.address;
+    if (oHas && (!sHas || (String(sLine) !== String(oLine) && otherNewer))) {
+        GM_MERGE_ADDRESS_GROUP.forEach(function(k) { sets[k] = other[k] === undefined ? null : other[k]; });
+        if (sHas) { conflicts.push({ field: survivor.addr_street ? "addr_street" : "address", old_value: sLine, new_value: oLine }); }
+    } else if (oHas && sHas && String(sLine) !== String(oLine)) {
+        conflicts.push({ field: other.addr_street ? "addr_street" : "address", old_value: oLine, new_value: sLine });
+    }
+    // The spouse phone, then the main phone: two different numbers are both kept.
+    var spouse = survivor.spouse_phone;
+    if (!gmMergeEmpty(other.spouse_phone)) {
+        if (gmMergeEmpty(spouse)) { spouse = other.spouse_phone; sets.spouse_phone = spouse; }
+        else if (gmPhoneKey(spouse) !== gmPhoneKey(other.spouse_phone) && String(spouse) !== String(other.spouse_phone)) {
+            if (otherNewer) { conflicts.push({ field: "spouse_phone", old_value: spouse, new_value: other.spouse_phone }); spouse = other.spouse_phone; sets.spouse_phone = spouse; }
+            else { conflicts.push({ field: "spouse_phone", old_value: other.spouse_phone, new_value: spouse }); }
+        }
+    }
+    var phone = survivor.telefone;
+    if (!gmMergeEmpty(other.telefone)) {
+        if (gmMergeEmpty(phone)) { phone = other.telefone; sets.telefone = phone; }
+        else {
+            var kA = gmPhoneKey(phone), kB = gmPhoneKey(other.telefone);
+            var same = kA && kB ? kA === kB : String(phone) === String(other.telefone);
+            var spouseKey = gmPhoneKey(spouse);
+            if (!same && !(kB && kB === spouseKey)) {
+                if (gmMergeEmpty(spouse)) { spouse = other.telefone; sets.spouse_phone = spouse; }
+                else {
+                    var obs = sets.observacao !== undefined ? sets.observacao : survivor.observacao;
+                    sets.observacao = ((obs ? obs + "\n" : "") + "Second phone: " + other.telefone).slice(0, 2000);
+                }
+            }
+        }
+    }
+    // Sources: a list, the survivor's first. origem stays the first one.
+    var union = gmLeadSourcesList(survivor);
+    gmLeadSourcesList(other).forEach(function(x) {
+        if (union.length < 8 && !union.some(function(y) { return y.toLowerCase() === x.toLowerCase(); })) { union.push(x); }
+    });
+    if (union.length) {
+        sets.sources_json = JSON.stringify(union);
+        if (gmMergeEmpty(survivor.origem) && GM_ORIGENS.indexOf(union[0]) !== -1) { sets.origem = union[0]; }
+    }
+    var final = Object.assign({}, survivor, sets);
+    sets.phone_key = gmPhoneKey(final.telefone);
+    sets.spouse_phone_key = gmPhoneKey(final.spouse_phone);
+    sets.email_key = gmEmailKey(final.email);
+    return { sets: sets, conflicts: conflicts };
+}
+
+function gmLeadBodyId(body) {
+    var v = body && body.other_lead_id;
+    return typeof v === "string" && /^[A-Za-z0-9-]{1,64}$/.test(v) ? v : null;
+}
+
+// Who is calling and which two leads: { block } with the answer to send, or { lead, other, user }.
+// A seller must own BOTH leads; the owner and staff can use any lead of the business.
+async function gmLeadPairGuard(env, user, clientId, leadId, body) {
+    if (!user) { return { block: jsonErr("Unauthorized", 401) }; }
+    if (!requireClientAccess(user, clientId)) { return { block: jsonErr("Forbidden", 403) }; }
+    var lead = await gmOwnedRow(env, "gm_leads", leadId, clientId);
+    if (!lead) { return { block: jsonErr("Lead not found", 404) }; }
+    var seller = sessionSellerName(user);
+    if (seller && !sellerCanActOnLead(lead, seller)) { return { block: jsonErr("Forbidden", 403) }; }
+    var otherId = gmLeadBodyId(body);
+    if (!otherId || otherId === leadId) { return { block: jsonErr("Invalid lead", 400) }; }
+    var other = await gmOwnedRow(env, "gm_leads", otherId, clientId);
+    if (!other) { return { block: jsonErr("Lead not found", 404) }; }
+    if (seller && !sellerCanActOnLead(other, seller)) { return { block: jsonErr("Forbidden", 403) }; }
+    return { lead: lead, other: other, user: user };
+}
+
+async function gmReadJsonBody(request) {
+    try { var b = await request.json(); return b && typeof b === "object" ? b : {}; } catch (e) { return {}; }
+}
+
+// The other live leads that look like this one, and the earlier closed work of the same
+// customer. Only what the banner and the strip need.
+async function gmLeadRelatedRows(env, clientId, lead, sellerName) {
+    var phones = [];
+    [lead.phone_key || gmPhoneKey(lead.telefone), lead.spouse_phone_key || gmPhoneKey(lead.spouse_phone)].forEach(function(k) { if (k && phones.indexOf(k) === -1) { phones.push(k); } });
+    var email = lead.email_key || gmEmailKey(lead.email);
+    var conds = [], binds = [clientId, lead.id];
+    if (phones.length) {
+        var marks = phones.map(function() { return "?"; }).join(", ");
+        conds.push("l.phone_key IN (" + marks + ")", "l.spouse_phone_key IN (" + marks + ")");
+        binds = binds.concat(phones, phones);
+    }
+    if (email) { conds.push("l.email_key = ?"); binds.push(email); }
+    if (!conds.length) { return { duplicates: [], past_work: [] }; }
+    var sellerSql = sellerName ? " AND (l.vendedor = ? OR l.vendedor_secundario = ?)" : "";
+    if (sellerName) { binds.push(sellerName, sellerName); }
+    var relStmt = env.DB.prepare(
+        "SELECT l.id, l.cliente, l.estagio, l.valor, l.data_lead, l.created_at, l.stage_changed_at, l.origem, l.sources_json, l.phone_key, l.spouse_phone_key, " +
+        "j.id AS project_id, COALESCE(j.job_name, j.obra) AS project_name " +
+        "FROM gm_leads l LEFT JOIN gm_jobs j ON j.lead_id = l.id AND j.client_id = l.client_id " +
+        "WHERE l.client_id = ? AND l.id != ? AND l.merged_into_lead_id IS NULL AND (" + conds.join(" OR ") + ")" + sellerSql + " " +
+        "ORDER BY COALESCE(l.data_lead, l.created_at) DESC LIMIT 100"
+    );
+    var res = await relStmt.bind.apply(relStmt, binds).all();
+    var links = (await env.DB.prepare(
+        "SELECT lead_id, other_lead_id, kind FROM gm_lead_links WHERE client_id = ? AND (lead_id = ? OR other_lead_id = ?)"
+    ).bind(clientId, lead.id, lead.id).all()).results || [];
+    var hidden = {}, notSame = {};
+    links.forEach(function(k) {
+        var oid = k.lead_id === lead.id ? k.other_lead_id : k.lead_id;
+        hidden[oid] = true;
+        if (k.kind === "not_duplicate") { notSame[oid] = true; }
+    });
+    var out = { duplicates: [], past_work: [] };
+    (res.results || []).forEach(function(r) {
+        var sources = gmLeadSourcesList(r);
+        var item = {
+            id: r.id, name: r.cliente, stage: r.estagio, value: r.valor === undefined ? null : r.valor,
+            date: r.data_lead || r.created_at || null, source: r.origem || sources[0] || null, sources: sources
+        };
+        if (r.estagio === "fechado") {
+            if (notSame[r.id]) { return; }
+            item.closed_at = r.stage_changed_at || null;
+            item.project_id = r.project_id || null;
+            item.project_name = r.project_name || null;
+            out.past_work.push(item);
+        } else if (r.estagio !== "perdido") {
+            if (hidden[r.id]) { return; }
+            item.match = (r.phone_key && phones.indexOf(r.phone_key) !== -1) || (r.spouse_phone_key && phones.indexOf(r.spouse_phone_key) !== -1) ? "phone" : "email";
+            out.duplicates.push(item);
+        }
+    });
+    return out;
+}
+
+// GET /api/clients/:id/gm/leads/:leadId/related   -> { duplicates: [...], past_work: [...] }
+async function handleGetGmLeadRelated(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        var lead = await gmOwnedRow(env, "gm_leads", leadId, id);
+        if (!lead) { return jsonErr("Lead not found", 404); }
+        var seller = sessionSellerName(user);
+        if (seller && !sellerCanActOnLead(lead, seller)) { return jsonErr("Forbidden", 403); }
+        return jsonOk(await gmLeadRelatedRows(env, id, lead, seller));
+    } catch (e) {
+        console.error("lead related failed: " + (e && e.message));
+        return jsonErr("Could not load related leads", 500);
+    }
+}
+
+// The statements that move every child row of the copy to the survivor, each guarded so they
+// do nothing unless the copy is marked as merged into THIS survivor in the same batch.
+function gmMergeChildStmts(env, clientId, survivorId, otherId) {
+    var stmts = [];
+    var guard = "EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?)";
+    GM_MERGE_CHILD_TABLES.forEach(function(c) {
+        var where = c.t + "." + c.c + " = ? AND " + c.t + ".client_id = ?" + (c.where ? " AND " + c.where : "") + " AND " + guard;
+        var wBinds = [otherId, clientId, otherId, clientId, survivorId];
+        if (c.unique) {
+            where += " AND NOT EXISTS (SELECT 1 FROM " + c.t + " x WHERE x." + c.c + " = ? AND x.client_id = ?)";
+            wBinds = wBinds.concat([survivorId, clientId]);
+        }
+        var logSql = "INSERT INTO gm_lead_merge_rows (id, client_id, survivor_lead_id, merged_lead_id, table_name, row_id, created_at) " +
+            "SELECT lower(hex(randomblob(16))), ?, ?, ?, ?, " + c.t + ".id, datetime('now') FROM " + c.t + " WHERE " + where;
+        var moveSql = "UPDATE " + c.t + " SET " + c.c + " = ? WHERE " + where.replace(new RegExp(c.t + "\\.", "g"), "");
+        var s1 = env.DB.prepare(logSql);
+        stmts.push(s1.bind.apply(s1, [clientId, survivorId, otherId, c.t].concat(wBinds)));
+        var s2 = env.DB.prepare(moveSql);
+        stmts.push(s2.bind.apply(s2, [survivorId].concat(wBinds)));
+    });
+    return stmts;
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/merge  { other_lead_id }
+async function handlePostGmLeadMerge(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var body = await gmReadJsonBody(request);
+        var g = await gmLeadPairGuard(env, user, id, leadId, body);
+        if (g.block) { return g.block; }
+        var survivor = g.lead, other = g.other;
+        if (survivor.merged_into_lead_id || other.merged_into_lead_id) { return jsonErr("One of these leads is already merged", 409); }
+        var actor = actorName(user);
+        var plan = gmMergePlan(survivor, other);
+        // Which one-per-lead rows will stay behind on the hidden copy.
+        var leftBehind = [];
+        for (var i = 0; i < GM_MERGE_CHILD_TABLES.length; i++) {
+            var c = GM_MERGE_CHILD_TABLES[i];
+            if (!c.unique) { continue; }
+            var sHas = await env.DB.prepare("SELECT 1 AS x FROM " + c.t + " WHERE " + c.c + " = ? AND client_id = ? LIMIT 1").bind(leadId, id).first();
+            var oHas = await env.DB.prepare("SELECT 1 AS x FROM " + c.t + " WHERE " + c.c + " = ? AND client_id = ? LIMIT 1").bind(other.id, id).first();
+            if (sHas && oHas) { leftBehind.push({ table: c.t, reason: "survivor_has_one" }); }
+        }
+        var stmts = [];
+        // 1. The mark, guarded: only one merge of this copy can win.
+        stmts.push(env.DB.prepare(
+            "UPDATE gm_leads SET merged_into_lead_id = ?, merged_at = datetime('now') WHERE id = ? AND client_id = ? AND merged_into_lead_id IS NULL " +
+            "AND EXISTS (SELECT 1 FROM gm_leads s WHERE s.id = ? AND s.client_id = ? AND s.merged_into_lead_id IS NULL)"
+        ).bind(leadId, other.id, id, leadId, id));
+        // 2. The survivor's fields, only while the copy is marked as merged into it.
+        var cols = Object.keys(plan.sets);
+        var upd = env.DB.prepare(
+            "UPDATE gm_leads SET " + cols.map(function(k) { return k + " = ?"; }).concat(["updated_by = ?", "updated_at = datetime('now')"]).join(", ") +
+            " WHERE id = ? AND client_id = ? AND EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?)"
+        );
+        stmts.push(upd.bind.apply(upd, cols.map(function(k) { return plan.sets[k] === undefined ? null : plan.sets[k]; }).concat([actor, leadId, id, other.id, id, leadId])));
+        // 3. The child rows, each logged as it moves; 4. the marker row that makes the merge undoable.
+        stmts = stmts.concat(gmMergeChildStmts(env, id, leadId, other.id));
+        stmts.push(env.DB.prepare(
+            "INSERT INTO gm_lead_merge_rows (id, client_id, survivor_lead_id, merged_lead_id, table_name, row_id, created_at) " +
+            "SELECT lower(hex(randomblob(16))), client_id, ?, id, 'gm_leads', id, datetime('now') FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?"
+        ).bind(leadId, other.id, id, leadId));
+        var results = await env.DB.batch(stmts);
+        if (!results || !results[0] || !results[0].meta || Number(results[0].meta.changes) !== 1) { return jsonErr("One of these leads is already merged", 409); }
+        var events = [{ action: "lead_merged", field: "merge", old_value: null, new_value: other.cliente }];
+        plan.conflicts.forEach(function(k) { events.push({ action: "merge_conflict", field: k.field, old_value: k.old_value, new_value: k.new_value }); });
+        leftBehind.forEach(function(k) { events.push({ action: "merge_left_behind", field: "merge", old_value: null, new_value: k.table }); });
+        await gmLogLeadEvents(env, id, leadId, actor, events);
+        var counts = (await env.DB.prepare(
+            "SELECT table_name, COUNT(*) AS n FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? AND table_name != 'gm_leads' GROUP BY table_name"
+        ).bind(id, leadId, other.id).all()).results || [];
+        var moved = {};
+        counts.forEach(function(r) { moved[r.table_name] = r.n; });
+        return jsonOk({ merged: true, survivor_id: leadId, merged_id: other.id, moved: moved, left_behind: leftBehind,
+            conflicts: plan.conflicts.map(function(k) { return k.field; }), lead: await gmOwnedRow(env, "gm_leads", leadId, id) });
+    } catch (e) {
+        console.error("lead merge failed: " + (e && e.message));
+        return jsonErr("Could not merge the leads", 500);
+    }
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/unmerge  { other_lead_id? }  (the last merge by default)
+async function handlePostGmLeadUnmerge(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        var lead = await gmOwnedRow(env, "gm_leads", leadId, id);
+        if (!lead) { return jsonErr("Lead not found", 404); }
+        var seller = sessionSellerName(user);
+        if (seller && !sellerCanActOnLead(lead, seller)) { return jsonErr("Forbidden", 403); }
+        var body = await gmReadJsonBody(request);
+        var wantId = null;
+        if (body.other_lead_id !== undefined && body.other_lead_id !== null) {
+            wantId = gmLeadBodyId(body);
+            if (!wantId) { return jsonErr("Invalid lead", 400); }
+        }
+        var copyStmt = env.DB.prepare(
+            "SELECT * FROM gm_leads WHERE client_id = ? AND merged_into_lead_id = ?" + (wantId ? " AND id = ?" : "") + " ORDER BY merged_at DESC, rowid DESC LIMIT 1"
+        );
+        var copy = await copyStmt.bind.apply(copyStmt, wantId ? [id, leadId, wantId] : [id, leadId]).first();
+        if (!copy) { return jsonErr("There is no merge to undo", 409); }
+        if (seller && !sellerCanActOnLead(copy, seller)) { return jsonErr("Forbidden", 403); }
+        var counts = (await env.DB.prepare(
+            "SELECT table_name, COUNT(*) AS n FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? GROUP BY table_name"
+        ).bind(id, leadId, copy.id).all()).results || [];
+        if (!counts.length) { return jsonErr("There is no merge to undo", 409); }
+        var moved = {};
+        counts.forEach(function(r) { if (r.table_name !== "gm_leads") { moved[r.table_name] = r.n; } });
+        var guard = "EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?)";
+        var stmts = [];
+        GM_MERGE_CHILD_TABLES.forEach(function(c) {
+            var sql = "UPDATE " + c.t + " SET " + c.c + " = ? WHERE " + c.c + " = ? AND client_id = ?" + (c.where ? " AND " + c.where : "") +
+                " AND id IN (SELECT row_id FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? AND table_name = ?) AND " + guard;
+            var binds = [copy.id, leadId, id, id, leadId, copy.id, c.t, copy.id, id, leadId];
+            if (c.unique) { sql += " AND NOT EXISTS (SELECT 1 FROM " + c.t + " x WHERE x." + c.c + " = ? AND x.client_id = ?)"; binds = binds.concat([copy.id, id]); }
+            var s = env.DB.prepare(sql);
+            stmts.push(s.bind.apply(s, binds));
+        });
+        stmts.push(env.DB.prepare(
+            "DELETE FROM gm_lead_merge_rows WHERE client_id = ? AND survivor_lead_id = ? AND merged_lead_id = ? AND " + guard
+        ).bind(id, leadId, copy.id, copy.id, id, leadId));
+        stmts.push(env.DB.prepare(
+            "UPDATE gm_leads SET merged_into_lead_id = NULL, merged_at = NULL WHERE id = ? AND client_id = ? AND merged_into_lead_id = ?"
+        ).bind(copy.id, id, leadId));
+        var results = await env.DB.batch(stmts);
+        var last = results && results[results.length - 1];
+        if (!last || !last.meta || Number(last.meta.changes) !== 1) { return jsonErr("There is no merge to undo", 409); }
+        await gmLogLeadEvents(env, id, leadId, actorName(user), [{ action: "lead_unmerged", field: "merge", old_value: null, new_value: copy.cliente }]);
+        return jsonOk({ unmerged: true, survivor_id: leadId, restored_id: copy.id, moved: moved,
+            lead: await gmOwnedRow(env, "gm_leads", leadId, id), restored_lead: await gmOwnedRow(env, "gm_leads", copy.id, id) });
+    } catch (e) {
+        console.error("lead unmerge failed: " + (e && e.message));
+        return jsonErr("Could not undo the merge", 500);
+    }
+}
+
+// One link row, once: the same pair and kind (in either direction) is never written twice.
+function gmLeadLinkStmt(env, clientId, leadId, otherId, kind, actor) {
+    return env.DB.prepare(
+        "INSERT INTO gm_lead_links (id, client_id, lead_id, other_lead_id, kind, created_at, created_by) " +
+        "SELECT ?, ?, ?, ?, ?, datetime('now'), ? WHERE NOT EXISTS (SELECT 1 FROM gm_lead_links WHERE client_id = ? AND kind = ? AND " +
+        "((lead_id = ? AND other_lead_id = ?) OR (lead_id = ? AND other_lead_id = ?)))"
+    ).bind(crypto.randomUUID(), clientId, leadId, otherId, kind, actor, clientId, kind, leadId, otherId, otherId, leadId);
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/same-customer  { other_lead_id }
+async function handlePostGmLeadSameCustomer(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var g = await gmLeadPairGuard(env, user, id, leadId, await gmReadJsonBody(request));
+        if (g.block) { return g.block; }
+        var lead = g.lead, other = g.other, actor = actorName(user);
+        var sets = {}, copied = [];
+        ["is_couple", "has_kids"].forEach(function(k) { if (Number(other[k]) === 1 && Number(lead[k]) !== 1) { sets[k] = 1; } });
+        ["spouse_name", "spouse_phone", "kids_names", "decision_maker", "pref_method_primary", "pref_method_spouse", "lang_primary", "lang_spouse"].forEach(function(k) {
+            if (!gmMergeEmpty(other[k]) && gmMergeEmpty(lead[k])) { sets[k] = other[k]; }
+        });
+        if (Number(lead.is_couple) !== 1 && !gmMergeEmpty(other.default_contact) && other.default_contact !== lead.default_contact) { sets.default_contact = other.default_contact; }
+        if (sets.spouse_phone !== undefined) { sets.spouse_phone_key = gmPhoneKey(sets.spouse_phone); }
+        var cols = Object.keys(sets);
+        var stmts = [gmLeadLinkStmt(env, id, leadId, other.id, "same_customer", actor)];
+        if (cols.length) {
+            var upd = env.DB.prepare("UPDATE gm_leads SET " + cols.map(function(k) { return k + " = ?"; }).concat(["updated_by = ?", "updated_at = datetime('now')"]).join(", ") + " WHERE id = ? AND client_id = ?");
+            stmts.push(upd.bind.apply(upd, cols.map(function(k) { return sets[k]; }).concat([actor, leadId, id])));
+        }
+        await env.DB.batch(stmts);
+        var events = [{ action: "same_customer_marked", field: "merge", old_value: null, new_value: other.cliente }];
+        cols.forEach(function(k) {
+            if (k === "spouse_phone_key") { return; }
+            copied.push(k);
+            events.push({ action: "updated", field: k, old_value: lead[k], new_value: sets[k] });
+        });
+        await gmLogLeadEvents(env, id, leadId, actor, events);
+        return jsonOk({ linked: true, copied: copied, lead: await gmOwnedRow(env, "gm_leads", leadId, id) });
+    } catch (e) {
+        console.error("lead same customer failed: " + (e && e.message));
+        return jsonErr("Could not save", 500);
+    }
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/not-duplicate  { other_lead_id }
+async function handlePostGmLeadNotDuplicate(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var g = await gmLeadPairGuard(env, user, id, leadId, await gmReadJsonBody(request));
+        if (g.block) { return g.block; }
+        var actor = actorName(user);
+        await env.DB.batch([gmLeadLinkStmt(env, id, leadId, g.other.id, "not_duplicate", actor)]);
+        await gmLogLeadEvents(env, id, leadId, actor, [{ action: "not_duplicate_marked", field: "merge", old_value: null, new_value: g.other.cliente }]);
+        return jsonOk({ marked: true });
+    } catch (e) {
+        console.error("lead not duplicate failed: " + (e && e.message));
+        return jsonErr("Could not save", 500);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TEXT TEMPLATES (lead card redesign, 2026-12-20). The business's own messages, per business, with
+// favorites. Nothing is sent by Apex: the page opens Messages or WhatsApp with the merged text and the
+// seller presses Send. The library ships empty. Reading is for the owner and the sellers of the business;
+// creating, editing, starring and archiving is the owner's alone. Separate from message_templates
+// (Apex's own system templates).
+// The eight objection keys are the contact log's eight objections (GM_LEAD_OBJECTIONS) in the same order,
+// written the way the lost reasons write them.
+// ---------------------------------------------------------------------------
+var GM_TEXT_OBJECTION_KEYS = ["too_expensive", "others_cheaper", "cant_afford", "need_to_think", "need_to_talk", "getting_quotes", "already_have_someone", "dont_need_it"];
+var GM_TEXT_MERGE_FIELDS = ["{name}", "{seller}", "{company}", "{service}", "{link}"];
+var GM_TEXT_TEMPLATE_COLS = "id, group_name, title, body_en, body_pt, body_es, objection_key, favorite, sort_order, archived";
+
+// The fields of a template from a request body, merged over `existing` (null for a create).
+// Returns { fields } with the full row values, or { error }.
+function gmTextTemplateFields(body, existing) {
+    function has(k) { return Object.prototype.hasOwnProperty.call(body, k); }
+    var out = {
+        group_name: existing ? existing.group_name : null, title: existing ? existing.title : null,
+        body_en: existing ? existing.body_en : null, body_pt: existing ? existing.body_pt : null, body_es: existing ? existing.body_es : null,
+        objection_key: existing ? existing.objection_key : null, favorite: existing ? existing.favorite : 0,
+        sort_order: existing ? existing.sort_order : 0, archived: existing ? existing.archived : 0
+    };
+    var changed = 0;
+    if (has("title")) {
+        if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 80) { return { error: "Invalid title" }; }
+        out.title = body.title.trim(); changed++;
+    }
+    if (has("group_name")) {
+        if (body.group_name === null || body.group_name === "") { out.group_name = null; }
+        else if (typeof body.group_name !== "string" || body.group_name.trim().length > 60) { return { error: "Invalid group" }; }
+        else { out.group_name = body.group_name.trim() || null; }
+        changed++;
+    }
+    ["body_en", "body_pt", "body_es"].forEach(function(k) {
+        if (out.error || !has(k)) { return; }
+        if (body[k] === null || body[k] === "") { out[k] = null; }
+        else if (typeof body[k] !== "string" || body[k].length > 600) { out.error = "Invalid " + k; return; }
+        else { out[k] = body[k].trim() ? body[k] : null; }
+        changed++;
+    });
+    if (out.error) { return { error: out.error }; }
+    if (has("objection_key")) {
+        if (body.objection_key === null || body.objection_key === "") { out.objection_key = null; }
+        else if (typeof body.objection_key !== "string" || GM_TEXT_OBJECTION_KEYS.indexOf(body.objection_key) === -1) { return { error: "Invalid objection" }; }
+        else { out.objection_key = body.objection_key; }
+        changed++;
+    }
+    ["favorite", "archived"].forEach(function(k) {
+        if (out.error || !has(k)) { return; }
+        if (body[k] === 0 || body[k] === false || body[k] === null) { out[k] = 0; }
+        else if (body[k] === 1 || body[k] === true) { out[k] = 1; }
+        else { out.error = "Invalid " + k; return; }
+        changed++;
+    });
+    if (out.error) { return { error: out.error }; }
+    if (has("sort_order")) {
+        if (typeof body.sort_order !== "number" || !isFinite(body.sort_order) || body.sort_order < 0 || body.sort_order > 9999 || Math.floor(body.sort_order) !== body.sort_order) { return { error: "Invalid order" }; }
+        out.sort_order = body.sort_order; changed++;
+    }
+    if (!out.title) { return { error: "Invalid title" }; }
+    if (!out.body_en && !out.body_pt && !out.body_es) { return { error: "A template needs some text" }; }
+    if (!changed) { return { error: "Nothing to update" }; }
+    return { fields: out };
+}
+
+// GET /api/clients/:id/gm/text-templates  -> { templates: [...], objection_keys, merge_fields }
+async function handleGetGmTextTemplates(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        // Only the owner side may ask for the archived ones (to bring one back).
+        var withArchived = !sessionSellerName(user) && new URL(request.url).searchParams.get("include_archived") === "1";
+        var res = await env.DB.prepare(
+            "SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE client_id = ?" + (withArchived ? "" : " AND archived = 0") +
+            " ORDER BY COALESCE(group_name, ''), sort_order, title, rowid"
+        ).bind(id).all();
+        return jsonOk({ templates: res.results || [], objection_keys: GM_TEXT_OBJECTION_KEYS, merge_fields: GM_TEXT_MERGE_FIELDS });
+    } catch (e) {
+        console.error("text templates read failed: " + (e && e.message));
+        return jsonErr("Could not load the templates", 500);
+    }
+}
+
+// The caller, once they are known to be the owner side of this business.
+function gmTextTemplateOwnerGuard(user, clientId) {
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (!requireClientAccess(user, clientId)) { return jsonErr("Forbidden", 403); }
+    if (sessionSellerName(user)) { return jsonErr("Forbidden", 403); }
+    return null;
+}
+
+// POST /api/clients/:id/gm/text-templates   (owner only)
+async function handlePostGmTextTemplate(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = gmTextTemplateOwnerGuard(user, id);
+        if (block) { return block; }
+        var body = await gmReadJsonBody(request);
+        var parsed = gmTextTemplateFields(body, null);
+        if (parsed.error === "Nothing to update") { parsed = { error: "Invalid template" }; }
+        if (parsed.error) { return jsonErr(parsed.error, 400); }
+        var live = await env.DB.prepare("SELECT COUNT(*) AS n FROM gm_text_templates WHERE client_id = ? AND archived = 0").bind(id).first();
+        if (live && live.n >= 200) { return jsonErr("Too many templates", 400); }
+        var f = parsed.fields, tid = crypto.randomUUID();
+        await env.DB.prepare(
+            "INSERT INTO gm_text_templates (id, client_id, group_name, title, body_en, body_pt, body_es, objection_key, favorite, sort_order, archived, created_at, updated_at, updated_by) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, datetime('now'), datetime('now'), ?)"
+        ).bind(tid, id, f.group_name, f.title, f.body_en, f.body_pt, f.body_es, f.objection_key, f.favorite, f.sort_order, actorName(user)).run();
+        var row = await env.DB.prepare("SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(tid, id).first();
+        return jsonOk({ template: row });
+    } catch (e) {
+        console.error("text template create failed: " + (e && e.message));
+        return jsonErr("Could not save the template", 500);
+    }
+}
+
+// PUT /api/clients/:id/gm/text-templates/:templateId   (owner only; one statement scoped by id and client)
+async function handlePutGmTextTemplate(id, templateId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = gmTextTemplateOwnerGuard(user, id);
+        if (block) { return block; }
+        var existing = await env.DB.prepare("SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(templateId, id).first();
+        if (!existing) { return jsonErr("Template not found", 404); }
+        var body = await gmReadJsonBody(request);
+        var parsed = gmTextTemplateFields(body, existing);
+        if (parsed.error) { return jsonErr(parsed.error, 400); }
+        var f = parsed.fields;
+        await env.DB.prepare(
+            "UPDATE gm_text_templates SET group_name = ?, title = ?, body_en = ?, body_pt = ?, body_es = ?, objection_key = ?, favorite = ?, sort_order = ?, archived = ?, " +
+            "updated_at = datetime('now'), updated_by = ? WHERE id = ? AND client_id = ?"
+        ).bind(f.group_name, f.title, f.body_en, f.body_pt, f.body_es, f.objection_key, f.favorite, f.sort_order, f.archived, actorName(user), templateId, id).run();
+        var row = await env.DB.prepare("SELECT " + GM_TEXT_TEMPLATE_COLS + " FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(templateId, id).first();
+        return jsonOk({ template: row });
+    } catch (e) {
+        console.error("text template update failed: " + (e && e.message));
+        return jsonErr("Could not save the template", 500);
+    }
+}
+
+// DELETE /api/clients/:id/gm/text-templates/:templateId   (owner only; archives, never removes)
+async function handleDeleteGmTextTemplate(id, templateId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = gmTextTemplateOwnerGuard(user, id);
+        if (block) { return block; }
+        var existing = await env.DB.prepare("SELECT id FROM gm_text_templates WHERE id = ? AND client_id = ?").bind(templateId, id).first();
+        if (!existing) { return jsonErr("Template not found", 404); }
+        await env.DB.prepare("UPDATE gm_text_templates SET archived = 1, updated_at = datetime('now'), updated_by = ? WHERE id = ? AND client_id = ?").bind(actorName(user), templateId, id).run();
+        return jsonOk({ archived: true });
+    } catch (e) {
+        console.error("text template archive failed: " + (e && e.message));
+        return jsonErr("Could not archive the template", 500);
+    }
+}
 
 // GET /api/clients/:id/gm/leads/:leadId/events — the lead's history.
 //
@@ -31085,12 +32305,13 @@ async function handlePostGmBaseOuroReactivate(id, rowId, request, env) {
         if (!dataLead || !String(dataLead).trim()) { dataLead = tzLocalNowStamp(await resolveRequestZone(request, env, id)); }
         var mesLead = gmStr(body.mes_lead, 40);
         var leadId = crypto.randomUUID();
+        var baseKeys = gmLeadKeyFields({ telefone: row.telefone });
         await env.DB.prepare(
             "INSERT INTO gm_leads (id, client_id, mes_lead, data_lead, cliente, telefone, servico, origem, estagio, " +
-            "created_by, updated_by) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 'Base de Clientes', 'novo_lead', ?, ?)"
+            "created_by, updated_by, phone_key, spouse_phone_key, email_key) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'Base de Clientes', 'novo_lead', ?, ?, ?, ?, ?)"
         ).bind(leadId, id, mesLead, dataLead, row.cliente, row.telefone, null,
-               actorName(user), actorName(user)).run();
+               actorName(user), actorName(user), baseKeys.phone_key, baseKeys.spouse_phone_key, baseKeys.email_key).run();
         // The SECOND lead-insert path, easy to miss: reactivating a dormant
         // customer creates a real lead, so it gets a real 'created' event.
         await gmLogLeadEvents(env, id, leadId, actorName(user), [
@@ -31154,8 +32375,8 @@ async function handleGetGmPartners(id, request, env) {
         }
         var rows = await env.DB.prepare(
             "SELECT p.*, " +
-            "(SELECT COUNT(*) FROM gm_leads l WHERE l.parceiro_id = p.id) AS leads_indicados, " +
-            "(SELECT COALESCE(SUM(l.valor), 0) FROM gm_leads l WHERE l.parceiro_id = p.id AND l.estagio = 'fechado') AS receita_gerada " +
+            "(SELECT COUNT(*) FROM gm_leads l WHERE l.parceiro_id = p.id AND l.merged_into_lead_id IS NULL) AS leads_indicados, " +
+            "(SELECT COALESCE(SUM(l.valor), 0) FROM gm_leads l WHERE l.parceiro_id = p.id AND l.estagio = 'fechado' AND l.merged_into_lead_id IS NULL) AS receita_gerada " +
             "FROM gm_partners p WHERE p.client_id = ? ORDER BY p.name COLLATE NOCASE"
         ).bind(id).all();
         return jsonOk({ partners: rows.results || [] });
@@ -31610,6 +32831,34 @@ function gmReviewMessage(lang, firstName, businessName, link) {
         ". Would you share your experience in a Google review? It takes about a minute: " + link;
 }
 
+// Thumbtack's own review link for one customer (NegotiationV4.requestReviewLink). Only an https
+// address whose host is thumbtack.com or a subdomain of it; anything else is nothing.
+// Returns the address or null.
+function gmThumbtackReviewLinkParse(v) {
+    if (typeof v !== "string") { return null; }
+    var s = v.trim();
+    if (!s || s.length > 500 || /[\s<>"'`\\]/.test(s) || !/^https:\/\//i.test(s)) { return null; }
+    var u = null;
+    try { u = new URL(s); } catch (e) { return null; }
+    if (u.protocol !== "https:" || u.username || u.password || u.port) { return null; }
+    var host = String(u.hostname || "").toLowerCase();
+    if (host !== "thumbtack.com" && host.slice(-".thumbtack.com".length) !== ".thumbtack.com") { return null; }
+    return u.href;
+}
+
+// The Thumbtack message: the same neutral wording as the Google one (their experience, never a good
+// review), the same language rule, the business name and the link.
+function gmThumbtackReviewMessage(lang, firstName, businessName, link) {
+    var first = String(firstName || "").trim();
+    var biz = String(businessName || "").trim();
+    if (lang === "pt") {
+        return "Ol\u00e1" + (first ? " " + first : "") + ", obrigado por escolher a " + biz +
+            ". Voc\u00ea pode contar como foi a sua experi\u00eancia em uma avalia\u00e7\u00e3o no Thumbtack? Leva cerca de um minuto: " + link;
+    }
+    return "Hi" + (first ? " " + first : "") + ", thank you for choosing " + biz +
+        ". Would you share your experience in a review on Thumbtack? It takes about a minute: " + link;
+}
+
 // Does gm_doc_settings have the column yet? False until the migration runs.
 async function gmReviewLinkColumnReady(env) {
     try {
@@ -31697,11 +32946,13 @@ async function gmEstApplyDefaultTerms(env, clientId, body, fields) {
 // The most recent press on this project, or null (also null when the table is
 // not there yet). requested_by passes through jsonOk's actor filter, so a
 // developer's name never reaches a screen.
-async function gmReviewLast(env, clientId, jobId) {
+async function gmReviewLast(env, clientId, subjectId, by) {
+    // A project press reads by project_id, a lead press by lead_id.
+    var col = by === "lead_id" ? "lead_id" : "project_id";
     try {
         var row = await env.DB.prepare(
-            "SELECT created_at, actor_name, channel FROM gm_send_log WHERE client_id = ? AND kind = 'review_request' AND project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
-        ).bind(clientId, jobId).first();
+            "SELECT created_at, actor_name, channel FROM gm_send_log WHERE client_id = ? AND kind = 'review_request' AND " + col + " = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).bind(clientId, subjectId).first();
         if (!row) { return null; }
         return { requested_at: row.created_at, requested_by: row.actor_name || null, channel: row.channel || null };
     } catch (e) {
@@ -31724,17 +32975,25 @@ async function gmReviewJobFor(env, user, clientId, jobId) {
 
 // What the send sheet needs. The customer and the phone come from the
 // project's lead, the same place the contact card takes them from.
-async function gmReviewPayload(env, clientId, job) {
+async function gmReviewPayload(env, clientId, job, leadArg) {
+    // job is the project row (project route) or null; leadArg is the lead row (lead route).
+    var byLead = !job;
     var link = await gmReviewLinkRead(env, clientId);
-    var last = await gmReviewLast(env, clientId, job.id);
-    if (!link) { return { has_link: false, link: null, message: null, phone: null, last: last }; }
-    var lead = job.lead_id ? await gmOwnedRow(env, "gm_leads", job.lead_id, clientId) : null;
+    var last = await gmReviewLast(env, clientId, byLead ? leadArg.id : job.id, byLead ? "lead_id" : "project_id");
+    var lead = byLead ? leadArg : (job.lead_id ? await gmOwnedRow(env, "gm_leads", job.lead_id, clientId) : null);
+    var ttLink = gmThumbtackReviewLinkParse(lead && lead.thumbtack_review_link);
+    var thumbtack = { has_link: false, link: null, message: null };
+    if (!link && !ttLink) { return { has_link: false, link: null, message: null, phone: null, last: last, thumbtack: thumbtack }; }
     var client = await env.DB.prepare("SELECT name, language FROM clients WHERE id = ?").bind(clientId).first();
     var doc = await gmDocSettingsRow(env, clientId);
     var company = doc.legal_name || (client && client.name) || "";
     // The customer reads it: the client's customer language, English unless
     // explicitly 'pt' (the contact card's rule).
     var lang = client && client.language === "pt" ? "pt" : "en";
+    if (ttLink) {
+        thumbtack = { has_link: true, link: ttLink, message: gmThumbtackReviewMessage(lang, gmFirstName(lead && lead.cliente), company, ttLink) };
+    }
+    if (!link) { return { has_link: false, link: null, message: null, phone: null, last: last, thumbtack: thumbtack }; }
     return {
         has_link: true,
         link: link,
@@ -31743,8 +33002,16 @@ async function gmReviewPayload(env, clientId, job) {
         phone: (lead && lead.telefone) || null,
         email: gmDocSendEmail(lead, null),
         business_name: company,
-        last: last
+        last: last,
+        thumbtack: thumbtack
     };
+}
+
+// One press: which link was used. Google unless the body says thumbtack.
+function gmReviewTarget(body) {
+    var t = body && body.target;
+    if (t === undefined || t === null || t === "google") { return "google"; }
+    return t === "thumbtack" ? "thumbtack" : null;
 }
 
 // GET /api/clients/:id/gm/jobs/:jobId/review-request   (owner, or the
@@ -31772,9 +33039,11 @@ async function handlePostGmJobReviewRequest(id, jobId, request, env) {
         try { body = await request.json(); } catch (e2) { body = {}; }
         var channel = String((body && body.channel) || "");
         if (GM_SEND_CHANNELS.indexOf(channel) === -1) { return jsonErr("Invalid channel", 400); }
+        var target = gmReviewTarget(body);
+        if (!target) { return jsonErr("Invalid target", 400); }
         var out = await gmReviewPayload(env, id, found.job);
         // No link, nothing was sent: nothing is recorded.
-        if (!out.has_link) { out.logged = false; return jsonOk(out); }
+        if (!(target === "thumbtack" ? out.thumbtack.has_link : out.has_link)) { out.logged = false; return jsonOk(out); }
         var logged = false;
         try {
             await env.DB.prepare(
@@ -31785,10 +33054,69 @@ async function handlePostGmJobReviewRequest(id, jobId, request, env) {
             console.error("review request log failed: " + (e3 && e3.message));
         }
         out.logged = logged;
-        if (logged) { out.last = await gmReviewLast(env, id, found.job.id); }
+        if (logged) { out.last = await gmReviewLast(env, id, found.job.id, "project_id"); }
         return jsonOk(out);
     } catch (e) {
         return jsonErr("Error recording the review request: " + e.message, 500);
+    }
+}
+
+// The lead, once the caller is known to be allowed to open it: it belongs to this
+// business, and a salesperson is on it. Returns { lead } or { block: Response }.
+async function gmReviewLeadFor(env, user, clientId, leadId) {
+    if (!user) { return { block: jsonErr("Unauthorized", 401) }; }
+    if (!requireClientAccess(user, clientId)) { return { block: jsonErr("Forbidden", 403) }; }
+    var lead = await gmOwnedRow(env, "gm_leads", leadId, clientId);
+    if (!lead) { return { block: jsonErr("Lead not found", 404) }; }
+    var seller = sessionSellerName(user);
+    if (seller && !sellerCanActOnLead(lead, seller)) { return { block: jsonErr("Forbidden", 403) }; }
+    return { lead: lead };
+}
+
+// GET /api/clients/:id/gm/leads/:leadId/review-request   (owner, or the lead's salesperson)
+// The same answer as the project's, plus the thumbtack part. Nothing here depends on an
+// objection or any sentiment: every customer is asked the same way.
+async function handleGetGmLeadReviewRequest(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var found = await gmReviewLeadFor(env, user, id, leadId);
+        if (found.block) { return found.block; }
+        return jsonOk(await gmReviewPayload(env, id, null, found.lead));
+    } catch (e) {
+        console.error("lead review request read failed: " + (e && e.message));
+        return jsonErr("Error preparing the review request", 500);
+    }
+}
+
+// POST /api/clients/:id/gm/leads/:leadId/review-request   { channel, target? }
+// One press: one gm_send_log row with lead_id (project_id empty). A failed write is logged:false.
+async function handlePostGmLeadReviewRequest(id, leadId, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var found = await gmReviewLeadFor(env, user, id, leadId);
+        if (found.block) { return found.block; }
+        var body = await gmReadJsonBody(request);
+        var channel = String((body && body.channel) || "");
+        if (GM_SEND_CHANNELS.indexOf(channel) === -1) { return jsonErr("Invalid channel", 400); }
+        var target = gmReviewTarget(body);
+        if (!target) { return jsonErr("Invalid target", 400); }
+        var out = await gmReviewPayload(env, id, null, found.lead);
+        if (!(target === "thumbtack" ? out.thumbtack.has_link : out.has_link)) { out.logged = false; return jsonOk(out); }
+        var logged = false;
+        try {
+            await env.DB.prepare(
+                "INSERT INTO gm_send_log (id, client_id, kind, project_id, lead_id, channel, actor_user_id, actor_name) VALUES (?, ?, 'review_request', NULL, ?, ?, ?, ?)"
+            ).bind(crypto.randomUUID(), id, found.lead.id, channel, user.username || user.email || null, actorName(user)).run();
+            logged = true;
+        } catch (e3) {
+            console.error("lead review request log failed: " + (e3 && e3.message));
+        }
+        out.logged = logged;
+        if (logged) { out.last = await gmReviewLast(env, id, found.lead.id, "lead_id"); }
+        return jsonOk(out);
+    } catch (e) {
+        console.error("lead review request press failed: " + (e && e.message));
+        return jsonErr("Error recording the review request", 500);
     }
 }
 
@@ -32199,7 +33527,7 @@ async function handlePostGmSellerPhoto(id, name, request, env) {
         if (APEX_HERO_TYPES.indexOf(file.type) === -1) { return jsonErr2("Envie uma imagem JPG, PNG ou WebP.", "Upload a JPG, PNG or WebP image.", 400); }
         if (file.size > 1024 * 1024) { return jsonErr2("Imagem muito grande. O limite é 1MB.", "Image too large. The limit is 1MB.", 400); }
         var key = "seller-photos/" + id + "/" + (await sha256Hex(name)).slice(0, 24) + "." + apexHeroExt(file.type);
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
         await env.DB.prepare("INSERT INTO gm_seller_profiles (client_id, seller_name, photo_r2_key, updated_by, updated_at) VALUES (?, ?, ?, ?, datetime('now')) " +
             "ON CONFLICT (client_id, seller_name) DO UPDATE SET photo_r2_key = excluded.photo_r2_key, updated_by = excluded.updated_by, updated_at = datetime('now')")
             .bind(id, name, key, actorName(user)).run();
@@ -32401,7 +33729,7 @@ async function handlePostApexPartnerHero(id, request, env) {
         }
 
         var key = "partner-heroes/" + id + "." + apexHeroExt(file.type);
-        await env.ASSETS.put(key, await file.arrayBuffer(), {
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), {
             httpMetadata: { contentType: file.type }
         });
         await env.DB.prepare("UPDATE apex_partners SET hero_url = ?, updated_at = datetime('now') WHERE id = ?")
@@ -32484,8 +33812,16 @@ async function handlePostApexPartner(request, env) {
         if (newPartnerPlan === "business_system") {
             newStartStage = f.start_stage !== undefined ? f.start_stage : BS_STAGE_WAITLIST;
         }
+        // The Affiliates page chooses the commission rate as the affiliate is added.
+        var newTerms = null;
+        if (newPartnerPlan === "business_system" && body.commission !== undefined) {
+            newTerms = affiliateParseTerms(body.commission);
+            if (!newTerms || newTerms.mode === null) { return affiliateBadInput(); }
+            try { await env.DB.prepare("SELECT commission_mode FROM apex_partners LIMIT 1").first(); await env.DB.prepare("SELECT 1 AS x FROM affiliate_audit LIMIT 1").first(); }
+            catch (eReady) { if (affiliateMissingTable(eReady)) { return affiliateNotReady(); } throw eReady; }
+        }
         var rowId = crypto.randomUUID();
-        await env.DB.prepare(
+        var insert = env.DB.prepare(
             "INSERT INTO apex_partners (id, name, tipo, contato, status, ultima_interacao, proxima_acao, referral_slug, plan, start_stage) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(rowId, f.name,
@@ -32494,7 +33830,18 @@ async function handlePostApexPartner(request, env) {
             f.status !== undefined ? f.status : "Prospectando",
             f.ultima_interacao !== undefined ? f.ultima_interacao : null,
             f.proxima_acao !== undefined ? f.proxima_acao : null,
-            gmReferralSlug(), newPartnerPlan, newStartStage).run();
+            gmReferralSlug(), newPartnerPlan, newStartStage);
+        if (newTerms) {
+            await env.DB.batch([
+                insert,
+                env.DB.prepare("UPDATE apex_partners SET commission_mode = ?, commission_value = ?, commission_months = ? WHERE id = ?")
+                    .bind(newTerms.mode, newTerms.value, newTerms.months, rowId),
+                env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                    .bind(crypto.randomUUID(), rowId, String(user.email || ""), String(user.role || ""), JSON.stringify({ mode: null, value: null, months: null }), JSON.stringify(newTerms), new Date().toISOString())
+            ]);
+        } else {
+            await insert.run();
+        }
 
         var row = await env.DB.prepare("SELECT * FROM apex_partners WHERE id = ?").bind(rowId).first();
         return jsonOk({ created: true, partner: row });
@@ -32641,8 +33988,11 @@ async function handlePostApexReferralLead(slug, request, env) {
         // 60 an hour only for the link the SERVER names as the website's (billing_settings.website_waitlist_slug, never inserted by a script);
         // nothing a caller sends can raise it. Without that setting every link is 10.
         var slugLimit = 10;
+        // The cold lead finder's link (billing_settings.cold_partner_slug): its leads are entered one after another and arrive cold.
+        var coldLink = false;
         if (typeof billingSettings === "function") {
-            try { var wl = (await billingSettings(env)).website_waitlist_slug; if (wl && wl === slug) { slugLimit = 60; } } catch (eWl) { slugLimit = 10; }
+            try { var wl = (await billingSettings(env)).website_waitlist_slug; if (wl && wl === slug) { slugLimit = 60; }
+                var cs = (await billingSettings(env)).cold_partner_slug; if (cs && cs === slug) { coldLink = true; slugLimit = 60; } } catch (eWl) { slugLimit = 10; }
         }
         await env.DB.prepare(
             "DELETE FROM apex_referral_hits WHERE created_at < datetime('now', '-2 days')"
@@ -32653,7 +34003,7 @@ async function handlePostApexReferralLead(slug, request, env) {
         var ipHits = ip ? await env.DB.prepare(
             "SELECT COUNT(*) AS c FROM apex_referral_hits WHERE ip = ? AND created_at > datetime('now', '-1 hour')"
         ).bind(ip).first() : { c: 0 };
-        if ((slugHits && slugHits.c >= slugLimit) || (ipHits && ipHits.c >= 20)) {
+        if ((slugHits && slugHits.c >= slugLimit) || (ipHits && ipHits.c >= (coldLink ? 60 : 20))) {
             return jsonErr("Muitas tentativas. Tente novamente mais tarde.", 429);
         }
         await env.DB.prepare(
@@ -32727,8 +34077,8 @@ async function handlePostApexReferralLead(slug, request, env) {
             // A lead that filled in a partner's link is warm (Nicole, 2026-09-29).
             // plan: the lead belongs to the same side as the partner's link.
             "INSERT INTO clients (id, name, status, lead_stage, stage_changed_at, phone, email, referred_by_partner_id, source_type, source_detail, language, lead_temperature, plan, industry, contacts) " +
-            "VALUES (?, ?, 'lead', ?, datetime('now'), ?, ?, ?, COALESCE(?, 'partner'), ?, 'en', 'warm', ?, ?, ?)"
-        ).bind(leadId, clientName, leadStage, telefone, email, partner.id, leadSourceType, leadSourceDetail, apexPartnerPlanOf(partner), setor, contactsJson).run();
+            "VALUES (?, ?, 'lead', ?, datetime('now'), ?, ?, ?, COALESCE(?, 'partner'), ?, 'en', ?, ?, ?, ?)"
+        ).bind(leadId, clientName, leadStage, telefone, email, partner.id, leadSourceType, leadSourceDetail, coldLink ? "cold" : "warm", apexPartnerPlanOf(partner), setor, contactsJson).run();
         await sellerCostsStartHidden(env, leadId);
         if (isBsLink) {
             // Entering Lista de espera is stamped the same way the stage-change
@@ -32741,6 +34091,40 @@ async function handlePostApexReferralLead(slug, request, env) {
             // switch OFF, through the same switch the Business System build uses.
             await clientSetSwitchOff(env, leadId, "daily_log_enabled", { display_name: "system" });
             await clientSetSwitchOff(env, leadId, "goals_enabled", { display_name: "system" });
+            // Town and state, when the link's form sends them, go where the client record shows them.
+            var leadCity = apexCleanText(body.location_city, 100, false);
+            var leadState = typeof body.location_state === "string" && apxValidStateCode(body.location_state) ? body.location_state : null;
+            // Only the cold lead finder knows a lead's language; every other link keeps the 'en' written above.
+            if (coldLink && body.language === "pt") {
+                await env.DB.prepare("UPDATE clients SET language = 'pt' WHERE id = ?").bind(leadId).run();
+            }
+            // The cold lead finder also sends the street, ZIP and links. The address is stored the way the rest of the
+            // app reads it, one line "Street, City, ST 12345" (contracts, state detection, document settings prefill),
+            // and the links go in the Digital Presence section of the record.
+            if (coldLink) {
+                var leadStreet = apexCleanText(body.street, 120, false);
+                var leadZip = /^\d{5}(-\d{4})?$/.test(String(body.zip || "").trim()) ? String(body.zip).trim() : null;
+                var stateTwo = leadState ? leadState.slice(-2) : null;
+                // The address is optional (many run from home). Whatever was found is kept, in the same order.
+                if (leadStreet || leadZip) {
+                    var clean = function(v) { return String(v || "").replace(/,/g, " ").replace(/\s+/g, " ").trim(); };
+                    var line = [clean(leadStreet), clean(leadCity), [stateTwo, leadZip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+                    await env.DB.prepare("UPDATE clients SET legal_entity_address = ? WHERE id = ?").bind(line, leadId).run();
+                }
+                var presence = {};
+                [["website", body.site_url, ""], ["instagram", body.instagram_url, "instagram.com/"], ["facebook", body.facebook_url, "facebook.com/"], ["google", body.google_url, ""]].forEach(function(x) {
+                    var v = String(x[1] || "").trim().slice(0, 300);
+                    if (!v) { return; }
+                    if (!/^https?:\/\//i.test(v)) { v = "https://" + (v.indexOf(".") < 0 || v.charAt(0) === "@" ? x[2] : "") + v.replace(/^@/, ""); }
+                    try { presence[x[0]] = { url: new URL(v).href }; } catch (eUrl) { /* not a link: left out */ }
+                });
+                if (Object.keys(presence).length) {
+                    await env.DB.prepare("UPDATE clients SET digital_presence = ? WHERE id = ?").bind(JSON.stringify(presence), leadId).run();
+                }
+            }
+            if (leadCity || leadState) {
+                await env.DB.prepare("UPDATE clients SET location_city = ?, location_state = ? WHERE id = ?").bind(leadCity, leadState, leadId).run();
+            }
             // The note goes in the Notes card's own table, signed "Partner link"
             // (never a person's name). Nothing is saved when it is empty. A
             // failed note must not undo or hide a lead that was saved.
@@ -32831,6 +34215,7 @@ async function handlePostReferralLead(slug, request, env) {
         var pRow = await env.DB.prepare("SELECT lead_id, seller_name FROM gm_partners WHERE id = ?").bind(partner.id).first();
         var isCustomerRef = !!(pRow && pRow.lead_id);
         var notReferrer = isCustomerRef && body.not_referrer === true;
+        var notePt = partner.language !== "en";   // gmPartnerBySlug already carries the business language
         var newLeadId = await gmInsertLead(env, partner.client_id, {
             cliente: nome,
             telefone: telefone,
@@ -32841,8 +34226,11 @@ async function handlePostReferralLead(slug, request, env) {
             data_lead: now.year + "-" + now.month + "-" + now.day + "T" + now.hour + ":" + now.minute,
             mes_lead: mesLead,
             vendedor: isCustomerRef ? (pRow.seller_name || null) : undefined,
-            observacao: notReferrer ? "Recebido pelo link de indicação de um cliente. Indicação de uma indicação: o cliente que indicou precisa ser confirmado."
-                : (isCustomerRef ? "Recebido pelo link de indicação de um cliente." : "Recebido pelo link de indicação do parceiro.")
+            observacao: notePt
+                ? (notReferrer ? "Recebido pelo link de indicação de um cliente. Indicação de uma indicação: o cliente que indicou precisa ser confirmado."
+                    : (isCustomerRef ? "Recebido pelo link de indicação de um cliente." : "Recebido pelo link de indicação do parceiro."))
+                : (notReferrer ? "Received through a customer's referral link. A referral of a referral: the customer who referred them needs to be confirmed."
+                    : (isCustomerRef ? "Received through a customer's referral link." : "Received through the partner's referral link."))
         });   // no actor: the public referral form has no authenticated user
         if (notReferrer && newLeadId) {
             await env.DB.prepare("UPDATE gm_leads SET referrer_to_confirm = 1 WHERE id = ? AND client_id = ?").bind(newLeadId, partner.client_id).run();
@@ -32997,7 +34385,7 @@ async function handlePostLinkPageLead(slug, request, env) {
             estagio: "novo_lead",
             data_lead: now.year + "-" + now.month + "-" + now.day + "T" + now.hour + ":" + now.minute,
             mes_lead: mesLead,
-            observacao: "Recebido pela página pública (link na bio)."
+            observacao: (client.language === "en") ? "Received through the public page (link in bio)." : "Recebido pela página pública (link na bio)."
         });   // no actor: public form, no authenticated user
         // Deliberately no lead id / no data in the public response.
         return jsonOk({ created: true });
@@ -33065,9 +34453,10 @@ async function handlePostWebsiteLead(slug, request, env) {
         var config = await gmGetConfig(env, client.id);
         if (config.cycle_months.indexOf(mesLead) === -1) { mesLead = null; }
 
-        var obs = ["Recebido pelo formulário do site."];
-        if (service) { obs.push("Serviço: " + service); }
-        if (message) { obs.push("Mensagem: " + message); }
+        var siteEn = client.language === "en";
+        var obs = [siteEn ? "Received through the website form." : "Recebido pelo formulário do site."];
+        if (service) { obs.push((siteEn ? "Service: " : "Serviço: ") + service); }
+        if (message) { obs.push((siteEn ? "Message: " : "Mensagem: ") + message); }
         await gmInsertLead(env, client.id, {
             cliente: nome, telefone: telefone, email: email,
             address: address,
@@ -33133,20 +34522,24 @@ async function handlePostLeadIn(source, slug, request, env) {
         var zip = pick(["postalCode", "zip", "zipcode", "zip_code", "postal_code"], 20);
         var fullAddr = [street, city, [stateP, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || null;
         var leadId = pick(["leadOid", "lead_id", "leadId", "id"], 80);
-        var obs = [angi ? "Recebido do Angi." : "Recebido do Roofle."];
+        var leadEn = client.language === "en";
+        var obs = [leadEn ? (angi ? "Received from Angi." : "Received from Roofle.") : (angi ? "Recebido do Angi." : "Recebido do Roofle.")];
+        // Security pass 2026-12-08: the id is matched with LIKE below; "%" or "_" in it matched
+        // ANY earlier lead and returned that lead's id. Anything but letters, digits, - and _ is dropped.
+        if (leadId && !/^[A-Za-z0-9_-]{1,80}$/.test(leadId)) { leadId = null; }
         if (leadId) { obs.push((angi ? "Angi" : "Roofle") + " lead ID: " + leadId); }
         if (angi) {
             var task = pick(["taskName"], 300), desc = pick(["leadDescription"], 600), notes = pick(["comments"], 2000);
-            if (task) { obs.push("Serviço: " + task); }
+            if (task) { obs.push((leadEn ? "Service: " : "Serviço: ") + task); }
             if (desc && desc !== task) { obs.push(desc); }
-            if (notes) { obs.push("Notas do cliente: " + notes); }
+            if (notes) { obs.push((leadEn ? "Customer notes: " : "Notas do cliente: ") + notes); }
             if (Array.isArray(body.interview)) {
                 body.interview.slice(0, 20).forEach(function(q) {
                     if (q && q.question) { obs.push(String(q.question).slice(0, 200) + ": " + String(q.answer || "").slice(0, 300)); }
                 });
             }
         } else {
-            obs.push("Dados do Roofle: " + JSON.stringify(body).slice(0, 1800));
+            obs.push((leadEn ? "Roofle data: " : "Dados do Roofle: ") + JSON.stringify(body).slice(0, 1800));
         }
         if (!nome && !telefone && !email) { return angi ? jsonErr("No contact details", 400) : jsonOk({ created: false }); }
         if (leadId) {
@@ -33160,7 +34553,7 @@ async function handlePostLeadIn(source, slug, request, env) {
         var mesLead = GM_MONTH_NAMES_PT[Number(now.month) - 1];
         if (config.cycle_months.indexOf(mesLead) === -1) { mesLead = null; }
         var newId = await gmInsertLead(env, client.id, {
-            cliente: nome || (angi ? "Lead do Angi" : "Lead do Roofle"), telefone: telefone, email: email,
+            cliente: nome || (leadEn ? (angi ? "Angi lead" : "Roofle lead") : (angi ? "Lead do Angi" : "Lead do Roofle")), telefone: telefone, email: email,
             address: fullAddr, city: city,
             origem: angi ? "Angi" : "Roofle", estagio: "novo_lead",
             data_lead: now.year + "-" + now.month + "-" + now.day + "T" + now.hour + ":" + now.minute,
@@ -33582,7 +34975,7 @@ async function handleGetGmSellerDiagnostics(id, request, env) {
             // `cliente` is the lead's own name and comes back aliased as `nome`
             // so the biggest-win/biggest-loss tiles can name the actual deal.
             "SELECT id, cliente AS nome, vendedor, estagio, valor, origem, data_lead, data_contato, data_estimate, " +
-            "stage_changed_at, created_at FROM gm_leads WHERE client_id = ?" +
+            "stage_changed_at, created_at FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL" +
             (sellerFilter ? " AND vendedor = ?" : "")
         ).bind(...leadBinds).all();
         var leads = leadRows.results || [];
@@ -33918,7 +35311,7 @@ async function handleGetGmSellerDiagnostics(id, request, env) {
         // the row says so, so nobody reads a lopsided row as performance.
         var origemRows = await env.DB.prepare(
             "SELECT vendedor, origem, COUNT(*) AS n FROM gm_leads " +
-            "WHERE client_id = ? AND vendedor IS NOT NULL AND vendedor <> '' " +
+            "WHERE client_id = ? AND merged_into_lead_id IS NULL AND vendedor IS NOT NULL AND vendedor <> '' " +
             "GROUP BY vendedor, origem"
         ).bind(id).all();
         var origemBySeller = {};
@@ -34063,9 +35456,9 @@ async function handleGetGmJobs(id, request, env) {
         // hand-made job with no lead_id must still come back.
         var rows = sellerName
             ? await env.DB.prepare(
-                "SELECT j.*, " + GM_JOB_SIGNED_SQL + " AS signed_final_cents, " + gmEstimatePriceSql("j.lead_id") + " AS estimate_price_cents, l.addr_lat AS lead_addr_lat, l.addr_lon AS lead_addr_lon FROM gm_jobs j JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
-                "WHERE j.client_id = ? AND (l.vendedor = ? OR l.vendedor_secundario = ?) ORDER BY j.created_at DESC"
-              ).bind(id, sellerName, sellerName).all()
+                "SELECT j.*, " + GM_JOB_SIGNED_SQL + " AS signed_final_cents, " + gmEstimatePriceSql("j.lead_id") + " AS estimate_price_cents, l.addr_lat AS lead_addr_lat, l.addr_lon AS lead_addr_lon FROM gm_jobs j LEFT JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
+                "WHERE j.client_id = ? AND (l.vendedor = ? OR l.vendedor_secundario = ? OR j.run_by = ?) ORDER BY j.created_at DESC"
+              ).bind(id, sellerName, sellerName, sellerName).all()
             : await env.DB.prepare(
                 "SELECT j.*, " + GM_JOB_SIGNED_SQL + " AS signed_final_cents, " + gmEstimatePriceSql("j.lead_id") + " AS estimate_price_cents, l.addr_lat AS lead_addr_lat, l.addr_lon AS lead_addr_lon FROM gm_jobs j LEFT JOIN gm_leads l ON l.id = j.lead_id AND l.client_id = j.client_id " +
                 "WHERE j.client_id = ? ORDER BY j.created_at DESC"
@@ -34076,6 +35469,11 @@ async function handleGetGmJobs(id, request, env) {
             var out = {};
             Object.keys(r).forEach(function(k) { out[k] = r[k]; });
             Object.keys(computed).forEach(function(k) { out[k] = computed[k]; });
+            // Running someone else's sale: their commission is not shown,
+            // nor the totals it could be worked out from.
+            if (sellerName && r.run_by === sellerName && r.vendedor !== sellerName) {
+                sellerStripKeys(out, GM_RUNNER_HIDDEN_KEYS);
+            }
             jobs.push(out);
         });
         return jsonOk({ jobs: jobs, target_margin: config.target_margin, read_only: !!sellerName });
@@ -34160,8 +35558,9 @@ async function handleGetGmJobPhotos(id, jobId, request, env) {
             "SELECT * FROM gm_job_photos WHERE job_id = ? AND client_id = ? ORDER BY created_at ASC"
         ).bind(jobId, id).all();
 
+        var seen = await cfFilterRows(env, user, request, id, "job", rows.results || [], function() { return { job_id: jobId }; });
         return jsonOk({
-            photos: (rows.results || []).map(function(r) { return gmJobPhotoOut(r, id); })
+            photos: seen.map(function(r) { return gmJobPhotoOut(r, id); })
         });
     } catch (e) {
         return jsonErr("Error fetching project photos: " + e.message, 500);
@@ -34174,6 +35573,7 @@ async function handlePostGmJobPhoto(id, jobId, request, env) {
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
         if (!(await gmJobBelongsToClient(env, id, jobId))) { return jsonErr("Project not found", 404); }
+        if (!(await cfCanSeeParent(env, user, request, id, jobId, null))) { return jsonErr("Forbidden", 403); }
 
         var form = await request.formData();
         var file = form.get("photo");
@@ -34204,7 +35604,7 @@ async function handlePostGmJobPhoto(id, jobId, request, env) {
         var photoId = crypto.randomUUID();
         var key = "job-photos/" + id + "/" + photoId + "." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "INSERT INTO gm_job_photos (id, job_id, client_id, r2_key, caption, uploaded_by, content_type, file_name) " +
@@ -34233,7 +35633,7 @@ async function handleGetGmJobPhotoFile(id, jobId, photoId, request, env) {
         var row = await env.DB.prepare(
             "SELECT r2_key, content_type, file_name FROM gm_job_photos WHERE id = ? AND job_id = ? AND client_id = ?"
         ).bind(photoId, jobId, id).first();
-        if (!row) { return jsonErr("Photo not found", 404); }
+        if (!row || !(await cfCanSee(env, user, request, id, "job", photoId, { job_id: jobId }))) { return jsonErr("Photo not found", 404); }
 
         // Same guard as the documents route: never hand R2 a path shape we did
         // not write ourselves.
@@ -34271,7 +35671,7 @@ async function handleDeleteGmJobPhoto(id, jobId, photoId, request, env) {
         var row = await env.DB.prepare(
             "SELECT r2_key FROM gm_job_photos WHERE id = ? AND job_id = ? AND client_id = ?"
         ).bind(photoId, jobId, id).first();
-        if (!row) { return jsonErr("Photo not found", 404); }
+        if (!row || !(await cfCanSee(env, user, request, id, "job", photoId, { job_id: jobId }))) { return jsonErr("Photo not found", 404); }
 
         if (!/^job-photos\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+\.[a-z0-9]+$/.test(row.r2_key)) {
             return jsonErr("Photo not found", 404);
@@ -34342,6 +35742,10 @@ async function gmLeadBelongsToClient(env, clientId, leadId) {
 // Returns an error Response to hand straight back, or null when the caller may
 // proceed. sessionSellerName is null for admins and for owner (non-seller)
 // client sessions, so this is a no-op on every path except a seller session.
+var GM_RUNS_LEAD_SQL = "EXISTS (SELECT 1 FROM gm_jobs rj WHERE rj.client_id = l.client_id AND rj.lead_id = l.id AND rj.run_by = ?)";
+var GM_RUNNER_HIDDEN_KEYS = ["comissao", "comissao_pct", "comissao_dividida", "comissao_vendedor", "comissao_vendedor_secundario",
+    "custo_total", "lucro", "margem_pct", "alvo_ok", "commission_cents", "margin_cents", "margin_pct", "margin"];
+
 async function gmSellerLeadGuard(env, user, clientId, leadId) {
     var seller = sessionSellerName(user);
     if (!seller) { return null; }
@@ -34349,8 +35753,17 @@ async function gmSellerLeadGuard(env, user, clientId, leadId) {
         "SELECT vendedor, vendedor_secundario FROM gm_leads WHERE id = ? AND client_id = ?"
     ).bind(leadId, clientId).first();
     if (!lead) { return jsonErr("Lead not found", 404); }
-    if (!sellerCanActOnLead(lead, seller)) { return jsonErr("Forbidden", 403); }
+    if (!sellerCanActOnLead(lead, seller) && !(await gmSellerRunsLead(env, clientId, leadId, seller))) { return jsonErr("Forbidden", 403); }
     return null;
+}
+
+// Handed the unfinished project of a deal someone else closed: may work the
+// project and its documents. Not the lead itself, and no sales credit.
+async function gmSellerRunsLead(env, clientId, leadId, seller) {
+    try {
+        return !!(await env.DB.prepare("SELECT 1 AS x FROM gm_jobs WHERE client_id = ? AND lead_id = ? AND run_by = ?")
+            .bind(clientId, leadId, seller).first());
+    } catch (e) { return false; }
 }
 
 function gmLeadFileOut(row, clientId) {
@@ -34380,8 +35793,9 @@ async function handleGetGmLeadFiles(id, leadId, request, env) {
             "SELECT * FROM gm_lead_files WHERE lead_id = ? AND client_id = ? ORDER BY created_at ASC"
         ).bind(leadId, id).all();
 
+        var seen = await cfFilterRows(env, user, request, id, "lead", rows.results || [], function() { return { lead_id: leadId }; });
         return jsonOk({
-            files: (rows.results || []).map(function(r) { return gmLeadFileOut(r, id); })
+            files: seen.map(function(r) { return gmLeadFileOut(r, id); })
         });
     } catch (e) {
         return jsonErr("Error fetching lead files: " + e.message, 500);
@@ -34396,6 +35810,7 @@ async function handlePostGmLeadFile(id, leadId, request, env) {
         if (!(await gmLeadBelongsToClient(env, id, leadId))) { return jsonErr("Lead not found", 404); }
         var sellerBlock = await gmSellerLeadGuard(env, user, id, leadId);
         if (sellerBlock) { return sellerBlock; }
+        if (!(await cfCanSeeParent(env, user, request, id, null, leadId))) { return jsonErr("Forbidden", 403); }
 
         var form = await request.formData();
         var file = form.get("file");
@@ -34425,7 +35840,7 @@ async function handlePostGmLeadFile(id, leadId, request, env) {
         var fileId = crypto.randomUUID();
         var key = "lead-files/" + leadId + "/" + fileId + "." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "INSERT INTO gm_lead_files (id, lead_id, client_id, r2_key, file_name, content_type, caption, uploaded_by) " +
@@ -34456,7 +35871,7 @@ async function handleGetGmLeadFileContent(id, leadId, fileId, request, env) {
         var row = await env.DB.prepare(
             "SELECT r2_key, content_type, file_name FROM gm_lead_files WHERE id = ? AND lead_id = ? AND client_id = ?"
         ).bind(fileId, leadId, id).first();
-        if (!row) { return jsonErr("File not found", 404); }
+        if (!row || !(await cfCanSee(env, user, request, id, "lead", fileId, { lead_id: leadId }))) { return jsonErr("File not found", 404); }
 
         // Never hand R2 a path shape we did not write ourselves.
         if (!/^lead-files\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+\.[a-z0-9]+$/.test(row.r2_key)) {
@@ -34490,9 +35905,16 @@ async function handleDeleteGmLeadFile(id, leadId, fileId, request, env) {
         if (sellerBlock) { return sellerBlock; }
 
         var row = await env.DB.prepare(
-            "SELECT r2_key FROM gm_lead_files WHERE id = ? AND lead_id = ? AND client_id = ?"
+            "SELECT r2_key, uploaded_by FROM gm_lead_files WHERE id = ? AND lead_id = ? AND client_id = ?"
         ).bind(fileId, leadId, id).first();
-        if (!row) { return jsonErr("File not found", 404); }
+        if (!row || !(await cfCanSee(env, user, request, id, "lead", fileId, { lead_id: leadId }))) { return jsonErr("File not found", 404); }
+
+        // A salesperson who only runs the project removes only their own uploads.
+        var delSeller = sessionSellerName(user);
+        if (delSeller && !(user.display_name && row.uploaded_by === user.display_name)) {
+            var delLead = await env.DB.prepare("SELECT vendedor, vendedor_secundario FROM gm_leads WHERE id = ? AND client_id = ?").bind(leadId, id).first();
+            if (!sellerCanActOnLead(delLead, delSeller)) { return jsonErr("Forbidden", 403); }
+        }
 
         if (!/^lead-files\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+\.[a-z0-9]+$/.test(row.r2_key)) {
             return jsonErr("File not found", 404);
@@ -34511,6 +35933,1096 @@ async function handleDeleteGmLeadFile(id, leadId, fileId, request, env) {
     } catch (e) {
         return jsonErr("Error deleting file: " + e.message, 500);
     }
+}
+
+// ===========================================================================
+// CLIENT FILES (2026-12-16). One place for every file a business already has:
+// lead files, project files, before photos, subcontractor documents, the
+// documents Apex shares, and business wide files. Nothing is moved and nothing
+// is stored twice: the old tables stay the home of their files, and
+// cf_file_meta lies over them (type, folder, expiry, private, search text).
+//
+// ADVANCED PERMISSIONS live here too (cf_person_perms). Until
+// migrations/2026-12-16_client_files.sql has run, cfReady() is false and every
+// route and every permission behaves exactly as before this build.
+// ===========================================================================
+
+var CF_PERM_KEYS = ["files_own", "files_all", "files_private", "money", "see_costs", "prices"];
+// The default table Nicole approved 2026-12-16. The owner has everything.
+var CF_ROLE_DEFAULTS = {
+    seller:        { files_own: true, files_all: false, files_private: false, money: false, see_costs: false, prices: true },
+    staff:         { files_own: true, files_all: true,  files_private: false, money: false, see_costs: false, prices: true },
+    staff_finance: { files_own: true, files_all: true,  files_private: false, money: true,  see_costs: true,  prices: true },
+    partner:       { files_own: true, files_all: true,  files_private: true,  money: true,  see_costs: true,  prices: true }
+};
+var CF_ALL_PERMS = { files_own: true, files_all: true, files_private: true, money: true, see_costs: true, prices: true };
+
+// Types of file. expires: true asks for the date (with Skip), "ask" asks "does this expire?".
+var CF_TYPES = [
+    { key: "contract",           en: "Contract",                 pt: "Contrato",                      expires: false },
+    { key: "service_agreement",  en: "Service agreement",        pt: "Contrato de serviço",           expires: false },
+    { key: "permit",             en: "Permit",                   pt: "Alvará (permit)",               expires: true },
+    { key: "insurance",          en: "Insurance",                pt: "Seguro",                        expires: true },
+    { key: "insurance_bond",     en: "Insurance and bond",       pt: "Seguro e garantia (bond)",      expires: true },
+    { key: "license",            en: "License",                  pt: "Licença",                       expires: true },
+    { key: "workers_comp",       en: "Workers' compensation",    pt: "Workers' comp (seguro de trabalho)", expires: true },
+    { key: "warranty",           en: "Warranty",                 pt: "Garantia",                      expires: true },
+    { key: "estimate",           en: "Estimate or proposal",     pt: "Orçamento ou proposta",         expires: false },
+    { key: "receipt",            en: "Receipt",                  pt: "Recibo",                        expires: false },
+    { key: "cleaning_checklist", en: "Cleaning checklist",       pt: "Checklist de limpeza",          expires: false },
+    { key: "before_photos",      en: "Before photos",            pt: "Fotos de antes",                expires: false },
+    { key: "after_photos",       en: "After photos",             pt: "Fotos de depois",               expires: false },
+    { key: "other",              en: "Something else",           pt: "Outra coisa",                   expires: "ask" }
+];
+// Job slots by industry. Only cleaning and construction are offered at sign up
+// today; the auto repair and realtor sets are data that nothing picks yet.
+var CF_SLOT_SETS = {
+    construction: ["contract", "permit", "insurance", "before_photos", "after_photos"],
+    cleaning: ["service_agreement", "insurance_bond", "cleaning_checklist", "before_photos", "after_photos"],
+    auto: ["signed_estimate", "damage_photos", "parts_receipts", "warranty", "finished_photos"],
+    realtor: ["listing_agreement", "disclosures", "inspection_report", "appraisal", "closing_documents", "listing_photos"]
+};
+var CF_EXTRA_TYPE_LABELS = {
+    signed_estimate: ["Signed estimate", "Orçamento assinado"], damage_photos: ["Damage photos", "Fotos do dano"],
+    parts_receipts: ["Parts receipts", "Recibos de peças"], finished_photos: ["Finished photos", "Fotos do serviço pronto"],
+    listing_agreement: ["Listing agreement", "Contrato de listagem"], disclosures: ["Disclosures", "Declarações (disclosures)"],
+    inspection_report: ["Inspection report", "Laudo de inspeção"], appraisal: ["Appraisal", "Avaliação"],
+    closing_documents: ["Closing documents", "Documentos de fechamento"], listing_photos: ["Listing photos", "Fotos do imóvel"]
+};
+var CF_FOLDER_TEMPLATES = {
+    construction: [["Contracts", "Contratos"], ["Insurance", "Seguros"], ["Permits", "Alvarás"], ["Photos", "Fotos", [["After", "Depois"], ["Before", "Antes"]]]],
+    cleaning: [["Agreements", "Contratos"], ["Checklists", "Checklists"], ["Insurance", "Seguros"], ["Photos", "Fotos", [["After", "Depois"], ["Before", "Antes"]]]]
+};
+var CF_STAFF_SLOTS = [
+    { key: "s:proposals",       en: "Proposals",                  pt: "Propostas" },
+    { key: "s:strategy",        en: "Strategy and plans",         pt: "Estratégia e planos" },
+    { key: "s:reports",         en: "Reports and progress",       pt: "Relatórios e progresso" },
+    { key: "s:sales_training",  en: "Sales training and scripts", pt: "Treinamento de vendas e scripts" },
+    { key: "s:disc",            en: "DISC profiles",              pt: "Perfis DISC" },
+    { key: "s:candidates",      en: "Candidates and team",        pt: "Candidatos e equipe" },
+    { key: "s:tools",           en: "Tools and calculators",      pt: "Ferramentas e calculadoras" },
+    { key: "s:client_material", en: "Client's own material",      pt: "Material do próprio cliente" }
+];
+var CF_UPLOAD_MAX_BYTES = 15 * 1024 * 1024;
+var CF_TEXT_MAX = 20000;
+var CF_PERSON_ROLES = ["partner", "staff_finance", "staff", "seller"];
+
+function cfNoTable(e) { return /no such table/i.test(String((e && e.message) || "")); }
+var CF_READY = new WeakSet();
+async function cfReady(env) {
+    if (CF_READY.has(env.DB)) { return true; }
+    try { await env.DB.prepare("SELECT person_key FROM cf_person_perms LIMIT 1").first(); CF_READY.add(env.DB); return true; }
+    catch (e) { if (cfNoTable(e)) { return false; } throw e; }
+}
+// Whether the new screens are shown. CF_SCREENS="off" hides them and keeps every
+// private mark and switch enforced: the safe way back from a bad publish.
+async function cfScreensOn(env) {
+    if (String((env && env.CF_SCREENS) || "").trim().toLowerCase() === "off") { return false; }
+    try { return await cfReady(env); } catch (e) { console.log("client files ready check failed"); return false; }
+}
+// The business owner: no switch and no private mark ever applies to them.
+function cfIsOwner(user) {
+    return !!user && user.role === "client" && user.auth_method !== "render" && !sessionSellerName(user) && (!user.login_role || user.login_role === "client");
+}
+
+// ── Permissions ──────────────────────────────────────────────────────────
+function cfRoleDefaults(role, sellerCosts) {
+    var d = Object.assign({}, CF_ROLE_DEFAULTS[role] || {});
+    // The business's own "salespeople see costs" answer stays their default.
+    if (role === "seller" && sellerCosts === "yes") { d.see_costs = true; }
+    return d;
+}
+// The defaults, then what was stored. as_before (migrations/optional_cf_keep_todays_access.sql)
+// marks a login that existed before this build: a switch nobody set keeps what
+// that login could do then (costs; a salesperson's invoices on their own jobs).
+function cfApplyOverrides(base, row, role, sellerCosts) {
+    var out = Object.assign({}, base);
+    if (row && row.as_before === 1) {
+        if (role === "staff") { out.see_costs = true; }
+        if (role === "seller") {
+            out.see_costs = sellerCosts !== "no"; out.money = true;
+            // The business never chose: today's screens, which are not the same as "yes".
+            if (sellerCosts === null && row.see_costs !== 0 && row.see_costs !== 1) { out.costs_unchosen = true; }
+            // The business said "no" before this build: a typed cost is answered as it was then.
+            if (sellerCosts === "no" && row.see_costs !== 0 && row.see_costs !== 1) { out.costs_refused = true; }
+        }
+    }
+    CF_PERM_KEYS.forEach(function(k) { if (row && (row[k] === 0 || row[k] === 1)) { out[k] = row[k] === 1; } });
+    return out;
+}
+// The "salespeople see costs" answer for one salesperson: "yes", "no", or null (not chosen).
+function cfCostSetting(perms) { return perms.costs_unchosen ? null : (perms.see_costs ? "yes" : "no"); }
+// The stored switches of one login: its old style login row, then its person's row on top.
+async function cfStoredPerms(env, clientId, username, personId) {
+    var direct = username ? await env.DB.prepare("SELECT * FROM cf_person_perms WHERE client_id = ? AND person_key = ?").bind(clientId, "login:" + username).first() : null;
+    var person = null;
+    if (personId) {
+        person = await env.DB.prepare("SELECT * FROM cf_person_perms WHERE client_id = ? AND person_key = ?").bind(clientId, personId).first();
+    } else if (username) {
+        try {
+            person = await env.DB.prepare("SELECT pp.* FROM login_people p JOIN cf_person_perms pp ON pp.client_id = p.client_id AND pp.person_key = p.id WHERE p.client_id = ? AND p.username = ?").bind(clientId, username).first();
+        } catch (e) { if (!cfNoTable(e)) { throw e; } }
+    }
+    if (!direct || !person) { return person || direct || null; }
+    var merged = Object.assign({}, direct);
+    Object.keys(person).forEach(function(k) { if (person[k] !== null) { merged[k] = person[k]; } });
+    return merged;
+}
+async function cfEffectivePerms(env, clientId, role, username) {
+    var sellerCosts = role === "seller" ? await sellerCostsSetting(env, clientId, "no") : null;
+    return cfApplyOverrides(cfRoleDefaults(role, sellerCosts), await cfStoredPerms(env, clientId, username), role, sellerCosts);
+}
+// The switches of a signed in business session that is not the owner's, or
+// null: the owner, staff of Apex, a PDF render, or the build not switched on.
+async function cfGatePerms(env, user) {
+    if (!user || user.role !== "client" || !user.client_id || user.auth_method === "render") { return null; }
+    var role = sessionSellerName(user) ? "seller" : user.login_role;
+    if (CF_PERSON_ROLES.indexOf(role) === -1) { return null; }
+    if (user._cfPerms !== undefined) { return user._cfPerms; }
+    var out = (await cfReady(env)) ? await cfEffectivePerms(env, user.client_id, role, user.username) : null;
+    user._cfPerms = out;
+    return out;
+}
+// Money for a salesperson: invoices, payments, receipts and card payments on their
+// own jobs. The business Finances screen is never opened to a salesperson.
+function cfSellerMoneyPath(path, clientId) {
+    var base = "/api/clients/" + clientId + "/";
+    if (path.indexOf(base) !== 0) { return false; }
+    var rest = path.slice(base.length);
+    return /^gm\/(invoices|finance|payments|receipts|stripe)(\/|$)/.test(rest) || /^gm\/jobs\/[A-Za-z0-9-]+\/invoices-from-estimate$/.test(rest);
+}
+// ── Who is looking ───────────────────────────────────────────────────────
+// { kind, name, login, perms }. kind: owner, admin, partner, staff_finance, staff, seller.
+async function cfActor(env, user, clientId, request) {
+    if (isAdminRole(user)) {
+        var ps = request ? previewSellerName(user, request) : null;
+        if (ps) {
+            var row = await env.DB.prepare("SELECT username FROM client_logins WHERE client_id = ? AND role = 'seller' AND seller_name = ?").bind(clientId, ps).first();
+            return { kind: "seller", name: ps, login: (row && row.username) || null, preview: true,
+                     perms: await cfEffectivePerms(env, clientId, "seller", row && row.username) };
+        }
+        // Apex staff do not see what a business marked private. The developer on the test business does.
+        var all = Object.assign({}, CF_ALL_PERMS, { files_private: previewTestClientWriter(user, clientId) });
+        return { kind: "admin", name: actorName(user), login: user.email || null, perms: all };
+    }
+    var seller = sessionSellerName(user);
+    var role = seller ? "seller" : (user.login_role || "client");
+    var login = user.username || user.email || null;
+    if (role === "client") { return { kind: "owner", name: actorName(user), login: login, perms: CF_ALL_PERMS }; }
+    return { kind: role, name: seller || user.display_name || "", login: login,
+             perms: (await cfGatePerms(env, user)) || cfRoleDefaults(role, null) };
+}
+
+// Is this customer / project "their own"? Assigned as salesperson, or running the project.
+function cfIsMine(actor, job, lead, ctx) {
+    var me = String(actor.name || "").trim();
+    if (!me) { return false; }
+    if (lead && sellerCanActOnLead(lead, me)) { return true; }
+    if (job && (String(job.run_by || "").trim() === me || (!lead && String(job.vendedor || "").trim() === me))) { return true; }
+    if (!job && lead && ctx && ctx.runs && ctx.runs[lead.id] === me) { return true; }
+    if (!job && lead && ctx && ctx.jobList) {
+        return ctx.jobList.some(function(j) { return j.lead_id === lead.id && String(j.run_by || "").trim() === me; });
+    }
+    return false;
+}
+function cfParentAllowed(actor, job, lead, ctx) {
+    if (actor.kind === "owner" || actor.kind === "admin") { return true; }
+    return cfIsMine(actor, job, lead, ctx) ? !!actor.perms.files_own : !!actor.perms.files_all;
+}
+// One file. it: { source, private, job_id, lead_id, client_visible, visibility, uploaded_by_login }.
+function cfVisible(actor, it, ctx) {
+    if (it.source === "apex") {
+        // Apex's own documents keep their own rules: what Apex hid stays hidden,
+        // a salesperson reads sales material only.
+        if (actor.kind === "admin") { return true; }
+        if (!it.client_visible) { return false; }
+        if (actor.kind === "seller" && it.visibility !== "seller") { return false; }
+        return !it.private || !!actor.perms.files_private;
+    }
+    if (it.private && !actor.perms.files_private) { return false; }
+    if (actor.kind === "owner" || actor.kind === "admin") { return true; }
+    // Subcontractor certificates: a salesperson never opens them (as before).
+    if (it.source === "sub_coi" || it.source === "sub_wc") { return actor.kind !== "seller" && !!actor.perms.files_all; }
+    var job = it.job_id ? (ctx.jobs[it.job_id] || null) : null;
+    var leadId = it.lead_id || (job && job.lead_id) || null;
+    var lead = leadId ? (ctx.leads[leadId] || null) : null;
+    if (!job && !lead) {
+        // A file of the business, not of one customer.
+        return !!actor.perms.files_all || (!!actor.login && it.uploaded_by_login === actor.login && !!actor.perms.files_own);
+    }
+    return cfParentAllowed(actor, job, lead, ctx);
+}
+
+// A folder is private when it or any folder above it is.
+function cfFolderPrivate(folders, id) {
+    var seen = {};
+    while (id && folders[id] && !seen[id]) {
+        if (folders[id].private) { return true; }
+        seen[id] = true;
+        id = folders[id].parent_id;
+    }
+    return false;
+}
+async function cfAll(env, sql, binds) {
+    try { var st = env.DB.prepare(sql); return (await st.bind.apply(st, binds).all()).results || []; }
+    catch (e) { if (cfNoTable(e)) { return []; } throw e; }
+}
+async function cfContext(env, clientId) {
+    var jobs = await cfAll(env, "SELECT id, lead_id, obra, job_name, status, run_by, vendedor FROM gm_jobs WHERE client_id = ?", [clientId]);
+    var leads = await cfAll(env, "SELECT id, cliente, address, city, vendedor, vendedor_secundario FROM gm_leads WHERE client_id = ?", [clientId]);
+    var ctx = { jobs: {}, leads: {}, jobList: jobs, folders: {} };
+    jobs.forEach(function(j) { ctx.jobs[j.id] = j; });
+    leads.forEach(function(l) { ctx.leads[l.id] = l; });
+    (await cfAll(env, "SELECT * FROM cf_folders WHERE client_id = ? AND removed_at IS NULL", [clientId])).forEach(function(f) { ctx.folders[f.id] = f; });
+    return ctx;
+}
+
+// Only the rows one check needs: these folders and the ones above them, these
+// projects and customers. "+client_id" keeps SQLite on the id lookups instead of
+// walking every row of the business.
+async function cfContextFor(env, clientId, want) {
+    var ctx = { jobs: {}, leads: {}, jobList: [], folders: {} };
+    var ids = function(list) { return JSON.stringify((list || []).filter(Boolean)); };
+    if ((want.folders || []).some(Boolean)) {
+        (await cfAll(env, "WITH RECURSIVE chain(id) AS (SELECT value FROM json_each(?) UNION SELECT f.parent_id FROM cf_folders f JOIN chain c ON f.id = c.id WHERE f.parent_id IS NOT NULL) " +
+            "SELECT f.* FROM chain c JOIN cf_folders f ON f.id = c.id WHERE +f.client_id = ? AND f.removed_at IS NULL", [ids(want.folders), clientId])).forEach(function(f) { ctx.folders[f.id] = f; });
+    }
+    var cols = "SELECT id, lead_id, obra, job_name, status, run_by, vendedor FROM gm_jobs WHERE ";
+    var leadIds = (want.leads || []).slice();
+    if ((want.jobs || []).some(Boolean)) {
+        (await cfAll(env, cols + "id IN (SELECT value FROM json_each(?)) AND +client_id = ?", [ids(want.jobs), clientId])).forEach(function(j) { ctx.jobs[j.id] = j; ctx.jobList.push(j); leadIds.push(j.lead_id); });
+    }
+    if (leadIds.some(Boolean)) {
+        (await cfAll(env, "SELECT id, cliente, address, city, vendedor, vendedor_secundario FROM gm_leads WHERE id IN (SELECT value FROM json_each(?)) AND +client_id = ?", [ids(leadIds), clientId])).forEach(function(l) { ctx.leads[l.id] = l; });
+        // The project of a customer: who runs it counts as theirs.
+        (await cfAll(env, cols + "lead_id IN (SELECT value FROM json_each(?)) AND lead_id IS NOT NULL AND +client_id = ?", [ids(leadIds), clientId])).forEach(function(j) { if (!ctx.jobs[j.id]) { ctx.jobs[j.id] = j; ctx.jobList.push(j); } });
+    }
+    return ctx;
+}
+// Both "files" switches on: whose project it is makes no difference.
+function cfSeesAllParents(actor) { return !!(actor.perms.files_own && actor.perms.files_all); }
+
+// The guard on the OLD routes (lead files, project files, before photos,
+// certificates, shared documents). True when the build is off, so nothing
+// changes before the migration.
+async function cfCanSee(env, user, request, clientId, source, sourceId, parent) {
+    if (cfIsOwner(user) || !(await cfReady(env))) { return true; }
+    var meta = await env.DB.prepare("SELECT private, folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id = ?").bind(clientId, source, sourceId).first();
+    var actor = await cfActor(env, user, clientId, request);
+    var needParent = actor.kind !== "admin" && !cfSeesAllParents(actor) && source !== "apex" && source !== "sub_coi" && source !== "sub_wc";
+    var ctx = await cfContextFor(env, clientId, { folders: [meta && meta.folder_id], jobs: needParent ? [parent && parent.job_id] : [], leads: needParent ? [parent && parent.lead_id] : [] });
+    var it = Object.assign({ source: source, private: !!(meta && (meta.private || cfFolderPrivate(ctx.folders, meta.folder_id))) }, parent || {});
+    return cfVisible(actor, it, ctx);
+}
+// May this person work with the files of this project or customer at all?
+async function cfCanSeeParent(env, user, request, clientId, jobId, leadId) {
+    if (cfIsOwner(user) || !(await cfReady(env))) { return true; }
+    var actor = await cfActor(env, user, clientId, request);
+    if (actor.kind === "owner" || actor.kind === "admin" || cfSeesAllParents(actor)) { return true; }
+    var ctx = await cfContextFor(env, clientId, { jobs: [jobId], leads: [leadId] });
+    var job = jobId ? ctx.jobs[jobId] : null;
+    return cfParentAllowed(actor, job, ctx.leads[leadId || (job && job.lead_id)] || null, ctx);
+}
+// The rows of an old list that this person may see. parentOf(row) -> { job_id, lead_id }.
+async function cfFilterRows(env, user, request, clientId, source, rows, parentOf) {
+    if (!rows.length || cfIsOwner(user) || !(await cfReady(env))) { return rows; }
+    var actor = await cfActor(env, user, clientId, request);
+    var meta = {};
+    (await cfAll(env, "SELECT source_id, private, folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id IN (SELECT value FROM json_each(?))",
+        [clientId, source, JSON.stringify(rows.map(function(r) { return r.id; }))])).forEach(function(m) { meta[m.source_id] = m; });
+    var parents = rows.map(parentOf);
+    var needParent = actor.kind !== "admin" && !cfSeesAllParents(actor) && source !== "apex" && source !== "sub_coi" && source !== "sub_wc";
+    var ctx = await cfContextFor(env, clientId, {
+        folders: Object.keys(meta).map(function(k) { return meta[k].folder_id; }),
+        jobs: needParent ? parents.map(function(x) { return x.job_id; }) : [], leads: needParent ? parents.map(function(x) { return x.lead_id; }) : []
+    });
+    return rows.filter(function(r, i) {
+        var m = meta[r.id];
+        return cfVisible(actor, Object.assign({ source: source, private: !!(m && (m.private || cfFolderPrivate(ctx.folders, m.folder_id))) }, parents[i]), ctx);
+    });
+}
+// The ids among these that are marked private (or sit in a private folder), for
+// pages that have no signed in person: a customer's acknowledgment.
+async function cfPrivateIds(env, clientId, source, idList) {
+    var out = {};
+    if (!idList.length || !(await cfReady(env))) { return out; }
+    var meta = await cfAll(env, "SELECT source_id, private, folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id IN (SELECT value FROM json_each(?))", [clientId, source, JSON.stringify(idList)]);
+    var ctx = await cfContextFor(env, clientId, { folders: meta.map(function(m) { return m.folder_id; }) });
+    meta.forEach(function(m) { if (m.private || cfFolderPrivate(ctx.folders, m.folder_id)) { out[m.source_id] = true; } });
+    return out;
+}
+// "Files" switched off for a project also closes its documents: contracts,
+// change orders, acknowledgments, before photos, releases, affidavits and punch
+// photos, their links and their PDFs (a PDF link replays one of these reads).
+var CF_DOC_ROUTES = [
+    { re: /^contracts\/(?!awaiting$)([A-Za-z0-9-]+)(\/.*)?$/, sql: "SELECT job_id, lead_id FROM gm_contracts WHERE id = ? AND client_id = ?" },
+    { re: /^change-orders\/([A-Za-z0-9-]+)(\/.*)?$/, sql: "SELECT job_id, lead_id FROM gm_change_orders WHERE id = ? AND client_id = ?" },
+    { re: /^acks\/([A-Za-z0-9-]+)$/, sql: "SELECT job_id, lead_id FROM gm_job_acks WHERE id = ? AND client_id = ?" },
+    { re: /^punch\/([A-Za-z0-9-]+)\/photo$/, sql: "SELECT job_id FROM gm_job_punch_items WHERE id = ? AND client_id = ?" },
+    { re: /^lienors\/([A-Za-z0-9-]+)(\/file\/[a-z]+)?$/, sql: "SELECT job_id FROM gm_job_lienors WHERE id = ? AND client_id = ?" },
+    { re: /^affidavits\/([A-Za-z0-9-]+)\/file$/, sql: "SELECT job_id FROM gm_job_affidavits WHERE id = ? AND client_id = ?" },
+    { re: /^jobs\/([A-Za-z0-9-]+)\/(contracts|change-orders|acks|condition-photos|affidavit)(\/.*)?$/, sql: null }
+];
+async function cfDocBlocked(env, user, path, clientId, perms) {
+    // A salesperson is already held to their own projects by the old guards.
+    var restricted = user.login_role === "seller" ? !perms.files_own : !(perms.files_own && perms.files_all);
+    var base = "/api/clients/" + clientId + "/gm/";
+    if (!restricted || path.indexOf(base) !== 0) { return false; }
+    var rest = path.slice(base.length);
+    for (var i = 0; i < CF_DOC_ROUTES.length; i++) {
+        var m = CF_DOC_ROUTES[i].re.exec(rest);
+        if (!m) { continue; }
+        var row = CF_DOC_ROUTES[i].sql ? await env.DB.prepare(CF_DOC_ROUTES[i].sql).bind(m[1], clientId).first() : { job_id: m[1] };
+        // No such record: the handler says so.
+        return !!row && !(await cfCanSeeParent(env, user, null, clientId, row.job_id, row.lead_id || null));
+    }
+    return false;
+}
+
+// ── Search text ──────────────────────────────────────────────────────────
+function cfNorm(s) {
+    // NFKD also opens ligatures (a PDF's "fi"), then the accents go.
+    return String(s === null || s === undefined ? "" : s).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+function cfTypeInfo(key, slots) {
+    var t = CF_TYPES.filter(function(x) { return x.key === key; })[0];
+    if (t) { return t; }
+    var s = (slots || []).filter(function(x) { return x.type_key === key; })[0];
+    if (s) { return { key: key, en: s.en, pt: s.pt, expires: "ask" }; }
+    var e = CF_EXTRA_TYPE_LABELS[key];
+    return e ? { key: key, en: e[0], pt: e[1], expires: "ask" } : null;
+}
+
+// ── The business's trade and its slots ───────────────────────────────────
+async function cfTradeKind(env, clientId) {
+    var trades = [];
+    try {
+        var cs = await env.DB.prepare("SELECT trades_json FROM contract_client_settings WHERE client_id = ?").bind(clientId).first();
+        trades = JSON.parse((cs && cs.trades_json) || "[]") || [];
+    } catch (e) { trades = []; }
+    var building = trades.some(function(t) { return t !== "cleaning" && t !== "general"; });
+    if (building) { return "construction"; }
+    if (trades.indexOf("cleaning") !== -1) { return "cleaning"; }
+    var c = await env.DB.prepare("SELECT industry FROM clients WHERE id = ?").bind(clientId).first();
+    return /clean|limpeza|faxina|janitor|maid/i.test(String((c && c.industry) || "")) ? "cleaning" : "construction";
+}
+function cfDefaultSlots(kind) {
+    return (CF_SLOT_SETS[kind] || CF_SLOT_SETS.construction).map(function(k, i) {
+        var t = cfTypeInfo(k, []);
+        return { id: "d:" + k, type_key: k, en: t.en, pt: t.pt, sort: i };
+    });
+}
+async function cfSlots(env, clientId, kind) {
+    var rows = await cfAll(env, "SELECT * FROM cf_slots WHERE client_id = ? AND side = 'business' ORDER BY sort, label_en", [clientId]);
+    if (!rows.length) { return cfDefaultSlots(kind); }
+    return rows.filter(function(r) { return !r.removed_at; }).map(function(r) {
+        return { id: r.id, type_key: r.type_key, en: r.label_en, pt: r.label_pt, sort: r.sort };
+    });
+}
+// The first edit writes the default set down, so it can be changed.
+async function cfMaterialiseSlots(env, clientId) {
+    var any = await env.DB.prepare("SELECT 1 AS x FROM cf_slots WHERE client_id = ? AND side = 'business' LIMIT 1").bind(clientId).first();
+    if (any) { return; }
+    var list = cfDefaultSlots(await cfTradeKind(env, clientId));
+    await env.DB.batch(list.map(function(s) {
+        return env.DB.prepare("INSERT OR IGNORE INTO cf_slots (id, client_id, side, type_key, label_en, label_pt, sort) VALUES (?, ?, 'business', ?, ?, ?, ?)")
+            .bind(clientId + ":" + s.id, clientId, s.type_key, s.en, s.pt, s.sort);
+    }));
+}
+
+// ── Every file of a business, as items ───────────────────────────────────
+// Which search words each file's stored text holds, as SQL columns (the text never leaves the database).
+function cfWordColumns(column, words) {
+    return words.map(function(w, i) { return ", instr(COALESCE(" + column + ", ''), ?) > 0 AS w" + i; }).join("");
+}
+function cfWordHits(row, words) { return words.map(function(w, i) { return !!(row && row["w" + i]); }); }
+async function cfCollect(env, clientId, ctx, words, only) {
+    words = words || [];
+    var items = [];
+    // only: { source, id } reads that one file instead of every file of the business.
+    var from = async function(source, sql) {
+        if (!only) { return cfAll(env, sql, [clientId]); }
+        if (source !== only.source && !(only.source === "sub_wc" && source === "sub_coi")) { return []; }
+        return cfAll(env, sql + " AND id = ?", [clientId, only.id]);
+    };
+    var meta = {};
+    // The search text stays in the database: only a yes or no comes back.
+    var mst = env.DB.prepare(
+        "SELECT source, source_id, type_key, folder_id, title, expires_on, expiry_skipped, private, " +
+        "text_index IS NULL AS no_text" + cfWordColumns("text_index", words) + " FROM cf_file_meta WHERE client_id = ?" + (only ? " AND source = ? AND source_id = ?" : ""));
+    var mrows = await mst.bind.apply(mst, words.concat([clientId], only ? [only.source, only.id] : [])).all();
+    (mrows.results || []).forEach(function(m) { meta[m.source + ":" + m.source_id] = m; });
+    function add(it) {
+        var m = meta[it.source + ":" + it.id];
+        if (m) {
+            if (m.type_key) { it.type_key = m.type_key; }
+            if (m.title) { it.title = m.title; }
+            it.folder_id = m.folder_id && ctx.folders[m.folder_id] ? m.folder_id : null;
+            if (it.source !== "sub_coi" && it.source !== "sub_wc") { it.expires_on = m.expires_on || null; }
+            it.expiry_skipped = !!m.expiry_skipped;
+            it.private = !!m.private || cfFolderPrivate(ctx.folders, it.folder_id);
+            it.own_private = !!m.private;
+            it.word_hits = cfWordHits(m, words);
+        }
+        it.needs_text = it.content_type === "application/pdf" && (!m || !!m.no_text);
+        items.push(it);
+    }
+    function base(source, r, o) {
+        return Object.assign({ source: source, id: r.id, job_id: null, lead_id: null, title: null, file_name: null, content_type: null,
+            type_key: null, folder_id: null, expires_on: null, expiry_skipped: false, private: false, created_at: r.created_at || null, uploaded_by: null }, o);
+    }
+    (await from("lead", "SELECT id, lead_id, file_name, content_type, caption, uploaded_by, created_at FROM gm_lead_files WHERE client_id = ?")).forEach(function(r) {
+        add(base("lead", r, { lead_id: r.lead_id, title: r.caption || r.file_name, file_name: r.file_name, content_type: r.content_type, uploaded_by: r.uploaded_by }));
+    });
+    (await from("job", "SELECT id, job_id, file_name, content_type, caption, uploaded_by, created_at FROM gm_job_photos WHERE client_id = ?")).forEach(function(r) {
+        add(base("job", r, { job_id: r.job_id, title: r.caption || r.file_name, file_name: r.file_name, content_type: r.content_type || "image/jpeg", uploaded_by: r.uploaded_by }));
+    });
+    (await from("condition", "SELECT id, job_id, content_type, note, created_by, created_at FROM gm_job_condition_photos WHERE client_id = ?")).forEach(function(r) {
+        add(base("condition", r, { job_id: r.job_id, title: r.note, content_type: r.content_type, type_key: "before_photos", uploaded_by: r.created_by }));
+    });
+    (await from("sub_coi", "SELECT id, name, coi_r2_key, coi_expires, wc_r2_key, wc_expires, updated_at AS created_at FROM gm_subcontractors WHERE client_id = ? AND archived = 0")).forEach(function(r) {
+        [["sub_coi", "coi_r2_key", "coi_expires", "insurance", "COI"], ["sub_wc", "wc_r2_key", "wc_expires", "workers_comp", "Workers' comp"]].forEach(function(s) {
+            if (!r[s[1]]) { return; }
+            var pdf = /\.pdf$/i.test(r[s[1]]);
+            add(base(s[0], r, { title: r.name + " · " + s[4], file_name: r.name + " " + s[4] + (pdf ? ".pdf" : ""), content_type: pdf ? "application/pdf" : "image/jpeg", type_key: s[3], expires_on: r[s[2]] || null }));
+        });
+    });
+    (await from("apex", "SELECT id, title, file_name, content_type, uploaded_by, created_at, visibility, client_visible FROM client_documents WHERE client_id = ? AND file_url IS NOT NULL")).forEach(function(r) {
+        add(base("apex", r, { title: r.title, file_name: r.file_name, content_type: r.content_type, uploaded_by: r.uploaded_by, visibility: r.visibility || "client", client_visible: r.client_visible !== 0 }));
+    });
+    (await from("own", "SELECT id, file_name, content_type, uploaded_by, uploaded_by_login, created_at FROM cf_files WHERE client_id = ?")).forEach(function(r) {
+        add(base("own", r, { title: r.file_name, file_name: r.file_name, content_type: r.content_type, uploaded_by: r.uploaded_by, uploaded_by_login: r.uploaded_by_login }));
+    });
+    if (only) { return items.filter(function(x) { return x.source === only.source && x.id === only.id; }); }
+    // Signed contracts fill their slot by themselves.
+    var cleaning = (await cfTradeKind(env, clientId)) === "cleaning";
+    (await cfAll(env, "SELECT id, job_id, lead_id, number, homeowner_signed_at AS created_at FROM gm_contracts WHERE client_id = ? AND status = 'completed'", [clientId])).forEach(function(r) {
+        items.push(base("contract", r, { job_id: r.job_id, lead_id: r.lead_id, title: r.number || "Contract", type_key: cleaning ? "service_agreement" : "contract", auto: true,
+            open_url: DEFAULT_ORIGIN + "/contract-view?preview=" + r.id }));
+    });
+    return items;
+}
+
+function cfItemOut(clientId, it, actor) {
+    var o = {
+        source: it.source, id: it.id, job_id: it.job_id, lead_id: it.lead_id, title: it.title || it.file_name || null,
+        file_name: it.file_name, content_type: it.content_type, type_key: it.type_key, folder_id: it.folder_id,
+        expires_on: it.expires_on, expiry_skipped: !!it.expiry_skipped, private: !!it.private, own_private: !!it.own_private,
+        created_at: it.created_at, uploaded_by: it.uploaded_by, auto: !!it.auto, needs_text: !!it.needs_text && !(it.source === "apex" && actor.kind !== "admin")
+    };
+    if (it.auto) { o.open_url = it.open_url; }
+    else { o.url = "/api/clients/" + clientId + "/cf/file/" + it.source + "/" + it.id; }
+    o.can_delete = it.source === "own" ? (actor.kind === "owner" || actor.kind === "admin" || actor.kind === "partner" || (!!actor.login && it.uploaded_by_login === actor.login)) : false;
+    return o;
+}
+
+// ── GET /api/clients/:id/cf[?q=] ─────────────────────────────────────────
+async function cfGetIndex(clientId, request, env, actor) {
+    var q = cfNorm(new URL(request.url).searchParams.get("q") || "").slice(0, 100);
+    var ctx = await cfContext(env, clientId);
+    var kind = await cfTradeKind(env, clientId);
+    var slots = await cfSlots(env, clientId, kind);
+    var words = q ? q.split(" ").slice(0, 8) : [];
+    var items = (await cfCollect(env, clientId, ctx, words)).filter(function(it) {
+        // A signed contract is reached the way contracts are: own, or everyone's.
+        return cfVisible(actor, it, ctx);
+    });
+    var jobName = function(j) { return j ? (j.job_name || j.obra || "") : ""; };
+    if (q) {
+        items = items.filter(function(it) {
+            var job = it.job_id ? ctx.jobs[it.job_id] : null;
+            var lead = ctx.leads[it.lead_id || (job && job.lead_id)] || null;
+            var type = cfTypeInfo(it.type_key, slots);
+            var folder = it.folder_id ? ctx.folders[it.folder_id] : null;
+            var hay = cfNorm([it.title, it.file_name, type && type.en, type && type.pt, jobName(job), job && job.obra, lead && lead.cliente, lead && lead.address,
+                folder && folder.name, folder && folder.parent_id && ctx.folders[folder.parent_id] && ctx.folders[folder.parent_id].name].filter(Boolean).join(" "));
+            // Every word must be in the file's details or in its words.
+            return words.every(function(w, i) { return hay.indexOf(w) !== -1 || !!(it.word_hits && it.word_hits[i]); });
+        });
+    }
+    var jobs = ctx.jobList.filter(function(j) { return cfParentAllowed(actor, j, ctx.leads[j.lead_id] || null, ctx); }).map(function(j) {
+        var l = ctx.leads[j.lead_id] || null;
+        return { id: j.id, lead_id: j.lead_id || null, name: jobName(j), customer: (l && l.cliente) || j.obra || "", address: l ? [l.address, l.city].filter(Boolean).join(", ") : "", status: j.status || null };
+    });
+    // Customers without a project yet: those with a file, and the ones to upload to.
+    var withJob = {};
+    ctx.jobList.forEach(function(j) { if (j.lead_id) { withJob[j.lead_id] = true; } });
+    var leads = Object.keys(ctx.leads).map(function(k) { return ctx.leads[k]; })
+        .filter(function(l) { return !withJob[l.id] && cfParentAllowed(actor, null, l, ctx); })
+        .map(function(l) { return { id: l.id, customer: l.cliente || "", address: [l.address, l.city].filter(Boolean).join(", ") }; });
+    var folders = Object.keys(ctx.folders).map(function(k) { return ctx.folders[k]; })
+        .filter(function(f) {
+            if (cfFolderPrivate(ctx.folders, f.id) && !actor.perms.files_private) { return false; }
+            var j = f.job_id ? ctx.jobs[f.job_id] : null;
+            return !f.job_id || (!!j && cfParentAllowed(actor, j, ctx.leads[j.lead_id] || null, ctx));
+        })
+        .map(function(f) { return { id: f.id, name: f.name, parent_id: f.parent_id || null, job_id: f.job_id || null, private: !!f.private }; });
+    var st = await env.DB.prepare("SELECT same_setup FROM cf_settings WHERE client_id = ?").bind(clientId).first();
+    var k = actor.kind;
+    items.sort(function(a, b) { return String(b.created_at || "").localeCompare(String(a.created_at || "")); });
+    return jsonOk({
+        items: items.map(function(it) { return cfItemOut(clientId, it, actor); }),
+        jobs: jobs, leads: leads, folders: folders, slots: slots, types: CF_TYPES, trade: kind,
+        same_setup: st && st.same_setup !== null ? !!st.same_setup : null,
+        can: {
+            slots: k === "owner" || k === "partner" || k === "admin",
+            folders: k !== "seller",
+            templates: k === "owner" || k === "partner" || k === "admin",
+            private: !!actor.perms.files_private
+        }
+    });
+}
+
+// Where a file is and what it is, scoped to this business and this person.
+async function cfFindItem(env, clientId, actor, source, sourceId, otherFolder) {
+    var meta = await env.DB.prepare("SELECT folder_id FROM cf_file_meta WHERE client_id = ? AND source = ? AND source_id = ?").bind(clientId, source, sourceId).first();
+    var folders = [meta && meta.folder_id, otherFolder];
+    var first = await cfContextFor(env, clientId, { folders: folders });
+    var it = (await cfCollect(env, clientId, first, [], { source: source, id: sourceId }))[0];
+    if (!it) { return null; }
+    var ctx = await cfContextFor(env, clientId, { folders: folders, jobs: [it.job_id], leads: [it.lead_id] });
+    return cfVisible(actor, it, ctx) ? { item: it, ctx: ctx } : null;
+}
+var CF_KEY_SHAPE = /^(lead-files|job-photos|condition-photos|sub-docs|client-documents|client-files)\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+\.[a-z0-9]+$/;
+var CF_KEY_SQL = {
+    lead: "SELECT r2_key AS k FROM gm_lead_files WHERE id = ? AND client_id = ?",
+    job: "SELECT r2_key AS k FROM gm_job_photos WHERE id = ? AND client_id = ?",
+    condition: "SELECT r2_key AS k FROM gm_job_condition_photos WHERE id = ? AND client_id = ?",
+    sub_coi: "SELECT coi_r2_key AS k FROM gm_subcontractors WHERE id = ? AND client_id = ?",
+    sub_wc: "SELECT wc_r2_key AS k FROM gm_subcontractors WHERE id = ? AND client_id = ?",
+    apex: "SELECT file_url AS k FROM client_documents WHERE id = ? AND client_id = ?",
+    own: "SELECT r2_key AS k FROM cf_files WHERE id = ? AND client_id = ?"
+};
+// GET /api/clients/:id/cf/file/:source/:sourceId — private: streamed, never a public link.
+async function cfGetFile(clientId, source, sourceId, env, actor) {
+    var missing = function() { return jsonErr2("Arquivo não encontrado.", "File not found.", 404); };
+    if (!CF_KEY_SQL[source] || !(await cfFindItem(env, clientId, actor, source, sourceId))) { return missing(); }
+    var row = await env.DB.prepare(CF_KEY_SQL[source]).bind(sourceId, clientId).first();
+    if (!row || !row.k || !CF_KEY_SHAPE.test(row.k)) { return missing(); }
+    var obj = await env.ASSETS.get(row.k);
+    if (!obj) { return missing(); }
+    var type = (obj.httpMetadata && obj.httpMetadata.contentType) || "application/octet-stream";
+    if (!JOB_PHOTO_TYPES[type] && !RESOURCE_FILE_TYPES[type]) { type = "application/octet-stream"; }
+    return new Response(obj.body, { status: 200, headers: Object.assign({}, CORS_HEADERS, { "Content-Type": type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300" }) });
+}
+
+async function cfWriteMeta(env, clientId, source, sourceId, set, by) {
+    var cols = Object.keys(set).concat(["updated_by"]);
+    var vals = Object.keys(set).map(function(k) { return set[k]; }).concat([by]);
+    var st = env.DB.prepare(
+        "INSERT INTO cf_file_meta (client_id, source, source_id, " + cols.join(", ") + ") VALUES (?, ?, ?, " + cols.map(function() { return "?"; }).join(", ") + ") " +
+        "ON CONFLICT (client_id, source, source_id) DO UPDATE SET " + cols.map(function(c) { return c + " = excluded." + c; }).join(", ") + ", updated_at = datetime('now')");
+    await st.bind.apply(st, [clientId, source, sourceId].concat(vals)).run();
+}
+async function cfValidType(env, clientId, key) {
+    if (!key) { return false; }
+    if (cfTypeInfo(key, [])) { return true; }
+    return !!(await env.DB.prepare("SELECT 1 AS x FROM cf_slots WHERE client_id = ? AND type_key = ?").bind(clientId, key).first());
+}
+// A folder this person may file into, for this job (or a standard folder).
+function cfFolderUsable(ctx, actor, folderId, jobId) {
+    var f = ctx.folders[folderId];
+    if (!f) { return false; }
+    if (cfFolderPrivate(ctx.folders, folderId) && !actor.perms.files_private) { return false; }
+    return !f.job_id || f.job_id === jobId;
+}
+async function cfAddFolder(env, clientId, actor, name, parentId, jobId, isPrivate) {
+    var id = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO cf_folders (id, client_id, job_id, parent_id, name, private, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, clientId, jobId || null, parentId || null, name, isPrivate ? 1 : 0, actor.name || null).run();
+    return id;
+}
+
+// POST /api/clients/:id/cf/upload — multipart. One stored copy, in the home the
+// old screens already read: a project's file in the project, a customer's on
+// the lead, anything else in cf_files.
+async function cfPostUpload(clientId, request, env, actor) {
+    var form = await request.formData();
+    var file = form.get("file");
+    if (!file || typeof file.arrayBuffer !== "function") { return jsonErr2("Escolha um arquivo.", "Choose a file.", 400); }
+    var ext = JOB_PHOTO_TYPES[file.type];
+    if (!ext) { return jsonErr2("Envie um PDF ou uma imagem JPG, PNG, GIF, WebP ou HEIC.", "Upload a PDF or a JPG, PNG, GIF, WebP or HEIC image.", 400); }
+    function field(n) { var v = form.get(n); return typeof v === "string" ? v.trim() : ""; }
+    var typeKey = field("type_key");
+    if (!(await cfValidType(env, clientId, typeKey))) { return jsonErr2("Escolha o tipo de arquivo.", "Choose the type of file.", 400); }
+    var ctx = await cfContext(env, clientId);
+    var jobId = field("job_id") || null, leadId = field("lead_id") || null;
+    var job = jobId ? ctx.jobs[jobId] : null;
+    if (jobId && !job) { return jsonErr2("Projeto não encontrado.", "Project not found.", 404); }
+    var lead = leadId ? ctx.leads[leadId] : null;
+    if (leadId && !lead) { return jsonErr2("Cliente não encontrado.", "Customer not found.", 404); }
+    if (jobId) { leadId = null; lead = ctx.leads[job.lead_id] || null; }
+    if ((job || lead) && !cfParentAllowed(actor, job, lead, ctx)) { return jsonErr("Forbidden", 403); }
+    if (!job && !lead && actor.kind === "seller") { return jsonErr2("Escolha o cliente ou o projeto.", "Choose the customer or the project.", 403); }
+    var folderId = field("folder_id") || null;
+    var newFolder = field("new_folder").slice(0, 80);
+    if (folderId && !cfFolderUsable(ctx, actor, folderId, jobId)) { return jsonErr2("Pasta não encontrada.", "Folder not found.", 404); }
+    if (newFolder && actor.kind === "seller") { return jsonErr("Forbidden", 403); }
+    var isPrivate = field("private") === "1";
+    if (isPrivate && !actor.perms.files_private) { return jsonErr("Forbidden", 403); }
+    var expires = gmDateStr(field("expires_on"));
+    var buf = await file.arrayBuffer();
+    if (buf.byteLength > CF_UPLOAD_MAX_BYTES) { return jsonErr2("Arquivo muito grande. Máximo 15 MB.", "File too large. Maximum size is 15 MB.", 400); }
+    var name = String(file.name || "").split(/[\\/]/).pop().trim().slice(0, 200) || ("file." + ext);
+    var id = crypto.randomUUID(), source, key, by = actor.name || null;
+    if (job) { source = "job"; key = "job-photos/" + clientId + "/" + id + "." + ext; }
+    else if (lead) { source = "lead"; key = "lead-files/" + lead.id + "/" + id + "." + ext; }
+    else { source = "own"; key = "client-files/" + clientId + "/" + id + "." + ext; }
+    await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
+    if (newFolder) { folderId = await cfAddFolder(env, clientId, actor, newFolder, null, jobId, false); }
+    var set = { type_key: typeKey, folder_id: folderId, expires_on: expires, expiry_skipped: !expires && field("expiry_skipped") === "1" ? 1 : 0, private: isPrivate ? 1 : 0, set_by_login: actor.login };
+    if (file.type === "application/pdf" && form.get("text") !== null) { set.text_index = cfNorm(field("text")).slice(0, CF_TEXT_MAX); }
+    // The meta row first: a private file is private from the moment it exists.
+    await cfWriteMeta(env, clientId, source, id, set, by);
+    if (source === "job") {
+        await env.DB.prepare("INSERT INTO gm_job_photos (id, job_id, client_id, r2_key, caption, uploaded_by, content_type, file_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(id, job.id, clientId, key, null, by, file.type, name).run();
+    } else if (source === "lead") {
+        await env.DB.prepare("INSERT INTO gm_lead_files (id, lead_id, client_id, r2_key, file_name, content_type, caption, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(id, lead.id, clientId, key, name, file.type, null, by).run();
+    } else {
+        await env.DB.prepare("INSERT INTO cf_files (id, client_id, r2_key, file_name, content_type, size_bytes, uploaded_by, uploaded_by_login) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(id, clientId, key, name, file.type, buf.byteLength, by, actor.login).run();
+    }
+    return jsonOk({ source: source, id: id });
+}
+
+// PUT /api/clients/:id/cf/meta — change type, folder, expiry, private, or store the search text.
+async function cfPutMeta(clientId, request, env, actor) {
+    var body = await request.json().catch(function() { return null; });
+    if (!body || !CF_KEY_SQL[body.source]) { return jsonErr2("Não foi possível processar sua solicitação.", "Unable to process your request.", 400); }
+    var found = await cfFindItem(env, clientId, actor, body.source, String(body.id || ""), body.folder_id || null);
+    if (!found) { return jsonErr2("Arquivo não encontrado.", "File not found.", 404); }
+    var it = found.item, set = {};
+    // Apex's own documents: the business files and hides its view of them. Their
+    // words and dates are Apex's, and a salesperson only reads them.
+    if (it.source === "apex" && actor.kind !== "admin" && (actor.kind === "seller" || body.text !== undefined || body.expires_on !== undefined)) { return jsonErr("Forbidden", 403); }
+    if (body.text !== undefined) {
+        if (it.needs_text) { set.text_index = cfNorm(body.text).slice(0, CF_TEXT_MAX); }
+    }
+    if (body.type_key !== undefined) {
+        if (!(await cfValidType(env, clientId, body.type_key))) { return jsonErr2("Escolha o tipo de arquivo.", "Choose the type of file.", 400); }
+        set.type_key = body.type_key;
+    }
+    if (body.folder_id !== undefined) {
+        if (body.folder_id && !cfFolderUsable(found.ctx, actor, body.folder_id, it.job_id)) { return jsonErr2("Pasta não encontrada.", "Folder not found.", 404); }
+        set.folder_id = body.folder_id || null;
+    }
+    if (body.private !== undefined) {
+        if (!actor.perms.files_private) { return jsonErr("Forbidden", 403); }
+        set.private = body.private ? 1 : 0;
+    }
+    if (body.expires_on !== undefined) {
+        var exp = body.expires_on ? gmDateStr(body.expires_on) : null;
+        if (body.expires_on && !exp) { return jsonErr2("Data inválida.", "Invalid date.", 400); }
+        if (it.source === "sub_coi" || it.source === "sub_wc") {
+            // The certificate's date lives on the subcontractor, where it already warns.
+            if (actor.kind === "seller") { return jsonErr("Forbidden", 403); }
+            await env.DB.prepare("UPDATE gm_subcontractors SET " + (it.source === "sub_coi" ? "coi_expires" : "wc_expires") + " = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ?").bind(exp, it.id, clientId).run();
+        } else {
+            set.expires_on = exp;
+            set.expiry_skipped = 0;
+            set.set_by_login = actor.login;
+        }
+    }
+    if (Object.keys(set).length) { await cfWriteMeta(env, clientId, it.source, it.id, set, actor.name || null); }
+    return jsonOk({ saved: true });
+}
+
+// DELETE a business wide file. Lead and project files are removed by their own routes.
+async function cfDeleteOwn(clientId, fileId, env, actor) {
+    var found = await cfFindItem(env, clientId, actor, "own", fileId);
+    if (!found) { return jsonErr2("Arquivo não encontrado.", "File not found.", 404); }
+    if (!cfItemOut(clientId, found.item, actor).can_delete) { return jsonErr("Forbidden", 403); }
+    var row = await env.DB.prepare(CF_KEY_SQL.own).bind(fileId, clientId).first();
+    if (!row || !/^client-files\//.test(row.k) || !CF_KEY_SHAPE.test(row.k)) { return jsonErr2("Arquivo não encontrado.", "File not found.", 404); }
+    await env.ASSETS.delete(row.k);
+    await env.DB.batch([
+        env.DB.prepare("DELETE FROM cf_files WHERE id = ? AND client_id = ?").bind(fileId, clientId),
+        env.DB.prepare("DELETE FROM cf_file_meta WHERE client_id = ? AND source = 'own' AND source_id = ?").bind(clientId, fileId)
+    ]);
+    return jsonOk({ deleted: true });
+}
+
+// ── Folders ──────────────────────────────────────────────────────────────
+async function cfFolderRoute(clientId, folderId, request, env, actor) {
+    if (actor.kind === "seller") { return jsonErr("Forbidden", 403); }
+    var ctx = await cfContext(env, clientId);
+    var body = await request.json().catch(function() { return {}; }) || {};
+    var method = request.method;
+    var manage = actor.kind === "owner" || actor.kind === "partner" || actor.kind === "admin";
+    if (folderId === "template") {
+        if (method !== "POST" || !manage) { return jsonErr("Forbidden", 403); }
+        var tpl = CF_FOLDER_TEMPLATES[body.template];
+        if (!tpl) { return jsonErr2("Escolha um modelo.", "Choose a template.", 400); }
+        var same = body.same_for_all === true;
+        var jobId = same ? null : String(body.job_id || "");
+        if (!same && !ctx.jobs[jobId]) { return jsonErr2("Escolha o projeto.", "Choose the project.", 400); }
+        var pt = body.lang !== "en";
+        var existing = Object.keys(ctx.folders).map(function(k) { return ctx.folders[k]; });
+        var have = function(name, parent) {
+            return existing.filter(function(f) { return (f.job_id || null) === jobId && (f.parent_id || null) === parent && cfNorm(f.name) === cfNorm(name); })[0];
+        };
+        for (var i = 0; i < tpl.length; i++) {
+            var nm = pt ? tpl[i][1] : tpl[i][0];
+            var top = have(nm, null);
+            var topId = top ? top.id : await cfAddFolder(env, clientId, actor, nm, null, jobId, false);
+            var subs = tpl[i][2] || [];
+            for (var s = 0; s < subs.length; s++) {
+                var sn = pt ? subs[s][1] : subs[s][0];
+                if (!have(sn, topId)) { await cfAddFolder(env, clientId, actor, sn, topId, jobId, false); }
+            }
+        }
+        await env.DB.prepare("INSERT INTO cf_settings (client_id, same_setup) VALUES (?, ?) ON CONFLICT (client_id) DO UPDATE SET same_setup = excluded.same_setup").bind(clientId, same ? 1 : 0).run();
+        return jsonOk({ saved: true });
+    }
+    var name = String(body.name || "").trim().slice(0, 80);
+    if (!folderId) {
+        if (method !== "POST") { return jsonErr("Not found", 404); }
+        if (!name) { return jsonErr2("Informe o nome.", "Enter the name.", 400); }
+        var parent = body.parent_id ? ctx.folders[body.parent_id] : null;
+        if (body.parent_id && (!parent || (cfFolderPrivate(ctx.folders, parent.id) && !actor.perms.files_private))) { return jsonErr2("Pasta não encontrada.", "Folder not found.", 404); }
+        var fj = parent ? parent.job_id : (body.job_id || null);
+        if (fj && !(ctx.jobs[fj] && cfParentAllowed(actor, ctx.jobs[fj], ctx.leads[ctx.jobs[fj].lead_id] || null, ctx))) { return jsonErr2("Projeto não encontrado.", "Project not found.", 404); }
+        if (body.private && !actor.perms.files_private) { return jsonErr("Forbidden", 403); }
+        return jsonOk({ id: await cfAddFolder(env, clientId, actor, name, parent ? parent.id : null, fj, !!body.private) });
+    }
+    var f = ctx.folders[folderId];
+    var theirs = !!f && (!f.job_id || (!!ctx.jobs[f.job_id] && cfParentAllowed(actor, ctx.jobs[f.job_id], ctx.leads[ctx.jobs[f.job_id].lead_id] || null, ctx)));
+    if (!theirs || (cfFolderPrivate(ctx.folders, folderId) && !actor.perms.files_private)) { return jsonErr2("Pasta não encontrada.", "Folder not found.", 404); }
+    if (method === "PUT") {
+        if (body.private !== undefined && !actor.perms.files_private) { return jsonErr("Forbidden", 403); }
+        await env.DB.prepare("UPDATE cf_folders SET name = ?, private = ? WHERE id = ? AND client_id = ?")
+            .bind(name || f.name, body.private === undefined ? f.private : (body.private ? 1 : 0), folderId, clientId).run();
+        return jsonOk({ saved: true });
+    }
+    if (method === "DELETE") {
+        if (!manage) { return jsonErr("Forbidden", 403); }
+        var used = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM cf_folders WHERE client_id = ?1 AND parent_id = ?2 AND removed_at IS NULL) + (SELECT COUNT(*) FROM cf_file_meta WHERE client_id = ?1 AND folder_id = ?2) AS n").bind(clientId, folderId).first();
+        if (used && used.n > 0) { return jsonErr2("A pasta não está vazia. Mova os arquivos primeiro.", "The folder is not empty. Move the files first.", 409); }
+        await env.DB.prepare("UPDATE cf_folders SET removed_at = datetime('now') WHERE id = ? AND client_id = ?").bind(folderId, clientId).run();
+        return jsonOk({ deleted: true });
+    }
+    return jsonErr("Not found", 404);
+}
+
+// ── Slots: the owner adds, renames and removes them ──────────────────────
+async function cfSlotRoute(clientId, slotId, request, env, actor) {
+    if (!(actor.kind === "owner" || actor.kind === "partner" || actor.kind === "admin")) { return jsonErr("Forbidden", 403); }
+    var method = request.method;
+    var body = await request.json().catch(function() { return {}; }) || {};
+    var name = String(body.name || "").trim().slice(0, 60);
+    if (method !== "DELETE" && !name) { return jsonErr2("Informe o nome.", "Enter the name.", 400); }
+    await cfMaterialiseSlots(env, clientId);
+    if (!slotId) {
+        if (method !== "POST") { return jsonErr("Not found", 404); }
+        var id = crypto.randomUUID();
+        var max = await env.DB.prepare("SELECT MAX(sort) AS m FROM cf_slots WHERE client_id = ? AND side = 'business'").bind(clientId).first();
+        await env.DB.prepare("INSERT INTO cf_slots (id, client_id, side, type_key, label_en, label_pt, sort) VALUES (?, ?, 'business', ?, ?, ?, ?)")
+            .bind(id, clientId, "slot:" + id, name, name, Number((max && max.m) || 0) + 1).run();
+        return jsonOk({ id: id });
+    }
+    var full = slotId.indexOf("d:") === 0 ? clientId + ":" + slotId : slotId;
+    var row = await env.DB.prepare("SELECT id FROM cf_slots WHERE id = ? AND client_id = ? AND side = 'business' AND removed_at IS NULL").bind(full, clientId).first();
+    if (!row) { return jsonErr2("Item não encontrado.", "Slot not found.", 404); }
+    if (method === "PUT") {
+        await env.DB.prepare("UPDATE cf_slots SET label_en = ?, label_pt = ? WHERE id = ? AND client_id = ?").bind(name, name, full, clientId).run();
+        return jsonOk({ saved: true });
+    }
+    if (method === "DELETE") {
+        // Only the slot goes. Its files stay where they are.
+        await env.DB.prepare("UPDATE cf_slots SET removed_at = datetime('now') WHERE id = ? AND client_id = ?").bind(full, clientId).run();
+        return jsonOk({ removed: true });
+    }
+    return jsonErr("Not found", 404);
+}
+
+// ── Router: /api/clients/:id/cf... ───────────────────────────────────────
+async function cfRoute(clientId, rest, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!requireClientAccess(user, clientId) || user.auth_method === "render") { return jsonErr("Forbidden", 403); }
+        if (!(await cfScreensOn(env))) { return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 404, { code: "not_available" }); }
+        var actor = await cfActor(env, user, clientId, request);
+        var method = request.method, m;
+        // The page sends ids encoded ("d%3Acontract").
+        try { rest = decodeURIComponent(rest); } catch (eEnc) { return jsonErr("Not found", 404); }
+        if (rest === "" && method === "GET") { return await cfGetIndex(clientId, request, env, actor); }
+        if (rest === "/upload" && method === "POST") { return await cfPostUpload(clientId, request, env, actor); }
+        if (rest === "/meta" && method === "PUT") { return await cfPutMeta(clientId, request, env, actor); }
+        if ((m = rest.match(/^\/file\/([a-z_]+)\/([A-Za-z0-9-]+)$/))) {
+            if (method === "GET") { return await cfGetFile(clientId, m[1], m[2], env, actor); }
+            if (method === "DELETE" && m[1] === "own") { return await cfDeleteOwn(clientId, m[2], env, actor); }
+        }
+        if ((m = rest.match(/^\/folders(?:\/([A-Za-z0-9-]+))?$/))) { return await cfFolderRoute(clientId, m[1] || null, request, env, actor); }
+        if ((m = rest.match(/^\/slots(?:\/([A-Za-z0-9:_-]+))?$/))) { return await cfSlotRoute(clientId, m[1] || null, request, env, actor); }
+        return jsonErr("Not found", 404);
+    } catch (e) {
+        console.log("client files failed: " + (e && e.message));
+        return jsonErr2("Não foi possível concluir. Tente novamente.", "Could not complete this. Try again.", 500);
+    }
+}
+
+// ── The switches on the add person page ──────────────────────────────────
+// GET and PUT /api/gm/people/:id/perms and /api/gm/people/old-logins/:username/perms.
+function cfCleanPerms(body) {
+    var out = {};
+    if (!body || typeof body !== "object") { return out; }
+    CF_PERM_KEYS.forEach(function(k) { if (typeof body[k] === "boolean") { out[k] = body[k]; } });
+    return out;
+}
+// Nobody hands out what they do not have themselves: a partner's change may not
+// give a person anything that person lacks and the partner lacks too.
+async function cfGrantRefused(env, actor, user, before, after) {
+    if (actor.kind !== "partner") { return false; }
+    var mine = await cfEffectivePerms(env, actor.clientId, "partner", user.username);
+    return CF_PERM_KEYS.some(function(k) { return !!after[k] && !before[k] && !mine[k]; });
+}
+// The switches a person of this role would have with this stored row.
+async function cfPermsWith(env, clientId, role, row) {
+    var sellerCosts = role === "seller" ? await sellerCostsSetting(env, clientId, "no") : null;
+    return cfApplyOverrides(cfRoleDefaults(role, sellerCosts), row, role, sellerCosts);
+}
+async function cfSavePerms(env, clientId, personKey, wanted, by) {
+    var cols = Object.keys(wanted);
+    if (!cols.length) { return; }
+    var st = env.DB.prepare(
+        "INSERT INTO cf_person_perms (client_id, person_key, " + cols.join(", ") + ", updated_by) VALUES (?, ?, " + cols.map(function() { return "?"; }).join(", ") + ", ?) " +
+        "ON CONFLICT (client_id, person_key) DO UPDATE SET " + cols.map(function(c) { return c + " = excluded." + c; }).join(", ") + ", updated_by = excluded.updated_by, updated_at = datetime('now')");
+    await st.bind.apply(st, [clientId, personKey].concat(cols.map(function(k) { return wanted[k] ? 1 : 0; }), [by])).run();
+}
+async function handleGmPersonPerms(kind, key, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!(await cfReady(env))) { return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 404, { code: "not_available" }); }
+        var clientId, role, personKey, username, actor;
+        if (kind === "person") {
+            var got = await passkeyLoadPersonFor(env, user, key, request);
+            if (got.error) { return got.error; }
+            actor = got.actor; clientId = got.person.client_id; role = got.person.role; personKey = got.person.id; username = got.person.username;
+        } else {
+            actor = passkeyPeopleActor(user, isAdminRole(user) ? (new URL(request.url).searchParams.get("client_id") || null) : null);
+            if (!actor) { return passkeyForbidden(); }
+            var row = await env.DB.prepare("SELECT username, role FROM client_logins WHERE client_id = ? AND username = ?").bind(actor.clientId, key).first();
+            if (!row) { return jsonErr("Not found", 404); }
+            clientId = actor.clientId; role = row.role; personKey = "login:" + row.username; username = row.username;
+        }
+        if (CF_PERSON_ROLES.indexOf(role) === -1 || !passkeyMayManage(actor, role, "role")) { return passkeyForbidden(); }
+        if (request.method === "PUT") {
+            var body = await request.json().catch(function() { return null; });
+            var now = await cfPermsWith(env, clientId, role, await cfStoredPerms(env, clientId, username, kind === "person" ? personKey : null));
+            if (body && body.reset === true) {
+                if (await cfGrantRefused(env, actor, user, now, await cfPermsWith(env, clientId, role, null))) { return passkeyForbidden(); }
+                await env.DB.prepare("DELETE FROM cf_person_perms WHERE client_id = ? AND person_key IN (?, ?)").bind(clientId, personKey, "login:" + (username || "")).run();
+            } else {
+                var wanted = cfCleanPerms(body);
+                if (!Object.keys(wanted).length) { return jsonErr2("Nada para salvar.", "Nothing to update.", 400); }
+                var next = Object.assign({}, now, wanted);
+                if (await cfGrantRefused(env, actor, user, now, next)) { return passkeyForbidden(); }
+                await cfSavePerms(env, clientId, personKey, wanted, actorName(user));
+            }
+        }
+        var sellerCosts = role === "seller" ? await sellerCostsSetting(env, clientId, "no") : null;
+        var stored = await cfStoredPerms(env, clientId, username, kind === "person" ? personKey : null);
+        var defaults = cfRoleDefaults(role, sellerCosts);
+        return jsonOk({ role: role, defaults: defaults, perms: cfApplyOverrides(defaults, stored, role, sellerCosts), custom: !!stored });
+    } catch (e) {
+        console.log("person perms failed: " + (e && e.message));
+        return jsonErr2("Não foi possível salvar. Tente novamente.", "Could not save. Try again.", 500);
+    }
+}
+
+// ── Apex staff: the documents of the businesses Apex coaches ─────────────
+// Browse by client then type, or by type then client. The agreement signed in
+// Apex, the X-ray and the sessions fill themselves.
+async function cfStaffSlots(env) {
+    var custom = await cfAll(env, "SELECT id, type_key, label_en, label_pt FROM cf_slots WHERE client_id = '*' AND side = 'staff' AND removed_at IS NULL ORDER BY sort, label_en", []);
+    return CF_STAFF_SLOTS.map(function(s) { return { key: s.key, en: s.en, pt: s.pt, custom: false }; })
+        .concat(custom.map(function(r) { return { key: r.type_key, en: r.label_en, pt: r.label_pt, id: r.id, custom: true }; }));
+}
+async function cfStaffIndex(request, env) {
+    var url = new URL(request.url);
+    var only = url.searchParams.get("client_id") || null;
+    var q = cfNorm(url.searchParams.get("q") || "").slice(0, 100);
+    var clients = await cfAll(env, "SELECT id, name FROM clients WHERE COALESCE(archived, 0) = 0 ORDER BY name COLLATE NOCASE", []);
+    var names = {};
+    clients.forEach(function(c) { names[c.id] = c.name; });
+    var where = only ? " AND d.client_id = ?" : "";
+    var bind = only ? [only] : [];
+    var slots = await cfStaffSlots(env);
+    var keys = slots.map(function(s) { return s.key; });
+    var items = [];
+    var signedDocs = {};
+    var contracts = await cfAll(env, "SELECT d.id, d.client_id, d.number, d.signed_at, d.public_token, d.document_id FROM apex_contracts d WHERE d.signed_at IS NOT NULL AND d.voided_at IS NULL" + where, bind);
+    contracts.forEach(function(c) { if (c.document_id) { signedDocs[c.document_id] = true; } });
+    var words = q ? q.split(" ").slice(0, 8) : [];
+    var docSt = env.DB.prepare(
+        "SELECT d.id, d.client_id, d.title, d.file_name, d.content_type, d.created_at, d.visibility, d.client_visible, " +
+        "CASE WHEN d.file_url IS NULL THEN 0 ELSE 1 END AS has_file, m.staff_type_key, m.expires_on, m.text_index IS NULL AS no_text" +
+        cfWordColumns("m.text_index", words) + " " +
+        "FROM client_documents d LEFT JOIN cf_file_meta m ON m.client_id = d.client_id AND m.source = 'apex' AND m.source_id = d.id WHERE 1 = 1" + where + " ORDER BY d.created_at DESC");
+    var docs = await docSt.bind.apply(docSt, words.concat(bind)).all();
+    (docs.results || []).forEach(function(d) {
+        // A document already filed keeps its slot. The signed agreement and the
+        // sales team's material are known without asking; the rest waits in "unsorted".
+        var slot = d.staff_type_key && keys.indexOf(d.staff_type_key) !== -1 ? d.staff_type_key
+            : (signedDocs[d.id] ? "agreement" : (d.visibility === "seller" ? "s:sales_training" : "unsorted"));
+        items.push({ kind: "doc", id: d.id, client_id: d.client_id, slot: slot, title: d.title, file_name: d.file_name, content_type: d.content_type,
+            date: d.created_at, expires_on: d.expires_on || null, client_visible: d.client_visible !== 0, sales: d.visibility === "seller", has_file: !!d.has_file,
+            needs_text: !!d.has_file && d.content_type === "application/pdf" && (d.no_text === 1 || d.no_text === null), word_hits: cfWordHits(d, words) });
+    });
+    contracts.forEach(function(c) {
+        // The signed PDF already filed stands for the agreement; otherwise the signed contract itself.
+        if (c.document_id && items.some(function(i) { return i.id === c.document_id; })) { return; }
+        items.push({ kind: "agreement", id: c.id, client_id: c.client_id, slot: "agreement", title: "Contrato " + (c.number || ""), date: c.signed_at,
+            open: c.public_token ? "apex-contract.html?t=" + c.public_token : "client.html?id=" + encodeURIComponent(c.client_id) });
+    });
+    (await cfAll(env, "SELECT d.id, d.client_id, d.completed_at FROM client_assessments d WHERE d.assessment_type = 'business_xray' AND d.status = 'completed'" + where, bind)).forEach(function(a) {
+        items.push({ kind: "xray", id: a.id, client_id: a.client_id, slot: "xray", title: "Business X-Ray", date: a.completed_at, open: "xray-report.html?client=" + encodeURIComponent(a.client_id) });
+    });
+    (await cfAll(env, "SELECT d.id, d.client_id, d.date FROM sessions d WHERE d.client_id IS NOT NULL AND d.status NOT IN ('discarded', 'cancelled', 'archived', 'inbox')" + where + " ORDER BY d.date DESC", bind)).forEach(function(s) {
+        items.push({ kind: "session", id: s.id, client_id: s.client_id, slot: "sessions", title: null, date: s.date, open: "client.html?id=" + encodeURIComponent(s.client_id) + "&day=" + encodeURIComponent(String(s.date || "").slice(0, 10)) });
+    });
+    items = items.filter(function(i) { return names[i.client_id] !== undefined; });
+    if (q) {
+        var all = slots.concat([{ key: "agreement", en: "Agreement", pt: "Contrato" }, { key: "xray", en: "X-ray", pt: "Raio X" }, { key: "sessions", en: "Sessions", pt: "Sessões" }]);
+        items = items.filter(function(i) {
+            var s = all.filter(function(x) { return x.key === i.slot; })[0] || {};
+            var hay = cfNorm([i.title, i.file_name, names[i.client_id], s.en, s.pt].filter(Boolean).join(" "));
+            return words.every(function(w, n) { return hay.indexOf(w) !== -1 || !!(i.word_hits && i.word_hits[n]); });
+        });
+    }
+    items.forEach(function(i) { delete i.word_hits; });
+    return jsonOk({ clients: clients, slots: slots, items: items });
+}
+async function cfStaffRoute(path, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        if (!user) { return jsonErr("Unauthorized", 401); }
+        if (!isAdminRole(user)) { return jsonErr("Forbidden", 403); }
+        if (!(await cfScreensOn(env))) { return jsonErr2("Isto ainda não está disponível.", "This is not available yet.", 404, { code: "not_available" }); }
+        var method = request.method, m;
+        if (path === "/api/gm/cf/staff" && method === "GET") { return await cfStaffIndex(request, env); }
+        if (path === "/api/gm/cf/staff/meta" && method === "PUT") {
+            if (!canEditResources(user)) { return jsonErr("Forbidden", 403); }
+            var body = await request.json().catch(function() { return {}; }) || {};
+            var doc = await env.DB.prepare("SELECT id, client_id FROM client_documents WHERE id = ? AND client_id = ?").bind(String(body.id || ""), String(body.client_id || "")).first();
+            if (!doc) { return jsonErr2("Arquivo não encontrado.", "File not found.", 404); }
+            var set = {};
+            if (body.staff_type_key !== undefined) {
+                if (body.staff_type_key && !(await cfStaffSlots(env)).some(function(s) { return s.key === body.staff_type_key; })) { return jsonErr2("Escolha o tipo de arquivo.", "Choose the type of file.", 400); }
+                set.staff_type_key = body.staff_type_key || null;
+            }
+            if (body.expires_on !== undefined) {
+                var exp = body.expires_on ? gmDateStr(body.expires_on) : null;
+                if (body.expires_on && !exp) { return jsonErr2("Data inválida.", "Invalid date.", 400); }
+                set.expires_on = exp; set.expiry_skipped = 0; set.set_by_login = user.email || null;
+            }
+            if (body.text !== undefined) { set.text_index = cfNorm(body.text).slice(0, CF_TEXT_MAX); }
+            if (!Object.keys(set).length) { return jsonErr2("Nada para salvar.", "Nothing to update.", 400); }
+            await cfWriteMeta(env, doc.client_id, "apex", doc.id, set, actorName(user));
+            return jsonOk({ saved: true });
+        }
+        if ((m = path.match(/^\/api\/gm\/cf\/staff\/slots(?:\/([A-Za-z0-9-]+))?$/))) {
+            if (!canEditResources(user)) { return jsonErr("Forbidden", 403); }
+            var b = await request.json().catch(function() { return {}; }) || {};
+            var name = String(b.name || "").trim().slice(0, 60);
+            if (method !== "DELETE" && !name) { return jsonErr2("Informe o nome.", "Enter the name.", 400); }
+            if (!m[1] && method === "POST") {
+                var id = crypto.randomUUID();
+                await env.DB.prepare("INSERT INTO cf_slots (id, client_id, side, type_key, label_en, label_pt, sort) VALUES (?, '*', 'staff', ?, ?, ?, 100)").bind(id, "s:" + id, name, name).run();
+                return jsonOk({ id: id });
+            }
+            if (m[1] && method === "PUT") {
+                await env.DB.prepare("UPDATE cf_slots SET label_en = ?, label_pt = ? WHERE id = ? AND client_id = '*' AND side = 'staff'").bind(name, name, m[1]).run();
+                return jsonOk({ saved: true });
+            }
+            if (m[1] && method === "DELETE") {
+                await env.DB.prepare("UPDATE cf_slots SET removed_at = datetime('now') WHERE id = ? AND client_id = '*' AND side = 'staff'").bind(m[1]).run();
+                return jsonOk({ removed: true });
+            }
+        }
+        return jsonErr("Not found", 404);
+    } catch (e) {
+        console.log("staff files failed: " + (e && e.message));
+        return jsonErr2("Não foi possível concluir. Tente novamente.", "Could not complete this. Try again.", 500);
+    }
+}
+
+// ── Expiry reminders ─────────────────────────────────────────────────────
+// 30 days before, 7 days before, the day itself, and once in the week after.
+// Runs on the ticks from 13:00 to 15:55 UTC (the morning, Eastern), a few sends
+// per tick so one run stays far inside Cloudflare's per run query limit; the
+// rest go on the next tick. push_sent_log keeps each reminder to one send.
+var CF_EXPIRY_PER_TICK = 3;
+function cfExpiryBucket(today, expires) {
+    var days = Math.round((Date.parse(expires + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86400000);
+    if (days > 30 || days < -7) { return null; }
+    return days < 0 ? "late" : days === 0 ? "0" : days <= 7 ? "7" : "30";
+}
+async function cfExpiryTick(env, at) {
+    if (at.getUTCHours() < 13 || at.getUTCHours() > 15) { return { sent: 0, skipped: "not the hour" }; }
+    return cfRunExpiry(env, gmEasternToday());
+}
+async function cfRunExpiry(env, today) {
+    var out = { sent: 0, failed: 0, already_sent: 0, no_devices: 0, due: 0 };
+    if (!(await cfReady(env))) { return out; }
+    var lo = gmDateAddDays(today, -7), hi = gmDateAddDays(today, 30);
+    var rows = [];
+    (await cfAll(env, "SELECT client_id, source, source_id, expires_on, set_by_login FROM cf_file_meta WHERE expires_on >= ? AND expires_on <= ? ORDER BY expires_on", [lo, hi])).forEach(function(m) {
+        rows.push({ client_id: m.client_id, source: m.source, id: m.source_id, expires_on: m.expires_on, staff: m.source === "apex" ? m.set_by_login : null });
+    });
+    (await cfAll(env, "SELECT id, client_id, name, coi_r2_key, coi_expires, wc_r2_key, wc_expires FROM gm_subcontractors WHERE archived = 0 AND ((coi_r2_key IS NOT NULL AND coi_expires >= ?1 AND coi_expires <= ?2) OR (wc_r2_key IS NOT NULL AND wc_expires >= ?1 AND wc_expires <= ?2))", [lo, hi])).forEach(function(s) {
+        if (s.coi_r2_key && s.coi_expires >= lo && s.coi_expires <= hi) { rows.push({ client_id: s.client_id, source: "sub_coi", id: s.id, expires_on: s.coi_expires, name: s.name + " \u00b7 COI" }); }
+        if (s.wc_r2_key && s.wc_expires >= lo && s.wc_expires <= hi) { rows.push({ client_id: s.client_id, source: "sub_wc", id: s.id, expires_on: s.wc_expires, name: s.name + " \u00b7 Workers' comp" }); }
+    });
+    if (!rows.length) { return out; }
+    var done = {};
+    (await cfAll(env, "SELECT dedupe_key FROM push_sent_log WHERE dedupe_key >= 'cfexp:' AND dedupe_key < 'cfexp;'", [])).forEach(function(r) { done[r.dedupe_key] = true; });
+    var due = [];
+    rows.forEach(function(x) {
+        var bucket = cfExpiryBucket(today, x.expires_on);
+        if (!bucket) { return; }
+        x.bucket = bucket;
+        x.key = "cfexp:" + x.source + ":" + x.id + ":" + x.expires_on + ":" + bucket;
+        out.due++;
+        if (done[x.key]) { out.already_sent++; } else { due.push(x); }
+    });
+    var nameSql = {
+        lead: "SELECT file_name AS n FROM gm_lead_files WHERE id = ? AND client_id = ?",
+        job: "SELECT file_name AS n FROM gm_job_photos WHERE id = ? AND client_id = ?",
+        condition: "SELECT note AS n FROM gm_job_condition_photos WHERE id = ? AND client_id = ?",
+        own: "SELECT file_name AS n FROM cf_files WHERE id = ? AND client_id = ?",
+        apex: "SELECT title AS n, client_visible AS v FROM client_documents WHERE id = ? AND client_id = ?"
+    };
+    var mark = async function(key) { await env.DB.prepare("INSERT OR IGNORE INTO push_sent_log (dedupe_key) VALUES (?)").bind(key).run(); };
+    for (var r = 0; r < due.length && r < CF_EXPIRY_PER_TICK; r++) {
+        var x = due[r], owner = true;
+        if (nameSql[x.source]) {
+            var f = await env.DB.prepare(nameSql[x.source]).bind(x.id, x.client_id).first();
+            // Removed since: nothing to remind about.
+            if (!f) { await mark(x.key); continue; }
+            x.name = f.n;
+            // A document Apex hid from the business reminds only the Apex person who set the date.
+            owner = x.source !== "apex" || f.v !== 0;
+        }
+        var en = (await gmOwnerPushLang(env, x.client_id)) === "en";
+        var when = x.expires_on.slice(5, 7) + "/" + x.expires_on.slice(8, 10) + "/" + x.expires_on.slice(0, 4);
+        var say = function(url, english) {
+            return {
+                title: (x.bucket === "late" ? (english ? "Expired" : "Venceu") : (english ? "Expiring" : "Vencendo")) + ": " + String(x.name || (english ? "File" : "Arquivo")).slice(0, 60),
+                body: (x.bucket === "late" ? (english ? "Expired on " : "Venceu em ") : (english ? "Expires on " : "Vence em ")) + when,
+                url: url, tag: "cfexp-" + x.source + "-" + x.id
+            };
+        };
+        var targets = owner ? await gmClientPushTargets(env, x.client_id, { owner: true }) : [];
+        if (!targets.length && !x.staff) { out.no_devices++; await mark(x.key); continue; }
+        if (targets.length) { await apptRemSend(env, x.key, targets, say("/portal.html?tab=gmfiles", en), out); }
+        if (x.staff) { await apptRemSend(env, x.key + ":staff", [x.staff], say("/client-files.html?client=" + encodeURIComponent(x.client_id), en), out); if (!targets.length) { await mark(x.key); } }
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -35245,7 +37757,7 @@ async function gmDerivedLeadEvents(env, clientId, fromDate, toDate) {
         // vendedor is selected so the caller can redact another seller's lead
         // down to a bare time slot. See gmRedactEventsForSeller.
         "SELECT id, cliente, data_lead, data_estimate, estagio, valor, servico, address, city, vendedor " +
-        "FROM gm_leads WHERE client_id = ?"
+        "FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL"
     ).bind(clientId).all();
 
     var out = [];
@@ -36005,12 +38517,14 @@ async function handlePostGmJobMakeLead(id, jobId, request, env) {
         var leadId = crypto.randomUUID();
         var actor = actorName(user);
         var costCols = GM_LEAD_COST_FIELDS.join(", ");
+        var makeKeys = gmLeadKeyFields({});
         // No date on the project's lead means today, on the saving device's clock.
         var leadStamp = tzLocalNowStamp(await resolveRequestZone(request, env, id));
         await env.DB.batch([
-            env.DB.prepare("INSERT INTO gm_leads (id, client_id, data_lead, cliente, vendedor, valor, estagio, stage_changed_at, created_by, updated_by, " + costCols + ") " +
-                "SELECT ?, client_id, ?, obra, vendedor, valor, 'fechado', datetime('now'), ?, ?, " + GM_LEAD_COST_FIELDS.join(", ") + " FROM gm_jobs WHERE id = ? AND client_id = ? AND lead_id IS NULL")
-                .bind(leadId, leadStamp, actor, actor, jobId, id),
+            // A project has no phone or email, so the three matching keys start empty (gmLeadKeyFields of nothing).
+            env.DB.prepare("INSERT INTO gm_leads (id, client_id, data_lead, cliente, vendedor, valor, estagio, stage_changed_at, created_by, updated_by, " + costCols + ", phone_key, spouse_phone_key, email_key) " +
+                "SELECT ?, client_id, ?, obra, vendedor, valor, 'fechado', datetime('now'), ?, ?, " + GM_LEAD_COST_FIELDS.join(", ") + ", ?, ?, ? FROM gm_jobs WHERE id = ? AND client_id = ? AND lead_id IS NULL")
+                .bind(leadId, leadStamp, actor, actor, makeKeys.phone_key, makeKeys.spouse_phone_key, makeKeys.email_key, jobId, id),
             env.DB.prepare("UPDATE gm_jobs SET lead_id = ?, updated_at = datetime('now') WHERE id = ? AND client_id = ? AND lead_id IS NULL AND EXISTS (SELECT 1 FROM gm_leads WHERE id = ? AND client_id = ?)")
                 .bind(leadId, jobId, id, leadId, id)
         ]);
@@ -36229,7 +38743,8 @@ async function handleGetGmPricing(id, request, env) {
         var sellerView = !!sessionSellerName(user);
         // Run B phase 12: a business that answered yes sends its salespeople
         // the whole list. It stays read only for them either way.
-        var sellerTrim = sellerView && (await sellerCostsSetting(env, id)) !== "yes";
+        var sellerSwitches = sellerView ? await cfGatePerms(env, user) : null;
+        var sellerTrim = sellerView && (sellerSwitches ? cfCostSetting(sellerSwitches) !== "yes" : (await sellerCostsSetting(env, id)) !== "yes");
 
         var existing = await env.DB.prepare(
             "SELECT COUNT(*) AS c FROM gm_pricing WHERE client_id = ?"
@@ -36368,6 +38883,8 @@ async function handlePutGmPricing(id, rowId, request, env) {
         var parsed = gmPricingFields(body, true);
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
+        var cfList = await cfGatePerms(env, user);
+        if (cfList && !cfList.prices && f.price !== undefined && f.price !== existing.price) { return jsonErr2(CF_PRICE_LOCK.pt, CF_PRICE_LOCK.en, 403); }
         // Extra material and measured setup (2026-11-07): validated apart because
         // they need the saved row and the business standard.
         var mat = await gmMaterialFields(env, id, user, body, existing);
@@ -36661,6 +39178,9 @@ async function handlePostGmPricingImport(id, request, env) {
         for (var p2 = 0; p2 < planned.length; p2++) {
             var row = planned[p2];
             var bjson = JSON.stringify(row.cost_breakdown);
+            // A login without "Costs and margins" changes no stored cost.
+            var impNoCosts = !!(user._cfPerms && !user._cfPerms.see_costs);
+            if (impNoCosts) { bjson = "[]"; row.cost_total = null; }
             // The three optional columns only touch the row when the file
             // carries them (undefined = column absent), so a re-import of an
             // older spreadsheet never blanks a category typed in the app.
@@ -37313,7 +39833,7 @@ async function handlePostGmDocHero(id, request, env) {
         if (APEX_HERO_TYPES.indexOf(file.type) === -1) { return jsonErr("Envie uma imagem JPG, PNG ou WebP. / Upload a JPG, PNG or WebP image.", 400); }
         if (file.size > 5 * 1024 * 1024) { return jsonErr("Imagem muito grande. O limite é 5MB. / Image too large. The limit is 5MB.", 400); }
         var key = "doc-heroes/" + id + "." + apexHeroExt(file.type);
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
         var cur = await env.DB.prepare("SELECT hero_r2_key, hero_gallery_key FROM gm_doc_settings WHERE client_id = ?").bind(id).first();
         var actor = actorName(user);
         await env.DB.prepare(
@@ -37710,8 +40230,28 @@ function gmEstApplyExtra(line, item) {
 function gmEstTotalsKey(est) {
     return (est.options || []).map(function(o) { return gmEstOptTotals(est, o).total_cents; }).join(",");
 }
-function gmEstApprovalStands(pre, est) {
-    return !!(pre && pre.approved === true && pre.revision === est.revision && (pre.totals === undefined || pre.totals === gmEstTotalsKey(est)));
+// Security pass 2026-12-08: what the signer approved is the CONTENT, not only the totals.
+// A draft is edited in place (same revision), so a salesperson could change the lines, the
+// payment schedule, the terms or the customer with the same total and send on the earlier
+// approval. The approval now carries a hash of everything the customer will see; an approval
+// saved before this build has none and is judged as before (revision and totals).
+function gmEstContentText(est) {
+    var keys = ["mode", "job_name", "customer_name", "customer_email", "customer_phone", "customer_address", "valid_until", "discount_type", "discount_value",
+        "schedule_json", "terms_included", "terms_excluded", "customer_notes", "start_date", "end_date"];
+    var head = keys.map(function(k) { var v = est[k]; return v === undefined || v === null ? "" : String(v); });
+    var opts = (est.options || []).map(function(o) {
+        return [o.tier, o.label, (o.items || []).map(function(it) {
+            return [it.item_name, it.description, it.line_type, it.qty, it.unit, it.rate_cents, it.amount_cents, it.is_addon, it.category]
+                .map(function(v) { return v === undefined || v === null ? "" : String(v); });
+        })];
+    });
+    return JSON.stringify([head, opts]);
+}
+async function gmEstContentKey(est) { return sha256Hex(gmEstContentText(est)); }
+async function gmEstApprovalStands(pre, est) {
+    if (!(pre && pre.approved === true && pre.revision === est.revision && (pre.totals === undefined || pre.totals === gmEstTotalsKey(est)))) { return false; }
+    if (pre.content === undefined || pre.content === null) { return true; }
+    return pre.content === await gmEstContentKey(est);
 }
 
 async function gmEstFreezeExtra(env, est) {
@@ -37880,7 +40420,41 @@ function gmEstParseSchedule(v) {
 // the caller's numbers are never trusted. pricing_id, when present, refreshes
 // the per-unit costs from the client's own price list so the internal panel
 // cannot be fed invented costs.
-async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule) {
+// The stored custom line that each untrusted custom line in the request stands
+// for, so its costs are kept. Matched by source_line_id among THIS estimate's
+// lines only, and only to a line of the same tier and category; a line with no
+// match by id (an older app sends none) is matched by tier, category and name.
+// Each stored line is used once, in order.
+function gmEstKeptCostLines(rawOptions, mode, previous) {
+    var stored = [], byId = new Map(), used = new Set(), found = new Map(), waiting = [];
+    previous.options.forEach(function(o) {
+        o.items.forEach(function(it) {
+            if (!it.pricing_id) { var s = { tier: o.tier, line: it }; stored.push(s); byId.set(it.id, s); }
+        });
+    });
+    rawOptions.forEach(function(o, i) {
+        var tier = mode === "single" ? "single" : GM_EST_TIERS[i];
+        ((o && Array.isArray(o.items)) ? o.items : []).forEach(function(r) {
+            if (!r) { return; }
+            var old = byId.get(gmStr(r.source_line_id, 80));
+            if (old && !used.has(old.line) && old.tier === tier && (old.line.category || "") === (gmStr(r.category, 80) || "")) {
+                found.set(r, old.line); used.add(old.line);
+            } else { waiting.push({ tier: tier, raw: r }); }
+        });
+    });
+    waiting.forEach(function(w) {
+        var name = gmStr(w.raw.item_name, 200), category = gmStr(w.raw.category, 80) || "";
+        var hit = stored.find(function(s) {
+            return !used.has(s.line) && s.tier === w.tier && s.line.item_name === name && (s.line.category || "") === category;
+        });
+        if (hit) { found.set(w.raw, hit.line); used.add(hit.line); }
+    });
+    return found;
+}
+
+// previous (the loaded estimate) is passed only for a session whose typed costs
+// are not trusted: its custom lines keep the stored costs.
+async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule, previous) {
     var mode = body.mode === "tiered" ? "tiered" : "single";
     var opts = Array.isArray(body.options) ? body.options : [];
     if (mode === "single" && opts.length !== 1) { return { error: "a single estimate has exactly one option" }; }
@@ -37889,6 +40463,7 @@ async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule)
     var pricingRows = await env.DB.prepare("SELECT * FROM gm_pricing WHERE client_id = ?").bind(clientId).all();
     var pricing = {};
     (pricingRows.results || []).forEach(function(r) { pricing[r.id] = r; });
+    var keptCosts = previous ? gmEstKeptCostLines(opts, mode, previous) : new Map();
 
     var out = [];
     for (var i = 0; i < opts.length; i++) {
@@ -37952,6 +40527,14 @@ async function gmEstParseOptions(env, clientId, body, trustBodyCosts, extraRule)
             function typed(v) { return trustBodyCosts && gmCents(v) !== null ? 1 : 0; }
             line.material_cost_known = known ? (known.material !== null ? 1 : 0) : typed(r.material_cost_cents);
             line.labor_cost_known = known ? (known.labor !== null ? 1 : 0) : typed(r.labor_cost_cents);
+            var kept = pr ? null : keptCosts.get(r);
+            if (kept) {
+                line.material_cost_cents = kept.material_cost_cents || 0;
+                line.labor_cost_cents = kept.labor_cost_cents || 0;
+                line.other_cost_cents = kept.other_cost_cents || 0;
+                line.material_cost_known = kept.material_cost_known;
+                line.labor_cost_known = kept.labor_cost_known;
+            }
             // Anything about the extra that the browser sent is ignored.
             if (extraRule) { gmEstApplyExtra(line, pr); } else { line.amount_cents = gmEstLineAmountCents(line); }
             items.push(line);
@@ -38514,7 +41097,7 @@ async function handleGetGmEstimates(id, request, env) {
         var leadFilter = gmStr(url.searchParams.get("lead_id"), 80);
         var sql = "SELECT e.*, l.vendedor, l.cliente AS lead_cliente FROM gm_estimates e JOIN gm_leads l ON l.id = e.lead_id AND l.client_id = e.client_id WHERE e.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (leadFilter) { sql += " AND e.lead_id = ?"; binds.push(leadFilter); }
         sql += " ORDER BY e.created_at DESC LIMIT 500";
         var stmt = env.DB.prepare(sql);
@@ -38564,6 +41147,8 @@ async function handleGetGmEstimate(id, estId, request, env) {
         var client = await env.DB.prepare("SELECT name, logo_url, owners FROM clients WHERE id = ?").bind(id).first();
         var lead = await gmOwnedRow(env, "gm_leads", est.lead_id, id);
         var payload = await gmEstimateInternalPayload(env, est, settings, client, lead, new URL(request.url).origin);
+        var estSeller = sessionSellerName(user);
+        if (estSeller && !sellerCanActOnLead(lead, estSeller)) { sellerStripKeys(payload, GM_RUNNER_HIDDEN_KEYS); }
         // The send sheet opens the lead's CURRENT phone (A4) and names the
         // sender the way the server would (C14).
         if (!gmExtraViewer(user)) { sellerStripKeys(payload, ["extra_percent", "extra_amount_cents", "extra_missing"]); }
@@ -38662,7 +41247,7 @@ async function gmEstParseBody(env, id, body, settings, extra) {
     f.terms_excluded = gmStr(body.terms_excluded, 4000);
     f.customer_notes = gmStr(body.customer_notes, 12000);
     f.internal_notes = gmStr(body.internal_notes, 4000);
-    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs), !!(extra && extra.rule));
+    var parsed = await gmEstParseOptions(env, id, body, !!(settings && settings._trust_body_costs), !!(extra && extra.rule), extra && extra.previous);
     if (parsed.error) { return { error: parsed.error }; }
     f.mode = parsed.mode;
     return { fields: f, options: parsed.options };
@@ -38724,6 +41309,49 @@ function gmEstOverrideEvents(est, options) {
     return events;
 }
 
+// The "change prices on estimates" switch turned OFF. A price list line keeps
+// the list price; a line typed by hand and a discount keep what the saved
+// estimate already had. Returns { pt, en } when the request changes a price.
+var CF_PRICE_LOCK = { pt: "Seu acesso não permite alterar preços em orçamentos.", en: "Your access does not allow changing prices on estimates." };
+function cfPriceLines(est) {
+    var out = [];
+    ((est && est.options) || []).forEach(function(o) { (o.items || []).forEach(function(it) { out.push(it); }); });
+    return out;
+}
+function cfDiscountKey(type, value) { var v = Number(value) || 0; return v ? String(type || "") + ":" + v : ""; }
+function cfPriceChange(body, previous) {
+    var had = {};
+    if (previous) {
+        had[cfDiscountKey(previous.discount_type, previous.discount_value)] = true;
+        ((previous.options) || []).forEach(function(o) { had[cfDiscountKey(o.discount_type, o.discount_value)] = true; });
+    }
+    had[""] = true;
+    var bad = !had[cfDiscountKey(body.discount_type, body.discount_value)];
+    (Array.isArray(body.options) ? body.options : []).forEach(function(o) {
+        if (o && !had[cfDiscountKey(o.discount_type, o.discount_value)]) { bad = true; }
+    });
+    return bad ? CF_PRICE_LOCK : null;
+}
+async function cfPriceListChange(env, clientId, body, previous) {
+    var rows = (await env.DB.prepare("SELECT id, price FROM gm_pricing WHERE client_id = ?").bind(clientId).all()).results || [];
+    var list = {};
+    rows.forEach(function(r) { if (r.price !== null && r.price !== undefined) { list[r.id] = Math.round(r.price * 100); } });
+    var lines = cfPriceLines(previous);
+    var bad = (Array.isArray(body.options) ? body.options : []).some(function(o) {
+        return (Array.isArray(o && o.items) ? o.items : []).some(function(r) {
+            if (!r || r.line_type === "included") { return false; }
+            var rate = gmCents(r.rate_cents) || 0;
+            var pid = gmStr(r.pricing_id, 80);
+            if (pid && list[pid] === rate) { return false; }
+            // Already on the saved estimate at this price (an agreed price stays).
+            return !lines.some(function(it) {
+                return Number(it.rate_cents) === rate && (pid ? it.pricing_id === pid : it.item_name === gmStr(r.item_name, 200));
+            }) && !(!pid && rate === 0);
+        });
+    });
+    return bad ? CF_PRICE_LOCK : null;
+}
+
 async function handlePostGmEstimate(id, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -38742,8 +41370,14 @@ async function handlePostGmEstimate(id, request, env) {
         if (!settings.setup_completed_at || !gmLicenseSatisfied(settings)) {
             return jsonErr("Complete the document settings (license number) before creating an estimate", 400);
         }
-        settings._trust_body_costs = !sessionSellerName(user);
+        var cfPost = await cfGatePerms(env, user);
+        settings._trust_body_costs = !sessionSellerName(user) && !(cfPost && !cfPost.see_costs);
+        settings._lock_prices = !!(cfPost && !cfPost.prices);
         var rule = await gmExtraReady(env);
+        if (settings._lock_prices) {
+            var lockedNew = cfPriceChange(body, null) || await cfPriceListChange(env, id, body);
+            if (lockedNew) { return jsonErr2(lockedNew.pt, lockedNew.en, 403); }
+        }
         var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule });
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
@@ -38790,9 +41424,19 @@ async function handlePutGmEstimate(id, estId, request, env) {
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
         var settings = await gmDocSettingsRow(env, id);
-        settings._trust_body_costs = !sessionSellerName(user);
+        var cfPut = await cfGatePerms(env, user);
+        settings._trust_body_costs = !sessionSellerName(user) && !(cfPut && !cfPut.see_costs);
+        settings._lock_prices = !!(cfPut && !cfPut.prices);
+        if (settings._lock_prices) {
+            var lockedChange = cfPriceChange(body, est);
+            if (lockedChange) { return jsonErr2(lockedChange.pt, lockedChange.en, 403); }
+        }
         var rule = Number(est.extra_rule) === 1;
-        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule });
+        if (settings._lock_prices) {
+            var lockedList = await cfPriceListChange(env, id, body, est);
+            if (lockedList) { return jsonErr2(lockedList.pt, lockedList.en, 403); }
+        }
+        var parsed = await gmEstParseBody(env, id, body, settings, { rule: rule, previous: settings._trust_body_costs ? null : est });
         if (parsed.error) { return jsonErr(parsed.error, 400); }
         var f = parsed.fields;
         if (f.start_date === undefined) { f.start_date = est.start_date; }
@@ -38824,7 +41468,7 @@ async function handlePutGmEstimate(id, estId, request, env) {
         // Sent-ish: new revision, old one superseded (guarded).
         var newId = crypto.randomUUID();
         var token = gmEstNewToken();
-        var rev = est.revision + 1;
+        var rev = await gmEstNextRevision(env, id, est.number, est.revision);
         await env.DB.prepare(
             "INSERT INTO gm_estimates (id, client_id, lead_id, job_id, number, revision, status, mode, job_name, customer_name, customer_email, customer_phone, customer_address, " +
             "valid_until, discount_type, discount_value, schedule_json, terms_included, terms_excluded, customer_notes, internal_notes, public_token, created_by) " +
@@ -38850,6 +41494,13 @@ async function handlePutGmEstimate(id, estId, request, env) {
 // "Create revision" on an accepted / declined / expired estimate: a fresh
 // draft copy under the same number. The signed row is never touched here; it
 // is marked superseded only when the new revision is SENT.
+// The next free revision number of an estimate: one above the highest that
+// exists, so revising the same estimate twice never makes two of the same -R.
+async function gmEstNextRevision(env, clientId, number, fallback) {
+    var latest = await env.DB.prepare("SELECT MAX(revision) AS r FROM gm_estimates WHERE client_id = ? AND number = ?").bind(clientId, number).first();
+    return Math.max((latest && latest.r) || 0, fallback || 0) + 1;
+}
+
 async function handlePostGmEstimateRevise(id, estId, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -38862,17 +41513,20 @@ async function handlePostGmEstimateRevise(id, estId, request, env) {
         if (est.status === "void" || est.status === "superseded" || est.status === "draft") {
             return jsonErr("A " + est.status + " estimate cannot be revised from here", 409);
         }
-        var latest = await env.DB.prepare("SELECT MAX(revision) AS r FROM gm_estimates WHERE client_id = ? AND number = ?").bind(id, est.number).first();
-        var rev = ((latest && latest.r) || est.revision) + 1;
+        var rev = await gmEstNextRevision(env, id, est.number, est.revision);
         var actor = actorName(user);
         var newId = crypto.randomUUID();
         var token = gmEstNewToken();
+        // The portal asks for the new revision's date; an older app sends none and keeps the old one.
+        var asked = null;
+        try { asked = gmStr(((await request.json()) || {}).valid_until, 10); } catch (eAsked) { asked = null; }
+        if (asked && !/^\d{4}-\d{2}-\d{2}$/.test(asked)) { return jsonErr("valid_until must be YYYY-MM-DD", 400); }
         await env.DB.prepare(
             "INSERT INTO gm_estimates (id, client_id, lead_id, job_id, number, revision, status, mode, job_name, customer_name, customer_email, customer_phone, customer_address, " +
             "valid_until, discount_type, discount_value, schedule_json, terms_included, terms_excluded, customer_notes, internal_notes, public_token, created_by) " +
             "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(newId, id, est.lead_id, est.job_id, est.number, rev, est.mode, est.job_name, est.customer_name, est.customer_email, est.customer_phone, est.customer_address,
-               est.valid_until, est.discount_type, est.discount_value, est.schedule_json, est.terms_included, est.terms_excluded, est.customer_notes, est.internal_notes, token, actor).run();
+               asked || est.valid_until, est.discount_type, est.discount_value, est.schedule_json, est.terms_included, est.terms_excluded, est.customer_notes, est.internal_notes, token, actor).run();
         var newEst = { id: newId, number: est.number, revision: rev, discount_type: est.discount_type, discount_value: est.discount_value };
         await gmEstWriteExtraFields(env, newId, Number(est.extra_rule) === 1, est.start_date, est.end_date);
         await gmEstWriteOptions(env, newEst, est.options.map(function(o) {
@@ -38926,12 +41580,14 @@ async function handlePostGmEstimateSend(id, estId, request, env) {
             if (flowBody.check_only === true) {
                 var pl = flow.plan;
                 return jsonOk({ ok: true, check_only: true, signer_name: flow.signer.name || null, ready: pl.ready,
-                    questions: pl.questions.map(gmEstQuestionOut),
+                    // "questions" is the full list too: installed apps read only it, and dropped every
+                    // answered box when it held just the empty ones.
+                    questions: pl.all_questions.map(gmEstQuestionOut),
                     all_questions: pl.all_questions.map(gmEstQuestionOut),
                     need_kind: pl.need_kind, need_template: pl.need_template, need_property_type: pl.need_property_type, need_oral_notice: pl.need_oral_notice,
                     need_pool_safety: pl.need_pool_safety ? CONTRACT_POOL_SAFETY_FEATURES : null,
                     builds_pools: pl.builds_pools, is_pool: pl.is_pool, kind: pl.kind, property_type: pl.property_type, blockers: pl.blockers,
-                    signature: flow.pre ? (gmEstApprovalStands(flow.pre, est) ? "approved" : (flow.pre.pending === true ? "pending" : null)) : null,
+                    signature: flow.pre ? ((await gmEstApprovalStands(flow.pre, est)) ? "approved" : (flow.pre.pending === true ? "pending" : null)) : null,
                     contract_needed: pl.contract_needed, amount_cents: pl.amount_cents, job_state: pl.job_state, can_sign: flow.can_sign !== false,
                     prefill: flow.hints ? flow.hints.prefill : null, history: flow.hints ? flow.hints.history : {} });
             }
@@ -39065,7 +41721,7 @@ async function gmEstFullFlowCheck(env, user, id, est, body, checkOnly) {
     var extra = gmEstFlowExtra(body);
     var pre = gmDocParseJsonObject(est.company_presign_json, null);
     // What a signer already approved for this revision is sent as it was approved.
-    if (!checkOnly && gmEstApprovalStands(pre, est)) {
+    if (!checkOnly && (await gmEstApprovalStands(pre, est))) {
         var plan0 = await gmEstContractPlan(env, id, est, { answers: pre.answers || {}, flags: pre.flags || {}, kind: pre.kind || undefined, cleaning_template: pre.cleaning_template || undefined });
         return { signer: { ok: true, name: pre.signer_name }, typed_name: pre.typed_name, plan: plan0, extra: { answers: pre.answers || {}, flags: pre.flags || {} }, preapproved: pre };
     }
@@ -39335,6 +41991,27 @@ async function handlePostGmEstimateVoid(id, estId, request, env) {
 
 // The exact JSON the customer saw, hashed and stored (2f). Used by both
 // acceptance paths so the two are byte-identical in what they record.
+// Save to R2, trying again when the failure is temporary (2026-12-11: a public
+// estimate acceptance answered 500 on error 10043 and worked 2 seconds later).
+// Retried codes: 10001 InternalError, 10043 ServiceUnavailable, 10058
+// TooManyRequests (1 write per second on one key). The value must be one that
+// can be sent twice (bytes, ArrayBuffer, string, Blob), never a stream. The
+// last error is thrown unchanged.
+var R2_PUT_RETRY_WAITS_MS = [300, 1200, 2500];
+async function r2PutWithRetry(bucket, key, value, options) {
+    for (var i = 0; ; i++) {
+        try {
+            return await bucket.put(key, value, options);
+        } catch (e) {
+            var code = /\((10001|10043|10058)\)\s*$/.exec(String((e && e.message) || ""));
+            if (!code || i >= R2_PUT_RETRY_WAITS_MS.length) { throw e; }
+            // Only the first part of the key: the rest can hold an email address.
+            console.warn("[r2-put] retry " + String(key).split("/")[0] + " try " + (i + 2) + " after error " + code[1]);
+            await new Promise(function(resolve) { setTimeout(resolve, R2_PUT_RETRY_WAITS_MS[i]); });
+        }
+    }
+}
+
 async function gmEstStoreSnapshot(env, clientId, est, request) {
     var settings = await gmDocSettingsRow(env, clientId);
     var client = await env.DB.prepare("SELECT name, logo_url FROM clients WHERE id = ?").bind(clientId).first();
@@ -39342,7 +42019,7 @@ async function gmEstStoreSnapshot(env, clientId, est, request) {
     var json = JSON.stringify(payload);
     var hash = await sha256Hex(json);
     var key = "estimates/" + est.id + "/snapshot-r" + est.revision + ".json";
-    await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+    await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
     return { hash: hash, key: key, json: json };
 }
 
@@ -39453,7 +42130,9 @@ async function handlePutGmDocMessages(id, request, env) {
 var PUBLIC_LIMIT_MESSAGE = "Muitas tentativas. Tente novamente em alguns minutos. / Too many attempts. Please try again in a few minutes.";
 
 async function publicWriteRateLimit(env, request, bucket, key, perIp, perKey) {
-    var ip = request.headers.get("CF-Connecting-IP") || "";
+    // Security pass 2026-12-08: counted per /64 for IPv6 (one home or office), as the read limiter does;
+    // one IPv6 host could otherwise rotate addresses and never reach the limit.
+    var ip = ipRateKey(request.headers.get("CF-Connecting-IP") || "");
     var slug = "pw:" + bucket + ":" + String(key || "").slice(0, 40);
     var kHits = perKey ? await env.DB.prepare(
         "SELECT COUNT(*) AS c FROM gm_referral_hits WHERE slug = ? AND created_at > datetime('now', '-10 minutes')"
@@ -39467,6 +42146,23 @@ async function publicWriteRateLimit(env, request, bucket, key, perIp, perKey) {
     await env.DB.prepare("INSERT INTO gm_referral_hits (id, slug, ip) VALUES (?, ?, ?)").bind(crypto.randomUUID(), slug, ip || null).run();
     return null;
 }
+
+// Security pass 2026-12-08: a hard cap per DAY for a public write, counted in the same table
+// and the same way as publicWriteRateLimit above (one indexed read, one small insert). Used
+// by the general online booking link, where the 10 minute window alone let a script make
+// thousands of bookings a day, each able to text a phone number the script chose.
+// It answers the same "too many attempts" message. null = may continue.
+async function publicDailyCap(env, bucket, key, max) {
+    var slug = "pd:" + bucket + ":" + String(key || "").slice(0, 60);
+    var hits = await env.DB.prepare("SELECT COUNT(*) AS c FROM gm_referral_hits WHERE slug = ? AND created_at > datetime('now', '-24 hours')").bind(slug).first();
+    if (hits && hits.c >= max) { return jsonErr(PUBLIC_LIMIT_MESSAGE, 429); }
+    await env.DB.prepare("INSERT INTO gm_referral_hits (id, slug, ip) VALUES (?, ?, NULL)").bind(crypto.randomUUID(), slug).run();
+    return null;
+}
+// The general booking link: at most this many booking tries a day for one business, and for
+// one phone number at one business. A lead's own link (a token sent to one customer) is not capped here.
+var BOOKING_SITE_DAILY_CAP = 40;
+var BOOKING_SITE_PHONE_DAILY_CAP = 4;
 
 var PUBLIC_READ_HITS = {};
 var PUBLIC_READ_HITS_SWEPT = 0;
@@ -39636,7 +42332,7 @@ async function handlePostPublicEstimateAccept(token, request, env) {
             var bytes = new Uint8Array(bin.length);
             for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
             sigKey = "estimates/" + est.id + "/signature-r" + est.revision + ".png";
-            await env.ASSETS.put(sigKey, bytes, { httpMetadata: { contentType: "image/png" } });
+            await r2PutWithRetry(env.ASSETS, sigKey, bytes, { httpMetadata: { contentType: "image/png" } });
         }
         if (gmEstDerivedStatus(est) === "expired") { return jsonErr("This estimate has expired. Request an updated estimate.", 409); }
         var snap = await gmEstStoreSnapshot(env, est.client_id, est, request);
@@ -39874,13 +42570,14 @@ async function handlePostGmEstimateSignApprove(id, estId, request, env) {
         var actor = actorName(user);
         var signed = { v: 1, approved: true, signer_name: signer.name, typed_name: typed, user: actor, actor_record: contractActorRecord(user), consent: pend.no_contract ? false : true,
             consent_text_sha256: consentTextHash, ip: request.headers.get("CF-Connecting-IP") || null, user_agent: (request.headers.get("User-Agent") || "").slice(0, 400) || null,
-            at: new Date().toISOString().slice(0, 19).replace("T", " "), estimate_number: est.number, revision: est.revision, totals: gmEstTotalsKey(est), no_contract: pend.no_contract,
+            at: new Date().toISOString().slice(0, 19).replace("T", " "), estimate_number: est.number, revision: est.revision, totals: gmEstTotalsKey(est), content: await gmEstContentKey(est), no_contract: pend.no_contract,
             answers: pend.answers, flags: pend.flags, kind: pend.kind, cleaning_template: pend.cleaning_template, requested_by: pend.requested_by };
         var res = await env.DB.prepare("UPDATE gm_estimates SET company_presign_json = ? WHERE id = ? AND client_id = ? AND company_presign_json = ?").bind(JSON.stringify(signed), estId, id, raw).run();
         if (!res.meta || !res.meta.changes) { return jsonErr2("Já foi assinado por outra pessoa.", "Someone else already signed it.", 409, { code: "already_signed" }); }
         await gmEstFlowRemember(env, id, est.lead_id, { answers: pend.answers || {}, flags: pend.flags || {} }, pend.remember || []);
         var granted = false;
-        if (body.grant_seller === true && !sessionSellerName(user) && pend.requested_by_seller) {
+        // Adding a signer is a contract setting: the owner's (and Apex staff's), not an added person's.
+        if (body.grant_seller === true && !sessionSellerName(user) && (!user.login_role || user.login_role === "client") && pend.requested_by_seller) {
             var list = (cs.signers || []).slice();
             var already = list.some(function(x) { return (pend.requested_by_username && x.username === pend.requested_by_username) || String(x.name || "").trim().toLowerCase() === String(pend.requested_by_seller).trim().toLowerCase(); });
             if (!already) {
@@ -40167,7 +42864,10 @@ async function gmInvSellerGuardJob(env, user, clientId, jobId) {
     if (!seller) { return null; }
     var job = await env.DB.prepare("SELECT lead_id FROM gm_jobs WHERE id = ? AND client_id = ?").bind(jobId, clientId).first();
     if (!job) { return jsonErr("Project not found", 404); }
-    if (!job.lead_id) { return jsonErr("Forbidden", 403); }
+    if (!job.lead_id) {
+        var mine = await env.DB.prepare("SELECT 1 AS x FROM gm_jobs WHERE id = ? AND client_id = ? AND run_by = ?").bind(jobId, clientId, seller).first();
+        return mine ? null : jsonErr("Forbidden", 403);
+    }
     return gmSellerLeadGuard(env, user, clientId, job.lead_id);
 }
 
@@ -40254,7 +42954,7 @@ async function handleGetGmInvoices(id, request, env) {
                   "FROM gm_invoices i JOIN gm_jobs j ON j.id = i.job_id AND j.client_id = i.client_id " +
                   "LEFT JOIN gm_leads l ON l.id = i.lead_id LEFT JOIN gm_estimates e ON e.id = i.estimate_id WHERE i.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (jobFilter) { sql += " AND i.job_id = ?"; binds.push(jobFilter); }
         sql += " ORDER BY i.created_at DESC LIMIT 500";
         var stmt = env.DB.prepare(sql);
@@ -40547,9 +43247,15 @@ async function handlePostGmPaymentAction(id, paymentId, action, request, env) {
         var res, evt;
         if (action === "verify") {
             res = await env.DB.prepare(
-                "UPDATE gm_invoice_payments SET state = 'verified', verified_by = ?, verified_at = datetime('now') WHERE id = ? AND client_id = ? AND state = 'pending_verification'"
+                "UPDATE gm_invoice_payments SET state = 'verified', verified_by = ?, verified_at = datetime('now') WHERE id = ? AND client_id = ? AND state = 'pending_verification' " +
+                // Security pass 2026-12-08: not on an invoice voided since the payment was reported
+                // (it used to issue a receipt and post income for a void invoice).
+                "AND EXISTS (SELECT 1 FROM gm_invoices i WHERE i.id = gm_invoice_payments.invoice_id AND i.status <> 'void')"
             ).bind(actor, paymentId, id).run();
-            if (!res.meta || !res.meta.changes) { return jsonErr("This payment is not awaiting verification", 409); }
+            if (!res.meta || !res.meta.changes) {
+                var voided = await env.DB.prepare("SELECT 1 AS x FROM gm_invoices WHERE id = ? AND client_id = ? AND status = 'void'").bind(p.invoice_id, id).first();
+                return jsonErr(voided ? "This invoice is void" : "This payment is not awaiting verification", 409);
+            }
             var rc = await gmInvIssueReceipt(env, id, paymentId, request);
             await gmFinancePostPayment(env, id, paymentId, "payment");
             evt = { action: "payment_verified", field: p.invoice_number, old_value: "pending_verification", new_value: (p.amount_cents / 100).toFixed(2), reason: "receipt " + rc };
@@ -40640,9 +43346,14 @@ async function handlePostGmInvoiceCredit(id, invId, request, env) {
         var num = await gmDocAllocateNumber(env, id, kind === "refund" ? "REF" : "CR");
         var actor = actorName(user);
         var cid = crypto.randomUUID();
-        await env.DB.prepare(
-            "INSERT INTO gm_invoice_credits (id, invoice_id, client_id, kind, number, amount_cents, reason, payment_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        ).bind(cid, invId, id, kind, num.number, amount, reason, paymentId, actor).run();
+        // The refund cap is checked again inside the write, so two refunds sent together
+        // cannot add up to more than the payment (security pass 2026-12-08).
+        var crIns = await env.DB.prepare(
+            "INSERT INTO gm_invoice_credits (id, invoice_id, client_id, kind, number, amount_cents, reason, payment_id, created_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? " +
+            "WHERE ? <> 'refund' OR (SELECT COALESCE(SUM(c.amount_cents), 0) FROM gm_invoice_credits c WHERE c.payment_id = ? AND c.kind = 'refund') + ? " +
+            "<= (SELECT p.amount_cents FROM gm_invoice_payments p WHERE p.id = ? AND p.client_id = ? AND p.state = 'verified')"
+        ).bind(cid, invId, id, kind, num.number, amount, reason, paymentId, actor, kind, paymentId, amount, paymentId, id).run();
+        if (!crIns.meta || crIns.meta.changes !== 1) { return jsonErr("A refund cannot exceed the payment", 400); }
         if (kind === "refund" && paymentId) { await gmFinancePostPayment(env, id, paymentId, "refund", cid); }
         if (inv.lead_id) { await gmLogLeadEvents(env, id, inv.lead_id, actor, [{ action: kind === "refund" ? "refund_recorded" : "credit_recorded", field: inv.number, old_value: null, new_value: num.number + " " + (amount / 100).toFixed(2), reason: reason }]); }
         return jsonOk({ created: true, number: num.number });
@@ -42343,8 +45054,7 @@ function billingIso(unixSeconds) {
 
 // ---- alerts ----------------------------------------------------------------
 // Inserts once (subject, kind, ref are unique) and delivers by push to the
-// developer and rafa users ONLY. pushToUsers with an empty list pushes every
-// business, so it is never called without a checked, non empty list. An unsent
+// developer and rafa users ONLY. An unsent
 // push is tried again on a later tick (billingAlertRetry).
 async function billingAlert(env, kind, o) {
     o = o || {};
@@ -42362,27 +45072,77 @@ async function billingAlert(env, kind, o) {
     catch (e) { console.log("billing alert push failed: " + (e && e.message)); }
     return true;
 }
+// Security pass 2026-12-07: delivery is tracked PER PERSON (billing_alert_deliveries). Before, one
+// device taking the push marked the alert sent for both staff. Each person not yet reached is
+// pushed alone; the alert is marked sent only when every one of them was reached. Without the
+// table (migration not applied yet) the old single push stays.
 async function billingAlertPush(env, alertId, kind, clientId, fallbackName) {
-    var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer', 'rafa')").all()).results || [])
-        .map(function(r) { return r.email; }).filter(Boolean);
+    // The test client's billing is practice: the alert is kept, nobody is pushed, now or on a retry.
+    if (clientId === DELETION_TEST_CLIENT) {
+        await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
+        return true;
+    }
+    var emails = await pushRecipientsForClient(env, clientId, ["developer", "rafa"]);
     if (!emails.length) { console.log("billing alert: no developer or rafa user to tell"); return false; }
     var name = fallbackName || "";
     if (clientId) {
         var c = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(clientId).first();
         if (c && c.name) { name = c.name; }
     }
-    var out = await pushToUsers(env, emails, { title: "Apex billing", body: kind + (name ? ", " + name : ""), tag: "apex-billing" });
-    if (out && out.sent > 0) {
+    var payload = { title: "Apex billing", body: kind + (name ? ", " + name : ""), tag: "apex-billing" };
+    var reached = null;
+    try {
+        reached = ((await env.DB.prepare("SELECT user_email FROM billing_alert_deliveries WHERE alert_id = ?").bind(alertId).all()).results || [])
+            .map(function(r) { return r.user_email; });
+    } catch (e) { if (!/no such table/i.test(String((e && e.message) || ""))) { throw e; } reached = null; }
+    if (reached === null) {
+        var out = await pushToUsers(env, emails, payload);
+        if (out && out.sent > 0) {
+            await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
+            return true;
+        }
+        return false;
+    }
+    var missing = [];
+    for (var i = 0; i < emails.length; i++) {
+        if (reached.indexOf(emails[i]) !== -1) { continue; }
+        var one = null;
+        try { one = await pushToUsers(env, [emails[i]], payload); }
+        catch (ePush) { console.log("billing alert: one person's push failed: " + (ePush && ePush.message)); }
+        if (one && one.sent > 0) {
+            await env.DB.prepare("INSERT OR IGNORE INTO billing_alert_deliveries (alert_id, user_email, pushed_at) VALUES (?, ?, ?)")
+                .bind(alertId, emails[i], new Date().toISOString()).run();
+        } else { missing.push(emails[i]); }
+    }
+    if (!missing.length) {
         await env.DB.prepare("UPDATE billing_alerts SET pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), alertId).run();
         return true;
     }
     return false;
 }
+// The backup: an alert that is still not with every staff person 15 minutes on goes ONCE to the
+// Telegram alert the app already uses (Nicole), naming who the push did not reach. The claim is
+// written first, so it can never repeat; without the backup_at column it is skipped.
+var BILLING_ALERT_BACKUP_AFTER_MS = 15 * 60 * 1000;
+async function billingAlertBackup(env, row) {
+    if (!row.created_at || Date.parse(row.created_at) > Date.now() - BILLING_ALERT_BACKUP_AFTER_MS) { return false; }
+    var claim;
+    try { claim = await env.DB.prepare("UPDATE billing_alerts SET backup_at = ? WHERE id = ? AND backup_at IS NULL AND pushed_at IS NULL").bind(new Date().toISOString(), row.id).run(); }
+    catch (e) { return false; }
+    if (!claim || !claim.meta || claim.meta.changes !== 1) { return false; }
+    var staff = await pushStaffRowsForClient(env, row.client_id, ["developer", "rafa"]);
+    var got = ((await env.DB.prepare("SELECT user_email FROM billing_alert_deliveries WHERE alert_id = ?").bind(row.id).all()).results || []).map(function(r) { return r.user_email; });
+    var notReached = staff.filter(function(u) { return got.indexOf(u.email) === -1; }).map(function(u) { return u.role; });
+    var name = "";
+    if (row.client_id) { var c = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(row.client_id).first(); name = (c && c.name) || ""; }
+    await notifyNicoleTelegram(env, "Apex billing alert: " + row.kind + (name ? ", " + name : "") + ". The push did not reach: " + (notReached.join(", ") || "anyone") + ". It is in the billing alerts list.");
+    return true;
+}
 // A push that did not go is tried again, for alerts of the last 3 days.
 async function billingAlertRetry(env) {
     var since = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
     var rows = (await env.DB.prepare(
-        "SELECT id, kind, client_id, signup_id FROM billing_alerts WHERE pushed_at IS NULL AND kind != 'signup_unfinished' AND created_at > ? ORDER BY created_at LIMIT 10"
+        "SELECT id, kind, client_id, signup_id, created_at FROM billing_alerts WHERE pushed_at IS NULL AND kind != 'signup_unfinished' AND created_at > ? ORDER BY created_at LIMIT 10"
     ).bind(since).all()).results || [];
     for (var i = 0; i < rows.length; i++) {
         try {
@@ -42391,9 +45151,61 @@ async function billingAlertRetry(env) {
                 var sg = await env.DB.prepare("SELECT business_name FROM billing_signups WHERE id = ?").bind(rows[i].signup_id).first();
                 name = (sg && sg.business_name) || "";
             }
-            await billingAlertPush(env, rows[i].id, rows[i].kind, rows[i].client_id, name);
+            var all = await billingAlertPush(env, rows[i].id, rows[i].kind, rows[i].client_id, name);
+            if (!all) { await billingAlertBackup(env, rows[i]); }
         } catch (e) { console.log("billing alert retry failed: " + (e && e.message)); }
     }
+}
+// "Did not finish signing up": a payment page that ran out unpaid is put on the staff alerts
+// list (a list item, never a push). One per sign up and payment page.
+async function signupUnfinishedRaise(env, signupId, sessionId) {
+    try {
+        var sg = await env.DB.prepare("SELECT id, client_id FROM billing_signups WHERE id = ? AND state = 'expired'").bind(signupId).first();
+        if (!sg) { return; }
+        await billingAlert(env, "signup_unfinished", { subject_id: sg.id, signup_id: sg.id, client_id: sg.client_id || null, ref: String(sessionId || sg.id) });
+    } catch (e) { console.log("signup unfinished alert failed: " + (e && e.message)); }
+}
+// The daily check also asks STRIPE for its own subscriptions (status all), so one that is
+// charging a card with no record in Apex is found. Only Apex's own prices count. One that
+// billingSync can attach is attached; one it cannot raises a staff alert once.
+var BILLING_LIST_CHECK_PAGES = 5;
+async function billingStripeListCheck(env) {
+    var out = { seen: 0, attached: 0, alerted: 0 };
+    var settings = await billingSettings(env);
+    var mode = billingMode(settings);
+    if (!mode) { return out; }
+    var lm = billingLivemode(mode);
+    var known = {};
+    ((await env.DB.prepare("SELECT stripe_subscription_id AS s FROM billing_stripe").all()).results || []).forEach(function(r) { known[r.s] = true; });
+    var prices = {};
+    ((await env.DB.prepare("SELECT stripe_price_id AS p FROM billing_plans WHERE livemode = ? AND stripe_price_id IS NOT NULL").bind(lm).all()).results || []).forEach(function(r) { prices[r.p] = true; });
+    var after = null;
+    for (var page = 0; page < BILLING_LIST_CHECK_PAGES; page++) {
+        var params = { status: "all", limit: 100 };
+        if (after) { params.starting_after = after; }
+        var list = await billingStripe(env, lm, "GET", "/v1/subscriptions", params);
+        var data = list && Array.isArray(list.data) ? list.data : [];
+        for (var i = 0; i < data.length; i++) {
+            var sub = data[i];
+            if (!sub || typeof sub.id !== "string") { continue; }
+            after = sub.id;
+            out.seen++;
+            if (known[sub.id] || BILLING_STATUS_ALIVE.indexOf(String(sub.status || "")) === -1) { continue; }
+            var item = sub.items && sub.items.data && sub.items.data[0];
+            var priceId = item && item.price && item.price.id ? String(item.price.id) : null;
+            if (!priceId || !prices[priceId]) { continue; }
+            var sync = null;
+            try { sync = await billingSync(env, sub.id, lm); } catch (eSync) { sync = null; }
+            var now = await env.DB.prepare("SELECT 1 AS x FROM billing_stripe WHERE stripe_subscription_id = ?").bind(sub.id).first();
+            if (now) { out.attached++; continue; }
+            // A sandbox subscription while billing is live belongs to a test business only: not a gap.
+            if (sync && (sync.skipped === "not_a_test_business" || sync.skipped === "other_mode")) { continue; }
+            var made = await billingAlert(env, "sync_mismatch", { subject_id: sub.id, ref: "stripe_only:" + sub.id, client_id: (sync && sync.client_id) || null });
+            if (made) { out.alerted++; }
+        }
+        if (!list || !list.has_more || !data.length) { break; }
+    }
+    return out;
 }
 
 // ---- team size --------------------------------------------------------------
@@ -42622,7 +45434,9 @@ async function billingClientByCustomer(env, customerId) {
 
 // ===========================================================================
 // AFFILIATES, PHASE S9: record and calculate only. Nothing is ever paid by the
-// code. An affiliate is a Business System row of apex_partners with a
+// code. Every payment of a referred business is ALWAYS recorded; it earns
+// nothing (commission NULL) until a rate is put in (Nicole, 2026-12-07). The old
+// billing_settings affiliates_enabled switch is no longer read. An affiliate is a Business System row of apex_partners with a
 // referral_slug. No rate is written here: the terms are the partner's own
 // commission columns, else the default rows in billing_settings, else none.
 // Until migrations/affiliates_core.sql is applied every read of a new column
@@ -42649,10 +45463,6 @@ function affiliateTermsValid(mode, value, months) {
     if (value > (mode === "percent" ? AFFILIATE_PERCENT_MAX : AFFILIATE_FLAT_MAX)) { return false; }
     if (months === null || months === undefined) { return true; }
     return typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= AFFILIATE_MONTHS_MAX;
-}
-async function affiliateEnabled(env) {
-    var r = await env.DB.prepare("SELECT value FROM billing_settings WHERE key = 'affiliates_enabled'").first();
-    return !!r && r.value === "1";
 }
 function affiliateInt(text) {
     return typeof text === "string" && /^\d{1,9}$/.test(text.trim()) ? Number(text.trim()) : null;
@@ -42695,7 +45505,6 @@ async function affiliateRecord(env, event, lm, clientId, obj, charge) {
 }
 async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
     if (!clientId || !event || typeof event.id !== "string") { return; }
-    if (!(await affiliateEnabled(env))) { return; }
     var cl = await env.DB.prepare("SELECT referred_by_partner_id AS pid, plan FROM clients WHERE id = ?").bind(clientId).first();
     if (!cl || !cl.pid || cl.plan !== "business_system") { return; }
     var partner = await env.DB.prepare(
@@ -42713,16 +45522,20 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var base = t ? affiliateCalc(t.mode, t.value, amount) : null;
         var months = t ? t.months : null;
         var chargeId = typeof obj.charge === "string" ? obj.charge.slice(0, 100) : null;
+        var paidInvId = typeof obj.id === "string" ? obj.id.slice(0, 100) : null;
         // The month limit is decided by the database in the same statement that writes the row.
         await env.DB.prepare(
-            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
+            // Security pass 2026-12-07: one commission per Stripe invoice. Two different events
+            // for the same invoice wrote two rows; the row is now written only when that invoice has none.
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, " +
             "CASE WHEN ? IS NULL THEN NULL WHEN ? IS NULL THEN ? WHEN (SELECT COUNT(*) FROM affiliate_events p WHERE p.client_id = ? AND p.kind = 'paid' " +
             // A payment that was given back in full does not use up one of the N.
             "AND NOT EXISTS (SELECT 1 FROM affiliate_events r WHERE r.stripe_invoice_id = p.stripe_invoice_id AND r.client_id = p.client_id " +
-            "AND r.kind = 'refunded' AND r.amount_cents >= p.amount_cents)) < ? THEN ? ELSE 0 END, ?, ?, ?)"
-        ).bind(crypto.randomUUID(), clientId, partner.id, typeof obj.id === "string" ? obj.id.slice(0, 100) : null, chargeId, amount, cur,
+            "AND r.kind = 'refunded' AND r.amount_cents >= p.amount_cents)) < ? THEN ? ELSE 0 END, ?, ?, ? " +
+            "WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'paid' AND x.stripe_invoice_id = ?)"
+        ).bind(crypto.randomUUID(), clientId, partner.id, paidInvId, chargeId, amount, cur,
             t ? t.mode : null, t ? t.value : null, months,
-            base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id).run();
+            base, months, base, clientId, months, base, lm ? 1 : 0, when, event.id, paidInvId, paidInvId).run();
         return;
     }
     if (type === "charge.refunded") {
@@ -42734,7 +45547,7 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         ).bind(clientId, invId, chId).first();
         var useInv = (prior && prior.stripe_invoice_id) || invId;
         var reversedRow = await env.DB.prepare(
-            "SELECT COALESCE(SUM(commission_cents), 0) AS s, COUNT(*) AS n FROM affiliate_events WHERE client_id = ? AND kind = 'refunded' AND (stripe_invoice_id = ? OR stripe_charge_id = ?)"
+            "SELECT COALESCE(SUM(commission_cents), 0) AS s, COUNT(*) AS n FROM affiliate_events WHERE client_id = ? AND kind IN ('refunded', 'dispute_closed') AND commission_cents IS NOT NULL AND (stripe_invoice_id = ? OR stripe_charge_id = ?)"
         ).bind(clientId, useInv, chId).first();
         var earned = prior && typeof prior.commission_cents === "number" ? prior.commission_cents : null;
         var refunded = typeof obj.amount_refunded === "number" && Number.isInteger(obj.amount_refunded) ? obj.amount_refunded : null;
@@ -42749,25 +45562,127 @@ async function affiliateRecordRun(env, event, lm, clientId, obj, charge) {
         var delta = reverseTotal === null ? null : reverseTotal - already;
         if (delta !== null && delta <= 0 && reversedRow && reversedRow.n > 0) { return; }
         await env.DB.prepare(
-            "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            // Two refund events for one charge arriving together both worked out the same amount: the
+            // second is not written when a refund row for this charge and refunded total is already there.
+            "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'refunded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? " +
+            "WHERE ? IS NULL OR ? IS NULL OR NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'refunded' AND x.stripe_charge_id = ? AND x.amount_cents = ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, useInv, chId, refunded, cur,
             prior ? prior.rate_mode : null, prior ? prior.rate_value : null, prior ? prior.rate_months : null,
-            delta === null ? null : (delta === 0 ? 0 : 0 - delta), lm ? 1 : 0, when, event.id).run();
+            delta === null ? null : (delta === 0 ? 0 : 0 - delta), lm ? 1 : 0, when, event.id, chId, refunded, chId, refunded).run();
         return;
     }
     if (type === "charge.dispute.created" || type === "charge.dispute.closed") {
         var dCharge = typeof obj.charge === "string" ? obj.charge : (obj.charge && obj.charge.id);
         dCharge = typeof dCharge === "string" ? dCharge.slice(0, 100) : null;
         var paidRow = dCharge ? await env.DB.prepare(
-            "SELECT stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_charge_id = ? ORDER BY rowid LIMIT 1"
+            "SELECT id, stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_charge_id = ? ORDER BY rowid LIMIT 1"
         ).bind(clientId, dCharge).first() : null;
         var dInv = (paidRow && paidRow.stripe_invoice_id) || (await affiliateInvoiceOfCharge(env, lm, charge));
+        // A newer Stripe invoice carries no charge id, so the payment is also found by its invoice.
+        if (!paidRow && dInv) {
+            paidRow = await env.DB.prepare(
+                "SELECT id, stripe_invoice_id FROM affiliate_events WHERE client_id = ? AND kind = 'paid' AND stripe_invoice_id = ? ORDER BY rowid LIMIT 1"
+            ).bind(clientId, dInv).first();
+        }
         var dAmount = typeof obj.amount === "number" && Number.isInteger(obj.amount) ? obj.amount : null;
+        // Security pass 2026-12-07: a LOST dispute (chargeback) takes the commission of that
+        // invoice back, like a refund: what it earned less what refunds already took back.
+        // The amount is worked out inside the INSERT, and only one lost row per charge is written,
+        // so a second closed event cannot subtract twice. A dispute that is won, or only opened, changes nothing.
+        // A lost row with no commission yet is marked rate_mode 'lost', so that a rate put in later
+        // with "include everyone to date" takes it back too (a won dispute has no mark).
+        if (type === "charge.dispute.closed" && obj.status === "lost" && dCharge) {
+            var pid = paidRow ? paidRow.id : null;
+            await env.DB.prepare(
+                "INSERT OR IGNORE INTO affiliate_events " + cols + " SELECT ?, ?, ?, 'dispute_closed', ?, ?, ?, ?, " +
+                "COALESCE((SELECT p.rate_mode FROM affiliate_events p WHERE p.id = ?), 'lost'), " +
+                "(SELECT p.rate_value FROM affiliate_events p WHERE p.id = ?), " +
+                "(SELECT p.rate_months FROM affiliate_events p WHERE p.id = ?), " +
+                "(SELECT CASE WHEN p.commission_cents IS NULL THEN NULL ELSE 0 - MAX(0, p.commission_cents + " +
+                "(SELECT COALESCE(SUM(r.commission_cents), 0) FROM affiliate_events r WHERE r.client_id = p.client_id AND r.kind IN ('refunded', 'dispute_closed') " +
+                "AND r.commission_cents IS NOT NULL AND (r.stripe_charge_id = p.stripe_charge_id OR (p.stripe_invoice_id IS NOT NULL AND r.stripe_invoice_id = p.stripe_invoice_id)))) END " +
+                "FROM affiliate_events p WHERE p.id = ?), ?, ?, ? " +
+                "WHERE NOT EXISTS (SELECT 1 FROM affiliate_events x WHERE x.kind = 'dispute_closed' AND x.commission_cents IS NOT NULL AND x.stripe_charge_id = ?)"
+            ).bind(crypto.randomUUID(), clientId, partner.id, dInv, dCharge, dAmount, cur,
+                pid, pid, pid, pid, lm ? 1 : 0, when, event.id, dCharge).run();
+            return;
+        }
         await env.DB.prepare(
             "INSERT OR IGNORE INTO affiliate_events " + cols + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)"
         ).bind(crypto.randomUUID(), clientId, partner.id, type === "charge.dispute.created" ? "disputed" : "dispute_closed",
             dInv, dCharge, dAmount, cur, lm ? 1 : 0, when, event.id).run();
     }
+}
+
+// ---- a rate put in where there was none: "from today" or "include everyone to date" ----
+// The payments already recorded for one affiliate that carry no commission yet, worked out with
+// the new rate the same way the webhook does it: the first N payments of a business earn (a payment
+// given back in full does not use one up), refunds take back their share, a lost chargeback the rest.
+// Only rows whose commission is still NULL are ever written, so nothing is calculated twice.
+async function affiliatePastPlan(env, partnerId, terms) {
+    var rows = (await env.DB.prepare(
+        "SELECT id, client_id, kind, stripe_invoice_id, stripe_charge_id, amount_cents, rate_mode, commission_cents " +
+        "FROM affiliate_events WHERE partner_id = ? ORDER BY occurred_at, rowid"
+    ).bind(partnerId).all()).results || [];
+    var sameMoney = function(p, r) {
+        return r.client_id === p.client_id && ((!!p.stripe_invoice_id && r.stripe_invoice_id === p.stripe_invoice_id) ||
+            (!!p.stripe_charge_id && r.stripe_charge_id === p.stripe_charge_id));
+    };
+    var used = {}, writes = [], payments = 0, cents = 0;
+    rows.forEach(function(p) {
+        if (p.kind !== "paid") { return; }
+        var before = used[p.client_id] || 0;
+        var refunds = rows.filter(function(r) { return r.kind === "refunded" && sameMoney(p, r); });
+        var givenBack = refunds.some(function(r) { return typeof r.amount_cents === "number" && r.amount_cents >= p.amount_cents; });
+        if (!givenBack) { used[p.client_id] = before + 1; }
+        if (p.commission_cents !== null || p.rate_mode !== null) { return; }
+        var earned = affiliateCalc(terms.mode, terms.value, p.amount_cents);
+        if (earned === null) { return; }
+        if (terms.months !== null && before >= terms.months) { earned = 0; }
+        writes.push({ id: p.id, cents: earned });
+        payments++;
+        var taken = 0;
+        refunds.filter(function(r) { return r.commission_cents === null; })
+            .sort(function(x, y) { return (x.amount_cents === null ? Infinity : x.amount_cents) - (y.amount_cents === null ? Infinity : y.amount_cents); })
+            .forEach(function(r) {
+                var share = (r.amount_cents !== null && p.amount_cents > 0 && r.amount_cents < p.amount_cents) ? Math.round(earned * r.amount_cents / p.amount_cents) : earned;
+                var d = Math.max(0, share - taken);
+                taken += d;
+                writes.push({ id: r.id, cents: d === 0 ? 0 : 0 - d });
+            });
+        var lost = rows.filter(function(r) { return r.kind === "dispute_closed" && r.rate_mode === "lost" && r.commission_cents === null && sameMoney(p, r); })[0];
+        if (lost) {
+            var rest = Math.max(0, earned - taken);
+            taken += rest;
+            writes.push({ id: lost.id, cents: rest === 0 ? 0 : 0 - rest });
+        }
+        cents += earned - taken;
+    });
+    return { writes: writes, payments: payments, cents: cents };
+}
+// What the question needs to know for a list of affiliates: how many businesses each brought,
+// how many payments are waiting with no commission, and what they would come to.
+async function affiliatePast(env, partnerIds, terms) {
+    var out = { businesses: 0, payments: 0, cents: 0, writes: [] };
+    for (var i = 0; i < partnerIds.length; i++) {
+        var n = await env.DB.prepare("SELECT COUNT(*) AS n FROM clients WHERE referred_by_partner_id = ? AND plan = 'business_system'").bind(partnerIds[i]).first();
+        var plan = await affiliatePastPlan(env, partnerIds[i], terms);
+        out.businesses += Number((n && n.n) || 0);
+        out.payments += plan.payments;
+        out.cents += plan.cents;
+        out.writes = out.writes.concat(plan.writes);
+    }
+    return out;
+}
+function affiliatePastStatements(env, writes, terms) {
+    return writes.map(function(w) {
+        return env.DB.prepare("UPDATE affiliate_events SET rate_mode = ?, rate_value = ?, rate_months = ?, commission_cents = ? WHERE id = ? AND commission_cents IS NULL")
+            .bind(terms.mode, terms.value, terms.months, w.cents, w.id);
+    });
+}
+function affiliateAskPast(past) {
+    return jsonErr2("Escolha: a partir de hoje ou incluir todos até agora.", "Choose: from today, or include everyone to date.", 409,
+        { code: "ask_past", businesses: past.businesses, payments: past.payments, past_cents: past.cents });
 }
 
 // Is this sign up phone already a consulting business or a consulting person?
@@ -42796,13 +45711,246 @@ async function affiliatePhoneIsConsulting(env, row) {
 // A sign up whose phone is the partner's own contact phone is flagged for a look
 // (a push to staff). It is still credited.
 async function affiliateReviewCheck(env, row, partner) {
-    if (!(await affiliateEnabled(env))) { return; }
     var p = await env.DB.prepare("SELECT contato FROM apex_partners WHERE id = ?").bind(partner.id).first();
     var contact = String((p && p.contato) || "").replace(/\D/g, "");
     var digits = String(row.phone_e164 || "").replace(/\D/g, "");
     var tail = digits.length === 13 && digits.indexOf("55") === 0 ? digits.slice(2) : digits.slice(-10);
     if (tail.length < 10 || contact.indexOf(tail) === -1) { return; }
     await billingAlert(env, "affiliate_review", { subject_id: row.client_id, client_id: row.client_id, signup_id: row.id, ref: partner.id, name: row.business_name });
+}
+
+// ===========================================================================
+// PAYOUTS (Nicole, 2026-12-07): when an affiliate is paid, and after how many days.
+// Same shape as the commission: a default for everyone (billing_settings) and the
+// affiliate's own (apex_partners), the own one wins, nothing is preset. Apex moves
+// no money: staff pays outside Apex and marks it paid. What was marked paid is kept
+// payment by payment (affiliate_payout_items), so a later change of the delay never
+// changes it. Only real (live mode) payments count.
+// migrations/2026-12-08_affiliate_payouts.sql
+// ===========================================================================
+var AFFILIATE_DELAY_MAX = 365;
+function payoutTermsValid(schedule, day, delay) {
+    if (schedule !== "weekly" && schedule !== "monthly") { return false; }
+    // weekly: 1 Monday to 7 Sunday. monthly: day 1 to 28, so every month has it.
+    if (!Number.isInteger(day) || day < 1 || day > (schedule === "weekly" ? 7 : 28)) { return false; }
+    return Number.isInteger(delay) && delay >= 0 && delay <= AFFILIATE_DELAY_MAX;
+}
+// null = not usable; { schedule: null } = clear it.
+function payoutParseTerms(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) { return null; }
+    if (body.schedule === null) { return { schedule: null, day: null, delay_days: null }; }
+    if (!payoutTermsValid(body.schedule, body.day, body.delay_days)) { return null; }
+    return { schedule: body.schedule, day: body.day, delay_days: body.delay_days };
+}
+function payoutTermsOrNull(schedule, day, delay) {
+    return payoutTermsValid(schedule, day, delay) ? { schedule: schedule, day: day, delay_days: delay } : null;
+}
+async function payoutDefaultsRead(env) {
+    var rows = (await env.DB.prepare(
+        "SELECT key, value FROM billing_settings WHERE key IN ('affiliate_default_payout_schedule', 'affiliate_default_payout_day', 'affiliate_default_payout_delay')"
+    ).all()).results || [];
+    var m = {};
+    rows.forEach(function(r) { m[r.key] = r.value; });
+    return payoutTermsOrNull(m.affiliate_default_payout_schedule, affiliateInt(m.affiliate_default_payout_day), affiliateInt(m.affiliate_default_payout_delay));
+}
+// The calendar day in Eastern time, as YYYY-MM-DD.
+function payoutEasternDay(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return null; }
+    var m = {};
+    new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" })
+        .formatToParts(d).forEach(function(p) { m[p.type] = p.value; });
+    return m.year + "-" + m.month + "-" + m.day;
+}
+function payoutAddDays(day, n) {
+    var d = new Date(day + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+}
+// The first payout day from today on; after today when a payout was already marked today.
+function payoutNextDate(terms, today, paidToday) {
+    var day = paidToday ? payoutAddDays(today, 1) : today;
+    for (var i = 0; i < 63; i++) {
+        var d = new Date(day + "T00:00:00Z");
+        if (terms.schedule === "weekly" ? ((d.getUTCDay() + 6) % 7) + 1 === terms.day : d.getUTCDate() === terms.day) { return day; }
+        day = payoutAddDays(day, 1);
+    }
+    return null;
+}
+// One affiliate's money. Every query is filtered by the partner id given here.
+//   earned = paid + ready + in delay, where a refund or chargeback of money already
+//   paid comes straight out of "ready" (shown as to_deduct when ready would be below zero).
+// With no payout setting, ready, in delay and the next date are null ("not set").
+async function payoutMoney(env, partner) {
+    var rows = (await env.DB.prepare(
+        "SELECT id, client_id, kind, stripe_invoice_id, stripe_charge_id, commission_cents, occurred_at " +
+        "FROM affiliate_events WHERE partner_id = ? AND livemode = 1 ORDER BY occurred_at, rowid"
+    ).bind(partner.id).all()).results || [];
+    // History BEFORE items: a mark saved between the two reads then leaves an old count (the UNIQUE seq refuses it)
+    // or already covered items (the amount no longer matches). The other order could record the same money twice.
+    var history = (await env.DB.prepare(
+        "SELECT amount_cents, paid_at, note FROM affiliate_payouts WHERE partner_id = ? ORDER BY seq DESC"
+    ).bind(partner.id).all()).results || [];
+    var items = (await env.DB.prepare(
+        "SELECT i.event_id, SUM(i.cents) AS cents FROM affiliate_payout_items i JOIN affiliate_payouts p ON p.id = i.payout_id " +
+        "WHERE p.partner_id = ? GROUP BY i.event_id"
+    ).bind(partner.id).all()).results || [];
+    var own = payoutTermsOrNull(partner.payout_schedule, partner.payout_day, partner.payout_delay_days);
+    var terms = own || await payoutDefaultsRead(env);
+    var sameMoney = function(p, r) {
+        return r.client_id === p.client_id && ((!!p.stripe_invoice_id && r.stripe_invoice_id === p.stripe_invoice_id) ||
+            (!!p.stripe_charge_id && r.stripe_charge_id === p.stripe_charge_id));
+    };
+    var payments = rows.filter(function(r) { return r.kind === "paid"; });
+    var groups = {}, earned = 0, counted = 0;
+    rows.forEach(function(r) {
+        if (typeof r.commission_cents !== "number") { return; }
+        var p = r.kind === "paid" ? r : payments.filter(function(x) { return sameMoney(x, r); })[0];
+        var key = p ? p.id : r.id;
+        var g = groups[key] = groups[key] || { id: key, payment: p || null, net: 0 };
+        g.net += r.commission_cents;
+        earned += r.commission_cents;
+        counted++;
+    });
+    var settled = {};
+    items.forEach(function(i) { settled[i.event_id] = i.cents; });
+    var today = payoutEasternDay(new Date().toISOString());
+    var paidToday = history.some(function(h) { return payoutEasternDay(h.paid_at) === today; });
+    var nextDate = terms ? payoutNextDate(terms, today, paidToday) : null;
+    // What is past its delay on a given day, and what is not.
+    var split = function(cutoff) {
+        var out = { ready: 0, waiting: 0, held: 0, lines: [] };
+        Object.keys(groups).forEach(function(key) {
+            var g = groups[key];
+            var left = g.net - (settled[key] || 0);
+            if (!left) { return; }
+            if (left > 0 && g.payment) {
+                // A chargeback still open holds the payment, whatever the delay says.
+                var open = rows.some(function(r) { return r.kind === "disputed" && sameMoney(g.payment, r); }) &&
+                    !rows.some(function(r) { return r.kind === "dispute_closed" && sameMoney(g.payment, r); });
+                var day = payoutEasternDay(g.payment.occurred_at);
+                if (open) { out.held += left; out.waiting += left; return; }
+                if (!day || payoutAddDays(day, terms.delay_days) > cutoff) { out.waiting += left; return; }
+            }
+            out.ready += left;
+            out.lines.push({ event_id: key, cents: left });
+        });
+        return out;
+    };
+    // now: what staff can mark paid today. next: what will be past its delay on the next payout date.
+    var none = { ready: 0, waiting: 0, held: 0, lines: [] };
+    var now = terms ? split(today) : none;
+    var next = terms && nextDate ? split(nextDate) : now;
+    var ready = now.ready, waiting = now.waiting, held = now.held, lines = now.lines;
+    var paid = history.reduce(function(sum, h) { return sum + h.amount_cents; }, 0);
+    var known = counted > 0 || !!(await affiliateTerms(env, partner));
+    return {
+        own: own, terms: terms, lines: lines,
+        next: terms ? { ready_cents: Math.max(0, next.ready), to_deduct_cents: Math.max(0, 0 - next.ready), in_delay_cents: next.waiting } : null,
+        history: history.map(function(h) { return Object.assign({ paid_day: payoutEasternDay(h.paid_at) }, h); }),
+        money: {
+            earned_cents: known ? earned : null,
+            paid_cents: paid,
+            ready_cents: terms ? Math.max(0, ready) : null,
+            to_deduct_cents: terms ? Math.max(0, 0 - ready) : null,
+            in_delay_cents: terms ? waiting : null,
+            held_cents: terms ? held : null,
+            next_payout_date: nextDate
+        }
+    };
+}
+async function payoutPartnerRow(env, id) {
+    return env.DB.prepare(
+        "SELECT id, commission_mode, commission_value, commission_months, payout_schedule, payout_day, payout_delay_days " +
+        "FROM apex_partners WHERE id = ? AND plan = 'business_system'"
+    ).bind(id).first();
+}
+function payoutStaffView(m, defaults) {
+    return jsonOk({ ready: true, own: m.own, defaults: defaults, applies: m.own ? "own" : (m.terms ? "default" : null), money: m.money, history: m.history });
+}
+// GET /api/affiliates/partners/:id/payouts ; PUT .../payout-terms ; POST .../payouts
+// GET and PUT /api/affiliates/payout-defaults. Staff only (ACCESS_SWITCH_ROLES).
+async function handleAffiliatePayoutStaff(request, env, id, action) {
+    var gate = await billingStaffGate(request, env);
+    if (gate.res) { return gate.res; }
+    if (id !== null && !/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return affiliateBadInput(); }
+    var body = action === "read" ? null : await affiliateReadBody(request);
+    try {
+        // Before the migration nothing is read or saved.
+        await env.DB.prepare("SELECT payout_schedule FROM apex_partners LIMIT 1").first();
+        await env.DB.prepare("SELECT 1 AS x FROM affiliate_payout_items LIMIT 1").first();
+        var partner = null;
+        if (id !== null) {
+            partner = await payoutPartnerRow(env, id);
+            if (!partner) { return affiliateNotFound(); }
+        }
+        if (action === "read") {
+            if (id === null) { return jsonOk({ ready: true, defaults: await payoutDefaultsRead(env) }); }
+            return payoutStaffView(await payoutMoney(env, partner), await payoutDefaultsRead(env));
+        }
+        var now = new Date().toISOString();
+        var by = String(gate.user.email || ""), role = String(gate.user.role || "");
+        if (action === "terms") {
+            var terms = payoutParseTerms(body);
+            if (!terms) { return affiliateBadInput(); }
+            var old = id === null ? await payoutDefaultsRead(env)
+                : payoutTermsOrNull(partner.payout_schedule, partner.payout_day, partner.payout_delay_days);
+            var audit = env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .bind(crypto.randomUUID(), "payout:" + (id === null ? "defaults" : id), by, role, JSON.stringify(old), JSON.stringify(terms), now);
+            var put = function(key, value) {
+                if (value === null) { return env.DB.prepare("DELETE FROM billing_settings WHERE key = ?").bind(key); }
+                return env.DB.prepare(
+                    "INSERT INTO billing_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?) " +
+                    "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
+                ).bind(key, String(value), role, now);
+            };
+            await env.DB.batch((id === null
+                ? [put("affiliate_default_payout_schedule", terms.schedule), put("affiliate_default_payout_day", terms.day), put("affiliate_default_payout_delay", terms.delay_days)]
+                : [env.DB.prepare("UPDATE apex_partners SET payout_schedule = ?, payout_day = ?, payout_delay_days = ?, updated_at = datetime('now') WHERE id = ? AND plan = 'business_system'")
+                    .bind(terms.schedule, terms.day, terms.delay_days, id)]).concat([audit]));
+            return jsonOk({ ok: true });
+        }
+        // Mark paid: the amount staff saw must still be the amount that is ready.
+        var note = affiliateProofText(body && body.note, 200, false);
+        if (!body || !Number.isInteger(body.amount_cents) || body.amount_cents <= 0 || note === undefined) { return affiliateBadInput(); }
+        var m = await payoutMoney(env, partner);
+        var changed = function() { return jsonErr2("O valor mudou. Confira e marque de novo.", "The amount changed. Check it and mark it again.", 409, { code: "amount_changed" }); };
+        if (m.money.ready_cents !== body.amount_cents) { return changed(); }
+        var payoutId = crypto.randomUUID();
+        var seq = m.history.length + 1;
+        try {
+            // UNIQUE (partner_id, seq): two marks sent together cannot both be saved.
+            await env.DB.batch([
+                env.DB.prepare("INSERT INTO affiliate_payouts (id, partner_id, seq, amount_cents, note, paid_by, role, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                    .bind(payoutId, id, seq, body.amount_cents, note, by, role, now)
+            ].concat(m.lines.map(function(l) {
+                return env.DB.prepare("INSERT INTO affiliate_payout_items (payout_id, event_id, cents) VALUES (?, ?, ?)").bind(payoutId, l.event_id, l.cents);
+            })));
+        } catch (e2) {
+            if (/UNIQUE/i.test(String(e2 && e2.message))) { return changed(); }
+            throw e2;
+        }
+        return jsonOk({ ok: true });
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return action === "read" ? jsonOk({ ready: false }) : affiliateNotReady();
+    }
+}
+// The partner area's own money, for the signed in affiliate only (s.partner_id).
+// Only the totals and the next date: no business, payment, note or staff name.
+async function affiliateOwnMoney(env, partnerId) {
+    try {
+        var partner = await payoutPartnerRow(env, partnerId);
+        if (!partner) { return { ready: false }; }
+        var m = await payoutMoney(env, partner);
+        // The affiliate sees the amounts as of the next payout date, not as of today.
+        var x = m.money, n = m.next || { ready_cents: null, to_deduct_cents: null, in_delay_cents: null };
+        return { ready: true, earned_cents: x.earned_cents, paid_cents: x.paid_cents, ready_cents: n.ready_cents,
+            to_deduct_cents: n.to_deduct_cents, in_delay_cents: n.in_delay_cents, next_payout_date: x.next_payout_date };
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return { ready: false };
+    }
 }
 
 // ---- staff routes: /api/affiliates/... (ACCESS_SWITCH_ROLES, by name) -----------
@@ -42910,37 +46058,49 @@ async function handleGetAffiliatePartners(request, env) {
             })
         };
     });
-    return jsonOk({ partners: out, defaults: await affiliateDefaultsRead(env), enabled: await affiliateEnabled(env), commission_ready: ready, next_cursor: nextCursor });
+    return jsonOk({ partners: out, defaults: await affiliateDefaultsRead(env), commission_ready: ready, next_cursor: nextCursor });
 }
 
 async function handlePutAffiliateCommission(request, env, id) {
     var gate = await billingStaffGate(request, env);
     if (gate.res) { return gate.res; }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return affiliateBadInput(); }
-    var terms = affiliateParseTerms(await affiliateReadBody(request));
-    if (!terms) { return affiliateBadInput(); }
+    var body = await affiliateReadBody(request);
+    var terms = affiliateParseTerms(body);
+    if (!terms || (body.include_past !== undefined && typeof body.include_past !== "boolean")) { return affiliateBadInput(); }
     var row;
     try { row = await affiliatePartnerRow(env, id); }
     catch (e) { if (affiliateMissingTable(e)) { return affiliateNotReady(); } throw e; }
     if (!row) { return affiliateNotFound(); }
     var old = { mode: row.commission_mode || null, value: typeof row.commission_value === "number" ? row.commission_value : null, months: typeof row.commission_months === "number" ? row.commission_months : null };
     var now = new Date().toISOString();
+    var past = null;
     try {
+        // A rate where there was none (no own rate and no default): ask first when someone was already brought in.
+        if (terms.mode !== null && !(await affiliateTerms(env, row))) {
+            var found = await affiliatePast(env, [id], terms);
+            if (found.businesses || found.payments) {
+                if (body.include_past === undefined) { return affiliateAskPast(found); }
+                if (body.include_past) { past = found; }
+            }
+        }
         await env.DB.batch([
             env.DB.prepare("UPDATE apex_partners SET commission_mode = ?, commission_value = ?, commission_months = ?, updated_at = datetime('now') WHERE id = ? AND plan = 'business_system'")
                 .bind(terms.mode, terms.value, terms.months, id),
             env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                .bind(crypto.randomUUID(), id, String(gate.user.email || ""), String(gate.user.role || ""), JSON.stringify(old), JSON.stringify(terms), now)
-        ]);
+                .bind(crypto.randomUUID(), id, String(gate.user.email || ""), String(gate.user.role || ""), JSON.stringify(old),
+                    JSON.stringify(past ? Object.assign({ include_past: true }, terms) : terms), now)
+        ].concat(past ? affiliatePastStatements(env, past.writes, terms) : []));
     } catch (e2) { if (affiliateMissingTable(e2)) { return affiliateNotReady(); } throw e2; }
-    return jsonOk({ ok: true, terms: terms });
+    return jsonOk({ ok: true, terms: terms, included: past ? { payments: past.payments, cents: past.cents } : null });
 }
 
 async function handlePutAffiliateDefaults(request, env) {
     var gate = await billingStaffGate(request, env);
     if (gate.res) { return gate.res; }
-    var terms = affiliateParseTerms(await affiliateReadBody(request));
-    if (!terms) { return affiliateBadInput(); }
+    var body = await affiliateReadBody(request);
+    var terms = affiliateParseTerms(body);
+    if (!terms || (body.include_past !== undefined && typeof body.include_past !== "boolean")) { return affiliateBadInput(); }
     var old = await affiliateDefaultsRead(env);
     var now = new Date().toISOString();
     var by = String(gate.user.role || "");
@@ -42951,14 +46111,31 @@ async function handlePutAffiliateDefaults(request, env) {
             "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
         ).bind(key, String(value), by, now);
     };
+    var past = null;
     try {
+        // A first default is a new rate for every affiliate without one of their own.
+        if (terms.mode !== null && !affiliateTermsValid(old.mode, old.value, old.months)) {
+            var all = (await env.DB.prepare(
+                "SELECT id, commission_mode, commission_value, commission_months FROM apex_partners WHERE plan = 'business_system' AND " +
+                "(id IN (SELECT referred_by_partner_id FROM clients WHERE referred_by_partner_id IS NOT NULL AND plan = 'business_system') " +
+                "OR id IN (SELECT partner_id FROM affiliate_events)) LIMIT 500"
+            ).all()).results || [];
+            var ids = all.filter(function(p) { return !(p.commission_mode && affiliateTermsValid(p.commission_mode, p.commission_value, p.commission_months)); })
+                .map(function(p) { return p.id; });
+            var found = await affiliatePast(env, ids, terms);
+            if (found.businesses || found.payments) {
+                if (body.include_past === undefined) { return affiliateAskPast(found); }
+                if (body.include_past) { past = found; }
+            }
+        }
         await env.DB.batch([
             put("affiliate_default_mode", terms.mode), put("affiliate_default_value", terms.value), put("affiliate_default_months", terms.months),
             env.DB.prepare("INSERT INTO affiliate_audit (id, scope, changed_by, role, old_terms, new_terms, changed_at) VALUES (?, 'defaults', ?, ?, ?, ?, ?)")
-                .bind(crypto.randomUUID(), String(gate.user.email || ""), by, JSON.stringify(old), JSON.stringify(terms), now)
-        ]);
+                .bind(crypto.randomUUID(), String(gate.user.email || ""), by, JSON.stringify(old),
+                    JSON.stringify(past ? Object.assign({ include_past: true }, terms) : terms), now)
+        ].concat(past ? affiliatePastStatements(env, past.writes, terms) : []));
     } catch (e) { if (affiliateMissingTable(e)) { return affiliateNotReady(); } throw e; }
-    return jsonOk({ ok: true, terms: terms });
+    return jsonOk({ ok: true, terms: terms, included: past ? { payments: past.payments, cents: past.cents } : null });
 }
 
 async function handleGetAffiliateEvents(request, env, id) {
@@ -42997,7 +46174,7 @@ async function handleGetAffiliateEvents(request, env, id) {
 async function affiliateCountsByPartner(env) {
     var base = "SELECT referred_by_partner_id AS pid, " +
         "SUM(CASE WHEN status = 'lead' AND COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS waitlist, " +
-        "SUM(CASE WHEN status != 'lead' THEN 1 ELSE 0 END) AS enrolled, " +
+        "SUM(CASE WHEN status NOT IN ('lead', 'lead_dormant') THEN 1 ELSE 0 END) AS enrolled, " +
         "SUM(CASE WHEN status = 'active' AND COALESCE(archived, 0) = 0 %OFF% THEN 1 ELSE 0 END) AS active " +
         "FROM clients WHERE plan = 'business_system' AND referred_by_partner_id IS NOT NULL GROUP BY referred_by_partner_id";
     var rows;
@@ -43125,6 +46302,11 @@ async function affiliateRoute(request, env, path, method) {
     if (path === "/api/affiliates/defaults" && method === "PUT") { return handlePutAffiliateDefaults(request, env); }
     var c = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/commission$/);
     if (c && method === "PUT") { return handlePutAffiliateCommission(request, env, c[1]); }
+    if (path === "/api/affiliates/payout-defaults" && (method === "GET" || method === "PUT")) { return handleAffiliatePayoutStaff(request, env, null, method === "GET" ? "read" : "terms"); }
+    var pt = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/payout-terms$/);
+    if (pt && method === "PUT") { return handleAffiliatePayoutStaff(request, env, pt[1], "terms"); }
+    var po = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/payouts$/);
+    if (po && (method === "GET" || method === "POST")) { return handleAffiliatePayoutStaff(request, env, po[1], method === "GET" ? "read" : "paid"); }
     var e = path.match(/^\/api\/affiliates\/([^/]+)\/events$/);
     if (e && method === "GET") { return handleGetAffiliateEvents(request, env, e[1]); }
     var acc = path.match(/^\/api\/affiliates\/partners\/([^/]+)\/(access|access-off)$/);
@@ -43377,9 +46559,10 @@ function affLinks(slug) {
     return { link: AFF_LINK_BASE + slug, link_en: AFF_JOIN_EN + slug };
 }
 function affShareText(lang, link) {
+    // Wording approved by Nicole, 2026-12-08. The page adds the contact's first name.
     return lang === "en"
-        ? "Meet Apex, the business system for service businesses: " + link
-        : "Conheça o Apex, o sistema para empresas de serviços: " + link;
+        ? "Hi! How are you? How is the family? I was thinking about you and your business. I would love to show you Apex. It helps you take care of your estimates, contracts and clients in one place. Here is my link: " + link + " When you have a moment, tell me how things are going."
+        : "Oi! Tudo bem? Como vai a família? Lembrei de você e da sua empresa. Quero muito te mostrar o Apex: ele ajuda a cuidar dos orçamentos, contratos e clientes num lugar só. Esse é o meu link: " + link + " Quando puder, me conta como estão as coisas por aí.";
 }
 
 // ---------------------------------------------------------------------------
@@ -43587,10 +46770,19 @@ async function handlePostAffVerifyCode(request, env) {
     if (body.lost_passkey !== true && await twoViewsHasBusinessPasskey(env, row.phone_e164)) { return twoViewsUsePasskeyMsg(); }
     var code = String(body.code || "").replace(/\s/g, "");
     if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
+    // Security pass 2026-12-07: the try is counted BEFORE the code is checked, in one guarded
+    // statement (as signupVerifyCode does), so guesses sent together cannot all pass the limit
+    // on a count read earlier. A right code, or Stytch being down, gives the try back.
+    var take = await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ? AND code_verify_failures < ?")
+        .bind(row.id, PASSKEY_VERIFY_FAILURES_MAX).run();
+    if (!take || !take.meta || take.meta.changes !== 1) { return passkeyFail("link"); }
     var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
-    if (!r.ok || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) {
+    var codeGood = r.ok && passkeyConstantEq(r.data.user_id, row.stytch_user_id);
+    if (codeGood || r.status >= 500 || r.status === 0) {
+        await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = MAX(code_verify_failures - 1, 0) WHERE id = ?").bind(row.id).run();
+    }
+    if (!codeGood) {
         if (r.status >= 500 || r.status === 0) { return passkeyFail("unavailable"); }
-        await env.DB.prepare("UPDATE affiliate_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ?").bind(row.id).run();
         if ((row.code_verify_failures || 0) + 1 >= PASSKEY_VERIFY_FAILURES_MAX) { return passkeyFail("link"); }
         return passkeyFail("code");
     }
@@ -43712,6 +46904,8 @@ async function affSession(request, env) {
 
 // The state of one referred person, as the partner area shows it.
 function affPersonState(c, offSet) {
+    // A lead that went cold never joined: not "Left Apex".
+    if (c.status === "lead_dormant") { return "not_joined"; }
     if (c.status === "lead") { return c.archived ? "not_joined" : "waitlist"; }
     if (c.status === "active" && !c.archived && !offSet[c.id]) { return "active"; }
     return "not_active";
@@ -43786,7 +46980,7 @@ async function affPeople(env, partnerId) {
     // A deleted business still counts as enrolled to date, and is not listed.
     rows.forEach(function(c) {
         var st = c.gone ? "not_active" : affPersonState(c, offSet);
-        if (c.status !== "lead") { tiles.enrolled++; }
+        if (c.status !== "lead" && c.status !== "lead_dormant") { tiles.enrolled++; }
         if (st === "active") { tiles.active++; }
         if (st === "waitlist") { tiles.waitlist++; }
     });
@@ -43797,7 +46991,9 @@ async function affPeople(env, partnerId) {
         return { ref: c.ref, name: who.name, business: who.business, phone: who.phone, whatsapp: who.whatsapp, state: st, since: affEasternDay(c.created_at),
             contacted_at: follow.contacted[c.id] || null, notes: follow.notes[c.id] || [] };
     });
-    return { tiles: tiles, people: people, follow_ready: follow.ready };
+    var refs = {};
+    rows.forEach(function(c) { if (!c.gone) { refs[c.id] = c.ref; } });
+    return { tiles: tiles, people: people, follow_ready: follow.ready, refs: refs };
 }
 // POST follow-contacted { ref } and follow-note { ref, body }. The person is
 // looked up only among this session's own people.
@@ -43827,6 +47023,51 @@ async function handlePostAffFollow(request, env, s, sub) {
         throw e;
     }
 }
+// What the Summary screen draws beyond the totals, for ONE affiliate
+// (partnerId from the session): their own rate and payout rule, their own
+// commission by month and by referred person, and the day a person's access
+// went off. People are named by ref only. null = not available.
+async function affDetail(env, partnerId, refs) {
+    try {
+        var partner = await payoutPartnerRow(env, partnerId);
+        if (!partner) { return null; }
+        var rate = await affiliateTerms(env, partner);
+        var payout = payoutTermsOrNull(partner.payout_schedule, partner.payout_day, partner.payout_delay_days) || await payoutDefaultsRead(env);
+        var events = (await env.DB.prepare(
+            "SELECT client_id, kind, commission_cents, occurred_at FROM affiliate_events WHERE partner_id = ? AND livemode = 1"
+        ).bind(partnerId).all()).results || [];
+        var months = [], byMonth = {}, people = {};
+        var now = payoutEasternDay(new Date().toISOString());
+        var y = Number(now.slice(0, 4)), m = Number(now.slice(5, 7));
+        for (var i = 5; i >= 0; i--) {
+            var d = new Date(Date.UTC(y, m - 1 - i, 1));
+            months.push({ month: d.toISOString().slice(0, 7), cents: 0 });
+            byMonth[months[months.length - 1].month] = months[months.length - 1];
+        }
+        function person(ref) { return people[ref] || (people[ref] = { earned_cents: null, payments: 0, left_on: null }); }
+        events.forEach(function(e) {
+            if (typeof e.commission_cents !== "number") { return; }
+            var day = payoutEasternDay(e.occurred_at);
+            if (day && byMonth[day.slice(0, 7)]) { byMonth[day.slice(0, 7)].cents += e.commission_cents; }
+            if (!refs[e.client_id]) { return; }
+            var p = person(refs[e.client_id]);
+            p.earned_cents = (p.earned_cents || 0) + e.commission_cents;
+            if (e.kind === "paid" && e.commission_cents > 0) { p.payments++; }
+        });
+        try {
+            ((await env.DB.prepare(
+                "SELECT o.client_id, o.off_at FROM client_access_off o JOIN clients c ON c.id = o.client_id WHERE c.referred_by_partner_id = ? AND c.plan = 'business_system'"
+            ).bind(partnerId).all()).results || []).forEach(function(r) { if (refs[r.client_id]) { person(refs[r.client_id]).left_on = affEasternDay(r.off_at); } });
+        } catch (e1) { if (!affMissing(e1)) { throw e1; } }
+        return {
+            rate: rate ? { mode: rate.mode, value: rate.value, months: rate.months } : null,
+            payout: payout, months: months, people: people
+        };
+    } catch (e) {
+        if (!affiliateMissingTable(e)) { throw e; }
+        return null;
+    }
+}
 async function handleGetAffMe(request, env, s) {
     var data = await affPeople(env, s.partner_id);
     var links = affLinks(s.referral_slug);
@@ -43836,6 +47077,8 @@ async function handleGetAffMe(request, env, s) {
         share_pt: affShareText("pt", links.link), share_en: affShareText("en", links.link_en),
         tiles: data.tiles, people: data.people, follow_ready: data.follow_ready,
         wallet: { ready: affWalletReady(env, s) },
+        money: await affiliateOwnMoney(env, s.partner_id),
+        detail: await affDetail(env, s.partner_id, data.refs),
         instagram: { ready: !!env.INSTAGRAM_ACCESS_TOKEN }
     });
 }
@@ -44504,6 +47747,9 @@ async function billingDailySync(env, tickAt) {
     await env.DB.prepare("UPDATE login_maintenance SET last_run = ? WHERE key = ?").bind(JSON.stringify(next), key).run();
     if (next.done && typeof billingSweep === "function") {
         try { await billingSweep(env, { daily: true }); } catch (e) { console.log("billing daily sweep failed"); }
+    }
+    if (next.done) {
+        try { await billingStripeListCheck(env); } catch (eList) { console.log("billing daily list check failed: " + (eList && eList.message)); }
     }
 }
 
@@ -45194,7 +48440,7 @@ async function billingFulfill(env, sessionId) {
         ).bind(nowIso, new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id, new Date(Date.now() - SIGNUP_CLAIM_STALE_MS).toISOString()).run();
     } catch (e) {
         if (/UNIQUE/i.test(String(e && e.message))) {
-            await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
+            await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid, name: row.business_name });
             return { ok: false, code: "in_progress" };
         }
         throw e;
@@ -45211,12 +48457,12 @@ async function billingFulfill(env, sessionId) {
             if (match && match.ambiguous) {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'paid', last_error = 'phone_ambiguous', fulfill_attempts = fulfill_attempts - 1, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
                     .bind(new Date().toISOString(), row.id).run();
-                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid + ":phones", name: row.business_name });
+                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid + ":phones", name: row.business_name });
                 return { ok: false, code: "in_progress" };
             }
             if (match && match.kind === "account") {
                 await env.DB.prepare("UPDATE billing_signups SET state = 'failed', last_error = 'phone_in_use', updated_at = ? WHERE id = ?").bind(new Date().toISOString(), row.id).run();
-                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name });
+                await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid, name: row.business_name });
                 return { ok: false, code: "account_exists" };
             }
             await billingCreateAccount(env, row);
@@ -45231,7 +48477,7 @@ async function billingFulfill(env, sessionId) {
         var dead = !!cur && cur.fulfill_attempts >= SIGNUP_FULFILL_MAX_ATTEMPTS;
         await env.DB.prepare("UPDATE billing_signups SET state = ?, last_error = ?, updated_at = ? WHERE id = ? AND state = 'fulfilling'")
             .bind(dead ? "failed" : "paid", row.last_error === "phone_ambiguous" && !dead ? "phone_ambiguous" : String((e && e.message) || "error").slice(0, 200), new Date().toISOString(), row.id).run();
-        if (dead) { await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, ref: sid, name: row.business_name }); }
+        if (dead) { await billingAlert(env, "paid_no_account", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid, name: row.business_name }); }
         return { ok: false, code: dead ? "failed" : "in_progress" };
     }
 }
@@ -45357,12 +48603,15 @@ async function billingCheckoutEvent(env, event, lm) {
     if (!row) { return "ignored"; }
     var nowIso = new Date().toISOString();
     if (type === "checkout.session.expired") {
-        await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND checkout_session_id = ? AND state = 'checkout'").bind(nowIso, row.id, sid).run();
+        var expRes = await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND checkout_session_id = ? AND state = 'checkout'").bind(nowIso, row.id, sid).run();
+        if (expRes && expRes.meta && expRes.meta.changes === 1) { await signupUnfinishedRaise(env, row.id, sid); }
         return "expired";
     }
     if (!billingSessionSettled(obj)) { return "waiting for payment"; }
     await env.DB.prepare("UPDATE billing_signups SET state = 'paid', claim_expires_at = ?, updated_at = ? WHERE id = ? AND state IN ('checkout', 'expired')")
         .bind(new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), nowIso, row.id).run();
+    try { await env.DB.prepare("UPDATE billing_alerts SET resolved_at = ? WHERE kind = 'signup_unfinished' AND signup_id = ? AND resolved_at IS NULL").bind(nowIso, row.id).run(); }
+    catch (eRes) { console.log("signup unfinished alert not closed: " + (eRes && eRes.message)); }
     var f = await billingFulfill(env, sid);
     return f.ok ? "fulfilled" : "fulfill: " + (f.code || "not finished");
 }
@@ -45474,7 +48723,8 @@ async function billingSweep(env, opts) {
             var s = await billingStripe(env, open[j].livemode ? 1 : 0, "GET", "/v1/checkout/sessions/" + encodeURIComponent(open[j].checkout_session_id));
             if (s && s.status === "complete" && billingSessionSettled(s)) { await billingFulfill(env, open[j].checkout_session_id); }
             else if (s && s.status === "expired") {
-                await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
+                var swExp = await env.DB.prepare("UPDATE billing_signups SET state = 'expired', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
+                if (swExp && swExp.meta && swExp.meta.changes === 1) { await signupUnfinishedRaise(env, open[j].id, open[j].checkout_session_id); }
             } else {
                 await env.DB.prepare("UPDATE billing_signups SET updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), open[j].id).run();
             }
@@ -45551,6 +48801,7 @@ async function billingOwnerGate(request, env) {
     var user = null;
     try { user = await authenticate(request, env); } catch (e) { user = null; }
     if (!user) { return { res: jsonErr("Unauthorized", 401) }; }
+    if (user.preview_billing) { return { who: { clientId: user.preview_client, login: "developer-preview", preview: true }, user: user.preview_billing }; }
     var who = billingOwnerWho(user);
     if (!who) { return { res: jsonErr("Forbidden", 403) }; }
     return { who: who, user: user };
@@ -45565,6 +48816,9 @@ async function billingStaffGate(request, env) {
 }
 // A staff alert that never makes the owner's request wait for a push.
 function billingAlertBg(request, env, kind, o) {
+    // A test in the developer preview never pushes staff.
+    var actor = request ? AUTH_CACHE.get(request) : null;
+    if (actor && actor.preview_client) { return null; }
     var p = billingAlert(env, kind, o).catch(function(e) { console.log("billing alert failed: " + (e && e.message)); });
     var ctx = request ? REQUEST_CTX.get(request) : null;
     if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(p); return null; }
@@ -45644,7 +48898,8 @@ async function billingPortalWork(request, env, who, kind) {
     var nowIso = new Date().toISOString();
     if (isCancel) {
         intentId = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, who.clientId, who.login, nowIso).run();
+        // No intent row from a preview: an unfinished one pushes staff later.
+        if (!who.preview) { await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, who.clientId, who.login, nowIso).run(); }
         billingAlertBg(request, env, "cancel_clicked", { subject_id: who.clientId, client_id: who.clientId, ref: intentId });
     }
     var failRef = intentId || ("portal:" + who.clientId + ":" + nowIso.slice(0, 13));
@@ -45687,7 +48942,7 @@ async function handlePostBillingCancelInApp(request, env) {
     if (r.acct.cancel_at) { return jsonOk({ ok: true, already_scheduled: true, cancel_at: r.acct.cancel_at }); }
     var intentId = crypto.randomUUID();
     var nowIso = new Date().toISOString();
-    await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, g.who.clientId, g.who.login, nowIso).run();
+    if (!g.who.preview) { await env.DB.prepare("INSERT INTO billing_cancel_intents (id, client_id, person_id, clicked_at) VALUES (?, ?, ?, ?)").bind(intentId, g.who.clientId, g.who.login, nowIso).run(); }
     var sub = null;
     try {
         sub = await billingStripe(env, r.acct.livemode ? 1 : 0, "POST", "/v1/subscriptions/" + r.stripe.stripe_subscription_id, { cancel_at_period_end: "true" });
@@ -45935,6 +49190,13 @@ async function billingApplyAccess(env, clientId) {
             catch (eCl) { console.log("billing: cancel closure not recorded: " + (eCl && eCl.message)); }
         }
         return { action: acted };
+    }
+    // Security pass 2026-12-08: the staff turn on covers the failure it was given for. Once the
+    // subscription is paid and healthy again it has done its job and is cleared, so a failure
+    // months later locks like any other business. Before, one turn on meant no lock ever again.
+    if (want === "on" && !compOnly && a.staff_on_at && (a.status === "active" || a.status === "trialing") && !a.past_due_since) {
+        try { await env.DB.prepare("UPDATE billing_accounts SET staff_on_at = NULL WHERE client_id = ?").bind(clientId).run(); }
+        catch (eClearOn) { if (!clientAccessTableAbsent(eClearOn)) { throw eClearOn; } }
     }
     // Apex staff turned it on: billing never shuts it off again while that stands.
     if (want === "off" && a.staff_on_at) { return { action: "none", why: "staff_on" }; }
@@ -46469,10 +49731,21 @@ async function gmStripeRecordCardPayment(env, request, eventId, clientId, invId,
     if (dup) { return "already recorded"; }
     var pid = crypto.randomUUID();
     var now = new Date().toISOString().slice(0, 19).replace("T", " ");
-    await env.DB.prepare(
-        "INSERT INTO gm_invoice_payments (id, invoice_id, client_id, amount_cents, paid_date, method, reference, note, state, recorded_by, recorded_by_role, verified_by, verified_at) " +
-        "VALUES (?, ?, ?, ?, ?, 'card', ?, ?, 'verified', 'Stripe', 'system', 'Stripe', ?)"
-    ).bind(pid, invId, clientId, amount, gmEasternToday(), ref, noteText, now).run();
+    // Security pass 2026-12-07: the claim row above is written before the
+    // payment. When the payment write failed, Stripe's retry met the claim and
+    // was answered "already recorded": the customer had paid and the invoice
+    // never showed it. A failed write now gives the claim back, so the retry
+    // records the payment (the reference check above still stops a double).
+    try {
+        await env.DB.prepare(
+            "INSERT INTO gm_invoice_payments (id, invoice_id, client_id, amount_cents, paid_date, method, reference, note, state, recorded_by, recorded_by_role, verified_by, verified_at) " +
+            "VALUES (?, ?, ?, ?, ?, 'card', ?, ?, 'verified', 'Stripe', 'system', 'Stripe', ?)"
+        ).bind(pid, invId, clientId, amount, gmEasternToday(), ref, noteText, now).run();
+    } catch (payErr) {
+        try { await env.DB.prepare("DELETE FROM gm_stripe_events WHERE event_id = ? AND client_id = ? AND invoice_id = ?").bind(eventId, clientId, invId).run(); }
+        catch (claimErr) { console.error("card payment: the claim could not be given back", claimErr && claimErr.message); }
+        throw payErr;
+    }
     await gmInvIssueReceipt(env, clientId, pid, request);
     await gmFinancePostPayment(env, clientId, pid, "payment");
     if (inv.lead_id) {
@@ -47214,7 +50487,7 @@ async function handlePostContractAdminDoc(kind, request, env) {
         if (!versionLabel) { return jsonErr("Informe a versão do documento (por exemplo a data da publicação).", 400); }
         // Never overwritten: every upload is a new object keyed by time.
         var key = "contracts/admin/" + kind + "-" + Date.now() + ".pdf";
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
         var actor = actorName(user);
         await env.DB.batch([
             env.DB.prepare("INSERT INTO contract_admin_settings (key, value, set_by, set_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT (key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, set_at = datetime('now')").bind(keys[0], key, actor),
@@ -49897,6 +53170,15 @@ function contractDisplayNumber(c) { return c.number + (c.revision > 1 ? "-R" + c
 var CONTRACT_POOL_SAFETY_FEATURES = ["(a) Isolated from the home by an enclosure that meets s. 515.29", "(b) Approved safety pool cover", "(c) Exit alarms on all doors and windows with direct access (85 dB A at 10 feet)", "(d) Self-closing, self-latching devices on all doors with direct access (release no lower than 54 inches)", "(e) Swimming pool alarm certified to ASTM F2208"];
 function contractSignerAllowed(user, settings, client) {
     var seller = sessionSellerName(user);
+    // Security pass 2026-12-08: the people a business adds (partner, staff with finance, staff)
+    // signed here as the owner, in the owner's name. The permission the app already has is the
+    // signer list: such a login signs only when it is on that list (by its username), under
+    // its own name. The owner and Apex staff are as before.
+    var addedPerson = !!user && user.role === "client" && !!user.login_role && user.login_role !== "client" && user.login_role !== "seller";
+    if (addedPerson) {
+        var mine = (settings.signers || []).filter(function(s) { return !!s.username && !!user.username && s.username === user.username; })[0];
+        return mine ? { ok: true, name: mine.name || actorName(user) } : { ok: false, name: actorName(user) };
+    }
     if (!seller) { return { ok: true, name: settings.owner_signer_name || actorName(user) }; }
     // G3b: a signer picked from the salesperson list is linked by that login's
     // username (stable), so renaming the salesperson never stops them signing;
@@ -50031,7 +53313,7 @@ async function contractBuildSignedRender(env, c, ctx) {
     var key = "contracts/" + c.id + "/signed-r" + c.revision + ".json";
     // The object first (same key and same bytes if two readers race), then
     // the row, claimed once.
-    await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+    await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
     var res = await env.DB.prepare("UPDATE gm_contracts SET signed_render_r2_key = ?, signed_render_hash = ? WHERE id = ? AND homeowner_signed_at IS NOT NULL AND signed_render_r2_key IS NULL").bind(key, hash, c.id).run();
     if (res.meta && res.meta.changes) {
         c.signed_render_r2_key = key; c.signed_render_hash = hash;
@@ -50194,6 +53476,16 @@ async function handleGetContractSettings(id, request, env) {
             var lg = sellerLogins.filter(function(l) { return String(l.seller_name).trim() === String(n).trim(); })[0];
             return { name: n, username: lg ? lg.username : null };
         });
+        // Security pass 2026-12-08: a partner or staff login signs for the company only when it
+        // is on the signer list, so the owner must be able to pick one here too. They come after
+        // the salespeople, each with its role, linked by the login's username like a salesperson.
+        var addedLogins = (await env.DB.prepare(
+            "SELECT username, seller_name, role FROM client_logins WHERE client_id = ? AND role IN ('partner', 'staff_finance', 'staff') AND seller_name IS NOT NULL ORDER BY seller_name COLLATE NOCASE"
+        ).bind(id).all()).results || [];
+        addedLogins.forEach(function(l) {
+            if (salespeople.some(function(p) { return p.username === l.username; })) { return; }
+            salespeople.push({ name: l.seller_name, username: l.username, role: l.role });
+        });
         var ownerDefault = gmOwnerFirstName(client) ? String(client.owners).split(/\s*(?:&|;|,|\se\s|\sE\s|\sand\s)\s*/)[0].trim() : (doc.legal_name || (client && client.name) || "");
         return jsonOk({
             settings: settings,
@@ -50257,9 +53549,9 @@ async function handlePutContractSettings(id, request, env) {
             var nm = gmStr(signers[i] && signers[i].name, 120), ph = gmStr(signers[i] && signers[i].phone, 40), un = gmStr(signers[i] && signers[i].username, 120);
             if (!nm) { continue; }
             if (!ph || gmWaDigitsServer(ph).length < 10) { return jsonErr2("Toda pessoa autorizada precisa de telefone: " + nm, "Every authorized signer needs a phone number: " + nm, 400); }
-            // G3b: keep the link only to a seller login of THIS business.
+            // G3b: keep the link only to a login of THIS business (a salesperson, or a partner or staff person).
             if (un) {
-                var lgOk = await env.DB.prepare("SELECT username FROM client_logins WHERE username = ? AND client_id = ? AND role = 'seller'").bind(un, id).first();
+                var lgOk = await env.DB.prepare("SELECT username FROM client_logins WHERE username = ? AND client_id = ? AND role IN ('seller', 'partner', 'staff_finance', 'staff')").bind(un, id).first();
                 if (!lgOk) { un = null; }
             }
             cleanSigners.push(un ? { name: nm, phone: ph, username: un } : { name: nm, phone: ph });
@@ -50619,7 +53911,7 @@ async function handleGetGmContracts(id, request, env) {
         var sellerName = effectiveSellerName(user, request);
         var sql = "SELECT c.id, c.job_id, c.lead_id, c.number, c.revision, c.status, c.contract_amount_cents, c.company_signed_at, c.company_signature_voided_at, c.sent_at, c.homeowner_signed_at, c.routed_to_name, c.created_at, c.offer_expiry_date, c.decline_reason, c.change_request_text, j.obra AS job_name, l.vendedor FROM gm_contracts c JOIN gm_jobs j ON j.id = c.job_id LEFT JOIN gm_leads l ON l.id = c.lead_id WHERE c.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (jobId) { sql += " AND c.job_id = ?"; binds.push(jobId); }
         sql += " ORDER BY c.created_at DESC LIMIT 200";
         var stmt = env.DB.prepare(sql);
@@ -50873,7 +54165,7 @@ async function contractStoreSignature(env, c, which, dataUrl) {
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
     var key = "contracts/" + c.id + "/sig-" + which + "-r" + c.revision + "-" + Date.now() + ".png";
-    await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
+    await r2PutWithRetry(env.ASSETS, key, bytes, { httpMetadata: { contentType: "image/png" } });
     return { key: key };
 }
 
@@ -50885,7 +54177,7 @@ async function contractStoreSnapshot(env, id, c, ctx, request) {
     var hash = await sha256Hex(json);
     // Never overwritten: a re-signing after a change request keeps the earlier snapshot.
     var key = "contracts/" + c.id + "/snapshot-r" + c.revision + "-" + Date.now() + ".json";
-    await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+    await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
     return { hash: hash, key: key };
 }
 
@@ -51235,9 +54527,9 @@ async function handlePostGmContractCustomClause(id, cid, request, env) {
         await gmRunUpdate(env, "UPDATE gm_contracts SET selections_json = ?, has_custom_clause = 1, updated_at = datetime('now') WHERE id = ? AND client_id = ?", [JSON.stringify(c.selections), cid, id]);
         await gmContractEvent(env, id, cid, actorName(user), "custom_clause_added", { area: area, custom_clause_id: ccid });
         try {
-            var emails = (await env.DB.prepare("SELECT email FROM users WHERE role IN ('developer','rafa')").all()).results.map(function(r) { return r.email; }).filter(Boolean);
+            var emails = await pushRecipientsForClient(env, id, ["developer", "rafa"]);
             var client = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(id).first();
-            if (emails.length) { await pushToUsers(env, emails, { title: "Cláusula personalizada", body: (client ? client.name : id) + " escreveu uma cláusula própria em " + area + " (" + contractDisplayNumber(c) + ")", url: "/dashboard.html" }); }
+            if (emails.length && !user.preview_client) { await pushToUsers(env, emails, { title: "Cláusula personalizada", body: (client ? client.name : id) + " escreveu uma cláusula própria em " + area + " (" + contractDisplayNumber(c) + ")", url: "/dashboard.html" }); }
         } catch (e3) { console.error("custom clause push failed", e3 && e3.message); }
         return jsonOk({ created: true, custom_clause_id: ccid });
     } catch (e) {
@@ -51470,6 +54762,90 @@ function metaDialogUrl(cfg, state) {
 
 // Back to the owner's settings screen. The address carries one plain word and
 // nothing else: never the code, never a token.
+// ---------------------------------------------------------------------------
+// THE FINISH STEP of a supplier or lead source sign-in (security bug S3,
+// 2026-12-16). The return address of ABC Supply, Thumbtack and Facebook is
+// public and carries only the state, so it proves which business STARTED the
+// sign-in and nothing about who is holding the browser that came back: an
+// owner could send their own connect link to somebody else and receive that
+// person's account. So the return writes no connection. It seals what the
+// provider gave into gm_connect_finish and hands the returning browser a
+// one-time code after the # of the portal address (never sent to a server).
+// The portal, signed in, posts that code to .../finish, and only a session of
+// the SAME business gets the connection written. A code that reaches the
+// wrong business, or nobody, dies with its row.
+// ---------------------------------------------------------------------------
+var CONNECT_FINISH = { minutes: 15, providers: ["abc", "meta", "thumbtack"] };
+
+// No table yet (deploy ahead of the migration): the return keeps the old way.
+// ONLY a missing table means that. Any other database error is thrown, so the
+// return answers "not connected, nothing changed" and never falls back to
+// writing the connection by itself.
+async function connectFinishReady(env) {
+    try {
+        await env.DB.prepare("SELECT finish_hash FROM gm_connect_finish LIMIT 1").first();
+        return true;
+    } catch (e) {
+        if (/no such table/i.test(String((e && e.message) || ""))) { return false; }
+        throw e;
+    }
+}
+
+async function connectFinishHash(code) {
+    var buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(code)));
+    var bytes = new Uint8Array(buf);
+    var out = "";
+    for (var i = 0; i < bytes.length; i++) { out += bytes[i].toString(16).padStart(2, "0"); }
+    return out;
+}
+
+// Holds what the provider gave and answers the one-time code. Only the newest
+// held sign-in of a business and provider counts.
+async function connectFinishHold(env, provider, clientId, payload) {
+    var code = gmEstNewToken();
+    var sealed = await tokenSeal(env, JSON.stringify(payload));
+    await env.DB.batch([
+        env.DB.prepare("DELETE FROM gm_connect_finish WHERE (provider = ? AND client_id = ?) OR expires_at <= datetime('now')").bind(provider, clientId),
+        env.DB.prepare("INSERT INTO gm_connect_finish (finish_hash, provider, client_id, payload_sealed, expires_at) VALUES (?, ?, ?, ?, datetime('now', ?))")
+            .bind(await connectFinishHash(code), provider, clientId, sealed, "+" + CONNECT_FINISH.minutes + " minutes")
+    ]);
+    return code;
+}
+
+// Uses the code up and answers what was held, or null. The row goes whatever
+// the answer, so a code tried by the wrong business cannot be tried again.
+async function connectFinishTake(env, provider, clientId, code) {
+    if (!/^[a-f0-9]{48}$/.test(String(code || ""))) { return null; }
+    var hash = await connectFinishHash(code);
+    var row = await env.DB.prepare(
+        "SELECT provider, client_id, payload_sealed, (expires_at > datetime('now')) AS live FROM gm_connect_finish WHERE finish_hash = ?"
+    ).bind(hash).first();
+    if (!row) { return null; }
+    var del = await env.DB.prepare("DELETE FROM gm_connect_finish WHERE finish_hash = ?").bind(hash).run();
+    if (!del.meta || del.meta.changes !== 1) { return null; }
+    if (row.provider !== provider || row.client_id !== clientId || !row.live) {
+        console.log("connect finish refused: provider=" + provider + " same_business=" + (row.client_id === clientId) + " live=" + !!row.live);
+        return null;
+    }
+    try { return JSON.parse(await tokenOpen(env, row.payload_sealed)); } catch (e) { return null; }
+}
+
+// The return address when the connection still has to be finished.
+function connectFinishBack(portalReturn, provider, code) {
+    return new Response(null, { status: 302, headers: {
+        "Location": portalReturn + "&" + provider + "=finish#" + provider + "fc=" + code,
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+    } });
+}
+
+// The finish code of a POST body, or "".
+async function connectFinishCode(request) {
+    var body = {};
+    try { body = await request.json(); } catch (e) { body = {}; }
+    return String((body && body.code) || "");
+}
+
 function metaBack(result) {
     return new Response(null, { status: 302, headers: {
         "Location": META.portal_return + "&meta=" + encodeURIComponent(result),
@@ -51521,6 +54897,15 @@ async function metaSubscribePage(env, clientId, pageId, on) {
     var token = "";
     try { token = await tokenOpen(env, page.token_sealed); } catch (e0) { token = ""; }
     if (on) {
+        // Security pass 2026-12-08: one Page feeds ONE business. Leads go to the newest
+        // connection (metaProcessEvent), so a second business turning the same Page on used
+        // to take every new lead from the first without a word. It is refused, and told why.
+        var taken = await env.DB.prepare("SELECT id FROM gm_meta_pages WHERE page_id = ? AND client_id <> ? AND subscribed = 1 LIMIT 1").bind(pageId, clientId).first();
+        if (taken) {
+            await env.DB.prepare("UPDATE gm_meta_pages SET subscribed = 0, last_error = ?, updated_at = datetime('now') WHERE id = ?")
+                .bind("This Page already sends its leads to another business in Apex. Turn it off there first.", page.id).run();
+            return false;
+        }
         try {
             if (!token) { throw new Error("The stored Page token could not be opened"); }
             await metaGraph("POST", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { subscribed_fields: META.subscribed_fields, access_token: token }, [token]);
@@ -51697,6 +55082,26 @@ async function handleGetMetaCallback(request, env) {
         var granted = await metaGrantedPages(token, secrets);
         if (!granted.length) { return metaBack("nopages"); }
 
+        var held = { token: token, meta_user_id: metaUserId, meta_business_id: metaBusinessId, granted: granted };
+        if (await connectFinishReady(env)) {
+            return connectFinishBack(META.portal_return, "meta", await connectFinishHold(env, "meta", clientId, held));
+        }
+        console.log("meta callback: gm_connect_finish is missing, the connection is written at the return");
+        var anyOnOld = await metaConnectApply(env, request, clientId, held, st.actor_name || null, st.login_key || null);
+        return metaBack(anyOnOld ? "connected" : "pages");
+    } catch (e) {
+        console.error("meta callback failed: " + metaScrub(e && e.message, secrets));
+        return metaBack("failed");
+    }
+}
+
+// Writes the Facebook connection from what the sign-in gave. True when a Page
+// that was on before is on again.
+async function metaConnectApply(env, request, clientId, held, actor, login) {
+        var token = held.token;
+        var metaUserId = held.meta_user_id || null;
+        var metaBusinessId = held.meta_business_id || null;
+        var granted = held.granted || [];
         var sealed = await tokenSeal(env, token);
         for (var s = 0; s < granted.length; s++) { granted[s].sealed = await tokenSeal(env, granted[s].access_token); }
 
@@ -51708,7 +55113,7 @@ async function handleGetMetaCallback(request, env) {
             "VALUES (?, ?, ?, ?, ?, ?, datetime('now'), 0, NULL, NULL, datetime('now')) " +
             "ON CONFLICT (client_id) DO UPDATE SET token_sealed = excluded.token_sealed, meta_business_id = excluded.meta_business_id, meta_user_id = excluded.meta_user_id, " +
             "connected_by = excluded.connected_by, connected_login = excluded.connected_login, connected_at = excluded.connected_at, needs_reconnect = 0, reconnect_pushed_at = NULL, last_error = NULL, updated_at = excluded.updated_at"
-        ).bind(clientId, sealed, metaBusinessId, metaUserId, st.actor_name || null, st.login_key || null)];
+        ).bind(clientId, sealed, metaBusinessId, metaUserId, actor || null, login || null)];
         var keep = {};
         granted.forEach(function(g) {
             keep[g.id] = true;
@@ -51733,10 +55138,25 @@ async function handleGetMetaCallback(request, env) {
             }
         }
         if (anyOn) { await metaAfter(request, metaRetryStored(env, clientId)); }
-        return metaBack(anyOn ? "connected" : "pages");
+        return anyOn;
+}
+
+// POST /api/clients/:id/gm/meta/finish   { code }   (owner only)
+// The signed-in portal finishes the sign-in its own browser came back from.
+async function handlePostGmMetaFinish(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = metaOwnerGuard(user, id);
+        if (block) { return block; }
+        var cfg = metaSettings(env);
+        if (!cfg.ready || !(await metaTablesReady(env)) || !(await connectFinishReady(env))) { return metaNotAvailable(); }
+        var held = await connectFinishTake(env, "meta", id, await connectFinishCode(request));
+        if (!held) { return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 409); }
+        var anyOn = await metaConnectApply(env, request, id, held, actorName(user), String(user.username || user.email || "") || null);
+        return jsonOk({ result: anyOn ? "connected" : "pages" });
     } catch (e) {
-        console.error("meta callback failed: " + metaScrub(e && e.message, secrets));
-        return metaBack("failed");
+        console.error("meta finish failed: " + metaScrub(e && e.message));
+        return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 500);
     }
 }
 
@@ -52012,8 +55432,8 @@ async function metaProcessEvent(env, leadgenId) {
         }
         var rawLead = JSON.stringify(lead);
         // A lead this event already created (the claim was lost half way).
-        var made = await env.DB.prepare("SELECT id FROM gm_leads WHERE client_id = ? AND meta_leadgen_id = ?").bind(clientId, leadgenId).first();
-        var leadId = made ? made.id : null;
+        var made = await env.DB.prepare("SELECT id, merged_into_lead_id FROM gm_leads WHERE client_id = ? AND meta_leadgen_id = ?").bind(clientId, leadgenId).first();
+        var leadId = made ? (made.merged_into_lead_id || made.id) : null;
         var f = metaLeadFields(lead);
         if (!leadId) {
             var config = await gmGetConfig(env, clientId);
@@ -52246,10 +55666,18 @@ var THUMBTACK_NA_EN = "Not available yet.";
 
 // The Worker settings, trimmed. ready is false when the app id or secret of the
 // current mode is missing, or when there is no key to seal the tokens with.
-function thumbtackSettings(env) {
+// The businesses named in THUMBTACK_STAGING_CLIENTS (default: the test client)
+// stay on STAGING even after THUMBTACK_ENV turns everyone else to production,
+// the same way the ABC test client stays on the Sandbox. Callers that act for one
+// business pass its id.
+function thumbtackSettings(env, clientId) {
     var e = env || {};
-    var mode = String(e.THUMBTACK_ENV || "").trim().toLowerCase() === "production" ? "production" : "staging";
-    var authOrigin = String(e.THUMBTACK_AUTH_ORIGIN || "").trim().replace(/\/+$/, "") || THUMBTACK.auth_origin[mode];
+    var globalMode = String(e.THUMBTACK_ENV || "").trim().toLowerCase() === "production" ? "production" : "staging";
+    var stagingClients = String(e.THUMBTACK_STAGING_CLIENTS === undefined || e.THUMBTACK_STAGING_CLIENTS === null ? "test-client-temp-001" : e.THUMBTACK_STAGING_CLIENTS)
+        .split(",").map(function(x) { return x.trim(); }).filter(function(x) { return !!x; });
+    var mode = clientId && stagingClients.indexOf(String(clientId)) !== -1 ? "staging" : globalMode;
+    // The auth override belongs to the global mode only.
+    var authOrigin = (mode === globalMode && String(e.THUMBTACK_AUTH_ORIGIN || "").trim().replace(/\/+$/, "")) || THUMBTACK.auth_origin[mode];
     // Staging and production use DIFFERENT credentials, kept under different
     // secret names so one can never be sent to the other's host.
     var staging = mode !== "production";
@@ -52261,11 +55689,9 @@ function thumbtackSettings(env) {
         auth_origin: authOrigin
     };
     out.ready = !!(out.client_id && out.client_secret && String(e.TOKEN_ENC_KEY || "").trim());
-    // STAGING is a test site: only the businesses named in THUMBTACK_STAGING_CLIENTS
-    // (comma separated client ids; default is the test client) may use it, so no
-    // real owner is ever sent to Thumbtack's test login. Production has no list.
-    out.staging_clients = String(e.THUMBTACK_STAGING_CLIENTS === undefined || e.THUMBTACK_STAGING_CLIENTS === null ? "test-client-temp-001" : e.THUMBTACK_STAGING_CLIENTS)
-        .split(",").map(function(x) { return x.trim(); }).filter(function(x) { return !!x; });
+    // STAGING is a test site: only the businesses on the list may use it, so no
+    // real owner is ever sent to Thumbtack's test login.
+    out.staging_clients = stagingClients;
     return out;
 }
 
@@ -52459,7 +55885,7 @@ async function thumbtackAccessToken(env, cfg, clientId) {
 
 // What the card shows. Never a token, and never Thumbtack's own error text.
 async function thumbtackStatusPayload(env, clientId) {
-    var cfg = thumbtackSettings(env);
+    var cfg = thumbtackSettings(env, clientId);
     if (!cfg.ready || !thumbtackClientAllowed(cfg, clientId) || !(await thumbtackTablesReady(env))) { return { available: false, connected: false, businesses: [] }; }
     var conn = await env.DB.prepare("SELECT connected_by, connected_at, needs_reconnect FROM gm_thumbtack_connections WHERE client_id = ?").bind(clientId).first();
     if (!conn) { return { available: true, connected: false, businesses: [] }; }
@@ -52537,7 +55963,7 @@ async function thumbtackRemoveConnection(env, cfg, clientId) {
     }
     await env.DB.batch([
         env.DB.prepare("UPDATE gm_thumbtack_events SET raw_event = NULL WHERE client_id = ?").bind(clientId),
-        env.DB.prepare("UPDATE gm_leads SET thumbtack_details_json = NULL, thumbtack_lead_price = NULL WHERE client_id = ? AND thumbtack_negotiation_id IS NOT NULL").bind(clientId),
+        env.DB.prepare("UPDATE gm_leads SET thumbtack_details_json = NULL, thumbtack_lead_price = NULL, thumbtack_review_link = NULL WHERE client_id = ? AND thumbtack_negotiation_id IS NOT NULL").bind(clientId),
         env.DB.prepare("DELETE FROM gm_thumbtack_businesses WHERE client_id = ?").bind(clientId),
         env.DB.prepare("DELETE FROM gm_thumbtack_connections WHERE client_id = ?").bind(clientId)
     ]);
@@ -52586,7 +56012,7 @@ async function handlePostGmThumbtackConnect(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         var state = gmEstNewToken();
         await env.DB.prepare(
@@ -52605,7 +56031,7 @@ async function handlePostGmThumbtackDisconnect(id, request, env) {
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
         if (!(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
-        await thumbtackRemoveConnection(env, thumbtackSettings(env), id);
+        await thumbtackRemoveConnection(env, thumbtackSettings(env, id), id);
         return jsonOk(await thumbtackStatusPayload(env, id));
     } catch (e) {
         return jsonErr("Error disconnecting Thumbtack: " + metaScrub(e && e.message), 500);
@@ -52619,7 +56045,7 @@ async function handleGetGmThumbtackPhones(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         var conn = await env.DB.prepare("SELECT client_id FROM gm_thumbtack_connections WHERE client_id = ?").bind(id).first();
         if (!conn) { return jsonErr2("O Thumbtack não está conectado.", "Thumbtack is not connected.", 409); }
@@ -52664,7 +56090,7 @@ async function handlePostGmThumbtackPhones(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
@@ -52692,7 +56118,7 @@ async function handlePostGmThumbtackTestLead(id, request, env) {
         var user = await authenticate(request, env);
         var block = thumbtackOwnerGuard(user, id);
         if (block) { return block; }
-        var cfg = thumbtackSettings(env);
+        var cfg = thumbtackSettings(env, id);
         if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env))) { return thumbtackNotAvailable(); }
         if (cfg.mode !== "staging") { return jsonErr2("O lead de teste s\u00f3 existe no ambiente de testes.", "The test lead only exists in the testing environment.", 403); }
         var biz = await env.DB.prepare(
@@ -52713,8 +56139,9 @@ async function handlePostGmThumbtackTestLead(id, request, env) {
 // was. With no state or code (Thumbtack's own address check, or the Request
 // Access form) it answers the plain note it always did.
 async function handleGetThumbtackCallback(request, env) {
-    var cfg = thumbtackSettings(env);
-    var secrets = [cfg.client_secret];
+    // The business is known only after the state row is read. Until then scrub both pairs.
+    var cfg = null;
+    var secrets = [env && env.THUMBTACK_CLIENT_SECRET, env && env.THUMBTACK_STAGING_CLIENT_SECRET].map(function(x) { return String(x || "").trim(); }).filter(function(x) { return !!x; });
     var url = null;
     try { url = new URL(request.url); } catch (e0) { url = null; }
     var code = url ? String(url.searchParams.get("code") || "") : "";
@@ -52727,10 +56154,12 @@ async function handleGetThumbtackCallback(request, env) {
     }
     try {
         if (code) { secrets.push(code); }
-        if (!cfg.ready || !(await thumbtackTablesReady(env))) { return thumbtackBack("failed"); }
+        if (!(await thumbtackTablesReady(env))) { return thumbtackBack("failed"); }
         var st = await thumbtackStateUse(env, stateParam);
         if (!st || !code || url.searchParams.get("error")) { return thumbtackBack("failed"); }
         var clientId = st.client_id;
+        cfg = thumbtackSettings(env, clientId);
+        if (!cfg.ready) { return thumbtackBack("failed"); }
 
         var t = await thumbtackTokenCall(cfg, { grant_type: "authorization_code", code: code, redirect_uri: thumbtackRedirectUri() }, secrets);
         secrets.push(t.access);
@@ -52744,6 +56173,31 @@ async function handleGetThumbtackCallback(request, env) {
         var granted = await thumbtackGrantedBusinesses(cfg, t.access, secrets);
         if (!granted.length) { return thumbtackBack("nobusinesses"); }
 
+        var held = { access: t.access, refresh: t.refresh || null, expires_in: t.expires_in, at: Date.now(), thumbtack_user_id: ttUserId, granted: granted };
+        if (await connectFinishReady(env)) {
+            return connectFinishBack(THUMBTACK.portal_return, "thumbtack", await connectFinishHold(env, "thumbtack", clientId, held));
+        }
+        console.log("thumbtack callback: gm_connect_finish is missing, the connection is written at the return");
+        var anyOnOld = await thumbtackConnectApply(env, cfg, clientId, held, st.actor_name || null, st.login_key || null);
+        return thumbtackBack(anyOnOld ? "connected" : "nowebhook");
+    } catch (e) {
+        console.error("thumbtack callback failed: " + metaScrub(e && e.message, secrets));
+        return thumbtackBack("failed");
+    }
+}
+
+// The seconds a held token still has: its life minus the wait for the finish.
+function connectFinishSecondsLeft(held) {
+    var waited = Math.max(0, Math.floor((Date.now() - Number(held.at || Date.now())) / 1000));
+    return Math.max(0, Math.floor(Number(held.expires_in) || 0) - waited);
+}
+
+// Writes the Thumbtack connection from what the sign-in gave. True when a lead
+// webhook is on.
+async function thumbtackConnectApply(env, cfg, clientId, held, actor, login) {
+        var t = { access: held.access, refresh: held.refresh || null, expires_in: connectFinishSecondsLeft(held) };
+        var ttUserId = held.thumbtack_user_id || null;
+        var granted = held.granted || [];
         var sealed = await tokenSeal(env, t.access);
         var sealedRefresh = t.refresh ? await tokenSeal(env, t.refresh) : null;
         var before = {};
@@ -52755,7 +56209,7 @@ async function handleGetThumbtackCallback(request, env) {
             "ON CONFLICT (client_id) DO UPDATE SET token_sealed = excluded.token_sealed, refresh_sealed = excluded.refresh_sealed, token_expires_at = excluded.token_expires_at, " +
             "thumbtack_user_id = excluded.thumbtack_user_id, connected_by = excluded.connected_by, connected_login = excluded.connected_login, connected_at = excluded.connected_at, " +
             "needs_reconnect = 0, reconnect_pushed_at = NULL, last_error = NULL, updated_at = excluded.updated_at"
-        ).bind(clientId, sealed, sealedRefresh, "+" + t.expires_in + " seconds", ttUserId, st.actor_name || null, st.login_key || null)];
+        ).bind(clientId, sealed, sealedRefresh, "+" + t.expires_in + " seconds", ttUserId, actor || null, login || null)];
         var keep = {};
         granted.forEach(function(g) {
             keep[g.id] = true;
@@ -52776,10 +56230,25 @@ async function handleGetThumbtackCallback(request, env) {
         for (var g2 = 0; g2 < granted.length; g2++) {
             if (await thumbtackSubscribe(env, cfg, clientId, granted[g2].id, true)) { anyOn = true; }
         }
-        return thumbtackBack(anyOn ? "connected" : "nowebhook");
+        return anyOn;
+}
+
+// POST /api/clients/:id/gm/thumbtack/finish   { code }   (owner only)
+// The signed-in portal finishes the sign-in its own browser came back from.
+async function handlePostGmThumbtackFinish(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = thumbtackOwnerGuard(user, id);
+        if (block) { return block; }
+        var cfg = thumbtackSettings(env, id);
+        if (!cfg.ready || !thumbtackClientAllowed(cfg, id) || !(await thumbtackTablesReady(env)) || !(await connectFinishReady(env))) { return thumbtackNotAvailable(); }
+        var held = await connectFinishTake(env, "thumbtack", id, await connectFinishCode(request));
+        if (!held) { return jsonErr2("O Thumbtack n\u00e3o foi conectado. Nada mudou.", "Thumbtack was not connected. Nothing changed.", 409); }
+        var anyOn = await thumbtackConnectApply(env, cfg, id, held, actorName(user), String(user.username || user.email || "") || null);
+        return jsonOk({ result: anyOn ? "connected" : "nowebhook" });
     } catch (e) {
-        console.error("thumbtack callback failed: " + metaScrub(e && e.message, secrets));
-        return thumbtackBack("failed");
+        console.error("thumbtack finish failed: " + metaScrub(e && e.message));
+        return jsonErr2("O Thumbtack n\u00e3o foi conectado. Nada mudou.", "Thumbtack was not connected. Nothing changed.", 500);
     }
 }
 
@@ -52815,7 +56284,9 @@ function thumbtackLeadFields(data) {
         category: cat,
         details: details.slice(0, 60),
         price: d.leadPrice !== undefined && d.leadPrice !== null ? gmStr(String(d.leadPrice), 40) : null,
-        created_time: d.createdAt || null
+        created_time: d.createdAt || null,
+        // The customer's review link from Thumbtack (a top level field of the negotiation), kept only when it is a thumbtack.com https address.
+        review_link: gmThumbtackReviewLinkParse(d.requestReviewLink)
     };
 }
 
@@ -52842,8 +56313,8 @@ async function thumbtackProcessEvent(env, negotiationId) {
         try { data = ev.raw_event ? JSON.parse(ev.raw_event) : null; } catch (eJ) { data = null; }
         if (!clientId || !data) { throw new Error("The stored Thumbtack event could not be read"); }
         // A lead this event already created (the claim was lost half way).
-        var made = await env.DB.prepare("SELECT id FROM gm_leads WHERE client_id = ? AND thumbtack_negotiation_id = ?").bind(clientId, negotiationId).first();
-        var leadId = made ? made.id : null;
+        var made = await env.DB.prepare("SELECT id, merged_into_lead_id FROM gm_leads WHERE client_id = ? AND thumbtack_negotiation_id = ?").bind(clientId, negotiationId).first();
+        var leadId = made ? (made.merged_into_lead_id || made.id) : null;
         var f = thumbtackLeadFields(data);
         if (!leadId) {
             var config = await gmGetConfig(env, clientId);
@@ -52856,8 +56327,8 @@ async function thumbtackProcessEvent(env, negotiationId) {
                 servico: f.servico, origem: THUMBTACK_LEAD_ORIGEM, estagio: "novo_lead", data_lead: when.stamp, mes_lead: mesLead
             }, THUMBTACK_ACTOR);
             await env.DB.prepare(
-                "UPDATE gm_leads SET thumbtack_negotiation_id = ?, thumbtack_category = ?, thumbtack_details_json = ?, thumbtack_lead_price = ? WHERE id = ? AND client_id = ?"
-            ).bind(negotiationId, f.category, f.details.length ? JSON.stringify(f.details) : null, f.price, leadId, clientId).run();
+                "UPDATE gm_leads SET thumbtack_negotiation_id = ?, thumbtack_category = ?, thumbtack_details_json = ?, thumbtack_lead_price = ?, thumbtack_review_link = ? WHERE id = ? AND client_id = ?"
+            ).bind(negotiationId, f.category, f.details.length ? JSON.stringify(f.details) : null, f.price, f.review_link, leadId, clientId).run();
         }
         await env.DB.batch([
             env.DB.prepare("UPDATE gm_thumbtack_events SET status = 'created', error = NULL, lead_id = ?, processed_at = datetime('now') WHERE negotiation_id = ?").bind(leadId, negotiationId),
@@ -52888,8 +56359,8 @@ async function thumbtackProcessEvent(env, negotiationId) {
 // The event is stored first, so a lead is never lost; the lead is created
 // right after, and a failure is tried again by the 4-hour job.
 async function handlePostThumbtackWebhook(webhookToken, request, env) {
-    var cfg = thumbtackSettings(env);
-    if (!cfg.ready) { return metaPlain(THUMBTACK_NA_EN, 503); }
+    // Neither system set up: say so before looking anything up.
+    if (!thumbtackSettings(env).ready && !(env && env.THUMBTACK_STAGING_CLIENT_ID && env.THUMBTACK_STAGING_CLIENT_SECRET)) { return metaPlain(THUMBTACK_NA_EN, 503); }
     if (!/^[a-f0-9]{48}$/.test(String(webhookToken || ""))) { return metaPlain("Not found", 404); }
     var biz = null;
     try {
@@ -52898,6 +56369,8 @@ async function handlePostThumbtackWebhook(webhookToken, request, env) {
         return metaPlain("Try again later", 503);
     }
     if (!biz) { return metaPlain("Not found", 404); }
+    var cfg = thumbtackSettings(env, biz.client_id);
+    if (!cfg.ready) { return metaPlain(THUMBTACK_NA_EN, 503); }
     var header = String(request.headers.get(THUMBTACK.header_name) || "").trim();
     var expect = await thumbtackHeaderValue(cfg, webhookToken);
     if (!header || !metaSafeEqual(header, expect)) { return metaPlain("Bad signature", 401); }
@@ -53056,6 +56529,7 @@ function abcNotAvailable() {
 // Only the signed-in owner of THIS business. Platform staff is refused too:
 // ABC wants the contractor present for pricing and orders.
 function abcOwnerGuard(user, clientId) {
+    if (user && user.preview_client === clientId && user.preview_abc) { return null; }
     if (!user) { return jsonErr("Unauthorized", 401); }
     if (user.role !== "client" || !user.client_id || user.client_id !== clientId) { return jsonErr("Forbidden", 403); }
     if (sessionSellerName(user)) { return jsonErr2("Só o dono da empresa pode conectar a ABC Supply.", "Only the business owner can connect ABC Supply.", 403); }
@@ -53486,8 +56960,23 @@ async function handleGetAbcCallback(request, env) {
         secrets.push(t.access);
         if (t.refresh) { secrets.push(t.refresh); }
 
-        var sealed = await tokenSeal(env, t.access);
-        var sealedRefresh = t.refresh ? await tokenSeal(env, t.refresh) : null;
+        var held = { access: t.access, refresh: t.refresh || null, expires_in: t.expires_in, at: Date.now(), mode: cfg.mode };
+        if (await connectFinishReady(env)) {
+            return connectFinishBack(ABC.portal_return, "abc", await connectFinishHold(env, "abc", clientId, held));
+        }
+        console.log("abc callback: gm_connect_finish is missing, the connection is written at the return");
+        await abcConnectApply(env, clientId, held, st.actor_name || null, st.login_key || null);
+        return abcBack("connected");
+    } catch (e) {
+        console.error("abc callback failed: " + metaScrub(e && e.message, secrets));
+        return abcBack("failed");
+    }
+}
+
+// Writes the ABC Supply connection from what the sign-in gave.
+async function abcConnectApply(env, clientId, held, actor, login) {
+        var sealed = await tokenSeal(env, held.access);
+        var sealedRefresh = held.refresh ? await tokenSeal(env, held.refresh) : null;
         // A new sign-in may be a different ABC account: the chosen account and branch are cleared and chosen again.
         await env.DB.prepare(
             "INSERT INTO gm_abc_connections (client_id, token_sealed, refresh_sealed, token_expires_at, connected_by, connected_login, connected_at, needs_reconnect, last_error, ship_to_number, branch_number, environment, updated_at) " +
@@ -53495,11 +56984,23 @@ async function handleGetAbcCallback(request, env) {
             "ON CONFLICT (client_id) DO UPDATE SET token_sealed = excluded.token_sealed, refresh_sealed = excluded.refresh_sealed, token_expires_at = excluded.token_expires_at, " +
             "connected_by = excluded.connected_by, connected_login = excluded.connected_login, connected_at = excluded.connected_at, needs_reconnect = 0, last_error = NULL, " +
             "ship_to_number = NULL, branch_number = NULL, environment = excluded.environment, updated_at = excluded.updated_at"
-        ).bind(clientId, sealed, sealedRefresh, "+" + t.expires_in + " seconds", st.actor_name || null, st.login_key || null, cfg.mode).run();
-        return abcBack("connected");
+        ).bind(clientId, sealed, sealedRefresh, "+" + connectFinishSecondsLeft(held) + " seconds", actor || null, login || null, held.mode).run();
+}
+
+// POST /api/clients/:id/gm/abc/finish   { code }   (owner only)
+// The signed-in portal finishes the sign-in its own browser came back from.
+async function handlePostGmAbcFinish(id, request, env) {
+    try {
+        var a = await abcOwnerStart(request, env, id);
+        if (a.err) { return a.err; }
+        if (!(await connectFinishReady(env))) { return abcNotAvailable(); }
+        var held = await connectFinishTake(env, "abc", id, await connectFinishCode(request));
+        // The environment the sign-in was made in must still be this business's.
+        if (!held || held.mode !== a.cfg.mode) { return jsonErr2("A ABC Supply n\u00e3o foi conectada. Nada mudou.", "ABC Supply was not connected. Nothing changed.", 409); }
+        await abcConnectApply(env, id, held, actorName(a.user), String(a.user.username || a.user.email || "") || null);
+        return jsonOk({ result: "connected" });
     } catch (e) {
-        console.error("abc callback failed: " + metaScrub(e && e.message, secrets));
-        return abcBack("failed");
+        return abcServerError("finish", e);
     }
 }
 
@@ -54836,6 +58337,7 @@ async function handlePostGmAbcPriceRows(id, request, env) {
 var GM_MATERIAL_FIELDS = ["order_extra_percent", "order_extra_source", "measure_kind", "piece_length", "piece_width", "piece_dim_unit", "coverage_per_piece", "sold_unit", "coverage_per_sold_unit"];
 
 function gmMaterialOwner(user, clientId) {
+    if (user && user.preview_client === clientId) { return null; }
     if (!user) { return jsonErr("Unauthorized", 401); }
     if (user.role !== "client" || !user.client_id || user.client_id !== clientId || sessionSellerName(user)) { return jsonErr("Forbidden", 403); }
     return null;
@@ -57331,6 +60833,8 @@ async function gmEstimateLinePairs(env, clientId, options) {
 // username/password login pushes under "login:<username>" once its device
 // has registered with that session (handlePostApnsToken / subscribe).
 async function gmClientPushTargets(env, clientId, who) {
+    // A TEST client never pings its own logins: the notice goes to the developer (see pushRolesForClient).
+    if (typeof clientId === "string" && /^test-/.test(clientId)) { return pushRecipientsForClient(env, clientId, ["developer"]); }
     var out = [];
     if (!who || who.owner) {
         var us = (await env.DB.prepare("SELECT email FROM users WHERE client_id = ? AND role = 'client'").bind(clientId).all()).results || [];
@@ -57461,6 +60965,13 @@ async function handlePostPublicContractSign(token, request, env) {
         if (!c) { return jsonErr("Not found", 404); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
+        // Security pass 2026-12-08: the page sends the hash of the text it shows. A signature
+        // sent for another text (the company changed and re-signed it while the page was open)
+        // is refused: the customer reloads and reads the current one. A page from before this
+        // build sends no hash and is judged as before.
+        if (typeof body.content_hash === "string" && body.content_hash && c.content_hash && body.content_hash !== c.content_hash) {
+            return jsonErr("This document was updated after you opened it. Please reload the page and read it again before signing.", 409);
+        }
         if (body.consent !== true) { return jsonErr("Please agree to sign electronically", 400); }
         var signer = gmStr(body.signer_name, 120);
         if (!signer) { return jsonErr("Please type your name", 400); }
@@ -57543,6 +61054,8 @@ async function handlePostPublicContractSign(token, request, env) {
             try { await gmContractChainInvoice(env, request, c, signer); }
             catch (eInv) { console.error("one-link flow: invoice step failed", eInv && eInv.message); await gmContractChainInvoiceStopped(env, c, "unexpected error: " + (eInv && eInv.message)); }
         }
+        // The owner hears about every signature. A stopped flow already pushed "Contract signed, the invoice needs you".
+        if (!c.flow_stopped) { await gmContractSignedPush(env, c, signer); }
         // The materials order draft: ABC linked lines of the accepted estimate become a draft the owner reviews.
         // It never makes signing fail and never calls ABC.
         try { await abcDraftEnsureForContract(env, c.client_id, c.id, "contract signed"); }
@@ -57588,7 +61101,22 @@ async function gmContractChainInvoice(env, request, c, customerName) {
     await gmContractEvent(env, c.client_id, c.id, actor, "flow_invoice_sent", { invoice: inv.number, customer: customerName });
 }
 
+// The customer signed the contract: one push to the owner. Never fails the signing.
+async function gmContractSignedPush(env, c, signer) {
+    try {
+        var targets = await gmClientPushTargets(env, c.client_id, { owner: true });
+        if (!targets.length) { return; }
+        var en = (await gmOwnerPushLang(env, c.client_id)) === "en";
+        await pushToUsers(env, targets, {
+            title: en ? "Contract signed" : "Contrato assinado",
+            body: signer + (en ? " signed the contract " : " assinou o contrato ") + contractDisplayNumber(c),
+            url: c.lead_id ? "/portal.html?tab=gmcrm&lead=" + encodeURIComponent(c.lead_id) : "/portal.html?tab=analytics"
+        });
+    } catch (e) { console.error("contract signed push failed", e && e.message); }
+}
+
 async function gmContractChainInvoiceStopped(env, c, reasonBoth) {
+    c.flow_stopped = true;
     var reason = gmReasonIn(reasonBoth, "en");
     try {
         await gmContractEvent(env, c.client_id, c.id, "system", "flow_stopped", { step: "invoice", reason: reason });
@@ -57703,7 +61231,7 @@ async function handlePostContractStateDoc(slot, request, env) {
         if (!versionLabel) { return jsonErr("Informe a vers\u00e3o do documento (por exemplo a data da publica\u00e7\u00e3o). / Enter the document's version (for example its publication date).", 400); }
         // Never overwritten: every upload is a new object keyed by time.
         var key = "contracts/admin/statedoc-" + slot.toLowerCase().replace(/[^a-z0-9]/g, "") + "-" + Date.now() + ".pdf";
-        await env.ASSETS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.ASSETS, key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
         var actor = actorName(user), up = "INSERT INTO contract_admin_settings (key, value, set_by, set_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT (key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, set_at = datetime('now')";
         await env.DB.batch([env.DB.prepare(up).bind("state_doc:" + slot, key, actor), env.DB.prepare(up).bind("state_doc_version:" + slot, versionLabel, actor)]);
         return jsonOk({ saved: true, slot: slot, version: versionLabel });
@@ -57788,6 +61316,8 @@ async function handleGetGmJobSuppliers(id, jobId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        if (sessionSellerName(user)) { return jsonErr("Forbidden", 403); }
+        if (!(await gmJobBelongsToClient(env, id, jobId))) { return jsonErr("Project not found", 404); }
         var rows = [];
         try { rows = (await env.DB.prepare("SELECT id, name, address, phone, supplies, created_at FROM gm_job_suppliers WHERE client_id = ? AND job_id = ? AND removed_at IS NULL ORDER BY name").bind(id, jobId).all()).results || []; }
         catch (eT) { return jsonOk({ suppliers: [], ready: false }); }
@@ -58083,7 +61613,7 @@ async function handleGetGmChangeOrders(id, request, env) {
         var sellerName = effectiveSellerName(user, request);
         var sql = "SELECT c.*, j.obra AS job_name FROM gm_change_orders c JOIN gm_jobs j ON j.id = c.job_id LEFT JOIN gm_leads l ON l.id = c.lead_id WHERE c.client_id = ?";
         var binds = [id];
-        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ?)"; binds.push(sellerName, sellerName); }
+        if (sellerName) { sql += " AND (l.vendedor = ? OR l.vendedor_secundario = ? OR " + GM_RUNS_LEAD_SQL + ")"; binds.push(sellerName, sellerName, sellerName); }
         if (jobId) { sql += " AND c.job_id = ?"; binds.push(jobId); }
         sql += " ORDER BY c.created_at ASC LIMIT 200";
         var stmt = env.DB.prepare(sql);
@@ -58188,7 +61718,7 @@ async function handlePostGmChangeOrderCompanySign(id, coid, request, env) {
         var json = JSON.stringify({ number: pub.number, description: pub.description, items: pub.items, amount_cents: pub.amount_cents, price_before_cents: pub.price_before_cents, price_after_cents: pub.price_after_cents, schedule_days: pub.schedule_days, payment_change: pub.payment_change, disclaimer_line: pub.disclaimer_line });
         var hash = await sha256Hex(json);
         var key = "contracts/co-" + co.id + "/snapshot-" + Date.now() + ".json";
-        await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+        await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
         var ip = request.headers.get("CF-Connecting-IP") || null, ua = (request.headers.get("User-Agent") || "").slice(0, 400) || null;
         var res = await env.DB.prepare(
             "UPDATE gm_change_orders SET status = 'company_signed', company_signer_name = ?, company_signed_at = datetime('now'), company_signature_kind = ?, company_signature_r2_key = ?, company_signed_ip = ?, company_signed_ua = ?, snapshot_r2_key = ?, content_hash = ?, " +
@@ -58408,6 +61938,13 @@ async function handlePostPublicChangeOrderSign(token, request, env) {
         if (!co) { return jsonErr("Not found", 404); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
+        // Security pass 2026-12-08: the page sends the hash of the text it shows. A signature
+        // sent for another text (the company changed and re-signed it while the page was open)
+        // is refused: the customer reloads and reads the current one. A page from before this
+        // build sends no hash and is judged as before.
+        if (typeof body.content_hash === "string" && body.content_hash && co.content_hash && body.content_hash !== co.content_hash) {
+            return jsonErr("This document was updated after you opened it. Please reload the page and read it again before signing.", 409);
+        }
         if (body.consent !== true) { return jsonErr("Please agree to sign electronically", 400); }
         var signer = gmStr(body.signer_name, 120);
         if (!signer) { return jsonErr("Please type your name", 400); }
@@ -58430,9 +61967,12 @@ async function handlePostPublicChangeOrderSign(token, request, env) {
             return jsonErr("This change order can no longer be signed.", 409);
         }
         co.homeowner_signer_name = signer;
-        var applied = await coApply(env, co, request);
+        await coApply(env, co, request);
         docPdfAfterFinal(request, env, "change-order", token);
-        return jsonOk({ signed: true, applied: applied });
+        // Security pass 2026-12-08: the customer gets "signed" only. What was applied (the
+        // project's material, labor and other cost changes, invoice numbers) stays on the
+        // business side: it is saved on the change order (applied_json) for the owner's view.
+        return jsonOk({ signed: true });
     } catch (e) {
         return jsonErr("Error signing change order: " + e.message, 500);
     }
@@ -58699,7 +62239,7 @@ async function dStoreUpload(env, form, field, prefix, allowPdf) {
     var buf = await file.arrayBuffer();
     if (buf.byteLength > JOB_PHOTO_MAX_BYTES) { return { error: "File too large. Maximum size is 15 MB.", error_pt: "Arquivo muito grande. Máximo 15 MB." }; }
     var key = prefix + "/" + crypto.randomUUID() + "." + ext;
-    await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+    await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
     return { key: key, content_type: file.type };
 }
 async function dServeR2(env, key, allowedPrefix) {
@@ -58719,9 +62259,15 @@ async function handleGetGmConditionPhotos(id, jobId, request, env) {
         var g = await dJobGuard(env, user, id, jobId); if (g) { return g; }
         var origin = new URL(request.url).origin;
         var rows = (await env.DB.prepare("SELECT * FROM gm_job_condition_photos WHERE client_id = ? AND job_id = ? ORDER BY created_at").bind(id, jobId).all()).results || [];
+        rows = await cfFilterRows(env, user, request, id, "condition", rows, function() { return { job_id: jobId }; });
         rows.forEach(function(r) { r.url = dFileOut(env, origin, id, "jobs/" + jobId + "/condition-photos/" + r.id + "/file"); delete r.r2_key; });
         var acks = (await env.DB.prepare("SELECT id, kind, status, sent_at, signer_name, signed_at, public_token, payload_json, decline_reason, void_reason FROM gm_job_acks WHERE client_id = ? AND job_id = ? ORDER BY created_at DESC").bind(id, jobId).all()).results || [];
         acks.forEach(function(a) { a.link = DEFAULT_ORIGIN + "/ack-view?t=" + a.public_token; a.preview_link = DEFAULT_ORIGIN + "/ack-view?preview=" + a.id; a.payload = gmDocParseJsonObject(a.payload_json, null); delete a.payload_json; delete a.public_token; });
+        // The copy of the photo list on an acknowledgment hides what the list above hides.
+        for (var ak = 0; ak < acks.length; ak++) {
+            var listed = acks[ak].payload && acks[ak].payload.photos;
+            if (listed) { acks[ak].payload.photos = await cfFilterRows(env, user, request, id, "condition", listed, function() { return { job_id: jobId }; }); }
+        }
         return jsonOk({ photos: rows, acks: acks });
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
@@ -58745,8 +62291,10 @@ async function handleGetGmConditionPhotoFile(id, jobId, photoId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
+        // Security pass 2026-12-07: a salesperson only opens photos of a project that is theirs (the list and the upload already check).
+        var gPhoto = await dJobGuard(env, user, id, jobId); if (gPhoto) { return gPhoto; }
         var row = await env.DB.prepare("SELECT r2_key FROM gm_job_condition_photos WHERE id = ? AND job_id = ? AND client_id = ?").bind(photoId, jobId, id).first();
-        if (!row) { return jsonErr("Not found", 404); }
+        if (!row || !(await cfCanSee(env, user, request, id, "condition", photoId, { job_id: jobId }))) { return jsonErr("Not found", 404); }
         return await dServeR2(env, row.r2_key, "condition-photos/");
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
@@ -58768,6 +62316,10 @@ async function handlePostGmJobAck(id, jobId, request, env) {
         var payload;
         if (kind === "before_photos") {
             var photos = (await env.DB.prepare("SELECT id, note, created_at FROM gm_job_condition_photos WHERE client_id = ? AND job_id = ? ORDER BY created_at").bind(id, jobId).all()).results || [];
+            // A private photo never goes to a customer's page, whoever sends it.
+            var hidden = await cfPrivateIds(env, id, "condition", photos.map(function(ph) { return ph.id; }));
+            photos = photos.filter(function(ph) { return !hidden[ph.id]; });
+            photos = await cfFilterRows(env, user, request, id, "condition", photos, function() { return { job_id: jobId }; });
             if (!photos.length) { return jsonErr2("Adicione ao menos uma foto primeiro.", "Upload at least one photo first", 400); }
             payload = { photos: photos };
         } else {
@@ -58782,7 +62334,7 @@ async function handlePostGmJobAck(id, jobId, request, env) {
         var json = JSON.stringify({ kind: kind, statement: D_ACK_STATEMENTS[kind], payload: payload, job: job ? job.obra : null });
         var hash = await sha256Hex(json);
         var key = "acks/" + aid + "/snapshot.json";
-        await env.ASSETS.put(key, json, { httpMetadata: { contentType: "application/json" } });
+        await r2PutWithRetry(env.ASSETS, key, json, { httpMetadata: { contentType: "application/json" } });
         await env.DB.prepare("INSERT INTO gm_job_acks (id, client_id, job_id, lead_id, kind, status, public_token, payload_json, statement, snapshot_r2_key, content_hash, sent_at, created_by) VALUES (?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?, datetime('now'), ?)")
             .bind(aid, id, jobId, job ? job.lead_id : null, kind, gmEstNewToken(), JSON.stringify(payload), D_ACK_STATEMENTS[kind], key, hash, actorName(user)).run();
         var doc = await gmDocSettingsRow(env, id);
@@ -58803,6 +62355,11 @@ async function dAckPayload(env, a, origin) {
     var doc = await gmDocSettingsRow(env, a.client_id);
     var client = await env.DB.prepare("SELECT name, logo_url FROM clients WHERE id = ?").bind(a.client_id).first();
     var payload = gmDocParseJsonObject(a.payload_json, {}) || {};
+    // Marked private after it was sent: gone from an unsigned page. A signed one is the record the customer signed.
+    if (a.status !== "signed" && payload.photos) {
+        var nowHidden = await cfPrivateIds(env, a.client_id, "condition", payload.photos.map(function(ph) { return ph.id; }));
+        payload.photos = payload.photos.filter(function(ph) { return !nowHidden[ph.id]; });
+    }
     var base = origin + "/api/public/acks/" + a.public_token;
     var con = await env.DB.prepare("SELECT number, revision FROM gm_contracts WHERE client_id = ? AND job_id = ? AND status = 'completed' ORDER BY homeowner_signed_at DESC LIMIT 1").bind(a.client_id, a.job_id).first();
     return {
@@ -58908,7 +62465,7 @@ async function handleGetPublicAckFile(token, which, itemId, request, env) {
         if (which === "signature-image") { return await dServeR2(env, a.signature_r2_key, "contracts/ack-"); }
         var payload = gmDocParseJsonObject(a.payload_json, {}) || {};
         if (which === "photo") {
-            if (!(payload.photos || []).some(function(p) { return p.id === itemId; })) { return new Response(null, { status: 404, headers: CORS_HEADERS }); }
+            if (!(payload.photos || []).some(function(p) { return p.id === itemId; }) || (a.status !== "signed" && (await cfPrivateIds(env, a.client_id, "condition", [itemId]))[itemId])) { return new Response(null, { status: 404, headers: CORS_HEADERS }); }
             var row = await env.DB.prepare("SELECT r2_key FROM gm_job_condition_photos WHERE id = ? AND client_id = ?").bind(itemId, a.client_id).first();
             return await dServeR2(env, row && row.r2_key, "condition-photos/");
         }
@@ -58938,7 +62495,8 @@ async function handleGetGmPunch(id, jobId, request, env) {
         var g = await dJobGuard(env, user, id, jobId); if (g) { return g; }
         var origin = new URL(request.url).origin;
         var all = (await env.DB.prepare("SELECT * FROM gm_job_punch_items WHERE client_id = ? AND job_id = ? ORDER BY sort_order, created_at").bind(id, jobId).all()).results || [];
-        all.forEach(function(r) { r.photo_url = r.photo_r2_key ? dFileOut(env, origin, id, "punch/" + r.id + "/photo") : null; delete r.photo_r2_key; });
+        var punchPhotos = await cfCanSeeParent(env, user, request, id, jobId, null);
+        all.forEach(function(r) { r.photo_url = r.photo_r2_key && punchPhotos ? dFileOut(env, origin, id, "punch/" + r.id + "/photo") : null; delete r.photo_r2_key; });
         var signed = await env.DB.prepare("SELECT signer_name, signed_at FROM gm_job_acks WHERE client_id = ? AND job_id = ? AND kind = 'completion' AND status = 'signed' ORDER BY signed_at DESC LIMIT 1").bind(id, jobId).first();
         return jsonOk({ items: all.filter(function(r) { return !r.removed_at; }), removed: all.filter(function(r) { return !!r.removed_at; }), completion: signed || null });
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
@@ -58954,6 +62512,7 @@ async function handlePostGmPunch(id, jobId, request, env) {
         if (ctype.indexOf("multipart/form-data") !== -1) {
             var form = await request.formData();
             text = gmStr(form.get("text"), 300);
+            if (form.get("photo") && !(await cfCanSeeParent(env, user, request, id, jobId, null))) { return jsonErr("Forbidden", 403); }
             if (form.get("photo") && typeof form.get("photo").arrayBuffer === "function") { photo = await dStoreUpload(env, form, "photo", "punch-photos/" + id, false); if (photo.error) { return jsonErr2(photo.error_pt || photo.error, photo.error, 400); } }
         } else {
             var body = {}; try { body = await request.json(); } catch (e2) { body = {}; }
@@ -59000,8 +62559,11 @@ async function handleGetGmPunchPhoto(id, itemId, request, env) {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
-        var it = await env.DB.prepare("SELECT photo_r2_key FROM gm_job_punch_items WHERE id = ? AND client_id = ?").bind(itemId, id).first();
-        return await dServeR2(env, it && it.photo_r2_key, "punch-photos/");
+        var it = await env.DB.prepare("SELECT photo_r2_key, job_id FROM gm_job_punch_items WHERE id = ? AND client_id = ?").bind(itemId, id).first();
+        if (!it) { return jsonErr("Not found", 404); }
+        // Security pass 2026-12-07: the same project check handlePutGmPunch makes.
+        var gPunch = await dJobGuard(env, user, id, it.job_id); if (gPunch) { return gPunch; }
+        return await dServeR2(env, it.photo_r2_key, "punch-photos/");
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
 
@@ -59015,7 +62577,9 @@ async function handleGetGmLienors(id, jobId, request, env) {
         var g = await dJobGuard(env, user, id, jobId); if (g) { return g; }
         var origin = new URL(request.url).origin;
         var rows = (await env.DB.prepare("SELECT * FROM gm_job_lienors WHERE client_id = ? AND job_id = ? AND removed_at IS NULL ORDER BY created_at").bind(id, jobId).all()).results || [];
+        var releases = await cfCanSeeParent(env, user, request, id, jobId, null);
         rows.forEach(function(r) {
+            if (!releases) { r.conditional_release_r2_key = null; r.unconditional_release_r2_key = null; }
             r.release_status = r.unconditional_release_at ? "unconditional" : (r.conditional_release_at ? "conditional" : "none");
             r.conditional_release_url = r.conditional_release_r2_key ? dFileOut(env, origin, id, "lienors/" + r.id + "/file/conditional") : null;
             r.unconditional_release_url = r.unconditional_release_r2_key ? dFileOut(env, origin, id, "lienors/" + r.id + "/file/unconditional") : null;
@@ -59205,10 +62769,15 @@ async function handleGetGmSubcontractors(id, request, env) {
         var origin = new URL(request.url).origin, today = gmEasternToday();
         var rows = (await env.DB.prepare("SELECT * FROM gm_subcontractors WHERE client_id = ? AND archived = 0 ORDER BY name").bind(id).all()).results || [];
         var seller = !!sessionSellerName(user);
+        var openSubs = {};
+        var subKinds = ["sub_coi", "sub_wc"];
+        for (var sk = 0; sk < subKinds.length; sk++) {
+            (await cfFilterRows(env, user, request, id, subKinds[sk], rows, function() { return {}; })).forEach(function(x) { openSubs[subKinds[sk] + x.id] = true; });
+        }
         rows.forEach(function(s) {
             var dw = dSubWarnings(s, today); s.warnings = dw.warnings; s.expiring = dw.expiring; s.warning_codes = dw.warning_codes; s.expiring_codes = dw.expiring_codes;
-            s.coi_url = s.coi_r2_key && !seller ? dFileOut(env, origin, id, "subcontractors/" + s.id + "/file/coi") : null;
-            s.wc_url = s.wc_r2_key && !seller ? dFileOut(env, origin, id, "subcontractors/" + s.id + "/file/wc") : null;
+            s.coi_url = s.coi_r2_key && !seller && openSubs["sub_coi" + s.id] ? dFileOut(env, origin, id, "subcontractors/" + s.id + "/file/coi") : null;
+            s.wc_url = s.wc_r2_key && !seller && openSubs["sub_wc" + s.id] ? dFileOut(env, origin, id, "subcontractors/" + s.id + "/file/wc") : null;
             delete s.coi_r2_key; delete s.wc_r2_key;
         });
         var assigns = (await env.DB.prepare("SELECT js.*, j.obra AS job_name, j.status AS job_status FROM gm_job_subcontractors js JOIN gm_jobs j ON j.id = js.job_id WHERE js.client_id = ? AND js.removed_at IS NULL").bind(id).all()).results || [];
@@ -59279,6 +62848,7 @@ async function handleGetGmSubcontractorFile(id, sid, kind, request, env) {
         if (!requireClientAccess(user, id)) { return jsonErr("Forbidden", 403); }
         if (sessionSellerName(user)) { return jsonErr("Forbidden", 403); }
         var row = await env.DB.prepare("SELECT coi_r2_key, wc_r2_key FROM gm_subcontractors WHERE id = ? AND client_id = ?").bind(sid, id).first();
+        if (row && !(await cfCanSee(env, user, request, id, kind === "wc" ? "sub_wc" : "sub_coi", sid, {}))) { row = null; }
         return await dServeR2(env, row && (kind === "wc" ? row.wc_r2_key : row.coi_r2_key), "sub-docs/");
     } catch (e) { return jsonErr("Error: " + e.message, 500); }
 }
@@ -62572,12 +66142,11 @@ function billEmailIsGmailForwardConfirmation(subject) {
 // X-Forwarded-For header contains one of her addresses, OR the From address
 // IS one of them. Anything else is rejected before it ever reaches Claude.
 function billEmailIsAllowed(fromAddress, forwardedForHeader) {
-    var from = String(fromAddress || "").toLowerCase();
-    var xff  = String(forwardedForHeader || "").toLowerCase();
-    for (var i = 0; i < BILL_ALLOWED_SENDERS.length; i++) {
-        var addr = BILL_ALLOWED_SENDERS[i];
-        if (from.indexOf(addr) !== -1) { return true; }
-        if (xff.indexOf(addr) !== -1) { return true; }
+    // Security pass 2026-12-08: a whole address must EQUAL one of hers. "Contains" also
+    // accepted her address with another domain glued on, or a longer address ending in hers.
+    var found = (String(fromAddress || "") + " " + String(forwardedForHeader || "")).toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+/g) || [];
+    for (var i = 0; i < found.length; i++) {
+        if (BILL_ALLOWED_SENDERS.indexOf(found[i].replace(/\.+$/, "")) !== -1) { return true; }
     }
     return false;
 }
@@ -64980,7 +68549,7 @@ async function handlePostClubFlyer(eventId, request, env) {
         var ext = isPng ? "png" : isGif ? "gif" : isWebp ? "webp" : "jpg";
         var key = "club/flyer-" + eventId + "." + ext;
 
-        await env.ASSETS.put(key, buf, { httpMetadata: { contentType: file.type } });
+        await r2PutWithRetry(env.ASSETS, key, buf, { httpMetadata: { contentType: file.type } });
 
         await env.DB.prepare(
             "UPDATE apex_club_events SET flyer_r2_key = ? WHERE id = ?"
@@ -65594,31 +69163,46 @@ async function pushBlockedAddresses(env) {
     return out;
 }
 
+// Staff pushes about ONE client go through here, so the test rule lives in one place.
+// A TEST client (id starts with "test-") never pings real people: its staff pushes go
+// only to users with role 'developer' (Nicole), so a new notice can be seen working
+// without telling Rafa or Alice. Any other client id, or none, keeps the roles asked for.
+// Nicole 2026-12-19: "re-route the push on just the test client to come to me".
+function pushRolesForClient(clientId, roles) {
+    if (typeof clientId === "string" && /^test-/.test(clientId)) { return ["developer"]; }
+    return roles;
+}
+// [{ email, role }] of the staff to tell about a notice on this client. Never throws on empty.
+async function pushStaffRowsForClient(env, clientId, roles) {
+    var use = pushRolesForClient(clientId, roles);
+    if (!use || !use.length) { return []; }
+    var stmt = env.DB.prepare("SELECT email, role FROM users WHERE role IN (" + use.map(function() { return "?"; }).join(",") + ")");
+    var res = await stmt.bind.apply(stmt, use).all();
+    return (res.results || []).filter(function(r) { return r && r.email; });
+}
+async function pushRecipientsForClient(env, clientId, roles) {
+    return (await pushStaffRowsForClient(env, clientId, roles)).map(function(r) { return r.email; });
+}
+
 // opts.skipBlocked (closure warnings and the Done push to ONE business's owner addresses
 // only): the turned off filter is not applied. No other caller passes it.
 async function pushToUsers(env, emails, payloadObj, opts) {
-    var q = emails && emails.length
-        ? "SELECT * FROM push_subscriptions WHERE user_email IN (" +
-          emails.map(function() { return "?"; }).join(",") + ")"
-        : "SELECT * FROM push_subscriptions";
-    var stmt = env.DB.prepare(q);
-    if (emails && emails.length) { stmt = stmt.bind.apply(stmt, emails); }
-    var subs = (await stmt.all()).results || [];
+    // No recipients means nobody, never everyone.
+    if (!emails || !emails.length) { return { sent: 0, removed: 0, failed: 0, skipped_duplicates: 0, total: 0, blocked: 0 }; }
 
-    var aq = emails && emails.length
-        ? "SELECT * FROM apns_device_tokens WHERE user_email IN (" +
-          emails.map(function() { return "?"; }).join(",") + ")"
-        : "SELECT * FROM apns_device_tokens";
-    var astmt = env.DB.prepare(aq);
-    if (emails && emails.length) { astmt = astmt.bind.apply(astmt, emails); }
+    var stmt = env.DB.prepare("SELECT * FROM push_subscriptions WHERE user_email IN (" +
+        emails.map(function() { return "?"; }).join(",") + ")");
+    var subs = (await stmt.bind.apply(stmt, emails).all()).results || [];
+
+    var astmt = env.DB.prepare("SELECT * FROM apns_device_tokens WHERE user_email IN (" +
+        emails.map(function() { return "?"; }).join(",") + ")");
     var toks = [];
-    try { toks = (await astmt.all()).results || []; }
+    try { toks = (await astmt.bind.apply(astmt, emails).all()).results || []; }
     catch (e) { toks = []; }
 
-    // Blocked users are removed from the ROWS just read, never from the list
-    // passed in: an empty list would mean everyone. One read per send.
+    // Blocked users are removed from the ROWS just read. One read per send.
     var blockedDropped = 0;
-    if ((subs.length || toks.length) && !(opts && opts.skipBlocked && emails && emails.length)) {
+    if ((subs.length || toks.length) && !(opts && opts.skipBlocked)) {
         var blocked = await pushBlockedAddresses(env);
         if (blocked.size) {
             var before = subs.length + toks.length;
@@ -66717,6 +70301,20 @@ async function handleGetGmTextReplies(id, request, env) {
     }
 }
 
+async function twilioSignatureOk(url, rawBody, given, key) {
+    if (!given || !key) { return false; }
+    var pairs = [];
+    new URLSearchParams(rawBody).forEach(function(v, k) { pairs.push([k, v]); });
+    pairs.sort(function(x, y) { return x[0] < y[0] ? -1 : (x[0] > y[0] ? 1 : 0); });
+    var data = String(url);
+    for (var i = 0; i < pairs.length; i++) { data += pairs[i][0] + pairs[i][1]; }
+    var k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    var mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(data)));
+    var bin = "";
+    for (var j = 0; j < mac.length; j++) { bin += String.fromCharCode(mac[j]); }
+    return stripeConstantTimeEqual(btoa(bin), String(given).trim());
+}
+
 async function handlePostTwilioInbound(request, env) {
     var secret = String((env && env.TWILIO_INBOUND_TOKEN) || "");
     var given = "";
@@ -66724,8 +70322,22 @@ async function handlePostTwilioInbound(request, env) {
     if (!secret || !stripeConstantTimeEqual(given, secret)) {
         return new Response("Forbidden", { status: 403 });
     }
+    // Security pass 2026-12-07: the address token is a fixed value that sits in the Twilio
+    // console and in logs. When TWILIO_AUTH_TOKEN is set (a Worker secret), Twilio's own
+    // signature is required too: HMAC-SHA1, keyed with that token, over the full address
+    // followed by every posted field (name then value, names sorted), base64. A forged,
+    // altered or unsigned reply is refused. Until the secret is set nothing changes.
+    var rawBody = "";
+    try { rawBody = await request.text(); } catch (eBody) { rawBody = ""; }
+    var twilioKey = String((env && env.TWILIO_AUTH_TOKEN) || "");
+    if (twilioKey) {
+        var sigOk = false;
+        try { sigOk = await twilioSignatureOk(request.url, rawBody, request.headers.get("X-Twilio-Signature") || "", twilioKey); }
+        catch (eSig) { sigOk = false; }
+        if (!sigOk) { return new Response("Forbidden", { status: 403 }); }
+    }
     try {
-        var form = new URLSearchParams(await request.text());
+        var form = new URLSearchParams(rawBody);
         var norm = passkeyNormalizePhone(form.get("From") || "");
         var text = String(form.get("Body") || "").trim();
         var optKind = norm && norm.e164 ? await reminderTextOptKindForPhone(env, form.get("OptOutType"), text, norm.e164) : reminderTextOptKind(form.get("OptOutType"), text);
@@ -68103,9 +71715,14 @@ async function handlePostFinanceNewInvoice(request, env) {
 
         var amountCents = parseInt(body.amount_cents, 10);
         if (isNaN(amountCents)) { return jsonErr("amount_cents required", 400); }
+        // Security pass 2026-12-08: no negative invoice, a real business, real dates.
+        if (amountCents < 0) { return jsonErr("amount_cents cannot be negative", 400); }
+        var invClient = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(String(body.client_id)).first();
+        if (!invClient) { return jsonErr("Client not found", 400); }
 
         var issuedAt = body.issued_at || new Date().toISOString().slice(0, 10);
         var dueAt    = body.due_at || issuedAt;
+        if (!bsValidDate(String(issuedAt).slice(0, 10)) || !bsValidDate(String(dueAt).slice(0, 10))) { return jsonErr("issued_at and due_at must be dates (YYYY-MM-DD)", 400); }
 
         var number = await allocateInvoiceNumber(env);
         var id = crypto.randomUUID();
@@ -68123,7 +71740,8 @@ async function handlePostFinanceNewInvoice(request, env) {
             var rec = await env.DB.prepare(
                 "SELECT id, client_id, interval_n, interval_unit, next_due_at FROM invoice_recurrence WHERE id = ?"
             ).bind(body.satisfy_recurrence_id).first();
-            if (rec && (!moved || rec.client_id === body.client_id)) {
+            // A repeating invoice is only ever moved forward by an invoice of ITS business.
+            if (rec && rec.client_id === body.client_id) {
                 if (moved) { await env.DB.prepare("UPDATE invoices SET side = 'consulting' WHERE id = ?").bind(id).run(); }
                 await env.DB.prepare(
                     "UPDATE invoice_recurrence SET last_satisfied_period = ?, next_due_at = ?, " +
@@ -69812,14 +73430,29 @@ async function handlePostFinanceNewMatchApprove(request, env) {
                 continue;
             }
 
-            await env.DB.prepare(
+            // Security pass 2026-12-08: a deposit is money IN, and it pays once. Before, the same
+            // deposit could be approved against a second invoice (or named twice in one batch) and
+            // each invoice was credited its full amount; a money out row was accepted as a payment.
+            // The guard is the write itself (as in applyKnownPayerMatches): the row lands only
+            // while the deposit has no active payment and the invoice is still open.
+            if (!(txn.amount_cents > 0)) {
+                rejected.push({ invoice_id: m.invoice_id, reason: "not a deposit" });
+                continue;
+            }
+            var payIns = await env.DB.prepare(
                 "INSERT INTO invoice_payments (id, invoice_id, transaction_id, amount_cents, match_type, approved_by) " +
-                "VALUES (?, ?, ?, ?, ?, ?)"
+                "SELECT ?, ?, ?, ?, ?, ? " +
+                "WHERE NOT EXISTS (SELECT 1 FROM invoice_payments WHERE transaction_id = ? AND undone_at IS NULL) " +
+                "AND EXISTS (SELECT 1 FROM invoices WHERE id = ? AND status = 'sent')"
             ).bind(
                 crypto.randomUUID(), inv.id, txn.id, txn.amount_cents,
                 m.match_type === "auto" ? "auto" : (m.match_type === "suggested" ? "suggested" : "manual"),
-                actorName(user)
+                actorName(user), txn.id, inv.id
             ).run();
+            if (!payIns.meta || payIns.meta.changes !== 1) {
+                rejected.push({ invoice_id: m.invoice_id, reason: "deposit already applied" });
+                continue;
+            }
 
             // PARTIAL PAYMENT IS NOT PAID. This used to mark the invoice paid
             // on any approved match, so Prime Group's $997 invoice would have
@@ -70548,7 +74181,7 @@ async function bkBusy(env, clientId, tz, fromDate, toDate, durationMin, skip) {
         perDay[r.slot_date] = (perDay[r.slot_date] || 0) + 1;
     });
     var ld = (await env.DB.prepare(
-        "SELECT id, data_estimate FROM gm_leads WHERE client_id = ? AND data_estimate >= ? AND data_estimate < ? AND COALESCE(estagio, '') <> 'perdido'"
+        "SELECT id, data_estimate FROM gm_leads WHERE client_id = ? AND merged_into_lead_id IS NULL AND data_estimate >= ? AND data_estimate < ? AND COALESCE(estagio, '') <> 'perdido'"
     ).bind(clientId, fromDate, schedAddDays(toDate, 1)).all()).results || [];
     ld.forEach(function(r) {
         if (skip.lead_id && r.id === skip.lead_id) { return; }
@@ -71095,6 +74728,15 @@ async function handlePublicBooking(kind, key, action, request, env) {
         if (!ctx2) { return jsonErr("Not found", 404); }
         var body = {};
         try { body = await request.json(); } catch (e2) { body = {}; }
+        if (action === "book" && kind === "site") {
+            var bkDigits = String((body && body.customer && body.customer.phone) || "").replace(/\D/g, "").slice(-10);
+            if (bkDigits.length === 10) {
+                var phoneCapped = await publicDailyCap(env, "bookphone", key + ":" + bkDigits, BOOKING_SITE_PHONE_DAILY_CAP);
+                if (phoneCapped) { return phoneCapped; }
+            }
+            var dayCapped = await publicDailyCap(env, "bookday", key, BOOKING_SITE_DAILY_CAP);
+            if (dayCapped) { return dayCapped; }
+        }
         if (action === "book") { return bkRes(await bkConfirm(env, ctx2, body)); }
         if (kind === "lead" && action === "change") { return bkRes(await bkChange(env, ctx2, body)); }
         if (kind === "lead" && action === "cancel") { return bkRes(await bkCancel(env, ctx2)); }
@@ -72227,6 +75869,9 @@ async function handlePostSchedulingNone(token, request, env) {
     try {
         var req = await env.DB.prepare("SELECT * FROM scheduling_requests WHERE token = ?").bind(token).first();
         if (!req) { return jsonErr("Link not found", 404); }
+        // Security pass 2026-12-07: a link that staff skipped, or that ran out, is dead on purpose
+        // (handlePostSchedulingSuggest and Reopen already refuse it); this route did not.
+        if (req.status !== "waiting" && req.status !== "none_work") { return jsonErr("This link is no longer active", 409); }
         await env.DB.prepare(
             "INSERT INTO scheduling_feedback (id, request_id, client_id, kind) VALUES (?, ?, ?, 'none_work')"
         ).bind(crypto.randomUUID(), req.id, req.client_id).run();
@@ -72490,6 +76135,9 @@ async function handlePostSchedulingBook(token, request, env) {
         var req = await env.DB.prepare("SELECT * FROM scheduling_requests WHERE token = ?").bind(token).first();
         if (!req) { return jsonErr("Link not found", 404); }
         if (req.status === "booked") { return jsonErr("This meeting is already scheduled", 409); }
+        // Security pass 2026-12-07: a link that staff skipped, or that ran out, is dead on purpose
+        // (handlePostSchedulingSuggest and Reopen already refuse it); this route did not.
+        if (req.status !== "waiting" && req.status !== "none_work") { return jsonErr("This link is no longer active", 409); }
 
         var body = await request.json();
         if (!body.date || !body.time) { return jsonErr("date and time are required", 400); }
@@ -73701,14 +77349,26 @@ async function handlePostFinanceNewRecurrence(request, env) {
             return jsonErr("interval_unit must be day, week, month or year", 400);
         }
 
+        // Security pass 2026-12-08: these went in unchecked. A negative interval made the
+        // repeating job step the due date backwards, so it made a new draft on every run.
+        var recAmount = body.amount_cents === undefined || body.amount_cents === null || body.amount_cents === "" ? 0 : Number(body.amount_cents);
+        if (!Number.isInteger(recAmount) || recAmount < 0) { return jsonErr("amount_cents must be a whole number, 0 or more", 400); }
+        var recEvery = body.interval_n === undefined || body.interval_n === null || body.interval_n === "" ? 1 : Number(body.interval_n);
+        if (!Number.isInteger(recEvery) || recEvery < 1 || recEvery > 120) { return jsonErr("interval_n must be a whole number from 1 to 120", 400); }
+        var recEnd = body.end_after_n === undefined || body.end_after_n === null || body.end_after_n === "" || body.end_after_n === 0 ? null : Number(body.end_after_n);
+        if (recEnd !== null && (!Number.isInteger(recEnd) || recEnd < 1 || recEnd > 600)) { return jsonErr("end_after_n must be a whole number from 1 to 600", 400); }
+        if (!bsValidDate(String(body.next_due_at).slice(0, 10))) { return jsonErr("next_due_at must be a date (YYYY-MM-DD)", 400); }
+        var recClient = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(String(body.client_id)).first();
+        if (!recClient) { return jsonErr("Client not found", 400); }
+
         var id = crypto.randomUUID();
         await env.DB.prepare(
             "INSERT INTO invoice_recurrence (id, client_id, amount_cents, interval_n, interval_unit, " +
             "next_due_at, end_after_n) VALUES (?, ?, ?, ?, ?, ?, ?)"
         ).bind(
-            id, body.client_id, parseInt(body.amount_cents, 10) || 0,
-            parseInt(body.interval_n, 10) || 1, unit, body.next_due_at,
-            body.end_after_n ? parseInt(body.end_after_n, 10) : null
+            id, recClient.id, recAmount,
+            recEvery, unit, String(body.next_due_at).slice(0, 10),
+            recEnd
         ).run();
 
         return jsonOk({ id: id });
@@ -74060,7 +77720,7 @@ async function docPdfSha256(bytes) {
 async function docPdfStore(env, doc, result) {
     var sha = await docPdfSha256(result.bytes);
     var key = "doc-pdfs/" + doc.client_id + "/" + doc.kind + "/" + doc.id + "-" + sha.slice(0, 16) + ".pdf";
-    await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
+    await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
     var ins = await env.DB.prepare(
         "INSERT OR IGNORE INTO gm_document_pdfs (id, client_id, doc_kind, doc_id, doc_number, source_status, r2_key, sha256, byte_size, page_count, render_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(crypto.randomUUID(), doc.client_id, doc.kind, doc.id, doc.number, doc.status, key, sha, result.bytes.length, result.pages, result.ms).run();
@@ -75862,7 +79522,7 @@ async function handlePostGmWizardContractRequest(id, request, env) {
             try {
                 var devRows = (await env.DB.prepare("SELECT email FROM users WHERE role = 'developer'").all()).results || [];
                 var devEmails = devRows.map(function(r) { return r.email; }).filter(Boolean);
-                if (devEmails.length) { await pushToUsers(env, devEmails, push); }
+                if (devEmails.length && !a.user.preview_client) { await pushToUsers(env, devEmails, push); }
             } catch (eP) { /* the ticket is saved; a push failure must not undo it */ }
             ans.contract_requested = nowIso;
             await env.DB.prepare("UPDATE gm_wizard_state SET answers_json = ?, updated_at = datetime('now') WHERE client_id = ?").bind(JSON.stringify(ans), id).run();
@@ -76412,7 +80072,7 @@ async function handlePostGmWizardLawyerPdf(id, request, env) {
             bytes = pdf instanceof Uint8Array ? pdf : new Uint8Array(pdf);
         } finally { try { await browser.close(); } catch (e2) {} }
         var key = "lawyer-pdfs/" + id + "/" + Date.now() + ".pdf";
-        await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.ASSETS, key, bytes, { httpMetadata: { contentType: "application/pdf" } });
         var body = docPdfB64url(new TextEncoder().encode(JSON.stringify({ c: id, f: key, x: Date.now() + DOC_PDF_TOKEN_TTL_MS })));
         var token = "lwyr_" + body + "." + (await docPdfHmac(env, body));
         return jsonOk({ url: new URL(request.url).origin + "/api/pdf/lawyer/" + token, areas: built.areas, kinds: built.kinds, pages: (new TextDecoder().decode(bytes).match(/\/Type\s*\/Page[^s]/g) || []).length });
@@ -76474,15 +80134,7 @@ function installSendBlock(env) {
     };
 }
 
-export default {
-    // Thin wrapper over the real handler. Every response leaving this Worker
-    // passes through withCorsOrigin(), so the allowlisted Origin is echoed
-    // back on ALL of them -- the OPTIONS preflight, the ~1520 jsonOk/jsonErr
-    // responses, the 404s and the file/image responses alike -- without
-    // touching a single one of those call sites. A throw is caught here too,
-    // since an exception response with the wrong origin is just as unreadable
-    // to the app as a rejected one.
-    fetch: async function(request, env, ctx) {
+async function apexFetchMain(request, env, ctx) {
         installSendBlock(env);
         apexEvidenceStart(request);
         // The public sign up page is on another site: its answers (every one,
@@ -76551,6 +80203,32 @@ export default {
             if (movePath) { return moveCorsResponse(jsonErr("Internal error", 500), env); }
             return signupPath ? await signupCorsResponse(jsonErr("Internal error", 500), env, request) : withCorsOrigin(jsonErr("Internal error", 500), request);
         }
+}
+
+function apexNoSniff(response) {
+    try {
+        if (!response || response.webSocket || response.status === 101) { return response; }
+        if (response.headers.get("X-Content-Type-Options")) { return response; }
+        var headers = new Headers(response.headers);
+        headers.set("X-Content-Type-Options", "nosniff");
+        var bodyless = response.status === 204 || response.status === 304;
+        return new Response(bodyless ? null : response.body, { status: response.status, statusText: response.statusText, headers: headers });
+    } catch (e) { return response; }
+}
+
+export default {
+    // Thin wrapper over the real handler. Every response leaving this Worker
+    // passes through withCorsOrigin(), so the allowlisted Origin is echoed
+    // back on ALL of them -- the OPTIONS preflight, the ~1520 jsonOk/jsonErr
+    // responses, the 404s and the file/image responses alike -- without
+    // touching a single one of those call sites. A throw is caught here too,
+    // since an exception response with the wrong origin is just as unreadable
+    // to the app as a rejected one.
+    // Security pass 2026-12-08: every answer leaving this Worker says "do not guess the type"
+    // (X-Content-Type-Options: nosniff), so a file stored under a picture or PDF type can never
+    // be run as a page, whatever is inside it. One place, so no route can miss it.
+    fetch: async function(request, env, ctx) {
+        return apexNoSniff(await apexFetchMain(request, env, ctx));
     },
 
     // -------------------------------------------------------------------
@@ -76598,6 +80276,10 @@ export default {
             console.log("login activity purge failed: " + (e && e.message));
         }));
         var tickAt = new Date(event && event.scheduledTime ? event.scheduledTime : Date.now());
+        // Files with an expiry date: once a day (one small read per other tick: none).
+        ctx.waitUntil(cfExpiryTick(env, tickAt).catch(function(e) {
+            console.log("file expiry reminders failed: " + (e && e.message));
+        }));
         await movesProbe(env);
         // Billing: unsent alerts, unprocessed events, and the daily sync (which
         // skips the 4 hour tick by itself). One small read per tick when idle.
@@ -76758,7 +80440,9 @@ async function handleFetchRoutes(request, env, ctx) {
             if (affiliateResponse) { return affiliateResponse; }
         }
 
-        // Admin preview-as is READ-ONLY (except a staff_manage client, see previewWriteGate), enforced here at the API level — not
+        if (url.searchParams.get("previewAs") === DELETION_TEST_CLIENT) { await previewTestClientMark(request, env); }
+
+        // Admin preview-as is READ-ONLY (except a staff_manage client, or the developer on the test client, see previewWriteGate and previewTestClientGate), enforced here at the API level — not
         // by hiding buttons. portal.html appends previewAs=<id> to every
         // request while previewing, so any non-GET arriving with that param
         // from an admin is rejected before route dispatch. Covers all three
@@ -76768,10 +80452,16 @@ async function handleFetchRoutes(request, env, ctx) {
             var previewUser = null;
             try { previewUser = await authenticate(request, env); } catch (e) { previewUser = null; }
             if (isAdminRole(previewUser)) {
-                var manageGate = await previewWriteGate(request, env, path);
+                var manageGate = previewTestClientWriter(previewUser, url.searchParams.get("previewAs"))
+                    ? await previewTestClientGate(request, env, path)
+                    : await previewWriteGate(request, env, path);
                 if (manageGate) { return manageGate; }
             }
         }
+
+        var cfm = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/cf(\/.*)?$/);
+        if (cfm) { return cfRoute(cfm[1], cfm[2] || "", request, env); }
+        if (path.indexOf("/api/gm/cf/") === 0) { return cfStaffRoute(path, request, env); }
 
         // Learn (Aprenda) phase B. The guide list needs a login and is filtered by the
         // verified role. The public list and the signed file route need none (the file
@@ -77738,6 +81428,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 6 && gmCol === "meta") {
                     if (segs[5] === "status" && method === "GET") { return handleGetGmMetaStatus(cid, request, env); }
                     if (segs[5] === "connect" && method === "POST") { return handlePostGmMetaConnect(cid, request, env); }
+                    if (segs[5] === "finish" && method === "POST") { return handlePostGmMetaFinish(cid, request, env); }
                     if (segs[5] === "pages" && method === "POST") { return handlePostGmMetaPages(cid, request, env); }
                     if (segs[5] === "disconnect" && method === "POST") { return handlePostGmMetaDisconnect(cid, request, env); }
                 }
@@ -77745,6 +81436,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 6 && gmCol === "thumbtack") {
                     if (segs[5] === "status" && method === "GET") { return handleGetGmThumbtackStatus(cid, request, env); }
                     if (segs[5] === "connect" && method === "POST") { return handlePostGmThumbtackConnect(cid, request, env); }
+                    if (segs[5] === "finish" && method === "POST") { return handlePostGmThumbtackFinish(cid, request, env); }
                     if (segs[5] === "disconnect" && method === "POST") { return handlePostGmThumbtackDisconnect(cid, request, env); }
                     if (segs[5] === "phones" && method === "GET") { return handleGetGmThumbtackPhones(cid, request, env); }
                     if (segs[5] === "phones" && method === "POST") { return handlePostGmThumbtackPhones(cid, request, env); }
@@ -77754,6 +81446,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 6 && gmCol === "abc") {
                     if (segs[5] === "status" && method === "GET") { return handleGetGmAbcStatus(cid, request, env); }
                     if (segs[5] === "connect" && method === "POST") { return handlePostGmAbcConnect(cid, request, env); }
+                    if (segs[5] === "finish" && method === "POST") { return handlePostGmAbcFinish(cid, request, env); }
                     if (segs[5] === "disconnect" && method === "POST") { return handlePostGmAbcDisconnect(cid, request, env); }
                     if (segs[5] === "accounts" && method === "GET") { return handleGetGmAbcAccounts(cid, request, env); }
                     if (segs[5] === "account" && method === "POST") { return handlePostGmAbcAccount(cid, request, env); }
@@ -77992,6 +81685,19 @@ async function handleFetchRoutes(request, env, ctx) {
                 if (segs.length === 8 && gmCol === "leads" && segs[6] === "pause-banner" && segs[7] === "clear" && method === "POST") {
                     return handlePostGmLeadPauseBannerClear(cid, segs[5], request, env);
                 }
+                // Lead card redesign: related leads, merge, undo, same customer, not a duplicate, review request.
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "related" && method === "GET") { return handleGetGmLeadRelated(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "merge" && method === "POST") { return handlePostGmLeadMerge(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "unmerge" && method === "POST") { return handlePostGmLeadUnmerge(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "same-customer" && method === "POST") { return handlePostGmLeadSameCustomer(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "not-duplicate" && method === "POST") { return handlePostGmLeadNotDuplicate(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "review-request" && method === "GET") { return handleGetGmLeadReviewRequest(cid, segs[5], request, env); }
+                if (segs.length === 7 && gmCol === "leads" && segs[6] === "review-request" && method === "POST") { return handlePostGmLeadReviewRequest(cid, segs[5], request, env); }
+                // Text templates: read (owner and seller), write (owner only).
+                if (segs.length === 5 && gmCol === "text-templates" && method === "GET") { return handleGetGmTextTemplates(cid, request, env); }
+                if (segs.length === 5 && gmCol === "text-templates" && method === "POST") { return handlePostGmTextTemplate(cid, request, env); }
+                if (segs.length === 6 && gmCol === "text-templates" && method === "PUT") { return handlePutGmTextTemplate(cid, segs[5], request, env); }
+                if (segs.length === 6 && gmCol === "text-templates" && method === "DELETE") { return handleDeleteGmTextTemplate(cid, segs[5], request, env); }
                 // /gm/leads/:leadId/promote — a won lead becomes a project.
                 if (segs.length === 7 && gmCol === "leads" && segs[6] === "promote" && method === "POST") {
                     return handlePromoteGmLead(cid, segs[5], request, env);
@@ -78673,6 +82379,8 @@ async function handleGoogleDriveOAuthCallback(request, env) {
         if (!stateRow) { return jsonErr("Invalid state", 400); }
         await env.DB.prepare("DELETE FROM oauth_state WHERE state = ?").bind(state).run();
         if (stateRow.expires_at < Math.floor(Date.now() / 1000)) { return jsonErr("State expired", 400); }
+        // Security pass 2026-12-08: only a state made by the Drive sign in start finishes here.
+        if (String(stateRow.initiated_by || "").indexOf("drive:") !== 0) { return jsonErr("Invalid state", 400); }
 
         var tokenRes = await fetch("https://oauth2.googleapis.com/token", {
             method:  "POST",
@@ -80444,7 +84152,7 @@ async function loadKickoffToday(env, clientId, today) {
     var kickZone = clientZoneFor(await env.DB.prepare("SELECT timezone, location_state FROM clients WHERE id = ?").bind(clientId).first());
     var pipe = await env.DB.prepare(
         "SELECT COUNT(*) AS n, COALESCE(SUM(valor), 0) AS total FROM gm_leads " +
-        "WHERE client_id = ? AND estagio NOT IN ('fechado', 'perdido') AND " + GM_NOT_PAUSED_SQL
+        "WHERE client_id = ? AND merged_into_lead_id IS NULL AND estagio NOT IN ('fechado', 'perdido') AND " + GM_NOT_PAUSED_SQL
     ).bind(clientId, gmLocalTodayFor(kickZone)).first();
 
     return {
@@ -82200,7 +85908,7 @@ async function handlePostGmContractOwnTemplate(clientId, request, env) {
         var bytes = await file.arrayBuffer();
         var id = crypto.randomUUID();
         var r2Key = "contract-own-templates/" + clientId + "/" + id + ".pdf";
-        await env.TASK_FILES.put(r2Key, bytes, { httpMetadata: { contentType: "application/pdf" } });
+        await r2PutWithRetry(env.TASK_FILES, r2Key, bytes, { httpMetadata: { contentType: "application/pdf" } });
 
         // From here the PDF is stored: any failure before its reading is saved
         // removes it again, so no file is left behind without a record.
@@ -82449,7 +86157,7 @@ async function apxStorePng(env, key, dataUrl) {
     if (bin.length > 400000) { return { error: "Imagem da assinatura grande demais." }; }
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
-    await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
+    await r2PutWithRetry(env.ASSETS, key, bytes, { httpMetadata: { contentType: "image/png" } });
     return { key: key };
 }
 
@@ -82498,8 +86206,7 @@ async function handlePostApexContractAskRafael(clientId, cid, request, env) {
         var problems = apxProblems(apxClean(apxParse(r.data_json, {})));
         if (problems.length) { return jsonErr2("Complete o contrato antes de pedir a assinatura.", "Complete the contract first.", 400, { problems: problems }); }
         // The test fixture never pings Rafael; the developer gets it instead.
-        var askRole = /^test-/.test(clientId) ? "developer" : "rafa";
-        var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role = ?").bind(askRole).all()).results || []).map(function(x) { return x.email; }).filter(Boolean);
+        var emails = await pushRecipientsForClient(env, clientId, ["rafa"]);
         if (emails.length) {
             await pushToUsers(env, emails, { title: "Contrato para assinar", body: r.number + " · " + a.client.name + ": abra o lead e toque em Assinar pela Apex", url: "/client.html?id=" + encodeURIComponent(clientId) });
         }
@@ -82756,14 +86463,13 @@ function apxAfterSigned(request, env, contractId) {
                     var comp = apxParse(r.snapshot_json, {});
                     var docId = crypto.randomUUID();
                     var key = "client-documents/" + r.client_id + "/" + docId + ".pdf";
-                    await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
+                    await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } });
                     await env.DB.prepare("INSERT INTO client_documents (id, client_id, title, file_name, file_url, content_type, uploaded_by, visibility, client_visible) VALUES (?, ?, ?, ?, ?, 'application/pdf', ?, 'client', 1)")
                         .bind(docId, r.client_id, "Contrato assinado " + r.number + " — " + (comp.program || ""), apxFileName(r, comp), key, "Contrato APEX").run();
                     await env.DB.prepare("UPDATE apex_contracts SET document_id = ? WHERE id = ? AND document_id IS NULL").bind(docId, r.id).run();
                 }
             }
-            var pushRoles = /^test-/.test(r.client_id) ? "('developer')" : "('rafa','alice','developer')";
-            var emails = ((await env.DB.prepare("SELECT email FROM users WHERE role IN " + pushRoles).all()).results || []).map(function(x) { return x.email; }).filter(Boolean);
+            var emails = await pushRecipientsForClient(env, r.client_id, ["rafa", "alice", "developer"]);
             if (emails.length) { await pushToUsers(env, emails, { title: "Contrato assinado", body: r.number + " · " + ((client && client.name) || "") + " assinou o contrato.", url: "/client.html?id=" + encodeURIComponent(r.client_id) }); }
         } catch (e) {
             console.error("[apex-contract] after-sign job failed: " + (e && e.message));
@@ -83104,7 +86810,7 @@ async function handleGetPublicApexInvoicePdf(token, request, env) {
             return apxInvNoIndex(jsonErr("PDF unavailable right now", 503));
         }
         if (!result || result.notFound || !result.bytes) { return apxInvNoIndex(jsonErr("PDF unavailable right now", 503)); }
-        try { await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
+        try { await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
         catch (eP) { console.error("[apex-invoice] pdf cache write failed: " + (eP && eP.message)); }
         return apxInvNoIndex(docPdfResponse(result.bytes, fileName, { source: "live", pages: result.pages, ms: result.ms }));
     } catch (e) {
@@ -83495,7 +87201,7 @@ async function handleGetPublicApexReceiptPdf(token, request, env) {
             return apxRctNoIndex(jsonErr("PDF unavailable right now", 503));
         }
         if (!result || result.notFound || !result.bytes) { return apxRctNoIndex(jsonErr("PDF unavailable right now", 503)); }
-        try { await env.ASSETS.put(key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
+        try { await r2PutWithRetry(env.ASSETS, key, result.bytes, { httpMetadata: { contentType: "application/pdf" } }); }
         catch (eP) { console.error("[apex-receipt] pdf cache write failed: " + (eP && eP.message)); }
         return apxRctNoIndex(docPdfResponse(result.bytes, fileName, { source: "live", pages: result.pages, ms: result.ms }));
     } catch (e) {

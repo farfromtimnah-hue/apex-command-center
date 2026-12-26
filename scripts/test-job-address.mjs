@@ -327,7 +327,7 @@ function countWorld(user, d) {
     sessionSellerName: () => seller, sellerCanActOnLead: () => canAct, gmGetConfig: async () => ({}),
     geocodeAddress: async () => { throw new Error("must not geocode"); }
   });
-  const F = build(["handlePutGmLead", "gmLeadFields", "gmLeadEmailOk", "gmStr", "gmNum", "gmManualPosition", "gmLeadAddressChanged", "gmLeadGeocodeIfNeeded"], ["GM_LEAD_COST_FIELDS"], stubs);
+  const F = build(["handlePutGmLead", "gmLeadFields", "gmLeadPeopleFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "gmStr", "gmNum", "gmManualPosition", "gmLeadAddressChanged", "gmLeadGeocodeIfNeeded"], ["GM_LEAD_COST_FIELDS", "GM_LEAD_METHODS", "GM_LEAD_LANGS", "GM_LEAD_DECISION"], stubs);
   const req = (b) => ({ url: "https://x.test/", headers: { get: () => null }, json: async () => b });
   let r = await F.handlePutGmLead("c1", "l1", req({ manual_lat: 95, manual_lon: 1 }), { DB });
   ok(r.status === 400 && calls.run === 0 && calls.batch === 0, "PUT lead with a bad position: 400, nothing written");

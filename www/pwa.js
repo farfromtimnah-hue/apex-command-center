@@ -189,11 +189,11 @@
       st.textContent =
         "#pwaUpdateBanner{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));" +
         "margin:0 auto;max-width:560px;z-index:2147483000;box-sizing:border-box;" +
-        "background:var(--header,#1c1c1c);color:#fff;border-radius:12px;padding:8px 8px 8px 14px;" +
+        "background:var(--header,#1c1c1c);color:#fff;border-radius:26px;padding:8px 8px 8px 14px;" +
         "font-family:'Inter',sans-serif;font-size:13px;font-weight:600;line-height:1.3;" +
         "display:flex;align-items:center;gap:10px;box-shadow:0 8px 30px rgba(0,0,0,0.35)}" +
         "#pwaUpdateBanner span{flex:1 1 auto;min-width:0}" +
-        "#pwaUpdateBanner button{flex:0 0 auto;min-height:44px;padding:0 14px;border:none;border-radius:10px;" +
+        "#pwaUpdateBanner button{flex:0 0 auto;min-height:44px;padding:0 14px;border:none;border-radius:999px;" +
         "background:var(--gold,#C9A43A);color:#1c1c1c;font-family:'Inter',sans-serif;font-size:14px;font-weight:800;cursor:pointer}" +
         "body.pwa-banner-on .gm-sheet{padding-bottom:calc(20px + var(--pwa-banner-h,60px) + 12px + env(safe-area-inset-bottom))}" +
         "body.pwa-banner-on{padding-bottom:calc(var(--pwa-banner-h,60px) + 24px)}";

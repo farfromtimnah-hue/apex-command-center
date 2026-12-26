@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="pt" class="staff-docs">
 <head>
   <meta charset="UTF-8">
   <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1796704269"></script>
+  <script src="native-bridge.js?v=1798312917"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -83,7 +83,7 @@
   <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <link rel="stylesheet" href="mobile.css">
-  <script src="pwa.js" defer></script>
+  <script src="pwa.js?v=1798312932" defer></script>
   <title data-title-pt="Apex — Revisão do contrato" data-title-en="Apex &#8212; Contract review">Apex — Revisão do contrato</title>
   <link rel="stylesheet" href="fonts.css?v=1">
   <style>
@@ -311,6 +311,7 @@
     @page { size: letter; margin: 0.75in; }
     @media print { body { background:#fff; } .cr-doc { font-size:12px; } }
   </style>
+  <link rel="stylesheet" href="staff-docs.css?v=1797555787">
 </head>
 <body class="lang-pt">
 
@@ -378,7 +379,7 @@
           </div>
         </div>
 
-        <div id="crAdminPanel" class="content-card" hidden>
+        <div id="crAdminPanel" class="content-card doc-look" hidden>
           <div class="content-card-header"><h2 class="content-card-title"><span class="show-pt">Dados de conformidade (Apex)</span><span class="show-en">Compliance data (Apex)</span></h2></div>
           <div class="content-card-body">
             <p style="font-size:13px;color:var(--muted);margin-bottom:6px;"><span class="show-pt">Preenchidos uma vez pela Apex; nenhum cliente digita isto. Um contrato que precise do aviso do Recovery Fund (L2) n&atilde;o pode ser enviado enquanto o bloco de contato estiver vazio; um contrato de piscina (L6) n&atilde;o pode ser enviado sem os dois PDFs.</span><span class="show-en">Filled once by Apex; no client types this. A contract that needs the Recovery Fund notice (L2) cannot be sent while the contact block is empty; a pool contract (L6) cannot be sent without both PDFs.</span></p>
@@ -426,7 +427,7 @@
   <!-- F52: the page never loaded (hung on "Carregando..." with "firebase is
        not defined") because these three includes were missing. Copied exactly
        from add-user.html, its model page. -->
-  <script src="nav.js?v=1796704272"></script>
+  <script src="nav.js?v=1798312919"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -486,7 +487,9 @@
       } catch (e) { console.error(e); return raw; }
     }
     function escHtml(str) {
-      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     function populateHeaderUser(email, displayName, avatarUrl) {
@@ -828,7 +831,7 @@
       var box = document.getElementById("crStateDocs");
       if (!box) { return; }
       box.innerHTML = crStateSlots.map(function(sl, i) {
-        return '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #ddd;"><div><strong>' + escHtml(sl.state_name) + '</strong>: ' + escHtml(sl.title) + (sl.cite ? ' (' + escHtml(sl.cite) + ')' : "") + '</div>' +
+        return '<div class="cr-state-doc"><div><strong>' + escHtml(sl.state_name) + '</strong>: ' + escHtml(sl.title) + (sl.cite ? ' (' + escHtml(sl.cite) + ')' : "") + '</div>' +
           '<div class="cr-meta">' + (sl.loaded ? '<a data-help="admin-contract-review#review#2" href="#" onclick="crOpenStateDoc(' + i + '); return false;">' + escHtml(sl.version || "PDF") + '</a>' : '<span class="cr-err">' + t("Aguardando: documento oficial n\u00e3o carregado", "Waiting: official document not loaded") + '</span>') +
           (sl.shipped ? ' &middot; ' + t("arquivo oficial inclu\u00eddo no site", "official file shipped with the site") : "") +
           (sl.ack ? ' &middot; ' + t("o cliente assina o recibo", "the customer signs an acknowledgment") : "") + '</div>' +

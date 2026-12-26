@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="pt" class="staff-docs">
 <head>
   <meta charset="UTF-8">
   <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
@@ -74,7 +74,7 @@
     window.__apexErrHookInstalled = true;
   })();
   </script>
-  <script src="native-bridge.js?v=1796704269"></script>
+  <script src="native-bridge.js?v=1798312917"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -85,7 +85,7 @@
   <link rel="stylesheet" href="mobile.css">
   <!-- Shared scheduling queue — the SAME module calendar.html renders. -->
   <link rel="stylesheet" href="scheduling-queue.css?v=1793026395">
-  <script src="pwa.js" defer></script>
+  <script src="pwa.js?v=1798312932" defer></script>
   <script src="datetime.js"></script>
   <script src="task-sheet.js?v=1796522132"></script>
   <script src="scheduling-queue.js?v=1796522130"></script>
@@ -882,6 +882,9 @@
       #heroBgImageDev.is-loaded { animation: none; }
     }
   </style>
+  <script src="bs-ui.js?v=1798312922"></script>
+  <link rel="stylesheet" href="bs.css?v=1798312921">
+  <link rel="stylesheet" href="staff-docs.css?v=1797555787">
 </head>
 <body class="lang-pt">
 
@@ -927,7 +930,7 @@
           <p class="dashboard-greeting" id="aliceGreeting" aria-live="polite"></p>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
             <h1 class="page-heading-hero">
-              <span class="show-pt">Visao Geral</span>
+              <span class="show-pt">Vis&atilde;o Geral</span>
               <span class="show-en">Overview</span>
             </h1>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -1098,7 +1101,7 @@
           <!-- Heading row + scope toggle -->
           <div class="hero-toolbar">
             <h1 class="page-heading-hero">
-              <span class="show-pt">Visao Geral</span>
+              <span class="show-pt">Vis&atilde;o Geral</span>
               <span class="show-en">Overview</span>
             </h1>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -1266,7 +1269,7 @@
           <p id="devGreeting" class="dashboard-greeting" aria-live="polite"></p>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
             <h1 class="page-heading-hero">
-              <span class="show-pt">Visao Geral</span>
+              <span class="show-pt">Vis&atilde;o Geral</span>
               <span class="show-en">Overview</span>
             </h1>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -1664,7 +1667,7 @@
   <span id="greetPtEvening"   hidden aria-hidden="true">Boa noite</span>
 
   <!-- ═══════════════ FIREBASE + SCRIPT ════════════════════════════════════ -->
-  <script src="nav.js?v=1796704272"></script>
+  <script src="nav.js?v=1798312919"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -1783,7 +1786,9 @@
       return (str || "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     function getToken() {

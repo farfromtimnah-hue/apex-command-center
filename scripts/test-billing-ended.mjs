@@ -131,6 +131,8 @@ const src = (w) => { const s = w.sw(); return s ? s.source : null; };
   check("ended: nothing was written by any of it", w.d.one("SELECT COUNT(*) n FROM gm_leads").n === leads0);
   const ac = await w.go("POST", "/api/me/adult-confirm", { confirmed: true }, "owner1");
   check("ended: adult confirm works", ac.status === 200, ac.status + " " + ac.text);
+  // Security pass 2026-12-08 changed this rule: asking to delete the business needs a sign in of the last minutes (or the password). The owner here has just signed in.
+  w.d.x("UPDATE client_auth_tokens SET expires_at = ? WHERE username = 'owner1'", new Date(Date.now() + 30 * 24 * 3600 * 1000 - 60000).toISOString());
   const del = await w.go("POST", "/api/me/deletion-request", { scope: "business" }, "owner1");
   check("ended: the deletion request works", del.status === 200, del.status + " " + del.text);
   const out = await w.go("POST", "/api/auth/client-logout", {}, "owner1");

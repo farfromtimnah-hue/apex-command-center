@@ -18,15 +18,15 @@ const migration = readFileSync(new URL("migrations/meta_lead_ads.sql", root), "u
 
 const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientAccess", "sessionSellerName", "actorName",
   "tokenEncKey", "tokenIsSealed", "tokenSeal", "tokenOpen", "bytesToB64", "b64ToBytes", "gmStr", "gmEstNewToken",
-  "gmLogLeadEvents", "gmInsertLead", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "resolveRequestZone", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
+  "gmLogLeadEvents", "gmInsertLead", "gmLeadKeyFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "resolveRequestZone", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
   "metaSettings", "metaTablesReady", "metaNotAvailable", "metaPlain", "metaOwnerGuard", "metaHex", "metaHmac", "metaSafeEqual",
   "metaB64urlToBytes", "metaScrub", "metaFetch", "metaGraph", "metaErrTransient", "metaRedirectUri", "metaDialogUrl", "metaBack",
-  "metaStateUse", "metaStatusPayload", "metaSubscribePage", "metaRemoveConnection", "metaGrantedPages",
+  "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "metaConnectApply", "handlePostGmMetaFinish", "metaStatusPayload", "metaSubscribePage", "metaRemoveConnection", "metaGrantedPages",
   "handleGetGmMetaStatus", "handlePostGmMetaConnect", "handlePostGmMetaPages", "handlePostGmMetaDisconnect", "metaAfter",
   "handleGetMetaCallback", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook",
   "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent", "metaLeadAdRead", "metaLeadAdSave",
   "contractFmtPhone", "metaCron", "metaParseSignedRequest", "metaClearRawCopies", "handlePostMetaDataDeletion", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
-const VARS = ["TZ_STATE_ZONES", "TZ_STATE_NAMES", "DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE",
+const VARS = ["TZ_STATE_ZONES", "TZ_STATE_NAMES", "DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "CONNECT_FINISH", "APEX_TIMEZONE",
   "GM_MONTH_NAMES_PT", "GM_LEAD_COST_FIELDS", "GM_LEAD_REASON_COLS", "GM_ORIGENS", "META", "META_LEAD_ORIGEM", "META_ACTOR", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];
 
 const SECRET = "app-secret-5f1c9e7a";
@@ -59,7 +59,7 @@ async function read(res) {
 function world(opts) {
   opts = opts || {};
   const d = makeDb();
-  d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, mes_lead TEXT, data_lead TEXT, cliente TEXT NOT NULL, telefone TEXT, email TEXT, origem TEXT, parceiro_id TEXT, servico TEXT, observacao TEXT, vendedor TEXT, data_contato TEXT, data_estimate TEXT, valor REAL, estagio TEXT NOT NULL DEFAULT 'novo_lead', followups INTEGER, proxima_acao TEXT, mes_fechamento TEXT, address TEXT, city TEXT, addr_street TEXT, addr_city TEXT, addr_state TEXT, addr_zip TEXT, addr_access TEXT, addr_lat REAL, addr_lon REAL, addr_located TEXT, created_by TEXT, updated_by TEXT, material REAL, mao_de_obra REAL, outros REAL, custo_administrativo REAL, comissao REAL, imposto REAL, lost_reason TEXT, lost_reason_detail TEXT, lost_reason_source TEXT, parsed_from TEXT, paused_until TEXT, paused_at TEXT, paused_reason TEXT, finance_status TEXT, finance_status_other TEXT, pause_banner_cleared_at TEXT, pause_banner_cleared_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
+  d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, mes_lead TEXT, data_lead TEXT, cliente TEXT NOT NULL, telefone TEXT, email TEXT, origem TEXT, parceiro_id TEXT, servico TEXT, observacao TEXT, vendedor TEXT, data_contato TEXT, data_estimate TEXT, valor REAL, estagio TEXT NOT NULL DEFAULT 'novo_lead', followups INTEGER, proxima_acao TEXT, mes_fechamento TEXT, address TEXT, city TEXT, addr_street TEXT, addr_city TEXT, addr_state TEXT, addr_zip TEXT, addr_access TEXT, addr_lat REAL, addr_lon REAL, addr_located TEXT, created_by TEXT, updated_by TEXT, material REAL, mao_de_obra REAL, outros REAL, custo_administrativo REAL, comissao REAL, imposto REAL, lost_reason TEXT, lost_reason_detail TEXT, lost_reason_source TEXT, parsed_from TEXT, paused_until TEXT, paused_at TEXT, paused_reason TEXT, finance_status TEXT, finance_status_other TEXT, pause_banner_cleared_at TEXT, pause_banner_cleared_by TEXT, is_couple INTEGER DEFAULT 0, spouse_name TEXT, spouse_phone TEXT, has_kids INTEGER DEFAULT 0, kids_names TEXT, decision_maker TEXT, default_contact TEXT DEFAULT 'primary', pref_method_primary TEXT, pref_method_spouse TEXT, lang_primary TEXT, lang_spouse TEXT, phone_key TEXT, spouse_phone_key TEXT, email_key TEXT, sources_json TEXT, merged_into_lead_id TEXT, merged_at TEXT, thumbtack_review_link TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
   d.raw.exec("CREATE TABLE gm_lead_events (id TEXT PRIMARY KEY, lead_id TEXT NOT NULL, client_id TEXT NOT NULL, action TEXT NOT NULL, field TEXT, old_value TEXT, new_value TEXT, actor TEXT, reason TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
   d.raw.exec("CREATE TABLE users (email TEXT, client_id TEXT, role TEXT)");
   d.raw.exec("CREATE TABLE client_logins (username TEXT, client_id TEXT, seller_name TEXT)");
@@ -663,7 +663,7 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
 {
   const page = function (opts) {
     const names = ["gmMetaPagesHtml", "gmMetaCardHtml", "gmMetaQuestion", "gmMetaWhen", "gmMetaLeadHtml"];
-    const src = "var gmMetaStatus = opts.status; var gmMetaNotice = opts.notice || \"\"; var gmMetaAwaiting = false; var gmMetaLoading = false;\n" +
+    const src = "var gmMetaStatus = opts.status; var gmMetaNotice = opts.notice || \"\"; var gmMetaAwaiting = false; var gmMetaLoading = false; var gmMetaFinishing = false;\n" +
       "var GM_META_Q_PT = { state: \"Estado\", zip_code: \"CEP\", post_code: \"CEP\", country: \"Pa\\u00eds\" };\n" +
       "function isEn() { return opts.en !== false; }\nfunction gmT(pt, en) { return isEn() ? en : pt; }\nfunction gmIsSeller() { return !!opts.seller; }\n" +
       "function escHtml(s) { return String(s === null || s === undefined ? \"\" : s).replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\").replace(/\"/g, \"&quot;\"); }\n" +
@@ -713,6 +713,119 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
   ok(page({}).gmMetaLeadHtml({ id: "x", meta_leadgen_id: null }) === "", "lead: a lead that did not come from an ad shows no such block");
   ok(!/[^\x00-\x7F]/.test(fnSrc("gmMetaCardHtml", gmSrc) + fnSrc("gmMetaLeadHtml", gmSrc) + fnSrc("gmMetaDisconnect", gmSrc) + fnSrc("gmMetaPagesHtml", gmSrc)), "the new page code is plain ASCII (accents as \\u escapes)");
   ok(gmSrc === readFileSync(new URL("ios/App/App/public/gm.js", root), "utf8"), "the iOS copy of gm.js carries the same code");
+}
+
+// Security pass 2026-12-08: one Facebook Page, two businesses. The newest connection used to
+// take every new lead of the Page, silently; the first business got none and no word of it.
+{
+  const w = world();
+  await connectAndSave(w);
+  const first = w.d.q("SELECT * FROM gm_meta_pages WHERE client_id = 'c1' AND page_id = '111'")[0];
+  w.d.raw.prepare("INSERT INTO gm_meta_pages (id, client_id, page_id, page_name, token_sealed, subscribed) VALUES ('mp-c2', 'c2', '111', ?, ?, 0)").run(first.page_name, first.token_sealed);
+  const took = await w.F.metaSubscribePage(w.env, "c2", "111", true);
+  const rows = w.d.q("SELECT client_id, subscribed, last_error FROM gm_meta_pages WHERE page_id = '111' ORDER BY client_id");
+  ok(took === false && rows[0].subscribed === 1 && rows[1].subscribed === 0, "ATTACK a second business turns on a Page another business already uses: refused, the first keeps its leads (" + JSON.stringify(rows.map((r) => r.client_id + ":" + r.subscribed)) + ")");
+  ok(/another/i.test(rows[1].last_error || ""), "the second business is told why (" + rows[1].last_error + ")");
+  await w.F.metaSubscribePage(w.env, "c1", "111", false);
+  ok(await w.F.metaSubscribePage(w.env, "c2", "111", true) === true, "once the first business turns the Page off, the second can turn it on");
+}
+
+// ── S3 (2026-12-16): the return only HOLDS the sign-in. A browser signed in to
+// the same business finishes it. Every world above has no gm_connect_finish
+// table (a deploy ahead of the migration), so it keeps the old way.
+const finishMigration = readFileSync(new URL("migrations/2026-12-16_connect_finish.sql", root), "utf8");
+function finishWorld(opts) {
+  const w = world(opts);
+  finishMigration.replace(/^\s*--[^\n]*$/gm, "").split(";").forEach((stmt) => { if (stmt.trim()) { w.d.raw.exec(stmt); } });
+  return w;
+}
+{
+  const metaFc = (loc) => (/[?&]meta=finish#metafc=([a-f0-9]{48})$/.exec(loc || "") || [])[1] || "";
+  const startAndReturn = async (w) => {
+    user = OWNER;
+    const started = await read(await w.F.handlePostGmMetaConnect("c1", post("/x"), w.env));
+    const state = new URL(started.data.url).searchParams.get("state");
+    user = null;   // the browser that comes back has no Apex sign in
+    const back = await read(await w.F.handleGetMetaCallback(get("/api/meta/callback?code=" + CODE + "&state=" + state), w.env));
+    return { back: back, code: metaFc(back.location), state: state };
+  };
+  const finish = (w, id, code) => w.F.handlePostGmMetaFinish(id, post("/x", { code: code }), w.env).then(read);
+  const conns = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c;
+  const pages = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_meta_pages")[0].c;
+  const heldRows = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_connect_finish")[0].c;
+
+  // The honest owner.
+  let w = finishWorld();
+  let r = await startAndReturn(w);
+  ok(r.back.status === 302 && /^https:\/\/apex\.resonateai\.online\/portal\.html\?tab=gmestimates&meta=finish#metafc=[a-f0-9]{48}$/.test(r.back.location), "finish: the return sends the browser to the portal with a finish code after the #");
+  ok(conns(w) === 0 && pages(w) === 0, "finish: the return by itself connects nothing");
+  const held = JSON.stringify(w.d.q("SELECT * FROM gm_connect_finish"));
+  ok(heldRows(w) === 1 && held.indexOf(r.code) === -1 && held.indexOf(BIZ_TOKEN) === -1 && held.indexOf(PAGE_TOKENS["111"]) === -1, "finish: held sealed; neither the code nor a token is stored readable");
+  user = OWNER;
+  let f = await finish(w, "c1", r.code);
+  ok(f.status === 200 && f.data.result === "pages", "finish: the signed in owner finishes: 200, choose your Pages");
+  const conn = w.d.q("SELECT * FROM gm_meta_connections")[0];
+  ok(conn && conn.client_id === "c1" && conn.connected_by === "Zeta Owner" && conn.connected_login === "zeta" && String(conn.token_sealed).indexOf(BIZ_TOKEN) === -1, "finish: the connection is written as before, sealed, in the name of who finished");
+  ok(pages(w) === 1 && w.d.q("SELECT subscribed FROM gm_meta_pages")[0].subscribed === 0 && heldRows(w) === 0, "finish: the Page is listed, not on until the owner chooses, the held row is gone");
+  const sv = await read(await w.F.handlePostGmMetaPages("c1", post("/x", { page_ids: ["111"] }), w.env));
+  ok(sv.status === 200 && w.d.q("SELECT subscribed FROM gm_meta_pages")[0].subscribed === 1, "finish: the owner turns the Page on, as before");
+  ok((await finish(w, "c1", r.code)).status === 409 && conns(w) === 1, "finish: the same code a second time: 409");
+  // A reconnect: a Page that was on is on again after the finish.
+  r = await startAndReturn(w);
+  user = OWNER;
+  f = await finish(w, "c1", r.code);
+  ok(f.status === 200 && f.data.result === "connected" && w.d.q("SELECT subscribed FROM gm_meta_pages")[0].subscribed === 1, "finish: a reconnect keeps the Page that was on: 200 connected");
+
+  // The S3 attack: the owner of c1 sends the link, somebody else signs in at Facebook.
+  w = finishWorld();
+  r = await startAndReturn(w);
+  user = OWNER;
+  ok((await finish(w, "c1", "")).status === 409 && (await finish(w, "c1", r.state)).status === 409 && (await finish(w, "c1", "0".repeat(48))).status === 409, "attack: no code, the state, a guess: 409 each");
+  ok(conns(w) === 0 && pages(w) === 0, "S3 ATTACK held: the other person's Facebook Page is NOT connected to the attacker's business");
+  const tick = await read(await w.F.handlePostGmMetaPages("c1", post("/x", { page_ids: ["111"] }), w.env));
+  ok(tick.status === 409 && pages(w) === 0, "attack: there is no Page for the attacker to turn on (" + tick.status + ")");
+  user = RIVAL;
+  ok((await finish(w, "c2", r.code)).status === 409 && conns(w) === 0 && heldRows(w) === 0, "attack: the code used from another business: 409, nobody connected, code used up");
+  user = OWNER;
+  ok((await finish(w, "c1", r.code)).status === 409 && conns(w) === 0, "attack: the starter cannot use it afterwards");
+  w = finishWorld();
+  r = await startAndReturn(w);
+  user = null;
+  ok((await finish(w, "c1", r.code)).status === 401, "attack: no sign in: 401");
+  user = SELLER;
+  ok((await finish(w, "c1", r.code)).status === 403, "attack: a salesperson: 403");
+  user = RIVAL;
+  ok((await finish(w, "c1", r.code)).status === 403, "attack: another business's owner aiming at c1: 403");
+  ok(conns(w) === 0 && heldRows(w) === 1, "attack: none of those connected anything or used the code up");
+  w.d.raw.prepare("UPDATE gm_connect_finish SET expires_at = datetime('now', '-1 minute')").run();
+  user = OWNER;
+  ok((await finish(w, "c1", r.code)).status === 409 && conns(w) === 0 && heldRows(w) === 0, "attack: after 15 minutes: 409");
+
+  // Gates, and the old way without the table.
+  ok(w.F.clientRequestAllowed("/api/clients/c1/gm/meta/finish", "POST", "c1") === true && w.F.clientRequestAllowed("/api/clients/c2/gm/meta/finish", "POST", "c1") === false, "gate: the owner reaches meta/finish of their own business only");
+  ok(w.F.sellerRequestAllowed("/api/clients/c1/gm/meta/finish", "POST", "c1") === false, "gate: a salesperson's login does not reach meta/finish");
+  const old = world();
+  user = OWNER;
+  const c = await connect(old);
+  ok(c.back.location.indexOf("meta=pages") !== -1 && old.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 1, "without the table the return still connects (deploy ahead of the migration)");
+  ok((await read(await old.F.handlePostGmMetaFinish("c1", post("/x", { code: "a".repeat(48) }), old.env))).status !== 200, "and finish answers not available");
+  user = OWNER;
+}
+
+// A database that fails on the finish table for a reason other than "no such table".
+function brokenFinishDb(w) {
+  const realPrepare = w.env.DB.prepare.bind(w.env.DB);
+  w.env.DB.prepare = function (sql) { if (/gm_connect_finish/.test(sql)) { throw new Error("D1_ERROR: database is overloaded"); } return realPrepare(sql); };
+}
+{
+  const w = finishWorld();
+  brokenFinishDb(w);
+  user = OWNER;
+  const c = await connect(w);
+  ok(c.back.location.indexOf("meta=failed") !== -1, "finish: a database error at the return: not connected, try again");
+  ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_pages")[0].c === 0, "finish: and NOTHING is connected (no fall back to the old way)");
+  const f = await read(await w.F.handlePostGmMetaFinish("c1", post("/x", { code: "a".repeat(48) }), w.env));
+  ok(f.status >= 500 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0, "finish: on a database error the finish route answers an error, nothing connected");
 }
 
 console.error = realErr;

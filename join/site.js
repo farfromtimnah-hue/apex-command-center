@@ -138,6 +138,26 @@
     var api = form.getAttribute('data-api');
     var defaultSlug = form.getAttribute('data-slug');
     var radios = api ? 3 : qs.length;
+    /* With sign up open, the kinds listed in data-wait (no price yet) and teams bigger than their plan includes end on the waitlist step; the rest go to their price. */
+    var waitKinds = form.getAttribute('data-wait');
+    var goText = go.textContent;
+    var note = document.getElementById('startNote'), noteText = note ? note.textContent : '';
+    var waits = function () {
+      if (!waitKinds) { return !!api; }
+      var w = form.querySelector('input[name="work"]:checked');
+      if (!w) { return false; }
+      if (waitKinds.split(' ').indexOf(w.value) >= 0) { return true; }
+      var t = form.querySelector('input[name="team"]:checked');
+      return !!t && parseInt(t.value, 10) > (w.value === 'cleaning' ? 10 : 5);   /* the same caps as the price page */
+    };
+    var sync = function () {
+      if (!waitKinds) { if (api) { go.style.display = at === qs.length - 1 ? 'inline-flex' : 'none'; } return; }
+      var on = waits(), step = qs[radios];
+      step.disabled = !on; step.hidden = !on;   /* switched off, its fields never reach the price page address */
+      go.textContent = on ? S.join : goText;
+      go.style.display = on ? (at === qs.length - 1 ? 'inline-flex' : 'none') : '';
+      if (note) { note.textContent = on ? note.getAttribute('data-wait-note') : noteText; }
+    };
     var at = 0, byPointer = false, sending = false, openedAt = Date.now();
     if (api) { form.noValidate = true; }
     form.addEventListener('pointerdown', function () { byPointer = true; });
@@ -147,7 +167,7 @@
       qs.forEach(function (q, k) { q.classList.toggle('here', k === n); });
       count.textContent = n < radios ? S.q(n + 1, radios) : S.last;
       back.hidden = n === 0;
-      if (api) { go.style.display = n === qs.length - 1 ? 'inline-flex' : 'none'; }
+      sync();
       next.style.display = n < radios ? '' : 'none';
       window.scrollTo(0, 0);
     };
@@ -161,9 +181,10 @@
     var forward = function () {
       if (at >= radios) { return; }
       if (!qs[at].querySelector('input:checked')) { return; }
-      if (at < qs.length - 1) { if (at === radios - 1) { told(); } show(at + 1); } else { form.submit(); }
+      if (at < qs.length - 1 && (at < radios - 1 || waits())) { if (at === radios - 1) { told(); } show(at + 1); } else { form.submit(); }
     };
     form.addEventListener('change', function (e) {
+      if (waitKinds && (e.target.name === 'work' || e.target.name === 'team')) { sync(); }
       if (byPointer && e.target.type === 'radio') { window.setTimeout(forward, 220); }
     });
     var fail = function (id, text) { var e = document.getElementById(id); if (e) { e.textContent = text; } };
@@ -219,7 +240,7 @@
       return window.fetch(api + slug, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     };
     form.addEventListener('submit', function (e) {
-      if (!api) { e.preventDefault(); forward(); return; }
+      if (!api || !waits()) { e.preventDefault(); forward(); return; }
       e.preventDefault();
       if (at < qs.length - 1) { forward(); return; }
       if (sending || !valid()) { return; }
@@ -241,6 +262,15 @@
     next.addEventListener('click', function () { if (at < radios) { forward(); } });
     form.querySelector('.actions').insertBefore(next, back);
     show(0);
+    /* Coming from the price page's waitlist button: the answers come along and the visitor lands on the last step. */
+    if (waitKinds) {
+      var from = new URLSearchParams(window.location.search);
+      ['work', 'team', 'focus'].forEach(function (k) {
+        [].forEach.call(form.querySelectorAll('input[name="' + k + '"]'), function (i) { if (i.value === from.get(k)) { i.checked = true; } });
+      });
+      sync();
+      if (waits() && checked('team') && checked('focus')) { told(); show(radios); }
+    }
   }
 
   /* ---- the price page: show the one plan that fits the answers ---- */
@@ -264,6 +294,19 @@
       var cap = plan === 'cleaning' ? 10 : (plan === 'construction' ? 5 : 0);
       if (cap && team > cap) { size.textContent = S.size(cap); size.hidden = false; }
       if (plan === 'cleaning') { document.getElementById('cycle').hidden = false; }
+      var wait = card.querySelector('[data-waitlist]');
+      /* A team bigger than the plan includes is offered the waitlist, never Subscribe. */
+      var over = card.querySelector('[data-subscribe]');
+      if (over && cap && team > cap) {
+        over.removeAttribute('data-subscribe'); over.setAttribute('data-waitlist', ''); over.setAttribute('href', 'start.html');
+        over.textContent = S.join; size.hidden = true; wait = over;
+        document.getElementById('cycle').hidden = true;
+      }
+      if (wait) {
+        var carry = new URLSearchParams();
+        ['work', 'team', 'focus'].forEach(function (k) { var v = q.get(k); if (v && /^[a-z0-9]{1,20}$/.test(v)) { carry.set(k, v); } });
+        wait.href = wait.getAttribute('href') + '?' + carry.toString();
+      }
       var sub = card.querySelector('[data-subscribe]');
       if (sub) {
         /* The Subscribe button carries the plan and the billing choice made on this page. */

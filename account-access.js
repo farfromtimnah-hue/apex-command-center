@@ -47,6 +47,7 @@
     "@media (min-width:601px){.apx-overlay{align-items:center;padding:16px;}.apx-box{border-radius:16px;}}" +
     ".apx-title{font-size:16px;font-weight:700;margin:0 0 12px;}" +
     ".apx-p{margin:0 0 12px;}" +
+    ".apx-pw{width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;}" +
     ".apx-muted{margin:0 0 16px;color:#6b6660;}" +
     ".apx-error{margin:0 0 12px;color:#b44040;font-weight:600;}" +
     ".apx-btn{display:block;width:100%;box-sizing:border-box;min-height:46px;padding:11px 14px;margin-top:8px;border-radius:10px;font-family:inherit;font-size:14px;font-weight:700;text-align:center;text-decoration:none;cursor:pointer;}" +
@@ -108,16 +109,32 @@
     error.hidden = true;
     error.setAttribute("role", "alert");
     function close() { removeById("apxDeletion"); }
+    var pw = null;
     var cancel = button(t.cancel, "apx-plain", close);
     var send = button(t.send, "apx-main", function () {
       if (send.disabled) { return; }
       send.disabled = true;
       error.hidden = true;
-      function fail() { error.hidden = false; send.disabled = false; }
-      o.send(o.isOwner ? "business" : "me").then(function (res) {
+      function fail(text) { error.textContent = typeof text === "string" && text ? text : t.failed; error.hidden = false; send.disabled = false; }
+      o.send(o.isOwner ? "business" : "me", pw && pw.value ? pw.value : undefined).then(function (res) {
         return res.json().then(function (data) {
           if (!res.ok) {
             if (data && data.consulting === true && o.onConsulting) { close(); o.onConsulting(); return; }
+            // The same proof the owner's delete screens ask for: the password, or a new sign in.
+            // The sentence is the server's own, in the person's language.
+            var said = data && (o.lang === "en" ? data.error_en : data.error_pt);
+            if (res.status === 403 && data && data.code === "fresh_check" && said && !pw) {
+              box.insertBefore(el("p", "apx-p", said), error);
+              pw = el("input", "", "");
+              pw.type = "password";
+              pw.setAttribute("autocomplete", "current-password");
+              pw.className = "apx-pw";
+              box.insertBefore(pw, error);
+              send.disabled = false;
+              if (typeof pw.focus === "function") { pw.focus(); }
+              return;
+            }
+            if (res.status === 403 && data && (data.code === "fresh_check" || data.code === "wrong_password" || data.code === "fresh_signin") && said) { fail(said); return; }
             fail();
             return;
           }
@@ -887,7 +904,7 @@
       pw = el("input", "", "");
       pw.type = "password";
       pw.setAttribute("autocomplete", "current-password");
-      pw.style.cssText = "width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;";
+      pw.className = "apx-pw";
       box.appendChild(pw);
     }
     box.appendChild(el("p", "apx-muted", t.warnings));
@@ -926,7 +943,7 @@
       pw = el("input", "", "");
       pw.type = "password";
       pw.setAttribute("autocomplete", "current-password");
-      pw.style.cssText = "width:100%;box-sizing:border-box;min-height:44px;padding:10px;border:1px solid #e8e2d9;border-radius:10px;font-size:16px;margin-bottom:8px;";
+      pw.className = "apx-pw";
       box.appendChild(pw);
     }
     var err = errLine(box);

@@ -71,7 +71,7 @@ function as(d, who) {
     pushToUsers: async (env, emails, payload) => { if (pushFail) { throw new Error("push down"); } pushes.push({ emails, payload }); }
   });
   const F = build(
-    ["taskGivenByRole", "taskNoteRecipients", "taskNotePushText", "taskNoteNotify", "taskAssigneeAliceName", "taskAssigneeRafaName", "taskNoteView", "taskNotesTask",
+    ["pushRolesForClient", "pushStaffRowsForClient", "pushRecipientsForClient", "taskGivenByRole", "taskNoteRecipients", "taskNotePushText", "taskNoteNotify", "taskAssigneeAliceName", "taskAssigneeRafaName", "taskNoteView", "taskNotesTask",
      "taskInvolvesDeveloper", "taskTranslationColumn", "taskWordsForRole", "taskTranslatePrompt", "taskTranslate", "taskVoiceAskClaude",
      "handleGetTaskNotes", "handlePostTaskNote", "handlePatchTask", "handleGetAllTasks", "planParam", "planClientAnd",
      "sessionSellerName", "clientRequestAllowed", "sellerRequestAllowed", "enforceClientRoleGate", "enforceClientRoleGateChecks"],

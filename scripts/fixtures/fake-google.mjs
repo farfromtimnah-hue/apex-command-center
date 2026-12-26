@@ -22,7 +22,7 @@ export async function fakeGoogle(projectId, extra) {
     token: async function (email, authTime) {
       const now = Math.floor(Date.now() / 1000);
       const head = b64({ alg: "RS256", kid: "test-kid", typ: "JWT" });
-      const body = b64({ iss: "https://securetoken.google.com/" + (projectId || "test"), aud: projectId || "test", sub: "sub-" + email, email: email, exp: now + 3600, iat: now, auth_time: authTime === undefined ? now : authTime });
+      const body = b64({ iss: "https://securetoken.google.com/" + (projectId || "test"), aud: projectId || "test", sub: "sub-" + email, email: email, email_verified: true, firebase: { identities: { "google.com": ["sub-" + email] }, sign_in_provider: "google.com" }, exp: now + 3600, iat: now, auth_time: authTime === undefined ? now : authTime });
       const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(head + "." + body));
       return head + "." + body + "." + Buffer.from(sig).toString("base64url");
     }

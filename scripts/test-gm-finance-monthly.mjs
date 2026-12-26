@@ -144,7 +144,7 @@ eq(allTimeGrouped.find((m) => m.month_key === "2026-09"), { entradas: 1000, said
 
 // ───────────────── Saldo inicial / Saldo final (2026-11-05 build) ─────────────
 // Every case is a real run of the functions cut out of gm.js.
-const cardBody = ["gmFinBalanceLineHtml", "gmFinMonthCardHtml", "gmFinOpeningHas", "gmFinOpeningCfg", "gmFinOpeningCardHtml", "gmFinMonthLabel",
+const cardBody = ["gmFinBalanceLineHtml", "gmFinMonthCardHtml", "gmFinOpeningHas", "gmFinOpeningCfg", "gmFinOpeningHiddenForStaff", "gmFinOpeningCardHtml", "gmFinMonthLabel",
   "gmFinOpeningAnswered", "gmFinOpeningNeedsAnswer", "gmFinIsPreview", "gmFinOpeningLiveText", "gmFinUnansweredNoteHtml"].map(fnFromGm).join("\n");
 const cardMaker = new Function("gmT", "escHtml", "fmtNum", "isEn", "PREVIEW_AS", "GM_FIN_MONTH_NAMES_PT", "GM_FIN_MONTH_NAMES_EN", "getConfig",
   "var gmConfig = getConfig();\n" + cardBody + "\nreturn { gmFinMonthCardHtml, gmFinOpeningCardHtml, gmFinOpeningLiveText, gmFinUnansweredNoteHtml };");
@@ -272,7 +272,7 @@ const MIG_OB = readFileSync(new URL("../migrations/2026-11-05_gm_opening_balance
 ok((MIG_OB.match(/ALTER TABLE gm_config ADD COLUMN/g) || []).length === 2 && !/DROP|CREATE|RENAME/i.test(MIG_OB), "migration: exactly two ALTER TABLE gm_config ADD COLUMN statements, no rebuild");
 const MIG_SM = readFileSync(new URL("../migrations/2026-10-07_clients_staff_manage.sql", import.meta.url), "utf8");
 
-const WNAMES = ["handlePutGmConfig", "gmSellerCardRevokeUnlisted", "gmSellerCardRevoke", "handleGetGmConfig", "gmGetConfig", "gmOpeningBalanceAvailable", "gmOpeningBalanceParse", "gmEnsureConfigRow",
+const WNAMES = ["handlePutGmConfig", "gmSellerCardRevokeUnlisted", "gmSellerCardRevoke", "handleGetGmConfig", "gmStageNeedsResolve", "gmGetConfig", "gmOpeningBalanceAvailable", "gmOpeningBalanceParse", "gmEnsureConfigRow",
   "gmRunUpdate", "gmStr", "gmNum", "gmParseJsonList", "gmParseJsonListNonEmpty", "isAdminRole", "requireClientAccess", "previewWriteGate"];
 const WVARS = ["GM_DEFAULT_FINANCE_CATEGORIES", "GM_DEFAULT_VIEW_THRESHOLD", "gmOpeningColumnsKnown", "gmOpeningColumnsCheckedAt", "PREVIEW_READONLY_MSG", "STAFF_MANAGE_BLOCKED_MSG"];
 function cfgWorld(withColumns, asUser) {
@@ -286,7 +286,7 @@ function cfgWorld(withColumns, asUser) {
   const WW = build(WNAMES, WVARS, Object.assign({}, baseStubs, {
     URL: globalThis.URL, authenticate: async () => asUser,
     GM_STAGES: [], GM_STAGE_DEFS: [], GM_ACTIVE_PIPELINE_STAGES: [], GM_LIVE_STAGES: [], GM_ORIGENS: [], GM_ROADMAP_STATUSES: [], GM_FRENTES: [],
-    GM_BASE_OURO_STATUSES: [], GM_PARTNER_STATUSES: [], GM_JOB_STATUSES: [], DEFAULT_WHATSAPP_TEMPLATES: { partner_referral_share: "x" }
+    GM_BASE_OURO_STATUSES: [], GM_PARTNER_STATUSES: [], GM_JOB_STATUSES: [], GM_LEAD_STAGE_NEEDS: { version: 1, generic: {}, overrides: {} }, DEFAULT_WHATSAPP_TEMPLATES: { partner_referral_share: "x" }
   }));
   return { dd, WW, env: { DB: dd.DB } };
 }
@@ -394,7 +394,7 @@ const offUnans = { opening_balance_available: false, opening_balance_cents: null
 ok(F.gmFinOpeningNeedsAnswer(offUnans, false) === false && cards("pt", offUnans).gmFinOpeningCardHtml().indexOf("<button") < 0, "ask (c): columns missing gives no button and no ask");
 
 // the auto open, with sessionStorage working, failing, and a preview / unavailable client
-const autoBody = ["gmFinOpeningCfg", "gmFinOpeningAnswered", "gmFinOpeningNeedsAnswer", "gmFinIsPreview", "gmFinOpeningAutoOpen"].map(fnFromGm).join("\n");
+const autoBody = ["gmFinOpeningCfg", "gmFinOpeningAnswered", "gmFinOpeningNeedsAnswer", "gmFinIsPreview", "gmFinOpeningHiddenForStaff", "gmFinOpeningAutoOpen"].map(fnFromGm).join("\n");
 function autoRig(cfgObj, store, preview) {
   let opened = 0;
   const maker = new Function("window", "clientId", "PREVIEW_AS", "gmFinOpeningOpen", "getConfig",

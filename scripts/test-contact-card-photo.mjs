@@ -10,7 +10,7 @@ import { build, varSrc } from "./fixtures/d1-shim.mjs";
 let fail = 0;
 const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail++; };
 
-const FNS = ["gmVcardPhotoBytes", "gmBuildVcard", "gmVcardEsc", "gmVcardFold", "gmBytesToB64", "referralHexOrNull"];
+const FNS = ["gmVcardPhotoBytes", "gmContactPictureBytes", "gmBuildVcard", "gmVcardEsc", "gmVcardFold", "gmBytesToB64", "referralHexOrNull"];
 const VARS = ["GM_VCARD_PHOTO_SIZE", "GM_VCARD_PHOTO_PAD_BG"];
 
 // build() only returns named FUNCTIONS, not top-level vars, so the real

@@ -4726,3 +4726,7 @@ author columns for stage 2).
 NOT done (needs her or the live system): apply the three database files, set MCP_TOKEN_KEY, set MCP_ENABLED "1", merge the
 pages to main (approval page, Settings card), deploy, confirm claude.ai's app id and a scheduled Duet run.
 scripts/connector-workerd-proof.mjs was not run; its made up businesses are not on the allow list.
+
+## 2026-12-26 Composed contact card picture and photo reminder (branch contact-picture-template, NOT pushed, NOT deployed)
+DONE: the vCard PHOTO is now company colour + salesperson photo in a circle + logo (or company name), made per request by worker/contact-picture.mjs, older single picture as fallback. Card with no photo asks for one (send sheet, digital card sheet, salesperson profile), never blocks. gm.js copied to ios/App/App/public (copies were identical).
+NOT done / unverified: never run against the real Cloudflare Images binding (the local simulator has no draw); trim on the real service; CPU time on the live Worker (about 5 to 10 ms of JavaScript measured in Node); not saved on a real iPhone; reminder not seen on a screen.

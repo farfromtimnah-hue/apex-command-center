@@ -975,6 +975,15 @@ function gmCardSendOpen(leadId) {
     .then(function(d) { gmCardSend = { leadId: leadId, d: d }; gmCardSendRender(); })
     .catch(function(e) { var b = document.querySelector(".gm-sheet-body"); if (b) { b.innerHTML = '<p class="gm-warn">' + escHtml(e.message) + '</p>'; } console.error("contact card: " + e.message); });
 }
+// A card with no face: ask for one and say why (Nicole 2026-12-26). Never
+// stops the send. name "" means the person reading is that salesperson.
+function gmPhotoReminderHtml(name) {
+  return '<p class="gm-warn">' + (name
+    ? gmT("O cartão ainda não tem a foto de " + escHtml(name) + ". Adicione uma: um rosto ajuda o cliente a reconhecer e se conectar.",
+          "This card has no photo of " + escHtml(name) + " yet. Add one: a face helps the client connect.")
+    : gmT("Seu cartão ainda não tem foto. Adicione uma: um rosto ajuda o cliente a reconhecer você e se conectar.",
+          "Your card has no photo yet. Add one: a face helps the client connect.")) + '</p>';
+}
 function gmCardSendRender() {
   var s = gmCardSend; if (!s) { return; }
   var lead = gmLeadById(s.leadId);
@@ -984,11 +993,24 @@ function gmCardSendRender() {
   if (!body) { return; }
   var extra = document.createElement("div");
   extra.className = "gm-sheet-section";
-  extra.innerHTML = '<p class="u-fs-13px muted">' + gmT("O cartão salva o seu contato no telefone do cliente, com o link de indicação dele.", "The card saves your contact on the customer's phone, with their own referral link.") + '</p>' +
+  // A salesperson uploads their own; the owner or an assistant uploads for the
+  // salesperson the card credits (the Worker checks again).
+  var mine = gmIsSeller() && (!s.d.seller_name || s.d.seller_name === gmSellerDisplayName());
+  var ask = !!(s.d.needs_photo && s.d.seller_name);
+  var photoFor = gmIsSeller() ? gmSellerDisplayName() : (ask ? s.d.seller_name : "");
+  var canUpload = gmIsSeller() ? true : ask;
+  extra.innerHTML = (ask ? gmPhotoReminderHtml(mine ? "" : s.d.seller_name) : "") + '<p class="u-fs-13px muted">' + gmT("O cartão salva o seu contato no telefone do cliente, com o link de indicação dele.", "The card saves your contact on the customer's phone, with their own referral link.") + '</p>' +
     '<a data-help="contact-card#card#12" class="gm-btn-secondary" href="' + escHtml(s.d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a>' +
-    (gmIsSeller() ? '<input type="file" id="gmMyPhotoInput" accept="image/png,image/jpeg,image/webp" hidden onchange="gmSellerPhotoUpload(this, gmSellerDisplayName(), function() { gmCardSendRender(); })">' +
-      '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmMyPhotoInput\').click()">' + gmT("Trocar minha foto", "Change my photo") + '</button>' : "");
+    (canUpload ? '<input type="file" id="gmMyPhotoInput" accept="image/png,image/jpeg,image/webp" hidden>' +
+      '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmMyPhotoInput\').click()">' +
+        (ask && mine ? gmT("Adicionar minha foto", "Add my photo") : gmIsSeller() ? gmT("Trocar minha foto", "Change my photo") : gmT("Adicionar foto", "Add photo")) + '</button>' : "");
   body.appendChild(extra);
+  var input = canUpload ? document.getElementById("gmMyPhotoInput") : null;
+  if (input) {
+    input.onchange = function() {
+      gmSellerPhotoUpload(input, photoFor, function() { if (photoFor === s.d.seller_name) { s.d.needs_photo = false; } gmCardSendRender(); });
+    };
+  }
 }
 
 // ── Facebook and Instagram lead ads (job 38) ─────────────────────────────
@@ -1977,11 +1999,19 @@ function gmSellerCardLoad(method) {
     .then(function(d) { s.d = d; gmSheetOpen(title, gmSellerCardHtml(d)); })
     .catch(function(e) { gmSheetOpen(title, '<p class="gm-warn">' + escHtml(e.message) + '</p>'); console.error("seller card: " + e.message); });
 }
+// The reminder and its button on a salesperson's own digital card.
+function gmSellerCardPhotoAsk() {
+  var s = gmSellerCard;
+  var mine = gmIsSeller() && s.name === gmSellerDisplayName();
+  return gmPhotoReminderHtml(mine ? "" : s.name) +
+    '<input type="file" id="gmCardPhotoInput" accept="image/png,image/jpeg,image/webp" hidden onchange="gmSellerPhotoUpload(this, gmSellerCard.name, function() { gmSellerCardLoad(\'GET\'); })">' +
+    '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmCardPhotoInput\').click()">' + (mine ? gmT("Adicionar minha foto", "Add my photo") : gmT("Adicionar foto", "Add photo")) + '</button>';
+}
 function gmSellerCardCreate() { gmSellerCardLoad("POST"); }
 function gmSellerCardHtml(d) {
   if (!d.available) { return '<div class="gm-sheet-section"><p class="muted">' + gmT("Cartão digital: ainda não disponível.", "Digital card: not available yet.") + '</p></div>'; }
   if (!d.card_link) {
-    return '<div class="gm-sheet-section"><p class="muted">' + gmT("Um cartão com o nome, a foto e o contato do vendedor, para enviar ou guardar na Apple Wallet.", "A card with the salesperson's name, photo and contact, to send or keep in Apple Wallet.") + '</p>' +
+    return '<div class="gm-sheet-section">' + (d.needs_photo ? gmSellerCardPhotoAsk() : "") + '<p class="muted">' + gmT("Um cartão com o nome, a foto e o contato do vendedor, para enviar ou guardar na Apple Wallet.", "A card with the salesperson's name, photo and contact, to send or keep in Apple Wallet.") + '</p>' +
       '<button type="button" class="gm-btn-primary" onclick="gmSellerCardCreate()">' + gmT("Criar cartão", "Create card") + '</button></div>';
   }
   var amp = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? "&" : "?";
@@ -1989,7 +2019,7 @@ function gmSellerCardHtml(d) {
   var wallet = d.wallet_url
     ? '<a style="display:block;width:max-content;margin:0 auto;" href="' + escHtml(d.wallet_url) + '" target="_blank" rel="noopener"><img src="icons/add-to-apple-wallet-' + gmT("pt", "en") + '.svg" alt="' + gmT("Adicionar à Apple Wallet", "Add to Apple Wallet") + '" style="display:block;height:48px;width:auto;"></a>'
     : '<button type="button" class="gm-btn-secondary" disabled>' + gmT("Apple Wallet: ainda não disponível", "Apple Wallet: not available yet") + '</button>';
-  return '<div class="gm-sheet-section">' + wallet +
+  return '<div class="gm-sheet-section">' + (d.needs_photo ? gmSellerCardPhotoAsk() : "") + wallet +
     '<div class="u-mt-12px gm-contact-row">' +
       '<a class="gm-contact-btn gm-sms" href="sms:' + amp + 'body=' + encodeURIComponent(d.message) + '">' + gmIcon("sms") + gmT("Mensagem de texto", "Text message") + '</a>' +
       '<a class="gm-contact-btn gm-wa" href="https://wa.me/?text=' + encodeURIComponent(d.message) + '" target="_blank" rel="noopener">' + gmIcon("wa") + 'WhatsApp</a>' +
@@ -2016,7 +2046,7 @@ function gmSellerProfileOpen(name) {
     // The photo route needs the session, which an <img> cannot send: loaded
     // through apiFetch as a blob right after the sheet paints.
     var photo = p.photo_url ? '<img alt="" id="gmSpPhotoImg" style="width:88px;height:88px;border-radius:50%;object-fit:cover;display:block;margin:0 0 8px;background:#eee;">' : "";
-    var body = '<div class="gm-sheet-section">' + photo +
+    var body = '<div class="gm-sheet-section">' + photo + (p.has_photo ? "" : gmPhotoReminderHtml(gmIsSeller() ? "" : name)) +
       '<input type="file" id="gmSpPhoto" accept="image/png,image/jpeg,image/webp" hidden onchange="gmSellerPhotoUpload(this, ' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ', function() { gmSellerProfileOpen(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + '); })">' +
       '<button data-help="salespeople-and-lists#lists#9" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmSpPhoto\').click()">' + (p.has_photo ? gmT("Trocar foto", "Change photo") : gmT("Enviar foto", "Upload photo")) + '</button>' +
       '<label class="gm-field-label" for="gmSpPhone">' + gmT("Telefone", "Phone") + '</label><input type="text" inputmode="tel" id="gmSpPhone" class="gm-input" value="' + escHtml(p.phone || "") + '">' +

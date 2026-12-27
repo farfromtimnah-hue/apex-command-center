@@ -2605,6 +2605,11 @@
   },
   {
    "bucket": "ASSETS",
+   "re": "^contact-cards/{client}/",
+   "picture": true
+  },
+  {
+   "bucket": "ASSETS",
    "re": "^seller-photos/{client}/",
    "picture": false
   },

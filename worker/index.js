@@ -5519,7 +5519,11 @@ async function deletionRemovePerson(env, clientId, username, person, role) {
     var addr = "login:" + username;
     if (role === "seller") {
         var seat = await env.DB.prepare("SELECT seller_name FROM client_logins WHERE username = ? AND client_id = ?").bind(username, clientId).first();
-        await gmSellerCardRevoke(env, clientId, (seat && seat.seller_name) || (person && person.display_name));
+        var gone = (seat && seat.seller_name) || (person && person.display_name);
+        await gmSellerCardRevoke(env, clientId, gone);
+        // The stored contact picture carries their face (worker/contact-picture.mjs).
+        try { if (gone) { await env.ASSETS.delete("contact-cards/" + clientId + "/" + (await sha256Hex(gone)).slice(0, 24) + ".jpg"); } }
+        catch (eCard) { console.error("contact picture not removed: " + (eCard && eCard.message)); }
     }
     var stmts = [
         env.DB.prepare("DELETE FROM client_auth_tokens WHERE client_id = ? AND username = ?").bind(clientId, username),
@@ -32743,9 +32747,8 @@ async function gmVcardPhotoBytes(env, sellerPhotoKey, logoKey, brandHex) {
         }
         var padded = await env.IMAGES.input(logoBuf).transform({
             width: GM_VCARD_PHOTO_SIZE, height: GM_VCARD_PHOTO_SIZE,
-            fit: "pad", background: referralHexOrNull(brandHex) || GM_VCARD_PHOTO_PAD_BG,
-            format: "jpeg", quality: 90
-        }).output();
+            fit: "pad", background: referralHexOrNull(brandHex) || GM_VCARD_PHOTO_PAD_BG
+        }).output({ format: "image/jpeg", quality: 90 });
         var paddedBuf = await padded.response().arrayBuffer();
         if (paddedBuf.byteLength > 400 * 1024) {
             console.error("[vcard] padded logo over 400KB, PHOTO left out: " + logoKey);
@@ -32758,14 +32761,26 @@ async function gmVcardPhotoBytes(env, sellerPhotoKey, logoKey, brandHex) {
     }
 }
 
+// The vCard's one picture: the composed template (worker/contact-picture.mjs).
+// If that cannot be made, the older single picture above, so a contact never
+// ends up with less than it had before.
+async function gmContactPictureBytes(env, opts) {
+    try {
+        // Loaded when needed, like the connector's modules; wrangler bundles it.
+        var composeContactPicture = (await import("./contact-picture.mjs")).composeContactPicture;
+        var made = await composeContactPicture(env, { clientId: opts.clientId, photoKey: opts.sellerPhotoKey, logoKey: opts.logoKey, brandHex: opts.brandHex, name: opts.company });
+        if (made) { return made; }
+    } catch (e) { console.error("[vcard] composed picture failed: " + (e && e.message)); }
+    return gmVcardPhotoBytes(env, opts.sellerPhotoKey, opts.logoKey, opts.brandHex);
+}
+
 // vCard 3.0. opts: { company, first, title, phone, email, urls: [{label, url}],
 // note, logoKey, sellerPhotoKey, brandHex }. The name shows as
 // "<First> (<Company>)" (Nicole approved the parentheses, click-through
 // fixes A4), carried whole in the given name so the phone displays it
 // exactly and a search for the company still finds it; with no salesperson
 // first name it is the company alone. ORG = the company.
-// PHOTO = the seller's own photo when there is one, else the business logo
-// padded into a square (see gmVcardPhotoBytes above) -- never cropped.
+// PHOTO = the composed contact picture (see gmContactPictureBytes above).
 async function gmBuildVcard(env, opts) {
     var lines = ["BEGIN:VCARD", "VERSION:3.0"];
     var display = opts.first && opts.first !== opts.company ? opts.first + (opts.company ? " (" + opts.company + ")" : "") : (opts.company || "");
@@ -32781,7 +32796,7 @@ async function gmBuildVcard(env, opts) {
         lines.push("item" + (i + 1) + ".X-ABLabel:" + gmVcardEsc(u.label));
     });
     if (opts.note) { lines.push("NOTE:" + gmVcardEsc(opts.note)); }
-    var photo = await gmVcardPhotoBytes(env, opts.sellerPhotoKey, opts.logoKey, opts.brandHex);
+    var photo = await gmContactPictureBytes(env, opts);
     if (photo) { lines.push(gmVcardFold("PHOTO;ENCODING=b;TYPE=" + photo.type + ":" + gmBytesToB64(photo.buf))); }
     lines.push("END:VCARD");
     return lines.map(function(l) { return l.indexOf("\r\n") !== -1 ? l : gmVcardFold(l); }).join("\r\n") + "\r\n";
@@ -32809,6 +32824,14 @@ async function gmEnsureCustomerPartner(env, clientId, lead, sellerName) {
         env.DB.prepare("UPDATE gm_partners SET seller_name = ? WHERE client_id = ? AND lead_id = ? AND seller_name IS NULL AND ? IS NOT NULL").bind(sellerName || null, clientId, lead.id, sellerName || null)
     ]);
     return env.DB.prepare("SELECT * FROM gm_partners WHERE client_id = ? AND lead_id = ?").bind(clientId, lead.id).first();
+}
+
+// True when a listed salesperson has no photo yet: the send sheets then ask
+// for one (Nicole 2026-12-26). A reminder only, it never stops a card.
+async function gmSellerNeedsPhoto(env, clientId, sellerName) {
+    if (!sellerName || !(await gmSellerNameAllowed(env, clientId, sellerName))) { return false; }
+    var prof = await gmSellerProfile(env, clientId, sellerName);
+    return !(prof && prof.photo_r2_key);
 }
 
 // POST /api/clients/:id/gm/leads/:leadId/contact-card   (owner or the lead's
@@ -32847,7 +32870,10 @@ async function handlePostGmLeadContactCard(id, leadId, request, env) {
               "\nTap Save to contacts, then tap Create New Contact." +
               "\nIf a friend ever asks who did your project, the card has your own referral link.";
         await gmLogLeadEvents(env, id, leadId, actorName(user), [{ action: "contact_card_sent", field: "contact_card", old_value: null, new_value: partner.card_token ? "card" : null, reason: credited ? "salesperson " + credited : null }]);
-        return jsonOk({ message: msg, card_link: cardLink, referral_link: refLink, phone: lead.telefone || null, partner_id: partner.id, seller_name: credited || null });
+        var needsPhoto = false;
+        try { needsPhoto = await gmSellerNeedsPhoto(env, id, credited); }
+        catch (e5) { console.error("contact card photo check: " + (e5 && e5.message)); }
+        return jsonOk({ message: msg, card_link: cardLink, referral_link: refLink, phone: lead.telefone || null, partner_id: partner.id, seller_name: credited || null, needs_photo: needsPhoto });
     } catch (e) {
         return jsonErr("Error preparing the contact card: " + e.message, 500);
     }
@@ -33248,7 +33274,7 @@ async function handleGetPublicCard(token, kind, request, env) {
         if (kind === "vcf") {
             var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_first, title: ctx.title, phone: ctx.phone, email: ctx.email,
                 urls: ctx.urls, note: ctx.language === "pt" ? "Conhece alguém que precisa disso? Toque em Indique um amigo acima." : "Know someone who needs this? Tap Refer a friend above.",
-                logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+                clientId: p.client_id, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
             return gmVcardResponse(v, [ctx.seller_first, ctx.company].filter(Boolean).join(" "));
         }
         return jsonOk({ card: {
@@ -33324,7 +33350,10 @@ async function handleGmSellerCard(id, name, request, env) {
                 .bind(id, name, gmEstNewToken(), actorName(user)).run();
             token = (await env.DB.prepare("SELECT card_token FROM gm_seller_profiles WHERE client_id = ? AND seller_name = ?").bind(id, name).first()).card_token;
         }
-        if (!token) { return jsonOk({ available: true, card_link: null }); }
+        var needsPhoto = false;
+        try { needsPhoto = await gmSellerNeedsPhoto(env, id, name); }
+        catch (e5) { console.error("seller card photo check: " + (e5 && e5.message)); }
+        if (!token) { return jsonOk({ available: true, card_link: null, needs_photo: needsPhoto }); }
         var client = await env.DB.prepare("SELECT name, language FROM clients WHERE id = ?").bind(id).first();
         var doc = await gmDocSettingsRow(env, id);
         var company = doc.legal_name || (client && client.name) || "";
@@ -33333,7 +33362,7 @@ async function handleGmSellerCard(id, name, request, env) {
         var msg = client && client.language === "pt"
             ? "Oi, aqui é " + gmFirstName(name) + " da " + company + ". Salve o meu contato: " + link
             : "Hi, it's " + gmFirstName(name) + " from " + company + ". Save my contact: " + link;
-        return jsonOk({ available: true, card_link: link, message: msg,
+        return jsonOk({ available: true, card_link: link, message: msg, needs_photo: needsPhoto,
             wallet_url: affWalletConfigured(env) ? new URL(request.url).origin + "/api/public/seller-card/" + token + ".pkpass" : null });
     } catch (e) {
         console.log("seller card failed: " + (e && e.message));
@@ -33435,7 +33464,7 @@ async function handleGetPublicSellerCard(token, kind, request, env) {
         var link = DEFAULT_ORIGIN + "/card?s=" + token;
         if (kind === "vcf") {
             var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_name, title: ctx.title, phone: ctx.phone, email: ctx.email,
-                urls: ctx.urls, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+                urls: ctx.urls, clientId: p.client_id, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
             return gmVcardResponse(v, [ctx.seller_name, ctx.company].filter(Boolean).join(" "));
         }
         if (kind === "pkpass") {
@@ -33537,6 +33566,17 @@ async function gmSellerPhotoResponse(env, clientId, sellerName) {
 // GET  gm/seller-profiles               owner: every salesperson; seller: own
 // PUT  gm/seller-profiles/:name         owner: phone, email, title
 // POST gm/seller-profiles/:name/photo   owner any; a seller only their own
+// The company's name, colour and logo, as the contact picture uses them.
+async function gmSellerCardLook(env, clientId, origin) {
+    var client = await env.DB.prepare("SELECT name, logo_url, referral_bg_color FROM clients WHERE id = ?").bind(clientId).first();
+    var doc = await gmDocSettingsRow(env, clientId);
+    return {
+        company: doc.legal_name || (client && client.name) || "",
+        brand: doc.brand_primary || referralHexOrNull(client && client.referral_bg_color) || null,
+        logo_url: client && client.logo_url ? origin + "/api/clients/" + clientId + "/logo-image" + logoVersionParam(client.logo_url) : null
+    };
+}
+
 async function handleGetGmSellerProfiles(id, request, env) {
     try {
         var user = await authenticate(request, env);
@@ -33547,7 +33587,11 @@ async function handleGetGmSellerProfiles(id, request, env) {
         var names = seller ? [seller] : ((cfg && cfg.vendedores) || []);
         var rows = (await env.DB.prepare("SELECT seller_name, phone, email, title, photo_r2_key, updated_at FROM gm_seller_profiles WHERE client_id = ?").bind(id).all()).results || [];
         var by = {}; rows.forEach(function(r) { by[r.seller_name] = r; });
-        return jsonOk({ profiles: names.map(function(n) {
+        // What the photo screen draws around the face (salespeople see it too).
+        var look = null;
+        try { look = await gmSellerCardLook(env, id, new URL(request.url).origin); }
+        catch (eLook) { console.error("card look: " + (eLook && eLook.message)); }
+        return jsonOk({ card_look: look, profiles: names.map(function(n) {
             var r = by[n] || {};
             return { seller_name: n, phone: r.phone || null, email: r.email || null, title: r.title || null, has_photo: !!r.photo_r2_key,
                 photo_url: r.photo_r2_key ? "/api/clients/" + id + "/gm/seller-profiles/" + encodeURIComponent(n) + "/photo?ts=" + encodeURIComponent(r.updated_at || "") : null };
@@ -33634,7 +33678,7 @@ async function handleGetReferralExtra(slug, kind, request, env) {
         if (kind === "photo") { return gmSellerPhotoResponse(env, full.client_id, full.seller_name); }
         var ctx = await gmCardContext(env, new URL(request.url).origin, full, false);
         var v = await gmBuildVcard(env, { company: ctx.company, first: ctx.seller_first, title: ctx.title, phone: ctx.phone, email: ctx.email,
-            urls: ctx.urls, note: null, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
+            urls: ctx.urls, note: null, clientId: full.client_id, logoKey: ctx.logo_key, sellerPhotoKey: ctx.photo_key, brandHex: ctx.brand_primary });
         return gmVcardResponse(v, [ctx.seller_first, ctx.company].filter(Boolean).join(" "));
     } catch (e) {
         return jsonErr("Error loading the contact: " + e.message, 500);

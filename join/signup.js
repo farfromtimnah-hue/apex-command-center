@@ -202,7 +202,10 @@
   if (planKind && !PLANS[planKind][cycle]) { cycle = 'month'; }
   if (q.get('plan') && planKind) { ss('set', 'apexPlan', planKind); ss('set', 'apexCycle', cycle); }
   var refSlug = stored('apexRef', /^[a-z2-7]{10,40}$/);
-  var viaWord = stored('apexSrc', /^[a-z0-9-]{1,30}$/) === 'signin' ? 'website:signin' : 'website';
+  /* ?src= codes of the short channel links; the same names as site.js. */
+  var CHANNELS = { ig: 'Instagram', igbr: 'Instagram BR', fb: 'Facebook', fbbr: 'Facebook BR', yt: 'YouTube', ytbr: 'YouTube BR', li: 'LinkedIn' };
+  var srcCode = stored('apexSrc', /^[a-z0-9-]{1,30}$/);
+  var viaWord = srcCode === 'signin' ? 'website:signin' : (srcCode && Object.prototype.hasOwnProperty.call(CHANNELS, srcCode) ? CHANNELS[srcCode] : 'website');
   /* The guided answers (codes) come from the price page link and are kept for the visit and for new tabs; they are sent as the labels this page shows. */
   var LABELS = JSON.parse(root.getAttribute('data-answers') || '{}');
   var answers = (function () {

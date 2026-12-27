@@ -229,11 +229,17 @@
     };
     var refSlug = function () { return stored('apexRef', /^[a-z2-7]{10,40}$/) || defaultSlug; };
     /* Where the visitor came from. Sent only when no affiliate is credited, so an affiliate's lead stays theirs. */
+    /* ?src= codes of the short channel links on resonateai.online. Anything else is plain 'website'. */
+    var SOURCES = { signin: 'app sign in page', ig: 'Instagram', igbr: 'Instagram BR', fb: 'Facebook', fbbr: 'Facebook BR', yt: 'YouTube', ytbr: 'YouTube BR', li: 'LinkedIn' };
+    var sourceName = function () {
+      var s = stored('apexSrc', /^[a-z0-9-]{1,30}$/);
+      return s && Object.prototype.hasOwnProperty.call(SOURCES, s) ? SOURCES[s] : 'website';
+    };
     var origin = function (body) {
       var o = {}, k;
       for (k in body) { if (Object.prototype.hasOwnProperty.call(body, k)) { o[k] = body[k]; } }
       o.origem = 'website';
-      o.origem_detalhe = stored('apexSrc', /^[a-z0-9-]{1,30}$/) === 'signin' ? 'app sign in page' : 'website';
+      o.origem_detalhe = sourceName();
       return o;
     };
     var post = function (slug, body) {

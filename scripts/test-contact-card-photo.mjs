@@ -6,11 +6,12 @@
 //
 //   node scripts/test-contact-card-photo.mjs
 import { build, varSrc } from "./fixtures/d1-shim.mjs";
+import { coveragePng } from "../worker/contact-picture.mjs";
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail++; };
 
-const FNS = ["gmVcardPhotoBytes", "gmBuildVcard", "gmVcardEsc", "gmVcardFold", "gmBytesToB64", "referralHexOrNull"];
+const FNS = ["gmVcardPhotoBytes", "gmContactPictureBytes", "gmBuildVcard", "gmVcardEsc", "gmVcardFold", "gmBytesToB64", "referralHexOrNull"];
 const VARS = ["GM_VCARD_PHOTO_SIZE", "GM_VCARD_PHOTO_PAD_BG"];
 
 // build() only returns named FUNCTIONS, not top-level vars, so the real
@@ -29,6 +30,28 @@ function fakeR2(files) {
         httpMetadata: { contentType: f.contentType },
         arrayBuffer: async function () { return f.buf; }
       };
+    }
+  };
+}
+
+// What the composed template needs on top of a plain transform: info, draw, and
+// real (tiny) PNG answers for the logo copies. Records each drawn layer.
+function templateImages(drawn) {
+  return {
+    info: async function () { return { width: 4, height: 2 }; },
+    input: function () {
+      const layers = [];
+      const chain = {
+        transform: function () { return chain; },
+        draw: function (image, at) { layers.push(at); return chain; },
+        output: async function (o) {
+          let out;
+          if (o.format === "image/png") { out = await coveragePng(4, 2, [201, 164, 58], null); }
+          else { drawn.push(layers); out = new TextEncoder().encode("COMPOSED"); }
+          return { response: function () { return new Response(out); } };
+        }
+      };
+      return chain;
     }
   };
 }
@@ -90,6 +113,32 @@ function textOf(arrBuf) { return new TextDecoder().decode(arrBuf); }
   ok(v.indexOf("ORG:Marlow Pool & Patio") !== -1, "ORG is unchanged");
   ok(v.indexOf("TEL;TYPE=CELL,VOICE:4075551234") !== -1, "phone is unchanged");
   ok(v.indexOf("EMAIL;TYPE=INTERNET:lucas@example.com") !== -1, "email is unchanged");
+}
+
+// ── The vCard goes through the composed template ───────────────────────────
+{
+  const drawn = [], kept = new Map();
+  const F = build(FNS, VARS, {});
+  const files = {
+    "seller-photos/c1/abc.jpg": { buf: buf(1000), contentType: "image/jpeg" },
+    "logos/c1/logo.png": { buf: (await coveragePng(4, 2, [201, 164, 58], null)).slice().buffer, contentType: "image/png" }
+  };
+  const r2 = fakeR2(files);
+  const env = {
+    IMAGES: templateImages(drawn),
+    ASSETS: {
+      get: async function (k) { return kept.get(k) || r2.get(k); },
+      head: async function (k) { return files[k] ? { etag: "e1" } : null; },
+      put: async function (k, b, o) { kept.set(k, { customMetadata: o.customMetadata, arrayBuffer: async function () { return b; } }); }
+    }
+  };
+  const opts = { company: "Marlow Pool & Patio", first: "Lucas", urls: [], clientId: "c1", logoKey: "logos/c1/logo.png", sellerPhotoKey: "seller-photos/c1/abc.jpg", brandHex: "#112233" };
+  const v1 = await F.gmBuildVcard(env, opts), v2 = await F.gmBuildVcard(env, opts);
+  const line = "PHOTO;ENCODING=b;TYPE=JPEG:" + Buffer.from("COMPOSED").toString("base64");
+  ok(v1.indexOf(line) !== -1, "the vCard's PHOTO is the composed picture, not the raw photo");
+  // The sample logo is a solid block, so it also gets its own plate.
+  ok(drawn.length === 1 && drawn[0].length === 4, "photo, circle cut out, plate and logo are drawn, once");
+  ok(v2 === v1 && kept.has("contact-cards/c1/abc.jpg"), "the second download uses the kept picture");
 }
 
 // ── With no seller photo: the logo is padded into a square, fit 'pad',

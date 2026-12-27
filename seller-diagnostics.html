@@ -704,7 +704,7 @@
             html += '<tr><td><div style="font-weight:700;">' + escHtml(r.seller) + '</div>' +
               (r.origem_concentration
                 ? '<span class="origem-flag">' +
-                  escHtml(t("origem: ", "source: ") + r.origem_concentration.origem + " — " +
+                  escHtml(t("origem: ", "source: ") + (r.origem_concentration.added_by === "@owner" ? t("Adicionado pelo dono", "Added by the owner") : r.origem_concentration.added_by === "@team" ? t("Adicionado pela sua equipe", "Added by your team") : r.origem_concentration.added_by ? t("Adicionado por ", "Added by ") + r.origem_concentration.added_by : r.origem_concentration.origem) + " — " +
                           r.origem_concentration.count + t(" de ", " of ") +
                           r.origem_concentration.of + t(" leads", " leads")) + '</span>'
                 : "") +

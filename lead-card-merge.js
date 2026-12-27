@@ -78,11 +78,12 @@ function gmLcDupText(item) {
   var from = gmLcJoinList(src);
   var date = gmLcDateOf(item.date);
   var same = item.match === "email" ? gmT("o mesmo email", "the same email") : gmT("o mesmo telefone", "the same phone number");
+  var added = !from && item.added_by ? " " + gmAddedByText(item.added_by) + "." : "";
   if (isEn()) {
     var art = /^[aeiou]/i.test(from) ? "an" : "a";
-    return item.name + ", " + art + " " + (from ? from + " " : "") + "lead" + (date ? " from " + date : "") + ", has " + same + ".";
+    return item.name + ", " + art + " " + (from ? from + " " : "") + "lead" + (date ? " from " + date : "") + ", has " + same + "." + added;
   }
-  return item.name + ", lead" + (from ? " de " + from : "") + (date ? " de " + date : "") + ", tem " + same + ".";
+  return item.name + ", lead" + (from ? " de " + from : "") + (date ? " de " + date : "") + ", tem " + same + "." + added;
 }
 
 function gmLcDupBannerHtml(lead, item) {
@@ -230,7 +231,7 @@ function gmLcMergeListHtml(lead) {
   var shown = list.slice(0, 40);
   var s = '<div class="lc-group">' + shown.map(function(x) {
     var l = x.lead;
-    var bits = [gmStageLabel(l.estagio), gmLcHas(l.telefone) ? (typeof gmFmtPhone === "function" ? gmFmtPhone(l.telefone) : l.telefone) : "", gmLcSourcesList(l).map(function(z) { return gmStatusLabel(z); }).join(", ")].filter(function(z) { return z; });
+    var bits = [gmStageLabel(l.estagio), gmLcHas(l.telefone) ? (typeof gmFmtPhone === "function" ? gmFmtPhone(l.telefone) : l.telefone) : "", gmLcSourcesList(l).map(function(z) { return gmStatusLabel(z); }).join(", ") || (typeof gmLeadSourceFallback === "function" ? gmLeadSourceFallback(l) : "")].filter(function(z) { return z; });
     var tag = x.match ? '<span class="lc-tag lc-tag-match">' + gmLcMEsc(x.match === "email" ? gmT("Mesmo email", "Same email") : gmT("Mesmo telefone", "Same phone")) + '</span>' : "";
     return '<button type="button" class="lc-past lc-pick" onclick="gmLcMergePick(\'' + gmLcJs(x.id) + '\')"><span class="lc-past-t"><b>' + gmLcMEsc(l.cliente) + '</b><span>' + gmLcMEsc(bits.join(", ")) + '</span></span>' + tag + '<span class="lc-past-c">' + gmLcIcon("chev") + '</span></button>';
   }).join("") + '</div>';
@@ -281,7 +282,7 @@ function gmLcMergePick(otherId) {
   if (!other) {
     // Opened from the banner: the other lead may not be in the list the page holds.
     var rel = gmLcRel[lead.id];
-    ((rel && rel.duplicates) || []).forEach(function(d) { if (d.id === otherId) { other = { id: d.id, cliente: d.name, estagio: d.stage, origem: d.source, sources_json: JSON.stringify(d.sources || []) }; } });
+    ((rel && rel.duplicates) || []).forEach(function(d) { if (d.id === otherId) { other = { id: d.id, cliente: d.name, estagio: d.stage, origem: d.source, added_by: d.added_by, sources_json: JSON.stringify(d.sources || []) }; } });
   }
   if (!other) { gmToast(gmT("Este lead não está disponível para você.", "This lead is not available to you.")); return; }
   gmLcMergeSt = { leadId: lead.id, query: (gmLcMergeSt && gmLcMergeSt.query) || "", otherId: otherId, other: other, busy: false, err: "" };

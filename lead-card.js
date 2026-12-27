@@ -453,7 +453,7 @@ function gmLcSourcesList(lead) {
 // The sources row. A lead can have more than one source once a merge keeps both (phase 4 fills sources_json).
 function gmLcSourcesRowHtml(lead) {
   var list = gmLcSourcesList(lead).map(function(s) { return gmStatusLabel(s); });
-  return gmSheetRowHtml("compass", gmT("Origem", "Source"), escHtml(list.join(gmT(" e ", " and "))), gmLcEditJs("origem"), null,
+  return gmSheetRowHtml("compass", gmT("Origem", "Source"), escHtml(list.join(gmT(" e ", " and ")) || (typeof gmLeadSourceFallback === "function" ? gmLeadSourceFallback(lead) : "")), gmLcEditJs("origem"), null,
     list.length > 1 ? "" : escHtml(gmT("Um lead pode ter mais de uma origem", "A lead can have more than one source")));
 }
 
@@ -1003,7 +1003,7 @@ function gmLcSummaries(lead) {
     job: svc + (svc ? escHtml(", ") : "") + escHtml(addr || (svc ? gmT("sem endereço ainda", "no address yet") : gmT("Sem endereço ainda", "No address yet"))),
     money: money,
     est: lead.est_number ? escHtml(lead.est_number) + (lead.valor ? escHtml(", " + fmtNum(lead.valor, "currency")) : "") : escHtml(gmT("Nenhum orçamento ainda", "No estimates yet")),
-    src: escHtml(gmLcSourcesList(lead).map(function(s) { return gmStatusLabel(s); }).join(gmT(" e ", " and ")) || gmT("Origem não definida", "Source not set")),
+    src: escHtml(gmLcSourcesList(lead).map(function(s) { return gmStatusLabel(s); }).join(gmT(" e ", " and ")) || (typeof gmLeadSourceFallback === "function" ? gmLeadSourceFallback(lead) : "") || gmT("Origem não definida", "Source not set")),
     ch: escHtml(isEn() ? gmLcPlural(cnt, "follow-up", "follow-ups") : gmLcPlural(cnt, "acompanhamento", "acompanhamentos")) + (lead.ultimo_contato ? escHtml(", " + gmT("último ", "last ") + gmLcAgo(lead.ultimo_contato, Date.now())) : ""),
     st: escHtml(gmStageLabel(lead.estagio) + (paused ? gmT(", pausado", ", paused") : "")),
     bk: gmLcBookingSummary(lead),

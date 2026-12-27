@@ -975,6 +975,15 @@ function gmCardSendOpen(leadId) {
     .then(function(d) { gmCardSend = { leadId: leadId, d: d }; gmCardSendRender(); })
     .catch(function(e) { var b = document.querySelector(".gm-sheet-body"); if (b) { b.innerHTML = '<p class="gm-warn">' + escHtml(e.message) + '</p>'; } console.error("contact card: " + e.message); });
 }
+// A card with no face: ask for one and say why (Nicole 2026-12-26). Never
+// stops the send. name "" means the person reading is that salesperson.
+function gmPhotoReminderHtml(name) {
+  return '<p class="gm-warn">' + (name
+    ? gmT("O cartão ainda não tem a foto de " + escHtml(name) + ". Adicione uma: um rosto ajuda o cliente a reconhecer e se conectar.",
+          "This card has no photo of " + escHtml(name) + " yet. Add one: a face helps the client connect.")
+    : gmT("Seu cartão ainda não tem foto. Adicione uma: um rosto ajuda o cliente a reconhecer você e se conectar.",
+          "Your card has no photo yet. Add one: a face helps the client connect.")) + '</p>';
+}
 function gmCardSendRender() {
   var s = gmCardSend; if (!s) { return; }
   var lead = gmLeadById(s.leadId);
@@ -984,11 +993,23 @@ function gmCardSendRender() {
   if (!body) { return; }
   var extra = document.createElement("div");
   extra.className = "gm-sheet-section";
-  extra.innerHTML = '<p class="u-fs-13px muted">' + gmT("O cartão salva o seu contato no telefone do cliente, com o link de indicação dele.", "The card saves your contact on the customer's phone, with their own referral link.") + '</p>' +
+  // A salesperson uploads their own; the owner or an assistant uploads for the
+  // salesperson the card credits (the Worker checks again).
+  var mine = gmIsSeller() && (!s.d.seller_name || s.d.seller_name === gmSellerDisplayName());
+  var ask = !!(s.d.needs_photo && s.d.seller_name);
+  var photoFor = gmIsSeller() ? gmSellerDisplayName() : (ask ? s.d.seller_name : "");
+  var canUpload = gmIsSeller() ? true : ask;
+  extra.innerHTML = (ask ? gmPhotoReminderHtml(mine ? "" : s.d.seller_name) : "") + '<p class="u-fs-13px muted">' + gmT("O cartão salva o seu contato no telefone do cliente, com o link de indicação dele.", "The card saves your contact on the customer's phone, with their own referral link.") + '</p>' +
     '<a data-help="contact-card#card#12" class="gm-btn-secondary" href="' + escHtml(s.d.card_link) + '" target="_blank" rel="noopener">' + gmT("Ver o cartão", "View the card") + '</a>' +
-    (gmIsSeller() ? '<input type="file" id="gmMyPhotoInput" accept="image/png,image/jpeg,image/webp" hidden onchange="gmSellerPhotoUpload(this, gmSellerDisplayName(), function() { gmCardSendRender(); })">' +
-      '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmMyPhotoInput\').click()">' + gmT("Trocar minha foto", "Change my photo") + '</button>' : "");
+    (canUpload ? '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" id="gmMyPhotoButton">' +
+        (ask && mine ? gmT("Adicionar minha foto", "Add my photo") : gmIsSeller() ? gmT("Trocar minha foto", "Change my photo") : gmT("Adicionar foto", "Add photo")) + '</button>' : "");
   body.appendChild(extra);
+  var button = canUpload ? document.getElementById("gmMyPhotoButton") : null;
+  if (button) {
+    button.onclick = function() {
+      gmPhotoScreenOpen(photoFor, function() { if (photoFor === s.d.seller_name) { s.d.needs_photo = false; } gmCardSendRender(); });
+    };
+  }
 }
 
 // ── Facebook and Instagram lead ads (job 38) ─────────────────────────────
@@ -1930,37 +1951,365 @@ function gmReviewFallback() {
   });
 }
 
-// I2: a salesperson photo is resized in the page (square, 512px JPEG) before
-// it is uploaded, so the card and the referral page load fast.
-function gmResizeToJpeg(file, size) {
+// I2: a salesperson photo, taken or chosen and framed in the page.
+// ── The salesperson's photo screen (Nicole 2026-12-26) ───────────────────
+// Line up the face inside the real card frame: live camera, or a chosen photo
+// dragged and zoomed. Only the square under the circle is uploaded (512px
+// JPEG, cut here in the page); the Worker composes the card from it. Nothing
+// leaves the device until Save. The layout numbers are the Worker's
+// (worker/contact-picture.mjs CARD); scripts/test-photo-screen.mjs holds them
+// together.
+var GM_PHOTO_CARD = { size: 512, x: 103, y: 42, d: 306, cy: 404, w: 290, h: 96, fallbackBg: "#2b2b2b" };
+var GM_PHOTO_MAX_ZOOM = 4;
+var gmPhoto = null;
+
+// The part of the source that lands in the circle, kept inside the picture.
+function gmPhotoCrop(p) {
+  var zoom = Math.min(GM_PHOTO_MAX_ZOOM, Math.max(1, p.zoom || 1));
+  var s = Math.min(p.sw, p.sh) / zoom;
+  p.zoom = zoom;
+  p.cx = Math.min(p.sw - s / 2, Math.max(s / 2, p.cx));
+  p.cy = Math.min(p.sh - s / 2, Math.max(s / 2, p.cy));
+  return { sx: p.cx - s / 2, sy: p.cy - s / 2, s: s };
+}
+
+// How the logo shows on the company colour: the box around what is drawn, and
+// the plate behind it when it could not be read (same rules as the Worker).
+function gmPhotoLogoLook(img, bg) {
+  var far = function(a, b, limit) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) > limit; };
+  var lum = function(c) {
+    var ch = function(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+  };
+  var px = function(x, y) { var i = (y * img.w + x) * 4; return [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]]; };
+  var corners = [px(0, 0), px(img.w - 1, 0), px(0, img.h - 1), px(img.w - 1, img.h - 1)];
+  var backdrop = corners.some(function(c) { return c[3] < 250; }) ? null :
+    corners.some(function(c) { return far(c, corners[0], 24); }) ? "mixed" : corners[0].slice(0, 3);
+  var x0 = img.w, y0 = img.h, x1 = -1, y1 = -1, seen = 0, lost = 0, light = 0, back = lum(bg);
+  for (var y = 0; y < img.h; y++) {
+    for (var x = 0; x < img.w; x++) {
+      var c = px(x, y);
+      if (c[3] >= 128) {
+        var l = lum(c);
+        seen++; light += l;
+        if ((Math.max(l, back) + 0.05) / (Math.min(l, back) + 0.05) < 1.7) { lost++; }
+      }
+      if (c[3] <= 16 || (backdrop && backdrop !== "mixed" && !far(c, backdrop, 24))) { continue; }
+      if (x < x0) { x0 = x; }
+      if (x > x1) { x1 = x; }
+      if (y < y0) { y0 = y; }
+      if (y > y1) { y1 = y; }
+    }
+  }
+  var plate = null;
+  if (backdrop === "mixed") { plate = "#ffffff"; }
+  else if (backdrop) {
+    if (far(backdrop, bg, 12)) { plate = "#" + backdrop.map(function(v) { return v.toString(16).padStart(2, "0"); }).join(""); }
+  } else if (seen && lost / seen > 0.35) { plate = light / seen < 0.4 ? "#ffffff" : "#1a1a1d"; }
+  return { box: x1 < 0 ? null : { x0: x0, y0: y0, x1: x1 + 1, y1: y1 + 1 }, plate: plate };
+}
+
+function gmPhotoRgb(hex) { var n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function gmPhotoBg() {
+  var b = gmPhoto && gmPhoto.look && gmPhoto.look.brand;
+  return /^#[0-9a-fA-F]{6}$/.test(String(b || "")) ? b : GM_PHOTO_CARD.fallbackBg;
+}
+
+function gmPhotoScreenOpen(name, after) {
+  gmPhotoScreenClose();
+  var el = document.createElement("div");
+  el.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;z-index:1100;background:#fff;overflow-y:auto;padding:calc(14px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom));";
+  el.innerHTML = '<div style="max-width:420px;margin:0 auto;">' +
+    '<div class="gm-sheet-head"><div class="gm-sheet-title">' + gmT("Foto do cartão", "Card photo") + (name ? " · " + escHtml(name) : "") + '</div>' +
+    '<button type="button" class="gm-sheet-close" data-help="contact-card#card#18" aria-label="' + gmT("Fechar", "Close") + '" onclick="gmPhotoScreenClose()">&#10005;</button></div>' +
+    '<canvas id="gmPhotoCanvas" width="512" height="512" style="display:block;width:100%;max-width:360px;height:auto;margin:8px auto;touch-action:none;"></canvas>' +
+    '<p class="u-fs-13px muted" id="gmPhotoHint" role="status"></p>' +
+    '<input type="range" id="gmPhotoZoom" min="1" max="' + GM_PHOTO_MAX_ZOOM + '" step="0.01" value="1" aria-label="' + gmT("Aproximar", "Zoom") + '" style="width:100%;" hidden>' +
+    '<input type="file" id="gmPhotoFile" accept="image/png,image/jpeg,image/webp" hidden>' +
+    '<div id="gmPhotoButtons"></div></div>';
+  document.body.appendChild(el);
+  gmPhoto = { el: el, name: name, after: after, look: null, logo: null, facing: "user", mode: "starting", src: null, stream: null, video: null, zoom: 1, cx: 0, cy: 0, note: "", pointers: {} };
+  var mine = gmPhoto;
+  el.querySelector("#gmPhotoFile").onchange = function() { if (this.files && this.files[0]) { gmPhotoChoose(this.files[0]); } this.value = ""; };
+  el.querySelector("#gmPhotoZoom").oninput = function() { mine.zoom = Number(this.value); gmPhotoDraw(); };
+  gmPhotoBindDrag(el.querySelector("#gmPhotoCanvas"), mine);
+  gmPhotoShow();
+  gmPhotoLoadLook(mine);
+  gmPhotoStartCamera();
+}
+
+function gmPhotoScreenClose() {
+  if (!gmPhoto) { return; }
+  gmPhotoStopCamera();
+  if (gmPhoto.el.parentNode) { gmPhoto.el.parentNode.removeChild(gmPhoto.el); }
+  gmPhoto = null;
+}
+
+// The company's colour, logo and name. Without them the frame still works on
+// the plain fallback colour.
+function gmPhotoLoadLook(mine) {
+  gmApi("seller-profiles").then(function(d) {
+    if (gmPhoto !== mine) { return; }
+    mine.look = d.card_look || null;
+    gmPhotoDraw();
+    if (!mine.look || !mine.look.logo_url) { return; }
+    return fetch(mine.look.logo_url).then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.blob(); })
+      .then(gmPhotoImage)
+      .then(function(img) {
+        if (gmPhoto !== mine) { return; }
+        var k = Math.min(1, 128 / Math.max(img.width, img.height));
+        var probe = document.createElement("canvas");
+        probe.width = Math.max(1, Math.round(img.width * k)); probe.height = Math.max(1, Math.round(img.height * k));
+        var pc = probe.getContext("2d");
+        pc.drawImage(img, 0, 0, probe.width, probe.height);
+        var data = pc.getImageData(0, 0, probe.width, probe.height).data;
+        var look = gmPhotoLogoLook({ w: probe.width, h: probe.height, rgba: data }, gmPhotoRgb(gmPhotoBg()));
+        var b = look.box || { x0: 0, y0: 0, x1: probe.width, y1: probe.height };
+        var sx = Math.max(0, (b.x0 - 1) / k), sy = Math.max(0, (b.y0 - 1) / k);
+        mine.logo = { img: img, plate: look.plate, sx: sx, sy: sy, sw: Math.min(img.width, (b.x1 + 1) / k) - sx, sh: Math.min(img.height, (b.y1 + 1) / k) - sy };
+        gmPhotoDraw();
+      });
+  }).catch(function(e) { console.error("card look: " + e.message); });
+}
+
+function gmPhotoImage(blob) {
   return new Promise(function(resolve, reject) {
     var img = new Image();
-    var url = URL.createObjectURL(file);
-    img.onload = function() {
-      var s = Math.min(img.width, img.height);
-      var c = document.createElement("canvas");
-      c.width = size; c.height = size;
-      var ctx = c.getContext("2d");
-      ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
-      URL.revokeObjectURL(url);
-      c.toBlob(function(b) { if (b) { resolve(b); } else { reject(new Error(gmT("Não foi possível ler a imagem.", "Could not read the image."))); } }, "image/jpeg", 0.85);
-    };
+    var url = URL.createObjectURL(blob);
+    img.onload = function() { URL.revokeObjectURL(url); resolve(img); };
     img.onerror = function() { URL.revokeObjectURL(url); reject(new Error(gmT("Não foi possível ler a imagem.", "Could not read the image."))); };
     img.src = url;
   });
 }
-function gmSellerPhotoUpload(input, name, after) {
-  var file = input && input.files && input.files[0];
-  if (!file || !name) { return; }
-  gmResizeToJpeg(file, 512).then(function(blob) {
+
+function gmPhotoStopCamera() {
+  var p = gmPhoto; if (!p) { return; }
+  if (p.stream) { p.stream.getTracks().forEach(function(t) { t.stop(); }); }
+  p.stream = null; p.video = null;
+}
+
+function gmPhotoNoCamera(refused) {
+  var p = gmPhoto; if (!p) { return; }
+  p.mode = "none";
+  p.note = refused
+    ? gmT("A câmera não foi permitida. Escolha uma foto, ou libere a câmera nos Ajustes do aparelho e toque em Abrir câmera.",
+          "Camera access was not allowed. Choose a photo, or allow the camera in your device Settings and tap Open camera.")
+    : gmT("Não encontramos uma câmera. Escolha uma foto do aparelho.", "No camera was found. Choose a photo from this device.");
+  gmPhotoShow();
+}
+
+function gmPhotoStartCamera() {
+  var p = gmPhoto; if (!p) { return; }
+  gmPhotoStopCamera();
+  p.mode = "starting"; p.src = null; p.note = "";
+  gmPhotoShow();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { gmPhotoNoCamera(false); return; }
+  var turn = p.turn = (p.turn || 0) + 1;
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: p.facing, width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false })
+    .then(function(stream) {
+      // The screen closed, or the person moved on, while the phone was asking.
+      if (gmPhoto !== p || p.turn !== turn || p.mode !== "starting") { stream.getTracks().forEach(function(t) { t.stop(); }); return; }
+      var v = document.createElement("video");
+      v.muted = true; v.autoplay = true; v.setAttribute("playsinline", "");
+      v.srcObject = stream;
+      p.stream = stream; p.video = v;
+      return v.play().then(function() {
+        if (gmPhoto !== p || p.video !== v) { return; }
+        p.mode = "live";
+        gmPhotoShow();
+        var tick = function() { if (gmPhoto === p && p.video === v) { gmPhotoDraw(); requestAnimationFrame(tick); } };
+        tick();
+      });
+    })
+    .catch(function(e) {
+      console.error("camera: " + e.name);
+      if (gmPhoto !== p || p.turn !== turn) { return; }
+      gmPhotoStopCamera();
+      gmPhotoNoCamera(e.name === "NotAllowedError" || e.name === "SecurityError");
+    });
+}
+
+function gmPhotoSwitchCamera() {
+  if (!gmPhoto) { return; }
+  gmPhoto.facing = gmPhoto.facing === "user" ? "environment" : "user";
+  gmPhotoStartCamera();
+}
+
+// A still picture becomes the source, centred, ready to drag and zoom.
+function gmPhotoUse(img, w, h, mode) {
+  var p = gmPhoto; if (!p) { return; }
+  var k = Math.min(1, 2048 / Math.max(w, h));
+  var c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  gmPhotoStopCamera();
+  p.src = c; p.sw = c.width; p.sh = c.height; p.cx = c.width / 2; p.cy = c.height / 2; p.zoom = 1;
+  p.mode = mode; p.note = "";
+  gmPhotoShow();
+}
+
+function gmPhotoCapture() {
+  var p = gmPhoto; if (!p || p.mode !== "live" || !p.video.videoWidth) { return; }
+  gmPhotoUse(p.video, p.video.videoWidth, p.video.videoHeight, "preview");
+}
+
+function gmPhotoChoose(file) {
+  var p = gmPhoto; if (!p) { return; }
+  gmPhotoImage(file).then(function(img) { if (gmPhoto === p) { gmPhotoUse(img, img.width, img.height, "adjust"); } })
+    .catch(function(e) { if (gmPhoto === p) { p.note = e.message; gmPhotoShow(); } });
+}
+
+function gmPhotoMode(mode) { if (gmPhoto && gmPhoto.src) { gmPhoto.mode = mode; gmPhotoShow(); } }
+
+function gmPhotoButton(kind, onclick, label, disabled) {
+  return '<button type="button" data-help="contact-card#card#18" class="gm-btn-' + kind + '" onclick="' + onclick + '"' + (disabled ? " disabled" : "") + '>' + label + '</button>';
+}
+// Hint, zoom and buttons for the current step.
+function gmPhotoShow() {
+  var p = gmPhoto; if (!p) { return; }
+  var choose = gmPhotoButton("secondary", "document.getElementById('gmPhotoFile').click()", gmT("Escolher foto", "Choose a photo"));
+  var hint = "", buttons = "";
+  if (p.mode === "starting") {
+    hint = gmT("Abrindo a câmera…", "Opening the camera…");
+    buttons = choose;
+  } else if (p.mode === "live") {
+    hint = gmT("Coloque o rosto dentro do círculo.", "Put your face inside the circle.");
+    buttons = gmPhotoButton("primary", "gmPhotoCapture()", gmT("Tirar foto", "Take photo")) +
+      gmPhotoButton("secondary", "gmPhotoSwitchCamera()", gmT("Trocar câmera", "Switch camera")) + choose;
+  } else if (p.mode === "none") {
+    buttons = choose + gmPhotoButton("secondary", "gmPhotoStartCamera()", gmT("Abrir câmera", "Open camera"));
+  } else if (p.mode === "adjust") {
+    hint = gmT("Arraste para posicionar e use a barra para aproximar.", "Drag to position and use the slider to zoom.");
+    buttons = gmPhotoButton("primary", "gmPhotoMode('preview')", gmT("Ver o resultado", "Preview")) + choose +
+      gmPhotoButton("secondary", "gmPhotoStartCamera()", gmT("Usar a câmera", "Use the camera"));
+  } else {
+    hint = gmT("Assim o contato vai aparecer no telefone.", "This is how the contact will look on a phone.");
+    buttons = gmPhotoButton("primary", "gmPhotoSave()", p.saving ? gmT("Salvando…", "Saving…") : gmT("Salvar foto", "Save photo"), p.saving) +
+      gmPhotoButton("secondary", "gmPhotoMode('adjust')", gmT("Ajustar", "Adjust"), p.saving) +
+      gmPhotoButton("secondary", "gmPhotoStartCamera()", gmT("Tirar outra", "Retake"), p.saving) + choose;
+  }
+  p.el.querySelector("#gmPhotoHint").textContent = p.note || hint;
+  p.el.querySelector("#gmPhotoButtons").innerHTML = buttons;
+  var zoom = p.el.querySelector("#gmPhotoZoom");
+  zoom.hidden = p.mode !== "adjust";
+  zoom.value = p.zoom;
+  p.el.querySelector("#gmPhotoCanvas").style.borderRadius = p.mode === "preview" ? "50%" : "16px";
+  gmPhotoDraw();
+}
+
+// The card as the Worker will compose it.
+function gmPhotoDraw() {
+  var p = gmPhoto; if (!p) { return; }
+  var cv = p.el.querySelector("#gmPhotoCanvas"), g = cv && cv.getContext("2d");
+  if (!g) { return; }
+  var C = GM_PHOTO_CARD, bg = gmPhotoBg(), r = C.d / 2;
+  g.fillStyle = bg; g.fillRect(0, 0, C.size, C.size);
+  g.save();
+  g.beginPath(); g.arc(C.x + r, C.y + r, r, 0, Math.PI * 2); g.clip();
+  g.fillStyle = "rgba(128,128,128,0.35)"; g.fillRect(C.x, C.y, C.d, C.d);
+  if (p.mode === "live" && p.video && p.video.videoWidth) {
+    var vw = p.video.videoWidth, vh = p.video.videoHeight, s = Math.min(vw, vh);
+    // The front camera shows like a mirror; the saved photo is not mirrored.
+    if (p.facing === "user") { g.translate(2 * (C.x + r), 0); g.scale(-1, 1); }
+    g.drawImage(p.video, (vw - s) / 2, (vh - s) / 2, s, s, C.x, C.y, C.d, C.d);
+  } else if (p.src) {
+    var crop = gmPhotoCrop(p);
+    g.drawImage(p.src, crop.sx, crop.sy, crop.s, crop.s, C.x, C.y, C.d, C.d);
+  }
+  g.restore();
+  var light = (function(c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 150; })(gmPhotoRgb(bg));
+  if (p.logo) {
+    var pad = p.logo.plate ? 10 : 0;
+    var k = Math.min((C.w - 2 * pad) / p.logo.sw, (C.h - 2 * pad) / p.logo.sh);
+    var w = p.logo.sw * k, h = p.logo.sh * k, x = (C.size - w) / 2, y = C.cy - h / 2;
+    if (p.logo.plate) { g.fillStyle = p.logo.plate; g.fillRect(x - pad, y - pad, w + 2 * pad, h + 2 * pad); }
+    g.drawImage(p.logo.img, p.logo.sx, p.logo.sy, p.logo.sw, p.logo.sh, x, y, w, h);
+  } else if (p.look && p.look.company) {
+    g.fillStyle = light ? "#1a1a1d" : "#ffffff";
+    g.textAlign = "center"; g.textBaseline = "middle";
+    var words = String(p.look.company).split(/\s+/), size = 40, lines;
+    do {
+      g.font = "600 " + size + "px Inter, -apple-system, sans-serif";
+      lines = [""];
+      words.forEach(function(word) {
+        var next = (lines[lines.length - 1] + " " + word).trim();
+        if (!lines[lines.length - 1] || g.measureText(next).width <= C.w) { lines[lines.length - 1] = next; } else { lines.push(word); }
+      });
+      size -= 2;
+    } while (lines.length > 2 && size >= 26);
+    lines.slice(0, 2).forEach(function(line, i, all) { g.fillText(line, C.size / 2, C.cy + (i - (all.length - 1) / 2) * size * 1.25, C.w); });
+  }
+}
+
+// One finger drags, two fingers pinch.
+function gmPhotoBindDrag(cv, p) {
+  var spread = function() {
+    var ids = Object.keys(p.pointers);
+    return ids.length < 2 ? 0 : Math.hypot(p.pointers[ids[0]].x - p.pointers[ids[1]].x, p.pointers[ids[0]].y - p.pointers[ids[1]].y);
+  };
+  cv.addEventListener("pointerdown", function(e) {
+    if (p.mode !== "adjust") { return; }
+    e.preventDefault();
+    p.pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (cv.setPointerCapture) { cv.setPointerCapture(e.pointerId); }
+  });
+  cv.addEventListener("pointermove", function(e) {
+    var was = p.pointers[e.pointerId];
+    if (!was || p.mode !== "adjust") { return; }
+    var before = spread();
+    var dx = e.clientX - was.x, dy = e.clientY - was.y;
+    p.pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (before) {
+      p.zoom = p.zoom * spread() / before;
+    } else {
+      // Screen pixels to source pixels: the circle is d of the 512 canvas.
+      var perPixel = (Math.min(p.sw, p.sh) / p.zoom) / (GM_PHOTO_CARD.d * cv.getBoundingClientRect().width / GM_PHOTO_CARD.size);
+      p.cx -= dx * perPixel; p.cy -= dy * perPixel;
+    }
+    gmPhotoDraw();
+    p.el.querySelector("#gmPhotoZoom").value = p.zoom;
+  });
+  ["pointerup", "pointercancel"].forEach(function(t) { cv.addEventListener(t, function(e) { delete p.pointers[e.pointerId]; }); });
+}
+
+function gmPhotoSave() {
+  var p = gmPhoto; if (!p || !p.src || p.saving) { return; }
+  var crop = gmPhotoCrop(p);
+  var c = document.createElement("canvas");
+  c.width = GM_PHOTO_CARD.size; c.height = GM_PHOTO_CARD.size;
+  var g = c.getContext("2d");
+  g.fillStyle = "#ffffff"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(p.src, crop.sx, crop.sy, crop.s, crop.s, 0, 0, c.width, c.height);
+  p.saving = true; p.note = "";
+  gmPhotoShow();
+  new Promise(function(resolve, reject) {
+    c.toBlob(function(b) { if (b) { resolve(b); } else { reject(new Error(gmT("Não foi possível ler a imagem.", "Could not read the image."))); } }, "image/jpeg", 0.85);
+  }).then(function(blob) {
     var fd = new FormData();
     fd.append("photo", new File([blob], "photo.jpg", { type: "image/jpeg" }));
-    return gmApi("seller-profiles/" + encodeURIComponent(name) + "/photo", { method: "POST", formData: fd });
+    return gmApi("seller-profiles/" + encodeURIComponent(p.name) + "/photo", { method: "POST", formData: fd });
   }).then(function() {
-    input.value = "";
+    var after = p.after;
+    if (gmPhoto === p) { gmPhotoScreenClose(); }
     gmToast(gmT("Foto salva", "Photo saved"));
     if (after) { after(); }
-  }).catch(function(e) { input.value = ""; gmToast(e.message); console.error("seller photo: " + e.message); });
+  }).catch(function(e) {
+    console.error("seller photo: " + e.message);
+    p.saving = false; p.note = e.message;
+    if (gmPhoto === p) { gmPhotoShow(); }
+  });
+}
+
+// The camera never stays on behind a hidden screen; Back closes the screen.
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("visibilitychange", function() {
+    if (document.hidden && gmPhoto && (gmPhoto.mode === "live" || gmPhoto.mode === "starting")) {
+      gmPhotoStopCamera();
+      gmPhoto.mode = "none"; gmPhoto.note = "";
+      gmPhotoShow();
+    }
+  });
+  window.addEventListener("popstate", function() { gmPhotoScreenClose(); });
 }
 
 // The salesperson's own digital business card: link, send, Apple Wallet.
@@ -1977,11 +2326,18 @@ function gmSellerCardLoad(method) {
     .then(function(d) { s.d = d; gmSheetOpen(title, gmSellerCardHtml(d)); })
     .catch(function(e) { gmSheetOpen(title, '<p class="gm-warn">' + escHtml(e.message) + '</p>'); console.error("seller card: " + e.message); });
 }
+// The reminder and its button on a salesperson's own digital card.
+function gmSellerCardPhotoAsk() {
+  var s = gmSellerCard;
+  var mine = gmIsSeller() && s.name === gmSellerDisplayName();
+  return gmPhotoReminderHtml(mine ? "" : s.name) +
+    '<button data-help="contact-card#card#18" type="button" class="gm-btn-secondary" onclick="gmPhotoScreenOpen(gmSellerCard.name, function() { gmSellerCardLoad(\'GET\'); })">' + (mine ? gmT("Adicionar minha foto", "Add my photo") : gmT("Adicionar foto", "Add photo")) + '</button>';
+}
 function gmSellerCardCreate() { gmSellerCardLoad("POST"); }
 function gmSellerCardHtml(d) {
   if (!d.available) { return '<div class="gm-sheet-section"><p class="muted">' + gmT("Cartão digital: ainda não disponível.", "Digital card: not available yet.") + '</p></div>'; }
   if (!d.card_link) {
-    return '<div class="gm-sheet-section"><p class="muted">' + gmT("Um cartão com o nome, a foto e o contato do vendedor, para enviar ou guardar na Apple Wallet.", "A card with the salesperson's name, photo and contact, to send or keep in Apple Wallet.") + '</p>' +
+    return '<div class="gm-sheet-section">' + (d.needs_photo ? gmSellerCardPhotoAsk() : "") + '<p class="muted">' + gmT("Um cartão com o nome, a foto e o contato do vendedor, para enviar ou guardar na Apple Wallet.", "A card with the salesperson's name, photo and contact, to send or keep in Apple Wallet.") + '</p>' +
       '<button type="button" class="gm-btn-primary" onclick="gmSellerCardCreate()">' + gmT("Criar cartão", "Create card") + '</button></div>';
   }
   var amp = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? "&" : "?";
@@ -1989,7 +2345,7 @@ function gmSellerCardHtml(d) {
   var wallet = d.wallet_url
     ? '<a style="display:block;width:max-content;margin:0 auto;" href="' + escHtml(d.wallet_url) + '" target="_blank" rel="noopener"><img src="icons/add-to-apple-wallet-' + gmT("pt", "en") + '.svg" alt="' + gmT("Adicionar à Apple Wallet", "Add to Apple Wallet") + '" style="display:block;height:48px;width:auto;"></a>'
     : '<button type="button" class="gm-btn-secondary" disabled>' + gmT("Apple Wallet: ainda não disponível", "Apple Wallet: not available yet") + '</button>';
-  return '<div class="gm-sheet-section">' + wallet +
+  return '<div class="gm-sheet-section">' + (d.needs_photo ? gmSellerCardPhotoAsk() : "") + wallet +
     '<div class="u-mt-12px gm-contact-row">' +
       '<a class="gm-contact-btn gm-sms" href="sms:' + amp + 'body=' + encodeURIComponent(d.message) + '">' + gmIcon("sms") + gmT("Mensagem de texto", "Text message") + '</a>' +
       '<a class="gm-contact-btn gm-wa" href="https://wa.me/?text=' + encodeURIComponent(d.message) + '" target="_blank" rel="noopener">' + gmIcon("wa") + 'WhatsApp</a>' +
@@ -2016,9 +2372,8 @@ function gmSellerProfileOpen(name) {
     // The photo route needs the session, which an <img> cannot send: loaded
     // through apiFetch as a blob right after the sheet paints.
     var photo = p.photo_url ? '<img alt="" id="gmSpPhotoImg" style="width:88px;height:88px;border-radius:50%;object-fit:cover;display:block;margin:0 0 8px;background:#eee;">' : "";
-    var body = '<div class="gm-sheet-section">' + photo +
-      '<input type="file" id="gmSpPhoto" accept="image/png,image/jpeg,image/webp" hidden onchange="gmSellerPhotoUpload(this, ' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ', function() { gmSellerProfileOpen(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + '); })">' +
-      '<button data-help="salespeople-and-lists#lists#9" type="button" class="gm-btn-secondary" onclick="document.getElementById(\'gmSpPhoto\').click()">' + (p.has_photo ? gmT("Trocar foto", "Change photo") : gmT("Enviar foto", "Upload photo")) + '</button>' +
+    var body = '<div class="gm-sheet-section">' + photo + (p.has_photo ? "" : gmPhotoReminderHtml(gmIsSeller() ? "" : name)) +
+      '<button data-help="salespeople-and-lists#lists#9" type="button" class="gm-btn-secondary" onclick="gmPhotoScreenOpen(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + ', function() { gmSellerProfileOpen(' + escHtml(JSON.stringify(name)).replace(/'/g, "&#39;") + '); })">' + (p.has_photo ? gmT("Trocar foto", "Change photo") : gmT("Enviar foto", "Upload photo")) + '</button>' +
       '<label class="gm-field-label" for="gmSpPhone">' + gmT("Telefone", "Phone") + '</label><input type="text" inputmode="tel" id="gmSpPhone" class="gm-input" value="' + escHtml(p.phone || "") + '">' +
       '<label class="gm-field-label" for="gmSpEmail">' + gmT("Email", "Email") + '</label><input type="text" inputmode="email" id="gmSpEmail" class="gm-input" value="' + escHtml(p.email || "") + '">' +
       '<label class="gm-field-label" for="gmSpTitle">' + gmT("Cargo (no cartão, em inglês)", "Title (on the card)") + '</label><input type="text" id="gmSpTitle" class="gm-input" value="' + escHtml(p.title || "") + '">' +
@@ -2388,6 +2743,7 @@ function gmLeadSearchRank(lead) {
     if (v == null || v === "") { continue; }
     if (gmSearchNorm(v).indexOf(q) !== -1) { return 1; }
   }
+  if (typeof gmLeadSourceFallback === "function" && gmSearchNorm(gmLeadSourceFallback(lead)).indexOf(q) !== -1) { return 1; }
 
   // The stage as the reader sees it, not the raw key.
   if (gmSearchNorm(gmStageLabel(lead.estagio)).indexOf(q) !== -1) { return 1; }
@@ -2905,6 +3261,11 @@ function gmQuickAddOpen() {
     chips += '<button type="button" class="gm-choice-chip' + (gmQuickServicos.indexOf(s) !== -1 ? " gm-chip-sel" : "") +
       '" data-opt-idx="' + i + '" onclick="gmQuickPickServico(this)">' + escHtml(s) + '</button>';
   });
+  var origens = (gmConfig.method && gmConfig.method.origens) || [];
+  var origemOptions = '<option value="">—</option>';
+  origens.forEach(function(o) {
+    origemOptions += '<option value="' + escHtml(o) + '"' + (o === draft.origem ? " selected" : "") + '>' + escHtml(gmStatusLabel(o)) + '</option>';
+  });
   var body =
     '<label class="field-label">' + gmT("Nome", "Name") + ' *</label>' +
     '<div class="gm-editor-input"><input type="text" id="gmQaNome" value="' + escHtml(draft.nome || "") + '" oninput="gmQuickDraftSave()"></div>' +
@@ -2920,6 +3281,9 @@ function gmQuickAddOpen() {
     '<div class="gm-editor-input"><input type="text" id="gmQaCity" value="' + escHtml(draft.city || "") + '" oninput="gmQuickDraftSave()"></div>' +
     '<label class="u-mt-12px field-label">' + gmT("Serviço", "Service") + '</label>' +
     '<div class="gm-chip-set" id="gmQaServicos">' + chips + '</div>' +
+    '<label class="u-mt-12px field-label">' + gmT("De onde veio este lead? (opcional)", "Where did this lead come from? (optional)") + '</label>' +
+    '<div class="gm-editor-input"><select id="gmQaOrigem" onchange="gmQuickDraftSave()">' + origemOptions + '</select></div>' +
+    '<div class="gm-derived-note">' + gmT("Em branco, conta como adicionado por você.", "Left blank, it counts as added by you.") + '</div>' +
     '<div class="gm-derived-note">' +
     // The stage name is interpolated from the label table rather than written
     // into the sentence: the English copy used to read "Stage: Novo Lead",
@@ -2953,12 +3317,14 @@ function gmQuickDraftSave() {
   var telEl = document.getElementById("gmQaTel");
   var addrEl = document.getElementById("gmQaAddress");
   var cityEl = document.getElementById("gmQaCity");
+  var origemEl = document.getElementById("gmQaOrigem");
   try {
     localStorage.setItem(gmQuickDraftKey(), JSON.stringify({
       nome: nomeEl ? nomeEl.value : "",
       telefone: telEl ? telEl.value : "",
       address: addrEl ? addrEl.value : "",
       city: cityEl ? cityEl.value : "",
+      origem: origemEl ? origemEl.value : "",
       servico: gmQuickServicos.length ? gmQuickServicos.join(", ") : null
     }));
   } catch (e) {}
@@ -2971,6 +3337,7 @@ function gmQuickAddSave() {
   var cityEl = document.getElementById("gmQaCity");
   var addr = addrEl ? (addrEl.value || "").trim() : "";
   var city = cityEl ? (cityEl.value || "").trim() : "";
+  var origemEl = document.getElementById("gmQaOrigem");
   if (!nome) {
     gmToast(gmT("O nome é obrigatório.", "Name is required."));
     return;
@@ -2985,6 +3352,7 @@ function gmQuickAddSave() {
     telefone: tel || null,
     address: addr || null,
     city: city || null,
+    origem: (origemEl && origemEl.value) || null,
     servico: gmQuickServicos.length ? gmQuickServicos.join(", ") : null,
     estagio: "novo_lead",
     data_lead: gmNowLocalIso(),
@@ -3568,6 +3936,21 @@ function gmLeadFieldDefs() {
   ];
 }
 
+// No source chosen: whoever typed the lead in counts as the source. added_by
+// comes from the server; it is empty for imported and old rows with no creator.
+function gmLeadSourceFallback(lead) {
+  if (!lead || !lead.added_by || lead.origem) { return ""; }
+  try { var s = JSON.parse(lead.sources_json || "null"); if (Array.isArray(s) && s.length) { return ""; } } catch (e) {}
+  return gmAddedByText(lead.added_by);
+}
+
+// The server sends a name, or "@owner" / "@team" where there is no name to show.
+function gmAddedByText(by) {
+  if (by === "@owner") { return gmT("Adicionado pelo dono", "Added by the owner"); }
+  if (by === "@team") { return gmT("Adicionado pela sua equipe", "Added by your team"); }
+  return gmT("Adicionado por ", "Added by ") + by;
+}
+
 function gmLeadFieldDisplay(lead, def) {
   var v = lead[def.key];
   if (v === null || v === undefined || v === "") { return ""; }
@@ -3807,7 +4190,7 @@ function gmRenderLeadSheet() {
     gmSheetRowHtml("briefcase", gmT("Serviço(s)", "Service(s)"), val("servico"), edit("servico")) +
     ((window.PORTAL_IS_SELLER === true) || gmListEmpty(gmConfig.config.vendedores) ? "" :
       gmSheetRowHtml("person", gmT("Vendedor", "Salesperson"), val("vendedor"), edit("vendedor"))) +
-    gmSheetRowHtml("compass", gmT("Origem", "Source"), val("origem"), edit("origem")) +
+    gmSheetRowHtml("compass", gmT("Origem", "Source"), val("origem") || escHtml(gmLeadSourceFallback(lead)), edit("origem")) +
     gmSheetRowHtml("handshake", gmT("Parceiro", "Partner"), val("parceiro_id"), edit("parceiro_id"),
       "crm-lead-partner") +
     gmSheetRowHtml("phone", gmT("Telefone", "Phone"), val("telefone"), edit("telefone")) +
@@ -20778,6 +21161,7 @@ function gmGridRaw(lead, key, ctx) {
       // The same rule as the Pipeline's month filter: when the lead arrived,
       // falling back to when the row was created.
       return String(lead.data_lead || lead.created_at || "").slice(0, 7);
+    case "origem":   return lead.origem || (ctx.sourceFallback ? ctx.sourceFallback(lead) : "");
     case "parceiro": return lead.parceiro_name || "";
     case "servico":  return gmServicoList(lead.servico).join(", ");
     case "paused_until": return gmGridLocalMs(lead.paused_until);
@@ -20800,7 +21184,7 @@ function gmGridLabel(lead, key, ctx) {
     case "followups":
     case "dias_estagio": return String(r);
     case "estagio":      return ctx.stageLabel(lead.estagio);
-    case "origem":       return ctx.statusLabel(lead.origem);
+    case "origem":       return ctx.statusLabel(r);
     case "mes_lead":     return ctx.monthLabel(r);
     case "telefone":     return ctx.fmtPhone(lead.telefone);
     case "data_lead":    return ctx.fmtDateTime(lead.data_lead);
@@ -21330,6 +21714,7 @@ function gmGridCtx() {
     stageOrder: stages,
     stageLabel: function(k) { return gmStageLabel(k); },
     statusLabel: function(v) { return gmStatusLabel(v); },
+    sourceFallback: function(lead) { return gmLeadSourceFallback(lead); },
     monthLabel: function(k) { return gmMonthLabel(k); },
     fmtMoney: function(n) { return gmMoney(Math.round(n * 100)); },
     fmtDay: function(ms) {

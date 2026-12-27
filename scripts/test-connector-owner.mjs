@@ -83,7 +83,7 @@ const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
   ok(isOk(r) && switches(w, c.id) === "100000", "the owner saves a switch", [r.text, switches(w, c.id)]);
   r = await disconnect(w, w.A.token);
   ok(isOk(r) && conn(w, c.id).revoked_at !== null && conn(w, c.id).revoked_reason === "disconnect", "the owner disconnects", conn(w, c.id));
-  ok((await w.send({ body: PING, token: c.tokens.access_token })).status === 401 && w.ns.gen("mcpb:biz_1") === 2, "after Disconnect the access token is refused and the generation is raised in the object");
+  ok((await w.send({ body: PING, token: c.tokens.access_token })).status === 401 && w.ns.gen("mcpb:biz_1", c.id) === 2, "after Disconnect the access token is refused and the generation is raised in the object");
   r = await card(w, w.A.token);
   ok(r.status === 200 && r.json.connected === false, "the card shows not connected afterwards");
   const g = owned();
@@ -325,7 +325,7 @@ for (const flag of ["0", undefined, "true"]) {
   const b = await w.send({ origin: API, path: "/api/claude/requests/" + "A".repeat(43) + "/decision", body: { allow: true }, token: token });
   ok(a.status === 404 && b.status === 404, label + ": the approval routes answer 404", [a.status, b.status]);
   r = await disconnect(w, token);
-  ok(isOk(r) && conn(w, "aic_1").revoked_at !== null && conn(w, "aic_1").revoked_reason === "disconnect" && w.ns.gen("mcpb:biz_1") === 1, label + ": Disconnect still sets revoked_at and raises the generation", conn(w, "aic_1"));
+  ok(isOk(r) && conn(w, "aic_1").revoked_at !== null && conn(w, "aic_1").revoked_reason === "disconnect" && w.ns.gen("mcpb:biz_1", "aic_1") === 1, label + ": Disconnect still sets revoked_at and raises the generation", conn(w, "aic_1"));
   ok(logRows(w).length === 1 && logRows(w)[0].tool === "disconnect", label + ": and appends its log row");
 }
 

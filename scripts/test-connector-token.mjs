@@ -207,7 +207,7 @@ await named("code_exchange_ok", async (say) => {
   say(a.ok && a.connectionId === c.connectionId && a.businessId === "biz_1" && a.expiry === nowSeconds() + 600 && a.generation === row.token_gen, "the access token: kind a, 600 seconds, the connection and its generation", a);
   say(f.ok && f.connectionId === c.connectionId && f.expiry === nowSeconds() + 30 * 86400 && f.generation === row.token_gen, "the refresh token: kind r, 30 days, the same connection and generation", f);
   say(row.exchanged_at === new Date(clock.now).toISOString() && row.token_gen === 1 && row.revoked_at === null && aiUser(w, c.connectionId).status === "active", "the connection is exchanged with generation 1 and its assistant row is active", row);
-  say(w.ns.gen("mcpb:biz_1") === 1 && w.ns.stateRows("mcpb:biz_1").some((x) => x.name === "mcp_refresh:" + c.connectionId && x.v === sha256(r.json.refresh_token)), "the object holds generation 1 and the hash of the refresh token");
+  say(w.ns.gen("mcpb:biz_1", c.connectionId) === 1 && w.ns.stateRows("mcpb:biz_1").some((x) => x.name === "mcp_refresh:" + c.connectionId && x.v === sha256(r.json.refresh_token)), "the object holds generation 1 and the hash of the refresh token");
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
   // Run 3 (G5): the business count is mcpCall, and the rows are added afterwards.
   say(JSON.stringify(names) === JSON.stringify(["mcpCall " + today(), "mcpCount mcp_calls", "mcpUseOnce code", "mcpStartFamily 1", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]) && w.ns.calls[calls].args[2] === undefined, "object calls in order: the business count without a generation, the global count, the single use, the family; then the rows are added", names);
@@ -280,15 +280,15 @@ await named("code_expired_refused_without_database", async (say) => {
 
 await named("code_replay_revokes_connection_and_raises_generation", async (say) => {
   const { w, c, tokens } = await connected();
-  say((await mcp(w, tokens.access_token)).status === 200 && w.ns.gen("mcpb:biz_1") === 1, "(the first exchange works)");
+  say((await mcp(w, tokens.access_token)).status === 200 && w.ns.gen("mcpb:biz_1", c.connectionId) === 1, "(the first exchange works)");
   const r = await exchange(w, c.code);
   const row = conn(w, c.connectionId);
   say(isGrant(r) && r.text.indexOf("apxai_") === -1, "the same code a second time: invalid_grant and no token", r.text);
   say(row.revoked_at !== null && row.revoked_reason === "code_replay" && row.token_gen === 2, "the connection is revoked and its generation raised in D1", row);
-  say(w.ns.gen("mcpb:biz_1") === 2, "and then in the object");
+  say(w.ns.gen("mcpb:biz_1", c.connectionId) === 2, "and then in the object");
   say((await mcp(w, tokens.access_token)).status === 401 && isGrant(await refresh(w, tokens.refresh_token)), "the tokens of the first exchange no longer work");
   const again = await exchange(w, c.code);
-  say(isGrant(again) && conn(w, c.connectionId).token_gen === 2 && w.ns.gen("mcpb:biz_1") === 2, "a third use changes nothing more");
+  say(isGrant(again) && conn(w, c.connectionId).token_gen === 2 && w.ns.gen("mcpb:biz_1", c.connectionId) === 2, "a third use changes nothing more");
 });
 
 await named("code_exchange_batch_order_connection_update_last", async (say) => {
@@ -316,7 +316,7 @@ await named("code_exchange_ends_older_connection_in_same_batch", async (say) => 
   const oldRow = conn(w, c.connectionId), newRow = conn(w, second.connectionId);
   say(r.status === 200 && w.d.batches.length === batches + 1, "the second exchange succeeds in one batch", r.status);
   say(oldRow.revoked_at === newRow.exchanged_at && oldRow.revoked_reason === "replaced" && oldRow.token_gen === 2 && aiUser(w, c.connectionId).status === "ended", "the older connection is revoked and its assistant row ended, at the same moment", oldRow);
-  say(newRow.token_gen === 3 && w.ns.gen("mcpb:biz_1") === 3 && aiUser(w, second.connectionId).status === "active", "the new generation is above every older one, in D1 and in the object", [newRow.token_gen, w.ns.gen("mcpb:biz_1")]);
+  say(newRow.token_gen === 3 && JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify(Object.fromEntries([["mcp_gen:" + c.connectionId, 2], ["mcp_gen:" + second.connectionId, 3]].sort())) && aiUser(w, second.connectionId).status === "active", "the new generation is above every older one, in D1 and in the object", [newRow.token_gen, w.ns.gens("mcpb:biz_1")]);
   say((await mcp(w, tokens.access_token)).status === 401 && isGrant(await refresh(w, tokens.refresh_token)), "the older tokens stop working");
   say((await mcp(w, r.json.access_token)).status === 200, "the new access token works");
   say(w.d.all("SELECT COUNT(*) AS n FROM ai_connections WHERE client_id = 'biz_1' AND revoked_at IS NULL")[0].n === 1 && w.d.all("SELECT COUNT(*) AS n FROM ai_users WHERE client_id = 'biz_1' AND status <> 'ended'")[0].n === 1, "the business has one live connection and one assistant row that is not ended");
@@ -350,7 +350,7 @@ await named("code_owner_check_fails_refused", async (say) => {
     const r = await exchange(w, c.code);
     const row = conn(w, c.connectionId);
     say(isGrant(r) && row.exchanged_at === null, "when " + label + ": invalid_grant, no token", r.text);
-    say(row.revoked_at !== null && row.revoked_reason === "owner_check" && w.ns.gen("mcpb:biz_1") === null, "when " + label + ": the connection is revoked (a confirmed refusal) and the object is not moved", row);
+    say(row.revoked_at !== null && row.revoked_reason === "owner_check" && Object.keys(w.ns.gens("mcpb:biz_1")).length === 0, "when " + label + ": the connection is revoked (a confirmed refusal) and the object is not moved", row);
   }
   const w = world();
   const c = await connectToCode(w, w.A.token);
@@ -370,7 +370,7 @@ await named("refresh_rotates", async (say) => {
   say(r.json.refresh_token !== tokens.refresh_token && r.json.access_token !== tokens.access_token, "both are new");
   const f = await mod.mcpVerify(r.json.refresh_token, [KEY], "r", nowSeconds()), a = await mod.mcpVerify(r.json.access_token, [KEY], "a", nowSeconds());
   say(f.ok && f.generation === 1 && f.connectionId === c.connectionId && f.expiry === nowSeconds() + 30 * 86400 && a.ok && a.generation === 1 && a.expiry === nowSeconds() + 600, "the same connection and the SAME generation: a rotation does not raise it", [f, a]);
-  say(w.ns.gen("mcpb:biz_1") === 1 && conn(w, c.connectionId).token_gen === 1, "the generation did not move, in the object or in D1");
+  say(w.ns.gen("mcpb:biz_1", c.connectionId) === 1 && conn(w, c.connectionId).token_gen === 1, "the generation did not move, in the object or in D1");
   const rows = Object.fromEntries(w.ns.stateRows("mcpb:biz_1").map((x) => [x.name, x.v]));
   say(rows["mcp_refresh:" + c.connectionId] === sha256(r.json.refresh_token) && rows["mcp_refresh_prev:" + c.connectionId] === sha256(tokens.refresh_token), "the object holds the hash of the new token as current and of the old one as previous");
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
@@ -398,7 +398,7 @@ await named("refresh_two_at_once_one_wins_other_429", async (say) => {
   const won = [a, b].filter((r) => r.status === 200), lost = [a, b].filter((r) => r.status === 429);
   say(won.length === 1 && lost.length === 1, "one of two refreshes sent at once wins and the other gets 429", [a.status, b.status]);
   say(lost.length === 1 && lost[0].text === '{"error":"temporarily_unavailable"}' && lost[0].headers.get("Retry-After") === "5" && lost[0].headers.get("Cache-Control") === "no-store", "the loser: temporarily_unavailable with Retry-After 5", lost[0] && lost[0].text);
-  say(conn(w, c.connectionId).revoked_at === null && w.ns.gen("mcpb:biz_1") === 1, "nothing is revoked");
+  say(conn(w, c.connectionId).revoked_at === null && w.ns.gen("mcpb:biz_1", c.connectionId) === 1, "nothing is revoked");
   say(won.length === 1 && (await refresh(w, won[0].json.refresh_token)).status === 200, "and the winner's new token works");
 });
 
@@ -422,7 +422,7 @@ await named("refresh_old_token_revokes", async (say) => {
   const r = await refresh(w, tokens.refresh_token);
   const row = conn(w, c.connectionId);
   say(isGrant(r), "the first token after a second rotation: invalid_grant", r.text);
-  say(row.revoked_at !== null && row.revoked_reason === "refresh_reuse" && row.token_gen === 2 && w.ns.gen("mcpb:biz_1") === 2, "the connection is revoked and the generation raised, D1 and the object", row);
+  say(row.revoked_at !== null && row.revoked_reason === "refresh_reuse" && row.token_gen === 2 && w.ns.gen("mcpb:biz_1", c.connectionId) === 2, "the connection is revoked and the generation raised, D1 and the object", row);
   say((await mcp(w, second.json.access_token)).status === 401 && isGrant(await refresh(w, second.json.refresh_token)), "the newest tokens stop working too: the owner connects again");
   const lost = await connected();
   const f = await refresh(lost.w, lost.tokens.refresh_token);
@@ -443,7 +443,7 @@ await named("refresh_after_revoke_refused", async (say) => {
   other.w.d.raw.prepare("INSERT INTO client_login_off (username, client_id, off_at, off_by) VALUES ('owner1', 'biz_1', '2026-12-07T15:00:01.000Z', 'staff')").run();
   const r2 = await refresh(other.w, other.tokens.refresh_token);
   const row = conn(other.w, other.c.connectionId);
-  say(isGrant(r2) && row.revoked_at !== null && row.revoked_reason === "owner_check" && other.w.ns.gen("mcpb:biz_1") === 2, "a refresh whose owner check is refused revokes the connection and raises the generation", row);
+  say(isGrant(r2) && row.revoked_at !== null && row.revoked_reason === "owner_check" && other.w.ns.gen("mcpb:biz_1", other.c.connectionId) === 2, "a refresh whose owner check is refused revokes the connection and raises the generation", row);
 });
 
 // Run 3 (F2): the refresh grant goes through the net too.
@@ -534,7 +534,7 @@ await named("a_revoke_of_an_unexchanged_connection_leaves_the_live_one_working",
   const r = await exchange(w, second.code);
   const row = conn(w, second.connectionId);
   say(isGrant(r) && row.revoked_at !== null && row.revoked_reason === "code_replay" && row.exchanged_at === null, "the unexchanged connection is revoked", row);
-  say(w.ns.gen("mcpb:biz_1") === 1 && w.ns.calls.every((x) => x.method !== "mcpBumpGen"), "the object's generation does not move");
+  say(JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify({ ["mcp_gen:" + c.connectionId]: 1 }) && w.ns.calls.every((x) => x.method !== "mcpBumpGen"), "the object's generation does not move");
   say((await mcp(w, tokens.access_token)).status === 200 && (await refresh(w, tokens.refresh_token)).status === 200 && conn(w, c.connectionId).revoked_at === null, "the live connection keeps working");
 });
 
@@ -562,7 +562,7 @@ await named("generation_is_raised_d1_first_then_the_object", async (say) => {
   ns.get = function (name) { const face = realGet(name); face.mcpBumpGen = async function () { d1AtBump = conn(w, c.connectionId); throw new Error("DO down"); }; return face; };
   const r = await refresh(w, tokens.refresh_token);
   say(isGrant(r) && d1AtBump !== null && d1AtBump.revoked_at !== null && d1AtBump.token_gen === 2, "when the object step is reached, D1 is already revoked and raised", d1AtBump);
-  say(conn(w, c.connectionId).token_gen === 2 && w.ns.gen("mcpb:biz_1") === 1, "the object step threw: D1 is raised, the object is not");
+  say(conn(w, c.connectionId).token_gen === 2 && w.ns.gen("mcpb:biz_1", c.connectionId) === 1, "the object step threw: D1 is raised, the object is not");
   ns.get = realGet;
   say((await mcp(w, second.json.access_token)).status === 401, "and the next call is still refused, by the check in D1");
   say(isGrant(await refresh(w, second.json.refresh_token)), "a refresh too");

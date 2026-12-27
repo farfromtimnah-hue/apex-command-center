@@ -3659,12 +3659,16 @@
         by.appendChild(claudeCardEl("span", "", " " + d.approver_name));
         card.appendChild(by);
       }
-      var heading = claudeCardBoth("div", "card-title", CLAUDE_CARD_WORDS.canSee);
-      heading.setAttribute("style", "margin-top:16px;");
-      card.appendChild(heading);
+      // Somebody else's switches come only to the owner.
+      var areas = d.switches ? CLAUDE_CARD_AREAS : [];
+      if (areas.length) {
+        var heading = claudeCardBoth("div", "card-title", CLAUDE_CARD_WORDS.canSee);
+        heading.setAttribute("style", "margin-top:16px;");
+        card.appendChild(heading);
+      }
       var switches = d.switches && typeof d.switches === "object" ? d.switches : {};
       var sending = false;
-      CLAUDE_CARD_AREAS.forEach(function(area) {
+      areas.forEach(function(area) {
         var value = claudeCardLevel(switches, area.key);
         if (value === "draft" && area.levels.indexOf("draft") === -1) { value = "draftOnly"; }
         var row = claudeCardEl("div", "toggle-row");

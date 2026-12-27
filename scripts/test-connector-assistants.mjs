@@ -6,7 +6,8 @@
 //
 //   node scripts/test-connector-assistants.mjs
 import { readFileSync } from "node:fs";
-import { API, mod, makeWorld, makeDb, plantBusiness, plantLogin, session, connectToCode, CLIENT_ID, REDIRECT, VERIFIER, makeChecker } from "./fixtures/connector-world.mjs";
+import { createHash } from "node:crypto";
+import { API, mod, planOf, makeWorld, makeDb, plantBusiness, plantLogin, session, connectToCode, CLIENT_ID, REDIRECT, VERIFIER, makeChecker } from "./fixtures/connector-world.mjs";
 import { varSrc } from "./fixtures/d1-shim.mjs";
 import { lead, job, price, estimate, option } from "./fixtures/connector-records.mjs";
 
@@ -15,6 +16,7 @@ const ok = T.ok;
 const PERMS_MIGRATIONS = ["migrations/2026-12-16_client_files.sql", "migrations/2026-12-26_claude_connector_assistants.sql"];
 const ROLES = ["partner", "staff_finance", "staff", "seller"];
 let phone = 0;
+const sha = (t) => createHash("sha256").update(t).digest("hex");
 
 function person(d, biz, username, role, name) {
   const id = "person-" + username;
@@ -232,8 +234,27 @@ const alive = async (w, list) => { const out = []; for (const c of list) { out.p
   ok(before() === was, "none of the attacks changed a row");
   r = await save(w, w.p.staff.token, { finances: true });
   ok(r.status === 403 && r.json.code === "not_for_access", "staff cannot switch finances on for their own Claude", r.text);
-  r = await save(w, w.p.partner.token, { invoices_draft: true }, s.id);
-  ok(r.status === 403 && r.json.code === "not_for_access", "nor can somebody else switch it on for them", r.text);
+  r = await save(w, w.A.token, { invoices_draft: true }, s.id);
+  ok(r.status === 403 && r.json.code === "not_for_access", "nor can the owner switch it on for them", r.text);
+  // "See and disconnect other people's Claude" is only that: it changes nobody's switches, on or off.
+  const theirs = () => JSON.stringify(w.d.all("SELECT * FROM ai_users WHERE id IN (?, ?) ORDER BY id", s.id, f.id));
+  const kept = theirs();
+  for (const [token, id] of [[w.p.partner.token, s.id], [w.p.partner.token, f.id]]) {
+    for (const body of [{ leads_draft: true }, { calendar: true }, { leads: false }]) {
+      r = await save(w, token, body, id);
+      ok(r.status === 403, "a partner who may disconnect them cannot set " + Object.keys(body)[0] + " for somebody else", r.status);
+    }
+  }
+  setPerms(w, w.p.staff, { ai_others: 1 });
+  r = await save(w, w.p.staff.token, { leads_draft: true }, f.id);
+  ok(r.status === 403 && theirs() === kept, "nor can a staff member with that switch on; no row changed", r.status);
+  setPerms(w, w.p.staff, { ai_others: 0 });
+  r = await card(w, w.p.partner.token);
+  ok(r.json.others.length === 2 && r.json.others.every((x) => x.switches === undefined), "the partner's card carries no switches for others", r.json.others);
+  r = await card(w, w.A.token);
+  ok(r.json.others.every((x) => x.switches && x.switches.leads !== undefined), "the owner's card does", r.json.others);
+  r = await save(w, w.A.token, { calendar: true }, s.id);
+  ok(r.status === 200 && w.d.all("SELECT calendar_on FROM ai_users WHERE id = ?", s.id)[0].calendar_on === 1, "the owner sets another person's switches", r.text);
   r = await save(w, w.p.staff.token, { leads: true });
   ok(r.status === 200 && w.d.all("SELECT leads_on FROM ai_users WHERE id = ?", s.id)[0].leads_on === 1, "a person sets their own switches", r.text);
   r = await disconnect(w, w.p.partner.token, s.id);
@@ -265,6 +286,40 @@ const alive = async (w, list) => { const out = []; for (const c of list) { out.p
   ok(r.status === 403 || r.status === 404, "another business's owner cannot touch the person", r.status);
   r = await perms(w.A.token, w.p.seller, { connect_ai: true });
   ok(r.status === 400 && w.d.all("SELECT COUNT(*) AS n FROM cf_person_perms WHERE person_key = ?", w.p.seller.id)[0].n === 0, "a salesperson cannot be switched on (not available yet)", r.status);
+}
+
+// ---- 7. the code exchange never walks the connection history
+{
+  const w = world();
+  const users = mod.MCP_STATEMENTS;
+  for (const name of ["completeEndOthers", "exchangeEndOthers"]) {
+    const plan = planOf(w.d, users[name]);
+    ok(plan.filter((l) => /^SEARCH c /.test(l)).length === 1 && plan.some((l) => /^SEARCH c USING PRIMARY KEY \(id=\?\)/.test(l)), name + ": the other assistant row's connection is read by its key", plan);
+  }
+  // With a history and two other people connected, a reconnect still ends the right rows and no others.
+  const o = await connect(w, w.A.token), p = await connect(w, w.p.partner.token);
+  let mine = p;
+  for (let i = 0; i < 3; i++) { mine = await connect(w, w.p.partner.token); }
+  const status = (id) => w.d.all("SELECT status FROM ai_users WHERE id = ?", id)[0].status;
+  ok(status(o.id) === "active" && status(mine.id) === "active" && status(p.id) === "ended" && w.d.all("SELECT COUNT(*) AS n FROM ai_users WHERE status <> 'ended'")[0].n === 2, "only that person's earlier assistant rows are ended");
+}
+
+// ---- 8. rollback: a connection made before this stays usable by the earlier code after it refreshes
+{
+  const w = world();
+  const o = await connect(w, w.A.token);
+  // As the earlier code left it: one generation row and one refresh row for the business, none per connection.
+  const st = w.ns.state("mcpb:biz_1").db;
+  st.exec("UPDATE mcp_counts SET kind = 'mcp_gen' WHERE kind LIKE 'mcp_gen:%'; UPDATE mcp_state SET name = 'mcp_refresh' WHERE name LIKE 'mcp_refresh:%'");
+  const other = await connect(w, w.p.partner.token);
+  let r = await refresh(w, o);
+  ok(r.status === 200, "the earlier connection refreshes under the new code", r.status);
+  const rows = Object.fromEntries(w.ns.stateRows("mcpb:biz_1").map((x) => [x.name, x.v]));
+  // What the earlier code reads: mcp_gen and mcp_refresh, and nothing else.
+  ok(rows.mcp_refresh === sha(r.json.refresh_token) && w.ns.gen("mcpb:biz_1") === row(w, o.id).token_gen, "its new hash and its generation are in the rows the earlier code reads, so a rollback keeps it", rows);
+  ok(!("mcp_refresh:" + o.id in rows), "and in no row of its own");
+  o.tokens = r.json;
+  ok((await refresh(w, o)).status === 200 && (await refresh(w, other)).status === 200 && (await ping(w, o)).status === 200, "it keeps rotating beside a new connection");
 }
 
 T.done();

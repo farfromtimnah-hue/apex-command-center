@@ -90,7 +90,7 @@ for (const kind of ["login", "google"]) {
     const row = conn(w);
     ok(is401(r), kind + ", " + label + ": the call is refused, 401 and nothing else", { status: r.status, text: r.text.slice(0, 60) });
     ok(row.revoked_at !== null && row.revoked_reason === "owner_check" && row.token_gen === 2, kind + ", " + label + ": the connection is revoked and its generation raised in D1", row);
-    ok(w.ns.gen("mcpb:biz_1") === 2 && w.ns.gen("mcpb:biz_2") === 1, kind + ", " + label + ": and then in the object of that business only", w.ns.gen("mcpb:biz_1"));
+    ok(JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify({ mcp_gen: 1, "mcp_gen:aic_1": 2 }) && JSON.stringify(w.ns.gens("mcpb:biz_2")) === JSON.stringify({ mcp_gen: 1 }), kind + ", " + label + ": and then in the object of that business only", w.ns.gens("mcpb:biz_1"));
     ok(w.d.statements.length - st <= 4 && w.d.statements[w.d.statements.length - 1] === S.revokeOne && w.d.foreignWrites().length === 0, kind + ", " + label + ": at most three statements for the check and one for the revoke", w.d.statements.length - st);
     ok(conn(w, "aic_2").revoked_at === null, kind + ", " + label + ": the other business is untouched");
     // Putting things right brings nothing back.
@@ -136,7 +136,7 @@ for (const kind of ["login", "google"]) {
     w = await world(kind);
     person(w, "p1", "client", "owner1", "disabled"); person(w, "p2", "client", "owner1", "active"); set(w, "p1");
     r = await w.call();
-    ok(is401(r) && conn(w).revoked_at !== null && conn(w).revoked_reason === "owner_check" && w.ns.gen("mcpb:biz_1") === 2, kind + ": approver_person_id set and that person disabled: refused and revoked (also when another person of the login is active)", [r.status, conn(w).revoked_reason]);
+    ok(is401(r) && conn(w).revoked_at !== null && conn(w).revoked_reason === "owner_check" && JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify({ mcp_gen: 1, "mcp_gen:aic_1": 2 }), kind + ": approver_person_id set and that person disabled: refused and revoked (also when another person of the login is active)", [r.status, conn(w).revoked_reason]);
     w = await world(kind);
     person(w, "p2", "client", "owner1", "active"); set(w, "p_gone");
     r = await w.call();
@@ -187,7 +187,7 @@ for (const kind of ["login", "google"]) {
     const r = await w.call();
     const still = w.d.all("SELECT revoked_at, token_gen FROM " + (table === "ai_connections" ? "gone_ai_connections" : "ai_connections") + " WHERE id = 'aic_1'")[0];
     ok(isUnavailable(r), kind + ": the table " + table + " missing is UNAVAILABLE", { status: r.status, text: r.text });
-    ok(still.revoked_at === null && still.token_gen === 1 && w.ns.gen("mcpb:biz_1") === 1 && w.d.writes().length === 0, kind + ": the table " + table + " missing revokes nothing", still);
+    ok(still.revoked_at === null && still.token_gen === 1 && JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify({ mcp_gen: 1 }) && w.d.writes().length === 0, kind + ": the table " + table + " missing revokes nothing", still);
     w.d.raw.exec("ALTER TABLE gone_" + table + " RENAME TO " + table);
     ok((await w.call()).status === 200, kind + ": with " + table + " back the same token works again");
   }
@@ -198,7 +198,7 @@ for (const kind of ["login", "google"]) {
     let n = 0;
     w.d.throwsOn = { test: (q) => q === reads[i] && ++n > 0 };
     const r = await w.call();
-    ok(isUnavailable(r) && n === 1 && aiSnapshot(w) === before && w.ns.gen("mcpb:biz_1") === 1, kind + ": statement " + (i + 1) + " of the check throwing is UNAVAILABLE and revokes nothing", { status: r.status, n: n });
+    ok(isUnavailable(r) && n === 1 && aiSnapshot(w) === before && JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify({ mcp_gen: 1 }), kind + ": statement " + (i + 1) + " of the check throwing is UNAVAILABLE and revokes nothing", { status: r.status, n: n });
   }
   // A column that is missing.
   const w = await world(kind);
@@ -221,7 +221,7 @@ for (const kind of ["login", "google"]) {
   w2.ns.get = function (name) { const face = realGet(name); face.mcpBumpGen = async function () { throw new Error("DO down"); }; return face; };
   const r2 = await w2.call();
   w2.ns.get = realGet;
-  ok(is401(r2) && conn(w2).revoked_at !== null && conn(w2).token_gen === 2 && w2.ns.gen("mcpb:biz_1") === 1, "when the object cannot be raised the revoke has still happened in D1", r2.status);
+  ok(is401(r2) && conn(w2).revoked_at !== null && conn(w2).token_gen === 2 && JSON.stringify(w2.ns.gens("mcpb:biz_1")) === JSON.stringify({ mcp_gen: 1 }), "when the object cannot be raised the revoke has still happened in D1", r2.status);
   w2.d.raw.exec("UPDATE clients SET archived = 0 WHERE id = 'biz_1'");
   ok(is401(await w2.call()), "and the check in D1 refuses every later call, even with the business back");
 }

@@ -135,7 +135,7 @@ for (const flag of ["1", "0"]) {
       proved.add(fnName);
       const ids = expected.split(",");
       ok(ids.every((id) => reasonOf(w, id) === reason), tag + ": the reason is " + reason, ids.map((id) => reasonOf(w, id)));
-      ok(w.d.all("SELECT token_gen FROM ai_connections WHERE id = ?", ids[0])[0].token_gen > (ids[0] === "c_google" ? 2 : 1) && w.ns.gen("mcpb:biz_1") === 3 && w.ns.gen("mcpb:biz_2") === 1, tag + ": the generation is raised in D1 and then in the object of that business only", w.ns.gen("mcpb:biz_1"));
+      ok(w.d.all("SELECT token_gen FROM ai_connections WHERE id = ?", ids[0])[0].token_gen > (ids[0] === "c_google" ? 2 : 1) && JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify(Object.fromEntries([["mcp_gen", 2]].concat(ids.slice().sort().map((id) => ["mcp_gen:" + id, 3])))) && JSON.stringify(w.ns.gens("mcpb:biz_2")) === JSON.stringify({ mcp_gen: 1 }), tag + ": the generation is raised in D1 and then in the object of that business only", w.ns.gens("mcpb:biz_1"));
       ok(w.ns.calls.every((x) => x.method === "mcpBumpGen" || x.name !== "mcpb:biz_1") && w.ns.calls.every((x) => x.method !== "mcpCount"), tag + ": it takes no count");
     } else {
       ok(w.ns.calls.length === 0, tag + ": the object is not touched", w.ns.calls.length);

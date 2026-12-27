@@ -339,7 +339,7 @@ const complete = (w, path, cookie) => w.send({ method: "GET", path: path, cookie
   // Run 3 (G5): the business count is mcpCall (day, minute, generation, time), and the rows are added afterwards.
   ok(JSON.stringify(names) === JSON.stringify(["mcpb:biz_1 mcpCall " + today(), "mcpg:" + today() + " mcpCount mcp_calls", "mcpb:biz_1 mcpUseOnce ticket", "mcpb:biz_1 mcpAddRows " + today(), "mcpg:" + today() + " mcpAddRowsGlobal biz_1"]) && w.ns.calls[callsBefore].args[2] === undefined, "complete: the business count without a generation, the global count, then the ticket is used once; then the rows are added", names);
   ok(w.d.batches.length === 1 && w.d.batches[0] === 5, "the database work of complete is ONE batch of five statements", w.d.batches);
-  ok(w.ns.gen("mcpb:biz_1") === null, "complete does not touch the generation of the business object");
+  ok(Object.keys(w.ns.gens("mcpb:biz_1")).length === 0, "complete does not touch the generation of the business object");
   ok(w.ns.stateRows("mcpb:biz_1").every((x) => x.name.indexOf("apxai_") === -1 && String(x.v).indexOf("apxai_") === -1), "the object holds the hash of the ticket, never the ticket");
   const before = JSON.stringify([connections(w), aiUsers(w), requests(w)]);
   const again = await complete(w, a.complete, a.flow.cookie);
@@ -365,7 +365,7 @@ const complete = (w, path, cookie) => w.send({ method: "GET", path: path, cookie
   ok(aiUsers(w).filter((u) => u.id === first.connectionId)[0].status === "ended" && aiUsers(w).filter((u) => u.id === second.connectionId)[0].status === "pending", "and ends its ai_users row");
   ok(rows.filter((c) => c.exchanged_at === null && c.revoked_at === null).length === 1, "so the business has at most one unexchanged connection");
   ok(old.revoked_at === null && aiUsers(w).filter((u) => u.id === "live_user")[0].status === "active", "the exchanged connection and its row are untouched");
-  ok(w.ns.gen("mcpb:biz_1") === 4, "the object's generation does not move");
+  ok(JSON.stringify(w.ns.gens("mcpb:biz_1")) === JSON.stringify({ mcp_gen: 4 }), "the object's generation does not move");
   ok((await w.send({ body: PING, token: live })).status === 200, "and the live connection still works");
   const otherBiz = await connectToCode(w, w.B.token);
   ok(typeof otherBiz.code === "string" && connections(w).filter((c) => c.id === second.connectionId)[0].revoked_at === null, "a complete of another business revokes nothing here");

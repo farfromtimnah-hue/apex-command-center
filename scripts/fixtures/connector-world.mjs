@@ -93,8 +93,10 @@ export function makeNamespace(opts) {
       const has = st.db.prepare("SELECT name FROM sqlite_master WHERE name = 'mcp_state'").get();
       return has ? st.db.prepare("SELECT name, v, at FROM mcp_state ORDER BY name").all().map(function (r) { return Object.assign({}, r); }) : [];
     },
-    // The generation is kept per connection (mcp_gen:<connection>). With no connection named: the highest of the object.
-    gen: function (name, conn) { const r = ns.rows(name).filter(function (x) { return conn ? x.kind === "mcp_gen:" + conn : (x.kind === "mcp_gen" || x.kind.indexOf("mcp_gen:") === 0); }); return r.length ? Math.max.apply(null, r.map(function (x) { return x.n; })) : null; },
+    // The row mcp_gen, or with a connection named exactly mcp_gen:<connection>.
+    gen: function (name, conn) { const kind = conn ? "mcp_gen:" + conn : "mcp_gen"; const r = ns.rows(name).filter(function (x) { return x.kind === kind; })[0]; return r ? r.n : null; },
+    // Every generation row of the object, as { kind: n }.
+    gens: function (name) { return Object.fromEntries(ns.rows(name).filter(function (x) { return x.kind === "mcp_gen" || x.kind.indexOf("mcp_gen:") === 0; }).map(function (x) { return [x.kind, x.n]; })); },
     idFromName: function (n) { return n; },
     get: function (name) {
       const face = {};

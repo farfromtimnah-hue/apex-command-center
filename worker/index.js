@@ -205,9 +205,12 @@ export class ClaudeBudget extends DurableObject {
         var own = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", this.mcpKey("mcp_gen", conn)).toArray();
         return own.length ? own : this.sql.exec("SELECT n FROM mcp_counts WHERE kind = 'mcp_gen'").toArray();
     }
-    mcpHashRow(name, conn) {
-        var own = this.sql.exec("SELECT v, at FROM mcp_state WHERE name = ?", this.mcpKey(name, conn)).toArray();
-        return own.length ? own : this.sql.exec("SELECT v, at FROM mcp_state WHERE name = ?", name).toArray();
+    // The names of a connection's refresh rows. A connection that has none of
+    // its own was made before they existed: its hashes STAY in the rows of its
+    // business, so the earlier code still knows them after a rollback.
+    mcpRefreshNames(conn) {
+        var own = this.sql.exec("SELECT v FROM mcp_state WHERE name = ?", this.mcpKey("mcp_refresh", conn)).toArray().length;
+        return own ? { now: this.mcpKey("mcp_refresh", conn), prev: this.mcpKey("mcp_refresh_prev", conn) } : { now: "mcp_refresh", prev: "mcp_refresh_prev" };
     }
     // Stores n in the mcp_gen row only when it is higher than what is stored.
     async mcpSetGen(n) {
@@ -280,13 +283,14 @@ export class ClaudeBudget extends DurableObject {
             typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
         var stored = this.mcpGenRow(conn);
         if (typeof gen !== "number" || !stored.length || stored[0].n !== gen) { return { ok: false, why: "gen" }; }
-        var current = this.mcpHashRow("mcp_refresh", conn);
+        var names = this.mcpRefreshNames(conn);
+        var current = this.sql.exec("SELECT v FROM mcp_state WHERE name = ?", names.now).toArray();
         if (current.length && current[0].v === presentedHash) {
-            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", this.mcpKey("mcp_refresh_prev", conn), presentedHash, now);
-            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", this.mcpKey("mcp_refresh", conn), newHash, now);
+            this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, at = excluded.at", names.prev, presentedHash, now);
+            this.sql.exec("UPDATE mcp_state SET v = ?, at = ? WHERE name = ?", newHash, now, names.now);
             return { ok: true };
         }
-        var previous = this.mcpHashRow("mcp_refresh_prev", conn);
+        var previous = this.sql.exec("SELECT v, at FROM mcp_state WHERE name = ?", names.prev).toArray();
         if (previous.length && previous[0].v === presentedHash && now - previous[0].at < MCP_LIMITS.justRotatedSeconds * MCP_MS_PER_SECOND) { return { ok: false, why: "just_rotated" }; }
         return { ok: false, why: "old" };
     }
@@ -2324,7 +2328,7 @@ async function mcpDisconnect(request, env, clientId) {
 }
 
 // PUT /api/clients/:id/claude/controls[?connection=ID]: the switches of ONE
-// connection: the caller's own, or one they may manage. A switch can never give
+// connection: the caller's own, or, for the owner, anybody's. A switch can never give
 // the assistant more than its person has: that is also held on every call.
 // All the offs of a save are one statement and take NO count. Any on takes the
 // owner count and the global count first: if the count refuses or throws, the
@@ -2365,7 +2369,8 @@ async function mcpControls(request, env, clientId) {
             var live = await check.connections();
             var one = live.filter(function(c) { return target ? c.id === target : mcpIsMine(person, c); })[0];
             var mine = !!one && mcpIsMine(person, one);
-            if (target && !(mine || (!!one && mcpMayManage(person, actorPerms, one)))) { return mcpJson(403, { error: "forbidden" }); }
+            // Switches are set by that person or the owner. Managing other people's connections is seeing and ending them.
+            if (target && !(mine || (!!one && person.role === "client"))) { return mcpJson(403, { error: "forbidden" }); }
             if (!target && !mine && !mcpMayConnect(actorPerms)) { return mcpJson(403, { error: "forbidden" }); }
             // Turning on: one's own switches need the permission to connect.
             if (mine && anyOn && !mcpMayConnect(actorPerms)) { return mcpJson(403, { error: "forbidden" }); }
@@ -2453,7 +2458,12 @@ async function mcpCard(request, env, clientId) {
         if (!mcpMayConnect(perms)) { answer.may_connect = false; }
         if (perms && perms.money !== true) { answer.no_money = true; }
         if (others.length) {
-            answer.others = others.map(function(c) { return { id: c.id, name: c.name || c.key, connected_at: c.connectedAt, switches: c.switches }; });
+            // Only the owner sets somebody else's switches, so only the owner is sent them.
+            answer.others = others.map(function(c) {
+                var other = { id: c.id, name: c.name || c.key, connected_at: c.connectedAt };
+                if (owner) { other.switches = c.switches; }
+                return other;
+            });
         }
         return mcpJson(200, answer);
     } finally {

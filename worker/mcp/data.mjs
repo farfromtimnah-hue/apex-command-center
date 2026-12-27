@@ -49,9 +49,11 @@ const SAME_PERSON = "((? = 1 AND COALESCE(approver_role, 'client') = 'client') O
 // business). Binds: the new connection id, the business.
 const SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n WHERE n.id = ? AND n.client_id = ? AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(ai_connections.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = ai_connections.approver_key) LIMIT 1)";
 
-// The assistant row of a connection of the same person as the new one.
+// The assistant row of a connection of the same person as the new one. An
+// assistant row and its connection have the same id (completeConnection), so
+// each is one look by the key: the connection history is never walked.
 // Binds: the new connection id, the business, the business.
-const USER_OF_SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n CROSS JOIN ai_connections c WHERE n.id = ? AND n.client_id = ? AND c.client_id = ? AND c.ai_user_id = ai_users.id AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(c.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = c.approver_key) LIMIT 1)";
+const USER_OF_SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n CROSS JOIN ai_connections c WHERE n.id = ? AND n.client_id = ? AND c.id = ai_users.id AND c.client_id = ? AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(c.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = c.approver_key) LIMIT 1)";
 
 // The six switches, by area name. In code the price list area is prices.
 // Actions build: two more LOOK switches (invoices, documents) and one DRAFT

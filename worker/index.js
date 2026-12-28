@@ -49159,7 +49159,7 @@ var SIGNUP_YEAR_ONE = {
 // The bottom building package (approved 2026-12-28). Its two billing_plans rows are kept active = 0 so that no
 // other path lists or sells them (old sign up, iPhone app, consulting move); only the pay first website flow does.
 // The plan_key stored on the sign up and the billing account ("starter_...") is how a bottom package buyer is known.
-var SIGNUP_STARTER_KEYS = ["starter_147_month", "starter_147_year"];
+var SIGNUP_STARTER_KEYS = ["starter_147_month", "starter_147_year", "starter_month", "starter_year"];
 async function signupStarterPlan(env, lm, planKey) {
     if (SIGNUP_STARTER_KEYS.indexOf(planKey) === -1) { return null; }
     return (await env.DB.prepare("SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE plan_key = ? AND livemode = ?")

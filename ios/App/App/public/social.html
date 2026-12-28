@@ -520,6 +520,11 @@ function escHtml(str) {
         return '<div><dt>' + pair(item[1]) + '</dt><dd' + (none ? ' class="is-none">' + t("não disponível", "not available") : '>' + num(v)) + '</dd></div>';
       }).join("") + '</dl>';
     }
+    // Meta refuses a story's numbers while any of them is under 5.
+    function unreleased(p) { return p.type === "story" && Object.keys(p.numbers).every(function (k) { return p.numbers[k] === null; }); }
+    function storyWait() {
+      return '<p class="sc-note">' + t("Story salvo. O Meta ainda não libera os números (ele recusa quando há menos de 5). O Apex pergunta de novo a cada 2 horas, até o story sair do ar.", "Story saved. Meta has not released its numbers (it refuses while they are under 5). Apex asks again every 2 hours until the story is gone.") + '</p>';
+    }
     function postsHtml(c) {
       if (c.network === "youtube" || !c.can_refresh) { return ""; }
       var posts = c.posts || [];
@@ -529,7 +534,7 @@ function escHtml(str) {
         var img = /^https:\/\//.test(p.thumbnail || "") ? '<img src="' + escHtml(p.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "";
         var link = /^https:\/\//.test(p.url || "") ? '<a class="sc-link" href="' + escHtml(p.url) + '" target="_blank" rel="noopener noreferrer">' + t("Abrir", "Open") + '</a>' : "";
         return '<div class="sc-post"><div class="sc-post-head">' + img + '<div><b>' + pair(POST_TYPES[p.type] || POST_TYPES.feed) + '</b>' + escHtml(postDate(p.published_at)) +
-          (p.words ? '<span class="sc-post-words">' + escHtml(p.words) + '</span>' : "") + link + '</div></div>' + postNumbers(c, p) + '</div>';
+          (p.words ? '<span class="sc-post-words">' + escHtml(p.words) + '</span>' : "") + link + '</div></div>' + (unreleased(p) ? storyWait() : postNumbers(c, p)) + '</div>';
       }).join("") + '</div>';
     }
 

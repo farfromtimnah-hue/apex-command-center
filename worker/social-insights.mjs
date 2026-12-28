@@ -11,7 +11,7 @@
 // next tick. The token travels only in a header (kit.graph).
 
 const HOUR = 3600000, DAY = 86400000;
-export const INSIGHTS_EVERY_MS = 4 * HOUR;      // stories live 24 hours
+export const INSIGHTS_EVERY_MS = 2 * HOUR;      // stories live 24 hours
 export const EARLY_EVERY_MS = 15 * 60000;       // views in a post's first hours
 export const EARLY_WINDOW_MS = 6 * HOUR;
 export const HISTORY_DAYS = 90;
@@ -19,7 +19,7 @@ const CALL_LIMIT = 90;
 const TIME_LIMIT_MS = 45000;                    // a slow Meta must not stretch a run into the next tick
 const CLAIM_MS = 10 * 60000;
 const FAULT_MINUTES = [10, 30, 120, 240];       // after a passing fault; then the work moves on
-const STORY_FRESH_MS = 3 * HOUR;
+const STORY_FRESH_MS = 1.5 * HOUR;
 // Scopes asked once per post: one post's refusal must not silence the others.
 const POST_SCOPE = /^(reel|feed|story|fb_post|fb_video|comments)(_by_follower)?$/;
 const HISTORY_DAYS_PER_STEP = 8;

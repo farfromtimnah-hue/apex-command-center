@@ -171,6 +171,16 @@ async function world(env) {
 }
 
 {
+  // A partner's link: the ref sent from the page is the credit on the finished business.
+  const w = await world();
+  w.d.x("INSERT INTO apex_partners (id, name, plan, referral_slug) VALUES ('p-1', 'Partner One', 'business_system', 'yeraxfdddxpz5b')");
+  const { session } = await w.buy({ affiliate_ref: "yeraxfdddxpz5b" });
+  await w.setup({ session_id: session });
+  const c = w.d.one("SELECT source_type, referred_by_partner_id FROM clients WHERE id = ?", w.row().client_id);
+  check("partner: the business is credited to the link's owner", !!c && c.source_type === "partner" && c.referred_by_partner_id === "p-1", JSON.stringify(c));
+}
+
+{
   // The backup text stays off unless switched on; switched on, it goes once, with the approved words.
   for (const on of [false, true]) {
     const sends = [];

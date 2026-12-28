@@ -387,7 +387,7 @@
   /* ---- already paid: get the setup link by phone ---- */
   var recoverOpen = function (note, paid) { say('e-rec1', note || ''); $('su-rec-paid').hidden = !paid; show('su-rec1'); };
   [].forEach.call(document.querySelectorAll('[data-rec], #su-rec-open'), function (b) { b.addEventListener('click', function () { recoverOpen(''); }); });
-  $('su-rec-back').addEventListener('click', function () { show(planKind && status ? 'su-details' : 'su-closed'); });
+  $('su-rec-back').addEventListener('click', function () { if (!planKind) { window.location.assign('pay.html'); return; } show(status ? 'su-details' : 'su-closed'); });
   $('su-rec1').addEventListener('submit', function (e) {
     e.preventDefault();
     say('e-rec1', '');

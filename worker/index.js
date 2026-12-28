@@ -48746,6 +48746,8 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
         cancel_url: base + sep + "canceled=1"
     };
     if (extra) { Object.assign(params, extra.params); }
+    // Stripe takes a discount or its promo code box, never both.
+    if (params.discounts) { delete params.allow_promotion_codes; }
     var session;
     try {
         try {
@@ -49140,6 +49142,20 @@ function signupPageFor(lang, base) {
     return url.replace(/[^\/]*$/, "") + (lang === "pt" ? "pt/" : "") + "pay.html";
 }
 
+// First year price of the building package (approved 2026-12-28). The plan's own Stripe price is the year two price;
+// a Stripe coupon takes the difference off for 12 months (monthly) or the first invoice (yearly). Only new website
+// sign ups get it. The coupon ids are Worker vars; without one the plan is charged, and stated, as it is.
+var SIGNUP_YEAR_ONE = {
+    construction_month: { coupon: "COUPON_CONSTRUCTION_MONTH",
+        en: "$197 a month for the first 12 months, then $249 a month.", pt: "$197 por mês nos primeiros 12 meses, depois $249 por mês." },
+    construction_year: { coupon: "COUPON_CONSTRUCTION_YEAR",
+        en: "$1,970 for the first year, then $2,399 a year.", pt: "$1,970 no primeiro ano, depois $2,399 por ano." }
+};
+function signupYearOne(env, planKey) {
+    var y = Object.prototype.hasOwnProperty.call(SIGNUP_YEAR_ONE, planKey) ? SIGNUP_YEAR_ONE[planKey] : null;
+    var id = y ? String(env[y.coupon] || "").trim() : "";
+    return id ? { id: id, en: y.en, pt: y.pt } : null;
+}
 // The agreement as the payment page states it.
 function signupPayTexts(env, settings, plan, lang) {
     var pt = lang === "pt";
@@ -49149,9 +49165,12 @@ function signupPayTexts(env, settings, plan, lang) {
     var links = pt ? "os [Termos](" + terms + ") e a [Política de Privacidade](" + privacy + ")" : "the [Terms](" + terms + ") and [Privacy Policy](" + privacy + ")";
     var renew = pt ? "A assinatura se renova automaticamente " + every + " até você cancelar. Cancele no Apex: Ajustes, Faturamento, Cancelar assinatura."
         : "The subscription renews automatically every " + every + " until you cancel. Cancel in Apex: Settings, Billing, Cancel subscription.";
+    var first = signupYearOne(env, plan.plan_key);
+    if (first) { renew = first[pt ? "pt" : "en"] + " " + renew; }
     var notice = signupTextOn(env) ? " " + SIGNUP_SETUP_NOTICE[pt ? "pt" : "en"] : "";
     var box = pt ? "Concordo com " + links + " e que a assinatura se renova automaticamente " + every + " até eu cancelar. " + billingAdultSentence("pt")
         : "I agree to " + links + ", and that the subscription renews automatically every " + every + " until I cancel. " + billingAdultSentence("en");
+    if (first) { box += " " + first[pt ? "pt" : "en"]; }
     var plain = (pt ? "Ao assinar, você concorda com " + links + " e confirma ter 18 anos ou mais e assinar para um negócio. "
         : "By subscribing you agree to " + links + " and confirm you are 18 or older and signing up for a business. ") + renew + notice;
     return { box: box, submit: renew + notice, plain: plain };
@@ -49197,6 +49216,7 @@ async function signupGo(request, env, body) {
         try { await billingAlert(env, "brazil_signup", { subject_id: "brazil-visit", ref: nowIso.slice(0, 10), name: "" }); }
         catch (eBr) { console.log("brazil alert failed: " + (eBr && eBr.message)); }
     }
+    var yearOne = signupYearOne(env, planKey);
     var out;
     try {
         out = await billingCheckoutCreate(env, row, lm, s, plan, agreement, lang, aRef.value, null, {
@@ -49206,7 +49226,8 @@ async function signupGo(request, env, body) {
                 phone_number_collection: { enabled: true },
                 custom_fields: [{ key: "business", type: "text", optional: true, label: { type: "custom", custom: lang === "pt" ? "Nome do negócio" : "Business name" } }],
                 consent_collection: { terms_of_service: "required" },
-                custom_text: { terms_of_service_acceptance: { message: texts.box }, submit: { message: texts.submit } }
+                custom_text: { terms_of_service_acceptance: { message: texts.box }, submit: { message: texts.submit } },
+                discounts: yearOne ? [{ coupon: yearOne.id }] : undefined
             },
             fallback: { submit: { message: texts.plain } }
         });

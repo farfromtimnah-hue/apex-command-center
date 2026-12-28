@@ -120,6 +120,9 @@ REMINDER_TEXTS_ENABLED       = "1"
 # Pay first sign up: the one setup link text to a paid customer who has not finished. OFF: the approved texting
 # campaign covers appointment texts only. "1" turns it on (and shows the notice on the payment page).
 SETUP_TEXT_ENABLED           = ""
+# Building package first year discount: live Stripe coupons made 2026-12-28 ($52 off 12 months, $429 off once).
+COUPON_CONSTRUCTION_MONTH    = "apex-y1-month"
+COUPON_CONSTRUCTION_YEAR     = "apex-y1-year"
 # Meeting texts LIVE since 2026-11-15 (Nicole: "turn it on since it's tested end to end").
 # Admin meetings text only when the staff "Send text reminder" box is ticked; booking-link
 # meetings text only when the customer ticked the consent box.

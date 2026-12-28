@@ -57,7 +57,7 @@
     try { if (op === 'get') { return window.sessionStorage.getItem(k); } if (op === 'set') { window.sessionStorage.setItem(k, v); } else { window.sessionStorage.removeItem(k); } } catch (e) {}
     return null;
   };
-  var VIEWS = ['pv-pick', 'pv-cycle', 'pv-wait', 'pv-joined', 'pv-busy', 'pv-code', 'pv-create', 'pv-phone', 'pv-stuck', 'pv-done'];
+  var VIEWS = ['pv-pick', 'pv-cycle', 'pv-build', 'pv-wait', 'pv-joined', 'pv-busy', 'pv-code', 'pv-create', 'pv-phone', 'pv-stuck', 'pv-done'];
   var show = function (id) {
     VIEWS.forEach(function (v) { $(v).hidden = v !== id; });
     window.scrollTo(0, 0);
@@ -100,13 +100,15 @@
   var picked = function (k) {
     work = k; say('pick-err', '');
     var plan = KINDS[k][1];
-    if (plan === 'construction') { go('construction', 'month'); return; }
+    if (plan === 'construction') { show('pv-build'); return; }
     if (plan === 'cleaning') { show('pv-cycle'); return; }
     say('e-all', ''); show('pv-wait');
   };
   [].forEach.call(document.querySelectorAll('[data-work]'), function (b) { b.addEventListener('click', function () { picked(b.getAttribute('data-work')); }); });
   $('cycle-month').addEventListener('click', function () { go('cleaning', 'month'); });
   $('cycle-year').addEventListener('click', function () { go('cleaning', 'year'); });
+  $('build-month').addEventListener('click', function () { go('construction', 'month'); });
+  $('build-year').addEventListener('click', function () { go('construction', 'year'); });
   [].forEach.call(document.querySelectorAll('[data-back]'), function (b) { b.addEventListener('click', function () { show('pv-pick'); }); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) { going = false; show('pv-pick'); } });
 
@@ -279,8 +281,8 @@
   var plan = q.get('plan'), cycle = q.get('cycle') === 'year' ? 'year' : 'month';
   var asked = q.get('work'); if (asked && Object.prototype.hasOwnProperty.call(KINDS, asked)) { work = asked; }
   try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {}
-  /* A price button already names the plan: straight to payment. */
-  if (plan === 'construction') { go('construction', 'month'); return; }
+  /* A price button already names the plan: straight to its monthly or yearly choice and payment. */
+  if (plan === 'construction') { show('pv-build'); return; }
   if (plan === 'cleaning') { if (q.get('cycle')) { go('cleaning', cycle); } else { show('pv-cycle'); } return; }
   show('pv-pick');
 })();

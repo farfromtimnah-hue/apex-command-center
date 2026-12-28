@@ -147,6 +147,10 @@
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"
   },
+  "package_picks": {
+   "action": "none",
+   "reason": "Temporary package choices (item numbers only); no row belongs to a customer business"
+  },
   "apex_referral_hits": {
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"

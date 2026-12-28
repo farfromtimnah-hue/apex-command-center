@@ -81149,6 +81149,63 @@ export default {
     }
 };
 
+// TEMPORARY (2026-12-28): saves the choices made on the package page p/escolha-*.html.
+// Remove together with that page and the table package_picks when Nicole says so.
+// PUBLIC, write only: there is no read route. The key is after the # of the link sent
+// to one person; only its SHA-256 is here (the repository is public). A wrong key is
+// answered before the database is touched. Item numbers 1 to 114 and a package 1 to 3
+// only, so no free text and no personal data can be stored.
+var PACKAGE_PICKS_KEY_SHA256 = "cd0e95b4ffc3d8680cc3059e144f24b76f272ac797134c041c0881885fc30bdb";
+var PACKAGE_PICKS_PAGE = "pacotes-2026-12-28";
+var PACKAGE_PICKS_MAX_BODY = 4000;
+var PACKAGE_PICKS_MAX_PHONES = 8;
+var PACKAGE_PICKS_PER_HOUR = 300;
+
+async function handlePostPackagePicks(request, env) {
+    try {
+        if (Number(request.headers.get("Content-Length") || 0) > PACKAGE_PICKS_MAX_BODY) { return jsonErr("Too large", 413); }
+        var text = "";
+        try { text = await request.text(); } catch (e0) { return jsonErr("Bad request", 400); }
+        if (text.length > PACKAGE_PICKS_MAX_BODY) { return jsonErr("Too large", 413); }
+        var body = null;
+        try { body = JSON.parse(text); } catch (e1) { body = null; }
+        if (!body || typeof body.key !== "string" || !/^[a-f0-9]{32}$/.test(body.key)) { return jsonErr("Not found", 404); }
+        var digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body.key));
+        var hex = Array.from(new Uint8Array(digest)).map(function(b) { return b.toString(16).padStart(2, "0"); }).join("");
+        if (hex !== PACKAGE_PICKS_KEY_SHA256) { return jsonErr("Not found", 404); }
+        if (typeof body.device !== "string" || !/^[a-f0-9]{16}$/.test(body.device)) { return jsonErr("Bad request", 400); }
+        if (!Number.isSafeInteger(body.seq) || body.seq < 1) { return jsonErr("Bad request", 400); }
+        var picks = body.picks;
+        if (!picks || typeof picks !== "object" || Array.isArray(picks)) { return jsonErr("Bad request", 400); }
+        var clean = {};
+        var names = Object.keys(picks);
+        for (var i = 0; i < names.length; i++) {
+            var k = names[i], v = picks[k];
+            if (!/^[1-9][0-9]{0,2}$/.test(k) || Number(k) > 114 || (v !== 1 && v !== 2 && v !== 3)) { return jsonErr("Bad request", 400); }
+            clean[k] = v;
+        }
+        var res = await env.DB.prepare(
+            "INSERT INTO package_picks (page_id, device, picks, seq, window_hour, writes, updated_at) " +
+            "SELECT ?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H','now'), 1, datetime('now') " +
+            "WHERE EXISTS (SELECT 1 FROM package_picks WHERE page_id = ?1 AND device = ?2) " +
+            "OR (SELECT COUNT(*) FROM package_picks WHERE page_id = ?1) < ?5 " +
+            "ON CONFLICT(page_id, device) DO UPDATE SET picks = excluded.picks, seq = excluded.seq, " +
+            "writes = CASE WHEN package_picks.window_hour = excluded.window_hour THEN package_picks.writes + 1 ELSE 1 END, " +
+            "window_hour = excluded.window_hour, updated_at = excluded.updated_at " +
+            "WHERE excluded.seq > package_picks.seq AND (package_picks.window_hour <> excluded.window_hour OR package_picks.writes < ?6)"
+        ).bind(PACKAGE_PICKS_PAGE, body.device, JSON.stringify(clean), body.seq, PACKAGE_PICKS_MAX_PHONES, PACKAGE_PICKS_PER_HOUR).run();
+        if (res && res.meta && res.meta.changes > 0) { return jsonOk({ saved: true }); }
+        // Nothing written: an older save arriving late is fine; anything else is the limit.
+        var row = await env.DB.prepare("SELECT seq FROM package_picks WHERE page_id = ? AND device = ?")
+            .bind(PACKAGE_PICKS_PAGE, body.device).first();
+        if (row && row.seq >= body.seq) { return jsonOk({ saved: true }); }
+        return jsonErr("Too many saves", 429);
+    } catch (e) {
+        console.error("package picks save failed: " + (e && e.message));
+        return jsonErr("Could not save", 500);
+    }
+}
+
 async function handleFetchRoutes(request, env, ctx) {
         if (ctx) { REQUEST_CTX.set(request, ctx); }
         var url    = new URL(request.url);
@@ -81170,6 +81227,9 @@ async function handleFetchRoutes(request, env, ctx) {
             });
             return new Response(null, { status: 204, headers: preflight });
         }
+
+        // Temporary package choice page: public, write only (see handlePostPackagePicks).
+        if (path === "/api/package-picks" && method === "POST") { return handlePostPackagePicks(request, env); }
 
         // Forced app update: the iPhone app asks before anyone signs in. Public.
         if (path === "/api/app-version" && method === "GET") { return handleGetAppVersion(env); }

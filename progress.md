@@ -4734,3 +4734,9 @@ NOT done / unverified: never run against the real Cloudflare Images binding (the
 ## 2026-12-26 Contact picture cached; salesperson photo screen (same branch, NOT pushed, NOT deployed)
 DONE: composed picture kept in R2 (contact-cards/, fingerprinted, in the deletion registry). Photo screen in gm.js: live camera inside the real frame, or choose + drag/zoom, round preview, retake, 512px crop saved through the existing upload route. Driven in headless Chrome with a fake camera (live, capture, drag, zoom, save, refused).
 NOT verified: a real camera, a real iPhone, the live view inside the iOS app (usage string is already in Info.plist; Capacitor 8.5 grants web camera capture; needs a new app build), Safari, HEIC files.
+
+## 2026-12-28 Temporary package choice page (TEMPORARY, delete when Nicole says)
+p/escolha-*.html (not linked, noindex) lets one person mark which package each of 114 features starts in. Saves to
+POST /api/package-picks (public, write only, key after the # of the link, hash in the Worker) into table package_picks
+(migrations/2026-12-28_package_picks.sql). Test: scripts/test-package-picks.mjs. To remove: the page, the route and
+handler, the test, the registry line, and DROP TABLE package_picks.

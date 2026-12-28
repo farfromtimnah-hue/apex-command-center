@@ -42,8 +42,15 @@ async function world(env) {
   check("go: Portuguese returns to the Portuguese page", w.calls.stripe.filter((c) => c.path === "/v1/checkout/sessions").pop().params.get("success_url").indexOf("https://start.example.test/pt/pay.html") === 0 && pt.status === 200);
   check("go: a second visitor is not blocked by the first open payment page", pt.status === 200 && w.d.one("SELECT COUNT(*) AS c FROM billing_signups WHERE state = 'checkout'").c === 2);
   check("go: an unknown plan and a filled trap field are refused", (await w.go({ plan_key: "nope" })).status === 400 && (await w.go({ website: "x" })).status === 400);
-  let last; for (let i = 0; i < 41; i++) { last = await w.post("/api/signup/go", { plan_key: "cleaning_month", language: "en", website: "", preview: WORD }, { ip: "203.0.113.77" }); }
-  check("go: one address cannot open more than forty payment pages a day", last.status === 429 && w.d.one("SELECT COUNT(*) AS c FROM billing_signups WHERE agreed_ip = '203.0.113.77'").c === 40, last.text);
+  // Forty pages from one address today already; the short ten minute limit is a separate one, so they are placed directly.
+  for (let i = 0; i < 40; i++) {
+    w.d.x("INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, phone_e164, agreed_ip, created_at) VALUES (?, 'signup', ?, ?, 0, 'expired', 'cleaning_month', ?, '203.0.113.77', ?)",
+      "seed-" + i, "su-seed-" + i, "p-seed-" + i, "none:seed-" + i, new Date().toISOString());
+  }
+  const last = await w.post("/api/signup/go", { plan_key: "cleaning_month", language: "en", website: "", preview: WORD }, { ip: "203.0.113.77" });
+  check("go: one address cannot open more than forty payment pages a day", last.status === 429, last.text);
+  const other = await w.post("/api/signup/go", { plan_key: "cleaning_month", language: "en", website: "", preview: WORD }, { ip: "203.0.113.78" });
+  check("go: another address is not held back", other.status === 200, other.text);
   const closed = await w.go({ preview: "" });
   check("go: closed when sign up is closed", closed.status === 400 && closed.json.code === "not_open");
 }

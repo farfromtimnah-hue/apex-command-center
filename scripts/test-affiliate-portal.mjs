@@ -323,8 +323,8 @@ async function world(opts) {
   });
   const j = one.res.json;
   check("instagram: with the token the newest posts come back with a repost link", j.ready === true && j.posts.length === 1 && j.posts[0].permalink === "https://www.instagram.com/p/AAA/" && j.posts[0].image === "https://cdn.test/a.jpg" && j.posts[0].date === "2026-12-01", one.res.text);
-  check("instagram: Apex's own account is chosen over any other", j.username === "apexbusinesssystem" && j.profile_url === "https://www.instagram.com/apexbusinesssystem/" && one.paths.join(" ") === "/v27.0/me/assigned_instagram_accounts /v27.0/222/media", one.paths.join(" "));
-  check("instagram: the same post fields are asked for", one.calls.length === 2 && one.calls[1].searchParams.get("fields") === "id,caption,media_type,permalink,thumbnail_url,media_url,timestamp");
+  check("instagram: Apex's own account is chosen over any other", j.username === "apexbusinesssystem" && j.profile_url === "https://www.instagram.com/apexbusinesssystem/" && one.paths.join(" ") === "/v27.0/me/assigned_instagram_accounts /v27.0/me/accounts /v27.0/222/media", one.paths.join(" "));
+  check("instagram: the same post fields are asked for", one.calls.length === 3 && one.calls[2].searchParams.get("fields") === "id,caption,media_type,permalink,thumbnail_url,media_url,timestamp");
   check("instagram: a post whose link is not an Instagram address is dropped", one.res.text.indexOf("javascript") === -1);
 
   const two = await feed({
@@ -333,6 +333,23 @@ async function world(opts) {
     "/v27.0/333/media": [200, media]
   });
   check("instagram: the account is found through the Page when none is assigned", two.res.json.ready === true && two.res.json.username === "apexbusinesssystem" && two.res.json.posts.length === 1, two.res.text);
+
+  check("instagram: with no access to the English account only English is not available", j.feeds.pt.ready === true && j.feeds.en.ready === false && j.feeds.en.posts.length === 0, one.res.text);
+
+  const enMedia = { data: [{ id: "9", media_type: "IMAGE", permalink: "https://www.instagram.com/p/EN1/", media_url: "https://cdn.test/e.jpg", caption: "New", timestamp: "2026-12-28T10:00:00+0000" }] };
+  const both = await feed({
+    "/v27.0/me/assigned_instagram_accounts": [200, { data: [{ id: "444", username: "ApexBusinessSystem.en" }, { id: "222", username: "apexbusinesssystem" }] }],
+    "/v27.0/222/media": [200, media],
+    "/v27.0/444/media": [200, enMedia]
+  });
+  const b = both.res.json;
+  check("instagram: both languages come back, each with its own posts and profile", b.feeds.pt.posts[0].permalink === "https://www.instagram.com/p/AAA/" && b.feeds.en.ready === true && b.feeds.en.posts[0].permalink === "https://www.instagram.com/p/EN1/" && b.feeds.en.profile_url === "https://www.instagram.com/ApexBusinessSystem.en/" && both.safe, both.res.text);
+  check("instagram: the top of the answer stays the Portuguese feed", b.ready === true && b.username === "apexbusinesssystem" && b.posts.length === 1 && b.posts[0].id === "1");
+  const enDown = await feed({
+    "/v27.0/me/assigned_instagram_accounts": [200, { data: [{ id: "444", username: "apexbusinesssystem.en" }, { id: "222", username: "apexbusinesssystem" }] }],
+    "/v27.0/222/media": [200, media]
+  });
+  check("instagram: a refused English posts call leaves Portuguese working", enDown.res.json.ready === true && enDown.res.json.feeds.en.ready === false, enDown.res.text);
 
   const other = await feed({
     "/v27.0/me/assigned_instagram_accounts": [200, { data: [{ id: "111", username: "other.shop" }] }],

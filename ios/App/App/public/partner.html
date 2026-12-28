@@ -205,6 +205,7 @@
     .seg { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 22px; background: rgba(120,120,128,.14); padding: 2px; margin-bottom: 16px; }
     .inv-subtab { background: transparent; border: 0; border-radius: 20px; font-family: inherit; font-size: 14px; font-weight: 600; color: var(--label); cursor: pointer; min-height: 40px; padding: 4px; }
     .inv-subtab.active { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+    .seg.ig-lang { grid-template-columns: repeat(2, 1fr); }
     .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
     .card { background: #fff; border-radius: var(--rc); overflow: hidden; display: flex; flex-direction: column; }
     .card img, .card video { width: 100%; display: block; background: #000; aspect-ratio: 4 / 5; object-fit: cover; }
@@ -567,6 +568,7 @@
     var pCooldownTimer = null;
     var pSending = false;
     var pIg = null;
+    var pIgLang = null; // the feed the person picked; until then the screen's language
     var pPromo = null;
 
     // Developer preview of one affiliate (?previewAs=<partner id>). It uses the
@@ -1338,9 +1340,11 @@
       }).catch(function () { wb.disabled = false; pStatus("linkStatus", "Sem conexão. Tente novamente.", "No connection. Try again.", true); });
     }
     // A ready caption: the post text, the person's own link and the partner line.
-    function pCaption(text) {
-      var link = pIsEn() ? pMe.link_en : pMe.link;
-      return (text ? text + "\n\n" : "") + link + "\n" + t("Sou parceiro(a) da Apex.", "I am an Apex partner.");
+    // lang is the post's language when it is not the screen's (the Instagram feeds).
+    function pCaption(text, lang) {
+      var en = lang ? lang === "en" : pIsEn();
+      var link = en ? pMe.link_en : pMe.link;
+      return (text ? text + "\n\n" : "") + link + "\n" + (en ? "I am an Apex partner." : "Sou parceiro(a) da Apex.");
     }
     function pNotReady(box) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Ainda não disponível.", "Not available yet."))); }
     function pPauseVideos() {
@@ -1370,17 +1374,31 @@
       if (pIg.offline) { pNoConnection(box); return; }
       var r = pIg.r;
       if (!r.ok && r.status !== 409) { pLoadFailed(box); return; }
-      if (!r.ok || !r.data.ready) { pNotReady(box); return; }
-      if (!r.data.posts.length) { box.textContent = ""; box.appendChild(el("p", "card-note", t("Ainda não há publicações.", "No posts yet."))); return; }
+      var feeds = (r.ok && r.data.feeds) || { pt: r.data, en: null };
+      var ok = function (l) { return !!(r.ok && feeds[l] && feeds[l].ready); };
+      if (!ok("pt") && !ok("en")) { pNotReady(box); return; }
+      var ui = pIsEn() ? "en" : "pt";
+      var lang = pIgLang || (ok(ui) ? ui : (ok("pt") ? "pt" : "en"));
       box.textContent = "";
-      if (r.data.profile_url) {
+      var seg = el("div", "seg ig-lang"); seg.setAttribute("role", "group");
+      [["pt", "Português"], ["en", "English"]].forEach(function (x) {
+        var b = el("button", "inv-subtab" + (x[0] === lang ? " active" : ""), x[1]); b.type = "button";
+        b.setAttribute("aria-pressed", x[0] === lang ? "true" : "false");
+        b.onclick = function () { pIgLang = x[0]; pRenderInstagram(); };
+        seg.appendChild(b);
+      });
+      box.appendChild(seg);
+      if (!ok(lang)) { box.appendChild(el("p", "card-note", t("Ainda não disponível.", "Not available yet."))); return; }
+      var feed = feeds[lang];
+      if (!feed.posts.length) { box.appendChild(el("p", "card-note", t("Ainda não há publicações.", "No posts yet."))); return; }
+      if (feed.profile_url) {
         var top = el("div", "ap-actions"); top.style.margin = "0 0 14px";
         var a = el("a", "ap-btn ic ic-link", t("Abrir o Instagram da Apex", "Open Apex on Instagram"));
-        a.href = r.data.profile_url; a.target = "_blank"; a.rel = "noopener";
+        a.href = feed.profile_url; a.target = "_blank"; a.rel = "noopener";
         top.appendChild(a); box.appendChild(top);
       }
       var cards = el("div", "cards");
-      r.data.posts.forEach(function (p) {
+      feed.posts.forEach(function (p) {
         var c = el("div", "card");
         if (p.image) { var img = el("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
         var body = el("div", "card-body");
@@ -1392,7 +1410,7 @@
         acts.appendChild(go);
         var cp = el("button", "ap-btn ic ic-copy", t("Copiar meu link e legenda", "Copy my link and caption")); cp.type = "button";
         var st = el("div", "form-status"); st.id = "igs-" + p.id;
-        cp.onclick = function () { pCopy(pCaption(p.caption), st.id); };
+        cp.onclick = function () { pCopy(pCaption(p.caption, lang), st.id); };
         acts.appendChild(cp); body.appendChild(acts); body.appendChild(st);
         c.appendChild(body); cards.appendChild(c);
       });

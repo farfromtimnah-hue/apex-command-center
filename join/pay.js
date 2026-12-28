@@ -58,7 +58,14 @@
     return null;
   };
   var VIEWS = ['pv-pick', 'pv-cycle', 'pv-build', 'pv-wait', 'pv-joined', 'pv-busy', 'pv-code', 'pv-create', 'pv-phone', 'pv-stuck', 'pv-done'];
+  /* The picture behind: the site's mountain for the question, the picked kind of work's picture for its price. */
+  var picture = function (id) {
+    var bg = $('pay-bg'), own = { pavers: 'pavers', wood: 'wood' };
+    var file = id === 'pv-cycle' ? 'trade-cleaning.webp' : (id === 'pv-build' ? 'trade-' + (own[work] || 'general') + '.webp' : 'mountain.webp');
+    bg.style.backgroundImage = 'url(' + (bg.getAttribute('data-up') || '') + 'img/' + file + ')';
+  };
   var show = function (id) {
+    picture(id);
     VIEWS.forEach(function (v) { $(v).hidden = v !== id; });
     window.scrollTo(0, 0);
     var f = $(id).querySelector('[data-focus]'); if (f) { f.focus(); }

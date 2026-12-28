@@ -11,14 +11,15 @@
 <link rel="alternate" hreflang="en" href="https://apex.resonateai.online/join/pay.html"><link rel="alternate" hreflang="pt-BR" href="https://apex.resonateai.online/join/pt/pay.html"><link rel="alternate" hreflang="x-default" href="https://apex.resonateai.online/join/pay.html">
 <link rel="icon" href="img/mark.png">
 <script src="boot.js?v=1798490900"></script>
-<link rel="stylesheet" href="site.css?v=1798490900">
+<link rel="stylesheet" href="site.css?v=1798500000">
 </head>
-<body class="page-signup">
+<body class="page-pricing page-pay">
 <a class="skip" href="#main">Skip to the page</a>
 <header class="top"><div class="wrap"><a class="brand" href="index.html"><img class="wordmark" src="img/apex-logo.png" alt="Apex" width="353" height="88"></a><nav aria-label="Main"><a href="index.html" class="dock-only"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7M6 10v10h12V10"/></svg><span>Home</span></a><a href="index.html#tools"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span>Tools</span></a><a href="faq.html"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.6 9.5a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1 .8-1 1.5v.3M12 16.8v.1"/></svg><span>Questions</span></a><a href="pay.html" class="btn small"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span>Find your Apex</span></a></nav><span class="langs" role="group" aria-label="Language"><a href="pay.html?lang=en" hreflang="en" lang="en" aria-label="English" aria-current="true"><span class="full">English</span><span class="short" aria-hidden="true">EN</span></a><a href="pt/pay.html?lang=pt" hreflang="pt-BR" lang="pt-BR" aria-label="Português"><span class="full">Português</span><span class="short" aria-hidden="true">PT</span></a></span></div></header>
 <main id="main">
 
 <section class="startpage signup" id="pay" data-api="https://apex-api.farfromtimnah.workers.dev/api/" data-app="https://apex.resonateai.online/" data-waitlist="https://apex-api.farfromtimnah.workers.dev/api/apex-referral/" data-slug="yeraxfdddxpz5b" data-kinds='{"pools": ["Pools", "construction"], "pavers": ["Pavers", "construction"], "outdoor": ["Outdoor living", "construction"], "tile": ["Tile", "construction"], "wood": ["Wood flooring", "construction"], "exteriors": ["Home exteriors", "construction"], "drywall": ["Drywall and interiors", "construction"], "stone": ["Stone and marble", "construction"], "general": ["General construction", "construction"], "cleaning": ["Cleaning", "cleaning"], "systems": ["Home systems", "other"], "landscaping": ["Landscaping and trees", "other"], "services": ["Home services", "other"], "water": ["Water filters", "other"], "bakery": ["Cakes and bakery", "other"], "boutique": ["Boutique and fashion", "other"], "else": ["Something else", "other"]}'>
+  <div class="pay-bg" id="pay-bg" aria-hidden="true" data-up=""></div>
   <div class="wrap">
     <noscript><p class="lead">Subscribing needs JavaScript. Please turn it on and reload this page.</p></noscript>
     <p class="trap" aria-hidden="true"><label for="pay-trap">Leave this empty</label><input id="pay-trap" type="text" tabindex="-1" autocomplete="off"></p>
@@ -28,15 +29,15 @@
       <h1 class="start-h">What kind of work do you do?</h1>
       <p class="lead">Pick one and go straight to payment.</p>
       <p class="status err-all" id="pick-err" role="alert"></p>
-      <div class="opts wide pick"><button type="button" class="opt chip" data-work="pools">Pools</button><button type="button" class="opt chip" data-work="pavers">Pavers</button><button type="button" class="opt chip" data-work="outdoor">Outdoor living</button><button type="button" class="opt chip" data-work="tile">Tile</button><button type="button" class="opt chip" data-work="wood">Wood flooring</button><button type="button" class="opt chip" data-work="exteriors">Home exteriors</button><button type="button" class="opt chip" data-work="drywall">Drywall and interiors</button><button type="button" class="opt chip" data-work="stone">Stone and marble</button><button type="button" class="opt chip" data-work="general">General construction</button><button type="button" class="opt chip" data-work="cleaning">Cleaning</button><button type="button" class="opt chip" data-work="systems">Home systems</button><button type="button" class="opt chip" data-work="landscaping">Landscaping and trees</button><button type="button" class="opt chip" data-work="services">Home services</button><button type="button" class="opt chip" data-work="water">Water filters</button><button type="button" class="opt chip" data-work="bakery">Cakes and bakery</button><button type="button" class="opt chip" data-work="boutique">Boutique and fashion</button><button type="button" class="opt chip" data-work="else">Something else</button></div>
+      <div class="tiles"><button type="button" class="tile" data-work="general"><img src="img/trade-general.webp" alt=""><span>General construction</span></button><button type="button" class="tile" data-work="pavers"><img src="img/trade-pavers.webp" alt=""><span>Pavers</span></button><button type="button" class="tile" data-work="wood"><img src="img/trade-wood.webp" alt=""><span>Wood flooring</span></button><button type="button" class="tile" data-work="cleaning"><img src="img/trade-cleaning.webp" alt=""><span>Cleaning</span></button></div>
+      <div class="opts wide pick"><button type="button" class="opt chip" data-work="pools">Pools</button><button type="button" class="opt chip" data-work="outdoor">Outdoor living</button><button type="button" class="opt chip" data-work="tile">Tile</button><button type="button" class="opt chip" data-work="exteriors">Home exteriors</button><button type="button" class="opt chip" data-work="drywall">Drywall and interiors</button><button type="button" class="opt chip" data-work="stone">Stone and marble</button><button type="button" class="opt chip" data-work="systems">Home systems</button><button type="button" class="opt chip" data-work="landscaping">Landscaping and trees</button><button type="button" class="opt chip" data-work="services">Home services</button><button type="button" class="opt chip" data-work="water">Water filters</button><button type="button" class="opt chip" data-work="bakery">Cakes and bakery</button><button type="button" class="opt chip" data-work="boutique">Boutique and fashion</button><button type="button" class="opt chip" data-work="else">Something else</button></div>
       <p class="su-hint">By subscribing you agree to the <a href="../terms.html">Terms</a> and <a href="../privacy.html">Privacy Policy</a>. For businesses, 18 or older. Building and remodeling includes up to 5 people, cleaning up to 10.</p>
       <p class="su-small"><a class="more" href="signup.html?recover=1">Already paid? Get your setup link</a></p>
     </div>
 
     <div class="su-step" id="pv-cycle" hidden>
       <p class="eyebrow">Subscribe</p>
-      <h2 class="start-h su-h" tabindex="-1" data-focus>Apex for cleaning</h2>
-      <div class="opts pick"><button type="button" class="opt" id="cycle-month">$99 a month</button><button type="button" class="opt" id="cycle-year">$999 a year</button></div>
+      <div class="plans"><article class="plan show"><header><h2>Apex for cleaning</h2><p class="who">Homes, offices and rentals. Up to 10 people.</p></header><p class="amount">$99</p><p class="per">a month</p><ul class="points"><li>Your customer list, online booking, estimates and invoices</li><li>Estimates your customers accept on their phone</li><li>Learn guides inside the app, in English and Portuguese</li></ul><p class="actions"><button type="button" class="btn" id="cycle-month">Subscribe</button><button type="button" class="more linkbtn" id="cycle-year">$999 a year</button></p></article></div>
       <p class="su-hint">By subscribing you agree to the <a href="../terms.html">Terms</a> and <a href="../privacy.html">Privacy Policy</a>. For businesses, 18 or older. Building and remodeling includes up to 5 people, cleaning up to 10.</p>
       <p class="su-small"><a class="more" href="signup.html?recover=1">Already paid? Get your setup link</a></p>
       <p class="actions"><button class="more linkbtn" type="button" data-back>Back</button></p>
@@ -45,12 +46,7 @@
     <div class="su-step" id="pv-build" hidden>
       <p class="eyebrow">Subscribe</p>
       <h2 class="start-h su-h" tabindex="-1" data-focus>Apex for building and remodeling</h2>
-      <div class="pack"><h3>Estimate, invoice and deposit</h3><ul><li>One link for the estimate, invoice and deposit payment</li><li>Customer list (CRM)</li><li>Project calendar</li></ul>
-        <div class="opts pick"><button type="button" class="opt" id="starter-month">$97 a month</button><button type="button" class="opt" id="starter-year">$970 a year</button></div>
-        <p class="su-hint">First year price. After the first year: $194 a month, or $1,940 a year.</p></div>
-      <div class="pack"><h3>Everything in Apex</h3><ul><li>Everything in the first package</li><li>Contracts and signed change orders</li><li>Signed before photos and lien release warnings</li></ul>
-        <div class="opts pick"><button type="button" class="opt" id="build-month">$197 a month</button><button type="button" class="opt" id="build-year">$1,970 a year</button></div>
-        <p class="su-hint">First year price. After the first year: $249 a month, or $2,399 a year.</p></div>
+      <div class="plans two"><article class="plan show"><header><h2>Estimate, invoice and deposit</h2></header><p class="amount">$97</p><p class="per">a month for the first year</p><p class="after">First year price. After the first year: $194 a month, or $1,940 a year.</p><ul class="points"><li>One link for the estimate, invoice and deposit payment</li><li>Customer list (CRM)</li><li>Project calendar</li></ul><p class="actions"><button type="button" class="btn" id="starter-month">Subscribe</button><button type="button" class="more linkbtn" id="starter-year">$970 a year</button></p></article><article class="plan show"><header><h2>Everything in Apex</h2></header><p class="amount">$197</p><p class="per">a month for the first year</p><p class="after">First year price. After the first year: $249 a month, or $2,399 a year.</p><ul class="points"><li>Everything in the first package</li><li>Contracts and signed change orders</li><li>Signed before photos and lien release warnings</li></ul><p class="actions"><button type="button" class="btn" id="build-month">Subscribe</button><button type="button" class="more linkbtn" id="build-year">$1,970 a year</button></p></article></div>
       <p class="su-hint">By subscribing you agree to the <a href="../terms.html">Terms</a> and <a href="../privacy.html">Privacy Policy</a>. For businesses, 18 or older. Building and remodeling includes up to 5 people, cleaning up to 10.</p>
       <p class="su-small"><a class="more" href="signup.html?recover=1">Already paid? Get your setup link</a></p>
       <p class="actions"><button class="more linkbtn" type="button" data-back>Back</button></p>
@@ -115,7 +111,7 @@
     </div>
   </div>
 </section>
-<script src="pay.js?v=1798490900"></script>
+<script src="pay.js?v=1798500000"></script>
 <script src="site.js?v=1798490900"></script>
 
 </main>

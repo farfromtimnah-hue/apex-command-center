@@ -29,6 +29,24 @@
    "order": 50,
    "key": "post_id"
   },
+  "social_metric_status": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50,
+   "key": "connection_id"
+  },
+  "social_post_state": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50,
+   "key": "post_id"
+  },
+  "social_post_sample": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50,
+   "key": "post_id"
+  },
   "social_post": {
    "action": "delete",
    "where": "business_id = ?1",

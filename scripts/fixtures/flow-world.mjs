@@ -29,7 +29,12 @@ export function loadWorker() {
   // The social numbers module, folded in inside its own scope so its helper
   // names can never replace a Worker function of the same name.
   src = src.replace(/^import \{([^}]*)\} from "\.\/social-stats\.mjs";$/m, function (m, names) {
-    return "var {" + names + "} = (function () {\n" + readFileSync(new URL("worker/social-stats.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + names + "};\n})();";
+    const stats = readFileSync(new URL("worker/social-stats.mjs", root), "utf8").replace(/^export /gm, "")
+      // Its own stage 3 module, folded in the same way, one scope further in.
+      .replace(/^import \{([^}]*)\} from "\.\/social-insights\.mjs";$/m, function (m2, more) {
+        return "var {" + more + "} = (function () {\n" + readFileSync(new URL("worker/social-insights.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + more + "};\n})();";
+      });
+    return "var {" + names + "} = (function () {\n" + stats + "\nreturn {" + names + "};\n})();";
   });
   // The shared measure rules (gm-measure.js, a CommonJS file at the repo root) are folded in as a function body.
   src = src.replace(/^import GM_MEASURE from "\.\.\/gm-measure\.js";$/m, function () {

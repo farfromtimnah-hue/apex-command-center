@@ -12,7 +12,7 @@ import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemov
 const here = (p) => new URL("../" + p, import.meta.url);
 const worker = readFileSync(here("worker/index.js"), "utf8");
 const page = readFileSync(here("social.html"), "utf8");
-const migration = readFileSync(here("migrations/social_stats.sql"), "utf8");
+const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8");
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + (i < 0 ? a : b)); }
@@ -43,7 +43,7 @@ function makeEnv(extra) {
     },
     batch: async (list) => { const out = []; for (const s of list) { out.push(await s.run()); } return out; }
   };
-  return Object.assign({ raw, DB, SOCIAL_SYNC_ENABLED: "1", INSTAGRAM_ACCESS_TOKEN: "APEX-SECRET-TOKEN" }, extra || {});
+  return Object.assign({ raw, DB, SOCIAL_SYNC_ENABLED: "1", SOCIAL_META_TOKEN: "APEX-SECRET-TOKEN" }, extra || {});
 }
 const IDS = { pt: "111", en: "222" };
 const NAMES = { pt: "apexbusinesssystem", en: "apexbusinesssystem.en" };
@@ -69,6 +69,7 @@ function platform() {
         return reply({ data: p.accounts.map((l) => ({ id: IDS[l], username: NAMES[l] })) });
       }
       if (path === "/me/accounts") { return reply({ data: [] }); }
+      if (path.slice(1).includes("/")) { return reply({ data: [] }); }
       const id = path.slice(1);
       const fields = u.searchParams.get("fields").split(",");
       if (fields.includes("username")) { const l = id === "111" ? "pt" : "en"; return reply({ id, username: NAMES[l] }); }
@@ -104,8 +105,9 @@ try {
     t("six cards in order, all not connected", c.channels.map((x) => x.id + ":" + x.state),
       ["instagram-pt", "instagram-en", "facebook-pt", "facebook-en", "youtube-pt", "youtube-en"].map((s) => "apex-" + s + ":not_connected"));
     t("no number is shown as zero before anything is saved", c.channels.flatMap((x) => x.numbers.map((n) => n.value)).filter((v) => v !== null), []);
-    t("only Instagram can refresh", c.channels.filter((x) => x.can_refresh).map((x) => x.id), ["apex-instagram-pt", "apex-instagram-en"]);
-    const none = makeEnv({ INSTAGRAM_ACCESS_TOKEN: "" });
+    t("only Instagram and Facebook can refresh", c.channels.filter((x) => x.can_refresh).map((x) => x.id), ["apex-instagram-pt", "apex-instagram-en", "apex-facebook-pt", "apex-facebook-en"]);
+    t("the Instagram feed's token is never used here", (await cards(makeEnv({ SOCIAL_META_TOKEN: "", INSTAGRAM_ACCESS_TOKEN: "FEED" }))).channels.filter((x) => x.can_refresh).length, 0);
+    const none = makeEnv({ SOCIAL_META_TOKEN: "" });
     t("with no token nothing can refresh", (await cards(none)).channels.filter((x) => x.can_refresh).length, 0);
   }
 
@@ -116,7 +118,7 @@ try {
     t("switch off: nothing runs", [(await socialTick(env, T0, p.deps)).off, p.calls.length, used(env)], [true, 0, 0]);
     env.SOCIAL_SYNC_ENABLED = "1";
     const ran = await socialTick(env, T0, p.deps);
-    t("first tick saves both Instagram accounts", ran.ran, [{ id: "apex-instagram-en", result: "updated" }, { id: "apex-instagram-pt", result: "updated" }]);
+    t("first tick saves both Instagram accounts; unseen Pages say so", ran.ran, [{ id: "apex-facebook-en", result: "not_connected" }, { id: "apex-facebook-pt", result: "not_connected" }, { id: "apex-instagram-en", result: "updated" }, { id: "apex-instagram-pt", result: "updated" }]);
     t("real rows for today (Eastern)", metricRows(env, "apex-instagram-pt"), [
       { metric: "followers_count", day: "2026-12-28", value: 64, source: "api" },
       { metric: "follows_count", day: "2026-12-28", value: 10, source: "api" },
@@ -124,6 +126,8 @@ try {
     t("Facebook and YouTube stay empty", rows(env, "SELECT COUNT(*) n FROM social_metric_daily WHERE connection_id NOT LIKE 'apex-instagram%'")[0].n, 0);
     t("token goes in the header, never in the address", [p.calls.every((c) => c.auth === "Bearer APEX-SECRET-TOKEN"), p.calls.some((c) => c.url.includes("SECRET"))], [true, false]);
     t("rows written are counted", used(env) > 6, true);
+    await socialTick(env, T0 + 2 * 60000, p.deps);
+    await socialTick(env, T0 + 4 * 60000, p.deps);
     const calls = p.calls.length, before = used(env);
     await socialTick(env, T0 + 5 * 60000, p.deps);
     t("an idle tick calls nothing and writes nothing", [p.calls.length, used(env)], [calls, before]);
@@ -138,7 +142,7 @@ try {
   {
     const env = makeEnv(), p = platform();
     const first = await socialRefresh(env, "apex", null, T0, p.deps);
-    t("refresh all: Instagram updated, the rest not available", first.results.map((r) => r.result), ["updated", "updated", "not_available", "not_available", "not_available", "not_available"]);
+    t("refresh all: Instagram updated, unseen Pages not connected, YouTube not available", first.results.map((r) => r.result), ["updated", "updated", "not_connected", "not_connected", "not_available", "not_available"]);
     const calls = p.calls.length;
     const soon = await socialRefresh(env, "apex", "apex-instagram-pt", T0 + 20000, p.deps);
     t("once a minute: too soon, with the seconds left, no call", [soon.results[0], p.calls.length], [{ id: "apex-instagram-pt", result: "too_soon", wait: 40 }, calls]);
@@ -210,9 +214,9 @@ try {
     t("no alert before 2 days", p.alerts.length, 0);
     await socialTick(env, T0 + 2 * DAY + HOUR, p.deps);
     await socialTick(env, T0 + 3 * DAY, p.deps);
-    t("one Telegram alert per channel after 2 days, not repeated", p.alerts.length, 2);
+    t("one Telegram alert per failing channel after 2 days, not repeated", p.alerts.length, 4);
     t("the alert carries no token", p.alerts.join(" ").includes("TOKEN"), false);
-    t("a channel that never had a token raises no alert", p.alerts.join(" ").includes("facebook"), false);
+    t("a channel that never had a token raises no alert", p.alerts.join(" ").includes("youtube"), false);
   }
 
   // ── change, collecting, goals ─────────────────────────────────────────────

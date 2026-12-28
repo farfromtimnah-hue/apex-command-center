@@ -1,4 +1,4 @@
-// Business System social numbers, stages 1 and 2 (approved 2026-12-28):
+// Business System social numbers, stages 1 to 3 (approved 2026-12-28):
 // daily saving, "Refresh now", numbers added by hand and the six channel cards.
 //
 // Walls: every query carries business_id, which the caller takes from the
@@ -8,6 +8,8 @@
 //
 // Honest states: a failed or refused request writes no number. Nothing here
 // ever turns a failure into a zero.
+
+import { insightsTick, missingNumbers, recentPosts, askAgain } from "./social-insights.mjs";
 
 export const SOCIAL_GRAPH = "https://graph.facebook.com/v27.0";
 export const SOCIAL_WRITE_CAP = 10000;          // rows_written a day for all social writing
@@ -132,19 +134,53 @@ async function instagramPull(deps, token, conn) {
     return { id: account.id, numbers: numbers, unavailable: fields.filter((f) => !(f in numbers)) };
 }
 
-// One adapter per network. Facebook and YouTube arrive in stages 3 and 4.
-const ADAPTERS = { instagram: instagramPull };
+// The Facebook Page of this row, by its exact name, with the Page's own token.
+// Page numbers can only be read with that token. It is never saved.
+async function facebookPage(deps, token, conn) {
+    let after = "";
+    for (let i = 0; i < 5; i++) {
+        const r = await graph(deps, token, "/me/accounts?fields=id,name,access_token&limit=50" + after);
+        if (!r.ok) { return { error: r }; }
+        const hit = (r.data.data || []).filter((p) => p && /^\d+$/.test(String(p.id || "")) &&
+            (String(p.id) === conn.account_id || String(p.name || "").trim().toLowerCase() === String(conn.name).toLowerCase()))[0];
+        if (hit) { return { id: String(hit.id), token: hit.access_token || token }; }
+        const next = r.data.paging && r.data.paging.next && r.data.paging.cursors && r.data.paging.cursors.after;
+        if (!next) { break; }
+        after = "&after=" + encodeURIComponent(next);
+    }
+    return { absent: true };
+}
 
-// Apex's own channels use one Worker secret. Any other business has only its
-// own sealed token, so Apex's token can never read for a client.
+async function facebookPull(deps, token, conn) {
+    const page = await facebookPage(deps, token, conn);
+    if (!page.id) { return page; }
+    const fields = SOCIAL_NETWORKS.facebook.hand;
+    const numbers = {};
+    let failed = null;
+    for (const f of fields) {
+        const one = await graph(deps, page.token, "/" + page.id + "?fields=" + f);
+        if (!one.ok) { if (one.kind !== "error") { return { error: one }; } failed = one; continue; }
+        const n = count(one.data[f]);
+        if (n !== null) { numbers[f] = n; }
+    }
+    if (!Object.keys(numbers).length) { return { error: failed || { kind: "error", code: "no numbers" } }; }
+    return { id: page.id, numbers: numbers, unavailable: fields.filter((f) => !(f in numbers)) };
+}
+
+// One adapter per network. YouTube arrives in stage 4.
+const ADAPTERS = { instagram: instagramPull, facebook: facebookPull };
+
+// Apex's own channels use one Worker secret, SOCIAL_META_TOKEN (the Instagram
+// feed keeps its own). Any other business has only its own sealed token, so
+// Apex's token can never read for a client.
 function hasCredential(env, conn) {
     if (!ADAPTERS[conn.network]) { return false; }
-    if (conn.business_id === "apex") { return !!(env.SOCIAL_META_TOKEN || env.INSTAGRAM_ACCESS_TOKEN || conn.sealed_token); }
+    if (conn.business_id === "apex") { return !!(env.SOCIAL_META_TOKEN || conn.sealed_token); }
     return !!conn.sealed_token;
 }
 async function credential(env, deps, conn) {
     if (conn.sealed_token) { return await deps.open(env, conn.sealed_token); }
-    return conn.business_id === "apex" ? (env.SOCIAL_META_TOKEN || env.INSTAGRAM_ACCESS_TOKEN) : null;
+    return conn.business_id === "apex" ? env.SOCIAL_META_TOKEN : null;
 }
 
 // ---- one channel -----------------------------------------------------------
@@ -217,6 +253,11 @@ async function scheduleNext(env, conn, job, result, ms) {
 
 function syncOn(env) { return env.SOCIAL_SYNC_ENABLED === "1"; }
 
+const KIT = {
+    cap: SOCIAL_WRITE_CAP, graph, written, usedToday, addUsage, credential, hasCredential,
+    target: (deps, token, conn) => conn.network === "facebook" ? facebookPage(deps, token, conn) : instagramAccount(deps, token, conn)
+};
+
 // ---- the five minute tick ---------------------------------------------------
 export async function socialTick(env, ms, deps) {
     if (!syncOn(env)) { return { off: true }; }
@@ -236,7 +277,12 @@ export async function socialTick(env, ms, deps) {
         used = await usedToday(env, ms);
     }
     await staleAlerts(env, ms, deps);
-    return { ran: ran };
+    // A channel is only looked into once the daily count has reached it.
+    const fresh = ran.length
+        ? (await env.DB.prepare("SELECT * FROM social_connection ORDER BY business_id, id").all()).results || []
+        : conns;
+    const insights = await insightsTick(env, deps, KIT, fresh, ms);
+    return { ran: ran, insights: insights };
 }
 
 // Once per outage: a channel that worked, or has been failing, and has had no
@@ -286,13 +332,15 @@ export async function socialCards(env, businessId, ms) {
         "SELECT id, network, inputs, threshold, sentence_pt, sentence_en, reached_pt, reached_en FROM social_rule " +
         "WHERE kind = 'goal' AND active = 1 AND business_id IN ('*', ?) ORDER BY network, threshold"
     ).bind(businessId).all()).results || [];
+    const missing = await missingNumbers(env, businessId);
     const channels = [];
     for (const conn of conns) {
         const net = SOCIAL_NETWORKS[conn.network];
         if (!net) { continue; }
         const rows = (await env.DB.prepare(
-            "SELECT metric, day, value, source FROM social_metric_daily WHERE business_id = ? AND connection_id = ? AND breakdown = '' ORDER BY day DESC LIMIT 400"
-        ).bind(businessId, conn.id).all()).results || [];
+            "SELECT metric, day, value, source FROM social_metric_daily WHERE business_id = ? AND connection_id = ? AND metric IN (" +
+            net.hand.map(() => "?").join(",") + ") AND breakdown = '' ORDER BY day DESC LIMIT 400"
+        ).bind(businessId, conn.id, ...net.hand).all()).results || [];
         const now = latest(rows);
         const delta = change(rows, net.hand[0], now[net.hand[0]]);
         const canRefresh = hasCredential(env, conn);
@@ -322,7 +370,9 @@ export async function socialCards(env, businessId, ms) {
                 label_pt: goal.sentence_pt, label_en: goal.sentence_en,
                 reached_pt: goal.reached_pt, reached_en: goal.reached_en
             } : null,
-            hand_metrics: net.hand
+            hand_metrics: net.hand,
+            missing: missing[conn.id] || { refused: [], held: [] },
+            posts: await recentPosts(env, businessId, conn, ms)
         });
     }
     return { channels: channels, today: socialDay(ms), sync_on: syncOn(env) };
@@ -354,6 +404,8 @@ export async function socialRefresh(env, businessId, connectionId, ms, deps) {
         const job = await env.DB.prepare("SELECT tries FROM social_job WHERE business_id = ? AND connection_id = ? AND job = ?")
             .bind(businessId, conn.id, JOB).first();
         await scheduleNext(env, conn, job, result, ms);
+        // The post numbers follow on the next five minute tick.
+        if (result === "updated") { await askAgain(env, KIT, conn, ms); }
         results.push({ id: conn.id, result: result });
     }
     return { results: results };

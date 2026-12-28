@@ -123,9 +123,9 @@ SETUP_TEXT_ENABLED           = ""
 # Building package first year discount: live Stripe coupons made 2026-12-28 ($52 off 12 months, $429 off once).
 COUPON_CONSTRUCTION_MONTH    = "apex-y1-month"
 COUPON_CONSTRUCTION_YEAR     = "apex-y1-year"
-# Bottom building package: $97 off 12 months, $970 off once (live coupons made 2026-12-28).
-COUPON_STARTER_MONTH         = "apex-starter-y1-month"
-COUPON_STARTER_YEAR          = "apex-starter-y1-year"
+# Bottom building package, year two $147 / $1,470: $50 off 12 months, $500 off once (live coupons made 2026-12-28).
+COUPON_STARTER_MONTH         = "apex-starter147-y1-month"
+COUPON_STARTER_YEAR          = "apex-starter147-y1-year"
 # Meeting texts LIVE since 2026-11-15 (Nicole: "turn it on since it's tested end to end").
 # Admin meetings text only when the staff "Send text reminder" box is ticked; booking-link
 # meetings text only when the customer ticked the consent box.

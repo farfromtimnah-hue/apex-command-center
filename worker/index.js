@@ -49147,10 +49147,10 @@ function signupPageFor(lang, base) {
 // a Stripe coupon takes the difference off for 12 months (monthly) or the first invoice (yearly). Only new website
 // sign ups get it. The coupon ids are Worker vars; without one the plan is charged, and stated, as it is.
 var SIGNUP_YEAR_ONE = {
-    starter_month: { coupon: "COUPON_STARTER_MONTH",
-        en: "$97 a month for the first 12 months, then $194 a month.", pt: "$97 por mês nos primeiros 12 meses, depois $194 por mês." },
-    starter_year: { coupon: "COUPON_STARTER_YEAR",
-        en: "$970 for the first year, then $1,940 a year.", pt: "$970 no primeiro ano, depois $1,940 por ano." },
+    starter_147_month: { coupon: "COUPON_STARTER_MONTH",
+        en: "$97 a month for the first 12 months, then $147 a month.", pt: "$97 por mês nos primeiros 12 meses, depois $147 por mês." },
+    starter_147_year: { coupon: "COUPON_STARTER_YEAR",
+        en: "$970 for the first year, then $1,470 a year.", pt: "$970 no primeiro ano, depois $1,470 por ano." },
     construction_month: { coupon: "COUPON_CONSTRUCTION_MONTH",
         en: "$197 a month for the first 12 months, then $249 a month.", pt: "$197 por mês nos primeiros 12 meses, depois $249 por mês." },
     construction_year: { coupon: "COUPON_CONSTRUCTION_YEAR",
@@ -49159,7 +49159,7 @@ var SIGNUP_YEAR_ONE = {
 // The bottom building package (approved 2026-12-28). Its two billing_plans rows are kept active = 0 so that no
 // other path lists or sells them (old sign up, iPhone app, consulting move); only the pay first website flow does.
 // The plan_key stored on the sign up and the billing account ("starter_...") is how a bottom package buyer is known.
-var SIGNUP_STARTER_KEYS = ["starter_month", "starter_year"];
+var SIGNUP_STARTER_KEYS = ["starter_147_month", "starter_147_year"];
 async function signupStarterPlan(env, lm, planKey) {
     if (SIGNUP_STARTER_KEYS.indexOf(planKey) === -1) { return null; }
     return (await env.DB.prepare("SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE plan_key = ? AND livemode = ?")

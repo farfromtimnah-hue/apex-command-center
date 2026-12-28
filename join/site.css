@@ -367,3 +367,12 @@ nav .ico,.top nav a.dock-only,.langs .short{display:none}
   .page-start .top .wrap nav,.page-signup .top .wrap nav{position:absolute;pointer-events:auto}
   .hero-in{padding-top:max(5.5rem,calc(var(--head,0px) + 1.5rem))}
 }
+
+/* Pay first page: the choices are buttons in the same look as the question chips. */
+button.opt{border:0;color:var(--cream);font:500 1.0625rem/1.3 var(--sans);text-align:left}
+button.opt:focus-visible{outline:2px solid var(--cream);outline-offset:3px}
+.pick{margin-top:var(--s4)}
+.signup .su-hint{margin-top:var(--s3)}
+/* The quiet Subscribe link under each feature. */
+.quiet-sub{margin-top:var(--s2)}
+.finish-setup{position:relative;z-index:2;text-align:center}

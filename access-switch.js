@@ -256,7 +256,7 @@
 (function () {
   var TEXT = {
     en: {
-      needs: "Needs contact", none: "Nobody needs contact.", kind: "Kind", business: "Business", phone: "Phone", since: "Since", contacted: "Contacted",
+      needs: "Needs contact", none: "Nobody needs contact.", setupH: "Paid, sign in not set up", paidAt: "Paid", nameK: "Name", emailK: "Email", linkBtn: "Copy setup link", linkDone: "Link copied. Send it to them.", linkShow: "Copy the link below and send it to them.", kind: "Kind", business: "Business", phone: "Phone", since: "Since", contacted: "Contacted",
       contactedBtn: "Contacted", failed: "Could not save. Nothing changed.",
       billing: "Billing", source: "Source", status: "Status", plan: "Plan", noSub: "No subscription",
       renews: "Renews on", endsOn: "Ends on", cancelOn: "Cancel scheduled for", pastDue: "Past due since", endedOn: "Ended on",
@@ -266,7 +266,7 @@
       copy: "Copy link", copied: "Copied", copyFailed: "It could not be copied.", noBilling: "No billing record for this business."
     },
     pt: {
-      needs: "Precisa de contato", none: "Ninguém precisa de contato.", kind: "Tipo", business: "Empresa", phone: "Telefone", since: "Desde", contacted: "Contato",
+      needs: "Precisa de contato", none: "Ninguém precisa de contato.", setupH: "Pagou e não criou o acesso", paidAt: "Pagou", nameK: "Nome", emailK: "E-mail", linkBtn: "Copiar o link de acesso", linkDone: "Link copiado. Envie para a pessoa.", linkShow: "Copie o link abaixo e envie para a pessoa.", kind: "Tipo", business: "Empresa", phone: "Telefone", since: "Desde", contacted: "Contato",
       contactedBtn: "Contatado", failed: "Não foi possível salvar. Nada mudou.",
       billing: "Faturamento", source: "Origem", status: "Situação", plan: "Plano", noSub: "Sem assinatura",
       renews: "Renova em", endsOn: "Termina em", cancelOn: "Cancelamento agendado para", pastDue: "Em atraso desde", endedOn: "Encerrada em",
@@ -411,13 +411,50 @@
       }
       wrap.appendChild(r);
     });
+    drawSetup(wrap, cfg, t);
     cfg.body.appendChild(wrap);
+  }
+  // Paid on the website and the sign in is not set up yet (pay first sign up).
+  function drawSetup(wrap, cfg, t) {
+    if (!needs.setup || !needs.setup.length) { return; }
+    wrap.appendChild(el("div", "apxb-h", t.setupH));
+    needs.setup.forEach(function (it) {
+      var r = el("div", "apxb-item");
+      r.appendChild(row(t.business, it.business || ""));
+      r.appendChild(row(t.nameK, it.name || ""));
+      r.appendChild(row(t.phone, phoneText(it.phone)));
+      r.appendChild(row(t.emailK, it.email || ""));
+      r.appendChild(row(t.paidAt, parts(it.paid_at, true)));
+      if (it.phone) { r.appendChild(contactButtons(it.phone, cfg)); }
+      var note = el("p", "", ""), field = el("input", "apxb-field"), err = el("p", "apxb-err", t.failed);
+      field.setAttribute("readonly", "readonly"); field.setAttribute("aria-label", t.linkBtn);
+      field.hidden = true; note.hidden = true; err.hidden = true;
+      var b = button(t.linkBtn, "apxb-plain", function () {
+        b.disabled = true; err.hidden = true;
+        cfg.api("/api/billing/admin/setup-link", { method: "POST", body: { signup_id: it.signup_id } }).then(function (res) {
+          if (!res.ok) { throw new Error("link"); }
+          return res.json();
+        }).then(function (data) {
+          b.disabled = false; field.value = data.url; field.hidden = false; note.hidden = false; note.textContent = t.linkShow;
+          if (navigator.clipboard) { navigator.clipboard.writeText(data.url).then(function () { note.textContent = t.linkDone; }, function () {}); }
+        }).catch(function () { b.disabled = false; err.hidden = false; });
+      });
+      r.appendChild(b); r.appendChild(note); r.appendChild(field); r.appendChild(err);
+      wrap.appendChild(r);
+    });
   }
   function loadNeeds() {
     var cfg = needs.cfg;
     return cfg.api("/api/billing/admin/needs-contact").then(function (res) {
       if (!res.ok) { cfg.card.hidden = true; return; }
-      return res.json().then(function (data) { needs.items = data.items || []; cfg.card.hidden = false; drawNeeds(needs.items); });
+      return res.json().then(function (data) {
+        needs.items = data.items || []; cfg.card.hidden = false; drawNeeds(needs.items);
+        // The list of unfinished sign ups is added when it answers; the card does not wait for it.
+        return cfg.api("/api/billing/admin/setup-pending").then(function (r2) {
+          if (!r2.ok) { return; }
+          return r2.json().then(function (d2) { needs.setup = d2.items || []; drawNeeds(needs.items); });
+        }).catch(function () {});
+      });
     }).catch(function () { cfg.card.hidden = true; });
   }
   window.apexNeedsContactMount = function (cfg) {

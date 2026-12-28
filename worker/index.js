@@ -23823,6 +23823,7 @@ async function handlePostPasskeyInviteVerifyCode(request, env) {
         if (!row.stytch_method_id || !row.stytch_user_id || !/^\d{6}$/.test(code)) { return passkeyFail("code"); }
         var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
         if (!r.ok || !passkeyConstantEq(r.data.user_id, row.stytch_user_id)) {
+            console.log("invite code refused: " + r.status + " " + String((r.data && r.data.error_type) || "other_user").slice(0, 60));
             if (r.status >= 500 || r.status === 0) { return passkeyFail("unavailable"); }
             await env.DB.prepare("UPDATE login_invites SET code_verify_failures = code_verify_failures + 1 WHERE id = ?")
                 .bind(row.id).run();
@@ -44190,6 +44191,16 @@ async function signupRoute(request, env, path, method) {
         "/api/signup/apple/token": signupAppleToken, "/api/signup/apple/transaction": signupAppleTransaction,
         "/api/signup/web-ticket": signupWebTicket
     };
+    var payFirst = {
+        "/api/signup/go": signupGo, "/api/signup/setup": signupSetup, "/api/signup/setup-phone": signupSetupPhone
+    };
+    if (method === "POST" && Object.prototype.hasOwnProperty.call(payFirst, path)) {
+        // Their own buckets: the setup page asks again while the payment is being recorded.
+        if (publicReadRateLimited(request, path, null, path === "/api/signup/setup" ? 60 : 15, 0)) { return signupTooMany(); }
+        var sent = await signupBody(request);
+        if (!sent) { return signupRefuse("invalid"); }
+        return payFirst[path](request, env, sent);
+    }
     var fn = Object.prototype.hasOwnProperty.call(routes, path) ? routes[path] : null;
     if (!fn || method !== "POST") { return jsonErr("Not found", 404); }
     if (publicReadRateLimited(request, "signup", null, 15, 0)) { return signupTooMany(); }
@@ -45391,6 +45402,8 @@ async function billingAdminRoute(request, env, path, method) {
     if (path === "/api/billing/admin/needs-contact" && method === "GET") { return handleGetBillingNeedsContact(request, env); }
     if (path === "/api/billing/admin/contacted" && method === "POST") { return handlePostBillingContacted(request, env); }
     if (path === "/api/billing/admin/override" && method === "POST") { return handlePostBillingOverride(request, env); }
+    if (path === "/api/billing/admin/setup-pending" && method === "GET") { return handleGetBillingSetupPending(request, env); }
+    if (path === "/api/billing/admin/setup-link" && method === "POST") { return handlePostBillingSetupLink(request, env); }
     var panelMatch = path.match(/^\/api\/billing\/admin\/client\/([^/]+)$/);
     if (panelMatch && method === "GET") { return handleGetBillingClientPanel(request, env, panelMatch[1]); }
     return null;
@@ -45404,7 +45417,7 @@ async function billingAdminRoute(request, env, path, method) {
 var BILLING_ALERT_KINDS = ["signup_unfinished", "paid_no_account", "duplicate_phone", "wants_convert", "cancel_clicked",
     "cancel_not_finished", "cancel_scheduled", "cancel_reversed", "canceled", "payment_failed", "bank_confirm_needed",
     "renewal_coming", "locked", "recovered", "refund", "dispute", "fraud_warning", "sync_mismatch",
-    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing", "consulting_moved", "consulting_paid_not_converted"];
+    "portal_failed", "deletion_scheduled", "deletion_stop_failed", "deletion_open_invoice", "amount_unreadable", "affiliate_review", "apple_sandbox", "apple_consumption", "double_billing", "consulting_moved", "consulting_paid_not_converted", "brazil_signup"];
 var BILLING_STATUS_ALIVE = ["active", "trialing", "past_due"];
 var BILLING_STATUS_DEAD = ["canceled", "incomplete_expired"];
 var BILLING_EVENT_MAX_ATTEMPTS = 10;
@@ -45523,7 +45536,7 @@ async function billingAlertRetry(env) {
 // list (a list item, never a push). One per sign up and payment page.
 async function signupUnfinishedRaise(env, signupId, sessionId) {
     try {
-        var sg = await env.DB.prepare("SELECT id, client_id FROM billing_signups WHERE id = ? AND state = 'expired'").bind(signupId).first();
+        var sg = await env.DB.prepare("SELECT id, client_id FROM billing_signups WHERE id = ? AND state = 'expired' AND phone_e164 NOT LIKE 'none:%'").bind(signupId).first();
         if (!sg) { return; }
         await billingAlert(env, "signup_unfinished", { subject_id: sg.id, signup_id: sg.id, client_id: sg.client_id || null, ref: String(sessionId || sg.id) });
     } catch (e) { console.log("signup unfinished alert failed: " + (e && e.message)); }
@@ -48146,6 +48159,7 @@ async function billingTick(env, tickAt) {
         function() { return billingAlertRetry(env); },
         function() { return billingEventRetry(env); },
         function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
+        function() { return signupSetupTexts(env); },
         function() { return billingDailySync(env, tickAt); },
         function() { return billingCancelIntentSweep(env); },
         function() { return signupStartedCleanup(env); },
@@ -48523,6 +48537,7 @@ async function signupVerifyCode(env, row, code) {
     if (!take || !take.meta || take.meta.changes !== 1) { return { response: signupRefuse("code_locked", 429) }; }
     var r = await stytchCall(env, "/v1/otps/authenticate", { method_id: row.stytch_method_id, code: code });
     var good = r.ok && passkeyConstantEq(r.data.user_id, row.stytch_user_id);
+    if (!good) { console.log("signup code refused: " + r.status + " " + String((r.data && r.data.error_type) || "other_user").slice(0, 60)); }
     if (good || r.status >= 500 || r.status === 0) {
         await env.DB.prepare("UPDATE billing_signups SET code_failures = MAX(code_failures - 1, 0) WHERE id = ?").bind(row.id).run();
     }
@@ -48677,7 +48692,7 @@ function billingLocale(lang) { return lang === "pt" ? "pt-BR" : "en"; }
 // Creates the Checkout Session for a sign up row. agreement is given for a public
 // sign up only. Returns { url } or { code } (a code word to refuse with).
 // movePage: set only for the consulting move page. The payment page then names the business itself, and comes back there.
-async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, lang, affiliateRef, movePage) {
+async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, lang, affiliateRef, movePage, extra) {
     if (!lm && billingMode(settings) === "live" && !billingTestClient(env, row.client_id)) { return { code: "not_open", status: 409 }; }
     // One live source: web checkout is refused for a business whose Apple subscription is active.
     if (await appleActiveFor(env, row.client_id)) { return { code: "apple_active", status: 409 }; }
@@ -48729,9 +48744,20 @@ async function billingCheckoutCreate(env, row, lm, settings, plan, agreement, la
         success_url: base + sep + "paid=1&session_id={CHECKOUT_SESSION_ID}",
         cancel_url: base + sep + "canceled=1"
     };
+    if (extra) { Object.assign(params, extra.params); }
     var session;
     try {
-        session = await billingStripe(env, lm, "POST", "/v1/checkout/sessions", params, { idempotencyKey: row.id + ":" + attempt });
+        try {
+            session = await billingStripe(env, lm, "POST", "/v1/checkout/sessions", params, { idempotencyKey: row.id + ":" + attempt });
+        } catch (eFirst) {
+            // Stripe refuses the terms checkbox while the account has no terms address in its public details.
+            // The pay first flow then states the same agreement above the pay button instead.
+            if (!extra || !extra.fallback) { throw eFirst; }
+            console.log("billing: checkout without the terms box: " + (eFirst && eFirst.message));
+            delete params.consent_collection;
+            params.custom_text = extra.fallback;
+            session = await billingStripe(env, lm, "POST", "/v1/checkout/sessions", params, { idempotencyKey: row.id + ":" + attempt + ":plain" });
+        }
     } catch (e) {
         console.log("billing: checkout session not created: " + (e && e.message));
         await env.DB.prepare("UPDATE billing_signups SET state = 'verified', updated_at = ? WHERE id = ? AND state = 'checkout'").bind(new Date().toISOString(), row.id).run();
@@ -48832,7 +48858,22 @@ async function billingFulfill(env, sessionId) {
         return now && now.state === "done" ? { ok: true, done: true, signup_id: row.id } : { ok: false, code: "in_progress" };
     }
     try {
-        if (row.kind === "signup") {
+        if (signupIsPayFirst(row)) {
+            row = await signupPayFirstFill(env, row, s);
+            await billingCreateAccount(env, row);
+            // Apex is not set up for Brazil yet (no prices in reais, no texting there): the admins are told.
+            var land = s.customer_details && s.customer_details.address && s.customer_details.address.country;
+            if (String(row.phone_e164).indexOf("+55") === 0 || land === "BR") {
+                try { await billingAlert(env, "brazil_signup", { subject_id: row.id, signup_id: row.id, client_id: row.client_id, ref: sid, name: row.business_name }); }
+                catch (eBr) { console.log("brazil alert failed: " + (eBr && eBr.message)); }
+            }
+            // The number was typed on the payment page and is not proven, so it never joins or blocks an
+            // existing account: the payer gets their own business and staff are told about the match.
+            try {
+                var same = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true });
+                if (same && !same.ambiguous) { await signupMatchAlert(env, same, row); }
+            } catch (eSame) { console.log("pay first match check failed: " + (eSame && eSame.message)); }
+        } else if (row.kind === "signup") {
             var match = await signupOwnerMatch(env, row.phone_e164, { clientId: row.client_id, personId: row.person_id, noCache: true, readAll: row.last_error === "phone_ambiguous" });
             // Too many phone candidates to tell is NOT "this phone has an account": the person has paid. The row stays 'paid',
             // staff are told, and the next try (the 5 minute sweep, or the person's own page) reads every business.
@@ -49066,6 +49107,258 @@ async function signupRecoverVerify(request, env, body) {
         if (!f.ok) { return signupFulfillRefusal(f); }
     }
     return signupIssueInvite(env, row.person_id);
+}
+
+// ===========================================================================
+// PAY FIRST SIGN UP (2026-12-28). The website asks only the kind of work and goes
+// to Stripe: no questions, no code, no account first. Until Stripe says it is paid
+// the row holds a placeholder instead of a number (the live phone index is unique).
+// After payment the same page sets up the sign in (a passkey, the only sign in a
+// business gets; the passkey service wants the number confirmed by one text code). The proof is the server's own reading of the Checkout Session,
+// or a random setup key stored hashed; nothing the browser says about paying counts.
+// ===========================================================================
+var SIGNUP_SETUP_DAYS = 30;
+var SIGNUP_SETUP_INVITES_PER_DAY = 20;
+var SIGNUP_SITE = "https://apex.resonateai.online/join/";
+// Approved by Nicole word for word (2026-12-28). Any change needs a new yes.
+// OFF until the texting registration covers this kind of message (SETUP_TEXT_ENABLED = "1").
+var SIGNUP_SETUP_TEXT = {
+    en: "Apex: your payment went through. Finish setting up your sign in here: [link] Reply STOP to opt out.",
+    pt: "Apex: seu pagamento foi aprovado. Termine de criar o seu acesso aqui: [link] Responda STOP para parar."
+};
+var SIGNUP_SETUP_NOTICE = {
+    en: "If setup is not finished, we text a setup link to your phone. Message and data rates may apply. Reply STOP to opt out.",
+    pt: "Se o cadastro não for concluído, enviamos o link por mensagem de texto ao seu celular. Podem ser cobradas tarifas de mensagem e dados. Responda STOP para parar."
+};
+function signupTextOn(env) { return String(env.SETUP_TEXT_ENABLED || "") === "1"; }
+function signupIsPayFirst(row) { return !!row && row.kind === "signup" && !row.phone_verified_at; }
+function signupRealPhone(v) { var p = String(v || ""); return p.indexOf("none:") === 0 ? "" : p; }
+function signupPageFor(lang, base) {
+    var url = String(base || (SIGNUP_SITE + "signup.html"));
+    return url.replace(/[^\/]*$/, "") + (lang === "pt" ? "pt/" : "") + "pay.html";
+}
+
+// The agreement as the payment page states it.
+function signupPayTexts(env, settings, plan, lang) {
+    var pt = lang === "pt";
+    var every = plan.interval === "year" ? (pt ? "todo ano" : "year") : (pt ? "todo mês" : "month");
+    var terms = settings.terms_url || "https://apex.resonateai.online/terms.html";
+    var privacy = settings.privacy_url || "https://apex.resonateai.online/privacy.html";
+    var links = pt ? "os [Termos](" + terms + ") e a [Política de Privacidade](" + privacy + ")" : "the [Terms](" + terms + ") and [Privacy Policy](" + privacy + ")";
+    var renew = pt ? "A assinatura se renova automaticamente " + every + " até você cancelar. Cancele no Apex: Ajustes, Faturamento, Cancelar assinatura."
+        : "The subscription renews automatically every " + every + " until you cancel. Cancel in Apex: Settings, Billing, Cancel subscription.";
+    var notice = signupTextOn(env) ? " " + SIGNUP_SETUP_NOTICE[pt ? "pt" : "en"] : "";
+    var box = pt ? "Concordo com " + links + " e que a assinatura se renova automaticamente " + every + " até eu cancelar. " + billingAdultSentence("pt")
+        : "I agree to " + links + ", and that the subscription renews automatically every " + every + " until I cancel. " + billingAdultSentence("en");
+    var plain = (pt ? "Ao assinar, você concorda com " + links + " e confirma ter 18 anos ou mais e assinar para um negócio. "
+        : "By subscribing you agree to " + links + " and confirm you are 18 or older and signing up for a business. ") + renew + notice;
+    return { box: box, submit: renew + notice, plain: plain };
+}
+
+// ---- Route: POST /api/signup/go { plan_key, language, work, affiliate_ref, affiliate_via, website, preview } --------
+async function signupGo(request, env, body) {
+    if (body.website !== undefined && body.website !== null && String(body.website).trim() !== "") { return signupRefuse("invalid"); }
+    var lang = body.language === "pt" ? "pt" : "en";
+    var planKey = typeof body.plan_key === "string" && /^[a-z0-9_]{1,60}$/.test(body.plan_key) ? body.plan_key : null;
+    var aRef = signupOptionalText(body.affiliate_ref, 100), aVia = signupOptionalText(body.affiliate_via, 60);
+    if (!planKey || !aRef.ok || !aVia.ok) { return signupRefuse("invalid"); }
+    var r = await billingReadiness(env);
+    var open = r.open || await signupPreviewOk(env, r, typeof body.preview === "string" ? body.preview : "");
+    if (!r.ready || !open) { return signupRefuse("not_open"); }
+    var lm = r.livemode, s = r.settings;
+    var plan = r.plans.filter(function(p) { return p.plan_key === planKey; })[0];
+    if (!plan) { return signupRefuse("plan_unknown"); }
+    var nowIso = new Date().toISOString();
+    var dayRows = await env.DB.prepare("SELECT COUNT(*) AS c FROM (SELECT 1 FROM billing_signups WHERE created_at > ? LIMIT " + SIGNUP_ROWS_PER_DAY_MAX + ")")
+        .bind(new Date(Date.now() - 24 * 3600 * 1000).toISOString()).first();
+    if (dayRows && dayRows.c >= SIGNUP_ROWS_PER_DAY_MAX) { return signupTooMany(); }
+    var id = crypto.randomUUID(), token = passkeyNewToken();
+    await env.DB.prepare(
+        "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, claim_token, claim_expires_at, " +
+        "affiliate_ref, affiliate_via, created_at, updated_at) VALUES (?, 'signup', ?, ?, ?, 'verified', ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(id, "su-" + crypto.randomUUID(), crypto.randomUUID(), lm, planKey, "none:" + id, lang, await sha256Hex(token),
+        new Date(Date.now() + SIGNUP_TOKEN_MS).toISOString(), aRef.value, aVia.value, nowIso, nowIso).run();
+    await signupSaveAnswers(env, id, signupAnswersJson({ work: body.work }));
+    var row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(id).first();
+    var texts = signupPayTexts(env, s, plan, lang);
+    var page = signupPageFor(lang, s.signup_page_url);
+    var agreement = { version: s.terms_version, ip: (request.headers.get("CF-Connecting-IP") || "").slice(0, 64) || null,
+        device: (request.headers.get("User-Agent") || "").slice(0, 200) || null, text: texts.box };
+    // Somebody in Brazil reaching the payment page: the admins are told, once a day.
+    if (request.headers.get("CF-IPCountry") === "BR") {
+        try { await billingAlert(env, "brazil_signup", { subject_id: "brazil-visit", ref: nowIso.slice(0, 10), name: "" }); }
+        catch (eBr) { console.log("brazil alert failed: " + (eBr && eBr.message)); }
+    }
+    var out;
+    try {
+        out = await billingCheckoutCreate(env, row, lm, s, plan, agreement, lang, aRef.value, null, {
+            params: {
+                success_url: page + "?paid=1&session_id={CHECKOUT_SESSION_ID}",
+                cancel_url: page + "?canceled=1",
+                phone_number_collection: { enabled: true },
+                custom_fields: [{ key: "business", type: "text", optional: true, label: { type: "custom", custom: lang === "pt" ? "Nome do negócio" : "Business name" } }],
+                consent_collection: { terms_of_service: "required" },
+                custom_text: { terms_of_service_acceptance: { message: texts.box }, submit: { message: texts.submit } }
+            },
+            fallback: { submit: { message: texts.plain } }
+        });
+    } catch (e) { console.log("signup go failed: " + (e && e.message)); return signupCouldNotSave("checkout_failed"); }
+    if (!out.url) { return out.saveFailed ? signupCouldNotSave(out.code) : signupRefuse(out.code, out.status || 400); }
+    return jsonOk({ checkout_url: out.url });
+}
+
+// Who paid, as Stripe collected it. Returns the row with those values. The number is written to the row on its
+// own, because the live phone index may refuse it; the account is built from the returned values either way.
+async function signupPayFirstFill(env, row, session) {
+    var d = session.customer_details || {};
+    var fields = Array.isArray(session.custom_fields) ? session.custom_fields : [];
+    var biz = fields.filter(function(f) { return f && f.key === "business"; })[0];
+    var clean = function(v) { return String(v || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 120); };
+    var person = clean(d.name) || (row.language === "pt" ? "Proprietário" : "Owner");
+    var business = clean(biz && biz.text && biz.text.value) || clean(d.name) || (row.language === "pt" ? "Novo negócio" : "New business");
+    var raw = clean(d.phone).slice(0, 30);
+    var n = raw ? passkeyNormalizePhone(raw) : {};
+    var phone = n.e164 || raw;
+    var email = clean(d.email).slice(0, 200) || null;
+    await env.DB.prepare("UPDATE billing_signups SET owner_name = ?, business_name = ?, email = ? WHERE id = ?").bind(person, business, email, row.id).run();
+    try { if (phone) { await env.DB.prepare("UPDATE billing_signups SET phone_e164 = ? WHERE id = ?").bind(phone, row.id).run(); } }
+    catch (e) { console.log("pay first: number not stored on the sign up row: " + String(e && e.message).slice(0, 80)); }
+    // The email stays on the sign up row (the staff list shows it). It is not put on the business, where sending features read it.
+    return Object.assign({}, row, { owner_name: person, business_name: business, email: null, phone_e164: phone });
+}
+
+// The row a setup page is about: by the Checkout Session id Stripe put in the address (pay first only, 30 days),
+// or by a setup key we made. Returns { row } or { code }.
+async function signupSetupRow(env, body) {
+    var row = null;
+    if (typeof body.key === "string" && body.key) {
+        var th = await signupTokenHash(body.key);
+        row = th ? await env.DB.prepare("SELECT * FROM billing_signups WHERE claim_token = ? AND kind = 'signup' AND checkout_session_id IS NOT NULL").bind(th).first() : null;
+        if (row && (!row.claim_expires_at || row.claim_expires_at <= new Date().toISOString())) { return { code: "link_expired" }; }
+    } else {
+        var sid = typeof body.session_id === "string" && /^cs_[A-Za-z0-9_]{1,200}$/.test(body.session_id) ? body.session_id : "";
+        row = sid ? await env.DB.prepare("SELECT * FROM billing_signups WHERE checkout_session_id = ? AND kind = 'signup' AND phone_verified_at IS NULL").bind(sid).first() : null;
+        if (row && Date.parse(row.created_at) < Date.now() - SIGNUP_SETUP_DAYS * 24 * 3600 * 1000) { return { code: "link_expired" }; }
+    }
+    return row ? { row: row } : { code: "session_unknown" };
+}
+// Finished = a passkey, or an owner already made active.
+async function signupSetupDone(env, personId) {
+    var p = await env.DB.prepare("SELECT status FROM login_people WHERE id = ?").bind(personId).first();
+    if (!p) { return false; }
+    if (p.status !== "invited") { return true; }
+    return !!(await env.DB.prepare("SELECT 1 AS x FROM login_passkeys WHERE person_id = ? LIMIT 1").bind(personId).first());
+}
+// Paid and the account exists. Returns { row, done } or { response }.
+async function signupSetupReady(env, body) {
+    var found = await signupSetupRow(env, body);
+    if (!found.row) { return { response: signupRefuse(found.code, found.code === "link_expired" ? 410 : 400) }; }
+    var row = found.row;
+    if (row.state !== "done") {
+        var f;
+        try { f = await billingFulfill(env, row.checkout_session_id); }
+        catch (e) { console.log("signup setup: " + (e && e.message)); return { response: signupCouldNotSave("unavailable") }; }
+        if (!f.ok) { return { response: signupFulfillRefusal(f) }; }
+        row = await env.DB.prepare("SELECT * FROM billing_signups WHERE id = ?").bind(row.id).first();
+        if (!row || row.state !== "done") { return { response: signupRefuse("in_progress", 409) }; }
+    }
+    return { row: row, done: await signupSetupDone(env, row.person_id) };
+}
+async function signupSetupAnswer(env, row, again) {
+    var p = await env.DB.prepare("SELECT phone_e164 FROM login_people WHERE id = ?").bind(row.person_id).first();
+    if (!p) { return signupRefuse("in_progress", 409); }
+    var phone = signupRealPhone(p.phone_e164);
+    var canText = !!phone && passkeyEnabled(env) && passkeyCountryAllowed(env, phone) && passkeyPhoneSendable(env, phone);
+    var out = { ready: true, can_text: canText, masked_phone: phone ? passkeyMaskPhone(phone) : "" };
+    // The page keeps its link for reloads, so a new one is made only when it has none.
+    if (canText && !again) {
+        var n = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_invites WHERE person_id = ? AND created_at > ?")
+            .bind(row.person_id, passkeyIso(passkeyNow().getTime() - 24 * 3600 * 1000)).first();
+        if (!n || n.c < SIGNUP_SETUP_INVITES_PER_DAY) {
+            var inv = await passkeyCreateInvite(env, row.person_id, "first");
+            out.invite = inv.invite_url.slice(inv.invite_url.indexOf("?t=") + 3);
+        }
+    }
+    return jsonOk(out);
+}
+// ---- Route: POST /api/signup/setup { session_id | key, have_invite } ------------------------------------------------
+async function signupSetup(request, env, body) {
+    var s = await signupSetupReady(env, body);
+    if (s.response) { return s.response; }
+    if (s.done) { return jsonOk({ done: true }); }
+    return signupSetupAnswer(env, s.row, body.have_invite === true);
+}
+// ---- Route: POST /api/signup/setup-phone { session_id | key, country, phone } (a number typed wrong on Stripe) ------
+async function signupSetupPhone(request, env, body) {
+    var s = await signupSetupReady(env, body);
+    if (s.response) { return s.response; }
+    if (s.done) { return jsonOk({ done: true }); }
+    var phone = signupNormalizePhone(body.country, body.phone);
+    if (phone.refuse) { return phone.refuse; }
+    await env.DB.prepare("UPDATE login_people SET phone_e164 = ?, stytch_user_id = NULL WHERE id = ? AND status = 'invited'").bind(phone.e164, s.row.person_id).run();
+    await env.DB.prepare("UPDATE billing_signups SET phone_e164 = ?, updated_at = ? WHERE id = ?").bind(phone.e164, new Date().toISOString(), s.row.id).run();
+    await env.DB.prepare("UPDATE clients SET phone = ? WHERE id = ?").bind(phone.e164, s.row.client_id).run();
+    return signupSetupAnswer(env, s.row, false);
+}
+// ---- Paid, not set up: the staff list and a setup link staff can send -----------------------------------------------
+async function signupUnfinishedSetups(env) {
+    var rows = (await env.DB.prepare(
+        "SELECT b.id, b.client_id, b.person_id, b.business_name, b.owner_name, b.phone_e164, b.email, b.language, b.state, b.created_at, b.livemode " +
+        "FROM billing_signups b LEFT JOIN login_people p ON p.id = b.person_id " +
+        "WHERE b.kind = 'signup' AND b.livemode = 1 AND b.state IN ('paid', 'fulfilling', 'done', 'failed') AND b.checkout_session_id IS NOT NULL " +
+        "AND b.created_at > ? AND (p.id IS NULL OR (p.status = 'invited' AND NOT EXISTS (SELECT 1 FROM login_passkeys k WHERE k.person_id = p.id))) " +
+        "ORDER BY b.created_at DESC LIMIT 100"
+    ).bind(new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString()).all()).results || [];
+    return rows;
+}
+async function signupStaffOnly(request, env) {
+    if (serviceCaller(request, env)) { return jsonErr("Forbidden", 403); }
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    return ACCESS_SWITCH_ROLES.indexOf(user.role) === -1 ? jsonErr("Forbidden", 403) : null;
+}
+async function handleGetBillingSetupPending(request, env) {
+    var no = await signupStaffOnly(request, env);
+    if (no) { return no; }
+    return jsonOk({ items: (await signupUnfinishedSetups(env)).map(function(r) {
+        return { signup_id: r.id, business: r.business_name || "", name: r.owner_name || "", phone: signupRealPhone(r.phone_e164), email: r.email || "", paid_at: r.created_at };
+    }) });
+}
+async function signupNewSetupLink(env, row) {
+    var key = passkeyNewToken();
+    await env.DB.prepare("UPDATE billing_signups SET claim_token = ?, claim_expires_at = ?, updated_at = ? WHERE id = ?")
+        .bind(await sha256Hex(key), new Date(Date.now() + SIGNUP_SETUP_DAYS * 24 * 3600 * 1000).toISOString(), new Date().toISOString(), row.id).run();
+    var s = await billingSettings(env);
+    // After the #, so the key is never sent to the web server or written in its logs.
+    return signupPageFor(row.language, s.signup_page_url) + "#k=" + key;
+}
+async function handlePostBillingSetupLink(request, env) {
+    var no = await signupStaffOnly(request, env);
+    if (no) { return no; }
+    var body = await request.json().catch(function() { return {}; });
+    var row = (await signupUnfinishedSetups(env)).filter(function(r) { return r.id === body.signup_id; })[0];
+    if (!row) { return jsonErr("Not found", 404); }
+    return jsonOk({ url: await signupNewSetupLink(env, row) });
+}
+
+// The backup text: once, US and Canada numbers only, 20 minutes or more after payment, only while unfinished.
+async function signupSetupTexts(env) {
+    if (!signupTextOn(env)) { return; }
+    var rows = await signupUnfinishedSetups(env);
+    var now = Date.now();
+    for (var i = 0, sent = 0; i < rows.length && sent < 3; i++) {
+        var r = rows[i], age = now - Date.parse(r.created_at), phone = signupRealPhone(r.phone_e164);
+        if (r.state !== "done" || age < 20 * 60000 || age > 2 * 24 * 3600 * 1000 || phone.indexOf("+1") !== 0) { continue; }
+        if (await env.DB.prepare("SELECT 1 AS x FROM login_code_sends WHERE person_id = ? AND channel = 'setup_link'").bind(r.person_id).first()) { continue; }
+        if (await reminderTextOptedOut(env, phone)) { continue; }
+        // Claimed before the send, so a slow or failed send is never repeated.
+        await env.DB.prepare("INSERT INTO login_code_sends (id, created_at, person_id, ip, channel) VALUES (?, ?, ?, NULL, 'setup_link')")
+            .bind(crypto.randomUUID(), passkeyIso(now), r.person_id).run();
+        var link = await signupNewSetupLink(env, r);
+        var out = await twilioSendSms(env, phone, SIGNUP_SETUP_TEXT[r.language === "pt" ? "pt" : "en"].replace("[link]", link));
+        if (!out.ok) { console.log("setup link text not sent: " + out.error); }
+        sent++;
+    }
 }
 
 // ---- The sweep (5 minute tick, and the daily sync) ----------------------------------

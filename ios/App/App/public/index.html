@@ -500,6 +500,17 @@
         <span class="show-pt">Entre aqui para concluir a conex&atilde;o com <span id="connectFinishNamePt"></span>.</span>
         <span class="show-en">Sign in here to finish connecting <span id="connectFinishNameEn"></span>.</span>
       </p>
+      <!-- Somebody who paid on this browser and has not finished setting up the sign in (pay first sign up). -->
+      <p class="client-login-panel connect-finish-line" id="finishSetupLine" hidden>
+        <span class="show-pt"><a href="join/pt/pay.html" style="color:inherit;text-decoration:underline;">Voc&ecirc; j&aacute; pagou. Termine de criar o seu acesso.</a></span>
+        <span class="show-en"><a href="join/pay.html" style="color:inherit;text-decoration:underline;">You already paid. Finish setting up your sign in.</a></span>
+      </p>
+      <script>
+        try {
+          var paidSetup = JSON.parse(localStorage.getItem("apexPaid") || "null");
+          if (paidSetup && paidSetup.exp > Date.now()) { document.getElementById("finishSetupLine").hidden = false; }
+        } catch (e) { /* storage blocked: the line stays hidden */ }
+      </script>
       <button class="btn-google" id="signInBtn" onclick="handleSignIn()"
               ontouchstart="apexTouchTrace()">
         <span class="g-mark">G</span>

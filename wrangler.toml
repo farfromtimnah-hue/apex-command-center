@@ -117,6 +117,9 @@ BS_LANDING_URL               = "https://apex.resonateai.online/start.html"
 TWILIO_FROM_NUMBER           = ""
 TWILIO_MESSAGING_SERVICE_SID = "MGc14bc35fd5618ff4e8367767feb67a73"
 REMINDER_TEXTS_ENABLED       = "1"
+# Pay first sign up: the one setup link text to a paid customer who has not finished. OFF: the approved texting
+# campaign covers appointment texts only. "1" turns it on (and shows the notice on the payment page).
+SETUP_TEXT_ENABLED           = ""
 # Meeting texts LIVE since 2026-11-15 (Nicole: "turn it on since it's tested end to end").
 # Admin meetings text only when the staff "Send text reminder" box is ticked; booking-link
 # meetings text only when the customer ticked the consent box.

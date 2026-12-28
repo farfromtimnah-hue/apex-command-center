@@ -8,7 +8,7 @@
   var page = window.location.pathname.split('/').pop() || 'index.html';
   /* Sign up is pay first now: the old questions and sign up pages open pay.html. A return from a payment
      started on the old page stays where it is. */
-  if (page === 'start.html' || (page === 'signup.html' && !q.get('session_id') && !q.get('paid'))) {
+  if (page === 'start.html' || (page === 'signup.html' && !q.get('session_id') && !q.get('paid') && !q.get('recover'))) {
     window.location.replace('pay.html' + window.location.search + window.location.hash);
     return;
   }

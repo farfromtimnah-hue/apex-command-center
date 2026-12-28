@@ -48159,6 +48159,7 @@ async function billingTick(env, tickAt) {
         function() { return billingAlertRetry(env); },
         function() { return billingEventRetry(env); },
         function() { return typeof billingSweep === "function" ? billingSweep(env, {}) : null; },
+        function() { return signupUnfinishedPaid(env); },
         function() { return signupSetupTexts(env); },
         function() { return billingDailySync(env, tickAt); },
         function() { return billingCancelIntentSweep(env); },
@@ -49118,6 +49119,7 @@ async function signupRecoverVerify(request, env, body) {
 // or a random setup key stored hashed; nothing the browser says about paying counts.
 // ===========================================================================
 var SIGNUP_SETUP_DAYS = 30;
+var SIGNUP_PAGES_PER_ADDRESS_DAY = 10;
 var SIGNUP_SETUP_INVITES_PER_DAY = 20;
 var SIGNUP_SITE = "https://apex.resonateai.online/join/";
 // Approved by Nicole word for word (2026-12-28). Any change needs a new yes.
@@ -49172,6 +49174,12 @@ async function signupGo(request, env, body) {
     var dayRows = await env.DB.prepare("SELECT COUNT(*) AS c FROM (SELECT 1 FROM billing_signups WHERE created_at > ? LIMIT " + SIGNUP_ROWS_PER_DAY_MAX + ")")
         .bind(new Date(Date.now() - 24 * 3600 * 1000).toISOString()).first();
     if (dayRows && dayRows.c >= SIGNUP_ROWS_PER_DAY_MAX) { return signupTooMany(); }
+    var from = (request.headers.get("CF-Connecting-IP") || "").slice(0, 64);
+    if (from) {
+        var mine = await env.DB.prepare("SELECT COUNT(*) AS c FROM billing_signups WHERE created_at > ? AND agreed_ip = ?")
+            .bind(new Date(Date.now() - 24 * 3600 * 1000).toISOString(), from).first();
+        if (mine && mine.c >= SIGNUP_PAGES_PER_ADDRESS_DAY) { return signupTooMany(); }
+    }
     var id = crypto.randomUUID(), token = passkeyNewToken();
     await env.DB.prepare(
         "INSERT INTO billing_signups (id, kind, client_id, person_id, livemode, state, plan_key, business_name, owner_name, phone_e164, language, claim_token, claim_expires_at, " +
@@ -49339,6 +49347,18 @@ async function handlePostBillingSetupLink(request, env) {
     var row = (await signupUnfinishedSetups(env)).filter(function(r) { return r.id === body.signup_id; })[0];
     if (!row) { return jsonErr("Not found", 404); }
     return jsonOk({ url: await signupNewSetupLink(env, row) });
+}
+
+// Paid 30 minutes ago and still not set up: the admins are told once (the existing "Sign up not finished" alert).
+async function signupUnfinishedPaid(env) {
+    var rows = await signupUnfinishedSetups(env);
+    for (var i = 0, told = 0; i < rows.length && told < 3; i++) {
+        var r = rows[i];
+        if (Date.now() - Date.parse(r.created_at) < 30 * 60000) { continue; }
+        if (await env.DB.prepare("SELECT 1 AS x FROM billing_alerts WHERE subject_id = ? AND kind = 'signup_unfinished' AND ref = 'paid'").bind(r.id).first()) { continue; }
+        await billingAlert(env, "signup_unfinished", { subject_id: r.id, signup_id: r.id, client_id: r.client_id, ref: "paid", name: r.business_name });
+        told++;
+    }
 }
 
 // The backup text: once, US and Canada numbers only, 20 minutes or more after payment, only while unfinished.

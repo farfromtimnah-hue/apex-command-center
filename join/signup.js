@@ -426,6 +426,8 @@
     else { finishWith(cameBack ? sid : savedSid, 0); }
     return;
   }
+  /* From the pay page: somebody who paid and lost the page gets back in with their phone number. */
+  if (q.get('recover')) { loadStatus().then(function () { recoverOpen(''); }); return; }
   loadStatus().then(function (s) {
     if (!s) { show('su-closed'); return; }
     if (!planKind) { show('su-nopick'); return; }

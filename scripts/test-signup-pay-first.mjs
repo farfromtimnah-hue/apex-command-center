@@ -42,6 +42,8 @@ async function world(env) {
   check("go: Portuguese returns to the Portuguese page", w.calls.stripe.filter((c) => c.path === "/v1/checkout/sessions").pop().params.get("success_url").indexOf("https://start.example.test/pt/pay.html") === 0 && pt.status === 200);
   check("go: a second visitor is not blocked by the first open payment page", pt.status === 200 && w.d.one("SELECT COUNT(*) AS c FROM billing_signups WHERE state = 'checkout'").c === 2);
   check("go: an unknown plan and a filled trap field are refused", (await w.go({ plan_key: "nope" })).status === 400 && (await w.go({ website: "x" })).status === 400);
+  let last; for (let i = 0; i < 11; i++) { last = await w.post("/api/signup/go", { plan_key: "cleaning_month", language: "en", website: "", preview: WORD }, { ip: "203.0.113.77" }); }
+  check("go: one address cannot open more than ten payment pages a day", last.status === 429 && w.d.one("SELECT COUNT(*) AS c FROM billing_signups WHERE agreed_ip = '203.0.113.77'").c === 10, last.text);
   const closed = await w.go({ preview: "" });
   check("go: closed when sign up is closed", closed.status === 400 && closed.json.code === "not_open");
 }
@@ -91,6 +93,14 @@ async function world(env) {
   const hook = await w.hook(w.completedEvent(session));
   const row = w.row();
   check("webhook: the account is made even if the browser never comes back", hook.status === 200 && row.state === "done" && !!w.d.one("SELECT 1 AS x FROM clients WHERE id = ?", row.client_id), hook.text);
+  // Lost the return page: the phone number on the payment gets them back (the existing recover routes).
+  const rs = await w.post("/api/signup/recover/start", { country: "1", phone: "407 555 0123" });
+  const rv = await w.post("/api/signup/recover/verify", { country: "1", phone: "407 555 0123", code: "123456" });
+  check("lost page: the phone number from the payment leads back to setup", rs.status === 200 && /invite-login\.html\?t=/.test((rv.json && rv.json.invite_url) || ""), rs.text + " " + rv.text);
+  w.d.x("UPDATE billing_signups SET livemode = 1, created_at = ?", new Date(Date.now() - 40 * 60000).toISOString());
+  await w.W.signupUnfinishedPaid(w.env); await w.W.signupUnfinishedPaid(w.env);
+  check("paid and unfinished: the admins are told once", w.d.q("SELECT 1 FROM billing_alerts WHERE ref = 'paid' AND kind = 'signup_unfinished'").length === 1);
+  w.d.x("UPDATE billing_signups SET livemode = 0, created_at = ?", new Date().toISOString());
   const list = await w.req("GET", "/api/billing/admin/setup-pending", undefined, { who: "dev" });
   // sandbox rows are left out of the staff list; make it a live one to read it
   w.d.x("UPDATE billing_signups SET livemode = 1");

@@ -177,11 +177,18 @@
   var cooldown = function (n) { window.clearTimeout(timer); cool = Math.max(0, Math.min(120, parseInt(n, 10) || 0)); tick(); };
   /* A number that already has an Apex passkey confirms with it, on the invite page. */
   var usePasskeyPage = function () { window.location.href = APP + 'invite-login.html?t=' + encodeURIComponent(invite); };
+  /* A link that is used up or replaced gets one fresh one, so nobody is stuck on a dead link. */
+  var renewed = false;
+  var renew = function () {
+    if (renewed) { return false; }
+    renewed = true; ss('del', 'apexInvite'); ss('del', 'apexSentFor'); setup(0);
+    return true;
+  };
   var sendCode = function () {
     say('e-code', '');
     post('passkey-invite/send-code', { t: invite }).then(function (res) {
       if (res.data.code === 'use_passkey') { usePasskeyPage(); return; }
-      if (res.status !== 200) { say('e-code', L.err.code); cooldown(0); return; }
+      if (res.status !== 200) { if (res.status !== 0 && renew()) { return; } say('e-code', L.err.code); cooldown(0); return; }
       say('code-sent', L.sent(info.masked_phone)); cooldown(res.data.resend_in);
     });
   };
@@ -198,7 +205,7 @@
     post('passkey-invite/verify-code', { t: invite, code: code }).then(function (res) {
       verifying = false;
       if (res.data.code === 'use_passkey') { usePasskeyPage(); return; }
-      if (res.status !== 200 || !res.data.options) { say('e-code', L.err.code); return; }
+      if (res.status !== 200 || !res.data.options) { if (res.data.restart && renew()) { return; } say('e-code', L.err.code); return; }
       options = res.data.options; say('e-create', ''); show('pv-create');
     });
   };

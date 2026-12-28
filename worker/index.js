@@ -49122,7 +49122,7 @@ async function signupRecoverVerify(request, env, body) {
 // or a random setup key stored hashed; nothing the browser says about paying counts.
 // ===========================================================================
 var SIGNUP_SETUP_DAYS = 30;
-var SIGNUP_PAGES_PER_ADDRESS_DAY = 10;
+var SIGNUP_PAGES_PER_ADDRESS_DAY = 40;
 var SIGNUP_SETUP_INVITES_PER_DAY = 20;
 var SIGNUP_SITE = "https://apex.resonateai.online/join/";
 // Approved by Nicole word for word (2026-12-28). Any change needs a new yes.

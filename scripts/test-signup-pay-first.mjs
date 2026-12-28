@@ -42,8 +42,8 @@ async function world(env) {
   check("go: Portuguese returns to the Portuguese page", w.calls.stripe.filter((c) => c.path === "/v1/checkout/sessions").pop().params.get("success_url").indexOf("https://start.example.test/pt/pay.html") === 0 && pt.status === 200);
   check("go: a second visitor is not blocked by the first open payment page", pt.status === 200 && w.d.one("SELECT COUNT(*) AS c FROM billing_signups WHERE state = 'checkout'").c === 2);
   check("go: an unknown plan and a filled trap field are refused", (await w.go({ plan_key: "nope" })).status === 400 && (await w.go({ website: "x" })).status === 400);
-  let last; for (let i = 0; i < 11; i++) { last = await w.post("/api/signup/go", { plan_key: "cleaning_month", language: "en", website: "", preview: WORD }, { ip: "203.0.113.77" }); }
-  check("go: one address cannot open more than ten payment pages a day", last.status === 429 && w.d.one("SELECT COUNT(*) AS c FROM billing_signups WHERE agreed_ip = '203.0.113.77'").c === 10, last.text);
+  let last; for (let i = 0; i < 41; i++) { last = await w.post("/api/signup/go", { plan_key: "cleaning_month", language: "en", website: "", preview: WORD }, { ip: "203.0.113.77" }); }
+  check("go: one address cannot open more than forty payment pages a day", last.status === 429 && w.d.one("SELECT COUNT(*) AS c FROM billing_signups WHERE agreed_ip = '203.0.113.77'").c === 40, last.text);
   const closed = await w.go({ preview: "" });
   check("go: closed when sign up is closed", closed.status === 400 && closed.json.code === "not_open");
 }

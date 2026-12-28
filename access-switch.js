@@ -466,7 +466,7 @@
   // ---- The billing panel on one business ------------------------------------------
   function planLabel(p, cfg) {
     if (!p.plan_key) { return ""; }
-    return (p.trade ? pick(TRADE, p.trade, cfg) : p.plan_key) + (p.interval ? ", " + pick(INTERVAL, p.interval, cfg) : "");
+    return (p.trade ? pick(TRADE, p.trade, cfg) : p.plan_key) + (String(p.plan_key).indexOf("starter_") === 0 ? " Starter" : "") + (p.interval ? ", " + pick(INTERVAL, p.interval, cfg) : "");
   }
   function drawPanel() {
     var cfg = panel.cfg, t = words(cfg), d = panel.data;

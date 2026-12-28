@@ -109,6 +109,8 @@
   $('cycle-year').addEventListener('click', function () { go('cleaning', 'year'); });
   $('build-month').addEventListener('click', function () { go('construction', 'month'); });
   $('build-year').addEventListener('click', function () { go('construction', 'year'); });
+  $('starter-month').addEventListener('click', function () { go('starter', 'month'); });
+  $('starter-year').addEventListener('click', function () { go('starter', 'year'); });
   [].forEach.call(document.querySelectorAll('[data-back]'), function (b) { b.addEventListener('click', function () { show('pv-pick'); }); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) { going = false; show('pv-pick'); } });
 

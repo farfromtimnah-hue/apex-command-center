@@ -49146,11 +49146,24 @@ function signupPageFor(lang, base) {
 // a Stripe coupon takes the difference off for 12 months (monthly) or the first invoice (yearly). Only new website
 // sign ups get it. The coupon ids are Worker vars; without one the plan is charged, and stated, as it is.
 var SIGNUP_YEAR_ONE = {
+    starter_month: { coupon: "COUPON_STARTER_MONTH",
+        en: "$97 a month for the first 12 months, then $194 a month.", pt: "$97 por mês nos primeiros 12 meses, depois $194 por mês." },
+    starter_year: { coupon: "COUPON_STARTER_YEAR",
+        en: "$970 for the first year, then $1,940 a year.", pt: "$970 no primeiro ano, depois $1,940 por ano." },
     construction_month: { coupon: "COUPON_CONSTRUCTION_MONTH",
         en: "$197 a month for the first 12 months, then $249 a month.", pt: "$197 por mês nos primeiros 12 meses, depois $249 por mês." },
     construction_year: { coupon: "COUPON_CONSTRUCTION_YEAR",
         en: "$1,970 for the first year, then $2,399 a year.", pt: "$1,970 no primeiro ano, depois $2,399 por ano." }
 };
+// The bottom building package (approved 2026-12-28). Its two billing_plans rows are kept active = 0 so that no
+// other path lists or sells them (old sign up, iPhone app, consulting move); only the pay first website flow does.
+// The plan_key stored on the sign up and the billing account ("starter_...") is how a bottom package buyer is known.
+var SIGNUP_STARTER_KEYS = ["starter_month", "starter_year"];
+async function signupStarterPlan(env, lm, planKey) {
+    if (SIGNUP_STARTER_KEYS.indexOf(planKey) === -1) { return null; }
+    return (await env.DB.prepare("SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE plan_key = ? AND livemode = ?")
+        .bind(planKey, lm).first()) || null;
+}
 function signupYearOne(env, planKey) {
     var y = Object.prototype.hasOwnProperty.call(SIGNUP_YEAR_ONE, planKey) ? SIGNUP_YEAR_ONE[planKey] : null;
     var id = y ? String(env[y.coupon] || "").trim() : "";
@@ -49187,8 +49200,9 @@ async function signupGo(request, env, body) {
     var open = r.open || await signupPreviewOk(env, r, typeof body.preview === "string" ? body.preview : "");
     if (!r.ready || !open) { return signupRefuse("not_open"); }
     var lm = r.livemode, s = r.settings;
-    var plan = r.plans.filter(function(p) { return p.plan_key === planKey; })[0];
-    if (!plan) { return signupRefuse("plan_unknown"); }
+    var plan = r.plans.filter(function(p) { return p.plan_key === planKey; })[0] || await signupStarterPlan(env, lm, planKey);
+    // The bottom package is never sold without its first year discount: its card states the discounted price.
+    if (!plan || (SIGNUP_STARTER_KEYS.indexOf(planKey) !== -1 && !signupYearOne(env, planKey))) { return signupRefuse("plan_unknown"); }
     var nowIso = new Date().toISOString();
     var dayRows = await env.DB.prepare("SELECT COUNT(*) AS c FROM (SELECT 1 FROM billing_signups WHERE created_at > ? LIMIT " + SIGNUP_ROWS_PER_DAY_MAX + ")")
         .bind(new Date(Date.now() - 24 * 3600 * 1000).toISOString()).first();
@@ -49573,7 +49587,7 @@ async function handleGetBillingStatus(request, env) {
     var a = r.acct;
     var price = null;
     if (g.user.access_ended === true && a.source === "stripe" && a.plan_key) {
-        var pr = (await billingActivePlans(env, a.livemode ? 1 : 0)).filter(function(x) { return x.plan_key === a.plan_key; })[0];
+        var pr = (await billingActivePlans(env, a.livemode ? 1 : 0)).filter(function(x) { return x.plan_key === a.plan_key; })[0] || await signupStarterPlan(env, a.livemode ? 1 : 0, a.plan_key);
         if (pr) { price = await billingPlanPrice(env, a.livemode ? 1 : 0, pr); }
     }
     var bs = g.user.access_ended === true ? await billingSettings(env) : {};
@@ -50074,7 +50088,7 @@ async function handlePostBillingRestart(request, env) {
     var mode = billingModeFor(env, settings, clientId);
     var lm = billingLivemode(mode);
     if (!mode || Number(r.acct.livemode) !== lm) { return signupRefuse("not_open", 409); }
-    var plan = (await billingActivePlans(env, lm)).filter(function(p) { return p.plan_key === r.acct.plan_key; })[0];
+    var plan = (await billingActivePlans(env, lm)).filter(function(p) { return p.plan_key === r.acct.plan_key; })[0] || await signupStarterPlan(env, lm, r.acct.plan_key);
     if (!plan) { return signupRefuse("plan_unavailable", 409); }
     if (!billingConsentGiven(body)) { return signupRefuse("consent_required"); }
     var out;

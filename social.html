@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
+       native-bridge.js?v=1788495974, so it is installed before anything that can throw.
+
+       WHY: the log showed "⚡️ JS Eval error A JavaScript exception occurred"
+       with no detail, and every downstream symptom (no WIRE-INIT, no WIRE-POLL,
+       no replay block, hasListeners=false forever) is consistent with a script
+       dying early. Capacitor only prints that generic string, so the actual
+       message, file, line and stack have to be captured here.
+
+       Buffers into a cookie as well as the console, because the native log is
+       only reachable once the Capacitor plugin exists -- which is exactly what
+       may not have happened yet when the error fires. native-bridge.js?v=1788495974 replays
+       this buffer into the native log once the plugin appears. -->
+  <script>
+  (function () {
+    var P = String(window.location.protocol || "").toLowerCase();
+    if (P !== "capacitor:" && P !== "ionic:" && P !== "file:") { return; }
+
+    function stash(kind, detail) {
+      var line = "[" + kind + "] " + detail;
+      try { if (window.console && console.log) { console.log("[APEXERR] " + line); } } catch (e) {}
+      // Same cookie the trace buffer uses, so one replay surfaces both.
+      try {
+        var name = "apextrace=";
+        var parts = String(document.cookie || "").split(";");
+        var buf = "";
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i];
+          while (p.charAt(0) === " ") { p = p.substring(1); }
+          if (p.indexOf(name) === 0) { buf = decodeURIComponent(p.substring(name.length)); break; }
+        }
+        buf = buf + (buf ? "\n" : "") + "ERR " + line;
+        if (buf.length > 7000) { buf = buf.slice(buf.length - 7000); }
+        document.cookie = "apextrace=" + encodeURIComponent(buf) + "; max-age=86400; path=/";
+      } catch (e) {}
+      // And straight to native if the plugin is already up.
+      try {
+        var C = window.Capacitor;
+        if (C && C.Plugins && C.Plugins.ApexLockCover && C.Plugins.ApexLockCover.trace) {
+          C.Plugins.ApexLockCover.trace({ message: "JSERROR " + line });
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener("error", function (ev) {
+      // Resource load failures (img/script 404) surface here with no ev.error;
+      // they are worth seeing too, since a failed script tag would explain a
+      // missing function just as well as a thrown exception.
+      if (ev && ev.target && ev.target !== window && ev.target.tagName) {
+        stash("RESOURCE", ev.target.tagName + " failed to load: " +
+          (ev.target.src || ev.target.href || "?"));
+        return;
+      }
+      var e = ev && ev.error;
+      stash("ERROR",
+        (ev && ev.message ? ev.message : "?") +
+        " @ " + (ev && ev.filename ? ev.filename : "?") +
+        ":" + (ev && ev.lineno !== undefined ? ev.lineno : "?") +
+        ":" + (ev && ev.colno !== undefined ? ev.colno : "?") +
+        " | stack=" + (e && e.stack ? String(e.stack).slice(0, 400) : "none"));
+    }, true);
+
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      stash("REJECTION",
+        (r && r.message ? r.message : String(r)) +
+        " | stack=" + (r && r.stack ? String(r.stack).slice(0, 400) : "none"));
+    });
+
+    window.__apexErrHookInstalled = true;
+  })();
+  </script>
+  <script src="native-bridge.js?v=1798312917"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a1a1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
+  <link rel="stylesheet" href="mobile.css">
+  <script src="pwa.js?v=1798312932" defer></script>
+  <title data-title-pt="Apex — Redes sociais" data-title-en="Apex &#8212; Social">Apex — Redes sociais</title>
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --surface:  #f9f7f4;
+      --header:   #1a1a1d;
+      --gold:     #C9A43A;
+      --gold-dim: rgba(201,164,58,0.14);
+      --brown:    #7a5c2e;
+      --text:     #1a1a1d;
+      --muted:    #6b6660;
+      --border:   #e8e2d9;
+      --card:     #ffffff;
+      --radius:   10px;
+      --shadow:   0 2px 16px rgba(26,26,29,0.08);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--surface);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Bilingual ───────────────────────────────────────────────────────── */
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+    #appHeader {
+      background: var(--header);
+      height: 64px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      gap: 16px;
+    }
+    .header-right { display: flex; align-items: center; gap: 14px; }
+    .user-pill { display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.7); font-size: 13px; }
+    .role-badge {
+      background: var(--gold-dim); border: 1px solid rgba(201,164,58,0.4); color: var(--gold);
+      font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;
+      padding: 2px 8px; border-radius: 10px;
+    }
+    .btn-header {
+      background: transparent; border: 1.5px solid rgba(255,255,255,0.18);
+      color: rgba(255,255,255,0.75); font-family: 'Inter', sans-serif; font-size: 12px;
+      font-weight: 500; padding: 5px 13px; border-radius: 20px; cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .btn-header:hover { border-color: rgba(255,255,255,0.45); color: #fff; }
+    .lang-btn {
+      background: transparent; border: 1.5px solid var(--gold); color: var(--gold);
+      font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+      padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s;
+    }
+    .lang-btn:hover { background: var(--gold-dim); }
+
+    /* ── Loading screen ──────────────────────────────────────────────────── */
+    #loadingScreen {
+      flex: 1; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px; color: var(--muted); font-size: 14px;
+    }
+    #loadingScreen[hidden] { display: none !important; }
+    .spinner {
+      width: 32px; height: 32px; border: 3px solid var(--border);
+      border-top-color: var(--gold); border-radius: 50%; animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── App main ────────────────────────────────────────────────────────── */
+    #appMain {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .page-wrap { padding: 28px 32px; display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 1144px; margin: 0 auto; }
+    .page-title { font-size: 32px; line-height: 1.15; }
+    .page-sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
+    .social-top { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+    .social-msg { font-size: 14px; color: var(--muted); min-height: 0; }
+    .social-msg:empty { display: none; }
+    .social-msg.is-error { color: var(--red, #b42d28); }
+    .social-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+    .sc-card { background: var(--card); border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .sc-kicker { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--muted); }
+    .sc-lang { background: var(--fill, rgba(120,120,128,.12)); border-radius: 10px; padding: 0 9px; }
+    .sc-name { font-size: 18px; overflow-wrap: anywhere; }
+    .sc-state { display: flex; gap: 10px; align-items: flex-start; border-radius: 14px; padding: 10px 12px; background: var(--fill, rgba(120,120,128,.12)); }
+    .sc-state svg { width: 22px; height: 22px; flex-shrink: 0; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .sc-state b { display: block; font-size: 15px; }
+    .sc-state span { display: block; font-size: 14px; color: var(--muted); }
+    .sc-state.is-warn { background: rgba(180,45,40,.09); color: var(--red, #b42d28); }
+    .sc-nums { display: flex; gap: 28px; flex-wrap: wrap; }
+    .sc-num strong { display: block; font-size: 34px; line-height: 1.15; }
+    .sc-num.is-old strong { color: var(--muted); }
+    .sc-num span, .sc-num small { display: block; font-size: 14px; color: var(--muted); }
+    .sc-num small { font-size: 13px; }
+    .sc-hand { border: 1px dashed var(--muted); border-radius: 8px; padding: 0 6px; width: max-content; }
+    .sc-note { font-size: 14px; color: var(--muted); }
+    .sc-note.is-error { color: var(--red, #b42d28); }
+    .sc-goal-row { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+    .sc-track { height: 10px; border-radius: 6px; background: var(--track, rgba(120,120,128,.14)); margin-top: 6px; overflow: hidden; }
+    .sc-track i { display: block; height: 100%; border-radius: 6px; background: var(--text); }
+    .sc-reached { font-size: 14px; border-radius: 14px; padding: 10px 12px; background: var(--gold-dim); }
+    .sc-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto; }
+    .sc-form { display: flex; flex-direction: column; gap: 10px; }
+    .sc-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+    .sc-form input, .sc-form select { font: inherit; font-size: 16px; min-height: 46px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 8px 12px; }
+    .sc-form select { -webkit-appearance: menulist; appearance: auto; }
+    .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
+    .page-wrap button:disabled { opacity: .5; cursor: default; }
+    .page-wrap button:focus-visible, .sc-form input:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .btn-gold, .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
+    .btn-gold { background: var(--text); color: #fff; border: 0; }
+    .btn-line { background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
+    #refreshAll { font-size: 16px; min-height: 48px; padding: 12px 22px; }
+    .empty-state { color: var(--muted); font-size: 14px; padding: 20px 0; }
+    .error-msg { color: var(--red, #b42d28); font-size: 14px; }
+    @media (max-width: 768px) {
+      .page-wrap { padding: 20px 14px; }
+      .social-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+  <script src="bs-ui.js?v=1798312922"></script>
+  <link rel="stylesheet" href="bs.css?v=1798312921">
+</head>
+<body class="lang-pt">
+
+  <header id="appHeader">
+    <div class="header-right">
+      <div class="user-pill">
+        <span id="headerEmail"></span>
+        <span class="role-badge" id="headerRole"></span>
+      </div>
+      <button class="lang-btn" data-help="admin-menu-language-learn#menu#2" onclick="apexNavToggleLang()">
+        <span class="show-pt">EN</span>
+        <span class="show-en">PT</span>
+      </button>
+      <button class="btn-header" onclick="handleSignOut()">
+        <span class="show-pt">Sair</span>
+        <span class="show-en">Sign out</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="pageWrapper">
+    <div id="navSidebar"></div>
+    <div id="contentArea">
+      <div id="loadingScreen">
+        <div class="spinner"></div>
+        <span class="show-pt">Carregando...</span>
+        <span class="show-en">Loading...</span>
+      </div>
+      
+      <main id="appMain" hidden>
+        <div class="page-wrap">
+          <div class="social-top">
+            <div>
+              <h1 class="page-title"><span class="show-pt">Redes sociais</span><span class="show-en">Social</span></h1>
+              <p class="page-sub"><span class="show-pt">Seus seis canais. Salvo todos os dias.</span><span class="show-en">Your six channels. Saved every day.</span></p>
+            </div>
+            <button type="button" class="btn-gold" id="refreshAll" onclick="refreshNow('')" disabled></button>
+            <div class="social-msg" id="topMsg" role="status"></div>
+          </div>
+          <div id="socialGrid" class="social-grid"><div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div></div>
+          <p class="sc-note"><span class="show-pt">Os números do YouTube aparecem sempre separados. Eles nunca são somados aos do Instagram ou do Facebook.</span><span class="show-en">YouTube numbers are always shown on their own. They are never added to Instagram or Facebook.</span></p>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
+    integrity="sha384-5y/1XyjXGriVPCsfTI3ap84Bg9Db2y/GiQjR3nbrVJE03bworx9G08uSJEMme/mI"
+    crossorigin="anonymous"></script>
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
+    integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
+    crossorigin="anonymous"></script>
+  <script src="nav.js?v=1798475550"></script>
+  <script src="help-config.js"></script>
+  <script src="help-core.js"></script>
+  <script src="help-widget.js"></script>
+
+  <script>
+    var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+
+    var FIREBASE_CONFIG = {
+      apiKey:            "AIzaSyB_OFg5ouKAu61vObNsHJaGQO0TikaIhy8",
+      authDomain:        "apex-command-center-4b038.firebaseapp.com",
+      projectId:         "apex-command-center-4b038",
+      storageBucket:     "apex-command-center-4b038.firebasestorage.app",
+      messagingSenderId: "894743550437",
+      appId:             "1:894743550437:web:45041f841f7e8196db770c"
+    };
+
+    var auth        = null;
+    var currentUser = null;
+
+    function handleSignOut() {
+      if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      auth.signOut().then(function () {
+        sessionStorage.removeItem("apex_role");
+        sessionStorage.removeItem("apex_email");
+        sessionStorage.removeItem("apex_display_name");
+        sessionStorage.removeItem("apex_avatar_url");
+        window.location.href = "index.html";
+      });
+    }
+
+    function getToken() {
+      if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
+      return currentUser.getIdToken();
+    }
+
+    function apiFetch(path, opts) {
+      path = window.apexSidePath ? window.apexSidePath(path, opts) : path;
+      return getToken().then(function (token) {
+        var method = (opts && opts.method) || "GET";
+        var headers = { "Authorization": "Bearer " + token };
+        var fetchOpts = { method: method, headers: headers };
+        if (opts && opts.body) {
+          headers["Content-Type"] = "application/json";
+          fetchOpts.body = JSON.stringify(opts.body);
+        }
+        return fetch(WORKER_URL + path, fetchOpts);
+      });
+    }
+
+        function isEn() {
+      return window.apexIsEn ? window.apexIsEn() : document.body.classList.contains("lang-en");
+    }
+    function t(pt, en) { return isEn() ? en : pt; }
+
+function escHtml(str) {
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function populateHeaderUser(email, displayName, avatarUrl) {
+      var emailEl = document.getElementById("headerEmail");
+      if (!emailEl) { return; }
+      var firstName;
+      if (displayName && displayName.trim()) {
+        var dn = displayName.trim();
+        firstName = dn.indexOf(" ") > -1 ? dn.split(" ")[0] : dn;
+      } else {
+        var atIdx = email ? email.indexOf("@") : -1;
+        firstName = atIdx > -1 ? email.slice(0, atIdx) : (email || "");
+      }
+      var label = firstName || email;
+      var imgHtml = "";
+      if (avatarUrl) {
+        var src = WORKER_URL + "/api/users/" + encodeURIComponent(email) + "/avatar-image";
+        imgHtml = "<img src=\"" + src + "\" alt=\"\" style=\"width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;\">";
+      } else {
+        var initial = (label.charAt(0) || "?").toUpperCase();
+        imgHtml = "<span style=\"display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(201,164,58,0.25);color:#c9a43a;font-size:13px;font-weight:700;vertical-align:middle;margin-right:6px;\">" + escHtml(initial) + "</span>";
+      }
+      emailEl.innerHTML = imgHtml + "<span style=\"vertical-align:middle;\">" + escHtml(firstName) + "</span>";
+    }
+
+    /* SOCIAL-START */
+    var state = { data: null, busy: {}, notes: {}, form: null, confirm: "", loadError: "" };
+
+    var NETWORK_NAMES = { instagram: ["Instagram", "Instagram"], facebook: ["Página do Facebook", "Facebook Page"], youtube: ["YouTube", "YouTube"] };
+    var METRIC_LABELS = {
+      followers_count: ["seguidores", "followers"], follows_count: ["seguindo", "following"], media_count: ["publicações", "posts"],
+      fan_count: ["curtidas", "likes"], subscriberCount: ["inscritos", "subscribers"],
+      viewCount: ["visualizações no total", "views, all time"], videoCount: ["vídeos", "videos"]
+    };
+    var ICONS = {
+      connected: '<path d="M5 12l4 4 10-10"/>',
+      collecting: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
+      needs_reconnect: '<path d="M20 11a8 8 0 1 0-2 6"/><path d="M20 4v7h-7"/>',
+      failed: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+      not_connected: '<circle cx="12" cy="12" r="8"/><path d="M6 6l12 12"/>'
+    };
+    var STATE_NAMES = {
+      connected: ["Conectado", "Connected"], collecting: ["Coletando", "Collecting"],
+      needs_reconnect: ["Precisa reconectar", "Needs reconnect"], failed: ["Não atualizou", "Could not update"],
+      not_connected: ["Não conectado", "Not connected"]
+    };
+
+    function pair(p) { return p ? t(p[0], p[1]) : ""; }
+    function num(n) { return Number(n).toLocaleString("en-US"); }
+    function dayName(day) {
+      return new Intl.DateTimeFormat(isEn() ? "en-US" : "pt-BR", { timeZone: "UTC", month: "long", day: "numeric" }).format(new Date(day + "T12:00:00Z"));
+    }
+    function easternDay(d) { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); }
+    function updatedText(iso) {
+      if (!iso) { return ""; }
+      var d = new Date(iso), day = easternDay(d);
+      var time = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+      var when = day === easternDay(new Date()) ? t("hoje", "today") : dayName(day);
+      return t("Atualizado " + when + ", " + time, "Updated " + when + ", " + time);
+    }
+
+    function stateLines(c) {
+      var hasNumbers = !!c.saved_day;
+      if (c.state === "connected") { return [updatedText(c.updated_at)]; }
+      if (c.state === "collecting") { return [t("Ainda não há histórico para comparar", "Not enough history to compare yet"), updatedText(c.updated_at)]; }
+      if (c.state === "not_connected") {
+        return [hasNumbers ? t("Números adicionados à mão, de ", "Numbers added by hand, from ") + dayName(c.saved_day) : t("Ainda sem números", "No numbers yet")];
+      }
+      return [hasNumbers ? t("Números salvos de ", "Saved numbers from ") + dayName(c.saved_day) : t("Ainda sem números", "No numbers yet")];
+    }
+
+    function changeText(change) {
+      if (!change) { return ""; }
+      var n = change.value, d = change.days;
+      if (n === 0) { return t("Sem mudança em " + d + " dias", "No change in " + d + " days"); }
+      var size = num(Math.abs(n));
+      return n > 0 ? t(size + " a mais em " + d + " dias", size + " more in " + d + " days")
+        : t(size + " a menos em " + d + " dias", size + " fewer in " + d + " days");
+    }
+
+    function numbersHtml(c) {
+      var old = c.state === "needs_reconnect" || c.state === "failed";
+      var h = "";
+      c.numbers.forEach(function (n, i) {
+        if (n.value === null) {
+          // No number is never shown as zero.
+          if (n.unavailable) { h += '<div class="sc-num"><span>' + pair(METRIC_LABELS[n.metric]) + ": " + t("não disponível", "not available") + '</span></div>'; }
+          return;
+        }
+        h += '<div class="sc-num' + (old ? " is-old" : "") + '"><strong>' + num(n.value) + '</strong><span>' + pair(METRIC_LABELS[n.metric]) + '</span>';
+        if (i === 0 && c.change) { h += '<small>' + changeText(c.change) + '</small>'; }
+        if (n.source === "hand") {
+          h += '<small class="sc-hand">' + t("adicionado à mão", "added by hand") + '</small>' +
+            '<small>' + dayName(n.day) + '</small>' +
+            '<button type="button" class="sc-link" onclick="askRemove(\'' + c.id + '\',\'' + n.metric + '\')">' + t("Remover", "Remove") + '</button>';
+        }
+        h += '</div>';
+      });
+      return h ? '<div class="sc-nums">' + h + '</div>' : "";
+    }
+
+    function confirmHtml(c) {
+      var parts = state.confirm.split("|");
+      if (parts[0] !== c.id) { return ""; }
+      return '<div class="sc-form"><div class="sc-note">' + t("Remover este número adicionado à mão?", "Remove this number added by hand?") + '</div>' +
+        '<div class="sc-actions"><button type="button" class="btn-gold" onclick="doRemove()">' + t("Sim, remover", "Yes, remove") + '</button>' +
+        '<button type="button" class="btn-line" onclick="state.confirm=\'\';render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
+    }
+
+    function goalHtml(c) {
+      var g = c.goal;
+      if (!g || g.value === null) { return ""; }
+      if (g.reached) { return '<div class="sc-reached">' + escHtml(t(g.reached_pt, g.reached_en)) + '</div>'; }
+      var pct = Math.min(100, Math.round((g.value / g.target) * 100));
+      return '<div><div class="sc-goal-row"><span>' + escHtml(t(g.label_pt, g.label_en)) + '</span><b>' + num(g.value) + t(" de ", " of ") + num(g.target) + '</b></div>' +
+        '<div class="sc-track"><i style="width:' + pct + '%"></i></div></div>';
+    }
+
+    function heldHtml(c) {
+      var likes = c.numbers.filter(function (n) { return n.metric === "fan_count"; })[0];
+      if (c.network !== "facebook" || !likes || likes.value === null || likes.value >= 100) { return ""; }
+      return '<p class="sc-note">' + t("Visualizações e engajamento: aparecem depois de 100 curtidas.", "Views and engagement: show after 100 likes.") + '</p>';
+    }
+
+    function refreshLabel(c) {
+      if (state.busy[c.id]) { return t("Atualizando...", "Refreshing..."); }
+      if (c.can_refresh && c.state === "failed") { return t("Tentar novamente", "Try again"); }
+      if (c.can_refresh && (c.state === "needs_reconnect" || c.state === "not_connected")) { return t("Verificar de novo", "Check again"); }
+      return t("Atualizar agora", "Refresh now");
+    }
+
+    function formHtml(c) {
+      var f = state.form;
+      if (!f || f.id !== c.id) { return ""; }
+      var options = c.hand_metrics.map(function (m) {
+        return '<option value="' + m + '"' + (m === f.metric ? " selected" : "") + '>' + pair(METRIC_LABELS[m]) + '</option>';
+      }).join("");
+      return '<div class="sc-form">' +
+        '<label>' + t("Qual número", "Which number") + '<select id="hMetric" onchange="state.form.metric=this.value">' + options + '</select></label>' +
+        '<label>' + t("Valor", "Value") + '<input type="text" id="hValue" inputmode="numeric" maxlength="14" value="' + escHtml(f.value) + '" oninput="state.form.value=this.value"></label>' +
+        '<label>' + t("Data em que você viu", "Date you saw it") + '<input type="date" id="hDay" value="' + escHtml(f.day) + '" max="' + escHtml(state.data.today) + '" onchange="state.form.day=this.value"></label>' +
+        (f.error ? '<div class="sc-note is-error">' + escHtml(f.error) + '</div>' : "") +
+        '<div class="sc-actions"><button type="button" class="btn-gold" onclick="saveHand()"' + (f.saving ? " disabled" : "") + '>' + t("Salvar", "Save") + '</button>' +
+        '<button type="button" class="btn-line" onclick="state.form=null;render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
+    }
+
+    function cardHtml(c) {
+      var warn = c.state === "needs_reconnect" || c.state === "failed";
+      var note = state.notes[c.id];
+      var h = '<article class="sc-card" data-channel="' + c.id + '">' +
+        '<div class="sc-kicker">' + pair(NETWORK_NAMES[c.network]) + '<span class="sc-lang">' + (c.language === "pt" ? t("Português", "Portuguese") : t("Inglês", "English")) + '</span></div>' +
+        '<h2 class="sc-name">' + escHtml(c.name) + '</h2>' +
+        '<div class="sc-state' + (warn ? " is-warn" : "") + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[c.state] + '</svg><div><b>' + pair(STATE_NAMES[c.state]) + '</b>' +
+        stateLines(c).map(function (line) { return '<span>' + escHtml(line) + '</span>'; }).join("") + '</div></div>' +
+        numbersHtml(c) + confirmHtml(c) + heldHtml(c) + goalHtml(c);
+      if (!c.can_refresh) {
+        h += '<p class="sc-note">' + (c.network === "youtube"
+          ? t("Conectar o YouTube ainda não está disponível.", "Connecting YouTube is not available yet.")
+          : t("Os números automáticos deste canal ainda não estão disponíveis.", "Automatic numbers for this channel are not available yet.")) + '</p>';
+      }
+      if (note) { h += '<div class="sc-note' + (note.error ? " is-error" : "") + '" role="status">' + escHtml(t(note.pt, note.en)) + '</div>'; }
+      h += formHtml(c);
+      h += '<div class="sc-actions"><button type="button" class="btn-line" onclick="refreshNow(\'' + c.id + '\')"' +
+        (!c.can_refresh || state.busy[c.id] ? " disabled" : "") + '>' + refreshLabel(c) + '</button>';
+      if (!state.form || state.form.id !== c.id) {
+        h += '<button type="button" class="btn-line" onclick="openHand(\'' + c.id + '\')">' + t("Adicionar número à mão", "Add a number by hand") + '</button>';
+      }
+      return h + '</div></article>';
+    }
+
+    function render() {
+      var grid = document.getElementById("socialGrid");
+      var all = document.getElementById("refreshAll");
+      var top = document.getElementById("topMsg");
+      var busy = Object.keys(state.busy).length > 0;
+      var channels = state.data ? state.data.channels : [];
+      all.textContent = busy ? t("Atualizando...", "Refreshing...") : t("↻ Atualizar agora", "↻ Refresh now");
+      all.disabled = busy || !channels.some(function (c) { return c.can_refresh; });
+      var message = "";
+      if (state.loadError) { message = t("Não foi possível carregar. ", "Could not load. ") + state.loadError; }
+      else if (state.notes.top) { message = t(state.notes.top.pt, state.notes.top.en); }
+      else if (state.data && !state.data.sync_on) { message = t("O salvamento automático está desligado agora.", "Automatic saving is turned off right now."); }
+      top.textContent = message;
+      top.className = "social-msg" + (state.loadError || (state.notes.top && state.notes.top.error) ? " is-error" : "");
+      if (!state.data) {
+        if (state.loadError) { grid.innerHTML = '<div><button type="button" class="btn-line" onclick="loadSocial()">' + t("Tentar novamente", "Try again") + '</button></div>'; }
+        return;
+      }
+      grid.innerHTML = channels.map(cardHtml).join("");
+    }
+
+    function readJson(res) {
+      return res.json().then(function (d) { return { ok: res.ok, status: res.status, data: d }; });
+    }
+    function errorText(r) {
+      return r.data && r.data.error_pt ? t(r.data.error_pt, r.data.error_en) : ((r.data && r.data.error) || ("HTTP " + r.status));
+    }
+
+    function loadSocial() {
+      return apiFetch("/api/bs/social").then(readJson).then(function (r) {
+        if (!r.ok) { throw new Error(errorText(r)); }
+        state.data = r.data;
+        state.loadError = "";
+        render();
+      }).catch(function (e) { state.loadError = e.message; render(); });
+    }
+
+    var RESULT_NOTES = {
+      failed: { pt: "Não foi possível atualizar. Tente novamente.", en: "Could not update. Try again.", error: true },
+      rate: { pt: "A plataforma pediu para esperar. O Apex tenta de novo sozinho.", en: "The platform asked us to wait. Apex will try again by itself.", error: true },
+      paused: { pt: "O salvamento está pausado agora.", en: "Saving is paused right now." },
+      needs_reconnect: { pt: "O acesso foi recusado.", en: "Access was refused.", error: true },
+      not_connected: { pt: "O acesso do Apex ainda não vê esta conta.", en: "Apex's access cannot see this account yet." }
+    };
+
+    // "Refresh now": one channel, or every channel when id is "".
+    function refreshNow(id) {
+      if (!state.data || Object.keys(state.busy).length) { return Promise.resolve(); }
+      state.data.channels.forEach(function (c) { if (c.can_refresh && (!id || c.id === id)) { state.busy[c.id] = true; delete state.notes[c.id]; } });
+      delete state.notes.top;
+      if (!Object.keys(state.busy).length) { return Promise.resolve(); }
+      render();
+      return apiFetch("/api/bs/social/refresh", { method: "POST", body: id ? { connection_id: id } : {} }).then(readJson).then(function (r) {
+        if (!r.ok) { throw new Error(errorText(r)); }
+        r.data.results.forEach(function (x) {
+          if (x.result === "too_soon") { state.notes[x.id] = { pt: "Espere " + x.wait + " segundos e tente de novo.", en: "Wait " + x.wait + " seconds and try again." }; }
+          else if (RESULT_NOTES[x.result]) { state.notes[x.id] = RESULT_NOTES[x.result]; }
+        });
+        state.busy = {};
+        return loadSocial();
+      }).catch(function () {
+        state.busy = {};
+        state.notes.top = { pt: "Não foi possível atualizar. Os números abaixo são os últimos salvos.", en: "Could not refresh. The numbers below are the last saved ones.", error: true };
+        render();
+      });
+    }
+
+    function openHand(id) {
+      var channel = state.data.channels.filter(function (c) { return c.id === id; })[0];
+      if (!channel) { return; }
+      delete state.notes[id];
+      state.confirm = "";
+      state.form = { id: id, metric: channel.hand_metrics[0], value: "", day: state.data.today, error: "", saving: false };
+      render();
+    }
+
+    function saveHand() {
+      var f = state.form;
+      if (!f || f.saving) { return Promise.resolve(); }
+      f.saving = true; f.error = "";
+      render();
+      return apiFetch("/api/bs/social/hand", { method: "POST", body: { connection_id: f.id, metric: f.metric, value: f.value, day: f.day } })
+        .then(readJson).then(function (r) {
+          if (!r.ok) { f.saving = false; f.error = errorText(r); render(); return; }
+          state.notes[f.id] = r.data.platform_shown
+            ? { pt: "Salvo. Para esse dia aparece o número da plataforma.", en: "Saved. For that day the platform's own number is shown." }
+            : { pt: "Salvo.", en: "Saved." };
+          state.form = null;
+          return loadSocial();
+        }).catch(function () {
+          f.saving = false;
+          f.error = t("Não foi salvo. Tente novamente.", "It was not saved. Try again.");
+          render();
+        });
+    }
+
+    function askRemove(id, metric) { state.form = null; state.confirm = id + "|" + metric; render(); }
+    function doRemove() {
+      var parts = state.confirm.split("|");
+      var channel = state.data.channels.filter(function (c) { return c.id === parts[0]; })[0];
+      var number = channel && channel.numbers.filter(function (n) { return n.metric === parts[1]; })[0];
+      if (!number) { return Promise.resolve(); }
+      state.confirm = "";
+      return apiFetch("/api/bs/social/hand/remove", { method: "POST", body: { connection_id: parts[0], metric: parts[1], day: number.day } })
+        .then(readJson).then(function (r) {
+          if (!r.ok) { throw new Error(errorText(r)); }
+          delete state.notes[parts[0]];
+          return loadSocial();
+        }).catch(function () {
+          state.notes[parts[0]] = { pt: "Não foi removido. Tente novamente.", en: "It was not removed. Try again.", error: true };
+          render();
+        });
+    }
+
+    function pageReady() {
+      document.addEventListener("apex:langchange", render);
+      loadSocial();
+    }
+    /* SOCIAL-END */
+
+    function setupPage(role) {
+      var roleEl  = document.getElementById("headerRole");
+      var email = sessionStorage.getItem("apex_email") || (currentUser ? currentUser.email : "");
+      var displayName = sessionStorage.getItem("apex_display_name") || null;
+      var avatarUrl = sessionStorage.getItem("apex_avatar_url") || null;
+      populateHeaderUser(email, displayName, avatarUrl);
+      if (roleEl)  { roleEl.textContent  = role; }
+
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden       = false;
+
+      window.initNav && window.initNav();
+      pageReady();
+    }
+
+    function fetchAndApplyRole() {
+      return getToken().then(function(token) {
+        return fetch(WORKER_URL + "/api/role", {
+          headers: { "Authorization": "Bearer " + token },
+          cache: "no-store"
+        });
+      }).then(function(res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      }).then(function(data) {
+        sessionStorage.setItem("apex_role",         data.role);
+        sessionStorage.setItem("apex_email",        data.email);
+        sessionStorage.setItem("apex_display_name", data.display_name || "");
+        sessionStorage.setItem("apex_avatar_url",   data.avatar_url   || "");
+        if (window.apexApplyRoleLanguage) { window.apexApplyRoleLanguage(data); }
+        var roleEl = document.getElementById("headerRole");
+        if (roleEl) { roleEl.textContent = data.role; }
+        populateHeaderUser(data.email, data.display_name || null, data.avatar_url || null);
+        return data;
+      });
+    }
+
+    function init() {
+      firebase.initializeApp(FIREBASE_CONFIG);
+      auth = firebase.auth();
+      auth.onAuthStateChanged(function (user) {
+        if (!user) {
+          var hadCachedRole = sessionStorage.getItem("apex_role");
+          if (hadCachedRole) {
+            // WAIT, THEN EITHER BOOT OR BAIL -- never neither.
+            //
+            // Firebase reports a momentary null user during a token refresh
+            // and then restores the session. The old code only handled the bad
+            // outcome: if the user came back within the second it did NOTHING,
+            // and because this branch returns, setupPage() had already been
+            // skipped. The page sat on "Carregando..." with no navigation,
+            // forever, and a refresh replayed the same race -- only retyping
+            // the URL and logging in again cleared it.
+            //
+            // Seen live 2026-08-30, on every page at once, right after a
+            // worker deploy forced exactly that token refresh.
+            setTimeout(function () {
+              if (!auth.currentUser) { window.location.href = "index.html"; return; }
+              // Session came back. Boot the page the callback skipped.
+              currentUser = auth.currentUser;
+              try { setupPage(hadCachedRole); } catch (e) {}
+              if (typeof fetchAndApplyRole === "function") {
+                fetchAndApplyRole().catch(function () {});
+              }
+            }, 1000);
+            return;
+          }
+          window.location.href = "index.html";
+          return;
+        }
+        currentUser = user;
+        var cached = sessionStorage.getItem("apex_role");
+        if (cached) {
+          setupPage(cached);
+        }
+
+        fetchAndApplyRole().then(function(data) {
+          if (!cached) {
+            setupPage(data.role);
+          }
+        }).catch(function () {
+          if (!cached) { window.location.href = "index.html"; }
+        });
+      });
+
+      window.addEventListener("pageshow", function(evt) {
+        if (evt.persisted && currentUser) {
+          fetchAndApplyRole().catch(function() {});
+        }
+      });
+    }
+
+    window.onload = function () { init(); };
+  </script>
+  <!-- Mobile nav containers: static HTML on purpose. A previous runtime-
+       injected fixed-position nav broke the desktop flex layout, so these
+       must exist in the markup from page load. nav.js only fills them in;
+       mobile.css alone controls their visibility and positioning. -->
+  <div id="mobile-tab-bar"></div>
+  <div id="mobile-more-menu"></div>
+</body>
+</html>

@@ -2,6 +2,52 @@
  "version": 1,
  "note": "Every table of worker/schema.sql and migrations/*.sql. action: delete (where uses ?1 = business id; order: lower first; key: the column a batch is picked by when the table has no rowid), keep (reason), none (not about a business), shared (rule), special. A table with a client_id is never 'none'. Files: column keys and exact prefix patterns; picture true, false or 'image' (by content type or extension).",
  "tables": {
+  "social_advice": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_job": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_marker": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_metric_daily": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50,
+   "key": "connection_id"
+  },
+  "social_post_metric": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50,
+   "key": "post_id"
+  },
+  "social_post": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 51
+  },
+  "social_connection": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 52
+  },
+  "social_rule": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_usage": {
+   "action": "none",
+   "reason": "Apex's own count of rows written; no business data"
+  },
   "accounts": {
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"

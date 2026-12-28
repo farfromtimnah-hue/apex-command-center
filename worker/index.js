@@ -10,6 +10,7 @@ import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
+import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove } from "./social-stats.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
 import CONTRACT_STATE_CHECKLIST_V1 from "../data/contract-state-checklist-v1.json";
@@ -79604,6 +79605,36 @@ async function handlePutBsPromoEntry(slug, lang, request, env) {
     }
 }
 
+// ---- Social numbers (worker/social-stats.mjs) ------------------------------
+// Staff only. The business is taken from the signed in user, never from the
+// address or the body: every staff login works on Apex's own channels.
+function socialDeps() {
+    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram };
+}
+async function handleBsSocial(request, env, action) {
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (!bsIsStaff(user)) { return jsonErr("Forbidden", 403); }
+    var business = "apex";
+    try {
+        if (action === "cards") { return jsonOk(await socialCards(env, business, Date.now())); }
+        var body = await request.json().catch(function() { return null; });
+        if (!body || typeof body !== "object" || Array.isArray(body)) { return jsonErr2("Dados inválidos.", "Invalid data.", 400); }
+        if (action === "refresh") {
+            var id = body.connection_id;
+            if (id !== undefined && id !== null && typeof id !== "string") { return jsonErr2("Dados inválidos.", "Invalid data.", 400); }
+            var done = await socialRefresh(env, business, id || null, Date.now(), socialDeps());
+            return done ? jsonOk(done) : jsonErr("Not found", 404);
+        }
+        var out = await (action === "hand" ? socialHandSave : socialHandRemove)(env, business, body, Date.now());
+        if (out.status === 200) { delete out.status; return jsonOk(out); }
+        return out.status === 404 ? jsonErr("Not found", 404) : jsonErr2(out.pt, out.en, out.status);
+    } catch (e) {
+        console.error("handleBsSocial " + action, e && e.message);
+        return jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+    }
+}
+
 // Router for the Business System routes; returns a Response or null.
 function bsRoute(path, method, request, env) {
     var m;
@@ -79623,6 +79654,10 @@ function bsRoute(path, method, request, env) {
     if (m && method === "PUT") { return handlePutBsPromo(m[1], request, env); }
     if (path === "/api/bs/promos" && method === "GET") { return handleGetBsPromos(request, env); }
     if (path === "/api/bs/instagram" && method === "GET") { return handleGetBsInstagram(request, env); }
+    if (path === "/api/bs/social" && method === "GET") { return handleBsSocial(request, env, "cards"); }
+    if (path === "/api/bs/social/refresh" && method === "POST") { return handleBsSocial(request, env, "refresh"); }
+    if (path === "/api/bs/social/hand" && method === "POST") { return handleBsSocial(request, env, "hand"); }
+    if (path === "/api/bs/social/hand/remove" && method === "POST") { return handleBsSocial(request, env, "hand-remove"); }
     m = path.match(/^\/api\/bs\/promos\/([^\/]+)\/([^\/]+)$/);
     if (m && method === "PUT") { return handlePutBsPromoEntry(m[1], m[2], request, env); }
     m = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/plan$/);
@@ -80651,6 +80686,11 @@ export default {
         // Runs C and D: closure warnings, alerts and at most one deletion batch (minute 35 only, never the 4 hour block).
         ctx.waitUntil(closureTick(env, tickAt).catch(function(e) {
             console.log("closure tick failed: " + (e && e.message));
+        }));
+        // Social numbers: the daily save, retries and the 2 day alert. Off unless
+        // SOCIAL_SYNC_ENABLED is "1". Its own catch: it can never stop another job.
+        ctx.waitUntil(socialTick(env, tickAt.getTime(), socialDeps()).catch(function(e) {
+            console.log("social tick failed: " + (e && e.message));
         }));
         if (!(tickAt.getUTCHours() % 4 === 0 && tickAt.getUTCMinutes() < 5)) { return; }
         // Three INDEPENDENT waitUntil calls, deliberately not chained. A Zoho

@@ -1,0 +1,402 @@
+// Business System social numbers, stages 1 and 2 (approved 2026-12-28):
+// daily saving, "Refresh now", numbers added by hand and the six channel cards.
+//
+// Walls: every query carries business_id, which the caller takes from the
+// signed in user (never from the address or the body). Tokens stay here: they
+// are sent to the platform in a header, never in a web address, a log, an
+// error message or an answer to the browser.
+//
+// Honest states: a failed or refused request writes no number. Nothing here
+// ever turns a failure into a zero.
+
+export const SOCIAL_GRAPH = "https://graph.facebook.com/v27.0";
+export const SOCIAL_WRITE_CAP = 10000;          // rows_written a day for all social writing
+export const SOCIAL_MANUAL_GAP_MS = 60000;      // "Refresh now": once a minute per channel
+export const SOCIAL_STALE_MS = 48 * 3600000;    // Telegram alert after 2 days
+const JOB = "daily_counts";
+const DAILY_HOUR = 6;                           // Eastern
+const RETRY_MINUTES = [5, 30, 120, 360];
+const RATE_CODES = [4, 17, 32, 613, 80001, 80002];
+
+// The platform's own names. "shown" is what the card prints, "goal" the number
+// the follower goal counts.
+export const SOCIAL_NETWORKS = {
+    instagram: { hand: ["followers_count", "follows_count", "media_count"], shown: ["followers_count", "media_count"], goal: "followers_count" },
+    facebook: { hand: ["followers_count", "fan_count"], shown: ["followers_count", "fan_count"], goal: "fan_count" },
+    youtube: { hand: ["subscriberCount", "viewCount", "videoCount"], shown: ["subscriberCount", "viewCount"], goal: "subscriberCount" }
+};
+const CARD_ORDER = { instagram: 1, facebook: 2, youtube: 3 };
+
+// ---- time -----------------------------------------------------------------
+export function socialDay(ms) {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+}
+function easternHour(ms) {
+    return Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(ms)));
+}
+// The next 6:00 AM Eastern after ms.
+export function socialNextDaily(ms) {
+    let t = Math.floor(ms / 3600000) * 3600000 + 3600000;
+    for (let i = 0; i < 40; i++, t += 3600000) {
+        if (easternHour(t) === DAILY_HOUR) { return t; }
+    }
+    return ms + 86400000;
+}
+function iso(ms) { return new Date(ms).toISOString(); }
+function dayDiff(a, b) { return Math.round((Date.parse(a + "T00:00:00Z") - Date.parse(b + "T00:00:00Z")) / 86400000); }
+function dayMinus(day, n) { return new Date(Date.parse(day + "T00:00:00Z") - n * 86400000).toISOString().slice(0, 10); }
+
+// ---- write budget ----------------------------------------------------------
+function written(res) {
+    const m = (res && res.meta) || {};
+    return Number(m.rows_written != null ? m.rows_written : m.changes) || 0;
+}
+function usageDay(ms) { return new Date(ms).toISOString().slice(0, 10); }   // D1 counts by the UTC day
+async function usedToday(env, ms) {
+    const row = await env.DB.prepare("SELECT rows_written FROM social_usage WHERE day = ?").bind(usageDay(ms)).first();
+    return row ? Number(row.rows_written) : 0;
+}
+async function addUsage(env, ms, rows) {
+    if (!rows) { return; }
+    // +1 for this row itself.
+    await env.DB.prepare(
+        "INSERT INTO social_usage (day, rows_written) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET rows_written = rows_written + excluded.rows_written"
+    ).bind(usageDay(ms), rows + 1).run();
+}
+
+// ---- the platform ----------------------------------------------------------
+async function graph(deps, token, path) {
+    let res, data;
+    try {
+        const opts = { headers: { Authorization: "Bearer " + token } };
+        if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) { opts.signal = AbortSignal.timeout(10000); }
+        res = await deps.fetch(SOCIAL_GRAPH + path, opts);
+        data = await res.json();
+    } catch (e) {
+        return { ok: false, kind: "error", code: res ? "http " + res.status : "network" };
+    }
+    if (res.ok && data && !data.error) { return { ok: true, data: data }; }
+    const c = data && data.error ? Number(data.error.code) : 0;
+    const kind = c === 190 ? "auth" : (res.status === 429 || RATE_CODES.indexOf(c) !== -1 ? "rate" : "error");
+    return { ok: false, kind: kind, code: c ? "meta " + c : "http " + res.status };
+}
+
+function sameName(a, b) { return String(a || "").toLowerCase() === String(b || "").replace(/^@/, "").toLowerCase(); }
+
+// The Instagram account of this row, found by its own username only.
+async function instagramAccount(deps, token, conn) {
+    const found = (a) => a && /^\d+$/.test(String(a.id || "")) && sameName(a.username, conn.handle);
+    if (conn.account_id && /^\d+$/.test(conn.account_id)) {
+        const r = await graph(deps, token, "/" + conn.account_id + "?fields=id,username");
+        if (r.ok && found(r.data)) { return { id: String(r.data.id) }; }
+        if (!r.ok && (r.kind === "auth" || r.kind === "rate")) { return { error: r }; }
+    }
+    const assigned = await graph(deps, token, "/me/assigned_instagram_accounts?fields=id,username&limit=50");
+    if (assigned.ok) {
+        const hit = (assigned.data.data || []).filter(found)[0];
+        if (hit) { return { id: String(hit.id) }; }
+    } else if (assigned.kind !== "error") { return { error: assigned }; }
+    const pages = await graph(deps, token, "/me/accounts?fields=instagram_business_account%7Bid,username%7D&limit=50");
+    if (pages.ok) {
+        const hit = (pages.data.data || []).map((p) => p && p.instagram_business_account).filter(found)[0];
+        if (hit) { return { id: String(hit.id) }; }
+    }
+    // A list that could not be read is a failure, not "this account is absent".
+    if (!assigned.ok) { return { error: assigned }; }
+    if (!pages.ok) { return { error: pages }; }
+    return { absent: true };
+}
+
+function count(v) { return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null; }
+
+async function instagramPull(deps, token, conn) {
+    const account = await instagramAccount(deps, token, conn);
+    if (!account.id) { return account; }
+    const fields = SOCIAL_NETWORKS.instagram.hand;
+    const numbers = {};
+    const all = await graph(deps, token, "/" + account.id + "?fields=" + fields.join(","));
+    if (all.ok) {
+        fields.forEach((f) => { const n = count(all.data[f]); if (n !== null) { numbers[f] = n; } });
+    } else if (all.kind !== "error") {
+        return { error: all };
+    } else {
+        // One refused name must not lose the others.
+        for (const f of fields) {
+            const one = await graph(deps, token, "/" + account.id + "?fields=" + f);
+            if (!one.ok) { if (one.kind !== "error") { return { error: one }; } continue; }
+            const n = count(one.data[f]);
+            if (n !== null) { numbers[f] = n; }
+        }
+    }
+    if (!Object.keys(numbers).length) { return { error: all.ok ? { kind: "error", code: "no numbers" } : all }; }
+    return { id: account.id, numbers: numbers, unavailable: fields.filter((f) => !(f in numbers)) };
+}
+
+// One adapter per network. Facebook and YouTube arrive in stages 3 and 4.
+const ADAPTERS = { instagram: instagramPull };
+
+// Apex's own channels use one Worker secret. Any other business has only its
+// own sealed token, so Apex's token can never read for a client.
+function hasCredential(env, conn) {
+    if (!ADAPTERS[conn.network]) { return false; }
+    if (conn.business_id === "apex") { return !!(env.SOCIAL_META_TOKEN || env.INSTAGRAM_ACCESS_TOKEN || conn.sealed_token); }
+    return !!conn.sealed_token;
+}
+async function credential(env, deps, conn) {
+    if (conn.sealed_token) { return await deps.open(env, conn.sealed_token); }
+    return conn.business_id === "apex" ? (env.SOCIAL_META_TOKEN || env.INSTAGRAM_ACCESS_TOKEN) : null;
+}
+
+// ---- one channel -----------------------------------------------------------
+// Returns "updated", "failed", "rate", "needs_reconnect" or "not_connected".
+async function syncConnection(env, deps, conn, ms) {
+    let out;
+    try {
+        const token = await credential(env, deps, conn);
+        out = await ADAPTERS[conn.network](deps, token, conn);
+        // A refused sign in is retried once before "Needs reconnect".
+        if (out.error && out.error.kind === "auth") { out = await ADAPTERS[conn.network](deps, token, conn); }
+    } catch (e) {
+        out = { error: { kind: "error", code: "internal" } };
+    }
+    const at = iso(ms);
+    const statements = [];
+    let result;
+    if (out.numbers) {
+        result = "updated";
+        const day = socialDay(ms);
+        for (const metric of Object.keys(out.numbers)) {
+            // Only a new or changed value is written.
+            statements.push(env.DB.prepare(
+                "INSERT INTO social_metric_daily (business_id, connection_id, metric, breakdown, part, day, value, kind, source, fetched_at) " +
+                "VALUES (?, ?, ?, '', '', ?, ?, 'total', 'api', ?) " +
+                "ON CONFLICT(business_id, connection_id, metric, breakdown, part, day, source) " +
+                "DO UPDATE SET value = excluded.value, fetched_at = excluded.fetched_at WHERE social_metric_daily.value <> excluded.value"
+            ).bind(conn.business_id, conn.id, metric, day, out.numbers[metric], at));
+        }
+        statements.push(env.DB.prepare(
+            "UPDATE social_connection SET state = 'connected', account_id = ?, unavailable = ?, last_success_at = ?, last_attempt_at = ?, " +
+            "fail_since = NULL, alerted_at = NULL, last_error = NULL WHERE id = ? AND business_id = ?"
+        ).bind(out.id, out.unavailable.join(","), at, at, conn.id, conn.business_id));
+    } else {
+        let state, error;
+        if (out.absent) {
+            state = conn.last_success_at ? "needs_reconnect" : "not_connected";
+            result = state;
+            error = "account not visible to the token";
+        } else if (out.error.kind === "auth") {
+            state = result = "needs_reconnect";
+            error = out.error.code;
+        } else {
+            state = "failed";
+            result = out.error.kind === "rate" ? "rate" : "failed";
+            error = out.error.code;
+        }
+        const failSince = state === "not_connected" ? null : (conn.fail_since || at);
+        statements.push(env.DB.prepare(
+            "UPDATE social_connection SET state = ?, last_attempt_at = ?, fail_since = ?, last_error = ? WHERE id = ? AND business_id = ?"
+        ).bind(state, at, failSince, error, conn.id, conn.business_id));
+    }
+    const done = await env.DB.batch(statements);
+    await addUsage(env, ms, done.reduce((n, r) => n + written(r), 0));
+    return result;
+}
+
+async function scheduleNext(env, conn, job, result, ms) {
+    let tries = 0, next = socialNextDaily(ms);
+    if (result === "failed" || result === "rate") {
+        tries = ((job && job.tries) || 0) + 1;
+        next = ms + RETRY_MINUTES[Math.min(tries, RETRY_MINUTES.length) - 1] * 60000;
+    }
+    const res = await env.DB.prepare(
+        "INSERT INTO social_job (id, business_id, connection_id, job, tries, next_run_at, last_error) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(business_id, connection_id, job) DO UPDATE SET tries = excluded.tries, next_run_at = excluded.next_run_at, last_error = excluded.last_error"
+    ).bind(conn.id + ":" + JOB, conn.business_id, conn.id, JOB, tries, iso(next), tries ? result : null).run();
+    await addUsage(env, ms, written(res));
+}
+
+function syncOn(env) { return env.SOCIAL_SYNC_ENABLED === "1"; }
+
+// ---- the five minute tick ---------------------------------------------------
+export async function socialTick(env, ms, deps) {
+    if (!syncOn(env)) { return { off: true }; }
+    const conns = (await env.DB.prepare("SELECT * FROM social_connection ORDER BY business_id, id").all()).results || [];
+    const jobs = (await env.DB.prepare("SELECT business_id, connection_id, tries, next_run_at FROM social_job WHERE job = ?").bind(JOB).all()).results || [];
+    const ran = [];
+    let used = null;
+    for (const conn of conns) {
+        if (ran.length >= 6 || !hasCredential(env, conn)) { continue; }
+        const job = jobs.filter((j) => j.business_id === conn.business_id && j.connection_id === conn.id)[0];
+        if (job && Date.parse(job.next_run_at) > ms) { continue; }
+        if (used === null) { used = await usedToday(env, ms); }
+        if (used >= SOCIAL_WRITE_CAP) { break; }
+        const result = await syncConnection(env, deps, conn, ms);
+        await scheduleNext(env, conn, job, result, ms);
+        ran.push({ id: conn.id, result: result });
+        used = await usedToday(env, ms);
+    }
+    await staleAlerts(env, ms, deps);
+    return { ran: ran };
+}
+
+// Once per outage: a channel that worked, or has been failing, and has had no
+// good update for 2 days.
+async function staleAlerts(env, ms, deps) {
+    const rows = (await env.DB.prepare(
+        "SELECT id, business_id, network, name, last_success_at, fail_since FROM social_connection WHERE alerted_at IS NULL AND COALESCE(last_success_at, fail_since) <= ?"
+    ).bind(iso(ms - SOCIAL_STALE_MS)).all()).results || [];
+    for (const row of rows) {
+        const claim = await env.DB.prepare("UPDATE social_connection SET alerted_at = ? WHERE id = ? AND business_id = ? AND alerted_at IS NULL")
+            .bind(iso(ms), row.id, row.business_id).run();
+        if (!claim.meta || claim.meta.changes !== 1) { continue; }
+        await addUsage(env, ms, written(claim));
+        await deps.notify(env, "Apex social: " + row.network + " \"" + row.name + "\" (business " + row.business_id + ") has not updated for 2 days.");
+    }
+}
+
+// ---- the screen --------------------------------------------------------------
+function connections(env, businessId) {
+    return env.DB.prepare(
+        "SELECT id, business_id, network, account_key, language, name, handle, account_id, sealed_token, state, unavailable, last_success_at, last_attempt_at " +
+        "FROM social_connection WHERE business_id = ?"
+    ).bind(businessId).all().then((r) => (r.results || []).sort((a, b) =>
+        (CARD_ORDER[a.network] - CARD_ORDER[b.network]) || (a.language === "pt" ? -1 : 1)));
+}
+
+// Newest value of each metric; the platform's number beats the hand one for the same day.
+function latest(rows) {
+    const out = {};
+    for (const r of rows) {
+        const cur = out[r.metric];
+        if (!cur || r.day > cur.day || (r.day === cur.day && r.source === "api")) { out[r.metric] = r; }
+    }
+    return out;
+}
+// Change against the value saved 7 to 10 days before the newest one.
+function change(rows, metric, newest) {
+    if (!newest) { return null; }
+    const from = dayMinus(newest.day, 10), to = dayMinus(newest.day, 7);
+    const older = latest(rows.filter((r) => r.metric === metric && r.day >= from && r.day <= to))[metric];
+    return older ? { value: newest.value - older.value, days: dayDiff(newest.day, older.day) } : null;
+}
+
+export async function socialCards(env, businessId, ms) {
+    const conns = await connections(env, businessId);
+    const goals = (await env.DB.prepare(
+        "SELECT id, network, inputs, threshold, sentence_pt, sentence_en, reached_pt, reached_en FROM social_rule " +
+        "WHERE kind = 'goal' AND active = 1 AND business_id IN ('*', ?) ORDER BY network, threshold"
+    ).bind(businessId).all()).results || [];
+    const channels = [];
+    for (const conn of conns) {
+        const net = SOCIAL_NETWORKS[conn.network];
+        if (!net) { continue; }
+        const rows = (await env.DB.prepare(
+            "SELECT metric, day, value, source FROM social_metric_daily WHERE business_id = ? AND connection_id = ? AND breakdown = '' ORDER BY day DESC LIMIT 400"
+        ).bind(businessId, conn.id).all()).results || [];
+        const now = latest(rows);
+        const delta = change(rows, net.hand[0], now[net.hand[0]]);
+        const canRefresh = hasCredential(env, conn);
+        let state = conn.state;
+        if (state === "connected" && !delta) { state = "collecting"; }
+        const goal = goals.filter((g) => g.network === conn.network && g.inputs === net.goal)
+            .filter((g, i, all) => i === all.length - 1 || !now[g.inputs] || now[g.inputs].value < g.threshold)[0];
+        channels.push({
+            id: conn.id, network: conn.network, language: conn.language, name: conn.name,
+            state: state,
+            updated_at: conn.last_success_at,
+            tried_at: conn.last_attempt_at,
+            can_refresh: canRefresh,
+            numbers: net.shown.map((m) => ({
+                metric: m,
+                value: now[m] ? now[m].value : null,
+                day: now[m] ? now[m].day : null,
+                source: now[m] ? now[m].source : null,
+                unavailable: String(conn.unavailable || "").split(",").indexOf(m) !== -1
+            })),
+            saved_day: Object.keys(now).map((m) => now[m].day).sort().pop() || null,
+            change: delta,
+            goal: goal ? {
+                metric: goal.inputs, target: goal.threshold,
+                value: now[goal.inputs] ? now[goal.inputs].value : null,
+                reached: !!now[goal.inputs] && now[goal.inputs].value >= goal.threshold,
+                label_pt: goal.sentence_pt, label_en: goal.sentence_en,
+                reached_pt: goal.reached_pt, reached_en: goal.reached_en
+            } : null,
+            hand_metrics: net.hand
+        });
+    }
+    return { channels: channels, today: socialDay(ms), sync_on: syncOn(env) };
+}
+
+// "Refresh now": one channel, or all of this business's channels.
+export async function socialRefresh(env, businessId, connectionId, ms, deps) {
+    let conns = await connections(env, businessId);
+    if (connectionId) {
+        conns = conns.filter((c) => c.id === connectionId);
+        if (!conns.length) { return null; }
+    }
+    const results = [];
+    for (const conn of conns) {
+        if (!hasCredential(env, conn)) { results.push({ id: conn.id, result: "not_available" }); continue; }
+        if (!syncOn(env) || await usedToday(env, ms) >= SOCIAL_WRITE_CAP) { results.push({ id: conn.id, result: "paused" }); continue; }
+        // The claim is one statement, so two taps at once cannot both run.
+        const claim = await env.DB.prepare(
+            "UPDATE social_connection SET last_manual_at = ? WHERE id = ? AND business_id = ? AND (last_manual_at IS NULL OR last_manual_at <= ?)"
+        ).bind(iso(ms), conn.id, businessId, iso(ms - SOCIAL_MANUAL_GAP_MS)).run();
+        if (!claim.meta || claim.meta.changes !== 1) {
+            const row = await env.DB.prepare("SELECT last_manual_at FROM social_connection WHERE id = ? AND business_id = ?").bind(conn.id, businessId).first();
+            const wait = row ? Math.ceil((Date.parse(row.last_manual_at) + SOCIAL_MANUAL_GAP_MS - ms) / 1000) : 60;
+            results.push({ id: conn.id, result: "too_soon", wait: Math.max(1, wait) });
+            continue;
+        }
+        await addUsage(env, ms, written(claim));
+        const result = await syncConnection(env, deps, conn, ms);
+        const job = await env.DB.prepare("SELECT tries FROM social_job WHERE business_id = ? AND connection_id = ? AND job = ?")
+            .bind(businessId, conn.id, JOB).first();
+        await scheduleNext(env, conn, job, result, ms);
+        results.push({ id: conn.id, result: result });
+    }
+    return { results: results };
+}
+
+// ---- numbers added by hand ----------------------------------------------------
+function handTarget(conns, body) {
+    const conn = body && conns.filter((c) => c.id === body.connection_id)[0];
+    if (!conn) { return { status: 404 }; }
+    if (SOCIAL_NETWORKS[conn.network].hand.indexOf(body.metric) === -1) { return { status: 400, pt: "Escolha qual número é.", en: "Choose which number it is." }; }
+    const day = String(body.day || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day + "T00:00:00Z")) ||
+        new Date(day + "T00:00:00Z").toISOString().slice(0, 10) !== day || day < "2015-01-01") {
+        return { status: 400, pt: "Escolha a data.", en: "Choose the date." };
+    }
+    return { conn: conn, day: day, metric: body.metric };
+}
+
+export async function socialHandSave(env, businessId, body, ms) {
+    const hit = handTarget(await connections(env, businessId), body);
+    if (!hit.conn) { return hit; }
+    if (hit.day > socialDay(ms)) { return { status: 400, pt: "A data não pode ser no futuro.", en: "The date cannot be in the future." }; }
+    const text = String(body.value == null ? "" : body.value).trim();
+    if (!/^(\d{1,10}|\d{1,3}(,\d{3}){1,3})$/.test(text)) { return { status: 400, pt: "Digite um número inteiro, como 1,250.", en: "Type a whole number, like 1,250." }; }
+    const value = Number(text.replace(/,/g, ""));
+    const res = await env.DB.prepare(
+        "INSERT INTO social_metric_daily (business_id, connection_id, metric, breakdown, part, day, value, kind, source, fetched_at) " +
+        "VALUES (?, ?, ?, '', '', ?, ?, 'total', 'hand', ?) " +
+        "ON CONFLICT(business_id, connection_id, metric, breakdown, part, day, source) DO UPDATE SET value = excluded.value, fetched_at = excluded.fetched_at"
+    ).bind(businessId, hit.conn.id, hit.metric, hit.day, value, iso(ms)).run();
+    await addUsage(env, ms, written(res));
+    const api = await env.DB.prepare(
+        "SELECT value FROM social_metric_daily WHERE business_id = ? AND connection_id = ? AND metric = ? AND breakdown = '' AND part = '' AND day = ? AND source = 'api'"
+    ).bind(businessId, hit.conn.id, hit.metric, hit.day).first();
+    return { status: 200, saved: true, platform_shown: !!api };
+}
+
+export async function socialHandRemove(env, businessId, body, ms) {
+    const hit = handTarget(await connections(env, businessId), body);
+    if (!hit.conn) { return hit; }
+    const res = await env.DB.prepare(
+        "DELETE FROM social_metric_daily WHERE business_id = ? AND connection_id = ? AND metric = ? AND breakdown = '' AND part = '' AND day = ? AND source = 'hand'"
+    ).bind(businessId, hit.conn.id, hit.metric, hit.day).run();
+    await addUsage(env, ms, written(res));
+    return { status: 200, removed: written(res) > 0 };
+}

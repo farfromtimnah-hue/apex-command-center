@@ -180,6 +180,9 @@
     { key: "sales",     href: "sales.html",     icon: "trend",
       labelPt: "Vendas",                       labelEn: "Sales",
       tipPt: "Vendas",                         tipEn: "Sales" },
+    { key: "social",    href: "social.html",    icon: "bar-chart",
+      labelPt: "Redes sociais",                labelEn: "Social",
+      tipPt: "Redes sociais",                  tipEn: "Social" },
     { key: "settings",  href: "settings.html",  icon: "settings",
       labelPt: "Configura&ccedil;&otilde;es",  labelEn: "Settings",
       tipPt: "Configuracoes",                  tipEn: "Settings" }
@@ -194,7 +197,7 @@
     tasks: "admin-tasks#tasks#1", financenew: "admin-finance-overview#ov#1",
     vendors: "admin-vendors#vendors#1", apexclub: "admin-apex-club#club#1",
     sales: "admin-sales-growth#sales#1", settings: "admin-settings-pictures-message#pics#1",
-    learn: "admin-menu-language-learn#menu#3", bsfinancials: "admin-menu-language-learn#menu#3", bspromo: "admin-menu-language-learn#menu#3", contractreview: "admin-contract-review#review#1",
+    learn: "admin-menu-language-learn#menu#3", bsfinancials: "admin-menu-language-learn#menu#3", bspromo: "admin-menu-language-learn#menu#3", social: "admin-menu-language-learn#menu#3", contractreview: "admin-contract-review#review#1",
     adduser: "admin-add-user#users#1", loginactivity: "admin-activity-support-preview#tools#1"
   };
   function navHelpAttr(key) { return NAV_HELP[key] ? ' data-help="' + NAV_HELP[key] + '"' : ''; }
@@ -1098,7 +1101,8 @@ function navSvg(type) {
   // phone never offers a page the desktop does not.
   function getMobileNavConfig(navRole, opts) {
     if (opts && opts.side === "business_system") {
-      var bsBiz = [MTAB_VENDAS, mobileTabDef("affiliates", "affiliates.html", "user-plus", "Afiliados", "Affiliates")];
+      var bsBiz = [MTAB_VENDAS, mobileTabDef("affiliates", "affiliates.html", "user-plus", "Afiliados", "Affiliates"),
+        mobileTabDef("social", "social.html", "bar-chart", "Redes sociais", "Social")];
       if (opts.learn) { bsBiz = [learnEntry()].concat(bsBiz); }
       return {
         spots: [

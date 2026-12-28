@@ -26,6 +26,11 @@ export function loadWorker() {
   src = src.replace(/^import \{[^}]*\} from "\.\/wizard-core\.js";$/m, function () {
     return readFileSync(new URL("worker/wizard-core.js", root), "utf8").replace(/^export \{[^}]*\};\s*$/m, "");
   });
+  // The social numbers module, folded in inside its own scope so its helper
+  // names can never replace a Worker function of the same name.
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-stats\.mjs";$/m, function (m, names) {
+    return "var {" + names + "} = (function () {\n" + readFileSync(new URL("worker/social-stats.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + names + "};\n})();";
+  });
   // The shared measure rules (gm-measure.js, a CommonJS file at the repo root) are folded in as a function body.
   src = src.replace(/^import GM_MEASURE from "\.\.\/gm-measure\.js";$/m, function () {
     return "var GM_MEASURE = (function () { var module = { exports: {} }; var window; " + readFileSync(new URL("gm-measure.js", root), "utf8") + "\nreturn module.exports; })();";

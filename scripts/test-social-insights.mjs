@@ -10,7 +10,7 @@ import { socialTick, socialCards, socialRefresh } from "../worker/social-stats.m
 import { readInsights, pacificMidnight } from "../worker/social-insights.mjs";
 
 const here = (p) => new URL("../" + p, import.meta.url);
-const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8");
+const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8");
 const page = readFileSync(here("social.html"), "utf8");
 let fails = 0;
 const t = (label, actual, expected) => {
@@ -181,6 +181,20 @@ try {
   const plan = rows(env, "EXPLAIN QUERY PLAN SELECT value FROM social_post_metric WHERE business_id = 'apex' AND post_id IN ('a','b') AND metric IN ('views') AND day >= '2026-12-01'").map((r) => r.detail).join(" ");
   t("the screen's post query is narrowed by day or by metric", /day>|metric=/.test(plan), true);
 
+  // Story numbers typed by hand show as such until Meta gives its own.
+  const e8 = makeEnv(), m8 = meta(); m8.storyFew = true;
+  await ticks(e8, m8, T0, 6);
+  const story = "apex-instagram-pt:11177";
+  e8.raw.prepare("INSERT INTO social_post_metric VALUES ('apex', ?, 'views', '', '2026-12-28', 1, 'hand', '2026-12-28T17:50:00.000Z')").run(story);
+  let s8 = (await card(e8, "apex-instagram-pt")).posts.find((p) => p.type === "story");
+  t("a hand number shows and is marked", [s8.numbers.views, s8.hand], [1, ["views"]]);
+  m8.storyFew = false;
+  await ticks(e8, m8, T0 + 5 * HOUR, 6);
+  s8 = (await card(e8, "apex-instagram-pt", T0 + 6 * HOUR)).posts.find((p) => p.type === "story");
+  t("Meta's later number replaces the hand one", [s8.numbers.views, s8.hand], [7, []]);
+  e8.raw.prepare("UPDATE social_post_metric SET fetched_at = '2026-12-30T00:00:00.000Z', day = '2026-12-29' WHERE source = 'hand'").run();
+  t("even a newer hand entry never covers Meta's number", (await card(e8, "apex-instagram-pt", T0 + 30 * HOUR)).posts.find((p) => p.type === "story").numbers.views, 7);
+
   // The live screen on release day: the 15 minute look had run, the full post read had not.
   const e7 = makeEnv(), m7 = meta();
   for (const id of ["apex-instagram-pt", "apex-instagram-en", "apex-facebook-pt", "apex-facebook-en"]) {
@@ -206,6 +220,13 @@ try {
   vm.runInContext(page.slice(page.indexOf("/* SOCIAL-START */"), page.indexOf("/* SOCIAL-END */")), pc);
   await pc.loadSocial();
   const text = nodes.socialGrid.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  t("notes box on all six cards, escaped, apart from numbers", [(nodes.socialGrid.innerHTML.match(/Our notes/g) || []).length, /Written by us/.test(text)], [6, true]);
+  data.channels[0].notes = [{ id: "n1", body: "<b>x</b>", author: "Alice", created_at: "2026-12-28T17:00:00Z" }];
+  data.channels[0].posts = [{ type: "story", published_at: "2026-12-28T15:00:00Z", words: "", numbers: { views: 1, replies: 0, reach: null, exits: null }, hand: ["views"] }];
+  await pc.loadSocial();
+  const first = nodes.socialGrid.innerHTML.split("</article>")[0];
+  t("story: what exists, marked by hand, then one sentence", ["views", "added by hand", "after 5 people view it", "&lt;b&gt;x&lt;/b&gt;", "Alice, December 28"].filter((w) => !first.includes(w)), []);
+  t("no row of 'not available' on a story", first.includes("not available</dd>"), false);
   t("the page shows posts, stories and missing words", ["Recent posts", "Reel", "Story", "Reel number 1", "views 90", "not available", "taps forward 4", "Not available yet:", "Meta holds back"].filter((w) => !text.includes(w)), []);
 } catch (e) {
   fails++;

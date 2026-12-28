@@ -7,12 +7,12 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { DatabaseSync } from "node:sqlite";
-import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNextDaily, socialDay } from "../worker/social-stats.mjs";
+import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialNextDaily, socialDay } from "../worker/social-stats.mjs";
 
 const here = (p) => new URL("../" + p, import.meta.url);
 const worker = readFileSync(here("worker/index.js"), "utf8");
 const page = readFileSync(here("social.html"), "utf8");
-const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8");
+const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8");
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + (i < 0 ? a : b)); }
@@ -283,6 +283,21 @@ try {
     t("tokens never appear in what the screen gets", /enc:v1|TOKEN|sealed/i.test(JSON.stringify(await cards(env, "client-1"))), false);
   }
 
+  // ── our notes ─────────────────────────────────────────────────────────────
+  {
+    const env = makeEnv();
+    const add = (b, business) => socialNoteSave(env, business || "apex", Object.assign({ connection_id: "apex-youtube-pt", text: "Shorter opening" }, b), T0, "Alice");
+    t("empty, too long and unknown channel are refused", [(await add({ text: "  " })).status, (await add({ text: "x".repeat(2001) })).status, (await add({ connection_id: "nope" })).status], [400, 400, 404]);
+    t("a note is saved on a channel with no connection", (await add({})).status, 200);
+    let n = (await card(env, "apex-youtube-pt")).notes[0];
+    t("who and when", [n.body, n.author, n.created_at, n.updated_at], ["Shorter opening", "Alice", new Date(T0).toISOString(), null]);
+    await socialNoteSave(env, "apex", { id: n.id, text: "Shorter opening, please" }, T0 + HOUR, "Rafa");
+    n = (await card(env, "apex-youtube-pt")).notes[0];
+    t("edit keeps the writer and names the editor", [n.body, n.author, n.edited_by], ["Shorter opening, please", "Alice", "Rafa"]);
+    t("another business cannot see, edit or remove it", [(await cards(env, "client-1")).channels.length, (await socialNoteSave(env, "client-1", { id: n.id, text: "x" }, T0, "c")).status, (await socialNoteRemove(env, "client-1", { id: n.id })).status, (await add({}, "client-1")).status], [0, 404, 404, 404]);
+    t("remove", [(await socialNoteRemove(env, "apex", { id: n.id })).status, (await card(env, "apex-youtube-pt")).notes], [200, []]);
+  }
+
   // ── routes ────────────────────────────────────────────────────────────────
   {
     const env = makeEnv(), p = platform();
@@ -290,7 +305,7 @@ try {
     const ctx = {
       console: { log() {}, error() {} }, Date, fetch: p.deps.fetch, tokenOpen: p.deps.open, notifyNicoleTelegram: p.deps.notify,
       socialCards: async (e, b, ms) => { if (boom) { throw new Error("secret detail"); } return socialCards(e, b, ms); },
-      socialRefresh, socialHandSave, socialHandRemove,
+      socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, actorName: (u) => "Admin " + u.role,
       jsonOk: (o) => ({ status: 200, body: o }), jsonErr: (m, s) => ({ status: s, body: { error: m } }),
       jsonErr2: (pt, en, s) => ({ status: s, body: { error: en, error_pt: pt } }),
       authenticate: async () => asUser
@@ -302,7 +317,7 @@ try {
     vm.runInContext(slice(worker, "function bsRoute(", "// ═══"), ctx);
     const req = (body) => ({ url: "https://x/api/bs/social?business_id=client-1", json: async () => body });
     const call = (path, method, body) => ctx.bsRoute(path, method, req(body), env);
-    const all = [["/api/bs/social", "GET"], ["/api/bs/social/refresh", "POST"], ["/api/bs/social/hand", "POST"], ["/api/bs/social/hand/remove", "POST"]];
+    const all = [["/api/bs/social", "GET"], ["/api/bs/social/refresh", "POST"], ["/api/bs/social/hand", "POST"], ["/api/bs/social/hand/remove", "POST"], ["/api/bs/social/note", "POST"], ["/api/bs/social/note/remove", "POST"]];
     for (const [path, method] of all) {
       asUser = null;
       t(path + " signed out is 401", (await call(path, method, {})).status, 401);

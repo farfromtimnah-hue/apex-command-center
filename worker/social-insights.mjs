@@ -626,6 +626,15 @@ const STORY_SHOWN = {
     replies: ["replies"], profile_visits: ["profile_visits"], follows: ["follows"], link_clicks: ["link_clicks"]
 };
 const STORY_NAVIGATION = { taps_forward: "tap_forward", taps_back: "tap_back", exits: "tap_exit", next_story: "swipe_forward" };
+// Which of two readings to show: the platform's own number over one added by
+// hand; then the later day; then the later read.
+function later(a, b) {
+    if (!b) { return true; }
+    // A number from the platform always replaces one added by hand.
+    if (a.source !== b.source) { return a.source === "api"; }
+    if (a.day !== b.day) { return a.day > b.day; }
+    return a.fetched_at > b.fetched_at;
+}
 // Recent posts and stories with their newest numbers. A number never read stays null.
 export async function recentPosts(env, businessId, conn, ms) {
     const names = SHOWN[conn.network];
@@ -640,7 +649,7 @@ export async function recentPosts(env, businessId, conn, ms) {
     const wanted = Array.from(new Set([].concat(...Object.values(names), ...Object.values(STORY_SHOWN), "navigation")));
     // One query; only the last 9 days (older posts are read weekly).
     const rows = (await env.DB.prepare(
-        "SELECT post_id, metric, part, day, value, fetched_at FROM social_post_metric WHERE business_id = ? AND post_id IN (" + posts.map(() => "?").join(",") +
+        "SELECT post_id, metric, part, day, value, source, fetched_at FROM social_post_metric WHERE business_id = ? AND post_id IN (" + posts.map(() => "?").join(",") +
         ") AND metric IN (" + wanted.map(() => "?").join(",") + ") AND day >= ? ORDER BY day"
     ).bind(businessId, ...posts.map((p) => p.id), ...wanted, dayMinus(easternDay(ms), 9)).all()).results || [];
     // A new post's first readings are saved every 15 minutes, before the full read.
@@ -650,25 +659,31 @@ export async function recentPosts(env, businessId, conn, ms) {
     ).bind(businessId, ...posts.map((p) => p.id), new Date(ms - 2 * DAY).toISOString()).all()).results || [];
     return posts.map((p) => {
         const newest = {};
-        for (const r of rows) { if (r.post_id === p.id) { newest[r.part ? r.metric + "|" + r.part : r.metric] = r; } }
+        for (const r of rows) {
+            const key = r.part ? r.metric + "|" + r.part : r.metric;
+            if (r.post_id === p.id && later(r, newest[key])) { newest[key] = r; }
+        }
         for (const s of samples) {
-            if (s.post_id === p.id && (!newest[s.metric] || s.at > newest[s.metric].fetched_at)) { newest[s.metric] = { value: s.value, fetched_at: s.at }; }
+            const reading = { value: s.value, fetched_at: s.at, day: easternDay(Date.parse(s.at)), source: "api" };
+            if (s.post_id === p.id && later(reading, newest[s.metric])) { newest[s.metric] = reading; }
         }
         const story = p.type === "story";
         const map = story ? STORY_SHOWN : names;
-        const numbers = {};
+        const numbers = {}, hand = [];
         for (const key of Object.keys(map)) {
             // The list counts (like_count) and the insight (likes) are both kept: the later one wins.
-            const found = map[key].map((m) => newest[m]).filter(Boolean)
-                .sort((a, b) => a.fetched_at < b.fetched_at ? 1 : a.fetched_at > b.fetched_at ? -1 : 0);
-            numbers[key] = found.length ? found[0].value : null;
+            let found = null;
+            for (const m of map[key]) { if (newest[m] && later(newest[m], found)) { found = newest[m]; } }
+            numbers[key] = found ? found.value : null;
+            if (found && found.source === "hand") { hand.push(key); }
         }
         if (story) {
             for (const key of Object.keys(STORY_NAVIGATION)) {
                 const hit = newest["navigation|story_navigation_action_type:" + STORY_NAVIGATION[key]];
                 numbers[key] = hit ? hit.value : null;
+                if (hit && hit.source === "hand") { hand.push(key); }
             }
         }
-        return { type: p.type, published_at: p.published_at, words: p.first_words, thumbnail: p.thumbnail_url, url: p.post_url, numbers };
+        return { type: p.type, published_at: p.published_at, words: p.first_words, thumbnail: p.thumbnail_url, url: p.post_url, numbers, hand };
     });
 }

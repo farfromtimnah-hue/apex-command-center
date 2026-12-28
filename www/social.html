@@ -204,11 +204,16 @@
     .sc-form select { -webkit-appearance: menulist; appearance: auto; }
     .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
     .page-wrap button:disabled { opacity: .5; cursor: default; }
-    .page-wrap button:focus-visible, .sc-form input:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .page-wrap button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
     .btn-gold, .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
     .btn-gold { background: var(--text); color: #fff; border: 0; }
     .btn-line { background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
     #refreshAll { font-size: 16px; min-height: 48px; padding: 12px 22px; }
+    .sc-notes { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
+    .sc-notes h3 { font-size: 15px; }
+    .sc-note-body { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .sc-form textarea { font: inherit; font-size: 16px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--card); color: var(--text); padding: 10px 12px; resize: vertical; }
+    .sc-notes .sc-form textarea { border-color: var(--border); }
     .sc-posts { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
     .sc-posts h3 { font-size: 15px; }
     .sc-post { display: flex; flex-direction: column; gap: 8px; border-radius: 14px; padding: 10px; background: var(--fill, rgba(120,120,128,.12)); min-width: 0; }
@@ -368,7 +373,7 @@ function escHtml(str) {
     }
 
     /* SOCIAL-START */
-    var state = { data: null, busy: {}, notes: {}, form: null, confirm: "", loadError: "" };
+    var state = { data: null, busy: {}, notes: {}, form: null, confirm: "", loadError: "", note: null, noteRemove: "" };
 
     var NETWORK_NAMES = { instagram: ["Instagram", "Instagram"], facebook: ["Página do Facebook", "Facebook Page"], youtube: ["YouTube", "YouTube"] };
     var METRIC_LABELS = {
@@ -514,16 +519,86 @@ function escHtml(str) {
            ["profile_visits", ["visitas ao perfil", "profile visits"]], ["follows", ["novos seguidores", "follows"]]]
         : [["views", ["visualizações", "views"]], ["reach", ["alcance", "reach"]], ["likes", likes], ["comments", ["comentários", "comments"]],
            ["shares", ["envios", "shares"]], ["saves", ["salvos", "saves"]]];
-      return '<dl>' + list.map(function (item) {
-        var v = p.numbers[item[0]];
-        var none = v === null || v === undefined;
-        return '<div><dt>' + pair(item[1]) + '</dt><dd' + (none ? ' class="is-none">' + t("não disponível", "not available") : '>' + num(v)) + '</dd></div>';
-      }).join("") + '</dl>';
+      function has(item) { var v = p.numbers[item[0]]; return v !== null && v !== undefined; }
+      // A story shows what exists and says the rest in one sentence.
+      var shown = p.type === "story" ? list.filter(has) : list;
+      var h = shown.length ? '<dl>' + shown.map(function (item) {
+        var none = !has(item);
+        var byHand = (p.hand || []).indexOf(item[0]) !== -1 ? '<small class="sc-hand">' + t("adicionado à mão", "added by hand") + '</small>' : "";
+        return '<div><dt>' + pair(item[1]) + '</dt><dd' + (none ? ' class="is-none">' + t("não disponível", "not available") : '>' + num(p.numbers[item[0]])) + '</dd>' + byHand + '</div>';
+      }).join("") + '</dl>' : "";
+      if (shown.length < list.length) {
+        var views = p.numbers.views;
+        h += '<p class="sc-note">' + (views === null || views === undefined || views < 5
+          ? t("O Instagram mostra os outros números do story depois que 5 pessoas o veem.", "Instagram shows the other Story numbers after 5 people view it.")
+          : t("O Instagram ainda não deu os outros números deste story.", "Instagram has not given this Story's other numbers yet.")) + '</p>';
+      }
+      return h;
     }
-    // Meta refuses a story's numbers while any of them is under 5.
-    function unreleased(p) { return p.type === "story" && Object.keys(p.numbers).every(function (k) { return p.numbers[k] === null; }); }
-    function storyWait() {
-      return '<p class="sc-note">' + t("Story salvo. O Meta ainda não libera os números (ele recusa quando há menos de 5). O Apex pergunta de novo a cada 2 horas, até o story sair do ar.", "Story saved. Meta has not released its numbers (it refuses while they are under 5). Apex asks again every 2 hours until the story is gone.") + '</p>';
+
+    function noteDate(iso) { return dayName(easternDay(new Date(iso))); }
+    function noteFormHtml() {
+      var f = state.note;
+      return '<div class="sc-form"><label>' + t("Anotação", "Note") + '<textarea id="nText" rows="5" maxlength="2000" oninput="state.note.text=this.value">' + escHtml(f.text) + '</textarea></label>' +
+        (f.error ? '<div class="sc-note is-error">' + escHtml(f.error) + '</div>' : "") +
+        '<div class="sc-actions"><button type="button" class="btn-gold" onclick="saveNote()"' + (f.saving ? " disabled" : "") + '>' + t("Salvar", "Save") + '</button>' +
+        '<button type="button" class="btn-line" onclick="state.note=null;render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
+    }
+    // Our own words, kept apart from the platform's numbers.
+    function notesHtml(c) {
+      var f = state.note;
+      var h = '<div class="sc-notes"><h3>' + t("Nossas anotações", "Our notes") + '</h3>' +
+        '<p class="sc-note">' + t("Escritas por nós. Não vêm do Instagram, do Facebook nem do YouTube.", "Written by us. They do not come from Instagram, Facebook or YouTube.") + '</p>';
+      h += (c.notes || []).map(function (n) {
+        if (f && f.id === n.id) { return noteFormHtml(); }
+        var who = escHtml(n.author) + ", " + noteDate(n.created_at);
+        if (n.updated_at) { who += t(". Editada por ", ". Edited by ") + escHtml(n.edited_by) + ", " + noteDate(n.updated_at); }
+        var actions = state.noteRemove === n.id
+          ? '<div class="sc-note">' + t("Remover esta anotação?", "Remove this note?") + '</div><div class="sc-actions"><button type="button" class="btn-gold" onclick="removeNote()">' + t("Sim, remover", "Yes, remove") + '</button>' +
+            '<button type="button" class="btn-line" onclick="state.noteRemove=\'\';render();">' + t("Cancelar", "Cancel") + '</button></div>'
+          : '<div class="sc-actions"><button type="button" class="sc-link" onclick="openNote(\'' + c.id + '\',\'' + n.id + '\')">' + t("Editar", "Edit") + '</button>' +
+            '<button type="button" class="sc-link" onclick="askRemoveNote(\'' + n.id + '\')">' + t("Remover", "Remove") + '</button></div>';
+        return '<div class="sc-post"><p class="sc-note-body">' + escHtml(n.body) + '</p><div class="sc-note">' + who + '</div>' + actions + '</div>';
+      }).join("");
+      if (f && f.channel === c.id && !f.id) { h += noteFormHtml(); }
+      else { h += '<div class="sc-actions"><button type="button" class="btn-line" onclick="openNote(\'' + c.id + '\',\'\')">' + t("Escrever anotação", "Add a note") + '</button></div>'; }
+      return h + '</div>';
+    }
+    function openNote(channelId, noteId) {
+      var channel = state.data.channels.filter(function (c) { return c.id === channelId; })[0];
+      if (!channel) { return; }
+      var note = (channel.notes || []).filter(function (n) { return n.id === noteId; })[0];
+      state.noteRemove = "";
+      state.note = { channel: channelId, id: note ? note.id : "", text: note ? note.body : "", error: "", saving: false };
+      render();
+    }
+    function saveNote() {
+      var f = state.note;
+      if (!f || f.saving) { return Promise.resolve(); }
+      f.saving = true; f.error = "";
+      render();
+      var body = f.id ? { id: f.id, text: f.text } : { connection_id: f.channel, text: f.text };
+      return apiFetch("/api/bs/social/note", { method: "POST", body: body }).then(readJson).then(function (r) {
+        if (!r.ok) { f.saving = false; f.error = errorText(r); render(); return; }
+        state.note = null;
+        return loadSocial();
+      }).catch(function () {
+        f.saving = false;
+        f.error = t("Não foi salva. Tente novamente.", "It was not saved. Try again.");
+        render();
+      });
+    }
+    function askRemoveNote(id) { state.note = null; state.noteRemove = id; render(); }
+    function removeNote() {
+      var id = state.noteRemove;
+      state.noteRemove = "";
+      return apiFetch("/api/bs/social/note/remove", { method: "POST", body: { id: id } }).then(readJson).then(function (r) {
+        if (!r.ok) { throw new Error(errorText(r)); }
+        return loadSocial();
+      }).catch(function () {
+        state.notes.top = { pt: "A anotação não foi removida. Tente novamente.", en: "The note was not removed. Try again.", error: true };
+        render();
+      });
     }
     function postsHtml(c) {
       if (c.network === "youtube" || !c.can_refresh) { return ""; }
@@ -534,7 +609,7 @@ function escHtml(str) {
         var img = /^https:\/\//.test(p.thumbnail || "") ? '<img src="' + escHtml(p.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "";
         var link = /^https:\/\//.test(p.url || "") ? '<a class="sc-link" href="' + escHtml(p.url) + '" target="_blank" rel="noopener noreferrer">' + t("Abrir", "Open") + '</a>' : "";
         return '<div class="sc-post"><div class="sc-post-head">' + img + '<div><b>' + pair(POST_TYPES[p.type] || POST_TYPES.feed) + '</b>' + escHtml(postDate(p.published_at)) +
-          (p.words ? '<span class="sc-post-words">' + escHtml(p.words) + '</span>' : "") + link + '</div></div>' + (unreleased(p) ? storyWait() : postNumbers(c, p)) + '</div>';
+          (p.words ? '<span class="sc-post-words">' + escHtml(p.words) + '</span>' : "") + link + '</div></div>' + postNumbers(c, p) + '</div>';
       }).join("") + '</div>';
     }
 
@@ -581,7 +656,7 @@ function escHtml(str) {
       if (!state.form || state.form.id !== c.id) {
         h += '<button type="button" class="btn-line" onclick="openHand(\'' + c.id + '\')">' + t("Adicionar número à mão", "Add a number by hand") + '</button>';
       }
-      return h + '</div>' + postsHtml(c) + '</article>';
+      return h + '</div>' + notesHtml(c) + postsHtml(c) + '</article>';
     }
 
     function render() {

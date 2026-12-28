@@ -333,6 +333,9 @@ export async function socialCards(env, businessId, ms) {
         "WHERE kind = 'goal' AND active = 1 AND business_id IN ('*', ?) ORDER BY network, threshold"
     ).bind(businessId).all()).results || [];
     const missing = await missingNumbers(env, businessId);
+    const notes = (await env.DB.prepare(
+        "SELECT id, connection_id, body, author, created_at, updated_at, edited_by FROM social_note WHERE business_id = ? ORDER BY created_at DESC LIMIT 200"
+    ).bind(businessId).all()).results || [];
     const channels = [];
     for (const conn of conns) {
         const net = SOCIAL_NETWORKS[conn.network];
@@ -372,7 +375,9 @@ export async function socialCards(env, businessId, ms) {
             } : null,
             hand_metrics: net.hand,
             missing: missing[conn.id] || { refused: [], held: [] },
-            posts: await recentPosts(env, businessId, conn, ms)
+            posts: await recentPosts(env, businessId, conn, ms),
+            notes: notes.filter((n) => n.connection_id === conn.id)
+                .map((n) => ({ id: n.id, body: n.body, author: n.author, created_at: n.created_at, updated_at: n.updated_at, edited_by: n.edited_by }))
         });
     }
     return { channels: channels, today: socialDay(ms), sync_on: syncOn(env) };
@@ -451,4 +456,32 @@ export async function socialHandRemove(env, businessId, body, ms) {
     ).bind(businessId, hit.conn.id, hit.metric, hit.day).run();
     await addUsage(env, ms, written(res));
     return { status: 200, removed: written(res) > 0 };
+}
+
+// ---- "Our notes": written by admins, never a number from a platform -----------
+export const SOCIAL_NOTE_MAX = 2000;
+function noteText(body) {
+    const text = String((body && body.text) || "").replace(/\r\n?/g, "\n").trim();
+    if (!text) { return { status: 400, pt: "Escreva a anotação.", en: "Write the note." }; }
+    if (text.length > SOCIAL_NOTE_MAX) { return { status: 400, pt: "A anotação é longa demais (máximo 2,000 letras).", en: "The note is too long (2,000 characters at most)." }; }
+    return { text: text };
+}
+// A new note needs connection_id; an edit needs id.
+export async function socialNoteSave(env, businessId, body, ms, author) {
+    const clean = noteText(body);
+    if (!clean.text) { return clean; }
+    if (body.id !== undefined && body.id !== null && body.id !== "") {
+        const res = await env.DB.prepare("UPDATE social_note SET body = ?, updated_at = ?, edited_by = ? WHERE id = ? AND business_id = ?")
+            .bind(clean.text, iso(ms), author, String(body.id), businessId).run();
+        return written(res) ? { status: 200, saved: true } : { status: 404 };
+    }
+    const conn = (await connections(env, businessId)).filter((c) => c.id === body.connection_id)[0];
+    if (!conn) { return { status: 404 }; }
+    await env.DB.prepare("INSERT INTO social_note (id, business_id, connection_id, body, author, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), businessId, conn.id, clean.text, author, iso(ms)).run();
+    return { status: 200, saved: true };
+}
+export async function socialNoteRemove(env, businessId, body) {
+    const res = await env.DB.prepare("DELETE FROM social_note WHERE id = ? AND business_id = ?").bind(String((body && body.id) || ""), businessId).run();
+    return written(res) ? { status: 200, removed: true } : { status: 404 };
 }

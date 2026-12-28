@@ -10,7 +10,7 @@ import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
-import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove } from "./social-stats.mjs";
+import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove } from "./social-stats.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
 import CONTRACT_STATE_CHECKLIST_V1 from "../data/contract-state-checklist-v1.json";
@@ -79645,7 +79645,10 @@ async function handleBsSocial(request, env, action) {
             var done = await socialRefresh(env, business, id || null, Date.now(), socialDeps());
             return done ? jsonOk(done) : jsonErr("Not found", 404);
         }
-        var out = await (action === "hand" ? socialHandSave : socialHandRemove)(env, business, body, Date.now());
+        var out;
+        if (action === "note") { out = await socialNoteSave(env, business, body, Date.now(), actorName(user)); }
+        else if (action === "note-remove") { out = await socialNoteRemove(env, business, body); }
+        else { out = await (action === "hand" ? socialHandSave : socialHandRemove)(env, business, body, Date.now()); }
         if (out.status === 200) { delete out.status; return jsonOk(out); }
         return out.status === 404 ? jsonErr("Not found", 404) : jsonErr2(out.pt, out.en, out.status);
     } catch (e) {
@@ -79677,6 +79680,8 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/refresh" && method === "POST") { return handleBsSocial(request, env, "refresh"); }
     if (path === "/api/bs/social/hand" && method === "POST") { return handleBsSocial(request, env, "hand"); }
     if (path === "/api/bs/social/hand/remove" && method === "POST") { return handleBsSocial(request, env, "hand-remove"); }
+    if (path === "/api/bs/social/note" && method === "POST") { return handleBsSocial(request, env, "note"); }
+    if (path === "/api/bs/social/note/remove" && method === "POST") { return handleBsSocial(request, env, "note-remove"); }
     m = path.match(/^\/api\/bs\/promos\/([^\/]+)\/([^\/]+)$/);
     if (m && method === "PUT") { return handlePutBsPromoEntry(m[1], m[2], request, env); }
     m = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/plan$/);

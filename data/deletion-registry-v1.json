@@ -47,6 +47,11 @@
    "order": 50,
    "key": "post_id"
   },
+  "social_note": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_post": {
    "action": "delete",
    "where": "business_id = ?1",

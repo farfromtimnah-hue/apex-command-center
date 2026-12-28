@@ -45072,6 +45072,7 @@ async function billingAppPlan(env, st, clientId) {
     var lm = billingLivemode(mode);
     var plans = mode ? await billingActivePlans(env, lm) : [];
     var plan = plans.filter(function(p) { return st.acct && p.plan_key === st.acct.plan_key; })[0] || null;
+    if (!plan && st.acct && mode) { plan = await signupStarterPlan(env, lm, st.acct.plan_key); }
     var sameMode = !!st.acct && (st.test === true || Number(st.acct.livemode) === lm);
     return { settings: settings, mode: mode, lm: lm, plan: sameMode ? plan : null };
 }
@@ -49650,6 +49651,9 @@ async function billingPortalWork(request, env, who, kind) {
     if (said) { params.locale = billingLocale(said.language); }
     if (isCancel) { params.flow_data = { type: "subscription_cancel", subscription_cancel: { subscription: r.stripe.stripe_subscription_id } }; }
     if (kind === "card") { params.flow_data = { type: "payment_method_update" }; }
+    // The building portal setup lets a subscriber switch prices. A bottom package subscriber gets the card page only,
+    // so no switch can carry its discount onto another price.
+    if (!isCancel && SIGNUP_STARTER_KEYS.indexOf(r.acct.plan_key) !== -1) { params.flow_data = { type: "payment_method_update" }; }
     var sess = null;
     try { sess = await billingStripe(env, lm, "POST", "/v1/billing_portal/sessions", params); }
     catch (e) { console.log("billing portal session failed: " + (e && e.message)); return failed(); }

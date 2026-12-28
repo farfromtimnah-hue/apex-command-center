@@ -60,7 +60,7 @@ function meta() {
       if (x) { return reply(fields.includes("username") ? { id: x[1], username: IG[x[1]] } : { followers_count: 6, follows_count: 3, media_count: 6 }); }
       if (/^\/90[12]$/.test(path)) { return reply(fields === "followers_count" ? { followers_count: 0 } : { fan_count: 0 }); }
       x = /^\/(111|222)\/media$/.exec(path);
-      if (x) { return reply({ data: [1, 2, 3, 4, 5, 6].map((n) => ({ id: x[1] + "0" + n, caption: "Reel number " + n, media_product_type: "REELS", media_type: "VIDEO", permalink: "https://instagram.example/p/" + n, thumbnail_url: "https://cdn.example/t.jpg", timestamp: PUBLISHED, like_count: 1, comments_count: 0 })) }); }
+      if (x) { return reply({ data: [1, 2, 3, 4, 5, 6].map((n) => ({ id: x[1] + "0" + n, caption: "Reel number " + n, media_product_type: "REELS", media_type: "VIDEO", permalink: "https://instagram.example/p/" + n, thumbnail_url: "https://cdn.example/t.jpg", timestamp: PUBLISHED, like_count: 2, comments_count: 2 })) }); }
       x = /^\/(111|222)\/stories$/.exec(path);
       if (x) { return reply({ data: Array.from({ length: m.stories }, (_, i) => ({ id: x[1] + (i ? String(i + 100) : "") + "77", media_type: "IMAGE", media_url: "https://cdn.example/s.jpg", timestamp: "2026-12-28T15:41:00+0000" })) }); }
       x = /^\/(111|222)\/insights$/.exec(path);
@@ -180,6 +180,16 @@ try {
 
   const plan = rows(env, "EXPLAIN QUERY PLAN SELECT value FROM social_post_metric WHERE business_id = 'apex' AND post_id IN ('a','b') AND metric IN ('views') AND day >= '2026-12-01'").map((r) => r.detail).join(" ");
   t("the screen's post query is narrowed by day or by metric", /day>|metric=/.test(plan), true);
+
+  // The live screen on release day: the 15 minute look had run, the full post read had not.
+  const e7 = makeEnv(), m7 = meta();
+  for (const id of ["apex-instagram-pt", "apex-instagram-en", "apex-facebook-pt", "apex-facebook-en"]) {
+    e7.raw.prepare("INSERT INTO social_job (id, business_id, connection_id, job, next_run_at) VALUES (?, 'apex', ?, 'insights', '2099-01-01T00:00:00.000Z')").run(id + ":insights", id);
+  }
+  await ticks(e7, m7, T0 - 2 * HOUR, 1);
+  const early = await card(e7, "apex-instagram-pt");
+  t("numbers read in a post's first hours show before the full read", [one(e7, "SELECT COUNT(*) n FROM social_post_metric").n, early.posts[0].numbers],
+    [0, { views: 41, reach: 20, likes: 2, comments: 2, shares: null, saves: null }]);
 
   // ── the page ──
   const nodes = {};

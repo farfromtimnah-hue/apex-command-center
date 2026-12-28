@@ -643,9 +643,17 @@ export async function recentPosts(env, businessId, conn, ms) {
         "SELECT post_id, metric, part, day, value, fetched_at FROM social_post_metric WHERE business_id = ? AND post_id IN (" + posts.map(() => "?").join(",") +
         ") AND metric IN (" + wanted.map(() => "?").join(",") + ") AND day >= ? ORDER BY day"
     ).bind(businessId, ...posts.map((p) => p.id), ...wanted, dayMinus(easternDay(ms), 9)).all()).results || [];
+    // A new post's first readings are saved every 15 minutes, before the full read.
+    const samples = (await env.DB.prepare(
+        "SELECT post_id, metric, value, at FROM social_post_sample WHERE business_id = ? AND post_id IN (" + posts.map(() => "?").join(",") +
+        ") AND at >= ? ORDER BY at"
+    ).bind(businessId, ...posts.map((p) => p.id), new Date(ms - 2 * DAY).toISOString()).all()).results || [];
     return posts.map((p) => {
         const newest = {};
         for (const r of rows) { if (r.post_id === p.id) { newest[r.part ? r.metric + "|" + r.part : r.metric] = r; } }
+        for (const s of samples) {
+            if (s.post_id === p.id && (!newest[s.metric] || s.at > newest[s.metric].fetched_at)) { newest[s.metric] = { value: s.value, fetched_at: s.at }; }
+        }
         const story = p.type === "story";
         const map = story ? STORY_SHOWN : names;
         const numbers = {};

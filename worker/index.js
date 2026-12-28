@@ -47467,16 +47467,18 @@ async function handleGetAffPromos(request, env) {
     return jsonOk({ promos: pr.map(function(p) { return { slug: p.slug, name_pt: p.name_pt, name_en: p.name_en, entries: by[p.id] || { pt: null, en: null } }; }) });
 }
 
-// Instagram: the newest posts of Apex's own account (knowledge note
+// Instagram: the newest posts of Apex's own accounts (knowledge note
 // apex-instagram-unified-login-feed-research-2026-12-07). Read from the
 // Facebook Graph API with the INSTAGRAM_ACCESS_TOKEN Worker secret (a Business
 // settings system user token set to never expire) and kept in the Cloudflare
-// cache for an hour: no database write. Not set: "not available yet".
+// cache for up to an hour: no database write. Not set: "not available yet".
 var AFF_IG_GRAPH = "https://graph.facebook.com/v27.0";
-var AFF_IG_USERNAME = "apexbusinesssystem";
-// Which Instagram account the token reads: the ones assigned to the system user,
-// else the ones behind its Pages. Only Apex's own username is ever used.
-async function affIgAccount(tok) {
+// Two accounts, one per language. A language whose account the token cannot
+// read answers ready:false on its own: the other one still works.
+var AFF_IG_USERNAMES = { pt: "apexbusinesssystem", en: "apexbusinesssystem.en" };
+// Which Instagram accounts the token reads: the ones assigned to the system user,
+// else the ones behind its Pages. Only Apex's own usernames are ever used.
+async function affIgAccounts(tok) {
     var found = [], status = 200;
     async function read(path) {
         var res = await fetch(AFF_IG_GRAPH + path + "&access_token=" + tok);
@@ -47484,40 +47486,34 @@ async function affIgAccount(tok) {
         return await res.json();
     }
     function add(a) { if (a && /^\d+$/.test(String(a.id || ""))) { found.push(a); } }
-    function own() {
-        return found.filter(function(a) { return String(a.username || "").toLowerCase() === AFF_IG_USERNAME; })[0] || null;
+    function own(lang) {
+        return found.filter(function(a) { return String(a.username || "").toLowerCase() === AFF_IG_USERNAMES[lang]; })[0] || null;
     }
+    function missing() { return !own("pt") || !own("en"); }
     var assigned = await read("/me/assigned_instagram_accounts?fields=id,username");
     (assigned && Array.isArray(assigned.data) ? assigned.data : []).forEach(add);
-    if (!own()) {
+    if (missing()) {
         var pages = await read("/me/accounts?fields=id");
         var list = pages && Array.isArray(pages.data) ? pages.data.slice(0, 10) : [];
-        for (var i = 0; i < list.length && !own(); i++) {
+        for (var i = 0; i < list.length && missing(); i++) {
             if (!/^\d+$/.test(String(list[i].id || ""))) { continue; }
             var page = await read("/" + list[i].id + "?fields=instagram_business_account{id,username}");
             add(page && page.instagram_business_account);
         }
     }
-    return { account: own(), status: status };
+    return { pt: own("pt"), en: own("en"), status: status };
 }
-async function handleGetAffInstagram(request, env) {
-    if (!env.INSTAGRAM_ACCESS_TOKEN) { return jsonOk({ ready: false, posts: [] }); }
-    var cacheKey = new Request("https://apex-cache.invalid/affiliate-instagram-v1");
-    var cache = (typeof caches !== "undefined" && caches.default) ? caches.default : null;
-    if (cache) {
-        try { var hit = await cache.match(cacheKey); if (hit) { return jsonOk(await hit.json()); } } catch (e) { /* cache miss */ }
-    }
-    var tok = encodeURIComponent(env.INSTAGRAM_ACCESS_TOKEN);
+function affIgEmpty() { return { ready: false, username: null, profile_url: null, posts: [] }; }
+// The newest posts of one account.
+async function affIgFeed(tok, me, lang, status) {
+    if (!me) { console.log("affiliate instagram " + lang + ": no account " + status); return affIgEmpty(); }
     var out = { ready: true, username: null, profile_url: null, posts: [] };
     try {
-        var found = await affIgAccount(tok);
-        var me = found.account;
-        if (!me) { console.log("affiliate instagram: no account " + found.status); return jsonOk({ ready: false, posts: [] }); }
         if (typeof me.username === "string" && /^[A-Za-z0-9_.]{1,30}$/.test(me.username)) {
             out.username = me.username; out.profile_url = "https://www.instagram.com/" + me.username + "/";
         }
         var mRes = await fetch(AFF_IG_GRAPH + "/" + me.id + "/media?fields=id,caption,media_type,permalink,thumbnail_url,media_url,timestamp&limit=12&access_token=" + tok);
-        if (!mRes.ok) { console.log("affiliate instagram: " + mRes.status); return jsonOk({ ready: false, posts: [] }); }
+        if (!mRes.ok) { console.log("affiliate instagram " + lang + ": " + mRes.status); return affIgEmpty(); }
         var data = await mRes.json();
         (data && Array.isArray(data.data) ? data.data : []).forEach(function(p) {
             var permalink = typeof p.permalink === "string" && /^https:\/\/www\.instagram\.com\//.test(p.permalink) ? p.permalink : null;
@@ -47531,11 +47527,34 @@ async function handleGetAffInstagram(request, env) {
             });
         });
     } catch (e) {
+        console.log("affiliate instagram " + lang + " failed");
+        return affIgEmpty();
+    }
+    return out;
+}
+// ready, username, profile_url and posts at the top stay the Portuguese feed:
+// the pages inside an installed app still read them. feeds holds both.
+async function handleGetAffInstagram(request, env) {
+    if (!env.INSTAGRAM_ACCESS_TOKEN) { return jsonOk({ ready: false, posts: [] }); }
+    var cacheKey = new Request("https://apex-cache.invalid/affiliate-instagram-v2");
+    var cache = (typeof caches !== "undefined" && caches.default) ? caches.default : null;
+    if (cache) {
+        try { var hit = await cache.match(cacheKey); if (hit) { return jsonOk(await hit.json()); } } catch (e) { /* cache miss */ }
+    }
+    var tok = encodeURIComponent(env.INSTAGRAM_ACCESS_TOKEN);
+    var feeds;
+    try {
+        var found = await affIgAccounts(tok);
+        feeds = { pt: await affIgFeed(tok, found.pt, "pt", found.status), en: await affIgFeed(tok, found.en, "en", found.status) };
+    } catch (e) {
         console.log("affiliate instagram failed");
         return jsonOk({ ready: false, posts: [] });
     }
-    if (cache) {
-        try { await cache.put(cacheKey, new Response(JSON.stringify(out), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600" } })); } catch (e2) { /* best effort */ }
+    var out = { ready: feeds.pt.ready, username: feeds.pt.username, profile_url: feeds.pt.profile_url, posts: feeds.pt.posts, feeds: feeds };
+    if (cache && (feeds.pt.ready || feeds.en.ready)) {
+        // With one language missing, look again after five minutes, not an hour.
+        var age = feeds.pt.ready && feeds.en.ready ? 3600 : 300;
+        try { await cache.put(cacheKey, new Response(JSON.stringify(out), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=" + age } })); } catch (e2) { /* best effort */ }
     }
     return jsonOk(out);
 }

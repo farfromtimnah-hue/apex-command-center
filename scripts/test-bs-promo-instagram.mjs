@@ -64,7 +64,7 @@ try {
   }
   const before = graph;
   const aff = await ctx.handleGetAffInstagram({}, env);
-  t("staff and partners share one cache", [graph, before, aff.body.posts.length, store.size], [2, 2, 1, 1]);
+  t("staff and partners share one cache", [graph, aff.body.posts.length, store.size], [before, 1, 1]);
   t("only GET is routed", ctx.bsRoute("/api/bs/instagram", "POST", {}, env), null);
 
   // ── page ──────────────────────────────────────────────────────────────────
@@ -109,17 +109,42 @@ try {
   en = true; pc.renderInstagram();
   t("English buttons", buttons().map((b) => b.textContent), ["Open Apex on Instagram", "Repost on Instagram", "Copy my link and caption"]);
   copyOk = false; buttons()[2].onclick();
-  t("copy: English website", copied, "<b>Nova</b>\n\nhttps://apex.resonateai.online/join/");
+  t("the link follows the post's language, not the screen's", copied, "<b>Nova</b>\n\nhttps://apex.resonateai.online/join/pt/");
   t("failed copy message", [st().textContent, st().className], ["It could not be copied.", "form-status is-error"]);
+  // two languages
+  const langs = () => all(box, (n) => /\btab-btn\b/.test(n.className));
+  const active = () => langs().filter((n) => /is-active/.test(n.className)).map((n) => n.textContent);
+  const note = () => all(box, (n) => n.className === "card-note").map((n) => n.textContent);
+  copyOk = true; native = false;
+  const two = { ready: true, posts: feed.posts, profile_url: feed.profile_url, feeds: {
+    pt: feed,
+    en: { ready: true, profile_url: "https://www.instagram.com/apexbusinesssystem.en/", posts: [{ id: "9", permalink: "https://www.instagram.com/p/EN1/", image: "https://cdn.test/e.jpg", caption: "New", date: "2026-12-28" }] }
+  } };
+  answer = { ok: true, json: async () => two };
+  en = false; await pc.loadInstagram();
+  t("both languages are offered, Portuguese first on a Portuguese screen", [langs().map((b) => b.textContent), active()], [["Português", "English"], ["Português"]]);
+  langs()[1].onclick();
+  t("English shows the English post and profile", [active(), buttons()[0].href, buttons()[1].href], [["English"], two.feeds.en.profile_url, "https://www.instagram.com/p/EN1/"]);
+  buttons()[2].onclick();
+  t("an English post copies the English website", copied, "New\n\nhttps://apex.resonateai.online/join/");
+  pc.igLang = null; en = true; pc.renderInstagram();
+  t("an English screen starts on English", active(), ["English"]);
+  two.feeds.en = { ready: false, posts: [] };
+  pc.renderInstagram();
+  t("English not connected: the screen starts on Portuguese", active(), ["Português"]);
+  langs()[1].onclick();
+  t("English not connected: says so, with no posts", [note(), buttons().length], [["Not available yet."], 0]);
+  pc.igLang = null; en = true;
+
   answer = { ok: false };
   await pc.loadInstagram();
   t("a failed load says not available yet", box.textContent, "Not available yet.");
 
   answer = { ok: true, json: async () => ({ ready: true, profile_url: feed.profile_url, posts: [] }) };
   await pc.loadInstagram();
-  t("ready with zero posts says no posts yet", box.textContent, "No posts yet.");
+  t("ready with zero posts says no posts yet", note(), ["No posts yet."]);
   en = false; pc.renderInstagram();
-  t("the same in Portuguese", box.textContent, "Ainda não há publicações.");
+  t("the same in Portuguese", note(), ["Ainda não há publicações."]);
   answer = { ok: true, json: async () => ({ ready: false, posts: [] }) };
   await pc.loadInstagram();
   t("ready false still says not available yet", box.textContent, "Ainda não disponível.");
@@ -131,18 +156,36 @@ try {
     document: { getElementById: () => pbox },
     el: (tag, cls, text) => { const n = node(tag); if (cls) { n.className = cls; } if (text != null) { n.textContent = text; } return n; },
     t: (p, e) => e,
+    pIsEn: () => true,
     pCall: async () => reply
   };
   vm.createContext(partnerCtx);
   vm.runInContext(slice(partner, "function pNotReady", "\n") + "\n" + slice(partner, "function pNoConnection", "\n") + "\n" + slice(partner, "function pLoadFailed", "\n") + "\n" + slice(partner, "function pLoadInstagram", "function pLoadPromos"), partnerCtx);
+  const pnotes = (n) => (n.className === "card-note" ? [n.textContent] : []).concat(...n.children.map(pnotes));
+  vm.runInContext("var pIgLang = null;", partnerCtx);
   for (const [label, r, want] of [
     ["partner: zero posts", { ok: true, data: { ready: true, posts: [] } }, "No posts yet."],
     ["partner: ready false", { ok: true, data: { ready: false, posts: [] } }, "Not available yet."],
     ["partner: failed load", { ok: false, data: {} }, "Could not load. Try again."]
   ]) {
     reply = r; partnerCtx.pLoadInstagram(); await new Promise((done) => setTimeout(done, 0));
-    t(label, pbox.textContent, want);
+    t(label, pnotes(pbox), [want]);
   }
+  let pcopied = null;
+  partnerCtx.fmtDate = (d) => d;
+  partnerCtx.pCopy = (s) => { pcopied = s; };
+  partnerCtx.pMe = { link: "https://x/pt", link_en: "https://x/en" };
+  vm.runInContext(slice(partner, "function pCaption", "function pNotReady"), partnerCtx);
+  const pfind = (cls) => all(pbox, (n) => new RegExp("\\b" + cls + "\\b").test(n.className));
+  reply = { ok: true, data: { ready: true, posts: [], feeds: {
+    pt: { ready: true, profile_url: feed.profile_url, posts: feed.posts },
+    en: { ready: true, profile_url: "https://www.instagram.com/apexbusinesssystem.en/", posts: [{ id: "9", permalink: "https://www.instagram.com/p/EN1/", caption: "New" }] }
+  } } };
+  partnerCtx.pLoadInstagram(); await new Promise((done) => setTimeout(done, 0));
+  t("partner: both languages are offered", pfind("inv-subtab").map((b) => b.textContent), ["Português", "English"]);
+  pfind("inv-subtab")[1].onclick();
+  pfind("ap-btn")[2].onclick();
+  t("partner: an English post copies the English link and line", [pfind("ap-btn")[1].href, pcopied], ["https://www.instagram.com/p/EN1/", "New\n\nhttps://x/en\nI am an Apex partner."]);
 
   const words = ["Feed do Instagram", "Instagram feed", "Vídeos para postar", "Videos to post", "Abrir o Instagram da Apex", "Open Apex on Instagram", "Repostar no Instagram", "Repost on Instagram", "Copiar meu link e legenda", "Copy my link and caption", "Ainda não disponível.", "Not available yet.", "Ainda não há publicações.", "No posts yet."];
   t("every word is the partner screen's", words.filter((w) => !(partner.includes(w) && page.includes(w))), []);

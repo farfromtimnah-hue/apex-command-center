@@ -718,6 +718,7 @@ function escHtml(str) {
     // pLoadInstagram). Staff have no partner link, so the caption carries the
     // public website and no partner line.
     var igFeed = null;
+    var igLang = null; // the feed the person picked; until then the screen's language
     function igEl(tag, cls, text) {
       var n = document.createElement(tag);
       if (cls) { n.className = cls; }
@@ -729,8 +730,8 @@ function escHtml(str) {
       iso = String(iso);
       return iso.slice(5, 7) + "/" + iso.slice(8, 10) + "/" + iso.slice(0, 4);
     }
-    function igCaption(text) {
-      var link = "https://apex.resonateai.online/join/" + (isEn() ? "" : "pt/");
+    function igCaption(text, lang) {
+      var link = "https://apex.resonateai.online/join/" + (lang === "en" ? "" : "pt/");
       return (text ? text + "\n\n" : "") + link;
     }
     function igLink(cls, label, href) {
@@ -746,21 +747,38 @@ function escHtml(str) {
       var box = document.getElementById("igBox");
       if (!box || !igFeed) { return; }
       box.textContent = "";
-      if (!igFeed.ready) {
+      var feeds = igFeed.feeds || { pt: igFeed, en: null };
+      var ok = function (l) { return !!(feeds[l] && feeds[l].ready); };
+      if (!ok("pt") && !ok("en")) {
         box.appendChild(igEl("p", "card-note", t("Ainda não disponível.", "Not available yet.")));
         return;
       }
-      if (!igFeed.posts || !igFeed.posts.length) {
+      var ui = isEn() ? "en" : "pt";
+      var lang = igLang || (ok(ui) ? ui : (ok("pt") ? "pt" : "en"));
+      var strip = igEl("div", "tab-strip"); strip.setAttribute("role", "group"); strip.style.margin = "0 0 14px";
+      [["pt", "Português"], ["en", "English"]].forEach(function (x) {
+        var b = igEl("button", "tab-btn" + (x[0] === lang ? " is-active" : ""), x[1]); b.type = "button";
+        b.setAttribute("aria-pressed", x[0] === lang ? "true" : "false");
+        b.onclick = function () { igLang = x[0]; renderInstagram(); };
+        strip.appendChild(b);
+      });
+      box.appendChild(strip);
+      var feed = ok(lang) ? feeds[lang] : null;
+      if (!feed) {
+        box.appendChild(igEl("p", "card-note", t("Ainda não disponível.", "Not available yet.")));
+        return;
+      }
+      if (!feed.posts || !feed.posts.length) {
         box.appendChild(igEl("p", "card-note", t("Ainda não há publicações.", "No posts yet.")));
         return;
       }
-      if (igFeed.profile_url) {
+      if (feed.profile_url) {
         var top = igEl("div", "ap-actions"); top.style.margin = "0 0 14px";
-        top.appendChild(igLink("ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"), igFeed.profile_url));
+        top.appendChild(igLink("ap-btn", t("Abrir o Instagram da Apex", "Open Apex on Instagram"), feed.profile_url));
         box.appendChild(top);
       }
       var cards = igEl("div", "cards");
-      igFeed.posts.forEach(function (p) {
+      feed.posts.forEach(function (p) {
         var c = igEl("div", "card");
         if (p.image) { var img = igEl("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; c.appendChild(img); }
         var body = igEl("div", "card-body");
@@ -772,7 +790,7 @@ function escHtml(str) {
         var st = igEl("div", "form-status"); st.id = "igs-" + p.id;
         st.setAttribute("role", "status");
         cp.onclick = function () {
-          copyText(igCaption(p.caption), function (ok) {
+          copyText(igCaption(p.caption, lang), function (ok) {
             st.className = "form-status" + (ok ? "" : " is-error");
             st.textContent = ok ? t("Copiado.", "Copied.") : t("Não foi possível copiar.", "It could not be copied.");
           });

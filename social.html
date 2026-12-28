@@ -418,8 +418,12 @@ function escHtml(str) {
           if (n.unavailable) { h += '<div class="sc-num"><span>' + pair(METRIC_LABELS[n.metric]) + ": " + t("não disponível", "not available") + '</span></div>'; }
           return;
         }
-        h += '<div class="sc-num' + (old ? " is-old" : "") + '"><strong>' + num(n.value) + '</strong><span>' + pair(METRIC_LABELS[n.metric]) + '</span>';
+        // The last update could not read this one: it is an earlier day's number
+        // and says so, instead of passing as part of today's update.
+        var missed = n.unavailable && n.source !== "hand";
+        h += '<div class="sc-num' + (old || missed ? " is-old" : "") + '"><strong>' + num(n.value) + '</strong><span>' + pair(METRIC_LABELS[n.metric]) + '</span>';
         if (i === 0 && c.change) { h += '<small>' + changeText(c.change) + '</small>'; }
+        if (missed) { h += '<small>' + t("Salvo em ", "Saved ") + dayName(n.day) + '</small>'; }
         if (n.source === "hand") {
           h += '<small class="sc-hand">' + t("adicionado à mão", "added by hand") + '</small>' +
             '<small>' + dayName(n.day) + '</small>' +

@@ -371,6 +371,10 @@ try {
     reply = null; await pc.loadSocial();
     t("needs reconnect: saved date and Check again", ["Needs reconnect", "Saved numbers from December 28", "Check again"].filter((w) => !cardText("apex-instagram-pt").includes(w)), []);
     t("failed: Could not update and Try again", ["Could not update", "Try again"].filter((w) => !cardText("apex-instagram-en").includes(w)), []);
+    Object.assign(data.channels[1], { state: "connected" });
+    Object.assign(data.channels[1].numbers[1], { value: 9, day: "2026-12-20", source: "api", unavailable: true });
+    await pc.loadSocial();
+    t("a number the last update could not read shows its own day", cardText("apex-instagram-en").includes("9 posts Saved December 20"), true);
     pc.openHand("apex-youtube-pt");
     t("the form opens with today's date", /id="hDay" value="\d{4}-\d{2}-\d{2}"/.test(html()), true);
     t("no browser pop-ups and no token on the page", [/(^|[^A-Za-z.])(alert|confirm|prompt)\(/.test(page), /ACCESS_TOKEN|sealed_token/.test(page)], [false, false]);

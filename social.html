@@ -472,7 +472,7 @@ function escHtml(str) {
     function heldHtml(c) {
       var likes = c.numbers.filter(function (n) { return n.metric === "fan_count"; })[0];
       if (c.network !== "facebook" || !likes || likes.value === null || likes.value >= 100) { return ""; }
-      return '<p class="sc-note">' + t("Visualizações e engajamento: aparecem depois de 100 curtidas.", "Views and engagement: show after 100 likes.") + '</p>';
+      return '<p class="sc-note">' + t("Visualizações e engajamento: ainda não disponíveis. Eles também só aparecem depois de 100 curtidas.", "Views and engagement: not available yet. They also show after 100 likes.") + '</p>';
     }
 
     // What Meta did not give. Said in words, never shown as zero.

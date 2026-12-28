@@ -120,9 +120,9 @@ REMINDER_TEXTS_ENABLED       = "1"
 # Pay first sign up: the one setup link text to a paid customer who has not finished. OFF: the approved texting
 # campaign covers appointment texts only. "1" turns it on (and shows the notice on the payment page).
 SETUP_TEXT_ENABLED           = ""
-# Building package first year discount: live Stripe coupons made 2026-12-28 ($52 off 12 months, $429 off once).
-COUPON_CONSTRUCTION_MONTH    = "apex-y1-month"
-COUPON_CONSTRUCTION_YEAR     = "apex-y1-year"
+# Building package first year discount: live Stripe coupons made 2026-12-28 ($50 off 12 months, $507 off once).
+COUPON_CONSTRUCTION_MONTH    = "apex247-y1-month"
+COUPON_CONSTRUCTION_YEAR     = "apex247-y1-year"
 # Bottom building package, year two $147 / $1,470: $50 off 12 months, $500 off once (live coupons made 2026-12-28).
 COUPON_STARTER_MONTH         = "apex-starter147-y1-month"
 COUPON_STARTER_YEAR          = "apex-starter147-y1-year"

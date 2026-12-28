@@ -404,3 +404,8 @@ button.opt:focus-visible{outline:2px solid var(--cream);outline-offset:3px}
 .page-pay .plan{padding-inline:var(--s3);min-width:0}
 .page-pay .plan .amount{font-size:clamp(3.25rem,17vw,5rem)}
 }
+/* Year two price crossed out above the first year price, and the saving. */
+.page-pay .plan .was{margin-top:var(--s4);color:var(--muted);font:500 1.75rem/1 var(--sans);font-variant-numeric:lining-nums tabular-nums}
+.page-pay .plan .was s{text-decoration-thickness:2px}
+.page-pay .plan .was + .amount{margin-top:var(--s1)}
+.page-pay .plan .save{margin-top:var(--s2);color:var(--gold-hi);font-weight:600}

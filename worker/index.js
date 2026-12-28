@@ -49151,17 +49151,20 @@ var SIGNUP_YEAR_ONE = {
         en: "$97 a month for the first 12 months, then $147 a month.", pt: "$97 por mês nos primeiros 12 meses, depois $147 por mês." },
     starter_147_year: { coupon: "COUPON_STARTER_YEAR",
         en: "$970 for the first year, then $1,470 a year.", pt: "$970 no primeiro ano, depois $1,470 por ano." },
-    construction_month: { coupon: "COUPON_CONSTRUCTION_MONTH",
-        en: "$197 a month for the first 12 months, then $249 a month.", pt: "$197 por mês nos primeiros 12 meses, depois $249 por mês." },
-    construction_year: { coupon: "COUPON_CONSTRUCTION_YEAR",
-        en: "$1,970 for the first year, then $2,399 a year.", pt: "$1,970 no primeiro ano, depois $2,399 por ano." }
+    construction_247_month: { coupon: "COUPON_CONSTRUCTION_MONTH",
+        en: "$197 a month for the first 12 months, then $247 a month.", pt: "$197 por mês nos primeiros 12 meses, depois $247 por mês." },
+    construction_247_year: { coupon: "COUPON_CONSTRUCTION_YEAR",
+        en: "$1,970 for the first year, then $2,477 a year.", pt: "$1,970 no primeiro ano, depois $2,477 por ano." }
 };
 // The bottom building package (approved 2026-12-28). Its two billing_plans rows are kept active = 0 so that no
 // other path lists or sells them (old sign up, iPhone app, consulting move); only the pay first website flow does.
 // The plan_key stored on the sign up and the billing account ("starter_...") is how a bottom package buyer is known.
 var SIGNUP_STARTER_KEYS = ["starter_147_month", "starter_147_year", "starter_month", "starter_year"];
+// The full building package as the website sells it now (year two $247 / $2,477, approved 2026-12-28). Hidden rows too:
+// the iPhone app, staff links and existing subscribers keep the plans they have.
+var SIGNUP_FULL_KEYS = ["construction_247_month", "construction_247_year"];
 async function signupStarterPlan(env, lm, planKey) {
-    if (SIGNUP_STARTER_KEYS.indexOf(planKey) === -1) { return null; }
+    if (SIGNUP_STARTER_KEYS.concat(SIGNUP_FULL_KEYS).indexOf(planKey) === -1) { return null; }
     return (await env.DB.prepare("SELECT plan_key, trade, size, interval, stripe_price_id, included_seats FROM billing_plans WHERE plan_key = ? AND livemode = ?")
         .bind(planKey, lm).first()) || null;
 }
@@ -49202,8 +49205,9 @@ async function signupGo(request, env, body) {
     if (!r.ready || !open) { return signupRefuse("not_open"); }
     var lm = r.livemode, s = r.settings;
     var plan = r.plans.filter(function(p) { return p.plan_key === planKey; })[0] || await signupStarterPlan(env, lm, planKey);
-    // The bottom package is never sold without its first year discount: its card states the discounted price.
-    if (!plan || (SIGNUP_STARTER_KEYS.indexOf(planKey) !== -1 && !signupYearOne(env, planKey))) { return signupRefuse("plan_unknown"); }
+    // A building package is never sold without its first year discount: its card states the discounted price. The
+    // older building plan stays for the app and staff links, but a website page still open on it is refused.
+    if (!plan || (plan.trade === "construction" && !signupYearOne(env, planKey))) { return signupRefuse("plan_unknown"); }
     var nowIso = new Date().toISOString();
     var dayRows = await env.DB.prepare("SELECT COUNT(*) AS c FROM (SELECT 1 FROM billing_signups WHERE created_at > ? LIMIT " + SIGNUP_ROWS_PER_DAY_MAX + ")")
         .bind(new Date(Date.now() - 24 * 3600 * 1000).toISOString()).first();
@@ -49653,7 +49657,7 @@ async function billingPortalWork(request, env, who, kind) {
     if (kind === "card") { params.flow_data = { type: "payment_method_update" }; }
     // The building portal setup lets a subscriber switch prices. A bottom package subscriber gets the card page only,
     // so no switch can carry its discount onto another price.
-    if (!isCancel && SIGNUP_STARTER_KEYS.indexOf(r.acct.plan_key) !== -1) { params.flow_data = { type: "payment_method_update" }; }
+    if (!isCancel && SIGNUP_STARTER_KEYS.concat(SIGNUP_FULL_KEYS).indexOf(r.acct.plan_key) !== -1) { params.flow_data = { type: "payment_method_update" }; }
     var sess = null;
     try { sess = await billingStripe(env, lm, "POST", "/v1/billing_portal/sessions", params); }
     catch (e) { console.log("billing portal session failed: " + (e && e.message)); return failed(); }

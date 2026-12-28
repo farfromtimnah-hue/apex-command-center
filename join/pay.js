@@ -67,6 +67,7 @@
     stage.classList.toggle('mk-below', !!a[3]);
     [].forEach.call(document.querySelectorAll('.plan[data-group]'), function (p) { p.classList.toggle('show', p.getAttribute('data-group') === group); });
     $('plans-h').textContent = $('plans-h').getAttribute('data-' + group);
+    $('docs-english').hidden = group !== 'building';
     show('pv-plans');
   };
   var show = function (id) {
@@ -101,7 +102,7 @@
   var go = function (plan, cycle) {
     if (going) { return; }
     going = true; busy(L.opening);
-    post('signup/go', { plan_key: plan + '_' + cycle, language: PT ? 'pt' : 'en', work: work ? KINDS[work][0] : null,
+    post('signup/go', { plan_key: (plan === 'construction' ? 'construction_247' : plan) + '_' + cycle, language: PT ? 'pt' : 'en', work: work ? KINDS[work][0] : null,
       affiliate_ref: refSlug || undefined, affiliate_via: channel, website: $('pay-trap').value, preview: preview || undefined }).then(function (res) {
       var url = null;
       try { var x = new URL(res.data.checkout_url); if (x.protocol === 'https:' && /(^|\.)stripe\.com$/.test(x.hostname)) { url = x.href; } } catch (e) {}

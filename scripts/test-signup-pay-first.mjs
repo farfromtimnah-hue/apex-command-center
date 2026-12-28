@@ -143,11 +143,13 @@ async function world(env) {
 
 {
   // The building package's first year price: a Stripe discount, stated with the price that follows it.
-  const w = await world({ COUPON_CONSTRUCTION_MONTH: "apex-y1-month" });
-  await w.go({ plan_key: "construction_month" });
+  const w = await world({ COUPON_CONSTRUCTION_MONTH: "apex247-y1-month" });
+  w.plan("construction_247_month", "construction", 5, "month", 5, "price_full_m", false, false);
+  check("year one: a page still open on the $249 plan is refused", (await w.go({ plan_key: "construction_month" })).json.code === "plan_unknown");
+  await w.go({ plan_key: "construction_247_month" });
   const P = w.calls.stripe.filter((c) => c.path === "/v1/checkout/sessions").pop().params;
-  check("year one: the discount is applied, without the promo code box", P.get("discounts[0][coupon]") === "apex-y1-month" && !P.has("allow_promotion_codes"), P.toString().slice(0, 300));
-  check("year one: both the box and the pay button text state the year two price", /\$197 a month for the first 12 months, then \$249 a month/.test(P.get("custom_text[terms_of_service_acceptance][message]")) && /then \$249 a month/.test(P.get("custom_text[submit][message]")));
+  check("year one: the discount is applied, without the promo code box", P.get("discounts[0][coupon]") === "apex247-y1-month" && P.get("line_items[0][price]") === "price_full_m" && !P.has("allow_promotion_codes"), P.toString().slice(0, 300));
+  check("year one: both the box and the pay button text state the year two price", /\$197 a month for the first 12 months, then \$247 a month/.test(P.get("custom_text[terms_of_service_acceptance][message]")) && /then \$247 a month/.test(P.get("custom_text[submit][message]")));
   await w.go({ plan_key: "cleaning_month" });
   const C = w.calls.stripe.filter((c) => c.path === "/v1/checkout/sessions").pop().params;
   check("year one: cleaning is unchanged", !C.has("discounts[0][coupon]") && C.get("allow_promotion_codes") === "true" && !/\$197/.test(C.toString()));

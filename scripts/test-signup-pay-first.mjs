@@ -155,19 +155,19 @@ async function world(env) {
 
 {
   // The bottom package: sold only here, at its own price with its own discount, and recorded on the buyer.
-  const w = await world({ COUPON_STARTER_MONTH: "apex-starter-y1-month" });
-  w.plan("starter_month", "construction", 5, "month", 5, "price_start_m", false, false);
-  w.plan("starter_year", "construction", 5, "year", 5, "price_start_y", false, false);
+  const w = await world({ COUPON_STARTER_MONTH: "apex-starter147-y1-month" });
+  w.plan("starter_147_month", "construction", 5, "month", 5, "price_start_m", false, false);
+  w.plan("starter_147_year", "construction", 5, "year", 5, "price_start_y", false, false);
   const st = await w.req("GET", "/api/signup/status?preview=" + WORD);
   check("starter: the old sign up and the app never list it", !/starter/.test(st.text), st.text.slice(0, 300));
-  const g = await w.go({ plan_key: "starter_month" });
+  const g = await w.go({ plan_key: "starter_147_month" });
   const P = w.calls.stripe.filter((c) => c.path === "/v1/checkout/sessions").pop().params;
-  check("starter: its price and discount, with the year two price stated", g.status === 200 && P.get("line_items[0][price]") === "price_start_m" && P.get("discounts[0][coupon]") === "apex-starter-y1-month" && /then \$194 a month/.test(P.get("custom_text[submit][message]")), g.text);
-  check("starter: never sold without its discount", (await w.go({ plan_key: "starter_year" })).json.code === "plan_unknown");
+  check("starter: its price and discount, with the year two price stated", g.status === 200 && P.get("line_items[0][price]") === "price_start_m" && P.get("discounts[0][coupon]") === "apex-starter147-y1-month" && /then \$147 a month/.test(P.get("custom_text[submit][message]")), g.text);
+  check("starter: never sold without its discount", (await w.go({ plan_key: "starter_147_year" })).json.code === "plan_unknown");
   const session = Object.keys(w.sessions).pop(); w.paid(session);
   const s = await w.setup({ session_id: session });
   const acct = w.d.one("SELECT plan_key FROM billing_accounts WHERE client_id = ?", w.row().client_id);
-  check("starter: the buyer is recorded as this package", s.json.ready === true && w.row().plan_key === "starter_month" && !!acct && acct.plan_key === "starter_month", s.text + " " + JSON.stringify(acct));
+  check("starter: the buyer is recorded as this package", s.json.ready === true && w.row().plan_key === "starter_147_month" && !!acct && acct.plan_key === "starter_147_month", s.text + " " + JSON.stringify(acct));
 }
 
 {

@@ -31526,7 +31526,7 @@
             {
               "n": 4,
               "text": {
-                "pt": "Aprovar todos confirma as linhas de uma vez. Máximo de 20 por vez. Valores acima de $5.000, ou que não batem exatamente, exigem confirmação individual.",
+                "pt": "Aprovar todos confirma as linhas de uma vez. Máximo de 20 por vez. Valores acima de $5,000, ou que não batem exatamente, exigem confirmação individual.",
                 "en": "Approve all confirms the lines in one tap. Maximum 20 at a time. Amounts above $5,000, or that do not match exactly, need individual confirmation."
               },
               "image": null

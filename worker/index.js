@@ -77929,14 +77929,14 @@ async function notifyUnsentInvoices(env, generated) {
 
         title = "Fatura criada — falta enviar";
         body = (client && client.name ? client.name : "Cliente") +
-               " · " + fmtCentsPt(one.amount_cents) +
+               " · " + fmtCentsUs(one.amount_cents) +
                " · " + one.number;
     } else {
         var total = 0;
         for (var i = 0; i < generated.length; i++) { total += generated[i].amount_cents; }
 
         title = generated.length + " faturas criadas — faltam enviar";
-        body = "Total " + fmtCentsPt(total) + ". Toque para revisar e enviar.";
+        body = "Total " + fmtCentsUs(total) + ". Toque para revisar e enviar.";
     }
 
     await pushToUsers(env, emails, {
@@ -77949,20 +77949,13 @@ async function notifyUnsentInvoices(env, generated) {
     });
 }
 
-// Cents -> "R$ 1.397,00" is wrong here: Apex bills in USD. Portuguese number
-// formatting with a dollar sign is what her existing invoice screens show.
-function fmtCentsPt(cents) {
-    var v = (cents || 0) / 100;
-    return "$" + v.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-
 // ---------------------------------------------------------------------------
 // Route: POST /api/finance-new/overdue-drafts/notify -- developer or alice.
 // One push to the finance admin about past-due invoices still in draft. Sent
 // only when someone calls it; nothing on the cron or a timer calls this.
 // ---------------------------------------------------------------------------
 
-// Cents -> "$4,198.50" (US format; fmtCentsPt prints the Portuguese format).
+// Cents -> "$4,198.50". US dollars are written the US way, in Portuguese too.
 function fmtCentsUs(cents) {
     var v = (cents || 0) / 100;
     return "$" + v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");

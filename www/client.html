@@ -4714,7 +4714,7 @@
           '<option value="resonate_100"' + (mode === "resonate_100" ? " selected" : "") + '>100% Resonate</option>' +
           '<option value="rafa_100"' + (mode === "rafa_100" ? " selected" : "") + '>100% Pr Rafa</option></select>' +
           '<label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px;">' +
-          '<span class="show-pt">Valor mensal (US$). Vazio = n&atilde;o definido.</span><span class="show-en">Monthly amount (US$). Empty = not set.</span></label>' +
+          '<span class="show-pt">Valor mensal ($). Vazio = n&atilde;o definido.</span><span class="show-en">Monthly amount ($). Empty = not set.</span></label>' +
           '<input type="text" id="bsMonthlyAmount" inputmode="decimal" placeholder="1,850.00" value="' + escHtml(bsCentsToDollars(clientData.monthly_amount_cents)) + '" style="width:100%;max-width:340px;margin-bottom:12px;">' +
           '<div><button class="btn-primary"' + (bsPlan.busy ? " disabled" : "") + ' onclick="bsSaveSplit()">' +
           '<span class="show-pt">Salvar</span><span class="show-en">Save</span></button></div></div>';

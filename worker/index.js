@@ -10,7 +10,7 @@ import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
-import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove } from "./social-stats.mjs";
+import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect } from "./social-stats.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
 import CONTRACT_STATE_CHECKLIST_V1 from "../data/contract-state-checklist-v1.json";
@@ -79984,7 +79984,7 @@ async function handlePutBsPromoEntry(slug, lang, request, env) {
 // Staff only. The business is taken from the signed in user, never from the
 // address or the body: every staff login works on Apex's own channels.
 function socialDeps() {
-    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram };
+    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram };
 }
 async function handleBsSocial(request, env, action) {
     var user = await authenticate(request, env);
@@ -80001,6 +80001,15 @@ async function handleBsSocial(request, env, action) {
             var done = await socialRefresh(env, business, id || null, Date.now(), socialDeps());
             return done ? jsonOk(done) : jsonErr("Not found", 404);
         }
+        if (action === "youtube-start" || action === "youtube-disconnect") {
+            var channel = body.connection_id;
+            if (typeof channel !== "string") { return jsonErr2("Dados inválidos.", "Invalid data.", 400); }
+            var yt = action === "youtube-start"
+                ? await socialYoutubeStart(env, business, channel, actorName(user), Date.now())
+                : await socialYoutubeDisconnect(env, business, channel, Date.now(), socialDeps());
+            if (yt.status === 200) { delete yt.status; return jsonOk(yt); }
+            return yt.status === 404 ? jsonErr("Not found", 404) : jsonErr2(yt.pt, yt.en, yt.status);
+        }
         var out;
         if (action === "note") { out = await socialNoteSave(env, business, body, Date.now(), actorName(user)); }
         else if (action === "note-remove") { out = await socialNoteRemove(env, business, body); }
@@ -80011,6 +80020,24 @@ async function handleBsSocial(request, env, action) {
         console.error("handleBsSocial " + action, e && e.message);
         return jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
     }
+}
+
+// Google sends the browser here after the YouTube consent screen, with no Apex
+// sign in: the signed, one time state is the only proof (social-youtube.mjs).
+// It always answers by sending the browser back to the Social page with one
+// result word, so the code and state do not stay in the address bar.
+var SOCIAL_PAGE_URL = "https://apex.resonateai.online/social.html";
+async function handleSocialGoogleCallback(request, env) {
+    var q = new URL(request.url).searchParams;
+    var out;
+    try {
+        out = await socialYoutubeCallback(env, socialDeps(), { code: q.get("code"), state: q.get("state"), error: q.get("error") }, Date.now());
+    } catch (e) {
+        console.error("handleSocialGoogleCallback", e && e.name);
+        out = { result: "failed" };
+    }
+    var to = SOCIAL_PAGE_URL + "?youtube=" + out.result + (out.connection ? "&channel=" + encodeURIComponent(out.connection) : "");
+    return new Response(null, { status: 302, headers: { "Location": to, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }
 
 // Router for the Business System routes; returns a Response or null.
@@ -80038,6 +80065,8 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/hand/remove" && method === "POST") { return handleBsSocial(request, env, "hand-remove"); }
     if (path === "/api/bs/social/note" && method === "POST") { return handleBsSocial(request, env, "note"); }
     if (path === "/api/bs/social/note/remove" && method === "POST") { return handleBsSocial(request, env, "note-remove"); }
+    if (path === "/api/bs/social/youtube/start" && method === "POST") { return handleBsSocial(request, env, "youtube-start"); }
+    if (path === "/api/bs/social/youtube/disconnect" && method === "POST") { return handleBsSocial(request, env, "youtube-disconnect"); }
     m = path.match(/^\/api\/bs\/promos\/([^\/]+)\/([^\/]+)$/);
     if (m && method === "PUT") { return handlePutBsPromoEntry(m[1], m[2], request, env); }
     m = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/plan$/);
@@ -81624,6 +81653,7 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/me/today-schedule"           && method === "GET")  { return handleGetMeTodaySchedule(request, env); }
         if (path === "/api/google/oauth/start"        && method === "GET")  { return handleGoogleOAuthStart(request, env); }
         if (path === "/api/google/oauth/callback"     && method === "GET")  { return handleGoogleOAuthCallback(request, env); }
+        if (path === "/api/bs/social/google/callback" && method === "GET")  { return handleSocialGoogleCallback(request, env); }
         if (path === "/api/google/oauth/status"       && method === "GET")  { return handleGoogleOAuthStatus(request, env); }
         if (path === "/api/google/calendar/event"     && method === "POST") { return handlePostGoogleCalendarEvent(request, env); }
         // "Enviar horarios" — Alice's side. Every handler enforces admin.

@@ -31,6 +31,9 @@ export function loadWorker() {
   src = src.replace(/^import \{([^}]*)\} from "\.\/social-stats\.mjs";$/m, function (m, names) {
     const stats = readFileSync(new URL("worker/social-stats.mjs", root), "utf8").replace(/^export /gm, "")
       // Its own stage 3 module, folded in the same way, one scope further in.
+      .replace(/^import \{([^}]*)\} from "\.\/social-youtube\.mjs";$/m, function (m3, yt) {
+        return "var {" + yt + "} = (function () {\n" + readFileSync(new URL("worker/social-youtube.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + yt + "};\n})();";
+      })
       .replace(/^import \{([^}]*)\} from "\.\/social-insights\.mjs";$/m, function (m2, more) {
         return "var {" + more + "} = (function () {\n" + readFileSync(new URL("worker/social-insights.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + more + "};\n})();";
       });

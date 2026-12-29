@@ -7,12 +7,12 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { DatabaseSync } from "node:sqlite";
-import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialNextDaily, socialDay } from "../worker/social-stats.mjs";
+import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialNextDaily, socialDay, socialYoutubeStart, socialYoutubeDisconnect } from "../worker/social-stats.mjs";
 
 const here = (p) => new URL("../" + p, import.meta.url);
 const worker = readFileSync(here("worker/index.js"), "utf8");
 const page = readFileSync(here("social.html"), "utf8");
-const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8");
+const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8") + readFileSync(here("migrations/social_youtube.sql"), "utf8");
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + (i < 0 ? a : b)); }
@@ -303,9 +303,9 @@ try {
     const env = makeEnv(), p = platform();
     let asUser = null, boom = false;
     const ctx = {
-      console: { log() {}, error() {} }, Date, fetch: p.deps.fetch, tokenOpen: p.deps.open, notifyNicoleTelegram: p.deps.notify,
+      console: { log() {}, error() {} }, Date, fetch: p.deps.fetch, tokenOpen: p.deps.open, tokenSeal: async (e, v) => "sealed:" + v, notifyNicoleTelegram: p.deps.notify,
       socialCards: async (e, b, ms) => { if (boom) { throw new Error("secret detail"); } return socialCards(e, b, ms); },
-      socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, actorName: (u) => "Admin " + u.role,
+      socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeDisconnect, actorName: (u) => "Admin " + u.role,
       jsonOk: (o) => ({ status: 200, body: o }), jsonErr: (m, s) => ({ status: s, body: { error: m } }),
       jsonErr2: (pt, en, s) => ({ status: s, body: { error: en, error_pt: pt } }),
       authenticate: async () => asUser
@@ -317,7 +317,7 @@ try {
     vm.runInContext(slice(worker, "function bsRoute(", "// ═══"), ctx);
     const req = (body) => ({ url: "https://x/api/bs/social?business_id=client-1", json: async () => body });
     const call = (path, method, body) => ctx.bsRoute(path, method, req(body), env);
-    const all = [["/api/bs/social", "GET"], ["/api/bs/social/refresh", "POST"], ["/api/bs/social/hand", "POST"], ["/api/bs/social/hand/remove", "POST"], ["/api/bs/social/note", "POST"], ["/api/bs/social/note/remove", "POST"]];
+    const all = [["/api/bs/social", "GET"], ["/api/bs/social/refresh", "POST"], ["/api/bs/social/hand", "POST"], ["/api/bs/social/hand/remove", "POST"], ["/api/bs/social/note", "POST"], ["/api/bs/social/note/remove", "POST"], ["/api/bs/social/youtube/start", "POST"], ["/api/bs/social/youtube/disconnect", "POST"]];
     for (const [path, method] of all) {
       asUser = null;
       t(path + " signed out is 401", (await call(path, method, {})).status, 401);
@@ -370,7 +370,7 @@ try {
     t("six cards", (html().match(/<article /g) || []).length, 6);
     t("connected card with numbers and goal", ["Collecting", "64 followers", "31 posts", "To trial reels", "64 of 200", "Refresh now"].filter((w) => !cardText("apex-instagram-pt").includes(w)), []);
     t("a channel with nothing says so and shows no number", [/No numbers yet/.test(cardText("apex-youtube-en")), /<strong>/.test(slice(html(), 'data-channel="apex-youtube-en"', "</article>"))], [true, false]);
-    t("YouTube says connecting is not available", cardText("apex-youtube-en").includes("Connecting YouTube is not available yet."), true);
+    t("YouTube says it is not set up yet and the button is off", [cardText("apex-youtube-en").includes("YouTube is not set up yet. The Google project still has to be made."), /disabled>Connect YouTube</.test(slice(html(), 'data-channel="apex-youtube-en"', "</article>"))], [true, true]);
     t("hand number is marked and dated", ["41 likes", "added by hand", "December 27", "41 of 100", "show after 100 likes"].filter((w) => !cardText("apex-facebook-pt").includes(w)), []);
     en = false; pc.render();
     t("Portuguese", ["Coletando", "64 seguidores", "Até os reels de teste", "Atualizar agora"].filter((w) => !cardText("apex-instagram-pt").includes(w)), []);

@@ -373,7 +373,7 @@ function escHtml(str) {
     }
 
     /* SOCIAL-START */
-    var state = { data: null, busy: {}, notes: {}, form: null, confirm: "", loadError: "", note: null, noteRemove: "" };
+    var state = { data: null, busy: {}, notes: {}, form: null, confirm: "", loadError: "", note: null, noteRemove: "", yt: "", ytRemove: "" };
 
     var NETWORK_NAMES = { instagram: ["Instagram", "Instagram"], facebook: ["Página do Facebook", "Facebook Page"], youtube: ["YouTube", "YouTube"] };
     var METRIC_LABELS = {
@@ -381,6 +381,18 @@ function escHtml(str) {
       fan_count: ["curtidas", "likes"], subscriberCount: ["inscritos", "subscribers"],
       viewCount: ["visualizações no total", "views, all time"], videoCount: ["vídeos", "videos"]
     };
+    // YouTube's own numbers, each shown as it came: nothing here is calculated.
+    var YT_LABELS = [
+      ["views", ["visualizações", "views"]], ["engagedViews", ["visualizações engajadas", "engaged views"]],
+      ["estimatedMinutesWatched", ["minutos assistidos", "minutes watched"]],
+      ["averageViewDuration", ["duração média (segundos)", "average view (seconds)"]],
+      ["averageViewPercentage", ["porcentagem média assistida", "average percentage viewed"]],
+      ["likes", ["curtidas", "likes"]], ["comments", ["comentários", "comments"]], ["shares", ["compartilhamentos", "shares"]],
+      ["subscribersGained", ["inscritos ganhos", "subscribers gained"]], ["subscribersLost", ["inscritos perdidos", "subscribers lost"]]
+    ];
+    // The public counts, up to date; the reports above are 2 to 3 days behind.
+    var YT_NOW = [["viewCount", ["visualizações agora", "views now"]], ["likeCount", ["curtidas agora", "likes now"]], ["commentCount", ["comentários agora", "comments now"]]];
+    var YT_PLAIN = ["views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration", "likes", "comments", "shares"];
     var ICONS = {
       connected: '<path d="M5 12l4 4 10-10"/>',
       collecting: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
@@ -600,8 +612,135 @@ function escHtml(str) {
         render();
       });
     }
+    function ytValue(n) { return Number(n).toLocaleString("en-US", { maximumFractionDigits: 4 }); }
+    function ytList(numbers, names) {
+      var shown = names.filter(function (item) { return numbers[item[0]] !== null && numbers[item[0]] !== undefined; });
+      return shown.length ? '<dl>' + shown.map(function (item) {
+        return '<div><dt>' + pair(item[1]) + '</dt><dd>' + ytValue(numbers[item[0]]) + '</dd></div>';
+      }).join("") + '</dl>' : "";
+    }
+    function ytPeriodHtml(c) {
+      var yt = c.youtube;
+      if (!yt || !yt.linked) { return ""; }
+      var h = '<div class="sc-posts"><h3>' + t("Os números do YouTube", "YouTube's numbers") + '</h3>';
+      if (!yt.period) {
+        return h + '<p class="sc-note">' + t("O YouTube ainda não deu os relatórios. Eles chegam com 2 ou 3 dias de atraso.", "YouTube has not given the reports yet. They arrive 2 or 3 days late.") + '</p></div>';
+      }
+      return h + '<p class="sc-note">' + t("Do YouTube, de " + dayName(yt.period.from) + " a " + dayName(yt.period.to) + ".", "From YouTube, " + dayName(yt.period.from) + " to " + dayName(yt.period.to) + ".") +
+        '</p><div class="sc-post">' + ytList(yt.period.numbers, YT_LABELS) + '</div></div>';
+    }
+    function ytVideosHtml(c) {
+      var yt = c.youtube;
+      if (!yt || !yt.linked) { return ""; }
+      var h = '<div class="sc-posts"><h3>' + t("Vídeos recentes", "Recent videos") + '</h3>';
+      if (!yt.videos.length) { return h + '<p class="sc-note">' + t("Nenhum vídeo lido ainda.", "No videos read yet.") + '</p></div>'; }
+      return h + yt.videos.map(function (v) {
+        var img = /^https:\/\//.test(v.thumbnail || "") ? '<img src="' + escHtml(v.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "";
+        var link = /^https:\/\//.test(v.url || "") ? '<a class="sc-link" href="' + escHtml(v.url) + '" target="_blank" rel="noopener noreferrer">' + t("Abrir no YouTube", "Open on YouTube") + '</a>' : "";
+        var thumb = "";
+        if (v.thumb) {
+          thumb = '<p class="sc-note">' + t("Miniatura em ", "Thumbnail on ") + dayName(v.thumb.day) + ": " + ytValue(v.thumb.impressions) + t(" impressões", " impressions") +
+            (v.thumb.ctr === null ? "" : t(", taxa de cliques segundo o YouTube ", ", click rate as YouTube reports it ") + ytValue(v.thumb.ctr)) + '</p>';
+        }
+        return '<div class="sc-post"><div class="sc-post-head">' + img + '<div><b>' + t("Vídeo", "Video") + '</b>' + escHtml(postDate(v.published_at)) +
+          (v.words ? '<span class="sc-post-words">' + escHtml(v.words) + '</span>' : "") + link + '</div></div>' +
+          ytList(v.numbers, YT_NOW) + ytList(v.numbers, YT_LABELS) + thumb + '</div>';
+      }).join("") + '</div>';
+    }
+
+    // Connect and Disconnect. Google's sign in does not open inside the phone app.
+    function inApp() { return !!(window.apexIsNative && window.apexIsNative()); }
+    function ytLegalHtml() {
+      var link = function (url, pt, en) { return '<a class="sc-link" href="' + url + '" target="_blank" rel="noopener noreferrer">' + t(pt, en) + '</a>'; };
+      return '<p class="sc-note">' + t("Ao conectar, você concorda com os ", "By connecting you agree to the ") +
+        link("https://www.youtube.com/t/terms", "Termos de Serviço do YouTube", "YouTube Terms of Service") + ". " +
+        link("privacy.html", "Privacidade do Apex", "Apex privacy") + " " +
+        link("http://www.google.com/policies/privacy", "Privacidade do Google", "Google privacy") + " " +
+        link("https://security.google.com/settings/security/permissions", "Remover o acesso no Google", "Remove access at Google") + '</p>';
+    }
+    function youtubeHtml(c) {
+      var yt = c.youtube;
+      if (!yt) { return ""; }
+      var h = "", busy = state.yt === c.id ? " disabled" : "";
+      var connect = function (pt, en) { return '<button type="button" class="btn-gold" onclick="connectYoutube(\'' + c.id + '\')"' + busy + '>' + t(pt, en) + '</button>'; };
+      var needs = !yt.linked || c.state === "needs_reconnect";
+      var shownLegal = false;
+      if (!yt.ready && needs) {
+        h += '<p class="sc-note">' + t("O YouTube ainda não está configurado. Falta criar o projeto no Google.", "YouTube is not set up yet. The Google project still has to be made.") + '</p>' +
+          '<div class="sc-actions"><button type="button" class="btn-line" disabled>' + t("Conectar o YouTube", "Connect YouTube") + '</button></div>';
+      } else if (needs && inApp()) {
+        h += '<p class="sc-note">' + t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.") + '</p>';
+      } else if (needs) {
+        h += '<p class="sc-note">' + t("Entre só com resonatesistemas@gmail.com e escolha o canal " + c.name + ". O Apex só lê; não publica nem muda nada.", "Sign in with resonatesistemas@gmail.com only and choose the channel " + c.name + ". Apex only reads; it does not post or change anything.") + '</p>' +
+          '<div class="sc-actions">' + (yt.linked ? connect("Reconectar o YouTube", "Reconnect YouTube") : connect("Conectar o YouTube", "Connect YouTube")) + '</div>' + ytLegalHtml();
+        shownLegal = true;
+      }
+      if (yt.linked) {
+        // The terms and privacy links stay on screen while connected.
+        if (!shownLegal) { h += ytLegalHtml(); }
+        if (state.ytRemove === c.id) {
+          h += '<div class="sc-form"><div class="sc-note">' + t("Desconectar este canal? O Apex apaga agora os números do YouTube salvos dele. Nada muda no YouTube. As nossas anotações ficam.", "Disconnect this channel? Apex deletes its saved YouTube numbers now. Nothing on YouTube changes. Our notes stay.") + '</div>' +
+            '<div class="sc-actions"><button type="button" class="btn-gold" onclick="disconnectYoutube()"' + busy + '>' + t("Sim, desconectar", "Yes, disconnect") + '</button>' +
+            '<button type="button" class="btn-line" onclick="state.ytRemove=\'\';render();">' + t("Manter conectado", "Keep connected") + '</button></div></div>';
+        } else {
+          h += '<div class="sc-actions"><button type="button" class="btn-line" onclick="state.ytRemove=\'' + c.id + '\';render();">' + t("Desconectar o YouTube", "Disconnect YouTube") + '</button></div>';
+        }
+      }
+      return h;
+    }
+    function connectYoutube(id) {
+      if (state.yt) { return Promise.resolve(); }
+      state.yt = id; delete state.notes[id]; render();
+      return apiFetch("/api/bs/social/youtube/start", { method: "POST", body: { connection_id: id } }).then(readJson).then(function (r) {
+        if (!r.ok) { throw new Error(errorText(r)); }
+        if (!/^https:\/\/accounts\.google\.com\//.test(r.data.auth_url || "")) { throw new Error("bad address"); }
+        state.yt = "";
+        window.location.assign(r.data.auth_url);
+      }).catch(function (e) {
+        state.yt = "";
+        state.notes[id] = { pt: "Não foi possível abrir o Google. " + e.message, en: "Could not open Google. " + e.message, error: true };
+        render();
+      });
+    }
+    function disconnectYoutube() {
+      var id = state.ytRemove;
+      if (!id || state.yt) { return Promise.resolve(); }
+      state.yt = id; render();
+      return apiFetch("/api/bs/social/youtube/disconnect", { method: "POST", body: { connection_id: id } }).then(readJson).then(function (r) {
+        if (!r.ok) { throw new Error(errorText(r)); }
+        state.yt = ""; state.ytRemove = "";
+        state.notes[id] = r.data.revoked
+          ? { pt: "Desconectado. Os dados do YouTube deste canal foram apagados.", en: "Disconnected. This channel's YouTube data was deleted." }
+          : { pt: "Desconectado e apagado. O Google não confirmou a remoção do acesso: remova o Apex em security.google.com/settings/security/permissions.", en: "Disconnected and deleted. Google did not confirm that access was removed: remove Apex at security.google.com/settings/security/permissions.", error: true };
+        return loadSocial();
+      }).catch(function () {
+        state.yt = "";
+        state.notes[id] = { pt: "Não foi possível desconectar. Tente novamente.", en: "Could not disconnect. Try again.", error: true };
+        render();
+      });
+    }
+    // The answer Google's screen came back with: one word, then the address is cleaned.
+    var YT_RESULTS = {
+      ok: { pt: "YouTube conectado.", en: "YouTube connected." },
+      wrong: { pt: "Canal errado: nada foi conectado. Tente de novo e escolha o canal deste cartão.", en: "Wrong channel: nothing was connected. Try again and choose this card's channel.", error: true },
+      denied: { pt: "O acesso não foi permitido. Nada foi conectado.", en: "Access was not allowed. Nothing was connected.", error: true },
+      scopes: { pt: "Faltou uma permissão. Tente de novo e permita as duas opções de leitura.", en: "One permission was missing. Try again and allow both read options.", error: true },
+      expired: { pt: "O pedido venceu ou já foi usado. Toque em Conectar de novo.", en: "The request expired or was already used. Press Connect again.", error: true },
+      not_set_up: { pt: "O YouTube ainda não está configurado.", en: "YouTube is not set up yet.", error: true },
+      failed: { pt: "Não foi possível conectar. Tente novamente.", en: "Could not connect. Try again.", error: true }
+    };
+    function readYoutubeReturn() {
+      var q = new URLSearchParams(window.location.search || "");
+      var result = q.get("youtube");
+      if (!result || !Object.prototype.hasOwnProperty.call(YT_RESULTS, result)) { return; }
+      var channel = q.get("channel") || "";
+      state.notes[/^apex-youtube-(pt|en)$/.test(channel) ? channel : "top"] = YT_RESULTS[result];
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+
     function postsHtml(c) {
-      if (c.network === "youtube" || !c.can_refresh) { return ""; }
+      if (c.network === "youtube") { return ytVideosHtml(c); }
+      if (!c.can_refresh) { return ""; }
       var posts = c.posts || [];
       var h = '<div class="sc-posts"><h3>' + t("Publicações recentes", "Recent posts") + '</h3>';
       if (!posts.length) { return h + '<p class="sc-note">' + t("Nenhuma publicação lida ainda.", "No posts read yet.") + '</p></div>'; }
@@ -644,10 +783,8 @@ function escHtml(str) {
         '<div class="sc-state' + (warn ? " is-warn" : "") + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[c.state] + '</svg><div><b>' + pair(STATE_NAMES[c.state]) + '</b>' +
         stateLines(c).map(function (line) { return '<span>' + escHtml(line) + '</span>'; }).join("") + '</div></div>' +
         numbersHtml(c) + confirmHtml(c) + heldHtml(c) + missingHtml(c) + goalHtml(c);
-      if (!c.can_refresh) {
-        h += '<p class="sc-note">' + (c.network === "youtube"
-          ? t("Conectar o YouTube ainda não está disponível.", "Connecting YouTube is not available yet.")
-          : t("Os números automáticos deste canal ainda não estão disponíveis.", "Automatic numbers for this channel are not available yet.")) + '</p>';
+      if (!c.can_refresh && c.network !== "youtube") {
+        h += '<p class="sc-note">' + t("Os números automáticos deste canal ainda não estão disponíveis.", "Automatic numbers for this channel are not available yet.") + '</p>';
       }
       if (note) { h += '<div class="sc-note' + (note.error ? " is-error" : "") + '" role="status">' + escHtml(t(note.pt, note.en)) + '</div>'; }
       h += formHtml(c);
@@ -656,7 +793,7 @@ function escHtml(str) {
       if (!state.form || state.form.id !== c.id) {
         h += '<button type="button" class="btn-line" onclick="openHand(\'' + c.id + '\')">' + t("Adicionar número à mão", "Add a number by hand") + '</button>';
       }
-      return h + '</div>' + notesHtml(c) + postsHtml(c) + '</article>';
+      return h + '</div>' + youtubeHtml(c) + ytPeriodHtml(c) + notesHtml(c) + postsHtml(c) + '</article>';
     }
 
     function render() {
@@ -775,6 +912,7 @@ function escHtml(str) {
 
     function pageReady() {
       document.addEventListener("apex:langchange", render);
+      readYoutubeReturn();
       loadSocial();
     }
     /* SOCIAL-END */

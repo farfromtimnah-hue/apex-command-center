@@ -10,7 +10,7 @@ import { socialTick, socialCards, socialRefresh } from "../worker/social-stats.m
 import { readInsights, pacificMidnight } from "../worker/social-insights.mjs";
 
 const here = (p) => new URL("../" + p, import.meta.url);
-const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8");
+const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8") + readFileSync(here("migrations/social_youtube.sql"), "utf8");
 const page = readFileSync(here("social.html"), "utf8");
 let fails = 0;
 const t = (label, actual, expected) => {

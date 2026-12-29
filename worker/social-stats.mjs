@@ -1,4 +1,4 @@
-// Business System social numbers, stages 1 to 3 (approved 2026-12-28):
+// Business System social numbers, stages 1 to 4 (approved 2026-12-28):
 // daily saving, "Refresh now", numbers added by hand and the six channel cards.
 //
 // Walls: every query carries business_id, which the caller takes from the
@@ -10,6 +10,7 @@
 // ever turns a failure into a zero.
 
 import { insightsTick, missingNumbers, recentPosts, askAgain } from "./social-insights.mjs";
+import { youtubeSetUp, youtubeAccess, youtubePull, youtubeStart, youtubeCallback, youtubeDisconnect, youtubeDeleteData, youtubeKeep, youtubeTick, youtubeAskAgain, youtubeView } from "./social-youtube.mjs";
 
 export const SOCIAL_GRAPH = "https://graph.facebook.com/v27.0";
 export const SOCIAL_WRITE_CAP = 10000;          // rows_written a day for all social writing
@@ -167,24 +168,28 @@ async function facebookPull(deps, token, conn) {
     return { id: page.id, numbers: numbers, unavailable: fields.filter((f) => !(f in numbers)) };
 }
 
-// One adapter per network. YouTube arrives in stage 4.
-const ADAPTERS = { instagram: instagramPull, facebook: facebookPull };
+// One adapter per network.
+const ADAPTERS = { instagram: instagramPull, facebook: facebookPull, youtube: youtubePull };
 
 // Apex's own channels use one Worker secret, SOCIAL_META_TOKEN (the Instagram
 // feed keeps its own). Any other business has only its own sealed token, so
 // Apex's token can never read for a client.
 function hasCredential(env, conn) {
     if (!ADAPTERS[conn.network]) { return false; }
+    // YouTube has its own sign in per channel; Apex's Meta token never applies.
+    if (conn.network === "youtube") { return youtubeSetUp(env) && !!conn.sealed_refresh; }
     if (conn.business_id === "apex") { return !!(env.SOCIAL_META_TOKEN || conn.sealed_token); }
     return !!conn.sealed_token;
 }
 async function credential(env, deps, conn) {
+    if (conn.network === "youtube") { return await youtubeAccess(env, deps, conn); }
     if (conn.sealed_token) { return await deps.open(env, conn.sealed_token); }
     return conn.business_id === "apex" ? env.SOCIAL_META_TOKEN : null;
 }
 
 // ---- one channel -----------------------------------------------------------
-// Returns "updated", "failed", "rate", "needs_reconnect" or "not_connected".
+// Returns "updated", "failed", "rate", "needs_reconnect", "not_connected" or
+// "gone" (disconnected meanwhile: nothing more may be written).
 async function syncConnection(env, deps, conn, ms) {
     let out;
     try {
@@ -193,7 +198,12 @@ async function syncConnection(env, deps, conn, ms) {
         // A refused sign in is retried once before "Needs reconnect".
         if (out.error && out.error.kind === "auth") { out = await ADAPTERS[conn.network](deps, token, conn); }
     } catch (e) {
-        out = { error: { kind: "error", code: "internal" } };
+        out = { error: (e && e.social) || { kind: "error", code: "internal" } };
+    }
+    // Disconnected while Google was answering: nothing is written back.
+    if (conn.network === "youtube") {
+        const now = await env.DB.prepare("SELECT sealed_refresh FROM social_connection WHERE id = ? AND business_id = ?").bind(conn.id, conn.business_id).first();
+        if (!now || now.sealed_refresh !== conn.sealed_refresh) { return "gone"; }
     }
     const at = iso(ms);
     const statements = [];
@@ -239,6 +249,7 @@ async function syncConnection(env, deps, conn, ms) {
 }
 
 async function scheduleNext(env, conn, job, result, ms) {
+    if (result === "gone") { return; }
     let tries = 0, next = socialNextDaily(ms);
     if (result === "failed" || result === "rate") {
         tries = ((job && job.tries) || 0) + 1;
@@ -260,7 +271,11 @@ const KIT = {
 
 // ---- the five minute tick ---------------------------------------------------
 export async function socialTick(env, ms, deps) {
-    if (!syncOn(env)) { return { off: true }; }
+    // The YouTube permission check and its deletions run even with saving off.
+    // Its own catch: a YouTube fault must never stop the Instagram and Facebook work.
+    let kept = [];
+    try { kept = await youtubeKeep(env, deps, KIT, ms); } catch (e) { console.log("social youtube check failed: " + (e && e.name)); }
+    if (!syncOn(env)) { return { off: true, youtube_kept: kept }; }
     const conns = (await env.DB.prepare("SELECT * FROM social_connection ORDER BY business_id, id").all()).results || [];
     const jobs = (await env.DB.prepare("SELECT business_id, connection_id, tries, next_run_at FROM social_job WHERE job = ?").bind(JOB).all()).results || [];
     const ran = [];
@@ -281,8 +296,11 @@ export async function socialTick(env, ms, deps) {
     const fresh = ran.length
         ? (await env.DB.prepare("SELECT * FROM social_connection ORDER BY business_id, id").all()).results || []
         : conns;
-    const insights = await insightsTick(env, deps, KIT, fresh, ms);
-    return { ran: ran, insights: insights };
+    // Meta's post numbers and YouTube's reports are separate steps.
+    const insights = await insightsTick(env, deps, KIT, fresh.filter((c) => c.network !== "youtube"), ms);
+    let youtube = null;
+    try { youtube = await youtubeTick(env, deps, KIT, fresh, ms); } catch (e) { console.log("social youtube step failed: " + (e && e.name)); }
+    return { ran: ran, insights: insights, youtube: youtube };
 }
 
 // Once per outage: a channel that worked, or has been failing, and has had no
@@ -303,7 +321,7 @@ async function staleAlerts(env, ms, deps) {
 // ---- the screen --------------------------------------------------------------
 function connections(env, businessId) {
     return env.DB.prepare(
-        "SELECT id, business_id, network, account_key, language, name, handle, account_id, sealed_token, state, unavailable, last_success_at, last_attempt_at " +
+        "SELECT id, business_id, network, account_key, language, name, handle, account_id, sealed_token, sealed_refresh, state, unavailable, last_success_at, last_attempt_at " +
         "FROM social_connection WHERE business_id = ?"
     ).bind(businessId).all().then((r) => (r.results || []).sort((a, b) =>
         (CARD_ORDER[a.network] - CARD_ORDER[b.network]) || (a.language === "pt" ? -1 : 1)));
@@ -345,10 +363,11 @@ export async function socialCards(env, businessId, ms) {
             net.hand.map(() => "?").join(",") + ") AND breakdown = '' ORDER BY day DESC LIMIT 400"
         ).bind(businessId, conn.id, ...net.hand).all()).results || [];
         const now = latest(rows);
-        const delta = change(rows, net.hand[0], now[net.hand[0]]);
+        // No change line for YouTube: it would be a number Apex works out itself.
+        const delta = conn.network === "youtube" ? null : change(rows, net.hand[0], now[net.hand[0]]);
         const canRefresh = hasCredential(env, conn);
         let state = conn.state;
-        if (state === "connected" && !delta) { state = "collecting"; }
+        if (state === "connected" && !delta && conn.network !== "youtube") { state = "collecting"; }
         const goal = goals.filter((g) => g.network === conn.network && g.inputs === net.goal)
             .filter((g, i, all) => i === all.length - 1 || !now[g.inputs] || now[g.inputs].value < g.threshold)[0];
         channels.push({
@@ -376,6 +395,7 @@ export async function socialCards(env, businessId, ms) {
             hand_metrics: net.hand,
             missing: missing[conn.id] || { refused: [], held: [] },
             posts: await recentPosts(env, businessId, conn, ms),
+            youtube: conn.network === "youtube" ? await youtubeView(env, businessId, conn, ms) : undefined,
             notes: notes.filter((n) => n.connection_id === conn.id)
                 .map((n) => ({ id: n.id, body: n.body, author: n.author, created_at: n.created_at, updated_at: n.updated_at, edited_by: n.edited_by }))
         });
@@ -410,10 +430,29 @@ export async function socialRefresh(env, businessId, connectionId, ms, deps) {
             .bind(businessId, conn.id, JOB).first();
         await scheduleNext(env, conn, job, result, ms);
         // The post numbers follow on the next five minute tick.
-        if (result === "updated") { await askAgain(env, KIT, conn, ms); }
-        results.push({ id: conn.id, result: result });
+        if (result === "updated") { await (conn.network === "youtube" ? youtubeAskAgain : askAgain)(env, KIT, conn, ms); }
+        results.push({ id: conn.id, result: result === "gone" ? "not_connected" : result });
     }
     return { results: results };
+}
+
+// ---- YouTube connect and disconnect -------------------------------------------
+export function socialYoutubeStart(env, businessId, connectionId, who, ms) {
+    return youtubeStart(env, businessId, connectionId, who, ms);
+}
+export async function socialYoutubeCallback(env, deps, query, ms) {
+    const out = await youtubeCallback(env, deps, KIT, query, ms);
+    // Show numbers at once. A fault here does not undo the connection.
+    if (out.result === "ok") {
+        try {
+            const conn = await env.DB.prepare("SELECT business_id FROM social_connection WHERE id = ?").bind(out.connection).first();
+            await socialRefresh(env, conn.business_id, out.connection, ms, deps);
+        } catch (e) { console.log("youtube first read failed: " + (e && e.name)); }
+    }
+    return out;
+}
+export function socialYoutubeDisconnect(env, businessId, connectionId, ms, deps) {
+    return youtubeDisconnect(env, deps, KIT, businessId, connectionId, ms);
 }
 
 // ---- numbers added by hand ----------------------------------------------------

@@ -47,6 +47,27 @@
    "order": 50,
    "key": "post_id"
   },
+  "social_oauth_state": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_youtube_auth": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_youtube_report": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50,
+   "key": "connection_id"
+  },
+  "social_youtube_revoke": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_note": {
    "action": "delete",
    "where": "business_id = ?1",

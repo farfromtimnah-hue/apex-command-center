@@ -10,7 +10,7 @@ import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
-import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect } from "./social-stats.mjs";
+import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount } from "./social-stats.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
 import CONTRACT_STATE_CHECKLIST_V1 from "../data/contract-state-checklist-v1.json";
@@ -81260,6 +81260,10 @@ async function handleFetchRoutes(request, env, ctx) {
             });
             return new Response(null, { status: 204, headers: preflight });
         }
+
+        // Join page visit counter: public, write only, daily counts and nothing about the visitor (social-stats.mjs).
+        // The address is used only for the in memory limit and is never stored.
+        if (path === "/api/visit" && method === "POST") { return visitCount(request, env, Date.now(), function() { return publicReadRateLimited(request, "visit", null, 30, 0); }); }
 
         // Temporary package choice page: public, write only (see handlePostPackagePicks).
         if (path === "/api/package-picks" && method === "POST") { return handlePostPackagePicks(request, env); }

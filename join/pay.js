@@ -106,7 +106,7 @@
       affiliate_ref: refSlug || undefined, affiliate_via: channel, website: $('pay-trap').value, preview: preview || undefined }).then(function (res) {
       var url = null;
       try { var x = new URL(res.data.checkout_url); if (x.protocol === 'https:' && /(^|\.)stripe\.com$/.test(x.hostname)) { url = x.href; } } catch (e) {}
-      if (url) { window.location.assign(url); return; }
+      if (url) { if (window.apexVisit) { window.apexVisit('pay'); } window.location.assign(url); return; }
       going = false; say('pick-err', L.err[why(res)]); show('pv-pick');
     });
   };

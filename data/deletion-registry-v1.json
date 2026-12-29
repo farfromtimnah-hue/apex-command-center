@@ -92,6 +92,14 @@
    "action": "none",
    "reason": "Apex's own count of rows written; no business data"
   },
+  "site_visit_daily": {
+   "action": "none",
+   "reason": "Daily visit counts of Apex's own join pages; no visitor and no business data"
+  },
+  "site_visit_start": {
+   "action": "none",
+   "reason": "The day visit counting started; no business data"
+  },
   "accounts": {
    "action": "none",
    "reason": "Apex's own data; no row belongs to a customer business"

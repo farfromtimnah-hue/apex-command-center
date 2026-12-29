@@ -277,6 +277,8 @@
           </div>
           <div id="socialGrid" class="social-grid"><div class="empty-state"><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></div></div>
           <p class="sc-note"><span class="show-pt">Os números do YouTube aparecem sempre separados. Eles nunca são somados aos do Instagram ou do Facebook.</span><span class="show-en">YouTube numbers are always shown on their own. They are never added to Instagram or Facebook.</span></p>
+          <div id="visits" class="social-top"></div>
+          <div id="visitsGrid" class="social-grid"></div>
         </div>
       </main>
     </div>
@@ -815,6 +817,44 @@ function escHtml(str) {
         return;
       }
       grid.innerHTML = channels.map(cardHtml).join("");
+      renderVisits();
+    }
+
+    /* Visits from our own links: join page, payment page, subscribed. */
+    var VISIT_NAMES = {
+      website: ["Site, sem marca de link", "Website, no link tag"], signin: ["Tela de entrada do app", "App sign in page"],
+      ig: ["Instagram", "Instagram"], igbr: ["Instagram BR", "Instagram BR"], fb: ["Facebook", "Facebook"], fbbr: ["Facebook BR", "Facebook BR"],
+      yt: ["YouTube", "YouTube"], ytbr: ["YouTube BR", "YouTube BR"], li: ["LinkedIn", "LinkedIn"]
+    };
+    var VISIT_STEPS = [["join", ["Abriu a página", "Opened the join page"]], ["pay", ["Foi ao pagamento", "Reached payment"]], ["subscribed", ["Assinou", "Subscribed"]]];
+    function visitsNotCounted() {
+      try { return window.localStorage.getItem("apexNoCount") === "1"; } catch (e) { return false; }
+    }
+    function visitPeriodHtml(title, numbers) {
+      return '<h3>' + title + '</h3><div class="sc-post"><dl>' + VISIT_STEPS.map(function (s) {
+        return '<div><dt>' + pair(s[1]) + '</dt><dd>' + num(numbers[s[0]]) + '</dd></div>';
+      }).join("") + '</dl></div>';
+    }
+    function renderVisits() {
+      var top = document.getElementById("visits");
+      var grid = document.getElementById("visitsGrid");
+      if (!top || !grid || !state.data) { return; }
+      var v = state.data.visits;
+      var h = '<div><h2 class="sc-name">' + t("Visitas pelos seus links", "Visits from your links") + '</h2>';
+      if (!v) {
+        h += '<p class="page-sub">' + t("Os números de visitas não estão disponíveis agora.", "Visit numbers are not available right now.") + '</p></div>';
+      } else {
+        h += '<p class="page-sub">' + t("A contagem começou no dia da publicação, " + dayName(v.start) + ". Não há números de antes disso.", "Counting started on release day, " + dayName(v.start) + ". There are no numbers from before that.") + '</p>' +
+          '<p class="page-sub">' + t("Cada aba do navegador conta uma vez. Assinou quer dizer assinatura paga, no dia em que a página de pagamento foi aberta.", "Each browser tab counts once. Subscribed means a paid subscription, on the day its payment page was opened.") + '</p>' +
+          (visitsNotCounted() ? '<p class="page-sub">' + t("As visitas deste aparelho não são contadas.", "Visits from this device are not counted.") + '</p>' : "") + '</div>';
+      }
+      top.innerHTML = h;
+      grid.innerHTML = !v ? "" : v.channels.filter(function (c) {
+        return c.id !== "signin" || c.d30.join || c.d30.pay || c.d30.subscribed;
+      }).map(function (c) {
+        return '<article class="sc-card" data-visits="' + c.id + '"><h2 class="sc-name">' + pair(VISIT_NAMES[c.id]) + '</h2><div class="sc-posts">' +
+          visitPeriodHtml(t("Últimos 7 dias", "Last 7 days"), c.d7) + visitPeriodHtml(t("Últimos 30 dias", "Last 30 days"), c.d30) + '</div></article>';
+      }).join("");
     }
 
     function readJson(res) {
@@ -829,6 +869,9 @@ function escHtml(str) {
         if (!r.ok) { throw new Error(errorText(r)); }
         state.data = r.data;
         state.loadError = "";
+        /* This answer only comes to staff: their own visits to the join pages stop being counted on this device.
+           A device set back with ?nocount=0 stays counted. */
+        try { if (window.localStorage.getItem("apexNoCount") === null) { window.localStorage.setItem("apexNoCount", "1"); } } catch (e) {}
         render();
       }).catch(function (e) { state.loadError = e.message; render(); });
     }

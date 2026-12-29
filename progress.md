@@ -4740,3 +4740,8 @@ p/escolha-*.html (not linked, noindex) lets one person mark which package each o
 POST /api/package-picks (public, write only, key after the # of the link, hash in the Worker) into table package_picks
 (migrations/2026-12-28_package_picks.sql). Test: scripts/test-package-picks.mjs. To remove: the page, the route and
 handler, the test, the registry line, and DROP TABLE package_picks.
+
+## 2026-12-28 Visit counter for the join pages (branch social-visits, NOT released)
+DONE: daily counts per channel, step (join, pay) and language (migrations/2026-12-28_site_visits.sql, POST /api/visit in worker/social-stats.mjs, join/boot.js, join/pay.js), "subscribed" read from paid billing_signups, section on social.html. ?nocount=1 and staff opening the Social page stop counting on that device; ?preview= tabs are not counted. Test: scripts/test-site-visits.mjs.
+NOT done: privacy.html wording (needs Nicole's yes before release), migration, Worker deploy, pages. Never seen on a real screen or a real browser.
+RELEASE ORDER: migration, then Worker, then push to main.

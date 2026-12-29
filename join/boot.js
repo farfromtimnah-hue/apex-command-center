@@ -29,6 +29,30 @@
     var file = window.location.pathname.split('/').pop() || 'index.html';
     var to = here === 'en' ? 'pt/' + file : '../' + file;
     window.location.replace(to + window.location.search + window.location.hash);
+    return;
+  }
+  /* Our own visit count: one number per day, channel, step and language. No cookie, nothing that says who.
+     ?nocount=1 stops counting on this device (?nocount=0 starts it again). A ?preview= tab is never counted. */
+  var skip = q.get('nocount');
+  if ((skip === '1' || skip === '0') && ls) { try { ls.setItem('apexNoCount', skip); } catch (e) {} }
+  if (q.get('preview') && ss) { try { ss.setItem('apexNoCountTab', '1'); } catch (e) {} }
+  window.apexVisit = function (step) {
+    try {
+      if (!ss || ss.getItem('apexNoCountTab') === '1' || (ls && ls.getItem('apexNoCount') === '1')) { return; }
+      if (navigator.webdriver || /bot|crawl|spider|preview|headless|lighthouse/i.test(navigator.userAgent || '')) { return; }
+      if (ss.getItem('apexSeen_' + step) === '1') { return; }
+      ss.setItem('apexSeen_' + step, '1');
+      if (ss.getItem('apexSeen_' + step) !== '1') { return; }
+      var tag = ss.getItem('apexSrc') || '';
+      var channel = ['signin', 'ig', 'igbr', 'fb', 'fbbr', 'yt', 'ytbr', 'li'].indexOf(tag) === -1 ? 'website' : tag;
+      /* A plain text body needs no preflight; keepalive lets it finish while the page is leaving for Stripe. */
+      window.fetch('https://apex-api.farfromtimnah.workers.dev/api/visit', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ channel: channel, step: step, language: here }) }).catch(function () {});
+    } catch (e) {}
+  };
+  /* Not the move page (existing clients), and not somebody coming back from a payment or with a setup link. */
+  if (page !== 'move.html' && !q.get('session_id') && !q.get('paid') && !q.get('canceled') && !q.get('recover') && window.location.hash.indexOf('#k=') !== 0) {
+    window.apexVisit('join');
   }
 })();
 /* Somebody who paid on this device and has not finished setting up their sign in is shown the way back. */

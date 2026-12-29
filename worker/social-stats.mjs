@@ -400,7 +400,13 @@ export async function socialCards(env, businessId, ms) {
                 .map((n) => ({ id: n.id, body: n.body, author: n.author, created_at: n.created_at, updated_at: n.updated_at, edited_by: n.edited_by }))
         });
     }
-    return { channels: channels, today: socialDay(ms), sync_on: syncOn(env) };
+    // Join page visits belong to Apex only. Not being able to read them never hides the channel cards.
+    let visits = null;
+    if (businessId === "apex") {
+        try { visits = await visitSummary(env, ms); }
+        catch (e) { console.log("visit summary failed: " + (e && e.message)); }
+    }
+    return { channels: channels, today: socialDay(ms), sync_on: syncOn(env), visits: visits };
 }
 
 // "Refresh now": one channel, or all of this business's channels.
@@ -523,4 +529,82 @@ export async function socialNoteSave(env, businessId, body, ms, author) {
 export async function socialNoteRemove(env, businessId, body) {
     const res = await env.DB.prepare("DELETE FROM social_note WHERE id = ? AND business_id = ?").bind(String((body && body.id) || ""), businessId).run();
     return written(res) ? { status: 200, removed: true } : { status: 404 };
+}
+
+// ---- first party visit counter for the join pages (2026-12-28) --------------
+// What is stored: one number per day (America/New_York), channel, step and
+// language. Nothing about the visitor: no name, IP address, browser text or web
+// address is ever written. The caller's browser text is read once, to skip
+// obvious robots, and thrown away. "Subscribed" is not counted here: it is read
+// from the paid sign ups Apex already keeps (billing_signups).
+export const VISIT_CHANNELS = ["website", "signin", "ig", "igbr", "fb", "fbbr", "yt", "ytbr", "li"];
+export const VISIT_STEPS = ["join", "pay"];
+export const VISIT_DAY_CAP = 5000;              // counted visits a day, all channels: the most rows this can write
+export const VISIT_ORIGIN = "https://apex.resonateai.online";
+const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|pingdom|monitor|facebookexternalhit|whatsapp|curl|wget|python|node-fetch|axios/i;
+
+// What join/pay.js writes on the sign up (affiliate_via), back to the channel code.
+const VIA = {
+    "website": "website", "website:signin": "signin", "Instagram": "ig", "Instagram BR": "igbr", "Facebook": "fb",
+    "Facebook BR": "fbbr", "YouTube": "yt", "YouTube BR": "ytbr", "LinkedIn": "li"
+};
+
+// POST /api/visit { channel, step, language }. Always the same empty answer, so
+// it tells a caller nothing. limited(): the Worker's in memory limit per address.
+export async function visitCount(request, env, ms, limited) {
+    const done = new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": VISIT_ORIGIN, "Vary": "Origin" } });
+    try {
+        if (request.headers.get("Origin") !== VISIT_ORIGIN) { return done; }
+        const agent = request.headers.get("User-Agent") || "";
+        if (!agent || BOTS.test(agent)) { return done; }
+        if (limited && limited()) { return done; }
+        if (Number(request.headers.get("Content-Length") || 0) > 200) { return done; }
+        const text = await request.text();
+        if (text.length > 200) { return done; }
+        const body = JSON.parse(text);
+        if (!body || VISIT_CHANNELS.indexOf(body.channel) === -1 || VISIT_STEPS.indexOf(body.step) === -1 || (body.language !== "en" && body.language !== "pt")) { return done; }
+        const day = socialDay(ms);
+        await env.DB.prepare(
+            "INSERT INTO site_visit_daily (day, channel, step, language, count) SELECT ?, ?, ?, ?, 1 " +
+            "WHERE (SELECT COALESCE(SUM(count), 0) FROM site_visit_daily WHERE day = ?) < ? " +
+            "ON CONFLICT(day, channel, step, language) DO UPDATE SET count = count + 1"
+        ).bind(day, body.channel, body.step, body.language, day, VISIT_DAY_CAP).run();
+    } catch (e) {
+        console.log("visit count failed: " + (e && e.message));
+    }
+    return done;
+}
+
+// Per channel, the last 7 and 30 days (today included), from the day counting started.
+export async function visitSummary(env, ms) {
+    const today = socialDay(ms);
+    const start = await env.DB.prepare("SELECT day FROM site_visit_start WHERE id = 1").first();
+    if (!start) { return null; }
+    const since = (n) => { const d = dayMinus(today, n - 1); return d > start.day ? d : start.day; };
+    const from7 = since(7), from30 = since(30);
+    const zero = () => ({ join: 0, pay: 0, subscribed: 0 });
+    const channels = VISIT_CHANNELS.map((id) => ({ id: id, d7: zero(), d30: zero() }));
+    const add = (id, day, key, n) => {
+        const c = channels.find((x) => x.id === id);
+        if (!c || day < from30 || day > today) { return; }
+        c.d30[key] += n;
+        if (day >= from7) { c.d7[key] += n; }
+    };
+    const visits = (await env.DB.prepare(
+        "SELECT day, channel, step, SUM(count) AS n FROM site_visit_daily WHERE day >= ? GROUP BY day, channel, step"
+    ).bind(from30).all()).results || [];
+    for (const r of visits) {
+        if (VISIT_STEPS.indexOf(r.step) !== -1) { add(r.channel, r.day, r.step, Number(r.n)); }
+    }
+    // Paid on the web: a live Stripe checkout that was paid. 'failed' is paid too (the account could not be made).
+    // One day of slack on the query; the exact Eastern day is checked in add().
+    const paid = (await env.DB.prepare(
+        "SELECT affiliate_via, created_at FROM billing_signups WHERE kind = 'signup' AND livemode = 1 AND state IN ('paid', 'fulfilling', 'done', 'failed') " +
+        "AND checkout_session_id IS NOT NULL AND affiliate_via IS NOT NULL AND created_at >= ?"
+    ).bind(dayMinus(from30, 1)).all()).results || [];
+    for (const r of paid) {
+        const at = Date.parse(r.created_at);
+        if (Number.isFinite(at) && Object.prototype.hasOwnProperty.call(VIA, r.affiliate_via)) { add(VIA[r.affiliate_via], socialDay(at), "subscribed", 1); }
+    }
+    return { start: start.day, channels: channels };
 }

@@ -185,7 +185,7 @@
   function call(path, method, body) {
     return API(path, method || "GET", body).then(function(res) {
       return res.json().catch(function() { return {}; }).then(function(d) {
-        if (!res.ok) { var err = new Error(d.error_pt || d.error || ("Erro " + res.status)); err.problems = d.problems || null; throw err; }
+        if (!res.ok) { var err = new Error(d.error_pt || d.error || ("Erro " + res.status)); err.problems = d.problems || null; err.problem_items = d.problem_items || null; throw err; }
         return d;
       });
     });
@@ -382,7 +382,7 @@
     var f = F;
     var h = "";
     // 1. Package
-    var pk = '<div class="gm-chip-set">' + ["start", "growth", "advanced"].map(function(k) { return chip(PKG[k].label, f.package_key === k, "ApexContract._pkg('" + k + "')"); }).join("") + '</div>';
+    var pk = '<div class="gm-chip-set" id="apxPackage">' + ["start", "growth", "advanced"].map(function(k) { return chip(PKG[k].label, f.package_key === k, "ApexContract._pkg('" + k + "')"); }).join("") + '</div>';
     if (f.package_key === "growth") {
       var g = (S.packages && S.packages.growth) || {};
       pk += '<div class="gm-chip-set" style="margin-top:8px;">' + chip("À vista " + money((g.upfront || 6997) * 100), f.pricing_option === "upfront", "ApexContract._opt('upfront')") +
@@ -430,7 +430,7 @@
         (f.representatives.length > 1 ? '<button type="button" class="gm-choice-chip" onclick="ApexContract._repDel(' + i + ')">Remover</button>' : "") + '</div>' +
         '<input class="gm-input" id="apxRepTitle' + i + '" value="' + esc(r.title) + '" placeholder="Cargo (vazio = ' + esc(defaultTitle(r)) + ')"></div>';
     });
-    co += '<button type="button" class="gm-btn-secondary" style="margin-top:0;" onclick="ApexContract._repAdd()">+ Representante</button>';
+    co += '<button type="button" class="gm-btn-secondary" id="apxRepAdd" style="margin-top:0;" onclick="ApexContract._repAdd()">+ Representante</button>';
     if (f.representatives.length > 1) {
       co += '<label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:15px;line-height:1.35;"><input type="checkbox" id="apxAnyOne"' + (f.any_one_signs ? " checked" : "") + ' style="margin-top:4px;width:20px;height:20px;"><span><b>Basta uma assinatura</b><br>Qualquer um dos representantes pode assinar sozinho. O contrato diz isso.</span></label>';
     }
@@ -471,7 +471,7 @@
       field("Número de parcelas", '<input class="gm-input" id="apxCount" inputmode="numeric" value="' + (f._count || 1) + '" onchange="ApexContract._resched()">') +
       field("1º vencimento", '<input class="gm-input" type="date" id="apxFirst" value="' + esc(f._first || "") + '" onchange="ApexContract._resched()">') +
       '<div class="gm-chip-set" style="margin-bottom:8px;">' + chip("Mensal", (f._freq || 1) === 1, "ApexContract._freq(1)") + chip("Trimestral", f._freq === 3, "ApexContract._freq(3)") + '</div>' +
-      '<div class="gm-sheet-group">' + f.schedule.map(function(s, i) {
+      '<div class="gm-sheet-group" id="apxSchedule">' + f.schedule.map(function(s, i) {
         return '<div style="display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border);"><span style="width:34px;font-weight:700;font-size:13px;">' + (i + 1) + 'ª</span>' +
           '<input class="gm-input" style="margin:0;flex:1;min-width:0;" type="date" id="apxDue' + i + '" value="' + esc(s.due_date || "") + '">' +
           '<input class="gm-input" style="margin:0;width:120px;" inputmode="decimal" id="apxAmt' + i + '" value="' + centsInput(s.amount_cents) + '" onchange="ApexContract._sum()"></div>';
@@ -502,7 +502,14 @@
   function sumNote(sum, tot) {
     if (sum === tot) { return "As parcelas somam " + money(sum) + ". Confere com o total."; }
     return '<span class="gm-warn">As parcelas somam ' + money(sum) + ", mas o total é " + money(tot) + ". Ajuste um valor ou toque em Gerar de novo.</span>" +
-      ' <button data-help="admin-client-record-forms#forms#6" type="button" class="gm-choice-chip" onclick="ApexContract._resched()">Gerar de novo</button>';
+      ' <button data-help="admin-client-record-forms#forms#6" type="button" class="gm-choice-chip" onclick="ApexContract._resched()">Gerar de novo</button>' + balanceChip(sum, tot);
+  }
+  // "Equilibrar automaticamente": only the last payment moves, by the difference, and only on the click.
+  // Offered only when that payment stays above zero.
+  function balanceChip(sum, tot) {
+    var last = ((F && F.schedule) || []).slice(-1)[0];
+    if (!last || (last.amount_cents || 0) + (tot - sum) <= 0) { return ""; }
+    return ' <button data-help="admin-client-record-forms#forms#6" type="button" class="gm-choice-chip" id="apxBalance" onclick="ApexContract._balance()">Equilibrar automaticamente</button>';
   }
   function redrawBuilder(scrollKeep) {
     if (!sheetEl) { return; }
@@ -557,12 +564,13 @@
       items.map(function(t) { return '<li>' + esc(t) + '</li>'; }).join("") + '</ul></div></div>';
   }
 
-  function openBuilder(existing) {
+  function openBuilder(existing, focusCode) {
     editingId = existing ? existing.id : null;
     if (existing) {
       applyLoadedData(existing.data);
       sheetOpen("Editar contrato " + esc(existing.number), renderBuilder());
       initStateMount();
+      if (focusCode) { focusField(focusCode); }
       return;
     }
     // Task 5.1: a fresh "Montar contrato" first checks for an open draft of
@@ -598,6 +606,78 @@
 
   // ── the contract sheet (after saving) ─────────────────────────────────
   function find(id) { var out = null; S.list.forEach(function(c) { if (c.id === id) { out = c; } }); return out; }
+  // ── "Falta completar": one row per problem, each with its own fix ─────────
+  // The Worker sends problem_items ({code, text}); an older answer with only
+  // the strings still draws, as rows with no code (the Editar button covers it).
+  function itemsOf(c) {
+    if (c.problem_items && c.problem_items.length) { return c.problem_items; }
+    return (c.problems || []).map(function(t) { return { code: "", text: t }; });
+  }
+  // Which builder field each problem code points at (first one found wins).
+  var FIELD_FOR = {
+    package: ["apxPackage"], company_name: ["apxCompany"], company_city: ["apxCity"], company_state: ["apxStateMount"],
+    representatives: ["apxRepName0", "apxRepAdd"], contract_date: ["apxDate"], start_date: ["apxStart"], end_date: ["apxEnd"],
+    package_price: ["apxPrice", "apxPackage"], schedule_empty: ["apxCount"], schedule_incomplete: ["apxSchedule"], schedule_sum: ["apxSchedule"]
+  };
+  function focusField(code) {
+    var ids = FIELD_FOR[code] || [], el = null;
+    if (code === "schedule_incomplete" && F) {
+      (F.schedule || []).forEach(function(s, i) { if (!el && (!s.due_date || !s.amount_cents)) { el = byId(!s.due_date ? "apxDue" + i : "apxAmt" + i); } });
+    }
+    ids.forEach(function(id) { if (!el) { el = byId(id); } });
+    if (!el) { return; }
+    if (el.scrollIntoView) { el.scrollIntoView({ block: "center" }); }
+    var target = el.matches && el.matches("input,select,textarea,button") ? el : (el.querySelector ? el.querySelector("input,button") : null);
+    if (target && target.focus) { target.focus(); }
+  }
+  function problemRow(c, it) {
+    var h = '<div class="gm-warn apx-problem" data-code="' + esc(it.code) + '" style="font-size:14px;margin:8px 0;">';
+    if (it.code === "company_state") {
+      h += '<div>Falta o estado da empresa.</div><div id="apxFixStateMount"></div>' +
+        '<button type="button" class="gm-btn-secondary" id="apxFixState" onclick="ApexContract._fixState(\'' + c.id + '\')">Salvar estado</button>';
+    } else if (it.code === "schedule_sum" && typeof it.diff_cents === "number") {
+      var gap = it.diff_cents, last = ((c.data && c.data.schedule) || []).slice(-1)[0];
+      h += '<div>As parcelas somam ' + money(it.sum_cents) + ', mas o total é ' + money(it.total_cents) + '. ' +
+        (gap > 0 ? "Faltam " + money(gap) : "Passam de " + money(-gap)) + '.</div>';
+      if (last && (last.amount_cents || 0) + gap > 0) {
+        h += '<button type="button" class="gm-btn-secondary" id="apxFixLast" onclick="ApexContract._fixLast(\'' + c.id + '\')">Equilibrar automaticamente</button>';
+      }
+      h += '<button type="button" class="gm-btn-secondary" onclick="ApexContract._fixEdit(\'' + c.id + '\',\'schedule_sum\')">Editar parcelas</button>';
+    } else if (it.code) {
+      h += '<div>' + esc(it.text) + '</div>' +
+        '<button type="button" class="gm-btn-secondary" onclick="ApexContract._fixEdit(\'' + c.id + '\',\'' + esc(it.code) + '\')">Corrigir</button>';
+    } else {
+      h += '<div>' + esc(it.text) + '</div>';
+    }
+    return h + '</div>';
+  }
+  function problemsHtml(c) {
+    var items = itemsOf(c);
+    if (!items.length) { return ""; }
+    return section("Falta completar", '<div class="gm-sheet-group" style="padding:10px 13px;">' + items.map(function(it) { return problemRow(c, it); }).join("") + '</div>');
+  }
+  function initFixState() {
+    var m = byId("apxFixStateMount");
+    if (!m || !window.ClientPlaces) { return; }
+    ClientPlaces.stateOnlyControl(m, null, { lang: function() { return document.body.classList.contains("lang-en"); } });
+  }
+  // Saves a changed copy of the contract's data through the one PUT route, then
+  // redraws the contract view from the server's answer (new problems list).
+  function saveFix(id, change) {
+    var c = find(id); if (!c) { return Promise.resolve(); }
+    var data = JSON.parse(JSON.stringify(c.data || {}));
+    change(data);
+    return call(base() + "/" + id, "PUT", { data: data }).then(function() { return load(); }).then(function() { openDetail(id); });
+  }
+  // When a save, ask or sign answer carries problems, draw them as rows, not red text.
+  function showProblems(id, e) {
+    var c = find(id);
+    if (!c || !e || !(e.problem_items || e.problems)) { return false; }
+    c.problem_items = e.problem_items || (e.problems || []).map(function(t) { return { code: "", text: t }; });
+    c.problems = c.problem_items.map(function(it) { return it.text; });
+    openDetail(id);
+    return true;
+  }
   function openDetail(id) {
     var c = find(id);
     if (!c) { return; }
@@ -608,15 +688,13 @@
 
     var acts = '<div class="gm-est-actions">';
     if (c.status === "draft") {
-      if (c.problems && c.problems.length) {
-        h += section("Falta completar", '<div class="gm-sheet-group" style="padding:10px 13px;">' + c.problems.map(function(p) { return '<div class="gm-warn" style="font-size:14px;margin:4px 0;">' + esc(p) + '</div>'; }).join("") + '</div>');
-      }
+      var open = itemsOf(c).length > 0;
+      h += problemsHtml(c);
       acts += '<button type="button" class="gm-btn-secondary" onclick="ApexContract._edit(\'' + c.id + '\')">Editar</button>';
       acts += '<a class="gm-btn-secondary" href="' + esc(link(c, true)) + '" target="_blank" rel="noopener">Pré-visualizar</a>';
-      if (!c.problems || !c.problems.length) {
-        if (isRafa()) { acts += '<button type="button" class="gm-btn-primary" onclick="ApexContract._signOpen(\'' + c.id + '\')">Assinar pela Apex</button>'; }
-        else { acts += '<button type="button" class="gm-btn-primary" id="apxAsk" onclick="ApexContract._ask(\'' + c.id + '\')">Pedir assinatura ao Pr. Rafael</button>'; }
-      }
+      var dis = open ? ' disabled' : "";
+      if (isRafa()) { acts += '<button type="button" class="gm-btn-primary" id="apxSignOpen"' + dis + ' onclick="ApexContract._signOpen(\'' + c.id + '\')">Assinar pela Apex</button>'; }
+      else { acts += '<button type="button" class="gm-btn-primary" id="apxAsk"' + dis + ' onclick="ApexContract._ask(\'' + c.id + '\')">Pedir assinatura ao Pr. Rafael</button>'; }
     } else if (c.status === "ready" || c.status === "sent" || c.status === "viewed") {
       acts += '<button data-help="admin-client-money#money#3" type="button" class="gm-btn-primary" onclick="ApexContract._sendOpen(\'' + c.id + '\')">' + (c.status === "ready" ? "Enviar ao cliente" : "Enviar de novo") + '</button>';
       acts += '<a data-help="admin-client-money#money#3" class="gm-btn-secondary" href="' + esc(link(c, true)) + '" target="_blank" rel="noopener">Ver contrato</a>';
@@ -628,7 +706,9 @@
     if (c.status !== "void" && c.status !== "draft") {
       acts += '<a class="gm-btn-secondary" href="https://apex-api.farfromtimnah.workers.dev/api/public/pdf/apex-contract/' + esc(c.link.split("t=")[1]) + '" target="_blank" rel="noopener">Baixar PDF</a>';
     }
-    acts += '</div><div class="gm-warn" id="apxActErr" style="margin-top:8px;"></div>';
+    acts += '</div>';
+    if (c.status === "draft" && open) { acts += '<div class="gm-derived-note" id="apxWhyDisabled">Resolva os itens acima para continuar.</div>'; }
+    acts += '<div class="gm-warn" id="apxActErr" style="margin-top:8px;"></div>';
     h += acts;
 
     var info = row("Programa", esc(doc.program || ""), null) +
@@ -653,9 +733,10 @@
       h += '<button type="button" class="gm-btn-secondary" style="color:var(--red);" onclick="ApexContract._voidOpen(\'' + c.id + '\')">Cancelar contrato</button>';
     }
     sheetOpen("Contrato " + esc(c.number), h);
+    initFixState();
   }
 
-  function actErr(e) { var el = byId("apxActErr") || byId("apxSignErr"); if (el) { el.textContent = e.message + (e.problems ? " " + e.problems.join(" ") : ""); } }
+  function actErr(e, id) { if (id && showProblems(id, e)) { return; } var el = byId("apxActErr") || byId("apxSignErr"); if (el) { el.textContent = e.message + (e.problems ? " " + e.problems.join(" ") : ""); } }
   function after(id) { return function() { return load().then(function() { openDetail(id); }); }; }
 
   // Rafael signs for Apex (typed or drawn), same pad as the portal.
@@ -692,7 +773,7 @@
     var body = { signer_name: byId("apxSigName").value.trim(), signature_kind: companyKind, consent: true };
     if (companyKind === "drawn") { if (!pad.drew) { err.textContent = "Desenhe a assinatura."; return; } body.signature_png = byId("apxSigCanvas").toDataURL("image/png"); }
     var b = byId("apxSignBtn"); b.disabled = true; b.textContent = "Assinando...";
-    call(base() + "/" + id + "/company-sign", "POST", body).then(after(id)).catch(function(e) { b.disabled = false; b.textContent = "Assinar pela Apex"; actErr(e); });
+    call(base() + "/" + id + "/company-sign", "POST", body).then(after(id)).catch(function(e) { b.disabled = false; b.textContent = "Assinar pela Apex"; actErr(e, id); });
   }
 
   // Send: WhatsApp with the link, or copy it. Either marks it sent.
@@ -867,6 +948,13 @@
     _resched: function() { readForm(); rebuildSchedule(F); redrawBuilder(true); },
     _freq: function(n) { readForm(); F._freq = n; rebuildSchedule(F); redrawBuilder(true); },
     _sum: function() { readForm(); var s = 0; F.schedule.forEach(function(x) { s += x.amount_cents; }); var el = byId("apxSum"); if (el) { el.innerHTML = sumNote(s, totalCents(F)); } },
+    _balance: function() {
+      readForm();
+      var sum = 0; F.schedule.forEach(function(x) { sum += x.amount_cents; });
+      var last = F.schedule[F.schedule.length - 1], gap = totalCents(F) - sum;
+      if (!last || last.amount_cents + gap <= 0) { return; }
+      last.amount_cents += gap; redrawBuilder(true);
+    },
     _method: function(m) { readForm(); F.payment_method = m; redrawBuilder(true); },
     _gender: function(i, g) { readForm(); F.representatives[i].gender = g; redrawBuilder(true); },
     _repAdd: function() { readForm(); F.representatives.push({ name: "", gender: "m", title: "" }); redrawBuilder(true); },
@@ -898,11 +986,26 @@
     _bonusDel: function(i) { readForm(); F.bonuses.splice(i, 1); redrawBuilder(true); },
     _save: save,
     _edit: function(id) { openBuilder(find(id)); },
+    _fixEdit: function(id, code) { openBuilder(find(id), code); },
+    _fixState: function(id) {
+      var m = byId("apxFixStateMount"), err = byId("apxActErr");
+      var code = m && window.ClientPlaces ? ClientPlaces.stateOnlyRead(m).stateCode : "";
+      if (!code) { if (err) { err.textContent = "Escolha o estado da lista."; } return; }
+      var b = byId("apxFixState"); if (b) { b.disabled = true; b.textContent = "Salvando..."; }
+      saveFix(id, function(d) { d.company_state = code; }).catch(function(e) { if (b) { b.disabled = false; b.textContent = "Salvar estado"; } actErr(e, id); });
+    },
+    _fixLast: function(id) {
+      var c = find(id); if (!c) { return; }
+      var gap = null; itemsOf(c).forEach(function(it) { if (it.code === "schedule_sum") { gap = it.diff_cents; } });
+      if (typeof gap !== "number") { return; }
+      var b = byId("apxFixLast"); if (b) { b.disabled = true; b.textContent = "Salvando..."; }
+      saveFix(id, function(d) { var l = d.schedule[d.schedule.length - 1]; l.amount_cents = l.amount_cents + gap; }).catch(function(e) { if (b) { b.disabled = false; b.textContent = "Equilibrar automaticamente"; } actErr(e, id); });
+    },
     _signOpen: function(id) { companyKind = "typed"; signOpen(id); },
     _ckind: function(k, id) { var nm = byId("apxSigName") ? byId("apxSigName").value : null; companyKind = k; signOpen(id); if (nm !== null && byId("apxSigName")) { byId("apxSigName").value = nm; } },
     _clear: function() { var c = byId("apxSigCanvas"); if (c && pad.ctx) { pad.ctx.clearRect(0, 0, c.width, c.height); pad.drew = false; } },
     _sign: sign,
-    _ask: function(id) { var b = byId("apxAsk"); if (b) { b.disabled = true; } call(base() + "/" + id + "/ask-rafael", "POST", {}).then(function(d) { if (b) { b.textContent = d.pushed ? "Pedido enviado ao Pr. Rafael" : "Pedido registrado"; } }).catch(function(e) { if (b) { b.disabled = false; } actErr(e); }); },
+    _ask: function(id) { var b = byId("apxAsk"); if (b) { b.disabled = true; } call(base() + "/" + id + "/ask-rafael", "POST", {}).then(function(d) { if (b) { b.textContent = d.pushed ? "Pedido enviado ao Pr. Rafael" : "Pedido registrado"; } }).catch(function(e) { if (b) { b.disabled = false; } actErr(e, id); }); },
     _sendOpen: sendOpen,
     _sent: function(id) { markSent(id, true); },
     _copy: copy,

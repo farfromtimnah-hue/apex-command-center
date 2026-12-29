@@ -86178,25 +86178,29 @@ function apxTotalCents(d) {
     (d.addons || []).forEach(function(a) { t += apxAddonTotal(a); });
     return t;
 }
-// Every problem at once, in Portuguese, so the builder can list them.
-function apxProblems(d) {
+// Every problem at once, in Portuguese, as {code, text} so the screen can offer a fix per code.
+function apxProblemItems(d) {
     var p = [];
-    if (!d.package_key) { p.push("Escolha o pacote."); }
-    if (!d.company_name) { p.push("Informe o nome da empresa."); }
-    if (!d.company_city) { p.push("Informe a cidade da empresa."); }
-    if (!d.company_state) { p.push("Informe o estado da empresa."); }
-    if (!d.representatives.length) { p.push("Informe pelo menos um representante da empresa."); }
-    if (!d.contract_date) { p.push("Informe a data do contrato."); }
-    if (!d.start_date) { p.push("Informe a data de início."); }
-    if (d.package_key === "start" && !d.end_date) { p.push("Informe a data de término."); }
-    if (!d.package_price_cents) { p.push("Informe o valor do pacote."); }
-    if (!d.schedule.length) { p.push("Monte o cronograma de pagamento."); }
+    function add(code, text, extra) { var it = { code: code, text: text }; if (extra) { Object.keys(extra).forEach(function(k) { it[k] = extra[k]; }); } p.push(it); }
+    if (!d.package_key) { add("package", "Escolha o pacote."); }
+    if (!d.company_name) { add("company_name", "Informe o nome da empresa."); }
+    if (!d.company_city) { add("company_city", "Informe a cidade da empresa."); }
+    if (!d.company_state) { add("company_state", "Informe o estado da empresa."); }
+    if (!d.representatives.length) { add("representatives", "Informe pelo menos um representante da empresa."); }
+    if (!d.contract_date) { add("contract_date", "Informe a data do contrato."); }
+    if (!d.start_date) { add("start_date", "Informe a data de início."); }
+    if (d.package_key === "start" && !d.end_date) { add("end_date", "Informe a data de término."); }
+    if (!d.package_price_cents) { add("package_price", "Informe o valor do pacote."); }
+    if (!d.schedule.length) { add("schedule_empty", "Monte o cronograma de pagamento."); }
     var sum = 0, missing = false;
     d.schedule.forEach(function(s) { sum += s.amount_cents; if (!s.due_date || !s.amount_cents) { missing = true; } });
-    if (missing) { p.push("Cada parcela precisa de data e valor."); }
+    if (missing) { add("schedule_incomplete", "Cada parcela precisa de data e valor."); }
     var total = apxTotalCents(d);
-    if (d.schedule.length && sum !== total) { p.push("As parcelas somam " + apxMoney(sum) + ", mas o total do contrato é " + apxMoney(total) + "."); }
+    if (d.schedule.length && sum !== total) { add("schedule_sum", "As parcelas somam " + apxMoney(sum) + ", mas o total do contrato é " + apxMoney(total) + ".", { sum_cents: sum, total_cents: total, diff_cents: total - sum }); }
     return p;
+}
+function apxProblems(d) {
+    return apxProblemItems(d).map(function(it) { return it.text; });
 }
 function apxEndDate(d) {
     var pk = APX_PACKAGES[d.package_key];
@@ -86554,6 +86558,7 @@ function apxOut(r, forPublic) {
         out.link = apxPublicLink(r);
         out.link_disabled_at = r.link_disabled_at || null;
         out.problems = apxProblems(apxClean(data));
+        out.problem_items = apxProblemItems(apxClean(data));
         out.sent_at = r.sent_at; out.first_viewed_at = r.first_viewed_at; out.last_viewed_at = r.last_viewed_at;
         out.document_id = r.document_id; out.terms_applied_at = r.terms_applied_at;
         out.created_by = r.created_by; out.created_at = r.created_at; out.updated_at = r.updated_at;
@@ -87050,7 +87055,7 @@ async function handlePostApexContractCompanySign(clientId, cid, request, env) {
         if (r.status !== "draft") { return jsonErr2("Este contrato já foi assinado pela Apex.", "Already signed by Apex.", 409); }
         var d = apxClean(apxParse(r.data_json, {}));
         var problems = apxProblems(d);
-        if (problems.length) { return jsonErr2("Complete o contrato antes de assinar.", "Complete the contract first.", 400, { problems: problems }); }
+        if (problems.length) { return jsonErr2("Complete o contrato antes de assinar.", "Complete the contract first.", 400, { problems: problems, problem_items: apxProblemItems(d) }); }
         var body = await request.json().catch(function() { return {}; });
         if (!body.consent) { return jsonErr2("Confirme a assinatura eletrônica.", "Confirm electronic signing.", 400); }
         var kind = body.signature_kind === "drawn" ? "drawn" : "typed";
@@ -87080,8 +87085,9 @@ async function handlePostApexContractAskRafael(clientId, cid, request, env) {
         if (a.err) { return a.err; }
         var r = await apxLoad(env, clientId, cid);
         if (!r) { return jsonErr("Not found", 404); }
-        var problems = apxProblems(apxClean(apxParse(r.data_json, {})));
-        if (problems.length) { return jsonErr2("Complete o contrato antes de pedir a assinatura.", "Complete the contract first.", 400, { problems: problems }); }
+        var askData = apxClean(apxParse(r.data_json, {}));
+        var problems = apxProblems(askData);
+        if (problems.length) { return jsonErr2("Complete o contrato antes de pedir a assinatura.", "Complete the contract first.", 400, { problems: problems, problem_items: apxProblemItems(askData) }); }
         // The test fixture never pings Rafael; the developer gets it instead.
         var emails = await pushRecipientsForClient(env, clientId, ["rafa"]);
         if (emails.length) {

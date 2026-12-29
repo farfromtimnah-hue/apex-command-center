@@ -4745,3 +4745,7 @@ handler, the test, the registry line, and DROP TABLE package_picks.
 DONE: daily counts per channel, step (join, pay) and language (migrations/2026-12-28_site_visits.sql, POST /api/visit in worker/social-stats.mjs, join/boot.js, join/pay.js), "subscribed" read from paid billing_signups, section on social.html. ?nocount=1 and staff opening the Social page stop counting on that device; ?preview= tabs are not counted. Test: scripts/test-site-visits.mjs.
 NOT done: privacy.html wording (needs Nicole's yes before release), migration, Worker deploy, pages. Never seen on a real screen or a real browser.
 RELEASE ORDER: migration, then Worker, then push to main.
+
+## 2026-12-28 Apex contract: "Falta completar" now gives the fix for each problem
+DONE: Worker apxProblemItems ({code, text}, plus sum, total and difference for the payment gap) next to the unchanged apxProblems strings; problem_items in the staff view, never the public view, and in the ask and sign 400 answers. apex-contract.js: one row per problem (state picker with Salvar estado, Equilibrar automaticamente and Editar parcelas for the payment gap, Corrigir for the rest), the sign button is greyed out with a reason instead of disappearing, problems from a failed call draw as rows. Same Equilibrar automaticamente chip in the builder warning next to Gerar de novo. Test: scripts/test-apex-contract-problems.mjs.
+NOT done: never driven as a signed in user; nothing balances without the click.

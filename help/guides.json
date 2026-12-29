@@ -35787,8 +35787,8 @@
             {
               "n": 2,
               "text": {
-                "pt": "Escolha o idioma e leia Como publicar. As abas (1) escolhem o idioma dos vídeos e do texto do post: Português ou English. A caixa (2) diz o que fazer: no Instagram, copie o texto, baixe o vídeo e publique. No Facebook, LinkedIn e X, o botão abre com o texto já escrito e você envia o vídeo. Os vídeos de divulgação ficam um embaixo do outro (3): Aprenda, Um só link: orçamento, contrato e entrada, e Previsão do tempo.",
-                "en": "Choose the language and read How to post. The tabs (1) set the language of the videos and of the post text: Português or English. The box (2) says what to do: on Instagram, copy the text, download the video and post it. For Facebook, LinkedIn and X, the button opens with the text already written and you upload the video yourself. The promos are listed one under the other (3): Aprenda, One link: estimate, contract, deposit, and Weather."
+                "pt": "Escolha o idioma: Português ou English. Isso muda os vídeos, o texto do post e a mensagem. Cada vídeo tem seu próprio cartão. A caixa Como publicar fica embaixo dos vídeos.",
+                "en": "Choose the language: Português or English. It changes the videos, the post text and the message. Each video has its own card. The How to post box is below the videos."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-02.pt.jpg",
@@ -35798,8 +35798,8 @@
             {
               "n": 3,
               "text": {
-                "pt": "Assista a um vídeo. Cada promo tem seu cartão com seu próprio vídeo (1) no idioma que você escolheu. Toque em play para ver antes de publicar.",
-                "en": "Watch a promo. Each promo has its own card with its own video (1) in the language you chose. Press play to watch it before you post it."
+                "pt": "Envie um vídeo pelo WhatsApp. Se quiser, escreva uma mensagem na caixa Sua mensagem; ela fica guardada neste aparelho. Toque em Compartilhar no WhatsApp: a mensagem é copiada e abre o menu de compartilhar com o vídeo. Escolha o WhatsApp e as pessoas, toque e segure na legenda e escolha Colar. Se aparecer Vídeo pronto, toque no botão de novo.",
+                "en": "Send a video on WhatsApp. If you like, write a message in the Your message box; it is kept on this device. Tap Share on WhatsApp: the message is copied and the share menu opens with the video. Pick WhatsApp and the people, press and hold the caption box and choose Paste. If you see Video ready, tap the button again."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-03.pt.jpg",
@@ -35809,8 +35809,8 @@
             {
               "n": 4,
               "text": {
-                "pt": "A caixa (1) tem o texto que acompanha o vídeo. Digite ou cole o texto e toque em Salvar (2) para guardar no cartão. Embaixo da caixa aparece o endereço do site no idioma escolhido. Toque em Copiar texto e link (3) para copiar o texto junto com esse endereço e colar no Instagram. Se ainda não houver texto, só o link é copiado.",
-                "en": "The box (1) holds the text that goes with the video. Type or paste the text, then press Save (2) to keep it on the card. Under the box you see the website address in the language you chose. Press Copy text and link (3) to copy the text together with that address, so you can paste it into Instagram. If no text is written yet, only the link is copied."
+                "pt": "Toque em Mais opções no cartão. A caixa Texto do post guarda o texto para as redes sociais: digite e toque em Salvar. Embaixo da caixa aparece o endereço do site no idioma escolhido. Toque em Copiar texto e link para copiar os dois juntos. Se ainda não houver texto, só o link é copiado.",
+                "en": "Tap More options on the card. The Post text box keeps the text for social networks: type it and press Save. Under the box you see the website address in the language you chose. Press Copy text and link to copy both together. If no text is written yet, only the link is copied."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-04.pt.jpg",
@@ -35820,8 +35820,8 @@
             {
               "n": 5,
               "text": {
-                "pt": "Publique no Facebook, LinkedIn ou X. Toque em um dos três botões (1). Abre uma aba nova com o texto já escrito. Envie o vídeo você mesmo nessa aba, porque as redes não pegam o vídeo desta página.",
-                "en": "Post on Facebook, LinkedIn or X. Press one of the three buttons (1). A new tab opens with the text already written. Upload the video yourself in that tab, because the networks do not take the video from this page."
+                "pt": "Publique no Facebook, LinkedIn ou X. Em Mais opções, toque em um dos três botões. Abre uma aba nova. Envie o vídeo você mesmo nessa aba, porque as redes não pegam o vídeo desta página.",
+                "en": "Post on Facebook, LinkedIn or X. Under More options, press one of the three buttons. A new tab opens. Upload the video yourself in that tab, because the networks do not take the video from this page."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-05.pt.jpg",
@@ -35831,8 +35831,8 @@
             {
               "n": 6,
               "text": {
-                "pt": "Baixar vídeo (1) salva o arquivo. No computador ele vai para o aparelho. No navegador do iPhone abre o menu de compartilhar: toque em Salvar Vídeo. No app do iPhone o vídeo vai para o Fotos, e o iPhone pode pedir permissão. Abrir vídeo (2) abre em outra aba. Compartilhar vídeo (3) copia o texto e o link e abre o menu de compartilhar, e só aparece em um aparelho que consegue compartilhar um arquivo. Se aparecer Vídeo pronto, toque no botão de novo. Se o app pedir para atualizar, atualize o app.",
-                "en": "Download video (1) saves the file. On a computer it goes to the device. In the iPhone browser the share menu opens: tap Save Video. In the iPhone app the video goes to Photos, and the iPhone may ask for permission. Open video (2) opens it in a new tab. Share video (3) copies the text and the link and opens the share menu, and it shows only on a device that can share a file. If you see Video ready, tap the button again. If the app asks you to update, update the app."
+                "pt": "Também em Mais opções: Baixar vídeo salva o arquivo. No computador ele vai para o aparelho. No navegador do iPhone abre o menu de compartilhar: toque em Salvar Vídeo. No app do iPhone o vídeo vai para o Fotos, e o iPhone pode pedir permissão. Abrir vídeo abre em outra aba. Compartilhar vídeo copia o texto do post e o link e abre o menu de compartilhar, e só aparece em um aparelho que consegue compartilhar um arquivo. Se o app pedir para atualizar, atualize o app.",
+                "en": "Also under More options: Download video saves the file. On a computer it goes to the device. In the iPhone browser the share menu opens: tap Save Video. In the iPhone app the video goes to Photos, and the iPhone may ask for permission. Open video opens it in a new tab. Share video copies the post text and the link and opens the share menu, and it shows only on a device that can share a file. If the app asks you to update, update the app."
               },
               "image": {
                 "pt": "help/img/guides/admin-promo-materials/promo-06.pt.jpg",

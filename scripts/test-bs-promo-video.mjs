@@ -81,6 +81,27 @@ r.activation.isActive = true;
 r.call("saveVideo"); await tick();
 t("browser: the second tap shares the file alone", r.calls.share, [["files"]]);
 
+// Share on WhatsApp: the typed message is copied, the file alone is shared.
+r = run({ text: "Hello" });
+r.el("wa-w").value = "  Oi! Olha isso.  ";
+r.call("shareWhatsApp"); await tick();
+r.activation.isActive = true;
+r.call("shareWhatsApp"); await tick();
+t("whatsapp: the message is copied without a link, and the file goes alone", [r.calls.copied, r.calls.share], [["Oi! Olha isso.", "Oi! Olha isso."], [["files"]]]);
+r = run({});
+r.el("wa-w").value = "";
+r.call("shareWhatsApp"); await tick();
+t("whatsapp: an empty message leaves the clipboard alone", r.calls.copied, []);
+r = run({ native: true });
+r.el("wa-w").value = "Hi";
+r.call("shareWhatsApp"); await tick();
+t("whatsapp in the app: copies, then the native share menu", [r.calls.copied, r.calls.native], [["Hi"], [["shareVideo", "apex-promo-w-en.mp4"]]]);
+r = run({});
+r.ctx.fetch = (u) => Promise.resolve(u === "https://v/x.mp4" ? { ok: false, status: 404 } : { ok: true, blob: () => Promise.resolve("x") });
+r.ctx.apiFetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ promos: [{ slug: "w", entries: { en: { video_src: "https://v/new.mp4" } } }] }) });
+r.call("shareWhatsApp"); await tick();
+t("whatsapp: an expired video address is renewed and the video still shared", r.calls.share, [["files"]]);
+
 const plist = here("ios/App/App/Info.plist"), project = here("ios/App/App.xcodeproj/project.pbxproj");
 t("the app asks for Photos with a reason", plist.includes("NSPhotoLibraryAddUsageDescription"), true);
 t("the plugin is in the Xcode build and registered", [project.includes("ApexMediaPlugin.swift in Sources"), here("ios/App/App/ApexUptimePlugin.swift").includes("registerPluginInstance(ApexMediaPlugin())")], [true, true]);

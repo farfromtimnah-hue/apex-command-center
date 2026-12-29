@@ -1094,6 +1094,8 @@ textarea.gm-input { min-height: 90px; resize: vertical; }
    #14243D the rest of the app uses, so the fill matches meeting-prep. */
 .gm-btn-primary   { background: var(--navy, #14243D); border: 1.5px solid var(--navy, #14243D); color: #fff; }
 .gm-btn-secondary { background: var(--card); border: 1.5px solid var(--border); color: var(--text); }
+/* A turned off button in the Apex contract sheet reads as turned off (same look as .gm-lr-actions .gm-btn-primary:disabled). */
+.apx-sheet .gm-btn-primary:disabled { opacity: 0.4; cursor: default; }
 
 /* Host inset for the staff-side sections on client.html. In the portal these
    renderers sit inside a tab pane that already supplies the gutter; dropped

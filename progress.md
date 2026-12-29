@@ -4749,3 +4749,5 @@ RELEASE ORDER: migration, then Worker, then push to main.
 ## 2026-12-28 Apex contract: "Falta completar" now gives the fix for each problem
 DONE: Worker apxProblemItems ({code, text}, plus sum, total and difference for the payment gap) next to the unchanged apxProblems strings; problem_items in the staff view, never the public view, and in the ask and sign 400 answers. apex-contract.js: one row per problem (state picker with Salvar estado, Equilibrar automaticamente and Editar parcelas for the payment gap, Corrigir for the rest), the sign button is greyed out with a reason instead of disappearing, problems from a failed call draw as rows. Same Equilibrar automaticamente chip in the builder warning next to Gerar de novo. Test: scripts/test-apex-contract-problems.mjs.
 NOT done: never driven as a signed in user; nothing balances without the click.
+
+- 2026-12-28 (late): the turned off sign button in the Apex contract sheet now looks greyed out (gm.css rule .apx-sheet .gm-btn-primary:disabled, opacity 0.4); gm.css ?v= stamp bumped on all five pages that load it. Tests 373 passed, 0 failed.

@@ -74889,14 +74889,22 @@ function bkComputeSlots(settings, busy, nowMs, tz) {
 }
 
 // What already occupies the business's calendar between two dates. Timed
-// gm_events rows, other booked requests and other leads' visit dates block;
-// all-day events and job dates do not. `skip` leaves out the booking being
+// gm_events rows, other booked requests and other leads' visit dates block,
+// and so does every day of a blocked period (client_blocked_ranges, both ends
+// included); all-day events and job dates do not. `skip` leaves out the booking being
 // changed: { request_id, lead_id }.
 async function bkBusy(env, clientId, tz, fromDate, toDate, durationMin, skip) {
     skip = skip || {};
     var blocks = [];
     var perDay = {};
     var durMs = durationMin * 60000;
+    // The owner's time off: whole days on the business's own calendar.
+    var off = (await env.DB.prepare(
+        "SELECT start_date, end_date FROM client_blocked_ranges WHERE client_id = ? AND end_date >= ? AND start_date <= ?"
+    ).bind(clientId, fromDate, toDate).all()).results || [];
+    off.forEach(function(r) {
+        blocks.push({ start: bkTzInstant(r.start_date, "00:00", tz), end: bkTzInstant(schedAddDays(r.end_date, 1), "00:00", tz) });
+    });
     var ev = (await env.DB.prepare(
         "SELECT id, event_date, start_time, end_time FROM gm_events WHERE client_id = ? AND event_date >= ? AND event_date <= ? " +
         "AND COALESCE(all_day, 0) = 0 AND start_time IS NOT NULL AND start_time <> ''"

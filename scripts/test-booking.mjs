@@ -13,7 +13,8 @@ const MIG = [
   "migrations/gm_leads_costs_commission.sql", "migrations/gm_leads_stage_keys.sql", "migrations/customer_referrals.sql",
   "migrations/gm_lead_contacts.sql", "migrations/gm_lead_events.sql",
   "migrations/client_estimates_invoices_p1.sql", "migrations/client_estimates_invoices_p1b.sql", "migrations/hero_gallery_doc_settings.sql",
-  "migrations/hero_flip.sql", "migrations/gm_booking.sql", "migrations/doc_links.sql", "migrations/2026-10-13_lead_structured_address.sql", "migrations/2026-10-13_lead_geocode.sql", "migrations/2026-10-19_lead_geocode_precision.sql", "migrations/2026-11-05_booking_sms_consent.sql", "migrations/2026-11-10_gm_events_customer_language.sql"
+  "migrations/hero_flip.sql", "migrations/gm_booking.sql", "migrations/doc_links.sql", "migrations/2026-10-13_lead_structured_address.sql", "migrations/2026-10-13_lead_geocode.sql", "migrations/2026-10-19_lead_geocode_precision.sql", "migrations/2026-11-05_booking_sms_consent.sql", "migrations/2026-11-10_gm_events_customer_language.sql",
+  "migrations/client_work_schedule.sql"
 ];
 
 // every top-level bk* function in the block, plus the helpers it reuses
@@ -280,6 +281,48 @@ const body = (over) => Object.assign({ slot_date: "2026-10-06", slot_time: "10:0
   ok(bad.status === 400, "portal: an end time before the start time is refused");
   const fresh = await F2.handleGetGmBookingSettings("c2", mk(), e);
   ok(fresh.status === 200 && fresh.data.settings.enabled === false, "portal: a business with no row reads as OFF");
+}
+
+// ---- blocked periods (vacation, holidays) ----
+{
+  const block = (d, id, client, from, to) => d.raw.exec("INSERT INTO client_blocked_ranges (id, client_id, start_date, end_date, reason) VALUES ('" + id + "','" + client + "','" + from + "','" + to + "','vacation')");
+  const { d, env, F } = world();
+  const s = F.bkNormSettings({ enabled: 1 });
+  block(d, "b1", "c1", "2026-10-07", "2026-10-09");
+  block(d, "b2", "c1", "2026-09-28", "2026-10-06");
+  block(d, "b3", "c2", "2026-10-13", "2026-10-13");
+  block(d, "b4", "c1", "2026-10-15", "2026-10-15");
+  const dates = (await F.bkOpenSlots(env, "c1", s, TZ, {}, NOW)).map((x) => x.date);
+  ok(!["2026-10-07", "2026-10-08", "2026-10-09"].some((x) => dates.includes(x)), "blocked: no day of the range is offered, first and last day included");
+  ok(!dates.includes("2026-10-06"), "blocked: a range that started before today still blocks up to its end date");
+  ok(dates.includes("2026-10-12") && dates.includes("2026-10-14") && dates.includes("2026-10-16"), "blocked: the days around a range stay open");
+  ok(!dates.includes("2026-10-15"), "blocked: a one day range blocks that day");
+  ok(dates.includes("2026-10-13"), "blocked: another business's range does not block");
+
+  // the clocks change on 11/01/2026 (Eastern) and the zone is not Eastern
+  const PT = "America/Los_Angeles";
+  const dst = world();
+  block(dst.d, "b5", "c1", "2026-11-02", "2026-11-02");
+  const all = Object.assign({}, s, { work_days: [0, 1, 2, 3, 4, 5, 6], day_start: "00:00", day_end: "23:30", daily_cap: 4 });
+  for (const zone of [TZ, PT, "America/Sao_Paulo"]) {
+    const got = await dst.F.bkOpenSlots(dst.env, "c1", all, zone, {}, Date.UTC(2026, 9, 29, 12, 0, 0));
+    const day = (dt) => (got.find((x) => x.date === dt) || { times: [] }).times;
+    ok(day("2026-11-02").length === 0 && day("2026-11-01").includes("22:30") && day("2026-11-03").includes("00:00"), "blocked: whole local days only in " + zone + ", across the clock change");
+  }
+}
+{
+  const w = await leadWorld();
+  w.d.raw.exec("INSERT INTO client_blocked_ranges (id, client_id, start_date, end_date) VALUES ('b1','c1','2026-10-06','2026-10-06')");
+  const view = await w.F.bkPublicView(w.env, await w.ctx(), "https://x.test", NOW);
+  ok(!view.slots.some((x) => x.date === "2026-10-06"), "blocked: the customer page does not list the day");
+  const r = await w.F.bkConfirm(w.env, await w.ctx(), body(), NOW);
+  ok(r.status === 409 && w.d.q("SELECT status FROM gm_booking_requests WHERE id='R1'")[0].status === "waiting" && w.d.q("SELECT COUNT(*) AS c FROM gm_events")[0].c === 0, "blocked: a lead link cannot submit a blocked day; nothing is saved");
+  const g = await w.F.bkConfirm(w.env, await w.ctx("site", "abcdefghij2345"), body({ elapsed_ms: 9000, slot_time: "13:00" }), NOW);
+  ok(g.status === 409 && w.d.q("SELECT COUNT(*) AS c FROM gm_booking_requests WHERE kind='general'")[0].c === 0 && w.d.q("SELECT COUNT(*) AS c FROM gm_leads")[0].c === 1, "blocked: the general link cannot submit a blocked day; no lead is made");
+  const okDay = await w.F.bkConfirm(w.env, await w.ctx(), body({ slot_date: "2026-10-07" }), NOW);
+  ok(okDay.status === 200, "blocked: an open day still books");
+  const ch = await w.F.bkChange(w.env, await w.ctx(), { slot_date: "2026-10-06", slot_time: "10:00" }, NOW);
+  ok(ch.status === 409 && w.d.q("SELECT slot_date FROM gm_booking_requests WHERE id='R1'")[0].slot_date === "2026-10-07", "blocked: reschedule into a blocked day is refused; the visit stays");
 }
 
 // ---- wiring in the Worker source ----

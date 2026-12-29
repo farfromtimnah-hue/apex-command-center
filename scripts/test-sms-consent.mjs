@@ -16,7 +16,7 @@ const MIG = [
   "migrations/gm_lead_contacts.sql", "migrations/gm_lead_events.sql",
   "migrations/client_estimates_invoices_p1.sql", "migrations/client_estimates_invoices_p1b.sql", "migrations/hero_gallery_doc_settings.sql",
   "migrations/hero_flip.sql", "migrations/gm_booking.sql", "migrations/doc_links.sql",
-  "migrations/2026-11-05_booking_sms_consent.sql", "migrations/2026-11-10_gm_events_customer_language.sql"
+  "migrations/2026-11-05_booking_sms_consent.sql", "migrations/2026-11-10_gm_events_customer_language.sql", "migrations/client_work_schedule.sql"
 ];
 
 // every top-level bk* function in the booking block, plus the helpers it reuses

@@ -199,9 +199,18 @@ async function hmacHex(keyText, data) {
 export async function metaGraph(deps, token, method, path, params) {
     const verb = String(method || "GET").toUpperCase();
     const p = Object.assign({}, params || {});
+    // Only a plain path: no "..", "?", "#", spaces or "//" (they could change the call).
+    const pathText = String(path);
+    const cleanPath = (pathText.startsWith("/") ? "" : "/") + pathText;
+    if (!/^\/[A-Za-z0-9_.\-\/]+$/.test(cleanPath) || cleanPath.includes("..") || cleanPath.includes("//")) {
+        return { ok: false, kind: "other", code: null, subcode: null, status: 0, retryable: false, needsReconnect: false, message: "bad path" };
+    }
+    // A timeout, network failure or 5xx on a non GET has an unknown outcome: the post
+    // may have gone out. It is never marked retryable, so a caller cannot send it twice.
+    const fail = (c) => Object.assign({ ok: false }, c, verb !== "GET" && c.kind === "transient" ? { retryable: false } : {});
     try {
         if (deps.appSecret) { p.appsecret_proof = await hmacHex(deps.appSecret, new TextEncoder().encode(token)); }
-        let url = GRAPH_BASE + GRAPH_VERSION + (String(path).startsWith("/") ? "" : "/") + path;
+        let url = GRAPH_BASE + GRAPH_VERSION + cleanPath;
         const init = { method: verb, headers: { Authorization: "Bearer " + token } };
         if (verb === "GET") {
             const q = new URLSearchParams();
@@ -223,11 +232,11 @@ export async function metaGraph(deps, token, method, path, params) {
         if (res.ok && body && typeof body === "object" && !body.error) { return { ok: true, data: body }; }
         if (res.ok && !(body && typeof body === "object")) {
             // A success status with an unreadable answer is a failure, never a success.
-            return Object.assign({ ok: false }, classifyMetaError({ status: 502, body: "unreadable answer" }));
+            return fail(classifyMetaError({ status: 502, body: "unreadable answer" }));
         }
-        return Object.assign({ ok: false }, classifyMetaError({ status: res.status, body }));
+        return fail(classifyMetaError({ status: res.status, body }));
     } catch (e) {
-        return Object.assign({ ok: false }, classifyMetaError(e));
+        return fail(classifyMetaError(e));
     }
 }
 
@@ -244,25 +253,52 @@ export async function callGraph(deps, env, conn, purpose, method, path, params) 
 export async function metaPageToken(deps, env, conn) {
     if (!conn) { return { ok: false, kind: "not_connected" }; }
     const pageId = conn.network === "instagram" ? conn.page_id : conn.account_id;
-    if (!pageId) { return { ok: false, kind: "not_found" }; }
-    const r = await resolveToken(env, conn, "read", deps);
-    if (!r.ok) { return { ok: false, kind: r.kind }; }
-    const list = await metaGraph(deps, r.token, "GET", "/me/accounts", { fields: "id,name,access_token,tasks" });
-    if (!list.ok) {
-        // A Page token cannot list Pages; when the row holds one, it is the answer.
-        if (r.source === "sealed" && list.kind === "other") { return { ok: true, pageId: String(pageId), pageToken: r.token, tasks: null }; }
-        return { ok: false, kind: list.kind };
+    if (!pageId || !/^\d+$/.test(String(pageId))) { return { ok: false, kind: "not_found" }; }
+    let r;
+    if (conn.sealed_token) {
+        // The row's own token. This lookup is not a "read" purpose call, so the
+        // read scope list is not asked of it (a Facebook only row never has instagram_basic).
+        if (conn.state === "needs_reconnect") { return { ok: false, kind: "needs_reconnect" }; }
+        let token = null;
+        try { token = await deps.open(env, conn.sealed_token); } catch (e) { token = null; }
+        if (!token) { return { ok: false, kind: "needs_reconnect" }; }
+        r = { ok: true, token, source: "sealed" };
+    } else {
+        r = await resolveToken(env, conn, "read", deps);
+        if (!r.ok) { return { ok: false, kind: r.kind }; }
     }
-    const pages = Array.isArray(list.data.data) ? list.data.data : [];
-    const page = pages.find((x) => x && String(x.id) === String(pageId));
-    if (page && page.access_token) {
-        return { ok: true, pageId: String(page.id), pageToken: page.access_token, tasks: Array.isArray(page.tasks) ? page.tasks : [] };
+    let after = null, seen = 0;
+    for (let i = 0; i < 5; i++) {
+        const params = { fields: "id,name,access_token,tasks", limit: 100 };
+        if (after) { params.after = after; }
+        const list = await metaGraph(deps, r.token, "GET", "/me/accounts", params);
+        if (!list.ok) {
+            // A Page token cannot list Pages. The sealed token is used only after Meta says it IS this Page.
+            if (r.source === "sealed" && list.kind === "other" && i === 0) { return await sealedIsPage(deps, r.token, pageId); }
+            return { ok: false, kind: list.kind };
+        }
+        const pages = Array.isArray(list.data.data) ? list.data.data : [];
+        seen += pages.length;
+        const page = pages.find((x) => x && String(x.id) === String(pageId));
+        if (page) {
+            if (!page.access_token) { return { ok: false, kind: "not_found" }; }
+            return { ok: true, pageId: String(page.id), pageToken: page.access_token, tasks: Array.isArray(page.tasks) ? page.tasks : [] };
+        }
+        const paging = list.data.paging;
+        after = paging && paging.next && paging.cursors && paging.cursors.after;
+        if (!after) { break; }
     }
-    if (!pages.length && r.source === "sealed") {
-        // An empty list with a sealed token: the sealed token is itself the Page token. Tasks unknown.
-        return { ok: true, pageId: String(pageId), pageToken: r.token, tasks: null };
-    }
+    if (!seen && r.source === "sealed") { return await sealedIsPage(deps, r.token, pageId); }
     return { ok: false, kind: "not_found" };
+}
+
+// True only when Meta answers that this token's own id is the Page id. A person's
+// token answers with the person's id, so it is never handed back as a Page token.
+async function sealedIsPage(deps, token, pageId) {
+    const me = await metaGraph(deps, token, "GET", "/me", { fields: "id" });
+    if (!me.ok) { return { ok: false, kind: me.kind }; }
+    if (String(me.data.id) !== String(pageId)) { return { ok: false, kind: "not_found" }; }
+    return { ok: true, pageId: String(pageId), pageToken: token, tasks: null };
 }
 
 export async function subscribePage(deps, pageId, pageToken, fields) {

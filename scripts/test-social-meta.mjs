@@ -191,14 +191,14 @@ t("missingPageTasks null", M.missingPageTasks(null, "inbox"), ["MODERATE"]);
   const readScopes = JSON.stringify(["instagram_basic", "pages_read_engagement", "pages_show_list"]);
   let r = await M.metaPageToken(deps(f), env, fbConn({ scopes: readScopes }));
   t("facebook row picks its Page", [r.ok, r.pageId, r.pageToken, r.tasks], [true, "555", "PAGETOKEN-MINE", ["CREATE_CONTENT", "MANAGE", "MODERATE"]]);
-  t("lookup request", [f.calls[0].url, bearer(f.calls[0])], ["https://graph.facebook.com/v27.0/me/accounts?fields=id%2Cname%2Caccess_token%2Ctasks", "Bearer " + TOKEN]);
+  t("lookup request", [f.calls[0].url, bearer(f.calls[0])], ["https://graph.facebook.com/v27.0/me/accounts?fields=id%2Cname%2Caccess_token%2Ctasks&limit=100", "Bearer " + TOKEN]);
   r = await M.metaPageToken(deps(f), env, { id: "c2", business_id: "client1", network: "instagram", account_id: "17841", page_id: "777", sealed_token: "sealed:" + TOKEN, scopes: readScopes, state: "connected" });
   t("instagram row picks its Page by page_id", [r.ok, r.pageId, r.pageToken, r.tasks], [true, "777", "PAGETOKEN-IG", ["MODERATE"]]);
   r = await M.metaPageToken(deps(f), env, fbConn({ account_id: "999", scopes: readScopes }));
   t("Page not in the list", [r.ok, r.kind], [false, "not_found"]);
   r = await M.metaPageToken(deps(f), env, { id: "c3", business_id: "client1", network: "instagram", account_id: "17841", sealed_token: "sealed:" + TOKEN, scopes: readScopes });
   t("instagram row without page_id", [r.ok, r.kind], [false, "not_found"]);
-  const empty = fake(() => ({ status: 200, body: { data: [] } }));
+  const empty = fake((url) => url.includes("/me/accounts") ? { status: 200, body: { data: [] } } : { status: 200, body: { id: "555" } });
   r = await M.metaPageToken(deps(empty), env, fbConn({ scopes: readScopes }));
   t("empty list with a sealed Page token: use that token, tasks unknown", [r.ok, r.pageId, r.pageToken === TOKEN, r.tasks], [true, "555", true, null]);
   const nope = fake(() => ({ status: 400, body: { error: { code: 190, message: "x" } } }));
@@ -206,6 +206,78 @@ t("missingPageTasks null", M.missingPageTasks(null, "inbox"), ["MODERATE"]);
   t("lookup auth failure is passed on", [r.ok, r.kind], [false, "auth"]);
   r = await M.metaPageToken(deps(f), env, fbConn({ sealed_token: null }));
   t("no token: not_connected", [r.ok, r.kind], [false, "not_connected"]);
+}
+
+// ---- metaPageToken: review fixes B1, B2, B3 ----
+{
+  const inboxOnly = JSON.stringify(["pages_show_list", "pages_manage_metadata", "pages_messaging", "pages_read_engagement"]);
+  const publishOnly = JSON.stringify(["pages_manage_posts", "pages_read_engagement", "pages_show_list"]);
+  const readScopes = JSON.stringify(["instagram_basic", "pages_read_engagement", "pages_show_list"]);
+  const accounts = { data: [{ id: "555", name: "Mine", access_token: "PAGETOKEN-MINE", tasks: ["MODERATE"] }] };
+  const f = fake(() => ({ status: 200, body: accounts }));
+  // B1
+  let r = await M.metaPageToken(deps(f), env, fbConn({ scopes: inboxOnly }));
+  t("B1 facebook row with inbox scopes only gets its Page token", [r.ok, r.pageToken], [true, "PAGETOKEN-MINE"]);
+  r = await M.metaPageToken(deps(f), env, fbConn({ scopes: publishOnly }));
+  t("B1 facebook row with publish scopes only gets its Page token", [r.ok, r.pageToken], [true, "PAGETOKEN-MINE"]);
+  // B2: a person's token with an empty list is not a Page token
+  const person = fake((url) => url.includes("/me/accounts") ? { status: 200, body: { data: [] } } : { status: 200, body: { id: "999" } });
+  r = await M.metaPageToken(deps(person), env, fbConn({ scopes: readScopes }));
+  t("B2 empty list and /me is another id: not_found, token not returned", [r.ok, r.kind, JSON.stringify(r).includes(TOKEN)], [false, "not_found", false]);
+  const own = fake((url) => url.includes("/me/accounts") ? { status: 200, body: { data: [] } } : { status: 200, body: { id: "555" } });
+  r = await M.metaPageToken(deps(own), env, fbConn({ scopes: readScopes }));
+  t("B2 empty list and /me equals the Page id: sealed token is the Page token", [r.ok, r.pageId, r.pageToken === TOKEN, r.tasks], [true, "555", true, null]);
+  // B2: a list error of kind other (line 253 fallback)
+  const pageTok = (meId) => fake((url) => url.includes("/me/accounts") ? { status: 400, body: { error: { code: 100, message: "not a user" } } } : { status: 200, body: { id: meId } });
+  r = await M.metaPageToken(deps(pageTok("555")), env, fbConn({ scopes: readScopes }));
+  t("B2 list error other and /me equals the Page id: sealed token used", [r.ok, r.pageToken === TOKEN], [true, true]);
+  r = await M.metaPageToken(deps(pageTok("999")), env, fbConn({ scopes: readScopes }));
+  t("B2 list error other and /me is another id: not_found", [r.ok, r.kind], [false, "not_found"]);
+  // B3: Page on the second page of the list
+  const paged = fake((url) => url.includes("after=CUR1")
+    ? { status: 200, body: { data: [{ id: "555", access_token: "PAGETOKEN-MINE", tasks: ["MODERATE"] }] } }
+    : { status: 200, body: { data: [{ id: "111", access_token: "PAGETOKEN-OTHER" }], paging: { cursors: { after: "CUR1" }, next: "https://graph.facebook.com/next" } } });
+  r = await M.metaPageToken(deps(paged), env, fbConn({ scopes: readScopes }));
+  t("B3 Page on the second page is found", [r.ok, r.pageToken, paged.calls.length], [true, "PAGETOKEN-MINE", 2]);
+  t("B3 second address carries after and both ask limit 100", [!!(paged.calls[1] && paged.calls[1].url.includes("after=CUR1")), paged.calls[0].url.includes("limit=100")], [true, true]);
+  // sealed row guards
+  const g = fake(() => ({ status: 200, body: accounts }));
+  r = await M.metaPageToken(deps(g), env, fbConn({ state: "needs_reconnect" }));
+  t("needs_reconnect row: zero calls", [r.ok, r.kind, g.calls.length], [false, "needs_reconnect", 0]);
+  r = await M.metaPageToken(deps(g), env, fbConn({ account_id: "55/../5" }));
+  t("Page id not digits: not_found, zero calls", [r.ok, r.kind, g.calls.length], [false, "not_found", 0]);
+}
+
+// ---- metaGraph path guard, POST outcome, thrown text, purpose guard (review notes) ----
+{
+  const f = fake(() => ({ status: 200, body: { id: "9" } }));
+  for (const bad of ["/555/../me/accounts", "/me#x", "/me?access_token=x", "/555/../../x", "/me?x=1#y", "/a b", "//evil.com"]) {
+    const r = await M.metaGraph(deps(f), TOKEN, "GET", bad, {});
+    t("metaGraph refuses path " + bad, [r.ok, f.calls.length], [false, 0]);
+  }
+  let r = await M.metaGraph(deps(f), TOKEN, "GET", "/555/subscribed_apps", {});
+  t("metaGraph accepts a normal path", r.ok, true);
+  const slowPost = async (url, init) => new Promise((_, rej) => { init.signal.addEventListener("abort", () => { const e = new Error("aborted"); e.name = "AbortError"; rej(e); }); });
+  r = await M.metaGraph(deps(slowPost, { timeoutMs: 30 }), TOKEN, "POST", "/555/feed", { message: "x" });
+  t("timed out POST is not retryable (double post risk)", [r.ok, r.retryable], [false, false]);
+  r = await M.metaGraph(deps(fake(() => { throw new TypeError("fetch failed"); })), TOKEN, "POST", "/555/feed", {});
+  t("network failure on POST is not retryable", r.retryable, false);
+  r = await M.metaGraph(deps(fake(() => ({ status: 503, body: {} }))), TOKEN, "POST", "/555/feed", {});
+  t("5xx on POST is not retryable", r.retryable, false);
+  r = await M.metaGraph(deps(fake(() => ({ status: 503, body: {} }))), TOKEN, "GET", "/555", {});
+  t("5xx on GET stays retryable", r.retryable, true);
+  r = await M.metaGraph(deps(fake(() => ({ status: 429, body: {} }))), TOKEN, "POST", "/555/feed", {});
+  t("rate refusal on POST stays retryable", r.retryable, true);
+  // thrown error text is never returned, even without a token in it
+  r = await M.metaGraph(deps(fake(() => { throw new TypeError("internal host details here"); })), TOKEN, "GET", "/me", {});
+  t("thrown text is replaced by a fixed label", r.message, "network failure");
+  // purpose guard
+  const d = deps(f);
+  const before = f.calls.length;
+  for (const p of ["Read", "constructor", "__proto__", "toString", undefined]) {
+    const rr = await M.callGraph(d, env, fbConn({ sealed_token: null, business_id: "apex" }), p, "GET", "/me", {});
+    t("callGraph wrong purpose " + String(p) + ": bad_purpose, no call", [rr.ok, rr.kind, f.calls.length - before], [false, "bad_purpose", 0]);
+  }
 }
 
 // ---- subscribePage ----

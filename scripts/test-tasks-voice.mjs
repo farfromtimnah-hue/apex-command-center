@@ -662,7 +662,7 @@ const T = (description, who, due) => { const t = { description, due_date: due ||
                  "tasks.html": [readFileSync(new URL("tasks.html", root), "utf8"), readFileSync(new URL("ios/App/App/public/tasks.html", root), "utf8")] };
   for (const name of Object.keys(html)) {
     ok(html[name][0] === html[name][1], name + ": the root and iOS copies are the same file");
-    ok(/<script src="datetime\.js"><\/script>/.test(html[name][0]), name + " loads datetime.js");
+    ok(/<script src="datetime\.js(\?v=\d+)?"><\/script>/.test(html[name][0]), name + " loads datetime.js");
     let n = 0, bad = 0;
     for (const m of html[name][0].matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) { n++; try { new Function(m[1]); } catch (e) { bad++; console.log("      " + name + " inline script " + n + ": " + e.message); } }
     ok(n > 0 && bad === 0, name + ": all " + n + " inline scripts parse");

@@ -83,13 +83,13 @@
   <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <script src="pwa.js?v=1798312932" defer></script>
-  <script src="datetime.js"></script>
+  <script src="datetime.js?v=1798645019"></script>
   <script src="view-switch.js?v=1796720000"></script>
   <script src="account-access.js?v=1798312918"></script>
   <script src="app-subscribe.js?v=1796800000"></script>
   <!-- Shared month-grid mechanics, extracted from calendar.html so the client
        calendar does not reimplement (and re-break) it. See calendar-grid.js. -->
-  <script src="calendar-grid.js?v=1794238445"></script>
+  <script src="calendar-grid.js?v=1798645798"></script>
   <!-- Stored keys -> displayed labels. Must load BEFORE gm.js, which uses it. -->
   <script src="gm-labels.js?v=1798312916"></script>
   <!-- Client files: before the boot script, which may answer before later scripts load. -->
@@ -3563,11 +3563,13 @@
       while (node.children.length) { node.removeChild(node.children[0]); }
     }
     // 12 hour clock, the device's own time zone.
-    function claudeCardWhen(iso, locale) {
+    // Month first in both languages (rule P6): English names the month, Portuguese is MM/DD/YYYY.
+    function claudeCardWhen(iso, lang) {
       try {
         var d = new Date(String(iso));
         if (isNaN(d.getTime())) { return ""; }
-        return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+        if (lang === "pt") { return new Intl.DateTimeFormat("en-US", { year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit", hour12: true }).format(d); }
+        return new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
       } catch (e) {
         return "";
       }
@@ -3642,8 +3644,8 @@
       if (!log.length) { card.appendChild(claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.noActivity)); return; }
       log.forEach(function(line) {
         var row = claudeCardEl("p", "muted", (line.who ? line.who + " \u00b7 " : "") + String(line.tool || "").replace(/_/g, " ") + (line.result === "ok" ? "" : " (" + String(line.result || "").replace(/_/g, " ") + ")") + " \u00b7 ");
-        row.appendChild(claudeCardEl("span", "show-en", claudeCardWhen(line.at, "en-US")));
-        row.appendChild(claudeCardEl("span", "show-pt", claudeCardWhen(line.at, "pt-BR")));
+        row.appendChild(claudeCardEl("span", "show-en", claudeCardWhen(line.at, "en")));
+        row.appendChild(claudeCardEl("span", "show-pt", claudeCardWhen(line.at, "pt")));
         card.appendChild(row);
       });
     }
@@ -3651,8 +3653,8 @@
     // caller's own, "?connection=<id>" for somebody else's.
     function claudeCardConnection(card, d, query, say) {
       var on = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.connectedOn);
-      on.appendChild(claudeCardEl("span", "show-en", " " + claudeCardWhen(d.connected_at, "en-US")));
-      on.appendChild(claudeCardEl("span", "show-pt", " " + claudeCardWhen(d.connected_at, "pt-BR")));
+      on.appendChild(claudeCardEl("span", "show-en", " " + claudeCardWhen(d.connected_at, "en")));
+      on.appendChild(claudeCardEl("span", "show-pt", " " + claudeCardWhen(d.connected_at, "pt")));
       card.appendChild(on);
       if (typeof d.approver_name === "string" && d.approver_name) {
         var by = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.approvedBy);
@@ -9189,7 +9191,7 @@
   </script>
   <script src="gm-measure.js?v=1796704226"></script>
   <script src="owner-doc-lang.js?v=1798312933"></script>
-  <script src="gm.js?v=1798333642"></script>
+  <script src="gm.js?v=1798645794"></script>
   <script src="text-templates.js?v=1798312924"></script>
   <script src="lead-card.js?v=1798326590"></script>
   <script src="lead-card-templates.js?v=1798312925"></script>

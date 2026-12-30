@@ -396,6 +396,7 @@
     <div class="legal-links no-print" style="text-align:center;font-size:12px;color:var(--muted, #6b7280);padding:10px 0 4px;"><a href="/privacy.html" target="_blank" rel="noopener" style="color:inherit;">Pol&iacute;tica de Privacidade</a> &middot; <a href="/terms.html" target="_blank" rel="noopener" style="color:inherit;">Termos de Uso</a></div>
   </div>
 
+<script src="datetime.js?v=1798645019"></script>
 <script>
 (function () {
   "use strict";
@@ -438,15 +439,13 @@
   var PAID_RETURN = qsAll.get("paid") === "1";
   var PAY = null;
 
-  // "2026-07-20" -> "20 de julho de 2026". Built from parts, never from
+  // "2026-07-20" -> "julho 20, 2026" (month first, rule P6). Built from parts, never from
   // new Date("YYYY-MM-DD"), which parses as UTC and lands on the 19th for
   // anyone west of Greenwich -- including all of Florida.
-  var MESES = ["janeiro","fevereiro","março","abril","maio","junho",
-               "julho","agosto","setembro","outubro","novembro","dezembro"];
   function ptDate(iso) {
     var p = String(iso || "").split("-");
     if (p.length !== 3) { return iso || ""; }
-    return parseInt(p[2], 10) + " de " + MESES[parseInt(p[1], 10) - 1] + " de " + p[0];
+    return usDateLabel(String(iso), "pt");
   }
 
   function esc(s) {

@@ -75,6 +75,7 @@
   })();
   </script>
   <script src="native-bridge.js?v=1798312917"></script>
+  <script src="datetime.js?v=1798645019"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#1a1a1d">
@@ -415,7 +416,7 @@ function escHtml(str) {
     function pair(p) { return p ? t(p[0], p[1]) : ""; }
     function num(n) { return Number(n).toLocaleString("en-US"); }
     function dayName(day) {
-      return new Intl.DateTimeFormat(isEn() ? "en-US" : "pt-BR", { timeZone: "UTC", month: "long", day: "numeric" }).format(new Date(day + "T12:00:00Z"));
+      return usDateLabel(String(day), isEn() ? "en" : "pt", { year: false });
     }
     function easternDay(d) { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); }
     function updatedText(iso) {

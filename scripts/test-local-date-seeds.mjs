@@ -97,7 +97,7 @@ for (const [file, what] of [
   const src = readFileSync(new URL(file, root), "utf8");
   ok(/localDateStr\(\)/.test(src), `${file}: ${what} uses localDateStr()`);
   // Every page calling the helper must actually load the file defining it.
-  ok(/<script src="datetime\.js"><\/script>/.test(src),
+  ok(/<script src="datetime\.js(\?v=\d+)?"><\/script>/.test(src),
      `${file}: loads datetime.js, which defines localDateStr()`);
 }
 

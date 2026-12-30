@@ -25347,6 +25347,12 @@ async function handleGetDiagnosticsLoginActivity(request, env) {
 }
 // The Eastern calendar day of a stored UTC ISO timestamp, for the exact
 // per-row filter after the SQL range narrows the candidates.
+// "Agreed on" date for the terms PDF: Eastern calendar day, month first.
+function agreedOnText(iso, lang) {
+    var p = String(easternDateStrFromIso(iso) || "").split("-");
+    if (p.length !== 3) { return ""; }
+    return usDateMonthFirst(REMINDER_TEXT_PUSH_MONTHS[lang === "pt" ? "pt" : "en"][Number(p[1]) - 1], p[2], p[0]);
+}
 function easternDateStrFromIso(iso) {
     try {
         return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
@@ -70759,7 +70765,7 @@ var REMINDER_TEXT_PUSH_WORDS = {
         reply_cancel: "{who} ({visit}, cancelada) respondeu: \u201c{text}\u201d"
     },
     es: {
-        customer: "Un cliente", on: "el", at: "a las", visit: "la visita",
+        customer: "Un cliente", on: "en", at: "a las", visit: "la visita",
         title_confirm: "Cliente confirmó", title_reply: "Cliente respondió",
         confirm: "{who} confirmó {visit}.",
         ack_confirmation: "{who} respondió a la confirmación sobre {visit}.",
@@ -70778,7 +70784,7 @@ function reminderTextPushVisit(lang, meetingAt) {
     if (!m) { return W.visit; }
     var month = REMINDER_TEXT_PUSH_MONTHS[lang][Number(m[2]) - 1];
     var day = String(Number(m[3]));
-    var date = lang === "en" ? month + " " + day : day + " de " + month;
+    var date = usDateMonthFirst(month, day);
     return W.visit + " " + W.on + " " + date + " " + W.at + " " + apptRemFmt12(m[4] + ":" + m[5]);
 }
 
@@ -78735,7 +78741,7 @@ async function handleGetTermsPdf(token, env) {
                 var every = a.plan.interval === "year" ? (pt ? "anual" : "yearly") : (pt ? "mensal" : "monthly");
                 blocks.push({ k: "p", t: (pt ? "Plano: " : "Plan: ") + "Apex, " + trade + ", " + every });
             }
-            blocks.push({ k: "p", t: (pt ? "Aceito em: " : "Agreed on: ") + new Date(a.agreed_at).toLocaleDateString(pt ? "pt-BR" : "en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "America/New_York" }) +
+            blocks.push({ k: "p", t: (pt ? "Aceito em: " : "Agreed on: ") + agreedOnText(a.agreed_at, pt ? "pt" : "en") +
                 (a.terms_version ? (pt ? ". Versão dos termos: " : ". Terms version: ") + a.terms_version : "") });
             // Word for word what was ticked: renewal, price and how to cancel are inside it.
             String(a.agreed_text).split(/\n+/).forEach(function(line) { if (line.trim()) { blocks.push({ k: "p", t: line.trim() }); } });
@@ -86124,10 +86130,17 @@ function apxMoneyWords(cents) {
     return s;
 }
 function apxIsDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")); }
+// THE Worker's one month-name date builder, month FIRST in every language
+// (rule P6, Nicole 2026-10-04): "December 29, 2026", "dezembro 29, 2026".
+// Never build "29 de dezembro" or pass "pt-BR" to Intl / toLocale* for text a
+// person reads. Guarded by scripts/test-us-formats-guard.mjs.
+function usDateMonthFirst(monthName, day, year) {
+    return monthName + " " + Number(day) + (year ? ", " + year : "");
+}
 function apxDateLong(s) {
     if (!apxIsDate(s)) { return ""; }
     var p = s.split("-");
-    return Number(p[2]) + " de " + APX_MONTHS_PT[Number(p[1]) - 1] + " de " + p[0];
+    return usDateMonthFirst(APX_MONTHS_PT[Number(p[1]) - 1], p[2], p[0]);
 }
 // US date order, MM/DD/YYYY (site-wide rule).
 function apxDateShort(s) {

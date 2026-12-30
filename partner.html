@@ -18,6 +18,7 @@
        People and Share kit, with a floating tab bar (a sidebar when wide). -->
   <script src="native-bridge.js?v=1798312917"></script>
   <script src="view-switch.js?v=1796720000"></script>
+  <script src="datetime.js?v=1798645019"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -954,15 +955,15 @@
         col.appendChild(el("em", "", pMoney(m.cents).replace(/\.\d\d$/, "")));
         var bar = el("i"); bar.style.height = Math.max(4, Math.round(Math.max(0, m.cents) / max * 70)) + "px";
         col.appendChild(bar);
-        var name = new Intl.DateTimeFormat(pIsEn() ? "en-US" : "pt-BR", { month: "short", timeZone: "UTC" }).format(new Date(m.month + "-15T12:00:00Z"));
-        col.appendChild(el("small", "", name.replace(".", "")));
+        var name = US_MONTHS_SHORT[pIsEn() ? "en" : "pt"][Number(String(m.month).slice(5, 7)) - 1] || "";
+        col.appendChild(el("small", "", name));
         cols.appendChild(col);
       });
       box.appendChild(cols);
     }
     function pRenderHome() {
       var m = pMe;
-      var today = new Intl.DateTimeFormat(pIsEn() ? "en-US" : "pt-BR", { weekday: "long", month: "long", day: "numeric" }).format(new Date());
+      var today = usDateLabel(new Date(), pIsEn() ? "en" : "pt", { weekday: true, year: false });
       document.getElementById("todayLine").textContent = today;
       bi(document.getElementById("homeHello"), "Olá, " + (m.first_name || "") + "!", "Hi, " + (m.first_name || "") + "!");
       document.getElementById("acctName").textContent = m.name || "";

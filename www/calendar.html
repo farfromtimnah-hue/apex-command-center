@@ -88,7 +88,7 @@
        component, two pages, so a fix here cannot miss the other. -->
   <link rel="stylesheet" href="scheduling-queue.css?v=1793026395">
   <script src="pwa.js?v=1798312932" defer></script>
-  <script src="datetime.js"></script>
+  <script src="datetime.js?v=1798645019"></script>
   <script src="scheduling-queue.js?v=1796522130"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
@@ -3076,7 +3076,7 @@
   <!-- Shared month-grid mechanics. calendar.html was the ORIGINAL home of this
        code; it now consumes the extracted module so the client portal and this
        page cannot drift. See calendar-grid.js. -->
-  <script src="calendar-grid.js?v=1794238445"></script>
+  <script src="calendar-grid.js?v=1798645798"></script>
   <script
     src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
     integrity="sha384-5y/1XyjXGriVPCsfTI3ap84Bg9Db2y/GiQjR3nbrVJE03bworx9G08uSJEMme/mI"
@@ -5029,11 +5029,11 @@
         var weekStart = getWeekStart(curDate);
         var weekEnd   = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 6);
         var ms = en ? MONTHS_EN : MONTHS_PT;
-        label.textContent = padZ(weekStart.getDate()) + " " + ms[weekStart.getMonth()].slice(0,3) +
-          " – " + padZ(weekEnd.getDate()) + " " + ms[weekEnd.getMonth()].slice(0,3) + " " + weekEnd.getFullYear();
+        label.textContent = usDateLabel(weekStart, en ? "en" : "pt", { short: true, cap: true }) +
+          " – " + usDateLabel(weekEnd, en ? "en" : "pt", { short: true, cap: true, year: true });
       } else {
         var ms2 = en ? MONTHS_EN : MONTHS_PT;
-        label.textContent = padZ(curDate.getDate()) + " " + ms2[curDate.getMonth()] + " " + curDate.getFullYear();
+        label.textContent = usDateLabel(curDate, en ? "en" : "pt", { cap: true });
       }
     }
 
@@ -5610,7 +5610,7 @@
 
       var headLabel = document.createElement("div");
       headLabel.className = "cal-day-head-label" + (isToday ? " today" : "");
-      headLabel.textContent = days[curDate.getDay()] + ", " + padZ(curDate.getDate()) + " " + months[curDate.getMonth()];
+      headLabel.textContent = usDateLabel(curDate, isEn() ? "en" : "pt", { weekday: true, cap: true, year: false });
       grid.appendChild(headLabel);
 
       // "No time" row for untimed sessions
@@ -5811,7 +5811,7 @@
 
       var head = document.createElement("div");
       head.className = "cal-agenda-head";
-      head.textContent = days[selDate.getDay()] + ", " + padZ(selDate.getDate()) + " " + months[selDate.getMonth()] + " " + selDate.getFullYear();
+      head.textContent = usDateLabel(selDate, isEn() ? "en" : "pt", { weekday: true, cap: true });
       content.appendChild(head);
 
       var list = document.createElement("div");

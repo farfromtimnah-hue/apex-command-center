@@ -258,8 +258,7 @@
     var selD = parseDateStr(sel);
     var head = document.createElement("div");
     head.className = "cgrid-agenda-head";
-    head.textContent = days[selD.getDay()] + ", " + padZ(selD.getDate()) + " " +
-                       months[selD.getMonth()] + " " + selD.getFullYear();
+    head.textContent = usDateLabel(selD, opts.en ? "en" : "pt", { weekday: true, cap: true });
     host.appendChild(head);
 
     var list = document.createElement("div");
@@ -520,7 +519,7 @@
     grid.appendChild(document.createElement("div")).className = "cgrid-week-time-gutter";
     var headLabel = document.createElement("div");
     headLabel.className = "cgrid-day-head-label" + (key === todayStr ? " today" : "");
-    headLabel.textContent = days[opts.anchor.getDay()] + ", " + padZ(opts.anchor.getDate()) + " " + months[opts.anchor.getMonth()];
+    headLabel.textContent = usDateLabel(opts.anchor, opts.en ? "en" : "pt", { weekday: true, cap: true, year: false });
     grid.appendChild(headLabel);
 
     var noTimeLabel = opts.noTimeLabel || { pt: "Sem horário", en: "No time" };

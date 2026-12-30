@@ -137,6 +137,7 @@ export function makeHarness(opts) {
     h.ctx = ctx; h.store = store;
 
     // the shared grid, exactly as the page loads it
+    vm.runInContext(readFileSync(here("datetime.js"), "utf8"), ctx, { filename: "datetime.js" });
     vm.runInContext(readFileSync(here("calendar-grid.js"), "utf8"), ctx, { filename: "calendar-grid.js" });
     ctx.CalendarGrid = win.CalendarGrid;
     const page = readFileSync(here("social-calendar.html"), "utf8");

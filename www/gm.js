@@ -15383,10 +15383,10 @@ function gmCalHeaderLabelHtml() {
     var ws = new Date(gmCalWeekDayAnchor);
     ws.setDate(ws.getDate() - ws.getDay());
     var we = new Date(ws); we.setDate(we.getDate() + 6);
-    return CalendarGrid.padZ(ws.getDate()) + ' ' + escHtml(months[ws.getMonth()].slice(0, 3)) +
-      ' – ' + CalendarGrid.padZ(we.getDate()) + ' ' + escHtml(months[we.getMonth()].slice(0, 3)) + ' ' + we.getFullYear();
+    return escHtml(usDateLabel(ws, isEn() ? 'en' : 'pt', { short: true, cap: true }) +
+      ' – ' + usDateLabel(we, isEn() ? 'en' : 'pt', { short: true, cap: true, year: true }));
   }
-  return days[gmCalWeekDayAnchor.getDay()] + ', ' + CalendarGrid.padZ(gmCalWeekDayAnchor.getDate()) + ' ' + escHtml(months[gmCalWeekDayAnchor.getMonth()]);
+  return escHtml(usDateLabel(gmCalWeekDayAnchor, isEn() ? 'en' : 'pt', { weekday: true, cap: true, year: false }));
 }
 
 function gmCalViewToggleHtml() {

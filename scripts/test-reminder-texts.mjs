@@ -19,7 +19,7 @@ const FNS = [
   "reminderTextHold", "reminderTextDispatch", "reminderTextOffSet", "reminderTextBusiness", "clientAccessOffSet", "reminderTextQueueTick", "reminderTextSessionsBefore", "reminderTextSessionsChanged",
   "reminderTextSnapshots", "reminderTextCancelled", "reminderTextConfirmed", "reminderTextChangedEvent",
   "reminderTextTwiml", "reminderTextOptKind", "reminderTextOptKindForPhone", "reminderTextPushVisit", "reminderTextPushText", "reminderTextLastKindFor", "reminderTextXmlEscape", "reminderTextFindLast", "reminderTextHandleOptEvent", "reminderTextHelpMessage", "reminderTextHostTargets", "reminderTextHandleReply", "reminderTextPushDeveloper", "reminderTextPushReply", "reminderTextRepliesRetry", "reminderTextRepliesList", "handleGetTextReplies", "handleGetGmTextReplies", "gmDocSettingsOwnerOnly", "requireClientAccess", "sessionSellerName", "handlePostTwilioInbound", "stripeConstantTimeEqual",
-  "apptRemWall", "apptRemTime", "apptRemDateMDY", "apptRemFmt12", "apptRemClientPhone", "apptRemRoleEmails",
+  "usDateMonthFirst", "apptRemWall", "apptRemTime", "apptRemDateMDY", "apptRemFmt12", "apptRemClientPhone", "apptRemRoleEmails",
   "planClientAnd", "clientZoneFor", "tzIsValid", "tzZoneForState", "tzParts", "tzOffsetMinutes", "tzWallToUtcMs",
   "sendCounterRead", "sendCounterIncrement", "sendCounterDayKey", "sendCounterMonthKey", "sendCounterMaybeAlert",
   "sendCounterMonthlyCap", "passkeySmsMonthlyCap", "reminderSmsDailyCap", "reminderSmsMonthlyCap",
@@ -649,7 +649,7 @@ await section("inbound", async () => {
   ok(ok1.status === 200 && /^text\/xml/.test(ok1.type) && ok1.text === "<Response></Response>", "the answer is empty TwiML (text/xml, <Response></Response>)");
   const conf = rowsOf(w, "SELECT kind, session_ref, body, forwarded FROM reminder_text_replies");
   ok(conf.length === 1 && conf[0].kind === "confirm" && conf[0].session_ref === "r1" && conf[0].forwarded === 1, "a reply of 1 is recorded as a confirmation for that meeting and forwarded");
-  ok(w.state.pushes.length === 1 && w.state.pushes[0].targets.join() === "rafa@t.test" && w.state.pushes[0].payload.body === "Acme Cleaning confirmou a visita em 10 de dezembro às 2:00 PM.", "the host gets one Portuguese sentence: who confirmed, which meeting (date and time), no mention of how");
+  ok(w.state.pushes.length === 1 && w.state.pushes[0].targets.join() === "rafa@t.test" && w.state.pushes[0].payload.body === "Acme Cleaning confirmou a visita em dezembro 10 às 2:00 PM.", "the host gets one Portuguese sentence: who confirmed, which meeting (date and time), no mention of how");
   await inbound(w, "s3cret-token", PHONE, "1", "SM2");
   ok(w.state.pushes.length === 1 && rowsOf(w, "SELECT 1 FROM reminder_text_replies WHERE kind = 'confirm'").length === 1, "a second 1 does not confirm or push again");
 
@@ -973,11 +973,11 @@ await section("push sentences", async () => {
   ok(x.w.F.reminderTextPushText("en", { kind: "reply", body: "hi", person_name: null }, "reminder", "2026-12-20 10:00").body === "A customer (" + VISIT + ") replied: " + Q("hi"), "no customer name: \"A customer\"");
   // (d) the owner's own language, Portuguese with accents, Spanish; 12-hour time
   const P = (lastKind, body, kind) => x.w.F.reminderTextPushText("pt", { kind: kind || "reply", body: body, person_name: "Maria" }, lastKind, "2026-11-22 11:00");
-  ok(P("reminder", "1", "confirm").body === "Maria confirmou a visita em 22 de novembro às 11:00 AM." && P("reminder", "1", "confirm").title === "Cliente confirmou", "pt: confirmed, with the date in words and the accent in \"às\"");
-  ok(P("confirmation", "1").body === "Maria respondeu à confirmação sobre a visita em 22 de novembro às 11:00 AM." && P("change", "1").body === "Maria respondeu ao aviso de que a visita em 22 de novembro às 11:00 AM foi alterada." && P("cancel", "1").body === "Maria respondeu depois que a visita em 22 de novembro às 11:00 AM foi cancelada.", "pt: 1 after a confirmation, a change and a cancel");
-  ok(P("reminder", "Posso ir às 17h?").body === "Maria (a visita em 22 de novembro às 11:00 AM) respondeu: " + Q("Posso ir às 17h?") && P("cancel", "Por quê?").body === "Maria (a visita em 22 de novembro às 11:00 AM, cancelada) respondeu: " + Q("Por quê?") && P("reminder", "x").title === "Cliente respondeu", "pt: free text and free text after a cancel");
+  ok(P("reminder", "1", "confirm").body === "Maria confirmou a visita em novembro 22 às 11:00 AM." && P("reminder", "1", "confirm").title === "Cliente confirmou", "pt: confirmed, with the date in words and the accent in \"às\"");
+  ok(P("confirmation", "1").body === "Maria respondeu à confirmação sobre a visita em novembro 22 às 11:00 AM." && P("change", "1").body === "Maria respondeu ao aviso de que a visita em novembro 22 às 11:00 AM foi alterada." && P("cancel", "1").body === "Maria respondeu depois que a visita em novembro 22 às 11:00 AM foi cancelada.", "pt: 1 after a confirmation, a change and a cancel");
+  ok(P("reminder", "Posso ir às 17h?").body === "Maria (a visita em novembro 22 às 11:00 AM) respondeu: " + Q("Posso ir às 17h?") && P("cancel", "Por quê?").body === "Maria (a visita em novembro 22 às 11:00 AM, cancelada) respondeu: " + Q("Por quê?") && P("reminder", "x").title === "Cliente respondeu", "pt: free text and free text after a cancel");
   const E = (lastKind, body, kind) => x.w.F.reminderTextPushText("es", { kind: kind || "reply", body: body, person_name: "Maria" }, lastKind, "2026-11-22 11:00");
-  ok(E("reminder", "1", "confirm").body === "Maria confirmó la visita el 22 de noviembre a las 11:00 AM." && E("reminder", "x").title === "Cliente respondió" && E("cancel", "1").body === "Maria respondió después de que la visita el 22 de noviembre a las 11:00 AM fue cancelada." && E("confirmation", "1").body === "Maria respondió a la confirmación sobre la visita el 22 de noviembre a las 11:00 AM.", "es: confirmed, replied, accents, date in words");
+  ok(E("reminder", "1", "confirm").body === "Maria confirmó la visita en noviembre 22 a las 11:00 AM." && E("reminder", "x").title === "Cliente respondió" && E("cancel", "1").body === "Maria respondió después de que la visita en noviembre 22 a las 11:00 AM fue cancelada." && E("confirmation", "1").body === "Maria respondió a la confirmación sobre la visita en noviembre 22 a las 11:00 AM.", "es: confirmed, replied, accents, date in words");
   ok(x.w.F.reminderTextPushText("en", { kind: "confirm", body: "1", person_name: "Maria" }, "reminder", "2026-11-22 11:00").body === "Maria confirmed the visit on November 22 at 11:00 AM." && x.w.F.reminderTextPushText("en", { kind: "reply", body: "1", person_name: "Maria" }, "reminder", "2026-11-22 23:05").body === "Maria answered a text about the visit on November 22 at 11:05 PM.", "en: the example sentence from Nicole, and 12-hour PM time");
   ok(x.w.F.reminderTextPushText("en", { kind: "reply", body: "z".repeat(500), person_name: "Maria" }, "reminder", "2026-11-22 11:00").body.length <= 160, "a long reply is cut so the push stays within 160 characters");
   // the admin path (staff) is Portuguese
@@ -985,7 +985,7 @@ await section("push sentences", async () => {
   addSession(wa, "a1", { date: "2026-12-12", time: "10:00" });
   await wa.F.reminderTextDispatch(wa.env, "confirmation", "a1", { nowMs: NOW });
   await wa.F.reminderTextHandleReply(wa.env, "+14075550101", "1", "SMa1", Date.now() + 1000);
-  ok(wa.state.pushes[0].payload.body === "Acme Cleaning respondeu à confirmação sobre a visita em 12 de dezembro às 10:00 AM.", "staff (admin meetings) hear it in Portuguese");
+  ok(wa.state.pushes[0].payload.body === "Acme Cleaning respondeu à confirmação sobre a visita em dezembro 12 às 10:00 AM.", "staff (admin meetings) hear it in Portuguese");
 
   // (e) the developer fallback: matched rows name the client, the customer and the meeting
   const wd = world({ TWILIO_INBOUND_TOKEN: "tok" });
@@ -994,16 +994,16 @@ await section("push sentences", async () => {
   wd.state.noTargets = true;
   await wd.F.reminderTextHandleReply(wd.env, PH, "Can we do 5 PM?", "SMd1", Date.now() + 1000);
   const dp = wd.state.pushes[0];
-  ok(dp.targets.join() === "dev@t.test" && dp.payload.title === "Resposta de texto associada" && dp.payload.body === "JM Luxury Pools: Customer 1 (a visita em 20 de dezembro às 10:00 AM) respondeu: " + Q("Can we do 5 PM?"), "developer fallback, matched: title says matched; body names the client, the customer, the meeting and the text");
+  ok(dp.targets.join() === "dev@t.test" && dp.payload.title === "Resposta de texto associada" && dp.payload.body === "JM Luxury Pools: Customer 1 (a visita em dezembro 20 às 10:00 AM) respondeu: " + Q("Can we do 5 PM?"), "developer fallback, matched: title says matched; body names the client, the customer, the meeting and the text");
   await wd.F.reminderTextHandleReply(wd.env, PH, "1", "SMd2", Date.now() + 2000);
-  ok(wd.state.pushes[1].payload.body === "JM Luxury Pools: Customer 1 respondeu à confirmação sobre a visita em 20 de dezembro às 10:00 AM." && wd.state.pushes[1].payload.title === "Resposta de texto associada", "developer fallback, matched, a 1 after a confirmation");
+  ok(wd.state.pushes[1].payload.body === "JM Luxury Pools: Customer 1 respondeu à confirmação sobre a visita em dezembro 20 às 10:00 AM." && wd.state.pushes[1].payload.title === "Resposta de texto associada", "developer fallback, matched, a 1 after a confirmation");
   // a reminder confirmation with nobody else to tell
   const wd2 = world({ TWILIO_INBOUND_TOKEN: "tok" });
   addBooking(wd2, 1, "agreed", { date: "2026-12-20", time: "10:00" });
   await wd2.F.reminderTextDispatch(wd2.env, "reminder", "ge:ev1", { nowMs: Date.UTC(2026, 11, 20, 14, 0) });
   wd2.state.noTargets = true;
   await wd2.F.reminderTextHandleReply(wd2.env, PH, "1", "SMd3", Date.now() + 1000);
-  ok(wd2.state.pushes[0].payload.body === "JM Luxury Pools: Customer 1 confirmou a visita em 20 de dezembro às 10:00 AM.", "developer fallback, matched, confirmed");
+  ok(wd2.state.pushes[0].payload.body === "JM Luxury Pools: Customer 1 confirmou a visita em dezembro 20 às 10:00 AM.", "developer fallback, matched, confirmed");
   // the retry path (cron) has only the stored row: it still reads the last text kind from the sends table
   const wr = world({ TWILIO_INBOUND_TOKEN: "tok" });
   addBooking(wr, 1, "agreed", { date: "2026-12-20", time: "10:00" });

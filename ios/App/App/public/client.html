@@ -84,7 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <link rel="stylesheet" href="mobile.css">
   <script src="pwa.js?v=1798312932" defer></script>
-  <script src="datetime.js"></script>
+  <script src="datetime.js?v=1798645019"></script>
   <script src="access-switch.js?v=1798490900"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
@@ -95,7 +95,7 @@
   <script src="doc-hero.js?v=1790547506"></script>
   <script src="gm-labels.js?v=1798312916"></script>
   <script src="gm-measure.js?v=1796704226"></script>
-  <script src="gm.js?v=1798333642"></script>
+  <script src="gm.js?v=1798645794"></script>
   <script src="text-templates.js?v=1798312924"></script>
   <script src="lead-card.js?v=1798326590"></script>
   <script src="lead-card-templates.js?v=1798312925"></script>
@@ -11689,11 +11689,11 @@
       var months = days / 30.4;
       var txt = months.toFixed(1);
       if (isEn()) { return "Idle for ~" + txt.replace(",", ".") + " months"; }
-      return "Parado há ~" + txt.replace(".", ",") + " meses";
+      return "Parado há ~" + txt + " meses";
     }
 
     function dpAiNum(n) {
-      return Number(n).toLocaleString(isEn() ? "en-US" : "pt-BR");
+      return usNumber(n, 3);
     }
 
     function dpAiGroup(labelPt, labelEn) {
@@ -12125,11 +12125,6 @@
     // adding a task does not snap every group back to its default.
     var taskGroupOpen = { client: {}, consultant: {} };
 
-    var TASK_MONTHS_PT = ["janeiro", "fevereiro", "mar\u00e7o", "abril", "maio", "junho",
-      "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-    var TASK_MONTHS_EN = ["January", "February", "March", "April", "May", "June",
-      "July", "August", "September", "October", "November", "December"];
-
     function loadTasks(type) {
       apiFetch("/api/clients/" + CLIENT_ID + "/tasks?type=" + type)
         .then(function(res) { return res.json(); })
@@ -12162,13 +12157,13 @@
       return { id: sid, date: date };
     }
 
-    // "5 de outubro de 2026" / "October 5, 2026".
+    // "outubro 5, 2026" / "October 5, 2026".
     function taskSessionDateHtml(ymd) {
       var y = parseInt(ymd.slice(0, 4), 10);
       var m = parseInt(ymd.slice(5, 7), 10);
       var d = parseInt(ymd.slice(8, 10), 10);
-      return '<span class="show-pt">' + d + " de " + (TASK_MONTHS_PT[m - 1] || "") + " de " + y + '</span>' +
-             '<span class="show-en">' + (TASK_MONTHS_EN[m - 1] || "") + " " + d + ", " + y + '</span>';
+      return '<span class="show-pt">' + usDateLabel(ymd, "pt") + '</span>' +
+             '<span class="show-en">' + usDateLabel(ymd, "en") + '</span>';
     }
 
     // "Other" first (when it has tasks), then one group per session, newest

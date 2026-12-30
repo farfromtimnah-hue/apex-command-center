@@ -222,7 +222,7 @@ for (const file of ["apex-club.js", "ios/App/App/public/apex-club.js"]) {
 // club.html: the facts never show a price row for a no-price event.
 for (const file of ["club.html", "ios/App/App/public/club.html"]) {
   const html = read(file); const tag = "[" + file + "] ";
-  const meses = /var MESES = \[[\s\S]*?\];/.exec(html)[0];
+  const meses = read("datetime.js");   // ptDate calls usDateLabel from the shared helper
   const names = ["money", "ptDate", "esc", "factsHtml", "notesHtml"];
   const F = new Function(meses + "\n" + names.map((n) => cutFn(html, n, "  ")).join("\n") + "\nreturn { " + names.join(", ") + " };")();
   const base = { event_date: "2026-10-20", start_time: "7:00 PM", venue: "123 Main St", speakers: "Ana", notes: "Cada um paga sua conta.\nEstacionamento nos fundos." };

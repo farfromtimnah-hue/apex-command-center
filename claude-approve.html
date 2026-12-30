@@ -254,11 +254,14 @@
       }
 
       // The time of the request: 12 hour clock, the device's own time zone.
-      function when(iso, locale) {
+      // Month first in both languages (rule P6): the English line names the month,
+      // the Portuguese line is MM/DD/YYYY. This page loads no shared script.
+      function when(iso, lang) {
         try {
           var d = new Date(String(iso));
           if (isNaN(d.getTime())) { return ""; }
-          return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+          if (lang === "pt") { return new Intl.DateTimeFormat("en-US", { year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit", hour12: true }).format(d); }
+          return new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
         } catch (e) {
           return "";
         }
@@ -277,7 +280,7 @@
         card.appendChild(el("div", "ca-host", request.return_host || ""));
         row(card, WORDS.business, el("div", "ca-value", request.business_name || ""));
         row(card, WORDS.signedIn, el("div", "ca-value", request.signed_in_name || ""));
-        row(card, WORDS.askedAt, both("div", "ca-value", [when(request.requested_at, "en-US"), when(request.requested_at, "pt-BR")]));
+        row(card, WORDS.askedAt, both("div", "ca-value", [when(request.requested_at, "en"), when(request.requested_at, "pt")]));
         card.appendChild(both("p", "ca-note", WORDS.started));
         card.appendChild(both("p", "ca-note", WORDS.can));
         card.appendChild(both("p", "ca-note", WORDS.areas));

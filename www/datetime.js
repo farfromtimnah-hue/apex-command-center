@@ -139,3 +139,83 @@ function formatDateTime(str) {
   var date = formatDate(datePart);
   return timePart ? date + " " + timePart : date;
 }
+
+// ── Month-name dates and amounts, month first in BOTH languages ───────────
+// Nicole's rule P6 (2026-10-04): a date is month first and an amount is
+// $8,382.00 in Portuguese too. A Portuguese source document is not a format.
+// Never build "29 de dezembro", "Dom, 27 Dezembro" or "8.382,00" by hand and
+// never pass "pt-BR" to Intl or toLocale*: use these. Guarded by
+// scripts/test-us-formats-guard.mjs.
+var US_MONTHS_LONG = {
+  en: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+  pt: ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+};
+var US_MONTHS_SHORT = {
+  en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  pt: ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+};
+var US_WEEKDAYS_SHORT = {
+  en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+  pt: ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
+};
+
+// A date as a person reads it, month name first.
+//   usDateLabel("2026-12-29", "en")                      -> "December 29, 2026"
+//   usDateLabel("2026-12-29", "pt")                      -> "dezembro 29, 2026"
+//   usDateLabel(d, "en", { weekday: true, short: true }) -> "Tue, Dec 29"
+//   usDateLabel(d, "pt", { weekday: true, short: true }) -> "ter, dez 29"
+// d is a local Date or a "YYYY-MM-DD" string (read as that calendar day, never
+// through new Date(string), which is UTC). lang: "en" or "pt" (anything else
+// is read as English). o.year: true/false (default true unless o.short);
+// o.cap: capitalize the Portuguese names (for a heading). Unparseable -> "".
+function usDateLabel(d, lang, o) {
+  o = o || {};
+  var L = lang === "pt" ? "pt" : "en";
+  var y, m, day, dow;
+  if (d instanceof Date) {
+    if (isNaN(d.getTime())) { return ""; }
+    y = d.getFullYear(); m = d.getMonth(); day = d.getDate(); dow = d.getDay();
+  } else {
+    var p = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || ""));
+    if (!p) { return ""; }
+    y = Number(p[1]); m = Number(p[2]) - 1; day = Number(p[3]);
+    dow = new Date(y, m, day).getDay();
+  }
+  var cap = function (s) { return o.cap && L === "pt" ? s.charAt(0).toUpperCase() + s.slice(1) : s; };
+  var month = (o.short ? US_MONTHS_SHORT : US_MONTHS_LONG)[L][m];
+  var out = cap(month) + " " + day;
+  var withYear = o.year === undefined ? !o.short : !!o.year;
+  if (withYear) { out += ", " + y; }
+  if (o.weekday) { out = cap(US_WEEKDAYS_SHORT[L][dow]) + ", " + out; }
+  return out;
+}
+
+// A month and year, month first: "December 2026" / "dezembro 2026".
+function usMonthYear(y, monthIndex, lang, o) {
+  var L = lang === "pt" ? "pt" : "en";
+  var name = US_MONTHS_LONG[L][monthIndex];
+  if (o && o.cap && L === "pt") { name = name.charAt(0).toUpperCase() + name.slice(1); }
+  return name + " " + y;
+}
+
+// 8382 -> "$8,382.00" in both languages (never "8.382,00", never "R$").
+// Negative -> "-$8,382.00". Not a number -> "".
+function usMoney(n) {
+  var v = Number(n);
+  if (!isFinite(v)) { return ""; }
+  var s = Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (v < 0 ? "-$" : "$") + s;
+}
+
+// A plain number with US grouping and point decimals, in both languages:
+// 1234567.5 -> "1,234,567.5". Not a number -> "".
+function usNumber(n, maxDecimals) {
+  var v = Number(n);
+  if (!isFinite(v)) { return ""; }
+  var d = maxDecimals === undefined ? 2 : maxDecimals;
+  var s = Math.abs(v).toFixed(d);
+  if (s.indexOf(".") !== -1) { s = s.replace(/0+$/, "").replace(/\.$/, ""); }
+  var parts = s.split(".");
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (v < 0 ? "-" : "") + parts.join(".");
+}

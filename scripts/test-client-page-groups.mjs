@@ -301,7 +301,7 @@ function checkCopy(label, path) {
   // ── Tasks grouped by session ─────────────────────────────────────────────
   const tctx = { sessions: [{ id: "s-page", date: "2026-08-03" }] };
   vm.createContext(tctx);
-  vm.runInContext(slice(src, "    var TASK_MONTHS_PT = [", "    function loadTasks(type)") +
+  vm.runInContext(readFileSync(new URL("datetime.js", root), "utf8") +
     slice(src, "    // The session a task came from:", "    // One task row, exactly as it has always been drawn."), tctx);
   tctx.tasks = [
     { id: "t1", status: "pending", session_id: "s-old", session_date: "2026-09-07" },
@@ -317,8 +317,8 @@ function checkCopy(label, path) {
   ok(same(g[1].ids, ["t2", "t3"]) && g[1].open === 1 && g[3].open === 0, label + ": each group counts its own open tasks");
   ok(g[3].date === "2026-08-03", label + ": a session's date comes from the page's own sessions when the task list does not carry it");
   const html = vm.runInContext("taskSessionDateHtml('2026-10-05')", tctx);
-  ok(html === '<span class="show-pt">5 de outubro de 2026</span><span class="show-en">October 5, 2026</span>', label + ": a session header reads 5 de outubro de 2026 / October 5, 2026");
-  ok(vm.runInContext("taskSessionDateHtml('2026-03-01')", tctx).indexOf("1 de março de 2026") !== -1, label + ": March is written março");
+  ok(html === '<span class="show-pt">outubro 5, 2026</span><span class="show-en">October 5, 2026</span>', label + ": a session header reads outubro 5, 2026 / October 5, 2026 (month first, rule P6)");
+  ok(vm.runInContext("taskSessionDateHtml('2026-03-01')", tctx).indexOf("março 1, 2026") !== -1, label + ": March is written março, month first");
   ok(/startOpen = taskGroupOpenCount\(groups\[gi\]\) > 0;[\s\S]{0,120}startOpen = !newestSeen;/.test(src), label + ": Other starts open only with an open task; of the sessions only the newest starts open");
   ok(!/apiFetch\("\/api\/tasks"\)|taskSessionMap/.test(src), label + ": the page no longer downloads every client's tasks to find a task's session");
   ok(/id="btnAddClientTask" onclick="openAddTaskForm\('client'\)"/.test(src) && /id="btnAddConsultantTask" onclick="openAddTaskForm\('consultant'\)"/.test(src), label + ": both Add task controls are where they were");

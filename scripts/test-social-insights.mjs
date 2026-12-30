@@ -217,6 +217,7 @@ try {
     apiFetch: async () => ({ ok: true, status: 200, json: async () => data })
   };
   vm.createContext(pc);
+  vm.runInContext(readFileSync(here("datetime.js"), "utf8"), pc);   // the page loads datetime.js first
   vm.runInContext(page.slice(page.indexOf("/* SOCIAL-START */"), page.indexOf("/* SOCIAL-END */")), pc);
   await pc.loadSocial();
   const text = nodes.socialGrid.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");

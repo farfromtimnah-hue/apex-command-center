@@ -1,0 +1,97 @@
+[
+  {
+    "file": "apex-contract.js",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "finance-new.html",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "leads-grid-log.html",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "social.html",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "worker/mcp/shape.mjs",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "worker/social-insights.mjs",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "worker/social-stats.mjs",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "worker/social-youtube.mjs",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "worker/index.js",
+    "pattern": "\"en-CA\"",
+    "reason": "en-CA used only to build a YYYY-MM-DD Eastern day key for date math and storage; the guard also fails if this formatter is given a month name or weekday"
+  },
+  {
+    "file": "worker/index.js",
+    "pattern": "\"sv-SE\"",
+    "reason": "sv-SE used only to build a YYYY-MM-DD date key in Eastern time for date math; never shown to a person"
+  },
+  {
+    "file": "worker/index.js",
+    "pattern": "hourCycle: \"h23\"",
+    "reason": "24 hour clock read by formatToParts or Number() to do time zone and quiet hours math; the result is never printed to a person"
+  },
+  {
+    "file": "worker/index.js",
+    "pattern": "hour12: false",
+    "reason": "24 hour clock read by formatToParts or Number() to do time zone and reminder window math; the result is never printed to a person"
+  },
+  {
+    "file": "worker/index.js",
+    "pattern": "\"pt-BR\" : \"en\"\\) ?;? ?\\}?$|billingLocale\\(lang\\)",
+    "reason": "Stripe checkout and billing portal page language (its UI language), not a date, time or amount we format"
+  },
+  {
+    "file": "worker/index.js",
+    "pattern": "run\\(\"pt-BR\"\\)|\"en\" : \"pt-BR\"",
+    "reason": "speech recognition language for Deepgram transcription, not text shown to a person"
+  },
+  {
+    "file": "worker/index.js",
+    "pattern": "<html lang=",
+    "reason": "the lang attribute of a generated page names its language and formats nothing"
+  },
+  {
+    "file": "worker/social-stats.mjs",
+    "pattern": "hourCycle: \"h23\"",
+    "reason": "24 hour clock turned into a number for the posting-hour math; never printed to a person"
+  },
+  {
+    "file": "worker/social-publish.mjs",
+    "pattern": "hourCycle: \"h23\"",
+    "reason": "24 hour clock read by formatToParts to find the Eastern wall time of a scheduled post; never printed to a person"
+  },
+  {
+    "file": "book.html",
+    "pattern": "hour12: false",
+    "reason": "24 hour clock read by formatToParts to compute a time zone offset in minutes; never printed to a person"
+  },
+  {
+    "file": "portal.html",
+    "pattern": "atual 3h10",
+    "reason": "a length of time (3 hours 10 minutes of response time), not a time of day"
+  }
+]

@@ -84,7 +84,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
   <link rel="stylesheet" href="mobile.css">
   <script src="pwa.js?v=1798312932" defer></script>
-  <script src="datetime.js"></script>
+  <script src="datetime.js?v=1798645019"></script>
   <link rel="stylesheet" href="template-edit.css?v=1793026396">
   <script src="template-edit.js?v=1796522130"></script>
   <script src="apex-invoice-send.js?v=1796522132"></script>
@@ -3501,7 +3501,7 @@
         <label style="font-size:12px;color:var(--muted)">
           <span class="show-pt">Descri&ccedil;&atilde;o do servi&ccedil;o</span><span class="show-en">Service description</span>
           <input type="text" id="invLineDesc" maxlength="200"
-                 placeholder="Consultoria &mdash; setembro a dezembro de 2026"
+                 placeholder="Consultoria &mdash; setembro a dezembro 2026"
                  style="width:100%;margin-top:4px;padding:8px;border:1.5px solid var(--border);border-radius:8px;font-family:'Inter',sans-serif;font-size:13px">
           <span style="display:block;margin-top:3px;font-size:11px;color:var(--muted)">
             <span class="show-pt">Aparece como o item da fatura. Em branco, usa o nome do pacote do cliente.</span>
@@ -4868,7 +4868,7 @@
       } else if (f.first_negative_date) {
         sentEl.className = "fwd-sentence";
         sentEl.innerHTML =
-          '<span class="show-pt">Aperta por volta do dia ' + fwdDayPhrase(f.first_negative_date, false) + ".</span>" +
+          '<span class="show-pt">Aperta ' + fwdDayPhrase(f.first_negative_date, false) + ".</span>" +
           '<span class="show-en">It gets tight around ' + fwdDayPhrase(f.first_negative_date, true) + ".</span>";
       } else {
         sentEl.className = "fwd-sentence is-ok";
@@ -4952,19 +4952,15 @@
       if (isCollapsed("ownerpay")) { renderSectionSummary("ownerpay"); }
     }
 
-    // "dia 12" / "August 12" -- a date she can act on, not an ISO string.
+    // "por volta do dia 12" / "em setembro 5" in Portuguese, "the 12th" / "August 12"
+    // in English -- a date she can act on, not an ISO string. Month first (rule P6).
     function fwdDayPhrase(iso, en) {
       var parts = String(iso).split("-");
       var d = Number(parts[2]);
-      var monthsPt = ["janeiro","fevereiro","mar&ccedil;o","abril","maio","junho",
-                      "julho","agosto","setembro","outubro","novembro","dezembro"];
-      var monthsEn = ["January","February","March","April","May","June",
-                      "July","August","September","October","November","December"];
-      var mi = Number(parts[1]) - 1;
       var thisMonth = localMonthStr();
       var sameMonth = String(iso).slice(0, 7) === thisMonth;
-      if (en) { return sameMonth ? "the " + d + "th" : monthsEn[mi] + " " + d; }
-      return sameMonth ? d : d + " de " + monthsPt[mi];
+      if (en) { return sameMonth ? "the " + d + "th" : usDateLabel(String(iso), "en", { year: false }); }
+      return sameMonth ? "por volta do dia " + d : "em " + usDateLabel(String(iso), "pt", { year: false });
     }
 
     // A usage bill's stored amount is an estimate, not an obligation. Showing it

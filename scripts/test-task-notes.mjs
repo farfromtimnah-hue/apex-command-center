@@ -445,7 +445,7 @@ const tick = () => new Promise((r) => setTimeout(r, 3));
     const ios = read("ios/App/App/public/" + name);
     ok(page === ios, name + ": the root and iOS copies carry the same edits (same file)");
     ok(page.split('src="task-sheet.js').length === 2 && /<script src="task-sheet\.js\?v=\d+"><\/script>/.test(page), name + " loads task-sheet.js once, with a ?v= stamp");
-    ok(page.indexOf('src="datetime.js"') < page.indexOf('src="task-sheet.js'), name + " loads datetime.js (the formatters) before it");
+    ok(page.indexOf('src="datetime.js') < page.indexOf('src="task-sheet.js'), name + " loads datetime.js (the formatters) before it");
     let n = 0, bad = 0;
     for (const m of page.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) { n++; try { new Function(m[1]); } catch (e) { bad++; console.log("      " + name + " inline script " + n + ": " + e.message); } }
     ok(n > 0 && bad === 0, name + ": all " + n + " inline scripts parse");

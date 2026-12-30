@@ -82,7 +82,7 @@ for (const [k, path] of Object.entries(FILES)) {
   // in 12-hour Eastern through the shared formatter, never the raw value.
   ok(/formatDateTimeUTC\(\s*tk\.created_at\s*\)/.test(fn), k + ": the ticket time goes through formatDateTimeUTC");
   ok(!/escHtml\(\s*tk\.created_at\s*(\|\||\))/.test(fn), k + ": the raw created_at is never printed");
-  ok(src.indexOf('<script src="datetime.js"></script>') !== -1, k + ": datetime.js (formatDateTimeUTC) is loaded by the page");
+  ok(/<script src="datetime\.js(\?v=\d+)?"><\/script>/.test(src), k + ": datetime.js (formatDateTimeUTC) is loaded by the page");
 
   // No new browser pop-ups.
   ok(!/\balert\s*\(/.test(fn) && !/\bconfirm\s*\(/.test(fn) && !/\bprompt\s*\(/.test(fn),

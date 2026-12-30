@@ -443,6 +443,7 @@ try {
       }
     };
     vm.createContext(pc);
+    vm.runInContext(readFileSync(here("datetime.js"), "utf8"), pc);   // the page loads datetime.js first
     vm.runInContext(slice(page, "/* SOCIAL-START */", "/* SOCIAL-END */"), pc);
     pc.readYoutubeReturn();
     await pc.loadSocial();

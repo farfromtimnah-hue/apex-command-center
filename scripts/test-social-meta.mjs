@@ -208,6 +208,30 @@ t("missingPageTasks null", M.missingPageTasks(null, "inbox"), ["MODERATE"]);
   t("no token: not_connected", [r.ok, r.kind], [false, "not_connected"]);
 }
 
+// ---- metaPageToken: purpose argument (review B3 of the scheduler) ----
+{
+  const accounts = { data: [{ id: "555", name: "Mine", access_token: "PAGETOKEN-MINE", tasks: ["CREATE_CONTENT"] }] };
+  const apexFb = (o) => fbConn(Object.assign({ business_id: "apex", sealed_token: null }, o || {}));
+  const bearerOf = (f) => bearer(f.calls[0]);
+  let f = fake(() => ({ status: 200, body: accounts }));
+  let r = await M.metaPageToken(deps(f), env, apexFb(), "publish");
+  t("purpose publish: lookup uses the publish secret, never the read secret", [r.ok, bearerOf(f)], [true, "Bearer " + SECRET_PUB]);
+  f = fake(() => ({ status: 200, body: accounts }));
+  r = await M.metaPageToken(deps(f), env, apexFb(), "inbox");
+  t("purpose inbox: lookup uses the inbox secret, never the publish secret", [r.ok, bearerOf(f)], [true, "Bearer " + SECRET_INBOX]);
+  f = fake(() => ({ status: 200, body: accounts }));
+  r = await M.metaPageToken(deps(f), env, apexFb());
+  t("no purpose: still the read secret", [r.ok, bearerOf(f)], [true, "Bearer " + SECRET_READ]);
+  f = fake(() => ({ status: 200, body: accounts }));
+  r = await M.metaPageToken(deps(f), { SOCIAL_META_TOKEN: SECRET_READ }, apexFb(), "publish");
+  t("publish lookup with only the read secret set: not connected, zero calls", [r.ok, r.kind, f.calls.length], [false, "not_connected", 0]);
+  f = fake(() => ({ status: 200, body: accounts }));
+  r = await M.metaPageToken(deps(f), { SOCIAL_META_PUBLISH_TOKEN: SECRET_PUB }, apexFb(), "inbox");
+  t("inbox lookup with only the publish secret set: not connected, zero calls", [r.ok, r.kind, f.calls.length], [false, "not_connected", 0]);
+  r = await M.metaPageToken(deps(f), env, apexFb(), "bogus");
+  t("unknown purpose: bad_purpose", [r.ok, r.kind], [false, "bad_purpose"]);
+}
+
 // ---- metaPageToken: review fixes B1, B2, B3 ----
 {
   const inboxOnly = JSON.stringify(["pages_show_list", "pages_manage_metadata", "pages_messaging", "pages_read_engagement"]);

@@ -250,7 +250,7 @@ export async function callGraph(deps, env, conn, purpose, method, path, params) 
 
 // The Page id, Page token and tasks for a connection. Used server side only:
 // the Page token must never reach a browser. Nothing is cached.
-export async function metaPageToken(deps, env, conn) {
+export async function metaPageToken(deps, env, conn, purpose) {
     if (!conn) { return { ok: false, kind: "not_connected" }; }
     const pageId = conn.network === "instagram" ? conn.page_id : conn.account_id;
     if (!pageId || !/^\d+$/.test(String(pageId))) { return { ok: false, kind: "not_found" }; }
@@ -264,7 +264,7 @@ export async function metaPageToken(deps, env, conn) {
         if (!token) { return { ok: false, kind: "needs_reconnect" }; }
         r = { ok: true, token, source: "sealed" };
     } else {
-        r = await resolveToken(env, conn, "read", deps);
+        r = await resolveToken(env, conn, purpose || "read", deps);
         if (!r.ok) { return { ok: false, kind: r.kind }; }
     }
     let after = null, seen = 0;

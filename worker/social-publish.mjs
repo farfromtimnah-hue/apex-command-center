@@ -148,9 +148,11 @@ export function nextStep(item, now) {
     const container = item.container_id || "";
     switch (item.status) {
     case "scheduled":
+        if (now > slot + RETRY_CAP_MS) { return "give_up"; }   // switch was off, or the cron was down: never post days late
         if (direct) { return now >= slot ? "publish" : "wait"; }
         return now >= slot - CONTAINER_LEAD_MS ? "prepare" : "wait";
     case "preparing":
+        if (now > slot + RETRY_CAP_MS) { return "give_up"; }
         return container && !container.startsWith("kids:") ? "poll" : "prepare";
     case "retry":
         if (now > slot + RETRY_CAP_MS) { return "give_up"; }

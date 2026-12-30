@@ -256,4 +256,67 @@ for (const who of [null, "assistant", "mcp@x.test", "owner@x.test", "ghost@x.tes
     t("outside calls in one tick never pass 40", plat2.calls.length <= 40 && plat2.calls.length > 0, true);
 }
 t("no token or link secret reached any log line", secretsScan(logged), []);
+// ---- review fixes B1, B2 and the unknown item (written before the fix) ----------------------------------------------------
+t("B1 a scheduled facebook text more than 2 hours late gives up", P.nextStep(mk({ format: "fb_post", connection_id: "apex-facebook-en" }), SLOT + 2 * HOUR + 1), "give_up");
+t("B1 a scheduled facebook text exactly 2 hours late still publishes", P.nextStep(mk({ format: "fb_post", connection_id: "apex-facebook-en" }), SLOT + 2 * HOUR), "publish");
+t("B1 a scheduled instagram picture more than 2 hours late gives up", P.nextStep(mk(), SLOT + 2 * HOUR + 1), "give_up");
+t("B1 a preparing item with a container more than 2 hours late gives up", P.nextStep(mk({ status: "preparing", container_id: "c1" }), SLOT + 2 * HOUR + 1), "give_up");
+t("B1 a preparing carousel more than 2 hours late gives up", P.nextStep(mk({ status: "preparing", container_id: "kids:c1" }), SLOT + 2 * HOUR + 1), "give_up");
+t("B1 a preparing item 2 hours late exactly still polls", P.nextStep(mk({ status: "preparing", container_id: "c1" }), SLOT + 2 * HOUR), "poll");
+{ // B1: the switch was off for days, then turned on
+    const { env, plat, item, deps } = await setup({ media: false, connection: "apex-facebook-en", item: { connection: "apex-facebook-en", format: "fb_post", caption: "Old news" } });
+    await socialPublishTick(env, SLOT + 3 * DAY, deps);
+    const a = status(env, item.id);
+    t("B1 a post found 3 days late is failed as too_late and nothing is sent", [a.status, a.error_code, plat.calls.length, posts(plat).length], ["failed", "too_late", 0, 0]);
+    t("B1 the person gets one alert and the log says why", [notes.filter((m) => m.includes(item.id)).length, rows(env, "SELECT id FROM sched_log WHERE item_id = ? AND event = 'failed'", item.id).length], [1, 1]);
+    await socialPublishTick(env, SLOT + 3 * DAY + 5 * MIN, deps);
+    t("B1 a second tick does nothing more", [notes.filter((m) => m.includes(item.id)).length, plat.calls.length], [1, 0]);
+    const edit = await call(env, "update", { body: { item_id: item.id, connection_id: "apex-facebook-en", format: "fb_post", caption: "Fresh", media_ids: [], alt_texts: [], scheduled_local: "2026-12-30 09:00" } });
+    t("B1 a failed item can be edited to a new time and goes back to a draft", [edit.status, edit.json && edit.json.item && edit.json.item.status], [200, "draft"]);
+}
+{ // B1: a container that never finishes
+    const { env, plat, item, deps } = await setup();
+    await socialPublishTick(env, SLOT - 5 * MIN, deps);
+    plat.containerStatus["cont-1"] = "IN_PROGRESS";
+    await socialPublishTick(env, SLOT + MIN, deps);
+    t("B1 in progress at the time: still preparing", status(env, item.id).status, "preparing");
+    await socialPublishTick(env, SLOT + 2 * HOUR - MIN, deps);
+    t("B1 in progress just before 2 hours: still preparing", status(env, item.id).status, "preparing");
+    notes.length = 0;
+    await socialPublishTick(env, SLOT + 2 * HOUR + MIN, deps);
+    t("B1 in progress after 2 hours: failed as too_late with one alert and no publish", [status(env, item.id).status, status(env, item.id).error_code, notes.filter((m) => m.includes(item.id)).length, plat.calls.filter((c) => /media_publish$/.test(c.path)).length], ["failed", "too_late", 1, 0]);
+}
+{ // B2: edited and approved again while the tick is busy with another item
+    const env = makeEnv(); const plat = platform(); notes.length = 0; pushes.length = 0;
+    await enable(env, "apex-facebook-en");
+    const a = await scheduled(env, { connection: "apex-facebook-en", format: "fb_post", caption: "First", slot: SLOT });
+    const b = await scheduled(env, { connection: "apex-facebook-en", format: "fb_post", caption: "OLD words", slot: SLOT + MIN });
+    const deps = tickDeps(plat); const inner = deps.fetch; let raced = false;
+    deps.fetch = async (u, o) => {
+        if (!raced && /\/feed$/.test(new URL(u).pathname)) {
+            raced = true;
+            const e = await call(env, "update", { body: { item_id: b.item.id, connection_id: "apex-facebook-en", format: "fb_post", caption: "NEW words", media_ids: [], alt_texts: [], scheduled_local: "2026-12-29 19:00" } });
+            const sc = await call(env, "schedule", { body: { item_id: b.item.id } });
+            t("B2 setup: the edit and the new approval went through", [e.status, sc.status], [200, 200]);
+        }
+        return await inner(u, o);
+    };
+    await socialPublishTick(env, SLOT + 5 * MIN, deps);
+    const sent = plat.calls.filter((c) => c.method === "POST" && /\/feed$/.test(c.path)).map((c) => c.body.message);
+    t("B2 the old words never go out after a new approval", sent, ["First"]);
+    const row = status(env, b.item.id);
+    t("B2 the edited item stays scheduled with the new words for its new time", [row.status, row.caption, row.attempts], ["scheduled", "NEW words", 0]);
+}
+{ // an unknown post can be cleared by a person (cancel = checked, it did not go out)
+    const { env, plat, item, deps } = await setup({ media: false, connection: "apex-facebook-en", item: { connection: "apex-facebook-en", format: "fb_post", caption: "Unsure" } });
+    plat.failOn(/POST \/\d+\/feed/, "throw", 99);
+    await socialPublishTick(env, SLOT + MIN, deps);
+    t("unknown setup", status(env, item.id).status, "unknown");
+    const c = await call(env, "cancel", { body: { item_id: item.id } });
+    t("an unknown post can be marked checked (canceled) by a person", [c.status, status(env, item.id).status], [200, "canceled"]);
+    t("the log says it was canceled from unknown", rows(env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = 'cancel'", item.id).map((r) => r.detail), ["unknown"]);
+    const n = plat.calls.length; await socialPublishTick(env, SLOT + 5 * MIN, deps);
+    t("a canceled unknown post is never sent", plat.calls.length, n);
+}
+
 finish();

@@ -98,7 +98,7 @@ async function go(conn, format, caption, mediaKinds, opt) {
     const r = await go("apex-facebook-pt", "fb_post", "Texto <b>com html</b> & mais", []);
     await socialPublishTick(r.env, SLOT + MIN, r.deps);
     const acc = calls(r.plat, /GET \/me\/accounts/)[0], feed = calls(r.plat, /POST .*\/feed$/)[0];
-    t("the Page list uses the publish account's token and the feed uses the Page token", [acc && acc.path, feed.auth, feed.path], ["/me/accounts", "Bearer " + TOKENS.page, "/" + FB_PAGE.pt + "/feed"]);
+    t("the Page list uses the publish account's token and the feed uses the Page token", [acc && acc.path, acc && acc.auth, feed.auth, feed.path], ["/me/accounts", "Bearer " + TOKENS.publish, "Bearer " + TOKENS.page, "/" + FB_PAGE.pt + "/feed"]);
     t("the message is sent as plain text", feed.body.message, "Texto <b>com html</b> & mais");
     const a = st(r.env, r.item.id);
     t("published with a link", [a.status, a.platform_post_id, a.post_url], ["published", FB_PAGE.pt + "_1", "https://www.facebook.com/" + FB_PAGE.pt + "_1"]);

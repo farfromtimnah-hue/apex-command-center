@@ -839,7 +839,12 @@
           if (!schedule) { return finish(res); }
           return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { group_id: res.group_id } }).then(function (r2) {
             return readJson(r2).then(function (res2) {
-              if (!r2.ok) { setMsg(t("O rascunho foi salvo, mas não foi agendado.", "The draft was saved but not scheduled."), true); return oops(r2, res2); }
+              if (!r2.ok) {
+                var why = res2 && res2.errors && res2.errors[0] ? t(res2.errors[0].pt, res2.errors[0].en) : errorText(r2, res2);
+                closeSheet();
+                setMsg(t("O rascunho foi salvo, mas não foi agendado. ", "The draft was saved but not scheduled. ") + why, true);
+                return load();
+              }
               if (res2.warnings && res2.warnings.length) { setMsg(t(res2.warnings[0].pt, res2.warnings[0].en), true); }
               return finish(res2);
             });

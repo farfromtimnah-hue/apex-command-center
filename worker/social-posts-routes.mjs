@@ -16,7 +16,7 @@ const METHODS = { list: "GET", "media-file": "GET", "public-media": "GET" };
 const LIMITED = ["media-start", "media-part", "media-finish", "create", "schedule"];
 const TERMINAL = ["canceled", "published"];
 const EDITABLE = ["draft", "scheduled", "held", "failed", "retry"];
-const CANCELABLE = ["draft", "scheduled", "preparing", "retry", "held", "failed"];
+const CANCELABLE = ["draft", "scheduled", "preparing", "retry", "held", "failed", "unknown"];   // unknown: a person checked the account and it did not go out
 const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
 const notFound = (deps) => deps.jsonErr2("Não encontrado.", "Not found.", 404);
 const iso = (ms) => new Date(ms).toISOString();

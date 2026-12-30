@@ -107,7 +107,7 @@ async function graph(ctx, token, method, path, params) {
 }
 async function pageTokenOf(ctx, conn) {
     if (ctx.left < 3) { return BUDGET; }
-    return await metaPageToken(ctx.deps, ctx.env, conn);
+    return await metaPageToken(ctx.deps, ctx.env, conn, "publish");
 }
 const costOf = { instagram: { prepare: 4, poll: 1, publish: 5 }, facebook: { prepare: 4, poll: 4, publish: 5 } };
 
@@ -206,8 +206,8 @@ async function afterError(ctx, deps, row, conn, res, publishPost, page) {
 
 // ---- one item ---------------------------------------------------------------------------------------------------------------------------
 async function claim(env, row, ms) {
-    const r = await env.DB.prepare("UPDATE sched_item SET status = 'publishing', lock_until = ?, attempts = attempts + 1, updated_at = ? WHERE id = ? AND business_id = ? AND status IN ('scheduled', 'preparing', 'retry') AND (lock_until IS NULL OR lock_until < ?)")
-        .bind(ms + LOCK_MS, iso(ms), row.id, row.business_id, ms).run();
+    const r = await env.DB.prepare("UPDATE sched_item SET status = 'publishing', lock_until = ?, attempts = attempts + 1, updated_at = ? WHERE id = ? AND business_id = ? AND status IN ('scheduled', 'preparing', 'retry') AND (lock_until IS NULL OR lock_until < ?) AND approved_hash = ?")
+        .bind(ms + LOCK_MS, iso(ms), row.id, row.business_id, ms, row.approved_hash).run();
     if (!changed(r)) { return false; }
     await logRow(env, row, "claim", null, null, ms);
     return true;
@@ -245,7 +245,7 @@ async function processItem(ctx, deps, row, step) {
         return;
     }
     if (step === "give_up") {
-        const ok = await moveTo(env, row, "failed", { error_code: "too_late" }, ms, ["retry"]);
+        const ok = await moveTo(env, row, "failed", { error_code: "too_late" }, ms, ["scheduled", "preparing", "retry"]);
         if (ok) { await logRow(env, row, "failed", "too late", null, ms); await alertPerson(env, deps, row, await connOf(env, row), "failed", "too_late", ms); }
         return;
     }

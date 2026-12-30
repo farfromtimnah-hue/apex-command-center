@@ -51,4 +51,10 @@ t("the menu has the page", /key:\s*"socialcalendar"[\s\S]{0,80}social-calendar\.
 t("social.html links to the calendar and keeps its own content", [/social-calendar\.html/.test(social), social.length > 40000], [true, true]);
 t("the page calls only the staff routes", [...code.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
 t("the page never reads or shows a token", /access_token|sealed_token|Bearer\s+[A-Za-z0-9]{20}/.test(code.replace(/"Authorization":\s*"Bearer " \+ token/g, "")), false);
+// a failed Schedule must not leave the sheet open to save the same drafts twice
+{
+  const at = code.indexOf("The draft was saved but not scheduled");
+  const branch = at >= 0 ? code.slice(Math.max(0, at - 160), at + 400) : "";
+  t("after a refused Schedule the sheet closes (no twin drafts on a second press)", [at >= 0, /closeSheet\(\)/.test(branch)], [true, true]);
+}
 finish();

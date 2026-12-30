@@ -32,7 +32,11 @@ export function loadWorker() {
     const stats = readFileSync(new URL("worker/social-stats.mjs", root), "utf8").replace(/^export /gm, "")
       // Its own stage 3 module, folded in the same way, one scope further in.
       .replace(/^import \{([^}]*)\} from "\.\/social-youtube\.mjs";$/m, function (m3, yt) {
-        return "var {" + yt + "} = (function () {\n" + readFileSync(new URL("worker/social-youtube.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + yt + "};\n})();";
+        // social-youtube.mjs imports the one upload permission from its own small file (social-youtube-scopes.mjs): folded in one scope further in.
+        const ytSrc = readFileSync(new URL("worker/social-youtube.mjs", root), "utf8").replace(/^export /gm, "").replace(/^import \{([^}]*)\} from "\.\/social-youtube-scopes\.mjs";$/m, function (m4, sc) {
+          return "var {" + sc + "} = (function () {\n" + readFileSync(new URL("worker/social-youtube-scopes.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + sc + "};\n})();";
+        });
+        return "var {" + yt + "} = (function () {\n" + ytSrc + "\nreturn {" + yt + "};\n})();";
       })
       .replace(/^import \{([^}]*)\} from "\.\/social-insights\.mjs";$/m, function (m2, more) {
         return "var {" + more + "} = (function () {\n" + readFileSync(new URL("worker/social-insights.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + more + "};\n})();";
@@ -64,7 +68,7 @@ export function loadWorker() {
   if (schedWanted.length) {
     let parts = "";
     const exportsOf = [];
-    for (const f of ["social-meta.mjs", "social-publish.mjs", "social-media.mjs", "social-business.mjs", "social-posts-routes.mjs", "social-publish-tick.mjs"]) {
+    for (const f of ["social-meta.mjs", "social-publish.mjs", "social-media.mjs", "social-business.mjs", "social-youtube-scopes.mjs", "social-youtube.mjs", "social-youtube-publish.mjs", "social-posts-routes.mjs", "social-publish-tick.mjs"]) {
       let text = readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import[\s\S]*?from "[^"]+";\n/gm, "");
       const names = [...text.matchAll(/^export (?:async function|function|const|let|var) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
       text = text.replace(/^export /gm, "");

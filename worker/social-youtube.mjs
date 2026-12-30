@@ -31,7 +31,6 @@ export const YT_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly", "h
 // Posting is a separate, opt in connect (the "Allow posting" button): it asks for the two read permissions above AND the
 // upload permission, which is kept in worker/social-youtube-scopes.mjs (see the note there).
 export const YT_POSTING_SCOPES = YT_SCOPES.concat([YT_UPLOAD_SCOPE]);
-export { youtubeCanUpload, YT_UPLOAD_SCOPE };
 export const YT_LOGIN = "resonatesistemas@gmail.com";
 export const YT_STATE_MINUTES = 10;
 export const YT_REFUSED_DAYS = 7;       // refused and not renewed: delete

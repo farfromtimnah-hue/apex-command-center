@@ -5,7 +5,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { socialPublishTick } from "../worker/social-publish-tick.mjs";
 import { socialYoutubeStart, socialYoutubeCallback } from "../worker/social-stats.mjs";
-import { youtubeCanUpload, YT_SCOPES, YT_POSTING_SCOPES, YT_UPLOAD_SCOPE } from "../worker/social-youtube.mjs";
+import { YT_SCOPES, YT_POSTING_SCOPES } from "../worker/social-youtube.mjs";
+import { youtubeCanUpload, YT_UPLOAD_SCOPE } from "../worker/social-youtube-scopes.mjs";
 import { classifyYoutube } from "../worker/social-youtube-publish.mjs";
 import { t, finish, makeEnv, call, upload, mp4Bytes, jpegBytes, rows, one, localOf, enable, read, T0, MIN, HOUR, TOKENS, logged, secretsScan } from "./social-scheduler-test-kit.mjs";
 

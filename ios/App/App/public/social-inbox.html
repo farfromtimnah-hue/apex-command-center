@@ -516,7 +516,7 @@ function escHtml(str) {
       if (!iso) { return ""; }
       var d = new Date(iso);
       if (isNaN(d.getTime())) { return ""; }
-      return d.toLocaleString(isEn() ? "en-US" : "pt-BR", { timeZone: "America/New_York", month: "2-digit", day: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit", hour12: isEn() });
+      return d.toLocaleString("en-US", { timeZone: "America/New_York", month: "2-digit", day: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
     }
     function person(email) { var s = String(email || ""); var i = s.indexOf("@"); return i > 0 ? s.slice(0, i) : s; }
     function readJson(r) { return r.json().catch(function () { return {}; }); }

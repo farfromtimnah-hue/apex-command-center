@@ -453,16 +453,16 @@ function escHtml(str) {
     }
 
     // ---- the list ----------------------------------------------------------------
-    function loadInbox() {
+    function loadInbox(quiet) {
       return apiFetch("/api/bs/social/inbox" + qs(state.filters)).then(function (r) {
         return readJson(r).then(function (body) {
           if (!r.ok) { state.loadError = body && body.available === false ? t("Ainda não disponível.", "Not available yet.") : errorText(r, body); state.data = state.data || null; }
           else { state.data = body; state.loadError = ""; }
-          renderInbox();
+          renderInbox(quiet);
         });
       }).catch(function () {
         state.loadError = t("Sem conexão. As mensagens salvas continuam aqui.", "No connection. Saved messages stay here.");
-        renderInbox();
+        renderInbox(quiet);
       });
     }
 
@@ -478,8 +478,20 @@ function escHtml(str) {
         var row = el("div", "sc-state is-warn");
         row.appendChild(el("b", "", networkName(a.network) + " " + String(a.language || "").toUpperCase() + " - " + a.name));
         row.appendChild(el("span", "", t(w[0], w[1])));
+        if (a.health === "no_webhook") { row.appendChild(btn(t("Ligar o webhook", "Turn on the webhook"), "btn-line", function () { setupWebhook(); })); }
         box.appendChild(row);
       });
+    }
+
+    function setupWebhook() {
+      return apiFetch("/api/bs/social/inbox/setup", { method: "POST", body: {} }).then(function (r) {
+        return readJson(r).then(function (res) {
+          if (!r.ok) { setMsg(errorText(r, res), true); return null; }
+          var bad = (res.accounts || []).filter(function (x) { return !x.ok; }).length;
+          setMsg(bad ? t("Alguma conta não foi ligada. Verifique a conexão.", "Some accounts were not turned on. Check the connection.") : t("Webhook ligado.", "Webhook turned on."), !!bad);
+          return loadInbox();
+        });
+      }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); });
     }
 
     function select(id, value, options, onchange) {
@@ -528,10 +540,11 @@ function escHtml(str) {
       return b;
     }
 
-    function renderInbox() {
+    // quiet = the 30 second timer: the search box and the reply box are kept as they are, so typing and the cursor survive.
+    function renderInbox(quiet) {
       document.getElementById("inboxTitle").textContent = t("Caixa de entrada", "Inbox");
       renderAccounts();
-      renderFilters();
+      if (!quiet) { renderFilters(); }
       var list = document.getElementById("inboxList");
       list.replaceChildren();
       var d = state.data;
@@ -542,7 +555,7 @@ function escHtml(str) {
       } else if (!state.loadError) {
         list.appendChild(el("div", "empty-state", t("Carregando...", "Loading...")));
       }
-      renderDetail();
+      if (!quiet) { renderDetail(); }
     }
 
     // ---- one conversation ------------------------------------------------------------
@@ -619,6 +632,7 @@ function escHtml(str) {
       var thread = el("div", "inbox-thread");
       d.messages.forEach(function (m) { thread.appendChild(bubble(m)); });
       box.appendChild(thread);
+      thread.scrollTop = thread.scrollHeight;
       if (c.blocked || c.status === "spam") {
         box.appendChild(el("div", "sc-state is-warn", t("Esta conversa está bloqueada ou marcada como spam.", "This conversation is blocked or marked as spam.")));
       } else if (d.window_open) {
@@ -699,10 +713,10 @@ function escHtml(str) {
     }
 
     function pageReady() {
-      document.addEventListener("apex:langchange", renderInbox);
+      document.addEventListener("apex:langchange", function () { renderInbox(); });
       var want = (window.location.search.match(/[?&]c=([A-Za-z0-9_:.\-]{1,80})/) || [])[1];
       loadInbox().then(function () { if (want) { openConversation(want); } });
-      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(); } }, POLL_MS);
+      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(true); } }, POLL_MS);
     }
     /* INBOX-END */
 

@@ -8,7 +8,7 @@
 // a person pressed Send (or Retry); no code in this file writes or sends one by itself.
 // Tokens go to Meta in a header only and are never logged: logs pass through scrub().
 
-import { resolveToken, metaGraph, stateForKind, verifySignature, columnsReady, scrub } from "./social-meta.mjs";
+import { resolveToken, metaGraph, subscribePage, stateForKind, verifySignature, columnsReady, scrub } from "./social-meta.mjs";
 
 export const SOCIAL_INBOX_WRITE_CAP = 5000;      // rows a day, counted apart from social_stats' cap
 export const INBOX_BUSINESS = "apex";
@@ -548,6 +548,34 @@ async function tokenIsPage(deps, token, pageId) {
     const me = await metaGraph(deps, token, "GET", "/me", { fields: "id" });
     if (!me.ok) { return { ok: false, kind: me.kind, code: me.code }; }
     return String(me.data.id) === String(pageId) ? { ok: true, pageId: String(pageId), pageToken: token } : { ok: false, kind: "not_found" };
+}
+
+// Staff "setup", pressed once per account: finds an Instagram row's Page, then subscribes the Page to
+// messages and message_echoes and records it. Apex's own business only. Only the kind of a failure
+// is returned, never Meta's text. UNPROVEN: the field name instagram_business_account (check Meta's Page reference).
+export async function inboxSetup(env, deps, businessId) {
+    if (businessId !== INBOX_BUSINESS) { return []; }
+    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? AND network IN ('facebook','instagram')").bind(businessId).all()).results || [];
+    const out = [];
+    for (const row of conns) {
+        let c = row;
+        if (c.network === "instagram" && !c.page_id) {
+            const r = await resolveToken(env, c, "inbox", deps);
+            if (!r.ok) { out.push({ id: c.id, ok: false, kind: r.kind }); continue; }
+            const list = await metaGraph(deps, r.token, "GET", "/me/accounts", { fields: "id,instagram_business_account", limit: 100 });
+            const pages = list.ok && Array.isArray(list.data.data) ? list.data.data : [];
+            const page = pages.find((p) => p && p.instagram_business_account && String(p.instagram_business_account.id) === String(c.account_id));
+            if (!page) { out.push({ id: c.id, ok: false, kind: list.ok ? "not_found" : list.kind }); continue; }
+            await env.DB.prepare("UPDATE social_connection SET page_id = ? WHERE id = ? AND business_id = ?").bind(String(page.id), c.id, businessId).run();
+            c = Object.assign({}, c, { page_id: String(page.id) });
+        }
+        const pt = await pageTokenFor(env, deps, c);
+        if (!pt.ok) { out.push({ id: c.id, ok: false, kind: pt.kind }); continue; }
+        const sub = await subscribePage(deps, pt.pageId, pt.pageToken, ["messages", "message_echoes"]);
+        await env.DB.prepare("UPDATE social_connection SET webhook_subscribed = ? WHERE id = ? AND business_id = ?").bind(sub.ok ? 1 : 0, c.id, businessId).run();
+        out.push({ id: c.id, ok: !!sub.ok, kind: sub.ok ? null : sub.kind });
+    }
+    return out;
 }
 
 async function setConnectionState(env, conn, kind, code, message) {

@@ -23,9 +23,15 @@ const iso = (ms) => new Date(ms).toISOString();
 const changed = (r) => !!(r && r.meta && r.meta.changes === 1);
 const SPOT = ["scheduled", "preparing", "retry", "publishing"];
 
-async function logRow(env, row, event, detail, hash, ms) {
+async function logRow(env, row, event, detail, hash, ms, max) {
     await env.DB.prepare("INSERT INTO sched_log (id, business_id, item_id, at, actor, event, detail, caption_hash) VALUES (?, ?, ?, ?, 'apex-scheduler', ?, ?, ?)")
-        .bind(crypto.randomUUID(), row.business_id, row.id, iso(ms), event, detail ? String(detail).slice(0, 200) : null, hash || row.approved_hash || null).run();
+        .bind(crypto.randomUUID(), row.business_id, row.id, iso(ms), event, detail ? String(detail).slice(0, max || 200) : null, hash || row.approved_hash || null).run();
+}
+
+// Diagnostics only (no behaviour change): one scrubbed line about what Meta said. Signed addresses are cut to their host, then scrub() removes tokens.
+const diag = (v) => scrub(String(v === undefined || v === null ? "" : (typeof v === "object" ? JSON.stringify(v) : v)).replace(/https?:\/\/([^\/\s"']+)[^\s"']*/gi, "https://$1/[path removed]"));
+async function logDiag(env, row, event, text, ms) {
+    try { await logRow(env, row, event, text, null, ms, 450); } catch (e) { console.error("diagnostic log failed"); }
 }
 
 // ---- alerts: item id and account only, never the caption ----------------------------------------------------------
@@ -164,6 +170,7 @@ async function prepareFacebookReel(ctx, row, conn, media, page) {
     try { res = await ctx.deps.fetch(url, { method: "POST", headers: { Authorization: "OAuth " + page.pageToken, file_url: await linkFor(ctx, row, media[0]) } }); }
     catch (e) { return { ok: false, kind: "transient", code: null, message: "upload hand over failed", retryable: true }; }
     let body = null; try { body = await res.json(); } catch (e) { body = null; }
+    await logDiag(ctx.env, row, "fb_reel_upload", "http=" + res.status + " body=" + (body && typeof body === "object" ? Object.keys(body).map((k) => k + ":" + diag(body[k])).join(",") : "none"), ctx.ms);
     if (!res.ok || (body && body.success === false)) { return { ok: false, kind: res.status >= 500 ? "transient" : "other", code: null, message: "upload hand over refused", retryable: res.status >= 500 }; }
     return { ok: true, id: String(videoId) };
 }
@@ -288,6 +295,11 @@ async function processItem(ctx, deps, row, step) {
             const p = await needPage();
             if (!p.ok) { if (p.kind === "missing_scope" && await claim(env, row, ms)) { row.attempts += 1; await afterError(ctx, deps, row, conn, p, false, null); } return; }
             const r = await graph(ctx, p.pageToken, "GET", "/" + row.container_id, { fields: "status" });
+            {   // diagnostics only: one row per poll
+                const st = r.ok ? (r.data && r.data.status) : null, o = st && typeof st === "object" ? st : {};
+                const ph = ["processing_phase", "uploading_phase", "upload_phase", "publishing_phase"].filter((k) => o[k] !== undefined).map((k) => k + "=" + diag(o[k])).join(" ");
+                await logDiag(env, row, "fb_reel_poll", "http=" + (r.ok ? (r.status || 200) : r.status) + " video_status=" + diag(o.video_status) + (ph ? " " + ph : "") + (r.ok ? "" : " err=" + diag(r.code) + (r.subcode ? "/" + diag(r.subcode) : "") + " msg=" + diag(r.message)), ms);
+            }
             if (!r.ok) { return; }
             const vs = r.data && r.data.status && r.data.status.video_status;
             status = vs === "ready" ? "FINISHED" : (vs === "error" || vs === "expired") ? "ERROR" : "IN_PROGRESS";

@@ -120,6 +120,23 @@ async function go(conn, format, caption, mediaKinds, opt) {
     const fin = calls(r.plat, /POST .*video_reels$/).find((c) => c.body.upload_phase === "finish");
     t("at the time it finishes with PUBLISHED and the text", [fin.body.video_state, fin.body.video_id, fin.body.description, st(r.env, r.item.id).status], ["PUBLISHED", "vid-1", "Reel text", "published"]);
 }
+{ // reel diagnostics: one scrubbed log row per poll and one after the file hand over
+    const r = await go("apex-facebook-pt", "fb_reel", "Reel diag", ["video"]);
+    await socialPublishTick(r.env, SLOT - 5 * MIN, r.deps);
+    const logs = (ev) => rows(r.env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = ?", r.item.id, ev).map((x) => x.detail);
+    t("the file hand over is logged once with its status and body", [logs("fb_reel_upload").length, /http=200/.test(logs("fb_reel_upload")[0]), /success:true/.test(logs("fb_reel_upload")[0])], [1, true, true]);
+    r.plat.failOn(/GET \/vid-\d+$/, { status: 400, body: { error: { code: 100, message: "Bad call with Bearer " + TOKENS.page + " token EAABLOOKSREALTOKEN12345 at https://x.test/media/abc?sig=SECRETSIGNEDVALUE123456789012345678901234" } } }, 1);
+    await socialPublishTick(r.env, SLOT - 4 * MIN, r.deps);
+    t("a failed status read logs one row with the http status and the Meta error", [logs("fb_reel_poll").length, /http=400/.test(logs("fb_reel_poll")[0]), /err=100/.test(logs("fb_reel_poll")[0])], [1, true, true]);
+    r.plat.videoStatus = "processing";
+    await socialPublishTick(r.env, SLOT - 3 * MIN, r.deps);
+    t("a not ready status logs one more row with the video status", [logs("fb_reel_poll").length, /http=200 video_status=processing/.test(logs("fb_reel_poll")[1])], [2, true]);
+    r.plat.videoStatus = "ready";
+    await socialPublishTick(r.env, SLOT - 2 * MIN, r.deps);
+    t("a ready status logs one more row", [logs("fb_reel_poll").length, /video_status=ready/.test(logs("fb_reel_poll")[2])], [3, true]);
+    const all = rows(r.env, "SELECT detail FROM sched_log WHERE item_id = ?", r.item.id).map((x) => x.detail || "").join("\n");
+    t("no token and no signed value appears in any log row", [all.includes(TOKENS.page), all.includes(TOKENS.publish), all.includes("SECRETSIGNEDVALUE"), all.includes("EAABLOOKSREAL"), all.includes("x.test/media/abc")], [false, false, false, false, false]);
+}
 { // not available: facebook carousel
     const env = makeEnv(); await enable(env, "apex-facebook-en");
     const ids = [(await upload(env, jpegBytes(3000))).id, (await upload(env, jpegBytes(3100))).id];

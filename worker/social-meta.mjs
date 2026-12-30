@@ -231,7 +231,7 @@ export async function metaGraph(deps, token, method, path, params) {
             res = await deps.fetch(url, init);
             try { body = await res.json(); } catch (e) { body = null; }
         } finally { clearTimeout(timer); }
-        if (res.ok && body && typeof body === "object" && !body.error) { return { ok: true, data: body }; }
+        if (res.ok && body && typeof body === "object" && !body.error) { return { ok: true, data: body, status: res.status }; }
         if (res.ok && !(body && typeof body === "object")) {
             // A success status with an unreadable answer is a failure, never a success.
             return fail(classifyMetaError({ status: 502, body: "unreadable answer" }));

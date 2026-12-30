@@ -11,6 +11,8 @@ import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount } from "./social-stats.mjs";
+import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick } from "./social-inbox.mjs";
+import { handleBsSocialInbox } from "./social-inbox-routes.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
 import CONTRACT_STATE_CHECKLIST_V1 from "../data/contract-state-checklist-v1.json";
@@ -79987,6 +79989,10 @@ async function handlePutBsPromoEntry(slug, lang, request, env) {
 function socialDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram };
 }
+function socialInboxDeps() {
+    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram, push: pushToUsers, quiet: reminderTextQuiet,
+        authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
+}
 async function handleBsSocial(request, env, action) {
     var user = await authenticate(request, env);
     if (!user) { return jsonErr("Unauthorized", 401); }
@@ -80068,6 +80074,16 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/note/remove" && method === "POST") { return handleBsSocial(request, env, "note-remove"); }
     if (path === "/api/bs/social/youtube/start" && method === "POST") { return handleBsSocial(request, env, "youtube-start"); }
     if (path === "/api/bs/social/youtube/disconnect" && method === "POST") { return handleBsSocial(request, env, "youtube-disconnect"); }
+    if (path === "/api/bs/social/inbox" && method === "GET") { return handleBsSocialInbox(request, env, "list", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/open" && method === "POST") { return handleBsSocialInbox(request, env, "open", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/reply" && method === "POST") { return handleBsSocialInbox(request, env, "reply", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/assign" && method === "POST") { return handleBsSocialInbox(request, env, "assign", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/status" && method === "POST") { return handleBsSocialInbox(request, env, "status", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/block" && method === "POST") { return handleBsSocialInbox(request, env, "block", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/delete-person" && method === "POST") { return handleBsSocialInbox(request, env, "delete-person", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/retry" && method === "POST") { return handleBsSocialInbox(request, env, "retry", socialInboxDeps()); }
+    m = path.match(/^\/api\/bs\/social\/inbox\/file\/([A-Za-z0-9-]+)\/(\d{1,2})$/);
+    if (m && method === "GET") { return handleBsSocialInbox(request, env, "file", socialInboxDeps(), { message_id: m[1], n: Number(m[2]) }); }
     m = path.match(/^\/api\/bs\/promos\/([^\/]+)\/([^\/]+)$/);
     if (m && method === "PUT") { return handlePutBsPromoEntry(m[1], m[2], request, env); }
     m = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/plan$/);
@@ -81102,6 +81118,10 @@ export default {
         ctx.waitUntil(socialTick(env, tickAt.getTime(), socialDeps()).catch(function(e) {
             console.log("social tick failed: " + (e && e.message));
         }));
+        // Social inbox: retries, quiet hour summaries and cleanup. Off unless SOCIAL_INBOX_ENABLED is "1".
+        ctx.waitUntil(socialInboxTick(env, tickAt.getTime(), socialInboxDeps()).catch(function(e) {
+            console.log("social inbox tick failed: " + (e && e.message));
+        }));
         if (!(tickAt.getUTCHours() % 4 === 0 && tickAt.getUTCMinutes() < 5)) { return; }
         // Three INDEPENDENT waitUntil calls, deliberately not chained. A Zoho
         // refresh failure inside checkIntegrationHealth must not stop the Plaid
@@ -81422,6 +81442,10 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path.indexOf(META.deletion_status_path) === 0 && method === "GET" && /^[a-f0-9]{32}$/.test(path.slice(META.deletion_status_path.length))) {
             return handleGetMetaDeletionStatus(path.slice(META.deletion_status_path.length), request, env);
         }
+        if (path === "/api/social/meta/webhook" && method === "GET") { return inboxWebhookGet(request, env); }
+        if (path === "/api/social/meta/webhook" && method === "POST") { return inboxWebhookPost(request, env, REQUEST_CTX.get(request), socialInboxDeps()); }
+        if (path === "/api/social/meta/data-deletion" && method === "POST") { return inboxDeletionPost(request, env, socialInboxDeps()); }
+        if (path.indexOf("/api/social/meta/deletion-status/") === 0 && method === "GET") { return inboxDeletionStatus(path.slice("/api/social/meta/deletion-status/".length), env); }
         if (path.indexOf("/api/meta/") === 0) { return jsonErr("Not found", 404); }
 
         // PUBLIC Thumbtack Partner API stub (see note above its handler): a

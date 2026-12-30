@@ -1,0 +1,200 @@
+// Staff routes of the Apex Social Inbox (Phase 1). Modelled on handleBsSocial in worker/index.js:
+// authenticate, bsIsStaff else 403, and the business is the constant "apex": it never comes from
+// the address or the body. Everything the handler needs from index.js is passed in as deps:
+//   { authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, actorName, cors?, now?,
+//     fetch, open, notify, push, quiet, attachmentTimeoutMs? }
+// Message text is data. It is returned as plain strings and never acted on.
+
+import { inboxReady, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS } from "./social-inbox.mjs";
+import { scrub } from "./social-meta.mjs";
+
+const BIZ = INBOX_BUSINESS;
+const H_MS = 3600000, D_MS = 86400000;
+const ROUTE_NETWORKS = ["facebook", "instagram"], ROUTE_LANGS = ["en", "pt"], ROUTE_STATES = ["unread", "open", "done", "mine", "spam"];
+const ID_RE = /^[A-Za-z0-9_:.\-]{1,80}$/;
+const isoOf = (ms) => new Date(ms).toISOString();
+
+const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
+const notReady = (deps) => deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false });
+const refused = (deps, r) => deps.jsonErr2(r.pt, r.en, r.status);
+
+function label(c) {
+    if (c.customer_name) { return c.customer_name; }
+    const k = String(c.customer_key || "");
+    return (c.network === "instagram" ? "Instagram" : "Facebook") + " ..." + k.slice(-4);
+}
+function convOut(c, ms) {
+    const open = !!c.window_expires_at && Date.parse(c.window_expires_at) > ms && !c.blocked && c.status !== "spam";
+    return {
+        id: c.id, connection_id: c.connection_id, network: c.network, language: c.language, customer_key: c.customer_key, customer_label: label(c), customer_name: c.customer_name || null,
+        status: c.status, unread_count: Number(c.unread_count) || 0, assigned_to: c.assigned_to || null, last_message_at: c.last_message_at, last_preview: c.last_preview,
+        window_open: open, window_expires_at: c.window_expires_at || null, blocked: !!c.blocked
+    };
+}
+function health(conn, env, ms) {
+    const cred = !!conn.sealed_token || !!(conn.business_id === BIZ && env.SOCIAL_META_INBOX_TOKEN);
+    if (!cred || conn.state === "not_connected") { return "not_connected"; }
+    if (conn.state === "needs_reconnect") { return "needs_reconnect"; }
+    if (conn.state === "missing_scope" || conn.state === "blocked_by_meta") { return conn.state; }
+    if (!conn.webhook_subscribed) { return "no_webhook"; }
+    if (!conn.webhook_last_event_at || Date.parse(conn.webhook_last_event_at) < ms - 2 * D_MS) { return "stale_webhook"; }
+    return "ok";
+}
+function likeEscape(s) { return s.replace(/[\\%_]/g, (m) => "\\" + m); }
+
+async function audit(env, actor, action, conversationId, ms) {
+    await env.DB.prepare("INSERT INTO social_inbox_audit (id, business_id, actor, action, conversation_id, at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), BIZ, actor, action, conversationId || null, isoOf(ms)).run();
+}
+const getConv = (env, id) => env.DB.prepare("SELECT * FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(id, BIZ).first();
+const getConn = (env, id) => env.DB.prepare("SELECT * FROM social_connection WHERE id = ? AND business_id = ?").bind(id, BIZ).first();
+
+async function listAction(request, env, deps, ms) {
+    const q = new URL(request.url).searchParams;
+    const network = q.get("network"), language = q.get("language"), connection = q.get("connection_id"), status = q.get("status"), search = q.get("q"), limitText = q.get("limit"), before = q.get("before");
+    if ((network !== null && !ROUTE_NETWORKS.includes(network)) || (language !== null && !ROUTE_LANGS.includes(language)) || (status !== null && !ROUTE_STATES.includes(status))) { return bad(deps); }
+    if ((connection !== null && !ID_RE.test(connection)) || (search !== null && search.length > 100)) { return bad(deps); }
+    if (limitText !== null && !/^\d{1,3}$/.test(limitText)) { return bad(deps); }
+    if (before !== null && !/^[0-9T:.\-Z]{1,40}\|[A-Za-z0-9\-]{1,80}$/.test(before)) { return bad(deps); }
+    const limit = Math.min(50, Math.max(1, limitText === null ? 50 : Number(limitText)));
+    const where = ["c.business_id = ?"], bind = [BIZ];
+    if (network) { where.push("c.network = ?"); bind.push(network); }
+    if (language) { where.push("c.language = ?"); bind.push(language); }
+    if (connection) { where.push("c.connection_id = ?"); bind.push(connection); }
+    if (status === "unread") { where.push("c.unread_count > 0 AND c.status <> 'spam'"); }
+    else if (status === "mine") { where.push("c.assigned_to = ?"); bind.push(String(deps.userEmail || "")); }
+    else if (status) { where.push("c.status = ?"); bind.push(status); }
+    else { where.push("c.status <> 'spam'"); }
+    if (search) {
+        const like = "%" + likeEscape(search) + "%";
+        where.push("(c.customer_name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM social_inbox_message m WHERE m.conversation_id = c.id AND m.business_id = c.business_id AND m.text LIKE ? ESCAPE '\\'))");
+        bind.push(like, like);
+    }
+    if (before) { const [ts, id] = before.split("|"); where.push("(c.last_message_at < ? OR (c.last_message_at = ? AND c.id < ?))"); bind.push(ts, ts, id); }
+    const rows = (await env.DB.prepare("SELECT c.* FROM social_inbox_conversation c WHERE " + where.join(" AND ") + " ORDER BY c.last_message_at DESC, c.id DESC LIMIT ?").bind(...bind, limit + 1).all()).results || [];
+    const more = rows.length > limit;
+    const page = rows.slice(0, limit);
+    const total = await env.DB.prepare("SELECT COALESCE(SUM(unread_count), 0) n FROM social_inbox_conversation WHERE business_id = ? AND status <> 'spam' AND blocked = 0").bind(BIZ).first();
+    const per = (await env.DB.prepare("SELECT connection_id, SUM(unread_count) n FROM social_inbox_conversation WHERE business_id = ? AND status <> 'spam' AND blocked = 0 GROUP BY connection_id").bind(BIZ).all()).results || [];
+    const counts = {};
+    per.forEach((r) => { counts[r.connection_id] = Number(r.n) || 0; });
+    const conns = (await env.DB.prepare("SELECT id, business_id, network, language, name, handle, state, sealed_token, webhook_subscribed, webhook_last_event_at FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network DESC, language DESC").bind(BIZ).all()).results || [];
+    return deps.jsonOk({
+        conversations: page.map((c) => convOut(c, ms)),
+        unread_total: Number(total.n) || 0, counts,
+        accounts: conns.map((a) => ({ id: a.id, network: a.network, language: a.language, name: a.name, handle: a.handle, health: health(a, env, ms), unread: counts[a.id] || 0 })),
+        next_before: more ? page[page.length - 1].last_message_at + "|" + page[page.length - 1].id : null
+    });
+}
+
+async function openAction(env, deps, body, actor, ms) {
+    const c = await getConv(env, body.conversation_id);
+    if (!c) { return deps.jsonErr("Not found", 404); }
+    const rows = (await env.DB.prepare("SELECT id, direction, text, attachments, sent_by, status, error_code, attempts, created_at FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? ORDER BY created_at DESC, id DESC LIMIT 200").bind(c.id, BIZ).all()).results || [];
+    await env.DB.prepare("UPDATE social_inbox_conversation SET unread_count = 0 WHERE id = ? AND business_id = ?").bind(c.id, BIZ).run();
+    await audit(env, actor, "read", c.id, ms);
+    const fresh = Object.assign({}, c, { unread_count: 0 });
+    const left = c.window_expires_at ? Math.max(0, Math.floor((Date.parse(c.window_expires_at) - ms) / H_MS)) : 0;
+    return deps.jsonOk({
+        conversation: convOut(fresh, ms), window_open: convOut(fresh, ms).window_open, window_hours_left: left,
+        messages: rows.reverse().map((m) => ({
+            id: m.id, direction: m.direction, text: m.text, attachments: publicAttachments(m.attachments), sent_by: m.sent_by || null,
+            status: m.status, error_code: m.error_code || null, can_retry: m.direction === "out" && m.status === "failed" && Number(m.attempts) < 3, created_at: m.created_at
+        }))
+    });
+}
+
+function outcome(deps, r, convId) {
+    if (r.refused) { return refused(deps, r.refused); }
+    const res = r.result;
+    if (res.status === "failed") {
+        const unknown = res.unknown === true;
+        return deps.jsonErr2(
+            unknown ? "Pode ter sido enviada. Confira no Meta Business Suite antes de tentar de novo." : "Não foi possível enviar. Tente novamente.",
+            unknown ? "It may have been sent. Check in Meta Business Suite before trying again." : "The reply could not be sent. Try again.",
+            502, { message: { id: res.id, status: "failed", error_code: res.error_code }, unknown, conversation_id: convId });
+    }
+    return deps.jsonOk({ message: { id: res.id, status: res.status, retry: res.retry === true }, conversation_id: convId });
+}
+
+export async function handleBsSocialInbox(request, env, action, deps, extra) {
+    const user = await deps.authenticate(request, env);
+    if (!user) { return deps.jsonErr("Unauthorized", 401); }
+    if (!deps.bsIsStaff(user)) { return deps.jsonErr("Forbidden", 403); }
+    try {
+        if (!(await inboxReady(env))) { return notReady(deps); }
+        const ms = typeof deps.now === "function" ? deps.now() : Date.now();
+        const actor = String(user.email || "").toLowerCase() || deps.actorName(user);
+        const d = Object.assign({}, deps, { userEmail: actor });
+        if (action === "list") { return await listAction(request, env, d, ms); }
+        if (action === "file") { return await fileAction(env, d, extra); }
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== "object" || Array.isArray(body)) { return bad(d); }
+        if (action === "retry") {
+            if (typeof body.message_id !== "string" || !ID_RE.test(body.message_id)) { return bad(d); }
+            const m = await env.DB.prepare("SELECT * FROM social_inbox_message WHERE id = ? AND business_id = ?").bind(body.message_id, BIZ).first();
+            const c = m && await getConv(env, m.conversation_id);
+            const conn = c && await getConn(env, c.connection_id);
+            if (!m || !c || !conn) { return d.jsonErr("Not found", 404); }
+            return outcome(d, await retryReply(env, d, conn, c, m, ms), c.id);
+        }
+        if (typeof body.conversation_id !== "string" || !ID_RE.test(body.conversation_id)) { return bad(d); }
+        if (action === "reply" && typeof body.text !== "string") { return bad(d); }
+        if (action === "status" && !["open", "done", "spam"].includes(body.status)) { return bad(d); }
+        for (const flag of ["assigned", "blocked"]) { if (body[flag] !== undefined && typeof body[flag] !== "boolean") { return bad(d); } }
+        if (action === "open") { return await openAction(env, d, body, actor, ms); }
+        const c = await getConv(env, body.conversation_id);
+        if (!c) { return d.jsonErr("Not found", 404); }
+        if (action === "reply") {
+            const conn = await getConn(env, c.connection_id);
+            if (!conn) { return d.jsonErr("Not found", 404); }
+            return outcome(d, await queueReply(env, d, conn, c, body.text, actor, ms), c.id);
+        }
+        if (action === "assign") {
+            const to = body.assigned === false ? null : actor;
+            await env.DB.prepare("UPDATE social_inbox_conversation SET assigned_to = ? WHERE id = ? AND business_id = ?").bind(to, c.id, BIZ).run();
+            await audit(env, actor, "assign", c.id, ms);
+            return d.jsonOk({ conversation: convOut(Object.assign({}, c, { assigned_to: to }), ms) });
+        }
+        if (action === "status") {
+            await env.DB.prepare("UPDATE social_inbox_conversation SET status = ? WHERE id = ? AND business_id = ?").bind(body.status, c.id, BIZ).run();
+            await audit(env, actor, "status", c.id, ms);
+            return d.jsonOk({ conversation: convOut(Object.assign({}, c, { status: body.status }), ms) });
+        }
+        if (action === "block") {
+            const on = body.blocked !== false;
+            await env.DB.prepare("UPDATE social_inbox_conversation SET blocked = ?, status = ? WHERE id = ? AND business_id = ?").bind(on ? 1 : 0, on ? "spam" : "open", c.id, BIZ).run();
+            await audit(env, actor, on ? "block" : "unblock", c.id, ms);
+            return d.jsonOk({ conversation: convOut(Object.assign({}, c, { blocked: on ? 1 : 0, status: on ? "spam" : "open" }), ms) });
+        }
+        if (action === "delete-person") {
+            const r = await deletePerson(env, BIZ, c.id);
+            await audit(env, actor, "delete_person", c.id, ms);
+            return d.jsonOk({ deleted: true, messages: r ? r.messages : 0 });
+        }
+        return d.jsonErr("Not found", 404);
+    } catch (e) {
+        console.error("handleBsSocialInbox " + action, scrub(e && e.message));
+        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+    }
+}
+
+// GET a saved attachment: staff only, the business checked, never public, never sniffed.
+async function fileAction(env, deps, extra) {
+    if (!extra || typeof extra.message_id !== "string" || !ID_RE.test(extra.message_id) || !Number.isInteger(extra.n) || extra.n < 0) { return deps.jsonErr("Not found", 404); }
+    const m = await env.DB.prepare("SELECT attachments FROM social_inbox_message WHERE id = ? AND business_id = ?").bind(extra.message_id, BIZ).first();
+    let list = [];
+    try { list = JSON.parse((m && m.attachments) || "[]"); } catch (e) { list = []; }
+    const a = Array.isArray(list) ? list.find((x) => x && x.n === extra.n) : null;
+    // Only keys under this business's own folder are ever read.
+    if (!a || !a.saved || typeof a.key !== "string" || a.key.indexOf("social-inbox/" + BIZ + "/") !== 0 || !env.ASSETS) { return deps.jsonErr("Not found", 404); }
+    const obj = await env.ASSETS.get(a.key);
+    if (!obj) { return deps.jsonErr("Not found", 404); }
+    const download = !!a.download_only || !["image/png", "image/jpeg"].includes(a.content_type);
+    const headers = Object.assign({}, deps.cors || {}, {
+        "Content-Type": a.download_only ? "application/octet-stream" : String(a.content_type || "application/octet-stream"),
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; sandbox"
+    });
+    if (download) { headers["Content-Disposition"] = 'attachment; filename="attachment-' + extra.n + '"'; }
+    return new Response(obj.body, { status: 200, headers });
+}

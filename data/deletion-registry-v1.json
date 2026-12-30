@@ -88,6 +88,40 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "social_inbox_event": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_message": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_draft": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_audit": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_usage": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_conversation": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 51
+  },
+  "social_inbox_deletion": {
+   "action": "none",
+   "reason": "Status page rows of a Meta data deletion request: a random code and a count, no business data"
+  },
   "social_usage": {
    "action": "none",
    "reason": "Apex's own count of rows written; no business data"

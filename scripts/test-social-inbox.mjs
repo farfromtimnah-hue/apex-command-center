@@ -68,7 +68,7 @@ function makeEnv(extra, opts) {
   const ASSETS = {
     put: async (key, body, o) => { files.set(key, { body: body instanceof ArrayBuffer ? new Uint8Array(body) : body, o }); },
     get: async (key) => { const f = files.get(key); return f ? { body: f.body, httpMetadata: (f.o && f.o.httpMetadata) || {}, arrayBuffer: async () => f.body } : null; },
-    delete: async (key) => { files.delete(key); }
+    delete: async (key) => { (Array.isArray(key) ? key : [key]).forEach((k) => files.delete(k)); }
   };
   return Object.assign({ raw, DB, ASSETS, files, SOCIAL_INBOX_ENABLED: "1" }, SECRETS, extra || {});
 }
@@ -294,7 +294,7 @@ try {
     h.deps = Object.assign({}, p.deps, {
       authenticate: async () => h.user, bsIsStaff: bsStaff, actorName: (u) => "Admin " + u.role,
       jsonOk: (o) => ({ status: 200, body: o }), jsonErr: (m, s) => ({ status: s, body: { error: m } }),
-      jsonErr2: (pt, en, s, extra) => ({ status: s, body: Object.assign({ error: en, error_pt: pt }, extra || {}) })
+      jsonErr2: (pt, en, s, extra) => ({ status: s, body: Object.assign({ error: en, error_pt: pt, error_en: en }, extra || {}) })
     });
     h.call = (action, body, extra, query) => handleBsSocialInbox({ url: "https://x/api/bs/social/inbox" + (query ? "?" + query : "") + (query ? "&" : "?") + "business_id=client-1", json: async () => body }, env, action, h.deps, extra);
     return h;
@@ -343,7 +343,7 @@ try {
     t("an underscore is a plain character too", await f("q=" + encodeURIComponent("_")), []);
     t("limit and before page the list", [await f("limit=2"), await f("limit=2&before=" + encodeURIComponent((await h.call("list", null, null, "limit=2")).body.next_before))], [["1004", "1003"], ["1002", "1001"]]);
     t("wrong types are the same bilingual 400", [(await h.call("list", null, null, "network=tiktok")).status, (await h.call("list", null, null, "limit=abc")).status, (await h.call("list", null, null, "status=zzz")).status, (await h.call("list", null, null, "q=" + "x".repeat(200))).status], [400, 400, 400, 400]);
-    t("a 400 is bilingual", (await h.call("open", { conversation_id: 5 })).body, { error: "Invalid data.", error_pt: "Dados inválidos." });
+    t("a 400 is bilingual", (await h.call("open", { conversation_id: 5 })).body, { error: "Invalid data.", error_pt: "Dados inválidos.", error_en: "Invalid data." });
 
     // open
     const O = await h.call("open", { conversation_id: id("1001") });

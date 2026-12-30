@@ -140,7 +140,11 @@ async function prepareInstagram(ctx, row, conn, media) {
         const p = { image_url: await linkFor(ctx, row, media[0]), caption }; if (alts[0]) { p.alt_text = alts[0]; }   // alt_text on Instagram containers: UNVERIFIED
         return await tryMake(p);
     }
-    if (row.format === "ig_reel") { return await tryMake({ media_type: "REELS", video_url: await linkFor(ctx, row, media[0]), caption }); }
+    if (row.format === "ig_reel") {
+        const p = { media_type: "REELS", video_url: await linkFor(ctx, row, media[0]), caption };
+        if (Number(row.cover_ms) > 0) { p.thumb_offset = Number(row.cover_ms); }   // milliseconds into the video (Instagram User Media reference)
+        return await tryMake(p);
+    }
     if (row.format === "ig_story") {
         const p = media[0].kind === "video" ? { media_type: "STORIES", video_url: await linkFor(ctx, row, media[0]) } : { media_type: "STORIES", image_url: await linkFor(ctx, row, media[0]) };
         return await tryMake(p);

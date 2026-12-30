@@ -101,7 +101,7 @@ export function makeHarness(opts) {
     doc.byId.acctFilter.tagName = "SELECT";
 
     const calls = [];                 // every call the page made to the Worker
-    const h = { doc, clock, calls, gesture: "", timers: [], errors: [] };
+    const h = { doc, clock, calls, gesture: "", timers: [], errors: [], winListeners: {} };
     const server = { handle: o.server || (() => ({ status: 404, body: {} })) };
     h.server = server;
     const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, blob: async () => ({}) });
@@ -112,7 +112,14 @@ export function makeHarness(opts) {
         const r = await server.handle(call);
         return reply(r.status || 200, r.body === undefined ? {} : r.body);
     };
-    const apiRaw = async (path, blob) => { calls.push({ path: path.split("?")[0], method: "POST", body: { raw: true }, gesture: h.gesture }); return reply(200, { part: { partNumber: 1, etag: "e1" } }); };
+    const apiRaw = async (path, blob, signal) => {
+        calls.push({ path: path.split("?")[0], query: path.includes("?") ? path.slice(path.indexOf("?") + 1) : "", method: "POST", body: { raw: true, size: blob && blob.size }, gesture: h.gesture, aborted: !!(signal && signal.aborted) });
+        if (h.onRaw) { const r = await h.onRaw(calls[calls.length - 1], signal); if (r) { return reply(r.status || 200, r.body === undefined ? {} : r.body); } }
+        return reply(200, { part: { partNumber: 1, etag: "e1" } });
+    };
+    h.gets = [];
+    const apiGet = async (path, range) => { h.gets.push({ path, range: range || "" }); const r = h.onGet ? await h.onGet(path, range) : null; return reply(r ? r.status : 200, r ? r.body : {}); };
+    class FakeAbort { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
 
     class FakeDate extends Date {
         constructor(...a) { if (a.length) { super(...a); } else { super(clock.ms); } }
@@ -121,7 +128,7 @@ export function makeHarness(opts) {
     const store = {};
     const win = {
         apexIsEn: () => doc.lang === "en", apexSidePath: undefined, matchMedia: (q) => ({ matches: /1099/.test(String(q)) ? !!(h.mobile || h.narrow) : !!h.mobile, addEventListener() {}, addListener() {} }),
-        location: { href: "" }, addEventListener() {}, setInterval: (fn, ms) => { h.timers.push({ fn, ms, every: true }); return h.timers.length; },
+        location: { href: "" }, addEventListener(type, fn) { (h.winListeners[type] = h.winListeners[type] || []).push(fn); }, setInterval: (fn, ms) => { h.timers.push({ fn, ms, every: true }); return h.timers.length; },
         setTimeout: (fn, ms) => { h.timers.push({ fn, ms, every: false }); return h.timers.length; }, clearTimeout() {}, clearInterval() {}, pwaClearEstDrafts: undefined
     };
     const ctx = vm.createContext({
@@ -130,7 +137,7 @@ export function makeHarness(opts) {
         sessionStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
         URL: { createObjectURL: () => "blob:fake", revokeObjectURL() {} }, createImageBitmap: async () => ({ width: 100, height: 100 }),
         fetch: async () => { throw new Error("the page called fetch directly"); },
-        apiFetch, apiRaw, WORKER_URL: "https://worker.test", currentUser: {}, isEn: () => doc.lang === "en", t: (pt, en) => (doc.lang === "en" ? en : pt),
+        apiFetch, apiRaw, apiGet, AbortController: FakeAbort, WORKER_URL: "https://worker.test", currentUser: {}, isEn: () => doc.lang === "en", t: (pt, en) => (doc.lang === "en" ? en : pt),
         FileReader: function () {}
     });
     ctx.window.document = doc;
@@ -169,6 +176,15 @@ export function makeHarness(opts) {
         const dt = { data: {}, setData(k, v) { this.data[k] = v; }, getData(k) { return this.data[k] || ""; }, effectAllowed: "", dropEffect: "" };
         h.fire(fromNode, "dragstart", { dataTransfer: dt }); h.fire(toNode, "dragover", { dataTransfer: dt }); h.fire(toNode, "drop", { dataTransfer: dt }); h.fire(fromNode, "dragend", { dataTransfer: dt });
         await h.flush(); h.gesture = "";
+    };
+    // a file dragged from the desktop onto a node, then up to the window like in a browser
+    h.dropFiles = async (node, files, type) => {
+        const ev = { type: type || "drop", target: node, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, dataTransfer: { types: ["Files"], files, dropEffect: "" } };
+        const t0 = ev.type;
+        for (let x = node; x; x = x.parent) { ev.currentTarget = x; for (const fn of (x.listeners[t0] || []).slice()) { fn.call(x, ev); } }
+        for (const fn of (h.winListeners[t0] || []).slice()) { fn(ev); }
+        await h.flush();
+        return ev;
     };
     h.all = (sel) => doc.body.querySelectorAll(sel);
     h.one = (sel) => doc.body.querySelector(sel);

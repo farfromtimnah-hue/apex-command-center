@@ -33,9 +33,26 @@ const getItem = (env, biz, id) => env.DB.prepare("SELECT * FROM sched_item WHERE
 // The posting accounts: Instagram and Facebook. A YouTube channel is returned only when asked for (withYoutube): the rhythm,
 // the focus setting and the generic item list are for Instagram and Facebook only.
 const getConn = (env, biz, id, withYoutube) => env.DB.prepare("SELECT id, business_id, network, language, name, handle, account_id, state, sealed_token, sealed_refresh, scopes FROM social_connection WHERE id = ? AND business_id = ? AND network IN ('facebook', 'instagram'" + (withYoutube ? ", 'youtube'" : "") + ")").bind(id, biz).first();
+// Two columns come from migrations/social_post_file_names_and_cover.sql: social_media.filename and sched_item.cover_ms.
+// Until that migration is applied the Worker works as before (no file name, no cover frame). A yes is remembered; a no is asked again.
+const COLS_READY = new WeakMap();
+async function cols(env) {
+    const have = COLS_READY.get(env.DB) || { filename: false, cover: false };
+    if (!have.filename) { try { await env.DB.prepare("SELECT filename FROM social_media LIMIT 1").first(); have.filename = true; } catch (e) { /* not applied yet */ } }
+    if (!have.cover) { try { await env.DB.prepare("SELECT cover_ms FROM sched_item LIMIT 1").first(); have.cover = true; } catch (e) { /* not applied yet */ } }
+    COLS_READY.set(env.DB, have);
+    return have;
+}
+const MEDIA_BASE = "id, business_id, kind, mime, bytes, width, height, alt_text, check_state";
+async function mediaSel(env, more) { return MEDIA_BASE + (more ? ", " + more : "") + ((await cols(env)).filename ? ", filename" : ""); }
+// A file name is shown as text only. Path pieces, control characters and long names are cut here, once.
+export function cleanFileName(v) {
+    if (typeof v !== "string") { return ""; }
+    return v.replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").replace(/^.*[\\/]/, "").trim().slice(0, 200);
+}
 async function mediaFor(env, biz, ids) {
     if (!ids.length) { return []; }
-    const rows = (await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, sha256, alt_text, check_state FROM social_media WHERE business_id = ? AND id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids).all()).results || [];
+    const rows = (await env.DB.prepare("SELECT " + (await mediaSel(env, "sha256")) + " FROM social_media WHERE business_id = ? AND id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids).all()).results || [];
     return rows;
 }
 const cleanText = (v, max) => (typeof v === "string" ? cleanCaption(v).slice(0, max) : null);
@@ -61,7 +78,7 @@ function itemOut(r, marked, yt) {
         scheduled_for_ms: r.scheduled_for_ms, scheduled_local: r.scheduled_local, time12: r.scheduled_for_ms ? formatEastern12(r.scheduled_for_ms) : null,
         status: r.status, approved_by: r.approved_by, approved_at: r.approved_at, post_url: r.post_url, published_at: r.published_at,
         error_code: r.error_code, reason, unknown_outcome: !!r.unknown_outcome, attempts: r.attempts, next_attempt_at: r.next_attempt_at, updated_at: r.updated_at,
-        reapprove: !!(marked && marked.has(r.id) && r.status === "draft"),
+        reapprove: !!(marked && marked.has(r.id) && r.status === "draft"), cover_ms: Number(r.cover_ms) || 0,
         yt: r.format === YT_FORMAT && yt ? { title: yt.title, privacy: yt.privacy, synthetic: !!yt.synthetic } : null
     };
 }
@@ -118,7 +135,7 @@ async function statsOf(env, biz, from, to) {
         return out;
     } catch (e) { return {}; }
 }
-const mediaOut = (m) => ({ id: m.id, kind: m.kind, mime: m.mime, bytes: m.bytes, width: m.width, height: m.height, alt_text: m.alt_text, check_state: m.check_state });
+const mediaOut = (m) => ({ id: m.id, kind: m.kind, mime: m.mime, bytes: m.bytes, width: m.width, height: m.height, alt_text: m.alt_text, check_state: m.check_state, filename: m.filename || null });
 
 async function readBody(request, deps) {
     const len = Number(request.headers.get("Content-Length") || 0);
@@ -140,7 +157,7 @@ async function listAction(request, env, deps, biz, ms) {
     const conns = (await env.DB.prepare("SELECT c.id, c.network, c.language, c.name, c.handle, c.account_id, c.state, c.sealed_token, a.posting_enabled, a.daily_cap FROM social_connection c LEFT JOIN sched_account a ON a.connection_id = c.id AND a.business_id = c.business_id WHERE c.business_id = ? AND c.network IN ('facebook', 'instagram') ORDER BY c.network DESC, c.language DESC").bind(biz).all()).results || [];
     const accounts = conns.map((c) => ({ id: c.id, network: c.network, language: c.language, name: c.name, handle: c.handle, health: health(c, env, biz), posting_enabled: !!c.posting_enabled, daily_cap: c.daily_cap || DAILY_CAP_DEFAULT }));
     const wanted = new Set(); [items, unscheduled, needs, marks].forEach((l) => l.forEach((r) => parseIdList(r.media_ids).forEach((id) => wanted.add(id))));
-    const media = (await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, alt_text, check_state FROM social_media WHERE business_id = ? AND check_state = 'ok' ORDER BY created_at DESC LIMIT 60").bind(biz).all()).results || [];
+    const media = (await env.DB.prepare("SELECT " + (await mediaSel(env)) + " FROM social_media WHERE business_id = ? AND check_state = 'ok' ORDER BY created_at DESC LIMIT 60").bind(biz).all()).results || [];
     const have = new Set(media.map((x) => x.id));
     const extra = [...wanted].filter((id) => !have.has(id));
     const more = extra.length ? await mediaFor(env, biz, extra) : [];
@@ -192,6 +209,11 @@ async function checkItemInput(env, deps, biz, raw, base) {
     let alts = has("alt_texts") ? raw.alt_texts : base ? (() => { try { return JSON.parse(base.alt_texts || "[]"); } catch (e) { return []; } })() : [];
     if (!Array.isArray(alts) || alts.length > ids.length || !alts.every((x) => typeof x === "string" && x.length <= 1000)) { return { error: bad(deps) }; }
     v.alt_texts = ids.map((_, i) => cleanText(alts[i] || "", 400) || "");
+    // The cover frame of an Instagram reel, in milliseconds (Graph API thumb_offset). Only a reel has one.
+    const coverRaw = has("cover_ms") ? raw.cover_ms : base ? (Number(base.cover_ms) || 0) : 0;
+    if (!Number.isInteger(coverRaw) || coverRaw < 0 || coverRaw > 3600000 || (coverRaw > 0 && format !== "ig_reel")) { return { error: bad(deps) }; }
+    if (coverRaw > 0 && !(await cols(env)).cover) { return { error: deps.jsonErr2("O quadro de capa ainda não está disponível.", "The cover frame is not available yet.", 409, { available: false }) }; }
+    v.cover_ms = coverRaw;
     if (has("scheduled_local")) {
         const tm = timeFrom(raw.scheduled_local);
         if (!tm.ok) { return { error: timeRefused(deps, tm) }; }
@@ -239,14 +261,29 @@ async function createAction(env, deps, biz, body, actor, ms) {
         }
     }
     // One env.DB.batch: the group, its items, their log rows and the YouTube videos are all saved or none are (S2).
-    const groupId = crypto.randomUUID();
-    const stmts = [env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, ?, ?, 'person', ?, ?)").bind(groupId, biz, title, notes, actor, iso(ms))];
+    // group_id: the window of a saved draft group was opened again. The group keeps its id; its old drafts (and only drafts) are
+    // replaced by what the window now holds, in this same batch. A scheduled or posted sibling is never touched.
+    let groupId = crypto.randomUUID();
+    const stmts = [];
+    if (body.group_id !== undefined) {
+        if (typeof body.group_id !== "string" || !ID_RE.test(body.group_id)) { return bad(deps); }
+        if (!(await env.DB.prepare("SELECT id FROM sched_group WHERE id = ? AND business_id = ?").bind(body.group_id, biz).first())) { return notFound(deps); }
+        groupId = body.group_id;
+        const old = (await env.DB.prepare("SELECT id FROM sched_item WHERE group_id = ? AND business_id = ? AND status = 'draft'").bind(groupId, biz).all()).results || [];
+        for (const o of old) {
+            stmts.push(env.DB.prepare("UPDATE sched_item SET status = 'canceled', lock_until = NULL, updated_at = ? WHERE id = ? AND business_id = ? AND status = 'draft'").bind(iso(ms), o.id, biz));
+            stmts.push(logStmt(env, biz, o.id, actor, "cancel", "draft replaced by the reopened window", null, ms));
+        }
+    } else {
+        stmts.push(env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, ?, ?, 'person', ?, ?)").bind(groupId, biz, title, notes, actor, iso(ms)));
+    }
     const ids = [];
     for (const v of checked) {
         const id = crypto.randomUUID();
         ids.push(id);
         stmts.push(env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
             .bind(id, biz, groupId, v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, ZONE, actor, iso(ms), iso(ms)));
+        if (v.cover_ms > 0) { stmts.push(env.DB.prepare("UPDATE sched_item SET cover_ms = ? WHERE id = ? AND business_id = ?").bind(v.cover_ms, id, biz)); }
         stmts.push(logStmt(env, biz, id, actor, "create", v.connection_id + " " + v.format, null, ms));
     }
     const ytIds = [];
@@ -286,11 +323,12 @@ async function updateAction(env, deps, biz, body, actor, ms) {
         if (utf8Bytes(v.caption) > YT.descMax || hasAngle(v.caption)) { return bad(deps); }
     }
     const ytChanged = !!ytNew && (ytNew.title !== yt.title || ytNew.privacy !== yt.privacy || ytNew.synthetic !== (yt.synthetic ? 1 : 0));
-    const changed = ytChanged || v.connection_id !== row.connection_id || v.format !== row.format || v.caption !== cleanCaption(row.caption) || JSON.stringify(v.media_ids) !== JSON.stringify(parseIdList(row.media_ids)) || v.scheduled_for_ms !== row.scheduled_for_ms;
+    const changed = ytChanged || v.connection_id !== row.connection_id || v.format !== row.format || v.caption !== cleanCaption(row.caption) || JSON.stringify(v.media_ids) !== JSON.stringify(parseIdList(row.media_ids)) || v.scheduled_for_ms !== row.scheduled_for_ms || v.cover_ms !== (Number(row.cover_ms) || 0);
     const reset = !!row.approved_by && changed;
     const res = await env.DB.prepare("UPDATE sched_item SET connection_id = ?, format = ?, caption = ?, media_ids = ?, alt_texts = ?, scheduled_for_ms = ?, scheduled_local = ?, status = ?, approved_by = ?, approved_at = ?, approved_hash = ?, error_code = ?, error_text = ?, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?")
         .bind(v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, reset ? "draft" : row.status, reset ? null : row.approved_by, reset ? null : row.approved_at, reset ? null : row.approved_hash, reset ? null : row.error_code, reset ? null : row.error_text, iso(ms), row.id, biz, row.status).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
+    if (v.cover_ms !== (Number(row.cover_ms) || 0)) { await env.DB.prepare("UPDATE sched_item SET cover_ms = ? WHERE id = ? AND business_id = ?").bind(v.cover_ms, row.id, biz).run(); }
     if (ytChanged) { await env.DB.prepare("UPDATE sched_youtube_post SET title = ?, privacy = ?, synthetic = ?, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(ytNew.title, ytNew.privacy, ytNew.synthetic, iso(ms), row.id, biz).run(); }
     await log(env, biz, row.id, actor, "edit", reset ? "changed, approve again" : "edited", null, ms);
     return deps.jsonOk({ item: Object.assign(await outOf(env, biz, await getItem(env, biz, row.id)), { reapprove: reset }), approval_reset: reset });
@@ -458,8 +496,10 @@ async function mediaStart(env, deps, biz, body, actor, ms) {
     const n = await env.DB.prepare("SELECT COUNT(*) n FROM social_media WHERE business_id = ?").bind(biz).first();
     if (Number(n.n) >= MEDIA_LIMITS.perBusinessMax) { return deps.jsonErr2("Muitos arquivos guardados. Remova alguns.", "Too many stored files. Remove some.", 400); }
     const id = crypto.randomUUID();
+    const fname = cleanFileName(body.filename);
     await env.DB.prepare("INSERT INTO social_media (id, business_id, r2_key, bytes, created_by, created_at, check_state, part_hashes) VALUES (?, ?, ?, ?, ?, ?, 'uploading', '{}')")
         .bind(id, biz, "social-media/" + biz + "/" + id + ".pending", body.bytes, actor, iso(ms)).run();
+    if (fname && (await cols(env)).filename) { await env.DB.prepare("UPDATE social_media SET filename = ? WHERE id = ? AND business_id = ?").bind(fname, id, biz).run(); }
     await log(env, biz, null, actor, "media-start", id, null, ms);
     return deps.jsonOk({ media_id: id, part_bytes: MEDIA_LIMITS.partBytes, parts: body.parts });
 }
@@ -524,7 +564,7 @@ async function mediaFinish(env, deps, biz, body, actor, ms) {
     const sha = await fingerprint(Array.from({ length: total }, (_, i) => hashes[String(i + 1)]));
     await env.DB.prepare("UPDATE social_media SET check_state = 'ok', upload_id = NULL, sha256 = ?, check_note = 'size and length reported by the browser are not checked' WHERE id = ? AND business_id = ?").bind(sha, row.id, biz).run();
     await log(env, biz, null, actor, "media-finish", row.id, sha, ms);
-    return deps.jsonOk({ media: mediaOut(await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, alt_text, check_state FROM social_media WHERE id = ? AND business_id = ?").bind(row.id, biz).first()) });
+    return deps.jsonOk({ media: mediaOut(await env.DB.prepare("SELECT " + (await mediaSel(env)) + " FROM social_media WHERE id = ? AND business_id = ?").bind(row.id, biz).first()) });
 }
 async function mediaRemove(env, deps, biz, body, actor, ms) {
     if (!body || typeof body.media_id !== "string" || !ID_RE.test(body.media_id)) { return bad(deps); }

@@ -112,6 +112,8 @@ export async function sha256Hex(text) {
 export async function approvalHash(item, mediaRows) {
     const shas = (mediaRows || []).map((r) => String(r.sha256 || ""));
     const base = [String(item.connection_id), String(item.format), cleanCaption(item.caption), shas, Number(item.scheduled_for_ms)];
+    // The cover frame of an Instagram reel. Added only when set, so every post approved before it existed keeps its hash.
+    if (Number(item.cover_ms) > 0) { base.push("cover", Number(item.cover_ms)); }
     if (item.format === YT_FORMAT) { base.push(cleanTitle(item.yt_title), String(item.yt_privacy || ""), item.yt_synthetic ? 1 : 0); }
     return await sha256Hex(JSON.stringify(base));
 }

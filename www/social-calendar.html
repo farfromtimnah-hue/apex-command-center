@@ -381,6 +381,23 @@
     .tray { display: flex; flex-direction: column; gap: 8px; }
     .tray-item { display: flex; gap: 10px; align-items: center; background: var(--card); border-radius: 14px; padding: 8px; flex-wrap: wrap; }
     .tray-item input[type=text] { flex: 1; min-width: 140px; font: inherit; font-size: 14px; min-height: 40px; border-radius: 12px; border: 1px solid var(--border); padding: 6px 10px; }
+    .vcard { display: flex; gap: 10px; align-items: center; min-width: 0; text-align: left; }
+    .vtext { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .vname { font-size: 14px; overflow-wrap: anywhere; }
+    .vmeta { font-size: 12px; color: var(--muted); }
+    .thumb.vthumb { width: 96px; height: 96px; flex: none; overflow: hidden; }
+    .vstill { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lib.lib-cards { flex-direction: column; }
+    .lib.lib-cards button { width: 100%; padding: 6px; border-color: var(--border); background: var(--card); }
+    .lib.lib-cards button:hover { border-color: var(--gold); }
+    .cover { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 8px; border: 1px dashed var(--border); border-radius: 12px; }
+    .cover-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .cover-row input[type=range] { flex: 1; min-width: 160px; }
+    .cover-img { width: 72px; height: 72px; border-radius: 10px; object-fit: cover; background: var(--fill); }
+    .np-ups { display: flex; flex-direction: column; gap: 6px; }
+    .np-up { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+    .lang-box.dz { border-color: var(--gold); background: var(--gold-dim); }
+    .sheet-foot .btn-gold { min-width: 220px; }
     .lib { display: flex; gap: 6px; flex-wrap: wrap; }
     .lib button { background: none; border: 2px solid transparent; border-radius: 12px; padding: 0; cursor: pointer; }
     .preview { background: var(--card); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -585,13 +602,24 @@
           headers["Content-Type"] = "application/json";
           fetchOpts.body = JSON.stringify(opts.body);
         }
+        if (opts && opts.signal) { fetchOpts.signal = opts.signal; }
         return fetch(WORKER_URL + path, fetchOpts);
       });
     }
     // One 8 MB part of a file, sent as raw bytes.
-    function apiRaw(path, blob) {
+    function apiRaw(path, blob, signal) {
       return getToken().then(function (token) {
-        return fetch(WORKER_URL + path, { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "application/octet-stream" }, body: blob });
+        var o = { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "application/octet-stream" }, body: blob };
+        if (signal) { o.signal = signal; }
+        return fetch(WORKER_URL + path, o);
+      });
+    }
+    // A file from the Worker as a blob (the staff file route needs the sign in header, so a plain video address cannot be used). range: "bytes=0-1023" or nothing.
+    function apiGet(path, range) {
+      return getToken().then(function (token) {
+        var h = { "Authorization": "Bearer " + token };
+        if (range) { h["Range"] = range; }
+        return fetch(WORKER_URL + path, { method: "GET", headers: h });
       });
     }
 
@@ -850,7 +878,9 @@
             if (!fm) { return; }
             if (fm.firstOnly && n > 1) { warnings.push(err("fb_first_only", "O Facebook recebe só a primeira foto (carrossel ainda não está disponível para o Facebook).", "Facebook gets the first picture only (carousels are not available yet for Facebook).")); }
             var ids = L.files.map(function (x) { return x.id; });
-            items.push({ connection_id: acct.id, format: fm.format, caption: words, media_ids: fm.firstOnly ? ids.slice(0, 1) : ids, alt_texts: (fm.firstOnly ? L.files.slice(0, 1) : L.files).map(function (x) { return x.alt || ""; }) });
+            var itm = { connection_id: acct.id, format: fm.format, caption: words, media_ids: fm.firstOnly ? ids.slice(0, 1) : ids, alt_texts: (fm.firstOnly ? L.files.slice(0, 1) : L.files).map(function (x) { return x.alt || ""; }) };
+            if (fm.format === "ig_reel" && L.files[0] && L.files[0].cover > 0) { itm.cover_ms = L.files[0].cover; }   // Instagram only: the cover frame in milliseconds
+            items.push(itm);
           });
           if (L.chans.yt) {
             var ytl = (f.ytAccounts || []).filter(function (a) { return a.language === l; })[0];
@@ -881,7 +911,7 @@
         var first = "";
         langs.forEach(function (l) { if (!first && f.langs[l].main) { first = f.langs[l].main; } });
         var res = { ok: !errors.length, errors: errors, warnings: warnings };
-        if (res.ok) { res.body = { title: (first || "Post").slice(0, 60), scheduled_local: local, items: items, youtube: youtube }; }
+        if (res.ok) { res.body = { title: (first || "Post").slice(0, 60), scheduled_local: local, items: items, youtube: youtube }; if (f.groupId) { res.body.group_id = f.groupId; } }
         return res;
       }
       return { TYPES: TYPES, TYPE_RULE_CONFIRMED: TYPE_RULE_CONFIRMED, DEFAULT_SLOTS: DEFAULT_SLOTS, typeOf: typeOf, formatFor: formatFor, nextSlot: nextSlot, plan: plan, capFor: capFor, fits: fits, IG_MAX: IG_MAX };
@@ -1098,9 +1128,134 @@
       for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
       return null;
     }
-    function thumbFor(id, cls) {
+    // ---- videos: file name, size, length and a still picture (made here in the browser from the video) ----------------
+    var VI = {};                 // media id -> { still, dur, black } or { failed: true }
+    var VFILES = {};             // media id -> the File (or blob) held in this tab, so no second download is needed
+    var VQUEUE = Promise.resolve();
+    var VI_KEY = "apex_sc_vinfo", VI_MAX = 40;
+    var BLACK_BELOW = 18;        // average brightness (0 to 255) under this counts as nearly black
+    (function () {
+      try { var o = JSON.parse(localStorage.getItem(VI_KEY) || "{}"); Object.keys(o).forEach(function (k) { if (o[k] && typeof o[k].still === "string" && /^data:image\/jpeg;base64,/.test(o[k].still)) { VI[k] = { still: o[k].still, dur: Number(o[k].dur) || 0, black: !!o[k].black }; } }); } catch (e) { /* no stored pictures */ }
+    })();
+    function saveVI() {
+      try {
+        var keys = Object.keys(VI).filter(function (k) { return VI[k] && VI[k].still; }).slice(-VI_MAX), o = {};
+        keys.forEach(function (k) { o[k] = { still: VI[k].still, dur: VI[k].dur, black: VI[k].black }; });
+        localStorage.setItem(VI_KEY, JSON.stringify(o));
+      } catch (e) { /* storage full or off: the pictures are made again next time */ }
+    }
+    function fmtMB(bytes) { return (Math.round((Number(bytes) || 0) / 104857.6) / 10).toFixed(1) + " MB"; }
+    function fmtLen(ms) { var s = Math.round((Number(ms) || 0) / 1000); return Math.floor(s / 60) + ":" + pad2(s % 60); }
+    function fmtClock(ms) { var n = Math.max(0, Math.round((Number(ms) || 0) / 100)), s = Math.floor(n / 10); return Math.floor(s / 60) + ":" + pad2(s % 60) + "." + (n % 10); }
+    function mediaName(m) { return (m && m.filename) || (m && m.kind === "video" ? t("Vídeo (nome não salvo)", "Video (name not saved)") : t("Foto (nome não salvo)", "Picture (name not saved)")); }
+    function mediaMeta(m) {
+      var parts = [];
+      if (m && m.bytes) { parts.push(fmtMB(m.bytes)); }
+      if (m && m.kind === "video") { var v = VI[m.id]; parts.push(v && v.dur ? fmtLen(v.dur) : t("lendo a duração...", "reading the length...")); }
+      return parts.join(" · ");
+    }
+    // Draws one frame of a video blob. Resolves { still, dur, black } or null. The picture never leaves this tab unless the page stores it.
+    var Still = {
+      make: function (blob, atMs) {
+        return new Promise(function (resolve) {
+          var done = false, url = "", v;
+          function end(r) { if (done) { return; } done = true; try { if (url) { URL.revokeObjectURL(url); } } catch (e) { /* nothing to free */ } resolve(r); }
+          try {
+            url = URL.createObjectURL(blob); v = document.createElement("video");
+            v.muted = true; v.preload = "auto"; v.setAttribute("playsinline", ""); v.setAttribute("muted", "");
+            window.setTimeout(function () { end(null); }, 15000);
+            var want = Math.max(0, Number(atMs) || 0) / 1000, seeking = false;
+            var draw = function () {
+              try {
+                var w = v.videoWidth || 0, h = v.videoHeight || 0;
+                if (!w || !h) { return end(null); }
+                var sc = Math.min(1, 320 / w), c = document.createElement("canvas");
+                c.width = Math.max(1, Math.round(w * sc)); c.height = Math.max(1, Math.round(h * sc));
+                var cx = c.getContext("2d"); cx.drawImage(v, 0, 0, c.width, c.height);
+                var tiny = document.createElement("canvas"); tiny.width = 24; tiny.height = 24;
+                var tx = tiny.getContext("2d"); tx.drawImage(c, 0, 0, 24, 24);
+                var px = tx.getImageData(0, 0, 24, 24).data, sum = 0;
+                for (var i = 0; i < px.length; i += 4) { sum += (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114); }
+                var avg = sum / (px.length / 4);
+                end({ still: c.toDataURL("image/jpeg", 0.7), dur: Math.round((v.duration || 0) * 1000), black: avg < BLACK_BELOW });
+              } catch (e) { end(null); }
+            };
+            v.addEventListener("error", function () { end(null); });
+            v.addEventListener("loadeddata", function () {
+              if (want <= 0.001) { return draw(); }
+              seeking = true; try { v.currentTime = Math.min(want, Math.max(0, (v.duration || want) - 0.05)); } catch (e) { end(null); }
+            });
+            v.addEventListener("seeked", function () { if (seeking) { draw(); } });
+            v.src = url;
+          } catch (e) { end(null); }
+        });
+      }
+    };
+    function langWith(id) { var sh = state.sheet; if (!sh) { return ""; } for (var i = 0; i < LANGS.length; i++) { if (sh.langs[LANGS[i]].files.indexOf(id) >= 0) { return LANGS[i]; } } return ""; }
+    function fillThumb(s, id) {
+      s.textContent = "";
+      var v = VI[id];
+      if (v && v.still) { var img = el("img", "vstill"); img.alt = ""; img.src = v.still; s.appendChild(img); }
+      else { s.appendChild(document.createTextNode(v && v.failed ? t("sem imagem", "no picture") : t("VÍDEO", "VIDEO"))); }
+    }
+    // The picture, the length and the cover box change in place when the picture arrives (typing is never interrupted).
+    function paintVideo(id) {
+      var n = document.querySelectorAll("[data-vid]"), i;
+      for (i = 0; i < n.length; i++) { if (n[i].getAttribute("data-vid") === id) { fillThumb(n[i], id); } }
+      var mm = document.querySelectorAll("[data-vmeta]");
+      for (i = 0; i < mm.length; i++) { if (mm[i].getAttribute("data-vmeta") === id) { mm[i].textContent = mediaMeta(mediaById(id)); } }
+      var cv = document.querySelectorAll("[data-cover]"), l = langWith(id);
+      for (i = 0; i < cv.length; i++) { if (l && cv[i].getAttribute("data-cover") === id) { cv[i].replaceWith(coverBox(state.sheet, l, state.sheet.langs[l], id)); } }
+    }
+    function readVideoInfo(id) {
+      var f = VFILES[id];
+      var src = f ? Promise.resolve(f) : apiGet("/api/bs/social/posts/media/" + encodeURIComponent(id), "bytes=0-6291455").then(function (r) { return r.ok || r.status === 206 ? r.blob() : null; });
+      return src.then(function (b) { return b ? Still.make(b, 0) : null; }).catch(function () { return null; });
+    }
+    function ensureVideoInfo(id) {
+      var cur = VI[id];
+      if (cur && (cur.still || cur.failed || cur.busy)) { return; }
+      VI[id] = { busy: true };
+      VQUEUE = VQUEUE.then(function () { return readVideoInfo(id); }).then(function (info) {
+        VI[id] = info ? { still: info.still, dur: info.dur, black: info.black } : { failed: true };
+        if (info) { saveVI(); }
+        paintVideo(id);
+      });
+    }
+    // The whole video, only when the person asks (a start of the file did not show a picture, or a cover frame is wanted).
+    function loadWholeVideo(id) {
+      VI[id] = { busy: true }; paintVideo(id);
+      return apiGet("/api/bs/social/posts/media/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.blob() : null; }).then(function (b) {
+        if (!b) { return null; }
+        VFILES[id] = b; return Still.make(b, 0);
+      }).catch(function () { return null; }).then(function (info) {
+        VI[id] = info ? { still: info.still, dur: info.dur, black: info.black } : { failed: true };
+        if (info) { saveVI(); }
+        paintVideo(id);
+      });
+    }
+    function videoThumb(id, cls, auto) {
+      var s = el("span", cls || "thumb"); s.setAttribute("data-vid", id); fillThumb(s, id);
+      if (auto) { ensureVideoInfo(id); }
+      return s;
+    }
+    // One file as the person needs to see it: picture, name, size, length. Names are shown as text only.
+    function mediaCard(id, noAction) {
+      var m = mediaById(id) || { id: id, kind: "image" };
+      var c = el("div", "vcard"); c.setAttribute("data-mid", id);
+      c.appendChild(m.kind === "video" ? videoThumb(id, "thumb vthumb", true) : thumbFor(id));
+      var tx = el("div", "vtext");
+      tx.appendChild(el("b", "vname", mediaName(m)));
+      var meta = el("span", "vmeta", mediaMeta(m)); meta.setAttribute("data-vmeta", id); tx.appendChild(meta);
+      if (!noAction && m.kind === "video" && VI[id] && VI[id].failed && !VFILES[id]) {
+        tx.appendChild(btn(t("Mostrar imagem (baixa " + fmtMB(m.bytes) + ")", "Show picture (downloads " + fmtMB(m.bytes) + ")"), "btn-line sm", function () { loadWholeVideo(id); }));
+      }
+      c.appendChild(tx);
+      return c;
+    }
+    function thumbFor(id, cls, auto) {
       var m = mediaById(id);
-      if (m && m.kind === "video") { return el("span", cls || "thumb", t("VÍDEO", "VIDEO")); }
+      if (m && m.kind === "video") { return videoThumb(id, cls || "thumb", auto); }
       var img = el("img", cls || "thumb");
       img.alt = "";
       if (thumbCache[id]) { img.src = thumbCache[id]; return img; }
@@ -1798,7 +1953,15 @@
       if (link) { var a = el("a", "post-link", it.format === "yt_short" ? t("Abrir no YouTube", "Open on YouTube") : t("Abrir o post", "Open the post")); a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
       var acts = el("div", "sc-actions");
       var s = it.status;
-      if (s === "draft" || s === "held") { acts.appendChild(btn(key === "needs" ? t("Aprovar", "Approve") : t("Agendar", "Schedule"), "btn-gold", function () { var chk = SC.checkApprove(it, nowMs()); if (!chk.ok) { setMsg(t(chk.pt, chk.en), true); return; } act("/api/bs/social/posts/schedule", { item_id: it.id }, key === "needs" ? t("Aprovado e agendado.", "Approved and scheduled.") : t("Agendado.", "Scheduled.")).then(function (r) { if (r) { dropMoved(it.id); } if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
+      var mates = s === "draft" ? groupDrafts(it) : [];
+      if (mates.length >= 2) {
+        row.appendChild(el("div", "sc-note", t("Parte de um grupo de " + mates.length + " rascunhos. Editar abre todos juntos.", "Part of a group of " + mates.length + " drafts. Edit opens them all together.")));
+        acts.appendChild(btn(t("Agendar todos (" + mates.length + ")", "Schedule all (" + mates.length + ")"), "btn-gold", function () {
+          for (var gi = 0; gi < mates.length; gi++) { var gc = SC.checkApprove(mates[gi], nowMs()); if (!gc.ok) { setMsg(t(gc.pt, gc.en), true); return; } }
+          act("/api/bs/social/posts/schedule", { group_id: it.group_id }, t("Todos agendados.", "All scheduled.")).then(function (r) { mates.forEach(function (m) { dropMoved(m.id); }); if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } });
+        }));
+      }
+      if (s === "draft" || s === "held") { acts.appendChild(btn(key === "needs" ? t("Aprovar", "Approve") : t("Agendar", "Schedule"), mates.length >= 2 ? "btn-line" : "btn-gold", function () { var chk = SC.checkApprove(it, nowMs()); if (!chk.ok) { setMsg(t(chk.pt, chk.en), true); return; } act("/api/bs/social/posts/schedule", { item_id: it.id }, key === "needs" ? t("Aprovado e agendado.", "Approved and scheduled.") : t("Agendado.", "Scheduled.")).then(function (r) { if (r) { dropMoved(it.id); } if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
       if (s === "held" || s === "failed" || s === "retry") { acts.appendChild(btn(t("Tentar de novo", "Try again"), "btn-line", function () { act("/api/bs/social/posts/retry-now", { item_id: it.id }, t("Vai tentar de novo.", "Will try again.")); }, "admin-post-calendar#change#9")); }
       if (["draft", "scheduled", "held", "failed", "retry"].indexOf(s) >= 0) { acts.appendChild(btn(t("Editar", "Edit"), "btn-line", function () { openSheet(it); }, "admin-post-calendar#change#3")); }
       if (SC.isMovable(it)) { acts.appendChild(btn(t("Mover", "Move"), "btn-line", function () { toggleMove(it); })); }
@@ -2061,7 +2224,7 @@
     // three channels. Pressing Schedule here is the person's approval; saving a draft approves nothing.
     var LANGS = ["en", "pt"];
     var CHANS = ["ig", "fb", "yt"];
-    function newLang() { return { files: [], alts: {}, chans: { ig: false, fb: false, yt: false }, main: "", over: {}, ytTitle: "", ytPrivacy: "unlisted", ytSynthetic: false, type: "", typeAuto: true }; }
+    function newLang() { return { files: [], alts: {}, cover: {}, coverImg: {}, coverBlack: {}, chans: { ig: false, fb: false, yt: false }, main: "", over: {}, ytTitle: "", ytPrivacy: "unlisted", ytSynthetic: false, type: "", typeAuto: true }; }
     function langName(l) { return l === "en" ? t("Inglês", "English") : t("Português", "Portuguese"); }
     function accountOf(l, c) {
       var net = c === "ig" ? "instagram" : "facebook", list = (state.data && state.data.accounts) || [];
@@ -2095,12 +2258,14 @@
       sh.ampm = h >= 12 ? "PM" : "AM"; sh.hour = String(h % 12 === 0 ? 12 : h % 12); sh.minute = s.time.slice(3, 5);
       sh.slot = s;
     }
-    function fileObjs(L) { return L.files.map(function (id) { var m = mediaById(id) || { kind: "image" }; return { id: id, kind: m.kind, alt: L.alts[id] || "" }; }); }
+    function fileObjs(L) { return L.files.map(function (id) { var m = mediaById(id) || { kind: "image" }; return { id: id, kind: m.kind, alt: L.alts[id] || "", cover: L.cover[id] || 0 }; }); }
     function syncType(L) { if (L.typeAuto) { L.type = NP.typeOf(fileObjs(L)); } }
     function openSheet(item, preset) {
       if (!state.data) { return; }
-      var sh = { editId: item ? item.id : "", langs: { en: newLang(), pt: newLang() }, active: "en", prevChan: { en: "ig", pt: "ig" }, open: {}, ask: {}, date: "", hour: "9", minute: "00", ampm: "AM", dateAuto: !item, slot: null, error: "", notes: [], uploadMsg: { en: "", pt: "" }, busy: false };
+      var sh = { editId: item ? item.id : "", langs: { en: newLang(), pt: newLang() }, active: "en", prevChan: { en: "ig", pt: "ig" }, open: {}, ask: {}, date: "", hour: "9", minute: "00", ampm: "AM", dateAuto: !item, slot: null, error: "", notes: [], uploadMsg: { en: "", pt: "" }, ups: [], busy: false };
       if (item) {
+        var sibs = item.status === "draft" ? groupDrafts(item) : [];
+        if (sibs.length >= 2) { return openGroupSheet(sh, sibs); }
         var a = acctById(item.connection_id), l = a && a.language === "pt" ? "pt" : "en", L = sh.langs[l];
         var c = a && a.network === "instagram" ? "ig" : a && a.network === "youtube" ? "yt" : "fb";
         L.files = item.media_ids.slice(); item.media_ids.forEach(function (id, i) { L.alts[id] = (item.alt_texts && item.alt_texts[i]) || ""; });
@@ -2127,6 +2292,50 @@
         showSheet(sh);
       });
     }
+    // ---- a saved draft group opens again as the one window it was made in --------------------------------------------
+    function groupDrafts(it) {
+      if (!it || !it.group_id) { return it ? [it] : []; }
+      var seen = {}, out = [];
+      allItems().concat((state.data && state.data.unscheduled) || [], (state.data && state.data.needs_you && state.data.needs_you.reapprove) || []).forEach(function (x) {
+        if (x.group_id === it.group_id && x.status === "draft" && !seen[x.id]) { seen[x.id] = 1; out.push(x); }
+      });
+      return out;
+    }
+    function openGroupSheet(sh, items) {
+      sh.groupId = items[0].group_id; sh.editId = "";   // a group is saved as a new set: no single post is being edited
+      var best = {};
+      items.forEach(function (it) {
+        var a = acctById(it.connection_id); if (!a) { return; }
+        var l = a.language === "pt" ? "pt" : "en", L = sh.langs[l];
+        var c = a.network === "instagram" ? "ig" : a.network === "youtube" ? "yt" : "fb";
+        L.chans[c] = true; L.caps = L.caps || {}; L.caps[c] = it.caption || "";
+        if (it.media_ids.length > (best[l] ? best[l].media_ids.length : 0)) { best[l] = it; }
+        if (c === "ig" && /reel/.test(it.format) && it.cover_ms > 0 && it.media_ids[0]) { L.cover[it.media_ids[0]] = it.cover_ms; }
+        if (c === "yt" && it.yt) { L.ytTitle = it.yt.title || ""; L.ytPrivacy = it.yt.privacy || "unlisted"; L.ytSynthetic = !!it.yt.synthetic; }
+        var ty = /reel/.test(it.format) || it.format === "yt_short" ? "reel" : it.format === "ig_carousel" ? "carousel" : "tip";
+        if (!L.type || ty === "carousel") { L.type = ty; }
+      });
+      LANGS.forEach(function (l) {
+        var L = sh.langs[l], b = best[l];
+        if (!L.caps) { return; }
+        if (b) { L.files = b.media_ids.slice(); b.media_ids.forEach(function (id, i) { L.alts[id] = (b.alt_texts && b.alt_texts[i]) || ""; }); }
+        L.typeAuto = false;
+        var order = ["ig", "fb", "yt"].filter(function (c) { return L.caps[c] !== undefined; });
+        L.main = L.caps[order[0]];
+        order.forEach(function (c) { if (L.caps[c] !== L.main) { L.over[c] = L.caps[c]; } });
+        delete L.caps;
+      });
+      sh.active = best.en ? "en" : "pt";
+      var first = items.filter(function (x) { return x.scheduled_local; })[0];
+      if (first) {
+        sh.date = first.scheduled_local.slice(0, 10); sh.dateAuto = false;
+        var h = Number(first.scheduled_local.slice(11, 13));
+        sh.ampm = h >= 12 ? "PM" : "AM"; sh.hour = String(h % 12 === 0 ? 12 : h % 12); sh.minute = first.scheduled_local.slice(14, 16);
+      }
+      if (first) { showSheet(sh); return; }
+      var here = todayDate().slice(0, 7), next = SC.addDays(here + "-01", 32).slice(0, 7);
+      ensureMonths([here, next]).then(function () { autoSlot(sh); showSheet(sh); });
+    }
     function showSheet(sh) {
       state.sheet = sh;
       document.getElementById("sheet").hidden = false;
@@ -2136,13 +2345,30 @@
       body.scrollTop = 0;
       document.getElementById("sheetClose").focus();
     }
-    function closeSheet() { state.sheet = null; document.getElementById("sheet").hidden = true; }
+    // Closing the window stops its uploads and removes the half sent files: nothing keeps running in the dark.
+    function cancelUploads(sh) {
+      var names = [];
+      (sh.ups || []).forEach(function (u) {
+        if (u.state === "done" || u.state === "failed") { return; }
+        u.canceled = true; names.push(u.name);
+        try { if (u.ctrl) { u.ctrl.abort(); } } catch (e) { /* already stopped */ }
+        dropHalf(u);
+      });
+      sh.ups = [];
+      return names;
+    }
+    function dropHalf(u) { if (u.mediaId && !u.finished) { apiFetch("/api/bs/social/media/remove", { method: "POST", body: { media_id: u.mediaId } }).catch(function () {}); } }
+    function closeSheet() {
+      var sh = state.sheet, names = sh ? cancelUploads(sh) : [];
+      state.sheet = null; document.getElementById("sheet").hidden = true;
+      if (names.length) { setMsg(t("Envio cancelado porque a janela foi fechada: ", "Upload canceled because the window was closed: ") + names.join(", ") + ".", false); }
+    }
     function sheetTime(sh) {
       var h = Number(sh.hour) % 12 + (sh.ampm === "PM" ? 12 : 0);
       return pad2(h) + ":" + sh.minute;
     }
     function formOf(sh) {
-      var f = { langs: {}, date: sh.date, time: sheetTime(sh), accounts: state.data.accounts, ytAccounts: state.data.youtube_accounts || [] };
+      var f = { langs: {}, groupId: sh.groupId || "", date: sh.date, time: sheetTime(sh), accounts: state.data.accounts, ytAccounts: state.data.youtube_accounts || [] };
       LANGS.forEach(function (l) {
         var L = sh.langs[l];
         f.langs[l] = { files: fileObjs(L), chans: L.chans, main: L.main, over: L.over, ytTitle: L.ytTitle, ytPrivacy: L.ytPrivacy, ytSynthetic: L.ytSynthetic, type: L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type };
@@ -2167,9 +2393,10 @@
       if (!sh) { return; }
       var body = document.getElementById("sheetBody");
       body.textContent = "";
-      document.getElementById("sheetTitle").textContent = sh.editId ? t("Editar publicação", "Edit post") : t("Nova publicação", "New post");
+      document.getElementById("sheetTitle").textContent = sh.editId || sh.groupId ? t("Editar publicação", "Edit post") : t("Nova publicação", "New post");
       if (sh.error) { body.appendChild(el("p", "sc-note is-error np-error", sh.error)); }
       if (sh.preset) { body.appendChild(el("div", "callout", t("Preenchendo um espaço: " + dayLabel(sh.preset.date) + " " + SC.time12(sh.preset.local) + (sh.preset.slot.type && sh.preset.slot.type !== "any" ? ", " + typeLabel(sh.preset.slot.type).toLowerCase() : "") + ". O horário já está definido.", "Filling a slot: " + dayLabel(sh.preset.date) + " " + SC.time12(sh.preset.local) + (sh.preset.slot.type && sh.preset.slot.type !== "any" ? ", " + typeLabel(sh.preset.slot.type).toLowerCase() : "") + ". The time is already set."))); }
+      if (sh.groupId) { body.appendChild(el("p", "sc-note", t("Este rascunho tem vários canais. Todos abrem juntos aqui. Ao salvar ou agendar, os rascunhos antigos deste grupo são trocados por estes.", "This draft has several channels. They all open together here. Saving or scheduling replaces this group's old drafts with these."))); }
       if (sh.editId) { body.appendChild(el("p", "sc-note", t("Se este post já foi aprovado, ele volta a rascunho e precisa ser aprovado de novo.", "If this post was already approved, it goes back to a draft and must be approved again."))); }
       var grid = el("div", "np-grid");
       var form = el("div", "np-form");
@@ -2186,8 +2413,8 @@
       body.appendChild(grid);
       var foot = el("div", "sheet-foot");
       foot.appendChild(btn(scheduleLabel(sh), "btn-gold", function () { saveSheet(true); }));
-      foot.appendChild(btn(t("Salvar como rascunho", "Save as draft"), "btn-line", function () { saveSheet(false); }));
-      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeSheet, "admin-post-calendar#write#12"));
+      foot.appendChild(btn(t("Salvar como rascunho", "Save as draft"), "btn-line sm", function () { saveSheet(false); }));
+      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line sm", closeSheet, "admin-post-calendar#write#12"));
       body.appendChild(foot);
       body.appendChild(el("p", "sc-note", t("Apertar Agendar é a sua aprovação. O Apex só publica o que uma pessoa agendou.", "Pressing Schedule is your approval. Apex posts only what a person scheduled.")));
       refreshPreview();
@@ -2215,8 +2442,7 @@
       L.files.forEach(function (id, i) {
         var m = mediaById(id) || { kind: "image" };
         var item = el("div", "tray-item");
-        item.appendChild(thumbFor(id));
-        item.appendChild(el("span", "", (m.kind === "video" ? t("Vídeo", "Video") : t("Foto", "Picture")) + " " + (i + 1)));
+        item.appendChild(mediaCard(id));
         if (m.kind !== "video") {
           var alt = el("input", ""); alt.type = "text"; alt.maxLength = 400; alt.value = L.alts[id] || ""; alt.placeholder = t("Texto alternativo (opcional)", "Alt text (optional)");
           alt.addEventListener("input", function () { L.alts[id] = alt.value; });
@@ -2224,6 +2450,7 @@
         }
         if (i > 0) { item.appendChild(btn(t("Subir", "Move up"), "btn-line sm", function () { L.files.splice(i - 1, 0, L.files.splice(i, 1)[0]); rerender(); })); }
         item.appendChild(btn(t("Tirar", "Remove"), "btn-line sm", function () { L.files.splice(i, 1); syncType(L); autoSlot(sh); rerender(); }));
+        if (m.kind === "video") { item.appendChild(coverBox(sh, l, L, id)); }
         tray.appendChild(item);
       });
       fg.appendChild(tray);
@@ -2236,12 +2463,22 @@
       fl.appendChild(el("span", "", t("Escolher arquivos", "Choose files")));
       fl.appendChild(fi);
       fg.appendChild(fl);
+      var ups = el("div", "np-ups"); ups.setAttribute("data-lang", l); fg.appendChild(ups); drawUps(sh, l, ups);
       var up = el("div", "sc-note np-upmsg", sh.uploadMsg[l]); up.setAttribute("data-lang", l); fg.appendChild(up);
+      // Files dropped on this box go into this language. Anywhere else a drop is ignored (the page also stops Chrome from opening it).
+      box.addEventListener("dragover", function (e) { if (!hasFiles(e)) { return; } e.preventDefault(); e.apexTaken = true; if (e.dataTransfer) { e.dataTransfer.dropEffect = "copy"; } box.classList.add("dz"); });
+      box.addEventListener("dragleave", function () { box.classList.remove("dz"); });
+      box.addEventListener("drop", function (e) {
+        if (!hasFiles(e)) { return; }
+        e.preventDefault(); e.apexTaken = true; box.classList.remove("dz");
+        uploadFiles(l, Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []));
+      });
       var spare = (state.data.media || []).filter(function (m) { return sh.langs.en.files.indexOf(m.id) < 0 && sh.langs.pt.files.indexOf(m.id) < 0; }).slice(0, 12);
       if (spare.length && !sh.editId) {
         fg.appendChild(el("div", "sc-note", t("Já enviados (toque para usar):", "Already uploaded (tap to use):")));
         var lib = el("div", "lib");
-        spare.forEach(function (m) { var b = el("button", ""); b.type = "button"; b.appendChild(thumbFor(m.id)); b.addEventListener("click", function () { fileAdded(l, m); rerender(); }); lib.appendChild(b); });
+        lib.className = "lib lib-cards";
+        spare.forEach(function (m) { var b = el("button", ""); b.type = "button"; b.setAttribute("aria-label", mediaName(m)); b.appendChild(mediaCard(m.id, true)); b.addEventListener("click", function () { fileAdded(l, m); rerender(); }); lib.appendChild(b); });
         fg.appendChild(lib);
       }
       box.appendChild(fg);
@@ -2421,7 +2658,11 @@
       host.appendChild(tabs);
       var c = sh.prevChan[l], p = el("div", "preview");
       var pt = el("b", ""); pt.appendChild(channelMark(CHAN_NET[c], l)); pt.appendChild(document.createTextNode(chanName(l, c) + (L.over[c] !== undefined ? " · " + t("personalizado", "custom") : ""))); p.appendChild(pt);
-      if (L.files.length) { p.appendChild(thumbFor(L.files[0], "thumb big")); }
+      if (L.files.length) {
+        var f0 = L.files[0], cimg = c === "ig" ? L.coverImg[f0] : "";
+        if (cimg) { var ci = el("img", "thumb big"); ci.alt = ""; ci.src = cimg; p.appendChild(ci); }
+        else { p.appendChild(thumbFor(f0, "thumb big", true)); }
+      }
       var words = NP.capFor(L, c);
       if (c === "yt") { p.appendChild(el("div", "post-words", (L.ytTitle || t("(sem título)", "(no title)")))); p.appendChild(el("div", "sc-note", (L.ytPrivacy === "public" ? t("Público", "Public") : L.ytPrivacy === "private" ? t("Privado", "Private") : t("Não listado", "Unlisted")) + (L.ytSynthetic ? " · " + t("com IA", "AI marked") : ""))); }
       p.appendChild(el("div", "post-words", words || t("Seu texto aparece aqui.", "Your words show here.")));
@@ -2438,6 +2679,7 @@
     function saveSheet(schedule) {
       var sh = state.sheet;
       if (!sh || sh.busy) { return; }
+      if ((sh.ups || []).some(function (u) { return u.state !== "done" && u.state !== "failed"; })) { return sheetFail(t("Um arquivo ainda está sendo enviado. Espere terminar ou cancele o envio.", "A file is still uploading. Wait for it to finish or cancel the upload.")); }
       var r = NP.plan(formOf(sh), nowMs(), schedule);
       if (!r.ok) { return sheetFail(t(r.errors[0].pt, r.errors[0].en)); }
       sh.busy = true; sh.error = "";
@@ -2460,7 +2702,7 @@
         }).catch(net);
         return;
       }
-      apiFetch("/api/bs/social/posts", { method: "POST", body: { title: r.body.title, scheduled_local: loc || "", items: r.body.items, youtube: r.body.youtube } }).then(function (rr) {
+      apiFetch("/api/bs/social/posts", { method: "POST", body: Object.assign({ title: r.body.title, scheduled_local: loc || "", items: r.body.items, youtube: r.body.youtube }, sh.groupId ? { group_id: sh.groupId } : {}) }).then(function (rr) {
         return readJson(rr).then(function (res) {
           if (!rr.ok) { return oops(rr, res); }
           if (!schedule) { return finish(); }
@@ -2492,32 +2734,89 @@
         return new Promise(function (res, rej) { c.toBlob(function (b) { if (b) { res(b); } else { rej(new Error("jpeg")); } }, "image/jpeg", 0.92); });
       });
     }
-    function uploadMsg(lang, text) {
-      var sh = state.sheet; if (sh) { sh.uploadMsg[lang] = text; }
+    function uploadMsg(lang, text, sheet) {
+      var sh = sheet || state.sheet; if (sh) { sh.uploadMsg[lang] = text; }
+      if (sh !== state.sheet) { return; }
       var n = document.querySelectorAll(".np-upmsg");
       for (var i = 0; i < n.length; i++) { if (n[i].getAttribute("data-lang") === lang) { n[i].textContent = text; } }
     }
-    function uploadOne(file, lang) {
+    function wait(ms) { return new Promise(function (res) { window.setTimeout(res, ms); }); }
+    // A browser network failure ("Failed to fetch" in Chrome, "Load failed" in Safari) has no number and no words of ours.
+    function isNetErr(e) { return !!e && e.name !== "AbortError" && (e.name === "TypeError" || /failed to fetch|load failed|networkerror|network request failed/i.test(String(e.message || ""))); }
+    function uploadErrorText(name, e) {
+      var why = isNetErr(e) ? t("a conexão caiu antes do envio terminar. Confira a internet e tente de novo.", "the connection dropped before the upload finished. Check your internet and try again.") : ((e && e.message) || t("o envio falhou.", "the upload failed."));
+      return t('Não foi possível enviar "' + name + '": ', 'Could not upload "' + name + '": ') + why;
+    }
+    // The progress lines of one language box: file name, part, and a Cancel button for each upload still running.
+    function drawUps(sh, lang, host) {
+      host.textContent = "";
+      (sh.ups || []).forEach(function (u) {
+        if (u.lang !== lang || u.state === "done" || u.state === "failed") { return; }
+        var row = el("div", "np-up");
+        row.appendChild(el("b", "", u.name));
+        row.appendChild(el("span", "sc-note", (u.size ? fmtMB(u.size) + " · " : "") + (u.state === "sending" && u.parts ? t("enviando parte ", "sending part ") + u.part + " / " + u.parts : t("esperando a vez", "waiting its turn"))));
+        row.appendChild(btn(t("Cancelar envio", "Cancel upload"), "btn-line sm", function () {
+          u.canceled = true; try { if (u.ctrl) { u.ctrl.abort(); } } catch (e) { /* already stopped */ }
+          dropHalf(u); sh.ups = sh.ups.filter(function (x) { return x !== u; });
+          uploadMsg(lang, t('Envio de "' + u.name + '" cancelado.', 'Upload of "' + u.name + '" canceled.'), sh); redrawUps(sh);
+        }));
+        host.appendChild(row);
+      });
+    }
+    function redrawUps(sh) {
+      if (sh !== state.sheet) { return; }
+      var n = document.querySelectorAll(".np-ups");
+      for (var i = 0; i < n.length; i++) { drawUps(sh, n[i].getAttribute("data-lang"), n[i]); }
+    }
+    function uploadOne(file, lang, rec) {
       var isVideo = /^video\/(mp4|quicktime)$/.test(file.type);
       var isImage = /^image\//.test(file.type);
       if (!isVideo && !isImage) { return Promise.reject(new Error(t("Só fotos e vídeos mp4 ou mov.", "Only pictures and mp4 or mov videos."))); }
+      var sig = rec && rec.ctrl ? rec.ctrl.signal : undefined;
       return (isImage ? toJpeg(file) : Promise.resolve(file)).then(function (blob) {
         var parts = Math.max(1, Math.ceil(blob.size / MAX_PART));
-        return apiFetch("/api/bs/social/media/start", { method: "POST", body: { bytes: blob.size, parts: parts } }).then(function (r) {
+        if (rec) { rec.parts = parts; rec.size = blob.size; }
+        return apiFetch("/api/bs/social/media/start", { method: "POST", body: { bytes: blob.size, parts: parts, filename: file.name || "" }, signal: sig }).then(function (r) {
           return readJson(r).then(function (s) {
             if (!r.ok) { throw new Error(errorText(r, s)); }
+            if (rec) { rec.mediaId = s.media_id; }
             var etags = [];
-            var next = function (n) {
-              if (n > parts) { return Promise.resolve(); }
-              uploadMsg(lang, t("Enviando parte ", "Sending part ") + n + " / " + parts + "...");
-              return apiRaw("/api/bs/social/media/part?id=" + encodeURIComponent(s.media_id) + "&n=" + n, blob.slice((n - 1) * MAX_PART, Math.min(blob.size, n * MAX_PART))).then(function (pr) {
-                return readJson(pr).then(function (pj) { if (!pr.ok) { throw new Error(errorText(pr, pj)); } etags.push(pj.part); return next(n + 1); });
+            // one part, again up to twice if the connection drops (a part sent twice just replaces itself on the Worker)
+            var sendPart = function (n, tries) {
+              var url = "/api/bs/social/media/part?id=" + encodeURIComponent(s.media_id) + "&n=" + n;
+              return apiRaw(url, blob.slice((n - 1) * MAX_PART, Math.min(blob.size, n * MAX_PART)), sig).then(function (pr) {
+                return readJson(pr).then(function (pj) { if (!pr.ok) { throw new Error(errorText(pr, pj)); } return pj.part; });
+              }).catch(function (e) {
+                if ((rec && rec.canceled) || !isNetErr(e) || tries >= 2) { throw e; }
+                return wait(1500 * (tries + 1)).then(function () { return sendPart(n, tries + 1); });
               });
             };
+            var next = function (n) {
+              if (n > parts) { return Promise.resolve(); }
+              if (rec && rec.canceled) { throw new Error("canceled"); }
+              if (rec) { rec.part = n; rec.state = "sending"; redrawUps(state.sheet); }
+              uploadMsg(lang, "");
+              return sendPart(n, 0).then(function (part) { if (rec && rec.canceled) { throw new Error("canceled"); } etags.push(part); return next(n + 1); });
+            };
             return next(1).then(function () {
-              return apiFetch("/api/bs/social/media/finish", { method: "POST", body: { media_id: s.media_id, parts: etags } }).then(function (fr) {
-                return readJson(fr).then(function (fj) { if (!fr.ok) { throw new Error(errorText(fr, fj)); } return fj.media; });
-              });
+              var fin = function (tries) {
+                return apiFetch("/api/bs/social/media/finish", { method: "POST", body: { media_id: s.media_id, parts: etags }, signal: sig }).then(function (fr) {
+                  return readJson(fr).then(function (fj) { if (!fr.ok) { var er = new Error(errorText(fr, fj)); er.status = fr.status; throw er; } return fj.media; });
+                }).catch(function (e) {
+                  if (rec && rec.canceled) { throw e; }
+                  // The answer may have been lost after the Worker finished the file: look for it in the list before giving up.
+                  if (isNetErr(e) && tries < 1) { return wait(1500).then(function () { return fin(tries + 1); }); }
+                  if (isNetErr(e) || e.status === 404) {
+                    return fetchMonth(state.month).then(function (a) {
+                      var found = a.r.ok && (a.body.media || []).filter(function (x) { return x.id === s.media_id; })[0];
+                      if (found) { return found; }
+                      throw e;
+                    });
+                  }
+                  throw e;
+                });
+              };
+              return fin(0).then(function (media) { if (rec) { rec.finished = true; } return media; });
             });
           });
         });
@@ -2535,10 +2834,89 @@
     }
     function uploadFiles(lang, files) {
       var sh = state.sheet;
-      if (!sh || !files.length) { return; }
-      var chain = Promise.resolve();
-      files.forEach(function (f) { chain = chain.then(function () { return uploadOne(f, lang).then(function (m) { fileAdded(lang, m); }); }); });
-      chain.then(function () { sh.uploadMsg[lang] = t("Pronto.", "Done."); if (state.sheet === sh) { rerender(); } }).catch(function (e) { sh.uploadMsg[lang] = (e && e.message) || t("O envio falhou.", "The upload failed."); if (state.sheet === sh) { rerender(); } });
+      if (!sh || !files.length) { return Promise.resolve(); }
+      sh.ups = sh.ups || [];
+      var errs = [], chain = Promise.resolve(), made = 0;
+      files.forEach(function (f) {
+        var rec = { file: f, name: f.name || t("arquivo", "file"), lang: lang, part: 0, parts: 0, size: f.size || 0, state: "queued", mediaId: "", finished: false, canceled: false, ctrl: typeof AbortController === "function" ? new AbortController() : null };
+        sh.ups.push(rec);
+        chain = chain.then(function () {
+          if (rec.canceled || state.sheet !== sh) { return null; }
+          rec.state = "sending"; redrawUps(sh);
+          return uploadOne(f, lang, rec).then(function (m) {
+            rec.state = "done";
+            if (state.sheet !== sh || rec.canceled) { return; }
+            made++;
+            if (m.kind === "video") { VFILES[m.id] = f; ensureVideoInfo(m.id); }
+            fileAdded(lang, m);
+          }).catch(function (e) {
+            if (rec.canceled) { return; }
+            rec.state = "failed"; dropHalf(rec);
+            errs.push(uploadErrorText(rec.name, e));
+          });
+        });
+      });
+      return chain.then(function () {
+        sh.ups = sh.ups.filter(function (u) { return u.state !== "done" && u.state !== "failed"; });
+        if (state.sheet !== sh) { return; }
+        sh.uploadMsg[lang] = errs.length ? errs.join(" ") : (sh.ups.length ? "" : (made ? t("Pronto.", "Done.") : sh.uploadMsg[lang]));
+        rerender();
+      });
+    }
+
+    // Cover frame of a video: a slider over its length and the chosen frame. Only Instagram reels use it.
+    function coverBox(sh, l, L, id) {
+      var box = el("div", "cover"); box.setAttribute("data-cover", id);
+      box.appendChild(el("b", "", t("Quadro de capa (opcional)", "Cover frame (optional)")));
+      box.appendChild(el("div", "sc-note", t("O Instagram usa este quadro como capa do reel. O Facebook e o YouTube escolhem a própria capa.", "Instagram uses this frame as the reel cover. Facebook and YouTube choose their own cover.")));
+      var vi = VI[id] || {}, cur = L.cover[id] || 0;
+      if (!vi.dur) {
+        if (vi.failed && !VFILES[id]) { box.appendChild(btn(t("Carregar o vídeo para escolher um quadro", "Load the video to choose a frame"), "btn-line sm", function () { loadWholeVideo(id); })); }
+        else { box.appendChild(el("div", "sc-note", t("Lendo a duração do vídeo...", "Reading the video length..."))); }
+        return box;
+      }
+      if (!VFILES[id]) {
+        box.appendChild(el("div", "np-cover-label", t("Quadro escolhido: ", "Chosen frame: ") + fmtClock(cur) + " / " + fmtClock(vi.dur)));
+        box.appendChild(btn(t("Carregar o vídeo para escolher um quadro (baixa " + fmtMB((mediaById(id) || {}).bytes) + ")", "Load the video to choose a frame (downloads " + fmtMB((mediaById(id) || {}).bytes) + ")"), "btn-line sm", function () { loadWholeVideo(id).then(function () { rerender(); }); }));
+      } else {
+        var row = el("div", "cover-row");
+        var img = el("img", "cover-img"); img.alt = ""; img.src = L.coverImg[id] || vi.still || "";
+        var lab = el("span", "np-cover-label", fmtClock(cur) + " / " + fmtClock(vi.dur));
+        var rg = el("input", "np-cover"); rg.type = "range";
+        rg.setAttribute("min", "0"); rg.setAttribute("max", String(Math.max(0, Math.floor(vi.dur / 100) * 100))); rg.setAttribute("step", "100"); rg.setAttribute("aria-label", t("Quadro de capa", "Cover frame"));
+        rg.value = String(cur);
+        rg.addEventListener("input", function () { lab.textContent = fmtClock(Number(rg.value)) + " / " + fmtClock(vi.dur); });
+        rg.addEventListener("change", function () {
+          var ms = Number(rg.value) || 0; L.cover[id] = ms; refreshPreview();
+          Still.make(VFILES[id], ms).then(function (info) {
+            if (!info) { return; }
+            L.coverImg[id] = info.still; L.coverBlack[id] = info.black; img.src = info.still;
+            if (state.sheet === sh) { var w = box.querySelector(".np-black"); if (w) { w.hidden = !info.black; w.textContent = blackText(ms); } refreshPreview(); }
+          });
+        });
+        row.appendChild(img); row.appendChild(rg); row.appendChild(lab);
+        box.appendChild(row);
+      }
+      var dark = L.coverBlack[id] !== undefined ? L.coverBlack[id] : (cur === 0 && !!vi.black);
+      var warn = el("div", "callout warn np-black", blackText(cur)); warn.hidden = !dark;
+      box.appendChild(warn);
+      return box;
+    }
+    function blackText(ms) { return ms > 0 ? t("Este quadro está quase preto. Escolha outro quadro de capa.", "This frame is nearly black. Pick another cover frame.") : t("O primeiro quadro está quase preto. Escolha outro quadro de capa.", "The first frame is nearly black. Pick another cover frame."); }
+
+    // A file dragged from the desktop: never let Chrome open it. Only a drop on a language box attaches it.
+    function hasFiles(e) {
+      var dt = e && e.dataTransfer; if (!dt) { return false; }
+      if (dt.types) { return Array.prototype.indexOf.call(dt.types, "Files") >= 0; }
+      return !!(dt.files && dt.files.length);
+    }
+    function wireFileDrops() {
+      window.addEventListener("dragover", function (e) { if (hasFiles(e)) { e.preventDefault(); if (e.dataTransfer && !e.apexTaken) { e.dataTransfer.dropEffect = "none"; } } });
+      window.addEventListener("drop", function (e) {
+        if (!hasFiles(e)) { return; }
+        e.preventDefault();
+        if (!e.apexTaken && state.sheet) { uploadMsg(state.sheet.active, t("Solte o arquivo dentro da caixa de Inglês ou de Português.", "Drop the file inside the English or Portuguese box.")); }
+      });
     }
 
     function pageReady() {
@@ -2556,6 +2934,7 @@
       document.getElementById("rhythmBtn").addEventListener("click", openRhythm);
       document.getElementById("rhythmClose").addEventListener("click", closeRhythm);
       wireDrag(document.getElementById("calHost"));
+      wireFileDrops();
       CalendarGrid.onBreakpointCross(function () { if (state.data) { load(); } });
       (function () {
         var wasNarrow = isNarrow();

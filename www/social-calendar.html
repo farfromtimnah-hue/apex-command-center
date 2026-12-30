@@ -1,0 +1,1014 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
+       native-bridge.js?v=1788495974, so it is installed before anything that can throw.
+
+       WHY: the log showed "⚡️ JS Eval error A JavaScript exception occurred"
+       with no detail, and every downstream symptom (no WIRE-INIT, no WIRE-POLL,
+       no replay block, hasListeners=false forever) is consistent with a script
+       dying early. Capacitor only prints that generic string, so the actual
+       message, file, line and stack have to be captured here.
+
+       Buffers into a cookie as well as the console, because the native log is
+       only reachable once the Capacitor plugin exists -- which is exactly what
+       may not have happened yet when the error fires. native-bridge.js?v=1788495974 replays
+       this buffer into the native log once the plugin appears. -->
+  <script>
+  (function () {
+    var P = String(window.location.protocol || "").toLowerCase();
+    if (P !== "capacitor:" && P !== "ionic:" && P !== "file:") { return; }
+
+    function stash(kind, detail) {
+      var line = "[" + kind + "] " + detail;
+      try { if (window.console && console.log) { console.log("[APEXERR] " + line); } } catch (e) {}
+      // Same cookie the trace buffer uses, so one replay surfaces both.
+      try {
+        var name = "apextrace=";
+        var parts = String(document.cookie || "").split(";");
+        var buf = "";
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i];
+          while (p.charAt(0) === " ") { p = p.substring(1); }
+          if (p.indexOf(name) === 0) { buf = decodeURIComponent(p.substring(name.length)); break; }
+        }
+        buf = buf + (buf ? "\n" : "") + "ERR " + line;
+        if (buf.length > 7000) { buf = buf.slice(buf.length - 7000); }
+        document.cookie = "apextrace=" + encodeURIComponent(buf) + "; max-age=86400; path=/";
+      } catch (e) {}
+      // And straight to native if the plugin is already up.
+      try {
+        var C = window.Capacitor;
+        if (C && C.Plugins && C.Plugins.ApexLockCover && C.Plugins.ApexLockCover.trace) {
+          C.Plugins.ApexLockCover.trace({ message: "JSERROR " + line });
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener("error", function (ev) {
+      // Resource load failures (img/script 404) surface here with no ev.error;
+      // they are worth seeing too, since a failed script tag would explain a
+      // missing function just as well as a thrown exception.
+      if (ev && ev.target && ev.target !== window && ev.target.tagName) {
+        stash("RESOURCE", ev.target.tagName + " failed to load: " +
+          (ev.target.src || ev.target.href || "?"));
+        return;
+      }
+      var e = ev && ev.error;
+      stash("ERROR",
+        (ev && ev.message ? ev.message : "?") +
+        " @ " + (ev && ev.filename ? ev.filename : "?") +
+        ":" + (ev && ev.lineno !== undefined ? ev.lineno : "?") +
+        ":" + (ev && ev.colno !== undefined ? ev.colno : "?") +
+        " | stack=" + (e && e.stack ? String(e.stack).slice(0, 400) : "none"));
+    }, true);
+
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      stash("REJECTION",
+        (r && r.message ? r.message : String(r)) +
+        " | stack=" + (r && r.stack ? String(r.stack).slice(0, 400) : "none"));
+    });
+
+    window.__apexErrHookInstalled = true;
+  })();
+  </script>
+  <script src="native-bridge.js?v=1798312917"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a1a1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
+  <link rel="stylesheet" href="mobile.css">
+  <script src="pwa.js?v=1798312932" defer></script>
+  <title data-title-pt="Apex — Calendário de posts" data-title-en="Apex &#8212; Post calendar">Apex — Calendário de posts</title>
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --surface:  #f9f7f4;
+      --header:   #1a1a1d;
+      --gold:     #C9A43A;
+      --gold-dim: rgba(201,164,58,0.14);
+      --brown:    #7a5c2e;
+      --text:     #1a1a1d;
+      --muted:    #6b6660;
+      --border:   #e8e2d9;
+      --card:     #ffffff;
+      --radius:   10px;
+      --shadow:   0 2px 16px rgba(26,26,29,0.08);
+    }
+
+    body { font-family: 'Inter', sans-serif; background: var(--surface); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+
+    /* Bilingual */
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+
+    /* Header (same as social.html) */
+    #appHeader { background: var(--header); height: 64px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 16px; }
+    .header-right { display: flex; align-items: center; gap: 14px; }
+    .user-pill { display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.7); font-size: 13px; }
+    .role-badge { background: var(--gold-dim); border: 1px solid rgba(201,164,58,0.4); color: var(--gold); font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; padding: 2px 8px; border-radius: 10px; }
+    .btn-header { background: transparent; border: 1.5px solid rgba(255,255,255,0.18); color: rgba(255,255,255,0.75); font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 500; padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+    .btn-header:hover { border-color: rgba(255,255,255,0.45); color: #fff; }
+    .lang-btn { background: transparent; border: 1.5px solid var(--gold); color: var(--gold); font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s; }
+    .lang-btn:hover { background: var(--gold-dim); }
+    .hdr-avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: 6px; }
+    .hdr-initial { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--gold-dim); color: var(--gold); font-size: 13px; font-weight: 700; vertical-align: middle; margin-right: 6px; }
+
+    #loadingScreen { flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 16px; color: var(--muted); font-size: 14px; }
+    #loadingScreen[hidden] { display: none !important; }
+    .spinner { width: 32px; height: 32px; border: 3px solid var(--border); border-top-color: var(--gold); border-radius: 50%; animation: spin 0.75s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #appMain { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+
+    .page-wrap { padding: 28px 32px; display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 1144px; margin: 0 auto; }
+    .page-title { font-size: 32px; line-height: 1.15; }
+    .page-sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
+    .social-top { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+    .social-msg { font-size: 14px; color: var(--muted); min-height: 0; }
+    .social-msg:empty { display: none; }
+    .social-msg.is-error { color: var(--red, #b42d28); }
+    .sc-card { background: var(--card); border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .sc-note { font-size: 14px; color: var(--muted); }
+    .sc-note.is-error { color: var(--red, #b42d28); }
+    .sc-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .sc-form { display: flex; flex-direction: column; gap: 10px; }
+    .sc-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+    .sc-form input, .sc-form select { font: inherit; font-size: 16px; min-height: 46px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 8px 12px; }
+    .sc-form select { -webkit-appearance: menulist; appearance: auto; }
+    .sc-form textarea { font: inherit; font-size: 16px; width: 100%; min-height: 96px; border-radius: 14px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 10px 12px; resize: vertical; }
+    .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
+    .page-wrap button:disabled, .modal-box button:disabled { opacity: .5; cursor: default; }
+    .page-wrap button:focus-visible, .modal-box button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .btn-gold, .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
+    .btn-gold { background: var(--text); color: #fff; border: 0; }
+    .btn-line { background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
+    .empty-state { color: var(--muted); font-size: 14px; padding: 12px 0; }
+
+    /* Needs you bar */
+    .need-bar { background: rgba(180,45,40,.09); border-radius: 22px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+    .need-bar[hidden] { display: none; }
+    .need-bar h2 { font-size: 17px; color: var(--red, #b42d28); }
+    .need-row { display: flex; flex-direction: column; gap: 6px; background: var(--card); border-radius: 14px; padding: 10px 12px; }
+    .need-why { font-size: 14px; }
+    .off-bar { background: var(--gold-dim); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
+    .off-bar[hidden] { display: none; }
+
+    /* Accounts */
+    .acct-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+    .acct { display: flex; flex-direction: column; gap: 4px; background: var(--card); border-radius: 14px; padding: 10px 12px; font-size: 14px; }
+    .acct b { font-size: 15px; overflow-wrap: anywhere; }
+    .acct-health { color: var(--muted); font-size: 13px; }
+    .acct-health.is-warn { color: var(--red, #b42d28); }
+    .acct label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+    .acct input { width: 22px; height: 22px; }
+
+    /* Calendar */
+    .cal-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .cal-title { font-size: 20px; font-weight: 700; min-width: 170px; text-align: center; }
+    .cal-note { font-size: 13px; color: var(--muted); }
+    .cgrid-chip.is-warn { background: var(--red, #b42d28); color: #fff; }
+    .chip-tag { font-weight: 700; margin-right: 4px; }
+    .day-list { display: flex; flex-direction: column; gap: 10px; }
+    .post-row { display: flex; flex-direction: column; gap: 8px; background: var(--card); border-radius: 18px; padding: 12px 14px; min-width: 0; }
+    .post-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+    .post-top b { color: var(--text); font-size: 15px; }
+    .status-chip { background: var(--fill, rgba(120,120,128,.12)); border-radius: 999px; padding: 0 10px; font-size: 12px; font-weight: 700; color: var(--text); }
+    .status-chip.is-warn { background: rgba(180,45,40,.09); color: var(--red, #b42d28); }
+    .post-words { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .post-why { font-size: 14px; color: var(--red, #b42d28); }
+    .post-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .thumb { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: var(--fill, rgba(120,120,128,.12)); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
+    .post-link { font-size: 14px; overflow-wrap: anywhere; }
+
+    /* Sheet (matches the gm.js modals: overlay, rounded box, sticky header, field groups) */
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.32); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+    .modal-overlay[hidden] { display: none; }
+    .modal-box { background: var(--surface); border-radius: 28px; box-shadow: 0 16px 48px rgba(0,0,0,.28); width: 100%; max-width: 760px; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+    .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px 20px; position: sticky; top: 0; background: var(--surface); z-index: 2; }
+    .modal-header h3 { font-size: 20px; }
+    .modal-close { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0; background: #fff; font-size: 22px; line-height: 1; color: var(--muted); cursor: pointer; }
+    .modal-body { padding: 4px 16px 28px; display: flex; flex-direction: column; gap: 14px; }
+    .field-group { display: flex; flex-direction: column; gap: 5px; }
+    .field-group > label, .field-group > .lbl { font-size: 13px; color: var(--muted); padding-left: 2px; }
+    .field-group input[type=date], .field-group select, .field-group textarea { font: inherit; font-size: 16px; min-height: 46px; width: 100%; border-radius: 14px; border: 1px solid var(--border); background: var(--card); color: var(--text); padding: 8px 12px; }
+    .field-group textarea { min-height: 110px; resize: vertical; line-height: 1.5; }
+    .field-group select { -webkit-appearance: menulist; appearance: auto; }
+    .field-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+    .field-row .field-group { flex: 1; min-width: 90px; }
+    .pick { display: flex; align-items: center; gap: 10px; min-height: 44px; background: var(--card); border-radius: 14px; padding: 6px 12px; font-size: 15px; }
+    .pick input { width: 22px; height: 22px; flex: none; }
+    .acct-block { background: var(--card); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .acct-block h4 { font-size: 15px; }
+    .count { font-size: 12px; color: var(--muted); text-align: right; }
+    .tray { display: flex; flex-direction: column; gap: 8px; }
+    .tray-item { display: flex; gap: 10px; align-items: center; background: var(--card); border-radius: 14px; padding: 8px; flex-wrap: wrap; }
+    .tray-item input[type=text] { flex: 1; min-width: 140px; font: inherit; font-size: 14px; min-height: 40px; border-radius: 12px; border: 1px solid var(--border); padding: 6px 10px; }
+    .lib { display: flex; gap: 6px; flex-wrap: wrap; }
+    .lib button { background: none; border: 2px solid transparent; border-radius: 12px; padding: 0; cursor: pointer; }
+    .preview { background: var(--card); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .preview .post-words { -webkit-line-clamp: 6; }
+    .sheet-foot { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    @media (max-width: 768px) {
+      .page-wrap { padding: 20px 14px; }
+      .modal-overlay { padding: 0; align-items: flex-end; }
+      .modal-box { border-radius: 28px 28px 0 0; max-height: 94%; }
+    }
+  </style>
+  <script src="bs-ui.js?v=1798312922"></script>
+  <link rel="stylesheet" href="bs.css?v=1798312921">
+  <link rel="stylesheet" href="calendar-grid.css?v=1791942825">
+</head>
+<body class="lang-pt">
+
+  <header id="appHeader">
+    <div class="header-right">
+      <div class="user-pill">
+        <span id="headerEmail"></span>
+        <span class="role-badge" id="headerRole"></span>
+      </div>
+      <button class="lang-btn" data-help="admin-menu-language-learn#menu#2" onclick="apexNavToggleLang()">
+        <span class="show-pt">EN</span>
+        <span class="show-en">PT</span>
+      </button>
+      <button class="btn-header" onclick="handleSignOut()">
+        <span class="show-pt">Sair</span>
+        <span class="show-en">Sign out</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="pageWrapper">
+    <div id="navSidebar"></div>
+    <div id="contentArea">
+      <div id="loadingScreen">
+        <div class="spinner"></div>
+        <span class="show-pt">Carregando...</span>
+        <span class="show-en">Loading...</span>
+      </div>
+
+      <main id="appMain" hidden>
+        <div class="page-wrap">
+          <div class="social-top">
+            <div>
+              <h1 class="page-title"><span class="show-pt">Calendário de posts</span><span class="show-en">Post calendar</span></h1>
+              <p class="page-sub"><span class="show-pt">Escreva, escolha as contas, a data e a hora (Leste, ET) e aperte Agendar. O Apex publica na hora marcada. Só sai o que uma pessoa agendou.</span><span class="show-en">Write, choose the accounts, the date and the time (Eastern, ET) and press Schedule. Apex posts at the chosen time. Only what a person scheduled goes out.</span></p>
+            </div>
+            <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
+            <div class="social-msg" id="topMsg" role="status"></div>
+          </div>
+          <div class="off-bar" id="offBar" hidden><span class="show-pt">A publicação automática está desligada. Os posts ficam agendados, mas nada sai até ela ser ligada.</span><span class="show-en">Automatic publishing is switched off. Posts stay scheduled, but nothing goes out until it is switched on.</span></div>
+          <section class="need-bar" id="needBar" hidden aria-live="polite"></section>
+          <section><div class="acct-grid" id="acctGrid"></div></section>
+          <section class="sc-card">
+            <div class="cal-bar">
+              <button type="button" class="btn-line" id="prevMonth"><span class="show-pt">Mês anterior</span><span class="show-en">Previous month</span></button>
+              <div class="cal-title" id="calTitle"></div>
+              <button type="button" class="btn-line" id="nextMonth"><span class="show-pt">Próximo mês</span><span class="show-en">Next month</span></button>
+              <button type="button" class="btn-gold" id="newPostBtn"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></button>
+            </div>
+            <p class="cal-note"><span class="show-pt">O post sai em até 5 minutos do horário marcado. Horário de Leste (ET).</span><span class="show-en">A post goes out within 5 minutes of the time. Times are Eastern (ET).</span></p>
+            <div id="calHost"></div>
+          </section>
+          <section class="day-list" id="dayList"></section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="sheet" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="modal-header">
+        <h3 id="sheetTitle"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></h3>
+        <button type="button" class="modal-close" id="sheetClose" aria-label="Fechar / Close">&#215;</button>
+      </div>
+      <div class="modal-body" id="sheetBody"></div>
+    </div>
+  </div>
+
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
+    integrity="sha384-5y/1XyjXGriVPCsfTI3ap84Bg9Db2y/GiQjR3nbrVJE03bworx9G08uSJEMme/mI"
+    crossorigin="anonymous"></script>
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
+    integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
+    crossorigin="anonymous"></script>
+  <script src="calendar-grid.js?v=1794238445"></script>
+  <script src="nav.js?v=1798598609"></script>
+  <script src="help-config.js"></script>
+  <script src="help-core.js"></script>
+  <script src="help-widget.js"></script>
+
+  <script>
+    var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+
+    var FIREBASE_CONFIG = {
+      apiKey:            "AIzaSyB_OFg5ouKAu61vObNsHJaGQO0TikaIhy8",
+      authDomain:        "apex-command-center-4b038.firebaseapp.com",
+      projectId:         "apex-command-center-4b038",
+      storageBucket:     "apex-command-center-4b038.firebasestorage.app",
+      messagingSenderId: "894743550437",
+      appId:             "1:894743550437:web:45041f841f7e8196db770c"
+    };
+
+    var auth        = null;
+    var currentUser = null;
+
+    function handleSignOut() {
+      if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      auth.signOut().then(function () {
+        sessionStorage.removeItem("apex_role");
+        sessionStorage.removeItem("apex_email");
+        sessionStorage.removeItem("apex_display_name");
+        sessionStorage.removeItem("apex_avatar_url");
+        window.location.href = "index.html";
+      });
+    }
+
+    function getToken() {
+      if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
+      return currentUser.getIdToken();
+    }
+
+    function apiFetch(path, opts) {
+      path = window.apexSidePath ? window.apexSidePath(path, opts) : path;
+      return getToken().then(function (token) {
+        var method = (opts && opts.method) || "GET";
+        var headers = { "Authorization": "Bearer " + token };
+        var fetchOpts = { method: method, headers: headers };
+        if (opts && opts.body) {
+          headers["Content-Type"] = "application/json";
+          fetchOpts.body = JSON.stringify(opts.body);
+        }
+        return fetch(WORKER_URL + path, fetchOpts);
+      });
+    }
+    // One 8 MB part of a file, sent as raw bytes.
+    function apiRaw(path, blob) {
+      return getToken().then(function (token) {
+        return fetch(WORKER_URL + path, { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "application/octet-stream" }, body: blob });
+      });
+    }
+
+    function isEn() {
+      return window.apexIsEn ? window.apexIsEn() : document.body.classList.contains("lang-en");
+    }
+    function t(pt, en) { return isEn() ? en : pt; }
+
+    function populateHeaderUser(email, displayName, avatarUrl) {
+      var emailEl = document.getElementById("headerEmail");
+      if (!emailEl) { return; }
+      var firstName;
+      if (displayName && displayName.trim()) {
+        var dn = displayName.trim();
+        firstName = dn.indexOf(" ") > -1 ? dn.split(" ")[0] : dn;
+      } else {
+        var atIdx = email ? email.indexOf("@") : -1;
+        firstName = atIdx > -1 ? email.slice(0, atIdx) : (email || "");
+      }
+      var label = firstName || email || "";
+      emailEl.textContent = "";
+      if (avatarUrl) {
+        var img = document.createElement("img");
+        img.className = "hdr-avatar";
+        img.alt = "";
+        img.src = WORKER_URL + "/api/users/" + encodeURIComponent(email) + "/avatar-image";
+        emailEl.appendChild(img);
+      } else {
+        var ini = document.createElement("span");
+        ini.className = "hdr-initial";
+        ini.textContent = (label.charAt(0) || "?").toUpperCase();
+        emailEl.appendChild(ini);
+      }
+      var nm = document.createElement("span");
+      nm.textContent = firstName;
+      emailEl.appendChild(nm);
+    }
+
+    /* CALENDAR-START */
+    var state = { month: "", data: null, selected: "", sheet: null, loadError: "", confirm: null, busy: false };
+    var POLL_MS = 30000;
+    var MAX_PART = 8 * 1024 * 1024;
+    var thumbCache = {};
+    var STATUS_WORDS = {
+      draft: ["Rascunho", "Draft"], scheduled: ["Agendado", "Scheduled"], preparing: ["Preparando", "Preparing"], publishing: ["Publicando", "Publishing"],
+      published: ["Publicado", "Published"], retry: ["Vai tentar de novo", "Will retry"], failed: ["Falhou", "Failed"], unknown: ["Resultado desconhecido", "Unknown result"],
+      held: ["Parado", "Held"], canceled: ["Cancelado", "Canceled"]
+    };
+    var WARN_STATUS = ["failed", "unknown", "held"];
+    var HEALTH_WORDS = {
+      ok: ["Conectada", "Connected"], not_connected: ["Não conectada para postar", "Not connected for posting"], needs_reconnect: ["Precisa reconectar", "Needs reconnect"],
+      missing_scope: ["Falta uma permissão", "A permission is missing"], blocked_by_meta: ["Bloqueada pela Meta", "Blocked by Meta"], no_account_id: ["Sem identificador da conta", "No account id"]
+    };
+    var FORMAT_WORDS = {
+      fb_post: ["Texto", "Text post"], fb_photo: ["Foto", "Photo"], fb_reel: ["Reel", "Reel"],
+      ig_image: ["Foto", "Picture"], ig_carousel: ["Carrossel", "Carousel"], ig_reel: ["Reel", "Reel"], ig_story: ["Story", "Story"]
+    };
+    var FORMATS_BY_NETWORK = { instagram: ["ig_image", "ig_carousel", "ig_reel", "ig_story"], facebook: ["fb_post", "fb_photo", "fb_reel"] };
+
+    function word(map, key) { var a = map[key]; return a ? (isEn() ? a[1] : a[0]) : String(key); }
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) { n.className = cls; }
+      if (text !== undefined && text !== null) { n.textContent = String(text); }
+      return n;
+    }
+    function btn(label, cls, fn) {
+      var b = el("button", cls || "btn-line", label);
+      b.setAttribute("type", "button");
+      b.addEventListener("click", fn);
+      return b;
+    }
+    function readJson(r) { return r.json().catch(function () { return {}; }); }
+    function errorText(r, body) {
+      if (body && (body.error_pt || body.error_en)) { return t(body.error_pt || body.error_en, body.error_en || body.error_pt); }
+      return t("Não foi possível agora. Tente novamente.", "That did not work. Please try again.");
+    }
+    function setMsg(text, isError) {
+      var m = document.getElementById("topMsg");
+      m.textContent = text || "";
+      m.className = "social-msg" + (isError ? " is-error" : "");
+    }
+    function usDate(d) { return d ? d.slice(5, 7) + "/" + d.slice(8, 10) + "/" + d.slice(0, 4) : ""; }
+    function pad2(n) { return n < 10 ? "0" + n : String(n); }
+    function acctById(id) {
+      var list = (state.data && state.data.accounts) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
+      return null;
+    }
+    function acctTag(a) { return a ? (a.network === "instagram" ? "IG" : "FB") + " " + String(a.language || "").toUpperCase() : "?"; }
+    function acctName(id) { var a = acctById(id); return a ? a.name : id; }
+    function mediaById(id) {
+      var list = (state.data && state.data.media) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
+      return null;
+    }
+    function thumbFor(id, cls) {
+      var m = mediaById(id);
+      if (m && m.kind === "video") { return el("span", cls || "thumb", t("VÍDEO", "VIDEO")); }
+      var img = el("img", cls || "thumb");
+      img.alt = "";
+      if (thumbCache[id]) { img.src = thumbCache[id]; return img; }
+      apiFetch("/api/bs/social/posts/media/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.blob() : null; }).then(function (b) {
+        if (b) { thumbCache[id] = URL.createObjectURL(b); img.src = thumbCache[id]; }
+      }).catch(function () {});
+      return img;
+    }
+    function safeLink(url) { return typeof url === "string" && /^https:\/\//.test(url) ? url : ""; }
+
+    // ---- loading ---------------------------------------------------------------------------------
+    function load() {
+      var q = state.month ? "?month=" + encodeURIComponent(state.month) : "";
+      return apiFetch("/api/bs/social/posts" + q).then(function (r) {
+        return readJson(r).then(function (body) {
+          if (!r.ok) {
+            state.loadError = body && body.available === false ? t("Ainda não disponível.", "Not available yet.") : errorText(r, body);
+            renderAll();
+            return;
+          }
+          state.loadError = "";
+          state.data = body;
+          if (!state.month) { state.month = body.month; }
+          if (!state.selected || state.selected.slice(0, 7) !== state.month) {
+            var today = new Date(body.now_ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+            state.selected = today.slice(0, 7) === state.month ? today : state.month + "-01";
+          }
+          renderAll();
+        });
+      }).catch(function () { state.loadError = t("Sem conexão.", "No connection."); renderAll(); });
+    }
+    function act(path, body, okText) {
+      state.busy = true;
+      return apiFetch(path, { method: "POST", body: body }).then(function (r) {
+        return readJson(r).then(function (res) {
+          state.busy = false;
+          if (!r.ok) { setMsg(errorText(r, res), true); return null; }
+          setMsg(okText || "", false);
+          return load().then(function () { return res; });
+        });
+      }).catch(function () { state.busy = false; setMsg(t("Sem conexão.", "No connection."), true); return null; });
+    }
+    function shiftMonth(delta) {
+      var p = state.month.split("-");
+      var d = new Date(Number(p[0]), Number(p[1]) - 1 + delta, 1);
+      state.month = d.getFullYear() + "-" + pad2(d.getMonth() + 1);
+      state.selected = state.month + "-01";
+      load();
+    }
+
+    // ---- the page --------------------------------------------------------------------------------
+    function renderAll() {
+      if (state.loadError) { setMsg(state.loadError, true); }
+      if (!state.data) { return; }
+      document.getElementById("offBar").hidden = !!state.data.publishing_enabled;
+      renderNeeds();
+      renderAccounts();
+      renderCal();
+      renderDay();
+    }
+    function renderNeeds() {
+      var bar = document.getElementById("needBar");
+      var n = state.data.needs_you || { items: [], accounts: [] };
+      bar.textContent = "";
+      if (!n.items.length && !n.accounts.length) { bar.hidden = true; return; }
+      bar.hidden = false;
+      bar.appendChild(el("h2", "", t("Precisa de você", "Needs you")));
+      n.accounts.forEach(function (a) {
+        var row = el("div", "need-row");
+        row.appendChild(el("b", "", a.name + " (" + acctTag(a) + ")"));
+        row.appendChild(el("div", "need-why", t(a.reason.pt, a.reason.en)));
+        bar.appendChild(row);
+      });
+      n.items.forEach(function (it) { bar.appendChild(postRow(it, true)); });
+    }
+    function renderAccounts() {
+      var host = document.getElementById("acctGrid");
+      host.textContent = "";
+      state.data.accounts.forEach(function (a) {
+        var box = el("div", "acct");
+        box.appendChild(el("b", "", a.name));
+        box.appendChild(el("span", "acct-health" + (a.health === "ok" ? "" : " is-warn"), acctTag(a) + " · " + word(HEALTH_WORDS, a.health)));
+        var lab = el("label", "");
+        var cb = el("input", "");
+        cb.type = "checkbox";
+        cb.checked = !!a.posting_enabled;
+        cb.addEventListener("change", function () {
+          var want = cb.checked;
+          cb.disabled = true;
+          act("/api/bs/social/posts/account", { connection_id: a.id, posting_enabled: want }, want ? t("Postagem ligada.", "Posting is on.") : t("Postagem desligada.", "Posting is off.")).then(function (res) { if (!res) { cb.checked = !want; cb.disabled = false; } });
+        });
+        lab.appendChild(cb);
+        lab.appendChild(el("span", "", t("Postagem ligada para esta conta", "Posting is on for this account")));
+        box.appendChild(lab);
+        host.appendChild(box);
+      });
+    }
+    var breakpointBound = false;
+    function renderCal() {
+      var p = state.month.split("-");
+      var y = Number(p[0]), m = Number(p[1]);
+      document.getElementById("calTitle").textContent = CalendarGrid.monthNames(isEn())[m - 1] + " " + y;
+      var events = [];
+      state.data.items.forEach(function (it) {
+        if (it.scheduled_local) { events.push({ date: it.scheduled_local.slice(0, 10), start_time: it.scheduled_local.slice(11, 16), item: it }); }
+      });
+      CalendarGrid.renderCalendar(document.getElementById("calHost"), {
+        anchor: new Date(y, m - 1, 1), events: events, en: isEn(), selectedDate: state.selected,
+        emptyText: t("Nada agendado neste dia.", "Nothing scheduled this day."),
+        onDayClick: selectDay, onSelectDate: selectDay,
+        renderChip: function (ev, agenda) {
+          var it = ev.item;
+          var warn = WARN_STATUS.indexOf(it.status) >= 0;
+          var chip = el("div", "cgrid-chip" + (warn ? " is-warn" : it.status === "published" || it.status === "canceled" ? " is-dim" : ""));
+          chip.appendChild(el("span", "chip-tag", acctTag(acctById(it.connection_id))));
+          chip.appendChild(el("span", "cgrid-chip-name", word(STATUS_WORDS, it.status)));
+          chip.appendChild(el("span", "cgrid-chip-time", " " + (it.time12 || "")));
+          chip.addEventListener("click", function (e) { e.stopPropagation(); selectDay(ev.date); });
+          return chip;
+        }
+      });
+      if (!breakpointBound) { breakpointBound = true; CalendarGrid.onBreakpointCross(function () { if (state.data) { renderCal(); } }); }
+    }
+    function selectDay(d) { state.selected = d; renderCal(); renderDay(); }
+
+    function renderDay() {
+      var host = document.getElementById("dayList");
+      host.textContent = "";
+      var day = state.data.items.filter(function (it) { return it.scheduled_local && it.scheduled_local.slice(0, 10) === state.selected; });
+      host.appendChild(el("h2", "", usDate(state.selected)));
+      if (!day.length) { host.appendChild(el("div", "empty-state", t("Nenhum post neste dia.", "No posts on this day."))); }
+      day.forEach(function (it) { host.appendChild(postRow(it, false)); });
+      var loose = state.data.unscheduled || [];
+      if (loose.length) {
+        host.appendChild(el("h2", "", t("Rascunhos sem data", "Drafts with no date")));
+        loose.forEach(function (it) { host.appendChild(postRow(it, false)); });
+      }
+    }
+
+    function isConfirm(id, kind) { return state.confirm && state.confirm.id === id && state.confirm.kind === kind; }
+    function askConfirm(id, kind) { state.confirm = { id: id, kind: kind }; renderAll(); }
+    function postRow(it, compact) {
+      var row = el("div", "post-row");
+      var top = el("div", "post-top");
+      top.appendChild(el("b", "", acctName(it.connection_id)));
+      top.appendChild(el("span", "", acctTag(acctById(it.connection_id)) + " · " + word(FORMAT_WORDS, it.format)));
+      top.appendChild(el("span", "status-chip" + (WARN_STATUS.indexOf(it.status) >= 0 ? " is-warn" : ""), word(STATUS_WORDS, it.status)));
+      if (it.scheduled_local) { top.appendChild(el("span", "", usDate(it.scheduled_local.slice(0, 10)) + " " + (it.time12 || "") + " ET")); }
+      row.appendChild(top);
+      row.appendChild(el("div", "post-words", it.caption || t("(sem texto)", "(no text)")));
+      if (it.media_ids.length) {
+        var th = el("div", "post-thumbs");
+        it.media_ids.forEach(function (id) { th.appendChild(thumbFor(id)); });
+        row.appendChild(th);
+      }
+      if (it.reason) { row.appendChild(el("div", "post-why", t(it.reason.pt, it.reason.en))); }
+      var link = safeLink(it.post_url);
+      if (link) { var a = el("a", "post-link", t("Abrir o post", "Open the post")); a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
+      var acts = el("div", "sc-actions");
+      var s = it.status;
+      if (s === "draft" || s === "held") { acts.appendChild(btn(t("Agendar", "Schedule"), "btn-gold", function () { act("/api/bs/social/posts/schedule", { item_id: it.id }, t("Agendado.", "Scheduled.")).then(function (r) { if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
+      if (s === "held" || s === "failed" || s === "retry") { acts.appendChild(btn(t("Tentar de novo", "Try again"), "btn-line", function () { act("/api/bs/social/posts/retry-now", { item_id: it.id }, t("Vai tentar de novo.", "Will try again.")); })); }
+      if (["draft", "scheduled", "held", "failed", "retry"].indexOf(s) >= 0) { acts.appendChild(btn(t("Editar", "Edit"), "btn-line", function () { openSheet(it); })); }
+      if (s === "unknown") {
+        acts.appendChild(btn(t("Saiu", "It went out"), "btn-gold", function () { askConfirm(it.id, "went"); }));
+        acts.appendChild(btn(t("Postar de novo", "Post it again"), "btn-line", function () { askConfirm(it.id, "again"); }));
+      }
+      if (s !== "published" && s !== "canceled" && s !== "publishing") { acts.appendChild(btn(t("Cancelar post", "Cancel post"), "btn-line", function () { askConfirm(it.id, "cancel"); })); }
+      acts.appendChild(btn(t("Duplicar", "Duplicate"), "btn-line", function () { act("/api/bs/social/posts/duplicate", { item_id: it.id }, t("Cópia criada como rascunho.", "Copy made as a draft.")); }));
+      row.appendChild(acts);
+      if (isConfirm(it.id, "cancel")) { row.appendChild(confirmBox(t("Cancelar este post? Ele não será publicado.", "Cancel this post? It will not be published."), t("Cancelar post", "Cancel post"), function () { state.confirm = null; act("/api/bs/social/posts/cancel", { item_id: it.id }, t("Cancelado.", "Canceled.")); })); }
+      if (isConfirm(it.id, "again")) { row.appendChild(confirmBox(t("O post pode já ter saído. Postar de novo pode repetir o post. Confira a conta antes.", "The post may already be out. Posting again may repeat it. Check the account first."), t("Sim, postar de novo", "Yes, post it again"), function () { state.confirm = null; act("/api/bs/social/posts/retry-now", { item_id: it.id, confirm_repost: true }, t("Vai postar de novo.", "Will post again.")); })); }
+      if (isConfirm(it.id, "went")) {
+        var box = el("div", "sc-form");
+        var lab = el("label", "", t("Link do post (opcional)", "Link to the post (optional)"));
+        var inp = el("input", ""); inp.type = "text"; inp.maxLength = 300; inp.autocomplete = "off";
+        lab.appendChild(inp); box.appendChild(lab);
+        var go = el("div", "sc-actions");
+        go.appendChild(btn(t("Marcar como publicado", "Mark as posted"), "btn-gold", function () { var body = { item_id: it.id }; if (inp.value.trim()) { body.post_url = inp.value.trim(); } state.confirm = null; act("/api/bs/social/posts/mark-posted", body, t("Marcado como publicado.", "Marked as posted.")); }));
+        go.appendChild(btn(t("Voltar", "Back"), "btn-line", function () { state.confirm = null; renderAll(); }));
+        box.appendChild(go);
+        row.appendChild(box);
+      }
+      return row;
+    }
+    function confirmBox(text, goLabel, go) {
+      var box = el("div", "sc-form");
+      box.appendChild(el("div", "sc-note is-error", text));
+      var a = el("div", "sc-actions");
+      a.appendChild(btn(goLabel, "btn-gold", go));
+      a.appendChild(btn(t("Voltar", "Back"), "btn-line", function () { state.confirm = null; renderAll(); }));
+      box.appendChild(a);
+      return box;
+    }
+
+    // ---- the New post sheet ----------------------------------------------------------------------
+    function tomorrow() {
+      var d = new Date(); d.setDate(d.getDate() + 1);
+      return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+    }
+    function openSheet(item) {
+      var accounts = {};
+      state.data.accounts.forEach(function (a) {
+        var def = FORMATS_BY_NETWORK[a.network][0];
+        accounts[a.id] = { checked: a.network === "instagram" && !item, format: def, caption: "" };
+      });
+      var sh = { editId: item ? item.id : "", accounts: accounts, media: [], alts: {}, date: "", hour: "9", minute: "00", ampm: "AM", error: "", uploadMsg: "", busy: false };
+      if (item) {
+        accounts[item.connection_id] = { checked: true, format: item.format, caption: item.caption };
+        sh.media = item.media_ids.slice();
+        item.media_ids.forEach(function (id, i) { sh.alts[id] = item.alt_texts[i] || ""; });
+        if (item.scheduled_local) {
+          sh.date = item.scheduled_local.slice(0, 10);
+          var h = Number(item.scheduled_local.slice(11, 13));
+          sh.ampm = h >= 12 ? "PM" : "AM"; sh.hour = String(h % 12 === 0 ? 12 : h % 12); sh.minute = item.scheduled_local.slice(14, 16);
+        }
+      } else {
+        sh.date = state.selected && state.selected >= tomorrow() ? state.selected : tomorrow();
+      }
+      state.sheet = sh;
+      document.getElementById("sheet").hidden = false;
+      renderSheet();
+    }
+    function closeSheet() { state.sheet = null; document.getElementById("sheet").hidden = true; }
+    function sheetLocal() {
+      var sh = state.sheet;
+      if (!sh.date) { return null; }
+      var h = Number(sh.hour) % 12 + (sh.ampm === "PM" ? 12 : 0);
+      return sh.date + " " + pad2(h) + ":" + sh.minute;
+    }
+    function group(label) {
+      var g = el("div", "field-group");
+      if (label) { g.appendChild(el("div", "lbl", label)); }
+      return g;
+    }
+    function renderSheet() {
+      var sh = state.sheet;
+      if (!sh) { return; }
+      var body = document.getElementById("sheetBody");
+      body.textContent = "";
+      document.getElementById("sheetTitle").textContent = sh.editId ? t("Editar publicação", "Edit post") : t("Nova publicação", "New post");
+      if (sh.error) { body.appendChild(el("p", "sc-note is-error", sh.error)); }
+      if (sh.editId) { body.appendChild(el("p", "sc-note", t("Se este post já foi aprovado, ele volta a rascunho e precisa ser aprovado de novo.", "If this post was already approved, it goes back to a draft and must be approved again."))); }
+
+      var ag = group(t("Contas", "Accounts"));
+      state.data.accounts.forEach(function (a) {
+        if (sh.editId && !sh.accounts[a.id].checked) { return; }
+        var row = el("label", "pick");
+        var cb = el("input", ""); cb.type = "checkbox"; cb.checked = sh.accounts[a.id].checked; cb.disabled = !!sh.editId;
+        cb.addEventListener("change", function () { sh.accounts[a.id].checked = cb.checked; renderSheet(); });
+        row.appendChild(cb);
+        row.appendChild(el("span", "", a.name + " (" + acctTag(a) + ")"));
+        ag.appendChild(row);
+      });
+      body.appendChild(ag);
+
+      state.data.accounts.forEach(function (a) {
+        var st = sh.accounts[a.id];
+        if (!st.checked) { return; }
+        var blk = el("div", "acct-block");
+        blk.appendChild(el("h4", "", a.name + " (" + acctTag(a) + ")"));
+        var fg = group(t("Formato", "Format"));
+        var sel = el("select", "");
+        FORMATS_BY_NETWORK[a.network].forEach(function (f) { var o = el("option", "", word(FORMAT_WORDS, f)); o.value = f; if (f === st.format) { o.selected = true; } sel.appendChild(o); });
+        sel.addEventListener("change", function () { st.format = sel.value; renderSheet(); });
+        fg.appendChild(sel); blk.appendChild(fg);
+        if (a.network === "facebook" && st.format === "ig_carousel") { blk.appendChild(el("p", "sc-note is-error", t("Carrossel ainda não está disponível para o Facebook.", "Carousels are not available yet for Facebook."))); }
+        var cg = group(t("Legenda (cada idioma com as suas palavras)", "Caption (each language in its own words)"));
+        var ta = el("textarea", ""); ta.value = st.caption; ta.maxLength = 10000;
+        var cnt = el("div", "count", "");
+        var upd = function () { st.caption = ta.value; cnt.textContent = Array.from(ta.value).length + (a.network === "instagram" ? " / 2200" : ""); refreshPreview(); };
+        ta.addEventListener("input", upd);
+        cnt.textContent = Array.from(ta.value).length + (a.network === "instagram" ? " / 2200" : "");
+        cg.appendChild(ta); cg.appendChild(cnt); blk.appendChild(cg);
+        body.appendChild(blk);
+      });
+
+      // media tray
+      var mg = group(t("Fotos e vídeos", "Pictures and videos"));
+      var tray = el("div", "tray");
+      sh.media.forEach(function (id, i) {
+        var m = mediaById(id) || { kind: "image" };
+        var item = el("div", "tray-item");
+        item.appendChild(thumbFor(id));
+        item.appendChild(el("span", "", (m.kind === "video" ? t("Vídeo", "Video") : t("Foto", "Picture")) + " " + (i + 1)));
+        if (m.kind !== "video") {
+          var alt = el("input", ""); alt.type = "text"; alt.maxLength = 400; alt.value = sh.alts[id] || ""; alt.placeholder = t("Texto alternativo (opcional)", "Alt text (optional)");
+          alt.addEventListener("input", function () { sh.alts[id] = alt.value; });
+          item.appendChild(alt);
+        }
+        if (i > 0) { item.appendChild(btn(t("Subir", "Move up"), "btn-line", function () { sh.media.splice(i - 1, 0, sh.media.splice(i, 1)[0]); renderSheet(); })); }
+        item.appendChild(btn(t("Tirar", "Remove"), "btn-line", function () { sh.media.splice(i, 1); renderSheet(); }));
+        tray.appendChild(item);
+      });
+      mg.appendChild(tray);
+      var fi = el("input", ""); fi.type = "file"; fi.accept = "image/*,video/mp4,video/quicktime"; fi.multiple = true;
+      fi.addEventListener("change", function () { uploadFiles(Array.prototype.slice.call(fi.files)); });
+      mg.appendChild(fi);
+      var up = el("div", "sc-note", sh.uploadMsg); up.id = "uploadMsg"; mg.appendChild(up);
+      var spare = (state.data.media || []).filter(function (m) { return sh.media.indexOf(m.id) < 0; });
+      if (spare.length) {
+        mg.appendChild(el("div", "sc-note", t("Já enviados:", "Already uploaded:")));
+        var lib = el("div", "lib");
+        spare.forEach(function (m) { var b = el("button", ""); b.type = "button"; b.appendChild(thumbFor(m.id)); b.addEventListener("click", function () { if (sh.media.length < 20) { sh.media.push(m.id); renderSheet(); } }); lib.appendChild(b); });
+        mg.appendChild(lib);
+      }
+      body.appendChild(mg);
+
+      // date and time (12 hour, Eastern)
+      var dg = group(t("Data e hora (Leste, ET)", "Date and time (Eastern, ET)"));
+      var row = el("div", "field-row");
+      var d1 = el("div", "field-group"); d1.appendChild(el("div", "lbl", t("Data", "Date")));
+      var di = el("input", ""); di.type = "date"; di.value = sh.date; di.addEventListener("change", function () { sh.date = di.value; refreshPreview(); }); d1.appendChild(di); row.appendChild(d1);
+      function sel2(label, values, cur, key, fmt) {
+        var g = el("div", "field-group"); g.appendChild(el("div", "lbl", label));
+        var s = el("select", "");
+        values.forEach(function (v) { var o = el("option", "", fmt ? fmt(v) : v); o.value = v; if (String(v) === String(cur)) { o.selected = true; } s.appendChild(o); });
+        s.addEventListener("change", function () { sh[key] = s.value; refreshPreview(); });
+        g.appendChild(s); return g;
+      }
+      var hours = []; for (var h = 1; h <= 12; h++) { hours.push(String(h)); }
+      var mins = []; for (var mm = 0; mm < 60; mm++) { mins.push(pad2(mm)); }
+      row.appendChild(sel2(t("Hora", "Hour"), hours, sh.hour, "hour"));
+      row.appendChild(sel2(t("Minuto", "Minute"), mins, sh.minute, "minute"));
+      row.appendChild(sel2("AM / PM", ["AM", "PM"], sh.ampm, "ampm"));
+      dg.appendChild(row);
+      dg.appendChild(el("div", "sc-note", t("Horário de Leste (Eastern, ET). O post sai em até 5 minutos do horário. Escolha pelo menos 10 minutos adiante.", "Eastern time (ET). The post goes out within 5 minutes of the time. Choose at least 10 minutes ahead.")));
+      body.appendChild(dg);
+
+      var pv = group(t("Pré-visualização", "Preview")); pv.id = "previewBox"; body.appendChild(pv);
+
+      var foot = el("div", "sheet-foot");
+      foot.appendChild(btn(t("Agendar", "Schedule"), "btn-gold", function () { saveSheet(true); }));
+      foot.appendChild(btn(t("Salvar como rascunho", "Save as draft"), "btn-line", function () { saveSheet(false); }));
+      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeSheet));
+      body.appendChild(foot);
+      refreshPreview();
+    }
+    function refreshPreview() {
+      var sh = state.sheet, box = document.getElementById("previewBox");
+      if (!sh || !box) { return; }
+      box.textContent = "";
+      var loc = sheetLocal();
+      state.data.accounts.forEach(function (a) {
+        var st = sh.accounts[a.id];
+        if (!st.checked) { return; }
+        var p = el("div", "preview");
+        p.appendChild(el("b", "", a.name + " (" + acctTag(a) + ") · " + word(FORMAT_WORDS, st.format)));
+        p.appendChild(el("div", "post-words", st.caption || t("(sem texto)", "(no text)")));
+        p.appendChild(el("div", "sc-note", sh.media.length + " " + t("arquivo(s)", "file(s)") + (loc ? " · " + usDate(loc.slice(0, 10)) + " " + sh.hour + ":" + sh.minute + " " + sh.ampm + " ET" : "")));
+        box.appendChild(p);
+      });
+    }
+    function sheetFail(text) { state.sheet.error = text; state.sheet.busy = false; renderSheet(); var b = document.getElementById("sheetBody"); if (b && b.scrollTo) { b.scrollTo(0, 0); } }
+    function saveSheet(schedule) {
+      var sh = state.sheet;
+      if (sh.busy) { return; }
+      var chosen = state.data.accounts.filter(function (a) { return sh.accounts[a.id].checked; });
+      if (!chosen.length) { return sheetFail(t("Escolha pelo menos uma conta.", "Choose at least one account.")); }
+      var loc = sheetLocal();
+      if (schedule && !loc) { return sheetFail(t("Escolha a data e a hora.", "Choose the date and time.")); }
+      sh.busy = true; sh.error = "";
+      var alts = sh.media.map(function (id) { return sh.alts[id] || ""; });
+      var finish = function (res) { closeSheet(); setMsg(schedule ? t("Agendado.", "Scheduled.") : t("Rascunho salvo.", "Draft saved."), false); return load(); };
+      var oops = function (r, res) { sheetFail(res && res.errors && res.errors[0] ? t(res.errors[0].pt, res.errors[0].en) : errorText(r, res)); };
+      var net = function () { sheetFail(t("Sem conexão.", "No connection.")); };
+      if (sh.editId) {
+        var a0 = chosen[0], st0 = sh.accounts[a0.id];
+        apiFetch("/api/bs/social/posts/update", { method: "POST", body: { item_id: sh.editId, format: st0.format, caption: st0.caption, media_ids: sh.media, alt_texts: alts, scheduled_local: loc || "" } }).then(function (r) {
+          return readJson(r).then(function (res) {
+            if (!r.ok) { return oops(r, res); }
+            if (!schedule) { return finish(res); }
+            return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { item_id: sh.editId } }).then(function (r2) { return readJson(r2).then(function (res2) { return r2.ok ? finish(res2) : oops(r2, res2); }); });
+          });
+        }).catch(net);
+        return;
+      }
+      var items = chosen.map(function (a) { var st = sh.accounts[a.id]; return { connection_id: a.id, format: st.format, caption: st.caption, media_ids: sh.media, alt_texts: alts }; });
+      var title = (sh.accounts[chosen[0].id].caption || "Post").slice(0, 60);
+      apiFetch("/api/bs/social/posts", { method: "POST", body: { title: title, scheduled_local: loc || "", items: items } }).then(function (r) {
+        return readJson(r).then(function (res) {
+          if (!r.ok) { return oops(r, res); }
+          if (!schedule) { return finish(res); }
+          return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { group_id: res.group_id } }).then(function (r2) {
+            return readJson(r2).then(function (res2) {
+              if (!r2.ok) { setMsg(t("O rascunho foi salvo, mas não foi agendado.", "The draft was saved but not scheduled."), true); return oops(r2, res2); }
+              if (res2.warnings && res2.warnings.length) { setMsg(t(res2.warnings[0].pt, res2.warnings[0].en), true); }
+              return finish(res2);
+            });
+          });
+        });
+      }).catch(net);
+    }
+
+    // ---- upload: pictures become JPEG in the browser, videos are not converted -----------------
+    function toJpeg(file) {
+      return createImageBitmap(file).then(function (bmp) {
+        var scale = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+        var c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+        var ctx = c.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(bmp, 0, 0, c.width, c.height);
+        return new Promise(function (res, rej) { c.toBlob(function (b) { if (b) { res(b); } else { rej(new Error("jpeg")); } }, "image/jpeg", 0.92); });
+      });
+    }
+    function uploadMsg(text) { var n = document.getElementById("uploadMsg"); if (state.sheet) { state.sheet.uploadMsg = text; } if (n) { n.textContent = text; } }
+    function uploadOne(file) {
+      var isVideo = /^video\/(mp4|quicktime)$/.test(file.type);
+      var isImage = /^image\//.test(file.type);
+      if (!isVideo && !isImage) { return Promise.reject(new Error(t("Só fotos e vídeos mp4 ou mov.", "Only pictures and mp4 or mov videos."))); }
+      return (isImage ? toJpeg(file) : Promise.resolve(file)).then(function (blob) {
+        var parts = Math.max(1, Math.ceil(blob.size / MAX_PART));
+        return apiFetch("/api/bs/social/media/start", { method: "POST", body: { bytes: blob.size, parts: parts } }).then(function (r) {
+          return readJson(r).then(function (s) {
+            if (!r.ok) { throw new Error(errorText(r, s)); }
+            var etags = [];
+            var next = function (n) {
+              if (n > parts) { return Promise.resolve(); }
+              uploadMsg(t("Enviando parte ", "Sending part ") + n + " / " + parts + "...");
+              return apiRaw("/api/bs/social/media/part?id=" + encodeURIComponent(s.media_id) + "&n=" + n, blob.slice((n - 1) * MAX_PART, Math.min(blob.size, n * MAX_PART))).then(function (pr) {
+                return readJson(pr).then(function (pj) { if (!pr.ok) { throw new Error(errorText(pr, pj)); } etags.push(pj.part); return next(n + 1); });
+              });
+            };
+            return next(1).then(function () {
+              return apiFetch("/api/bs/social/media/finish", { method: "POST", body: { media_id: s.media_id, parts: etags } }).then(function (fr) {
+                return readJson(fr).then(function (fj) { if (!fr.ok) { throw new Error(errorText(fr, fj)); } return fj.media; });
+              });
+            });
+          });
+        });
+      });
+    }
+    function uploadFiles(files) {
+      var sh = state.sheet;
+      if (!sh || !files.length) { return; }
+      var chain = Promise.resolve();
+      files.forEach(function (f) {
+        chain = chain.then(function () {
+          return uploadOne(f).then(function (m) { state.data.media.unshift(m); if (sh.media.length < 20) { sh.media.push(m.id); } });
+        });
+      });
+      chain.then(function () { sh.uploadMsg = t("Pronto.", "Done."); renderSheet(); }).catch(function (e) { sh.uploadMsg = (e && e.message) || t("O envio falhou.", "The upload failed."); renderSheet(); });
+    }
+
+    function pageReady() {
+      document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); if (state.sheet) { renderSheet(); } } });
+      document.getElementById("prevMonth").addEventListener("click", function () { shiftMonth(-1); });
+      document.getElementById("nextMonth").addEventListener("click", function () { shiftMonth(1); });
+      document.getElementById("newPostBtn").addEventListener("click", function () { if (state.data) { openSheet(null); } });
+      document.getElementById("sheetClose").addEventListener("click", closeSheet);
+      load();
+      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sheet && !state.busy && !state.confirm) { load(); } }, POLL_MS);
+    }
+    /* CALENDAR-END */
+
+    function setupPage(role) {
+      var roleEl  = document.getElementById("headerRole");
+      var email = sessionStorage.getItem("apex_email") || (currentUser ? currentUser.email : "");
+      var displayName = sessionStorage.getItem("apex_display_name") || null;
+      var avatarUrl = sessionStorage.getItem("apex_avatar_url") || null;
+      populateHeaderUser(email, displayName, avatarUrl);
+      if (roleEl)  { roleEl.textContent  = role; }
+
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden       = false;
+
+      window.initNav && window.initNav();
+      pageReady();
+    }
+
+    function fetchAndApplyRole() {
+      return getToken().then(function(token) {
+        return fetch(WORKER_URL + "/api/role", {
+          headers: { "Authorization": "Bearer " + token },
+          cache: "no-store"
+        });
+      }).then(function(res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      }).then(function(data) {
+        sessionStorage.setItem("apex_role",         data.role);
+        sessionStorage.setItem("apex_email",        data.email);
+        sessionStorage.setItem("apex_display_name", data.display_name || "");
+        sessionStorage.setItem("apex_avatar_url",   data.avatar_url   || "");
+        if (window.apexApplyRoleLanguage) { window.apexApplyRoleLanguage(data); }
+        var roleEl = document.getElementById("headerRole");
+        if (roleEl) { roleEl.textContent = data.role; }
+        populateHeaderUser(data.email, data.display_name || null, data.avatar_url || null);
+        return data;
+      });
+    }
+
+    function init() {
+      firebase.initializeApp(FIREBASE_CONFIG);
+      auth = firebase.auth();
+      auth.onAuthStateChanged(function (user) {
+        if (!user) {
+          var hadCachedRole = sessionStorage.getItem("apex_role");
+          if (hadCachedRole) {
+            // WAIT, THEN EITHER BOOT OR BAIL -- never neither.
+            //
+            // Firebase reports a momentary null user during a token refresh
+            // and then restores the session. The old code only handled the bad
+            // outcome: if the user came back within the second it did NOTHING,
+            // and because this branch returns, setupPage() had already been
+            // skipped. The page sat on "Carregando..." with no navigation,
+            // forever, and a refresh replayed the same race -- only retyping
+            // the URL and logging in again cleared it.
+            //
+            // Seen live 2026-08-30, on every page at once, right after a
+            // worker deploy forced exactly that token refresh.
+            setTimeout(function () {
+              if (!auth.currentUser) { window.location.href = "index.html"; return; }
+              // Session came back. Boot the page the callback skipped.
+              currentUser = auth.currentUser;
+              try { setupPage(hadCachedRole); } catch (e) {}
+              if (typeof fetchAndApplyRole === "function") {
+                fetchAndApplyRole().catch(function () {});
+              }
+            }, 1000);
+            return;
+          }
+          window.location.href = "index.html";
+          return;
+        }
+        currentUser = user;
+        var cached = sessionStorage.getItem("apex_role");
+        if (cached) {
+          setupPage(cached);
+        }
+
+        fetchAndApplyRole().then(function(data) {
+          if (!cached) {
+            setupPage(data.role);
+          }
+        }).catch(function () {
+          if (!cached) { window.location.href = "index.html"; }
+        });
+      });
+
+      window.addEventListener("pageshow", function(evt) {
+        if (evt.persisted && currentUser) {
+          fetchAndApplyRole().catch(function() {});
+        }
+      });
+    }
+
+    window.onload = function () { init(); };
+  </script>
+  <!-- Mobile nav containers: static HTML on purpose. A previous runtime-
+       injected fixed-position nav broke the desktop flex layout, so these
+       must exist in the markup from page load. nav.js only fills them in;
+       mobile.css alone controls their visibility and positioning. -->
+  <div id="mobile-tab-bar"></div>
+  <div id="mobile-more-menu"></div>
+</body>
+</html>

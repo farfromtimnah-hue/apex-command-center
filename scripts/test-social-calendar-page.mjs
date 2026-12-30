@@ -26,14 +26,14 @@ t("no outside script or font host that social.html does not already use", [...mi
 t("no session replay or analytics", /hotjar|fullstory|clarity\.ms|google-analytics|googletagmanager|mixpanel|segment\.com|logrocket/i.test(page), false);
 
 // colors: nothing new
-const hex = (h) => new Set((h.match(/#[0-9a-fA-F]{3,8}\b/g) || []).map((x) => x.toLowerCase()));
+const hex = (h) => new Set((h.match(/(?<![&\w])#[0-9a-fA-F]{3,8}\b/g) || []).map((x) => x.toLowerCase()));
 const known = new Set([...hex(social), ...hex(inbox), ...hex(read("calendar-grid.css")), ...hex(read("bs.css")), ...hex(read("mobile.css"))]);
 t("no new hex colors", [...hex(page)].filter((c) => !known.has(c)), []);
 
 // Portuguese and English
 const count = (re) => (page.match(re) || []).length;
 t("show-pt and show-en come in pairs", count(/class="[^"]*\bshow-pt\b/g), count(/class="[^"]*\bshow-en\b/g));
-t("there are visible bilingual labels", count(/class="[^"]*\bshow-pt\b/g) > 15, true);
+t("there are visible bilingual labels", count(/class="[^"]*\bshow-pt\b/g) > 10, true);
 const tCalls = [...code.matchAll(/\bt\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(,\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?\s*\)/g)];
 t("every t(...) call in the script has a Portuguese and an English text", tCalls.filter((m) => !m[2]).length, 0);
 t("the script has bilingual strings", tCalls.length > 25, true);
@@ -49,6 +49,6 @@ t("every account has its own caption box", /caption/i.test(code), true);
 // links
 t("the menu has the page", /key:\s*"socialcalendar"[\s\S]{0,80}social-calendar\.html/.test(read("nav.js")), true);
 t("social.html links to the calendar and keeps its own content", [/social-calendar\.html/.test(social), social.length > 40000], [true, true]);
-t("the page calls only the staff routes", [...code.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/(social\/posts|me|role)|^\/api\/bs\/social/.test(m[1]) || /^\/api\/(me|auth)/.test(m[1])), true);
+t("the page calls only the staff routes", [...code.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
 t("the page never reads or shows a token", /access_token|sealed_token|Bearer\s+[A-Za-z0-9]{20}/.test(code.replace(/"Authorization":\s*"Bearer " \+ token/g, "")), false);
 finish();

@@ -186,6 +186,9 @@
     { key: "socialinbox", href: "social-inbox.html", icon: "chat",
       labelPt: "Caixa de entrada",             labelEn: "Inbox",
       tipPt: "Caixa de entrada",               tipEn: "Inbox" },
+    { key: "socialcalendar", href: "social-calendar.html", icon: "calendar",
+      labelPt: "Calend&aacute;rio de posts",   labelEn: "Post calendar",
+      tipPt: "Calendario de posts",            tipEn: "Post calendar" },
     { key: "settings",  href: "settings.html",  icon: "settings",
       labelPt: "Configura&ccedil;&otilde;es",  labelEn: "Settings",
       tipPt: "Configuracoes",                  tipEn: "Settings" }
@@ -200,7 +203,7 @@
     tasks: "admin-tasks#tasks#1", financenew: "admin-finance-overview#ov#1",
     vendors: "admin-vendors#vendors#1", apexclub: "admin-apex-club#club#1",
     sales: "admin-sales-growth#sales#1", settings: "admin-settings-pictures-message#pics#1",
-    learn: "admin-menu-language-learn#menu#3", bsfinancials: "admin-menu-language-learn#menu#3", bspromo: "admin-menu-language-learn#menu#3", social: "admin-menu-language-learn#menu#3", socialinbox: "admin-menu-language-learn#menu#3", contractreview: "admin-contract-review#review#1",
+    learn: "admin-menu-language-learn#menu#3", bsfinancials: "admin-menu-language-learn#menu#3", bspromo: "admin-menu-language-learn#menu#3", social: "admin-menu-language-learn#menu#3", socialinbox: "admin-menu-language-learn#menu#3", socialcalendar: "admin-menu-language-learn#menu#3", contractreview: "admin-contract-review#review#1",
     adduser: "admin-add-user#users#1", loginactivity: "admin-activity-support-preview#tools#1"
   };
   function navHelpAttr(key) { return NAV_HELP[key] ? ' data-help="' + NAV_HELP[key] + '"' : ''; }

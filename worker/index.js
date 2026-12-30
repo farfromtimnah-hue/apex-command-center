@@ -80024,7 +80024,7 @@ async function handleBsSocial(request, env, action) {
             var channel = body.connection_id;
             if (typeof channel !== "string") { return jsonErr2("Dados inválidos.", "Invalid data.", 400); }
             var yt = action === "youtube-start"
-                ? await socialYoutubeStart(env, business, channel, actorName(user), Date.now())
+                ? await socialYoutubeStart(env, business, channel, actorName(user), Date.now(), body.posting === true)
                 : await socialYoutubeDisconnect(env, business, channel, Date.now(), socialDeps());
             if (yt.status === 200) { delete yt.status; return jsonOk(yt); }
             return yt.status === 404 ? jsonErr("Not found", 404) : jsonErr2(yt.pt, yt.en, yt.status);

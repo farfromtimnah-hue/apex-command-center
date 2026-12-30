@@ -3,8 +3,10 @@
 // A post goes out only when a person scheduled it. Nothing here can set status "scheduled".
 
 export const STATUSES = ["draft", "scheduled", "preparing", "publishing", "published", "retry", "failed", "unknown", "held", "canceled"];
-export const FORMATS = ["fb_post", "fb_photo", "fb_reel", "ig_image", "ig_carousel", "ig_reel", "ig_story"];
-export const FORMAT_NETWORK = { fb_post: "facebook", fb_photo: "facebook", fb_reel: "facebook", ig_image: "instagram", ig_carousel: "instagram", ig_reel: "instagram", ig_story: "instagram" };
+export const FORMATS = ["fb_post", "fb_photo", "fb_reel", "ig_image", "ig_carousel", "ig_reel", "ig_story", "yt_short"];
+export const FORMAT_NETWORK = { fb_post: "facebook", fb_photo: "facebook", fb_reel: "facebook", ig_image: "instagram", ig_carousel: "instagram", ig_reel: "instagram", ig_story: "instagram", yt_short: "youtube" };
+export const YT_FORMAT = "yt_short";
+export const YT_PRIVACY = ["unlisted", "private", "public"];   // unlisted first: it is the safe default for a first test
 export const ZONE = "America/New_York";
 
 export const MIN_LEAD_MS = 10 * 60000;            // a person must schedule at least 10 minutes ahead
@@ -14,6 +16,7 @@ export const MAX_RETRIES = 3;                     // up to 3 retries after the f
 export const RETRY_CAP_MS = 2 * 3600000;          // never later than 2 hours after the slot, then failed
 export const STALL_ALERT_MS = 15 * 60000;         // still scheduled this long after its time raises one alert
 export const LOCK_MS = 5 * 60000;
+export const YT_LOCK_MS = 25 * 60000;            // a video upload can take longer than 5 minutes; the lock must outlive it
 export const DAILY_CAP_DEFAULT = 10;
 export const DAILY_CAP_MAX = 25;
 export const MAX_ITEMS_PER_TICK = 3;
@@ -27,11 +30,15 @@ export const LIMITS = {
     fbMessageMax: 63206,          // UNVERIFIED https://developers.facebook.com/docs/graph-api/reference/page/feed
     igCarouselMin: 2, igCarouselMax: 20,   // brief: up to 20 items
     igDailyApiPosts: 100,         // UNVERIFIED (50 or 100): content_publishing_limit is read and the lower daily cap is used
-    fbDailyApiPosts: 30           // from the brief (rolling 24 hours)
+    fbDailyApiPosts: 30,          // from the brief (rolling 24 hours)
+    ytTitleMax: 100,              // YouTube Data API: snippet.title, 100 characters
+    ytDescriptionMaxBytes: 5000,  // YouTube Data API: snippet.description, 5,000 bytes (read 2026-12-30, brief)
+    ytMaxBytes: 300 * 1024 * 1024, // the largest file Apex stores (MEDIA_LIMITS.videoMaxBytes); YouTube itself takes far more
+    ytDailyUploads: 100           // videos.insert bucket, about 100 a day for the default quota (the docs disagree on units; Apex counts calls)
 };
 
 const NETWORK_OF = FORMAT_NETWORK;
-const DIRECT = ["fb_post", "fb_photo"];
+const DIRECT = ["fb_post", "fb_photo", "yt_short"];   // no container step: one publish step at the time
 
 // ---- text ---------------------------------------------------------------------------------------------
 // Control characters and bidi overrides out (zero width joiners stay: emoji need them). Line breaks stay.
@@ -41,6 +48,11 @@ export function cleanCaption(text) {
         .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\u061C\uFEFF]/g, "")
         .trim();
 }
+
+// A YouTube title is one line. YouTube refuses the characters < and > in a title or a description.
+export function cleanTitle(text) { return cleanCaption(typeof text === "string" ? text : "").replace(/\n+/g, " ").trim(); }
+export const hasAngle = (text) => /[<>]/.test(String(text || ""));
+export const utf8Bytes = (text) => new TextEncoder().encode(String(text || "")).length;
 
 export function parseIdList(text) {
     try { const v = JSON.parse(text || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch (e) { return []; }
@@ -96,9 +108,12 @@ export async function sha256Hex(text) {
     return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 // SHA-256 of connection, format, caption, the ordered file fingerprints and the time.
+// A YouTube post also locks its title, privacy and AI mark: changing one after approval needs a new approval.
 export async function approvalHash(item, mediaRows) {
     const shas = (mediaRows || []).map((r) => String(r.sha256 || ""));
-    return await sha256Hex(JSON.stringify([String(item.connection_id), String(item.format), cleanCaption(item.caption), shas, Number(item.scheduled_for_ms)]));
+    const base = [String(item.connection_id), String(item.format), cleanCaption(item.caption), shas, Number(item.scheduled_for_ms)];
+    if (item.format === YT_FORMAT) { base.push(cleanTitle(item.yt_title), String(item.yt_privacy || ""), item.yt_synthetic ? 1 : 0); }
+    return await sha256Hex(JSON.stringify(base));
 }
 const NOT_PEOPLE = /^(assistant|claude|mcp|connector|bot|system|api|auto|automation|unknown|service|agent|cron|worker)([._+\-].*)?$/i;
 // A human approver is an email address of a person. The tick also checks it against the staff users.
@@ -119,7 +134,15 @@ export function validateItem(item, mediaRows, conn) {
     const media = mediaRows || [];
     const caption = cleanCaption(item.caption);
     const net = NETWORK_OF[format];
-    if (net === "instagram") {
+    if (format === YT_FORMAT) {
+        const title = cleanTitle(item.yt_title);
+        if (!title) { errors.push(E("title_missing", "Escreva o título do YouTube.", "Write the YouTube title.")); }
+        else if (Array.from(title).length > LIMITS.ytTitleMax) { errors.push(E("title_long", "O título do YouTube passa de " + LIMITS.ytTitleMax + " caracteres.", "The YouTube title is over " + LIMITS.ytTitleMax + " characters.")); }
+        if (hasAngle(title) || hasAngle(caption)) { errors.push(E("yt_angle", "O YouTube não aceita os sinais < e > no título ou na descrição.", "YouTube does not accept the signs < and > in the title or description.")); }
+        if (utf8Bytes(caption) > LIMITS.ytDescriptionMaxBytes) { errors.push(E("caption_long", "A descrição passa do limite do YouTube (" + LIMITS.ytDescriptionMaxBytes + " bytes).", "The description is over YouTube's limit (" + LIMITS.ytDescriptionMaxBytes + " bytes).")); }
+        if (!YT_PRIVACY.includes(item.yt_privacy)) { errors.push(E("yt_privacy", "Escolha quem pode ver o vídeo.", "Choose who can see the video.")); }
+        if (item.yt_synthetic !== 0 && item.yt_synthetic !== 1 && item.yt_synthetic !== true && item.yt_synthetic !== false) { errors.push(E("yt_synthetic", "Diga se o vídeo tem pessoas ou cenas feitas por IA.", "Say whether the video has AI generated people or scenes.")); }
+    } else if (net === "instagram") {
         if (Array.from(caption).length > LIMITS.igCaptionMax) { errors.push(E("caption_long", "A legenda passa do limite do Instagram (" + LIMITS.igCaptionMax + ").", "The caption is over Instagram's limit (" + LIMITS.igCaptionMax + ").")); }
         if ((caption.match(/#[\p{L}\p{N}_]+/gu) || []).length > LIMITS.igHashtagMax) { errors.push(E("hashtags", "Mais de " + LIMITS.igHashtagMax + " hashtags.", "More than " + LIMITS.igHashtagMax + " hashtags.")); }
     } else if (Array.from(caption).length > LIMITS.fbMessageMax) { errors.push(E("caption_long", "O texto é longo demais.", "The text is too long.")); }
@@ -132,6 +155,7 @@ export function validateItem(item, mediaRows, conn) {
     else if (format === "fb_post") { if (media.length) { errors.push(E("media_count", "A publicação de texto não leva arquivos.", "A text post takes no files.")); } if (!caption) { errors.push(E("caption_empty", "Escreva o texto.", "Write the text.")); } }
     else if (format === "fb_photo") { need(1, "image", "Escolha 1 foto.", "Choose 1 picture."); }
     else if (format === "fb_reel") { need(1, "video", "Escolha 1 vídeo.", "Choose 1 video."); }
+    else if (format === YT_FORMAT) { need(1, "video", "Escolha 1 vídeo.", "Choose 1 video."); }
     const ids = parseIdList(item.media_ids);
     if (ids.length !== media.length) { errors.push(E("media_missing", "Um arquivo não foi encontrado.", "A file was not found.")); }
     for (const r of media) {
@@ -195,6 +219,13 @@ export const REASONS = {
     invalid: ["O post não passou na conferência.", "The post did not pass the check."],
     lock_expired: ["O envio foi interrompido. O Apex não sabe se saiu.", "The send was interrupted. Apex cannot tell if it went out."],
     stalled: ["Passou do horário e ainda não saiu.", "Past its time and not out yet."],
+    needs_upload_permission: ["Falta a permissão para enviar vídeos ao YouTube. Reconecte o YouTube para permitir a postagem.", "The permission to upload videos to YouTube is missing. Reconnect YouTube to allow posting."],
+    quota_used: ["O YouTube chegou ao limite de envios de hoje. Agende de novo amanhã.", "YouTube's upload limit for today is used. Schedule it again tomorrow."],
+    video_too_large: ["O vídeo é grande demais para o envio.", "The video is too large to upload."],
+    title_missing: ["Falta o título do YouTube.", "The YouTube title is missing."],
+    youtube_rejected: ["O YouTube não aceitou o vídeo.", "YouTube did not accept the video."],
+    youtube_not_set_up: ["O YouTube ainda não está configurado para postar. Falta o projeto no Google.", "YouTube is not set up for posting yet. The Google project is still missing."],
+    media_missing: ["O arquivo do vídeo não foi encontrado.", "The video file was not found."],
     other: ["Algo deu errado.", "Something went wrong."]
 };
 export function reasonOf(code) {

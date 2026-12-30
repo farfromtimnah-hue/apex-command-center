@@ -14,6 +14,7 @@ import {
     approvalHash, cleanCaption, failurePlan, isHumanApprover, nextStep, orderMedia, parseIdList, reasonOf, validateItem
 } from "./social-publish.mjs";
 import { mediaLink } from "./social-media.mjs";
+import { processYoutube } from "./social-youtube-publish.mjs";
 
 const STAFF_ROLES = ["alice", "rafa", "developer"];
 const DEFAULT_ORIGIN = "https://apex-api.farfromtimnah.workers.dev";   // UNVERIFIED: that Meta can open a signed link with a query string here
@@ -86,6 +87,14 @@ async function publishedNow(env, row, id, url, detail, ms, fromStatus) {
     const ok = await moveTo(env, row, "published", { platform_post_id: id || null, post_url: url || null, published_at: iso(ms), attempts: 0, next_attempt_at: null, unknown_outcome: 0, error_code: null, error_text: null }, ms, fromStatus);
     if (ok) { await logRow(env, row, "publish", detail || "published", null, ms); }
     return ok;
+}
+
+// An item that may already be out: never retried on its own, a person checks the account.
+async function unknownNow(env, deps, row, conn, code, text, ms, allowed) {
+    const ok = await moveTo(env, row, "unknown", { unknown_outcome: 1, error_code: code, error_text: scrub(text || "").slice(0, 200) }, ms, allowed);
+    if (!ok) { return; }
+    await logRow(env, row, "unknown", code, null, ms);
+    await alertPerson(env, deps, row, conn, "unknown", code, ms);
 }
 
 // ---- the budget: outside requests per tick ---------------------------------------------------------------------------------
@@ -250,6 +259,10 @@ async function processItem(ctx, deps, row, step) {
         return;
     }
     const conn = await connOf(env, row);
+    if (conn && conn.network === "youtube") {
+        // YouTube has its own publisher (worker/social-youtube-publish.mjs); it is handed this tick's state changers.
+        return await processYoutube(ctx, deps, row, conn, { hold, fail, retryOrFail, publishedNow, moveTo, logRow, alertPerson, claim, unknown: unknownNow });
+    }
     const pre = await preflight(ctx, deps, row, conn);
     if (!pre) { return; }
     const net = conn.network;

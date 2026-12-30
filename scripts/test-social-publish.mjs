@@ -10,7 +10,7 @@ const mk = (extra) => Object.assign({ id: "i1", connection_id: "apex-instagram-e
 
 // ---- constants and pure helpers ----------------------------------------------------------------------------------------
 t("statuses", P.STATUSES, ["draft", "scheduled", "preparing", "publishing", "published", "retry", "failed", "unknown", "held", "canceled"]);
-t("formats", P.FORMATS, ["fb_post", "fb_photo", "fb_reel", "ig_image", "ig_carousel", "ig_reel", "ig_story"]);
+t("formats", P.FORMATS, ["fb_post", "fb_photo", "fb_reel", "ig_image", "ig_carousel", "ig_reel", "ig_story", "yt_short"]);
 t("retry waits are 5, 15 and 60 minutes", P.RETRY_WAITS_MIN, [5, 15, 60]);
 t("retries stop after 3", P.MAX_RETRIES, 3);
 t("never later than 2 hours after the slot", P.RETRY_CAP_MS, 2 * HOUR);

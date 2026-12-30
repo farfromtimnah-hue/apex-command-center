@@ -6,12 +6,14 @@
 // Post text, notes and alt text are data. They are stored and returned as plain strings, never acted on.
 
 import { socialBusinessOf } from "./social-business.mjs";
-import { FORMATS, FORMAT_NETWORK, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf } from "./social-publish.mjs";
+import { youtubeCanUpload } from "./social-youtube.mjs";
+import { withYoutube } from "./social-youtube-publish.mjs";
+import { FORMATS, FORMAT_NETWORK, YT_FORMAT, YT_PRIVACY, cleanTitle, hasAngle, utf8Bytes, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf } from "./social-publish.mjs";
 import { sniffMedia, fingerprint, sha256Bytes, signMediaLink, verifyMediaLink, MEDIA_LIMITS, mediaKey } from "./social-media.mjs";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-const POST_HOSTS = ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch", "fb.com", "www.fb.com", "instagram.com", "www.instagram.com"];
+const POST_HOSTS = ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch", "fb.com", "www.fb.com", "instagram.com", "www.instagram.com", "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"];
 const METHODS = { list: "GET", "media-file": "GET", "public-media": "GET" };
 const LIMITED = ["media-start", "media-part", "media-finish", "create", "schedule", "rhythm", "focus"];
 const TERMINAL = ["canceled", "published"];
@@ -28,7 +30,9 @@ async function log(env, biz, itemId, actor, event, detail, hash, ms) {
     await logStmt(env, biz, itemId, actor, event, detail, hash, ms).run();
 }
 const getItem = (env, biz, id) => env.DB.prepare("SELECT * FROM sched_item WHERE id = ? AND business_id = ?").bind(id, biz).first();
-const getConn = (env, biz, id) => env.DB.prepare("SELECT id, business_id, network, language, name, handle, account_id, state, sealed_token, scopes FROM social_connection WHERE id = ? AND business_id = ? AND network IN ('facebook', 'instagram')").bind(id, biz).first();
+// The posting accounts: Instagram and Facebook. A YouTube channel is returned only when asked for (withYoutube): the rhythm,
+// the focus setting and the generic item list are for Instagram and Facebook only.
+const getConn = (env, biz, id, withYoutube) => env.DB.prepare("SELECT id, business_id, network, language, name, handle, account_id, state, sealed_token, sealed_refresh, scopes FROM social_connection WHERE id = ? AND business_id = ? AND network IN ('facebook', 'instagram'" + (withYoutube ? ", 'youtube'" : "") + ")").bind(id, biz).first();
 async function mediaFor(env, biz, ids) {
     if (!ids.length) { return []; }
     const rows = (await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, sha256, alt_text, check_state FROM social_media WHERE business_id = ? AND id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids).all()).results || [];
@@ -37,13 +41,19 @@ async function mediaFor(env, biz, ids) {
 const cleanText = (v, max) => (typeof v === "string" ? cleanCaption(v).slice(0, max) : null);
 
 function health(conn, env, biz) {
+    if (conn.network === "youtube") {
+        if (!conn.sealed_refresh || conn.state === "not_connected") { return "not_connected"; }
+        if (conn.state === "needs_reconnect") { return "needs_reconnect"; }
+        if (!youtubeCanUpload(conn)) { return "needs_upload_permission"; }
+        return "ok";
+    }
     const cred = !!conn.sealed_token || (biz === "apex" && !!env.SOCIAL_META_PUBLISH_TOKEN);
     if (!cred || conn.state === "not_connected") { return "not_connected"; }
     if (["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(conn.state)) { return conn.state; }
     if (!conn.account_id) { return "no_account_id"; }
     return "ok";
 }
-function itemOut(r, marked) {
+function itemOut(r, marked, yt) {
     const reason = r.error_code ? reasonOf(r.error_code) : null;
     return {
         id: r.id, group_id: r.group_id, connection_id: r.connection_id, format: r.format, caption: r.caption,
@@ -51,19 +61,31 @@ function itemOut(r, marked) {
         scheduled_for_ms: r.scheduled_for_ms, scheduled_local: r.scheduled_local, time12: r.scheduled_for_ms ? formatEastern12(r.scheduled_for_ms) : null,
         status: r.status, approved_by: r.approved_by, approved_at: r.approved_at, post_url: r.post_url, published_at: r.published_at,
         error_code: r.error_code, reason, unknown_outcome: !!r.unknown_outcome, attempts: r.attempts, next_attempt_at: r.next_attempt_at, updated_at: r.updated_at,
-        reapprove: !!(marked && marked.has(r.id) && r.status === "draft")
+        reapprove: !!(marked && marked.has(r.id) && r.status === "draft"),
+        yt: r.format === YT_FORMAT && yt ? { title: yt.title, privacy: yt.privacy, synthetic: !!yt.synthetic } : null
     };
 }
+// The video settings of YouTube items, by item id. Only asked when there is a YouTube item (so a business before the migration never queries it).
+async function ytRows(env, biz, rows) {
+    const ids = rows.filter((r) => r.format === YT_FORMAT).map((r) => r.id);
+    if (!ids.length) { return new Map(); }
+    try {
+        const list = (await env.DB.prepare("SELECT item_id, title, privacy, synthetic FROM sched_youtube_post WHERE business_id = ? AND item_id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids).all()).results || [];
+        return new Map(list.map((x) => [x.item_id, x]));
+    } catch (e) { return new Map(); }
+}
+async function outOf(env, biz, r, marked) { return itemOut(r, marked, (await ytRows(env, biz, [r])).get(r.id)); }
+const ytTableReady = async (env, biz) => { try { await env.DB.prepare("SELECT 1 AS ok FROM sched_youtube_post WHERE business_id = ? LIMIT 1").bind(biz).first(); return true; } catch (e) { return false; } };
+const ytOf = (env, biz, id) => env.DB.prepare("SELECT * FROM sched_youtube_post WHERE item_id = ? AND business_id = ?").bind(id, biz).first();
+// The item with its video settings on it: the shape validateItem and approvalHash read.
+async function withYt(env, biz, row) { return row.format === YT_FORMAT ? withYoutube(row, await ytOf(env, biz, row.id)) : row; }
 // "Moved, needs approval again" is kept in the log that already exists: an approved post that was edited or moved gets an
 // 'edit' row saying "changed, approve again", and an 'approve' row after it clears the mark. Nothing new is stored.
 async function reapproveRows(env, biz) {
     return (await env.DB.prepare("SELECT i.* FROM sched_item i WHERE i.business_id = ? AND i.status = 'draft' AND i.scheduled_for_ms IS NOT NULL AND EXISTS (SELECT 1 FROM sched_log l WHERE l.business_id = i.business_id AND l.item_id = i.id AND l.event = 'edit' AND l.detail = 'changed, approve again' AND l.rowid > COALESCE((SELECT MAX(a.rowid) FROM sched_log a WHERE a.business_id = i.business_id AND a.item_id = i.id AND a.event = 'approve'), 0)) ORDER BY i.scheduled_for_ms, i.id LIMIT 100").bind(biz).all()).results || [];
 }
-// YouTube plans (Phase 2): only saved. Nothing in the Worker publishes to YouTube or reads this table to post.
+// Old YouTube plans (Phase 2) are still listed if any were saved. Nothing publishes from this table: a YouTube video is a real item (format yt_short) with its settings in sched_youtube_post.
 const YT = { titleMax: 100, descMax: 5000, languages: ["en", "pt"] };
-async function planTableReady(env, biz) {
-    try { await env.DB.prepare("SELECT 1 AS ok FROM sched_youtube_plan WHERE business_id = ? LIMIT 1").bind(biz).first(); return true; } catch (e) { return false; }
-}
 async function youtubePlans(env, biz, from, to) {
     try {
         return ((await env.DB.prepare("SELECT id, group_id, connection_id, language, title, description, media_ids, scheduled_local, status FROM sched_youtube_plan WHERE business_id = ? AND ((scheduled_local >= ? AND scheduled_local < ?) OR scheduled_local IS NULL) ORDER BY scheduled_local, id LIMIT 100").bind(biz, from, to).all()).results || [])
@@ -122,14 +144,17 @@ async function listAction(request, env, deps, biz, ms) {
     const have = new Set(media.map((x) => x.id));
     const extra = [...wanted].filter((id) => !have.has(id));
     const more = extra.length ? await mediaFor(env, biz, extra) : [];
-    const ytAccounts = ((await env.DB.prepare("SELECT id, language, name, state FROM social_connection WHERE business_id = ? AND network = 'youtube' ORDER BY language").bind(biz).all()).results || []).map((c) => ({ id: c.id, language: c.language, name: c.name, state: c.state }));
+    // YouTube accounts carry their own health (can the stored sign in upload?) and the same posting switch as the others.
+    const ytAccounts = ((await env.DB.prepare("SELECT c.id, c.business_id, c.network, c.language, c.name, c.handle, c.account_id, c.state, c.sealed_refresh, c.scopes, a.posting_enabled, a.daily_cap FROM social_connection c LEFT JOIN sched_account a ON a.connection_id = c.id AND a.business_id = c.business_id WHERE c.business_id = ? AND c.network = 'youtube' ORDER BY c.language").bind(biz).all()).results || [])
+        .map((c) => ({ id: c.id, network: "youtube", language: c.language, name: c.name, handle: c.handle, state: c.state, health: health(c, env, biz), can_post: youtubeCanUpload(c) && !!c.sealed_refresh && c.state !== "needs_reconnect", posting_enabled: !!c.posting_enabled, daily_cap: c.daily_cap || DAILY_CAP_DEFAULT }));
     const ytPlans = await youtubePlans(env, biz, month + "-01 00:00", next + "-01 00:00");
+    const ytMap = await ytRows(env, biz, items.concat(unscheduled, needs, marks));
     const rh = await rhythmOf(env, biz), stats = await statsOf(env, biz, month + "-01 00:00", next + "-01 00:00");
     return deps.jsonOk({
-        youtube_accounts: ytAccounts, youtube_plans: ytPlans, youtube_ready: await planTableReady(env, biz), rhythm: rh.rhythm, focus: rh.focus, stats,
+        youtube_accounts: ytAccounts, youtube_plans: ytPlans, youtube_ready: await ytTableReady(env, biz), rhythm: rh.rhythm, focus: rh.focus, stats,
         month, now_ms: ms, publishing_enabled: env.SOCIAL_PUBLISH_ENABLED === "1", zone: ZONE,
-        items: items.map((r) => itemOut(r, marked)), unscheduled: unscheduled.map((r) => itemOut(r, marked)),
-        needs_you: { items: needs.map((r) => itemOut(r, marked)), reapprove: marks.map((r) => itemOut(r, marked)), accounts: accounts.filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
+        items: items.map((r) => itemOut(r, marked, ytMap.get(r.id))), unscheduled: unscheduled.map((r) => itemOut(r, marked, ytMap.get(r.id))),
+        needs_you: { items: needs.map((r) => itemOut(r, marked, ytMap.get(r.id))), reapprove: marks.map((r) => itemOut(r, marked, ytMap.get(r.id))), accounts: accounts.concat(ytAccounts).filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta", "needs_upload_permission"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
         accounts, media: media.concat(more).map(mediaOut), formats: FORMATS
     });
 }
@@ -150,11 +175,11 @@ async function checkItemInput(env, deps, biz, raw, base) {
     const has = (k) => raw[k] !== undefined;
     const connId = has("connection_id") ? raw.connection_id : base && base.connection_id;
     if (typeof connId !== "string" || !ID_RE.test(connId)) { return { error: bad(deps) }; }
-    const conn = await getConn(env, biz, connId);
+    const format = has("format") ? raw.format : base && base.format;
+    if (!FORMATS.includes(format) || (format === YT_FORMAT && !base)) { return { error: bad(deps) }; }   // a YouTube video is made only through the youtube list
+    const conn = await getConn(env, biz, connId, format === YT_FORMAT);
     if (!conn) { return { error: bad(deps) }; }
     v.connection_id = connId; v.conn = conn;
-    const format = has("format") ? raw.format : base && base.format;
-    if (!FORMATS.includes(format)) { return { error: bad(deps) }; }
     v.format = format;
     const caption = has("caption") ? raw.caption : base ? base.caption : "";
     if (typeof caption !== "string" || caption.length > 10000) { return { error: bad(deps) }; }
@@ -177,7 +202,7 @@ async function checkItemInput(env, deps, biz, raw, base) {
 }
 
 async function createAction(env, deps, biz, body, actor, ms) {
-    if (!body || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 6) { return bad(deps); }
+    if (!body || !Array.isArray(body.items) || body.items.length > 6 || (body.items.length < 1 && !(Array.isArray(body.youtube) && body.youtube.length))) { return bad(deps); }
     const title = body.title === undefined ? "" : cleanText(body.title, 120), notes = body.notes === undefined ? "" : cleanText(body.notes, 500);
     if (title === null || notes === null) { return bad(deps); }
     const groupTime = body.scheduled_local;
@@ -189,25 +214,31 @@ async function createAction(env, deps, biz, body, actor, ms) {
         if (r.error) { return r.error; }
         checked.push(r.value);
     }
-    // YouTube plans: checked completely before anything is saved, so a refusal leaves nothing behind.
-    const plans = [];
+    // YouTube videos (real items since 2026-12-30): checked completely before anything is saved, so a refusal leaves nothing behind.
+    const videos = [];
     if (body.youtube !== undefined) {
         if (!Array.isArray(body.youtube) || body.youtube.length > 2) { return bad(deps); }
-        if (body.youtube.length && !(await planTableReady(env, biz))) { return deps.jsonErr2("YouTube ainda não está disponível.", "YouTube is not available yet.", 409, { available: false }); }
+        if (body.youtube.length && !(await ytTableReady(env, biz))) { return deps.jsonErr2("YouTube ainda não está disponível.", "YouTube is not available yet.", 409, { available: false }); }
         const gt = timeFrom(groupTime);
         if (!gt.ok) { return timeRefused(deps, gt); }
         for (const y of body.youtube) {
-            if (!y || typeof y !== "object" || Array.isArray(y) || !YT.languages.includes(y.language) || plans.some((p) => p.language === y.language)) { return bad(deps); }
+            if (!y || typeof y !== "object" || Array.isArray(y) || !YT.languages.includes(y.language) || videos.some((p) => p.language === y.language)) { return bad(deps); }
             if (typeof y.title !== "string" || (y.description !== undefined && typeof y.description !== "string") || (y.description || "").length > YT.descMax + 100) { return bad(deps); }
-            const ttl = cleanCaption(y.title).replace(/\n+/g, " ").trim(), desc = cleanCaption(y.description || "");
-            if (!ttl || Array.from(ttl).length > YT.titleMax || Array.from(desc).length > YT.descMax) { return bad(deps); }
+            const ttl = cleanTitle(y.title), desc = cleanCaption(y.description || "");
+            if (!ttl || Array.from(ttl).length > YT.titleMax || utf8Bytes(desc) > YT.descMax || hasAngle(ttl) || hasAngle(desc)) { return bad(deps); }
+            const privacy = y.privacy === undefined ? "unlisted" : y.privacy;
+            if (!YT_PRIVACY.includes(privacy) || (y.synthetic !== undefined && typeof y.synthetic !== "boolean")) { return bad(deps); }
             const conn = await env.DB.prepare("SELECT id FROM social_connection WHERE business_id = ? AND network = 'youtube' AND language = ?").bind(biz, y.language).first();
             if (!conn) { return bad(deps); }
+            // The file comes from the video's own list, or from the same language's other post.
             const mine = checked.find((c) => c.conn.language === y.language);
-            plans.push({ language: y.language, title: ttl, description: desc, connection_id: conn.id, media_ids: mine ? mine.media_ids : [], local: gt.local });
+            const ids = Array.isArray(y.media_ids) ? y.media_ids : mine ? mine.media_ids : null;
+            if (!ids || ids.length !== 1 || typeof ids[0] !== "string" || !ID_RE.test(ids[0])) { return bad(deps); }
+            if ((await mediaFor(env, biz, ids)).length !== 1) { return bad(deps); }
+            videos.push({ language: y.language, title: ttl, description: desc, privacy, synthetic: y.synthetic === true, connection_id: conn.id, media_ids: ids, local: gt.local, ms: gt.ms });
         }
     }
-    // One env.DB.batch: the group, its items, their log rows and the YouTube plans are all saved or none are (S2).
+    // One env.DB.batch: the group, its items, their log rows and the YouTube videos are all saved or none are (S2).
     const groupId = crypto.randomUUID();
     const stmts = [env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, ?, ?, 'person', ?, ?)").bind(groupId, biz, title, notes, actor, iso(ms))];
     const ids = [];
@@ -218,18 +249,21 @@ async function createAction(env, deps, biz, body, actor, ms) {
             .bind(id, biz, groupId, v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, ZONE, actor, iso(ms), iso(ms)));
         stmts.push(logStmt(env, biz, id, actor, "create", v.connection_id + " " + v.format, null, ms));
     }
-    const savedPlans = [];
-    for (const p of plans) {
-        const pid = crypto.randomUUID();
-        stmts.push(env.DB.prepare("INSERT INTO sched_youtube_plan (id, business_id, group_id, connection_id, language, title, description, media_ids, scheduled_local, tz, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plan', ?, ?, ?)")
-            .bind(pid, biz, groupId, p.connection_id, p.language, p.title, p.description, JSON.stringify(p.media_ids), p.local, ZONE, actor, iso(ms), iso(ms)));
-        stmts.push(logStmt(env, biz, null, actor, "youtube-plan", pid + " " + p.language, null, ms));
-        savedPlans.push({ id: pid, language: p.language, title: p.title, connection_id: p.connection_id, status: "plan" });
+    const ytIds = [];
+    for (const p of videos) {
+        const id = crypto.randomUUID();
+        ytIds.push(id);
+        stmts.push(env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
+            .bind(id, biz, groupId, p.connection_id, YT_FORMAT, p.description, JSON.stringify(p.media_ids), JSON.stringify([""]), p.ms, p.local, ZONE, actor, iso(ms), iso(ms)));
+        stmts.push(env.DB.prepare("INSERT INTO sched_youtube_post (item_id, business_id, title, privacy, synthetic, put_started, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)").bind(id, biz, p.title, p.privacy, p.synthetic ? 1 : 0, iso(ms), iso(ms)));
+        stmts.push(logStmt(env, biz, id, actor, "create", p.connection_id + " " + YT_FORMAT, null, ms));
     }
     await env.DB.batch(stmts);
     const out = [];
     for (const id of ids) { out.push(itemOut(await getItem(env, biz, id))); }
-    return deps.jsonOk({ group_id: groupId, items: out, youtube: savedPlans });
+    const outYt = [];
+    for (const id of ytIds) { outYt.push(await outOf(env, biz, await getItem(env, biz, id))); }
+    return deps.jsonOk({ group_id: groupId, items: out, youtube: outYt });
 }
 
 async function updateAction(env, deps, biz, body, actor, ms) {
@@ -240,13 +274,26 @@ async function updateAction(env, deps, biz, body, actor, ms) {
     const r = await checkItemInput(env, deps, biz, body, row);
     if (r.error) { return r.error; }
     const v = r.value;
-    const changed = v.connection_id !== row.connection_id || v.format !== row.format || v.caption !== cleanCaption(row.caption) || JSON.stringify(v.media_ids) !== JSON.stringify(parseIdList(row.media_ids)) || v.scheduled_for_ms !== row.scheduled_for_ms;
+    // A YouTube video also carries a title, who can see it and the AI mark; they are part of what the person approved.
+    let yt = null, ytNew = null;
+    if (row.format === YT_FORMAT) {
+        yt = await ytOf(env, biz, row.id);
+        if (!yt) { return bad(deps); }
+        ytNew = { title: yt.title, privacy: yt.privacy, synthetic: yt.synthetic ? 1 : 0 };
+        if (body.yt_title !== undefined) { const ttl = typeof body.yt_title === "string" ? cleanTitle(body.yt_title) : ""; if (!ttl || Array.from(ttl).length > YT.titleMax || hasAngle(ttl)) { return bad(deps); } ytNew.title = ttl; }
+        if (body.yt_privacy !== undefined) { if (!YT_PRIVACY.includes(body.yt_privacy)) { return bad(deps); } ytNew.privacy = body.yt_privacy; }
+        if (body.yt_synthetic !== undefined) { if (typeof body.yt_synthetic !== "boolean") { return bad(deps); } ytNew.synthetic = body.yt_synthetic ? 1 : 0; }
+        if (utf8Bytes(v.caption) > YT.descMax || hasAngle(v.caption)) { return bad(deps); }
+    }
+    const ytChanged = !!ytNew && (ytNew.title !== yt.title || ytNew.privacy !== yt.privacy || ytNew.synthetic !== (yt.synthetic ? 1 : 0));
+    const changed = ytChanged || v.connection_id !== row.connection_id || v.format !== row.format || v.caption !== cleanCaption(row.caption) || JSON.stringify(v.media_ids) !== JSON.stringify(parseIdList(row.media_ids)) || v.scheduled_for_ms !== row.scheduled_for_ms;
     const reset = !!row.approved_by && changed;
     const res = await env.DB.prepare("UPDATE sched_item SET connection_id = ?, format = ?, caption = ?, media_ids = ?, alt_texts = ?, scheduled_for_ms = ?, scheduled_local = ?, status = ?, approved_by = ?, approved_at = ?, approved_hash = ?, error_code = ?, error_text = ?, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?")
         .bind(v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, reset ? "draft" : row.status, reset ? null : row.approved_by, reset ? null : row.approved_at, reset ? null : row.approved_hash, reset ? null : row.error_code, reset ? null : row.error_text, iso(ms), row.id, biz, row.status).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
+    if (ytChanged) { await env.DB.prepare("UPDATE sched_youtube_post SET title = ?, privacy = ?, synthetic = ?, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(ytNew.title, ytNew.privacy, ytNew.synthetic, iso(ms), row.id, biz).run(); }
     await log(env, biz, row.id, actor, "edit", reset ? "changed, approve again" : "edited", null, ms);
-    return deps.jsonOk({ item: Object.assign(itemOut(await getItem(env, biz, row.id)), { reapprove: reset }), approval_reset: reset });
+    return deps.jsonOk({ item: Object.assign(await outOf(env, biz, await getItem(env, biz, row.id)), { reapprove: reset }), approval_reset: reset });
 }
 
 // ---- schedule (the approval), cancel, duplicate --------------------------------------------------------------------
@@ -265,16 +312,18 @@ async function scheduleAction(env, deps, biz, body, user, actor, ms) {
     const prepared = [];
     const warnings = [];
     for (const row of todo) {
-        const conn = await getConn(env, biz, row.connection_id);
+        const conn = await getConn(env, biz, row.connection_id, row.format === YT_FORMAT);
         const media = orderMedia(row, await mediaFor(env, biz, parseIdList(row.media_ids)));
-        const v = validateItem(row, media, conn);
+        const full = await withYt(env, biz, row);
+        const v = validateItem(full, media, conn);
         if (!v.ok) { return deps.jsonErr2(v.errors[0].pt, v.errors[0].en, 400, { errors: v.errors, item_id: row.id }); }
         if (row.scheduled_for_ms === null || row.scheduled_for_ms === undefined) { return deps.jsonErr2("Escolha a data e a hora.", "Choose the date and time.", 400, { item_id: row.id }); }
         const lead = checkLeadTime(row.scheduled_for_ms, ms);
         if (!lead.ok) { return deps.jsonErr2(lead.reason === "past" ? "Esse horário já passou." : "Escolha um horário pelo menos 10 minutos adiante.", lead.reason === "past" ? "That time has passed." : "Choose a time at least 10 minutes ahead.", 400, { item_id: row.id }); }
         const acct = await env.DB.prepare("SELECT posting_enabled FROM sched_account WHERE connection_id = ? AND business_id = ?").bind(row.connection_id, biz).first();
         if (!acct || !acct.posting_enabled) { warnings.push({ item_id: row.id, code: "posting_off", pt: "A postagem está desligada para esta conta. Ligue antes do horário.", en: "Posting is off for this account. Switch it on before the time." }); }
-        prepared.push({ row, hash: await approvalHash(row, media) });
+        if (conn && conn.network === "youtube" && !youtubeCanUpload(conn)) { warnings.push({ item_id: row.id, code: "needs_upload_permission", pt: "Reconecte o YouTube para permitir a postagem antes do horário.", en: "Reconnect YouTube to allow posting before the time." }); }
+        prepared.push({ row, hash: await approvalHash(full, media) });
     }
     for (const p of prepared) {
         const res = await env.DB.prepare("UPDATE sched_item SET status = 'scheduled', approved_by = ?, approved_at = ?, approved_hash = ?, error_code = NULL, error_text = NULL, attempts = 0, next_attempt_at = NULL, lock_until = NULL, container_id = NULL, unknown_outcome = 0, updated_at = ? WHERE id = ? AND business_id = ? AND status IN ('draft', 'held')")
@@ -283,7 +332,7 @@ async function scheduleAction(env, deps, biz, body, user, actor, ms) {
         await log(env, biz, p.row.id, actor, "approve", "scheduled", p.hash, ms);
     }
     const fresh = [];
-    for (const p of prepared) { fresh.push(itemOut(await getItem(env, biz, p.row.id))); }
+    for (const p of prepared) { fresh.push(await outOf(env, biz, await getItem(env, biz, p.row.id))); }
     return deps.jsonOk({ items: fresh, warnings });
 }
 
@@ -309,8 +358,12 @@ async function duplicateAction(env, deps, biz, body, actor, ms) {
     await env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, 'Copy', '', 'person', ?, ?)").bind(groupId, biz, actor, iso(ms)).run();
     await env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
         .bind(id, biz, groupId, row.connection_id, row.format, row.caption, row.media_ids, row.alt_texts, ZONE, actor, iso(ms), iso(ms)).run();
+    if (row.format === YT_FORMAT) {
+        const yt = await ytOf(env, biz, row.id);
+        if (yt) { await env.DB.prepare("INSERT INTO sched_youtube_post (item_id, business_id, title, privacy, synthetic, put_started, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)").bind(id, biz, yt.title, yt.privacy, yt.synthetic ? 1 : 0, iso(ms), iso(ms)).run(); }
+    }
     await log(env, biz, id, actor, "create", "duplicate of " + row.id, null, ms);
-    return deps.jsonOk({ group_id: groupId, item: itemOut(await getItem(env, biz, id)) });
+    return deps.jsonOk({ group_id: groupId, item: await outOf(env, biz, await getItem(env, biz, id)) });
 }
 
 // ---- unknown outcome and retry ------------------------------------------------------------------------------------------
@@ -330,7 +383,7 @@ async function markPostedAction(env, deps, biz, body, actor, ms) {
     const res = await env.DB.prepare("UPDATE sched_item SET status = 'published', unknown_outcome = 0, post_url = ?, published_at = ?, error_code = NULL, error_text = NULL, updated_at = ? WHERE id = ? AND business_id = ? AND status = 'unknown'").bind(url, iso(ms), iso(ms), row.id, biz).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
     await log(env, biz, row.id, actor, "mark-posted", "marked by a person", row.approved_hash, ms);
-    return deps.jsonOk({ item: itemOut(await getItem(env, biz, row.id)) });
+    return deps.jsonOk({ item: await outOf(env, biz, await getItem(env, biz, row.id)) });
 }
 
 async function retryNowAction(env, deps, biz, body, actor, ms) {
@@ -342,19 +395,21 @@ async function retryNowAction(env, deps, biz, body, actor, ms) {
     if (!row.approved_by || !row.approved_hash) { return deps.jsonErr2("Aprove o post de novo.", "Approve the post again.", 409); }
     if (ms > Number(row.scheduled_for_ms) + RETRY_CAP_MS) { return deps.jsonErr2("Passou de 2 horas do horário. Duplique e agende de novo.", "More than 2 hours past the time. Duplicate it and schedule again.", 409); }
     const media = orderMedia(row, await mediaFor(env, biz, parseIdList(row.media_ids)));
-    if ((await approvalHash(row, media)) !== row.approved_hash) { return deps.jsonErr2("O post mudou depois da aprovação. Aprove de novo.", "The post changed after approval. Approve again.", 409); }
+    if ((await approvalHash(await withYt(env, biz, row), media)) !== row.approved_hash) { return deps.jsonErr2("O post mudou depois da aprovação. Aprove de novo.", "The post changed after approval. Approve again.", 409); }
     const keepContainer = row.status === "retry" ? row.container_id : null;
     const res = await env.DB.prepare("UPDATE sched_item SET status = 'retry', attempts = 0, next_attempt_at = ?, lock_until = NULL, unknown_outcome = 0, container_id = ?, error_code = NULL, error_text = NULL, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?").bind(ms, keepContainer, iso(ms), row.id, biz, row.status).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
+    // Only a person who checked the channel (confirm_repost) clears the sending mark, so the video is never uploaded twice by itself.
+    if (row.format === YT_FORMAT && row.status === "unknown") { await env.DB.prepare("UPDATE sched_youtube_post SET put_started = 0, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(iso(ms), row.id, biz).run(); }
     await log(env, biz, row.id, actor, "retry-now", row.status === "unknown" ? "post again, confirmed" : row.status, row.approved_hash, ms);
-    return deps.jsonOk({ item: itemOut(await getItem(env, biz, row.id)) });
+    return deps.jsonOk({ item: await outOf(env, biz, await getItem(env, biz, row.id)) });
 }
 
 async function accountAction(env, deps, biz, body, actor, ms) {
     if (!body || typeof body.connection_id !== "string" || !ID_RE.test(body.connection_id) || typeof body.posting_enabled !== "boolean") { return bad(deps); }
     let cap = null;
     if (body.daily_cap !== undefined) { if (!Number.isInteger(body.daily_cap) || body.daily_cap < 1 || body.daily_cap > DAILY_CAP_MAX) { return bad(deps); } cap = body.daily_cap; }
-    const conn = await getConn(env, biz, body.connection_id);
+    const conn = await getConn(env, biz, body.connection_id, true);
     if (!conn) { return notFound(deps); }
     await env.DB.prepare("INSERT INTO sched_account (connection_id, business_id, posting_enabled, daily_cap, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (connection_id) DO UPDATE SET posting_enabled = excluded.posting_enabled, daily_cap = COALESCE(?, sched_account.daily_cap), updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE sched_account.business_id = excluded.business_id")
         .bind(conn.id, biz, body.posting_enabled ? 1 : 0, cap || DAILY_CAP_DEFAULT, actor, iso(ms), cap).run();

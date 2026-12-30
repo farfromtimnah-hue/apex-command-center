@@ -1,7 +1,8 @@
 // Business System social numbers, stage 4 (approved 2026-12-28): YouTube.
 //
 // What the live privacy page promises, kept here:
-//   * read only: the two read only permissions and no other;
+//   * read only by default: the two read only permissions and no other. Only the separate "Allow posting"
+//     connect (posting mode, 2026-12-30) also asks for the upload permission, and only when a person presses it;
 //   * Disconnect revokes the sign in and deletes the saved YouTube data at once
 //     (the page allows 7 days);
 //   * every day (the page says at least every 30) Apex checks it is still
@@ -16,6 +17,8 @@
 // Tokens travel only in a header or a form body to Google, never in a web
 // address, a log, an error message or an answer to the browser.
 
+import { YT_UPLOAD_SCOPE, youtubeCanUpload } from "./social-youtube-scopes.mjs";
+
 const HOUR = 3600000, DAY = 86400000;
 export const YT_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const YT_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -25,6 +28,10 @@ export const YT_ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
 export const YT_REPORTING = "https://youtubereporting.googleapis.com/v1";
 export const YT_REDIRECT = "https://apex-api.farfromtimnah.workers.dev/api/bs/social/google/callback";
 export const YT_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly"];
+// Posting is a separate, opt in connect (the "Allow posting" button): it asks for the two read permissions above AND the
+// upload permission, which is kept in worker/social-youtube-scopes.mjs (see the note there).
+export const YT_POSTING_SCOPES = YT_SCOPES.concat([YT_UPLOAD_SCOPE]);
+export { youtubeCanUpload, YT_UPLOAD_SCOPE };
 export const YT_LOGIN = "resonatesistemas@gmail.com";
 export const YT_STATE_MINUTES = 10;
 export const YT_REFUSED_DAYS = 7;       // refused and not renewed: delete
@@ -176,7 +183,7 @@ async function channelRow(env, businessId, connectionId) {
         .bind(String(connectionId || ""), businessId).first();
 }
 
-export async function youtubeStart(env, businessId, connectionId, who, ms) {
+export async function youtubeStart(env, businessId, connectionId, who, ms, posting) {
     const conn = await channelRow(env, businessId, connectionId);
     if (!conn) { return { status: 404 }; }
     if (!youtubeSetUp(env)) {
@@ -187,10 +194,11 @@ export async function youtubeStart(env, businessId, connectionId, who, ms) {
     await env.DB.prepare("DELETE FROM social_oauth_state WHERE expires_at < ?").bind(ms).run();
     await env.DB.prepare("INSERT INTO social_oauth_state (nonce, business_id, connection_id, started_by, expires_at) VALUES (?, ?, ?, ?, ?)")
         .bind(nonce, businessId, conn.id, who, expires).run();
-    const state = await youtubeSignState(env, { b: businessId, c: conn.id, n: nonce, e: expires });
+    const want = posting === true;
+    const state = await youtubeSignState(env, { b: businessId, c: conn.id, n: nonce, e: expires, p: want ? 1 : 0 });
     const params = new URLSearchParams({
         client_id: env.YOUTUBE_CLIENT_ID, redirect_uri: YT_REDIRECT, response_type: "code",
-        scope: YT_SCOPES.join(" "), access_type: "offline", prompt: "consent select_account",
+        scope: (want ? YT_POSTING_SCOPES : YT_SCOPES).join(" "), access_type: "offline", prompt: "consent select_account",
         login_hint: YT_LOGIN, state: state
     });
     return { status: 200, auth_url: YT_AUTH_URL + "?" + params.toString() };
@@ -221,7 +229,9 @@ export async function youtubeCallback(env, deps, kit, query, ms) {
     const ids = r.ok ? (r.data.items || []).map((c) => String(c.id)) : [];
     const granted = String(t.data.scope || "").split(/\s+/);
     const right = ids.indexOf(conn.account_id) !== -1;
-    const complete = YT_SCOPES.every((s) => granted.indexOf(s) !== -1);
+    // The permissions asked for must all be there: Google lets a person untick one on the consent screen.
+    const asked = state.p === 1 ? YT_POSTING_SCOPES : YT_SCOPES;
+    const complete = asked.every((s) => granted.indexOf(s) !== -1);
     if (!r.ok || !right || !complete || !refresh) {
         // Nothing is kept. The permission is also taken back, but only when
         // Google said which channel this is and no channel of this business is
@@ -237,7 +247,7 @@ export async function youtubeCallback(env, deps, kit, query, ms) {
     const done = await env.DB.batch([
         env.DB.prepare("UPDATE social_connection SET sealed_refresh = ?, scopes = ?, state = 'connected', fail_since = NULL, alerted_at = NULL, " +
             "last_error = NULL, last_manual_at = NULL, last_success_at = ?, last_attempt_at = ? WHERE id = ? AND business_id = ?")
-            .bind(sealed, YT_SCOPES.join(" "), at, at, conn.id, conn.business_id),
+            .bind(sealed, asked.join(" "), at, at, conn.id, conn.business_id),
         env.DB.prepare("INSERT INTO social_youtube_auth (connection_id, business_id, connected_at, connected_by, auth_checked_at, tried_at, refused_since) " +
             "VALUES (?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(connection_id) DO UPDATE SET connected_at = excluded.connected_at, connected_by = excluded.connected_by, " +
             "auth_checked_at = excluded.auth_checked_at, tried_at = excluded.tried_at, refused_since = NULL")
@@ -758,7 +768,8 @@ const THUMB = ["video_thumbnail_impressions", "video_thumbnail_impressions_ctr"]
 
 export async function youtubeView(env, businessId, conn, ms) {
     const linked = !!conn.sealed_refresh;
-    const view = { ready: youtubeSetUp(env), linked: linked, period: null, videos: [] };
+    // can_post: the stored sign in holds the upload permission (only the "Allow posting" connect gives it).
+    const view = { ready: youtubeSetUp(env), linked: linked, can_post: linked && youtubeCanUpload(conn), period: null, videos: [] };
     if (!linked) { return view; }
     const totals = await env.DB.prepare("SELECT from_day, to_day, data FROM social_youtube_report WHERE business_id = ? AND connection_id = ? AND scope = 'account' AND report = 'totals'")
         .bind(businessId, conn.id).first();

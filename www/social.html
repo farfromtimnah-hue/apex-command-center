@@ -670,6 +670,8 @@ function escHtml(str) {
       if (!yt) { return ""; }
       var h = "", busy = state.yt === c.id ? " disabled" : "";
       var connect = function (pt, en) { return '<button type="button" class="btn-gold" onclick="connectYoutube(\'' + c.id + '\')"' + busy + '>' + t(pt, en) + '</button>'; };
+      // Posting is its own permission: the Google sign in that also allows uploads. Only a person pressing this asks for it.
+      var allowPosting = function () { return '<button type="button" class="btn-gold" onclick="connectYoutube(\'' + c.id + '\', true)"' + busy + '>' + t("Reconectar o YouTube para permitir a postagem", "Reconnect YouTube to allow posting") + '</button>'; };
       var needs = !yt.linked || c.state === "needs_reconnect";
       var shownLegal = false;
       if (!yt.ready && needs) {
@@ -681,6 +683,12 @@ function escHtml(str) {
         h += '<p class="sc-note">' + t("Entre só com resonatesistemas@gmail.com e escolha o canal " + c.name + ". O Apex só lê; não publica nem muda nada.", "Sign in with resonatesistemas@gmail.com only and choose the channel " + c.name + ". Apex only reads; it does not post or change anything.") + '</p>' +
           '<div class="sc-actions">' + (yt.linked ? connect("Reconectar o YouTube", "Reconnect YouTube") : connect("Conectar o YouTube", "Connect YouTube")) + '</div>' + ytLegalHtml();
         shownLegal = true;
+      }
+      if (yt.linked && yt.ready && !yt.can_post && !needs) {
+        h += '<p class="sc-note is-warn">' + t("Este canal só tem permissão de leitura. Para o Apex postar vídeos aqui, reconecte e permita o envio de vídeos. Entre só com " + "resonatesistemas@gmail.com" + ".", "This channel only has read permission. For Apex to post videos here, reconnect and allow video uploads. Sign in with resonatesistemas@gmail.com only.") + '</p>' +
+          (inApp() ? '<p class="sc-note">' + t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.") + '</p>' : '<div class="sc-actions">' + allowPosting() + '</div>');
+      } else if (yt.linked && yt.can_post) {
+        h += '<p class="sc-note">' + t("O Apex pode postar vídeos neste canal. Cada vídeo só sobe depois que uma pessoa aprova e agenda no calendário de posts.", "Apex can post videos to this channel. A video goes up only after a person approves and schedules it in the post calendar.") + '</p>';
       }
       if (yt.linked) {
         // The terms and privacy links stay on screen while connected.
@@ -695,10 +703,10 @@ function escHtml(str) {
       }
       return h;
     }
-    function connectYoutube(id) {
+    function connectYoutube(id, posting) {
       if (state.yt) { return Promise.resolve(); }
       state.yt = id; delete state.notes[id]; render();
-      return apiFetch("/api/bs/social/youtube/start", { method: "POST", body: { connection_id: id } }).then(readJson).then(function (r) {
+      return apiFetch("/api/bs/social/youtube/start", { method: "POST", body: posting === true ? { connection_id: id, posting: true } : { connection_id: id } }).then(readJson).then(function (r) {
         if (!r.ok) { throw new Error(errorText(r)); }
         if (!/^https:\/\/accounts\.google\.com\//.test(r.data.auth_url || "")) { throw new Error("bad address"); }
         state.yt = "";
@@ -731,7 +739,7 @@ function escHtml(str) {
       ok: { pt: "YouTube conectado.", en: "YouTube connected." },
       wrong: { pt: "Canal errado: nada foi conectado. Tente de novo e escolha o canal deste cartão.", en: "Wrong channel: nothing was connected. Try again and choose this card's channel.", error: true },
       denied: { pt: "O acesso não foi permitido. Nada foi conectado.", en: "Access was not allowed. Nothing was connected.", error: true },
-      scopes: { pt: "Faltou uma permissão. Tente de novo e permita as duas opções de leitura.", en: "One permission was missing. Try again and allow both read options.", error: true },
+      scopes: { pt: "Faltou uma permissão. Tente de novo e deixe todas as opções marcadas (as duas de leitura e o envio de vídeos, se você pediu para postar).", en: "One permission was missing. Try again and leave every option ticked (both read options, and video uploads if you asked to post).", error: true },
       expired: { pt: "O pedido venceu ou já foi usado. Toque em Conectar de novo.", en: "The request expired or was already used. Press Connect again.", error: true },
       not_set_up: { pt: "O YouTube ainda não está configurado.", en: "YouTube is not set up yet.", error: true },
       failed: { pt: "Não foi possível conectar. Tente novamente.", en: "Could not connect. Try again.", error: true }

@@ -143,6 +143,11 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "sched_youtube_post": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "sched_rhythm_slot": {
    "action": "delete",
    "where": "business_id = ?1",

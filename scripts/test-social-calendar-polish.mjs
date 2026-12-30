@@ -217,16 +217,16 @@ const slotsBody = (n, time) => ({ slots: Array.from({ length: n }, (_, i) => ({ 
         items: [{ connection_id: "apex-instagram-en", format: "ig_reel", caption: "EN", media_ids: [en.id], alt_texts: [""] }, { connection_id: "apex-facebook-en", format: "fb_reel", caption: "EN", media_ids: [en.id], alt_texts: [""] }],
         youtube: [{ language: "en", title: "A title", description: "d" }]
     };
-    atomic(env, Object.assign(/INSERT INTO sched_youtube_plan/, { at: 1 }));
+    atomic(env, Object.assign(/INSERT INTO sched_youtube_post/, { at: 1 }));
     let res = null; try { res = await call(env, "create", { body }); } catch (e) { res = { status: 500 }; }
-    t("S2 the YouTube plan insert fails: the call fails", res.status >= 400, true);
-    t("S2 and no group, no draft, no plan and no log row is left behind", [rows(env, "SELECT * FROM sched_group").length, rows(env, "SELECT * FROM sched_item").length, rows(env, "SELECT * FROM sched_youtube_plan").length, rows(env, "SELECT * FROM sched_log WHERE event IN ('create','youtube-plan')").length], [0, 0, 0, 0]);
+    t("S2 the YouTube video insert fails: the call fails", res.status >= 400, true);
+    t("S2 and no group, no draft, no YouTube video and no log row is left behind", [rows(env, "SELECT * FROM sched_group").length, rows(env, "SELECT * FROM sched_item").length, rows(env, "SELECT * FROM sched_youtube_post").length, rows(env, "SELECT * FROM sched_log WHERE event = 'create'").length], [0, 0, 0, 0]);
     const env2 = atomic(makeEnv());
     for (const c of ["apex-instagram-en", "apex-facebook-en"]) { await enable(env2, c); }
     const en2 = await upload(env2, mp4Bytes(9000));
     body.items.forEach((i) => { i.media_ids = [en2.id]; });
     const good = await call(env2, "create", { body });
-    t("S2 with no failure the create works as before (2 drafts, 1 plan, logs)", [good.status, good.json.items.length, good.json.youtube.length, rows(env2, "SELECT * FROM sched_log WHERE event = 'create'").length, rows(env2, "SELECT * FROM sched_item WHERE status = 'draft'").length], [200, 2, 1, 2, 2]);
+    t("S2 with no failure the create works (2 drafts and 1 YouTube video, 3 logs)", [good.status, good.json.items.length, good.json.youtube.length, rows(env2, "SELECT * FROM sched_log WHERE event = 'create'").length, rows(env2, "SELECT * FROM sched_item WHERE status = 'draft'").length], [200, 2, 1, 3, 3]);
 }
 {
     const lim = { SOCIAL_LIMITER: { limit: async () => ({ success: false }) } };
@@ -236,8 +236,8 @@ const slotsBody = (n, time) => ({ slots: Array.from({ length: n }, (_, i) => ({ 
 }
 {
     const withTable = await call(makeEnv(), "list", { query: { month: "2026-12" } });
-    const without = await call(makeEnv({}, { noPostWindow: true }), "list", { query: { month: "2026-12" } });
-    t("C7 the list says whether YouTube plans can be saved yet", [withTable.json.youtube_ready, without.json.youtube_ready], [true, false]);
+    const without = await call(makeEnv({}, { noPostWindow: true, noYoutubePosting: true }), "list", { query: { month: "2026-12" } });
+    t("C7 the list says whether YouTube videos can be saved yet", [withTable.json.youtube_ready, without.json.youtube_ready], [true, false]);
     const store = storeOf(); store.extra.youtube_accounts = [{ id: "apex-youtube-en", language: "en", name: "Apex YT", state: "connected" }]; store.extra.youtube_ready = false;
     const h = makeHarness({ server: fakeWorker(store), now: NOWMS }); await h.start(); await h.click(h.doc.byId.newPostBtn);
     const yt = h.doc.byId.sheetBody.querySelector('.lang-box[data-lang="en"]').querySelector('.achip[data-chan="yt"]');

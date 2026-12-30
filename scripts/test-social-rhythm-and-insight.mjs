@@ -268,7 +268,7 @@ const slotsIn = (h, scope) => (scope || h.doc.body).querySelectorAll(".slot-chip
     t("C the day list shows the reach of a posted post and the words Did well", [day.includes("Reach: 900"), day.includes("Did well on the focus channel")], [true, true]);
     await h.click(cellOf(h, "2026-12-26"));
     t("C a posted post with no number says no data, never zero", [h.text(h.doc.byId.dayList).includes("Reach: no data"), /Reach: 0/.test(h.text(h.doc.byId.dayList))], [true, false]);
-    t("C the account list marks both Instagram accounts as the focus and not the Facebook ones", h.doc.byId.acctGrid.querySelectorAll(".acct").map((a) => /Focus/.test(h.text(a))), [true, false, true, false]);
+    t("C the account list marks both Instagram accounts as the focus and not the Facebook ones or the two YouTube accounts (listed last, for their posting switch)", h.doc.byId.acctGrid.querySelectorAll(".acct").map((a) => /Focus/.test(h.text(a))), [true, false, true, false, false, false]);
     t("C the account filter names the focus accounts", h.doc.byId.acctFilter.children.filter((o) => /focus/.test(o.textContent)).length, 2);
     // changing the focus in the rhythm window
     await h.click(h.doc.byId.rhythmBtn);
@@ -335,6 +335,6 @@ const slotsIn = (h, scope) => (scope || h.doc.body).querySelectorAll(".slot-chip
     const src = code.replace(/(^|\s)\/\*[\s\S]*?\*\//g, "$1");
     t("C no gold text colour was added (stars and slots use the dark brown)", [...styles.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /(^|[;\s])color:\s*(var\(--gold\)|#C9A43A)/i.test(m[2])).map((m) => m[1].trim()).filter((s) => !/#appHeader|\.header-|\.role-badge|\.lang-btn|\.hdr-initial|\.user-pill|\.btn-header/.test(s)), []);
     t("C the page still has no innerHTML, confirm, alert or prompt", [/innerHTML\s*=/.test(src), /\b(confirm|alert|prompt)\s*\(/.test(src)], [false, false]);
-    t("C the page uses only the staff routes", [...src.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
+    t("C the page uses only the staff routes", [...src.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media|youtube\/start$)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
 }
 finish();

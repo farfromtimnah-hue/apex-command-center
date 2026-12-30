@@ -321,7 +321,7 @@ async function staleAlerts(env, ms, deps) {
 // ---- the screen --------------------------------------------------------------
 function connections(env, businessId) {
     return env.DB.prepare(
-        "SELECT id, business_id, network, account_key, language, name, handle, account_id, sealed_token, sealed_refresh, state, unavailable, last_success_at, last_attempt_at " +
+        "SELECT id, business_id, network, account_key, language, name, handle, account_id, sealed_token, sealed_refresh, scopes, state, unavailable, last_success_at, last_attempt_at " +
         "FROM social_connection WHERE business_id = ?"
     ).bind(businessId).all().then((r) => (r.results || []).sort((a, b) =>
         (CARD_ORDER[a.network] - CARD_ORDER[b.network]) || (a.language === "pt" ? -1 : 1)));
@@ -443,8 +443,8 @@ export async function socialRefresh(env, businessId, connectionId, ms, deps) {
 }
 
 // ---- YouTube connect and disconnect -------------------------------------------
-export function socialYoutubeStart(env, businessId, connectionId, who, ms) {
-    return youtubeStart(env, businessId, connectionId, who, ms);
+export function socialYoutubeStart(env, businessId, connectionId, who, ms, posting) {
+    return youtubeStart(env, businessId, connectionId, who, ms, posting);
 }
 export async function socialYoutubeCallback(env, deps, query, ms) {
     const out = await youtubeCallback(env, deps, KIT, query, ms);

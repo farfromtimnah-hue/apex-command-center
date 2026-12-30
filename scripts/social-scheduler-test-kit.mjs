@@ -34,6 +34,7 @@ export function makeEnv(extra, opts) {
     raw.exec(read("migrations/social_stats.sql"));
     raw.exec(read("migrations/social_meta_layer.sql"));
     if (!o.noScheduler) { raw.exec(read("migrations/social_scheduler.sql")); }
+    if (!o.noScheduler && !o.noPostWindow) { raw.exec(read("migrations/social_scheduler_post_window.sql")); }
     raw.exec("CREATE TABLE users (email TEXT PRIMARY KEY, role TEXT, language TEXT)");
     raw.exec("INSERT INTO users VALUES ('alice@x.test','alice','pt'),('rafa@x.test','rafa','pt'),('nicole@x.test','developer','en'),('owner@x.test','client',NULL),('seller@x.test','seller','en')");
     raw.exec("UPDATE social_connection SET state = 'connected' WHERE network IN ('facebook','instagram')");

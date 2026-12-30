@@ -20,12 +20,14 @@ export class Node {
     constructor(tag, doc) {
         this.tagName = String(tag || "div").toUpperCase(); this.doc = doc; this.children = []; this.parent = null;
         this.attrs = {}; this._cls = ""; this._text = ""; this.listeners = {}; this.hidden = false; this.value = ""; this.checked = false;
-        this.disabled = false; this.type = ""; this.draggable = false; this.classList = new ClassList(this); this.style = {}; this.title = "";
+        this.disabled = false; this.draggable = false; this.classList = new ClassList(this); this.style = {}; this.title = "";
         this.href = ""; this.src = ""; this.alt = ""; this.maxLength = 0; this.accept = ""; this.multiple = false; this.files = [];
         this.scrollTop = 0; this.selected = false; this.placeholder = ""; this.autocomplete = ""; this.rows = 0; this.target = ""; this.rel = "";
     }
     get className() { return this._cls; }
     set className(v) { this._cls = String(v); }
+    get type() { return this.attrs.type || ""; }
+    set type(v) { this.attrs.type = String(v); }
     get id() { return this.attrs.id || ""; }
     set id(v) { this.attrs.id = String(v); }
     get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text; }
@@ -35,7 +37,7 @@ export class Node {
     appendChild(c) { if (c.parent) { c.parent.children = c.parent.children.filter((x) => x !== c); } c.parent = this; this.children.push(c); return c; }
     removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parent = null; return c; }
     insertBefore(c, ref) { if (c.parent) { c.parent.children = c.parent.children.filter((x) => x !== c); } c.parent = this; const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) { this.children.push(c); } else { this.children.splice(i, 0, c); } return c; }
-    setAttribute(k, v) { this.attrs[k] = String(v); if (k === "class") { this._cls = String(v); } if (k === "type") { this.type = String(v); } }
+    setAttribute(k, v) { this.attrs[k] = String(v); if (k === "class") { this._cls = String(v); } }
     getAttribute(k) { if (k === "class") { return this._cls; } return k in this.attrs ? this.attrs[k] : null; }
     hasAttribute(k) { return k in this.attrs; }
     removeAttribute(k) { delete this.attrs[k]; }
@@ -71,7 +73,7 @@ export class Node {
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }
 
-const IDS = ["appHeader", "headerEmail", "headerRole", "viewSeg", "acctFilter", "newPostBtn", "topMsg", "offBar", "needBar", "prevMonth", "nextMonth", "calTitle", "todayBtn", "calHost", "dayList", "legend", "acctGrid", "sheet", "sheetTitle", "sheetClose", "sheetBody", "toast", "rhythmSheet", "rhythmTitle", "rhythmClose", "rhythmBody", "progressBox", "trayBox", "newPostMsg"];
+const IDS = ["appHeader", "headerEmail", "headerRole", "viewSeg", "acctFilter", "newPostBtn", "topMsg", "offBar", "needBar", "prevMonth", "nextMonth", "calTitle", "todayBtn", "calHost", "dayList", "legend", "acctGrid", "sheet", "sheetBox", "sheetTitle", "sheetClose", "sheetBody", "toast", "rhythmSheet", "rhythmTitle", "rhythmClose", "rhythmBody", "progressBox", "trayBox", "newPostMsg"];
 
 export function makeHarness(opts) {
     const o = opts || {};
@@ -85,6 +87,9 @@ export function makeHarness(opts) {
     doc.querySelector = (sel) => doc.body.querySelector(sel);
     for (const id of IDS) { const n = new Node(id === "viewSeg" ? "div" : "div", doc); n.id = id; doc.byId[id] = n; doc.body.appendChild(n); }
     ["month", "week", "queue"].forEach((v) => { const b = new Node("button", doc); b.setAttribute("data-view", v); doc.byId.viewSeg.appendChild(b); });
+    ["sheetTitle", "sheetClose", "sheetBody"].forEach((id) => doc.byId.sheetBox.appendChild(doc.byId[id]));
+    doc.byId.sheet.appendChild(doc.byId.sheetBox);
+    ["rhythmTitle", "rhythmClose", "rhythmBody"].forEach((id) => doc.byId.rhythmSheet.appendChild(doc.byId[id]));
     ["offBar", "needBar", "sheet", "rhythmSheet", "toast"].forEach((id) => { doc.byId[id].hidden = true; });
     doc.byId.acctFilter.tagName = "SELECT";
 

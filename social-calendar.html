@@ -305,6 +305,39 @@
     .acct-block { background: var(--card); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
     .acct-block h4 { font-size: 15px; }
     .count { font-size: 12px; color: var(--muted); text-align: right; }
+    .modal-box.wide { max-width: 1080px; }
+    .np-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
+    .np-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .np-side { min-width: 0; align-self: stretch; }
+    .np-prev { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 12px; }
+    .np-prev h4 { font-size: 15px; }
+    .lang-box, .np-when { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .lang-box.active { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+    .lang-box h4, .np-when h4 { font-size: 16px; }
+    .np-hint { font-size: 12px; color: var(--muted); }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .achip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--card); font: inherit; font-size: 14px; color: var(--text); cursor: pointer; }
+    .achip.on { background: var(--gold-dim); border-color: var(--gold); font-weight: 600; }
+    .achip .tick { width: 16px; display: inline-block; text-align: center; }
+    .ovs { display: flex; flex-direction: column; gap: 6px; }
+    .ovs h5 { font-size: 13px; color: var(--muted); font-weight: 600; }
+    .capitem { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+    .caph { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 44px; padding: 6px 12px; background: none; border: 0; font: inherit; font-size: 14px; text-align: left; cursor: pointer; color: var(--text); }
+    .caph .st { color: var(--muted); }
+    .caph .st.own { color: var(--brown); font-weight: 600; }
+    .capb { padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .capb textarea { font: inherit; font-size: 16px; min-height: 96px; width: 100%; border-radius: 14px; border: 1px solid var(--border); background: var(--card); padding: 8px 12px; resize: vertical; }
+    .np-yt-title, .np-cap { font: inherit; font-size: 16px; width: 100%; border-radius: 14px; border: 1px solid var(--border); background: var(--card); color: var(--text); padding: 8px 12px; }
+    .np-yt-title { min-height: 46px; }
+    .np-cap { min-height: 110px; resize: vertical; line-height: 1.5; }
+    .callout { background: var(--gold-dim); border: 1px solid var(--gold); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
+    .callout.warn { background: var(--red-dim); border-color: var(--red); color: var(--text); }
+    .ptabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .qb { font: inherit; font-size: 13px; font-weight: 600; min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--card); cursor: pointer; color: var(--text); }
+    .qb.on { background: var(--gold-dim); border-color: var(--gold); }
+    .np-count { font-size: 12px; color: var(--muted); text-align: right; }
+    .np-count.over { color: var(--red); font-weight: 700; }
+    .thumb.big { width: 100%; height: 160px; }
     .tray { display: flex; flex-direction: column; gap: 8px; }
     .tray-item { display: flex; gap: 10px; align-items: center; background: var(--card); border-radius: 14px; padding: 8px; flex-wrap: wrap; }
     .tray-item input[type=text] { flex: 1; min-width: 140px; font: inherit; font-size: 14px; min-height: 40px; border-radius: 12px; border: 1px solid var(--border); padding: 6px 10px; }
@@ -337,6 +370,8 @@
       .modal-box { border-radius: 28px 28px 0 0; max-height: 94%; }
       .toast { bottom: 76px; width: calc(100% - 24px); max-width: 520px; }
       .qedit { align-items: stretch; }
+      .np-grid { grid-template-columns: minmax(0, 1fr); }
+      .np-prev { position: static; }
     }
   </style>
   <script src="bs-ui.js?v=1798312922"></script>
@@ -417,7 +452,7 @@
   </div>
 
   <div class="modal-overlay" id="sheet" hidden>
-    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="modal-box wide" id="sheetBox" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <div class="modal-header">
         <h3 id="sheetTitle"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></h3>
         <button type="button" class="modal-close" id="sheetClose" aria-label="Fechar / Close">&#215;</button>
@@ -645,9 +680,123 @@
         return groups;
       }
       function filterItems(items, id) { return !id || id === "all" ? (items || []).slice() : (items || []).filter(function (it) { return it.connection_id === id; }); }
-      return { STATUS_WORDS: STATUS_WORDS, ORDER: ORDER, WARN: WARN, MOVABLE: MOVABLE, statusKey: statusKey, isMovable: isMovable, easternLocal: easternLocal, time12: time12, planMove: planMove, planApprove: planApprove, checkApprove: checkApprove, cleanMoved: cleanMoved, weekDates: weekDates, monthsOf: monthsOf, addDays: addDays, queueGroups: queueGroups, filterItems: filterItems, validDate: validDate };
+      return { STATUS_WORDS: STATUS_WORDS, ORDER: ORDER, WARN: WARN, MOVABLE: MOVABLE, statusKey: statusKey, isMovable: isMovable, easternLocal: easternLocal, time12: time12, planMove: planMove, planApprove: planApprove, checkApprove: checkApprove, cleanMoved: cleanMoved, weekDates: weekDates, monthsOf: monthsOf, addDays: addDays, dow: dow, queueGroups: queueGroups, filterItems: filterItems, validDate: validDate };
     })();
     /* SC-LOGIC-END */
+
+    /* NP-LOGIC-START */
+    /* The rules of the New post window. No page, no network: they only look at what the person filled in. */
+    var NP = (function () {
+      /* The content type comes from the file. This rule is not confirmed by Nicole yet, so it lives in one small
+         table and one function and is easy to change: video is a Reel, two or more pictures are a Carousel, one picture is a Business tip. */
+      var TYPE_RULE_CONFIRMED = false;
+      var TYPES = { reel: { pt: "Reel", en: "Reel" }, carousel: { pt: "Carrossel", en: "Carousel" }, tip: { pt: "Dica de negócio", en: "Business tip" } };
+      var DEFAULT_SLOTS = [1, 2, 3, 4, 5].map(function (d) { return { dow: d, time: "09:00", type: "any" }; });
+      var IG_MAX = 2200, YT_TITLE_MAX = 100, FILES_MAX = 20;
+      function typeOf(files) {
+        var n = (files || []).length;
+        if (!n) { return ""; }
+        if (n === 1) { return files[0].kind === "video" ? "reel" : "tip"; }
+        return "carousel";
+      }
+      function formatFor(type, network, n) {
+        var ig = network === "instagram";
+        if (type === "reel") { return { format: ig ? "ig_reel" : "fb_reel", firstOnly: false }; }
+        if (type === "carousel") { return ig ? { format: "ig_carousel", firstOnly: false } : { format: "fb_photo", firstOnly: true }; }
+        if (type === "tip") { return { format: ig ? "ig_image" : "fb_photo", firstOnly: false }; }
+        return null;
+      }
+      function fits(type, files) {
+        var n = files.length;
+        if (type === "reel") { return n === 1 && files[0].kind === "video"; }
+        if (type === "tip") { return n === 1 && files[0].kind === "image"; }
+        if (type === "carousel") { return n >= 2 && n <= FILES_MAX; }
+        return false;
+      }
+      // The next open slot at least 10 minutes ahead: a slot nobody used yet. A slot made for this content type wins
+      // over an earlier slot made for another type, if it is within four weeks.
+      function nextSlot(slots, taken, nowMs, type) {
+        var from = SC.easternLocal(nowMs + 10 * 60000), today = from.slice(0, 10), found = [];
+        for (var i = 0; i < 60; i++) {
+          var date = SC.addDays(today, i), dw = SC.dow(date);
+          (slots || []).forEach(function (s) {
+            if (s.dow !== dw) { return; }
+            var local = date + " " + s.time;
+            if (local < from || (taken || []).indexOf(local) >= 0) { return; }
+            var match = !type || !s.type || s.type === "any" || s.type === type || (s.type === "clip" && type === "reel");
+            found.push({ date: date, time: s.time, local: local, typeMatch: match });
+          });
+        }
+        found.sort(function (a, b) { return a.local < b.local ? -1 : a.local > b.local ? 1 : 0; });
+        var limit = SC.addDays(today, 28) + " 23:59";
+        for (var j = 0; j < found.length; j++) { if (found[j].typeMatch && found[j].local <= limit) { return found[j]; } }
+        if (!found.length) { return null; }
+        var first = found[0];
+        return { date: first.date, time: first.time, local: first.local, typeMatch: !type };
+      }
+      function err(code, pt, en) { return { code: code, pt: pt, en: en }; }
+      var LNAME = { en: ["inglês", "English"], pt: ["português", "Portuguese"] };
+      var CAP = { en: ["Inglês", "English"], pt: ["Português", "Portuguese"] };
+      function capFor(L, chan) { return L.over && L.over[chan] ? L.over[chan] : (L.main || ""); }
+      function plan(f, nowMs, forSchedule) {
+        var errors = [], warnings = [], items = [], youtube = [], planned = [];
+        var langs = ["en", "pt"], any = false;
+        langs.forEach(function (l) {
+          var L = f.langs[l], has = L.files.length > 0, chosen = !!(L.chans.ig || L.chans.fb || L.chans.yt);
+          if (chosen && !has) { errors.push(err("no_file", "Envie um arquivo em " + LNAME[l][0] + ", ou desligue os canais dele.", "Add a file in " + LNAME[l][1] + ", or turn off its channels.")); }
+          if (has && chosen) { planned.push(l); }
+        });
+        if (!planned.length && !errors.length) { errors.push(err("nothing", "Envie um arquivo e escolha pelo menos um canal.", "Add a file and pick at least one channel.")); }
+        planned.forEach(function (l) {
+          var L = f.langs[l], type = L.type || typeOf(L.files), n = L.files.length;
+          if (!fits(type, L.files)) {
+            errors.push(err("type_files", "O tipo escolhido não combina com os arquivos de " + LNAME[l][0] + ": Reel pede 1 vídeo, Dica de negócio pede 1 foto, Carrossel pede de 2 a 20 arquivos.", "The content type does not fit the " + LNAME[l][1] + " files: a Reel needs 1 video, a Business tip needs 1 picture, a Carousel needs 2 to 20 files."));
+          }
+          ["ig", "fb"].forEach(function (c) {
+            if (!L.chans[c]) { return; }
+            var network = c === "ig" ? "instagram" : "facebook";
+            var acct = (f.accounts || []).filter(function (a) { return a.network === network && a.language === l; })[0];
+            if (!acct) { errors.push(err("no_account", "Não há conta " + (c === "ig" ? "do Instagram" : "do Facebook") + " em " + LNAME[l][0] + ".", "There is no " + (c === "ig" ? "Instagram" : "Facebook") + " account for " + LNAME[l][1] + ".")); return; }
+            var words = capFor(L, c);
+            if (c === "ig" && Array.from(words).length > IG_MAX) { errors.push(err("ig_long", "A legenda do Instagram em " + LNAME[l][0] + " passa de 2.200 caracteres.", "The " + LNAME[l][1] + " Instagram caption is over 2,200 characters.")); }
+            var fm = formatFor(type, network, n);
+            if (!fm) { return; }
+            if (fm.firstOnly && n > 1) { warnings.push(err("fb_first_only", "O Facebook recebe só a primeira foto (carrossel ainda não está disponível para o Facebook).", "Facebook gets the first picture only (carousels are not available yet for Facebook).")); }
+            var ids = L.files.map(function (x) { return x.id; });
+            items.push({ connection_id: acct.id, format: fm.format, caption: words, media_ids: fm.firstOnly ? ids.slice(0, 1) : ids, alt_texts: (fm.firstOnly ? L.files.slice(0, 1) : L.files).map(function (x) { return x.alt || ""; }) });
+          });
+          if (L.chans.yt) {
+            var ytl = (f.ytAccounts || []).filter(function (a) { return a.language === l; })[0];
+            if (!ytl) { errors.push(err("no_account", "Não há conta do YouTube em " + LNAME[l][0] + ".", "There is no YouTube account for " + LNAME[l][1] + ".")); }
+            var title = String(L.ytTitle || "").trim();
+            if (!title || Array.from(title).length > YT_TITLE_MAX) { errors.push(err("yt_title", "Escreva o título do YouTube em " + LNAME[l][0] + " (até 100 caracteres).", "Write the YouTube title in " + LNAME[l][1] + " (up to 100 characters).")); }
+            youtube.push({ language: l, title: title, description: capFor(L, "yt") });
+            warnings.push(err("yt_plan_only", "O YouTube fica salvo só como plano com o título. A publicação no YouTube ainda não existe.", "YouTube is saved as a plan with its title only. Posting to YouTube is not built yet."));
+          }
+        });
+        if (planned.length && !items.length && !errors.length) { errors.push(err("yt_only", "Escolha também o Instagram ou o Facebook: a publicação no YouTube ainda não existe.", "Pick Instagram or Facebook too: posting to YouTube is not built yet.")); }
+        if (planned.length === 1) {
+          var o = planned[0] === "en" ? "pt" : "en";
+          warnings.unshift(err("one_language", "Só " + LNAME[planned[0]][0] + " será publicado. Nada planejado em " + LNAME[o][0] + ". Adicione " + LNAME[o][0] + " acima se quiser.", "Only " + LNAME[planned[0]][1] + " will post. Nothing is planned in " + LNAME[o][1] + ". Add " + LNAME[o][1] + " above if you want it."));
+        }
+        var local = f.date ? f.date + " " + (f.time || "09:00") : "";
+        if (forSchedule) {
+          if (!f.date) { errors.push(err("no_date", "Escolha a data e a hora.", "Choose the date and time.")); }
+          else {
+            var c = SC.checkApprove({ scheduled_local: local }, nowMs);
+            if (!c.ok) { errors.push(err("too_soon", c.pt, c.en)); }
+          }
+        }
+        var first = "";
+        langs.forEach(function (l) { if (!first && f.langs[l].main) { first = f.langs[l].main; } });
+        var res = { ok: !errors.length, errors: errors, warnings: warnings };
+        if (res.ok) { res.body = { title: (first || "Post").slice(0, 60), scheduled_local: local, items: items, youtube: youtube }; }
+        return res;
+      }
+      return { TYPES: TYPES, TYPE_RULE_CONFIRMED: TYPE_RULE_CONFIRMED, DEFAULT_SLOTS: DEFAULT_SLOTS, typeOf: typeOf, formatFor: formatFor, nextSlot: nextSlot, plan: plan, capFor: capFor, fits: fits, IG_MAX: IG_MAX };
+    })();
+    /* NP-LOGIC-END */
+
 
     var state = { month: "", data: null, months: {}, selected: "", view: "", filter: "all", sheet: null, loadError: "", confirm: null, busy: false, moved: [], moving: null, undo: null, toast: null, needsOpen: false, openId: "", hl: "", dragId: "", review: null };
     var POLL_MS = 30000;
@@ -1381,194 +1530,365 @@
       return box;
     }
 
-    // ---- the New post sheet ----------------------------------------------------------------------
-    function tomorrow() {
-      var d = new Date(); d.setDate(d.getDate() + 1);
-      return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+    // ---- the New post window -----------------------------------------------------------------------
+    // Upload first, in two boxes (English and Portuguese). Each box has its own files, content type, caption and its own
+    // three channels. Pressing Schedule here is the person's approval; saving a draft approves nothing.
+    var LANGS = ["en", "pt"];
+    var CHANS = ["ig", "fb", "yt"];
+    function newLang() { return { files: [], alts: {}, chans: { ig: false, fb: false, yt: false }, main: "", over: {}, ytTitle: "", type: "", typeAuto: true }; }
+    function langName(l) { return l === "en" ? t("Inglês", "English") : t("Português", "Portuguese"); }
+    function accountOf(l, c) {
+      var net = c === "ig" ? "instagram" : "facebook", list = (state.data && state.data.accounts) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].network === net && list[i].language === l) { return list[i]; } }
+      return null;
     }
+    function ytAccountOf(l) {
+      var list = (state.data && state.data.youtube_accounts) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].language === l) { return list[i]; } }
+      return null;
+    }
+    function chanTag(l, c) { return (c === "ig" ? "IG " : c === "fb" ? "FB " : "YT ") + l.toUpperCase(); }
+    function chanName(l, c) { var a = c === "yt" ? ytAccountOf(l) : accountOf(l, c); return a ? a.name : (c === "ig" ? "Instagram" : c === "fb" ? "Facebook Page" : "YouTube"); }
+    function typeName(k) { return TYPE_NAMES(k); }
+    function TYPE_NAMES(k) { var x = NP.TYPES[k]; return x ? (isEn() ? x.en : x.pt) : k; }
+    function takenSlots() { var out = []; allItems().forEach(function (it) { if (it.scheduled_local && it.status !== "canceled") { out.push(it.scheduled_local); } }); return out; }
+    function ensureMonths(list) {
+      var need = list.filter(function (m) { return !state.months[m]; });
+      return Promise.all(need.map(fetchMonth)).then(function (res) { res.forEach(function (x) { if (x.r.ok) { state.months[x.body.month] = x.body.items; mergeMedia(x.body.media); } }); });
+    }
+    function typeForSlot(sh) {
+      for (var i = 0; i < LANGS.length; i++) { var L = sh.langs[LANGS[i]]; if (L.files.length) { return L.type || NP.typeOf(fileObjs(L)); } }
+      return "";
+    }
+    function autoSlot(sh) {
+      if (!sh.dateAuto || sh.editId) { return; }
+      var s = NP.nextSlot(NP.DEFAULT_SLOTS, takenSlots(), nowMs(), typeForSlot(sh));
+      if (!s) { return; }
+      sh.date = s.date;
+      var h = Number(s.time.slice(0, 2));
+      sh.ampm = h >= 12 ? "PM" : "AM"; sh.hour = String(h % 12 === 0 ? 12 : h % 12); sh.minute = s.time.slice(3, 5);
+      sh.slot = s;
+    }
+    function fileObjs(L) { return L.files.map(function (id) { var m = mediaById(id) || { kind: "image" }; return { id: id, kind: m.kind, alt: L.alts[id] || "" }; }); }
+    function syncType(L) { if (L.typeAuto) { L.type = NP.typeOf(fileObjs(L)); } }
     function openSheet(item) {
-      var accounts = {};
-      state.data.accounts.forEach(function (a) {
-        var def = FORMATS_BY_NETWORK[a.network][0];
-        accounts[a.id] = { checked: a.network === "instagram" && !item, format: def, caption: "" };
-      });
-      var sh = { editId: item ? item.id : "", accounts: accounts, media: [], alts: {}, date: "", hour: "9", minute: "00", ampm: "AM", error: "", uploadMsg: "", busy: false };
+      if (!state.data) { return; }
+      var sh = { editId: item ? item.id : "", langs: { en: newLang(), pt: newLang() }, active: "en", prevChan: { en: "ig", pt: "ig" }, open: {}, ask: {}, date: "", hour: "9", minute: "00", ampm: "AM", dateAuto: !item, slot: null, error: "", notes: [], uploadMsg: { en: "", pt: "" }, busy: false };
       if (item) {
-        accounts[item.connection_id] = { checked: true, format: item.format, caption: item.caption };
-        sh.media = item.media_ids.slice();
-        item.media_ids.forEach(function (id, i) { sh.alts[id] = item.alt_texts[i] || ""; });
+        var a = acctById(item.connection_id), l = a && a.language === "pt" ? "pt" : "en", L = sh.langs[l];
+        var c = a && a.network === "instagram" ? "ig" : "fb";
+        L.files = item.media_ids.slice(); item.media_ids.forEach(function (id, i) { L.alts[id] = (item.alt_texts && item.alt_texts[i]) || ""; });
+        L.chans[c] = true; L.main = item.caption || "";
+        L.typeAuto = false;
+        L.type = /reel/.test(item.format) ? "reel" : item.format === "ig_carousel" ? "carousel" : "tip";
+        sh.active = l; sh.only = l; sh.onlyChan = c; sh.prevChan[l] = c;
         if (item.scheduled_local) {
           sh.date = item.scheduled_local.slice(0, 10);
           var h = Number(item.scheduled_local.slice(11, 13));
           sh.ampm = h >= 12 ? "PM" : "AM"; sh.hour = String(h % 12 === 0 ? 12 : h % 12); sh.minute = item.scheduled_local.slice(14, 16);
         }
-      } else {
-        sh.date = state.selected && state.selected >= tomorrow() ? state.selected : tomorrow();
+        showSheet(sh);
+        return;
       }
+      var here = todayDate().slice(0, 7), next = SC.addDays(here + "-01", 32).slice(0, 7), after = SC.addDays(next + "-01", 32).slice(0, 7);
+      ensureMonths([here, next, after]).then(function () { autoSlot(sh); showSheet(sh); });
+    }
+    function showSheet(sh) {
       state.sheet = sh;
       document.getElementById("sheet").hidden = false;
       renderSheet();
+      var box = document.getElementById("sheetBox"), body = document.getElementById("sheetBody");
+      if (box) { box.scrollTop = 0; }
+      body.scrollTop = 0;
+      document.getElementById("sheetClose").focus();
     }
     function closeSheet() { state.sheet = null; document.getElementById("sheet").hidden = true; }
-    function sheetLocal() {
-      var sh = state.sheet;
-      if (!sh.date) { return null; }
+    function sheetTime(sh) {
       var h = Number(sh.hour) % 12 + (sh.ampm === "PM" ? 12 : 0);
-      return sh.date + " " + pad2(h) + ":" + sh.minute;
+      return pad2(h) + ":" + sh.minute;
+    }
+    function formOf(sh) {
+      var f = { langs: {}, date: sh.date, time: sheetTime(sh), accounts: state.data.accounts, ytAccounts: state.data.youtube_accounts || [] };
+      LANGS.forEach(function (l) {
+        var L = sh.langs[l];
+        f.langs[l] = { files: fileObjs(L), chans: L.chans, main: L.main, over: L.over, ytTitle: L.ytTitle, type: L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type };
+      });
+      return f;
     }
     function group(label) {
       var g = el("div", "field-group");
       if (label) { g.appendChild(el("div", "lbl", label)); }
       return g;
     }
+    function chosenCount(sh) { var n = 0; LANGS.forEach(function (l) { CHANS.forEach(function (c) { if (sh.langs[l].chans[c]) { n++; } }); }); return n; }
+    function sheetScrollKeep(fn) {
+      var box = document.getElementById("sheetBox"), keep = box ? box.scrollTop : 0;
+      fn();
+      if (box) { box.scrollTop = keep; }
+    }
+    function rerender() { sheetScrollKeep(renderSheet); }
+
     function renderSheet() {
       var sh = state.sheet;
       if (!sh) { return; }
       var body = document.getElementById("sheetBody");
       body.textContent = "";
       document.getElementById("sheetTitle").textContent = sh.editId ? t("Editar publicação", "Edit post") : t("Nova publicação", "New post");
-      if (sh.error) { body.appendChild(el("p", "sc-note is-error", sh.error)); }
+      if (sh.error) { body.appendChild(el("p", "sc-note is-error np-error", sh.error)); }
       if (sh.editId) { body.appendChild(el("p", "sc-note", t("Se este post já foi aprovado, ele volta a rascunho e precisa ser aprovado de novo.", "If this post was already approved, it goes back to a draft and must be approved again."))); }
-
-      var ag = group(t("Contas", "Accounts"));
-      state.data.accounts.forEach(function (a) {
-        if (sh.editId && !sh.accounts[a.id].checked) { return; }
-        var row = el("label", "pick");
-        var cb = el("input", ""); cb.type = "checkbox"; cb.checked = sh.accounts[a.id].checked; cb.disabled = !!sh.editId;
-        cb.addEventListener("change", function () { sh.accounts[a.id].checked = cb.checked; renderSheet(); });
-        row.appendChild(cb);
-        row.appendChild(el("span", "", a.name + " (" + acctTag(a) + ")"));
-        ag.appendChild(row);
-      });
-      body.appendChild(ag);
-
-      state.data.accounts.forEach(function (a) {
-        var st = sh.accounts[a.id];
-        if (!st.checked) { return; }
-        var blk = el("div", "acct-block");
-        blk.appendChild(el("h4", "", a.name + " (" + acctTag(a) + ")"));
-        var fg = group(t("Formato", "Format"));
-        var sel = el("select", "");
-        FORMATS_BY_NETWORK[a.network].forEach(function (f) { var o = el("option", "", word(FORMAT_WORDS, f)); o.value = f; if (f === st.format) { o.selected = true; } sel.appendChild(o); });
-        sel.addEventListener("change", function () { st.format = sel.value; renderSheet(); });
-        fg.appendChild(sel); blk.appendChild(fg);
-        if (a.network === "facebook" && st.format === "ig_carousel") { blk.appendChild(el("p", "sc-note is-error", t("Carrossel ainda não está disponível para o Facebook.", "Carousels are not available yet for Facebook."))); }
-        var cg = group(t("Legenda (cada idioma com as suas palavras)", "Caption (each language in its own words)"));
-        var ta = el("textarea", ""); ta.value = st.caption; ta.maxLength = 10000;
-        var cnt = el("div", "count", "");
-        var upd = function () { st.caption = ta.value; cnt.textContent = Array.from(ta.value).length + (a.network === "instagram" ? " / 2200" : ""); refreshPreview(); };
-        ta.addEventListener("input", upd);
-        cnt.textContent = Array.from(ta.value).length + (a.network === "instagram" ? " / 2200" : "");
-        cg.appendChild(ta); cg.appendChild(cnt); blk.appendChild(cg);
-        body.appendChild(blk);
-      });
-
-      // media tray
-      var mg = group(t("Fotos e vídeos", "Pictures and videos"));
+      var grid = el("div", "np-grid");
+      var form = el("div", "np-form");
+      LANGS.forEach(function (l) { if (!sh.only || sh.only === l) { form.appendChild(langBox(sh, l)); } });
+      if (!sh.editId) { renderWarnings(sh, form); }
+      form.appendChild(whenBox(sh));
+      grid.appendChild(form);
+      var side = el("div", "np-side");
+      var prev = el("div", "np-prev");
+      prev.appendChild(el("h4", "", t("Pré-visualização", "Preview")));
+      prev.appendChild(el("div", "np-prev-body"));
+      side.appendChild(prev);
+      grid.appendChild(side);
+      body.appendChild(grid);
+      var foot = el("div", "sheet-foot");
+      foot.appendChild(btn(scheduleLabel(sh), "btn-gold", function () { saveSheet(true); }));
+      foot.appendChild(btn(t("Salvar como rascunho", "Save as draft"), "btn-line", function () { saveSheet(false); }));
+      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeSheet));
+      body.appendChild(foot);
+      body.appendChild(el("p", "sc-note", t("Apertar Agendar é a sua aprovação. O Apex só publica o que uma pessoa agendou.", "Pressing Schedule is your approval. Apex posts only what a person scheduled.")));
+      refreshPreview();
+    }
+    function scheduleLabel(sh) {
+      var n = chosenCount(sh);
+      if (!n) { return t("Agendar", "Schedule"); }
+      var when = sh.date ? usDate(sh.date) + ", " + sh.hour + ":" + sh.minute + " " + sh.ampm : "";
+      return t("Agendar " + n + (n === 1 ? " canal" : " canais") + (when ? " para " + when : ""), "Schedule " + n + (n === 1 ? " channel" : " channels") + (when ? " for " + when : ""));
+    }
+    function renderWarnings(sh, host) {
+      var r = NP.plan(formOf(sh), nowMs(), false);
+      r.warnings.forEach(function (w) { host.appendChild(el("div", "callout warn", t(w.pt, w.en))); });
+    }
+    function langBox(sh, l) {
+      var L = sh.langs[l];
+      var box = el("section", "lang-box" + (sh.active === l ? " active" : ""));
+      box.setAttribute("data-lang", l);
+      box.addEventListener("focusin", function () { if (sh.active !== l) { sh.active = l; refreshPreview(); markActive(); } });
+      box.addEventListener("click", function () { if (sh.active !== l) { sh.active = l; refreshPreview(); markActive(); } });
+      box.appendChild(el("h4", "", langName(l) + ": " + t("envie primeiro", "upload first")));
+      // 1. upload first
+      var fg = group(t("Fotos e vídeos", "Pictures and videos"));
       var tray = el("div", "tray");
-      sh.media.forEach(function (id, i) {
+      L.files.forEach(function (id, i) {
         var m = mediaById(id) || { kind: "image" };
         var item = el("div", "tray-item");
         item.appendChild(thumbFor(id));
         item.appendChild(el("span", "", (m.kind === "video" ? t("Vídeo", "Video") : t("Foto", "Picture")) + " " + (i + 1)));
         if (m.kind !== "video") {
-          var alt = el("input", ""); alt.type = "text"; alt.maxLength = 400; alt.value = sh.alts[id] || ""; alt.placeholder = t("Texto alternativo (opcional)", "Alt text (optional)");
-          alt.addEventListener("input", function () { sh.alts[id] = alt.value; });
+          var alt = el("input", ""); alt.type = "text"; alt.maxLength = 400; alt.value = L.alts[id] || ""; alt.placeholder = t("Texto alternativo (opcional)", "Alt text (optional)");
+          alt.addEventListener("input", function () { L.alts[id] = alt.value; });
           item.appendChild(alt);
         }
-        if (i > 0) { item.appendChild(btn(t("Subir", "Move up"), "btn-line", function () { sh.media.splice(i - 1, 0, sh.media.splice(i, 1)[0]); renderSheet(); })); }
-        item.appendChild(btn(t("Tirar", "Remove"), "btn-line", function () { sh.media.splice(i, 1); renderSheet(); }));
+        if (i > 0) { item.appendChild(btn(t("Subir", "Move up"), "btn-line sm", function () { L.files.splice(i - 1, 0, L.files.splice(i, 1)[0]); rerender(); })); }
+        item.appendChild(btn(t("Tirar", "Remove"), "btn-line sm", function () { L.files.splice(i, 1); syncType(L); autoSlot(sh); rerender(); }));
         tray.appendChild(item);
       });
-      mg.appendChild(tray);
+      fg.appendChild(tray);
       var fi = el("input", ""); fi.type = "file"; fi.accept = "image/*,video/mp4,video/quicktime"; fi.multiple = true;
-      fi.addEventListener("change", function () { uploadFiles(Array.prototype.slice.call(fi.files)); });
-      mg.appendChild(fi);
-      var up = el("div", "sc-note", sh.uploadMsg); up.id = "uploadMsg"; mg.appendChild(up);
-      var spare = (state.data.media || []).filter(function (m) { return sh.media.indexOf(m.id) < 0; });
-      if (spare.length) {
-        mg.appendChild(el("div", "sc-note", t("Já enviados:", "Already uploaded:")));
+      fi.setAttribute("aria-label", t("Escolher arquivos em " + langName(l), "Choose " + langName(l) + " files"));
+      fi.addEventListener("change", function () { uploadFiles(l, Array.prototype.slice.call(fi.files || [])); });
+      fg.appendChild(fi);
+      var up = el("div", "sc-note np-upmsg", sh.uploadMsg[l]); up.setAttribute("data-lang", l); fg.appendChild(up);
+      var spare = (state.data.media || []).filter(function (m) { return sh.langs.en.files.indexOf(m.id) < 0 && sh.langs.pt.files.indexOf(m.id) < 0; }).slice(0, 12);
+      if (spare.length && !sh.editId) {
+        fg.appendChild(el("div", "sc-note", t("Já enviados (toque para usar):", "Already uploaded (tap to use):")));
         var lib = el("div", "lib");
-        spare.forEach(function (m) { var b = el("button", ""); b.type = "button"; b.appendChild(thumbFor(m.id)); b.addEventListener("click", function () { if (sh.media.length < 20) { sh.media.push(m.id); renderSheet(); } }); lib.appendChild(b); });
-        mg.appendChild(lib);
+        spare.forEach(function (m) { var b = el("button", ""); b.type = "button"; b.appendChild(thumbFor(m.id)); b.addEventListener("click", function () { fileAdded(l, m); rerender(); }); lib.appendChild(b); });
+        fg.appendChild(lib);
       }
-      body.appendChild(mg);
-
-      // date and time (12 hour, Eastern)
-      var dg = group(t("Data e hora (Leste, ET)", "Date and time (Eastern, ET)"));
+      box.appendChild(fg);
+      var planned = L.files.length > 0 || L.chans.ig || L.chans.fb || L.chans.yt;
+      if (!planned) {
+        box.appendChild(el("div", "sc-note np-none", t("Nada planejado em " + langName(l) + ". Envie uma foto ou vídeo acima, ou escolha um canal, para incluir.", "Nothing is planned in " + langName(l) + ". Add a picture or video above, or pick a channel, to include it.")));
+      }
+      // 2. content type, picked from the file
+      var tg = group(t("Tipo de conteúdo", "Content type"));
+      tg.appendChild(el("span", "np-hint", t("escolhido pelo arquivo; mude se estiver errado", "picked from your file; change it if wrong")));
+      var sel = el("select", "np-type");
+      var cur = L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type;
+      Object.keys(NP.TYPES).forEach(function (k) { var o = el("option", "", typeName(k)); o.value = k; if (k === cur) { o.selected = true; } sel.appendChild(o); });
+      sel.addEventListener("change", function () { L.typeAuto = false; L.type = sel.value; autoSlot(sh); rerender(); });
+      tg.appendChild(sel);
+      box.appendChild(tg);
+      // 3. its three channels
+      var cg = group(t("Publica em", "Posts to"));
+      var chips = el("div", "chips");
+      CHANS.forEach(function (c) {
+        if (sh.onlyChan && sh.onlyChan !== c) { return; }
+        var on = !!L.chans[c], acct = c === "yt" ? ytAccountOf(l) : accountOf(l, c);
+        var chip = el("button", "achip" + (on ? " on" : ""));
+        chip.type = "button"; chip.setAttribute("data-chan", c); chip.setAttribute("aria-pressed", on ? "true" : "false");
+        chip.title = acct ? acct.name : t("Conta não conectada", "Account not connected");
+        chip.appendChild(el("span", "tick", on ? "\u2713" : ""));
+        chip.appendChild(el("span", "", chanTag(l, c) + " " + chanName(l, c)));
+        if (sh.editId || !acct) { chip.disabled = true; }
+        chip.addEventListener("click", function () { L.chans[c] = !L.chans[c]; if (!L.chans[c]) { delete L.over[c]; } rerender(); });
+        chips.appendChild(chip);
+      });
+      cg.appendChild(chips);
+      box.appendChild(cg);
+      if (L.chans.yt) {
+        var yg = group(t("Título do YouTube", "YouTube title"));
+        var yi = el("input", "np-yt-title"); yi.type = "text"; yi.maxLength = 100; yi.value = L.ytTitle; yi.placeholder = t("Obrigatório no YouTube (até 100 caracteres)", "Required on YouTube (up to 100 characters)");
+        yi.addEventListener("input", function () { L.ytTitle = yi.value; refreshPreview(); });
+        yg.appendChild(yi);
+        yg.appendChild(el("div", "sc-note", t("O YouTube fica salvo só como plano. A publicação no YouTube ainda não existe.", "YouTube is saved as a plan only. Posting to YouTube is not built yet.")));
+        box.appendChild(yg);
+      }
+      // 4. the caption, then the closed lines
+      var capg = group(langName(l) + " " + t("legenda (principal)", "caption (main)"));
+      var ta = el("textarea", "np-cap"); ta.value = L.main; ta.maxLength = 10000;
+      ta.placeholder = l === "en" ? t("Vai para todo canal em inglês sem texto próprio.", "Goes to every English channel without its own text.") : t("Vai para todo canal em português sem texto próprio.", "Goes to every Portuguese channel without its own text.");
+      ta.addEventListener("input", function () { L.main = ta.value; refreshPreview(); });
+      capg.appendChild(ta);
+      capg.appendChild(el("div", "sc-note", t("O assistente só escreve rascunho. Ele nunca publica.", "The assistant can only write a draft for you. It never posts.")));
+      box.appendChild(capg);
+      var lines = CHANS.filter(function (c) { return L.chans[c]; });
+      if (lines.length) {
+        var ov = el("div", "ovs");
+        ov.appendChild(el("h5", "", t("Texto diferente para um canal (Facebook, YouTube...). Fechado até você abrir.", "Different words for one channel (Facebook, YouTube...). Closed until you open one.")));
+        lines.forEach(function (c) { ov.appendChild(capLine(sh, l, L, c)); });
+        box.appendChild(ov);
+      }
+      return box;
+    }
+    function markActive() {
+      var boxes = document.querySelectorAll(".lang-box");
+      for (var i = 0; i < boxes.length; i++) { boxes[i].classList.toggle("active", boxes[i].getAttribute("data-lang") === state.sheet.active); }
+    }
+    function capLine(sh, l, L, c) {
+      var key = l + ":" + c, own = L.over[c] !== undefined, open = !!sh.open[key];
+      var item = el("div", "capitem"); item.setAttribute("data-chan", c);
+      var head = el("button", "caph"); head.type = "button"; head.setAttribute("aria-expanded", open ? "true" : "false");
+      head.appendChild(el("span", "", (open ? "\u25BE " : "\u25B8 ") + chanTag(l, c) + ": "));
+      head.appendChild(el("span", "st" + (own ? " own" : ""), own ? t("personalizado", "custom") : t("igual ao principal", "same as main")));
+      head.addEventListener("click", function () { sh.open[key] = !sh.open[key]; rerender(); });
+      item.appendChild(head);
+      if (!open) { return item; }
+      var b = el("div", "capb");
+      if (!own) {
+        b.appendChild(btn(t("Escrever um texto diferente para este canal", "Write different words for this channel"), "btn-line sm", function () { L.over[c] = L.main; rerender(); }));
+        b.appendChild(el("div", "sc-note", t("Personalizar copia o texto principal para uma caixa própria.", "Customizing copies the main text into its own box.")));
+      } else {
+        var ta = el("textarea", "np-over"); ta.value = L.over[c]; ta.maxLength = 10000;
+        ta.addEventListener("input", function () { L.over[c] = ta.value; refreshPreview(); });
+        b.appendChild(ta);
+        if (sh.ask[key]) {
+          var q = el("div", "callout");
+          q.appendChild(el("span", "", t("Descartar este texto personalizado e voltar ao texto principal?", "Throw away this custom text and go back to the main caption?") + " "));
+          q.appendChild(btn(t("Sim, voltar ao principal", "Yes, back to main"), "btn-line sm", function () { delete L.over[c]; delete sh.ask[key]; rerender(); }));
+          q.appendChild(btn(t("Manter", "Keep it"), "btn-line sm", function () { delete sh.ask[key]; rerender(); }));
+          b.appendChild(q);
+        } else {
+          b.appendChild(btn(t("Voltar ao principal", "Back to main"), "btn-line sm", function () {
+            if (L.over[c] === L.main || L.over[c] === "") { delete L.over[c]; } else { sh.ask[key] = true; }
+            rerender();
+          }));
+        }
+      }
+      var hint = c === "ig" ? t("Dica: um gancho curto na primeira linha. Até 2.200 caracteres.", "Tip: a short hook in the first line. Up to 2,200 characters.")
+        : c === "fb" ? t("Dica: pode ser um pouco mais longo, e um link pode ir no texto.", "Tip: a little longer is fine, and a link can go in the text.")
+        : t("No YouTube este texto é a descrição. O título fica na caixa acima.", "On YouTube this text is the description. The title is in the box above.");
+      b.appendChild(el("div", "sc-note", hint));
+      item.appendChild(b);
+      return item;
+    }
+    function whenBox(sh) {
+      var dg = el("section", "np-when");
+      dg.appendChild(el("h4", "", t("Data e hora (Leste, ET)", "Date and time (Eastern, ET)")));
+      if (sh.dateAuto && sh.slot) {
+        var s = sh.slot;
+        dg.appendChild(el("div", "callout np-auto", t("Preenchido para você: o próximo espaço livre, " + usDate(s.date) + ", " + SC.time12(s.local) + ". Mude a data ou o horário abaixo se quiser outro.", "Filled in for you: the next open slot, " + usDate(s.date) + ", " + SC.time12(s.local) + ". Change the date or time below if you want another.")));
+      }
       var row = el("div", "field-row");
-      var d1 = el("div", "field-group"); d1.appendChild(el("div", "lbl", t("Data", "Date")));
-      var di = el("input", ""); di.type = "date"; di.value = sh.date; di.addEventListener("change", function () { sh.date = di.value; refreshPreview(); }); d1.appendChild(di); row.appendChild(d1);
-      function sel2(label, values, cur, key, fmt) {
-        var g = el("div", "field-group"); g.appendChild(el("div", "lbl", label));
-        var s = el("select", "");
-        values.forEach(function (v) { var o = el("option", "", fmt ? fmt(v) : v); o.value = v; if (String(v) === String(cur)) { o.selected = true; } s.appendChild(o); });
-        s.addEventListener("change", function () { sh[key] = s.value; refreshPreview(); });
+      var d1 = group(t("Data", "Date"));
+      var di = el("input", "np-date"); di.type = "date"; di.value = sh.date;
+      di.addEventListener("change", function () { sh.date = di.value; manualWhen(sh); });
+      d1.appendChild(di); row.appendChild(d1);
+      function sel2(label, values, cur, key, cls) {
+        var g = group(label), s = el("select", cls);
+        if (values.indexOf(String(cur)) < 0) { values.push(String(cur)); }
+        values.forEach(function (v) { var o = el("option", "", v); o.value = v; if (String(v) === String(cur)) { o.selected = true; } s.appendChild(o); });
+        s.addEventListener("change", function () { sh[key] = s.value; manualWhen(sh); });
         g.appendChild(s); return g;
       }
       var hours = []; for (var h = 1; h <= 12; h++) { hours.push(String(h)); }
-      var mins = []; for (var mm = 0; mm < 60; mm++) { mins.push(pad2(mm)); }
-      row.appendChild(sel2(t("Hora", "Hour"), hours, sh.hour, "hour"));
-      row.appendChild(sel2(t("Minuto", "Minute"), mins, sh.minute, "minute"));
-      row.appendChild(sel2("AM / PM", ["AM", "PM"], sh.ampm, "ampm"));
+      var mins = []; for (var mm = 0; mm < 60; mm += 5) { mins.push(pad2(mm)); }
+      row.appendChild(sel2(t("Hora", "Hour"), hours, sh.hour, "hour", "np-hour"));
+      row.appendChild(sel2(t("Minuto", "Minute"), mins, sh.minute, "minute", "np-min"));
+      row.appendChild(sel2("AM / PM", ["AM", "PM"], sh.ampm, "ampm", "np-ap"));
       dg.appendChild(row);
-      dg.appendChild(el("div", "sc-note", t("Horário de Leste (Eastern, ET). O post sai em até 5 minutos do horário. Escolha pelo menos 10 minutos adiante.", "Eastern time (ET). The post goes out within 5 minutes of the time. Choose at least 10 minutes ahead.")));
-      body.appendChild(dg);
-
-      var pv = group(t("Pré-visualização", "Preview")); pv.id = "previewBox"; body.appendChild(pv);
-
-      var foot = el("div", "sheet-foot");
-      foot.appendChild(btn(t("Agendar", "Schedule"), "btn-gold", function () { saveSheet(true); }));
-      foot.appendChild(btn(t("Salvar como rascunho", "Save as draft"), "btn-line", function () { saveSheet(false); }));
-      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeSheet));
-      body.appendChild(foot);
-      refreshPreview();
+      dg.appendChild(el("div", "sc-note", t("Horário de Leste (Eastern, ET). Um horário para o post inteiro. O post sai em até 5 minutos do horário. Escolha pelo menos 10 minutos adiante.", "Eastern time (ET). One time for the whole post. The post goes out within 5 minutes of the time. Choose at least 10 minutes ahead.")));
+      return dg;
     }
+    function manualWhen(sh) { sh.dateAuto = false; sh.slot = null; rerender(); }
+
+    // The preview follows the language box being edited and shows one tab per channel of that language.
     function refreshPreview() {
-      var sh = state.sheet, box = document.getElementById("previewBox");
-      if (!sh || !box) { return; }
-      box.textContent = "";
-      var loc = sheetLocal();
-      state.data.accounts.forEach(function (a) {
-        var st = sh.accounts[a.id];
-        if (!st.checked) { return; }
-        var p = el("div", "preview");
-        p.appendChild(el("b", "", a.name + " (" + acctTag(a) + ") · " + word(FORMAT_WORDS, st.format)));
-        p.appendChild(el("div", "post-words", st.caption || t("(sem texto)", "(no text)")));
-        p.appendChild(el("div", "sc-note", sh.media.length + " " + t("arquivo(s)", "file(s)") + (loc ? " · " + usDate(loc.slice(0, 10)) + " " + sh.hour + ":" + sh.minute + " " + sh.ampm + " ET" : "")));
-        box.appendChild(p);
+      var sh = state.sheet, host = document.querySelector(".np-prev-body");
+      if (!sh || !host) { return; }
+      host.textContent = "";
+      var l = sh.active, L = sh.langs[l];
+      var chans = CHANS.filter(function (c) { return L.chans[c]; });
+      if (!chans.length) { host.appendChild(el("div", "sc-note", t("Escolha um canal para ver como o post vai ficar.", "Pick a channel to see how the post will look there."))); return; }
+      if (chans.indexOf(sh.prevChan[l]) < 0) { sh.prevChan[l] = chans[0]; }
+      var tabs = el("div", "ptabs");
+      chans.forEach(function (c) {
+        var b = btn(chanTag(l, c), "qb" + (c === sh.prevChan[l] ? " on" : ""), function () { sh.prevChan[l] = c; refreshPreview(); });
+        b.setAttribute("aria-pressed", c === sh.prevChan[l] ? "true" : "false");
+        tabs.appendChild(b);
       });
+      host.appendChild(tabs);
+      var c = sh.prevChan[l], p = el("div", "preview");
+      p.appendChild(el("b", "", chanTag(l, c) + " · " + chanName(l, c) + (L.over[c] !== undefined ? " · " + t("personalizado", "custom") : "")));
+      if (L.files.length) { p.appendChild(thumbFor(L.files[0], "thumb big")); }
+      var words = NP.capFor(L, c);
+      if (c === "yt") { p.appendChild(el("div", "post-words", (L.ytTitle || t("(sem título)", "(no title)")))); }
+      p.appendChild(el("div", "post-words", words || t("Seu texto aparece aqui.", "Your words show here.")));
+      if (c === "ig") { var n = Array.from(words).length; p.appendChild(el("div", "np-count" + (n > NP.IG_MAX ? " over" : ""), n + " / " + NP.IG_MAX)); }
+      if (c === "fb" && L.files.length > 1 && (L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type) === "carousel") { p.appendChild(el("div", "sc-note", t("O Facebook recebe só a primeira foto.", "Facebook gets the first picture only."))); }
+      if (c === "yt") { p.appendChild(el("div", "sc-note", t("Só um plano salvo: a publicação no YouTube ainda não existe.", "A saved plan only: posting to YouTube is not built yet."))); }
+      host.appendChild(p);
     }
-    function sheetFail(text) { state.sheet.error = text; state.sheet.busy = false; renderSheet(); var b = document.getElementById("sheetBody"); if (b && b.scrollTo) { b.scrollTo(0, 0); } }
+    function sheetFail(text) {
+      state.sheet.error = text; state.sheet.busy = false; renderSheet();
+      var b = document.getElementById("sheetBody"), box = document.getElementById("sheetBox");
+      if (b && b.scrollTo) { b.scrollTo(0, 0); }
+      if (box) { box.scrollTop = 0; }
+    }
     function saveSheet(schedule) {
       var sh = state.sheet;
-      if (sh.busy) { return; }
-      var chosen = state.data.accounts.filter(function (a) { return sh.accounts[a.id].checked; });
-      if (!chosen.length) { return sheetFail(t("Escolha pelo menos uma conta.", "Choose at least one account.")); }
-      var loc = sheetLocal();
-      if (schedule && !loc) { return sheetFail(t("Escolha a data e a hora.", "Choose the date and time.")); }
+      if (!sh || sh.busy) { return; }
+      var r = NP.plan(formOf(sh), nowMs(), schedule);
+      if (!r.ok) { return sheetFail(t(r.errors[0].pt, r.errors[0].en)); }
       sh.busy = true; sh.error = "";
-      var alts = sh.media.map(function (id) { return sh.alts[id] || ""; });
-      var finish = function (res) { closeSheet(); setMsg(schedule ? t("Agendado.", "Scheduled.") : t("Rascunho salvo.", "Draft saved."), false); return load(); };
-      var oops = function (r, res) { sheetFail(res && res.errors && res.errors[0] ? t(res.errors[0].pt, res.errors[0].en) : errorText(r, res)); };
+      var finish = function () { closeSheet(); setMsg(schedule ? t("Agendado.", "Scheduled.") : t("Rascunho salvo.", "Draft saved."), false); return load(); };
+      var oops = function (rr, res) { sheetFail(res && res.errors && res.errors[0] ? t(res.errors[0].pt, res.errors[0].en) : errorText(rr, res)); };
       var net = function () { sheetFail(t("Sem conexão.", "No connection.")); };
+      var loc = r.body.scheduled_local;
       if (sh.editId) {
-        var a0 = chosen[0], st0 = sh.accounts[a0.id];
-        apiFetch("/api/bs/social/posts/update", { method: "POST", body: { item_id: sh.editId, format: st0.format, caption: st0.caption, media_ids: sh.media, alt_texts: alts, scheduled_local: loc || "" } }).then(function (r) {
-          return readJson(r).then(function (res) {
-            if (!r.ok) { return oops(r, res); }
-            if (!schedule) { return finish(res); }
-            return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { item_id: sh.editId } }).then(function (r2) { return readJson(r2).then(function (res2) { return r2.ok ? finish(res2) : oops(r2, res2); }); });
+        var it0 = r.body.items[0];
+        apiFetch("/api/bs/social/posts/update", { method: "POST", body: { item_id: sh.editId, format: it0.format, caption: it0.caption, media_ids: it0.media_ids, alt_texts: it0.alt_texts, scheduled_local: loc || "" } }).then(function (rr) {
+          return readJson(rr).then(function (res) {
+            if (!rr.ok) { return oops(rr, res); }
+            if (!schedule) { return finish(); }
+            return scheduleOne(sh.editId).then(function (x) { return x.r.ok ? finish() : oops(x.r, x.res); });
           });
         }).catch(net);
         return;
       }
-      var items = chosen.map(function (a) { var st = sh.accounts[a.id]; return { connection_id: a.id, format: st.format, caption: st.caption, media_ids: sh.media, alt_texts: alts }; });
-      var title = (sh.accounts[chosen[0].id].caption || "Post").slice(0, 60);
-      apiFetch("/api/bs/social/posts", { method: "POST", body: { title: title, scheduled_local: loc || "", items: items } }).then(function (r) {
-        return readJson(r).then(function (res) {
-          if (!r.ok) { return oops(r, res); }
-          if (!schedule) { return finish(res); }
+      apiFetch("/api/bs/social/posts", { method: "POST", body: { title: r.body.title, scheduled_local: loc || "", items: r.body.items, youtube: r.body.youtube } }).then(function (rr) {
+        return readJson(rr).then(function (res) {
+          if (!rr.ok) { return oops(rr, res); }
+          if (!schedule) { return finish(); }
           return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { group_id: res.group_id } }).then(function (r2) {
             return readJson(r2).then(function (res2) {
               if (!r2.ok) {
@@ -1578,7 +1898,7 @@
                 return load();
               }
               if (res2.warnings && res2.warnings.length) { setMsg(t(res2.warnings[0].pt, res2.warnings[0].en), true); }
-              return finish(res2);
+              return finish();
             });
           });
         });
@@ -1597,8 +1917,12 @@
         return new Promise(function (res, rej) { c.toBlob(function (b) { if (b) { res(b); } else { rej(new Error("jpeg")); } }, "image/jpeg", 0.92); });
       });
     }
-    function uploadMsg(text) { var n = document.getElementById("uploadMsg"); if (state.sheet) { state.sheet.uploadMsg = text; } if (n) { n.textContent = text; } }
-    function uploadOne(file) {
+    function uploadMsg(lang, text) {
+      var sh = state.sheet; if (sh) { sh.uploadMsg[lang] = text; }
+      var n = document.querySelectorAll(".np-upmsg");
+      for (var i = 0; i < n.length; i++) { if (n[i].getAttribute("data-lang") === lang) { n[i].textContent = text; } }
+    }
+    function uploadOne(file, lang) {
       var isVideo = /^video\/(mp4|quicktime)$/.test(file.type);
       var isImage = /^image\//.test(file.type);
       if (!isVideo && !isImage) { return Promise.reject(new Error(t("Só fotos e vídeos mp4 ou mov.", "Only pictures and mp4 or mov videos."))); }
@@ -1610,7 +1934,7 @@
             var etags = [];
             var next = function (n) {
               if (n > parts) { return Promise.resolve(); }
-              uploadMsg(t("Enviando parte ", "Sending part ") + n + " / " + parts + "...");
+              uploadMsg(lang, t("Enviando parte ", "Sending part ") + n + " / " + parts + "...");
               return apiRaw("/api/bs/social/media/part?id=" + encodeURIComponent(s.media_id) + "&n=" + n, blob.slice((n - 1) * MAX_PART, Math.min(blob.size, n * MAX_PART))).then(function (pr) {
                 return readJson(pr).then(function (pj) { if (!pr.ok) { throw new Error(errorText(pr, pj)); } etags.push(pj.part); return next(n + 1); });
               });
@@ -1624,16 +1948,22 @@
         });
       });
     }
-    function uploadFiles(files) {
+    // A file is in the box: it joins that language, ticks that language's channels the first time, and the type and the slot follow it.
+    function fileAdded(lang, m) {
+      var sh = state.sheet; if (!sh) { return; }
+      var L = sh.langs[lang];
+      if (!mediaById(m.id)) { state.data.media = state.data.media || []; state.data.media.unshift(m); }
+      if (L.files.length >= 20 || L.files.indexOf(m.id) >= 0) { return; }
+      L.files.push(m.id);
+      if (L.files.length === 1 && !sh.editId) { L.chans.ig = !!accountOf(lang, "ig"); L.chans.fb = !!accountOf(lang, "fb"); L.chans.yt = !!ytAccountOf(lang); }
+      syncType(L); autoSlot(sh);
+    }
+    function uploadFiles(lang, files) {
       var sh = state.sheet;
       if (!sh || !files.length) { return; }
       var chain = Promise.resolve();
-      files.forEach(function (f) {
-        chain = chain.then(function () {
-          return uploadOne(f).then(function (m) { state.data.media.unshift(m); if (sh.media.length < 20) { sh.media.push(m.id); } });
-        });
-      });
-      chain.then(function () { sh.uploadMsg = t("Pronto.", "Done."); renderSheet(); }).catch(function (e) { sh.uploadMsg = (e && e.message) || t("O envio falhou.", "The upload failed."); renderSheet(); });
+      files.forEach(function (f) { chain = chain.then(function () { return uploadOne(f, lang).then(function (m) { fileAdded(lang, m); }); }); });
+      chain.then(function () { sh.uploadMsg[lang] = t("Pronto.", "Done."); if (state.sheet === sh) { rerender(); } }).catch(function (e) { sh.uploadMsg[lang] = (e && e.message) || t("O envio falhou.", "The upload failed."); if (state.sheet === sh) { rerender(); } });
     }
 
     function pageReady() {

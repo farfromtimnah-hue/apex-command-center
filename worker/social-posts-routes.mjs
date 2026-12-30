@@ -57,6 +57,17 @@ function itemOut(r, marked) {
 async function reapproveRows(env, biz) {
     return (await env.DB.prepare("SELECT i.* FROM sched_item i WHERE i.business_id = ? AND i.status = 'draft' AND i.scheduled_for_ms IS NOT NULL AND EXISTS (SELECT 1 FROM sched_log l WHERE l.business_id = i.business_id AND l.item_id = i.id AND l.event = 'edit' AND l.detail = 'changed, approve again' AND l.rowid > COALESCE((SELECT MAX(a.rowid) FROM sched_log a WHERE a.business_id = i.business_id AND a.item_id = i.id AND a.event = 'approve'), 0)) ORDER BY i.scheduled_for_ms, i.id LIMIT 100").bind(biz).all()).results || [];
 }
+// YouTube plans (Phase 2): only saved. Nothing in the Worker publishes to YouTube or reads this table to post.
+const YT = { titleMax: 100, descMax: 5000, languages: ["en", "pt"] };
+async function planTableReady(env, biz) {
+    try { await env.DB.prepare("SELECT 1 AS ok FROM sched_youtube_plan WHERE business_id = ? LIMIT 1").bind(biz).first(); return true; } catch (e) { return false; }
+}
+async function youtubePlans(env, biz, from, to) {
+    try {
+        return ((await env.DB.prepare("SELECT id, group_id, connection_id, language, title, description, media_ids, scheduled_local, status FROM sched_youtube_plan WHERE business_id = ? AND ((scheduled_local >= ? AND scheduled_local < ?) OR scheduled_local IS NULL) ORDER BY scheduled_local, id LIMIT 100").bind(biz, from, to).all()).results || [])
+            .map((r) => ({ id: r.id, group_id: r.group_id, connection_id: r.connection_id, language: r.language, title: r.title, description: r.description, media_ids: parseIdList(r.media_ids), scheduled_local: r.scheduled_local, status: r.status }));
+    } catch (e) { return []; }
+}
 const mediaOut = (m) => ({ id: m.id, kind: m.kind, mime: m.mime, bytes: m.bytes, width: m.width, height: m.height, alt_text: m.alt_text, check_state: m.check_state });
 
 async function readBody(request, deps) {
@@ -83,7 +94,10 @@ async function listAction(request, env, deps, biz, ms) {
     const have = new Set(media.map((x) => x.id));
     const extra = [...wanted].filter((id) => !have.has(id));
     const more = extra.length ? await mediaFor(env, biz, extra) : [];
+    const ytAccounts = ((await env.DB.prepare("SELECT id, language, name, state FROM social_connection WHERE business_id = ? AND network = 'youtube' ORDER BY language").bind(biz).all()).results || []).map((c) => ({ id: c.id, language: c.language, name: c.name, state: c.state }));
+    const ytPlans = await youtubePlans(env, biz, month + "-01 00:00", next + "-01 00:00");
     return deps.jsonOk({
+        youtube_accounts: ytAccounts, youtube_plans: ytPlans,
         month, now_ms: ms, publishing_enabled: env.SOCIAL_PUBLISH_ENABLED === "1", zone: ZONE,
         items: items.map((r) => itemOut(r, marked)), unscheduled: unscheduled.map((r) => itemOut(r, marked)),
         needs_you: { items: needs.map((r) => itemOut(r, marked)), reapprove: marks.map((r) => itemOut(r, marked)), accounts: accounts.filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
@@ -146,6 +160,24 @@ async function createAction(env, deps, biz, body, actor, ms) {
         if (r.error) { return r.error; }
         checked.push(r.value);
     }
+    // YouTube plans: checked completely before anything is saved, so a refusal leaves nothing behind.
+    const plans = [];
+    if (body.youtube !== undefined) {
+        if (!Array.isArray(body.youtube) || body.youtube.length > 2) { return bad(deps); }
+        if (body.youtube.length && !(await planTableReady(env, biz))) { return deps.jsonErr2("YouTube ainda não está disponível.", "YouTube is not available yet.", 409, { available: false }); }
+        const gt = timeFrom(groupTime);
+        if (!gt.ok) { return timeRefused(deps, gt); }
+        for (const y of body.youtube) {
+            if (!y || typeof y !== "object" || Array.isArray(y) || !YT.languages.includes(y.language) || plans.some((p) => p.language === y.language)) { return bad(deps); }
+            if (typeof y.title !== "string" || (y.description !== undefined && typeof y.description !== "string") || (y.description || "").length > YT.descMax + 100) { return bad(deps); }
+            const ttl = cleanCaption(y.title).replace(/\n+/g, " ").trim(), desc = cleanCaption(y.description || "");
+            if (!ttl || Array.from(ttl).length > YT.titleMax || Array.from(desc).length > YT.descMax) { return bad(deps); }
+            const conn = await env.DB.prepare("SELECT id FROM social_connection WHERE business_id = ? AND network = 'youtube' AND language = ?").bind(biz, y.language).first();
+            if (!conn) { return bad(deps); }
+            const mine = checked.find((c) => c.conn.language === y.language);
+            plans.push({ language: y.language, title: ttl, description: desc, connection_id: conn.id, media_ids: mine ? mine.media_ids : [], local: gt.local });
+        }
+    }
     const groupId = crypto.randomUUID();
     await env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, ?, ?, 'person', ?, ?)").bind(groupId, biz, title, notes, actor, iso(ms)).run();
     const out = [];
@@ -156,7 +188,15 @@ async function createAction(env, deps, biz, body, actor, ms) {
         await log(env, biz, id, actor, "create", v.connection_id + " " + v.format, null, ms);
         out.push(itemOut(await getItem(env, biz, id)));
     }
-    return deps.jsonOk({ group_id: groupId, items: out });
+    const savedPlans = [];
+    for (const p of plans) {
+        const pid = crypto.randomUUID();
+        await env.DB.prepare("INSERT INTO sched_youtube_plan (id, business_id, group_id, connection_id, language, title, description, media_ids, scheduled_local, tz, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plan', ?, ?, ?)")
+            .bind(pid, biz, groupId, p.connection_id, p.language, p.title, p.description, JSON.stringify(p.media_ids), p.local, ZONE, actor, iso(ms), iso(ms)).run();
+        await log(env, biz, null, actor, "youtube-plan", pid + " " + p.language, null, ms);
+        savedPlans.push({ id: pid, language: p.language, title: p.title, connection_id: p.connection_id, status: "plan" });
+    }
+    return deps.jsonOk({ group_id: groupId, items: out, youtube: savedPlans });
 }
 
 async function updateAction(env, deps, biz, body, actor, ms) {

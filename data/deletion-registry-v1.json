@@ -138,6 +138,11 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "sched_youtube_plan": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_media": {
    "action": "delete",
    "where": "business_id = ?1",

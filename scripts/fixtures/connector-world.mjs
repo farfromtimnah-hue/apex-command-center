@@ -319,6 +319,12 @@ export const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 export const CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 export const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 export const COOKIE = "__Host-apex_claude_req";
+// Build A (2026-12-29): the second app. Claude Code signs in with its own published id and a loopback return address.
+export const CODE_CLIENT_ID = "https://claude.ai/oauth/claude-code-client-metadata";
+export const PASTED_CLIENT_ID = "apex-claude";
+export const LOOPBACK = "http://localhost:3118/callback";
+export const LOOPBACK_IP = "http://127.0.0.1:49152/callback";
+export const CODE_APP = Object.freeze({ client_id: CODE_CLIENT_ID, redirect_uri: LOOPBACK });
 export const CHALLENGE_OF = (verifier) => createHash("sha256").update(verifier).digest("base64url");
 export const VERIFIER = "v".repeat(43);
 // The query of a good GET /oauth/authorize, with any field replaced (undefined removes it).
@@ -400,4 +406,15 @@ export function makeChecker() {
   state.ok = function (c, m, d) { console.log((c ? "PASS  " : "FAIL  ") + m + (c ? "" : (d !== undefined ? "  -> " + (typeof d === "string" ? d : JSON.stringify(d)) : ""))); if (c) { state.pass++; } else { state.fail++; } };
   state.done = function () { console.log("\n" + state.pass + " passed, " + state.fail + " failed"); process.exit(state.fail ? 1 : 0); };
   return state;
+}
+
+// Build A: the whole way to tokens as one app. over: the fields of authorizePath (client_id and redirect_uri pick the app).
+// Answers { id, tokens, app } or { failed }.
+export async function connectApp(w, who, over) {
+  const q = Object.assign({ client_id: CLIENT_ID, redirect_uri: REDIRECT }, over || {});
+  const c = await connectToCode(w, who, q);
+  if (!c.code) { return { failed: c.approval && c.approval.made ? c.approval.made.status + (c.approval.decided ? "/" + c.approval.decided.status : "") : "start", flow: c }; }
+  const body = ["grant_type=authorization_code", "client_id=" + encodeURIComponent(q.client_id), "redirect_uri=" + encodeURIComponent(q.redirect_uri), "code=" + encodeURIComponent(c.code), "code_verifier=" + VERIFIER].join("&");
+  const r = await w.send({ path: "/oauth/token", body: body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+  return r.status === 200 ? { id: c.connectionId, tokens: r.json, app: q, flow: c } : { failed: "exchange " + r.status, flow: c, answer: r };
 }

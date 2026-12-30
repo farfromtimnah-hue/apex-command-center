@@ -26,19 +26,23 @@ const L = makeWorld().W.MCP_LIMITS;
 {
   const want = {
     callsPerDay: 100000, callsBasePerBusinessPerDay: 250, callsPerExtraActivePerson: 50, callsCeilingPerBusinessPerDay: 1000, activePeopleMost: 16, burstPerMinute: 20,
-    rowsReadPerAllowedCall: 40, rowsWrittenTenthsPerAllowedCall: 12, rowsPerCall: 200, ownerCallsPerBusinessPerDay: 200, requestsPerBusinessPerDay: 5,
-    accountRowsReadBudget: 0, accountRowsWrittenBudget: 0, accountAlertNumerator: 2, accountAlertDenominator: 3, unavailableAlertSeconds: 3600,
+    // Build A (2026-12-29, parts 3 and 5) changed these numbers on purpose. Old: rowsWrittenTenthsPerAllowedCall 12, requestsPerBusinessPerDay 5 (and no count per person),
+    // accountRowsReadBudget 0, accountRowsWrittenBudget 0 (the account alarm was off).
+    rowsReadPerAllowedCall: 40, rowsWrittenTenthsPerAllowedCall: 40, rowsPerCall: 200, ownerCallsPerBusinessPerDay: 200, requestsPerBusinessPerDay: 20, requestsPerPersonPerDay: 5,
+    accountRowsReadBudget: 50000, accountRowsWrittenBudget: 20000, accountAlertNumerator: 2, accountAlertDenominator: 3, unavailableAlertSeconds: 3600,
     logHoldDays: 30, purgeRowsPerRun: 50, purgeBusinessesPerRun: 10, purgeCron: "40 7 * * *",
     toolPageDefault: 25, toolPageMost: 50, estimatesPageMost: 15, notesMost: 50, contactsMost: 50, calendarDaysMost: 62, answerBytesMost: 102400,
     refusedMemoryMs: 600000, bodyBytes: 65536, accessSeconds: 600, refreshSeconds: 2592000, codeSeconds: 90, ticketSeconds: 600, requestSeconds: 600, justRotatedSeconds: 60, freshSignInSeconds: 900, tokenBodyBytes: 8192,
     // Actions build changed this rule: what one draft or change action's app handler may run, read and write.
-    actionStatementsMost: 80, actionRowsReadMost: 3000, actionRowsWrittenMost: 400
+    // Build A (part 5) changed these on purpose. Old: actionStatementsMost 80, actionRowsWrittenMost 400. New key: batchItemsMost.
+    actionStatementsMost: 120, actionRowsReadMost: 3000, actionRowsWrittenMost: 600, batchItemsMost: 50
   };
   const wrong = Object.keys(want).filter((k) => L[k] !== want[k]);
   ok(wrong.length === 0, "MCP_LIMITS holds every number of G2, and the Run 2 keys unchanged", wrong.map((k) => k + "=" + L[k]));
   ok(L.callsPerBusinessPerDay === undefined, "callsPerBusinessPerDay is gone");
-  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, toolCall: 8, toolAction: 100, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 }), "the statement limits per route are the ones of G2", L.statements);
-  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], toolCall: [160, 2], toolAction: [3300, 420], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }),
+  // Build A (part 5): toolAction 100 became 140 (the 120 statements of an action plus the same 20 the connector keeps for its own check and log), and the action row cap 420 became 620.
+  ok(JSON.stringify(L.statements) === JSON.stringify({ mcp: 3, toolCall: 8, toolAction: 140, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 }), "the statement limits per route are the ones of G2, with the action limit of Build A", L.statements);
+  ok(JSON.stringify(L.rowCaps) === JSON.stringify({ mcp: [45, 0], toolCall: [160, 2], toolAction: [3300, 620], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }),
     "the row caps (read, written) are the ones of G2", L.rowCaps);
   ok(L.callsBasePerBusinessPerDay + L.callsPerExtraActivePerson * (L.activePeopleMost - 1) === L.callsCeilingPerBusinessPerDay, "activePeopleMost agrees with the base, the step and the ceiling: 250 + 50 x 15 = 1000");
   ok(Object.keys(L).length === Object.keys(want).length + 2, "MCP_LIMITS holds nothing else", Object.keys(L).filter((k) => want[k] === undefined && k !== "statements" && k !== "rowCaps"));
@@ -447,7 +451,8 @@ clock.now = START;
   const w2 = world();
   for (let i = 0; i < 5; i++) { const f = await startFlow(w2); await w2.send({ origin: API, path: "/api/claude/requests", body: { p: f.p, g: f.g }, token: w2.A.token }); }
   for (let i = 0; i < 3; i++) { const f = await startFlow(w2); ok(isBusy(await w2.send({ origin: API, path: "/api/claude/requests", body: { p: f.p, g: f.g }, token: w2.A.token })), "different blob " + (6 + i) + " of the day is BUSY"); }
-  ok(w2.d.alerts().length === 1 && w2.d.alerts()[0] === "Apex Claude connector: business biz_1 reached its daily connection requests limit for " + today() + ". Only this business is refused until the limit resets.", "the request count sends one alert a day", w2.d.alerts());
+  // Build A (part 3) changed this rule on purpose: 5 a day are counted per PERSON now, so the 6th request of one person is that person's limit, and the alert says so. (Old words: "business biz_1 reached its daily connection requests limit ... Only this business is refused until the limit resets.")
+  ok(w2.d.alerts().length === 1 && w2.d.alerts()[0] === "Apex Claude connector: one person of business biz_1 reached the daily connection requests limit of a person for " + today() + ". Only that person is refused until the limit resets.", "the request count of a person sends one alert a day", w2.d.alerts());
 }
 
 // ======================================================================
@@ -563,6 +568,115 @@ clock.now = START;
   const r4 = await w4.send({ body: PING, token: t4 });
   ok(r4.status === 200 && w4.last.filter((l) => l === "mcp_rows_add Error").length === 2, "when the rows cannot be added the answer already decided stays, and the fixed word is logged", [r4.status, w4.last]);
   ok(w4.d.alerts().length === 1 && /^Apex Claude connector: a counter object failed at UTC hour /.test(w4.d.alerts()[0]), "and one counter_down alert is sent", w4.d.alerts());
+}
+
+
+// ======================================================================
+// BUILD A (2026-12-29), part 3. Requests to connect are counted per PERSON (5 a day), under a ceiling per business (20).
+// Before, 5 per business: one insider could use the day up and lock the owner out.
+// ======================================================================
+{
+  ok(L.requestsPerPersonPerDay === 5 && L.requestsPerBusinessPerDay === 20, "5 requests to connect per person per day, 20 per business");
+  const ns = makeNamespace();
+  const o = ns.direct(BIZ("biz_9"));
+  const day = today();
+  const ask = (blob, who) => o.mcpCountRequest(day, blob, 20, 600, clock.now, who, 5);
+  const rowsNow = () => Object.fromEntries(ns.rows(BIZ("biz_9")).filter((x) => /^mcp_req/.test(x.kind)).map((x) => [x.kind, x.n]));
+  const five = [];
+  for (let i = 1; i <= 5; i++) { five.push(await ask("ann-" + i, "login:ann")); }
+  ok(five.every((r) => r.ok === true && r.repeat === undefined), "one person's first five different requests of a day pass");
+  const sixth = await ask("ann-6", "login:ann"), seventh = await ask("ann-7", "login:ann");
+  ok(sixth.ok === false && sixth.why === "limit" && sixth.limit === "requests_person" && sixth.alert === true && seventh.ok === false && seventh.alert === false, "that person's 6th is refused as the limit of a person, the alert asked the first time only", [sixth, seventh]);
+  ok(rowsNow()["mcp_requests:" + day] === 5 && rowsNow()["mcp_reqp:login:ann:" + day] === 5 && ns.stateRows(BIZ("biz_9")).filter((x) => /^mcp_req_seen:/.test(x.name)).length === 5, "a refused request counts nothing, for the person or for the business, and leaves no seen row", rowsNow());
+  const bob = await ask("bob-1", "login:bob");
+  ok(bob.ok === true && rowsNow()["mcp_reqp:login:bob:" + day] === 1 && rowsNow()["mcp_requests:" + day] === 6, "ANOTHER person of the same business still passes: one person cannot use the day up for the others", [bob, rowsNow()]);
+  ok((await ask("ann-1", "login:ann")).repeat === true && (await ask("ann-1", "login:bob")).repeat === true && rowsNow()["mcp_requests:" + day] === 6, "a repeat of a request already seen counts nothing, whoever sends it");
+  ok((await ask("own-1", "google:Ann")).ok === true && (await ask("own-2", "login:Ann")).ok === true, "the key is compared exactly: another kind of sign in or another case is another count");
+  // the ceiling of the business: 5 + 1 + 2 = 8 so far
+  for (const who of ["login:cat", "login:dan"]) { for (let i = 1; i <= 5; i++) { await ask(who + "-" + i, who); } }
+  ok(rowsNow()["mcp_requests:" + day] === 18, "(18 requests of five people so far)", rowsNow());
+  ok((await ask("eve-1", "login:eve")).ok === true && (await ask("eve-2", "login:eve")).ok === true && rowsNow()["mcp_requests:" + day] === 20, "the 19th and the 20th of the business pass");
+  const over = await ask("eve-3", "login:eve");
+  ok(over.ok === false && over.why === "limit" && over.limit === "requests" && rowsNow()["mcp_reqp:login:eve:" + day] === 2 && rowsNow()["mcp_requests:" + day] === 20, "the 21st of the business is refused as the limit of the BUSINESS, though that person made only two; nothing is counted", [over, rowsNow()]);
+  // bad inputs
+  for (const [label, who, most] of [["a person key that is not text", 5, 5], ["an empty person key", "", 5], ["a person key of 201 characters", "k".repeat(201), 5], ["a person limit of 0", "login:zed", 0], ["a person limit that is not a number", "login:zed", "5"], ["a person key with no limit", "login:zed", undefined]]) {
+    const r = await o.mcpCountRequest(day, "bad-1", 20, 600, clock.now, who, most);
+    ok(r.ok === false && r.why === "bad", label + " is refused as bad and counts nothing", r);
+  }
+  ok(rowsNow()["mcp_requests:" + day] === 20 && rowsNow()["mcp_reqp:login:zed:" + day] === undefined, "(nothing was counted for them)");
+  // the next day: every count starts from zero and the old rows are removed
+  clock.now += 86400000;
+  const next = await o.mcpCountRequest(today(), "ann-next", 20, 600, clock.now, "login:ann", 5);
+  ok(next.ok === true && JSON.stringify(Object.keys(rowsNow()).sort()) === JSON.stringify(["mcp_reqp:login:ann:" + today(), "mcp_requests:" + today()]), "the next day counts from zero and the rows of the day before are removed, the person rows too", rowsNow());
+  clock.now = START;
+}
+{
+  // Through the router. The approver key is the VERIFIED session's (a login by its name, a Google account by its email), never a request field.
+  const w = world();
+  const ask = async (who) => { const f = await startFlow(w); return w.send(Object.assign({ origin: API, path: "/api/claude/requests", body: { p: f.p, g: f.g } }, typeof who === "string" ? { token: who } : { session: who })); };
+  for (let i = 0; i < 5; i++) { const r = await ask(w.A.token); if (r.status !== 200) { ok(false, "the owner's request " + (i + 1) + " of the day passes", r.text); } }
+  ok(isBusy(await ask(w.A.token)), "the password sign in's 6th request of the day is BUSY");
+  const calls = w.ns.calls.filter((x) => x.method === "mcpCountRequest");
+  ok(calls.length === 6 && calls.every((x) => x.name === "mcpb:biz_1" && x.args[2] === 20 && x.args[5] === "login:owner1" && x.args[6] === 5), "each is counted in the object of its own business, by the approver key of the session, 20 for the business and 5 for the person", calls.slice(0, 1));
+  ok((await ask(w.A.google())).status === 200, "the Google sign in of the same business is another approver key: it still passes (5 used up by one sign in does not block the other)");
+  ok((await ask(w.B.token)).status === 200, "and another business is never touched");
+  // Nobody who is not signed in can spend a count.
+  const before = w.ns.calls.length;
+  for (const send of [{}, { token: "capt_" + "0".repeat(40) }, { token: "" }]) {
+    const f = await startFlow(w);
+    const r = await w.send(Object.assign({ origin: API, path: "/api/claude/requests", body: { p: f.p, g: f.g, approver: "login:owner1", person: "login:owner1" } }, send));
+    ok(r.status === 401, "a request to connect from somebody who is not signed in is refused (401)", r.status);
+  }
+  ok(w.ns.calls.length === before, "and it reached no counter object: the count of a person cannot be used up from outside");
+  const f = await startFlow(w);
+  const forged = await w.send({ origin: API, path: "/api/claude/requests", body: { p: f.p, g: f.g, person: "login:somebody-else" }, token: w.B.token });
+  const last = w.ns.calls.filter((x) => x.method === "mcpCountRequest").pop();
+  ok(last.args[5] === "login:owner2" && last.name === "mcpb:biz_2", "a person named in the body changes nothing: the key is the session's own", [forged.status, last.args[5]]);
+}
+
+// ======================================================================
+// BUILD A, part 5. Room for one supplier invoice of 50 lines in one call and in one day, and the account alarm is on.
+// ======================================================================
+{
+  // One item of the batch is one insert of the price list and one insert of the price log: 2 statements.
+  const plan = (items) => (Number.isInteger(items) && items >= 1 && items <= L.batchItemsMost ? { statements: items * 2 } : null);
+  const d = makeWorld().d;
+  const indexes = d.all("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND tbl_name = 'gm_pricing'")[0].n;
+  // Rows written by one insert, as D1 counts them: the row and one for each index of the table.
+  const perItem = 1 + indexes;
+  ok(L.batchItemsMost === 50 && plan(50) !== null && plan(50).statements === 100, "a batch of 50 items is planned as 100 statements (50 inserts and 50 log rows)", plan(50));
+  ok(plan(51) === null && plan(0) === null && plan(50.5) === null, "a batch of 51 items is not planned");
+  ok(plan(50).statements <= L.actionStatementsMost && L.actionStatementsMost === 120, "100 statements are inside the 120 one action may run (20 are left for the reads before the batch)", L.actionStatementsMost);
+  ok(L.statements.toolAction === L.actionStatementsMost + 20, "and the request of an action may run those 120 and the connector's own 20 (the check, the log row)", L.statements.toolAction);
+  ok(50 * perItem + 50 * perItem <= L.actionRowsWrittenMost && L.actionRowsWrittenMost === 600, "the rows 50 items write (each insert its row and one for each of the " + indexes + " indexes of the price list; the log rows counted the same) are inside the 600 one action may write", { perItem: perItem, most: L.actionRowsWrittenMost });
+  ok(L.rowCaps.toolAction[1] === L.actionRowsWrittenMost + 20 && L.rowCaps.toolAction[0] === L.actionRowsReadMost + 300, "the row cap of an action request is the action's own rows and the connector's own (620 written, 3,300 read)", L.rowCaps.toolAction);
+  const perDay = Math.floor(L.callsBasePerBusinessPerDay * L.rowsWrittenTenthsPerAllowedCall / 10);
+  ok(perDay === 1000 && 50 * perItem * 2 <= perDay, "a business of one person may write 1,000 rows a day (4 for each of its 250 calls): one invoice of 50 lines fits in one day with room for the day's work", perDay);
+  ok(L.callsBasePerBusinessPerDay === 250 && L.burstPerMinute === 20 && L.callsCeilingPerBusinessPerDay === 1000 && L.actionRowsReadMost === 3000, "the calls a day, the burst, the ceiling and the rows an action may read are as they were");
+  // The app database of an action holds the action to these numbers.
+  const w = makeWorld();
+  plant(w.d, {});
+  const cred = await mod.mcpVerify(await credential(), [KEY], "a", Math.floor(clock.now / 1000));
+  const data = mod.mcpData(w.env, cred, ORIGIN, { statements: L.statements.toolAction, readCap: L.rowCaps.toolAction[0] });
+  const app = data.appDatabase({ statements: L.actionStatementsMost, rowsRead: L.actionRowsReadMost, rowsWritten: L.actionRowsWrittenMost });
+  const st = () => app.prepare("SELECT 1 AS x");
+  await app.batch(Array.from({ length: 100 }, st));
+  ok(app.used().statements === 100, "a batch of 100 statements runs inside one action");
+  for (let i = 0; i < 20; i++) { await st().all(); }
+  let threw = "";
+  try { await st().all(); } catch (e) { threw = String(e.message); }
+  ok(app.used().statements === 120 && threw === "mcpData: app statement limit", "the 121st statement of one action does not run", [app.used().statements, threw]);
+  // The account alarm is on, at two thirds of each budget.
+  ok(L.accountRowsWrittenBudget === 20000 && L.accountRowsReadBudget === 50000, "the account alarm is on: 20,000 rows written and 50,000 rows read a day");
+  const ns = makeNamespace();
+  const g = ns.direct("mcpg:" + today());
+  let a = await g.mcpAddRowsGlobal("biz_1", 100, 13333, clock.now);
+  ok(a.ok === true && a.alert === null, "13,333 rows written in a day: no alarm yet (two thirds of 20,000 is 13,334)", a);
+  a = await g.mcpAddRowsGlobal("biz_2", 100, 1, clock.now);
+  ok(a.alert !== null && a.alert.measure === "written" && a.alert.total === 13334 && a.alert.budget === 20000, "the 13,334th row written fires the account alarm, once", a);
+  ok((await g.mcpAddRowsGlobal("biz_2", 100, 5000, clock.now)).alert === null, "and it does not fire again that day");
+  const g2 = makeNamespace().direct("mcpg:" + today());
+  ok((await g2.mcpAddRowsGlobal("biz_1", 33333, 0, clock.now)).alert === null && (await g2.mcpAddRowsGlobal("biz_1", 1, 0, clock.now)).alert.measure === "read", "rows read fire it at 33,334 (two thirds of 50,000)");
 }
 
 // ---- the source: who calls what

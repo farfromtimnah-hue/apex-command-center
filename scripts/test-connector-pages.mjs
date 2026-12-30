@@ -132,7 +132,8 @@ const ALLOW = "Allow Permitir", DENY = "Deny Recusar", AGAIN = "Try again Tentar
   ok(p.sent.length === 1 && p.sent[0].url === WORKER + "/api/claude/requests" && p.sent[0].method === "POST" && JSON.stringify(p.sent[0].body) === JSON.stringify({ p: b64(GOOD), g: "TAGtag_-123" }) && p.sent[0].auth === "Bearer tok_owner" && p.sent[0].type === "application/json",
     "it POSTs { p, g } once to /api/claude/requests with the session token", p.sent);
   const kept = JSON.parse(p.session.getItem("apex_claude_req:req_1"));
-  ok(JSON.stringify(Object.keys(kept)) === JSON.stringify(["id", "business_name", "signed_in_name", "requested_at", "app_name", "return_host"]), "it keeps only id, business_name, signed_in_name, requested_at, app_name and return_host of the answer", Object.keys(kept));
+  // Build A (2026-12-29, part 1) changed this rule on purpose: the answer now says whether the return address is on the person's own computer, and the page keeps that one more key. (Old list: id, business_name, signed_in_name, requested_at, app_name, return_host.)
+  ok(JSON.stringify(Object.keys(kept)) === JSON.stringify(["id", "business_name", "signed_in_name", "requested_at", "app_name", "return_host", "loopback"]) && kept.loopback === false, "it keeps only id, business_name, signed_in_name, requested_at, app_name, return_host and loopback of the answer (loopback false unless the server said exactly true)", kept);
   const text = p.text();
   ok(["Claude (claude.ai) is asking to connect to your business.", "O Claude (claude.ai) está pedindo para se conectar à sua empresa.", "Claude (claude.ai)", "claude.ai", "Business", "Empresa", "Pat's Roofing", "Signed in as", "Conectado como", "Pat Owner", "Asked at", "Pedido às",
     "Claude can look, and it can add or change things only in the areas where you choose that in Settings. Claude never sends, charges, signs or deletes anything.", "O Claude pode ver, e só pode criar ou alterar nas áreas em que você escolher isso nos Ajustes. O Claude nunca envia, cobra, assina nem apaga nada.",
@@ -260,6 +261,77 @@ for (const [status, body, line] of [[401, { error: "sign_in_again", code: "sign_
   const x = open({ hash: HASH, answers: [[200, Object.assign({}, ASK, { business_name: "<img src=x onerror=1> & Co" })]] });
   await x.settle();
   ok(x.text().indexOf("<img src=x onerror=1> & Co") !== -1 && x.all().every((n) => n.tagName !== "IMG"), "a business name is shown as plain text, never as markup");
+}
+
+
+// ======================================================================
+// BUILD A (2026-12-29), part 1. The Allow page for Claude Code: the real return address, who the app says it is,
+// and the extra warning for an address on the person's own computer.
+// ======================================================================
+{
+  const LOOP = "http://localhost:3118/callback";
+  const GOOD_CODE = { id: "req_9", redirect_uri: LOOP, state: "s" };
+  const HASH_CODE = "#p=" + b64(GOOD_CODE) + "&g=TAGtag_-123";
+  const ASK_CODE = { id: "req_9", business_name: "Pat's Roofing", signed_in_name: "Pat Owner", requested_at: "2026-12-07T15:00:00.000Z", app_name: "Claude Code", return_host: LOOP, loopback: true };
+  const WARN_EN = "This will return to an app on your own computer. Press Allow only if you just started this from Claude Code on this computer.";
+  const WARN_PT = "Isto vai voltar para um aplicativo no seu próprio computador. Toque em Permitir só se você acabou de iniciar isto pelo Claude Code neste computador.";
+  ok(pageScript.indexOf('["' + js(WARN_EN) + '", "' + js(WARN_PT) + '"]') !== -1, "the page holds the loopback warning, English then Portuguese with accents, exactly");
+  ok(pageScript.indexOf('["' + js("Claude Code is asking to connect to your business.") + '", "' + js("O Claude Code está pedindo para se conectar à sua empresa.") + '"]') !== -1, "and the line that says Claude Code is asking");
+  const p = open({ hash: HASH_CODE, answers: [[200, ASK_CODE], [200, { redirect: LOOP + "?error=access_denied&iss=https%3A%2F%2Fconnector.example&state=s" }]] });
+  await p.settle();
+  const text = p.text();
+  ok(p.sent.length === 1 && ["Claude Code is asking to connect to your business.", "O Claude Code está pedindo para se conectar à sua empresa.", "Claude Code", LOOP, WARN_EN, WARN_PT, "Pat's Roofing"].every((t) => text.indexOf(t) !== -1) && p.visibleButton(ALLOW) && p.visibleButton(DENY),
+    "a Claude Code request: the page names Claude Code, shows the real return address with its port, and shows the warning in both languages", text.slice(0, 300));
+  ok(text.indexOf("Claude (claude.ai)") === -1 && text.indexOf("claude.ai") === -1, "it does not say claude.ai anywhere for a Claude Code request");
+  const kept = JSON.parse(p.session.getItem("apex_claude_req:req_9"));
+  ok(kept.loopback === true && kept.return_host === LOOP, "the reload shows the same warning from what it kept", kept);
+  const again = open({ session: p.session, answers: [] });
+  await again.settle();
+  ok(again.sent.length === 0 && again.text().indexOf(WARN_EN) !== -1 && again.text().indexOf(LOOP) !== -1, "(a page loaded again with the same request posts nothing and still warns)");
+  p.click(DENY);
+  await p.settle();
+  ok(JSON.stringify(p.replaced) === JSON.stringify([LOOP + "?error=access_denied&iss=https%3A%2F%2Fconnector.example&state=s"]), "Deny goes back to the exact loopback address of this request", p.replaced);
+  // The claude.ai page never shows the loopback warning, whatever the answer says beyond the exact true.
+  for (const flag of [undefined, false, "true", 1, null]) {
+    const q = open({ hash: HASH, answers: [[200, Object.assign({}, ASK, flag === undefined ? {} : { loopback: flag })]] });
+    await q.settle();
+    ok(q.text().indexOf(WARN_EN) === -1 && q.text().indexOf(WARN_PT) === -1 && q.text().indexOf("Claude (claude.ai) is asking to connect to your business.") !== -1, "a claude.ai request with loopback " + JSON.stringify(flag) + " in the answer shows no loopback warning");
+  }
+  // A loopback request ALWAYS warns, even when the answer forgot to say so: the page reads the address of its own request.
+  const quiet = open({ hash: HASH_CODE, answers: [[200, Object.assign({}, ASK_CODE, { loopback: false, app_name: "Claude (claude.ai)", return_host: "claude.ai" })]] });
+  await quiet.settle();
+  ok(quiet.text().indexOf(WARN_EN) !== -1 && quiet.text().indexOf(LOOP) !== -1, "a loopback request warns and shows its own address even when the answer says claude.ai and loopback false", quiet.text().slice(0, 200));
+  // Where Deny may go: only the exact address of this request.
+  for (const [label, hash, to] of [["another port", HASH_CODE, "http://localhost:3119/callback?error=access_denied"], ["the other loopback host", HASH_CODE, "http://127.0.0.1:3118/callback?error=access_denied"],
+    ["a look alike host", HASH_CODE, "http://localhost:3118.evil.example/callback?error=access_denied"], ["the address with more path", HASH_CODE, LOOP + "/x?error=access_denied"], ["the address with no question mark", HASH_CODE, LOOP],
+    ["claude.ai, for a loopback request", HASH_CODE, "https://claude.ai/api/mcp/auth_callback?error=access_denied"], ["a loopback address, for a claude.ai request", HASH, LOOP + "?error=access_denied"],
+    ["a script address", HASH_CODE, "javascript:alert(1)//localhost:3118/callback?x"]]) {
+    const q = open({ hash: hash, answers: [[200, hash === HASH ? ASK : ASK_CODE], [200, { redirect: to }]] });
+    await q.settle();
+    q.click(DENY);
+    await q.settle();
+    ok(q.replaced.length === 0 && q.navigated.length === 0 && says(q, "busy"), "Deny answered with " + label + " is refused with the busy line: the page goes nowhere", q.replaced);
+  }
+  // A request whose return address is not one of the two exact shapes is for another app: nothing is sent.
+  for (const uri of ["http://localhost/callback", "http://localhost:80/callback", "http://localhost:3118/callback/", "http://localhost:3118/callback?x=1", "http://localhost:3118/cb", "http://LOCALHOST:3118/callback", "https://localhost:3118/callback",
+    "http://localhost.evil.com:3118/callback", "http://localhost@evil.com/callback", "http://127.0.0.1.evil.com:3118/callback", "http://127.0.0.2:3118/callback", "http://0.0.0.0:3118/callback", "http://[::1]:3118/callback", "http://localhost:65536/callback",
+    "http://localhost:3118/callback\n", " http://localhost:3118/callback", "https://claude.ai/api/mcp/auth_callback/", "https://claude.ai/api/mcp/auth_callback?x=1", "https://claude.ai/login", "https://claude.ai.evil.example/api/mcp/auth_callback"]) {
+    const q = open({ hash: "#p=" + b64({ id: "req_3", redirect_uri: uri }) + "&g=tag", answers: [[200, ASK_CODE]] });
+    await q.settle();
+    ok(says(q, "app") && q.sent.length === 0 && !q.visibleButton(ALLOW), "a request with the return address " + JSON.stringify(uri) + ": the app line, and nothing is sent");
+  }
+  for (const uri of ["http://127.0.0.1:1024/callback", "http://localhost:65535/callback"]) {
+    const q = open({ hash: "#p=" + b64({ id: "req_4", redirect_uri: uri }) + "&g=tag", answers: [[200, Object.assign({}, ASK_CODE, { id: "req_4", return_host: uri })]] });
+    await q.settle();
+    ok(q.sent.length === 1 && q.visibleButton(ALLOW) && q.text().indexOf(uri) !== -1 && q.text().indexOf(WARN_EN) !== -1, "a request with the return address " + uri + " is asked, with the warning");
+  }
+  // Every value that came from the server or from the request is put on the page as text.
+  const PLANT = "<img src=x onerror=alert(1)><script>alert(2)</script>";
+  const x = open({ hash: HASH_CODE, answers: [[200, Object.assign({}, ASK_CODE, { app_name: PLANT, return_host: PLANT, business_name: PLANT, signed_in_name: PLANT })]] });
+  await x.settle();
+  ok(x.text().split(PLANT).length >= 4 && x.all().every((n) => n.tagName !== "IMG" && n.tagName !== "SCRIPT"), "a planted img with onerror and a planted script tag in the app name, the business and the signed in name are shown as plain text, never as markup", x.text().slice(0, 200));
+  ok(x.text().indexOf(LOOP) !== -1, "and for a loopback request the address shown is the request's own, not the one the answer planted");
+  ok(/\^http:\\\/\\\/\(\?:localhost\|127\\\.0\\\.0\\\.1\):/.test(pageScript) && /\\\/callback\$\//.test(pageScript), "the page checks a loopback address with the same one anchored pattern as the Worker");
 }
 
 // ======================================================================
@@ -426,6 +498,80 @@ for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [
     await q.settle();
     ok(q.sent.length === 2 && q.text().indexOf(BUSY) !== -1 && q.visibleButton(DISCONNECT) && q.text().indexOf("Connected Conectado") !== -1, "a disconnect answered " + (answer === "throw" ? "by a failure" : answer[0]) + " shows the busy line and the card stays");
   }
+}
+
+// ======================================================================
+// BUILD A (2026-12-29), part 2. The card with TWO connections of one person (Claude, and Claude Code on this computer):
+// one block for each, each with its own switches and its own Disconnect, and Disconnect all for the person.
+// The component copied is the card's own connection block (claudeCardConnection).
+// ======================================================================
+{
+  for (const [en, pt] of [["Claude Code on this computer", "Claude Code neste computador"], ["Disconnect all", "Desconectar tudo"], ["Press again to disconnect all", "Toque de novo para desconectar tudo"]]) {
+    ok(cardScript.indexOf('["' + js(en) + '", "' + js(pt) + '"]') !== -1, "the card holds the line, English then Portuguese, exactly: " + en);
+  }
+  const noSwitches = CONNECTED.switches;
+  const TWO = Object.assign({}, CONNECTED, { connections: [
+    { id: "aic_web", app: "claude", connected_at: "2026-12-07T15:00:00.000Z", approver_name: "Pat Owner", last_used_at: "", switches: noSwitches },
+    { id: "aic_code", app: "code", connected_at: "2026-12-08T16:30:00.000Z", approver_name: "Pat Owner", last_used_at: "", switches: Object.assign({}, noSwitches, { leads: true }) }] });
+  const CODE_LABEL = "Claude Code on this computer Claude Code neste computador";
+  const ALL = "Disconnect all Desconectar tudo", AGAIN_ALL = "Press again to disconnect all Toque de novo para desconectar tudo";
+  const p = openCard([[200, TWO], [200, { ok: true }], [200, { ok: true }], [200, { ok: true }], [200, NOT_CONNECTED]]);
+  await p.mount();
+  await p.settle();
+  const text = p.text();
+  ok(text.indexOf(CODE_LABEL) !== -1 && /Dec 7, 2026/.test(text) && /Dec 8, 2026/.test(text), "two connections: the card names Claude Code on this computer and shows the day each was connected", text.slice(0, 300));
+  const of = (key, label) => p.buttons().filter((b) => b.getAttribute("data-claude-area") === key && b.textContent === label);
+  ok(p.buttons().length === 39 && of("leads", LOOK).length === 2 && p.buttons().filter((b) => b.textContent === DISCONNECT).length === 2 && p.buttons().filter((b) => b.textContent === ALL).length === 1,
+    "each connection has its own 18 level buttons and its own Disconnect, and there is ONE Disconnect all (39 buttons)", p.buttons().length);
+  ok(of("leads", LOOK)[0].getAttribute("aria-pressed") === "false" && of("leads", LOOK)[1].getAttribute("aria-pressed") === "true", "each block shows its own switches (Pipeline is Look only for Claude Code here)");
+  of("calendar", LOOK)[1].click();
+  await p.settle();
+  ok(p.sent.length === 2 && p.sent[1].path === "/api/clients/client-1/claude/controls?connection=aic_code" && p.sent[1].method === "PUT" && JSON.stringify(p.sent[1].body) === '{"calendar":true,"calendar_draft":false}', "a level pressed in the Claude Code block is saved for THAT connection, by its id", p.sent[1]);
+  of("projects", LOOK)[0].click();
+  await p.settle();
+  ok(p.sent.length === 3 && p.sent[2].path === "/api/clients/client-1/claude/controls?connection=aic_web", "a level pressed in the Claude block is saved for that connection, by its id", p.sent[2]);
+  ok(of("projects", LOOK)[1].getAttribute("aria-pressed") === "false" && of("calendar", LOOK)[0].getAttribute("aria-pressed") === "false", "and the other block does not move");
+  // Disconnect all: two presses, and it ends everything for this person only.
+  p.click(ALL);
+  await p.settle();
+  ok(p.sent.length === 3 && p.visibleButton(AGAIN_ALL) && !p.visibleButton(ALL), "the first press of Disconnect all sends nothing: it shows Press again to disconnect all and Cancel");
+  p.click(AGAIN_ALL);
+  await p.settle();
+  ok(p.sent.length === 5 && p.sent[3].path === "/api/clients/client-1/claude/connection?mine=1" && p.sent[3].method === "DELETE" && p.sent[4].method === "GET" && p.text().indexOf("Disconnected. Desconectado.") !== -1, "the second press sends DELETE .../claude/connection?mine=1 once, then the card is read again", p.sent.slice(3));
+  // One block's own Disconnect ends that one connection.
+  const q = openCard([[200, TWO], [200, { ok: true }], [200, Object.assign({}, TWO, { connections: [TWO.connections[0]] })]]);
+  await q.mount();
+  await q.settle();
+  q.buttons().filter((b) => b.textContent === DISCONNECT)[1].click();
+  await q.settle();
+  q.click(AGAIN_D);
+  await q.settle();
+  ok(q.sent.length === 3 && q.sent[1].path === "/api/clients/client-1/claude/connection?connection=aic_code" && q.sent[1].method === "DELETE", "the Disconnect of the Claude Code block ends that connection by its id", q.sent[1]);
+  ok(q.buttons().filter((b) => b.textContent === DISCONNECT).length === 1 && q.buttons().filter((b) => b.textContent === ALL).length === 0 && q.buttons().length === 19 && q.text().indexOf(CODE_LABEL) === -1, "with one connection left there is one block, addressed by its id, and no Disconnect all", q.buttons().length);
+  q.buttons().filter((b) => b.getAttribute("data-claude-area") === "leads" && b.textContent === LOOK)[0].click();
+  await q.settle();
+  ok(q.sent[3].path === "/api/clients/client-1/claude/controls?connection=aic_web", "(its switches are saved by its id too)", q.sent[3]);
+  // Other people's connections say which app.
+  const o = openCard([[200, Object.assign({}, TWO, { others: [{ id: "aic_p", name: "Pat Partner", app: "code", connected_at: "2026-12-08T16:30:00.000Z", switches: noSwitches }] })]]);
+  await o.mount();
+  await o.settle();
+  ok(o.text().indexOf("Pat Partner") !== -1 && o.text().split(CODE_LABEL).length === 3, "another person's Claude Code connection is named as Claude Code too");
+  // Every value of the answer goes on the page as text, and an id goes into an address encoded.
+  const PLANT = "<img src=x onerror=alert(1)><script>alert(2)</script>";
+  const x = openCard([[200, Object.assign({}, CONNECTED, { connections: [{ id: "a b&c=d/e?f#g", app: PLANT, connected_at: PLANT, approver_name: PLANT, last_used_at: PLANT, switches: noSwitches }],
+    others: [{ id: "aic_p", name: PLANT, app: PLANT, connected_at: "x", switches: noSwitches }], log: [{ at: PLANT, tool: PLANT, result: PLANT, who: PLANT }] })], [200, { ok: true }]]);
+  await x.mount();
+  await x.settle();
+  ok(x.text().split(PLANT).length >= 4 && x.all().every((n) => n.tagName !== "IMG" && n.tagName !== "SCRIPT"), "a planted img with onerror and a planted script tag (a name, an app, a log line) are shown as plain text, never as markup", x.text().slice(0, 200));
+  x.buttons().filter((b) => b.getAttribute("data-claude-area") === "leads" && b.textContent === LOOK)[0].click();
+  await x.settle();
+  ok(x.sent[1].path === "/api/clients/client-1/claude/controls?connection=" + encodeURIComponent("a b&c=d/e?f#g"), "a connection id is percent encoded into the address", x.sent[1].path);
+  // An answer of an older Worker (no list of connections) is still drawn as before.
+  const old = openCard([[200, CONNECTED], [200, { ok: true }]]);
+  await old.mount();
+  await old.settle();
+  ok(old.buttons().length === 19 && old.buttons().filter((b) => b.textContent === ALL).length === 0, "an answer with no list of connections draws the one block as before");
+  ok((cardScript.match(/apiFetch\(/g) || []).length === 3, "the card still talks to the server in three places (read, save, disconnect)");
 }
 
 T.done();

@@ -167,7 +167,8 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
 {
   // Run 3 (F4) changed this rule: 5 DIFFERENT blobs a day, and a repeat of a blob counts nothing.
   const w = world();
-  ok(w.W.MCP_LIMITS.requestsPerBusinessPerDay === 5, "the limit is 5 requests to connect per business per day", w.W.MCP_LIMITS.requestsPerBusinessPerDay);
+  // Build A (2026-12-29, part 3) changed this rule on purpose. Old: 5 per business. New: 5 per person, under 20 per business. Everything below is one person, so it reads the same.
+  ok(w.W.MCP_LIMITS.requestsPerPersonPerDay === 5 && w.W.MCP_LIMITS.requestsPerBusinessPerDay === 20, "the limit is 5 requests to connect per person per day, and 20 per business", [w.W.MCP_LIMITS.requestsPerPersonPerDay, w.W.MCP_LIMITS.requestsPerBusinessPerDay]);
   const first = await startFlow(w);
   const answers = [];
   for (let i = 0; i < 10; i++) { answers.push(await create(w, first, w.A.token)); }

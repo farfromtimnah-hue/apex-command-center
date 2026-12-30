@@ -145,7 +145,10 @@ export async function mcpProtocol(message, options) {
     if (message.method === "tools/call") {
         if (!isPlainObject(message.params)) { return rpcError(400, id, -32602, "Invalid params"); }
         const nameOk = typeof message.params.name === "string";
-        const argsOk = message.params.arguments === undefined || isPlainObject(message.params.arguments);
+        // A field named __proto__ (attack run 2026-12-29): the library drops that one name from the top of the
+        // arguments before the schema check, so it was ignored instead of refused. It is refused here, like any
+        // other unknown field (deeper inside the arguments the schema check already refuses it).
+        const argsOk = message.params.arguments === undefined || (isPlainObject(message.params.arguments) && !Object.prototype.hasOwnProperty.call(message.params.arguments, "__proto__"));
         if (!nameOk || !argsOk) {
             message = Object.assign({}, message, { params: Object.assign({}, message.params, { name: nameOk ? message.params.name : "", arguments: {} }) });
             serveOptions = Object.assign({}, options, { argumentsRefused: !argsOk });

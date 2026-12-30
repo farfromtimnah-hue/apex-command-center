@@ -40478,6 +40478,2570 @@
           "step": 13
         }
       ]
+    },
+    {
+      "id": "admin-social-numbers",
+      "audience": "admin",
+      "title": {
+        "en": "Social: read the numbers for your channels",
+        "pt": "Redes sociais: ler os números dos seus canais"
+      },
+      "summary": {
+        "en": "Read each channel card, refresh the numbers, see visits from your links and jump to the Inbox or Post calendar.",
+        "pt": "Leia o cartão de cada canal, atualize os números, veja as visitas pelos seus links e vá para a Caixa de entrada ou o Calendário de posts."
+      },
+      "keywords": {
+        "en": [
+          "social",
+          "followers",
+          "views",
+          "posts",
+          "instagram",
+          "facebook",
+          "youtube",
+          "numbers",
+          "refresh",
+          "visits",
+          "reach",
+          "likes",
+          "subscribers"
+        ],
+        "pt": [
+          "redes sociais",
+          "seguidores",
+          "visualizações",
+          "publicações",
+          "instagram",
+          "facebook",
+          "youtube",
+          "números",
+          "atualizar",
+          "visitas",
+          "alcance",
+          "curtidas",
+          "inscritos"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "read",
+          "title": {
+            "en": "Read a channel card",
+            "pt": "Ler o cartão de um canal"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap Social (1) in the menu. The page shows one card for each of your six channels: two Instagram, two Facebook Page and two YouTube, in Portuguese and in English.",
+                "pt": "Toque em Redes sociais (1) no menu. A página mostra um cartão para cada um dos seus seis canais: dois do Instagram, dois da Página do Facebook e dois do YouTube, em português e em inglês."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-01.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "At the top of each card are the network, the language of the channel and its name (1). Check this first, so you know which channel you are reading.",
+                "pt": "No alto de cada cartão ficam a rede, o idioma do canal e o nome dele (1). Olhe isso primeiro, para saber qual canal você está lendo."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-02.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "The gray box (1) says how the channel is doing. Connected means Apex reads it. Collecting means Apex is still saving days, so there is not enough history to compare yet. The last line says when the numbers were updated.",
+                "pt": "A caixa cinza (1) diz como o canal está. Conectado quer dizer que o Apex lê o canal. Coletando quer dizer que o Apex ainda está salvando dias, então ainda não há histórico para comparar. A última linha diz quando os números foram atualizados."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-03.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "The big numbers (1) are the totals of the channel: followers and posts on Instagram, followers and likes on a Facebook Page, subscribers and total views on YouTube. A number the platform did not give is never shown as 0. The page says not available instead.",
+                "pt": "Os números grandes (1) são os totais do canal: seguidores e publicações no Instagram, seguidores e curtidas em uma Página do Facebook, inscritos e visualizações no total no YouTube. Um número que a plataforma não deu nunca aparece como 0. A página diz não disponível."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-04.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "The bar (1) shows how close the channel is to its next follower goal, for example 16 of 200. When the goal is reached, a message takes the place of the bar.",
+                "pt": "A barra (1) mostra o quanto falta para a próxima meta de seguidores do canal, por exemplo 16 de 200. Quando a meta é alcançada, uma mensagem ocupa o lugar da barra."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-05.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "This line (1) lists numbers that Instagram or Facebook do not give yet, usually because the account or the post is small. Apex shows only what Meta allows. A line that says Not available yet lists numbers Apex cannot read yet.",
+                "pt": "Esta linha (1) lista números que o Instagram ou o Facebook ainda não dão, em geral porque a conta ou a publicação é pequena. O Apex mostra só o que o Meta permite. Uma linha que diz Ainda não disponível lista números que o Apex ainda não consegue ler."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-06.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "Under Recent posts, every post has its own numbers (1): views, reach, likes, comments, shares and saves. Not available means the platform did not give that number. The tag added by hand means a person entered it. Instagram shows the other Story numbers only after 5 people view the Story.",
+                "pt": "Em Publicações recentes, cada publicação tem os seus números (1): visualizações, alcance, curtidas, comentários, envios e salvos. Não disponível quer dizer que a plataforma não deu esse número. A marca adicionado à mão quer dizer que uma pessoa digitou o número. O Instagram mostra os outros números do story só depois que 5 pessoas o veem."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-07.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "en": "A YouTube card also shows YouTube's numbers (1) for a period of dates. YouTube sends these reports 2 or 3 days late. YouTube numbers are always shown on their own and are never added to Instagram or Facebook.",
+                "pt": "O cartão do YouTube também mostra os números do YouTube (1) para um período de datas. O YouTube envia esses relatórios com 2 ou 3 dias de atraso. Os números do YouTube aparecem sempre separados e nunca são somados aos do Instagram ou do Facebook."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/read-08.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/read-08.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "refresh",
+          "title": {
+            "en": "Refresh the numbers",
+            "pt": "Atualizar os números"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Apex also saves the numbers by itself every day. To read the newest numbers now for every channel that can be read, tap Refresh now (1) at the top.",
+                "pt": "O Apex também salva os números sozinho todos os dias. Para ler agora os números mais novos de todos os canais que podem ser lidos, toque em Atualizar agora (1) no alto."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/refresh-01.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/refresh-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "To refresh only one channel, tap Refresh now (1) on its card. If you tap again too soon, the page asks you to wait a few seconds, up to one minute, and try again.",
+                "pt": "Para atualizar só um canal, toque em Atualizar agora (1) no cartão dele. Se você tocar de novo cedo demais, a página pede para esperar alguns segundos, até um minuto, e tentar de novo."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/refresh-02.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/refresh-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "On a card, this button changes its words when something is wrong. It says Try again after a failed update, and Check again when Apex could not see the account. Tap it to try one more time.",
+                "pt": "Em um cartão, este botão muda de palavras quando algo está errado. Ele diz Tentar novamente depois de uma atualização que falhou, e Verificar de novo quando o Apex não conseguiu ver a conta. Toque nele para tentar mais uma vez."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "visits",
+          "title": {
+            "en": "Visits from your links",
+            "pt": "Visitas pelos seus links"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "At the bottom of the page, Visits from your links (1) counts people who opened your join page from each link. Counting started on release day, so there are no numbers from before that day.",
+                "pt": "No fim da página, Visitas pelos seus links (1) conta as pessoas que abriram a sua página de entrada a partir de cada link. A contagem começou no dia da publicação, então não há números de antes desse dia."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/visits-01.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/visits-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Each card (1) is one link, such as the website, Instagram or YouTube. It shows the last 7 days and the last 30 days: how many opened the join page, reached payment and subscribed. Each browser tab counts once. Subscribed means a paid subscription. Visits from a device that opened this page as staff are not counted.",
+                "pt": "Cada cartão (1) é um link, como o site, o Instagram ou o YouTube. Ele mostra os últimos 7 dias e os últimos 30 dias: quantos abriram a página, foram ao pagamento e assinaram. Cada aba do navegador conta uma vez. Assinou quer dizer assinatura paga. Visitas de um aparelho que abriu esta página como equipe não são contadas."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/visits-02.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/visits-02.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "go",
+          "title": {
+            "en": "Open the Inbox and the Post calendar",
+            "pt": "Abrir a Caixa de entrada e o Calendário de posts"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "At the top of the page, tap Open the Inbox (1) to read and answer the messages your channels receive.",
+                "pt": "No alto da página, toque em Abrir a Caixa de entrada (1) para ler e responder as mensagens que os seus canais recebem."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/go-01.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/go-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Tap Open the Post calendar (1) to plan and schedule posts.",
+                "pt": "Toque em Abrir o Calendário de posts (1) para planejar e agendar publicações."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-numbers/go-02.pt.jpg",
+                "en": "help/img/guides/admin-social-numbers/go-02.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "en": [
+              "Social"
+            ],
+            "pt": [
+              "Redes sociais"
+            ]
+          },
+          "section": "read",
+          "step": 1
+        },
+        {
+          "labels": {
+            "en": [
+              "↻ Refresh now"
+            ],
+            "pt": [
+              "↻ Atualizar agora"
+            ]
+          },
+          "section": "refresh",
+          "step": 1
+        },
+        {
+          "labels": {
+            "en": [
+              "Refresh now"
+            ],
+            "pt": [
+              "Atualizar agora"
+            ]
+          },
+          "section": "refresh",
+          "step": 2
+        },
+        {
+          "labels": {
+            "en": [
+              "Try again",
+              "Check again"
+            ],
+            "pt": [
+              "Tentar novamente",
+              "Verificar de novo"
+            ]
+          },
+          "section": "refresh",
+          "step": 3
+        },
+        {
+          "labels": {
+            "en": [
+              "Open the Inbox"
+            ],
+            "pt": [
+              "Abrir a Caixa de entrada"
+            ]
+          },
+          "section": "go",
+          "step": 1
+        },
+        {
+          "labels": {
+            "en": [
+              "Open the Post calendar"
+            ],
+            "pt": [
+              "Abrir o Calendário de posts"
+            ]
+          },
+          "section": "go",
+          "step": 2
+        }
+      ]
+    },
+    {
+      "id": "admin-social-hand-and-notes",
+      "audience": "admin",
+      "title": {
+        "en": "Social: add a number by hand, write notes and manage YouTube",
+        "pt": "Redes sociais: adicionar um número à mão, escrever anotações e cuidar do YouTube"
+      },
+      "summary": {
+        "en": "Type in a number you saw on a platform, keep your own notes on a channel, and disconnect or connect YouTube.",
+        "pt": "Digite um número que você viu na plataforma, guarde as suas anotações sobre um canal e desconecte ou conecte o YouTube."
+      },
+      "keywords": {
+        "en": [
+          "number by hand",
+          "manual number",
+          "note",
+          "notes",
+          "youtube",
+          "connect",
+          "disconnect",
+          "followers",
+          "subscribers"
+        ],
+        "pt": [
+          "número à mão",
+          "número manual",
+          "anotação",
+          "anotações",
+          "youtube",
+          "conectar",
+          "desconectar",
+          "seguidores",
+          "inscritos"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "hand",
+          "title": {
+            "en": "Add a number by hand",
+            "pt": "Adicionar um número à mão"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Use this when you saw a number on the platform and Apex does not show it yet. On the card of the channel, tap Add a number by hand (1). A small form opens.",
+                "pt": "Use isto quando você viu um número na plataforma e o Apex ainda não o mostra. No cartão do canal, toque em Adicionar número à mão (1). Um formulário pequeno se abre."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/hand-01.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/hand-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Under Which number, pick the number (1). The list depends on the network: Instagram has followers, following and posts. A Facebook Page has followers and likes. YouTube has subscribers, views and videos.",
+                "pt": "Em Qual número, escolha o número (1). A lista depende da rede: o Instagram tem seguidores, seguindo e publicações. Uma Página do Facebook tem seguidores e curtidas. O YouTube tem inscritos, visualizações e vídeos."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/hand-02.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/hand-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Type the number in Value (1). Use a whole number, with or without commas, like 1,250.",
+                "pt": "Digite o número em Valor (1). Use um número inteiro, com ou sem vírgulas, como 1,250."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/hand-03.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/hand-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "In Date you saw it (1), choose the day you saw the number. The date cannot be in the future.",
+                "pt": "Em Data em que você viu (1), escolha o dia em que você viu o número. A data não pode ser no futuro."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/hand-04.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/hand-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Tap Save (1). The number appears on the card with a small tag, added by hand. If the platform already gave its own number for that day, Apex shows the platform's number.",
+                "pt": "Toque em Salvar (1). O número aparece no cartão com uma marca pequena, adicionado à mão. Se a plataforma já deu o próprio número para esse dia, o Apex mostra o número da plataforma."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/hand-05.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/hand-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "To close the form without saving anything, tap Cancel (1).",
+                "pt": "Para fechar o formulário sem salvar nada, toque em Cancelar (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/hand-06.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/hand-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "To take back a number added by hand, tap Remove under it. Apex asks Remove this number added by hand? Tap Yes, remove to delete it, or Cancel to keep it.",
+                "pt": "Para desfazer um número adicionado à mão, toque em Remover embaixo dele. O Apex pergunta Remover este número adicionado à mão? Toque em Sim, remover para apagar, ou em Cancelar para manter."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "notes",
+          "title": {
+            "en": "Our notes",
+            "pt": "Nossas anotações"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Notes are your own words about a channel. They are kept apart from the numbers and do not come from Instagram, Facebook or YouTube. On the card, tap Add a note (1).",
+                "pt": "As anotações são as suas próprias palavras sobre um canal. Ficam separadas dos números e não vêm do Instagram, do Facebook nem do YouTube. No cartão, toque em Escrever anotação (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/notes-01.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/notes-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Type your note in the Note box (1). It can have up to 2,000 characters.",
+                "pt": "Digite a sua anotação na caixa Anotação (1). Ela pode ter até 2.000 caracteres."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/notes-02.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/notes-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Tap Save (1). The note stays on the card with your name and the date.",
+                "pt": "Toque em Salvar (1). A anotação fica no cartão com o seu nome e a data."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/notes-03.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/notes-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "To close the box without saving, tap Cancel (1).",
+                "pt": "Para fechar a caixa sem salvar, toque em Cancelar (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/notes-04.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/notes-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Under a saved note, tap Edit to change it. The note then shows who edited it and when. Tap Remove to delete it: Apex asks Remove this note? Tap Yes, remove to confirm.",
+                "pt": "Embaixo de uma anotação salva, toque em Editar para mudar. A anotação passa a mostrar quem editou e quando. Toque em Remover para apagar: o Apex pergunta Remover esta anotação? Toque em Sim, remover para confirmar."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "youtube",
+          "title": {
+            "en": "YouTube connection",
+            "pt": "Conexão do YouTube"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "To stop Apex from reading a YouTube channel, tap Disconnect YouTube (1) on its card. Apex asks you to confirm first.",
+                "pt": "Para o Apex parar de ler um canal do YouTube, toque em Desconectar o YouTube (1) no cartão dele. O Apex pede a sua confirmação antes."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-hand-and-notes/yt-01.pt.jpg",
+                "en": "help/img/guides/admin-social-hand-and-notes/yt-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "In the question, tap Yes, disconnect to delete the saved YouTube numbers of that channel from Apex. Nothing changes on YouTube, and your notes stay. Tap Keep connected to change your mind.",
+                "pt": "Na pergunta, toque em Sim, desconectar para apagar do Apex os números do YouTube salvos desse canal. Nada muda no YouTube, e as suas anotações ficam. Toque em Manter conectado para desistir."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "If a YouTube card shows Connect YouTube or Reconnect YouTube, tap it, sign in with the Google account Apex uses for YouTube and choose the channel named on the card. Apex only reads. It does not post or change anything. Google does not allow this inside the phone app, so open Apex in a web browser. If the button is gray and the card says YouTube is not set up yet, it cannot be used yet.",
+                "pt": "Se um cartão do YouTube mostrar Conectar o YouTube ou Reconectar o YouTube, toque nele, entre com a conta do Google que o Apex usa para o YouTube e escolha o canal com o nome do cartão. O Apex só lê. Não publica nem muda nada. O Google não permite isso dentro do app do celular, então abra o Apex em um navegador. Se o botão estiver cinza e o cartão disser que o YouTube ainda não está configurado, ele ainda não pode ser usado."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "en": [
+              "Add a number by hand"
+            ],
+            "pt": [
+              "Adicionar número à mão"
+            ]
+          },
+          "section": "hand",
+          "step": 1
+        },
+        {
+          "labels": {
+            "en": [
+              "Add a note"
+            ],
+            "pt": [
+              "Escrever anotação"
+            ]
+          },
+          "section": "notes",
+          "step": 1
+        },
+        {
+          "labels": {
+            "en": [
+              "Disconnect YouTube"
+            ],
+            "pt": [
+              "Desconectar o YouTube"
+            ]
+          },
+          "section": "youtube",
+          "step": 1
+        },
+        {
+          "labels": {
+            "en": [
+              "Yes, disconnect",
+              "Keep connected"
+            ],
+            "pt": [
+              "Sim, desconectar",
+              "Manter conectado"
+            ]
+          },
+          "section": "youtube",
+          "step": 2
+        },
+        {
+          "labels": {
+            "en": [
+              "Connect YouTube",
+              "Reconnect YouTube"
+            ],
+            "pt": [
+              "Conectar o YouTube",
+              "Reconectar o YouTube"
+            ]
+          },
+          "section": "youtube",
+          "step": 3
+        }
+      ]
+    },
+    {
+      "id": "admin-social-inbox",
+      "audience": "admin",
+      "title": {
+        "pt": "Caixa de entrada: ler e achar mensagens",
+        "en": "Inbox: read and find messages"
+      },
+      "summary": {
+        "pt": "Abra a Caixa de entrada, entenda os avisos e filtre por idioma, conta ou estado.",
+        "en": "Open the Inbox, understand the alerts and filter by language, account or state."
+      },
+      "keywords": {
+        "pt": [
+          "caixa de entrada",
+          "inbox",
+          "mensagens",
+          "direct",
+          "instagram",
+          "facebook",
+          "não lidas",
+          "filtro",
+          "buscar",
+          "webhook",
+          "para mim",
+          "inglês",
+          "português"
+        ],
+        "en": [
+          "inbox",
+          "messages",
+          "direct messages",
+          "DM",
+          "instagram",
+          "facebook",
+          "unread",
+          "filter",
+          "search",
+          "webhook",
+          "for me",
+          "english",
+          "portuguese"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "read",
+          "title": {
+            "pt": "Abrir a Caixa de entrada e ler",
+            "en": "Open the Inbox and read it"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "On the Business System side, tap Inbox (1) in the menu. The Inbox shows every Facebook and Instagram message, in English and in Portuguese, in one place.",
+                "pt": "No lado Business System, toque em Caixa de entrada (1) no menu. Ela mostra todas as mensagens do Facebook e do Instagram, em inglês e em português, num só lugar."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/read-01.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/read-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Read the line under the title (1). It says how many messages are unread across all accounts, or \"All read\". If some are handed to you, it also says how many are for you. The list refreshes by itself every 30 seconds while this page is open.",
+                "pt": "Leia a linha embaixo do título (1). Ela diz quantas mensagens não foram lidas em todas as contas, ou \"Tudo lido\". Se alguma foi passada para você, diz também quantas são para você. A lista se atualiza sozinha a cada 30 segundos enquanto esta página está aberta."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/read-02.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/read-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "A pink bar (1) means one account needs attention. \"No messages for 2 days. Check the webhook.\" only says that Apex has received nothing from that account in 2 days. A webhook is the link Meta uses to pass new messages to Apex. On a quiet account this can be normal. If you expect messages, tell the developer. Other bars say Needs reconnect, Not connected, A permission is missing or Blocked by Meta.",
+                "pt": "Uma barra rosa (1) significa que uma conta precisa de atenção. \"Sem mensagens há 2 dias. Confira o webhook.\" só diz que a Apex não recebeu nada dessa conta em 2 dias. O webhook é o link que o Meta usa para passar as mensagens novas para a Apex. Numa conta parada isso pode ser normal. Se você espera mensagens, avise o desenvolvedor. Outras barras dizem Precisa reconectar, Não conectado, Falta uma permissão ou Bloqueado pelo Meta."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/read-03.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/read-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "If a bar says \"Webhook is not subscribed.\", it shows a Turn on the webhook button. Tap it only if the developer asked you to. It asks Meta to start sending that account's messages to Apex, and a line at the top tells you if it worked.",
+                "pt": "Se uma barra disser \"Webhook não ligado.\", ela mostra o botão Ligar o webhook. Toque nele só se o desenvolvedor pedir. Ele pede ao Meta que comece a enviar as mensagens dessa conta para a Apex, e uma linha no topo diz se deu certo."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/read-webhook.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/read-webhook.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Each box in the list (1) is one conversation. It shows the network, EN or PT, the time of the last message in Eastern time, the person, a preview, and a gold number for unread messages. If Meta does not give the person's name, the box shows Instagram or Facebook and the last 4 digits of their ID. The list shows the 50 newest conversations: use the filters to find older ones.",
+                "pt": "Cada caixa da lista (1) é uma conversa. Ela mostra a rede, EN ou PT, a hora da última mensagem no horário do Leste, a pessoa, uma prévia e um número dourado com as mensagens não lidas. Se o Meta não informa o nome da pessoa, a caixa mostra Instagram ou Facebook e os 4 últimos números do ID dela. A lista mostra as 50 conversas mais novas: use os filtros para achar as mais antigas."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/read-04.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/read-04.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "To go back to the Social numbers page, tap Back to Social (1).",
+                "pt": "Para voltar à página de números das redes, toque em Voltar para Redes sociais (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/read-05.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/read-05.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "filter",
+          "title": {
+            "pt": "Achar as conversas certas",
+            "en": "Find the right conversations"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap All (1) to see every conversation that is not spam. This is the first choice for most people. The page remembers your last choice of All, English, Portuguese or For me on this device.",
+                "pt": "Toque em Todas (1) para ver todas as conversas que não são spam. É a escolha inicial da maioria. A página lembra a sua última escolha entre Todas, Inglês, Português ou Para mim neste aparelho."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-01.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Tap English (1) to see only the conversations on the English accounts.",
+                "pt": "Toque em Inglês (1) para ver só as conversas das contas em inglês."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-02.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Tap Portuguese (1) to see only the conversations on the Portuguese accounts.",
+                "pt": "Toque em Português (1) para ver só as conversas das contas em português."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-03.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Tap For me (1) to see only the conversations a teammate handed to you that you have not marked Handled yet. A number in brackets shows how many there are.",
+                "pt": "Toque em Para mim (1) para ver só as conversas que um colega passou para você e que você ainda não marcou como Resolvido. Um número entre parênteses mostra quantas são."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-04.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "To narrow the list further, open Network (1) and choose Facebook or Instagram.",
+                "pt": "Para filtrar mais, abra Rede (1) e escolha Facebook ou Instagram."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-05.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "Open Language (1) and choose EN or PT. This is the same choice as the English and Portuguese buttons.",
+                "pt": "Abra Idioma (1) e escolha EN ou PT. É a mesma escolha dos botões Inglês e Português."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-06.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "Open Account (1) to pick one account: Instagram PT, Instagram EN, Facebook PT or Facebook EN.",
+                "pt": "Abra Conta (1) para escolher uma conta: Instagram PT, Instagram EN, Facebook PT ou Facebook EN."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-07.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "en": "Open State (1) to choose Unread, Open, Done, Mine, For me or Spam. Spam conversations only show here.",
+                "pt": "Abra Estado (1) para escolher Não lidas, Abertas, Concluídas, Minhas, Para mim ou Spam. As conversas de spam só aparecem aqui."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-08.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "en": "Tap Search (1), type a name or a word from a message, and press Enter. Search looks in the person's name and in the messages. Clear the box and press Enter to see everything again.",
+                "pt": "Toque em Buscar (1), digite um nome ou uma palavra de uma mensagem e aperte Enter. A busca olha o nome da pessoa e as mensagens. Apague o texto e aperte Enter para ver tudo de novo."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox/filter-09.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox/filter-09.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Voltar para Redes sociais"
+            ],
+            "en": [
+              "Back to Social"
+            ]
+          },
+          "section": "read",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "Ligar o webhook"
+            ],
+            "en": [
+              "Turn on the webhook"
+            ]
+          },
+          "section": "read",
+          "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Todas"
+            ],
+            "en": [
+              "All"
+            ]
+          },
+          "section": "filter",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Inglês"
+            ],
+            "en": [
+              "English"
+            ]
+          },
+          "section": "filter",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Português"
+            ],
+            "en": [
+              "Portuguese"
+            ]
+          },
+          "section": "filter",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Para mim",
+              "Para mim (1)",
+              "Para mim (2)",
+              "Para mim (3)",
+              "Para mim (4)",
+              "Para mim (5)",
+              "Para mim (6)",
+              "Para mim (7)",
+              "Para mim (8)",
+              "Para mim (9)"
+            ],
+            "en": [
+              "For me",
+              "For me (1)",
+              "For me (2)",
+              "For me (3)",
+              "For me (4)",
+              "For me (5)",
+              "For me (6)",
+              "For me (7)",
+              "For me (8)",
+              "For me (9)"
+            ]
+          },
+          "section": "filter",
+          "step": 4
+        }
+      ]
+    },
+    {
+      "id": "admin-social-inbox-reply",
+      "audience": "admin",
+      "title": {
+        "pt": "Caixa de entrada: responder, passar para um colega e organizar",
+        "en": "Inbox: reply, hand off and tidy up"
+      },
+      "summary": {
+        "pt": "Abra uma conversa, responda dentro das 24 horas, passe para um colega ou marque como concluída.",
+        "en": "Open a conversation, reply within 24 hours, hand it to a teammate or mark it done."
+      },
+      "keywords": {
+        "pt": [
+          "responder",
+          "resposta",
+          "enviar",
+          "24 horas",
+          "janela",
+          "passar para",
+          "nota",
+          "etiqueta",
+          "resolvido",
+          "concluída",
+          "spam",
+          "bloquear",
+          "apagar",
+          "atribuir"
+        ],
+        "en": [
+          "reply",
+          "answer",
+          "send",
+          "24 hours",
+          "window",
+          "hand off",
+          "note",
+          "label",
+          "handled",
+          "done",
+          "spam",
+          "block",
+          "delete",
+          "assign"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "reply",
+          "title": {
+            "pt": "Abrir uma conversa e responder",
+            "en": "Open a conversation and reply"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap a conversation in the list to open it. Opening it marks its messages as read.",
+                "pt": "Toque numa conversa da lista para abrir. Ao abrir, as mensagens ficam marcadas como lidas."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-01.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Read the messages from the top. Your own replies show who sent them, and replies sent from Meta show \"Sent in Meta\". Instagram only shows what Meta allows: a picture or file may show only as a link, or as \"attachment not saved\".",
+                "pt": "Leia as mensagens de cima para baixo. As suas respostas mostram quem enviou, e as respostas enviadas pelo Meta mostram \"Enviada pelo Meta\". O Instagram só mostra o que o Meta permite: uma foto ou um arquivo pode aparecer só como link, ou como \"anexo não salvo\"."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-02.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "To open a saved picture or file, tap Download attachment under the message.",
+                "pt": "Para abrir uma foto ou um arquivo salvo, toque em Baixar anexo embaixo da mensagem."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-03.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Look at the line above the reply box. It says how long you can still reply. Meta allows a reply for 24 hours after the person's last message.",
+                "pt": "Olhe a linha acima da caixa de resposta. Ela diz por quanto tempo você ainda pode responder. O Meta permite responder por 24 horas depois da última mensagem da pessoa."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-04.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Write your reply in the box. It can have up to 900 characters, and a counter shows how many you used.",
+                "pt": "Escreva a resposta na caixa. Ela pode ter até 900 letras, e um contador mostra quantas você usou."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-05.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "Tap Send. The reply goes to the person on Facebook or Instagram right away, so read it twice first. A line at the top says \"Reply sent.\" or \"Queued. Meta asked us to wait.\" If Apex has reached its reply limit, it says to try again later.",
+                "pt": "Toque em Enviar. A resposta vai para a pessoa no Facebook ou no Instagram na hora, então leia duas vezes antes. Uma linha no topo diz \"Resposta enviada.\" ou \"Na fila. O Meta pediu para esperar.\" Se a Apex chegou ao limite de respostas, ela pede para tentar mais tarde."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-06.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "If the 24 hour window has closed, the Send button is replaced by Copy. Tap Copy, then paste the reply in Meta Business Suite and send it there.",
+                "pt": "Se a janela de 24 horas fechou, o botão Enviar é trocado por Copiar. Toque em Copiar, cole a resposta no Meta Business Suite e envie por lá."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-07.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "en": "If a message of yours shows \"Not sent\", tap Retry next to it to try again. The button only shows when Apex allows another try.",
+                "pt": "Se uma mensagem sua mostra \"Não enviada\", toque em Tentar de novo ao lado dela. O botão só aparece quando a Apex permite uma nova tentativa."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-08.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "en": "To go back to the list, tap Back above the conversation.",
+                "pt": "Para voltar à lista, toque em Voltar acima da conversa."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/reply-09.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/reply-09.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "team",
+          "title": {
+            "pt": "Passar uma conversa para um colega",
+            "en": "Hand a conversation to a teammate"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Under the reply box, tap Assign to me to mark the conversation as yours. Tap Unassign to let it go.",
+                "pt": "Embaixo da caixa de resposta, toque em Atribuir a mim para marcar a conversa como sua. Toque em Tirar de mim para soltar."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/team-01.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/team-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "When a conversation is not yours to answer, tap Not for me: hand to... A small form opens. If you do not see this button, hand off is not available yet.",
+                "pt": "Quando a conversa não é sua para responder, toque em Não é para mim: passar para... Um pequeno formulário abre. Se você não vê esse botão, passar para outra pessoa ainda não está disponível."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/team-02.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/team-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "In the form, choose the teammate in Who for. Only Apex staff are in the list. You can add a Note of up to 200 characters, and a Label: Needs reply, Needs developer or FYI. Both are optional.",
+                "pt": "No formulário, escolha o colega em Para quem. Só a equipe da Apex aparece na lista. Você pode escrever uma Nota de até 200 letras e escolher uma Etiqueta: Precisa de resposta, Precisa do desenvolvedor ou Para saber. As duas são opcionais."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/team-03.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/team-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Tap Hand off. The conversation is now for that person: it shows \"For\" and their name in the list, and it counts in their For me button. Nothing is sent to the customer.",
+                "pt": "Toque em Passar. A conversa agora é daquela pessoa: aparece \"Para\" e o nome dela na lista, e ela conta no botão Para mim dela. Nada é enviado ao cliente."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/team-04.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/team-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "If a teammate handed a conversation to you, it shows in For me with their note and label. When you have dealt with it, tap Handled to clear the alert.",
+                "pt": "Se um colega passou uma conversa para você, ela aparece em Para mim com a nota e a etiqueta dele. Quando você resolver, toque em Resolvido para tirar o alerta."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/team-05.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/team-05.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "clean",
+          "title": {
+            "pt": "Concluir, spam, bloquear e apagar",
+            "en": "Finish, spam, block and delete"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "When a conversation is finished, tap Mark done. It stays in the list as Done. Tap Reopen to bring it back.",
+                "pt": "Quando a conversa terminou, toque em Marcar como concluída. Ela fica na lista como Concluída. Toque em Reabrir para trazê-la de volta."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/clean-01.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/clean-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "For junk messages, tap Mark spam. The conversation leaves the main list and the reply box goes away. To see it again, open State and choose Spam.",
+                "pt": "Para mensagens indesejadas, toque em Marcar como spam. A conversa sai da lista principal e a caixa de resposta some. Para vê-la de novo, abra Estado e escolha Spam."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/clean-02.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/clean-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "To stop a person, tap Block, then confirm. Their messages are no longer saved here and there are no alerts. Tap Unblock to undo it.",
+                "pt": "Para barrar uma pessoa, toque em Bloquear e confirme. As mensagens dela deixam de ser salvas aqui e não há alertas. Toque em Desbloquear para desfazer."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/clean-03.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/clean-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "To remove a person's saved messages from Apex, tap Delete this person's messages and confirm. This cannot be undone. Use it only when you are sure.",
+                "pt": "Para tirar da Apex as mensagens salvas de uma pessoa, toque em Apagar as mensagens desta pessoa e confirme. Isso não pode ser desfeito. Use só quando tiver certeza."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-social-inbox-reply/clean-04.pt.jpg",
+                "en": "help/img/guides/admin-social-inbox-reply/clean-04.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Voltar"
+            ],
+            "en": [
+              "Back"
+            ]
+          },
+          "section": "reply",
+          "step": 9
+        },
+        {
+          "labels": {
+            "pt": [
+              "Baixar anexo",
+              "Baixar anexo (image/jpeg)",
+              "Baixar anexo (image/png)"
+            ],
+            "en": [
+              "Download attachment",
+              "Download attachment (image/jpeg)",
+              "Download attachment (image/png)"
+            ]
+          },
+          "section": "reply",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Copiar"
+            ],
+            "en": [
+              "Copy"
+            ]
+          },
+          "section": "reply",
+          "step": 7
+        },
+        {
+          "labels": {
+            "pt": [
+              "Tentar de novo"
+            ],
+            "en": [
+              "Retry"
+            ]
+          },
+          "section": "reply",
+          "step": 8
+        },
+        {
+          "labels": {
+            "pt": [
+              "Atribuir a mim",
+              "Tirar de mim"
+            ],
+            "en": [
+              "Assign to me",
+              "Unassign"
+            ]
+          },
+          "section": "team",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Não é para mim: passar para..."
+            ],
+            "en": [
+              "Not for me: hand to..."
+            ]
+          },
+          "section": "team",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Passar"
+            ],
+            "en": [
+              "Hand off"
+            ]
+          },
+          "section": "team",
+          "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Resolvido"
+            ],
+            "en": [
+              "Handled"
+            ]
+          },
+          "section": "team",
+          "step": 5
+        },
+        {
+          "labels": {
+            "pt": [
+              "Marcar como concluída",
+              "Reabrir"
+            ],
+            "en": [
+              "Mark done",
+              "Reopen"
+            ]
+          },
+          "section": "clean",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Marcar como spam"
+            ],
+            "en": [
+              "Mark spam"
+            ]
+          },
+          "section": "clean",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Bloquear",
+              "Desbloquear"
+            ],
+            "en": [
+              "Block",
+              "Unblock"
+            ]
+          },
+          "section": "clean",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Apagar as mensagens desta pessoa"
+            ],
+            "en": [
+              "Delete this person's messages"
+            ]
+          },
+          "section": "clean",
+          "step": 4
+        }
+      ]
+    },
+    {
+      "id": "admin-post-calendar",
+      "audience": "admin",
+      "title": {
+        "pt": "Calendário de posts: ver, escrever e agendar",
+        "en": "Post calendar: see, write and schedule posts"
+      },
+      "summary": {
+        "pt": "Veja os posts em Mês, Semana ou Fila, escreva um post em inglês e português e agende. Só sai o que uma pessoa aprovou.",
+        "en": "See posts in Month, Week or Queue, write a post in English and Portuguese, then schedule it. Only what a person approved goes out."
+      },
+      "keywords": {
+        "pt": [
+          "calendário de posts",
+          "calendário",
+          "agendar um post",
+          "nova publicação",
+          "fila",
+          "mês",
+          "semana",
+          "aprovar",
+          "rascunho",
+          "reel",
+          "carrossel",
+          "inglês e português",
+          "precisa de você",
+          "mover um post",
+          "cancelar um post",
+          "instagram",
+          "facebook",
+          "youtube",
+          "pontos",
+          "em espera",
+          "falhou",
+          "caixa de postagem",
+          "postagem ligada para esta conta"
+        ],
+        "en": [
+          "post calendar",
+          "calendar",
+          "schedule a post",
+          "new post",
+          "queue",
+          "month",
+          "week",
+          "approve",
+          "draft",
+          "reel",
+          "carousel",
+          "english and portuguese",
+          "needs you",
+          "move a post",
+          "cancel a post",
+          "instagram",
+          "facebook",
+          "youtube",
+          "dots",
+          "held",
+          "failed",
+          "posting box",
+          "posting is on for this account"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "look",
+          "title": {
+            "pt": "Ver os posts",
+            "en": "See your posts"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Passe para o lado Business System e toque em Calendário de posts (1) no menu. Nesta página os posts do Instagram e do Facebook são escritos, aprovados e agendados.",
+                "en": "Switch to the Business System side and tap Post calendar (1) in the menu. This page is where posts for Instagram and Facebook are written, approved and scheduled."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-01.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Leia a linha abaixo do título (1). Ela diz para escrever, escolher as contas, a data e a hora (Leste, ET) e apertar Agendar. O Apex publica na hora marcada. Só sai o que uma pessoa agendou.",
+                "en": "Read the line under the title (1). It says to write, choose the accounts, the date and the time (Eastern, ET) and press Schedule. Apex posts at the chosen time. Only what a person scheduled goes out."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-02.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Mês (1) mostra o mês inteiro. Cada dia é uma caixa. Um post é um cartão pequeno com o horário, a conta e um ponto. O ponto mostra a situação.",
+                "en": "Month (1) shows the whole month. Each day is a box. A post is a small card with its time, its account and a dot. The dot shows the status."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-03.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Toque em Semana (1) para ver sete dias em colunas. Semana aparece em tela larga. No celular ou em janela estreita aparece a lista Fila.",
+                "en": "Tap Week (1) to see seven days as columns. Week shows on a wide screen. On a phone or a narrow window it shows the Queue list instead."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-04.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Em Semana, cada dia tem uma linha em inglês (1) em cima e uma linha em português (2) embaixo. O post fica na linha do idioma da conta.",
+                "en": "In Week, each day has an English row (1) on top and a Portuguese row (2) below it. A post sits in the row of its account language."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-05.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Toque em Fila (1) para ver os próximos posts em uma lista.",
+                "en": "Tap Queue (1) to see the upcoming posts as a list."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-06.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "A Fila lista os posts dia a dia, a partir de hoje (1). Ela mostra os posts até o fim do próximo mês. Use Mês para ver mais adiante.",
+                "en": "The Queue lists posts day by day, starting today (1). It shows posts through the end of next month. Use Month to look further ahead."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-07.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "Toque em Detalhes (1) em um post para abrir o cartão completo abaixo da linha. Toque de novo para fechar.",
+                "en": "Tap Details (1) on a post to open its full card below the row. Tap it again to close it."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-12.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-12.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "Toque em Próximo mês (1) para avançar. Mês anterior volta. Em Semana os mesmos botões dizem Próxima semana e Semana anterior. Na Fila eles ficam escondidos.",
+                "en": "Tap Next month (1) to go forward. Previous month goes back. In Week the same buttons read Next week and Previous week. In Queue they are hidden."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-08.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-08.en.jpg"
+              }
+            },
+            {
+              "n": 10,
+              "text": {
+                "pt": "Toque em Hoje (1) para voltar para hoje.",
+                "en": "Tap Today (1) to come back to today."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-09.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-09.en.jpg"
+              }
+            },
+            {
+              "n": 11,
+              "text": {
+                "pt": "Use a lista de contas (1) para mostrar só uma conta. Todas as contas mostra tudo.",
+                "en": "Use the account list (1) to show one account only. All accounts shows everything."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-10.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-10.en.jpg"
+              }
+            },
+            {
+              "n": 12,
+              "text": {
+                "pt": "Toque em um dia (1). Os posts desse dia abrem como cartões abaixo do calendário.",
+                "en": "Tap a day (1). The posts of that day open as cards below the calendar."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/look-11.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/look-11.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "write",
+          "title": {
+            "pt": "Escrever e agendar um post",
+            "en": "Write and schedule a post"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Toque em Nova publicação (1).",
+                "en": "Tap New post (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-01.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "A janela tem duas caixas: Inglês (1) e Português (2). Cada caixa tem seus próprios arquivos, tipo de conteúdo, canais e legenda. Preencha as duas para o post sair nos dois idiomas. Se só um idioma tiver arquivo, a janela avisa que só esse idioma será publicado.",
+                "en": "The window has two boxes: English (1) and Portuguese (2). Each box has its own files, content type, channels and caption. Fill both so the post goes out in both languages. If only one language has a file, the window warns you that only that language will post."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-02.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Toque em Escolher arquivos (1) e escolha uma foto ou um vídeo do seu computador. Você pode enviar até 20 arquivos em uma caixa. Envie primeiro: o resto da caixa depende do arquivo.",
+                "en": "Tap Choose files (1) and pick a picture or a video from your computer. You can add up to 20 files in one box. Upload first: the rest of the box depends on the file."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-03.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "O Tipo de conteúdo (1) é escolhido pelo arquivo. Um vídeo é um Reel. Dois ou mais arquivos são um Carrossel. Uma foto é uma Dica de negócio. Mude na lista se estiver errado. Ele fica em branco até você enviar um arquivo.",
+                "en": "Content type (1) is picked from your file. One video is a Reel. Two or more files are a Carousel. One picture is a Business tip. Change it in the list if it is wrong. It is blank until you add a file."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-04.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Em Publica em (1), toque em cada canal que você quer: Instagram, Facebook ou YouTube. Um visto significa que está ligado. Cada idioma usa suas próprias contas. O Facebook recebe só a primeira foto de um carrossel. O YouTube fica salvo só como plano, com um título. Nada é publicado no YouTube ainda.",
+                "en": "Under Posts to (1), tap each channel you want: Instagram, Facebook or YouTube. A tick means it is on. Each language uses its own accounts. Facebook gets only the first picture of a carousel. YouTube is saved only as a plan with a title. Nothing is posted to YouTube yet."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-05.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Escreva a legenda (1). A Pré-visualização à direita mostra como vai ficar. O Instagram permite até 2,200 caracteres, e um contador mostra quantos você usou.",
+                "en": "Type the caption (1). The Preview on the right shows how it will look. Instagram allows up to 2,200 characters, and a counter shows how many you used."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-06.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Abaixo da legenda, cada canal tem uma linha fechada (1). Ela diz igual ao principal. Abra para escrever um texto diferente só para esse canal, por exemplo para o Facebook.",
+                "en": "Below the caption, each channel has a closed line (1). It says same as main. Open it to write different words for that channel only, for example for Facebook."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-07.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "A Pré-visualização (1) tem uma aba para cada canal que você ligou. Confira cada aba antes de agendar.",
+                "en": "The Preview (1) has one tab for each channel you turned on. Check each tab before you schedule."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-08.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "Confira Data e hora (1). O Apex preenche o próximo espaço livre do seu ritmo. Mude a data ou o horário se quiser outro. Os horários são de Leste (ET). Escolha pelo menos 10 minutos adiante. Um só horário vale para o post inteiro.",
+                "en": "Check Date and time (1). Apex fills in the next open slot of your rhythm. Change the date or the time if you want another. Times are Eastern (ET). Choose at least 10 minutes ahead. One time is used for the whole post."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-09.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-09.en.jpg"
+              }
+            },
+            {
+              "n": 10,
+              "text": {
+                "pt": "Salvar como rascunho (1) guarda o post sem aprovar. Um rascunho não é publicado.",
+                "en": "Save as draft (1) keeps the post without approving it. A draft does not go out."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-10.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-10.en.jpg"
+              }
+            },
+            {
+              "n": 11,
+              "text": {
+                "pt": "O botão Agendar (1) mostra os canais e o horário. Apertá-lo é a sua aprovação. O Apex só publica o que uma pessoa agendou, e só nas contas com a caixa Postagem ligada marcada.",
+                "en": "The Schedule button (1) names the channels and the time. Pressing it is your approval. Apex posts only what a person scheduled, and only on accounts whose Posting box is ticked."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-11.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-11.en.jpg"
+              }
+            },
+            {
+              "n": 12,
+              "text": {
+                "pt": "Cancelar (1) fecha a janela e não salva nada.",
+                "en": "Cancel (1) closes the window and saves nothing."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/write-12.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/write-12.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "check",
+          "title": {
+            "pt": "Ver o que precisa de você",
+            "en": "See what needs you"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "A caixa O que os pontos significam (1) explica cada ponto: Rascunho, Precisa da sua aprovação, Agendado, Publicando, Publicado, Em espera, Falhou, Não enviado e Resultado desconhecido.",
+                "en": "The box What the dots mean (1) explains each dot: Draft, Needs your approval, Scheduled, Posting, Posted, Held, Failed, Did not send and Unknown outcome."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/check-01.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/check-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "A barra Precisa de você (1) aparece quando há posts esperando uma pessoa ou que não saíram. O número conta quantos são.",
+                "en": "The bar Needs you (1) shows up when posts wait for a person or did not go out. The number counts them."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/check-02.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/check-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Toque em Abrir lista (1) para ver esses posts. Toque em Esconder lista para fechar.",
+                "en": "Tap Open list (1) to see those posts. Tap Hide list to close it."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/check-03.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/check-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Cada post da lista (1) diz em vermelho por que precisa de você. Por exemplo: a plataforma pediu para esperar, ou a postagem está desligada para a conta.",
+                "en": "Each post in the list (1) says why it needs you, in red. For example: the platform asked to wait, or posting is switched off for the account."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/check-04.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/check-04.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "change",
+          "title": {
+            "pt": "Aprovar, mudar ou cancelar um post",
+            "en": "Approve, change or cancel a post"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Abra um dia para ver os cartões dos posts (1). Os botões de um cartão dependem da situação do post.",
+                "en": "Open a day to see its post cards (1). The buttons on a card depend on the status of the post."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-01.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Um rascunho que foi aprovado e depois mudado ou movido mostra Precisa da sua aprovação. Toque em Aprovar (1) para aprovar de novo. Um rascunho nunca aprovado mostra Agendar. Apertar qualquer um dos dois é a sua aprovação.",
+                "en": "A draft that was approved and then changed or moved shows Needs your approval. Tap Approve (1) to approve it again. A draft never approved shows Schedule instead. Pressing either one is your approval."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-02.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Toque em Editar (1) para abrir o post na janela Nova publicação. Se o post já estava aprovado, ele volta a rascunho e precisa ser aprovado de novo.",
+                "en": "Tap Edit (1) to open the post in the New post window. If the post was already approved, it goes back to a draft and must be approved again."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-03.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Toque em Mover (1) para mudar a data ou o horário de um post. Você também pode arrastar um post para outro dia em Mês ou Semana.",
+                "en": "Tap Move (1) to change the date or the time of a post. You can also drag a post to another day in Month or Week."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-04.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Escolha a Nova data (1), depois a hora, o minuto e AM ou PM, e toque em Mover (2). O horário precisa ser pelo menos 10 minutos adiante. Um post movido precisa de aprovação de novo.",
+                "en": "Choose the New date (1), then the hour, the minute and AM or PM, and tap Move (2). The time must be at least 10 minutes ahead. A moved post needs approval again."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-05.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Toque em Cancelar post (1). O Apex pede que você confirme. Um post cancelado não é publicado.",
+                "en": "Tap Cancel post (1). Apex asks you to confirm. A canceled post is not published."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-06.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Toque em Duplicar (1) para fazer uma cópia como rascunho, sem data. Isso vale para qualquer post, até um que já foi publicado.",
+                "en": "Tap Duplicate (1) to make a copy as a draft with no date. This works on any post, even one already posted."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-07.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "Depois de mover posts, a barra mostra Aprovar posts movidos (1). Ela abre uma lista com os textos. Leia, e depois aperte o botão dessa lista. Esse toque é a sua aprovação.",
+                "en": "After you move posts, the bar shows Approve moved posts (1). It opens a list of the words. Read them, then press the button in that list. That press is your approval."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-08.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-08.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "Em um post que Falhou, toque em Tentar de novo (1). O Apex envia de novo. Leia antes o motivo em vermelho.",
+                "en": "On a post that Failed, tap Try again (1). Apex sends it again. Read the red reason first."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-09.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-09.en.jpg"
+              }
+            },
+            {
+              "n": 10,
+              "text": {
+                "pt": "Um post com Resultado desconhecido pode ter saído ou não. Confira antes a conta no Instagram ou no Facebook. Se saiu, toque em Saiu (1). Se não saiu, toque em Postar de novo (2) e confirme. Postar de novo pode repetir o post. Depois de Saiu, o botão Marcar como publicado guarda o resultado, e o link do post é opcional.",
+                "en": "A post with Unknown outcome may or may not be out. Check the account on Instagram or Facebook first. If it is out, tap It went out (1). If it is not, tap Post it again (2) and confirm. Posting again can repeat the post."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-10.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-10.en.jpg"
+              }
+            },
+            {
+              "n": 11,
+              "text": {
+                "pt": "Um post Em espera está parado. Resolva o motivo em vermelho, por exemplo ligue a postagem da conta. Depois toque em Agendar (1) para aprovar de novo.",
+                "en": "A Held post is stopped. Fix the reason in red, for example switch posting on for the account. Then tap Schedule (1) to approve it again."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/change-11.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/change-11.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "publish",
+          "title": {
+            "pt": "Quando um post sai",
+            "en": "When a post goes out"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Um post só sai quando uma pessoa o aprova e o agenda. A linha abaixo do título (1) diz isso: só sai o que uma pessoa agendou. Apertar Agendar ou Aprovar é essa aprovação.",
+                "en": "A post goes out only when a person approves it and schedules it. The line under the title (1) says so: only what a person scheduled goes out. Pressing Schedule or Approve is that approval."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/publish-01.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/publish-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Cada conta também tem a sua própria caixa (1), chamada Postagem ligada para esta conta. Ela precisa estar marcada para os posts dessa conta saírem. Marque para ligar a postagem e desmarque para desligar. Marcar ou desmarcar salva na hora, sem botão Salvar. Os posts de uma conta que não está marcada ficam em espera.",
+                "en": "Each account also has its own box (1) named Posting is on for this account. It must be ticked for that account's posts to go out. Tick it to switch posting on and untick it to switch it off. Ticking or unticking saves at once, with no Save button. Posts for an account that is not ticked are held."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-calendar/publish-02.pt.jpg",
+                "en": "help/img/guides/admin-post-calendar/publish-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "O Apex confere a cada 5 minutos. Um post agendado sai em até 5 minutos do horário. O Instagram e o Facebook só aceitam o que a Meta permite, então um post pode ser recusado. O motivo aparece em vermelho embaixo do post.",
+                "en": "Apex checks every 5 minutes. A scheduled post goes out within 5 minutes of its time. Instagram and Facebook only accept what Meta allows, so a post can be refused. The reason shows in red under the post."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Antes de enviar, o Apex confere de novo. Se o post mudou depois da aprovação, ele fica Em espera e precisa ser aprovado de novo. Se a postagem está desligada para a conta, ele fica Em espera. Se o horário passou de 2 horas, o post mostra Não enviado. Se o Apex não consegue saber se saiu, mostra Resultado desconhecido.",
+                "en": "Before sending, Apex checks again. If the post changed after approval, it is Held and must be approved again. If posting is off for the account, it is Held. If the time is more than 2 hours past, the post shows Did not send. If Apex cannot tell whether it went out, it shows Unknown outcome."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Mês"
+            ],
+            "en": [
+              "Month"
+            ]
+          },
+          "section": "look",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Semana"
+            ],
+            "en": [
+              "Week"
+            ]
+          },
+          "section": "look",
+          "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Fila"
+            ],
+            "en": [
+              "Queue"
+            ]
+          },
+          "section": "look",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "Detalhes"
+            ],
+            "en": [
+              "Details"
+            ]
+          },
+          "section": "look",
+          "step": 8
+        },
+        {
+          "labels": {
+            "pt": [
+              "‹ Mês anterior",
+              "Próximo mês ›",
+              "‹ Semana anterior",
+              "Próxima semana ›"
+            ],
+            "en": [
+              "‹ Previous month",
+              "Next month ›",
+              "‹ Previous week",
+              "Next week ›"
+            ]
+          },
+          "section": "look",
+          "step": 9
+        },
+        {
+          "labels": {
+            "pt": [
+              "Nova publicação"
+            ],
+            "en": [
+              "New post"
+            ]
+          },
+          "section": "write",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Escolher arquivos"
+            ],
+            "en": [
+              "Choose files"
+            ]
+          },
+          "section": "write",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Salvar como rascunho"
+            ],
+            "en": [
+              "Save as draft"
+            ]
+          },
+          "section": "write",
+          "step": 10
+        },
+        {
+          "labels": {
+            "pt": [
+              "Abrir lista",
+              "Esconder lista"
+            ],
+            "en": [
+              "Open list",
+              "Hide list"
+            ]
+          },
+          "section": "check",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Aprovar",
+              "Agendar"
+            ],
+            "en": [
+              "Approve",
+              "Schedule"
+            ]
+          },
+          "section": "change",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Mover"
+            ],
+            "en": [
+              "Move"
+            ]
+          },
+          "section": "change",
+          "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Cancelar post"
+            ],
+            "en": [
+              "Cancel post"
+            ]
+          },
+          "section": "change",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "Duplicar"
+            ],
+            "en": [
+              "Duplicate"
+            ]
+          },
+          "section": "change",
+          "step": 7
+        },
+        {
+          "labels": {
+            "pt": [
+              "Saiu",
+              "Postar de novo",
+              "Marcar como publicado"
+            ],
+            "en": [
+              "It went out",
+              "Post it again",
+              "Mark as posted"
+            ]
+          },
+          "section": "change",
+          "step": 10
+        }
+      ]
+    },
+    {
+      "id": "admin-post-rhythm",
+      "audience": "admin",
+      "title": {
+        "pt": "Ritmo, espaços vazios, rascunhos e estrelas",
+        "en": "Rhythm, empty slots, drafts and stars"
+      },
+      "summary": {
+        "pt": "Escolha os dias e horários em que você publica, preencha espaços vazios com rascunhos e veja quais posts foram melhor.",
+        "en": "Choose the days and times you post, fill empty slots with drafts, and see which posts did best."
+      },
+      "keywords": {
+        "pt": [
+          "ritmo",
+          "espaço vazio",
+          "canal de foco",
+          "estrela",
+          "estrelas",
+          "alcance",
+          "rascunhos e mídia",
+          "sugerir",
+          "colocar no próximo espaço livre",
+          "barra da semana",
+          "os dois idiomas",
+          "horário padrão",
+          "segunda a sexta",
+          "foco"
+        ],
+        "en": [
+          "rhythm",
+          "slot",
+          "empty slot",
+          "focus channel",
+          "star",
+          "stars",
+          "reach",
+          "drafts and media",
+          "suggest",
+          "put in next free slot",
+          "weekly bar",
+          "both languages",
+          "default schedule",
+          "monday to friday"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "rhythm",
+          "title": {
+            "pt": "Seu ritmo",
+            "en": "Your rhythm"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "A caixa Seu ritmo nesta semana e na próxima (1) conta os espaços preenchidos. Um espaço é um dia e um horário em que você escolheu publicar. O padrão é segunda a sexta, às 9:00 AM de Leste. Fins de semana ficam fora.",
+                "en": "The box Your rhythm this week and next (1) counts slots filled. A slot is a day and a time you chose to post. The default is Monday to Friday at 9:00 AM Eastern. Weekends are off."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-01.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Toque em Ritmo (1) para abrir a janela onde você define seus espaços.",
+                "en": "Tap Rhythm (1) to open the window where you set your slots."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-02.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "O Canal de foco (1) é o canal que você acompanha e ajusta. O padrão é Instagram, as duas contas. Todos os canais continuam recebendo todos os posts. As estrelas do calendário seguem o canal de foco.",
+                "en": "Focus channel (1) is the channel you watch and tune. The default is Instagram, both accounts. Every channel still gets every post. The stars on the calendar follow the focus channel."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-03.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Cada linha (1) é um espaço: o dia, a hora, o minuto e AM ou PM (Leste), depois a conta ou o grupo, depois o tipo de conteúdo. O grupo pode ser Todas as contas, Contas em inglês ou Contas em português. O tipo pode ser Qualquer tipo, Reel, Clipe de recurso, Dica de negócio ou Carrossel.",
+                "en": "Each row (1) is one slot: the day, the hour, the minute and AM or PM (Eastern), then the account or group, then the content type. A group is All accounts, English accounts or Portuguese accounts. Content type can be Any type, Reel, Feature clip, Business tip or Carousel."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-04.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Toque em + Adicionar espaço (1) para adicionar uma linha. Você pode ter até 35 linhas. Toque em Remover em uma linha para apagá-la.",
+                "en": "Tap Add a slot (1) to add a row. You can have up to 35 rows. Tap Remove on a row to delete it."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-05.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Os dois botões rápidos (1) preenchem todas as linhas de uma vez: Segunda a sexta, 9:00 AM ET, ou Todo dia, 9:00 AM ET. Nada é salvo até você salvar.",
+                "en": "The two quick buttons (1) fill all the rows at once: Monday to Friday, 9:00 AM ET, or Every day, 9:00 AM ET. Nothing is saved until you save."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-06.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Toque em Salvar ritmo (1). Seus espaços aparecem no calendário como espaços vazios. Se você mudou o canal de foco, ele também é salvo. Isso não publica nada.",
+                "en": "Tap Save rhythm (1). Your slots show on the calendar as empty slots. If you changed the focus channel, it is saved too. Nothing is posted by this."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-07.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "Toque em Cancelar (1) para fechar a janela sem salvar.",
+                "en": "Tap Cancel (1) to close the window without saving."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/rhythm-08.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/rhythm-08.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "slots",
+          "title": {
+            "pt": "Espaços vazios",
+            "en": "Empty slots"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Um espaço vazio (1) é uma caixa tracejada em um dia. É um horário do seu ritmo ainda sem nada. Só aparecem espaços pelo menos 10 minutos no futuro. Toque nele.",
+                "en": "An empty slot (1) is a dashed box on a day. It is a time in your rhythm with nothing in it yet. Only slots at least 10 minutes in the future show. Tap it."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/slots-01.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/slots-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "A janela Nova publicação abre com um aviso (1) que diz Preenchendo um espaço. A data e o horário já estão definidos.",
+                "en": "The New post window opens with a note (1) that says Filling a slot. The date and the time are already set."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/slots-02.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/slots-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Um espaço para todas as contas só conta como preenchido quando o inglês e o português têm um post nesse horário. Se falta um idioma, o espaço (1) diz inglês faltando ou português faltando.",
+                "en": "A slot for all accounts counts as filled only when English and Portuguese both have a post at that time. If one language is missing, the slot (1) says English missing or Portuguese missing."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/slots-03.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/slots-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "A barra da semana (1) usa a mesma regra. Um rascunho conta como preenchido. Um post cancelado não conta.",
+                "en": "The weekly bar (1) uses the same rule. A draft counts as filled. A canceled post does not."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/slots-04.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/slots-04.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "drafts",
+          "title": {
+            "pt": "Rascunhos e mídia",
+            "en": "Drafts and media"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "A caixa Rascunhos e mídia (1) lista os rascunhos que ainda não têm dia. Cada cartão mostra o tipo, o idioma, o texto e uma imagem pequena.",
+                "en": "The box Drafts and media (1) lists drafts that have no day yet. Each card shows the type, the language, the words and a small picture."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/drafts-01.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/drafts-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Imagens prontas (1) significa que o rascunho tem foto ou vídeo. Faltam imagens significa que não tem. Os rascunhos com imagens vêm primeiro.",
+                "en": "Visuals ready (1) means the draft has a picture or a video. Needs visuals means it has none. Drafts with visuals come first."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/drafts-06.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/drafts-06.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Toque em Sugerir (1). O Apex lista rascunhos com imagens que combinam com seus espaços livres nos próximos 28 dias (2). Ele só sugere. Você confirma cada um.",
+                "en": "Tap Suggest (1). Apex lists drafts with visuals that fit your open slots in the next 28 days (2). It only suggests. You confirm each one."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/drafts-02.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/drafts-02.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Toque em Usar este (1) em uma sugestão para dar ao rascunho esse dia e horário. Ele continua rascunho. Uma pessoa ainda precisa aprová-lo.",
+                "en": "Tap Use this (1) on a suggestion to give that draft the day and time. It stays a draft. A person still has to approve it."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/drafts-03.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/drafts-03.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Toque em Colocar no próximo espaço livre (1) em um rascunho para colocá-lo no próximo espaço livre que combina. Se nenhum combina, o Apex avisa. Mude seu ritmo ou escolha um dia ao editar.",
+                "en": "Tap Put in next free slot (1) on one draft to place it in the next open slot that fits. If none fits, Apex says so. Change your rhythm or pick a day when you edit."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/drafts-04.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/drafts-04.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Rascunhos sem data (1) também aparecem na Fila e abaixo da lista do dia. Para usar um, toque em Editar e escolha uma data. Tocar em Agendar em um rascunho sem data mostra uma mensagem pedindo para escolher a data e a hora antes.",
+                "en": "Drafts with no date (1) also show in Queue and under the day list. To use one, tap Edit and choose a date. Tapping Schedule on a draft with no date shows a message asking you to choose the date and time first."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/drafts-05.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/drafts-05.en.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "id": "stars",
+          "title": {
+            "pt": "Estrelas e foco",
+            "en": "Stars and focus"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Uma estrela (1) marca um post que foi bem. O Apex marca com estrela os 3 melhores posts publicados, por alcance, no seu canal de foco.",
+                "en": "A star (1) marks a post that did well. Apex stars the best 3 published posts by reach on your focus channel."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/stars-01.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/stars-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "Abra um dia com post publicado. A linha Alcance (1) mostra quantas pessoas o post alcançou. O Instagram só mostra o que a Meta permite. Se a Meta não deu um número, a linha diz sem dados, e o post nunca recebe estrela.",
+                "en": "Open a posted day. The line Reach (1) shows how many people the post reached. Instagram only shows what Meta allows. If Meta gave no number, the line says no data, and the post is never starred."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/stars-02.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/stars-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Em Contas, o selo Foco (1) mostra quais contas são o seu canal de foco.",
+                "en": "Under Accounts, the Focus badge (1) shows which accounts are your focus channel."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/stars-03.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/stars-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Para mudar o foco, abra Ritmo, escolha outro Canal de foco (1) e toque em Salvar ritmo.",
+                "en": "To change the focus, open Rhythm, choose another Focus channel (1), and tap Save rhythm."
+              },
+              "image": {
+                "pt": "help/img/guides/admin-post-rhythm/stars-04.pt.jpg",
+                "en": "help/img/guides/admin-post-rhythm/stars-04.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "+ Adicionar espaço"
+            ],
+            "en": [
+              "Add a slot"
+            ]
+          },
+          "section": "rhythm",
+          "step": 5
+        },
+        {
+          "labels": {
+            "pt": [
+              "Segunda a sexta, 9:00 AM ET",
+              "Todo dia, 9:00 AM ET"
+            ],
+            "en": [
+              "Monday to Friday, 9:00 AM ET",
+              "Every day, 9:00 AM ET"
+            ]
+          },
+          "section": "rhythm",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "Salvar ritmo"
+            ],
+            "en": [
+              "Save rhythm"
+            ]
+          },
+          "section": "rhythm",
+          "step": 7
+        },
+        {
+          "labels": {
+            "pt": [
+              "Espaço vazio 9:00 AM"
+            ],
+            "en": [
+              "Empty slot 9:00 AM"
+            ]
+          },
+          "section": "slots",
+          "step": 1
+        },
+        {
+          "labels": {
+            "pt": [
+              "Novo post neste espaço"
+            ],
+            "en": [
+              "New post in this slot"
+            ]
+          },
+          "section": "slots",
+          "step": 2
+        },
+        {
+          "labels": {
+            "pt": [
+              "Espaço vazio 9:00 AM (português faltando)",
+              "Espaço vazio 9:00 AM (inglês faltando)"
+            ],
+            "en": [
+              "Empty slot 9:00 AM (Portuguese missing)",
+              "Empty slot 9:00 AM (English missing)"
+            ]
+          },
+          "section": "slots",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Sugerir",
+              "Fechar sugestões"
+            ],
+            "en": [
+              "Suggest",
+              "Close suggestions"
+            ]
+          },
+          "section": "drafts",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Usar este"
+            ],
+            "en": [
+              "Use this"
+            ]
+          },
+          "section": "drafts",
+          "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Colocar no próximo espaço livre"
+            ],
+            "en": [
+              "Put in next free slot"
+            ]
+          },
+          "section": "drafts",
+          "step": 5
+        }
+      ]
     }
   ],
   "pages": {
@@ -41089,6 +43653,48 @@
       "overview": {
         "pt": "Aqui você acompanha os afiliados do Business System e os negócios que cada um trouxe.",
         "en": "Here you follow the Business System affiliates and the businesses each one brought."
+      }
+    },
+    "social": {
+      "title": {
+        "en": "Social",
+        "pt": "Redes sociais"
+      },
+      "guides": [
+        "admin-social-numbers",
+        "admin-social-hand-and-notes"
+      ],
+      "overview": {
+        "en": "Here you see the numbers of your six channels, refresh them, add a number by hand, write notes and see visits from your links.",
+        "pt": "Aqui você vê os números dos seus seis canais, atualiza, adiciona um número à mão, escreve anotações e vê as visitas pelos seus links."
+      }
+    },
+    "social-inbox": {
+      "title": {
+        "pt": "Caixa de entrada",
+        "en": "Inbox"
+      },
+      "guides": [
+        "admin-social-inbox",
+        "admin-social-inbox-reply"
+      ],
+      "overview": {
+        "pt": "Aqui chegam as mensagens do Facebook e do Instagram, em inglês e em português. Veja as não lidas, filtre por idioma ou conta, responda dentro de 24 horas e passe para um colega quando não for com você.",
+        "en": "Here come the Facebook and Instagram messages, in English and in Portuguese. See the unread ones, filter by language or account, reply within 24 hours and hand a conversation to a teammate when it is not yours."
+      }
+    },
+    "social-calendar": {
+      "title": {
+        "pt": "Calendário de posts",
+        "en": "Post calendar"
+      },
+      "guides": [
+        "admin-post-calendar",
+        "admin-post-rhythm"
+      ],
+      "overview": {
+        "pt": "Aqui você escreve posts em inglês e português, aprova, agenda e acompanha o ritmo de publicação do Instagram e do Facebook. Um post só sai quando uma pessoa o aprova e o agenda, e a caixa Postagem da conta está marcada.",
+        "en": "Here you write posts in English and Portuguese, approve and schedule them, and follow your posting rhythm for Instagram and Facebook. A post goes out only when a person approves it and schedules it, and the account's own Posting box is ticked."
       }
     }
   }

@@ -210,7 +210,7 @@ try {
     t("A: thin neutral outlines on the inbox buttons", /\.inbox-quick button\s*\{[^}]*border:\s*1px solid/.test(css), true);
     // item B: one logo function
     t("B: one function netIcon renders every network mark: the logo path appears once, inside it", [(script.match(/assets\/logos\//g) || []).length, /function netIcon\([^)]*\)\s*\{[^}]*assets\/logos\//.test(script)], [1, true]);
-    t("B: the three files are named as asked, relative, and no logo file is created or downloaded by this build", [/"assets\/logos\/" \+ /.test(script) || /assets\/logos\/instagram\.svg/.test(script), existsSync(here("assets/logos/instagram.svg")), /fetch\([^)]*logos/.test(script)], [true, false, false]);
+    t("B: the official logo files (shrunk, not recoloured) sit in assets/logos in all three copies, and the page never fetches them by script", [/"assets\/logos\/" \+ /.test(script), ["assets","www/assets","ios/App/App/public/assets"].every((d) => existsSync(here(d + "/logos/instagram.png")) && existsSync(here(d + "/logos/facebook.png"))), /fetch\([^)]*logos/.test(script)], [true, true, false]);
     t("B: the only createElement(\"img\") with a logo is in netIcon; the row, the detail and the account list call netIcon", [(script.match(/netIcon\(/g) || []).length >= 4, /function row\([^]*?netIcon\(/.test(script), /function renderDetail\([^]*?netIcon\(/.test(script), /function renderAccounts\([^]*?netIcon\(/.test(script)], [true, true, true, true]);
 
     function FakeNode(tag, doc) { this.tagName = String(tag).toUpperCase(); this.doc = doc; this.children = []; this.attributes = {}; this.listeners = {}; this._text = ""; this.className = ""; this.value = ""; this.disabled = false; this.hidden = false; this.style = {}; this.id = ""; }
@@ -290,7 +290,7 @@ try {
       t("the row says For Pra. Alice with the label and the note as plain characters", ["For Pra. Alice", "Needs developer", "<b>look</b> at the price", "from Nicole"].filter((w) => !c.text().includes(w)), []);
       t("no black letter squares: no ig or f marks", c.all(c.doc.nodes.inboxList, (n) => /inbox-ico/.test(n.className)).length, 0);
       const imgs = c.all(c.doc.nodes.inboxList, (n) => n.tagName === "IMG");
-      t("each row shows the real logo image from assets/logos with the network as alt text", imgs.map((i) => [i.getAttribute("src"), i.getAttribute("alt")]), [["assets/logos/instagram.svg", "Instagram"], ["assets/logos/facebook.svg", "Facebook"]]);
+      t("each row shows the real logo image from assets/logos with the network as alt text", imgs.map((i) => [i.getAttribute("src"), i.getAttribute("alt")]), [["assets/logos/instagram.png", "Instagram"], ["assets/logos/facebook.png", "Facebook"]]);
       t("the network name is also written in words", ["Instagram", "Facebook"].filter((w) => !c.text().includes(w)), []);
       const bare = c.win.netIcon("instagram"); bare.fire("error");
       t("a missing logo file falls back to the network name in words, never a letter square", [bare.tagName, !!bare.replacedBy, bare.replacedBy && bare.replacedBy.textContent], ["IMG", true, "Instagram"]);

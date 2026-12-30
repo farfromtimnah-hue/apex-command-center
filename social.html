@@ -202,6 +202,8 @@
     .sc-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
     .sc-form input, .sc-form select { font: inherit; font-size: 16px; min-height: 46px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 8px 12px; }
     .sc-form select { -webkit-appearance: menulist; appearance: auto; }
+    .sc-go { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 22px; border: 1.5px solid var(--gold, #C9A43A); background: rgba(201,164,58,.14); color: var(--text, #1a1a1a); border-radius: 999px; font-weight: 700; font-size: 14px; text-decoration: none; margin: 6px 10px 6px 0; }
+    .sc-go:hover { background: rgba(201,164,58,.26); }
     .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
     .page-wrap button:disabled { opacity: .5; cursor: default; }
     .page-wrap button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
@@ -271,8 +273,8 @@
             <div>
               <h1 class="page-title"><span class="show-pt">Redes sociais</span><span class="show-en">Social</span></h1>
               <p class="page-sub"><span class="show-pt">Seus seis canais. Salvo todos os dias.</span><span class="show-en">Your six channels. Saved every day.</span></p>
-              <a class="sc-link" href="social-inbox.html"><span class="show-pt">Abrir a Caixa de entrada</span><span class="show-en">Open the Inbox</span></a>
-              <a class="sc-link" href="social-calendar.html"><span class="show-pt">Abrir o Calendário de posts</span><span class="show-en">Open the Post calendar</span></a>
+              <a class="sc-go" href="social-inbox.html"><span class="show-pt">Abrir a Caixa de entrada</span><span class="show-en">Open the Inbox</span></a>
+              <a class="sc-go" href="social-calendar.html"><span class="show-pt">Abrir o Calendário de posts</span><span class="show-en">Open the Post calendar</span></a>
             </div>
             <button type="button" class="btn-gold" id="refreshAll" onclick="refreshNow('')" disabled></button>
             <div class="social-msg" id="topMsg" role="status"></div>
@@ -294,7 +296,7 @@
     src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
     integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
     crossorigin="anonymous"></script>
-  <script src="nav.js?v=1798598609"></script>
+  <script src="nav.js?v=1798609644"></script>
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>

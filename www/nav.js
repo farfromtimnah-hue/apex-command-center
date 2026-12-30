@@ -130,6 +130,8 @@
   }
   function currentSide() {
     try {
+      // The Social pages live only on the Business System side: a new tab opens there, never on Consulting (Nicole, 2026-12-30).
+      if (sideAllowed() && /\/social(-inbox|-calendar)?\.html$/.test(location.pathname)) { return "business_system"; }
       if (sideAllowed() && sessionStorage.getItem(SIDE_KEY) === "business_system") { return "business_system"; }
     } catch (e) { /* storage unavailable: Consulting */ }
     return "consulting";

@@ -141,9 +141,15 @@ export function platform() {
             if (/\/photos$/.test(path)) { p.n++; return reply({ id: "photo-" + p.n, post_id: FB_PAGE.pt + "_" + p.n }); }
             if (/\/video_reels$/.test(path)) {
                 if (call.body && call.body.upload_phase === "start") { p.n++; return reply({ video_id: "vid-" + p.n, upload_url: "https://rupload.facebook.com/video-upload/v27.0/vid-" + p.n }); }
+                if (call.body && call.body.upload_phase === "finish") { p.finished = p.finished || {}; p.finished[call.body.video_id] = true; }
                 return reply({ success: true });
             }
-            if (/^\/vid-\d+$/.test(path)) { return reply({ status: { video_status: p.videoStatus } }); }
+            if (/^\/vid-\d+$/.test(path)) {
+                const st = { video_status: p.videoStatus };
+                if (p.videoStatus === "upload_complete") { st.uploading_phase = { status: "completed" }; st.processing_phase = { status: "not_started" }; st.publishing_phase = { status: "not_started" }; }
+                if (p.finished && p.finished[path.slice(1)] && !p.neverPublishes) { st.publishing_phase = { status: "completed", publish_status: "published" }; }
+                return reply({ status: st });
+            }
             if (/\/published_posts$/.test(path)) { return reply({ data: p.recent }); }
             return reply({ error: { code: 100, message: "unknown fake path " + path } }, 400);
         }

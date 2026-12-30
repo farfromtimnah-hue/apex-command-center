@@ -118,7 +118,44 @@ async function go(conn, format, caption, mediaKinds, opt) {
     t("the item is preparing with the video id", [st(r.env, r.item.id).status, st(r.env, r.item.id).container_id], ["preparing", "vid-1"]);
     await socialPublishTick(r.env, SLOT + MIN, r.deps);
     const fin = calls(r.plat, /POST .*video_reels$/).find((c) => c.body.upload_phase === "finish");
-    t("at the time it finishes with PUBLISHED and the text", [fin.body.video_state, fin.body.video_id, fin.body.description, st(r.env, r.item.id).status], ["PUBLISHED", "vid-1", "Reel text", "published"]);
+    t("at the time it finishes with PUBLISHED and the text, then waits for Facebook to say published", [fin.body.video_state, fin.body.video_id, fin.body.description, st(r.env, r.item.id).status], ["PUBLISHED", "vid-1", "Reel text", "preparing"]);
+    await socialPublishTick(r.env, SLOT + 2 * MIN, r.deps);
+    t("the next poll sees publish_status published and marks it published", [st(r.env, r.item.id).status, st(r.env, r.item.id).post_url], ["published", "https://www.facebook.com/reel/vid-1"]);
+}
+{ // reel stuck at upload_complete (the real 2026-12-30 case): finish is sent once, never twice, never a second upload
+    const r = await go("apex-facebook-en", "fb_reel", "Stuck reel", ["video"]);
+    await socialPublishTick(r.env, SLOT - 5 * MIN, r.deps);
+    r.plat.videoStatus = "upload_complete";
+    const fins = () => calls(r.plat, /POST .*video_reels$/).filter((c) => c.body.upload_phase === "finish");
+    const logs = (ev) => rows(r.env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = ?", r.item.id, ev).map((x) => x.detail);
+    await socialPublishTick(r.env, SLOT - 3 * MIN, r.deps);
+    t("before the time nothing is finished", [fins().length, st(r.env, r.item.id).status], [0, "preparing"]);
+    r.plat.neverPublishes = true;
+    await socialPublishTick(r.env, SLOT + MIN, r.deps);
+    t("at the time finish is sent once with PUBLISHED and the caption", [fins().length, fins()[0].body.video_state, fins()[0].body.description, st(r.env, r.item.id).status], [1, "PUBLISHED", "Stuck reel", "preparing"]);
+    await socialPublishTick(r.env, SLOT + 2 * MIN, r.deps);
+    await socialPublishTick(r.env, SLOT + 3 * MIN, r.deps);
+    t("more polls never send finish again and never start a second upload", [fins().length, calls(r.plat, /POST .*video_reels$/).filter((c) => c.body.upload_phase === "start").length, st(r.env, r.item.id).container_id], [1, 1, "vid-1"]);
+    t("the finish outcome is in the log", [logs("fb_reel_finish").length >= 2, /^sending/.test(logs("fb_reel_finish")[0]), /^ok/.test(logs("fb_reel_finish")[1])], [true, true, true]);
+    r.plat.neverPublishes = false;
+    await socialPublishTick(r.env, SLOT + 4 * MIN, r.deps);
+    t("when Facebook says published it is published", st(r.env, r.item.id).status, "published");
+}
+{ // finish refused with a rate limit: not counted as sent, sent again on the retry; a refusal by Facebook fails with no second upload
+    const r = await go("apex-facebook-pt", "fb_reel", "Rate reel", ["video"]);
+    await socialPublishTick(r.env, SLOT - 5 * MIN, r.deps);
+    r.plat.videoStatus = "upload_complete";
+    r.plat.failOn(/POST \/\d+\/video_reels$/, { status: 400, body: { error: { code: 4, message: "rate" } } }, 1);
+    await socialPublishTick(r.env, SLOT + MIN, r.deps);
+    t("a rate limited finish goes to retry", st(r.env, r.item.id).status, "retry");
+    await socialPublishTick(r.env, SLOT + 30 * MIN, r.deps);
+    const fins = calls(r.plat, /POST .*video_reels$/).filter((c) => c.body.upload_phase === "finish");
+    t("the retry sends finish again (the first never reached Facebook)", [fins.length, st(r.env, r.item.id).status], [2, "preparing"]);
+    const e = await go("apex-facebook-en", "fb_reel", "Bad reel", ["video"]);
+    await socialPublishTick(e.env, SLOT - 5 * MIN, e.deps);
+    e.plat.videoStatus = "error";
+    await socialPublishTick(e.env, SLOT + MIN, e.deps);
+    t("a video Facebook refused fails with no second upload and logs why", [st(e.env, e.item.id).status, calls(e.plat, /POST .*video_reels$/).length, rows(e.env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = 'fb_reel_finish'", e.item.id).some((x) => /No second upload/.test(x.detail))], ["failed", 1, true]);
 }
 { // reel diagnostics: one scrubbed log row per poll and one after the file hand over
     const r = await go("apex-facebook-pt", "fb_reel", "Reel diag", ["video"]);

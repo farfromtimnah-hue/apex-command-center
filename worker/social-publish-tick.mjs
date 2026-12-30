@@ -224,6 +224,17 @@ async function afterError(ctx, deps, row, conn, res, publishPost, page) {
     return await fail(env, deps, row, conn, res.code ? "meta_" + res.code : "other", res.message, ms);
 }
 
+// Has finish been sent for this reel? A "sending" row counts as sent unless a later row says "not sent". Read only.
+async function finishRecord(env, row) {
+    const rs = ((await env.DB.prepare("SELECT detail FROM sched_log WHERE item_id = ? AND business_id = ? AND event = 'fb_reel_finish' ORDER BY at, rowid").bind(row.id, row.business_id).all()).results || []);
+    let sent = false;
+    for (const r of rs) {
+        const d = String((r && r.detail) || "");
+        if (d.startsWith("sending")) { sent = true; } else if (d.startsWith("not sent")) { sent = false; }
+    }
+    return { sent };
+}
+
 // ---- one item ---------------------------------------------------------------------------------------------------------------------------
 async function claim(env, row, ms) {
     const r = await env.DB.prepare("UPDATE sched_item SET status = 'publishing', lock_until = ?, attempts = attempts + 1, updated_at = ? WHERE id = ? AND business_id = ? AND status IN ('scheduled', 'preparing', 'retry') AND (lock_until IS NULL OR lock_until < ?) AND approved_hash = ?")
@@ -297,16 +308,42 @@ async function processItem(ctx, deps, row, step) {
             status = r.data.status_code;
         } else {
             const p = await needPage();
-            if (!p.ok) { if (p.kind === "missing_scope" && await claim(env, row, ms)) { row.attempts += 1; await afterError(ctx, deps, row, conn, p, false, null); } return; }
+            if (!p.ok) {
+                await logDiag(env, row, "fb_reel_poll", "no page token kind=" + diag(p.kind) + " msg=" + diag(p.message), ms);
+                if (p.kind === "missing_scope" && await claim(env, row, ms)) { row.attempts += 1; await afterError(ctx, deps, row, conn, p, false, null); }
+                return;
+            }
             const r = await graph(ctx, p.pageToken, "GET", "/" + row.container_id, { fields: "status" });
-            {   // diagnostics only: one row per poll
-                const st = r.ok ? (r.data && r.data.status) : null, o = st && typeof st === "object" ? st : {};
+            const st = r.ok ? (r.data && r.data.status) : null, o = st && typeof st === "object" ? st : {};
+            {   // one scrubbed row per poll
                 const ph = ["processing_phase", "uploading_phase", "upload_phase", "publishing_phase"].filter((k) => o[k] !== undefined).map((k) => k + "=" + diag(o[k])).join(" ");
                 await logDiag(env, row, "fb_reel_poll", "http=" + (r.ok ? (r.status || 200) : r.status) + " video_status=" + diag(o.video_status) + (ph ? " " + ph : "") + (r.ok ? "" : " err=" + diag(r.code) + (r.subcode ? "/" + diag(r.subcode) : "") + " msg=" + diag(r.message)), ms);
             }
             if (!r.ok) { return; }
-            const vs = r.data && r.data.status && r.data.status.video_status;
-            status = vs === "ready" ? "FINISHED" : (vs === "error" || vs === "expired") ? "ERROR" : "IN_PROGRESS";
+            // Meta's Reels doc: video_status uploading, upload_complete, processing, ready, error, expired, upload_failed;
+            // publishing_phase.publish_status draft, scheduled, published, error. After the file is handed over Facebook
+            // waits at upload_complete for the "finish" call; it is sent once (the sched_log row is the record).
+            const vs = o.video_status, ppub = o.publishing_phase && typeof o.publishing_phase === "object" ? o.publishing_phase.publish_status : undefined;
+            const sent = await finishRecord(env, row);
+            if (ppub === "published" && sent.sent) {
+                if (!(await claim(env, row, ms))) { return; }
+                row.attempts += 1;
+                await logDiag(env, row, "fb_reel_finish", "confirmed: publish_status=published", ms);
+                await publishedNow(env, row, String(row.container_id), "https://www.facebook.com/reel/" + row.container_id, "published", ms, ["publishing"]);
+                return;
+            }
+            if (vs === "error" || vs === "expired" || vs === "upload_failed") {
+                if (!(await claim(env, row, ms))) { return; }
+                row.attempts += 1;
+                // The video id exists on Facebook: never a second upload for this item.
+                await logDiag(env, row, "fb_reel_finish", "facebook refused the video: video_status=" + diag(vs) + " finish_sent=" + (sent.sent ? "yes" : "no") + ". No second upload.", ms);
+                await fail(env, deps, row, conn, vs === "expired" ? "container_expired" : "container_error", "video_status=" + diag(vs), ms);
+                return;
+            }
+            if (vs === "ready" || vs === "upload_complete") {
+                if (sent.sent) { return; }   // finish already sent: keep polling until publish_status is published (the poll row above is the record)
+                status = "FINISHED";
+            } else { status = "IN_PROGRESS"; }
         }
         if (status === "IN_PROGRESS" || (status === "FINISHED" && ms < Number(row.scheduled_for_ms))) { return; }
         if (!(await claim(env, row, ms))) { return; }
@@ -361,8 +398,19 @@ async function processItem(ctx, deps, row, step) {
         res = await graph(ctx, p.pageToken, "POST", "/" + p.pageId + "/photos", { url: await linkFor(ctx, row, pre.media[0]), caption: cleanCaption(row.caption), published: true });
         id = res.ok && res.data && (res.data.post_id || res.data.id); url = id ? "https://www.facebook.com/" + id : null;
     } else {
+        // The finish call: sent at most once per item. The row is written BEFORE the call, so a crash can never lead to a second send.
+        const before = await finishRecord(env, row);
+        if (before.sent) { await logDiag(env, row, "fb_reel_finish", "finish already sent, not sending again", ms); await moveTo(env, row, "preparing", { attempts: 0, next_attempt_at: null }, ms, ["publishing"]); return; }
+        if (ctx.left < 1) { await logDiag(env, row, "fb_reel_finish", "not sent: request budget used, next tick", ms); await moveTo(env, row, "preparing", { attempts: 0, next_attempt_at: null }, ms, ["publishing"]); return; }
+        await logRow(env, row, "fb_reel_finish", "sending finish video_state=PUBLISHED", null, ms, 450);
         res = await graph(ctx, p.pageToken, "POST", "/" + p.pageId + "/video_reels", { upload_phase: "finish", video_id: row.container_id, video_state: "PUBLISHED", description: cleanCaption(row.caption) });
-        id = res.ok && row.container_id; url = id ? "https://www.facebook.com/reel/" + id : null;
+        if (!res.ok) {
+            await logDiag(env, row, "fb_reel_finish", (res.kind === "rate" ? "not sent (rate limited): " : "error: ") + "kind=" + diag(res.kind) + " code=" + diag(res.code) + " status=" + diag(res.status) + " msg=" + diag(res.message), ms);
+            return await afterError(ctx, deps, row, conn, res, true, p);
+        }
+        await logDiag(env, row, "fb_reel_finish", "ok: finish accepted, waiting for publish_status=published", ms);
+        await moveTo(env, row, "preparing", { attempts: 0, next_attempt_at: null, error_code: null, error_text: null }, ms, ["publishing"]);
+        return;
     }
     if (!res.ok) { return await afterError(ctx, deps, row, conn, res, true, p); }
     await publishedNow(env, row, id ? String(id) : null, url, "published", ms, ["publishing"]);

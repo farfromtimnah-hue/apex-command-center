@@ -1,3 +1,8 @@
+# Social layer Phase 0: the shared Meta code, 2026-12-29
+- New worker/social-meta.mjs: one place for the Facebook and Instagram connection (token choice, scope check, Graph call, Page token, webhook signature, error classes). Writes nothing to D1, no routes, nothing in worker/index.js. The Social Inbox and the Post Scheduler import it and do not edit it.
+- New migrations/social_meta_layer.sql (8 added columns on social_connection, additive) and scripts/social-meta-columns-check.mjs (prints only the ALTER lines still missing). NOT applied to the live database.
+- New tests scripts/test-social-meta.mjs (fake fetch only). Nothing deployed, no secret created, no call to Meta.
+
 # R2 saves try again on a short Cloudflare outage, 2026-12-11
 - A public estimate acceptance answered 500 on R2 error 10043 (ServiceUnavailable). The customer's second try worked.
 - New helper r2PutWithRetry in worker/index.js, used at all 32 R2 saves. Retries 10001, 10043 and 10058 only, up to 3 times (300, 1200, 2500 ms). The last error is thrown unchanged.

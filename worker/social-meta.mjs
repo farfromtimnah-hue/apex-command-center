@@ -1,0 +1,296 @@
+// The one shared Meta (Facebook and Instagram) layer for the Apex Social app.
+// The Social Inbox and the Post Scheduler both IMPORT this file and may not edit it.
+//
+// Pure functions with injected dependencies, same pattern as social-stats.mjs:
+//   deps = { fetch, open, seal, now, appSecret, timeoutMs? }
+// It writes nothing to D1 (callers write state), imports nothing from index.js, and
+// is the only place that calls graph.facebook.com for the Apex Social app.
+// Tokens go to Meta in the Authorization header only: never in an address, a body,
+// a log or an error text.
+
+// ---- Things not confirmed on a current official Meta page --------------------
+// Phase 0 was built with no call to Meta and no page read, so each line below is
+// UNVERIFIED (read date: none). A later builder checks them before live use.
+//  - Graph POST edges accept a JSON body: UNVERIFIED. https://developers.facebook.com/docs/graph-api/overview
+//  - Error code meanings beyond the Lead Sync list (4, 17, 32, 613, 1, 2, 341 are PROVEN
+//    in index.js META_TRANSIENT_CODES): 190 subcodes 460, 463, 467; 80001; 80002; 368;
+//    10 and 200 to 299. UNVERIFIED. https://developers.facebook.com/docs/graph-api/guides/error-handling
+//  - Which Page scopes Instagram messaging strictly needs: UNVERIFIED.
+//    https://developers.facebook.com/docs/messenger-platform/instagram/features
+//  - A Worker secret token has no stored scope list, so the scope pre-check is skipped
+//    for it and the answer is classified afterwards: UNVERIFIED that this is enough.
+// ------------------------------------------------------------------------------
+
+export const GRAPH_VERSION = "v27.0";
+const GRAPH_BASE = "https://graph.facebook.com/";
+const DEFAULT_TIMEOUT_MS = 10000;
+const MAX_MESSAGE = 200;
+
+export const META_PURPOSES = ["read", "publish", "inbox"];
+
+export const SOCIAL_META_SCOPES = {
+    read: ["instagram_basic", "pages_read_engagement", "pages_show_list"],
+    publish: {
+        facebook: ["pages_manage_posts", "pages_read_engagement", "pages_show_list"],
+        instagram: ["instagram_basic", "instagram_content_publish", "pages_read_engagement"]
+    },
+    inbox: {
+        facebook: ["pages_show_list", "pages_manage_metadata", "pages_messaging", "pages_read_engagement"],
+        instagram: ["instagram_basic", "instagram_manage_messages", "pages_show_list", "pages_manage_metadata", "pages_read_engagement"]
+    },
+    // Asked for only by name, never part of a required list. Whether to ask is
+    // Nicole's decision at connect time.
+    askWith: { inbox: ["business_management"] }
+};
+
+export const SOCIAL_META_PAGE_TASKS = {
+    publish: ["CREATE_CONTENT", "MANAGE", "MODERATE"],
+    inbox: ["MODERATE"]
+};
+
+const SECRET_NAME = { read: "SOCIAL_META_TOKEN", publish: "SOCIAL_META_PUBLISH_TOKEN", inbox: "SOCIAL_META_INBOX_TOKEN" };
+const NEW_COLUMNS = ["page_id", "token_kind", "last_error_code", "webhook_subscribed", "webhook_last_event_at", "checked_at", "connected_by", "connected_at"];
+const NETWORKS = ["facebook", "instagram"];
+
+function unique(list) { return Array.from(new Set(list)); }
+
+// Required scope names for one purpose and one network (all networks when the
+// network is unknown or not given).
+function required(purpose, network) {
+    const s = SOCIAL_META_SCOPES[purpose];
+    if (!s) { return []; }
+    if (Array.isArray(s)) { return s.slice(); }
+    if (s[network]) { return s[network].slice(); }
+    return unique([].concat(s.facebook, s.instagram));
+}
+
+// The union the connect dialog asks for. askWith lists join only when asked for by name.
+export function scopesForPurposes(purposes, networks, askWith) {
+    const out = [];
+    for (const p of purposes || []) {
+        for (const n of (networks && networks.length ? networks : NETWORKS)) { out.push(...required(p, n)); }
+    }
+    for (const name of askWith || []) { out.push(...((SOCIAL_META_SCOPES.askWith || {})[name] || [])); }
+    return unique(out);
+}
+
+// The granted list from conn.scopes: a JSON list or comma text. Never throws.
+export function connectionScopes(conn) {
+    try {
+        const raw = conn && conn.scopes;
+        if (Array.isArray(raw)) { return raw.filter((x) => typeof x === "string" && x); }
+        if (typeof raw !== "string" || !raw.trim()) { return []; }
+        const text = raw.trim();
+        if (text[0] === "[" || text[0] === "{") {
+            try {
+                const parsed = JSON.parse(text);
+                return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string" && x) : [];
+            } catch (e) { /* fall through to comma text */ }
+        }
+        return text.split(",").map((x) => x.trim()).filter(Boolean);
+    } catch (e) { return []; }
+}
+
+export function missingScopes(conn, purpose) {
+    const have = connectionScopes(conn);
+    return required(purpose, conn && conn.network).filter((s) => !have.includes(s));
+}
+
+export function missingPageTasks(tasks, purpose) {
+    const have = Array.isArray(tasks) ? tasks : [];
+    return (SOCIAL_META_PAGE_TASKS[purpose] || []).filter((x) => !have.includes(x));
+}
+
+// ---- scrub and classify --------------------------------------------------------
+// Removes anything that looks like a token or secret before text is logged or returned.
+export function scrub(text) {
+    if (text === null || text === undefined) { return ""; }
+    let s = String(text);
+    s = s.replace(/Bearer\s+[^\s"',;]+/gi, "Bearer [removed]");
+    s = s.replace(/(access_token|appsecret_proof|client_secret|fb_exchange_token)(["']?\s*[=:]\s*["']?)[^\s"'&,}]+/gi, "$1$2[removed]");
+    s = s.replace(/EAA[A-Za-z0-9_-]*/g, "[removed]");
+    s = s.replace(/[A-Za-z0-9_-]{30,}/g, "[removed]");
+    return s;
+}
+
+const RATE_CODES = [4, 17, 32, 613, 80001, 80002];
+const TRANSIENT_CODES = [1, 2, 341];
+
+// input: {status, body} (body is Meta's JSON or text) or a thrown error.
+export function classifyMetaError(input) {
+    let status = 0, code = null, subcode = null, text = "", thrown = false, name = "";
+    try {
+        if (input instanceof Error || (input && typeof input === "object" && !("status" in input) && !("body" in input) && ("message" in input || "name" in input))) {
+            thrown = true; name = String(input.name || ""); text = String(input.message || "");
+        } else if (input && typeof input === "object") {
+            status = Number(input.status) || 0;
+            const b = input.body;
+            const err = b && typeof b === "object" ? b.error : null;
+            if (err && typeof err === "object") {
+                code = err.code === undefined || err.code === null ? null : Number(err.code);
+                if (Number.isNaN(code)) { code = null; }
+                subcode = err.error_subcode === undefined || err.error_subcode === null ? null : Number(err.error_subcode);
+                text = String(err.message || err.type || "");
+            } else if (typeof b === "string") { text = b; }
+        }
+    } catch (e) { /* stays "other" */ }
+    let kind = "other";
+    if (thrown) { kind = "transient"; }                                  // timeout, abort or network failure
+    else if (code === 190 || status === 401) { kind = "auth"; }
+    else if (RATE_CODES.includes(code) || status === 429) { kind = "rate"; }
+    else if (TRANSIENT_CODES.includes(code) || status >= 500) { kind = "transient"; }
+    else if (code === 10 || (code !== null && code >= 200 && code <= 299)) { kind = "missing_scope"; }
+    else if (code === 368) { kind = "blocked"; }
+    const label = thrown ? (/abort|timeout/i.test(name + " " + text) ? "request timed out" : "network failure") : text;
+    return {
+        kind, code, subcode, status,
+        retryable: kind === "rate" || kind === "transient",
+        needsReconnect: kind === "auth",
+        message: scrub(label).slice(0, MAX_MESSAGE)
+    };
+}
+
+// The state value a kind should set, or null for no change. The values that
+// social-stats.mjs already uses (connected, collecting, needs_reconnect,
+// not_connected, failed) are left alone.
+export function stateForKind(kind) {
+    if (kind === "auth") { return "needs_reconnect"; }
+    if (kind === "missing_scope") { return "missing_scope"; }
+    if (kind === "blocked") { return "blocked_by_meta"; }
+    return null;
+}
+
+// ---- tokens ---------------------------------------------------------------------
+// Returns {ok:true, token, source:"sealed"|"secret"} or {ok:false, kind}.
+// kind: not_connected, missing_scope, needs_reconnect (bad_purpose for a wrong purpose name).
+export async function resolveToken(env, conn, purpose, deps) {
+    if (!META_PURPOSES.includes(purpose)) { return { ok: false, kind: "bad_purpose" }; }
+    if (!conn) { return { ok: false, kind: "not_connected" }; }
+    if (conn.state === "needs_reconnect") { return { ok: false, kind: "needs_reconnect" }; }
+    if (conn.sealed_token) {
+        if (missingScopes(conn, purpose).length) { return { ok: false, kind: "missing_scope" }; }
+        let token = null;
+        try { token = await deps.open(env, conn.sealed_token); } catch (e) { token = null; }
+        if (!token) { return { ok: false, kind: "needs_reconnect" }; }
+        return { ok: true, token, source: "sealed" };
+    }
+    // Only Apex's own business may use a Worker secret, and only the purpose's own.
+    if (conn.business_id === "apex") {
+        const secret = env && env[SECRET_NAME[purpose]];
+        if (secret) { return { ok: true, token: secret, source: "secret" }; }
+    }
+    return { ok: false, kind: "not_connected" };
+}
+
+// ---- the low level call -----------------------------------------------------------
+function toHex(buf) { return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join(""); }
+function toBytes(x) {
+    if (typeof x === "string") { return new TextEncoder().encode(x); }
+    if (x instanceof Uint8Array) { return x; }
+    if (x instanceof ArrayBuffer) { return new Uint8Array(x); }
+    return null;
+}
+async function hmacHex(keyText, data) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(keyText), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return toHex(await crypto.subtle.sign("HMAC", key, data));
+}
+
+// Returns {ok:true, data} or {ok:false, kind, code, subcode, status, retryable, needsReconnect, message}.
+export async function metaGraph(deps, token, method, path, params) {
+    const verb = String(method || "GET").toUpperCase();
+    const p = Object.assign({}, params || {});
+    try {
+        if (deps.appSecret) { p.appsecret_proof = await hmacHex(deps.appSecret, new TextEncoder().encode(token)); }
+        let url = GRAPH_BASE + GRAPH_VERSION + (String(path).startsWith("/") ? "" : "/") + path;
+        const init = { method: verb, headers: { Authorization: "Bearer " + token } };
+        if (verb === "GET") {
+            const q = new URLSearchParams();
+            for (const k of Object.keys(p)) { if (p[k] !== undefined && p[k] !== null) { q.set(k, String(p[k])); } }
+            const qs = q.toString();
+            if (qs) { url += "?" + qs; }
+        } else {
+            init.headers["Content-Type"] = "application/json";
+            init.body = JSON.stringify(p);
+        }
+        const ctl = new AbortController();
+        init.signal = ctl.signal;
+        const timer = setTimeout(() => ctl.abort(), deps.timeoutMs || DEFAULT_TIMEOUT_MS);
+        let res, body;
+        try {
+            res = await deps.fetch(url, init);
+            try { body = await res.json(); } catch (e) { body = null; }
+        } finally { clearTimeout(timer); }
+        if (res.ok && body && typeof body === "object" && !body.error) { return { ok: true, data: body }; }
+        if (res.ok && !(body && typeof body === "object")) {
+            // A success status with an unreadable answer is a failure, never a success.
+            return Object.assign({ ok: false }, classifyMetaError({ status: 502, body: "unreadable answer" }));
+        }
+        return Object.assign({ ok: false }, classifyMetaError({ status: res.status, body }));
+    } catch (e) {
+        return Object.assign({ ok: false }, classifyMetaError(e));
+    }
+}
+
+// The normal entry for both features: token, scope check, call. When the token
+// cannot be resolved it returns {ok:false, kind} and makes no call at all.
+export async function callGraph(deps, env, conn, purpose, method, path, params) {
+    const r = await resolveToken(env, conn, purpose, deps);
+    if (!r.ok) { return { ok: false, kind: r.kind }; }
+    return await metaGraph(deps, r.token, method, path, params);
+}
+
+// The Page id, Page token and tasks for a connection. Used server side only:
+// the Page token must never reach a browser. Nothing is cached.
+export async function metaPageToken(deps, env, conn) {
+    if (!conn) { return { ok: false, kind: "not_connected" }; }
+    const pageId = conn.network === "instagram" ? conn.page_id : conn.account_id;
+    if (!pageId) { return { ok: false, kind: "not_found" }; }
+    const r = await resolveToken(env, conn, "read", deps);
+    if (!r.ok) { return { ok: false, kind: r.kind }; }
+    const list = await metaGraph(deps, r.token, "GET", "/me/accounts", { fields: "id,name,access_token,tasks" });
+    if (!list.ok) {
+        // A Page token cannot list Pages; when the row holds one, it is the answer.
+        if (r.source === "sealed" && list.kind === "other") { return { ok: true, pageId: String(pageId), pageToken: r.token, tasks: null }; }
+        return { ok: false, kind: list.kind };
+    }
+    const pages = Array.isArray(list.data.data) ? list.data.data : [];
+    const page = pages.find((x) => x && String(x.id) === String(pageId));
+    if (page && page.access_token) {
+        return { ok: true, pageId: String(page.id), pageToken: page.access_token, tasks: Array.isArray(page.tasks) ? page.tasks : [] };
+    }
+    if (!pages.length && r.source === "sealed") {
+        // An empty list with a sealed token: the sealed token is itself the Page token. Tasks unknown.
+        return { ok: true, pageId: String(pageId), pageToken: r.token, tasks: null };
+    }
+    return { ok: false, kind: "not_found" };
+}
+
+export async function subscribePage(deps, pageId, pageToken, fields) {
+    if (!/^\d+$/.test(String(pageId))) { return { ok: false, kind: "other", message: "bad Page id" }; }
+    return await metaGraph(deps, pageToken, "POST", "/" + pageId + "/subscribed_apps", { subscribed_fields: (fields || []).join(",") });
+}
+
+// Meta signs the raw bytes of a webhook. Constant time compare; never throws.
+export async function verifySignature(rawBody, header, appSecret) {
+    try {
+        if (!appSecret || typeof header !== "string") { return false; }
+        const m = /^sha256=([0-9a-fA-F]{64})$/.exec(header);
+        const bytes = toBytes(rawBody);
+        if (!m || !bytes) { return false; }
+        const want = await hmacHex(appSecret, bytes);
+        const got = m[1].toLowerCase();
+        let diff = want.length ^ got.length;
+        for (let i = 0; i < want.length; i++) { diff |= want.charCodeAt(i) ^ (got.charCodeAt(i) || 0); }
+        return diff === 0;
+    } catch (e) { return false; }
+}
+
+// Read only: true when every new column exists on social_connection. Callers use
+// it so the Worker works before the migration is applied.
+export async function columnsReady(db) {
+    try {
+        const res = await db.prepare("PRAGMA table_info(social_connection)").all();
+        const have = new Set(((res && res.results) || []).map((r) => r.name));
+        return NEW_COLUMNS.every((c) => have.has(c));
+    } catch (e) { return false; }
+}

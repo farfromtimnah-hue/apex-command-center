@@ -121,14 +121,14 @@ if (RH) {
     const DEF = RH.DEFAULT_SLOTS;
     t("B the default is Monday to Friday 9:00 AM for every account, weekends off", DEF.map((s) => [s.dow, s.time, s.scope]), [[1, "09:00", "all"], [2, "09:00", "all"], [3, "09:00", "all"], [4, "09:00", "all"], [5, "09:00", "all"]]);
     t("B a slot for all accounts fits every account; en and pt by language; an account id only that account", [RH.fits(S(1), accounts[0]), RH.fits(S(1, 0, 0, "en"), accounts[0]), RH.fits(S(1, 0, 0, "en"), accounts[2]), RH.fits(S(1, 0, 0, "apex-facebook-pt"), accounts[3]), RH.fits(S(1, 0, 0, "apex-facebook-pt"), accounts[2])], [true, true, false, true, false]);
-    t("B a slot is filled by a post at that day and time on a fitting account", [RH.isFilled(S(3), "2026-12-30", [it({})], accounts), RH.isFilled(S(3, 0, 0, "pt"), "2026-12-30", [it({})], accounts), RH.isFilled(S(3), "2026-12-30", [it({ scheduled_local: "2026-12-30 09:05" })], accounts)], [true, false, false]);
-    t("B a canceled post does not fill a slot, a draft does", [RH.isFilled(S(3), "2026-12-30", [it({ status: "canceled" })], accounts), RH.isFilled(S(3), "2026-12-30", [it({ status: "draft" })], accounts)], [false, true]);
-    const empties = RH.emptySlots(DEF, [it({})], accounts, "2026-12-29", 6, NOW, "all");
+    t("B a slot (for all accounts: both languages have a post) is filled by posts at that day and time on fitting accounts [edited 2026-12-30: the all slot needs English and Portuguese]", [RH.isFilled(S(3), "2026-12-30", [it({}), it({ connection_id: "apex-instagram-pt" })], accounts), RH.isFilled(S(3, 0, 0, "pt"), "2026-12-30", [it({})], accounts), RH.isFilled(S(3), "2026-12-30", [it({ scheduled_local: "2026-12-30 09:05" })], accounts)], [true, false, false]);
+    t("B a canceled post does not fill a slot, a draft does", [RH.isFilled(S(3), "2026-12-30", [it({ status: "canceled" })], accounts), RH.isFilled(S(3), "2026-12-30", [it({ status: "draft" }), it({ status: "draft", connection_id: "apex-instagram-pt" })], accounts)], [false, true]);
+    const empties = RH.emptySlots(DEF, [it({}), it({ connection_id: "apex-instagram-pt" })], accounts, "2026-12-29", 6, NOW, "all");
     t("B empty slots start after the clock: today's 9 AM has passed, the filled Wednesday is left out", empties.map((e) => e.local), ["2026-12-31 09:00", "2027-01-01 09:00"]);
     t("B an account filter keeps only the slots that fit that account", RH.emptySlots([S(3, "09:00", "any", "pt"), S(4, "09:00", "any", "en")], [], accounts, "2026-12-29", 7, NOW, "apex-instagram-en").map((e) => e.local), ["2026-12-31 09:00"]);
     t("B a slot under 10 minutes ahead is not offered", RH.emptySlots([S(2, "15:50")], [], accounts, "2026-12-29", 1, NOW, "all").length, 0);
     // weekly progress: a week runs Sunday to Saturday
-    const week = [it({ id: "a", scheduled_local: "2026-12-28 09:00", status: "published" }), it({ id: "b" }), it({ id: "c", scheduled_local: "2026-12-31 09:00", status: "draft" }), it({ id: "d", scheduled_local: "2027-01-04 09:00" }), it({ id: "e", scheduled_local: "2026-12-29 09:00", status: "canceled" })];
+    const week = [it({ id: "a", scheduled_local: "2026-12-28 09:00", status: "published" }), it({ id: "b" }), it({ id: "c", scheduled_local: "2026-12-31 09:00", status: "draft" }), it({ id: "d", scheduled_local: "2027-01-04 09:00" }), it({ id: "e", scheduled_local: "2026-12-29 09:00", status: "canceled" })].flatMap((x) => [x, Object.assign({}, x, { id: x.id + "pt", connection_id: "apex-instagram-pt" })]);   // both languages (edited 2026-12-30)
     const wp = RH.weekProgress(DEF, week, accounts, "2026-12-27");
     t("B this week: 3 of 5 slots filled is 60 percent (a canceled post does not count)", [wp.total, wp.filled, wp.pct], [5, 3, 60]);
     t("B and it lists the empty ones", wp.empty.map((e) => e.local), ["2026-12-29 09:00", "2027-01-01 09:00"]);
@@ -202,12 +202,12 @@ const slotsIn = (h, scope) => (scope || h.doc.body).querySelectorAll(".slot-chip
     t("C and never approves anything", h.scheduleCalls().length, 0);
 }
 {
-    const h = await started(store0([fakeItem({ id: "f1", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" })]));
+    const h = await started(store0([fakeItem({ id: "f1", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" }), fakeItem({ id: "f1p", connection_id: "apex-instagram-pt", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" })]));
     t("C a slot that has a post is not shown as empty", cellOf(h, "2026-12-30").querySelectorAll(".slot-chip").length, 0);
 }
 {
     // the weekly progress bar
-    const items = [fakeItem({ id: "a", status: "published", scheduled_local: "2026-12-28 09:00" }), fakeItem({ id: "b", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" }), fakeItem({ id: "c", status: "draft", scheduled_local: "2026-12-31 09:00" }), fakeItem({ id: "n", status: "draft", scheduled_local: "2027-01-04 09:00" })];
+    const items = [fakeItem({ id: "a", status: "published", scheduled_local: "2026-12-28 09:00" }), fakeItem({ id: "b", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" }), fakeItem({ id: "c", status: "draft", scheduled_local: "2026-12-31 09:00" }), fakeItem({ id: "n", status: "draft", scheduled_local: "2027-01-04 09:00" })].flatMap((x) => [x, fakeItem(Object.assign({}, x, { id: x.id + "pt", connection_id: "apex-instagram-pt" }))]);   // both languages (edited 2026-12-30)
     const h = await started(store0(items));
     const box = h.doc.byId.progressBox;
     t("C the progress bar: this week 3 of 5 slots filled, 60 percent", [h.text(box).includes("This week: 3 of 5 slots filled (60%)"), box.querySelector('[role=progressbar]').getAttribute("aria-valuenow")], [true, "60"]);

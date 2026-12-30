@@ -112,6 +112,7 @@ try { vm.runInContext(scSrc + "\n" + npSrc + "\nthis.NP = NP;", box); NP = box.N
 t("B the block runs on its own", !!NP, true);
 if (NP) {
     const NOW = Date.parse("2026-12-29T20:46:00Z");   // Tuesday 3:46 PM Eastern
+    const ACC = ACCOUNTS.map((x) => ({ id: x.id, network: x.network, language: x.language }));
     const v = (kind) => ({ id: "v" + Math.random(), kind: "video" });
     const pic = (id) => ({ id: id || "p" + Math.random(), kind: "image" });
     t("B type from the file: one video is a Reel", NP.typeOf([v()]), "reel");
@@ -127,16 +128,16 @@ if (NP) {
     // the next open slot
     const DEFAULT = NP.DEFAULT_SLOTS;
     t("B the default slots are Monday to Friday 9:00 AM, weekends off", DEFAULT.map((s) => [s.dow, s.time]), [[1, "09:00"], [2, "09:00"], [3, "09:00"], [4, "09:00"], [5, "09:00"]]);
-    t("B the next open slot is tomorrow morning when today's slot has passed", NP.nextSlot(DEFAULT, [], NOW, "").local, "2026-12-30 09:00");
-    t("B a slot that is taken is skipped", NP.nextSlot(DEFAULT, ["2026-12-30 09:00"], NOW, "").local, "2026-12-31 09:00");
-    t("B a slot under 10 minutes ahead is skipped", NP.nextSlot(DEFAULT, [], Date.parse("2026-12-30T13:55:00Z"), "").local, "2026-12-31 09:00");   // 8:55 AM Eastern
-    t("B a weekend is skipped", NP.nextSlot(DEFAULT, [], Date.parse("2027-01-01T20:00:00Z"), "").local, "2027-01-04 09:00");   // Friday afternoon, next is Monday
+    t("B the next open slot is tomorrow morning when today's slot has passed", NP.nextSlot(DEFAULT, [], ACC, NOW, "").local, "2026-12-30 09:00");
+    t("B a slot that is filled in both languages is skipped (signature changed 2026-12-30: items and accounts instead of a list of times)", NP.nextSlot(DEFAULT, [{ status: "scheduled", connection_id: "apex-instagram-en", scheduled_local: "2026-12-30 09:00" }, { status: "scheduled", connection_id: "apex-instagram-pt", scheduled_local: "2026-12-30 09:00" }], ACC, NOW, "").local, "2026-12-31 09:00");
+    t("B a slot under 10 minutes ahead is skipped", NP.nextSlot(DEFAULT, [], ACC, Date.parse("2026-12-30T13:55:00Z"), "").local, "2026-12-31 09:00");   // 8:55 AM Eastern
+    t("B a weekend is skipped", NP.nextSlot(DEFAULT, [], ACC, Date.parse("2027-01-01T20:00:00Z"), "").local, "2027-01-04 09:00");   // Friday afternoon, next is Monday
     const typed = [{ dow: 2, time: "09:00", type: "tip" }, { dow: 3, time: "09:00", type: "carousel" }, { dow: 4, time: "09:00", type: "reel" }];
-    t("B the slot for the content type wins (a tip goes to the Tuesday tip slot)", NP.nextSlot(typed, [], NOW, "tip").local, "2027-01-05 09:00");
-    t("B a reel goes to the Thursday reel slot", NP.nextSlot(typed, [], NOW, "reel").local, "2026-12-31 09:00");
-    t("B when no slot fits the type the first open slot is used and it says so", [NP.nextSlot([{ dow: 3, time: "09:00", type: "carousel" }], [], NOW, "tip").local, NP.nextSlot([{ dow: 3, time: "09:00", type: "carousel" }], [], NOW, "tip").typeMatch], ["2026-12-30 09:00", false]);
-    t("B no slots at all gives no suggestion (the person picks)", NP.nextSlot([], [], NOW, ""), null);
-    t("B across the clock change the day is still right (calendar days, not 24 hour steps)", NP.nextSlot(DEFAULT, [], Date.parse("2027-03-12T22:00:00Z"), "").local, "2027-03-15 09:00");
+    t("B the slot for the content type wins (a tip goes to the Tuesday tip slot)", NP.nextSlot(typed, [], ACC, NOW, "tip").local, "2027-01-05 09:00");
+    t("B a reel goes to the Thursday reel slot", NP.nextSlot(typed, [], ACC, NOW, "reel").local, "2026-12-31 09:00");
+    t("B when no slot fits the type the first open slot is used and it says so", [NP.nextSlot([{ dow: 3, time: "09:00", type: "carousel" }], [], ACC, NOW, "tip").local, NP.nextSlot([{ dow: 3, time: "09:00", type: "carousel" }], [], ACC, NOW, "tip").typeMatch], ["2026-12-30 09:00", false]);
+    t("B no slots at all gives no suggestion (the person picks)", NP.nextSlot([], [], ACC, NOW, ""), null);
+    t("B across the clock change the day is still right (calendar days, not 24 hour steps)", NP.nextSlot(DEFAULT, [], ACC, Date.parse("2027-03-12T22:00:00Z"), "").local, "2027-03-15 09:00");
 
     // the form and its refusals
     const media = (id, kind) => ({ id, kind: kind || "image" });
@@ -251,8 +252,8 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
 }
 {
     // the second slot when the first is taken, and the slot follows the type
-    const h = await opened(newStore([fakeItem({ id: "t1", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" })]));
-    t("C a slot that already has a post is skipped", h.one(".np-date").value, "2026-12-31");
+    const h = await opened(newStore([fakeItem({ id: "t1", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" }), fakeItem({ id: "t1p", connection_id: "apex-instagram-pt", status: "scheduled", approved_by: "x", scheduled_local: "2026-12-30 09:00" })]));   // both languages (edited 2026-12-30)
+    t("C a slot that is filled in both languages is skipped", h.one(".np-date").value, "2026-12-31");
     const h2 = await opened(newStore([]));
     h2.one(".np-date").value = "2027-01-04"; h2.fire(h2.one(".np-date"), "change");
     t("C the date can be changed by hand and the note about the automatic slot goes away", [h2.one(".np-date").value, h2.text(sheet(h2)).includes("Filled in for you")], ["2027-01-04", false]);

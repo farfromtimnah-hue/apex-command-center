@@ -388,6 +388,18 @@
 
     @media (max-width: 1099px) {
       .seg button[data-view="week"] { display: none; }
+      /* Month under 1100 px: each day is a tidy row of small marks (status dot and real logo per post, a dashed dot per empty slot).
+         No times, no titles. The whole day cell still opens the day list on tap or Enter, the same as before. */
+      #calHost .cgrid-cell { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 3px; padding: 4px; }
+      #calHost .cgrid-cell .cgrid-day-num { flex: 0 0 100%; }
+      #calHost .cgrid-cell .pc { flex-direction: row; align-items: center; gap: 2px; padding: 2px 3px; width: auto; max-width: 100%; }
+      #calHost .cgrid-cell .pc .pc-time, #calHost .cgrid-cell .pc .px { display: none; }
+      #calHost .cgrid-cell .pc .pn { display: inline-flex; align-items: center; overflow: visible; }
+      #calHost .cgrid-cell .pc .mk { display: inline-flex; align-items: center; }
+      #calHost .cgrid-cell .pc .mk-box { margin: 0 2px; }
+      #calHost .cgrid-cell .pc .mk-logo { height: 12px; }
+      #calHost .cgrid-cell .pc .mk-lang { font-size: 9px; margin-right: 0; }
+      #calHost .cgrid-cell .slot-chip { width: 14px; min-height: 14px; height: 14px; padding: 0; border-radius: 50%; font-size: 0; flex: none; }
     }
     @media (max-width: 1000px) {
       .legend-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -734,7 +746,24 @@
         return groups;
       }
       function filterItems(items, id) { return !id || id === "all" ? (items || []).slice() : (items || []).filter(function (it) { return it.connection_id === id; }); }
-      return { STATUS_WORDS: STATUS_WORDS, ORDER: ORDER, WARN: WARN, MOVABLE: MOVABLE, statusKey: statusKey, isMovable: isMovable, easternLocal: easternLocal, time12: time12, planMove: planMove, planApprove: planApprove, checkApprove: checkApprove, cleanMoved: cleanMoved, weekDates: weekDates, monthsOf: monthsOf, addDays: addDays, dow: dow, queueGroups: queueGroups, filterItems: filterItems, validDate: validDate };
+      // THE ONE RULE for "is this rhythm slot filled" (owner ruling 2026-12-30: both languages must be there for it to be filled).
+      // A slot made for ALL accounts is filled only when BOTH language accounts have a post at that day and time. A slot made for
+      // one language or one account is filled by a post on that language or account. A canceled post never counts; a draft does.
+      // Used by the next open slot, the empty slot pills in Month, Week and Queue, the weekly bar, Suggest and Put in next free slot.
+      // Answers { filled, missing: ["en","pt"] or ["pt"] or [an account id], partial: some are there but not all }.
+      function slotStatus(slot, date, items, accounts) {
+        var local = date + " " + slot.time, sc = slot.scope || "all", accts = accounts || [], langs = {}, ids = {};
+        (items || []).forEach(function (it) {
+          if (it.status === "canceled" || it.scheduled_local !== local) { return; }
+          for (var i = 0; i < accts.length; i++) { if (accts[i].id === it.connection_id) { langs[accts[i].language] = 1; ids[accts[i].id] = 1; } }
+        });
+        var need = [];
+        if (sc === "all") { ["en", "pt"].forEach(function (l) { if (!accts.length || accts.some(function (a) { return a.language === l; })) { need.push(l); } }); }
+        else { need.push(sc); }
+        var missing = need.filter(function (k) { return k === "en" || k === "pt" ? !langs[k] : !ids[k]; });
+        return { filled: missing.length === 0, missing: missing, partial: missing.length > 0 && missing.length < need.length };
+      }
+      return { slotStatus: slotStatus, STATUS_WORDS: STATUS_WORDS, ORDER: ORDER, WARN: WARN, MOVABLE: MOVABLE, statusKey: statusKey, isMovable: isMovable, easternLocal: easternLocal, time12: time12, planMove: planMove, planApprove: planApprove, checkApprove: checkApprove, cleanMoved: cleanMoved, weekDates: weekDates, monthsOf: monthsOf, addDays: addDays, dow: dow, queueGroups: queueGroups, filterItems: filterItems, validDate: validDate };
     })();
     /* SC-LOGIC-END */
 
@@ -769,16 +798,17 @@
       }
       // The next open slot at least 10 minutes ahead: a slot nobody used yet. A slot made for this content type wins
       // over an earlier slot made for another type, if it is within four weeks.
-      function nextSlot(slots, taken, nowMs, type) {
+      function nextSlot(slots, items, accounts, nowMs, type) {
         var from = SC.easternLocal(nowMs + 10 * 60000), today = from.slice(0, 10), found = [];
         for (var i = 0; i < 60; i++) {
           var date = SC.addDays(today, i), dw = SC.dow(date);
           (slots || []).forEach(function (s) {
             if (s.dow !== dw) { return; }
             var local = date + " " + s.time;
-            if (local < from || (taken || []).indexOf(local) >= 0) { return; }
+            var st = SC.slotStatus(s, date, items, accounts);
+            if (local < from || st.filled) { return; }
             var match = !type || !s.type || s.type === "any" || s.type === type || (s.type === "clip" && type === "reel");
-            found.push({ date: date, time: s.time, local: local, typeMatch: match });
+            found.push({ date: date, time: s.time, local: local, typeMatch: match, missing: st.missing });
           });
         }
         found.sort(function (a, b) { return a.local < b.local ? -1 : a.local > b.local ? 1 : 0; });
@@ -786,7 +816,7 @@
         for (var j = 0; j < found.length; j++) { if (found[j].typeMatch && found[j].local <= limit) { return found[j]; } }
         if (!found.length) { return null; }
         var first = found[0];
-        return { date: first.date, time: first.time, local: first.local, typeMatch: !type };
+        return { date: first.date, time: first.time, local: first.local, typeMatch: !type, missing: first.missing };
       }
       function err(code, pt, en) { return { code: code, pt: pt, en: en }; }
       var LNAME = { en: ["inglês", "English"], pt: ["português", "Portuguese"] };
@@ -867,10 +897,11 @@
         return acct.id === sc;
       }
       function isFilled(slot, date, items, accounts) {
-        var local = date + " " + slot.time;
-        return (items || []).some(function (it) { return it.status !== "canceled" && it.scheduled_local === local && fits(slot, acctOf(accounts, it.connection_id)); });
+        return SC.slotStatus(slot, date, items, accounts).filled;
       }
       function sortEmpty(list) { list.sort(function (a, b) { return a.local < b.local ? -1 : a.local > b.local ? 1 : 0; }); return list; }
+      // Does what is missing in a slot concern this account (its language, or the account itself)?
+      function concerns(missing, acct) { return !!acct && (missing || []).some(function (k) { return k === acct.language || k === acct.id; }); }
       // Empty slots from a date on, only those at least 10 minutes ahead of the clock.
       function emptySlots(slots, items, accounts, fromDate, days, nowMs, filter) {
         var from = SC.easternLocal(nowMs + 10 * 60000), out = [], fa = filter && filter !== "all" ? acctOf(accounts, filter) : null;
@@ -879,9 +910,10 @@
           (slots || []).forEach(function (s) {
             if (s.dow !== dw) { return; }
             var local = date + " " + s.time;
-            if (local < from || isFilled(s, date, items, accounts)) { return; }
-            if (filter && filter !== "all" && !fits(s, fa)) { return; }
-            out.push({ date: date, time: s.time, local: local, slot: s });
+            var st = SC.slotStatus(s, date, items, accounts);
+            if (local < from || st.filled) { return; }
+            if (filter && filter !== "all" && (!fits(s, fa) || !concerns(st.missing, fa))) { return; }
+            out.push({ date: date, time: s.time, local: local, slot: s, missing: st.missing, partial: st.partial });
           });
         }
         return sortEmpty(out);
@@ -894,7 +926,8 @@
           (slots || []).forEach(function (s) {
             if (s.dow !== dw) { return; }
             total++;
-            if (isFilled(s, date, items, accounts)) { filled++; } else { empty.push({ date: date, time: s.time, local: date + " " + s.time, slot: s }); }
+            var st = SC.slotStatus(s, date, items, accounts);
+            if (st.filled) { filled++; } else { empty.push({ date: date, time: s.time, local: date + " " + s.time, slot: s, missing: st.missing, partial: st.partial }); }
           });
         }
         return { total: total, filled: filled, pct: total ? Math.round(filled * 100 / total) : null, empty: sortEmpty(empty) };
@@ -926,7 +959,7 @@
           var e = empties[i];
           for (var j = 0; j < ranked.length; j++) {
             var d = ranked[j];
-            if (used[d.id] || (!allowAll && !isReady(d)) || !fits(e.slot, acctOf(accounts, d.connection_id)) || !typeFits(e.slot.type, d)) { continue; }
+            if (used[d.id] || (!allowAll && !isReady(d)) || !fits(e.slot, acctOf(accounts, d.connection_id)) || (e.missing && !concerns(e.missing, acctOf(accounts, d.connection_id))) || !typeFits(e.slot.type, d)) { continue; }
             used[d.id] = 1; out.push({ slot: e, draft: d }); break;
           }
         }
@@ -1501,7 +1534,7 @@
       chip.title = statusWord(it) + ": " + (it.caption || "");
       var pm = el("span", "pm");
       pm.appendChild(dot(key));
-      pm.appendChild(el("span", "", timeOf(it)));
+      pm.appendChild(el("span", "pc-time", timeOf(it)));
       pm.appendChild(el("span", "sr", statusWord(it)));
       if (starSet.indexOf(it.id) >= 0) { pm.appendChild(starNode()); }
       chip.appendChild(pm);
@@ -1801,7 +1834,17 @@
       emptyFor(fromDate, days).forEach(function (e) { (map[e.date] = map[e.date] || []).push(e); });
       return map;
     }
-    function slotLabel(e) { return t("Espaço vazio ", "Empty slot ") + SC.time12(e.local); }
+    // A slot with one language already in it says which one is still missing. A slot with nothing in it says nothing extra.
+    function missingWords(e) {
+      if (!e || !e.partial) { return ""; }
+      return e.missing.map(function (k) {
+        if (k === "en") { return t("inglês faltando", "English missing"); }
+        if (k === "pt") { return t("português faltando", "Portuguese missing"); }
+        var a = RH.acctOf(accountList(), k);
+        return t((a ? a.name : "conta") + " faltando", (a ? a.name : "account") + " missing");
+      }).join(", ");
+    }
+    function slotLabel(e) { return t("Espaço vazio ", "Empty slot ") + SC.time12(e.local) + (missingWords(e) ? " (" + missingWords(e) + ")" : ""); }
     function slotNode(e, cls) {
       var b = el("button", cls, slotLabel(e) + (cls === "slot-card" && e.slot.type && e.slot.type !== "any" ? " · " + typeLabel(e.slot.type) : ""));
       b.type = "button";
@@ -1827,7 +1870,7 @@
         var fill = el("i", ""); fill.style.width = p.pct + "%"; bar.appendChild(fill);
         row.appendChild(bar);
         var left = p.empty.filter(function (e) { return e.local >= SC.easternLocal(nowMs() + 10 * 60000); });
-        if (left.length) { row.appendChild(el("span", "sc-note", t("Vazios: ", "Empty: ") + left.map(function (e) { return dayLabel(e.date) + " " + SC.time12(e.local); }).join(", "))); }
+        if (left.length) { row.appendChild(el("span", "sc-note", t("Vazios: ", "Empty: ") + left.map(function (e) { return dayLabel(e.date) + " " + SC.time12(e.local) + (missingWords(e) ? " (" + missingWords(e) + ")" : ""); }).join(", "))); }
         host.appendChild(row);
       });
       host.appendChild(el("div", "sc-note", state.data.rhythm && state.data.rhythm.saved
@@ -2008,8 +2051,7 @@
     function chanName(l, c) { var a = c === "yt" ? ytAccountOf(l) : accountOf(l, c); return a ? a.name : (c === "ig" ? "Instagram" : c === "fb" ? "Facebook Page" : "YouTube"); }
     function typeName(k) { return TYPE_NAMES(k); }
     function TYPE_NAMES(k) { var x = NP.TYPES[k]; return x ? (isEn() ? x.en : x.pt) : k; }
-    function takenSlots() { var out = []; allItems().forEach(function (it) { if (it.scheduled_local && it.status !== "canceled") { out.push(it.scheduled_local); } }); return out; }
-    function ensureMonths(list) {
+        function ensureMonths(list) {
       var need = list.filter(function (m) { return !state.months[m]; });
       return Promise.all(need.map(fetchMonth)).then(function (res) { res.forEach(function (x) { if (x.r.ok) { state.months[x.body.month] = x.body.items; mergeMedia(x.body.media); } }); });
     }
@@ -2019,7 +2061,7 @@
     }
     function autoSlot(sh) {
       if (!sh.dateAuto || sh.editId) { return; }
-      var s = NP.nextSlot(slotsNow(), takenSlots(), nowMs(), typeForSlot(sh));
+      var s = NP.nextSlot(slotsNow(), allItems(), accountList(), nowMs(), typeForSlot(sh));
       if (!s) { return; }
       sh.date = s.date;
       var h = Number(s.time.slice(0, 2));

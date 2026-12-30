@@ -12271,14 +12271,25 @@ function gmDRenderConditions(jobId) {
     '</div>';
   (d && d.photos || []).forEach(function(p) { gmDLoadImg("gmCondImg_" + p.id, p.url); });
 }
+// The Worker returns an absolute file address; apiFetch adds the Worker address itself,
+// so the address must go in as a path only (an absolute one doubled the host and the
+// picture never loaded: bugs/apex-before-photos-show-grey-tile-labeled-recibo-instead-of-the-photo).
+function gmApiPath(url) { return String(url || "").replace(/^https?:\/\/[^\/]+/, ""); }
 function gmDLoadImg(elId, url) {
   var img = document.getElementById(elId);
   if (!img) { return; }
-  apiFetch(url).then(function(res) { return res.ok ? res.blob() : null; }).then(function(blob) {
-    if (!blob) { return; }
+  function failed() {
+    var el = document.getElementById(elId);
+    if (!el) { return; }
+    el.title = gmT("A foto foi recebida e está salva. A prévia não carregou; toque para recarregar.", "The photo was received and is saved. The preview did not load; tap to reload it.");
+    el.onclick = function() { el.onclick = null; gmDLoadImg(elId, url); };
+    gmToast(gmT("Não foi possível carregar a prévia. A foto foi recebida e está salva.", "Could not load the preview. The photo was received and is saved."));
+  }
+  apiFetch(gmApiPath(url)).then(function(res) { return res.ok ? res.blob() : null; }).then(function(blob) {
+    if (!blob) { failed(); return; }
     var u = URL.createObjectURL(blob); gmPhotoObjectUrls[elId] = u;
     var el = document.getElementById(elId); if (el) { el.src = u; el.classList.remove("gm-photo-loading"); }
-  }).catch(function(e) { console.error(e); });
+  }).catch(function(e) { console.error(e); failed(); });
 }
 // Several photos at once, one shared (optional) note, uploaded one after the
 // other; the project sheet comes back scrolled to the photos afterwards.
@@ -12396,7 +12407,7 @@ function gmDPunchRestore(jobId, itemId) {
   gmApi("punch/" + encodeURIComponent(itemId), { method: "PUT", body: { removed: false } }).then(function(d) { gmToast(gmT("Pendência restaurada", "Item restored")); gmDPunchVoidNote(d); gmDLoadJobTools(jobId); }).catch(function(e) { gmToast(e.message); console.error(e); });
 }
 function gmDOpenPunchPhoto(url) {
-  apiFetch(url).then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.blob(); }).then(function(blob) { if (gmInApp()) { gmAppViewBlob(blob); return; } var u = URL.createObjectURL(blob); gmPhotoObjectUrls["file-" + Date.now()] = u; window.open(u, "_blank"); }).catch(function(e) { gmToast(e.message); });
+  apiFetch(gmApiPath(url)).then(function(res) { if (!res.ok) { throw new Error("HTTP " + res.status); } return res.blob(); }).then(function(blob) { if (gmInApp()) { gmAppViewBlob(blob); return; } var u = URL.createObjectURL(blob); gmPhotoObjectUrls["file-" + Date.now()] = u; window.open(u, "_blank"); }).catch(function(e) { gmToast(e.message); });
 }
 
 // ── D4: lienors (Notices to Owner) and releases ──────────────────────────

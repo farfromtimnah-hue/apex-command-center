@@ -204,7 +204,7 @@ try {
     t("no innerHTML, no pop-ups in the page script", [/innerHTML/.test(script), /(^|[^A-Za-z.])(alert|confirm|prompt)\(/.test(script)], [false, false]);
     // item A: the calm look
     t("A: no solid black chip or square: the old black network squares and the black pill button class are gone", [/\.inbox-ico/.test(css), /inbox-ico/.test(script), /\.btn-gold\s*\{[^}]*var\(--text\)/.test(css)], [false, false, false]);
-    t("A: one solid black button class for the single main action (Send), the rest are outlines", [/\.btn-main\s*\{[^}]*background:\s*var\(--text\)/.test(css), (script.match(/"btn-main"/g) || []).length >= 1, /btn\(t\("Enviar", "Send"\), "btn-main"/.test(script)], [true, true, true]);
+    t("A: one gold outlined button class for the main action (Send), no solid black", [/\.btn-main\s*\{[^}]*background:\s*var\(--gold-dim\)/.test(css), (script.match(/"btn-main"/g) || []).length >= 1, /btn\(t\("Enviar", "Send"\), "btn-main"/.test(script)], [true, true, true]);
     t("A: selected quick button is a soft gold fill with a gold outline and dark text", [/\.inbox-quick button\.is-on\s*\{[^}]*rgba\(201,\s*164,\s*58,\s*\.14\)/.test(css), /\.inbox-quick button\.is-on\s*\{[^}]*border-color:\s*(var\(--gold\)|#c9a43a)/i.test(css), /\.inbox-quick button\.is-on\s*\{[^}]*color:\s*var\(--text\)/.test(css)], [true, true, true]);
     t("A: gold text uses #7a5c2e, never #C9A43A as a text colour in the inbox rules", [/#7a5c2e/i.test(css), /\.inbox[^{]*\{[^}]*[^-]color:\s*#c9a43a/i.test(css)], [true, false]);
     t("A: thin neutral outlines on the inbox buttons", /\.inbox-quick button\s*\{[^}]*border:\s*1px solid/.test(css), true);

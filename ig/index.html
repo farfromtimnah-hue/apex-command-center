@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e0d0b">
+<meta name="robots" content="noindex, nofollow">
+<title>Apex</title>
+<meta name="description" content="Sign up for Apex, become an affiliate, or ask for more information.">
+<link rel="icon" href="../join/img/mark.png">
+<link rel="stylesheet" href="../join/site.css?v=1798530000">
+<style>
+/* Instagram link page. Everything here uses the join site's own tokens (site.css). */
+html,body{min-height:100%}
+body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;background:var(--ink)}
+.lp-bar{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;background:rgb(0 0 0);padding:max(.75rem,env(safe-area-inset-top)) var(--s2) .75rem;box-shadow:0 1px 0 var(--line)}
+.lp-bar img{height:1.75rem;width:auto}
+.lp-main{position:relative;flex:1;display:flex;flex-direction:column;justify-content:flex-start;isolation:isolate;padding:var(--s2) var(--s2) max(var(--s2),env(safe-area-inset-bottom))}
+.lp-main::before{content:"";position:absolute;inset:0;z-index:-2;background:url(../join/img/mountain.webp) 30% 40%/cover no-repeat;animation:settle 4.8s var(--out) both}
+.lp-main::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(14,13,11,.5) 0,rgba(14,13,11,.3) 35%,rgba(14,13,11,.72) 100%)}
+.lp-in{width:100%;max-width:26rem;margin-inline:auto;display:grid;gap:var(--s2)}
+.lp-head{text-align:center;animation:rise .6s var(--out) both}
+.lp-head h1{font-size:clamp(1.5rem,7vw,1.875rem);letter-spacing:-.03em;line-height:1.1;text-shadow:0 1px 14px rgba(0,0,0,.55)}
+.lp-head p{margin-top:.35rem;font-size:var(--t-small);color:var(--cream);line-height:1.4;text-shadow:0 1px 10px rgba(0,0,0,.55)}
+.lp-pills{display:grid;grid-template-columns:1fr 1fr;gap:.625rem;animation:rise .6s .08s var(--out) both}
+.lp-pills .btn{width:100%;min-height:3.25rem;padding:0 .5rem;font-size:.9375rem;line-height:1.15;font-weight:600;box-shadow:0 10px 28px -10px rgba(0,0,0,.7)}
+.lp-pills .btn.ghost{background:rgba(14,13,11,.55);color:var(--cream);box-shadow:inset 0 0 0 1px rgba(241,235,224,.3),0 10px 28px -10px rgba(0,0,0,.7);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.lp-pills .btn.ghost[aria-pressed="true"]{background:rgba(201,164,58,.18);box-shadow:inset 0 0 0 2px var(--gold),0 10px 28px -10px rgba(0,0,0,.7)}
+@media (hover:hover){.lp-pills .btn.ghost:hover{background:rgba(241,235,224,.14)}}
+.lp-card{padding:var(--s2);border-radius:1.5rem;background:rgba(16,13,11,.58);-webkit-backdrop-filter:blur(14px) saturate(120%);backdrop-filter:blur(14px) saturate(120%);box-shadow:0 30px 80px rgba(0,0,0,.4),inset 0 0 0 1px rgba(255,255,255,.14);animation:rise .6s .16s var(--out) both}
+.lp-card h2{font-size:1.125rem;letter-spacing:-.02em;line-height:1.2}
+.lp-card .sub{color:var(--muted);font-size:var(--t-small);line-height:1.35;margin-top:.15rem}
+.lp-grid{display:grid;grid-template-columns:1fr 1fr;gap:.625rem;margin-top:.75rem}
+.lp-grid .full{grid-column:1/-1}
+.lp-card .fld{gap:.25rem;min-width:0}
+.lp-card .fld label{font-size:.8125rem;font-weight:600;color:var(--muted);letter-spacing:.01em}
+.lp-card .fld input,.lp-card .fld select{min-height:2.875rem;padding:.5rem .875rem;border-radius:.875rem;font-size:1rem}
+.lp-card .fld select{padding:.5rem .5rem;appearance:none;-webkit-appearance:none;background-image:none}
+.lp-card .opt-tag{margin-left:.25rem;font-size:.75rem}
+.lp-card .btn.send{width:100%;margin-top:.75rem;min-height:3.25rem;font-weight:600}
+.lp-card .btn.send[disabled]{opacity:.7}
+.lp-card .err-all{margin-top:.5rem;text-align:center}
+.lp-card .err{font-size:.8125rem}
+.lp-done{text-align:center;padding:var(--s2) var(--s1)}
+.lp-done h2{font-size:1.375rem}
+.lp-done p{color:var(--muted);margin-top:.5rem;font-size:var(--t-small)}
+@media (max-height:700px){.lp-head p{display:none}.lp-in{gap:.625rem}.lp-grid{margin-top:.5rem;gap:.5rem}.lp-card .sub{display:none}}
+@media (min-width:600px){.lp-main{justify-content:center}.lp-in{gap:var(--s3)}}
+@media (prefers-reduced-motion:reduce){.lp-main::before,.lp-head,.lp-pills,.lp-card{animation:none}}
+</style>
+</head>
+<body class="lp">
+<header class="lp-bar"><a href="../join/index.html" aria-label="Apex"><img src="../join/img/apex-logo.png" alt="Apex" width="353" height="88"></a></header>
+<main class="lp-main" id="main">
+  <div class="lp-in">
+    <div class="lp-head">
+      <h1>Run your whole business from one app.</h1>
+      <p>Pick your industry and start today, or ask us anything first.</p>
+    </div>
+    <div class="lp-pills">
+      <button class="btn ghost" type="button" id="aff" aria-pressed="false">Request to be an affiliate</button>
+      <a class="btn" id="signup" href="../join/pay.html?src=ig">Sign up for Apex</a>
+    </div>
+    <section class="lp-card" id="card" aria-labelledby="lp-h">
+      <form id="lp-form" novalidate>
+        <h2 id="lp-h">Request more information</h2>
+        <p class="sub" id="lp-sub">Join the waitlist. Business name plus a phone or email.</p>
+        <div class="lp-grid">
+          <p class="fld full"><label for="f-biz">Business name</label><input id="f-biz" name="empresa" type="text" autocomplete="organization" required maxlength="200"><span class="err" id="e-biz" role="alert"></span></p>
+          <p class="fld"><label for="f-name">First name</label><input id="f-name" name="nome" type="text" autocomplete="given-name" maxlength="100"></p>
+          <p class="fld"><label for="f-phone">Phone<span class="opt-tag">or email</span></label><input id="f-phone" name="telefone" type="tel" inputmode="tel" autocomplete="tel" maxlength="60" placeholder="(555) 555-5555"><span class="err" id="e-phone" role="alert"></span></p>
+          <p class="fld"><label for="f-email">Email<span class="opt-tag">or phone</span></label><input id="f-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="200"><span class="err" id="e-email" role="alert"></span></p>
+          <p class="fld" id="ind-wrap"><label for="f-ind">Industry<span class="opt-tag">optional</span></label>
+            <select id="f-ind" name="setor"><option value="">Choose</option><option>Pools</option><option>Pavers</option><option>Outdoor living</option><option>Tile</option><option>Wood flooring</option><option>Home exteriors</option><option>Drywall and interiors</option><option>Stone and marble</option><option>General construction</option><option>Cleaning</option><option>Home systems</option><option>Landscaping and trees</option><option>Home services</option><option>Water filters</option><option>Cakes and bakery</option><option>Boutique and fashion</option><option>Something else</option></select></p>
+          <p class="trap" aria-hidden="true"><label for="f-web">Leave this empty</label><input id="f-web" name="website" type="text" tabindex="-1" autocomplete="off"></p>
+        </div>
+        <p class="status err err-all" id="e-all" role="alert"></p>
+        <button class="btn send" type="submit" id="go">Join the waitlist</button>
+      </form>
+      <div class="lp-done" id="done" hidden tabindex="-1">
+        <p class="eyebrow">You are on the list</p>
+        <h2 id="done-h">Thank you. You are on the waitlist.</h2>
+        <p id="done-p">We have your details and will reach out soon.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+(function () {
+  var API = 'https://apex-api.farfromtimnah.workers.dev/api/apex-referral/yeraxfdddxpz5b';
+  var SRC = 'ig', CHANNEL = 'Instagram';
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $('lp-form'), go = $('go'), aff = $('aff'), openedAt = Date.now(), sending = false, affiliate = false;
+  /* The same source tag as the short channel links; join/boot.js saves it for the whole visit on the sign up pages. */
+  var q = new URLSearchParams(window.location.search), ref = q.get('ref');
+  var tail = (ref && /^[a-z2-7]{10,40}$/.test(ref)) ? '&ref=' + ref : '';
+  $('signup').href = '../join/pay.html?src=' + SRC + tail;
+  aff.addEventListener('click', function () {
+    affiliate = !affiliate;
+    aff.setAttribute('aria-pressed', affiliate ? 'true' : 'false');
+    $('lp-h').textContent = affiliate ? 'Request to become an affiliate' : 'Request more information';
+    $('lp-sub').textContent = affiliate ? 'We review every request. Business name plus a phone or email.' : 'Join the waitlist. Business name plus a phone or email.';
+    go.textContent = affiliate ? 'Send my request' : 'Join the waitlist';
+    $('ind-wrap').hidden = affiliate;
+    $('card').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+  var fail = function (id, t) { $(id).textContent = t; };
+  var valid = function () {
+    ['e-biz', 'e-phone', 'e-email', 'e-all'].forEach(function (i) { fail(i, ''); });
+    var ok = true, biz = $('f-biz').value.trim(), ph = $('f-phone').value.trim(), em = $('f-email').value.trim();
+    if (!biz) { fail('e-biz', 'Please enter your business name.'); $('f-biz').focus(); ok = false; }
+    if (ph && !/^[0-9+()\-.\s]{7,60}$/.test(ph)) { fail('e-phone', 'Enter a valid phone number.'); if (ok) { $('f-phone').focus(); } ok = false; }
+    if (em && !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(em)) { fail('e-email', 'Enter a valid email.'); if (ok) { $('f-email').focus(); } ok = false; }
+    if (ok && !ph && !em) { fail('e-all', 'Add a phone number or an email so we can reach you.'); $('f-phone').focus(); ok = false; }
+    return ok;
+  };
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (sending || !valid()) { return; }
+    var first = $('f-name').value.trim(), biz = $('f-biz').value.trim();
+    var body = {
+      nome: first || biz,
+      telefone: $('f-phone').value.trim() || null,
+      email: $('f-email').value.trim() || null,
+      empresa: biz,
+      setor: affiliate ? null : ($('f-ind').value || null),
+      nota: 'From the Instagram link page. ' + (affiliate ? 'AFFILIATE REQUEST, PENDING REVIEW. Not approved.' : 'Asked for the waitlist and more information.'),
+      idioma: 'en',
+      origem: 'website',
+      origem_detalhe: CHANNEL,
+      website: $('f-web').value,
+      elapsed_ms: Date.now() - openedAt
+    };
+    sending = true; go.disabled = true; var label = go.textContent; go.textContent = 'Sending';
+    window.fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) { throw new Error('status ' + r.status); } return r.json(); })
+      .then(function () {
+        form.hidden = true; var d = $('done'); d.hidden = false;
+        if (affiliate) { $('done-h').textContent = 'Request received.'; $('done-p').textContent = 'Thank you. We review every request and will be in touch.'; $('done').querySelector('.eyebrow').textContent = 'Request sent'; } else $('done-h').textContent = first ? 'Thank you, ' + first + '. You are on the waitlist.' : 'Thank you. You are on the waitlist.';
+        d.focus();
+      })
+      .catch(function () { sending = false; go.disabled = false; go.textContent = label; fail('e-all', 'Something went wrong. Please try again in a moment.'); });
+  });
+})();
+</script>
+</body>
+</html>

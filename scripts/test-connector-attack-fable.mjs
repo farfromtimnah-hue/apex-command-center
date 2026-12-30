@@ -266,7 +266,7 @@ const counts = (w, biz) => JSON.stringify(w.ns.rows("mcpb:" + biz));
   // C2. The same request sent ten times at once counts once (a double tap is not five requests).
   const one = await startFlow(w);
   const same = await Promise.all(Array.from({ length: 10 }, () => api(w, w.A.token, "POST", "/api/claude/requests", { p: one.p, g: one.g })));
-  ok(same.every((r) => r.status === 200) && count("biz_1", "mcp_reqp:login:owner1:") === 1, "C2. the same request sent 10 times at once is answered each time and counts once", [same.map((r) => r.status), count("biz_1", "mcp_reqp:login:owner1:")]);
+  ok(same.every((r) => r.status === 200) && count("biz_1", "mcp_reqp:owner:") === 1, "C2. the same request sent 10 times at once is answered each time and counts once", [same.map((r) => r.status), count("biz_1", "mcp_reqp:owner:")]);
   // C3. Nothing a refused person can do gives the count back: deny, disconnect, a new sign in session, another app.
   ok((await api(w, w.pat.token, "POST", "/api/claude/requests/" + flows[0].id + "/decision", { allow: false })).status !== 500, "(the partner denies one of the five)");
   await api(w, w.pat.token, "DELETE", "/api/clients/biz_1/claude/connection?mine=1");
@@ -282,7 +282,7 @@ const counts = (w, biz) => JSON.stringify(w.ns.rows("mcpb:" + biz));
   // C4. Text in the request body never picks who is counted.
   const f4 = await startFlow(w);
   const r4 = await api(w, w.pat.token, "POST", "/api/claude/requests", { p: f4.p, g: f4.g, person: "login:owner1", approver_key: "owner1", username: "OWNER1 ", email: "Owner1@Example.Test", role: "client" });
-  ok(r4.status === 429 && count("biz_1", "mcp_reqp:login:owner1:") === 1, "C4. a refused person naming the owner (in other case, with a space) in the request body is still refused, and the owner's count does not move", r4.status);
+  ok(r4.status === 429 && count("biz_1", "mcp_reqp:owner:") === 1, "C4. a refused person naming the owner (in other case, with a space) in the request body is still refused, and the owner's count does not move", r4.status);
   // C5. The counter itself: bad numbers count nothing and are never read as "no limit".
   const obj = w.ns.direct("mcpb:biz_1");
   const before = counts(w, "biz_1");
@@ -301,7 +301,7 @@ const counts = (w, biz) => JSON.stringify(w.ns.rows("mcpb:" + biz));
   const odd = "login:x:" + day + "' OR 1=1 --";
   for (let i = 0; i < 5; i++) { await obj.mcpCountRequest(day, "odd-" + i, 20, 600, clock.now, odd, 5); }
   const sixth = await obj.mcpCountRequest(day, "odd-6", 20, 600, clock.now, odd, 5);
-  ok(sixth.ok === false && sixth.limit === "requests_person" && count("biz_1", "mcp_reqp:login:owner1:") === 1 && count("biz_1", "mcp_reqp:" + odd + ":") === 5, "C5. a person key that holds a quote, SQL words and a date is counted as itself and moves nobody else's count");
+  ok(sixth.ok === false && sixth.limit === "requests_person" && count("biz_1", "mcp_reqp:owner:") === 1 && count("biz_1", "mcp_reqp:" + odd + ":") === 5, "C5. a person key that holds a quote, SQL words and a date is counted as itself and moves nobody else's count");
   // C6. The business ceiling: 20. (Its own world: four people at 5 each, then a fifth.)
   const w2 = world();
   w2.keepCounts = true;
@@ -677,7 +677,7 @@ const pathTo = (seen, n) => { const p = []; while (n) { p.unshift(n); n = seen.g
 }
 
 // ======================================================================
-// H. THE DISCONNECT LOG LINE: what it holds today (it lacks who and how many). A CHANGE here is a change of the log.
+// H. THE DISCONNECT LOG LINE: who pressed it and how many ended (X4, closed 2026-12-30). A CHANGE here is a change of the log.
 // ======================================================================
 {
   const w = world();
@@ -686,21 +686,20 @@ const pathTo = (seen, n) => { const p = []; while (n) { p.unshift(n); n = seen.g
   const rows = w.d.all("SELECT * FROM ai_action_log WHERE client_id = 'biz_1' AND tool = 'disconnect'");
   ok(r.status === 200 && r.text === JSON.stringify({ ok: true }) && rows.length === 1, "H1. the owner's disconnect everyone ended 3 connections of 2 people and wrote ONE log line; its answer is exactly {\"ok\":true} (no count)", [r.text, rows.length]);
   const row = rows[0] || {};
-  ok(row.tool === "disconnect" && row.result === "ok" && row.arg_names === null && row.connection_id === null && row.ai_user_id === null && row.oauth_client === null && (row.record_ids === null || row.record_ids === undefined) && row.error_code === null,
-    "H1. KNOWN GAP, confirmed: that line holds only the business, the time, the word disconnect and the word ok. It names no person who pressed it, no connection, no app and no number of connections ended", row);
-  ok(JSON.stringify(row).indexOf("owner1") === -1 && JSON.stringify(row).indexOf(a1.id) === -1 && JSON.stringify(row).indexOf(a2.id) === -1 && JSON.stringify(row).indexOf(p1.id) === -1 && !/\b3\b/.test(JSON.stringify([row.arg_names, row.result, row.record_ids])), "H1. the line holds no sign in name, none of the three connection ids and no count");
-  // One partner's own disconnect writes the same line: the log cannot tell the two apart.
+  // X4 closed 2026-12-30: the line now names who pressed it (role and sign in name) and how many connections ended. Never an id or a token.
+  ok(row.tool === "disconnect" && row.result === "ok" && row.arg_names === JSON.stringify(["by:owner:owner1", "ended:3"]) && row.connection_id === null && row.ai_user_id === null && row.oauth_client === null && (row.record_ids === null || row.record_ids === undefined) && row.error_code === null,
+    "H1. (X4 closed) that line names the owner who pressed it and the number of connections ended (3); no connection id, no app", row);
+  ok(JSON.stringify(row).indexOf(a1.id) === -1 && JSON.stringify(row).indexOf(a2.id) === -1 && JSON.stringify(row).indexOf(p1.id) === -1, "H1. the line holds none of the three connection ids");
+  // One partner's own disconnect writes a line that says it was the partner and 1 ended: the two can be told apart.
   const w2 = world();
   await must(w2, w2.A.token); await must(w2, w2.pat.token);
   await api(w2, w2.pat.token, "DELETE", "/api/clients/biz_1/claude/connection?mine=1");
   const row2 = w2.d.all("SELECT tool, arg_names, result, connection_id, ai_user_id, oauth_client FROM ai_action_log WHERE client_id = 'biz_1' AND tool = 'disconnect'")[0] || {};
-  ok(JSON.stringify(row2) === JSON.stringify({ tool: row.tool, arg_names: row.arg_names, result: row.result, connection_id: row.connection_id, ai_user_id: row.ai_user_id, oauth_client: row.oauth_client }),
-    "H1. a partner ending only their own connection writes a line with the same words as the owner ending everyone's: the log cannot tell the two apart", row2);
+  ok(row2.arg_names === JSON.stringify(["by:partner:partner-pat", "ended:1"]) && row2.arg_names !== row.arg_names, "H1. a partner ending only their own connection writes a line that names the partner and 1 ended: it is not the owner's line", row2);
   const card = await api(w, w.A.token, "GET", "/api/clients/biz_1/claude");
   const line = card.json && Array.isArray(card.json.log) ? card.json.log.filter((l) => l.tool === "disconnect")[0] : null;
-  ok(card.status === 200 && (!card.json.log || !line || JSON.stringify(Object.keys(line).sort()) === JSON.stringify(["at", "result", "tool"])), "H1. on the owner's card that line shows the time, disconnect and ok, with no name", line);
-  const src = workerSrc;
-  ok(src.indexOf('await data.logAppend("disconnect", "ok", null);') !== -1 && (src.match(/logAppend\("disconnect"/g) || []).length === 1, "H1. the exact source text of the line: await data.logAppend(\"disconnect\", \"ok\", null);  (one place)");
+  ok(card.status === 200 && (!card.json.log || !line || JSON.stringify(Object.keys(line).sort()) === JSON.stringify(["at", "result", "tool"])), "H1. on the owner's card that line still shows the time, disconnect and ok (the card does not show the name column)", line);
+  ok((workerSrc.match(/logAppend\("disconnect"/g) || []).length === 1, "H1. the disconnect log line is written in one place");
 }
 
 T.done();

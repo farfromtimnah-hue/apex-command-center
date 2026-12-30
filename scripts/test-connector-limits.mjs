@@ -618,8 +618,8 @@ clock.now = START;
   for (let i = 0; i < 5; i++) { const r = await ask(w.A.token); if (r.status !== 200) { ok(false, "the owner's request " + (i + 1) + " of the day passes", r.text); } }
   ok(isBusy(await ask(w.A.token)), "the password sign in's 6th request of the day is BUSY");
   const calls = w.ns.calls.filter((x) => x.method === "mcpCountRequest");
-  ok(calls.length === 6 && calls.every((x) => x.name === "mcpb:biz_1" && x.args[2] === 20 && x.args[5] === "login:owner1" && x.args[6] === 5), "each is counted in the object of its own business, by the approver key of the session, 20 for the business and 5 for the person", calls.slice(0, 1));
-  ok((await ask(w.A.google())).status === 200, "the Google sign in of the same business is another approver key: it still passes (5 used up by one sign in does not block the other)");
+  ok(calls.length === 6 && calls.every((x) => x.name === "mcpb:biz_1" && x.args[2] === 20 && x.args[5] === "owner" && x.args[6] === 5), "each is counted in the object of its own business, by the approver key of the session, 20 for the business and 5 for the person", calls.slice(0, 1));
+  ok(isBusy(await ask(w.A.google())), "the Google sign in of the same owner is the SAME person (X1, 2026-12-30): the 5 used up by the sign in name stop it too");
   ok((await ask(w.B.token)).status === 200, "and another business is never touched");
   // Nobody who is not signed in can spend a count.
   const before = w.ns.calls.length;
@@ -632,7 +632,7 @@ clock.now = START;
   const f = await startFlow(w);
   const forged = await w.send({ origin: API, path: "/api/claude/requests", body: { p: f.p, g: f.g, person: "login:somebody-else" }, token: w.B.token });
   const last = w.ns.calls.filter((x) => x.method === "mcpCountRequest").pop();
-  ok(last.args[5] === "login:owner2" && last.name === "mcpb:biz_2", "a person named in the body changes nothing: the key is the session's own", [forged.status, last.args[5]]);
+  ok(last.args[5] === "owner" && last.name === "mcpb:biz_2", "a person named in the body changes nothing: the key is the session's own", [forged.status, last.args[5]]);
 }
 
 // ======================================================================

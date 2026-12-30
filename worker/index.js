@@ -694,7 +694,7 @@ var MCP_AI_ACTOR = "Claude (AI)";
 // Bindings an action's copy of env never carries: everything that can send,
 // charge, call another service or sign in. The handlers an action calls make
 // no outbound call; this is the second wall.
-var MCP_ACTION_ENV_CUT = /TWILIO|TELEGRAM|RESEND|SENDGRID|POSTMARK|MAIL|SMTP|APNS|FCM|PUSH|STRIPE|PLAID|WEBHOOK|ZOHO|META|FACEBOOK|THUMBTACK|ABC|SRS|QXO|GOOGLE|STYTCH|SLACK|OPENAI|ANTHROPIC|CLAUDE|VAULT|FIREBASE|REMINDER|BILLING|APPLE|TOKEN|SECRET|KEY/i;
+var MCP_ACTION_ENV_CUT = /TWILIO|TELEGRAM|RESEND|SENDGRID|POSTMARK|MAIL|SMTP|APNS|FCM|PUSH|STRIPE|PLAID|WEBHOOK|ZOHO|META|FACEBOOK|THUMBTACK|ABC|SRS|QXO|GOOGLE|STYTCH|SLACK|OPENAI|ANTHROPIC|CLAUDE|VAULT|FIREBASE|REMINDER|BILLING|APPLE|TOKEN|SECRET|KEY|^AI$|^BROWSER$|^IMAGES$/i;
 // What the owner must turn on, in fixed words (scope.needs).
 var MCP_NEEDS_WORDS = {
     "leads:look": "This names a lead, and Pipeline is set to No access for Claude. The owner can change that in Apex, Settings.",
@@ -2134,6 +2134,15 @@ function mcpApprover(user) {
     return { kind: "login", key: String(user.username || "") };
 }
 
+// The person the daily request limit counts (X1, attack run 2026-12-29): ONE stable key per person per business,
+// however they signed in. The owner is one person (the same rule as SAME_PERSON for connections: sign in name or
+// Google, it is "owner"). Anybody else is their sign in name, trimmed and in lower case. The counter of a business
+// lives in that business's own object, so two businesses never share a count whatever the key.
+function mcpRequestPersonKey(person, approver) {
+    if (person.role === "client") { return "owner"; }
+    return "login:" + String(approver.key || "").trim().toLowerCase();
+}
+
 // A FRESH SIGN IN: the session was made within the last freshSignInSeconds.
 // A session row's time is UTC text "YYYY-MM-DD HH:MM:SS". A Google session
 // carries auth_time in seconds; without it the session counts as too old.
@@ -2196,7 +2205,7 @@ async function mcpRequestCreate(request, env) {
     var blob = await mcpBlobRead(mod, settings, await mcpReadJson(request), now);
     if (!blob) { return mcpJson(400, { error: "expired", code: "expired" }); }
     var approverNow = mcpApprover(user);
-    if ((await mcpCountOwner(env, user.client_id, blob.id, approverNow.kind + ":" + approverNow.key)) !== "ok") { return mcpBusy(); }
+    if ((await mcpCountOwner(env, user.client_id, blob.id, mcpRequestPersonKey(person, approverNow))) !== "ok") { return mcpBusy(); }
     var data = mod.mcpData(env, user.client_id, settings.origin, { statements: MCP_LIMITS.statements.other, readCap: MCP_LIMITS.rowCaps.request[0] });
     try {
         var check = await data.ownerCheck(mcpApprover(user), person.role, mcpPermsOf);
@@ -2477,7 +2486,10 @@ async function mcpDisconnect(request, env, clientId) {
         await mcpBumpEach(env, clientId, revoked.ids);
         if (revoked.changed > 0) {
             try {
-                await data.logAppend("disconnect", "ok", null);
+                // X4 (attack run 2026-12-29): who pressed it (role and sign in name, or the owner's Google address; never a
+                // token) and how many connections ended. Fixed words and numbers only, in the name column of the row.
+                var by = String(person.user.username || person.user.email || "").replace(/[^A-Za-z0-9._@-]/g, "").slice(0, 60);
+                await data.logAppend("disconnect", "ok", ["by:" + (person.role === "client" ? "owner" : person.role) + ":" + by, "ended:" + revoked.changed]);
             } catch (e) {
                 // The connection is already ended. The Disconnect does not fail for the log.
                 console.error("mcp_log " + (e && e.name));
@@ -16109,6 +16121,7 @@ function taskVoicePrompt(transcript, today, weekday, clientNames, speakerRole) {
 // what lets one button serve Portuguese and English. If that call is refused,
 // the page's interface language is tried as a plain single-language call.
 async function taskVoiceTranscribe(env, buf, contentType, langHint) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     async function run(lang) {
         var asr = await env.AI.run("@cf/deepgram/nova-3", {
             audio: { body: new Response(buf).body, contentType: contentType },
@@ -16277,6 +16290,7 @@ async function taskVoiceDumpSet(env, id, f) {
 // `now` is never passed by the router, so in normal use the clock is the real
 // one. It exists so a test can fix the moment "today" is worked out from.
 async function handlePostTasksVoice(request, env, now) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     var dumpId = null;
     var transcript = "";
     try {
@@ -33124,6 +33138,7 @@ function gmBytesToB64(buf) {
 var GM_VCARD_PHOTO_SIZE = 512;
 var GM_VCARD_PHOTO_PAD_BG = "#2b2b2b"; // used only if the business has no brand color on file
 async function gmVcardPhotoBytes(env, sellerPhotoKey, logoKey, brandHex) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     if (sellerPhotoKey) {
         try {
             var photoObj = await env.ASSETS.get(sellerPhotoKey);
@@ -33928,6 +33943,7 @@ function sellerPassJson(ctx, token, link) {
 // Wallet takes PNG only. The Images binding converts and sizes; without it a
 // picture that is already PNG is used as it is and any other is left out.
 async function sellerWalletImages(env, key, base, w, h, fit) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     if (!key) { return []; }
     try {
         var obj = await env.ASSETS.get(key);
@@ -51476,6 +51492,7 @@ async function handleGetContractAdminDoc(kind, request, env) {
 // as handlePostSessionsVoice; Portuguese (Brazil) for Rafael's dictation.
 // No OpenAI anywhere.
 async function handlePostContractTranscribe(request, env) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     try {
         var user = await authenticate(request, env);
         if (!user) { return jsonErr("Unauthorized", 401); }
@@ -78647,6 +78664,7 @@ function docPdfIsLimitError(e) {
     return /429|rate limit|too many|limit exceeded/i.test(msg);
 }
 async function docPdfLaunch(puppeteer, env) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     try {
         return await puppeteer.launch(env.BROWSER);
     } catch (e) {
@@ -78661,6 +78679,7 @@ async function docPdfLaunch(puppeteer, env) {
 // { bytes, pages, overflow, ms } or { notFound: true } when the template
 // says the document is not there.
 async function docPdfRender(env, pageUrl) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     var puppeteer = (await import("@cloudflare/puppeteer")).default;
     var browser = await docPdfLaunch(puppeteer, env);
     var started = Date.now();
@@ -81107,6 +81126,7 @@ async function wizLawyerHtml(env, id) {
 }
 
 async function handlePostGmWizardLawyerPdf(id, request, env) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     try {
         var a = await wizOwner(request, env, id);
         if (a.err) { return a.err; }

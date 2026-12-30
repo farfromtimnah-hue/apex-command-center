@@ -279,13 +279,13 @@ const LOOK_ALIKES = ["http://localhost.evil.com:3118/callback", "http://localhos
   // Nobody signed in, a made up session, and B's people naming A's owner: A's counts do not move.
   for (let i = 0; i < 8; i++) { await ask(null, { person: "login:owner1" }); await ask("capt_" + "f".repeat(40)); }
   for (let i = 0; i < 6; i++) { await ask(w.B.token, { person: "login:owner1", approver_key: "owner1", client_id: "biz_1" }); await ask(w.two.token, { person: "login:owner1" }); }
-  ok(count("biz_1", "mcp_requests:") === 0 && count("biz_1", "mcp_reqp:login:owner1:") === 0, "16 requests from nobody and 12 from business B (each naming A's owner in the body) spent none of A's counts", w.ns.rows("mcpb:biz_1"));
-  ok(count("biz_2", "mcp_reqp:login:owner2:") === 5 && count("biz_2", "mcp_reqp:login:partner-two:") === 5 && count("biz_2", "mcp_requests:") === 10, "B's own people each stopped at their own 5", w.ns.rows("mcpb:biz_2").filter((x) => /^mcp_req/.test(x.kind)));
+  ok(count("biz_1", "mcp_requests:") === 0 && count("biz_1", "mcp_reqp:owner:") === 0, "16 requests from nobody and 12 from business B (each naming A's owner in the body) spent none of A's counts", w.ns.rows("mcpb:biz_1"));
+  ok(count("biz_2", "mcp_reqp:owner:") === 5 && count("biz_2", "mcp_reqp:login:partner-two:") === 5 && count("biz_2", "mcp_requests:") === 10, "B's own people each stopped at their own 5", w.ns.rows("mcpb:biz_2").filter((x) => /^mcp_req/.test(x.kind)));
   // An insider of A uses up their day: the owner still connects.
   for (let i = 0; i < 9; i++) { await ask(w.pat.token); }
   ok(count("biz_1", "mcp_reqp:login:partner-pat:") === 5 && (await ask(w.pat.token)).status === 429, "a partner of A is stopped at 5 requests a day");
   const mine = await ask(w.A.token);
-  ok(mine.status === 200 && count("biz_1", "mcp_reqp:login:owner1:") === 1, "and the owner of A still makes a request: one person cannot use the day up for the owner", mine.status);
+  ok(mine.status === 200 && count("biz_1", "mcp_reqp:owner:") === 1, "and the owner of A still makes a request: one person cannot use the day up for the owner", mine.status);
   // The ceiling of the business cannot be reached by one person alone.
   ok(count("biz_1", "mcp_requests:") === 6 && w.W.MCP_LIMITS.requestsPerBusinessPerDay === 20, "(the business count is 6 of 20)");
   // A blob that is not good is never counted.

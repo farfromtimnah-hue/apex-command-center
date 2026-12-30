@@ -5,7 +5,7 @@
 //     fetch, open, notify, push, quiet, attachmentTimeoutMs? }
 // Message text is data. It is returned as plain strings and never acted on.
 
-import { inboxReady, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS } from "./social-inbox.mjs";
+import { inboxReady, inboxSetup, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS } from "./social-inbox.mjs";
 import { scrub } from "./social-meta.mjs";
 
 const BIZ = INBOX_BUSINESS;
@@ -36,8 +36,9 @@ function health(conn, env, ms) {
     if (!cred || conn.state === "not_connected") { return "not_connected"; }
     if (conn.state === "needs_reconnect") { return "needs_reconnect"; }
     if (conn.state === "missing_scope" || conn.state === "blocked_by_meta") { return conn.state; }
-    if (!conn.webhook_subscribed) { return "no_webhook"; }
-    if (!conn.webhook_last_event_at || Date.parse(conn.webhook_last_event_at) < ms - 2 * D_MS) { return "stale_webhook"; }
+    const fresh = !!conn.webhook_last_event_at && Date.parse(conn.webhook_last_event_at) >= ms - 2 * D_MS;
+    if (!conn.webhook_subscribed && !fresh) { return "no_webhook"; }
+    if (!fresh) { return "stale_webhook"; }
     return "ok";
 }
 function likeEscape(s) { return s.replace(/[\\%_]/g, (m) => "\\" + m); }
@@ -130,6 +131,7 @@ export async function handleBsSocialInbox(request, env, action, deps, extra) {
         if (action === "file") { return await fileAction(env, d, extra); }
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object" || Array.isArray(body)) { return bad(d); }
+        if (action === "setup") { const r = await inboxSetup(env, d, BIZ); await audit(env, actor, "setup", null, ms); return d.jsonOk({ accounts: r }); }
         if (action === "retry") {
             if (typeof body.message_id !== "string" || !ID_RE.test(body.message_id)) { return bad(d); }
             const m = await env.DB.prepare("SELECT * FROM social_inbox_message WHERE id = ? AND business_id = ?").bind(body.message_id, BIZ).first();

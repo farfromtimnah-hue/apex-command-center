@@ -95,7 +95,11 @@ function platform() {
       const path = u.pathname.replace("/v27.0", "");
       if (path === "/me/accounts") {
         if (call.auth !== "Bearer " + SECRETS.SOCIAL_META_INBOX_TOKEN) { return reply({ error: { code: 190, message: "bad token" } }, 400); }
-        return reply({ data: [{ id: FB_PT, name: "Apex Business System", access_token: "PAGE-TOKEN-FAKE-" + FB_PT, tasks: ["MODERATE"] }, { id: FB_EN, name: "Apex Business Systems", access_token: "PAGE-TOKEN-FAKE-" + FB_EN, tasks: ["MODERATE"] }] });
+        return reply({ data: [{ id: FB_PT, name: "Apex Business System", access_token: "PAGE-TOKEN-FAKE-" + FB_PT, tasks: ["MODERATE"], instagram_business_account: { id: IG_PT } }, { id: FB_EN, name: "Apex Business Systems", access_token: "PAGE-TOKEN-FAKE-" + FB_EN, tasks: ["MODERATE"], instagram_business_account: { id: IG_EN } }] });
+      }
+      if (/\/subscribed_apps$/.test(path)) {
+        if (p.subMode === "refuse") { return reply({ error: { code: 200, message: "permission refused PAGE-TOKEN-FAKE-LEAK" } }, 403); }
+        return reply({ success: true });
       }
       if (/\/messages$/.test(path)) {
         if (p.hook) { await p.hook(call); }
@@ -314,7 +318,7 @@ try {
     env.raw.exec("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, created_at) VALUES ('mx1','client-x','cx1','mx1','inbound','SECRET TEXT','" + iso(T0) + "')");
 
     // who may call: every route
-    const every = [["list", null], ["open", { conversation_id: "x" }], ["reply", { conversation_id: "x", text: "a" }], ["assign", { conversation_id: "x" }], ["status", { conversation_id: "x", status: "done" }], ["block", { conversation_id: "x" }], ["delete-person", { conversation_id: "x" }], ["retry", { message_id: "x" }], ["file", null, { message_id: "mx1", n: 0 }]];
+    const every = [["list", null], ["open", { conversation_id: "x" }], ["reply", { conversation_id: "x", text: "a" }], ["assign", { conversation_id: "x" }], ["status", { conversation_id: "x", status: "done" }], ["block", { conversation_id: "x" }], ["delete-person", { conversation_id: "x" }], ["retry", { message_id: "x" }], ["setup", {}], ["file", null, { message_id: "mx1", n: 0 }]];
     for (const [action, body, extra] of every) {
       h.user = null;
       const a = (await h.call(action, body, extra)).status;
@@ -627,6 +631,34 @@ try {
     t("privacy.html is not edited in this phase", read("privacy.html").includes("Messages from Facebook and Instagram"), false);
   }
 
+  // ============ REVIEW FIX: one staff "setup" action subscribes the Pages ================
+  {
+    const env = makeEnv(), p = platform(), h = harness(env, p);
+    env.raw.exec("UPDATE social_connection SET webhook_subscribed = 0, page_id = NULL WHERE network IN ('facebook','instagram')");
+    env.raw.exec("INSERT INTO social_connection (id, business_id, network, account_key, name, account_id, page_id, sealed_token, state, webhook_subscribed) VALUES ('cx-fb2','client-x','facebook','pt','Client Page','555','555','sealed:abc','connected',0)");
+    // a caller who is not staff
+    h.user = { role: "client", email: "owner@x.test" };
+    const denied = await h.call("setup", {});
+    t("setup: a non staff caller is refused and Meta is never called", [denied.status, p.calls.length], [403, 0]);
+    h.user = null;
+    t("setup: signed out is 401", (await h.call("setup", {})).status, 401);
+    h.user = { role: "developer", email: "nicole@x.test" };
+    const ok = await h.call("setup", {});
+    const subs = p.calls.filter((c) => /subscribed_apps$/.test(c.url));
+    t("setup: staff turns it on for all four Apex accounts", [ok.status, (ok.body.accounts || []).length, (ok.body.accounts || []).length > 0 && ok.body.accounts.every((a) => a.ok)], [200, 4, true]);
+    t("setup: webhook_subscribed is 1 and the Instagram rows get their page_id", [rows(env, "SELECT id, page_id, webhook_subscribed w FROM social_connection WHERE business_id = 'apex' AND network IN ('facebook','instagram') ORDER BY id").map((r) => r.id + ":" + r.w + ":" + r.page_id)], [["apex-facebook-en:1:null", "apex-facebook-pt:1:null", "apex-instagram-en:1:" + FB_EN, "apex-instagram-pt:1:" + FB_PT]]);
+    t("setup: the Page token is only in the Authorization header, the fields are messages and message_echoes", [subs.length, subs.every((c) => c.method === "POST" && /^Bearer PAGE-TOKEN-FAKE-\d+$/.test(c.auth) && !c.url.includes("TOKEN") && c.body.subscribed_fields === "messages,message_echoes"), p.calls.every((c) => !c.url.includes("TOKEN"))], [4, true, true]);
+    t("setup: another business's connection is not touched", [one(env, "SELECT webhook_subscribed w FROM social_connection WHERE id = 'cx-fb2'").w, p.calls.some((c) => /\/555\//.test(c.url))], [0, false]);
+    t("setup is written to the audit trail", rows(env, "SELECT actor FROM social_inbox_audit WHERE action = 'setup'").length, 1);
+    // Meta refuses
+    const env2 = makeEnv(), p2 = platform(), h2 = harness(env2, p2);
+    p2.subMode = "refuse";
+    env2.raw.exec("UPDATE social_connection SET webhook_subscribed = 0, page_id = NULL WHERE network IN ('facebook','instagram')");
+    const no = await h2.call("setup", {});
+    t("setup: a Meta refusal leaves the flag at 0, says not ok, and shows no raw Meta text", [no.status, (no.body.accounts || []).length > 0 && no.body.accounts.every((a) => a.ok === false), rows(env2, "SELECT COUNT(*) n FROM social_connection WHERE webhook_subscribed = 1")[0].n, JSON.stringify(no.body).includes("PAGE-TOKEN")], [200, true, 0, false]);
+    t("setup: a refusal never prints a token in the logs", logged.join("\n").includes("PAGE-TOKEN-FAKE-LEAK"), false);
+  }
+
   // ============ STEP 7: the page, the menu, the copies ==================================
   {
     const page = existsSync(here("social-inbox.html")) ? read("social-inbox.html") : "";
@@ -645,6 +677,7 @@ try {
     FakeNode.prototype.getAttribute = function (k) { return k in this.attributes ? this.attributes[k] : null; };
     FakeNode.prototype.addEventListener = function (e, fn) { (this.listeners[e] = this.listeners[e] || []).push(fn); };
     FakeNode.prototype.click = function () { (this.listeners.click || []).forEach((fn) => fn({ target: this, preventDefault() {} })); if (this.onclick) { this.onclick({ target: this }); } };
+    FakeNode.prototype.scrollHeight = 777;
     FakeNode.prototype.focus = function () {};
     FakeNode.prototype.select = function () {};
     FakeNode.prototype.walk = function (fn) { fn(this); this.children.forEach((c) => c.walk(fn)); };
@@ -663,12 +696,16 @@ try {
       vm.runInContext(script, win);
       const mk = (o) => Object.assign({ id: "c1", connection_id: "apex-instagram-en", network: "instagram", language: "en", customer_label: "Instagram ...1004", status: "open", unread_count: 2, assigned_to: null, last_message_at: "2026-12-29T15:00:00.000Z", last_preview: "ig hello", window_open: true, blocked: false }, o || {});
       data = { conversations: [mk(), mk({ id: "c2", network: "facebook", connection_id: "apex-facebook-pt", language: "pt", customer_label: "Maria Souza", unread_count: 0, assigned_to: "rafa@x.test", last_preview: "<b>bold</b>" })], unread_total: 2, counts: { "apex-instagram-en": 2 }, next_before: null,
-        accounts: [{ id: "apex-instagram-en", network: "instagram", language: "en", name: "@apexbusinesssystem.en", health: "ok" }, { id: "apex-facebook-pt", network: "facebook", language: "pt", name: "Apex Business System", health: "needs_reconnect" }, { id: "apex-facebook-en", network: "facebook", language: "en", name: "Apex Business Systems", health: "not_connected" }, { id: "apex-instagram-pt", network: "instagram", language: "pt", name: "@apexbusinesssystem", health: "stale_webhook" }] };
+        accounts: [{ id: "apex-instagram-en", network: "instagram", language: "en", name: "@apexbusinesssystem.en", health: "ok" }, { id: "apex-facebook-pt", network: "facebook", language: "pt", name: "Apex Business System", health: "needs_reconnect" }, { id: "apex-facebook-en", network: "facebook", language: "en", name: "Apex Business Systems", health: "not_connected" }, { id: "apex-instagram-pt", network: "instagram", language: "pt", name: "@apexbusinesssystem", health: "stale_webhook" }, { id: "apex-extra", network: "facebook", language: "en", name: "Extra Page", health: "no_webhook" }] };
       await win.loadInbox();
       const text = () => Object.values(doc.nodes).map((n) => n.textContent).join(" ").replace(/\s+/g, " ");
       t("the list shows the network name and the EN or PT chip together, the name, the preview and the unread count", ["Instagram", "EN", "Instagram ...1004", "ig hello", "Maria Souza", "Facebook", "PT"].filter((w) => !text().includes(w)), []);
       t("a preview with HTML is shown as plain characters", text().includes("<b>bold</b>"), true);
       t("health is said in words for every account that is not fine", ["Needs reconnect", "Not connected", "No messages for 2 days"].filter((w) => !text().includes(w)), []);
+      const setupBtns = () => { const f = []; doc.nodes.inboxAccounts.walk((n) => { if (n.tagName === "BUTTON" && /Turn on the webhook/.test(n.textContent)) { f.push(n); } }); return f; };
+      t("only an account with no webhook gets the Turn on the webhook button", setupBtns().length, 1);
+      const sb = posted.length; setupBtns()[0].click(); await new Promise((r) => setImmediate(r));
+      t("the button posts to the setup route", posted.slice(sb).filter((x) => x[0] === "/api/bs/social/inbox/setup").length, 1);
       en = false; win.renderInbox();
       t("Portuguese", ["Caixa de entrada", "Precisa reconectar", "Não conectado"].filter((w) => !text().includes(w)), []);
       en = true; win.renderInbox();
@@ -682,6 +719,17 @@ try {
       t("the window banner says how many hours are left", text().includes("You can reply for 20 more hours"), true);
       t("an unsaved attachment says attachment not saved; a reel is a plain text link", [text().includes("attachment not saved"), text().includes("https://www.instagram.com/reel/XYZ/")], [true, true]);
       t("the character counter and the buttons are there", ["0 / 900", "Assign to me", "Mark done", "Mark spam", "Block", "Delete this person's messages"].filter((w) => !text().includes(w)), []);
+      const find = (root, pick) => { let f = null; root.walk((n) => { if (!f && pick(n)) { f = n; } }); return f; };
+      const taNode = find(doc.nodes.inboxDetail, (n) => n.id === "replyText"), qNode = find(doc.nodes.inboxFilters, (n) => n.id === "fQ"), thNode = find(doc.nodes.inboxDetail, (n) => n.className === "inbox-thread");
+      t("a long thread opens at its newest message", thNode.scrollTop, 777);
+      await win.loadInbox(true);
+      t("the 30 second quiet refresh keeps the same reply box and search box (typing and cursor survive)", [find(doc.nodes.inboxDetail, (n) => n.id === "replyText") === taNode, find(doc.nodes.inboxFilters, (n) => n.id === "fQ") === qNode], [true, true]);
+      const before = posted.length;
+      await win.loadInbox(true);
+      t("the quiet refresh still asks for the list", posted.length - before, 1);
+      await win.loadInbox();
+      t("a refresh a person asked for still rebuilds the boxes", find(doc.nodes.inboxDetail, (n) => n.id === "replyText") !== taNode, true);
+      t("the timer calls the quiet refresh", /loadInbox\(true\)/.test(script.slice(script.indexOf("setInterval"))), true);
       opened = Object.assign({}, opened, { window_open: false, window_hours_left: 0 });
       await win.openConversation("c1");
       t("a closed window says so, offers Copy, and there is no Send button", [text().includes("The 24 hour window closed. Copy the reply and answer in Meta Business Suite"), text().includes("Copy"), (() => { const found = []; doc.nodes.inboxDetail.walk((n) => { if (n.tagName === "BUTTON") { found.push(n.textContent); } }); return found.includes("Send"); })()], [true, true, false]);

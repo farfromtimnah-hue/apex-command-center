@@ -80088,6 +80088,7 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/block" && method === "POST") { return handleBsSocialInbox(request, env, "block", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/delete-person" && method === "POST") { return handleBsSocialInbox(request, env, "delete-person", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/retry" && method === "POST") { return handleBsSocialInbox(request, env, "retry", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/setup" && method === "POST") { return handleBsSocialInbox(request, env, "setup", socialInboxDeps()); }
     m = path.match(/^\/api\/bs\/social\/inbox\/file\/([A-Za-z0-9-]+)\/(\d{1,2})$/);
     if (m && method === "GET") { return handleBsSocialInbox(request, env, "file", socialInboxDeps(), { message_id: m[1], n: Number(m[2]) }); }
     // Post scheduler (Phase 1, staff only): worker/social-posts-routes.mjs

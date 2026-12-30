@@ -44,7 +44,9 @@ export const SOCIAL_META_SCOPES = {
 };
 
 export const SOCIAL_META_PAGE_TASKS = {
-    publish: ["CREATE_CONTENT", "MANAGE", "MODERATE"],
+    // Posting needs the Page task CREATE_CONTENT only (Meta's own rule). The system user holds partial access
+    // (Content, Messages, Community activity) by design, so it never has MANAGE (full control).
+    publish: ["CREATE_CONTENT"],
     inbox: ["MODERATE"]
 };
 

@@ -51,7 +51,7 @@ const bearer = (call) => (call.init.headers || {}).Authorization;
 // ---- constants ----
 t("GRAPH_VERSION", M.GRAPH_VERSION, "v27.0");
 t("META_PURPOSES", M.META_PURPOSES, ["read", "publish", "inbox"]);
-t("page tasks", M.SOCIAL_META_PAGE_TASKS, { publish: ["CREATE_CONTENT", "MANAGE", "MODERATE"], inbox: ["MODERATE"] });
+t("page tasks", M.SOCIAL_META_PAGE_TASKS, { publish: ["CREATE_CONTENT"], inbox: ["MODERATE"] });
 t("read scopes", M.SOCIAL_META_SCOPES.read, ["instagram_basic", "pages_read_engagement", "pages_show_list"]);
 t("publish facebook scopes", M.SOCIAL_META_SCOPES.publish.facebook, ["pages_manage_posts", "pages_read_engagement", "pages_show_list"]);
 t("publish instagram scopes", M.SOCIAL_META_SCOPES.publish.instagram, ["instagram_basic", "instagram_content_publish", "pages_read_engagement"]);
@@ -84,7 +84,8 @@ t("missingScopes none", M.missingScopes(fbConn(), "publish"), []);
 t("missingScopes some", M.missingScopes(fbConn({ scopes: '["pages_show_list"]' }), "publish"), ["pages_manage_posts", "pages_read_engagement"]);
 t("missingScopes instagram", M.missingScopes({ network: "instagram", scopes: '["instagram_basic"]' }, "publish"), ["instagram_content_publish", "pages_read_engagement"]);
 t("missingPageTasks none", M.missingPageTasks(["CREATE_CONTENT", "MANAGE", "MODERATE", "ADVERTISE"], "publish"), []);
-t("missingPageTasks some", M.missingPageTasks(["MODERATE"], "publish"), ["CREATE_CONTENT", "MANAGE"]);
+t("missingPageTasks some", M.missingPageTasks(["MODERATE"], "publish"), ["CREATE_CONTENT"]);
+t("missingPageTasks partial access is enough to publish", M.missingPageTasks(["CREATE_CONTENT", "MODERATE"], "publish"), []);
 t("missingPageTasks inbox", M.missingPageTasks(["MODERATE"], "inbox"), []);
 t("missingPageTasks null", M.missingPageTasks(null, "inbox"), ["MODERATE"]);
 

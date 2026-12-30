@@ -392,7 +392,7 @@ function docReady(w, biz) {
     for (const name of EXITS) {
       const body = fnBody(name);
       const first = body.slice(body.indexOf("{") + 1).replace(/^\s*(\/\/[^\n]*\n\s*)*/, "");
-      ok(/^if \(mcpNoOutbound\(env\)\) \{ (return|throw) /.test(first), name + ": its FIRST statement refuses when the flag is set", first.slice(0, 80));
+      ok(/^if \(env && env\.MCP_NO_OUTBOUND\) \{ (return|throw) /.test(first), name + ": its FIRST statement refuses when the flag is set", first.slice(0, 80));
     }
     // Every function that calls a text, push, Stripe or mail host is one of the guarded ones.
     const HOSTS = /api\.twilio\.com|api\.stripe\.com|push\.apple\.com|mail\.zoho\.com|sub\.endpoint/;
@@ -403,7 +403,19 @@ function docReady(w, biz) {
       if (m) { current = m[1]; }
       if (/[^A-Za-z.]fetch\(/.test(line) && !/^\s*\/\//.test(line) && (HOSTS.test(line) || /fetch\(url, (init|\{)/.test(line) && /Stripe|stripe/.test(current))) { if (holders.indexOf(current) === -1) { holders.push(current); } }
     });
-    ok(holders.length >= 9 && holders.every((n) => EXITS.indexOf(n) !== -1), "every function that holds a call to a text, push, Stripe or mail host is guarded", holders.filter((n) => EXITS.indexOf(n) === -1));
+    ok(JSON.stringify(holders.slice().sort()) === JSON.stringify(["apxStripePost", "billingStripe", "pollForwardedBillEmails", "sendWebPush", "stripeApi", "stripeApiV2", "stripeGet", "twilioSendSms"]) && holders.every((n) => EXITS.indexOf(n) !== -1),
+      "the functions found holding a call to a text, push, Stripe or mail host on one line are these eight, and every one is guarded (sendApns and the second mail reader build their address on other lines: they are guarded by name above)", holders);
+    // The other way round: no OTHER function of the Worker names one of those hosts in a call it makes.
+    const named = [];
+    current = "";
+    let open = 0;
+    workerSrc.split("\n").forEach((line) => {
+      const m = /^(?:async )?function ([A-Za-z0-9_]+)\(/.exec(line);
+      if (m) { current = m[1]; open = 0; }
+      if (/[^A-Za-z.]fetch\(/.test(line) && !/^\s*\/\//.test(line)) { open = 4; }
+      if (open > 0) { open--; if (/api\.twilio\.com|api\.stripe\.com|push\.apple\.com|mail\.zoho\.com|sub\.endpoint|\/3\/device\//.test(line) && named.indexOf(current) === -1) { named.push(current); } }
+    });
+    ok(JSON.stringify(named.slice().sort()) === JSON.stringify(["apxStripePost", "pollForwardedBillEmailOne", "pollForwardedBillEmails", "sendApns", "sendWebPush", "stripeApi", "stripeApiV2", "twilioSendSms"]) && named.every((n) => EXITS.indexOf(n) !== -1), "looking three lines past each fetch( as well: every function that calls one of those hosts is on the guarded list", named);
   }
   function w0cut() { return makeWorld().W.MCP_ACTION_ENV_CUT; }
 }

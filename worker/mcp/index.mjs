@@ -14,7 +14,7 @@ import { MCP_TOOLS } from "./tools.mjs";
 // worker/index.js loads this one file: the helpers of the other files pass through it.
 export { mcpSign, mcpVerify, mcpGenerationOk, mcpSignBlob, mcpVerifyBlob, mcpCursorMake, mcpCursorRead } from "./credential.mjs";
 export { mcpData, MCP_STATEMENTS } from "./data.mjs";
-export { MCP_TOOLS, AI_NEVER_GRANTABLE, AI_TOOL_AREAS, AI_DRAFT_AREAS, AI_ACTION_EFFECTS, mcpBuildRegistry } from "./tools.mjs";
+export { MCP_TOOLS, AI_NEVER_GRANTABLE, AI_TOOL_AREAS, AI_DRAFT_AREAS, AI_ACTION_EFFECTS, AI_OUTWARD_EFFECT, mcpBuildRegistry } from "./tools.mjs";
 export { wrapUntrusted } from "./untrusted.mjs";
 export { MCP_VALUE_LISTS, MCP_RECORDS, mcpPlainOk, mcpRecord, mcpBytes, mcpTake, mcpEasternDay, mcpDayNumber, mcpDaysBetween } from "./shape.mjs";
 
@@ -77,6 +77,9 @@ async function callTool(params, options) {
     if (switches[MCP_TOOLS.areaOf(name)] !== true) { return toolError("area_off"); }
     // An action also needs the draft switch of its area (actions build).
     if (MCP_TOOLS.isWrite(name) && switches[MCP_TOOLS.areaOf(name) + "_draft"] !== true) { return toolError("draft_off"); }
+    // An outward tool (Build A) also needs its own switch, exactly true: a switch nobody stores yet is off.
+    const own = MCP_TOOLS.ownSwitchOf(name);
+    if (own !== null && switches[own] !== true) { return toolError("draft_off"); }
     const args = params.arguments === undefined ? {} : params.arguments;
     if (options.argumentsRefused === true || !isPlainObject(args) || !argumentsOk(MCP_TOOLS.schemaOf(name), args)) { return toolError("bad_argument"); }
     const handlers = options.handlers || {};

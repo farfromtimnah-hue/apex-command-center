@@ -4751,3 +4751,17 @@ DONE: Worker apxProblemItems ({code, text}, plus sum, total and difference for t
 NOT done: never driven as a signed in user; nothing balances without the click.
 
 - 2026-12-28 (late): the turned off sign button in the Apex contract sheet now looks greyed out (gm.css rule .apx-sheet .gm-btn-primary:disabled, opacity 0.4); gm.css ?v= stamp bumped on all five pages that load it. Tests 373 passed, 0 failed.
+
+## 2026-12-29 Claude connector, Build A: Claude Code sign in, limits, guards (branch connector-build-a-loopback-limits, NOT merged, NOT deployed)
+DONE (tests first, then code; fakes only, nothing live):
+- Part 1: Claude Code may connect with its own published id and a return address on the person's computer (http://localhost:PORT/callback or http://127.0.0.1:PORT/callback, ports 1024 to 65535, one anchored pattern MCP_LOOPBACK). The id and the address are never mixed. The exact address is saved and required again at the exchange. The Allow page (claude-approve.html) names Claude Code, shows the real address and warns. The log names the real app.
+- Part 2: a new connection ends only an older one of the same person AND the same app (worked out in SQL from the stored client_identity and redirect_uri; no migration). The Claude card shows one block per app, each with its own switches and Disconnect, plus Disconnect all (?mine=1). The owner gets a push when any new app connects (mcpNewAppNotice).
+- Part 3: requests to connect are counted 5 per person a day under 20 per business.
+- Part 4: save_estimate_draft description reworded; the pinned hash of the tool list moved d78ef76d... to 2f191a54... (the hash of the six read tools did not move).
+- Part 5: MCP_LIMITS raised (rows written 4 per call, action 120 statements and 600 rows, toolAction 140 and 620, batchItemsMost 50) and the account alarm is on (20,000 written, 50,000 read).
+- Part 6: registry class prepare_outward (four hints with openWorldHint true, a switch of its own). No tool uses it.
+- Part 7: plain flag MCP_NO_OUTBOUND on an action's settings; 14 send functions refuse on it in their first statement.
+- Part 8: route test and reserved names test in scripts/test-connector-tools.mjs.
+- Security step: scripts/test-connector-attack-a.mjs.
+NOT done: no deploy, no migration (none needed), no merge, no real Claude Code sign in, never seen on a real screen. The numbers of parts 3 and 5 are defaults for Nicole to confirm.
+RELEASE ORDER when she says yes: Worker deploy and the push to main in the same sitting (the card and the Allow page change with the Worker).

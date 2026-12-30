@@ -45,15 +45,29 @@ const PERSON_ROLES = Object.freeze(["partner", "staff_finance", "staff"]);
 // (1 or 0), the sign in name.
 const SAME_PERSON = "((? = 1 AND COALESCE(approver_role, 'client') = 'client') OR (? = 0 AND COALESCE(approver_role, 'client') <> 'client' AND approver_key = ?))";
 
+// BUILD A (2026-12-29): THE SAME APP. There are two apps: Claude (the claude.ai return address, with Claude's
+// own id or the pasted one) and Claude Code (its own published id with a return address on the person's
+// computer). The app of a connection is worked out HERE, inside the SQL, from the two columns stored when the
+// connection was made (client_identity and redirect_uri): never from anything a token request carries.
+// A row is Claude Code only when its stored id is Claude Code's AND its stored address is not claude.ai's;
+// every other row, one with nothing stored included, is Claude. The two values are bound, and they are the
+// Worker's own two constants (a test compares them).
+export const MCP_APP_MARKS = Object.freeze({ codeIdentity: "https://claude.ai/oauth/claude-code-client-metadata", claudeBack: "https://claude.ai/api/mcp/auth_callback" });
+// 1 when the row of that alias is Claude Code, else 0. Binds: the Claude Code id, the claude.ai address.
+function appIsCode(alias) { return "IFNULL(" + alias + ".client_identity = ? AND " + alias + ".redirect_uri <> ?, 0)"; }
+const APP_BINDS = Object.freeze([MCP_APP_MARKS.codeIdentity, MCP_APP_MARKS.claudeBack]);
+
 // The same rule between a connection row and the NEW one (by its id and its
-// business). Binds: the new connection id, the business.
-const SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n WHERE n.id = ? AND n.client_id = ? AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(ai_connections.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = ai_connections.approver_key) LIMIT 1)";
+// business): the same person AND the same app. A new connection ends only an
+// older one of both. Binds: the new connection id, the business, then the app
+// binds twice (the new row, the older row).
+const SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n WHERE n.id = ? AND n.client_id = ? AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(ai_connections.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = ai_connections.approver_key) AND " + appIsCode("n") + " = " + appIsCode("ai_connections") + " LIMIT 1)";
 
 // The assistant row of a connection of the same person as the new one. An
 // assistant row and its connection have the same id (completeConnection), so
 // each is one look by the key: the connection history is never walked.
-// Binds: the new connection id, the business, the business.
-const USER_OF_SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n CROSS JOIN ai_connections c WHERE n.id = ? AND n.client_id = ? AND c.id = ai_users.id AND c.client_id = ? AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(c.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = c.approver_key) LIMIT 1)";
+// Binds: the new connection id, the business, the business, then the app binds twice (the new row, the older row).
+const USER_OF_SAME_AS_NEW = "EXISTS (SELECT 1 FROM ai_connections n CROSS JOIN ai_connections c WHERE n.id = ? AND n.client_id = ? AND c.id = ai_users.id AND c.client_id = ? AND (COALESCE(n.approver_role, 'client') = 'client') = (COALESCE(c.approver_role, 'client') = 'client') AND (COALESCE(n.approver_role, 'client') = 'client' OR n.approver_key = c.approver_key) AND " + appIsCode("n") + " = " + appIsCode("c") + " LIMIT 1)";
 
 // The six switches, by area name. In code the price list area is prices.
 // Actions build: two more LOOK switches (invoices, documents) and one DRAFT
@@ -68,10 +82,17 @@ const AREAS = Object.freeze(Object.keys(SWITCH_COLUMNS));
 // all the ons (to = 1). Six flags pick the columns to set; the row is the
 // assistant row of the LIVE connection, never picked by status alone; the last
 // condition makes a repeat match no row.
+// BUILD A: one person may now hold two live connections (Claude and Claude
+// Code), so "the caller's own" is never an unpredictable one of the two. The
+// first subselect finds the connection named by its id, or, with no id, the
+// caller's own CLAUDE connection; only when that finds nothing does the second
+// find the caller's own other one (which is then Claude Code). Each can match
+// at most one live row, so no ORDER BY is needed.
 function controlsText(to) {
     const from = to === 1 ? 0 : 1;
+    const live = "SELECT ai_user_id FROM ai_connections WHERE client_id = ? AND revoked_at IS NULL AND exchanged_at IS NOT NULL AND ";
     return "UPDATE ai_users SET " + AREAS.map(function (a) { return SWITCH_COLUMNS[a] + " = CASE WHEN ? = 1 THEN " + to + " ELSE " + SWITCH_COLUMNS[a] + " END"; }).join(", ") +
-        " WHERE client_id = ? AND id = (SELECT ai_user_id FROM ai_connections WHERE client_id = ? AND revoked_at IS NULL AND exchanged_at IS NOT NULL AND (id = ? OR (? = 1 AND " + SAME_PERSON + ")) LIMIT 1) AND (" +
+        " WHERE client_id = ? AND id = COALESCE((" + live + "(id = ? OR (? = 1 AND " + SAME_PERSON + " AND " + appIsCode("ai_connections") + " = 0)) LIMIT 1), (" + live + "? = 1 AND " + SAME_PERSON + " LIMIT 1)) AND (" +
         AREAS.map(function (a) { return "(? = 1 AND " + SWITCH_COLUMNS[a] + " = " + from + ")"; }).join(" OR ") + ")";
 }
 
@@ -96,8 +117,10 @@ export const MCP_STATEMENTS = Object.freeze({
     // ---- a request to connect
     requestInsert: "INSERT OR IGNORE INTO ai_auth_requests (id, client_identity, redirect_uri, state, code_challenge, resource, scope, cookie_hash, client_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     requestRead: "SELECT id, client_id, created_at, expires_at, decided_at FROM ai_auth_requests WHERE id = ? AND client_id = ? LIMIT 1",
-    requestAllow: "UPDATE ai_auth_requests SET decided_at = ?, decision = 'allow', approver_kind = ?, approver_key = ?, approver_person_id = ?, approver_role = ?, approved_at = ?, ticket_hash = ? WHERE id = ? AND client_id = ? AND decided_at IS NULL AND expires_at > ? RETURNING state",
-    requestDeny: "UPDATE ai_auth_requests SET decided_at = ?, decision = 'deny' WHERE id = ? AND client_id = ? AND decided_at IS NULL AND expires_at > ? RETURNING state",
+    requestAllow: "UPDATE ai_auth_requests SET decided_at = ?, decision = 'allow', approver_kind = ?, approver_key = ?, approver_person_id = ?, approver_role = ?, approved_at = ?, ticket_hash = ? WHERE id = ? AND client_id = ? AND decided_at IS NULL AND expires_at > ? RETURNING state, client_identity, redirect_uri",
+    requestDeny: "UPDATE ai_auth_requests SET decided_at = ?, decision = 'deny' WHERE id = ? AND client_id = ? AND decided_at IS NULL AND expires_at > ? RETURNING state, client_identity, redirect_uri",
+    // Build A: the app id and the return address saved for one request, read before /oauth/complete writes anything.
+    requestBack: "SELECT client_identity, redirect_uri FROM ai_auth_requests WHERE id = ? AND client_id = ? LIMIT 1",
     // ---- complete: one batch, every statement under the same guard
     completeUser: "INSERT INTO ai_users (id, client_id, leads_on, calendar_on, projects_on, estimates_on, prices_on, finances_on, status, created_at, updated_at) SELECT ?, ?, 0, 0, 0, 0, 0, 0, 'pending', ?, ? WHERE " + REQUEST_GUARD,
     completeConnection: "INSERT INTO ai_connections (id, ai_user_id, client_id, approver_kind, approver_key, approver_person_id, approver_role, client_identity, redirect_uri, resource, code_challenge, approved_at, token_gen) SELECT r.id, r.id, r.client_id, r.approver_kind, r.approver_key, r.approver_person_id, r.approver_role, r.client_identity, r.redirect_uri, r.resource, r.code_challenge, r.approved_at, 0 FROM ai_auth_requests r WHERE r.id = ? AND r.client_id = ? AND r.cookie_hash = ? AND r.ticket_hash = ? AND r.decision = 'allow' AND r.used_at IS NULL AND r.expires_at > ? LIMIT 1",
@@ -105,7 +128,7 @@ export const MCP_STATEMENTS = Object.freeze({
     completeEndOthers: "UPDATE ai_users SET status = 'ended', updated_at = ? WHERE status = 'pending' AND status <> 'ended' AND client_id = ? AND id <> ? AND " + USER_OF_SAME_AS_NEW + " AND " + REQUEST_GUARD,
     completeUse: "UPDATE ai_auth_requests SET used_at = ? WHERE id = ? AND client_id = ? AND cookie_hash = ? AND ticket_hash = ? AND decision = 'allow' AND used_at IS NULL AND expires_at > ? RETURNING state",
     // ---- one connection with its assistant row, its business and the access switch
-    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, c.approver_person_id, c.approver_role, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
+    connectionFull: "SELECT c.id, c.client_id, c.token_gen, c.resource, c.redirect_uri, c.client_identity, c.code_challenge, c.revoked_at, c.exchanged_at, c.approver_kind, c.approver_key, c.approver_person_id, c.approver_role, u.status, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft, b.archived, (SELECT 1 FROM client_access_off WHERE client_id = ? LIMIT 1) AS access_off, (SELECT 1 FROM client_access_history h WHERE h.client_id = ? AND h.action = 'off' AND h.at > c.approved_at LIMIT 1) AS off_since FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN clients b ON b.id = c.client_id WHERE c.id = ? AND c.client_id = ? LIMIT 1",
     // ---- the code exchange: one batch, the connection update LAST
     exchangeActivate: "UPDATE ai_users SET status = 'active', updated_at = ? WHERE id = ? AND client_id = ? AND " + EXCHANGE_GUARD,
     exchangeRevokeOthers: "UPDATE ai_connections SET revoked_at = ?, revoked_reason = ?, token_gen = token_gen + 1 WHERE client_id = ? AND id <> ? AND revoked_at IS NULL AND " + SAME_AS_NEW + " AND " + EXCHANGE_GUARD + " RETURNING id, exchanged_at",
@@ -122,9 +145,10 @@ export const MCP_STATEMENTS = Object.freeze({
     controlsOff: controlsText(0),
     controlsOn: controlsText(1),
     // ---- the card (read only): every live connection of the business, with the person's name
-    cardConnection: "SELECT c.id, c.exchanged_at, c.last_used_at, c.approver_key, c.approver_role, p.display_name, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN login_people p ON p.id = c.approver_person_id AND p.client_id = c.client_id WHERE c.client_id = ? AND c.revoked_at IS NULL AND c.exchanged_at IS NOT NULL LIMIT 20",
+    cardConnection: "SELECT c.id, c.exchanged_at, c.last_used_at, c.approver_key, c.approver_role, " + appIsCode("c") + " AS is_code, p.display_name, u.leads_on, u.calendar_on, u.projects_on, u.estimates_on, u.prices_on, u.finances_on, u.invoices_on, u.documents_on, u.leads_draft, u.calendar_draft, u.projects_draft, u.estimates_draft, u.invoices_draft, u.documents_draft FROM ai_connections c JOIN ai_users u ON u.id = c.ai_user_id AND u.client_id = c.client_id LEFT JOIN login_people p ON p.id = c.approver_person_id AND p.client_id = c.client_id WHERE c.client_id = ? AND c.revoked_at IS NULL AND c.exchanged_at IS NOT NULL LIMIT 20",
     cardLog: "SELECT at, tool, result, connection_id FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 20",
-    cardLogMine: "SELECT at, tool, result, connection_id FROM ai_action_log WHERE client_id = ? AND connection_id = ? ORDER BY seq DESC LIMIT 20",
+    // Build A: a person may hold two live connections; the second place is bound as the empty text when there is one.
+    cardLogMine: "SELECT at, tool, result, connection_id FROM ai_action_log WHERE client_id = ? AND connection_id IN (?, ?) ORDER BY seq DESC LIMIT 20",
     // ---- the log: add only
     logLast: "SELECT seq FROM ai_action_log WHERE client_id = ? ORDER BY seq DESC LIMIT 1",
     logInsert: "INSERT INTO ai_action_log (client_id, seq, at, tool, arg_names, result) VALUES (?, ?, ?, ?, ?, ?)",
@@ -357,7 +381,15 @@ export function mcpData(env, who, origin, limits) {
             ? await run(MCP_STATEMENTS.requestAllow, [nowIso, fields.approverKind, fields.approverKey, fields.approverPersonId, fields.approverRole || "client", nowIso, fields.ticketHash, requestId, businessId, nowIso])
             : await run(MCP_STATEMENTS.requestDeny, [nowIso, requestId, businessId, nowIso]);
         if (done.rows.length !== 1) { return { changed: false }; }
-        return { changed: true, state: typeof done.rows[0].state === "string" ? done.rows[0].state : "" };
+        // Build A: with the app id and the return address SAVED for this request (the caller checks the pair).
+        return { changed: true, state: typeof done.rows[0].state === "string" ? done.rows[0].state : "", clientIdentity: done.rows[0].client_identity, redirectUri: done.rows[0].redirect_uri };
+    }
+
+    // Build A: the app id and the return address saved for one request of this business. One statement.
+    // null when there is no such request.
+    async function requestBack(requestId) {
+        const rows = await read(MCP_STATEMENTS.requestBack, [requestId, businessId]);
+        return rows.length === 1 ? { clientIdentity: rows[0].client_identity, redirectUri: rows[0].redirect_uri } : null;
     }
 
     // /oauth/complete: one batch. The assistant's row and the connection are
@@ -370,8 +402,8 @@ export function mcpData(env, who, origin, limits) {
         const done = await batch([
             [MCP_STATEMENTS.completeUser, [requestId, businessId, nowIso, nowIso].concat(guard)],
             [MCP_STATEMENTS.completeConnection, guard],
-            [MCP_STATEMENTS.completeRevokeOthers, [nowIso, "replaced", businessId, requestId, requestId, businessId].concat(guard)],
-            [MCP_STATEMENTS.completeEndOthers, [nowIso, businessId, requestId, requestId, businessId, businessId].concat(guard)],
+            [MCP_STATEMENTS.completeRevokeOthers, [nowIso, "replaced", businessId, requestId, requestId, businessId].concat(APP_BINDS, APP_BINDS, guard)],
+            [MCP_STATEMENTS.completeEndOthers, [nowIso, businessId, requestId, requestId, businessId, businessId].concat(APP_BINDS, APP_BINDS, guard)],
             [MCP_STATEMENTS.completeUse, [nowIso].concat(guard)]
         ]);
         const last = done[done.length - 1];
@@ -453,7 +485,8 @@ export function mcpData(env, who, origin, limits) {
         if (mcpGenerationOk(credential, row) !== true) { return { ok: false }; }
         const owner = await ownerOf(row, permsOf);
         if (!owner.ok) { return { ok: false, revoke: true }; }
-        return { ok: true, switches: switchesOf(row), person: owner.person };
+        // identity and back (Build A): the app id and the return address STORED for this connection.
+        return { ok: true, switches: switchesOf(row), person: owner.person, identity: row.client_identity, back: row.redirect_uri };
     }
 
     // The code exchange: one batch of four. { ok: true, generation } only
@@ -463,8 +496,8 @@ export function mcpData(env, who, origin, limits) {
         const guard = [id, businessId];
         const done = await batch([
             [MCP_STATEMENTS.exchangeActivate, [nowIso, id, businessId].concat(guard)],
-            [MCP_STATEMENTS.exchangeRevokeOthers, [nowIso, "replaced", businessId, id, id, businessId].concat(guard)],
-            [MCP_STATEMENTS.exchangeEndOthers, [nowIso, businessId, id, id, businessId, businessId].concat(guard)],
+            [MCP_STATEMENTS.exchangeRevokeOthers, [nowIso, "replaced", businessId, id, id, businessId].concat(APP_BINDS, APP_BINDS, guard)],
+            [MCP_STATEMENTS.exchangeEndOthers, [nowIso, businessId, id, id, businessId, businessId].concat(APP_BINDS, APP_BINDS, guard)],
             [MCP_STATEMENTS.exchangeFinish, [nowIso, businessId, id, businessId]]
         ]);
         const last = done[done.length - 1];
@@ -524,26 +557,32 @@ export function mcpData(env, who, origin, limits) {
         if (picked.indexOf(1) === -1) { return 0; }
         const id = target && typeof target.id === "string" ? target.id : "";
         const owner = target && target.owner === true ? 1 : 0;
-        const who = [id, id ? 0 : 1, owner, owner, String((target && target.key) || "")];
-        const done = await run(to === 1 ? MCP_STATEMENTS.controlsOn : MCP_STATEMENTS.controlsOff, picked.concat([businessId, businessId], who, picked));
+        const key = String((target && target.key) || "");
+        // The named connection or the caller's own Claude one; then the caller's own other one (never with an id).
+        const who = [businessId, id, id ? 0 : 1, owner, owner, key].concat(APP_BINDS, [businessId, id ? 0 : 1, owner, owner, key]);
+        const done = await run(to === 1 ? MCP_STATEMENTS.controlsOn : MCP_STATEMENTS.controlsOff, picked.concat([businessId], who, picked));
         return done.changes;
     }
 
     // Every live connection of the business. One statement.
     async function connections() {
-        const rows = await read(MCP_STATEMENTS.cardConnection, [businessId]);
+        const rows = await read(MCP_STATEMENTS.cardConnection, APP_BINDS.concat([businessId]));
         return rows.map(function (r) {
             return {
-                id: r.id, role: empty(r.approver_role) ? "client" : r.approver_role, key: String(r.approver_key || ""),
+                // app (Build A): "code" for Claude Code, else "claude", from the stored columns.
+                id: r.id, app: r.is_code === 1 ? "code" : "claude", role: empty(r.approver_role) ? "client" : r.approver_role, key: String(r.approver_key || ""),
                 name: typeof r.display_name === "string" ? r.display_name : "",
                 connectedAt: r.exchanged_at, lastUsedAt: empty(r.last_used_at) ? "" : r.last_used_at, switches: switchesOf(r)
             };
         });
     }
 
-    // The log of the card, newest first: the whole business, or one connection. One statement.
-    async function cardLog(connectionId) {
-        return connectionId === null ? read(MCP_STATEMENTS.cardLog, [businessId]) : read(MCP_STATEMENTS.cardLogMine, [businessId, connectionId]);
+    // The log of the card, newest first: the whole business, or the caller's own connections (one or two ids). One statement.
+    async function cardLog(connectionIds) {
+        if (connectionIds === null) { return read(MCP_STATEMENTS.cardLog, [businessId]); }
+        const ids = Array.isArray(connectionIds) ? connectionIds : [connectionIds];
+        if (ids.length < 1 || ids.length > 2 || !ids.every(function (x) { return typeof x === "string" && !!x; })) { throw new Error("mcpData: bad log ids"); }
+        return read(MCP_STATEMENTS.cardLogMine, [businessId, ids[0], ids.length === 2 ? ids[1] : ""]);
     }
 
     // THE LOG WRITER: the only code that writes ai_action_log, and it can only
@@ -852,7 +891,7 @@ export function mcpData(env, who, origin, limits) {
     if (alertForm) { return { alertMark: alertMark, finish: finish }; }
     if (purgeForm) { return { purgeNextBusiness: purgeNextBusiness, businessExists: businessExists, purgeOld: purgeOld, finish: finish }; }
     return {
-        ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, completeRequest: completeRequest,
+        ownerCheck: ownerCheck, requestCreate: requestCreate, requestDecide: requestDecide, requestBack: requestBack, completeRequest: completeRequest,
         connectionRow: connectionRow, ownerOf: ownerOf, fullCheck: fullCheck, exchange: exchange, revokeConnection: revokeConnection,
         revokeFor: revokeFor, controlsSave: controlsSave, connections: connections, cardLog: cardLog, personPerms: personPerms, activePeople: activePeople, logAppend: logAppend, finish: finish,
         // The reads of the tools exist only for a verified credential.

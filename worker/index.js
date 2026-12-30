@@ -308,17 +308,33 @@ export class ClaudeBudget extends DurableObject {
     // tag). The same blob again, while its seen row lives, is a repeat and
     // counts nothing. A new blob is refused once the day's count has reached
     // limit. Atomic: no await between the read and the write.
-    async mcpCountRequest(day, blobId, limit, ttlSeconds, now) {
+    // BUILD A: personKey and personLimit (both or neither). With them the
+    // request is also counted for that ONE person and refused, as
+    // "requests_person", once that person's count of the day has reached
+    // personLimit; the business count (limit) is then only the ceiling. A
+    // refused request counts nothing for anybody.
+    async mcpCountRequest(day, blobId, limit, ttlSeconds, now, personKey, personLimit) {
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_counts (kind TEXT PRIMARY KEY, n INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS mcp_state (name TEXT PRIMARY KEY, v TEXT, at INTEGER)");
         if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof blobId !== "string" || !blobId || blobId.length > 200 || !(limit > 0) ||
             typeof ttlSeconds !== "number" || !(ttlSeconds > 0) || typeof now !== "number" || !Number.isFinite(now)) { return { ok: false, why: "bad" }; }
+        var perPerson = personKey !== undefined || personLimit !== undefined;
+        if (perPerson && (typeof personKey !== "string" || !personKey || personKey.length > 200 || typeof personLimit !== "number" || !Number.isInteger(personLimit) || !(personLimit > 0))) { return { ok: false, why: "bad" }; }
         var seen = this.sql.exec("SELECT at FROM mcp_state WHERE name = ?", "mcp_req_seen:" + blobId).toArray();
         if (seen.length && seen[0].at > now) { return { ok: true, repeat: true }; }
         var kind = "mcp_requests:" + day;
+        var personKind = perPerson ? "mcp_reqp:" + personKey + ":" + day : "";
+        if (perPerson) {
+            var mine = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", personKind).toArray();
+            if ((mine.length ? mine[0].n : 0) >= personLimit) { return { ok: false, why: "limit", limit: "requests_person", alert: this.mcpFirstRefusal("requests_person", day) }; }
+        }
         var rows = this.sql.exec("SELECT n FROM mcp_counts WHERE kind = ?", kind).toArray();
         if ((rows.length ? rows[0].n : 0) >= limit) { return { ok: false, why: "limit", limit: "requests", alert: this.mcpFirstRefusal("requests", day) }; }
         this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", kind);
+        if (perPerson) {
+            this.sql.exec("INSERT INTO mcp_counts (kind, n) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET n = n + 1", personKind);
+            this.sql.exec("DELETE FROM mcp_counts WHERE substr(kind, 1, 9) = 'mcp_reqp:' AND substr(kind, -10) < ?", day);
+        }
         this.sql.exec("INSERT INTO mcp_state (name, v, at) VALUES (?, '', ?) ON CONFLICT(name) DO UPDATE SET at = excluded.at", "mcp_req_seen:" + blobId, now + ttlSeconds * MCP_MS_PER_SECOND);
         this.sql.exec("DELETE FROM mcp_state WHERE substr(name, 1, 13) = 'mcp_req_seen:' AND at <= ?", now);
         this.sql.exec("DELETE FROM mcp_counts WHERE substr(kind, 1, 13) = 'mcp_requests:' AND kind < ?", kind);
@@ -558,12 +574,13 @@ var MCP_LIMITS = {
     activePeopleMost: 16,
     burstPerMinute: 20,
     rowsReadPerAllowedCall: 40,
-    rowsWrittenTenthsPerAllowedCall: 12,
+    rowsWrittenTenthsPerAllowedCall: 40,
     rowsPerCall: 200,
     ownerCallsPerBusinessPerDay: 200,
-    requestsPerBusinessPerDay: 5,
-    accountRowsReadBudget: 0,
-    accountRowsWrittenBudget: 0,
+    requestsPerBusinessPerDay: 20,
+    requestsPerPersonPerDay: 5,
+    accountRowsReadBudget: 50000,
+    accountRowsWrittenBudget: 20000,
     accountAlertNumerator: 2,
     accountAlertDenominator: 3,
     unavailableAlertSeconds: 3600,
@@ -588,11 +605,12 @@ var MCP_LIMITS = {
     justRotatedSeconds: 60,
     freshSignInSeconds: 900,
     tokenBodyBytes: 8192,
-    actionStatementsMost: 80,
+    actionStatementsMost: 120,
     actionRowsReadMost: 3000,
-    actionRowsWrittenMost: 400,
-    statements: { mcp: 3, toolCall: 8, toolAction: 100, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 },
-    rowCaps: { mcp: [45, 0], toolCall: [160, 2], toolAction: [3300, 420], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }
+    actionRowsWrittenMost: 600,
+    batchItemsMost: 50,
+    statements: { mcp: 3, toolCall: 8, toolAction: 140, refresh: 3, revokeExtra: 1, card: 3, other: 10, purge: 30, alert: 1 },
+    rowCaps: { mcp: [45, 0], toolCall: [160, 2], toolAction: [3300, 620], refresh: [45, 0], revoke: [45, 5], request: [30, 3], decision: [50, 2], complete: [30, 14], exchange: [40, 16], card: [40, 0], controls: [20, 3], disconnect: [20, 12], purge: [130, 50], alertMark: [2, 2] }
 };
 // callsPerDay: calls per UTC day across every business. It is ONLY an emergency breaker for the whole connector, never a share between businesses. A setting, not a measurement.
 // callsBasePerBusinessPerDay: calls a business with one active person may make per UTC day.
@@ -601,11 +619,12 @@ var MCP_LIMITS = {
 // activePeopleMost: the most active people the count of a business reads (250 + 50 x 15 = 1000).
 // burstPerMinute: the most calls a business may make in one UTC minute.
 // rowsReadPerAllowedCall: rows a business may read per day, for each call it is allowed.
-// rowsWrittenTenthsPerAllowedCall: rows a business may write per day for each allowed call, in tenths (12 is 1.2 rows).
+// rowsWrittenTenthsPerAllowedCall: rows a business may write per day for each allowed call, in tenths (40 is 4 rows). BUILD A DEFAULT (2026-12-29, was 12), for Nicole to confirm: 4 rows for each of 250 calls is about 1,000 rows a day, enough for one supplier invoice of 50 lines with its log rows plus the day's work.
 // rowsPerCall: rows read by one call, at most (the net of /mcp and refresh).
 // ownerCallsPerBusinessPerDay: owner route requests per business per day.
-// requestsPerBusinessPerDay: different requests to connect a business may create per day (a repeat of the same one counts nothing).
-// accountRowsReadBudget and accountRowsWrittenBudget: the daily budget of connector rows the account alert measures against. 0 means that alert is off; the number is not decided.
+// requestsPerPersonPerDay: different requests to connect ONE person (by the approver key of the verified session) may create per day; a repeat of the same one counts nothing. BUILD A (was 5 per business: one insider could use the day up and lock the owner out).
+// requestsPerBusinessPerDay: the ceiling of the whole business for the same count. BUILD A DEFAULT (20, for Nicole to confirm): four people at their own 5.
+// accountRowsReadBudget and accountRowsWrittenBudget: the daily budget of connector rows the account alert measures against. 0 means that alert is off. BUILD A DEFAULTS (2026-12-29, were 0), for Nicole to confirm: 20,000 rows written is one fifth of the 100,000 rows written a day the account is allowed (normal use is under 1,000); 50,000 rows read is half of the 100,000 reads a day the team plans to stay under. The alert fires at two thirds of each.
 // accountAlertNumerator and accountAlertDenominator: the part of a budget at which the account alert is sent (two thirds).
 // unavailableAlertSeconds: the least time between two urgent alerts of the same kind (one hour).
 // logHoldDays: days a row of the action log is kept before the purge may delete it.
@@ -626,6 +645,7 @@ var MCP_LIMITS = {
 // justRotatedSeconds: how long the refresh token just replaced answers 429 and changes nothing.
 // freshSignInSeconds: how recent the owner's sign in must be to approve.
 // tokenBodyBytes: the largest /oauth/token body (8 KB).
+// BUILD A DEFAULTS (2026-12-29), for Nicole to confirm: actionStatementsMost 120 (was 80), actionRowsWrittenMost 600 (was 400), the action row cap 620 written (was 420) and statements.toolAction 140 (was 100: the 120 of the action and the same 20 the connector keeps for its own check and log row). Reason: one supplier invoice of 50 lines is 50 inserts and 50 log rows in ONE call. batchItemsMost 50: the most items one batch call may carry (no tool uses it yet).
 // actionStatementsMost, actionRowsReadMost and actionRowsWrittenMost (actions build): what the app's own handler behind ONE draft or change action may run, read and write. Settings, not measurements: the largest is placing an estimate, which reads the whole price list of the business (the app's own read). UNPROVEN in workerd.
 // statements: statements one request may run, per route (a batch counts each one; revokeExtra is the one more a revoke may run on /mcp and refresh).
 // rowCaps: rows one request may read and write, per step, index rows included. The local workerd proof fails the build over them. The first number is also the READ CAP at run time: a request that has read more does not run its next statement (Disconnect, a save that only turns areas off and the revoke hooks have no cap at run time).
@@ -682,8 +702,8 @@ var MCP_NEEDS_WORDS = {
     "projects:look": "This names a project, and Projects is set to No access for Claude. The owner can change that in Apex, Settings.",
     "prices:look": "This uses a price list item, and Pricing is set to No access for Claude. The owner can change that in Apex, Settings."
 };
-// The app the log row of a tool call names.
-var MCP_LOG_CLIENT = "claude.ai";
+// The app the log row of a tool call names: the real one, from the connection's stored columns (Build A).
+var MCP_LOG_CLIENT = { claude: "claude.ai", code: "claude-code" };
 // The largest row number a cursor holds (48 bits): the position before the first page.
 var MCP_ROW_MOST = 281474976710655;
 // A text that sorts after every stored date or timestamp: the first page of a newest first list.
@@ -952,11 +972,15 @@ async function mcpActionCall(env, data, businessId, handler, path, body, args, p
     //     in the connector that plants a session;
     //   * on the app's own database behind the connector's counter
     //     (data.appDatabase), inside the action caps of MCP_LIMITS;
-    //   * with a copy of env that carries no binding of MCP_ACTION_ENV_CUT.
+    //   * with a copy of env that carries no binding of MCP_ACTION_ENV_CUT, and the plain flag
+    //     MCP_NO_OUTBOUND (Build A): the app's own send functions refuse on it in their first statement.
     // Answers { status, json }. Throws only when the app's answer is not JSON.
     var db = data.appDatabase({ statements: MCP_LIMITS.actionStatementsMost, rowsRead: MCP_LIMITS.actionRowsReadMost, rowsWritten: MCP_LIMITS.actionRowsWrittenMost });
     var actionEnv = {};
     Object.keys(env || {}).forEach(function(k) { if (!MCP_ACTION_ENV_CUT.test(k)) { actionEnv[k] = env[k]; } });
+    // BUILD A: THE PLAIN FLAG. Set after the cut, on this copy only, so no name of a setting can open the wall:
+    // every exit of the app to the outside (texts, pushes, Stripe, mail) reads it first and refuses.
+    actionEnv.MCP_NO_OUTBOUND = "1";
     actionEnv.DB = db;
     var request = new Request("https://mcp-action.invalid/api/clients/" + encodeURIComponent(businessId) + "/" + path, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {})
@@ -1339,7 +1363,7 @@ async function mcpActPlaceEstimateDraft(args, scope) {
 // the fixed word other), the result (ok, area_off, not_found or bad_argument)
 // and the sizes. A row that cannot be written throws: the call then answers
 // UNAVAILABLE and returns no data.
-async function mcpToolLog(mod, data, message, answer, state) {
+async function mcpToolLog(mod, data, message, answer, state, logClient) {
     var safe = mcpProtocolAnswer(answer);
     var text = safe.status === 429 ? null : (safe.body === null ? "" : await safe.text());
     if (text === null) { throw new Error("mcp tool: no answer"); }
@@ -1367,7 +1391,7 @@ async function mcpToolLog(mod, data, message, answer, state) {
     }
     var bytes = new TextEncoder().encode(text).length;
     var write = tool !== "unknown" && mod.MCP_TOOLS.isWrite(tool);
-    await data.logAppend(tool, code, names, { oauthClient: MCP_LOG_CLIENT, errorCode: code === "ok" ? null : code, resultBytes: bytes, write: write, recordIds: write ? state.recordIds : undefined });
+    await data.logAppend(tool, code, names, { oauthClient: logClient, errorCode: code === "ok" ? null : code, resultBytes: bytes, write: write, recordIds: write ? state.recordIds : undefined });
     if (safe.body === null && !text) { return new Response(null, { status: safe.status, headers: safe.headers }); }
     return new Response(text, { status: safe.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
@@ -1383,7 +1407,37 @@ var MCP_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
 // pastes this one into the custom connector's "OAuth Client ID" field (no secret). It is not a secret: the return
 // address stays the one above and PKCE is required, so a copy of it opens nothing.
 var MCP_PASTED_CLIENT_ID = "apex-claude";
-function mcpClientOk(id) { return id === MCP_CLIENT_ID || id === MCP_PASTED_CLIENT_ID; }
+// BUILD A (2026-12-29): THE SECOND APP. Claude Code signs in with its own published id and a return address on
+// the person's own computer. Read from Anthropic's two pages on 2026-12-29 (the authentication page, section
+// Callback URLs, and the metadata document itself): the id is exactly the address below, a public client, with
+// the return addresses http://localhost/callback and http://127.0.0.1/callback on a port that changes every
+// session. [::1] is not listed there, so it is refused. Like the two ids above it is a constant compared
+// exactly: the Worker fetches nothing to check it.
+var MCP_CODE_CLIENT_ID = "https://claude.ai/oauth/claude-code-client-metadata";
+// A return address on the person's own computer: ONE anchored pattern over the raw text, before any decoding and with no parsing. The two hosts in lower case, a port from 1024 to 65535 with no leading zero, the path exactly /callback, and nothing before or after.
+var MCP_LOOPBACK = /^http:\/\/(?:localhost|127\.0\.0\.1):(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\/callback$/;
+function mcpLoopbackOk(uri) { return typeof uri === "string" && uri.length <= 64 && MCP_LOOPBACK.test(uri); }
+// The app a client id and a return address make together, or null. THE PAIRS ARE NEVER MIXED: Claude's own id
+// and the pasted id go only with the claude.ai address; Claude Code's id goes only with a loopback address.
+function mcpAppOf(id, uri) {
+    if ((id === MCP_CLIENT_ID || id === MCP_PASTED_CLIENT_ID) && uri === MCP_REDIRECT_URI) { return "claude"; }
+    if (id === MCP_CODE_CLIENT_ID && mcpLoopbackOk(uri)) { return "code"; }
+    return null;
+}
+function mcpPairOk(id, uri) { return mcpAppOf(id, uri) !== null; }
+// The app of a STORED connection, from its two stored columns (the same rule the statements of data.mjs hold
+// inside the SQL): Claude Code only with Claude Code's id and an address that is not claude.ai's. A row from
+// before this build (no id stored) is Claude.
+function mcpStoredApp(identity, uri) { return identity === MCP_CODE_CLIENT_ID && uri !== MCP_REDIRECT_URI ? "code" : "claude"; }
+// May this stored connection be used with the client id a token request carries? The id must be the stored one
+// (a row with no id stored is Claude's: either of Claude's two ids). The app is never taken from the request.
+function mcpStoredIdOk(identity, uri, presented) {
+    if (typeof identity === "string" && identity) { return identity === presented && mcpPairOk(identity, uri); }
+    return uri === MCP_REDIRECT_URI && (presented === MCP_CLIENT_ID || presented === MCP_PASTED_CLIENT_ID);
+}
+// The return address a redirect of ONE answer may leave to, when it is a loopback address: set by mcpRedirect
+// for that answer alone, read by mcpSafeAnswer. Never a list of addresses, never a setting.
+var MCP_ANSWER_BACK = new WeakMap();
 // THE ALLOW LIST (stage 1): the ONLY businesses that may connect or call. TEST CLIENT ONLY until the attack review
 // of the last stage. An empty list means nobody. It is in code on purpose: no setting can widen it.
 var MCP_ALLOWED_BUSINESSES = ["test-client-temp-001"];
@@ -1432,7 +1486,7 @@ function mcpBudgetCall(env, name, method, args) {
     if (method === "mcpUseOnce") { return stub.mcpUseOnce(args[0], args[1], args[2]); }
     if (method === "mcpStartFamily") { return stub.mcpStartFamily(args[0], args[1], args[2], args[3]); }
     if (method === "mcpRotate") { return stub.mcpRotate(args[0], args[1], args[2], args[3], args[4]); }
-    if (method === "mcpCountRequest") { return stub.mcpCountRequest(args[0], args[1], args[2], args[3], args[4]); }
+    if (method === "mcpCountRequest") { return stub.mcpCountRequest(args[0], args[1], args[2], args[3], args[4], args[5], args[6]); }
     if (method === "mcpCall") { return stub.mcpCall(args[0], args[1], args[2], args[3], args[4]); }
     if (method === "mcpSetPeople") { return stub.mcpSetPeople(args[0], args[1]); }
     if (method === "mcpAddRows") { return stub.mcpAddRows(args[0], args[1], args[2]); }
@@ -1509,6 +1563,43 @@ async function mcpAlertSend(env, kind, text, hourly, now) {
     }
 }
 
+// THE OWNER'S NOTICE (Build A, 2026-12-29): one push to the owner of ONE business, with fixed words, from the
+// connector's own outer code. It goes through the app's own push path with the Worker's real settings, never
+// from inside an action (an action's settings carry MCP_NO_OUTBOUND and can push nothing). With a ctx that has
+// waitUntil the work runs after the answer. It never throws and never changes an answer: a push that fails
+// logs one fixed word.
+function mcpOwnerPush(env, ctx, businessId, body) {
+    var work = (async function() {
+        try {
+            var to = await gmClientPushTargets(env, businessId, { owner: true });
+            if (to && to.length) { await pushToUsers(env, to, { title: "Claude", body: String(body), url: "/portal.html?tab=worksched" }); }
+        } catch (e) {
+            console.error("mcp_notice " + (e && e.name));
+        }
+    })();
+    if (ctx && typeof ctx.waitUntil === "function") {
+        try {
+            ctx.waitUntil(work);
+            return Promise.resolve();
+        } catch (e) {
+            console.error("mcp_notice " + (e && e.name));
+        }
+    }
+    return work;
+}
+
+// A NEW APP WAS CONNECTED. Since Build A an older connection of the same person from the other app stays alive,
+// so the owner is told every time a connection is made. row: the connection row (its stored columns only).
+// The person is "the owner", or the sign in name of anybody else, cut and cleaned (it is text a person typed).
+// The words name no address, no port and no token.
+function mcpNewAppNotice(env, ctx, businessId, row) {
+    var role = row && typeof row.approver_role === "string" && row.approver_role ? row.approver_role : "client";
+    var name = String((row && row.approver_key) || "").replace(/[^A-Za-z0-9._@-]/g, "").slice(0, 60);
+    var who = role === "client" ? "the owner" : (name || "a person of your team");
+    var app = mcpStoredApp(row && row.client_identity, row && row.redirect_uri) === "code" ? "Claude Code" : "Claude";
+    return mcpOwnerPush(env, ctx, businessId, "A new app was connected to Claude for " + who + ": " + app + ". If this was not you, open Apex, Settings, Claude and press Disconnect.");
+}
+
 // The fixed text of the alerts that name at most a business.
 function mcpAlertText(kind, businessId) {
     var hour = new Date().toISOString().slice(0, 13);
@@ -1538,6 +1629,8 @@ var MCP_LIMIT_WORDS = {
 // time that limit (or the pause) refuses this business on this UTC day.
 function mcpLimitAlert(env, ctx, businessId, name, day) {
     var words = name === "paused" ? "daily pause (more than " + MCP_LIMITS.rowsPerCall + " rows read in one call)" : MCP_LIMIT_WORDS[name];
+    // Build A: the limit of ONE person refuses only that person.
+    if (name === "requests_person") { return mcpAlert(env, ctx, "limit", "Apex Claude connector: one person of business " + businessId + " reached the daily connection requests limit of a person for " + day + ". Only that person is refused until the limit resets."); }
     if (!words) { return Promise.resolve(); }
     return mcpAlert(env, ctx, "limit", "Apex Claude connector: business " + businessId + " reached its " + words + " limit for " + day + ". Only this business is refused until the limit resets.");
 }
@@ -1657,7 +1750,9 @@ async function mcpCountCall(env, credential, ctx) {
 // count (the breaker). No generation and no pause. Answers "ok" or "busy".
 // Throws when the counter fails. The first refusal of a day sends the
 // business alert (awaited: an owner's route has no ctx).
-async function mcpCountOwner(env, businessId, blobId) {
+// personKey (Build A): for a request to connect, the approver key of the VERIFIED session (never a request
+// field): the request is counted for that person, under the ceiling of the business.
+async function mcpCountOwner(env, businessId, blobId, personKey) {
     var now = Date.now();
     var day = new Date(now).toISOString().slice(0, 10);
     var mine = "mcpb:" + businessId;
@@ -1673,10 +1768,10 @@ async function mcpCountOwner(env, businessId, blobId) {
         throw mcpCounterError("mcp count refused without a reason");
     }
     if (typeof blobId === "string" && blobId) {
-        var asked = await mcpBudget(env, mine, "mcpCountRequest", [day, blobId, MCP_LIMITS.requestsPerBusinessPerDay, MCP_LIMITS.requestSeconds, now]);
+        var asked = await mcpBudget(env, mine, "mcpCountRequest", [day, blobId, MCP_LIMITS.requestsPerBusinessPerDay, MCP_LIMITS.requestSeconds, now, personKey, MCP_LIMITS.requestsPerPersonPerDay]);
         if (!asked || asked.ok !== true) {
             if (asked && asked.why === "limit") {
-                if (asked.alert === true) { await mcpLimitAlert(env, null, businessId, "requests", day); }
+                if (asked.alert === true) { await mcpLimitAlert(env, null, businessId, asked.limit === "requests_person" ? "requests_person" : "requests", day); }
                 return "busy";
             }
             throw mcpCounterError("mcp count refused without a reason");
@@ -1757,7 +1852,11 @@ function mcpSafeAnswer(answer, route) {
     var cookies = [];
     if (pages && answer.status === 302) {
         var to = String(answer.headers.get("Location") || "");
-        if (to.indexOf(MCP_REDIRECT_URI + "?") !== 0 && to.indexOf(DEFAULT_ORIGIN + "/claude-approve.html#") !== 0) { return mcpSafeAnswer(mcpPage("busy"), route); }
+        // Build A: a loopback redirect leaves only toward the EXACT address the handler named for THIS answer
+        // (the one saved for that request), checked again by the one pattern. Never toward any other localhost text.
+        var own = MCP_ANSWER_BACK.get(answer);
+        var ownOk = typeof own === "string" && mcpLoopbackOk(own) && to.indexOf(own + "?") === 0;
+        if (to.indexOf(MCP_REDIRECT_URI + "?") !== 0 && to.indexOf(DEFAULT_ORIGIN + "/claude-approve.html#") !== 0 && !ownOk) { return mcpSafeAnswer(mcpPage("busy"), route); }
         status = 302;
     }
     if (pages && typeof answer.headers.getSetCookie === "function") {
@@ -1812,18 +1911,25 @@ function mcpRandom() {
 // The one return address with its parameters. It always carries iss, and the
 // client's own state when there is one. Nothing else ever builds a redirect
 // to the app that connects.
-function mcpBackUrl(settings, fields, state) {
+// back (Build A): the return address ACCEPTED for this request: the claude.ai constant, or the exact loopback
+// address saved for it. Anything else throws: no address is ever built from text that was not accepted.
+function mcpBackUrl(settings, fields, state, back) {
+    if (back !== MCP_REDIRECT_URI && !mcpLoopbackOk(back)) { throw new Error("mcp back: not an accepted return address"); }
     var parts = [];
     Object.keys(fields).forEach(function(k) { parts.push(k + "=" + encodeURIComponent(fields[k])); });
     parts.push("iss=" + encodeURIComponent(settings.origin));
     if (typeof state === "string" && state) { parts.push("state=" + encodeURIComponent(state)); }
-    return MCP_REDIRECT_URI + "?" + parts.join("&");
+    return back + "?" + parts.join("&");
 }
 
-function mcpRedirect(location, cookie) {
+// back: only for a redirect to the app that connects, and only when it is a loopback address: the one address
+// this answer may leave to (mcpSafeAnswer reads it).
+function mcpRedirect(location, cookie, back) {
     var headers = new Headers({ "Location": location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
     if (cookie) { headers.append("Set-Cookie", cookie); }
-    return new Response(null, { status: 302, headers: headers });
+    var answer = new Response(null, { status: 302, headers: headers });
+    if (mcpLoopbackOk(back)) { MCP_ANSWER_BACK.set(answer, back); }
+    return answer;
 }
 
 // The first steps of every connector route but /mcp: the settings (off: 404),
@@ -1860,7 +1966,8 @@ async function mcpServerMetadata(request, env) {
 
 // GET /oauth/authorize. Anonymous. It touches NOTHING: no counter object and
 // no database. A wrong app or return address gets the local page, never a
-// redirect. Anything else wrong redirects to the one return address. A valid
+// redirect. Anything else wrong redirects to the accepted return address of
+// that request (claude.ai's, or the exact loopback address it came with). A valid
 // request gets a cookie and is sent to the approval page of the app with the
 // signed request blob in the URL FRAGMENT, which no server ever sees.
 async function mcpAuthorize(request, env) {
@@ -1870,20 +1977,23 @@ async function mcpAuthorize(request, env) {
     var q = new URL(request.url).searchParams;
     // A parameter sent twice counts as not sent.
     var one = function(name) { var all = q.getAll(name); return all.length === 1 ? all[0] : null; };
-    if (!mcpClientOk(one("client_id")) || one("redirect_uri") !== MCP_REDIRECT_URI) { return mcpPage("app"); }
+    // Build A: the app id and the return address must be one of the pairs (mcpAppOf), compared as raw text.
+    // A request that fails gets the local page: no redirect is ever built from an address that was not accepted.
+    var back = one("redirect_uri");
+    if (!mcpPairOk(one("client_id"), back)) { return mcpPage("app"); }
     var state = one("state");
-    if (state === null || state === "" || state.length > 512) { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, null)); }
+    if (state === null || state === "" || state.length > 512) { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, null, back), null, back); }
     var challenge = one("code_challenge");
     if (one("response_type") !== "code" || challenge === null || !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
         one("code_challenge_method") !== "S256" || one("resource") !== settings.origin + "/mcp") {
-        return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, state));
+        return mcpRedirect(mcpBackUrl(settings, { error: "invalid_request" }, state, back), null, back);
     }
     var scope = q.has("scope") ? one("scope") : "";
-    if (scope !== "" && scope !== MCP_SCOPE) { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_scope" }, state)); }
+    if (scope !== "" && scope !== MCP_SCOPE) { return mcpRedirect(mcpBackUrl(settings, { error: "invalid_scope" }, state, back), null, back); }
     var mod = await mcpModule();
     var cookieValue = mcpRandom();
     var blob = {
-        id: mcpRandom(), client_id: one("client_id"), redirect_uri: MCP_REDIRECT_URI, state: state, code_challenge: challenge,
+        id: mcpRandom(), client_id: one("client_id"), redirect_uri: back, state: state, code_challenge: challenge,
         resource: settings.origin + "/mcp", scope: scope, cookie_hash: await sha256Hex(cookieValue),
         exp: new Date(Date.now() + MCP_LIMITS.requestSeconds * 1000).toISOString()
     };
@@ -1911,7 +2021,7 @@ async function mcpBlobRead(mod, settings, body, nowMs) {
     var keys = ["id", "client_id", "redirect_uri", "state", "code_challenge", "resource", "scope", "cookie_hash", "exp"];
     if (Object.keys(blob).length !== keys.length) { return null; }
     for (var k = 0; k < keys.length; k++) { if (typeof blob[keys[k]] !== "string") { return null; } }
-    if (!/^[A-Za-z0-9_-]{43}$/.test(blob.id) || !mcpClientOk(blob.client_id) || blob.redirect_uri !== MCP_REDIRECT_URI ||
+    if (!/^[A-Za-z0-9_-]{43}$/.test(blob.id) || !mcpPairOk(blob.client_id, blob.redirect_uri) ||
         blob.state === "" || blob.state.length > 512 || !/^[A-Za-z0-9_-]{43}$/.test(blob.code_challenge) ||
         blob.resource !== settings.origin + "/mcp" || (blob.scope !== "" && blob.scope !== MCP_SCOPE) || !/^[0-9a-f]{64}$/.test(blob.cookie_hash)) { return null; }
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(blob.exp) || !(blob.exp > new Date(nowMs).toISOString())) { return null; }
@@ -1965,6 +2075,16 @@ function mcpMayManage(person, perms, target) {
 }
 function mcpIsMine(person, target) {
     return person.role === "client" ? target.role === "client" : target.role !== "client" && target.key === person.user.username;
+}
+// The caller's OWN live connections, in a fixed order: Claude first, then Claude Code (Build A: one person may
+// hold one of each). "The caller's own connection" with no id is always the first of these, the same one the
+// statement of a save picks (controlsText in worker/mcp/data.mjs).
+function mcpMineOf(person, live) {
+    return live.filter(function(c) { return mcpIsMine(person, c); }).sort(function(a, b) {
+        var byApp = (a.app === "code" ? 1 : 0) - (b.app === "code" ? 1 : 0);
+        if (byApp !== 0) { return byApp; }
+        return String(a.connectedAt) < String(b.connectedAt) ? -1 : (String(a.connectedAt) > String(b.connectedAt) ? 1 : 0);
+    });
 }
 
 // A person who is not the owner is refused before anything is counted or read
@@ -2072,16 +2192,20 @@ async function mcpRequestCreate(request, env) {
     var mod = await mcpModule();
     var blob = await mcpBlobRead(mod, settings, await mcpReadJson(request), now);
     if (!blob) { return mcpJson(400, { error: "expired", code: "expired" }); }
-    if ((await mcpCountOwner(env, user.client_id, blob.id)) !== "ok") { return mcpBusy(); }
+    var approverNow = mcpApprover(user);
+    if ((await mcpCountOwner(env, user.client_id, blob.id, approverNow.kind + ":" + approverNow.key)) !== "ok") { return mcpBusy(); }
     var data = mod.mcpData(env, user.client_id, settings.origin, { statements: MCP_LIMITS.statements.other, readCap: MCP_LIMITS.rowCaps.request[0] });
     try {
         var check = await data.ownerCheck(mcpApprover(user), person.role, mcpPermsOf);
         if (!check.ok) { return mcpJson(403, { error: "forbidden" }); }
         var row = await data.requestCreate(blob, new Date(now).toISOString());
         if (!row) { return mcpJson(400, { error: "expired", code: "expired" }); }
+        // Build A: who the app says it is and the REAL return address. For Claude Code that is the exact
+        // address on the person's own computer, with its port, and loopback true (the page then warns).
+        var asked = mcpAppOf(blob.client_id, blob.redirect_uri) === "code";
         return mcpJson(200, {
             id: row.id, business_name: check.businessName, signed_in_name: String(user.display_name || ""), requested_at: row.createdAt,
-            app_name: "Claude (claude.ai)", return_host: "claude.ai"
+            app_name: asked ? "Claude Code" : "Claude (claude.ai)", return_host: asked ? blob.redirect_uri : "claude.ai", loopback: asked
         });
     } finally {
         await mcpAddRows(env, null, user.client_id, data.finish());
@@ -2115,8 +2239,9 @@ async function mcpRequestDecision(request, env, requestId) {
         var nowIso = new Date(now).toISOString();
         if (body.allow !== true) {
             var denied = await data.requestDecide(requestId, false, null, nowIso);
-            if (!denied.changed) { return mcpJson(400, { error: "expired", code: "expired" }); }
-            return mcpJson(200, { redirect: mcpBackUrl(settings, { error: "access_denied" }, denied.state) });
+            // Build A: back to the address saved for THAT request, and only when its saved pair is a good one.
+            if (!denied.changed || !mcpPairOk(denied.clientIdentity, denied.redirectUri)) { return mcpJson(400, { error: "expired", code: "expired" }); }
+            return mcpJson(200, { redirect: mcpBackUrl(settings, { error: "access_denied" }, denied.state, denied.redirectUri) });
         }
         // The count of ACTIVE people is read here, once, and never on a call.
         // It goes to the business object before the request is decided: if
@@ -2130,7 +2255,8 @@ async function mcpRequestDecision(request, env, requestId) {
         var allowed = await data.requestDecide(requestId, true, {
             approverKind: approver.kind, approverKey: approver.key, approverPersonId: check.personId, approverRole: person.role, ticketHash: await sha256Hex(ticket)
         }, nowIso);
-        if (!allowed.changed) { return mcpJson(400, { error: "expired", code: "expired" }); }
+        // Build A: a request whose saved pair is a mix gets no ticket (only the ticket's hash was stored: it can never complete).
+        if (!allowed.changed || !mcpPairOk(allowed.clientIdentity, allowed.redirectUri)) { return mcpJson(400, { error: "expired", code: "expired" }); }
         return mcpJson(200, { complete: settings.origin + "/oauth/complete?req=" + requestId + "&t=" + ticket });
     } finally {
         await mcpAddRows(env, null, user.client_id, data.finish());
@@ -2179,13 +2305,16 @@ async function mcpComplete(request, env, ctx) {
     // 5. The database: one batch under one guard.
     var data = mod.mcpData(env, ticket, settings.origin, { statements: MCP_LIMITS.statements.other, readCap: MCP_LIMITS.rowCaps.complete[0] });
     try {
+        // Build A: the pair saved for this request, read BEFORE anything is written. A mix makes no connection.
+        var asked = await data.requestBack(req);
+        if (!asked || !mcpPairOk(asked.clientIdentity, asked.redirectUri)) { return mcpPage("app"); }
         var done = await data.completeRequest(req, await sha256Hex(cookieValue), ticketHash, new Date(now).toISOString());
         if (!done.ok) { return mcpPage("browser"); }
-        // 6. The code, and the cookie is cleared.
+        // 6. The code, and the cookie is cleared. The code goes to the exact address saved for this request.
         var code = await mod.mcpSign({
             kind: "c", expiry: Math.floor(now / 1000) + MCP_LIMITS.codeSeconds, businessId: ticket.businessId, connectionId: req, generation: 0
         }, settings.keys[0]);
-        return mcpRedirect(mcpBackUrl(settings, { code: code }, done.state), MCP_COOKIE + "=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
+        return mcpRedirect(mcpBackUrl(settings, { code: code }, done.state, asked.redirectUri), MCP_COOKIE + "=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0", asked.redirectUri);
     } finally {
         await mcpAddRows(env, ctx, ticket.businessId, data.finish());
     }
@@ -2276,11 +2405,19 @@ function mcpTargetId(request) {
     if (!all.length) { return ""; }
     return all.length === 1 && /^[A-Za-z0-9_-]{1,64}$/.test(all[0]) ? all[0] : null;
 }
+// ?mine=1 of a Disconnect (Build A): true, false when it is not sent, null for any other value or a repeat.
+function mcpMineOnly(request) {
+    var all = new URL(request.url).searchParams.getAll("mine");
+    if (!all.length) { return false; }
+    return all.length === 1 && all[0] === "1" ? true : null;
+}
 
-// DELETE /api/clients/:id/claude/connection[?connection=ID]: Disconnect.
+// DELETE /api/clients/:id/claude/connection[?connection=ID | ?mine=1]: Disconnect.
 // With no id: the owner ends EVERY connection of the business (as before);
 // anybody else ends their own. With an id: that one, when it is the caller's
-// own or the caller may manage that person. No count is taken and it runs when
+// own or the caller may manage that person. With mine=1 (Build A, the card's
+// Disconnect all): everything of the person who asks, the owner included, and
+// nobody else's; never together with an id. No count is taken and it runs when
 // the flag is off. It answers ok whether or not a row changed, also when the
 // connector's TABLES are missing, and never fails because of the counter
 // object. Any other failure of the revoke, a missing column included, is never
@@ -2289,14 +2426,17 @@ async function mcpDisconnect(request, env, clientId) {
     var person = await mcpPerson(request, env, clientId);
     if (person.answer) { return person.answer; }
     var target = mcpTargetId(request);
-    if (target === null) { return mcpJson(400, { error: "bad_request" }); }
+    var mineOnly = mcpMineOnly(request);
+    if (target === null || mineOnly === null || (mineOnly === true && target)) { return mcpJson(400, { error: "bad_request" }); }
     var mod = await mcpDataModule();
     var data = mod.mcpData(env, clientId, "", { statements: MCP_LIMITS.statements.other, readCap: null });
     var revoked = null;
     try {
         var owner = person.role === "client";
-        if (owner && !target) {
+        if (owner && !target && !mineOnly) {
             revoked = await data.revokeFor({ all: true }, "disconnect", new Date().toISOString());
+        } else if (owner && mineOnly) {
+            revoked = await data.revokeFor({ mine: { owner: true, key: person.user.username } }, "disconnect", new Date().toISOString());
         } else {
             var perms = await mcpActorPerms(data, person);
             var live = await data.connections();
@@ -2336,7 +2476,9 @@ async function mcpDisconnect(request, env, clientId) {
 }
 
 // PUT /api/clients/:id/claude/controls[?connection=ID]: the switches of ONE
-// connection: the caller's own, or, for the owner, anybody's. A switch can never give
+// connection: the caller's own, or, for the owner, anybody's. A person who holds two
+// (Claude and Claude Code, Build A) names either of their own by its id; with no id
+// it is always their Claude one, else their Claude Code one. A switch can never give
 // the assistant more than its person has: that is also held on every call.
 // All the offs of a save are one statement and take NO count. Any on takes the
 // owner count and the global count first: if the count refuses or throws, the
@@ -2375,7 +2517,8 @@ async function mcpControls(request, env, clientId) {
         try {
             var actorPerms = await mcpActorPerms(check, person);
             var live = await check.connections();
-            var one = live.filter(function(c) { return target ? c.id === target : mcpIsMine(person, c); })[0];
+            // With no id: the caller's own, Claude first (the same one the statement of the save picks).
+            var one = target ? live.filter(function(c) { return c.id === target; })[0] : mcpMineOf(person, live)[0];
             var mine = !!one && mcpIsMine(person, one);
             // Switches are set by that person or the owner. Managing other people's connections is seeing and ending them.
             if (target && !(mine || (!!one && person.role === "client"))) { return mcpJson(403, { error: "forbidden" }); }
@@ -2425,7 +2568,7 @@ async function mcpControls(request, env, clientId) {
 }
 
 // GET /api/clients/:id/claude: what the card shows. The caller's own
-// connection and log; "others" lists the connections they may manage (the
+// connections (Build A: one for each app, each with its own switches) and log; "others" lists the connections they may manage (the
 // owner: all of them, and the whole log). Off: { enabled: false }, after the
 // person check, reading no connector table and loading no connector module.
 async function mcpCard(request, env, clientId) {
@@ -2444,7 +2587,9 @@ async function mcpCard(request, env, clientId) {
         if ((await mcpCountOwner(env, clientId, null)) !== "ok") { return mcpBusy(); }
         counted = true;
         var live = await data.connections();
-        var mine = live.filter(function(c) { return mcpIsMine(person, c); })[0] || null;
+        // Build A: a person may hold two live connections, one for each app. Claude first.
+        var mineAll = mcpMineOf(person, live);
+        var mine = mineAll[0] || null;
         var others = live.filter(function(c) { return !mcpIsMine(person, c) && mcpMayManage(person, perms, c); });
         var answer = { enabled: true, address: settings.origin + "/mcp", connected: !!mine };
         if (mine) {
@@ -2452,11 +2597,16 @@ async function mcpCard(request, env, clientId) {
             answer.approver_name = mine.name;
             answer.last_used_at = mine.lastUsedAt;
             answer.switches = mine.switches;
+            // Each of the caller's own connections with its app, the day it was connected and its OWN switches.
+            // The single fields above stay, and describe the first one: an older page shows and changes that one.
+            answer.connections = mineAll.map(function(c) {
+                return { id: c.id, app: c.app, connected_at: c.connectedAt, approver_name: c.name, last_used_at: c.lastUsedAt, switches: c.switches };
+            });
         }
         if (mine || (owner && others.length)) {
             var names = {};
             others.forEach(function(c) { names[c.id] = c.name || c.key; });
-            var log = owner ? await data.cardLog(null) : await data.cardLog(mine.id);
+            var log = owner ? await data.cardLog(null) : await data.cardLog(mineAll.slice(0, 2).map(function(c) { return c.id; }));
             answer.log = log.map(function(r) {
                 var line = { at: r.at, tool: r.tool, result: r.result };
                 if (names[r.connection_id]) { line.who = names[r.connection_id]; }
@@ -2468,7 +2618,7 @@ async function mcpCard(request, env, clientId) {
         if (others.length) {
             // Only the owner sets somebody else's switches, so only the owner is sent them.
             answer.others = others.map(function(c) {
-                var other = { id: c.id, name: c.name || c.key, connected_at: c.connectedAt };
+                var other = { id: c.id, name: c.name || c.key, app: c.app, connected_at: c.connectedAt };
                 if (owner) { other.switches = c.switches; }
                 return other;
             });
@@ -2491,7 +2641,7 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
     var clientId = one("client_id"), redirect = one("redirect_uri"), codeText = one("code"), verifier = one("code_verifier");
     if (clientId === null || redirect === null || codeText === null || verifier === null) { return mcpJson(400, { error: "invalid_request" }); }
     // 1. No database and no object.
-    if (!mcpClientOk(clientId) || redirect !== MCP_REDIRECT_URI || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) { return mcpInvalidGrant(); }
+    if (!mcpPairOk(clientId, redirect) || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) { return mcpInvalidGrant(); }
     var mod = await mcpModule();
     var now = Date.now();
     var nowIso = new Date(now).toISOString();
@@ -2515,8 +2665,9 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
             await mcpRevokeOne(env, data, code.businessId, code.connectionId, "owner_check", nowIso, false);
             return mcpInvalidGrant();
         }
-        // The code is good only for the app id it was asked with.
-        if (row.redirect_uri !== MCP_REDIRECT_URI || row.resource !== settings.origin + "/mcp" || (row.client_identity && row.client_identity !== clientId)) { return mcpInvalidGrant(); }
+        // The code is good only for the app id it was asked with AND the identical return address, port and
+        // path included (Build A, rule 3): both are the STORED ones, compared as text.
+        if (row.redirect_uri !== redirect || row.resource !== settings.origin + "/mcp" || !mcpStoredIdOk(row.client_identity, row.redirect_uri, clientId)) { return mcpInvalidGrant(); }
         var challenge = mcpBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
         if (typeof row.code_challenge !== "string" || row.code_challenge !== challenge) { return mcpInvalidGrant(); }
         // 4. The code works once. The guard is here, in the business object.
@@ -2550,7 +2701,9 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
             await mcpAlert(env, ctx, "counter_down", mcpAlertText("counter_down", ""));
             return mcpUnavailable();
         }
-        // 7.
+        // 7. Build A: an older connection of the same person from the OTHER app stays alive now, so the owner
+        //    is told that a new app connected. A push that fails never fails the sign in.
+        await mcpNewAppNotice(env, ctx, code.businessId, row);
         return mcpTokenAnswer(access, refresh);
     } finally {
         await mcpAddRows(env, ctx, code.businessId, data.finish());
@@ -2566,7 +2719,7 @@ async function mcpTokenFromRefresh(env, settings, form, ctx) {
     var clientId = one("client_id"), text = one("refresh_token");
     if (clientId === null || text === null) { return mcpJson(400, { error: "invalid_request" }); }
     // 1. No database and no object. An access token fails here by its kind.
-    if (!mcpClientOk(clientId)) { return mcpInvalidGrant(); }
+    if ([MCP_CLIENT_ID, MCP_PASTED_CLIENT_ID, MCP_CODE_CLIENT_ID].indexOf(clientId) === -1) { return mcpInvalidGrant(); }
     var mod = await mcpModule();
     var now = Date.now();
     var old = await mod.mcpVerify(text, settings.keys, "r", Math.floor(now / 1000));
@@ -2586,6 +2739,9 @@ async function mcpTokenFromRefresh(env, settings, form, ctx) {
             if (check.revoke === true) { await mcpRevokeOne(env, data, old.businessId, old.connectionId, "owner_check", nowIso, false); }
             return mcpInvalidGrant();
         }
+        // Build A: a refresh token works only with the app id STORED for its connection. Nothing is rotated,
+        // renewed or ended for another id: the app of a connection is never what the request says.
+        if (!mcpStoredIdOk(check.identity, check.back, clientId)) { return mcpInvalidGrant(); }
         // 4. The rotation, in the business object.
         var rotated = await mcpBudget(env, "mcpb:" + old.businessId, "mcpRotate", [old.generation, await sha256Hex(text), await sha256Hex(refresh), now, old.connectionId]);
         if (rotated && rotated.ok === true) {
@@ -2741,6 +2897,8 @@ async function mcpDoor(request, env, ctx) {
         var person = connection.person;
         var switches = mcpPersonSwitches(connection.switches, person);
         var call = isCall ? mcpToolScope(mod, data, settings, credential, switches, env, person) : null;
+        // The app of THIS connection, for the log row (Build A).
+        var logClient = MCP_LOG_CLIENT[mcpStoredApp(connection.identity, connection.back)];
         var answer = await mod.mcpProtocol(message, {
             origin: settings.origin, headers: request.headers,
             switches: switches, handlers: call ? call.handlers : {},
@@ -2756,7 +2914,7 @@ async function mcpDoor(request, env, ctx) {
             await mcpCaught(env, ctx, failed);
             if (call && mod.MCP_TOOLS.isWrite(message.params.name)) {
                 try {
-                    await data.logAppend(message.params.name, "failed", [], { oauthClient: MCP_LOG_CLIENT, errorCode: "failed", resultBytes: 0, write: true, recordIds: call.state.recordIds });
+                    await data.logAppend(message.params.name, "failed", [], { oauthClient: logClient, errorCode: "failed", resultBytes: 0, write: true, recordIds: call.state.recordIds });
                 } catch (eLog) {
                     console.error("mcp_action_log " + (eLog && eLog.name));
                 }
@@ -2764,7 +2922,7 @@ async function mcpDoor(request, env, ctx) {
             return mcpUnavailable();
         }
         // 11. A tool call writes its one log row before it answers.
-        if (call) { return await mcpToolLog(mod, data, message, answer, call.state); }
+        if (call) { return await mcpToolLog(mod, data, message, answer, call.state, logClient); }
         return mcpProtocolAnswer(answer);
     } catch (e) {
         console.error("mcp_call " + (e && e.name));
@@ -14774,6 +14932,7 @@ async function handleZohoMailOAuthStatus(request, env) {
 // organization_id. Throws the same way on a dead/missing connection so the
 // caller (the 4-hour job) can push the developer and stop reading.
 async function getZohoMailAccessToken(env) {
+    if (env && env.MCP_NO_OUTBOUND) { throw new Error("outbound is off inside an assistant action"); }
     var row = await env.DB.prepare(
         "SELECT refresh_token, access_token, access_token_expires_at FROM oauth_tokens WHERE id = 'zoho_mail'"
     ).first();
@@ -43905,6 +44064,7 @@ function stripeFormEncode(obj, prefix, out) {
 
 // One Stripe API call. account = the connected account to act on (direct charge).
 async function stripeApi(env, method, path, params, account) {
+    if (env && env.MCP_NO_OUTBOUND) { throw new Error("outbound is off inside an assistant action"); }
     var headers = { "Authorization": "Bearer " + (env.STRIPE_SECRET_KEY || "").trim() };
     if (account) { headers["Stripe-Account"] = account; }
     var init = { method: method, headers: headers };
@@ -43928,6 +44088,7 @@ async function stripeApi(env, method, path, params, account) {
 // new Connect platforms; everything else here stays on the v1 API.
 var STRIPE_V2_VERSION = "2026-09-30.endive";
 async function stripeApiV2(env, method, path, body) {
+    if (env && env.MCP_NO_OUTBOUND) { throw new Error("outbound is off inside an assistant action"); }
     var init = { method: method, headers: { "Authorization": "Bearer " + (env.STRIPE_SECRET_KEY || "").trim(), "Stripe-Version": STRIPE_V2_VERSION } };
     if (body && method !== "GET") { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
     var res = await fetch("https://api.stripe.com" + path, init);
@@ -44089,6 +44250,7 @@ async function billingReadiness(env, preloaded, clientId) {
 // The only caller of Stripe for billing. Never STRIPE_SECRET_KEY. Refuses a key
 // whose prefix does not match the mode, before any request is made.
 async function billingStripe(env, livemode, method, path, params, opts) {
+    if (env && env.MCP_NO_OUTBOUND) { throw new Error("outbound is off inside an assistant action"); }
     opts = opts || {};
     var live = livemode === 1 || livemode === true;
     var key = String((live ? env.STRIPE_BILLING_KEY : env.STRIPE_BILLING_SANDBOX_KEY) || "").trim();
@@ -67203,6 +67365,7 @@ async function billRunAllReminders(env) {
 // ---------------------------------------------------------------------------
 
 async function pollForwardedBillEmails(env) {
+    if (env && env.MCP_NO_OUTBOUND) { return { ok: false, error: "off" }; }
     var tokenRow = await env.DB.prepare(
         "SELECT refresh_token, last_read_at FROM oauth_tokens WHERE id = 'zoho_mail'"
     ).first();
@@ -67277,6 +67440,7 @@ async function pollForwardedBillEmails(env) {
 }
 
 async function pollForwardedBillEmailOne(env, accountId, accessToken, msg, activeBills, today) {
+    if (env && env.MCP_NO_OUTBOUND) { return { ok: false, error: "off" }; }
     var messageId = String(msg.messageId);
     var already = await env.DB.prepare("SELECT status FROM bill_emails WHERE message_id = ?").bind(messageId).first();
     if (already && already.status !== "error") { return; }
@@ -69692,7 +69856,16 @@ async function encryptPushPayload(payloadText, p256dhB64, authB64) {
 
 // Sends to ONE subscription. Returns { ok, gone } -- `gone` means the browser
 // dropped it (404/410) and the row should be deleted rather than retried.
+// THE PLAIN FLAG of an assistant action (connector Build A, 2026-12-29). An action of the Claude connector
+// runs the app's own handler with a copy of the settings that carries MCP_NO_OUTBOUND (set in mcpActionCall,
+// nowhere else). Every function that makes an outside call for a text, a push, Stripe or mail asks for it in
+// its FIRST statement and refuses: nothing is decided, held, queued or sent from inside an action, whatever
+// the settings are named. The check is written out in each function on purpose (no shared helper): each one
+// stands alone. Guarded: sendWebPush, sendApns, pushToUsers, twilioSendSms, reminderTextSend,
+// reminderTextDispatch, stripeApi, stripeApiV2, billingStripe, stripeGet, apxStripePost,
+// getZohoMailAccessToken, pollForwardedBillEmails, pollForwardedBillEmailOne.
 async function sendWebPush(env, sub, payloadObj) {
+    if (env && env.MCP_NO_OUTBOUND) { return { ok: false, gone: false, error: "off" }; }
     try {
         var url = new URL(sub.endpoint);
         var jwt = await buildVapidJwt(env, url.origin);
@@ -69798,6 +69971,7 @@ async function apnsProviderToken(env) {
 // one returns BadDeviceToken - which is indistinguishable from a genuinely
 // revoked token and would delete a working row.
 async function sendApns(env, row, payloadObj) {
+    if (env && env.MCP_NO_OUTBOUND) { return { ok: false, gone: false, error: "off" }; }
     try {
         var jwt = await apnsProviderToken(env);
         var host = (row.environment === "sandbox")
@@ -69925,6 +70099,7 @@ async function pushRecipientsForClient(env, clientId, roles) {
 // opts.skipBlocked (closure warnings and the Done push to ONE business's owner addresses
 // only): the turned off filter is not applied. No other caller passes it.
 async function pushToUsers(env, emails, payloadObj, opts) {
+    if (env && env.MCP_NO_OUTBOUND) { return { sent: 0, removed: 0, failed: 0, skipped_duplicates: 0, total: 0, blocked: 0 }; }
     // No recipients means nobody, never everyone.
     if (!emails || !emails.length) { return { sent: 0, removed: 0, failed: 0, skipped_duplicates: 0, total: 0, blocked: 0 }; }
 
@@ -70137,6 +70312,7 @@ function reminderTextOwnerFirst(row) {
 // auth is (TWILIO_API_KEY_SID, env.TWILIO_API_KEY_SECRET); the secret is a
 // Worker secret, never a var, and this function never logs it or the body.
 async function twilioSendSms(env, toE164, body) {
+    if (env && env.MCP_NO_OUTBOUND) { return { ok: false, error: "off" }; }
     if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_API_KEY_SID || !env.TWILIO_API_KEY_SECRET) {
         return { ok: false, error: "not_configured" };
     }
@@ -70188,6 +70364,7 @@ async function reminderTextOptedOut(env, phoneE164) {
 // tick can retry; a send Twilio accepted keeps it. A rescheduled meeting has a
 // new meetingAt, so it can get its change notice and its new reminder.
 async function reminderTextSend(env, o) {
+    if (env && env.MCP_NO_OUTBOUND) { return { sent: false, reason: "off" }; }
     if (!reminderTextsConfigured(env)) { return { sent: false, reason: "not_configured" }; }
     // The access switch: nothing goes out for a business that is off.
     var offSet = o.offSet || await clientAccessOffSet(env);
@@ -70469,6 +70646,7 @@ async function reminderTextOffSet(env, box) {
 //     facts  a stored snapshot (cancel notices, held notices); else read fresh
 // Returns { sent, held, retry, reason, sendAfterMs }.
 async function reminderTextDispatch(env, kind, ref, o) {
+    if (env && env.MCP_NO_OUTBOUND) { return { sent: false, reason: "off" }; }
     o = o || {};
     try {
         if (!reminderTextsEnabled(env)) { return { sent: false, reason: "off" }; }
@@ -72661,6 +72839,7 @@ async function handlePostFinanceNewInvoiceMarkMistake(invoiceId, request, env) {
 var STRIPE_API_VERSION = "2024-06-20";
 
 async function stripeGet(env, path, params) {
+    if (env && env.MCP_NO_OUTBOUND) { throw new Error("outbound is off inside an assistant action"); }
     if (!env.STRIPE_RESTRICTED_KEY) { throw new Error("STRIPE_RESTRICTED_KEY is not set"); }
     var qs = [];
     (params || []).forEach(function(p) {
@@ -88320,6 +88499,7 @@ async function handlePatchApexSwitch(column, request, env) {
 // ===========================================================================
 
 async function apxStripePost(env, path, params) {
+    if (env && env.MCP_NO_OUTBOUND) { throw new Error("outbound is off inside an assistant action"); }
     if (!env.STRIPE_RESTRICTED_KEY) { throw new Error("STRIPE_RESTRICTED_KEY is not set"); }
     var form = [];
     (params || []).forEach(function(p) { form.push(encodeURIComponent(p[0]) + "=" + encodeURIComponent(p[1])); });

@@ -253,7 +253,8 @@ function subselects(q) {
 // Actions build changed this rule: 9 more (the action log row with record ids, the five of the estimate drafts table, three small checks).
 // Stage 1 (2026-12-26): 1 more (leadMerged).
 // Assistants' own sign in (2026-12-26): personPerms, revokeMine and cardLogMine added, cardPerson gone (the card reads the names in cardConnection).
-ok(names.length === 70, "data.mjs holds " + names.length + " statements", names.length);
+// Build A (2026-12-29) added one statement on purpose (requestBack): 70 became 71.
+ok(names.length === 71, "data.mjs holds " + names.length + " statements", names.length);
 // THE ONLY EXCEPTIONS of the rule "binds the business with client_id = ? and
 // ends with LIMIT 50 or less" (E6). Each carries its own fixed bound, checked
 // here by its exact text. businessExists is not an exception of the bound: it

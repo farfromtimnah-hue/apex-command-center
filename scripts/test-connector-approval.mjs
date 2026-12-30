@@ -41,7 +41,8 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
   ok(w.ns.calls.length === 0 && w.d.statements.length === 0, "the browser's start touched nothing");
   const r = await create(w, flow, w.A.token);
   ok(r.status === 200 && r.json, "the owner creates the request from the blob", r);
-  ok(JSON.stringify(Object.keys(r.json || {}).sort()) === JSON.stringify(["app_name", "business_name", "id", "requested_at", "return_host", "signed_in_name"]), "the answer holds only the id, the business name, the signed in name, the time, the app name and the return host", r.json);
+  // Build A (2026-12-29, part 1) changed this rule on purpose: the answer also says whether the return address is on the person's own computer (loopback), so the Allow page can warn. (Old list: app_name, business_name, id, requested_at, return_host, signed_in_name.)
+  ok(JSON.stringify(Object.keys(r.json || {}).sort()) === JSON.stringify(["app_name", "business_name", "id", "loopback", "requested_at", "return_host", "signed_in_name"]) && r.json.loopback === false, "the answer holds only the id, the business name, the signed in name, the time, the app name, the return host and loopback (false for claude.ai)", r.json);
   ok(r.json && r.json.id === flow.id && r.json.business_name === "Sunrise Builders" && r.json.app_name === "Claude (claude.ai)" && r.json.return_host === "claude.ai" && r.json.requested_at === new Date(clock.now).toISOString(), "with the right values", r.json);
   const rows = requests(w);
   ok(rows.length === 1 && rows[0].id === flow.id && rows[0].client_id === "biz_1" && rows[0].client_identity === flow.blob.client_id && rows[0].redirect_uri === REDIRECT && rows[0].state === "state-1" &&
@@ -272,7 +273,7 @@ const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
 // requests to connect a day. The cases below need more than 5 in one world,
 // so the day's request count of the object is put back to zero first.
 function newRequestDay(w) {
-  w.ns.names().filter((n) => /^mcpb:/.test(n)).forEach((n) => { if (w.ns.rows(n).length) { w.ns.state(n).db.exec("DELETE FROM mcp_counts WHERE kind LIKE 'mcp_requests:%'"); } });
+  w.ns.names().filter((n) => /^mcpb:/.test(n)).forEach((n) => { if (w.ns.rows(n).length) { w.ns.state(n).db.exec("DELETE FROM mcp_counts WHERE kind LIKE 'mcp_requests:%' OR kind LIKE 'mcp_reqp:%'"); } }); // Build A: the count of a person (mcp_reqp:) is put back to zero with the count of the business
 }
 async function approved(w, who) {
   newRequestDay(w);

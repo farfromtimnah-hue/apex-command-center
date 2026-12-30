@@ -66,7 +66,8 @@ async function drain(o, most) {
   }
   return { made: made, refusal: refusal };
 }
-for (const [people, calls, read, written] of [[undefined, 250, 10000, 300], [0, 250, 10000, 300], [1, 250, 10000, 300], [5, 450, 18000, 540], [16, 1000, 40000, 1200]]) {
+// Build A (2026-12-29, part 5) changed the rows written a day on purpose: 4 for each allowed call (was 1.2). Old numbers here: 300, 300, 300, 540, 1200.
+for (const [people, calls, read, written] of [[undefined, 250, 10000, 1000], [0, 250, 10000, 1000], [1, 250, 10000, 1000], [5, 450, 18000, 1800], [16, 1000, 40000, 4000]]) {
   clock.now = START;
   const ns = makeNamespace();
   const o = ns.direct(BIZ("biz_1"));
@@ -110,11 +111,11 @@ clock.now = START;
   ok(r.ok === true && ns.rows(BIZ("biz_1")).filter((x) => /^mcp_min:/.test(x.kind)).length === 1, "the first call of the next minute works, and only the row of the current minute is kept", ns.rows(BIZ("biz_1")));
   // Burst is checked before calls, calls before rows read, rows read before rows written.
   const all = makeNamespace().direct(BIZ("biz_2"));
-  await all.mcpAddRows(day, 10000, 300);
+  await all.mcpAddRows(day, 10000, 1000);
   const got = [];
   const st = makeNamespace();
   const full = st.direct(BIZ("biz_3"));
-  await full.mcpAddRows(day, 10000, 300);
+  await full.mcpAddRows(day, 10000, 1000);
   st.state(BIZ("biz_3")).db.exec("INSERT INTO mcp_counts (kind, n) VALUES ('mcp_calls:" + day + "', 250), ('mcp_min:" + minuteOf(clock.now) + "', 20)");
   got.push((await full.mcpCall(day, minuteOf(clock.now), undefined, clock.now)).limit);
   st.state(BIZ("biz_3")).db.exec("DELETE FROM mcp_counts WHERE kind LIKE 'mcp_min:%'");
@@ -373,7 +374,7 @@ const fill = (w, biz, kind, n) => w.ns.state(BIZ(biz)).db.prepare("INSERT INTO m
 for (const [name, fillIt, words] of [
   ["calls", (w) => fill(w, "biz_1", "mcp_calls:" + today(), 250), "daily calls"],
   ["rows_read", (w) => fill(w, "biz_1", "mcp_rows_read:" + today(), 10000), "daily rows read"],
-  ["rows_written", (w) => fill(w, "biz_1", "mcp_rows_written:" + today(), 300), "daily rows written"],
+  ["rows_written", (w) => fill(w, "biz_1", "mcp_rows_written:" + today(), 1000), "daily rows written"],
   ["burst", (w) => fill(w, "biz_1", "mcp_min:" + minuteOf(clock.now), 20), "one minute burst"]
 ]) {
   clock.now = START;

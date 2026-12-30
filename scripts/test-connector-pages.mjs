@@ -329,8 +329,11 @@ for (const [status, body, line] of [[401, { error: "sign_in_again", code: "sign_
   const PLANT = "<img src=x onerror=alert(1)><script>alert(2)</script>";
   const x = open({ hash: HASH_CODE, answers: [[200, Object.assign({}, ASK_CODE, { app_name: PLANT, return_host: PLANT, business_name: PLANT, signed_in_name: PLANT })]] });
   await x.settle();
-  ok(x.text().split(PLANT).length >= 4 && x.all().every((n) => n.tagName !== "IMG" && n.tagName !== "SCRIPT"), "a planted img with onerror and a planted script tag in the app name, the business and the signed in name are shown as plain text, never as markup", x.text().slice(0, 200));
-  ok(x.text().indexOf(LOOP) !== -1, "and for a loopback request the address shown is the request's own, not the one the answer planted");
+  ok(x.text().split(PLANT).length === 3 && x.all().every((n) => n.tagName !== "IMG" && n.tagName !== "SCRIPT"), "a planted img with onerror and a planted script tag in the business and the signed in name are shown as plain text, never as markup", x.text().slice(0, 200));
+  ok(x.text().indexOf(LOOP) !== -1 && x.text().indexOf("Claude Code is asking") !== -1, "and for a loopback request the app and the address shown are the request's own, not the ones the answer planted");
+  const y = open({ hash: HASH, answers: [[200, Object.assign({}, ASK, { app_name: PLANT, return_host: PLANT, business_name: PLANT, signed_in_name: PLANT })]] });
+  await y.settle();
+  ok(y.text().split(PLANT).length === 5 && y.all().every((n) => n.tagName !== "IMG" && n.tagName !== "SCRIPT"), "for a claude.ai request the same planted text in the app name, the return host, the business and the signed in name is shown as plain text four times, never as markup", y.text().slice(0, 200));
   ok(/\^http:\\\/\\\/\(\?:localhost\|127\\\.0\\\.0\\\.1\):/.test(pageScript) && /\\\/callback\$\//.test(pageScript), "the page checks a loopback address with the same one anchored pattern as the Worker");
 }
 
@@ -562,7 +565,8 @@ for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [
     others: [{ id: "aic_p", name: PLANT, app: PLANT, connected_at: "x", switches: noSwitches }], log: [{ at: PLANT, tool: PLANT, result: PLANT, who: PLANT }] })], [200, { ok: true }]]);
   await x.mount();
   await x.settle();
-  ok(x.text().split(PLANT).length >= 4 && x.all().every((n) => n.tagName !== "IMG" && n.tagName !== "SCRIPT"), "a planted img with onerror and a planted script tag (a name, an app, a log line) are shown as plain text, never as markup", x.text().slice(0, 200));
+  // (The test page's text reader shows a line's child spans, so the planted text counts for the two names; the log line and every other node are covered by the tag check.)
+  ok(x.text().split(PLANT).length - 1 === 2 && x.all().every((n) => n.tagName !== "IMG" && n.tagName !== "SCRIPT") && x.all().length > 40, "a planted img with onerror and a planted script tag (a name, an app, a day, a log line) are shown as plain text, never as markup: no img and no script node exists", { shown: x.text().split(PLANT).length - 1, tags: [...new Set(x.all().map((n) => n.tagName))] });
   x.buttons().filter((b) => b.getAttribute("data-claude-area") === "leads" && b.textContent === LOOK)[0].click();
   await x.settle();
   ok(x.sent[1].path === "/api/clients/client-1/claude/controls?connection=" + encodeURIComponent("a b&c=d/e?f#g"), "a connection id is percent encoded into the address", x.sent[1].path);

@@ -83,6 +83,19 @@ async function setup(opt) {
     return Object.assign({ env, g, deps: tickDeps(g) }, s);
 }
 
+// ---- 0. public is the default, unlisted is only ever a deliberate choice ---------------------------------------------
+{
+    const env = envYt();
+    const d = await scheduledVideo(env, { draftOnly: true });
+    t("0 no privacy sent means public, and nothing says it was chosen", [yrow(env, d.id).privacy, rows(env, "SELECT event FROM sched_log WHERE item_id = ? ORDER BY rowid", d.id).map((x) => x.event)], ["public", ["create"]]);
+    const u = await scheduledVideo(env, { draftOnly: true, privacy: "unlisted" });
+    t("0 unlisted chosen on purpose is stored and logged as chosen", [yrow(env, u.id).privacy, rows(env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = 'yt_privacy'", u.id).map((x) => x.detail)], ["unlisted", ["chosen on purpose: unlisted"]]);
+    const e = await call(env, "update", { body: { item_id: d.id, yt_privacy: "everyone" } });
+    t("0 a bad privacy word on edit is refused and written to the log", [e.status, rows(env, "SELECT event FROM sched_log WHERE item_id = ? AND event = 'error'", d.id).length], [400, 1]);
+    const e2 = await call(env, "update", { body: { item_id: d.id, yt_privacy: "private" } });
+    t("0 a changed privacy is logged with the old and new word", [e2.status, rows(env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = 'yt_privacy'", d.id).map((x) => x.detail)], [200, ["public to private"]]);
+}
+
 // ---- 1. a good upload ------------------------------------------------------------------------------------------------
 {
     const r = await setup({ privacy: "unlisted" });
@@ -95,7 +108,7 @@ async function setup(opt) {
     const init = r.g.inits()[0], meta = JSON.parse(init.body);
     t("1 the session call asks for a resumable upload of snippet and status", [init.query.uploadType, init.query.part], ["resumable", "snippet,status"]);
     t("1 the title and the words are the ones the person approved", [meta.snippet.title, meta.snippet.description], ["How to quote a job", "Quote it right."]);
-    t("1 unlisted is the default, made for kids is false, AI mark is off, paid placement is false", [meta.status.privacyStatus, meta.status.selfDeclaredMadeForKids, meta.status.containsSyntheticMedia, meta.status.paidProductPlacementDetails], ["unlisted", false, false, { hasPaidProductPlacement: false }]);
+    t("1 an unlisted video sent on purpose stays unlisted, made for kids is false, AI mark is off, paid placement is false", [meta.status.privacyStatus, meta.status.selfDeclaredMadeForKids, meta.status.containsSyntheticMedia, meta.status.paidProductPlacementDetails], ["unlisted", false, false, { hasPaidProductPlacement: false }]);
     t("1 Apex's own tick is the scheduler: publishAt is never sent", JSON.stringify(meta).includes("publishAt"), false);
     t("1 no hashtag and no Shorts flag is added (the words are exactly the person's)", /#/.test(meta.snippet.title + meta.snippet.description), false);
     const put = r.g.puts()[0];
@@ -103,7 +116,7 @@ async function setup(opt) {
     t("1 exactly one upload", [r.g.puts().length, r.g.inits().length], [1, 1]);
     t("1 the token goes in the Authorization header only, never in an address", [init.headers.Authorization, r.g.calls.some((c) => c.url.includes(SECRETS.access))], ["Bearer " + SECRETS.access, false]);
     t("1 the upload address and the token were never stored", [JSON.stringify(rows(r.env, "SELECT * FROM sched_item")), JSON.stringify(rows(r.env, "SELECT * FROM sched_youtube_post")), JSON.stringify(rows(r.env, "SELECT * FROM sched_log"))].some((x) => x.includes(SECRETS.session) || x.includes(SECRETS.access)), false);
-    t("1 the log has the claim, the sending mark and the publish", rows(r.env, "SELECT event FROM sched_log WHERE item_id = ? ORDER BY rowid", r.id).map((x) => x.event), ["create", "approve", "claim", "sending", "publish"]);
+    t("1 the log has the claim, the sending mark and the publish", rows(r.env, "SELECT event FROM sched_log WHERE item_id = ? ORDER BY rowid", r.id).map((x) => x.event), ["create", "yt_privacy", "approve", "claim", "sending", "publish"]);
     await socialPublishTick(r.env, SLOT + 10 * MIN, r.deps);
     t("1 a later tick does nothing more (published is final)", [r.g.puts().length, r.g.inits().length], [1, 1]);
     const l = (await call(r.env, "list", { query: { month: "2026-12" } })).json;
@@ -298,7 +311,7 @@ t("6d the answers are told apart", [classifyYoutube(401, null).kind, classifyYou
     t("11c an approval by a name that is not a person (claude, bot, api) does not count", [st(r.env, r.id).error_code, r.g.calls.length], ["approver", 0]);
 }
 {
-    const r = await setup();
+    const r = await setup({ privacy: "unlisted" });
     r.env.raw.prepare("UPDATE sched_youtube_post SET privacy = 'public' WHERE item_id = ?").run(r.id);
     await socialPublishTick(r.env, SLOT + MIN, r.deps);
     t("11d changing who can see the video after approval needs a new approval: held, nothing sent", [st(r.env, r.id).error_code, r.g.calls.length], ["approval_mismatch", 0]);
@@ -356,7 +369,7 @@ t("6d the answers are told apart", [classifyYoutube(401, null).kind, classifyYou
 }
 {
     const env = envYt(), vid = (await upload(env, mp4Bytes(9000))).id;
-    const c = await call(env, "create", { body: { title: "x", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "Title one", description: "d", media_ids: [vid] }] } });
+    const c = await call(env, "create", { body: { title: "x", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "Title one", description: "d", media_ids: [vid], privacy: "unlisted" }] } });
     const id = c.json.youtube[0].id;
     await enable(env, "apex-youtube-en");
     await call(env, "schedule", { body: { item_id: id } });

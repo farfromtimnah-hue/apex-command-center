@@ -21,6 +21,7 @@ const EDITABLE = ["draft", "scheduled", "held", "failed", "retry"];
 const CANCELABLE = ["draft", "scheduled", "preparing", "retry", "held", "failed", "unknown"];   // unknown: a person checked the account and it did not go out
 const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
 const notFound = (deps) => deps.jsonErr2("Não encontrado.", "Not found.", 404);
+const YT_DEFAULT_PRIVACY = "public";
 const iso = (ms) => new Date(ms).toISOString();
 
 // logStmt builds the log row without running it, so a save that must be all or nothing can put it in one env.DB.batch.
@@ -248,8 +249,12 @@ async function createAction(env, deps, biz, body, actor, ms) {
             if (typeof y.title !== "string" || (y.description !== undefined && typeof y.description !== "string") || (y.description || "").length > YT.descMax + 100) { return bad(deps); }
             const ttl = cleanTitle(y.title), desc = cleanCaption(y.description || "");
             if (!ttl || Array.from(ttl).length > YT.titleMax || utf8Bytes(desc) > YT.descMax || hasAngle(ttl) || hasAngle(desc)) { return bad(deps); }
-            const privacy = y.privacy === undefined ? "unlisted" : y.privacy;
-            if (!YT_PRIVACY.includes(privacy) || (y.synthetic !== undefined && typeof y.synthetic !== "boolean")) { return bad(deps); }
+            // Public is the default: everything posted is on purpose. Unlisted or private only when a person chose it.
+            const privacy = y.privacy === undefined ? YT_DEFAULT_PRIVACY : y.privacy;
+            if (!YT_PRIVACY.includes(privacy) || (y.synthetic !== undefined && typeof y.synthetic !== "boolean")) {
+                await log(env, biz, null, actor, "error", "yt create refused: privacy " + String(y.privacy).slice(0, 40), null, ms);
+                return bad(deps);
+            }
             const conn = await env.DB.prepare("SELECT id FROM social_connection WHERE business_id = ? AND network = 'youtube' AND language = ?").bind(biz, y.language).first();
             if (!conn) { return bad(deps); }
             // The file comes from the video's own list, or from the same language's other post.
@@ -294,6 +299,7 @@ async function createAction(env, deps, biz, body, actor, ms) {
             .bind(id, biz, groupId, p.connection_id, YT_FORMAT, p.description, JSON.stringify(p.media_ids), JSON.stringify([""]), p.ms, p.local, ZONE, actor, iso(ms), iso(ms)));
         stmts.push(env.DB.prepare("INSERT INTO sched_youtube_post (item_id, business_id, title, privacy, synthetic, put_started, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)").bind(id, biz, p.title, p.privacy, p.synthetic ? 1 : 0, iso(ms), iso(ms)));
         stmts.push(logStmt(env, biz, id, actor, "create", p.connection_id + " " + YT_FORMAT, null, ms));
+        if (p.privacy !== YT_DEFAULT_PRIVACY) { stmts.push(logStmt(env, biz, id, actor, "yt_privacy", "chosen on purpose: " + p.privacy, null, ms)); }
     }
     await env.DB.batch(stmts);
     const out = [];
@@ -318,7 +324,7 @@ async function updateAction(env, deps, biz, body, actor, ms) {
         if (!yt) { return bad(deps); }
         ytNew = { title: yt.title, privacy: yt.privacy, synthetic: yt.synthetic ? 1 : 0 };
         if (body.yt_title !== undefined) { const ttl = typeof body.yt_title === "string" ? cleanTitle(body.yt_title) : ""; if (!ttl || Array.from(ttl).length > YT.titleMax || hasAngle(ttl)) { return bad(deps); } ytNew.title = ttl; }
-        if (body.yt_privacy !== undefined) { if (!YT_PRIVACY.includes(body.yt_privacy)) { return bad(deps); } ytNew.privacy = body.yt_privacy; }
+        if (body.yt_privacy !== undefined) { if (!YT_PRIVACY.includes(body.yt_privacy)) { await log(env, biz, row.id, actor, "error", "yt edit refused: privacy " + String(body.yt_privacy).slice(0, 40), null, ms); return bad(deps); } ytNew.privacy = body.yt_privacy; }
         if (body.yt_synthetic !== undefined) { if (typeof body.yt_synthetic !== "boolean") { return bad(deps); } ytNew.synthetic = body.yt_synthetic ? 1 : 0; }
         if (utf8Bytes(v.caption) > YT.descMax || hasAngle(v.caption)) { return bad(deps); }
     }
@@ -329,6 +335,7 @@ async function updateAction(env, deps, biz, body, actor, ms) {
         .bind(v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, reset ? "draft" : row.status, reset ? null : row.approved_by, reset ? null : row.approved_at, reset ? null : row.approved_hash, reset ? null : row.error_code, reset ? null : row.error_text, iso(ms), row.id, biz, row.status).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
     if (v.cover_ms !== (Number(row.cover_ms) || 0)) { await env.DB.prepare("UPDATE sched_item SET cover_ms = ? WHERE id = ? AND business_id = ?").bind(v.cover_ms, row.id, biz).run(); }
+    if (ytChanged && ytNew.privacy !== yt.privacy) { await log(env, biz, row.id, actor, "yt_privacy", yt.privacy + " to " + ytNew.privacy, null, ms); }
     if (ytChanged) { await env.DB.prepare("UPDATE sched_youtube_post SET title = ?, privacy = ?, synthetic = ?, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(ytNew.title, ytNew.privacy, ytNew.synthetic, iso(ms), row.id, biz).run(); }
     await log(env, biz, row.id, actor, "edit", reset ? "changed, approve again" : "edited", null, ms);
     return deps.jsonOk({ item: Object.assign(await outOf(env, biz, await getItem(env, biz, row.id)), { reapprove: reset }), approval_reset: reset });

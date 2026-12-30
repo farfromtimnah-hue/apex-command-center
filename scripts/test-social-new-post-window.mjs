@@ -45,9 +45,9 @@ const B = { businessOf: () => "bizB" };
     t("A each channel keeps its own words (Facebook EN has its own caption)", items.find((i) => i.connection_id === "apex-facebook-en").caption, "EN for Facebook only");
     t("A every item starts as a draft: creating never approves", items.every((i) => i.status === "draft"), true);
     const vids = rows(env, "SELECT i.connection_id, y.title, i.caption, y.privacy, y.synthetic, i.status, i.scheduled_local FROM sched_item i JOIN sched_youtube_post y ON y.item_id = i.id WHERE i.format = 'yt_short' ORDER BY i.connection_id");
-    t("A the YouTube title is stored with its YouTube account, the safe default privacy (unlisted), no AI mark, a draft status and the time", vids.map((p) => [p.connection_id, p.title, p.caption, p.privacy, p.synthetic, p.status, p.scheduled_local]), [["apex-youtube-en", "How to quote a job", "EN description", "unlisted", 0, "draft", slot], ["apex-youtube-pt", "Como orçar um serviço", "Descrição", "unlisted", 0, "draft", slot]]);
+    t("A the YouTube title is stored with its YouTube account, the default privacy (public), no AI mark, a draft status and the time", vids.map((p) => [p.connection_id, p.title, p.caption, p.privacy, p.synthetic, p.status, p.scheduled_local]), [["apex-youtube-en", "How to quote a job", "EN description", "public", 0, "draft", slot], ["apex-youtube-pt", "Como orçar um serviço", "Descrição", "public", 0, "draft", slot]]);
     const l = (await call(env, "list", { query: { month: slot.slice(0, 7) } })).json;
-    t("A the list returns the YouTube videos of the month with their title and settings", l.items.filter((x) => x.format === "yt_short").map((x) => [x.yt.title, x.yt.privacy, x.yt.synthetic]).sort(), [["Como orçar um serviço", "unlisted", false], ["How to quote a job", "unlisted", false]]);
+    t("A the list returns the YouTube videos of the month with their title and settings", l.items.filter((x) => x.format === "yt_short").map((x) => [x.yt.title, x.yt.privacy, x.yt.synthetic]).sort(), [["Como orçar um serviço", "public", false], ["How to quote a job", "public", false]]);
     t("A the list names the YouTube accounts so the page can offer the channel", l.youtube_accounts.map((a) => a.id).sort(), ["apex-youtube-en", "apex-youtube-pt"]);
     const s = await call(env, "schedule", { body: { group_id: c.json.group_id } });
     t("A Schedule approves the four posts and the two YouTube videos (a person pressing it)", [s.status, rows(env, "SELECT status FROM sched_item").map((r) => r.status)], [200, ["scheduled", "scheduled", "scheduled", "scheduled", "scheduled", "scheduled"]]);
@@ -187,7 +187,7 @@ if (NP) {
     r = run(form({ files: [media("a", "video")], chans: { ig: false, fb: false, yt: true }, main: "x", type: "reel", ytTitle: "T", ytPrivacy: "public", ytSynthetic: true }, {}));
     t("B the video carries who can see it and the AI mark, and its file", [r.body.youtube[0].privacy, r.body.youtube[0].synthetic, r.body.youtube[0].media_ids], ["public", true, ["a"]]);
     r = run(form({ files: [media("a", "video")], chans: { ig: false, fb: false, yt: true }, main: "x", type: "reel", ytTitle: "T" }, {}));
-    t("B the default is unlisted and no AI mark (the safe first test)", [r.body.youtube[0].privacy, r.body.youtube[0].synthetic], ["unlisted", false]);
+    t("B the default is public and no AI mark (never silently unlisted)", [r.body.youtube[0].privacy, r.body.youtube[0].synthetic], ["public", false]);
     r = run(form({ files: [media("a")], chans: { ig: true, fb: false, yt: false }, main: "x", type: "tip" }, {}, ), true);
     r = NP.plan(form({ files: [media("a")], chans: { ig: true, fb: false, yt: false }, main: "x", type: "tip" }, {}, { date: "2026-12-29", time: "15:50" }), NOW, true);
     t("B scheduling a time under 10 minutes ahead is refused, drafts may keep any time", [codes(r), NP.plan(form({ files: [media("a")], chans: { ig: true, fb: false, yt: false }, main: "x", type: "tip" }, {}, { date: "2026-12-29", time: "15:50" }), NOW, false).ok], [["too_soon"], true]);
@@ -365,7 +365,7 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
     t("C with every language that has channels holding a file, Schedule creates once and then asks to schedule that group once", [store.created.length, h.scheduleCalls().length, h.scheduleCalls()[0] && h.scheduleCalls()[0].body.group_id, h.scheduleCalls()[0] && /^click:Schedule/.test(h.scheduleCalls()[0].gesture)], [1, 1, "g-new", true]);
     const body = store.created[0];
     t("C the body has the two English posts with the file, the main words and the slot time", [body.items.map((i) => [i.connection_id, i.format, i.media_ids, i.caption]), body.scheduled_local], [[["apex-instagram-en", "ig_reel", ["mEV"], "English words"], ["apex-facebook-en", "fb_reel", ["mEV"], "English words"]], "2026-12-30 09:00"]);
-    t("C and the YouTube video with the title the person wrote, its file, the safe default privacy and no AI mark", body.youtube, [{ language: "en", title: "How to send an invoice", description: "English words", media_ids: ["mEV"], privacy: "unlisted", synthetic: false }]);
+    t("C and the YouTube video with the title the person wrote, its file, the default privacy (public) and no AI mark", body.youtube, [{ language: "en", title: "How to send an invoice", description: "English words", media_ids: ["mEV"], privacy: "public", synthetic: false }]);
     t("C the window closed after scheduling", h.doc.byId.sheet.hidden, true);
 }
 {

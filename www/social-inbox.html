@@ -205,8 +205,8 @@
     .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
     .page-wrap button:disabled { opacity: .5; cursor: default; }
     .page-wrap button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-    .btn-gold, .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
-    .btn-gold { background: var(--text); color: #fff; border: 0; }
+    .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
+    .btn-main { background: var(--text); color: #fff; border: 0; font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 22px; border-radius: 999px; cursor: pointer; }
     .btn-line { background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
     #refreshAll { font-size: 16px; min-height: 48px; padding: 12px 22px; }
     .sc-notes { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
@@ -230,13 +230,22 @@
     .inbox-accounts { display: flex; flex-direction: column; gap: 8px; }
     .inbox-filter-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
     .inbox-split { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 14px; align-items: start; }
-    .inbox-list, .inbox-detail { background: var(--card); border-radius: 22px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-    .inbox-row { display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; color: var(--text); background: var(--fill, rgba(120,120,128,.12)); border: 0; border-radius: 14px; padding: 10px 12px; min-height: 44px; cursor: pointer; width: 100%; }
+    .inbox-list, .inbox-detail { background: var(--card); border-radius: 22px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .inbox-row { display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; color: var(--text); background: var(--fill, rgba(120,120,128,.12)); border: 0; border-radius: 14px; padding: 12px 14px; min-height: 44px; cursor: pointer; width: 100%; }
     .inbox-row.is-current { outline: 2px solid var(--gold); }
     .inbox-row.is-unread .inbox-name { font-weight: 700; }
     .inbox-row-top, .inbox-row-foot, .inbox-head, .inbox-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
     .inbox-time { margin-left: auto; }
-    .inbox-ico { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; border-radius: 6px; background: var(--text); color: #fff; font-size: 12px; font-weight: 700; }
+    .inbox-logo { width: 20px; height: 20px; object-fit: contain; flex-shrink: 0; }
+    .inbox-netmark { display: inline-flex; align-items: center; gap: 6px; }
+    .inbox-net { font-size: 13px; color: var(--muted); }
+    .inbox-quick { display: flex; gap: 10px; flex-wrap: wrap; }
+    .inbox-quick button { font: inherit; font-size: 15px; min-height: 44px; padding: 8px 18px; border-radius: 999px; border: 1px solid rgba(17,17,18,.2); background: transparent; color: var(--text); cursor: pointer; }
+    .inbox-quick button.is-on { background: rgba(201,164,58,.14); border-color: var(--gold); color: var(--text); }
+    .inbox-quick .inbox-count { color: #7a5c2e; font-weight: 700; margin-left: 6px; }
+    .inbox-for { background: rgba(201,164,58,.14); color: #7a5c2e; border-radius: 10px; padding: 0 9px; font-weight: 700; }
+    .inbox-handoff-note { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+    .inbox-hand-panel { border: 1px solid rgba(17,17,18,.2); border-radius: 14px; padding: 14px; }
     .inbox-name { font-size: 16px; overflow-wrap: anywhere; }
     .inbox-preview { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .inbox-badge { background: var(--gold); color: var(--text); font-weight: 700; border-radius: 999px; padding: 0 8px; min-width: 22px; text-align: center; }
@@ -304,6 +313,7 @@
             <div class="social-msg" id="topMsg" role="status"></div>
           </div>
           <div id="inboxAccounts" class="inbox-accounts"></div>
+          <div id="inboxQuick"></div>
           <div id="inboxFilters"></div>
           <div id="inboxSplit" class="inbox-split">
             <div id="inboxList" class="inbox-list"></div>
@@ -405,8 +415,14 @@ function escHtml(str) {
     }
 
     /* INBOX-START */
-    var state = { data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "" };
+    var state = { handoffOpen: false, hand: { to: "", note: "", label: "" }, quickNodes: null, data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "" };
     var POLL_MS = 30000;
+    // The first choice of the quick buttons, by role. Change a word here to change a person's first default.
+    // After that, the last choice is remembered per person on this device.
+    var INBOX_QUICK_DEFAULTS = { rafa: "pt", alice: "en", developer: "en" };
+    var QUICK_BUTTONS = [["all", "Todas", "All"], ["en", "Inglês", "English"], ["pt", "Português", "Portuguese"], ["forme", "Para mim", "For me"]];
+    var LABEL_WORDS = { needs_reply: ["Precisa de resposta", "Needs reply"], needs_developer: ["Precisa do desenvolvedor", "Needs developer"], fyi: ["Para saber", "FYI"] };
+    var LOGO_NAMES = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" };
     var HEALTH_WORDS = {
       needs_reconnect: ["Precisa reconectar", "Needs reconnect"],
       not_connected: ["Não conectado", "Not connected"],
@@ -429,6 +445,60 @@ function escHtml(str) {
       return b;
     }
     function networkName(n) { return n === "instagram" ? "Instagram" : "Facebook"; }
+    // The one place that draws a network mark: the real logo file, or the network name in words if the file is missing.
+    // named = also write the name next to the logo.
+    function netIcon(network, named) {
+      var name = LOGO_NAMES[network] || String(network || ""), file = LOGO_NAMES[network] ? "assets/logos/" + network + ".svg" : "";
+      var img = el("img", "inbox-logo");
+      img.setAttribute("src", file); img.setAttribute("alt", name);
+      img.addEventListener("error", function () { img.replaceWith(named ? document.createTextNode("") : el("span", "inbox-net", name)); });
+      if (!named) { return file ? img : el("span", "inbox-net", name); }
+      var wrap = el("span", "inbox-netmark");
+      if (file) { wrap.appendChild(img); }
+      wrap.appendChild(el("span", "inbox-net", name));
+      return wrap;
+    }
+    function nameOf(email) {
+      var list = (state.data && state.data.people) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].email === email) { return list[i].name; } }
+      return person(email);
+    }
+    function labelWord(l) { var w = LABEL_WORDS[l]; return w ? t(w[0], w[1]) : ""; }
+    function storeGet(kind, key) { try { return window[kind].getItem(key); } catch (e) { return null; } }
+    function storeSet(kind, key, v) { try { window[kind].setItem(key, v); } catch (e) { /* private mode: the choice is just not remembered */ } }
+    function quickKey() { var m = (state.data && state.data.me) || storeGet("sessionStorage", "apex_email") || ""; return m ? "apex_inbox_quick:" + String(m).toLowerCase() : ""; }
+    function quickActive() {
+      var f = state.filters;
+      if (f.status === "forme") { return "forme"; }
+      if (f.status) { return ""; }
+      return f.language === "en" ? "en" : f.language === "pt" ? "pt" : f.language ? "" : "all";
+    }
+    function setQuick(choice, remember) {
+      state.filters.status = choice === "forme" ? "forme" : "";
+      state.filters.language = choice === "en" ? "en" : choice === "pt" ? "pt" : "";
+      var k = quickKey();
+      if (remember && k) { storeSet("localStorage", k, choice); }
+    }
+    function renderQuick(quiet) {
+      var box = document.getElementById("inboxQuick");
+      var active = quickActive(), count = state.data ? Number(state.data.for_me_count) || 0 : 0;
+      if (quiet && state.quickNodes) {
+        QUICK_BUTTONS.forEach(function (q) { var n = state.quickNodes[q[0]]; n.b.className = q[0] === active ? "inbox-q is-on" : "inbox-q"; n.b.setAttribute("aria-pressed", q[0] === active ? "true" : "false"); if (n.c) { n.c.textContent = count ? "(" + count + ")" : ""; } });
+        return;
+      }
+      box.replaceChildren();
+      var wrap = el("div", "inbox-quick");
+      state.quickNodes = {};
+      QUICK_BUTTONS.forEach(function (q) {
+        var b = btn(t(q[1], q[2]), q[0] === active ? "inbox-q is-on" : "inbox-q", function () { setQuick(q[0], true); loadInbox(); });
+        b.setAttribute("aria-pressed", q[0] === active ? "true" : "false");
+        var c = null;
+        if (q[0] === "forme") { c = el("span", "inbox-count", count ? "(" + count + ")" : ""); b.appendChild(c); }
+        state.quickNodes[q[0]] = { b: b, c: c };
+        wrap.appendChild(b);
+      });
+      box.appendChild(wrap);
+    }
     function fmtTime(iso) {
       if (!iso) { return ""; }
       var d = new Date(iso);
@@ -476,7 +546,10 @@ function escHtml(str) {
         if (a.health === "ok") { return; }
         var w = HEALTH_WORDS[a.health] || ["Verifique a conexão.", "Check the connection."];
         var row = el("div", "sc-state is-warn");
-        row.appendChild(el("b", "", networkName(a.network) + " " + String(a.language || "").toUpperCase() + " - " + a.name));
+        var rh = el("b", "");
+        rh.appendChild(netIcon(a.network, true));
+        rh.appendChild(el("span", "", " " + String(a.language || "").toUpperCase() + " - " + a.name));
+        row.appendChild(rh);
         row.appendChild(el("span", "", t(w[0], w[1])));
         if (a.health === "no_webhook") { row.appendChild(btn(t("Ligar o webhook", "Turn on the webhook"), "btn-line", function () { setupWebhook(); })); }
         box.appendChild(row);
@@ -524,8 +597,7 @@ function escHtml(str) {
       var b = el("button", "inbox-row" + (c.unread_count ? " is-unread" : "") + (state.current === c.id ? " is-current" : ""));
       b.setAttribute("type", "button");
       var top = el("div", "inbox-row-top");
-      top.appendChild(el("span", "inbox-ico inbox-ico-" + c.network, c.network === "instagram" ? "ig" : "f"));
-      top.appendChild(el("span", "inbox-net", networkName(c.network)));
+      top.appendChild(netIcon(c.network, true));
       if (c.language) { top.appendChild(el("span", "sc-lang", String(c.language).toUpperCase())); }
       top.appendChild(el("span", "inbox-time", fmtTime(c.last_message_at)));
       b.appendChild(top);
@@ -533,7 +605,12 @@ function escHtml(str) {
       b.appendChild(el("span", "inbox-preview", c.last_preview || ""));
       var foot = el("div", "inbox-row-foot");
       if (c.unread_count) { foot.appendChild(el("span", "inbox-badge", c.unread_count)); }
-      if (c.assigned_to) { foot.appendChild(el("span", "sc-note", t("Com ", "With ") + person(c.assigned_to))); }
+      if (c.handoff_pending) {
+        foot.appendChild(el("span", "inbox-for", t("Para ", "For ") + nameOf(c.assigned_to)));
+        if (c.handoff_label) { foot.appendChild(el("span", "sc-lang", labelWord(c.handoff_label))); }
+        if (c.handoff_by) { foot.appendChild(el("span", "sc-note", t("de ", "from ") + nameOf(c.handoff_by))); }
+        if (c.handoff_note) { foot.appendChild(el("span", "inbox-handoff-note", c.handoff_note)); }
+      } else if (c.assigned_to) { foot.appendChild(el("span", "sc-note", t("Com ", "With ") + person(c.assigned_to))); }
       if (c.status === "done") { foot.appendChild(el("span", "sc-note", t("Concluída", "Done"))); }
       b.appendChild(foot);
       b.addEventListener("click", function () { openConversation(c.id); });
@@ -544,12 +621,15 @@ function escHtml(str) {
     function renderInbox(quiet) {
       document.getElementById("inboxTitle").textContent = t("Caixa de entrada", "Inbox");
       renderAccounts();
+      renderQuick(quiet);
       if (!quiet) { renderFilters(); }
       var list = document.getElementById("inboxList");
       list.replaceChildren();
       var d = state.data;
       if (d) {
-        document.getElementById("inboxUnread").textContent = d.unread_total ? d.unread_total + " " + t("não lidas", "unread") : t("Tudo lido", "All read");
+        var head = d.unread_total ? d.unread_total + " " + t("não lidas", "unread") : t("Tudo lido", "All read");
+        if (d.for_me_count) { head += " \u00b7 " + d.for_me_count + " " + t("para você", "for you"); }
+        document.getElementById("inboxUnread").textContent = head;
         if (!d.conversations.length) { list.appendChild(el("div", "empty-state", t("Nenhuma conversa neste filtro.", "No conversations for this filter."))); }
         d.conversations.forEach(function (c) { list.appendChild(row(c)); });
       } else if (!state.loadError) {
@@ -560,7 +640,7 @@ function escHtml(str) {
 
     // ---- one conversation ------------------------------------------------------------
     function openConversation(id) {
-      state.current = id; state.confirm = ""; state.draft = "";
+      state.current = id; state.confirm = ""; state.draft = ""; state.handoffOpen = false; state.hand = { to: "", note: "", label: "" };
       document.getElementById("inboxSplit").className = "inbox-split is-detail";
       return apiFetch("/api/bs/social/inbox/open", { method: "POST", body: { conversation_id: id } }).then(function (r) {
         return readJson(r).then(function (body) {
@@ -626,9 +706,18 @@ function escHtml(str) {
       var c = d.conversation;
       var head = el("div", "inbox-head");
       head.appendChild(btn(t("Voltar", "Back"), "sc-link inbox-back", closeConversation));
+      head.appendChild(netIcon(c.network, true));
       head.appendChild(el("b", "inbox-name", c.customer_label));
-      head.appendChild(el("span", "sc-note", networkName(c.network) + " " + String(c.language || "").toUpperCase()));
+      if (c.language) { head.appendChild(el("span", "sc-lang", String(c.language).toUpperCase())); }
       box.appendChild(head);
+      if (c.handoff_pending) {
+        var fo = el("div", "sc-state");
+        var fi = el("div", "");
+        fi.appendChild(el("b", "", t("Para ", "For ") + nameOf(c.assigned_to) + (c.handoff_label ? " \u00b7 " + labelWord(c.handoff_label) : "")));
+        if (c.handoff_by) { fi.appendChild(el("span", "", t("de ", "from ") + nameOf(c.handoff_by))); }
+        if (c.handoff_note) { fi.appendChild(el("span", "inbox-handoff-note", c.handoff_note)); }
+        fo.appendChild(fi); box.appendChild(fo);
+      }
       var thread = el("div", "inbox-thread");
       d.messages.forEach(function (m) { thread.appendChild(bubble(m)); });
       box.appendChild(thread);
@@ -647,19 +736,51 @@ function escHtml(str) {
         ta.addEventListener("input", function () { state.draft = ta.value; count.textContent = Array.from(ta.value).length + " / 900"; });
         form.appendChild(ta); form.appendChild(count);
         var actions = el("div", "sc-actions");
-        if (d.window_open) { var send = btn(t("Enviar", "Send"), "btn-gold", sendReply); send.disabled = state.sending; actions.appendChild(send); }
-        else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-gold", copyReply)); }
+        if (d.window_open) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply); send.disabled = state.sending; actions.appendChild(send); }
+        else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-main", copyReply)); }
         form.appendChild(actions);
         box.appendChild(form);
       }
       var tools = el("div", "sc-actions");
       tools.appendChild(btn(c.assigned_to ? t("Tirar de mim", "Unassign") : t("Atribuir a mim", "Assign to me"), "btn-line", function () { act("assign", { assigned: !c.assigned_to }); }));
       tools.appendChild(btn(c.status === "done" ? t("Reabrir", "Reopen") : t("Marcar como concluída", "Mark done"), "btn-line", function () { act("status", { status: c.status === "done" ? "open" : "done" }); }));
+      var d2 = state.data || {};
+      if (c.handoff_pending && c.assigned_to === d2.me) { tools.appendChild(btn(t("Resolvido", "Handled"), "btn-line", function () { act("handoff-clear", {}); })); }
+      if (d2.handoff_ready) { tools.appendChild(btn(t("Não é para mim: passar para...", "Not for me: hand to..."), "btn-line", function () { state.handoffOpen = !state.handoffOpen; renderDetail(); })); }
       tools.appendChild(btn(t("Marcar como spam", "Mark spam"), "btn-line", function () { act("status", { status: "spam" }); }));
       tools.appendChild(btn(c.blocked ? t("Desbloquear", "Unblock") : t("Bloquear", "Block"), "btn-line", function () { if (c.blocked) { act("block", { blocked: false }); } else { askConfirm("block"); } }));
       tools.appendChild(btn(t("Apagar as mensagens desta pessoa", "Delete this person's messages"), "btn-line", function () { askConfirm("delete"); }));
       box.appendChild(tools);
+      if (state.handoffOpen && d2.handoff_ready) { box.appendChild(handoffPanel(d2)); }
       if (state.confirm) { box.appendChild(confirmPanel()); }
+    }
+
+    // Hand a conversation to another staff person. Only the real staff the server listed are offered. Nothing is sent to the customer.
+    function handoffPanel(d) {
+      var panel = el("div", "sc-form inbox-hand-panel");
+      panel.appendChild(el("b", "", t("Passar para outra pessoa", "Hand to another person")));
+      var people = (d.people || []).filter(function (p) { return p.email !== d.me; });
+      var toL = el("label", ""); toL.appendChild(el("span", "", t("Para quem", "Who for")));
+      var toS = select("handTo", state.hand.to, [["", "Escolha uma pessoa", "Choose a person"]].concat(people.map(function (p) { return [p.email, p.name, p.name]; })), function (v) { state.hand.to = v; });
+      toL.appendChild(toS); panel.appendChild(toL);
+      var nL = el("label", ""); nL.appendChild(el("span", "", t("Nota (opcional, até 200 letras)", "Note (optional, up to 200 characters)")));
+      var ta = el("textarea", ""); ta.setAttribute("id", "handNote"); ta.setAttribute("rows", "3"); ta.setAttribute("maxlength", "200"); ta.value = state.hand.note;
+      ta.addEventListener("input", function () { state.hand.note = ta.value; });
+      nL.appendChild(ta); panel.appendChild(nL);
+      var lL = el("label", ""); lL.appendChild(el("span", "", t("Etiqueta (opcional)", "Label (optional)")));
+      var lS = select("handLabel", state.hand.label, [["", "Sem etiqueta", "No label"], ["needs_reply", LABEL_WORDS.needs_reply[0], LABEL_WORDS.needs_reply[1]], ["needs_developer", LABEL_WORDS.needs_developer[0], LABEL_WORDS.needs_developer[1]], ["fyi", LABEL_WORDS.fyi[0], LABEL_WORDS.fyi[1]]], function (v) { state.hand.label = v; });
+      lL.appendChild(lS); panel.appendChild(lL);
+      var a = el("div", "sc-actions");
+      a.appendChild(btn(t("Passar", "Hand off"), "btn-line", function () {
+        if (!state.hand.to) { setMsg(t("Escolha uma pessoa primeiro.", "Choose a person first."), true); return; }
+        var extra = { to: state.hand.to };
+        if (state.hand.note.trim()) { extra.note = state.hand.note; }
+        if (state.hand.label) { extra.label = state.hand.label; }
+        act("handoff", extra);
+      }));
+      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.handoffOpen = false; renderDetail(); }));
+      panel.appendChild(a);
+      return panel;
     }
 
     function askConfirm(kind) { state.confirm = kind; renderDetail(); }
@@ -670,7 +791,7 @@ function escHtml(str) {
       inner.appendChild(el("b", "", del ? t("Apagar as mensagens desta pessoa?", "Delete this person's messages?") : t("Bloquear esta pessoa?", "Block this person?")));
       inner.appendChild(el("span", "", del ? t("Isso não pode ser desfeito.", "This cannot be undone.") : t("Ela não poderá mais escrever aqui e não haverá alertas.", "She or he will no longer be saved here and there will be no alerts.")));
       var a = el("div", "sc-actions");
-      a.appendChild(btn(del ? t("Apagar", "Delete") : t("Bloquear", "Block"), "btn-gold", function () { var k = state.confirm; state.confirm = ""; act(k === "delete" ? "delete-person" : "block", {}); }));
+      a.appendChild(btn(del ? t("Apagar", "Delete") : t("Bloquear", "Block"), "btn-line", function () { var k = state.confirm; state.confirm = ""; act(k === "delete" ? "delete-person" : "block", {}); }));
       a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.confirm = ""; renderDetail(); }));
       inner.appendChild(a); p.appendChild(inner);
       return p;
@@ -714,6 +835,10 @@ function escHtml(str) {
 
     function pageReady() {
       document.addEventListener("apex:langchange", function () { renderInbox(); });
+      var role = storeGet("sessionStorage", "apex_role") || "", mail = storeGet("sessionStorage", "apex_email") || "";
+      var saved = mail ? storeGet("localStorage", "apex_inbox_quick:" + mail.toLowerCase()) : null;
+      var first = ["all", "en", "pt", "forme"].indexOf(saved) > -1 ? saved : (INBOX_QUICK_DEFAULTS[role] || "all");
+      setQuick(first, false);
       var want = (window.location.search.match(/[?&]c=([A-Za-z0-9_:.\-]{1,80})/) || [])[1];
       loadInbox().then(function () { if (want) { openConversation(want); } });
       window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(true); } }, POLL_MS);

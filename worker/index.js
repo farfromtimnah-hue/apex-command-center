@@ -80083,6 +80083,8 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/delete-person" && method === "POST") { return handleBsSocialInbox(request, env, "delete-person", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/retry" && method === "POST") { return handleBsSocialInbox(request, env, "retry", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/setup" && method === "POST") { return handleBsSocialInbox(request, env, "setup", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/handoff" && method === "POST") { return handleBsSocialInbox(request, env, "handoff", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/handoff-clear" && method === "POST") { return handleBsSocialInbox(request, env, "handoff-clear", socialInboxDeps()); }
     m = path.match(/^\/api\/bs\/social\/inbox\/file\/([A-Za-z0-9-]+)\/(\d{1,2})$/);
     if (m && method === "GET") { return handleBsSocialInbox(request, env, "file", socialInboxDeps(), { message_id: m[1], n: Number(m[2]) }); }
     m = path.match(/^\/api\/bs\/promos\/([^\/]+)\/([^\/]+)$/);

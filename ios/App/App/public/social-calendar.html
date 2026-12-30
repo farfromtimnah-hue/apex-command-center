@@ -1493,7 +1493,7 @@
         lab.appendChild(cb);
         lab.appendChild(el("span", "", t("Postagem ligada para esta conta", "Posting is on for this account")));
         box.appendChild(lab);
-        if (a.network === "youtube" && a.health !== "ok" && a.health !== "not_connected") {
+        if (a.network === "youtube" && (a.health === "needs_upload_permission" || a.health === "needs_reconnect")) {
           var yb = btn(t("Reconectar o YouTube para permitir a postagem", "Reconnect YouTube to allow posting"), "btn-gold sm", function () { allowYoutubePosting(a.id, yb); });
           box.appendChild(yb);
         }

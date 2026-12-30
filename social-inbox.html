@@ -447,9 +447,10 @@ function escHtml(str) {
       if (text !== undefined && text !== null) { n.textContent = String(text); }
       return n;
     }
-    function btn(label, cls, fn) {
+    function btn(label, cls, fn, help) {
       var b = el("button", cls || "btn-line", label);
       b.setAttribute("type", "button");
+      if (help) { b.setAttribute("data-help", help); }
       b.addEventListener("click", fn);
       return b;
     }
@@ -753,7 +754,7 @@ function escHtml(str) {
         ta.addEventListener("input", function () { state.draft = ta.value; count.textContent = Array.from(ta.value).length + " / 900"; });
         form.appendChild(ta); form.appendChild(count);
         var actions = el("div", "sc-actions");
-        if (d.window_open) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply); send.disabled = state.sending; actions.appendChild(send); }
+        if (d.window_open) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply, "admin-social-inbox-reply#reply#6"); send.disabled = state.sending; actions.appendChild(send); }
         else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-main", copyReply)); }
         form.appendChild(actions);
         box.appendChild(form);
@@ -795,7 +796,7 @@ function escHtml(str) {
         if (state.hand.label) { extra.label = state.hand.label; }
         act("handoff", extra);
       }));
-      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.handoffOpen = false; renderDetail(); }));
+      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.handoffOpen = false; renderDetail(); }, "admin-social-inbox-reply#team#3"));
       panel.appendChild(a);
       return panel;
     }
@@ -808,8 +809,8 @@ function escHtml(str) {
       inner.appendChild(el("b", "", del ? t("Apagar as mensagens desta pessoa?", "Delete this person's messages?") : t("Bloquear esta pessoa?", "Block this person?")));
       inner.appendChild(el("span", "", del ? t("Isso não pode ser desfeito.", "This cannot be undone.") : t("As mensagens desta pessoa não serão mais salvas aqui e não haverá alertas.", "This person's messages will no longer be saved here, and there will be no alerts.")));
       var a = el("div", "sc-actions");
-      a.appendChild(btn(del ? t("Apagar", "Delete") : t("Bloquear", "Block"), "btn-line", function () { var k = state.confirm; state.confirm = ""; act(k === "delete" ? "delete-person" : "block", {}); }));
-      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.confirm = ""; renderDetail(); }));
+      a.appendChild(btn(del ? t("Apagar", "Delete") : t("Bloquear", "Block"), "btn-line", function () { var k = state.confirm; state.confirm = ""; act(k === "delete" ? "delete-person" : "block", {}); }, del ? "admin-social-inbox-reply#clean#4" : "admin-social-inbox-reply#clean#3"));
+      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.confirm = ""; renderDetail(); }, del ? "admin-social-inbox-reply#clean#4" : "admin-social-inbox-reply#clean#3"));
       inner.appendChild(a); p.appendChild(inner);
       return p;
     }

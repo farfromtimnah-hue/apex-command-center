@@ -477,7 +477,7 @@
                 <button type="button" data-view="queue"><span class="show-pt">Fila</span><span class="show-en">Queue</span></button>
               </div>
               <select class="filter-sel" id="acctFilter" aria-label="Filter by account"></select>
-              <button type="button" class="btn-line" id="rhythmBtn"><span class="show-pt">Ritmo</span><span class="show-en">Rhythm</span></button>
+              <button type="button" class="btn-line" id="rhythmBtn" data-help="admin-post-rhythm#rhythm#2"><span class="show-pt">Ritmo</span><span class="show-en">Rhythm</span></button>
               <button type="button" class="btn-gold" id="newPostBtn"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></button>
             </div>
             <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
@@ -491,7 +491,7 @@
               <button type="button" class="btn-line" id="prevMonth"></button>
               <div class="cal-title" id="calTitle"></div>
               <button type="button" class="btn-line" id="nextMonth"></button>
-              <button type="button" class="btn-line" id="todayBtn"><span class="show-pt">Hoje</span><span class="show-en">Today</span></button>
+              <button type="button" class="btn-line" id="todayBtn" data-help="admin-post-calendar#look#10"><span class="show-pt">Hoje</span><span class="show-en">Today</span></button>
             </div>
             <p class="cal-note"><span class="show-pt">O post sai em até 5 minutos do horário marcado. Horário de Leste (ET). <span class="drag-hint">Arraste um post para outro dia para mudar a data. </span>Use Mover para mudar a data ou a hora; o post precisa ser aprovado de novo.</span><span class="show-en">A post goes out within 5 minutes of the time. Times are Eastern (ET). <span class="drag-hint">Drag a post to another day to change its date. </span>Use Move to change the date or time; the post needs approval again.</span></p>
             <div id="calHost"></div>
@@ -1032,9 +1032,10 @@
       if (text !== undefined && text !== null) { n.textContent = String(text); }
       return n;
     }
-    function btn(label, cls, fn) {
+    function btn(label, cls, fn, help) {
       var b = el("button", cls || "btn-line", label);
       b.setAttribute("type", "button");
+      if (help) { b.setAttribute("data-help", help); }
       b.addEventListener("click", fn);
       return b;
     }
@@ -1798,8 +1799,8 @@
       var acts = el("div", "sc-actions");
       var s = it.status;
       if (s === "draft" || s === "held") { acts.appendChild(btn(key === "needs" ? t("Aprovar", "Approve") : t("Agendar", "Schedule"), "btn-gold", function () { var chk = SC.checkApprove(it, nowMs()); if (!chk.ok) { setMsg(t(chk.pt, chk.en), true); return; } act("/api/bs/social/posts/schedule", { item_id: it.id }, key === "needs" ? t("Aprovado e agendado.", "Approved and scheduled.") : t("Agendado.", "Scheduled.")).then(function (r) { if (r) { dropMoved(it.id); } if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
-      if (s === "held" || s === "failed" || s === "retry") { acts.appendChild(btn(t("Tentar de novo", "Try again"), "btn-line", function () { act("/api/bs/social/posts/retry-now", { item_id: it.id }, t("Vai tentar de novo.", "Will try again.")); })); }
-      if (["draft", "scheduled", "held", "failed", "retry"].indexOf(s) >= 0) { acts.appendChild(btn(t("Editar", "Edit"), "btn-line", function () { openSheet(it); })); }
+      if (s === "held" || s === "failed" || s === "retry") { acts.appendChild(btn(t("Tentar de novo", "Try again"), "btn-line", function () { act("/api/bs/social/posts/retry-now", { item_id: it.id }, t("Vai tentar de novo.", "Will try again.")); }, "admin-post-calendar#change#9")); }
+      if (["draft", "scheduled", "held", "failed", "retry"].indexOf(s) >= 0) { acts.appendChild(btn(t("Editar", "Edit"), "btn-line", function () { openSheet(it); }, "admin-post-calendar#change#3")); }
       if (SC.isMovable(it)) { acts.appendChild(btn(t("Mover", "Move"), "btn-line", function () { toggleMove(it); })); }
       if (s === "unknown") {
         acts.appendChild(btn(t("Saiu", "It went out"), "btn-gold", function () { askConfirm(it.id, "went"); }));
@@ -2023,7 +2024,7 @@
         row.appendChild(el("span", "sc-note", "ET"));
         row.appendChild(rhSelect("rh-scope", t("Conta ou grupo", "Account or group"), scopes, r.scope, scopeLabel, function (v) { r.scope = v; }));
         row.appendChild(rhSelect("rh-type", t("Tipo", "Content type"), types, r.type, typeLabel, function (v) { r.type = v; }));
-        row.appendChild(btn(t("Remover", "Remove"), "btn-line sm", function () { rh.rows.splice(i, 1); renderRhythm(); }));
+        row.appendChild(btn(t("Remover", "Remove"), "btn-line sm", function () { rh.rows.splice(i, 1); renderRhythm(); }, "admin-post-rhythm#rhythm#5"));
         body.appendChild(row);
       });
       var acts = el("div", "rh-actions");
@@ -2034,7 +2035,7 @@
       body.appendChild(el("p", "sc-note", t("Isto não publica nada. Só cria espaços vazios.", "Nothing is posted by this. It only makes empty slots.")));
       var foot = el("div", "sheet-foot");
       foot.appendChild(btn(t("Salvar ritmo", "Save rhythm"), "btn-gold", saveRhythm));
-      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeRhythm));
+      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeRhythm, "admin-post-rhythm#rhythm#8"));
       body.appendChild(foot);
     }
     function saveRhythm() {
@@ -2186,7 +2187,7 @@
       var foot = el("div", "sheet-foot");
       foot.appendChild(btn(scheduleLabel(sh), "btn-gold", function () { saveSheet(true); }));
       foot.appendChild(btn(t("Salvar como rascunho", "Save as draft"), "btn-line", function () { saveSheet(false); }));
-      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeSheet));
+      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeSheet, "admin-post-calendar#write#12"));
       body.appendChild(foot);
       body.appendChild(el("p", "sc-note", t("Apertar Agendar é a sua aprovação. O Apex só publica o que uma pessoa agendou.", "Pressing Schedule is your approval. Apex posts only what a person scheduled.")));
       refreshPreview();

@@ -464,7 +464,7 @@ function escHtml(str) {
         if (n.source === "hand") {
           h += '<small class="sc-hand">' + t("adicionado à mão", "added by hand") + '</small>' +
             '<small>' + dayName(n.day) + '</small>' +
-            '<button type="button" class="sc-link" onclick="askRemove(\'' + c.id + '\',\'' + n.metric + '\')">' + t("Remover", "Remove") + '</button>';
+            '<button type="button" class="sc-link" data-help="admin-social-hand-and-notes#hand#7" onclick="askRemove(\'' + c.id + '\',\'' + n.metric + '\')">' + t("Remover", "Remove") + '</button>';
         }
         h += '</div>';
       });
@@ -475,8 +475,8 @@ function escHtml(str) {
       var parts = state.confirm.split("|");
       if (parts[0] !== c.id) { return ""; }
       return '<div class="sc-form"><div class="sc-note">' + t("Remover este número adicionado à mão?", "Remove this number added by hand?") + '</div>' +
-        '<div class="sc-actions"><button type="button" class="btn-gold" onclick="doRemove()">' + t("Sim, remover", "Yes, remove") + '</button>' +
-        '<button type="button" class="btn-line" onclick="state.confirm=\'\';render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
+        '<div class="sc-actions"><button type="button" class="btn-gold" data-help="admin-social-hand-and-notes#hand#7" onclick="doRemove()">' + t("Sim, remover", "Yes, remove") + '</button>' +
+        '<button type="button" class="btn-line" data-help="admin-social-hand-and-notes#hand#7" onclick="state.confirm=\'\';render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
     }
 
     function goalHtml(c) {
@@ -560,8 +560,8 @@ function escHtml(str) {
       var f = state.note;
       return '<div class="sc-form"><label>' + t("Anotação", "Note") + '<textarea id="nText" rows="5" maxlength="2000" oninput="state.note.text=this.value">' + escHtml(f.text) + '</textarea></label>' +
         (f.error ? '<div class="sc-note is-error">' + escHtml(f.error) + '</div>' : "") +
-        '<div class="sc-actions"><button type="button" class="btn-gold" onclick="saveNote()"' + (f.saving ? " disabled" : "") + '>' + t("Salvar", "Save") + '</button>' +
-        '<button type="button" class="btn-line" onclick="state.note=null;render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
+        '<div class="sc-actions"><button type="button" class="btn-gold" data-help="admin-social-hand-and-notes#notes#3" onclick="saveNote()"' + (f.saving ? " disabled" : "") + '>' + t("Salvar", "Save") + '</button>' +
+        '<button type="button" class="btn-line" data-help="admin-social-hand-and-notes#notes#4" onclick="state.note=null;render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
     }
     // Our own words, kept apart from the platform's numbers.
     function notesHtml(c) {
@@ -573,10 +573,10 @@ function escHtml(str) {
         var who = escHtml(n.author) + ", " + noteDate(n.created_at);
         if (n.updated_at) { who += t(". Editada por ", ". Edited by ") + escHtml(n.edited_by) + ", " + noteDate(n.updated_at); }
         var actions = state.noteRemove === n.id
-          ? '<div class="sc-note">' + t("Remover esta anotação?", "Remove this note?") + '</div><div class="sc-actions"><button type="button" class="btn-gold" onclick="removeNote()">' + t("Sim, remover", "Yes, remove") + '</button>' +
-            '<button type="button" class="btn-line" onclick="state.noteRemove=\'\';render();">' + t("Cancelar", "Cancel") + '</button></div>'
-          : '<div class="sc-actions"><button type="button" class="sc-link" onclick="openNote(\'' + c.id + '\',\'' + n.id + '\')">' + t("Editar", "Edit") + '</button>' +
-            '<button type="button" class="sc-link" onclick="askRemoveNote(\'' + n.id + '\')">' + t("Remover", "Remove") + '</button></div>';
+          ? '<div class="sc-note">' + t("Remover esta anotação?", "Remove this note?") + '</div><div class="sc-actions"><button type="button" class="btn-gold" data-help="admin-social-hand-and-notes#notes#5" onclick="removeNote()">' + t("Sim, remover", "Yes, remove") + '</button>' +
+            '<button type="button" class="btn-line" data-help="admin-social-hand-and-notes#notes#5" onclick="state.noteRemove=\'\';render();">' + t("Cancelar", "Cancel") + '</button></div>'
+          : '<div class="sc-actions"><button type="button" class="sc-link" data-help="admin-social-hand-and-notes#notes#5" onclick="openNote(\'' + c.id + '\',\'' + n.id + '\')">' + t("Editar", "Edit") + '</button>' +
+            '<button type="button" class="sc-link" data-help="admin-social-hand-and-notes#notes#5" onclick="askRemoveNote(\'' + n.id + '\')">' + t("Remover", "Remove") + '</button></div>';
         return '<div class="sc-post"><p class="sc-note-body">' + escHtml(n.body) + '</p><div class="sc-note">' + who + '</div>' + actions + '</div>';
       }).join("");
       if (f && f.channel === c.id && !f.id) { h += noteFormHtml(); }
@@ -785,8 +785,8 @@ function escHtml(str) {
         '<label>' + t("Valor", "Value") + '<input type="text" id="hValue" inputmode="numeric" maxlength="14" value="' + escHtml(f.value) + '" oninput="state.form.value=this.value"></label>' +
         '<label>' + t("Data em que você viu", "Date you saw it") + '<input type="date" id="hDay" value="' + escHtml(f.day) + '" max="' + escHtml(state.data.today) + '" onchange="state.form.day=this.value"></label>' +
         (f.error ? '<div class="sc-note is-error">' + escHtml(f.error) + '</div>' : "") +
-        '<div class="sc-actions"><button type="button" class="btn-gold" onclick="saveHand()"' + (f.saving ? " disabled" : "") + '>' + t("Salvar", "Save") + '</button>' +
-        '<button type="button" class="btn-line" onclick="state.form=null;render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
+        '<div class="sc-actions"><button type="button" class="btn-gold" data-help="admin-social-hand-and-notes#hand#5" onclick="saveHand()"' + (f.saving ? " disabled" : "") + '>' + t("Salvar", "Save") + '</button>' +
+        '<button type="button" class="btn-line" data-help="admin-social-hand-and-notes#hand#6" onclick="state.form=null;render();">' + t("Cancelar", "Cancel") + '</button></div></div>';
     }
 
     function cardHtml(c) {

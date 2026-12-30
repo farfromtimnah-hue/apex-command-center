@@ -183,6 +183,9 @@
     { key: "social",    href: "social.html",    icon: "bar-chart",
       labelPt: "Redes sociais",                labelEn: "Social",
       tipPt: "Redes sociais",                  tipEn: "Social" },
+    { key: "socialinbox", href: "social-inbox.html", icon: "chat",
+      labelPt: "Caixa de entrada",             labelEn: "Inbox",
+      tipPt: "Caixa de entrada",               tipEn: "Inbox" },
     { key: "settings",  href: "settings.html",  icon: "settings",
       labelPt: "Configura&ccedil;&otilde;es",  labelEn: "Settings",
       tipPt: "Configuracoes",                  tipEn: "Settings" }
@@ -197,7 +200,7 @@
     tasks: "admin-tasks#tasks#1", financenew: "admin-finance-overview#ov#1",
     vendors: "admin-vendors#vendors#1", apexclub: "admin-apex-club#club#1",
     sales: "admin-sales-growth#sales#1", settings: "admin-settings-pictures-message#pics#1",
-    learn: "admin-menu-language-learn#menu#3", bsfinancials: "admin-menu-language-learn#menu#3", bspromo: "admin-menu-language-learn#menu#3", social: "admin-menu-language-learn#menu#3", contractreview: "admin-contract-review#review#1",
+    learn: "admin-menu-language-learn#menu#3", bsfinancials: "admin-menu-language-learn#menu#3", bspromo: "admin-menu-language-learn#menu#3", social: "admin-menu-language-learn#menu#3", socialinbox: "admin-menu-language-learn#menu#3", contractreview: "admin-contract-review#review#1",
     adduser: "admin-add-user#users#1", loginactivity: "admin-activity-support-preview#tools#1"
   };
   function navHelpAttr(key) { return NAV_HELP[key] ? ' data-help="' + NAV_HELP[key] + '"' : ''; }
@@ -251,6 +254,8 @@ function navSvg(type) {
       body = '<path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>';
     } else if (type === "bar-chart") {
       body = '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/><line x1="3" y1="20" x2="21" y2="20"/>';
+    } else if (type === "chat") {
+      body = '<path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>';
     } else if (type === "store") {
       body = '<path d="M3 9l2-5h14l2 5"/><path d="M4 9v11h16V9"/><line x1="2" y1="9" x2="22" y2="9"/><rect x="9.5" y="14" width="5" height="6"/>';
     } else if (type === "peak") {

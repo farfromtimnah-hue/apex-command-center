@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <!-- GLOBAL JS ERROR HOOK. Must be the FIRST script on the page, before
+       native-bridge.js?v=1788495974, so it is installed before anything that can throw.
+
+       WHY: the log showed "⚡️ JS Eval error A JavaScript exception occurred"
+       with no detail, and every downstream symptom (no WIRE-INIT, no WIRE-POLL,
+       no replay block, hasListeners=false forever) is consistent with a script
+       dying early. Capacitor only prints that generic string, so the actual
+       message, file, line and stack have to be captured here.
+
+       Buffers into a cookie as well as the console, because the native log is
+       only reachable once the Capacitor plugin exists -- which is exactly what
+       may not have happened yet when the error fires. native-bridge.js?v=1788495974 replays
+       this buffer into the native log once the plugin appears. -->
+  <script>
+  (function () {
+    var P = String(window.location.protocol || "").toLowerCase();
+    if (P !== "capacitor:" && P !== "ionic:" && P !== "file:") { return; }
+
+    function stash(kind, detail) {
+      var line = "[" + kind + "] " + detail;
+      try { if (window.console && console.log) { console.log("[APEXERR] " + line); } } catch (e) {}
+      // Same cookie the trace buffer uses, so one replay surfaces both.
+      try {
+        var name = "apextrace=";
+        var parts = String(document.cookie || "").split(";");
+        var buf = "";
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i];
+          while (p.charAt(0) === " ") { p = p.substring(1); }
+          if (p.indexOf(name) === 0) { buf = decodeURIComponent(p.substring(name.length)); break; }
+        }
+        buf = buf + (buf ? "\n" : "") + "ERR " + line;
+        if (buf.length > 7000) { buf = buf.slice(buf.length - 7000); }
+        document.cookie = "apextrace=" + encodeURIComponent(buf) + "; max-age=86400; path=/";
+      } catch (e) {}
+      // And straight to native if the plugin is already up.
+      try {
+        var C = window.Capacitor;
+        if (C && C.Plugins && C.Plugins.ApexLockCover && C.Plugins.ApexLockCover.trace) {
+          C.Plugins.ApexLockCover.trace({ message: "JSERROR " + line });
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener("error", function (ev) {
+      // Resource load failures (img/script 404) surface here with no ev.error;
+      // they are worth seeing too, since a failed script tag would explain a
+      // missing function just as well as a thrown exception.
+      if (ev && ev.target && ev.target !== window && ev.target.tagName) {
+        stash("RESOURCE", ev.target.tagName + " failed to load: " +
+          (ev.target.src || ev.target.href || "?"));
+        return;
+      }
+      var e = ev && ev.error;
+      stash("ERROR",
+        (ev && ev.message ? ev.message : "?") +
+        " @ " + (ev && ev.filename ? ev.filename : "?") +
+        ":" + (ev && ev.lineno !== undefined ? ev.lineno : "?") +
+        ":" + (ev && ev.colno !== undefined ? ev.colno : "?") +
+        " | stack=" + (e && e.stack ? String(e.stack).slice(0, 400) : "none"));
+    }, true);
+
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      stash("REJECTION",
+        (r && r.message ? r.message : String(r)) +
+        " | stack=" + (r && r.stack ? String(r.stack).slice(0, 400) : "none"));
+    });
+
+    window.__apexErrHookInstalled = true;
+  })();
+  </script>
+  <script src="native-bridge.js?v=1798312917"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a1a1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
+  <link rel="stylesheet" href="mobile.css">
+  <script src="pwa.js?v=1798312932" defer></script>
+  <title data-title-pt="Apex — Caixa de entrada" data-title-en="Apex &#8212; Inbox">Apex — Caixa de entrada</title>
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --surface:  #f9f7f4;
+      --header:   #1a1a1d;
+      --gold:     #C9A43A;
+      --gold-dim: rgba(201,164,58,0.14);
+      --brown:    #7a5c2e;
+      --text:     #1a1a1d;
+      --muted:    #6b6660;
+      --border:   #e8e2d9;
+      --card:     #ffffff;
+      --radius:   10px;
+      --shadow:   0 2px 16px rgba(26,26,29,0.08);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--surface);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Bilingual ───────────────────────────────────────────────────────── */
+    body.lang-pt .show-en { display: none; }
+    body.lang-en .show-pt { display: none; }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+    #appHeader {
+      background: var(--header);
+      height: 64px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      gap: 16px;
+    }
+    .header-right { display: flex; align-items: center; gap: 14px; }
+    .user-pill { display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.7); font-size: 13px; }
+    .role-badge {
+      background: var(--gold-dim); border: 1px solid rgba(201,164,58,0.4); color: var(--gold);
+      font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;
+      padding: 2px 8px; border-radius: 10px;
+    }
+    .btn-header {
+      background: transparent; border: 1.5px solid rgba(255,255,255,0.18);
+      color: rgba(255,255,255,0.75); font-family: 'Inter', sans-serif; font-size: 12px;
+      font-weight: 500; padding: 5px 13px; border-radius: 20px; cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .btn-header:hover { border-color: rgba(255,255,255,0.45); color: #fff; }
+    .lang-btn {
+      background: transparent; border: 1.5px solid var(--gold); color: var(--gold);
+      font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+      padding: 5px 13px; border-radius: 20px; cursor: pointer; transition: background 0.15s;
+    }
+    .lang-btn:hover { background: var(--gold-dim); }
+
+    /* ── Loading screen ──────────────────────────────────────────────────── */
+    #loadingScreen {
+      flex: 1; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px; color: var(--muted); font-size: 14px;
+    }
+    #loadingScreen[hidden] { display: none !important; }
+    .spinner {
+      width: 32px; height: 32px; border: 3px solid var(--border);
+      border-top-color: var(--gold); border-radius: 50%; animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── App main ────────────────────────────────────────────────────────── */
+    #appMain {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .page-wrap { padding: 28px 32px; display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 1144px; margin: 0 auto; }
+    .page-title { font-size: 32px; line-height: 1.15; }
+    .page-sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
+    .social-top { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+    .social-msg { font-size: 14px; color: var(--muted); min-height: 0; }
+    .social-msg:empty { display: none; }
+    .social-msg.is-error { color: var(--red, #b42d28); }
+    .social-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+    .sc-card { background: var(--card); border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .sc-kicker { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--muted); }
+    .sc-lang { background: var(--fill, rgba(120,120,128,.12)); border-radius: 10px; padding: 0 9px; }
+    .sc-name { font-size: 18px; overflow-wrap: anywhere; }
+    .sc-state { display: flex; gap: 10px; align-items: flex-start; border-radius: 14px; padding: 10px 12px; background: var(--fill, rgba(120,120,128,.12)); }
+    .sc-state svg { width: 22px; height: 22px; flex-shrink: 0; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .sc-state b { display: block; font-size: 15px; }
+    .sc-state span { display: block; font-size: 14px; color: var(--muted); }
+    .sc-state.is-warn { background: rgba(180,45,40,.09); color: var(--red, #b42d28); }
+    .sc-nums { display: flex; gap: 28px; flex-wrap: wrap; }
+    .sc-num strong { display: block; font-size: 34px; line-height: 1.15; }
+    .sc-num.is-old strong { color: var(--muted); }
+    .sc-num span, .sc-num small { display: block; font-size: 14px; color: var(--muted); }
+    .sc-num small { font-size: 13px; }
+    .sc-hand { border: 1px dashed var(--muted); border-radius: 8px; padding: 0 6px; width: max-content; }
+    .sc-note { font-size: 14px; color: var(--muted); }
+    .sc-note.is-error { color: var(--red, #b42d28); }
+    .sc-goal-row { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+    .sc-track { height: 10px; border-radius: 6px; background: var(--track, rgba(120,120,128,.14)); margin-top: 6px; overflow: hidden; }
+    .sc-track i { display: block; height: 100%; border-radius: 6px; background: var(--text); }
+    .sc-reached { font-size: 14px; border-radius: 14px; padding: 10px 12px; background: var(--gold-dim); }
+    .sc-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto; }
+    .sc-form { display: flex; flex-direction: column; gap: 10px; }
+    .sc-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+    .sc-form input, .sc-form select { font: inherit; font-size: 16px; min-height: 46px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 8px 12px; }
+    .sc-form select { -webkit-appearance: menulist; appearance: auto; }
+    .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
+    .page-wrap button:disabled { opacity: .5; cursor: default; }
+    .page-wrap button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .btn-gold, .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
+    .btn-gold { background: var(--text); color: #fff; border: 0; }
+    .btn-line { background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
+    #refreshAll { font-size: 16px; min-height: 48px; padding: 12px 22px; }
+    .sc-notes { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
+    .sc-notes h3 { font-size: 15px; }
+    .sc-note-body { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .sc-form textarea { font: inherit; font-size: 16px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--card); color: var(--text); padding: 10px 12px; resize: vertical; }
+    .sc-notes .sc-form textarea { border-color: var(--border); }
+    .sc-posts { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+    .sc-posts h3 { font-size: 15px; }
+    .sc-post { display: flex; flex-direction: column; gap: 8px; border-radius: 14px; padding: 10px; background: var(--fill, rgba(120,120,128,.12)); min-width: 0; }
+    .sc-post-head { display: flex; gap: 10px; min-width: 0; }
+    .sc-post-head img { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+    .sc-post-head div { min-width: 0; font-size: 13px; color: var(--muted); }
+    .sc-post-head b { display: block; color: var(--text); }
+    .sc-post-head .sc-link { display: block; }
+    .sc-post-words { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--text); }
+    .sc-post dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .sc-post dt { font-size: 12px; color: var(--muted); }
+    .sc-post dd { font-size: 20px; font-weight: 700; }
+    .sc-post dd.is-none { font-size: 12px; font-weight: 400; color: var(--muted); }
+    .inbox-accounts { display: flex; flex-direction: column; gap: 8px; }
+    .inbox-filter-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .inbox-split { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .inbox-list, .inbox-detail { background: var(--card); border-radius: 22px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .inbox-row { display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; color: var(--text); background: var(--fill, rgba(120,120,128,.12)); border: 0; border-radius: 14px; padding: 10px 12px; min-height: 44px; cursor: pointer; width: 100%; }
+    .inbox-row.is-current { outline: 2px solid var(--gold); }
+    .inbox-row.is-unread .inbox-name { font-weight: 700; }
+    .inbox-row-top, .inbox-row-foot, .inbox-head, .inbox-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+    .inbox-time { margin-left: auto; }
+    .inbox-ico { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; border-radius: 6px; background: var(--text); color: #fff; font-size: 12px; font-weight: 700; }
+    .inbox-name { font-size: 16px; overflow-wrap: anywhere; }
+    .inbox-preview { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .inbox-badge { background: var(--gold); color: var(--text); font-weight: 700; border-radius: 999px; padding: 0 8px; min-width: 22px; text-align: center; }
+    .inbox-thread { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; }
+    .inbox-bubble { max-width: 85%; border-radius: 16px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .inbox-bubble.is-in { background: var(--fill, rgba(120,120,128,.12)); align-self: flex-start; }
+    .inbox-bubble.is-out { background: var(--gold-dim); align-self: flex-end; }
+    .inbox-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+    .inbox-img { max-width: 100%; border-radius: 10px; }
+    .inbox-back { display: none; }
+    .sc-form textarea { min-height: 96px; }
+    @media (max-width: 768px) {
+      .inbox-split { grid-template-columns: minmax(0, 1fr); }
+      .inbox-split .inbox-detail { display: none; }
+      .inbox-split.is-detail .inbox-list { display: none; }
+      .inbox-split.is-detail .inbox-detail { display: flex; }
+      .inbox-back { display: inline-block; }
+    }
+    .empty-state { color: var(--muted); font-size: 14px; padding: 20px 0; }
+    .error-msg { color: var(--red, #b42d28); font-size: 14px; }
+    @media (max-width: 768px) {
+      .page-wrap { padding: 20px 14px; }
+      .social-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+  <script src="bs-ui.js?v=1798312922"></script>
+  <link rel="stylesheet" href="bs.css?v=1798312921">
+</head>
+<body class="lang-pt">
+
+  <header id="appHeader">
+    <div class="header-right">
+      <div class="user-pill">
+        <span id="headerEmail"></span>
+        <span class="role-badge" id="headerRole"></span>
+      </div>
+      <button class="lang-btn" data-help="admin-menu-language-learn#menu#2" onclick="apexNavToggleLang()">
+        <span class="show-pt">EN</span>
+        <span class="show-en">PT</span>
+      </button>
+      <button class="btn-header" onclick="handleSignOut()">
+        <span class="show-pt">Sair</span>
+        <span class="show-en">Sign out</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="pageWrapper">
+    <div id="navSidebar"></div>
+    <div id="contentArea">
+      <div id="loadingScreen">
+        <div class="spinner"></div>
+        <span class="show-pt">Carregando...</span>
+        <span class="show-en">Loading...</span>
+      </div>
+      
+      <main id="appMain" hidden>
+        <div class="page-wrap">
+          <div class="social-top">
+            <div>
+              <h1 class="page-title" id="inboxTitle"><span class="show-pt">Caixa de entrada</span><span class="show-en">Inbox</span></h1>
+              <p class="page-sub"><span class="show-pt">Todas as mensagens do Facebook e do Instagram em um só lugar.</span><span class="show-en">Every Facebook and Instagram message in one place.</span> <span id="inboxUnread"></span></p>
+            </div>
+            <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
+            <div class="social-msg" id="topMsg" role="status"></div>
+          </div>
+          <div id="inboxAccounts" class="inbox-accounts"></div>
+          <div id="inboxFilters"></div>
+          <div id="inboxSplit" class="inbox-split">
+            <div id="inboxList" class="inbox-list"></div>
+            <div id="inboxDetail" class="inbox-detail"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
+    integrity="sha384-5y/1XyjXGriVPCsfTI3ap84Bg9Db2y/GiQjR3nbrVJE03bworx9G08uSJEMme/mI"
+    crossorigin="anonymous"></script>
+  <script
+    src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js"
+    integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
+    crossorigin="anonymous"></script>
+  <script src="nav.js?v=1798596274"></script>
+  <script src="help-config.js"></script>
+  <script src="help-core.js"></script>
+  <script src="help-widget.js"></script>
+
+  <script>
+    var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
+
+    var FIREBASE_CONFIG = {
+      apiKey:            "AIzaSyB_OFg5ouKAu61vObNsHJaGQO0TikaIhy8",
+      authDomain:        "apex-command-center-4b038.firebaseapp.com",
+      projectId:         "apex-command-center-4b038",
+      storageBucket:     "apex-command-center-4b038.firebasestorage.app",
+      messagingSenderId: "894743550437",
+      appId:             "1:894743550437:web:45041f841f7e8196db770c"
+    };
+
+    var auth        = null;
+    var currentUser = null;
+
+    function handleSignOut() {
+      if (window.pwaClearEstDrafts) { window.pwaClearEstDrafts(); }
+      auth.signOut().then(function () {
+        sessionStorage.removeItem("apex_role");
+        sessionStorage.removeItem("apex_email");
+        sessionStorage.removeItem("apex_display_name");
+        sessionStorage.removeItem("apex_avatar_url");
+        window.location.href = "index.html";
+      });
+    }
+
+    function getToken() {
+      if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
+      return currentUser.getIdToken();
+    }
+
+    function apiFetch(path, opts) {
+      path = window.apexSidePath ? window.apexSidePath(path, opts) : path;
+      return getToken().then(function (token) {
+        var method = (opts && opts.method) || "GET";
+        var headers = { "Authorization": "Bearer " + token };
+        var fetchOpts = { method: method, headers: headers };
+        if (opts && opts.body) {
+          headers["Content-Type"] = "application/json";
+          fetchOpts.body = JSON.stringify(opts.body);
+        }
+        return fetch(WORKER_URL + path, fetchOpts);
+      });
+    }
+
+        function isEn() {
+      return window.apexIsEn ? window.apexIsEn() : document.body.classList.contains("lang-en");
+    }
+    function t(pt, en) { return isEn() ? en : pt; }
+
+function escHtml(str) {
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function populateHeaderUser(email, displayName, avatarUrl) {
+      var emailEl = document.getElementById("headerEmail");
+      if (!emailEl) { return; }
+      var firstName;
+      if (displayName && displayName.trim()) {
+        var dn = displayName.trim();
+        firstName = dn.indexOf(" ") > -1 ? dn.split(" ")[0] : dn;
+      } else {
+        var atIdx = email ? email.indexOf("@") : -1;
+        firstName = atIdx > -1 ? email.slice(0, atIdx) : (email || "");
+      }
+      var label = firstName || email;
+      var imgHtml = "";
+      if (avatarUrl) {
+        var src = WORKER_URL + "/api/users/" + encodeURIComponent(email) + "/avatar-image";
+        imgHtml = "<img src=\"" + src + "\" alt=\"\" style=\"width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;\">";
+      } else {
+        var initial = (label.charAt(0) || "?").toUpperCase();
+        imgHtml = "<span style=\"display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(201,164,58,0.25);color:#c9a43a;font-size:13px;font-weight:700;vertical-align:middle;margin-right:6px;\">" + escHtml(initial) + "</span>";
+      }
+      emailEl.innerHTML = imgHtml + "<span style=\"vertical-align:middle;\">" + escHtml(firstName) + "</span>";
+    }
+
+    /* INBOX-START */
+    var state = { data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "" };
+    var POLL_MS = 30000;
+    var HEALTH_WORDS = {
+      needs_reconnect: ["Precisa reconectar", "Needs reconnect"],
+      not_connected: ["Não conectado", "Not connected"],
+      stale_webhook: ["Sem mensagens há 2 dias. Confira o webhook.", "No messages for 2 days. Check the webhook."],
+      no_webhook: ["Webhook não ligado.", "Webhook is not subscribed."],
+      missing_scope: ["Falta uma permissão.", "A permission is missing."],
+      blocked_by_meta: ["Bloqueado pelo Meta.", "Blocked by Meta."]
+    };
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) { n.className = cls; }
+      if (text !== undefined && text !== null) { n.textContent = String(text); }
+      return n;
+    }
+    function btn(label, cls, fn) {
+      var b = el("button", cls || "btn-line", label);
+      b.setAttribute("type", "button");
+      b.addEventListener("click", fn);
+      return b;
+    }
+    function networkName(n) { return n === "instagram" ? "Instagram" : "Facebook"; }
+    function fmtTime(iso) {
+      if (!iso) { return ""; }
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) { return ""; }
+      return d.toLocaleString("en-US", { timeZone: "America/New_York", month: "2-digit", day: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+    }
+    function person(email) { var s = String(email || ""); var i = s.indexOf("@"); return i > 0 ? s.slice(0, i) : s; }
+    function readJson(r) { return r.json().catch(function () { return {}; }); }
+    function errorText(r, body) {
+      if (body && (body.error_pt || body.error_en)) { return t(body.error_pt || body.error_en, body.error_en || body.error_pt); }
+      return t("Não foi possível agora. Tente novamente.", "That did not work. Please try again.");
+    }
+    function setMsg(text, isError) {
+      var m = document.getElementById("topMsg");
+      m.textContent = text || "";
+      m.className = "social-msg" + (isError ? " is-error" : "");
+    }
+    function qs(o) {
+      var parts = [];
+      Object.keys(o).forEach(function (k) { if (o[k]) { parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(o[k])); } });
+      return parts.length ? "?" + parts.join("&") : "";
+    }
+
+    // ---- the list ----------------------------------------------------------------
+    function loadInbox() {
+      return apiFetch("/api/bs/social/inbox" + qs(state.filters)).then(function (r) {
+        return readJson(r).then(function (body) {
+          if (!r.ok) { state.loadError = body && body.available === false ? t("Ainda não disponível.", "Not available yet.") : errorText(r, body); state.data = state.data || null; }
+          else { state.data = body; state.loadError = ""; }
+          renderInbox();
+        });
+      }).catch(function () {
+        state.loadError = t("Sem conexão. As mensagens salvas continuam aqui.", "No connection. Saved messages stay here.");
+        renderInbox();
+      });
+    }
+
+    function renderAccounts() {
+      var box = document.getElementById("inboxAccounts");
+      box.replaceChildren();
+      var d = state.data;
+      if (state.loadError) { var e = el("div", "sc-state is-warn"); e.appendChild(el("b", "", state.loadError)); box.appendChild(e); }
+      if (!d) { return; }
+      d.accounts.forEach(function (a) {
+        if (a.health === "ok") { return; }
+        var w = HEALTH_WORDS[a.health] || ["Verifique a conexão.", "Check the connection."];
+        var row = el("div", "sc-state is-warn");
+        row.appendChild(el("b", "", networkName(a.network) + " " + String(a.language || "").toUpperCase() + " - " + a.name));
+        row.appendChild(el("span", "", t(w[0], w[1])));
+        box.appendChild(row);
+      });
+    }
+
+    function select(id, value, options, onchange) {
+      var s = el("select", "");
+      s.setAttribute("id", id);
+      options.forEach(function (o) { var op = el("option", "", t(o[1], o[2])); op.value = o[0]; if (o[0] === value) { op.setAttribute("selected", "selected"); } s.appendChild(op); });
+      s.value = value;
+      s.addEventListener("change", function () { onchange(s.value); });
+      return s;
+    }
+    function renderFilters() {
+      var box = document.getElementById("inboxFilters");
+      box.replaceChildren();
+      var f = state.filters, acc = state.data ? state.data.accounts : [];
+      var form = el("div", "sc-form inbox-filter-row");
+      function field(label, node) { var l = el("label", ""); l.appendChild(el("span", "", label)); l.appendChild(node); form.appendChild(l); }
+      field(t("Rede", "Network"), select("fNet", f.network, [["", "Todas", "All"], ["facebook", "Facebook", "Facebook"], ["instagram", "Instagram", "Instagram"]], function (v) { state.filters.network = v; loadInbox(); }));
+      field(t("Idioma", "Language"), select("fLang", f.language, [["", "Todos", "All"], ["en", "EN", "EN"], ["pt", "PT", "PT"]], function (v) { state.filters.language = v; loadInbox(); }));
+      field(t("Conta", "Account"), select("fAcc", f.connection_id, [["", "Todas", "All"]].concat(acc.map(function (a) { return [a.id, networkName(a.network) + " " + String(a.language || "").toUpperCase(), networkName(a.network) + " " + String(a.language || "").toUpperCase()]; })), function (v) { state.filters.connection_id = v; loadInbox(); }));
+      field(t("Estado", "State"), select("fState", f.status, [["", "Todos", "All"], ["unread", "Não lidas", "Unread"], ["open", "Abertas", "Open"], ["done", "Concluídas", "Done"], ["mine", "Minhas", "Mine"], ["spam", "Spam", "Spam"]], function (v) { state.filters.status = v; loadInbox(); }));
+      var q = el("input", "");
+      q.setAttribute("type", "search"); q.setAttribute("maxlength", "100"); q.setAttribute("id", "fQ"); q.value = f.q;
+      q.addEventListener("keydown", function (ev) { if (ev && ev.key === "Enter") { state.filters.q = q.value; loadInbox(); } });
+      q.addEventListener("change", function () { state.filters.q = q.value; loadInbox(); });
+      field(t("Buscar", "Search"), q);
+      box.appendChild(form);
+    }
+
+    function row(c) {
+      var b = el("button", "inbox-row" + (c.unread_count ? " is-unread" : "") + (state.current === c.id ? " is-current" : ""));
+      b.setAttribute("type", "button");
+      var top = el("div", "inbox-row-top");
+      top.appendChild(el("span", "inbox-ico inbox-ico-" + c.network, c.network === "instagram" ? "ig" : "f"));
+      top.appendChild(el("span", "inbox-net", networkName(c.network)));
+      if (c.language) { top.appendChild(el("span", "sc-lang", String(c.language).toUpperCase())); }
+      top.appendChild(el("span", "inbox-time", fmtTime(c.last_message_at)));
+      b.appendChild(top);
+      b.appendChild(el("b", "inbox-name", c.customer_label));
+      b.appendChild(el("span", "inbox-preview", c.last_preview || ""));
+      var foot = el("div", "inbox-row-foot");
+      if (c.unread_count) { foot.appendChild(el("span", "inbox-badge", c.unread_count)); }
+      if (c.assigned_to) { foot.appendChild(el("span", "sc-note", t("Com ", "With ") + person(c.assigned_to))); }
+      if (c.status === "done") { foot.appendChild(el("span", "sc-note", t("Concluída", "Done"))); }
+      b.appendChild(foot);
+      b.addEventListener("click", function () { openConversation(c.id); });
+      return b;
+    }
+
+    function renderInbox() {
+      document.getElementById("inboxTitle").textContent = t("Caixa de entrada", "Inbox");
+      renderAccounts();
+      renderFilters();
+      var list = document.getElementById("inboxList");
+      list.replaceChildren();
+      var d = state.data;
+      if (d) {
+        document.getElementById("inboxUnread").textContent = d.unread_total ? d.unread_total + " " + t("não lidas", "unread") : t("Tudo lido", "All read");
+        if (!d.conversations.length) { list.appendChild(el("div", "empty-state", t("Nenhuma conversa neste filtro.", "No conversations for this filter."))); }
+        d.conversations.forEach(function (c) { list.appendChild(row(c)); });
+      } else if (!state.loadError) {
+        list.appendChild(el("div", "empty-state", t("Carregando...", "Loading...")));
+      }
+      renderDetail();
+    }
+
+    // ---- one conversation ------------------------------------------------------------
+    function openConversation(id) {
+      state.current = id; state.confirm = ""; state.draft = "";
+      document.getElementById("inboxSplit").className = "inbox-split is-detail";
+      return apiFetch("/api/bs/social/inbox/open", { method: "POST", body: { conversation_id: id } }).then(function (r) {
+        return readJson(r).then(function (body) {
+          if (!r.ok) { setMsg(errorText(r, body), true); state.detail = null; }
+          else { state.detail = body; setMsg(""); }
+          renderDetail();
+          return loadInbox();
+        });
+      }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); });
+    }
+    function closeConversation() {
+      state.current = ""; state.detail = null; state.confirm = "";
+      document.getElementById("inboxSplit").className = "inbox-split";
+      renderInbox();
+    }
+
+    function attachmentNode(m, a) {
+      var wrap = el("div", "inbox-att");
+      if (a.saved) {
+        var go = btn(t("Baixar anexo", "Download attachment") + " (" + (a.content_type || a.type) + ")", "btn-line", function () { downloadAttachment(m.id, a, wrap); });
+        wrap.appendChild(go);
+      } else if (a.link) {
+        wrap.appendChild(el("span", "sc-note", a.link));
+      } else {
+        wrap.appendChild(el("span", "sc-note is-error", t("anexo não salvo", "attachment not saved")));
+      }
+      return wrap;
+    }
+    function downloadAttachment(messageId, a, wrap) {
+      return apiFetch("/api/bs/social/inbox/file/" + encodeURIComponent(messageId) + "/" + a.n).then(function (r) {
+        if (!r.ok) { throw new Error("no"); }
+        return r.blob();
+      }).then(function (blob) {
+        var url = window.URL.createObjectURL(blob);
+        if (a.content_type === "image/png" || a.content_type === "image/jpeg") { var img = el("img", "inbox-img"); img.setAttribute("src", url); img.setAttribute("alt", ""); wrap.appendChild(img); }
+        else { var link = el("a", "sc-link", t("Abrir o arquivo", "Open the file")); link.setAttribute("href", url); link.setAttribute("download", "attachment-" + a.n); wrap.appendChild(link); }
+      }).catch(function () { wrap.appendChild(el("span", "sc-note is-error", t("anexo não salvo", "attachment not saved"))); });
+    }
+
+    function bubble(m) {
+      var mine = m.direction === "out" || m.direction === "echo";
+      var b = el("div", "inbox-bubble " + (mine ? "is-out" : "is-in"));
+      if (m.text) { b.appendChild(el("p", "inbox-text", m.text)); }
+      (m.attachments || []).forEach(function (a) { b.appendChild(attachmentNode(m, a)); });
+      var meta = el("div", "inbox-meta");
+      meta.appendChild(el("span", "", fmtTime(m.created_at)));
+      if (m.direction === "out" && m.sent_by) { meta.appendChild(el("span", "", t("Enviada por ", "Sent by ") + person(m.sent_by))); }
+      if (m.direction === "echo") { meta.appendChild(el("span", "", t("Enviada pelo Meta", "Sent in Meta"))); }
+      if (m.status === "queued") { meta.appendChild(el("span", "", t("Na fila", "Queued"))); }
+      if (m.status === "failed") {
+        meta.appendChild(el("span", "sc-note is-error", t("Não enviada", "Not sent")));
+        if (m.can_retry) { meta.appendChild(btn(t("Tentar de novo", "Retry"), "sc-link", function () { retryMessage(m.id); })); }
+      }
+      b.appendChild(meta);
+      return b;
+    }
+
+    function renderDetail() {
+      var box = document.getElementById("inboxDetail");
+      box.replaceChildren();
+      var d = state.detail;
+      if (!d) { box.appendChild(el("div", "empty-state", t("Escolha uma conversa.", "Choose a conversation."))); return; }
+      var c = d.conversation;
+      var head = el("div", "inbox-head");
+      head.appendChild(btn(t("Voltar", "Back"), "sc-link inbox-back", closeConversation));
+      head.appendChild(el("b", "inbox-name", c.customer_label));
+      head.appendChild(el("span", "sc-note", networkName(c.network) + " " + String(c.language || "").toUpperCase()));
+      box.appendChild(head);
+      var thread = el("div", "inbox-thread");
+      d.messages.forEach(function (m) { thread.appendChild(bubble(m)); });
+      box.appendChild(thread);
+      if (c.blocked || c.status === "spam") {
+        box.appendChild(el("div", "sc-state is-warn", t("Esta conversa está bloqueada ou marcada como spam.", "This conversation is blocked or marked as spam.")));
+      } else if (d.window_open) {
+        box.appendChild(el("div", "sc-note", t("Você pode responder por mais " + d.window_hours_left + " horas", "You can reply for " + d.window_hours_left + " more hours")));
+      } else {
+        box.appendChild(el("div", "sc-state is-warn", t("A janela de 24 horas fechou. Copie a resposta e responda no Meta Business Suite", "The 24 hour window closed. Copy the reply and answer in Meta Business Suite")));
+      }
+      if (!(c.blocked || c.status === "spam")) {
+        var form = el("div", "sc-form");
+        var ta = el("textarea", ""); ta.setAttribute("id", "replyText"); ta.setAttribute("rows", "4"); ta.setAttribute("maxlength", "900"); ta.value = state.draft;
+        var count = el("span", "sc-note", Array.from(state.draft).length + " / 900");
+        ta.addEventListener("input", function () { state.draft = ta.value; count.textContent = Array.from(ta.value).length + " / 900"; });
+        form.appendChild(ta); form.appendChild(count);
+        var actions = el("div", "sc-actions");
+        if (d.window_open) { var send = btn(t("Enviar", "Send"), "btn-gold", sendReply); send.disabled = state.sending; actions.appendChild(send); }
+        else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-gold", copyReply)); }
+        form.appendChild(actions);
+        box.appendChild(form);
+      }
+      var tools = el("div", "sc-actions");
+      tools.appendChild(btn(c.assigned_to ? t("Tirar de mim", "Unassign") : t("Atribuir a mim", "Assign to me"), "btn-line", function () { act("assign", { assigned: !c.assigned_to }); }));
+      tools.appendChild(btn(c.status === "done" ? t("Reabrir", "Reopen") : t("Marcar como concluída", "Mark done"), "btn-line", function () { act("status", { status: c.status === "done" ? "open" : "done" }); }));
+      tools.appendChild(btn(t("Marcar como spam", "Mark spam"), "btn-line", function () { act("status", { status: "spam" }); }));
+      tools.appendChild(btn(c.blocked ? t("Desbloquear", "Unblock") : t("Bloquear", "Block"), "btn-line", function () { if (c.blocked) { act("block", { blocked: false }); } else { askConfirm("block"); } }));
+      tools.appendChild(btn(t("Apagar as mensagens desta pessoa", "Delete this person's messages"), "btn-line", function () { askConfirm("delete"); }));
+      box.appendChild(tools);
+      if (state.confirm) { box.appendChild(confirmPanel()); }
+    }
+
+    function askConfirm(kind) { state.confirm = kind; renderDetail(); }
+    function confirmPanel() {
+      var del = state.confirm === "delete";
+      var p = el("div", "sc-state is-warn");
+      var inner = el("div", "");
+      inner.appendChild(el("b", "", del ? t("Apagar as mensagens desta pessoa?", "Delete this person's messages?") : t("Bloquear esta pessoa?", "Block this person?")));
+      inner.appendChild(el("span", "", del ? t("Isso não pode ser desfeito.", "This cannot be undone.") : t("Ela não poderá mais escrever aqui e não haverá alertas.", "She or he will no longer be saved here and there will be no alerts.")));
+      var a = el("div", "sc-actions");
+      a.appendChild(btn(del ? t("Apagar", "Delete") : t("Bloquear", "Block"), "btn-gold", function () { var k = state.confirm; state.confirm = ""; act(k === "delete" ? "delete-person" : "block", {}); }));
+      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.confirm = ""; renderDetail(); }));
+      inner.appendChild(a); p.appendChild(inner);
+      return p;
+    }
+
+    function act(action, extra) {
+      var body = { conversation_id: state.current };
+      Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
+      return apiFetch("/api/bs/social/inbox/" + action, { method: "POST", body: body }).then(function (r) {
+        return readJson(r).then(function (res) {
+          if (!r.ok) { setMsg(errorText(r, res), true); return; }
+          setMsg("");
+          if (action === "delete-person") { closeConversation(); return loadInbox(); }
+          return openConversation(state.current);
+        });
+      }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); });
+    }
+    function sendReply() {
+      if (state.sending) { return Promise.resolve(); }
+      state.sending = true; renderDetail();
+      return apiFetch("/api/bs/social/inbox/reply", { method: "POST", body: { conversation_id: state.current, text: state.draft } }).then(function (r) {
+        return readJson(r).then(function (res) {
+          state.sending = false;
+          if (!r.ok) { setMsg(errorText(r, res), true); return openConversation(state.current); }
+          state.draft = "";
+          setMsg(res.message && res.message.status === "queued" ? t("Na fila. O Meta pediu para esperar.", "Queued. Meta asked us to wait.") : t("Resposta enviada.", "Reply sent."));
+          return openConversation(state.current);
+        });
+      }).catch(function () { state.sending = false; setMsg(t("Sem conexão. Confira antes de tentar de novo.", "No connection. Check before trying again."), true); renderDetail(); });
+    }
+    function retryMessage(id) {
+      return apiFetch("/api/bs/social/inbox/retry", { method: "POST", body: { message_id: id } }).then(function (r) {
+        return readJson(r).then(function (res) { if (!r.ok) { setMsg(errorText(r, res), true); } return openConversation(state.current); });
+      }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); });
+    }
+    function copyReply() {
+      var text = state.draft;
+      if (!text) { setMsg(t("Escreva a resposta primeiro.", "Write the reply first."), true); return Promise.resolve(); }
+      return navigator.clipboard.writeText(text).then(function () { setMsg(t("Copiado.", "Copied.")); }).catch(function () { setMsg(t("Não foi possível copiar.", "Could not copy."), true); });
+    }
+
+    function pageReady() {
+      document.addEventListener("apex:langchange", renderInbox);
+      var want = (window.location.search.match(/[?&]c=([A-Za-z0-9_:.\-]{1,80})/) || [])[1];
+      loadInbox().then(function () { if (want) { openConversation(want); } });
+      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(); } }, POLL_MS);
+    }
+    /* INBOX-END */
+
+    function setupPage(role) {
+      var roleEl  = document.getElementById("headerRole");
+      var email = sessionStorage.getItem("apex_email") || (currentUser ? currentUser.email : "");
+      var displayName = sessionStorage.getItem("apex_display_name") || null;
+      var avatarUrl = sessionStorage.getItem("apex_avatar_url") || null;
+      populateHeaderUser(email, displayName, avatarUrl);
+      if (roleEl)  { roleEl.textContent  = role; }
+
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden       = false;
+
+      window.initNav && window.initNav();
+      pageReady();
+    }
+
+    function fetchAndApplyRole() {
+      return getToken().then(function(token) {
+        return fetch(WORKER_URL + "/api/role", {
+          headers: { "Authorization": "Bearer " + token },
+          cache: "no-store"
+        });
+      }).then(function(res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      }).then(function(data) {
+        sessionStorage.setItem("apex_role",         data.role);
+        sessionStorage.setItem("apex_email",        data.email);
+        sessionStorage.setItem("apex_display_name", data.display_name || "");
+        sessionStorage.setItem("apex_avatar_url",   data.avatar_url   || "");
+        if (window.apexApplyRoleLanguage) { window.apexApplyRoleLanguage(data); }
+        var roleEl = document.getElementById("headerRole");
+        if (roleEl) { roleEl.textContent = data.role; }
+        populateHeaderUser(data.email, data.display_name || null, data.avatar_url || null);
+        return data;
+      });
+    }
+
+    function init() {
+      firebase.initializeApp(FIREBASE_CONFIG);
+      auth = firebase.auth();
+      auth.onAuthStateChanged(function (user) {
+        if (!user) {
+          var hadCachedRole = sessionStorage.getItem("apex_role");
+          if (hadCachedRole) {
+            // WAIT, THEN EITHER BOOT OR BAIL -- never neither.
+            //
+            // Firebase reports a momentary null user during a token refresh
+            // and then restores the session. The old code only handled the bad
+            // outcome: if the user came back within the second it did NOTHING,
+            // and because this branch returns, setupPage() had already been
+            // skipped. The page sat on "Carregando..." with no navigation,
+            // forever, and a refresh replayed the same race -- only retyping
+            // the URL and logging in again cleared it.
+            //
+            // Seen live 2026-08-30, on every page at once, right after a
+            // worker deploy forced exactly that token refresh.
+            setTimeout(function () {
+              if (!auth.currentUser) { window.location.href = "index.html"; return; }
+              // Session came back. Boot the page the callback skipped.
+              currentUser = auth.currentUser;
+              try { setupPage(hadCachedRole); } catch (e) {}
+              if (typeof fetchAndApplyRole === "function") {
+                fetchAndApplyRole().catch(function () {});
+              }
+            }, 1000);
+            return;
+          }
+          window.location.href = "index.html";
+          return;
+        }
+        currentUser = user;
+        var cached = sessionStorage.getItem("apex_role");
+        if (cached) {
+          setupPage(cached);
+        }
+
+        fetchAndApplyRole().then(function(data) {
+          if (!cached) {
+            setupPage(data.role);
+          }
+        }).catch(function () {
+          if (!cached) { window.location.href = "index.html"; }
+        });
+      });
+
+      window.addEventListener("pageshow", function(evt) {
+        if (evt.persisted && currentUser) {
+          fetchAndApplyRole().catch(function() {});
+        }
+      });
+    }
+
+    window.onload = function () { init(); };
+  </script>
+  <!-- Mobile nav containers: static HTML on purpose. A previous runtime-
+       injected fixed-position nav broke the desktop flex layout, so these
+       must exist in the markup from page load. nav.js only fills them in;
+       mobile.css alone controls their visibility and positioning. -->
+  <div id="mobile-tab-bar"></div>
+  <div id="mobile-more-menu"></div>
+</body>
+</html>

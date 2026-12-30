@@ -684,7 +684,7 @@ try {
       t("the character counter and the buttons are there", ["0 / 900", "Assign to me", "Mark done", "Mark spam", "Block", "Delete this person's messages"].filter((w) => !text().includes(w)), []);
       opened = Object.assign({}, opened, { window_open: false, window_hours_left: 0 });
       await win.openConversation("c1");
-      t("a closed window says so, offers Copy, and there is no Send button", [text().includes("The 24 hour window closed. Copy the reply and answer in Meta Business Suite"), text().includes("Copy"), doc.created.filter((n) => n.tagName === "BUTTON").some((n) => n.textContent === "Send")], [true, true, false]);
+      t("a closed window says so, offers Copy, and there is no Send button", [text().includes("The 24 hour window closed. Copy the reply and answer in Meta Business Suite"), text().includes("Copy"), (() => { const found = []; doc.nodes.inboxDetail.walk((n) => { if (n.tagName === "BUTTON") { found.push(n.textContent); } }); return found.includes("Send"); })()], [true, true, false]);
       win.askConfirm("block");
       t("block asks first in the page itself, not in a browser pop-up", [text().includes("Block this person?"), posted.filter((x) => /block/.test(x[0])).length], [true, 0]);
     }

@@ -6,7 +6,7 @@
 // Post text, notes and alt text are data. They are stored and returned as plain strings, never acted on.
 
 import { socialBusinessOf } from "./social-business.mjs";
-import { youtubeCanUpload } from "./social-youtube.mjs";
+import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
 import { withYoutube } from "./social-youtube-publish.mjs";
 import { FORMATS, FORMAT_NETWORK, YT_FORMAT, YT_PRIVACY, cleanTitle, hasAngle, utf8Bytes, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf } from "./social-publish.mjs";
 import { sniffMedia, fingerprint, sha256Bytes, signMediaLink, verifyMediaLink, MEDIA_LIMITS, mediaKey } from "./social-media.mjs";

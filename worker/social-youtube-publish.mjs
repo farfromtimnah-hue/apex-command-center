@@ -11,7 +11,8 @@
 // and its watch address are kept after a success. The answer body is never logged.
 // The scheduling is Apex's own tick: status.publishAt is NOT used.
 
-import { youtubeAccess, youtubeCanUpload, youtubeSetUp, YT_DATA } from "./social-youtube.mjs";
+import { youtubeAccess, youtubeSetUp, YT_DATA } from "./social-youtube.mjs";
+import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
 import { approvalHash, cleanCaption, cleanTitle, isHumanApprover, orderMedia, parseIdList, validateItem, DAILY_CAP_DEFAULT, LIMITS, YT_LOCK_MS } from "./social-publish.mjs";
 
 export const YT_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";

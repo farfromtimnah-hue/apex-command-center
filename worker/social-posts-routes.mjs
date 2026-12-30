@@ -41,15 +41,21 @@ function health(conn, env, biz) {
     if (!conn.account_id) { return "no_account_id"; }
     return "ok";
 }
-function itemOut(r) {
+function itemOut(r, marked) {
     const reason = r.error_code ? reasonOf(r.error_code) : null;
     return {
         id: r.id, group_id: r.group_id, connection_id: r.connection_id, format: r.format, caption: r.caption,
         media_ids: parseIdList(r.media_ids), alt_texts: (() => { try { const v = JSON.parse(r.alt_texts || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } })(),
         scheduled_for_ms: r.scheduled_for_ms, scheduled_local: r.scheduled_local, time12: r.scheduled_for_ms ? formatEastern12(r.scheduled_for_ms) : null,
         status: r.status, approved_by: r.approved_by, approved_at: r.approved_at, post_url: r.post_url, published_at: r.published_at,
-        error_code: r.error_code, reason, unknown_outcome: !!r.unknown_outcome, attempts: r.attempts, next_attempt_at: r.next_attempt_at, updated_at: r.updated_at
+        error_code: r.error_code, reason, unknown_outcome: !!r.unknown_outcome, attempts: r.attempts, next_attempt_at: r.next_attempt_at, updated_at: r.updated_at,
+        reapprove: !!(marked && marked.has(r.id) && r.status === "draft")
     };
+}
+// "Moved, needs approval again" is kept in the log that already exists: an approved post that was edited or moved gets an
+// 'edit' row saying "changed, approve again", and an 'approve' row after it clears the mark. Nothing new is stored.
+async function reapproveRows(env, biz) {
+    return (await env.DB.prepare("SELECT i.* FROM sched_item i WHERE i.business_id = ? AND i.status = 'draft' AND i.scheduled_for_ms IS NOT NULL AND EXISTS (SELECT 1 FROM sched_log l WHERE l.business_id = i.business_id AND l.item_id = i.id AND l.event = 'edit' AND l.detail = 'changed, approve again' AND l.rowid > COALESCE((SELECT MAX(a.rowid) FROM sched_log a WHERE a.business_id = i.business_id AND a.item_id = i.id AND a.event = 'approve'), 0)) ORDER BY i.scheduled_for_ms, i.id LIMIT 100").bind(biz).all()).results || [];
 }
 const mediaOut = (m) => ({ id: m.id, kind: m.kind, mime: m.mime, bytes: m.bytes, width: m.width, height: m.height, alt_text: m.alt_text, check_state: m.check_state });
 
@@ -69,17 +75,18 @@ async function listAction(request, env, deps, biz, ms) {
     const items = (await env.DB.prepare("SELECT * FROM sched_item WHERE business_id = ? AND scheduled_local >= ? AND scheduled_local < ? AND status <> 'canceled' ORDER BY scheduled_for_ms, id LIMIT 500").bind(biz, month + "-01 00:00", next + "-01 00:00").all()).results || [];
     const unscheduled = (await env.DB.prepare("SELECT * FROM sched_item WHERE business_id = ? AND scheduled_for_ms IS NULL AND status = 'draft' ORDER BY created_at DESC LIMIT 50").bind(biz).all()).results || [];
     const needs = (await env.DB.prepare("SELECT * FROM sched_item WHERE business_id = ? AND status IN ('failed', 'unknown', 'held') ORDER BY updated_at DESC LIMIT 50").bind(biz).all()).results || [];
+    const marks = await reapproveRows(env, biz), marked = new Set(marks.map((r) => r.id));
     const conns = (await env.DB.prepare("SELECT c.id, c.network, c.language, c.name, c.handle, c.account_id, c.state, c.sealed_token, a.posting_enabled, a.daily_cap FROM social_connection c LEFT JOIN sched_account a ON a.connection_id = c.id AND a.business_id = c.business_id WHERE c.business_id = ? AND c.network IN ('facebook', 'instagram') ORDER BY c.network DESC, c.language DESC").bind(biz).all()).results || [];
     const accounts = conns.map((c) => ({ id: c.id, network: c.network, language: c.language, name: c.name, handle: c.handle, health: health(c, env, biz), posting_enabled: !!c.posting_enabled, daily_cap: c.daily_cap || DAILY_CAP_DEFAULT }));
-    const wanted = new Set(); [items, unscheduled, needs].forEach((l) => l.forEach((r) => parseIdList(r.media_ids).forEach((id) => wanted.add(id))));
+    const wanted = new Set(); [items, unscheduled, needs, marks].forEach((l) => l.forEach((r) => parseIdList(r.media_ids).forEach((id) => wanted.add(id))));
     const media = (await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, alt_text, check_state FROM social_media WHERE business_id = ? AND check_state = 'ok' ORDER BY created_at DESC LIMIT 60").bind(biz).all()).results || [];
     const have = new Set(media.map((x) => x.id));
     const extra = [...wanted].filter((id) => !have.has(id));
     const more = extra.length ? await mediaFor(env, biz, extra) : [];
     return deps.jsonOk({
         month, now_ms: ms, publishing_enabled: env.SOCIAL_PUBLISH_ENABLED === "1", zone: ZONE,
-        items: items.map(itemOut), unscheduled: unscheduled.map(itemOut),
-        needs_you: { items: needs.map(itemOut), accounts: accounts.filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
+        items: items.map((r) => itemOut(r, marked)), unscheduled: unscheduled.map((r) => itemOut(r, marked)),
+        needs_you: { items: needs.map((r) => itemOut(r, marked)), reapprove: marks.map((r) => itemOut(r, marked)), accounts: accounts.filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
         accounts, media: media.concat(more).map(mediaOut), formats: FORMATS
     });
 }
@@ -166,7 +173,7 @@ async function updateAction(env, deps, biz, body, actor, ms) {
         .bind(v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, reset ? "draft" : row.status, reset ? null : row.approved_by, reset ? null : row.approved_at, reset ? null : row.approved_hash, reset ? null : row.error_code, reset ? null : row.error_text, iso(ms), row.id, biz, row.status).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
     await log(env, biz, row.id, actor, "edit", reset ? "changed, approve again" : "edited", null, ms);
-    return deps.jsonOk({ item: itemOut(await getItem(env, biz, row.id)), approval_reset: reset });
+    return deps.jsonOk({ item: Object.assign(itemOut(await getItem(env, biz, row.id)), { reapprove: reset }), approval_reset: reset });
 }
 
 // ---- schedule (the approval), cancel, duplicate --------------------------------------------------------------------

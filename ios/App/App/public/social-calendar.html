@@ -155,7 +155,7 @@
     .sc-form textarea { font: inherit; font-size: 16px; width: 100%; min-height: 96px; border-radius: 14px; border: 1px solid transparent; background: var(--fill); color: var(--text); padding: 10px 12px; resize: vertical; }
     .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
     .page-wrap button:disabled, .modal-box button:disabled { opacity: .5; cursor: default; }
-    .page-wrap button:focus-visible, .modal-box button:focus-visible, .toast button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible, .pc:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .page-wrap button:focus-visible, .modal-box button:focus-visible, .toast button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible, .pc:focus-visible, .cgrid-cell:focus-visible, .wk-col:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
     .btn-gold { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 20px; border-radius: 999px; cursor: pointer; background: var(--gold-dim); color: var(--text); border: 1.5px solid var(--gold); }
     .btn-gold:hover { background: rgba(201,164,58,0.26); }
     .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
@@ -231,7 +231,12 @@
     .wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--card); }
     .wk-col { border-right: 1px solid var(--border); min-height: 300px; padding: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; cursor: pointer; }
     .wk-col:last-child { border-right: 0; }
-    .wk-col.today .wk-head { color: var(--gold); }
+    .wk-col.today .wk-head { color: var(--brown); border-bottom: 2px solid var(--gold); align-self: flex-start; }
+    .cgrid-cell.today .cgrid-day-num { color: var(--brown); border-bottom-color: var(--gold); }
+    .review { display: flex; flex-direction: column; gap: 8px; background: var(--card); border: 1px solid var(--gold); border-radius: 14px; padding: 12px 14px; }
+    .review-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .review-row:last-of-type { border-bottom: 0; }
+    .review-words { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
     .wk-col.sel { box-shadow: inset 0 0 0 2px var(--gold); }
     .wk-head { font-size: 12px; font-weight: 700; color: var(--muted); }
     .lane { display: flex; flex-direction: column; gap: 4px; border-top: 1px dashed var(--border); padding-top: 4px; min-width: 0; }
@@ -567,7 +572,7 @@
       }
       function statusKey(it, moved) {
         var s = it && it.status;
-        if (s === "draft") { return moved && moved.indexOf(it.id) >= 0 ? "needs" : "draft"; }
+        if (s === "draft") { return (it.reapprove || (moved && moved.indexOf(it.id) >= 0)) ? "needs" : "draft"; }
         if (s === "scheduled") { return "scheduled"; }
         if (s === "preparing" || s === "publishing" || s === "retry") { return "posting"; }
         if (s === "published") { return "posted"; }
@@ -613,9 +618,20 @@
         return out;
       }
       // Which moved posts wait for approval: drafts only. A post that is already scheduled is never approved twice.
+      // The server marks a draft that was approved and then moved or edited (it.reapprove); this tab also remembers its own moves.
       function planApprove(items, moved) {
-        var ids = cleanMoved(moved);
-        return (items || []).filter(function (it) { return it.status === "draft" && ids.indexOf(it.id) >= 0; }).map(function (it) { return it.id; });
+        var ids = cleanMoved(moved), seen = {};
+        return (items || []).filter(function (it) {
+          if (!it || it.status !== "draft" || seen[it.id] || !(it.reapprove || ids.indexOf(it.id) >= 0)) { return false; }
+          seen[it.id] = 1; return true;
+        }).map(function (it) { return it.id; });
+      }
+      // The 10 minute rule, asked again at the moment of approval with the clock of that moment.
+      function checkApprove(it, nowMs) {
+        var local = it && typeof it.scheduled_local === "string" ? it.scheduled_local : "";
+        if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(local)) { return refuse("no_time", "Escolha a data e a hora antes de aprovar.", "Choose the date and time before approving."); }
+        if (local < easternLocal(nowMs + LEAD_MIN * 60000)) { return refuse("too_soon", "Esse horário já passou ou está a menos de 10 minutos. Mude o horário antes de aprovar.", "That time has passed or is less than 10 minutes away. Change the time before approving."); }
+        return { ok: true };
       }
       function queueGroups(items, today) {
         var list = (items || []).filter(function (it) { return it.scheduled_local && it.scheduled_local.slice(0, 10) >= today; });
@@ -629,11 +645,11 @@
         return groups;
       }
       function filterItems(items, id) { return !id || id === "all" ? (items || []).slice() : (items || []).filter(function (it) { return it.connection_id === id; }); }
-      return { STATUS_WORDS: STATUS_WORDS, ORDER: ORDER, WARN: WARN, MOVABLE: MOVABLE, statusKey: statusKey, isMovable: isMovable, easternLocal: easternLocal, time12: time12, planMove: planMove, planApprove: planApprove, cleanMoved: cleanMoved, weekDates: weekDates, monthsOf: monthsOf, addDays: addDays, queueGroups: queueGroups, filterItems: filterItems, validDate: validDate };
+      return { STATUS_WORDS: STATUS_WORDS, ORDER: ORDER, WARN: WARN, MOVABLE: MOVABLE, statusKey: statusKey, isMovable: isMovable, easternLocal: easternLocal, time12: time12, planMove: planMove, planApprove: planApprove, checkApprove: checkApprove, cleanMoved: cleanMoved, weekDates: weekDates, monthsOf: monthsOf, addDays: addDays, queueGroups: queueGroups, filterItems: filterItems, validDate: validDate };
     })();
     /* SC-LOGIC-END */
 
-    var state = { month: "", data: null, months: {}, selected: "", view: "", filter: "all", sheet: null, loadError: "", confirm: null, busy: false, moved: [], moving: null, undo: null, toast: null, needsOpen: false, openId: "", hl: "", dragId: "" };
+    var state = { month: "", data: null, months: {}, selected: "", view: "", filter: "all", sheet: null, loadError: "", confirm: null, busy: false, moved: [], moving: null, undo: null, toast: null, needsOpen: false, openId: "", hl: "", dragId: "", review: null };
     var POLL_MS = 30000;
     var MAX_PART = 8 * 1024 * 1024;
     var thumbCache = {};
@@ -708,6 +724,14 @@
       var d = SC.addDays(date, 0), wd = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)))).getUTCDay();
       var mo = monthShort(Number(d.slice(5, 7))), day = Number(d.slice(8, 10));
       return isEn() ? DOWF_EN[wd] + ", " + mo + " " + day : DOWF_PT[wd] + ", " + day + " " + mo.toLowerCase();
+    }
+    function nowMs() { return Date.now(); }
+    // Posts waiting for approval again: the ones the server marked (any month) and the ones this tab moved.
+    function approvalPool() {
+      var seen = {}, out = [];
+      var extra = (state.data && state.data.needs_you && state.data.needs_you.reapprove) || [];
+      extra.concat(allItems()).forEach(function (it) { if (!seen[it.id]) { seen[it.id] = 1; out.push(it); } });
+      return out;
     }
     function statusKeyOf(it) { return SC.statusKey(it, state.moved); }
     function statusWord(it) {
@@ -853,24 +877,48 @@
       if (state.toast.undo && state.undo) { box.appendChild(btn(t("Desfazer", "Undo"), "toast-undo", undoMove)); }
       box.appendChild(btn(t("Fechar", "Close"), "toast-close", hideToast));
     }
-    function approveMoved() {
-      var ids = SC.planApprove(allItems(), state.moved);
-      if (!ids.length || state.busy) { return Promise.resolve(); }
+    // Pressing "Approve moved posts" only opens a list with the words of each post. Nothing is approved until the
+    // person presses the second button ("Approve these N posts"). The Approve buttons are the only code that calls the schedule route.
+    function pendingApproval() { return SC.planApprove(approvalPool(), state.moved); }
+    function openReview() {
+      var ids = pendingApproval();
+      if (!ids.length || state.busy) { return; }
+      var stamps = {};
+      approvalPool().forEach(function (it) { if (ids.indexOf(it.id) >= 0) { stamps[it.id] = it.updated_at || ""; } });
       state.undo = null; hideToast();
-      state.busy = true;
-      var done = 0, why = "", warn = "";
-      var chain = Promise.resolve();
+      state.review = { stamps: stamps };
+      renderNeeds();
+    }
+    function closeReview() { state.review = null; renderNeeds(); }
+    function scheduleOne(id) {
+      return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { item_id: id } }).then(function (r) { return readJson(r).then(function (res) { return { r: r, res: res }; }); });
+    }
+    function confirmReview() {
+      var rv = state.review;
+      if (!rv || state.busy) { return Promise.resolve(); }
+      var pool = approvalPool(), ids = pendingApproval().filter(function (id) { return rv.stamps[id] !== undefined; });
+      var skip = [], ok = [];
       ids.forEach(function (id) {
+        var it = pool.filter(function (x) { return x.id === id; })[0];
+        if (!it || (it.updated_at || "") !== rv.stamps[id]) { skip.push(t("As palavras ou o horário mudaram depois que você viu a lista. Confira de novo.", "The words or the time changed after you saw the list. Check them again.")); return; }
+        var c = SC.checkApprove(it, nowMs());
+        if (!c.ok) { skip.push(t(c.pt, c.en)); return; }
+        ok.push(id);
+      });
+      state.review = null;
+      if (!ok.length) { setMsg(skip[0] || t("Nada para aprovar.", "Nothing to approve."), true); renderNeeds(); return Promise.resolve(); }
+      state.busy = true;
+      var done = 0, why = skip[0] || "", warn = "";
+      var chain = Promise.resolve();
+      ok.forEach(function (id) {
         chain = chain.then(function () {
-          return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { item_id: id } }).then(function (r) {
-            return readJson(r).then(function (res) {
-              if (r.ok) {
-                done++; dropMoved(id);
-                if (!warn && res.warnings && res.warnings.length) { warn = t(res.warnings[0].pt, res.warnings[0].en); }
-              } else if (!why) {
-                why = (res && res.errors && res.errors[0] ? t(res.errors[0].pt, res.errors[0].en) : errorText(r, res));
-              }
-            });
+          return scheduleOne(id).then(function (x) {
+            if (x.r.ok) {
+              done++; dropMoved(id);
+              if (!warn && x.res.warnings && x.res.warnings.length) { warn = t(x.res.warnings[0].pt, x.res.warnings[0].en); }
+            } else if (!why) {
+              why = (x.res && x.res.errors && x.res.errors[0] ? t(x.res.errors[0].pt, x.res.errors[0].en) : errorText(x.r, x.res));
+            }
           });
         });
       });
@@ -944,7 +992,9 @@
       var v = viewNow();
       var seg = document.querySelectorAll("#viewSeg button");
       for (var i = 0; i < seg.length; i++) { seg[i].classList.toggle("on", seg[i].getAttribute("data-view") === v); }
+      document.getElementById("viewSeg").setAttribute("aria-label", t("Visão", "View"));
       var sel = document.getElementById("acctFilter");
+      sel.setAttribute("aria-label", t("Filtrar por conta", "Filter by account"));
       sel.textContent = "";
       var all = el("option", "", t("Todas as contas", "All accounts")); all.value = "all"; sel.appendChild(all);
       state.data.accounts.forEach(function (a) { var o = el("option", "", acctTag(a) + " · " + a.name); o.value = a.id; sel.appendChild(o); });
@@ -958,8 +1008,9 @@
     function renderNeeds() {
       var bar = document.getElementById("needBar");
       var n = state.data.needs_you || { items: [], accounts: [] };
-      var pending = SC.planApprove(allItems(), state.moved);
+      var pending = pendingApproval();
       var mc = pending.length;
+      if (state.review && !mc) { state.review = null; }
       bar.textContent = "";
       var count = n.items.length + n.accounts.length + mc;
       if (!count) { bar.hidden = true; return; }
@@ -969,9 +1020,10 @@
       top.appendChild(el("span", "n", count));
       top.appendChild(el("span", "needs-sub", t("posts esperando uma pessoa, ou que não saíram", "posts waiting for a person, or that did not go out")));
       top.appendChild(el("span", "sp", ""));
-      if (mc > 0) { top.appendChild(btn(t("Aprovar posts movidos", "Approve moved posts") + " (" + mc + ")", "btn-gold sm", approveMoved)); }
+      if (mc > 0) { top.appendChild(btn(t("Aprovar posts movidos", "Approve moved posts") + " (" + mc + ")", "btn-gold sm", openReview)); }
       top.appendChild(btn(state.needsOpen ? t("Esconder lista", "Hide list") : t("Abrir lista", "Open list"), "btn-line sm", function () { state.needsOpen = !state.needsOpen; renderNeeds(); }));
       bar.appendChild(top);
+      if (state.review) { bar.appendChild(reviewBox(pending)); }
       if (!state.needsOpen) { return; }
       var list = el("div", "need-list");
       n.accounts.forEach(function (a) {
@@ -980,9 +1032,25 @@
         row.appendChild(el("div", "need-why", t(a.reason.pt, a.reason.en)));
         list.appendChild(row);
       });
-      allItems().filter(function (it) { return pending.indexOf(it.id) >= 0; }).forEach(function (it) { list.appendChild(postRow(it, true)); });
+      approvalPool().filter(function (it) { return pending.indexOf(it.id) >= 0; }).forEach(function (it) { list.appendChild(postRow(it, true)); });
       n.items.forEach(function (it) { list.appendChild(postRow(it, true)); });
       bar.appendChild(list);
+    }
+    function reviewBox(ids) {
+      var box = el("div", "review");
+      box.appendChild(el("b", "", t("Confira as palavras antes de aprovar", "Check the words before you approve")));
+      box.appendChild(el("div", "sc-note", t("Apertar o botão abaixo é a sua aprovação destes posts.", "Pressing the button below is your approval of these posts.")));
+      approvalPool().filter(function (it) { return ids.indexOf(it.id) >= 0; }).forEach(function (it) {
+        var row = el("div", "review-row");
+        row.appendChild(el("span", "sc-note", acctTag(acctById(it.connection_id)) + " · " + acctName(it.connection_id) + " · " + (it.scheduled_local ? usDate(it.scheduled_local.slice(0, 10)) + " " + timeOf(it) + " ET" : "")));
+        row.appendChild(el("div", "review-words", it.caption || t("(sem texto)", "(no text)")));
+        box.appendChild(row);
+      });
+      var n = ids.length, foot = el("div", "sc-actions");
+      foot.appendChild(btn(t("Aprovar estes " + n + " posts", "Approve these " + n + (n === 1 ? " post" : " posts")), "btn-gold", confirmReview));
+      foot.appendChild(btn(t("Voltar", "Back"), "btn-line", closeReview));
+      box.appendChild(foot);
+      return box;
     }
     function renderAccounts() {
       var host = document.getElementById("acctGrid");
@@ -1045,6 +1113,19 @@
       if (v === "queue" || (v === "month" && isMobile())) { dayHost.textContent = ""; dayHost.hidden = true; } else { dayHost.hidden = false; renderDay(); }
     }
     function shortDay(date) { return isEn() ? monthShort(Number(date.slice(5, 7))) + " " + Number(date.slice(8, 10)) : Number(date.slice(8, 10)) + " " + monthShort(Number(date.slice(5, 7))).toLowerCase(); }
+    // Makes a plain box usable from the keyboard: it can be tabbed to, has a name, and Enter or Space does what a click does.
+    // It only ever opens a day. It never approves, schedules or posts anything.
+    function keyable(node, label, fn) {
+      node.setAttribute("tabindex", "0");
+      node.setAttribute("role", "button");
+      node.setAttribute("aria-label", label);
+      node.addEventListener("keydown", function (e) {
+        if (e.target !== node || (e.key !== "Enter" && e.key !== " ")) { return; }
+        e.preventDefault();
+        fn();
+      });
+    }
+    function itemLabel(it) { return statusWord(it) + ", " + timeOf(it) + ", " + acctTag(acctById(it.connection_id)) + ": " + (it.caption || t("(sem texto)", "(no text)")); }
     function chipFor(it, date) {
       var key = statusKeyOf(it);
       var chip = el("div", "pc" + (state.hl === it.id ? " hl" : ""));
@@ -1058,6 +1139,7 @@
       chip.appendChild(el("span", "pn", acctTag(acctById(it.connection_id))));
       makeDraggable(chip, it);
       chip.addEventListener("click", function (e) { e.stopPropagation(); state.hl = it.id; selectDay(date); });
+      keyable(chip, itemLabel(it), function () { state.hl = it.id; selectDay(date); });
       return chip;
     }
     function renderMonth(host) {
@@ -1073,6 +1155,11 @@
         onDayClick: selectDay, onSelectDate: selectDay,
         renderChip: function (ev, agenda) { return agenda ? postRow(ev.item, false) : chipFor(ev.item, ev.date); }
       });
+      var cells = host.querySelectorAll(".cgrid-cell");
+      for (var i = 0; i < cells.length; i++) { (function (cell) {
+        var d = cell.getAttribute("data-date"), n = cell.querySelectorAll(".pc").length;
+        keyable(cell, dayLabel(d) + (n ? ", " + n + " " + t("post(s)", "post(s)") : ""), function () { selectDay(d); });
+      })(cells[i]); }
     }
     function weekCard(it, date) {
       var key = statusKeyOf(it);
@@ -1090,6 +1177,7 @@
       card.appendChild(body);
       makeDraggable(card, it);
       card.addEventListener("click", function (e) { e.stopPropagation(); state.hl = it.id; selectDay(date); });
+      keyable(card, itemLabel(it), function () { state.hl = it.id; selectDay(date); });
       return card;
     }
     function renderWeek(host, dates) {
@@ -1115,6 +1203,7 @@
           col.appendChild(lane);
         });
         col.addEventListener("click", function () { selectDay(d); });
+        keyable(col, dayLabel(d), function () { selectDay(d); });
         wrap.appendChild(col);
       });
       host.appendChild(wrap);
@@ -1255,7 +1344,7 @@
       if (link) { var a = el("a", "post-link", t("Abrir o post", "Open the post")); a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
       var acts = el("div", "sc-actions");
       var s = it.status;
-      if (s === "draft" || s === "held") { acts.appendChild(btn(key === "needs" ? t("Aprovar", "Approve") : t("Agendar", "Schedule"), "btn-gold", function () { act("/api/bs/social/posts/schedule", { item_id: it.id }, key === "needs" ? t("Aprovado e agendado.", "Approved and scheduled.") : t("Agendado.", "Scheduled.")).then(function (r) { if (r) { dropMoved(it.id); } if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
+      if (s === "draft" || s === "held") { acts.appendChild(btn(key === "needs" ? t("Aprovar", "Approve") : t("Agendar", "Schedule"), "btn-gold", function () { var chk = SC.checkApprove(it, nowMs()); if (!chk.ok) { setMsg(t(chk.pt, chk.en), true); return; } act("/api/bs/social/posts/schedule", { item_id: it.id }, key === "needs" ? t("Aprovado e agendado.", "Approved and scheduled.") : t("Agendado.", "Scheduled.")).then(function (r) { if (r) { dropMoved(it.id); } if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
       if (s === "held" || s === "failed" || s === "retry") { acts.appendChild(btn(t("Tentar de novo", "Try again"), "btn-line", function () { act("/api/bs/social/posts/retry-now", { item_id: it.id }, t("Vai tentar de novo.", "Will try again.")); })); }
       if (["draft", "scheduled", "held", "failed", "retry"].indexOf(s) >= 0) { acts.appendChild(btn(t("Editar", "Edit"), "btn-line", function () { openSheet(it); })); }
       if (SC.isMovable(it)) { acts.appendChild(btn(t("Mover", "Move"), "btn-line", function () { toggleMove(it); })); }

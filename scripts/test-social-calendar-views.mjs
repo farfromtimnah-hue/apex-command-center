@@ -128,7 +128,8 @@ t("Undo exists, moves the post back with the update route and never approves", [
 t("an Undo button is shown after a move, in both languages", [/Desfazer/.test(code), /Undo/.test(code)], [true, true]);
 t("the toast is a live region", /id="toast"[^>]*aria-live|aria-live[^>]*id="toast"/.test(page), true);
 t("Approve moved posts, in both languages", [/Approve moved posts/.test(code), /Aprovar posts movidos/.test(code)], [true, true]);
-const approveFn = between(code, "function approveMoved(", "\n    function ");
+// Review fix F1-F7 (2026-12-29): approveMoved became openReview (shows the words) + confirmReview (the approval, one call per post).
+const approveFn = between(code, "function confirmReview(", "\n    function ") + between(code, "function scheduleOne(", "\n    function ");
 t("the approve bar is the only mover of many posts to scheduled, one press per post through the schedule route", [approveFn.length > 80, /posts\/schedule/.test(approveFn), /item_id/.test(approveFn)], [true, true, true]);
 t("the approve bar only shows when there is something to approve", /movedDrafts|planApprove/.test(code) && /\.length\s*(>|>=)\s*0|if\s*\(\s*!?\s*\w*[mM]oved\w*\.length|mc\s*>|n\s*>\s*0|count\s*>\s*0/.test(code), true);
 t("moved ids survive a reload in this tab only (sessionStorage, ids only)", [/sessionStorage\.setItem\("apex_sc_moved"/.test(code)], [true]);

@@ -155,7 +155,7 @@
     .sc-form textarea { font: inherit; font-size: 16px; width: 100%; min-height: 96px; border-radius: 14px; border: 1px solid transparent; background: var(--fill); color: var(--text); padding: 10px 12px; resize: vertical; }
     .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
     .page-wrap button:disabled, .modal-box button:disabled { opacity: .5; cursor: default; }
-    .page-wrap button:focus-visible, .modal-box button:focus-visible, .toast button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible, .pc:focus-visible, .cgrid-cell:focus-visible, .wk-col:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .page-wrap button:focus-visible, .modal-box button:focus-visible, .toast button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible, .pc:focus-visible, .cgrid-cell:focus-visible, .wk-col:focus-visible { outline: 2px solid var(--brown); outline-offset: 2px; }
     .btn-gold { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 20px; border-radius: 999px; cursor: pointer; background: var(--gold-dim); color: var(--text); border: 1.5px solid var(--gold); }
     .btn-gold:hover { background: rgba(201,164,58,0.26); }
     .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
@@ -319,6 +319,19 @@
     .achip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--card); font: inherit; font-size: 14px; color: var(--text); cursor: pointer; }
     .achip.on { background: var(--gold-dim); border-color: var(--gold); font-weight: 600; }
     .achip .tick { width: 16px; display: inline-block; text-align: center; }
+    .mk { display: inline-flex; align-items: center; vertical-align: middle; }
+    .mk-box { display: inline-flex; align-items: center; margin: 10px; }
+    .mk-logo { display: block; height: 20px; width: auto; max-width: none; }
+    .mk-word { font-size: 12px; font-weight: 700; color: var(--muted); margin: 0 6px; }
+    .mk-lang { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; }
+    .mk-link:focus-visible { outline: 2px solid var(--brown); outline-offset: 2px; border-radius: 4px; }
+    .chipwrap, .caprow, .tabwrap { display: inline-flex; align-items: center; }
+    .caprow { display: flex; }
+    .caprow .caph { flex: 1; min-width: 0; }
+    .np-file { position: relative; display: inline-flex; align-items: center; justify-content: center; width: max-content; cursor: pointer; }
+    .np-file-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+    .np-file:focus-within { outline: 2px solid var(--brown); outline-offset: 2px; }
+    .field-row .np-date-group { flex: 2 1 180px; min-width: 180px; }
     .ovs { display: flex; flex-direction: column; gap: 6px; }
     .ovs h5 { font-size: 13px; color: var(--muted); font-weight: 600; }
     .capitem { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
@@ -373,6 +386,9 @@
     .preview .post-words { -webkit-line-clamp: 6; }
     .sheet-foot { display: flex; gap: 10px; flex-wrap: wrap; }
 
+    @media (max-width: 1099px) {
+      .seg button[data-view="week"] { display: none; }
+    }
     @media (max-width: 1000px) {
       .legend-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -388,7 +404,6 @@
       .qrow .status-chip { margin-right: auto; }
       .page-wrap { padding: 20px 14px 48px; gap: 16px; }
       .page-title { font-size: 24px; }
-      .seg button[data-view="week"] { display: none; }
       .seg button[data-view="queue"] { order: -1; }
       .cal-title { min-width: 0; font-size: 18px; }
       .legend-items { grid-template-columns: minmax(0, 1fr); }
@@ -797,7 +812,7 @@
             var acct = (f.accounts || []).filter(function (a) { return a.network === network && a.language === l; })[0];
             if (!acct) { errors.push(err("no_account", "Não há conta " + (c === "ig" ? "do Instagram" : "do Facebook") + " em " + LNAME[l][0] + ".", "There is no " + (c === "ig" ? "Instagram" : "Facebook") + " account for " + LNAME[l][1] + ".")); return; }
             var words = capFor(L, c);
-            if (c === "ig" && Array.from(words).length > IG_MAX) { errors.push(err("ig_long", "A legenda do Instagram em " + LNAME[l][0] + " passa de 2.200 caracteres.", "The " + LNAME[l][1] + " Instagram caption is over 2,200 characters.")); }
+            if (c === "ig" && Array.from(words).length > IG_MAX) { errors.push(err("ig_long", "A legenda do Instagram em " + LNAME[l][0] + " passa de 2,200 caracteres.", "The " + LNAME[l][1] + " Instagram caption is over 2,200 characters.")); }
             var fm = formatFor(type, network, n);
             if (!fm) { return; }
             if (fm.firstOnly && n > 1) { warnings.push(err("fb_first_only", "O Facebook recebe só a primeira foto (carrossel ainda não está disponível para o Facebook).", "Facebook gets the first picture only (carousels are not available yet for Facebook).")); }
@@ -994,6 +1009,8 @@
       m.className = "social-msg" + (isError ? " is-error" : "");
     }
     function usDate(d) { return d ? d.slice(5, 7) + "/" + d.slice(8, 10) + "/" + d.slice(0, 4) : ""; }
+    // ONE number format for both languages: comma thousands (2,200), never the Brazilian dot.
+    function fmtNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
     function pad2(n) { return n < 10 ? "0" + n : String(n); }
     function isMobile() { return !!(window.matchMedia && window.matchMedia("(max-width: 768px)").matches); }
     function acctById(id) {
@@ -1002,6 +1019,38 @@
       return null;
     }
     function acctTag(a) { return a ? (a.network === "instagram" ? "IG" : "FB") + " " + String(a.language || "").toUpperCase() : "?"; }
+    // The ONE place that draws a channel mark: the official logo file (never recolored, redrawn or rotated), 20 px high
+    // with clear space around it, then the language letters. Missing file: the network name in words instead.
+    // Every YouTube mark is a link back to YouTube (new tab, noopener); the link is never inside a button, so it can never toggle a pill.
+    var MARKS = {
+      instagram: { src: "assets/logos/instagram.png", alt: "Instagram", w: 20 },
+      facebook: { src: "assets/logos/facebook.png", alt: "Facebook", w: 20 },
+      youtube: { src: "assets/logos/youtube.svg", alt: "YouTube", w: 29 }
+    };
+    var YT_HOME = "https://www.youtube.com/";
+    function channelMark(network, lang) {
+      var wrap = el("span", "mk"), m = MARKS[network];
+      if (m) {
+        var img = el("img", "mk-logo");
+        img.setAttribute("src", m.src); img.setAttribute("alt", m.alt);
+        img.setAttribute("width", String(m.w)); img.setAttribute("height", "20");
+        img.addEventListener("error", function () { img.replaceWith(el("span", "mk-word", m.alt)); });
+        if (network === "youtube") {
+          var a = el("a", "mk-box mk-link");
+          a.setAttribute("href", YT_HOME); a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener");
+          a.setAttribute("title", t("YouTube (abre em uma nova aba)", "YouTube (opens in a new tab)"));
+          a.addEventListener("click", function (e) { e.stopPropagation(); });
+          a.appendChild(img); wrap.appendChild(a);
+        } else {
+          var b = el("span", "mk-box"); b.appendChild(img); wrap.appendChild(b);
+        }
+      }
+      if (lang) { wrap.appendChild(el("span", "mk-lang", String(lang).toUpperCase())); }
+      return wrap;
+    }
+    function acctMark(a) { return a ? channelMark(a.network, a.language) : el("span", "mk-word", "?"); }
+    // mark first, then plain words, in one span
+    function markText(a, text, cls) { var n = el("span", cls || ""); n.appendChild(acctMark(a)); if (text) { n.appendChild(document.createTextNode(text)); } return n; }
     function acctName(id) { var a = acctById(id); return a ? a.name : id; }
     function mediaById(id) {
       var list = (state.data && state.data.media) || [];
@@ -1024,10 +1073,14 @@
     // ---- dates and words ---------------------------------------------------------------------------
     function todayDate() { return SC.easternLocal(state.data && state.data.now_ms ? state.data.now_ms : Date.now()).slice(0, 10); }
     function monthShort(m) { return CalendarGrid.monthNames(isEn())[m - 1].slice(0, 3); }
+    // ONE place for the order of a short date: month word, then day number, in both languages (strict Apex US rule).
+    function monthDay(date) {
+      var mo = monthShort(Number(date.slice(5, 7))), day = Number(date.slice(8, 10));
+      return (isEn() ? mo : mo.toLowerCase()) + " " + day;
+    }
     function dayLabel(date) {
       var d = SC.addDays(date, 0), wd = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)))).getUTCDay();
-      var mo = monthShort(Number(d.slice(5, 7))), day = Number(d.slice(8, 10));
-      return isEn() ? DOWF_EN[wd] + ", " + mo + " " + day : DOWF_PT[wd] + ", " + day + " " + mo.toLowerCase();
+      return (isEn() ? DOWF_EN[wd] : DOWF_PT[wd]) + ", " + monthDay(d);
     }
     function nowMs() { return Date.now(); }
     // Posts waiting for approval again: the ones the server marked (any month) and the ones this tab moved.
@@ -1066,7 +1119,9 @@
       for (var j = 0; j < loose.length; j++) { if (loose[j].id === id) { return loose[j]; } }
       return null;
     }
-    function viewNow() { var v = state.view || "month"; return isMobile() && v === "week" ? "queue" : v; }
+    // Under 1100 px the seven day grid is too tight to read, so Week shows the same list the phone uses.
+    function isNarrow() { return !!(window.matchMedia && window.matchMedia("(max-width: 1099px)").matches); }
+    function viewNow() { var v = state.view || "month"; return (isMobile() || isNarrow()) && v === "week" ? "queue" : v; }
     function neededMonths() {
       var v = viewNow(), base;
       if (v === "week") { base = SC.monthsOf(SC.weekDates(state.selected)); }
@@ -1339,7 +1394,7 @@
       var list = el("div", "need-list");
       n.accounts.forEach(function (a) {
         var row = el("div", "need-row");
-        row.appendChild(el("b", "", a.name + " (" + acctTag(a) + ")"));
+        var nb = el("b", ""); nb.appendChild(acctMark(a)); nb.appendChild(document.createTextNode(a.name)); row.appendChild(nb);
         row.appendChild(el("div", "need-why", t(a.reason.pt, a.reason.en)));
         list.appendChild(row);
       });
@@ -1353,7 +1408,7 @@
       box.appendChild(el("div", "sc-note", t("Apertar o botão abaixo é a sua aprovação destes posts.", "Pressing the button below is your approval of these posts.")));
       approvalPool().filter(function (it) { return ids.indexOf(it.id) >= 0; }).forEach(function (it) {
         var row = el("div", "review-row");
-        row.appendChild(el("span", "sc-note", acctTag(acctById(it.connection_id)) + " · " + acctName(it.connection_id) + " · " + (it.scheduled_local ? usDate(it.scheduled_local.slice(0, 10)) + " " + timeOf(it) + " ET" : "")));
+        row.appendChild(markText(acctById(it.connection_id), acctName(it.connection_id) + " · " + (it.scheduled_local ? usDate(it.scheduled_local.slice(0, 10)) + " " + timeOf(it) + " ET" : ""), "sc-note"));
         row.appendChild(el("div", "review-words", it.caption || t("(sem texto)", "(no text)")));
         box.appendChild(row);
       });
@@ -1370,7 +1425,7 @@
         var box = el("div", "acct");
         box.appendChild(el("b", "", a.name));
         if (RH.isFocus(a, focusNow())) { box.appendChild(el("span", "focus-badge", "\u25CE " + t("Foco", "Focus"))); }
-        box.appendChild(el("span", "acct-health" + (a.health === "ok" ? "" : " is-warn"), acctTag(a) + " · " + word(HEALTH_WORDS, a.health)));
+        box.appendChild(markText(a, word(HEALTH_WORDS, a.health), "acct-health" + (a.health === "ok" ? "" : " is-warn")));
         var lab = el("label", "");
         var cb = el("input", "");
         cb.type = "checkbox";
@@ -1426,7 +1481,7 @@
       }
       if (v === "queue" || (v === "month" && isMobile())) { dayHost.textContent = ""; dayHost.hidden = true; } else { dayHost.hidden = false; renderDay(); }
     }
-    function shortDay(date) { return isEn() ? monthShort(Number(date.slice(5, 7))) + " " + Number(date.slice(8, 10)) : Number(date.slice(8, 10)) + " " + monthShort(Number(date.slice(5, 7))).toLowerCase(); }
+    function shortDay(date) { return monthDay(date); }
     // Makes a plain box usable from the keyboard: it can be tabbed to, has a name, and Enter or Space does what a click does.
     // It only ever opens a day. It never approves, schedules or posts anything.
     function keyable(node, label, fn) {
@@ -1451,7 +1506,7 @@
       if (starSet.indexOf(it.id) >= 0) { pm.appendChild(starNode()); }
       chip.appendChild(pm);
       chip.appendChild(el("span", "px", it.caption || t("(sem texto)", "(no text)")));
-      chip.appendChild(el("span", "pn", acctTag(acctById(it.connection_id))));
+      var pn1 = el("span", "pn"); pn1.appendChild(acctMark(acctById(it.connection_id))); chip.appendChild(pn1);
       makeDraggable(chip, it);
       chip.addEventListener("click", function (e) { e.stopPropagation(); state.hl = it.id; selectDay(date); });
       keyable(chip, itemLabel(it), function () { state.hl = it.id; selectDay(date); });
@@ -1493,7 +1548,7 @@
       if (starSet.indexOf(it.id) >= 0) { pm.appendChild(starNode()); }
       body.appendChild(pm);
       body.appendChild(el("span", "px", it.caption || t("(sem texto)", "(no text)")));
-      body.appendChild(el("span", "pn", acctTag(acctById(it.connection_id))));
+      var pn2 = el("span", "pn"); pn2.appendChild(acctMark(acctById(it.connection_id))); body.appendChild(pn2);
       card.appendChild(body);
       makeDraggable(card, it);
       card.addEventListener("click", function (e) { e.stopPropagation(); state.hl = it.id; selectDay(date); });
@@ -1539,7 +1594,7 @@
       if (it.media_ids && it.media_ids.length) { row.appendChild(thumbFor(it.media_ids[0], "thumb")); }
       var main = el("div", "qmain");
       main.appendChild(el("b", "", it.caption || t("(sem texto)", "(no text)")));
-      var sub = el("span", "", acctTag(acctById(it.connection_id)) + " · " + acctName(it.connection_id) + " · " + timeOf(it) + " ET");
+      var sub = markText(acctById(it.connection_id), acctName(it.connection_id) + " · " + timeOf(it) + " ET");
       if (starSet.indexOf(it.id) >= 0) { sub.appendChild(document.createTextNode(" ")); sub.appendChild(starNode()); }
       main.appendChild(sub);
       row.appendChild(main);
@@ -1658,7 +1713,7 @@
       var row = el("div", "post-row");
       var top = el("div", "post-top");
       top.appendChild(el("b", "", acctName(it.connection_id)));
-      top.appendChild(el("span", "", acctTag(acctById(it.connection_id)) + " · " + word(FORMAT_WORDS, it.format)));
+      top.appendChild(markText(acctById(it.connection_id), word(FORMAT_WORDS, it.format)));
       var chip = el("span", "status-chip" + (SC.WARN.indexOf(key) >= 0 ? " is-warn" : ""));
       chip.appendChild(dot(key));
       chip.appendChild(el("span", "", statusWord(it)));
@@ -1675,7 +1730,7 @@
       if (it.reason) { row.appendChild(el("div", "post-why", t(it.reason.pt, it.reason.en))); }
       if (it.status === "published") {
         var st = state.stats[it.id], starred = starSet.indexOf(it.id) >= 0;
-        var rl = el("div", "post-why", t("Alcance: ", "Reach: ") + (st && typeof st.reach === "number" ? String(st.reach).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : t("sem dados", "no data")));
+        var rl = el("div", "post-why", t("Alcance: ", "Reach: ") + (st && typeof st.reach === "number" ? fmtNum(st.reach) : t("sem dados", "no data")));
         if (starred) { rl.appendChild(document.createTextNode(" ")); rl.appendChild(starNode()); rl.appendChild(document.createTextNode(" " + t("Foi bem no canal de foco", "Did well on the focus channel"))); }
         row.appendChild(rl);
       }
@@ -1841,9 +1896,13 @@
       });
     }
     function putNext(d) {
-      var hit = RH.suggest(emptyFor(todayDate(), 60), [d], accountList(), 1, true)[0];
-      if (!hit) { setMsg(t("Nenhum espaço livre serve para este rascunho. Mude o ritmo ou escolha o dia ao editar.", "No open slot fits this draft. Change your rhythm or pick a day when you edit it."), true); return Promise.resolve(); }
-      return placeDraft(d, hit.slot.local, false);
+      // the 60 day look-ahead needs every month it touches loaded first, or a filled slot far away can look empty
+      var from = todayDate(), months = SC.monthsOf([from, SC.addDays(from, 30), SC.addDays(from, 60)]);
+      return ensureMonths(months).then(function () {
+        var hit = RH.suggest(emptyFor(from, 60), [d], accountList(), 1, true)[0];
+        if (!hit) { setMsg(t("Nenhum espaço livre serve para este rascunho. Mude o ritmo ou escolha o dia ao editar.", "No open slot fits this draft. Change your rhythm or pick a day when you edit it."), true); return null; }
+        return placeDraft(d, hit.slot.local, false);
+      });
     }
 
     // ---- the rhythm window ------------------------------------------------------------------------------
@@ -1944,6 +2003,7 @@
       for (var i = 0; i < list.length; i++) { if (list[i].language === l) { return list[i]; } }
       return null;
     }
+    var CHAN_NET = { ig: "instagram", fb: "facebook", yt: "youtube" };
     function chanTag(l, c) { return (c === "ig" ? "IG " : c === "fb" ? "FB " : "YT ") + l.toUpperCase(); }
     function chanName(l, c) { var a = c === "yt" ? ytAccountOf(l) : accountOf(l, c); return a ? a.name : (c === "ig" ? "Instagram" : c === "fb" ? "Facebook Page" : "YouTube"); }
     function typeName(k) { return TYPE_NAMES(k); }
@@ -2099,8 +2159,13 @@
       fg.appendChild(tray);
       var fi = el("input", ""); fi.type = "file"; fi.accept = "image/*,video/mp4,video/quicktime"; fi.multiple = true;
       fi.setAttribute("aria-label", t("Escolher arquivos em " + langName(l), "Choose " + langName(l) + " files"));
+      fi.className = "np-file-input";
       fi.addEventListener("change", function () { uploadFiles(l, Array.prototype.slice.call(fi.files || [])); });
-      fg.appendChild(fi);
+      // the browser's own grey button is hidden; the label below is the pill people see and tap
+      var fl = el("label", "btn-line np-file");
+      fl.appendChild(el("span", "", t("Escolher arquivos", "Choose files")));
+      fl.appendChild(fi);
+      fg.appendChild(fl);
       var up = el("div", "sc-note np-upmsg", sh.uploadMsg[l]); up.setAttribute("data-lang", l); fg.appendChild(up);
       var spare = (state.data.media || []).filter(function (m) { return sh.langs.en.files.indexOf(m.id) < 0 && sh.langs.pt.files.indexOf(m.id) < 0; }).slice(0, 12);
       if (spare.length && !sh.editId) {
@@ -2119,8 +2184,13 @@
       tg.appendChild(el("span", "np-hint", t("escolhido pelo arquivo; mude se estiver errado", "picked from your file; change it if wrong")));
       var sel = el("select", "np-type");
       var cur = L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type;
+      // a blank first option until a file (or the person) decides: never a choice that looks already made
+      var blank = el("option", "", t("Escolhido depois de enviar o arquivo", "Pick after you add a file")); blank.value = ""; if (!cur) { blank.selected = true; } sel.appendChild(blank);
       Object.keys(NP.TYPES).forEach(function (k) { var o = el("option", "", typeName(k)); o.value = k; if (k === cur) { o.selected = true; } sel.appendChild(o); });
-      sel.addEventListener("change", function () { L.typeAuto = false; L.type = sel.value; autoSlot(sh); rerender(); });
+      sel.addEventListener("change", function () {
+        if (!sel.value) { L.typeAuto = true; syncType(L); } else { L.typeAuto = false; L.type = sel.value; }
+        autoSlot(sh); rerender();
+      });
       tg.appendChild(sel);
       box.appendChild(tg);
       // 3. its three channels
@@ -2129,14 +2199,19 @@
       CHANS.forEach(function (c) {
         if (sh.onlyChan && sh.onlyChan !== c) { return; }
         var on = !!L.chans[c], acct = c === "yt" ? ytAccountOf(l) : accountOf(l, c);
+        var cw = el("span", "chipwrap");
+        cw.appendChild(channelMark(CHAN_NET[c], l));
         var chip = el("button", "achip" + (on ? " on" : ""));
         chip.type = "button"; chip.setAttribute("data-chan", c); chip.setAttribute("aria-pressed", on ? "true" : "false");
         chip.title = acct ? acct.name : t("Conta não conectada", "Account not connected");
-        chip.appendChild(el("span", "tick", on ? "\u2713" : ""));
-        chip.appendChild(el("span", "", chanTag(l, c) + " " + chanName(l, c)));
-        if (sh.editId || !acct) { chip.disabled = true; }
+        if (on) { chip.appendChild(el("span", "tick", "\u2713")); }
+        var ytOff = c === "yt" && state.data && state.data.youtube_ready === false;
+        chip.setAttribute("aria-label", chanTag(l, c) + " " + chanName(l, c) + (ytOff ? ", " + t("ainda não disponível", "not available yet") : ""));
+        chip.appendChild(el("span", "", chanName(l, c) + (ytOff ? " (" + t("ainda não disponível", "not available yet") + ")" : "")));
+        if (sh.editId || !acct || ytOff) { chip.disabled = true; }
         chip.addEventListener("click", function () { L.chans[c] = !L.chans[c]; if (!L.chans[c]) { delete L.over[c]; } rerender(); });
-        chips.appendChild(chip);
+        cw.appendChild(chip);
+        chips.appendChild(cw);
       });
       cg.appendChild(chips);
       box.appendChild(cg);
@@ -2173,10 +2248,12 @@
       var key = l + ":" + c, own = L.over[c] !== undefined, open = !!sh.open[key];
       var item = el("div", "capitem"); item.setAttribute("data-chan", c);
       var head = el("button", "caph"); head.type = "button"; head.setAttribute("aria-expanded", open ? "true" : "false");
-      head.appendChild(el("span", "", (open ? "\u25BE " : "\u25B8 ") + chanTag(l, c) + ": "));
+      head.setAttribute("aria-label", chanTag(l, c) + ": " + (own ? t("personalizado", "custom") : t("igual ao principal", "same as main")));
+      head.appendChild(el("span", "", (open ? "\u25BE " : "\u25B8 ") + chanName(l, c) + ": "));
       head.appendChild(el("span", "st" + (own ? " own" : ""), own ? t("personalizado", "custom") : t("igual ao principal", "same as main")));
       head.addEventListener("click", function () { sh.open[key] = !sh.open[key]; rerender(); });
-      item.appendChild(head);
+      var caprow = el("div", "caprow"); caprow.appendChild(channelMark(CHAN_NET[c], l)); caprow.appendChild(head);
+      item.appendChild(caprow);
       if (!open) { return item; }
       var b = el("div", "capb");
       if (!own) {
@@ -2199,7 +2276,7 @@
           }));
         }
       }
-      var hint = c === "ig" ? t("Dica: um gancho curto na primeira linha. Até 2.200 caracteres.", "Tip: a short hook in the first line. Up to 2,200 characters.")
+      var hint = c === "ig" ? t("Dica: um gancho curto na primeira linha. Até 2,200 caracteres.", "Tip: a short hook in the first line. Up to 2,200 characters.")
         : c === "fb" ? t("Dica: pode ser um pouco mais longo, e um link pode ir no texto.", "Tip: a little longer is fine, and a link can go in the text.")
         : t("No YouTube este texto é a descrição. O título fica na caixa acima.", "On YouTube this text is the description. The title is in the box above.");
       b.appendChild(el("div", "sc-note", hint));
@@ -2217,6 +2294,7 @@
       var d1 = group(t("Data", "Date"));
       var di = el("input", "np-date"); di.type = "date"; di.value = sh.date;
       di.addEventListener("change", function () { sh.date = di.value; manualWhen(sh); });
+      d1.classList.add("np-date-group");
       d1.appendChild(di); row.appendChild(d1);
       function sel2(label, values, cur, key, cls) {
         var g = group(label), s = el("select", cls);
@@ -2247,18 +2325,20 @@
       if (chans.indexOf(sh.prevChan[l]) < 0) { sh.prevChan[l] = chans[0]; }
       var tabs = el("div", "ptabs");
       chans.forEach(function (c) {
-        var b = btn(chanTag(l, c), "qb" + (c === sh.prevChan[l] ? " on" : ""), function () { sh.prevChan[l] = c; refreshPreview(); });
+        var b = btn(chanName(l, c), "qb" + (c === sh.prevChan[l] ? " on" : ""), function () { sh.prevChan[l] = c; refreshPreview(); });
         b.setAttribute("aria-pressed", c === sh.prevChan[l] ? "true" : "false");
-        tabs.appendChild(b);
+        b.setAttribute("aria-label", chanTag(l, c)); b.setAttribute("data-chan", c);
+        var tw = el("span", "tabwrap"); tw.appendChild(channelMark(CHAN_NET[c], l)); tw.appendChild(b);
+        tabs.appendChild(tw);
       });
       host.appendChild(tabs);
       var c = sh.prevChan[l], p = el("div", "preview");
-      p.appendChild(el("b", "", chanTag(l, c) + " · " + chanName(l, c) + (L.over[c] !== undefined ? " · " + t("personalizado", "custom") : "")));
+      var pt = el("b", ""); pt.appendChild(channelMark(CHAN_NET[c], l)); pt.appendChild(document.createTextNode(chanName(l, c) + (L.over[c] !== undefined ? " · " + t("personalizado", "custom") : ""))); p.appendChild(pt);
       if (L.files.length) { p.appendChild(thumbFor(L.files[0], "thumb big")); }
       var words = NP.capFor(L, c);
       if (c === "yt") { p.appendChild(el("div", "post-words", (L.ytTitle || t("(sem título)", "(no title)")))); }
       p.appendChild(el("div", "post-words", words || t("Seu texto aparece aqui.", "Your words show here.")));
-      if (c === "ig") { var n = Array.from(words).length; p.appendChild(el("div", "np-count" + (n > NP.IG_MAX ? " over" : ""), n + " / " + NP.IG_MAX)); }
+      if (c === "ig") { var n = Array.from(words).length; p.appendChild(el("div", "np-count" + (n > NP.IG_MAX ? " over" : ""), n + " / " + fmtNum(NP.IG_MAX))); }
       if (c === "fb" && L.files.length > 1 && (L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type) === "carousel") { p.appendChild(el("div", "sc-note", t("O Facebook recebe só a primeira foto.", "Facebook gets the first picture only."))); }
       if (c === "yt") { p.appendChild(el("div", "sc-note", t("Só um plano salvo: a publicação no YouTube ainda não existe.", "A saved plan only: posting to YouTube is not built yet."))); }
       host.appendChild(p);
@@ -2387,6 +2467,10 @@
       document.getElementById("rhythmClose").addEventListener("click", closeRhythm);
       wireDrag(document.getElementById("calHost"));
       CalendarGrid.onBreakpointCross(function () { if (state.data) { load(); } });
+      (function () {
+        var wasNarrow = isNarrow();
+        window.addEventListener("resize", function () { var now = isNarrow(); if (now !== wasNarrow) { wasNarrow = now; if (state.data) { load(); } } });
+      })();
       load();
       window.setInterval(function () { if (document.visibilityState === "visible" && !state.sheet && !state.busy && !state.confirm && !state.moving && !state.dragId) { load(); } }, POLL_MS);
     }

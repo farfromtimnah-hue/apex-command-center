@@ -13,7 +13,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const POST_HOSTS = ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch", "fb.com", "www.fb.com", "instagram.com", "www.instagram.com"];
 const METHODS = { list: "GET", "media-file": "GET", "public-media": "GET" };
-const LIMITED = ["media-start", "media-part", "media-finish", "create", "schedule"];
+const LIMITED = ["media-start", "media-part", "media-finish", "create", "schedule", "rhythm", "focus"];
 const TERMINAL = ["canceled", "published"];
 const EDITABLE = ["draft", "scheduled", "held", "failed", "retry"];
 const CANCELABLE = ["draft", "scheduled", "preparing", "retry", "held", "failed", "unknown"];   // unknown: a person checked the account and it did not go out
@@ -21,9 +21,11 @@ const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
 const notFound = (deps) => deps.jsonErr2("Não encontrado.", "Not found.", 404);
 const iso = (ms) => new Date(ms).toISOString();
 
+// logStmt builds the log row without running it, so a save that must be all or nothing can put it in one env.DB.batch.
+const logStmt = (env, biz, itemId, actor, event, detail, hash, ms) => env.DB.prepare("INSERT INTO sched_log (id, business_id, item_id, at, actor, event, detail, caption_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), biz, itemId || null, iso(ms), actor, event, detail ? String(detail).slice(0, 200) : null, hash || null);
 async function log(env, biz, itemId, actor, event, detail, hash, ms) {
-    await env.DB.prepare("INSERT INTO sched_log (id, business_id, item_id, at, actor, event, detail, caption_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), biz, itemId || null, iso(ms), actor, event, detail ? String(detail).slice(0, 200) : null, hash || null).run();
+    await logStmt(env, biz, itemId, actor, event, detail, hash, ms).run();
 }
 const getItem = (env, biz, id) => env.DB.prepare("SELECT * FROM sched_item WHERE id = ? AND business_id = ?").bind(id, biz).first();
 const getConn = (env, biz, id) => env.DB.prepare("SELECT id, business_id, network, language, name, handle, account_id, state, sealed_token, scopes FROM social_connection WHERE id = ? AND business_id = ? AND network IN ('facebook', 'instagram')").bind(id, biz).first();
@@ -124,7 +126,7 @@ async function listAction(request, env, deps, biz, ms) {
     const ytPlans = await youtubePlans(env, biz, month + "-01 00:00", next + "-01 00:00");
     const rh = await rhythmOf(env, biz), stats = await statsOf(env, biz, month + "-01 00:00", next + "-01 00:00");
     return deps.jsonOk({
-        youtube_accounts: ytAccounts, youtube_plans: ytPlans, rhythm: rh.rhythm, focus: rh.focus, stats,
+        youtube_accounts: ytAccounts, youtube_plans: ytPlans, youtube_ready: await planTableReady(env, biz), rhythm: rh.rhythm, focus: rh.focus, stats,
         month, now_ms: ms, publishing_enabled: env.SOCIAL_PUBLISH_ENABLED === "1", zone: ZONE,
         items: items.map((r) => itemOut(r, marked)), unscheduled: unscheduled.map((r) => itemOut(r, marked)),
         needs_you: { items: needs.map((r) => itemOut(r, marked)), reapprove: marks.map((r) => itemOut(r, marked)), accounts: accounts.filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
@@ -205,24 +207,28 @@ async function createAction(env, deps, biz, body, actor, ms) {
             plans.push({ language: y.language, title: ttl, description: desc, connection_id: conn.id, media_ids: mine ? mine.media_ids : [], local: gt.local });
         }
     }
+    // One env.DB.batch: the group, its items, their log rows and the YouTube plans are all saved or none are (S2).
     const groupId = crypto.randomUUID();
-    await env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, ?, ?, 'person', ?, ?)").bind(groupId, biz, title, notes, actor, iso(ms)).run();
-    const out = [];
+    const stmts = [env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, ?, ?, 'person', ?, ?)").bind(groupId, biz, title, notes, actor, iso(ms))];
+    const ids = [];
     for (const v of checked) {
         const id = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
-            .bind(id, biz, groupId, v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, ZONE, actor, iso(ms), iso(ms)).run();
-        await log(env, biz, id, actor, "create", v.connection_id + " " + v.format, null, ms);
-        out.push(itemOut(await getItem(env, biz, id)));
+        ids.push(id);
+        stmts.push(env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
+            .bind(id, biz, groupId, v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, ZONE, actor, iso(ms), iso(ms)));
+        stmts.push(logStmt(env, biz, id, actor, "create", v.connection_id + " " + v.format, null, ms));
     }
     const savedPlans = [];
     for (const p of plans) {
         const pid = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO sched_youtube_plan (id, business_id, group_id, connection_id, language, title, description, media_ids, scheduled_local, tz, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plan', ?, ?, ?)")
-            .bind(pid, biz, groupId, p.connection_id, p.language, p.title, p.description, JSON.stringify(p.media_ids), p.local, ZONE, actor, iso(ms), iso(ms)).run();
-        await log(env, biz, null, actor, "youtube-plan", pid + " " + p.language, null, ms);
+        stmts.push(env.DB.prepare("INSERT INTO sched_youtube_plan (id, business_id, group_id, connection_id, language, title, description, media_ids, scheduled_local, tz, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plan', ?, ?, ?)")
+            .bind(pid, biz, groupId, p.connection_id, p.language, p.title, p.description, JSON.stringify(p.media_ids), p.local, ZONE, actor, iso(ms), iso(ms)));
+        stmts.push(logStmt(env, biz, null, actor, "youtube-plan", pid + " " + p.language, null, ms));
         savedPlans.push({ id: pid, language: p.language, title: p.title, connection_id: p.connection_id, status: "plan" });
     }
+    await env.DB.batch(stmts);
+    const out = [];
+    for (const id of ids) { out.push(itemOut(await getItem(env, biz, id))); }
     return deps.jsonOk({ group_id: groupId, items: out, youtube: savedPlans });
 }
 
@@ -370,13 +376,15 @@ async function rhythmAction(env, deps, biz, body, actor, ms) {
         clean.push({ dow: x.dow, time: x.time, type: x.type, scope: x.scope });
     }
     if (!(await rhTable(env, biz))) { return deps.jsonErr2("O ritmo ainda não está disponível.", "The rhythm is not available yet.", 409, { available: false }); }
-    await env.DB.prepare("DELETE FROM sched_rhythm_slot WHERE business_id = ?").bind(biz).run();
+    // One env.DB.batch (atomic): the old slots go and the new ones come in together, or nothing changes (S1).
+    const stmts = [env.DB.prepare("DELETE FROM sched_rhythm_slot WHERE business_id = ?").bind(biz)];
     let pos = 0;
     for (const x of clean) {
-        await env.DB.prepare("INSERT INTO sched_rhythm_slot (id, business_id, dow, time_local, content_type, scope, position, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), biz, x.dow, x.time, x.type, x.scope, pos++, actor, iso(ms)).run();
+        stmts.push(env.DB.prepare("INSERT INTO sched_rhythm_slot (id, business_id, dow, time_local, content_type, scope, position, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), biz, x.dow, x.time, x.type, x.scope, pos++, actor, iso(ms)));
     }
-    await env.DB.prepare("INSERT INTO sched_setting (business_id, key, value, updated_by, updated_at) VALUES (?, 'rhythm_saved', '1', ?, ?) ON CONFLICT (business_id, key) DO UPDATE SET updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(biz, actor, iso(ms)).run();
-    await log(env, biz, null, actor, "rhythm", clean.length + " slots", null, ms);
+    stmts.push(env.DB.prepare("INSERT INTO sched_setting (business_id, key, value, updated_by, updated_at) VALUES (?, 'rhythm_saved', '1', ?, ?) ON CONFLICT (business_id, key) DO UPDATE SET updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(biz, actor, iso(ms)));
+    stmts.push(logStmt(env, biz, null, actor, "rhythm", clean.length + " slots", null, ms));
+    await env.DB.batch(stmts);
     return deps.jsonOk({ slots: (await rhythmOf(env, biz)).rhythm.slots });
 }
 async function focusAction(env, deps, biz, body, actor, ms) {

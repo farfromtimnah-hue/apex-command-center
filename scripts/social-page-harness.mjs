@@ -41,6 +41,7 @@ export class Node {
     get innerHTML() { return ""; }
     appendChild(c) { if (c.parent) { c.parent.children = c.parent.children.filter((x) => x !== c); } c.parent = this; this.children.push(c); return c; }
     removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parent = null; return c; }
+    replaceWith(n) { const p = this.parent; if (!p) { return; } if (n.parent) { n.parent.children = n.parent.children.filter((x) => x !== n); } const i = p.children.indexOf(this); n.parent = p; p.children[i] = n; this.parent = null; }
     insertBefore(c, ref) { if (c.parent) { c.parent.children = c.parent.children.filter((x) => x !== c); } c.parent = this; const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) { this.children.push(c); } else { this.children.splice(i, 0, c); } return c; }
     setAttribute(k, v) { this.attrs[k] = String(v); if (k === "class") { this._cls = String(v); } }
     getAttribute(k) { if (k === "class") { return this._cls; } return k in this.attrs ? this.attrs[k] : null; }
@@ -119,7 +120,7 @@ export function makeHarness(opts) {
     }
     const store = {};
     const win = {
-        apexIsEn: () => doc.lang === "en", apexSidePath: undefined, matchMedia: () => ({ matches: !!h.mobile, addEventListener() {}, addListener() {} }),
+        apexIsEn: () => doc.lang === "en", apexSidePath: undefined, matchMedia: (q) => ({ matches: /1099/.test(String(q)) ? !!(h.mobile || h.narrow) : !!h.mobile, addEventListener() {}, addListener() {} }),
         location: { href: "" }, addEventListener() {}, setInterval: (fn, ms) => { h.timers.push({ fn, ms, every: true }); return h.timers.length; },
         setTimeout: (fn, ms) => { h.timers.push({ fn, ms, every: false }); return h.timers.length; }, clearTimeout() {}, clearInterval() {}, pwaClearEstDrafts: undefined
     };

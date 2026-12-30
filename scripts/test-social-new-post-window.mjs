@@ -242,7 +242,8 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
     t("C the date section comes after both language boxes", sheet(h).all().findIndex((n) => n.classList && n.classList.contains("np-when")) > sheet(h).all().findIndex((n) => n.getAttribute && n.getAttribute("data-lang") === "pt"), true);
     t("C an empty language says Nothing is planned in it", [h.text(lbox(h, "en")).includes("Nothing is planned in English"), h.text(lbox(h, "pt")).includes("Nothing is planned in Portuguese")], [true, true]);
     t("C the three channels of each language are there: Instagram, Facebook Page, YouTube", ["en", "pt"].map((l) => ["ig", "fb", "yt"].map((c) => !!chip(h, l, c))), [[true, true, true], [true, true, true]]);
-    t("C the channels show network and language (IG EN, FB PT, YT EN)", [h.text(chip(h, "en", "ig")).includes("IG EN"), h.text(chip(h, "pt", "fb")).includes("FB PT"), h.text(chip(h, "en", "yt")).includes("YT EN")], [true, true, true]);
+    const markOf = (c) => ({ alt: (c.querySelector("img") || { getAttribute: () => "" }).getAttribute("alt"), lang: (c.querySelector(".mk-lang") || { textContent: "" }).textContent });
+    t("C the channels show the real logo and the language (Instagram EN, Facebook PT, YouTube EN)", [markOf(chip(h, "en", "ig").parent), markOf(chip(h, "pt", "fb").parent), markOf(chip(h, "en", "yt").parent)], [{ alt: "Instagram", lang: "EN" }, { alt: "Facebook", lang: "PT" }, { alt: "YouTube", lang: "EN" }]);
     t("C nothing is ticked before a file is added", ["en", "pt"].every((l) => ["ig", "fb", "yt"].every((c) => chip(h, l, c).getAttribute("aria-pressed") === "false")), true);
     t("C the preview column is sticky (it follows while the form scrolls) and not fixed", [/\.np-prev\s*\{[^}]*position:\s*sticky/.test(styles), /\.np-prev\s*\{[^}]*position:\s*fixed/.test(styles)], [true, false]);
     t("C on a phone the preview sits in the flow instead", /@media\s*\(max-width:\s*768px\)[\s\S]*?\.np-prev\s*\{[^}]*position:\s*static/.test(styles), true);
@@ -265,7 +266,7 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
     t("C adding a file ticks that language's three channels", ["ig", "fb", "yt"].map((c) => chip(h, "en", c).getAttribute("aria-pressed")), ["true", "true", "true"]);
     t("C and leaves the other language alone", ["ig", "fb", "yt"].map((c) => chip(h, "pt", c).getAttribute("aria-pressed")), ["false", "false", "false"]);
     t("C the content type is picked from the file: a video is a Reel", selVal(lbox(h, "en").querySelector(".np-type")), "reel");
-    t("C the type is easy to change (a select with every type)", lbox(h, "en").querySelector(".np-type").children.map((o) => o.value).sort(), ["carousel", "reel", "tip"]);
+    t("C the type is easy to change (a select with every type, and a blank first option)", lbox(h, "en").querySelector(".np-type").children.map((o) => o.value).sort(), ["", "carousel", "reel", "tip"]);
     t("C the page says the type was picked from the file and can be changed", h.text(lbox(h, "en")).includes("picked from your file"), true);
     t("C the YouTube title box appears when YouTube is ticked", !!lbox(h, "en").querySelector(".np-yt-title"), true);
     t("C and not in the Portuguese box while its YouTube is off", !!lbox(h, "pt").querySelector(".np-yt-title"), false);
@@ -317,7 +318,7 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
     await press(h, fbl(), "Write different words for this channel");
     await press(h, fbl(), "Back to main");
     t("C Back to main with words that are the same as main needs no question", [h.text(fbl()).includes("Throw away"), h.text(fbl()).includes("same as main")], [false, true]);
-    t("C the 2,200 limit counter is in the Instagram line, not in the Facebook one", [/\/ 2200/.test(h.text(h.one(".np-prev"))), true], [true, true]);
+    t("C the 2,200 limit counter is in the Instagram line, not in the Facebook one", [/\/ 2,200/.test(h.text(h.one(".np-prev"))), true], [true, true]);
 }
 {
     // preview follows the language box that is being edited
@@ -327,15 +328,17 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
     h.type(lbox(h, "pt").querySelector("textarea"), "Legenda em portugues aqui");
     h.fire(lbox(h, "en").querySelector("textarea"), "focusin");
     const prev = () => h.text(h.one(".np-prev"));
-    t("C the preview shows English while English is being edited", [prev().includes("English caption here"), prev().includes("Legenda em portugues"), prev().includes("IG EN")], [true, false, true]);
+    const prevLang = () => { const m = h.one(".np-prev").querySelector(".mk-lang"); return m ? m.textContent : ""; };
+    t("C the preview shows English while English is being edited", [prev().includes("English caption here"), prev().includes("Legenda em portugues"), prevLang() === "EN"], [true, false, true]);
     h.fire(lbox(h, "pt").querySelector("textarea"), "focusin");
-    t("C the preview moves to Portuguese when that box is edited", [prev().includes("Legenda em portugues aqui"), prev().includes("English caption here"), prev().includes("IG PT")], [true, false, true]);
-    t("C Instagram shows its 2,200 limit with the real count", prev().includes("25 / 2200"), true);
-    await h.click(h.byText("FB PT", h.one(".np-prev"))[0]);
-    t("C the preview has one tab per channel of that language and a tab changes the channel shown", prev().includes("FB PT"), true);
-    await h.click(h.byText("IG PT", h.one(".np-prev"))[0]);
+    t("C the preview moves to Portuguese when that box is edited", [prev().includes("Legenda em portugues aqui"), prev().includes("English caption here"), prevLang() === "PT"], [true, false, true]);
+    t("C Instagram shows its 2,200 limit with the real count", prev().includes("25 / 2,200"), true);
+    await h.click(h.one(".np-prev").querySelector('.qb[data-chan="fb"]'));
+    const shown = h.one(".np-prev").querySelector(".preview b img");
+    t("C the preview has one tab per channel of that language and a tab changes the channel shown", [shown && shown.getAttribute("alt"), prevLang()], ["Facebook", "PT"]);
+    await h.click(h.one(".np-prev").querySelector('.qb[data-chan="ig"]'));
     h.type(lbox(h, "pt").querySelector("textarea"), "z".repeat(2300));
-    t("C a caption over the Instagram limit turns the count to a warning", h.one(".np-count") && h.one(".np-count").classList.contains("over") || /2300 \/ 2200/.test(prev()), true);
+    t("C a caption over the Instagram limit turns the count to a warning", h.one(".np-count") && h.one(".np-count").classList.contains("over") || /2300 \/ 2,200/.test(prev()), true);
 }
 {
     // refusals and the real calls

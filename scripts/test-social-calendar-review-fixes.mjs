@@ -142,7 +142,7 @@ const token = (n) => (styles.match(new RegExp("--" + n + ":\\s*(#[0-9a-fA-F]{6})
     t("F3 pressing the bar button approves nothing yet", h.scheduleCalls().length, 0);
     const text = h.text(bar);
     t("F3 it shows the words of every post it would approve", [text.includes("Moved draft words"), text.includes("1/5/2027") || text.includes("01/05/2027")], [true, true]);
-    t("F3 it shows the account and the time", [/IG EN/.test(text), /9:00 AM/.test(text)], [true, true]);
+    t("F3 it shows the account (real Instagram logo, language EN) and the time", [bar.all().some((n) => n.tagName === "IMG" && n.getAttribute("alt") === "Instagram") && /EN/.test(text), /9:00 AM/.test(text)], [true, true]);
     t("F3 it does not list posts that are not moved", text.includes("Plain draft words"), false);
     store.items.find((i) => i.id === "mv").caption = "CHANGED BY SOMEONE";
     store.items.find((i) => i.id === "mv").updated_at = "2026-12-29T21:00:00.000Z";

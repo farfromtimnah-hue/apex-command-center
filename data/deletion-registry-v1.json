@@ -118,6 +118,31 @@
    "where": "business_id = ?1",
    "order": 51
   },
+  "sched_log": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "sched_item": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "sched_group": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 51
+  },
+  "sched_account": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_media": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_inbox_deletion": {
    "action": "none",
    "reason": "Status page rows of a Meta data deletion request: a random code and a count, no business data"

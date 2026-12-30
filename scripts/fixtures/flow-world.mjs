@@ -57,6 +57,22 @@ export function loadWorker() {
     const wanted = inboxVars.join(", ");
     src = "var {" + wanted + "} = (function () {\n" + inboxFold() + "\nreturn {" + inboxNames.join(", ") + "};\n})();\n" + src;
   }
+  // The post scheduler (worker/social-posts-routes.mjs and social-publish-tick.mjs, with the small modules they
+  // import): each module folded into its own inner scope, all inside one outer scope, so no helper name meets a Worker name.
+  const schedWanted = [];
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:posts-routes|publish-tick)\.mjs";$/gm, function (m, names) { schedWanted.push(names.trim()); return ""; });
+  if (schedWanted.length) {
+    let parts = "";
+    const exportsOf = [];
+    for (const f of ["social-meta.mjs", "social-publish.mjs", "social-media.mjs", "social-business.mjs", "social-posts-routes.mjs", "social-publish-tick.mjs"]) {
+      let text = readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import[\s\S]*?from "[^"]+";\n/gm, "");
+      const names = [...text.matchAll(/^export (?:async function|function|const|let|var) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
+      text = text.replace(/^export /gm, "");
+      exportsOf.push.apply(exportsOf, names);
+      parts += "var {" + names.join(", ") + "} = (function () {\n" + text + "\nreturn {" + names.join(", ") + "};\n})();\n";
+    }
+    src = "var {" + schedWanted.join(", ") + "} = (function () {\n" + parts + "\nreturn {" + schedWanted.join(", ") + "};\n})();\n" + src;
+  }
   // The shared measure rules (gm-measure.js, a CommonJS file at the repo root) are folded in as a function body.
   src = src.replace(/^import GM_MEASURE from "\.\.\/gm-measure\.js";$/m, function () {
     return "var GM_MEASURE = (function () { var module = { exports: {} }; var window; " + readFileSync(new URL("gm-measure.js", root), "utf8") + "\nreturn module.exports; })();";

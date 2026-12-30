@@ -1,0 +1,455 @@
+// Staff routes of the Apex Post Scheduler (Phase 1, Apex only). Modelled on handleBsSocial in
+// worker/index.js: authenticate, bsIsStaff else 403. The business comes from socialBusinessOf(user)
+// and never from the address or the body. Everything the handler needs from index.js is passed in:
+//   deps = { authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, actorName, cors?, now?, linkSecret,
+//            businessOf? (tests and Phase 2 only) }
+// Post text, notes and alt text are data. They are stored and returned as plain strings, never acted on.
+
+import { socialBusinessOf } from "./social-business.mjs";
+import { FORMATS, FORMAT_NETWORK, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf } from "./social-publish.mjs";
+import { sniffMedia, fingerprint, sha256Bytes, signMediaLink, verifyMediaLink, MEDIA_LIMITS, mediaKey } from "./social-media.mjs";
+
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const POST_HOSTS = ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch", "fb.com", "www.fb.com", "instagram.com", "www.instagram.com"];
+const METHODS = { list: "GET", "media-file": "GET", "public-media": "GET" };
+const LIMITED = ["media-start", "media-part", "media-finish", "create", "schedule"];
+const TERMINAL = ["canceled", "published"];
+const EDITABLE = ["draft", "scheduled", "held", "failed", "retry"];
+const CANCELABLE = ["draft", "scheduled", "preparing", "retry", "held", "failed"];
+const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
+const notFound = (deps) => deps.jsonErr2("Não encontrado.", "Not found.", 404);
+const iso = (ms) => new Date(ms).toISOString();
+
+async function log(env, biz, itemId, actor, event, detail, hash, ms) {
+    await env.DB.prepare("INSERT INTO sched_log (id, business_id, item_id, at, actor, event, detail, caption_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), biz, itemId || null, iso(ms), actor, event, detail ? String(detail).slice(0, 200) : null, hash || null).run();
+}
+const getItem = (env, biz, id) => env.DB.prepare("SELECT * FROM sched_item WHERE id = ? AND business_id = ?").bind(id, biz).first();
+const getConn = (env, biz, id) => env.DB.prepare("SELECT id, business_id, network, language, name, handle, account_id, state, sealed_token, scopes FROM social_connection WHERE id = ? AND business_id = ? AND network IN ('facebook', 'instagram')").bind(id, biz).first();
+async function mediaFor(env, biz, ids) {
+    if (!ids.length) { return []; }
+    const rows = (await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, sha256, alt_text, check_state FROM social_media WHERE business_id = ? AND id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids).all()).results || [];
+    return rows;
+}
+const cleanText = (v, max) => (typeof v === "string" ? cleanCaption(v).slice(0, max) : null);
+
+function health(conn, env, biz) {
+    const cred = !!conn.sealed_token || (biz === "apex" && !!env.SOCIAL_META_PUBLISH_TOKEN);
+    if (!cred || conn.state === "not_connected") { return "not_connected"; }
+    if (["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(conn.state)) { return conn.state; }
+    if (!conn.account_id) { return "no_account_id"; }
+    return "ok";
+}
+function itemOut(r) {
+    const reason = r.error_code ? reasonOf(r.error_code) : null;
+    return {
+        id: r.id, group_id: r.group_id, connection_id: r.connection_id, format: r.format, caption: r.caption,
+        media_ids: parseIdList(r.media_ids), alt_texts: (() => { try { const v = JSON.parse(r.alt_texts || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } })(),
+        scheduled_for_ms: r.scheduled_for_ms, scheduled_local: r.scheduled_local, time12: r.scheduled_for_ms ? formatEastern12(r.scheduled_for_ms) : null,
+        status: r.status, approved_by: r.approved_by, approved_at: r.approved_at, post_url: r.post_url, published_at: r.published_at,
+        error_code: r.error_code, reason, unknown_outcome: !!r.unknown_outcome, attempts: r.attempts, next_attempt_at: r.next_attempt_at, updated_at: r.updated_at
+    };
+}
+const mediaOut = (m) => ({ id: m.id, kind: m.kind, mime: m.mime, bytes: m.bytes, width: m.width, height: m.height, alt_text: m.alt_text, check_state: m.check_state });
+
+async function readBody(request, deps) {
+    const len = Number(request.headers.get("Content-Length") || 0);
+    if (len > 200000) { return null; }
+    try { const v = await request.json(); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch (e) { return null; }
+}
+
+// ---- list -----------------------------------------------------------------------------------------------------
+async function listAction(request, env, deps, biz, ms) {
+    const q = new URL(request.url).searchParams;
+    const month = q.get("month") || easternText(ms).slice(0, 7);
+    if (!MONTH_RE.test(month)) { return bad(deps); }
+    const [y, m] = month.split("-").map(Number);
+    const next = m === 12 ? (y + 1) + "-01" : y + "-" + String(m + 1).padStart(2, "0");
+    const items = (await env.DB.prepare("SELECT * FROM sched_item WHERE business_id = ? AND scheduled_local >= ? AND scheduled_local < ? AND status <> 'canceled' ORDER BY scheduled_for_ms, id LIMIT 500").bind(biz, month + "-01 00:00", next + "-01 00:00").all()).results || [];
+    const unscheduled = (await env.DB.prepare("SELECT * FROM sched_item WHERE business_id = ? AND scheduled_for_ms IS NULL AND status = 'draft' ORDER BY created_at DESC LIMIT 50").bind(biz).all()).results || [];
+    const needs = (await env.DB.prepare("SELECT * FROM sched_item WHERE business_id = ? AND status IN ('failed', 'unknown', 'held') ORDER BY updated_at DESC LIMIT 50").bind(biz).all()).results || [];
+    const conns = (await env.DB.prepare("SELECT c.id, c.network, c.language, c.name, c.handle, c.account_id, c.state, c.sealed_token, a.posting_enabled, a.daily_cap FROM social_connection c LEFT JOIN sched_account a ON a.connection_id = c.id AND a.business_id = c.business_id WHERE c.business_id = ? AND c.network IN ('facebook', 'instagram') ORDER BY c.network DESC, c.language DESC").bind(biz).all()).results || [];
+    const accounts = conns.map((c) => ({ id: c.id, network: c.network, language: c.language, name: c.name, handle: c.handle, health: health(c, env, biz), posting_enabled: !!c.posting_enabled, daily_cap: c.daily_cap || DAILY_CAP_DEFAULT }));
+    const wanted = new Set(); [items, unscheduled, needs].forEach((l) => l.forEach((r) => parseIdList(r.media_ids).forEach((id) => wanted.add(id))));
+    const media = (await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, alt_text, check_state FROM social_media WHERE business_id = ? AND check_state = 'ok' ORDER BY created_at DESC LIMIT 60").bind(biz).all()).results || [];
+    const have = new Set(media.map((x) => x.id));
+    const extra = [...wanted].filter((id) => !have.has(id));
+    const more = extra.length ? await mediaFor(env, biz, extra) : [];
+    return deps.jsonOk({
+        month, now_ms: ms, publishing_enabled: env.SOCIAL_PUBLISH_ENABLED === "1", zone: ZONE,
+        items: items.map(itemOut), unscheduled: unscheduled.map(itemOut),
+        needs_you: { items: needs.map(itemOut), accounts: accounts.filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
+        accounts, media: media.concat(more).map(mediaOut), formats: FORMATS
+    });
+}
+
+// ---- create and update -----------------------------------------------------------------------------------------
+function timeFrom(text) {
+    if (text === undefined || text === null || text === "") { return { ok: true, ms: null, local: null }; }
+    const r = easternToUtc(text);
+    return r.ok ? r : { ok: false, reason: r.reason };
+}
+const timeRefused = (deps, r) => r.reason === "nonexistent"
+    ? deps.jsonErr2("Esse horário não existe neste dia (mudança do horário de verão).", "That time does not exist on this day (clock change).", 400)
+    : deps.jsonErr2("Data ou hora inválida.", "Invalid date or time.", 400);
+
+async function checkItemInput(env, deps, biz, raw, base) {
+    // base: the stored row for an update, or null. Returns {error:Response} or {value}.
+    const v = {};
+    const has = (k) => raw[k] !== undefined;
+    const connId = has("connection_id") ? raw.connection_id : base && base.connection_id;
+    if (typeof connId !== "string" || !ID_RE.test(connId)) { return { error: bad(deps) }; }
+    const conn = await getConn(env, biz, connId);
+    if (!conn) { return { error: bad(deps) }; }
+    v.connection_id = connId; v.conn = conn;
+    const format = has("format") ? raw.format : base && base.format;
+    if (!FORMATS.includes(format)) { return { error: bad(deps) }; }
+    v.format = format;
+    const caption = has("caption") ? raw.caption : base ? base.caption : "";
+    if (typeof caption !== "string" || caption.length > 10000) { return { error: bad(deps) }; }
+    v.caption = cleanCaption(caption);
+    const ids = has("media_ids") ? raw.media_ids : base ? parseIdList(base.media_ids) : [];
+    if (!Array.isArray(ids) || ids.length > MEDIA_LIMITS.perPostMax || !ids.every((x) => typeof x === "string" && ID_RE.test(x)) || new Set(ids).size !== ids.length) { return { error: bad(deps) }; }
+    const rowsFound = await mediaFor(env, biz, ids);
+    if (rowsFound.length !== ids.length) { return { error: bad(deps) }; }
+    v.media_ids = ids;
+    let alts = has("alt_texts") ? raw.alt_texts : base ? (() => { try { return JSON.parse(base.alt_texts || "[]"); } catch (e) { return []; } })() : [];
+    if (!Array.isArray(alts) || alts.length > ids.length || !alts.every((x) => typeof x === "string" && x.length <= 1000)) { return { error: bad(deps) }; }
+    v.alt_texts = ids.map((_, i) => cleanText(alts[i] || "", 400) || "");
+    if (has("scheduled_local")) {
+        const tm = timeFrom(raw.scheduled_local);
+        if (!tm.ok) { return { error: timeRefused(deps, tm) }; }
+        v.scheduled_for_ms = tm.ms; v.scheduled_local = tm.local;
+    } else if (base) { v.scheduled_for_ms = base.scheduled_for_ms; v.scheduled_local = base.scheduled_local; }
+    else { v.scheduled_for_ms = null; v.scheduled_local = null; }
+    return { value: v };
+}
+
+async function createAction(env, deps, biz, body, actor, ms) {
+    if (!body || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 6) { return bad(deps); }
+    const title = body.title === undefined ? "" : cleanText(body.title, 120), notes = body.notes === undefined ? "" : cleanText(body.notes, 500);
+    if (title === null || notes === null) { return bad(deps); }
+    const groupTime = body.scheduled_local;
+    const checked = [];
+    for (const raw of body.items) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) { return bad(deps); }
+        const input = Object.assign({}, raw); if (input.scheduled_local === undefined && groupTime !== undefined) { input.scheduled_local = groupTime; }
+        const r = await checkItemInput(env, deps, biz, input, null);
+        if (r.error) { return r.error; }
+        checked.push(r.value);
+    }
+    const groupId = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, ?, ?, 'person', ?, ?)").bind(groupId, biz, title, notes, actor, iso(ms)).run();
+    const out = [];
+    for (const v of checked) {
+        const id = crypto.randomUUID();
+        await env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
+            .bind(id, biz, groupId, v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, ZONE, actor, iso(ms), iso(ms)).run();
+        await log(env, biz, id, actor, "create", v.connection_id + " " + v.format, null, ms);
+        out.push(itemOut(await getItem(env, biz, id)));
+    }
+    return deps.jsonOk({ group_id: groupId, items: out });
+}
+
+async function updateAction(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.item_id !== "string" || !ID_RE.test(body.item_id)) { return bad(deps); }
+    const row = await getItem(env, biz, body.item_id);
+    if (!row) { return notFound(deps); }
+    if (!EDITABLE.includes(row.status)) { return deps.jsonErr2("Este post não pode mais ser editado.", "This post can no longer be edited.", 409); }
+    const r = await checkItemInput(env, deps, biz, body, row);
+    if (r.error) { return r.error; }
+    const v = r.value;
+    const changed = v.connection_id !== row.connection_id || v.format !== row.format || v.caption !== cleanCaption(row.caption) || JSON.stringify(v.media_ids) !== JSON.stringify(parseIdList(row.media_ids)) || v.scheduled_for_ms !== row.scheduled_for_ms;
+    const reset = !!row.approved_by && changed;
+    const res = await env.DB.prepare("UPDATE sched_item SET connection_id = ?, format = ?, caption = ?, media_ids = ?, alt_texts = ?, scheduled_for_ms = ?, scheduled_local = ?, status = ?, approved_by = ?, approved_at = ?, approved_hash = ?, error_code = ?, error_text = ?, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?")
+        .bind(v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, reset ? "draft" : row.status, reset ? null : row.approved_by, reset ? null : row.approved_at, reset ? null : row.approved_hash, reset ? null : row.error_code, reset ? null : row.error_text, iso(ms), row.id, biz, row.status).run();
+    if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
+    await log(env, biz, row.id, actor, "edit", reset ? "changed, approve again" : "edited", null, ms);
+    return deps.jsonOk({ item: itemOut(await getItem(env, biz, row.id)), approval_reset: reset });
+}
+
+// ---- schedule (the approval), cancel, duplicate --------------------------------------------------------------------
+async function itemsOfRequest(env, biz, body) {
+    if (body && typeof body.item_id === "string" && ID_RE.test(body.item_id)) { const r = await getItem(env, biz, body.item_id); return r ? [r] : []; }
+    if (body && typeof body.group_id === "string" && ID_RE.test(body.group_id)) { return (await env.DB.prepare("SELECT * FROM sched_item WHERE group_id = ? AND business_id = ? ORDER BY created_at, id").bind(body.group_id, biz).all()).results || []; }
+    return null;
+}
+async function scheduleAction(env, deps, biz, body, user, actor, ms) {
+    const list = await itemsOfRequest(env, biz, body);
+    if (list === null) { return bad(deps); }
+    if (!list.length) { return notFound(deps); }
+    if (!isHumanApprover(user.email)) { return deps.jsonErr2("Só uma pessoa conectada pode aprovar.", "Only a signed in person can approve.", 403); }
+    const todo = list.filter((r) => ["draft", "held"].includes(r.status));
+    if (!todo.length) { return deps.jsonErr2("Nada para agendar aqui.", "Nothing to schedule here.", 409); }
+    const prepared = [];
+    const warnings = [];
+    for (const row of todo) {
+        const conn = await getConn(env, biz, row.connection_id);
+        const media = orderMedia(row, await mediaFor(env, biz, parseIdList(row.media_ids)));
+        const v = validateItem(row, media, conn);
+        if (!v.ok) { return deps.jsonErr2(v.errors[0].pt, v.errors[0].en, 400, { errors: v.errors, item_id: row.id }); }
+        if (row.scheduled_for_ms === null || row.scheduled_for_ms === undefined) { return deps.jsonErr2("Escolha a data e a hora.", "Choose the date and time.", 400, { item_id: row.id }); }
+        const lead = checkLeadTime(row.scheduled_for_ms, ms);
+        if (!lead.ok) { return deps.jsonErr2(lead.reason === "past" ? "Esse horário já passou." : "Escolha um horário pelo menos 10 minutos adiante.", lead.reason === "past" ? "That time has passed." : "Choose a time at least 10 minutes ahead.", 400, { item_id: row.id }); }
+        const acct = await env.DB.prepare("SELECT posting_enabled FROM sched_account WHERE connection_id = ? AND business_id = ?").bind(row.connection_id, biz).first();
+        if (!acct || !acct.posting_enabled) { warnings.push({ item_id: row.id, code: "posting_off", pt: "A postagem está desligada para esta conta. Ligue antes do horário.", en: "Posting is off for this account. Switch it on before the time." }); }
+        prepared.push({ row, hash: await approvalHash(row, media) });
+    }
+    for (const p of prepared) {
+        const res = await env.DB.prepare("UPDATE sched_item SET status = 'scheduled', approved_by = ?, approved_at = ?, approved_hash = ?, error_code = NULL, error_text = NULL, attempts = 0, next_attempt_at = NULL, lock_until = NULL, container_id = NULL, unknown_outcome = 0, updated_at = ? WHERE id = ? AND business_id = ? AND status IN ('draft', 'held')")
+            .bind(user.email, iso(ms), p.hash, iso(ms), p.row.id, biz).run();
+        if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
+        await log(env, biz, p.row.id, actor, "approve", "scheduled", p.hash, ms);
+    }
+    const fresh = [];
+    for (const p of prepared) { fresh.push(itemOut(await getItem(env, biz, p.row.id))); }
+    return deps.jsonOk({ items: fresh, warnings });
+}
+
+async function cancelAction(env, deps, biz, body, actor, ms) {
+    const list = await itemsOfRequest(env, biz, body);
+    if (list === null) { return bad(deps); }
+    if (!list.length) { return notFound(deps); }
+    let done = 0;
+    for (const row of list) {
+        if (!CANCELABLE.includes(row.status)) { continue; }
+        const res = await env.DB.prepare("UPDATE sched_item SET status = 'canceled', lock_until = NULL, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?").bind(iso(ms), row.id, biz, row.status).run();
+        if (res.meta.changes === 1) { done++; await log(env, biz, row.id, actor, "cancel", row.status, null, ms); }
+    }
+    if (!done) { return deps.jsonErr2("Este post não pode ser cancelado agora.", "This post cannot be canceled now.", 409); }
+    return deps.jsonOk({ canceled: done });
+}
+
+async function duplicateAction(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.item_id !== "string" || !ID_RE.test(body.item_id)) { return bad(deps); }
+    const row = await getItem(env, biz, body.item_id);
+    if (!row) { return notFound(deps); }
+    const groupId = crypto.randomUUID(), id = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES (?, ?, 'Copy', '', 'person', ?, ?)").bind(groupId, biz, actor, iso(ms)).run();
+    await env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
+        .bind(id, biz, groupId, row.connection_id, row.format, row.caption, row.media_ids, row.alt_texts, ZONE, actor, iso(ms), iso(ms)).run();
+    await log(env, biz, id, actor, "create", "duplicate of " + row.id, null, ms);
+    return deps.jsonOk({ group_id: groupId, item: itemOut(await getItem(env, biz, id)) });
+}
+
+// ---- unknown outcome and retry ------------------------------------------------------------------------------------------
+async function markPostedAction(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.item_id !== "string" || !ID_RE.test(body.item_id)) { return bad(deps); }
+    let url = null;
+    if (body.post_url !== undefined && body.post_url !== null && body.post_url !== "") {
+        try {
+            const u = new URL(String(body.post_url));
+            if (u.protocol !== "https:" || !POST_HOSTS.includes(u.hostname) || String(body.post_url).length > 300) { return bad(deps); }
+            url = u.toString();
+        } catch (e) { return bad(deps); }
+    }
+    const row = await getItem(env, biz, body.item_id);
+    if (!row) { return notFound(deps); }
+    if (row.status !== "unknown") { return deps.jsonErr2("Só um post com resultado desconhecido pode ser marcado assim.", "Only a post with an unknown result can be marked this way.", 409); }
+    const res = await env.DB.prepare("UPDATE sched_item SET status = 'published', unknown_outcome = 0, post_url = ?, published_at = ?, error_code = NULL, error_text = NULL, updated_at = ? WHERE id = ? AND business_id = ? AND status = 'unknown'").bind(url, iso(ms), iso(ms), row.id, biz).run();
+    if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
+    await log(env, biz, row.id, actor, "mark-posted", "marked by a person", row.approved_hash, ms);
+    return deps.jsonOk({ item: itemOut(await getItem(env, biz, row.id)) });
+}
+
+async function retryNowAction(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.item_id !== "string" || !ID_RE.test(body.item_id)) { return bad(deps); }
+    const row = await getItem(env, biz, body.item_id);
+    if (!row) { return notFound(deps); }
+    if (!["retry", "failed", "held", "unknown"].includes(row.status)) { return deps.jsonErr2("Este post não pode ser tentado de novo agora.", "This post cannot be retried now.", 409); }
+    if (row.status === "unknown" && body.confirm_repost !== true) { return deps.jsonErr2("Confirme antes de postar de novo: o post pode já ter saído.", "Confirm before posting again: the post may already be out.", 409); }
+    if (!row.approved_by || !row.approved_hash) { return deps.jsonErr2("Aprove o post de novo.", "Approve the post again.", 409); }
+    if (ms > Number(row.scheduled_for_ms) + RETRY_CAP_MS) { return deps.jsonErr2("Passou de 2 horas do horário. Duplique e agende de novo.", "More than 2 hours past the time. Duplicate it and schedule again.", 409); }
+    const media = orderMedia(row, await mediaFor(env, biz, parseIdList(row.media_ids)));
+    if ((await approvalHash(row, media)) !== row.approved_hash) { return deps.jsonErr2("O post mudou depois da aprovação. Aprove de novo.", "The post changed after approval. Approve again.", 409); }
+    const keepContainer = row.status === "retry" ? row.container_id : null;
+    const res = await env.DB.prepare("UPDATE sched_item SET status = 'retry', attempts = 0, next_attempt_at = ?, lock_until = NULL, unknown_outcome = 0, container_id = ?, error_code = NULL, error_text = NULL, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?").bind(ms, keepContainer, iso(ms), row.id, biz, row.status).run();
+    if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
+    await log(env, biz, row.id, actor, "retry-now", row.status === "unknown" ? "post again, confirmed" : row.status, row.approved_hash, ms);
+    return deps.jsonOk({ item: itemOut(await getItem(env, biz, row.id)) });
+}
+
+async function accountAction(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.connection_id !== "string" || !ID_RE.test(body.connection_id) || typeof body.posting_enabled !== "boolean") { return bad(deps); }
+    let cap = null;
+    if (body.daily_cap !== undefined) { if (!Number.isInteger(body.daily_cap) || body.daily_cap < 1 || body.daily_cap > DAILY_CAP_MAX) { return bad(deps); } cap = body.daily_cap; }
+    const conn = await getConn(env, biz, body.connection_id);
+    if (!conn) { return notFound(deps); }
+    await env.DB.prepare("INSERT INTO sched_account (connection_id, business_id, posting_enabled, daily_cap, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (connection_id) DO UPDATE SET posting_enabled = excluded.posting_enabled, daily_cap = COALESCE(?, sched_account.daily_cap), updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE sched_account.business_id = excluded.business_id")
+        .bind(conn.id, biz, body.posting_enabled ? 1 : 0, cap || DAILY_CAP_DEFAULT, actor, iso(ms), cap).run();
+    await log(env, biz, null, actor, "account_switch", conn.id + (body.posting_enabled ? " on" : " off"), null, ms);
+    const a = await env.DB.prepare("SELECT posting_enabled, daily_cap FROM sched_account WHERE connection_id = ? AND business_id = ?").bind(conn.id, biz).first();
+    return deps.jsonOk({ account: { id: conn.id, posting_enabled: !!a.posting_enabled, daily_cap: a.daily_cap } });
+}
+
+// ---- media upload (8 MB parts, R2 multipart for big videos) ------------------------------------------------------------------
+const partCount = (bytes) => Math.max(1, Math.ceil(bytes / MEDIA_LIMITS.partBytes));
+async function mediaStart(env, deps, biz, body, actor, ms) {
+    if (!body || !Number.isInteger(body.bytes) || body.bytes < 1 || body.bytes > MEDIA_LIMITS.videoMaxBytes || !Number.isInteger(body.parts) || body.parts !== partCount(body.bytes) || body.parts > MEDIA_LIMITS.maxParts) { return bad(deps); }
+    const n = await env.DB.prepare("SELECT COUNT(*) n FROM social_media WHERE business_id = ?").bind(biz).first();
+    if (Number(n.n) >= MEDIA_LIMITS.perBusinessMax) { return deps.jsonErr2("Muitos arquivos guardados. Remova alguns.", "Too many stored files. Remove some.", 400); }
+    const id = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO social_media (id, business_id, r2_key, bytes, created_by, created_at, check_state, part_hashes) VALUES (?, ?, ?, ?, ?, ?, 'uploading', '{}')")
+        .bind(id, biz, "social-media/" + biz + "/" + id + ".pending", body.bytes, actor, iso(ms)).run();
+    await log(env, biz, null, actor, "media-start", id, null, ms);
+    return deps.jsonOk({ media_id: id, part_bytes: MEDIA_LIMITS.partBytes, parts: body.parts });
+}
+async function dropMedia(env, biz, row) {
+    try { if (row.upload_id) { await env.ASSETS.resumeMultipartUpload(row.r2_key, row.upload_id).abort(); } } catch (e) { /* the upload is gone already */ }
+    try { await env.ASSETS.delete(row.r2_key); } catch (e) { /* nothing stored */ }
+    await env.DB.prepare("DELETE FROM social_media WHERE id = ? AND business_id = ?").bind(row.id, biz).run();
+}
+async function mediaPart(request, env, deps, biz, q, ms) {
+    const id = q.get("id"), n = Number(q.get("n"));
+    if (!id || !ID_RE.test(id) || !Number.isInteger(n) || n < 1) { return bad(deps); }
+    const row = await env.DB.prepare("SELECT * FROM social_media WHERE id = ? AND business_id = ? AND check_state = 'uploading'").bind(id, biz).first();
+    if (!row) { return notFound(deps); }
+    const total = partCount(row.bytes);
+    if (n > total) { return bad(deps); }
+    if (Number(request.headers.get("Content-Length") || 0) > MEDIA_LIMITS.partBytes) { return deps.jsonErr2("A parte é grande demais.", "The part is too large.", 413); }
+    const data = new Uint8Array(await request.arrayBuffer());
+    if (data.length > MEDIA_LIMITS.partBytes) { return deps.jsonErr2("A parte é grande demais.", "The part is too large.", 413); }
+    const want = n < total ? MEDIA_LIMITS.partBytes : row.bytes - (total - 1) * MEDIA_LIMITS.partBytes;
+    if (data.length !== want) { return bad(deps); }
+    let key = row.r2_key, uploadId = row.upload_id;
+    const set = { mime: row.mime, kind: row.kind, width: row.width, height: row.height };
+    if (n === 1) {
+        const s = sniffMedia(data);
+        const cap = s.ok ? (s.kind === "image" ? MEDIA_LIMITS.imageMaxBytes : MEDIA_LIMITS.videoMaxBytes) : 0;
+        if (!s.ok || row.bytes > cap) {
+            await dropMedia(env, biz, row);
+            return s.ok ? deps.jsonErr2("O arquivo é grande demais.", "The file is too large.", 400) : deps.jsonErr2(s.pt, s.en, 400);
+        }
+        key = mediaKey(biz, row.id, s.ext);
+        Object.assign(set, { mime: s.mime, kind: s.kind, width: s.width, height: s.height });
+        if (total > 1) { uploadId = (await env.ASSETS.createMultipartUpload(key, { httpMetadata: { contentType: s.mime } })).uploadId; }
+    } else if (!row.kind) { return deps.jsonErr2("Envie a parte 1 primeiro.", "Send part 1 first.", 409); }
+    let part;
+    if (total === 1) {
+        await env.ASSETS.put(key, data, { httpMetadata: { contentType: set.mime } });
+        part = { partNumber: 1, etag: "single" };
+    } else {
+        if (!uploadId) { return deps.jsonErr2("Envie a parte 1 primeiro.", "Send part 1 first.", 409); }
+        const up = env.ASSETS.resumeMultipartUpload(key, uploadId);
+        part = await up.uploadPart(n, data);
+    }
+    const hashes = JSON.parse(row.part_hashes || "{}"); hashes[n] = await sha256Bytes(data);
+    await env.DB.prepare("UPDATE social_media SET r2_key = ?, upload_id = ?, mime = ?, kind = ?, width = ?, height = ?, part_hashes = ? WHERE id = ? AND business_id = ? AND check_state = 'uploading'")
+        .bind(key, uploadId || null, set.mime, set.kind, set.width, set.height, JSON.stringify(hashes), row.id, biz).run();
+    return deps.jsonOk({ part: { partNumber: part.partNumber, etag: part.etag } });
+}
+async function mediaFinish(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.media_id !== "string" || !ID_RE.test(body.media_id) || !Array.isArray(body.parts) || body.parts.length > MEDIA_LIMITS.maxParts) { return bad(deps); }
+    const row = await env.DB.prepare("SELECT * FROM social_media WHERE id = ? AND business_id = ? AND check_state = 'uploading'").bind(body.media_id, biz).first();
+    if (!row) { return notFound(deps); }
+    const total = partCount(row.bytes), hashes = JSON.parse(row.part_hashes || "{}");
+    const parts = body.parts.map((p) => ({ partNumber: Number(p && p.partNumber), etag: String((p && p.etag) || "") }));
+    const complete = parts.length === total && Array.from({ length: total }, (_, i) => String(i + 1)).every((k) => hashes[k]) && parts.every((p) => Number.isInteger(p.partNumber) && p.partNumber >= 1 && p.partNumber <= total && p.etag.length > 0 && p.etag.length < 200);
+    if (!complete || new Set(parts.map((p) => p.partNumber)).size !== total) { return deps.jsonErr2("Faltam partes do arquivo.", "Some parts of the file are missing.", 400); }
+    if (total > 1) {
+        try { await env.ASSETS.resumeMultipartUpload(row.r2_key, row.upload_id).complete(parts); }
+        catch (e) { await dropMedia(env, biz, row); return deps.jsonErr2("O envio não fechou. Tente de novo.", "The upload did not close. Try again.", 400); }
+    }
+    const head = await env.ASSETS.head(row.r2_key);
+    if (!head || head.size !== row.bytes) { await dropMedia(env, biz, Object.assign({}, row, { upload_id: null })); return deps.jsonErr2("O tamanho do arquivo não confere.", "The file size does not match.", 400); }
+    const sha = await fingerprint(Array.from({ length: total }, (_, i) => hashes[String(i + 1)]));
+    await env.DB.prepare("UPDATE social_media SET check_state = 'ok', upload_id = NULL, sha256 = ?, check_note = 'size and length reported by the browser are not checked' WHERE id = ? AND business_id = ?").bind(sha, row.id, biz).run();
+    await log(env, biz, null, actor, "media-finish", row.id, sha, ms);
+    return deps.jsonOk({ media: mediaOut(await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, width, height, alt_text, check_state FROM social_media WHERE id = ? AND business_id = ?").bind(row.id, biz).first()) });
+}
+async function mediaRemove(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.media_id !== "string" || !ID_RE.test(body.media_id)) { return bad(deps); }
+    const row = await env.DB.prepare("SELECT * FROM social_media WHERE id = ? AND business_id = ?").bind(body.media_id, biz).first();
+    if (!row) { return notFound(deps); }
+    const used = await env.DB.prepare("SELECT id FROM sched_item WHERE business_id = ? AND status NOT IN ('canceled', 'published') AND media_ids LIKE ? LIMIT 1").bind(biz, '%"' + row.id + '"%').first();
+    if (used) { return deps.jsonErr2("Este arquivo está em um post. Cancele o post antes.", "This file is in a post. Cancel the post first.", 409); }
+    await dropMedia(env, biz, row);
+    await log(env, biz, null, actor, "media-remove", row.id, null, ms);
+    return deps.jsonOk({ removed: true });
+}
+
+// ---- serving files ----------------------------------------------------------------------------------------------------------
+function fileHeaders(deps, row, size) {
+    return Object.assign({}, deps.cors || {}, { "Content-Type": row.mime || "application/octet-stream", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes", "Content-Length": String(size), "Cross-Origin-Resource-Policy": "cross-origin", "Referrer-Policy": "no-referrer" });
+}
+async function serveFile(request, env, deps, row) {
+    if (!row || row.check_state !== "ok") { return null; }
+    const head = await env.ASSETS.head(row.r2_key);
+    if (!head) { return null; }
+    const h = fileHeaders(deps, row, head.size);
+    if (request.method === "HEAD") { return new Response(null, { status: 200, headers: h }); }
+    const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("Range") || "");
+    if (m && (m[1] !== "" || m[2] !== "")) {
+        let start = m[1] === "" ? Math.max(0, head.size - Number(m[2])) : Number(m[1]);
+        let end = m[1] === "" || m[2] === "" ? head.size - 1 : Math.min(Number(m[2]), head.size - 1);
+        if (start > end || start >= head.size) { return new Response(null, { status: 416, headers: Object.assign({}, h, { "Content-Range": "bytes */" + head.size }) }); }
+        const part = await env.ASSETS.get(row.r2_key, { range: { offset: start, length: end - start + 1 } });
+        return new Response(part.body, { status: 206, headers: Object.assign({}, h, { "Content-Length": String(end - start + 1), "Content-Range": "bytes " + start + "-" + end + "/" + head.size }) });
+    }
+    const obj = await env.ASSETS.get(row.r2_key);
+    return new Response(obj.body, { status: 200, headers: h });
+}
+async function publicMedia(request, env, deps, id, ms) {
+    const miss = () => new Response("Not found", { status: 404, headers: Object.assign({}, deps.cors || {}, { "Cache-Control": "no-store" }) });
+    try {
+        if (typeof id !== "string" || !ID_RE.test(id)) { return miss(); }
+        const q = new URL(request.url).searchParams;
+        const e = q.get("e"), s = q.get("s");
+        if (!e || !/^\d{1,12}$/.test(e) || !s) { return miss(); }
+        const row = await env.DB.prepare("SELECT * FROM social_media WHERE id = ?").bind(id).first();
+        if (!row) { return miss(); }
+        if (!(await verifyMediaLink(deps.linkSecret, row.business_id, row.id, Number(e), s, ms))) { return miss(); }
+        return (await serveFile(request, env, deps, row)) || miss();
+    } catch (err) { console.error("social media link failed"); return miss(); }
+}
+async function staffFile(request, env, deps, biz, id) {
+    if (typeof id !== "string" || !ID_RE.test(id)) { return notFound(deps); }
+    const row = await env.DB.prepare("SELECT * FROM social_media WHERE id = ? AND business_id = ?").bind(id, biz).first();
+    return (await serveFile(request, env, deps, row)) || notFound(deps);
+}
+
+// ---- the entry ------------------------------------------------------------------------------------------------------------------
+export async function handleBsSocialPosts(request, env, action, deps, extra) {
+    const ms = deps.now ? deps.now() : Date.now();
+    if (action === "public-media") { return await publicMedia(request, env, deps, extra && extra.id, ms); }
+    try {
+        const user = await deps.authenticate(request, env);
+        if (!user) { return deps.jsonErr("Unauthorized", 401); }
+        if (!deps.bsIsStaff(user)) { return deps.jsonErr("Forbidden", 403); }
+        const biz = (deps.businessOf || socialBusinessOf)(user, deps.bsIsStaff);
+        if (!biz) { return deps.jsonErr("Forbidden", 403); }
+        const method = METHODS[action] || "POST";
+        if (request.method !== method) { return deps.jsonErr("Method not allowed", 405); }
+        if (LIMITED.includes(action) && env.SOCIAL_LIMITER) {
+            const r = await env.SOCIAL_LIMITER.limit({ key: biz + ":" + user.email });
+            if (!r.success) { return deps.jsonErr2("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment.", 429); }
+        }
+        // The tables exist only after Nicole's yes to the migration. Until then: "not available yet".
+        try { await env.DB.prepare("SELECT 1 AS ok FROM sched_item WHERE business_id = ? LIMIT 1").bind(biz).first(); }
+        catch (e) { return deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false }); }
+        const actor = deps.actorName ? deps.actorName(user) : user.email;
+        if (action === "list") { return await listAction(request, env, deps, biz, ms); }
+        if (action === "media-file") { return await staffFile(request, env, deps, biz, extra && extra.id); }
+        if (action === "media-part") { return await mediaPart(request, env, deps, biz, new URL(request.url).searchParams, ms); }
+        const body = await readBody(request, deps);
+        if (!body) { return bad(deps); }
+        switch (action) {
+        case "create": return await createAction(env, deps, biz, body, actor, ms);
+        case "update": return await updateAction(env, deps, biz, body, actor, ms);
+        case "schedule": return await scheduleAction(env, deps, biz, body, user, actor, ms);
+        case "cancel": return await cancelAction(env, deps, biz, body, actor, ms);
+        case "duplicate": return await duplicateAction(env, deps, biz, body, actor, ms);
+        case "mark-posted": return await markPostedAction(env, deps, biz, body, actor, ms);
+        case "retry-now": return await retryNowAction(env, deps, biz, body, actor, ms);
+        case "account": return await accountAction(env, deps, biz, body, actor, ms);
+        case "media-start": return await mediaStart(env, deps, biz, body, actor, ms);
+        case "media-finish": return await mediaFinish(env, deps, biz, body, actor, ms);
+        case "media-remove": return await mediaRemove(env, deps, biz, body, actor, ms);
+        default: return notFound(deps);
+        }
+    } catch (e) {
+        console.error("handleBsSocialPosts " + action, e && e.name);
+        return deps.jsonErr("Server error", 500);
+    }
+}

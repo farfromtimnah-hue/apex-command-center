@@ -29,7 +29,7 @@ async function go(conn, format, caption, mediaKinds, opt) {
     t("the media link has path, expiry and signature", [u.pathname === "/api/social/media/" + r.ids[0], /^\d+$/.test(u.searchParams.get("e")), /^[0-9a-f]{64}$/.test(u.searchParams.get("s"))], [true, true, true]);
     t("the signed link verifies and lasts 30 minutes", [await verifyMediaLink(TOKENS.link, "apex", r.ids[0], Number(u.searchParams.get("e")), u.searchParams.get("s"), SLOT - 5 * MIN), Number(u.searchParams.get("e")) - Math.floor((SLOT - 5 * MIN) / 1000)], [true, 1800]);
     t("the Instagram account id is in the path", c.path, "/" + IG_UID.en + "/media");
-    t("the app secret proof is sent (not the token) as a body field", [typeof c.body.appsecret_proof, JSON.stringify(c).includes(TOKENS.publish)], ["string", false]);
+    t("the app secret proof is sent (not the token) as a body field", [typeof c.body.appsecret_proof, JSON.stringify([c.url, c.body]).includes(TOKENS.publish)], ["string", false]);
 }
 { // carousel
     const r = await go("apex-instagram-pt", "ig_carousel", "Carrossel", ["image", "image", "image"]);

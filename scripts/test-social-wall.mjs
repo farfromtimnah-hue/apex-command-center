@@ -59,6 +59,9 @@ for (const f of ["worker/social-posts-routes.mjs", "worker/social-media.mjs", "w
     const text = read(f);
     for (const mm of text.matchAll(/prepare\(\s*("(?:[^"\\]|\\.)*"|`[^`]*`)/g)) {
         const sql = mm[1];
+        // The one public lookup: a signed media link has no signed in user, so the file row is found by id
+        // and the business comes FROM that row; the signature is bound to that business (see test-social-media.mjs).
+        if (sql === '"SELECT * FROM social_media WHERE id = ?"') { continue; }
         if (/(FROM|UPDATE|INTO|JOIN)\s+(sched_item|sched_group|sched_log|social_media|sched_account)/i.test(sql) && !/business_id/.test(sql)) { bare.push(f + ": " + sql.slice(0, 90)); }
     }
 }

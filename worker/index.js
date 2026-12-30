@@ -12,6 +12,8 @@ import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount } from "./social-stats.mjs";
 import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick } from "./social-inbox.mjs";
+import { handleBsSocialPosts } from "./social-posts-routes.mjs";
+import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox } from "./social-inbox-routes.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
@@ -79993,6 +79995,10 @@ function socialInboxDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram, push: pushToUsers, quiet: reminderTextQuiet,
         authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
 }
+function socialPublishDeps() {
+    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram, push: pushToUsers,
+        authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
+}
 async function handleBsSocial(request, env, action) {
     var user = await authenticate(request, env);
     if (!user) { return jsonErr("Unauthorized", 401); }
@@ -80084,6 +80090,15 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/retry" && method === "POST") { return handleBsSocialInbox(request, env, "retry", socialInboxDeps()); }
     m = path.match(/^\/api\/bs\/social\/inbox\/file\/([A-Za-z0-9-]+)\/(\d{1,2})$/);
     if (m && method === "GET") { return handleBsSocialInbox(request, env, "file", socialInboxDeps(), { message_id: m[1], n: Number(m[2]) }); }
+    // Post scheduler (Phase 1, staff only): worker/social-posts-routes.mjs
+    if (path === "/api/bs/social/posts" && method === "GET") { return handleBsSocialPosts(request, env, "list", socialPublishDeps()); }
+    if (path === "/api/bs/social/posts" && method === "POST") { return handleBsSocialPosts(request, env, "create", socialPublishDeps()); }
+    m = path.match(/^\/api\/bs\/social\/posts\/(update|schedule|cancel|duplicate|mark-posted|retry-now|account)$/);
+    if (m && method === "POST") { return handleBsSocialPosts(request, env, m[1], socialPublishDeps()); }
+    m = path.match(/^\/api\/bs\/social\/media\/(start|part|finish|remove)$/);
+    if (m && (method === "POST")) { return handleBsSocialPosts(request, env, "media-" + m[1], socialPublishDeps()); }
+    m = path.match(/^\/api\/bs\/social\/posts\/media\/([A-Za-z0-9_-]{1,64})$/);
+    if (m && method === "GET") { return handleBsSocialPosts(request, env, "media-file", socialPublishDeps(), { id: m[1] }); }
     m = path.match(/^\/api\/bs\/promos\/([^\/]+)\/([^\/]+)$/);
     if (m && method === "PUT") { return handlePutBsPromoEntry(m[1], m[2], request, env); }
     m = path.match(/^\/api\/clients\/([A-Za-z0-9-]+)\/plan$/);
@@ -81122,6 +81137,10 @@ export default {
         ctx.waitUntil(socialInboxTick(env, tickAt.getTime(), socialInboxDeps()).catch(function(e) {
             console.log("social inbox tick failed: " + (e && e.message));
         }));
+        // Social post scheduler: publishes only posts a person scheduled. Off unless SOCIAL_PUBLISH_ENABLED is "1".
+        ctx.waitUntil(socialPublishTick(env, tickAt.getTime(), socialPublishDeps()).catch(function(e) {
+            console.log("social publish tick failed: " + (e && e.name));
+        }));
         if (!(tickAt.getUTCHours() % 4 === 0 && tickAt.getUTCMinutes() < 5)) { return; }
         // Three INDEPENDENT waitUntil calls, deliberately not chained. A Zoho
         // refresh failure inside checkIntegrationHealth must not stop the Plaid
@@ -81442,6 +81461,7 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path.indexOf(META.deletion_status_path) === 0 && method === "GET" && /^[a-f0-9]{32}$/.test(path.slice(META.deletion_status_path.length))) {
             return handleGetMetaDeletionStatus(path.slice(META.deletion_status_path.length), request, env);
         }
+        if ((method === "GET" || method === "HEAD") && /^\/api\/social\/media\/[A-Za-z0-9_-]{1,64}$/.test(path)) { return handleBsSocialPosts(request, env, "public-media", Object.assign({ linkSecret: env.HELP_LINK_SECRET }, socialPublishDeps()), { id: path.slice("/api/social/media/".length) }); }
         if (path === "/api/social/meta/webhook" && method === "GET") { return inboxWebhookGet(request, env); }
         if (path === "/api/social/meta/webhook" && method === "POST") { return inboxWebhookPost(request, env, REQUEST_CTX.get(request), socialInboxDeps()); }
         if (path === "/api/social/meta/data-deletion" && method === "POST") { return inboxDeletionPost(request, env, socialInboxDeps()); }

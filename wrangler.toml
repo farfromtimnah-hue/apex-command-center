@@ -79,6 +79,15 @@ namespace_id = "1001"
   limit  = 20
   period = 60
 
+# Post scheduler routes (upload, create, schedule): 30 requests per signed in person per minute.
+[[ratelimits]]
+name         = "SOCIAL_LIMITER"
+namespace_id = "1002"
+
+  [ratelimits.simple]
+  limit  = 30
+  period = 60
+
 # Daily Claude caps (security phase A, 2026-10-26): counters for every route that
 # calls the Claude API. A SQLite backed Durable Object, NOT D1 (the D1 free quota
 # is shared by the whole account). One object per login per UTC day plus one
@@ -99,6 +108,9 @@ MCP_ENABLED = "1"
 # Social numbers (Business System): "1" lets the daily save and "Refresh now"
 # read the platforms. Anything else turns both off without a rollback.
 SOCIAL_SYNC_ENABLED = "1"
+# Social post scheduler (Phase 1): the publish tick reads and posts nothing unless this is exactly "1".
+# Off ("0") until Nicole says yes. The publish token (SOCIAL_META_PUBLISH_TOKEN) is a Worker secret made by her, never written here.
+SOCIAL_PUBLISH_ENABLED = "0"
 # The connector's permanent public address (decided 2026-12-07). Owners paste <this>/mcp into Claude.
 MCP_PUBLIC_ORIGIN = "https://mcp.resonateai.online"
 # Run B phase 11: where a consulting business that staff turned off is sent

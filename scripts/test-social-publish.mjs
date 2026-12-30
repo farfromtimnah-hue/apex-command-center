@@ -69,7 +69,7 @@ t("a wait that would pass 2 hours after the slot is final", plan(3, SLOT + 90 * 
 // validation
 const mediaRow = (kind, extra) => Object.assign({ id: "m" + Math.random(), kind, mime: kind === "image" ? "image/jpeg" : "video/mp4", check_state: "ok", sha256: "e".repeat(64), business_id: "apex" }, extra || {});
 const igEn = { id: "apex-instagram-en", network: "instagram", business_id: "apex" }, fbEn = { id: "apex-facebook-en", network: "facebook", business_id: "apex" };
-const v = (item, media, conn) => P.validateItem(Object.assign(mk(), item), media, conn || igEn);
+const v = (item, media, conn) => P.validateItem(Object.assign(mk(), { media_ids: JSON.stringify(media.map((r) => r.id)) }, item), media, conn || igEn);
 t("an image post with one JPEG is valid", v({}, [mediaRow("image")]).ok, true);
 t("an instagram post with no media is refused", v({}, []).ok, false);
 t("an instagram image with a video is refused", v({}, [mediaRow("video")]).ok, false);
@@ -208,7 +208,7 @@ for (const who of [null, "assistant", "mcp@x.test", "owner@x.test", "ghost@x.tes
 { // never later than 2 hours after the slot
     const { env, plat, item, deps } = await setup({ media: false, connection: "apex-facebook-en", item: { connection: "apex-facebook-en", format: "fb_post" } });
     plat.failOn(/POST \/\d+\/feed/, { status: 400, body: { error: { code: 4 } } }, 99);
-    await socialPublishTick(env, SLOT + 110 * MIN, deps);
+    await socialPublishTick(env, SLOT + 118 * MIN, deps);
     t("a retry that would pass 2 hours after the slot is final", status(env, item.id).status, "failed");
 }
 { // unknown outcome

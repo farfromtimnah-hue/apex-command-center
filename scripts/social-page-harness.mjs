@@ -30,8 +30,13 @@ export class Node {
     set type(v) { this.attrs.type = String(v); }
     get id() { return this.attrs.id || ""; }
     set id(v) { this.attrs.id = String(v); }
-    get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text; }
-    set textContent(v) { this.children.forEach((c) => { c.parent = null; }); this.children = []; this._text = v === null || v === undefined ? "" : String(v); }
+    get textContent() { return this.tagName === "#TEXT" ? this._text : this.children.map((c) => c.textContent).join(""); }
+    set textContent(v) {
+        this.children.forEach((c) => { c.parent = null; }); this.children = [];
+        const text = v === null || v === undefined ? "" : String(v);
+        if (this.tagName === "#TEXT") { this._text = text; return; }
+        if (text) { const n = new Node("#text", this.doc); n._text = text; n.parent = this; this.children.push(n); }
+    }
     set innerHTML(v) { if (v === "") { this.textContent = ""; } else { throw new Error("the page must never set innerHTML to text"); } }
     get innerHTML() { return ""; }
     appendChild(c) { if (c.parent) { c.parent.children = c.parent.children.filter((x) => x !== c); } c.parent = this; this.children.push(c); return c; }
@@ -73,7 +78,7 @@ export class Node {
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }
 
-const IDS = ["appHeader", "headerEmail", "headerRole", "viewSeg", "acctFilter", "newPostBtn", "topMsg", "offBar", "needBar", "prevMonth", "nextMonth", "calTitle", "todayBtn", "calHost", "dayList", "legend", "acctGrid", "sheet", "sheetBox", "sheetTitle", "sheetClose", "sheetBody", "toast", "rhythmSheet", "rhythmTitle", "rhythmClose", "rhythmBody", "progressBox", "trayBox", "newPostMsg"];
+const IDS = ["appHeader", "headerEmail", "headerRole", "viewSeg", "acctFilter", "newPostBtn", "topMsg", "offBar", "needBar", "prevMonth", "nextMonth", "calTitle", "todayBtn", "calHost", "dayList", "legend", "acctGrid", "sheet", "sheetBox", "sheetTitle", "sheetClose", "sheetBody", "toast", "rhythmBtn", "rhythmSheet", "rhythmTitle", "rhythmClose", "rhythmBody", "progressBox", "trayBox", "newPostMsg"];
 
 export function makeHarness(opts) {
     const o = opts || {};
@@ -81,11 +86,12 @@ export function makeHarness(opts) {
     const doc = { focused: null, visibilityState: "visible", listeners: {}, byId: {}, lang: o.lang || "en" };
     doc.body = new Node("body", doc); doc.body.classList.add(doc.lang === "en" ? "lang-en" : "lang-pt");
     doc.createElement = (tag) => new Node(tag, doc);
+    doc.createTextNode = (text) => { const n = new Node("#text", doc); n._text = String(text); return n; };
     doc.getElementById = (id) => doc.byId[id] || null;
     doc.addEventListener = (type, fn) => { (doc.listeners[type] = doc.listeners[type] || []).push(fn); };
     doc.querySelectorAll = (sel) => doc.body.querySelectorAll(sel);
     doc.querySelector = (sel) => doc.body.querySelector(sel);
-    for (const id of IDS) { const n = new Node(id === "viewSeg" ? "div" : "div", doc); n.id = id; doc.byId[id] = n; doc.body.appendChild(n); }
+    for (const id of IDS) { const n = new Node(["newPostBtn", "rhythmBtn", "prevMonth", "nextMonth", "todayBtn", "sheetClose", "rhythmClose"].includes(id) ? "button" : "div", doc); n.id = id; doc.byId[id] = n; doc.body.appendChild(n); }
     ["month", "week", "queue"].forEach((v) => { const b = new Node("button", doc); b.setAttribute("data-view", v); doc.byId.viewSeg.appendChild(b); });
     ["sheetTitle", "sheetClose", "sheetBody"].forEach((id) => doc.byId.sheetBox.appendChild(doc.byId[id]));
     doc.byId.sheet.appendChild(doc.byId.sheetBox);

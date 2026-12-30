@@ -232,7 +232,7 @@
     .wk-col { border-right: 1px solid var(--border); min-height: 300px; padding: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; cursor: pointer; }
     .wk-col:last-child { border-right: 0; }
     .wk-col.today .wk-head { color: var(--brown); border-bottom: 2px solid var(--gold); align-self: flex-start; }
-    .cgrid-cell.today .cgrid-day-num { color: var(--brown); border-bottom-color: var(--gold); }
+    #calHost .cgrid-cell.today .cgrid-day-num { color: var(--brown); border-bottom-color: var(--gold); }
     .review { display: flex; flex-direction: column; gap: 8px; background: var(--card); border: 1px solid var(--gold); border-radius: 14px; padding: 12px 14px; }
     .review-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
     .review-row:last-of-type { border-bottom: 0; }
@@ -338,6 +338,32 @@
     .np-count { font-size: 12px; color: var(--muted); text-align: right; }
     .np-count.over { color: var(--red); font-weight: 700; }
     .thumb.big { width: 100%; height: 160px; }
+    .slot-chip, .slot-card { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 3px 8px; border-radius: 8px; border: 1.5px dashed var(--gold); background: transparent; font: inherit; font-size: 12px; color: var(--text); cursor: pointer; text-align: left; }
+    .slot-chip:hover, .slot-card:hover { background: var(--gold-dim); }
+    .slot-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1.5px dashed var(--gold); border-radius: 14px; padding: 8px 12px; background: var(--card); }
+    .slot-row .qmain { flex: 1; min-width: 160px; }
+    .star { color: var(--brown); font-weight: 800; font-size: 14px; line-height: 1; }
+    .focus-badge { display: inline-block; font-size: 12px; font-weight: 600; color: var(--brown); border: 1px solid var(--gold); border-radius: 999px; padding: 0 8px; width: max-content; }
+    .prog-row { display: flex; flex-direction: column; gap: 4px; }
+    .prog-row b { font-size: 14px; }
+    .prog-bar { height: 12px; border-radius: 999px; background: var(--fill); overflow: hidden; border: 1px solid var(--border); }
+    .prog-bar i { display: block; height: 100%; background: var(--gold); }
+    .tray-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .tray-head h2 { margin-right: auto; }
+    .tcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+    .tcard { display: flex; gap: 10px; background: var(--surface); border-radius: 14px; padding: 10px; min-width: 0; }
+    .tcard .tb { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; }
+    .tcard .tb b { font-size: 14px; overflow-wrap: anywhere; }
+    .vis { font-size: 12px; font-weight: 600; }
+    .vis.ready { color: var(--brown); }
+    .vis.needed { color: var(--red); }
+    .typ { font-size: 12px; border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; width: max-content; }
+    .sug { display: flex; flex-direction: column; gap: 8px; background: var(--gold-dim); border: 1px solid var(--gold); border-radius: 14px; padding: 10px 14px; }
+    .sug-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--card); border-radius: 12px; padding: 8px 10px; }
+    .sug-row .qmain { flex: 1; min-width: 160px; }
+    .rhr { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .rhr select { font: inherit; font-size: 15px; min-height: 44px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); padding: 4px 8px; color: var(--text); }
+    .rh-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .tray { display: flex; flex-direction: column; gap: 8px; }
     .tray-item { display: flex; gap: 10px; align-items: center; background: var(--card); border-radius: 14px; padding: 8px; flex-wrap: wrap; }
     .tray-item input[type=text] { flex: 1; min-width: 140px; font: inherit; font-size: 14px; min-height: 40px; border-radius: 12px; border: 1px solid var(--border); padding: 6px 10px; }
@@ -423,6 +449,7 @@
                 <button type="button" data-view="queue"><span class="show-pt">Fila</span><span class="show-en">Queue</span></button>
               </div>
               <select class="filter-sel" id="acctFilter" aria-label="Filter by account"></select>
+              <button type="button" class="btn-line" id="rhythmBtn"><span class="show-pt">Ritmo</span><span class="show-en">Rhythm</span></button>
               <button type="button" class="btn-gold" id="newPostBtn"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></button>
             </div>
             <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
@@ -430,6 +457,7 @@
           </div>
           <div class="off-bar" id="offBar" role="alert" hidden><span class="show-pt">A publicação automática está desligada. Você pode escrever e agendar posts, mas nada sai até ela ser ligada.</span><span class="show-en">Automatic publishing is switched off. You can write and schedule posts, but nothing goes out until it is switched on.</span></div>
           <section class="needs-wrap" id="needBar" hidden aria-live="polite"></section>
+          <section class="sc-card" id="progressBox"></section>
           <section class="sc-card">
             <div class="cal-bar">
               <button type="button" class="btn-line" id="prevMonth"></button>
@@ -441,6 +469,7 @@
             <div id="calHost"></div>
           </section>
           <section class="day-list" id="dayList"></section>
+          <section class="sc-card" id="trayBox"></section>
           <section class="sc-card" id="legend"></section>
           <section class="sc-card">
             <h2><span class="show-pt">Contas</span><span class="show-en">Accounts</span></h2>
@@ -458,6 +487,16 @@
         <button type="button" class="modal-close" id="sheetClose" aria-label="Fechar / Close">&#215;</button>
       </div>
       <div class="modal-body" id="sheetBody"></div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="rhythmSheet" hidden>
+    <div class="modal-box wide" id="rhythmBox" role="dialog" aria-modal="true" aria-labelledby="rhythmTitle">
+      <div class="modal-header">
+        <h3 id="rhythmTitle"><span class="show-pt">Ritmo</span><span class="show-en">Rhythm</span></h3>
+        <button type="button" class="modal-close" id="rhythmClose" aria-label="Fechar / Close">&#215;</button>
+      </div>
+      <div class="modal-body" id="rhythmBody"></div>
     </div>
   </div>
 
@@ -797,8 +836,124 @@
     })();
     /* NP-LOGIC-END */
 
+    /* RH-LOGIC-START */
+    /* The rhythm: slots (a day, a time, a content type, who it is for), empty slots, the weekly bar, Suggest, stars and the
+       focus. Only arithmetic on lists. Nothing here can post, schedule or approve anything. */
+    var RH = (function () {
+      var DEFAULT_SLOTS = [1, 2, 3, 4, 5].map(function (d) { return { dow: d, time: "09:00", type: "any", scope: "all" }; });
+      var STAR_COUNT = 3;
+      function acctOf(accounts, id) { var l = accounts || []; for (var i = 0; i < l.length; i++) { if (l[i].id === id) { return l[i]; } } return null; }
+      // scope: all accounts, one language, or one account
+      function fits(slot, acct) {
+        if (!acct) { return false; }
+        var sc = slot.scope || "all";
+        if (sc === "all") { return true; }
+        if (sc === "en" || sc === "pt") { return acct.language === sc; }
+        return acct.id === sc;
+      }
+      function isFilled(slot, date, items, accounts) {
+        var local = date + " " + slot.time;
+        return (items || []).some(function (it) { return it.status !== "canceled" && it.scheduled_local === local && fits(slot, acctOf(accounts, it.connection_id)); });
+      }
+      function sortEmpty(list) { list.sort(function (a, b) { return a.local < b.local ? -1 : a.local > b.local ? 1 : 0; }); return list; }
+      // Empty slots from a date on, only those at least 10 minutes ahead of the clock.
+      function emptySlots(slots, items, accounts, fromDate, days, nowMs, filter) {
+        var from = SC.easternLocal(nowMs + 10 * 60000), out = [], fa = filter && filter !== "all" ? acctOf(accounts, filter) : null;
+        for (var i = 0; i < days; i++) {
+          var date = SC.addDays(fromDate, i), dw = SC.dow(date);
+          (slots || []).forEach(function (s) {
+            if (s.dow !== dw) { return; }
+            var local = date + " " + s.time;
+            if (local < from || isFilled(s, date, items, accounts)) { return; }
+            if (filter && filter !== "all" && !fits(s, fa)) { return; }
+            out.push({ date: date, time: s.time, local: local, slot: s });
+          });
+        }
+        return sortEmpty(out);
+      }
+      // One week, Sunday to Saturday: slots filled out of slots. No slots means nothing to measure.
+      function weekProgress(slots, items, accounts, weekStart) {
+        var total = 0, filled = 0, empty = [];
+        for (var i = 0; i < 7; i++) {
+          var date = SC.addDays(weekStart, i), dw = SC.dow(date);
+          (slots || []).forEach(function (s) {
+            if (s.dow !== dw) { return; }
+            total++;
+            if (isFilled(s, date, items, accounts)) { filled++; } else { empty.push({ date: date, time: s.time, local: date + " " + s.time, slot: s }); }
+          });
+        }
+        return { total: total, filled: filled, pct: total ? Math.round(filled * 100 / total) : null, empty: sortEmpty(empty) };
+      }
+      function draftType(it) {
+        var f = it && it.format;
+        if (f === "ig_reel" || f === "fb_reel") { return "reel"; }
+        if (f === "ig_carousel") { return "carousel"; }
+        if (f === "ig_image" || f === "fb_photo") { return "tip"; }
+        return "";
+      }
+      function isReady(d) { return !!(d && d.media_ids && d.media_ids.length); }
+      function rankDrafts(drafts) {
+        var ready = [], rest = [];
+        (drafts || []).forEach(function (d) { (isReady(d) ? ready : rest).push(d); });
+        return ready.concat(rest);
+      }
+      function readyCount(drafts) { return (drafts || []).filter(isReady).length; }
+      function typeFits(slotType, draft) {
+        if (!slotType || slotType === "any") { return true; }
+        var ty = draftType(draft);
+        return !!ty && (ty === slotType || (slotType === "clip" && ty === "reel"));
+      }
+      // For each empty slot, the best draft that fits its type and who it is for. Only drafts with their visuals ready are
+      // suggested, unless the person picked that draft herself (allowAll). Ready drafts first. Each draft once.
+      function suggest(empties, drafts, accounts, max, allowAll) {
+        var used = {}, out = [], ranked = rankDrafts(drafts);
+        for (var i = 0; i < (empties || []).length && out.length < max; i++) {
+          var e = empties[i];
+          for (var j = 0; j < ranked.length; j++) {
+            var d = ranked[j];
+            if (used[d.id] || (!allowAll && !isReady(d)) || !fits(e.slot, acctOf(accounts, d.connection_id)) || !typeFits(e.slot.type, d)) { continue; }
+            used[d.id] = 1; out.push({ slot: e, draft: d }); break;
+          }
+        }
+        return out;
+      }
+      function isFocus(acct, focus) {
+        if (!acct) { return false; }
+        return !focus || focus === "instagram" ? acct.network === "instagram" : acct.id === focus;
+      }
+      // The best posts by reach on the focus accounts. A post with no number is never starred (zero is a number, missing is not).
+      function stars(items, stats, accounts, focus, n) {
+        var list = (items || []).filter(function (it) {
+          var s = stats && stats[it.id];
+          return it.status === "published" && s && typeof s.reach === "number" && isFocus(acctOf(accounts, it.connection_id), focus);
+        });
+        list.sort(function (a, b) { var d = stats[b.id].reach - stats[a.id].reach; return d || (a.scheduled_local < b.scheduled_local ? 1 : -1); });
+        return list.slice(0, n || STAR_COUNT).map(function (it) { return it.id; });
+      }
+      function starDays(ids, items) {
+        var out = [];
+        (items || []).forEach(function (it) { if (ids.indexOf(it.id) >= 0 && it.scheduled_local) { var d = it.scheduled_local.slice(0, 10); if (out.indexOf(d) < 0) { out.push(d); } } });
+        return out;
+      }
+      function rowsToSlots(rows) {
+        return (rows || []).map(function (r) {
+          var h = Number(r.hour) % 12 + (r.ampm === "PM" ? 12 : 0);
+          return { dow: Number(r.dow), time: (h < 10 ? "0" : "") + h + ":" + r.minute, type: r.type, scope: r.scope };
+        });
+      }
+      function slotsToRows(slots) {
+        return (slots || []).map(function (s) {
+          var h = Number(s.time.slice(0, 2));
+          return { dow: s.dow, hour: String(h % 12 === 0 ? 12 : h % 12), minute: s.time.slice(3, 5), ampm: h >= 12 ? "PM" : "AM", scope: s.scope || "all", type: s.type || "any" };
+        });
+      }
+      return { DEFAULT_SLOTS: DEFAULT_SLOTS, fits: fits, isFilled: isFilled, emptySlots: emptySlots, weekProgress: weekProgress, draftType: draftType, rankDrafts: rankDrafts, readyCount: readyCount, suggest: suggest, isFocus: isFocus, stars: stars, starDays: starDays, rowsToSlots: rowsToSlots, slotsToRows: slotsToRows, acctOf: acctOf };
+    })();
+    /* RH-LOGIC-END */
 
-    var state = { month: "", data: null, months: {}, selected: "", view: "", filter: "all", sheet: null, loadError: "", confirm: null, busy: false, moved: [], moving: null, undo: null, toast: null, needsOpen: false, openId: "", hl: "", dragId: "", review: null };
+
+
+    var state = { month: "", data: null, months: {}, selected: "", view: "", filter: "all", sheet: null, loadError: "", confirm: null, busy: false, moved: [], moving: null, undo: null, toast: null, needsOpen: false, openId: "", hl: "", dragId: "", review: null, stats: {}, sug: null, rh: null };
     var POLL_MS = 30000;
     var MAX_PART = 8 * 1024 * 1024;
     var thumbCache = {};
@@ -913,10 +1068,14 @@
     }
     function viewNow() { var v = state.view || "month"; return isMobile() && v === "week" ? "queue" : v; }
     function neededMonths() {
-      var v = viewNow();
-      if (v === "week") { return SC.monthsOf(SC.weekDates(state.selected)); }
-      if (v === "queue") { var m0 = todayDate().slice(0, 7); return [m0, SC.addDays(m0 + "-01", 32).slice(0, 7)]; }
-      return [state.month];
+      var v = viewNow(), base;
+      if (v === "week") { base = SC.monthsOf(SC.weekDates(state.selected)); }
+      else if (v === "queue") { var m0 = todayDate().slice(0, 7); base = [m0, SC.addDays(m0 + "-01", 32).slice(0, 7)]; }
+      else { base = [state.month]; }
+      // the weekly bar looks at this week and next week
+      var ws = weekStartOf(todayDate());
+      SC.monthsOf(SC.weekDates(ws).concat(SC.weekDates(SC.addDays(ws, 7)))).forEach(function (m) { if (base.indexOf(m) < 0) { base.push(m); } });
+      return base;
     }
     function fetchMonth(m) {
       var q = m ? "?month=" + encodeURIComponent(m) : "";
@@ -942,9 +1101,10 @@
         }
         state.months = {};
         state.months[a.body.month] = a.body.items;
+        state.stats = Object.assign({}, a.body.stats || {});
         var extra = neededMonths().filter(function (m) { return m !== a.body.month; });
         return Promise.all(extra.map(fetchMonth)).then(function (list) {
-          list.forEach(function (x) { if (x.r.ok) { state.months[x.body.month] = x.body.items; mergeMedia(x.body.media); } });
+          list.forEach(function (x) { if (x.r.ok) { state.months[x.body.month] = x.body.items; Object.assign(state.stats, x.body.stats || {}); mergeMedia(x.body.media); } });
           state.moved = state.moved.filter(function (id) { var it = findItem(id); return !it || it.status === "draft"; });
           saveMoved();
           renderAll();
@@ -1132,7 +1292,9 @@
       document.getElementById("offBar").hidden = !!state.data.publishing_enabled;
       renderControls();
       renderNeeds();
+      renderProgress();
       renderView();
+      renderTray();
       renderLegend();
       renderAccounts();
       renderToast();
@@ -1146,7 +1308,7 @@
       sel.setAttribute("aria-label", t("Filtrar por conta", "Filter by account"));
       sel.textContent = "";
       var all = el("option", "", t("Todas as contas", "All accounts")); all.value = "all"; sel.appendChild(all);
-      state.data.accounts.forEach(function (a) { var o = el("option", "", acctTag(a) + " · " + a.name); o.value = a.id; sel.appendChild(o); });
+      state.data.accounts.forEach(function (a) { var o = el("option", "", acctTag(a) + " · " + a.name + (RH.isFocus(a, focusNow()) ? " (" + t("foco", "focus") + ")" : "")); o.value = a.id; sel.appendChild(o); });
       sel.value = state.filter;
       var wk = v === "week";
       document.getElementById("prevMonth").hidden = v === "queue";
@@ -1207,6 +1369,7 @@
       state.data.accounts.forEach(function (a) {
         var box = el("div", "acct");
         box.appendChild(el("b", "", a.name));
+        if (RH.isFocus(a, focusNow())) { box.appendChild(el("span", "focus-badge", "\u25CE " + t("Foco", "Focus"))); }
         box.appendChild(el("span", "acct-health" + (a.health === "ok" ? "" : " is-warn"), acctTag(a) + " · " + word(HEALTH_WORDS, a.health)));
         var lab = el("label", "");
         var cb = el("input", "");
@@ -1242,7 +1405,9 @@
     }
 
     // ---- the three views --------------------------------------------------------------------------
+    var starSet = [];
     function renderView() {
+      starSet = starIds();
       var v = viewNow();
       var title = document.getElementById("calTitle");
       var host = document.getElementById("calHost");
@@ -1283,6 +1448,7 @@
       pm.appendChild(dot(key));
       pm.appendChild(el("span", "", timeOf(it)));
       pm.appendChild(el("span", "sr", statusWord(it)));
+      if (starSet.indexOf(it.id) >= 0) { pm.appendChild(starNode()); }
       chip.appendChild(pm);
       chip.appendChild(el("span", "px", it.caption || t("(sem texto)", "(no text)")));
       chip.appendChild(el("span", "pn", acctTag(acctById(it.connection_id))));
@@ -1305,9 +1471,13 @@
         renderChip: function (ev, agenda) { return agenda ? postRow(ev.item, false) : chipFor(ev.item, ev.date); }
       });
       var cells = host.querySelectorAll(".cgrid-cell");
+      var gridStart = cells.length ? cells[0].getAttribute("data-date") : state.month + "-01";
+      var empties = emptyByDate(gridStart, cells.length || 42), starDays = RH.starDays(starSet, allItems());
       for (var i = 0; i < cells.length; i++) { (function (cell) {
         var d = cell.getAttribute("data-date"), n = cell.querySelectorAll(".pc").length;
-        keyable(cell, dayLabel(d) + (n ? ", " + n + " " + t("post(s)", "post(s)") : ""), function () { selectDay(d); });
+        (empties[d] || []).forEach(function (e) { cell.appendChild(slotNode(e, "slot-chip")); });
+        if (starDays.indexOf(d) >= 0) { var num = cell.querySelector(".cgrid-day-num"); if (num) { num.appendChild(document.createTextNode(" ")); num.appendChild(starNode()); } }
+        keyable(cell, dayLabel(d) + (n ? ", " + n + " " + t("post(s)", "post(s)") : "") + ((empties[d] || []).length ? ", " + (empties[d] || []).length + " " + t("espaço(s) vazio(s)", "empty slot(s)") : ""), function () { selectDay(d); });
       })(cells[i]); }
     }
     function weekCard(it, date) {
@@ -1320,6 +1490,7 @@
       pm.appendChild(dot(key));
       pm.appendChild(el("span", "", timeOf(it)));
       pm.appendChild(el("span", "sr", statusWord(it)));
+      if (starSet.indexOf(it.id) >= 0) { pm.appendChild(starNode()); }
       body.appendChild(pm);
       body.appendChild(el("span", "px", it.caption || t("(sem texto)", "(no text)")));
       body.appendChild(el("span", "pn", acctTag(acctById(it.connection_id))));
@@ -1334,6 +1505,7 @@
       var wrap = el("div", "wk");
       var today = todayDate();
       var items = shownItems();
+      var weekEmpties = emptyByDate(dates[0], 7);
       dates.forEach(function (d) {
         var col = el("div", "wk-col" + (d === today ? " today" : "") + (d === state.selected ? " sel" : ""));
         col.setAttribute("data-date", d);
@@ -1351,6 +1523,7 @@
           mine.forEach(function (it) { lane.appendChild(weekCard(it, d)); });
           col.appendChild(lane);
         });
+        (weekEmpties[d] || []).forEach(function (e) { col.appendChild(slotNode(e, "slot-card")); });
         col.addEventListener("click", function () { selectDay(d); });
         keyable(col, dayLabel(d), function () { selectDay(d); });
         wrap.appendChild(col);
@@ -1366,7 +1539,9 @@
       if (it.media_ids && it.media_ids.length) { row.appendChild(thumbFor(it.media_ids[0], "thumb")); }
       var main = el("div", "qmain");
       main.appendChild(el("b", "", it.caption || t("(sem texto)", "(no text)")));
-      main.appendChild(el("span", "", acctTag(acctById(it.connection_id)) + " · " + acctName(it.connection_id) + " · " + timeOf(it) + " ET"));
+      var sub = el("span", "", acctTag(acctById(it.connection_id)) + " · " + acctName(it.connection_id) + " · " + timeOf(it) + " ET");
+      if (starSet.indexOf(it.id) >= 0) { sub.appendChild(document.createTextNode(" ")); sub.appendChild(starNode()); }
+      main.appendChild(sub);
       row.appendChild(main);
       var chip = el("span", "status-chip" + (SC.WARN.indexOf(key) >= 0 ? " is-warn" : ""));
       chip.appendChild(dot(key));
@@ -1424,6 +1599,15 @@
       host.appendChild(el("h2", "", dayLabel(state.selected) + " · " + usDate(state.selected)));
       if (!day.length) { host.appendChild(el("div", "empty-state", t("Nenhum post neste dia.", "No posts on this day."))); }
       day.forEach(function (it) { host.appendChild(postRow(it, false)); });
+      (emptyByDate(state.selected, 1)[state.selected] || []).forEach(function (e) {
+        var row = el("div", "slot-row");
+        var main = el("div", "qmain");
+        main.appendChild(el("b", "", slotLabel(e)));
+        main.appendChild(el("span", "", (e.slot.type && e.slot.type !== "any" ? typeLabel(e.slot.type) + " · " : "") + scopeLabel(e.slot.scope || "all")));
+        row.appendChild(main);
+        row.appendChild(btn(t("Novo post neste espaço", "New post in this slot"), "btn-line sm", function () { openSheet(null, e); }));
+        host.appendChild(row);
+      });
       var loose = SC.filterItems(state.data.unscheduled || [], state.filter);
       if (loose.length) {
         host.appendChild(el("h2", "", t("Rascunhos sem data", "Drafts with no date")));
@@ -1489,6 +1673,12 @@
       }
       if (key === "unknown") { row.appendChild(el("div", "post-why", t("Não conseguimos confirmar se foi publicado. Confira a conta antes de tentar de novo.", "We could not confirm if it posted. Check the account before trying again."))); }
       if (it.reason) { row.appendChild(el("div", "post-why", t(it.reason.pt, it.reason.en))); }
+      if (it.status === "published") {
+        var st = state.stats[it.id], starred = starSet.indexOf(it.id) >= 0;
+        var rl = el("div", "post-why", t("Alcance: ", "Reach: ") + (st && typeof st.reach === "number" ? String(st.reach).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : t("sem dados", "no data")));
+        if (starred) { rl.appendChild(document.createTextNode(" ")); rl.appendChild(starNode()); rl.appendChild(document.createTextNode(" " + t("Foi bem no canal de foco", "Did well on the focus channel"))); }
+        row.appendChild(rl);
+      }
       var link = safeLink(it.post_url);
       if (link) { var a = el("a", "post-link", t("Abrir o post", "Open the post")); a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
       var acts = el("div", "sc-actions");
@@ -1530,6 +1720,213 @@
       return box;
     }
 
+    // ---- the rhythm, empty slots, the weekly bar, the Drafts tray, stars and the focus ------------------------------
+    function slotsNow() {
+      var r = state.data && state.data.rhythm;
+      return r && r.saved ? r.slots : RH.DEFAULT_SLOTS;
+    }
+    function focusNow() { return (state.data && state.data.focus) || "instagram"; }
+    function accountList() { return (state.data && state.data.accounts) || []; }
+    function starIds() { return RH.stars(allItems(), state.stats, accountList(), focusNow(), 3); }
+    function typeLabel(k) {
+      if (k === "any") { return t("Qualquer tipo", "Any type"); }
+      if (k === "clip") { return t("Clipe de recurso", "Feature clip"); }
+      return TYPE_NAMES(k);
+    }
+    function starNode() {
+      var s = el("span", "star", "\u2605");
+      s.setAttribute("role", "img");
+      s.setAttribute("aria-label", t("Foi bem no canal de foco", "Did well on the focus channel"));
+      s.title = t("Foi bem no canal de foco", "Did well on the focus channel");
+      return s;
+    }
+    function emptyFor(fromDate, days) { return RH.emptySlots(slotsNow(), allItems(), accountList(), fromDate, days, nowMs(), state.filter); }
+    function emptyByDate(fromDate, days) {
+      var map = {};
+      emptyFor(fromDate, days).forEach(function (e) { (map[e.date] = map[e.date] || []).push(e); });
+      return map;
+    }
+    function slotLabel(e) { return t("Espaço vazio ", "Empty slot ") + SC.time12(e.local); }
+    function slotNode(e, cls) {
+      var b = el("button", cls, slotLabel(e) + (cls === "slot-card" && e.slot.type && e.slot.type !== "any" ? " · " + typeLabel(e.slot.type) : ""));
+      b.type = "button";
+      b.title = t("Espaço do seu ritmo ainda sem nada. Toque para criar um post nele.", "A time in your rhythm with nothing in it yet. Tap to make a post in it.");
+      b.addEventListener("click", function (ev) { ev.stopPropagation(); openSheet(null, e); });
+      return b;
+    }
+    function weekStartOf(date) { return SC.addDays(date, -SC.dow(date)); }
+    function renderProgress() {
+      var host = document.getElementById("progressBox");
+      host.textContent = "";
+      host.appendChild(el("h2", "", t("Seu ritmo nesta semana e na próxima", "Your rhythm this week and next")));
+      var slots = slotsNow();
+      if (!slots.length) { host.appendChild(el("div", "empty-state", t("Ainda não há espaços. Aperte Ritmo para escolher os dias e horários em que você quer publicar.", "No slots yet. Press Rhythm to choose the days and times you want to post."))); return; }
+      var ws = weekStartOf(todayDate());
+      [[ws, t("Esta semana", "This week")], [SC.addDays(ws, 7), t("Próxima semana", "Next week")]].forEach(function (w) {
+        var p = RH.weekProgress(slots, allItems(), accountList(), w[0]);
+        var row = el("div", "prog-row");
+        row.appendChild(el("b", "", w[1] + ": " + t(p.filled + " de " + p.total + " espaços preenchidos (" + p.pct + "%)", p.filled + " of " + p.total + " slots filled (" + p.pct + "%)")));
+        var bar = el("div", "prog-bar");
+        bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100"); bar.setAttribute("aria-valuenow", String(p.pct));
+        bar.setAttribute("aria-label", w[1] + " " + p.pct + "%");
+        var fill = el("i", ""); fill.style.width = p.pct + "%"; bar.appendChild(fill);
+        row.appendChild(bar);
+        var left = p.empty.filter(function (e) { return e.local >= SC.easternLocal(nowMs() + 10 * 60000); });
+        if (left.length) { row.appendChild(el("span", "sc-note", t("Vazios: ", "Empty: ") + left.map(function (e) { return dayLabel(e.date) + " " + SC.time12(e.local); }).join(", "))); }
+        host.appendChild(row);
+      });
+      host.appendChild(el("div", "sc-note", state.data.rhythm && state.data.rhythm.saved
+        ? t("Seu ritmo tem " + slots.length + " espaço(s) por semana. Fins de semana sem espaço não contam contra você.", "Your rhythm has " + slots.length + " slot(s) a week. Days with no slot do not count against you.")
+        : t("Seu ritmo: segunda a sexta, 9:00 AM ET (o padrão). Fins de semana estão fora. Aperte Ritmo para mudar.", "Your rhythm: Monday to Friday, 9:00 AM ET (the default). Weekends are off. Press Rhythm to change it.")));
+    }
+    function trayDrafts() { return RH.rankDrafts(((state.data && state.data.unscheduled) || []).filter(function (d) { return d.status === "draft"; })); }
+    function renderTray() {
+      var host = document.getElementById("trayBox");
+      host.textContent = "";
+      var drafts = trayDrafts();
+      var head = el("div", "tray-head");
+      head.appendChild(el("h2", "", t("Rascunhos e mídia", "Drafts and media")));
+      head.appendChild(btn(t("Sugerir", "Suggest"), "btn-gold sm", suggestNow));
+      host.appendChild(head);
+      host.appendChild(el("div", "sc-note", t("Imagens prontas: " + RH.readyCount(drafts) + " de " + drafts.length + ". As prontas primeiro.", "Visuals ready: " + RH.readyCount(drafts) + " of " + drafts.length + ". Ready ones first.")));
+      if (state.sug) {
+        var box = el("div", "sug");
+        box.appendChild(el("b", "", t("Sugestões", "Suggestions")));
+        box.appendChild(el("span", "sc-note", t("Ele só sugere. Você confirma cada uma. Posts preenchidos ainda precisam da sua aprovação.", "It only suggests. You confirm each one. Filled posts still need your approval.")));
+        if (!state.sug.length) { box.appendChild(el("div", "sc-note", t("Nenhum rascunho serve para os espaços vazios agora.", "No draft fits the empty slots right now."))); }
+        state.sug.forEach(function (x) {
+          var row = el("div", "sug-row");
+          var main = el("div", "qmain");
+          main.appendChild(el("b", "", x.draft.caption || t("(sem texto)", "(no text)")));
+          main.appendChild(el("span", "", dayLabel(x.slot.date) + ", " + SC.time12(x.slot.local) + " ET · " + acctTag(acctById(x.draft.connection_id))));
+          row.appendChild(main);
+          row.appendChild(btn(t("Usar este", "Use this"), "btn-line sm", function () { placeDraft(x.draft, x.slot.local, true); }));
+          box.appendChild(row);
+        });
+        box.appendChild(btn(t("Fechar sugestões", "Close suggestions"), "btn-line sm", function () { state.sug = null; renderTray(); }));
+        host.appendChild(box);
+      }
+      if (!drafts.length) { host.appendChild(el("div", "empty-state", t("Nenhum rascunho esperando um dia.", "No drafts waiting for a day."))); return; }
+      var grid = el("div", "tcards");
+      drafts.forEach(function (d) {
+        var card = el("div", "tcard");
+        if (d.media_ids && d.media_ids.length) { card.appendChild(thumbFor(d.media_ids[0], "thumb")); } else { card.appendChild(el("span", "thumb", t("sem imagem", "no picture"))); }
+        var tb = el("div", "tb");
+        var ty = RH.draftType(d), a = acctById(d.connection_id);
+        tb.appendChild(el("span", "typ", (ty ? typeLabel(ty) : word(FORMAT_WORDS, d.format)) + " · " + (a && a.language ? a.language.toUpperCase() : "")));
+        var ready = d.media_ids && d.media_ids.length;
+        tb.appendChild(el("span", "vis " + (ready ? "ready" : "needed"), ready ? t("\u2713 Imagens prontas", "\u2713 Visuals ready") : t("Faltam imagens", "Needs visuals")));
+        tb.appendChild(el("b", "", d.caption || t("(sem texto)", "(no text)")));
+        tb.appendChild(btn(t("Colocar no próximo espaço livre", "Put in next free slot"), "btn-line sm", function () { putNext(d); }));
+        card.appendChild(tb);
+        grid.appendChild(card);
+      });
+      host.appendChild(grid);
+    }
+    function suggestNow() {
+      var empties = emptyFor(todayDate(), 28);
+      state.sug = RH.suggest(empties, trayDrafts(), accountList(), 6);
+      renderTray();
+    }
+    // Setting the day of a draft is an update of that draft. It stays a draft: a person still has to approve it.
+    function placeDraft(d, local, fromSuggest) {
+      if (state.busy) { return Promise.resolve(); }
+      state.busy = true;
+      return sendMove({ item_id: d.id, scheduled_local: local }).then(function (res) {
+        state.busy = false;
+        if (!res) { return null; }
+        state.sug = fromSuggest ? null : state.sug;
+        setMsg(t("Dia e horário definidos: " + usDate(local.slice(0, 10)) + " " + SC.time12(local) + " ET. Continua rascunho e precisa da sua aprovação.", "Day and time set: " + usDate(local.slice(0, 10)) + " " + SC.time12(local) + " ET. It is still a draft and needs your approval."), false);
+        return load();
+      });
+    }
+    function putNext(d) {
+      var hit = RH.suggest(emptyFor(todayDate(), 60), [d], accountList(), 1, true)[0];
+      if (!hit) { setMsg(t("Nenhum espaço livre serve para este rascunho. Mude o ritmo ou escolha o dia ao editar.", "No open slot fits this draft. Change your rhythm or pick a day when you edit it."), true); return Promise.resolve(); }
+      return placeDraft(d, hit.slot.local, false);
+    }
+
+    // ---- the rhythm window ------------------------------------------------------------------------------
+    function openRhythm() {
+      if (!state.data) { return; }
+      state.rh = { rows: RH.slotsToRows(slotsNow()), focus: focusNow(), focus0: focusNow(), error: "" };
+      document.getElementById("rhythmSheet").hidden = false;
+      renderRhythm();
+      var box = document.getElementById("rhythmBox"); if (box) { box.scrollTop = 0; }
+      document.getElementById("rhythmClose").focus();
+    }
+    function closeRhythm() { state.rh = null; document.getElementById("rhythmSheet").hidden = true; }
+    function rhSelect(cls, label, values, cur, labelOf, onChange) {
+      var s = el("select", cls); s.setAttribute("aria-label", label);
+      values.forEach(function (v) { var o = el("option", "", labelOf ? labelOf(v) : String(v)); o.value = String(v); if (String(v) === String(cur)) { o.selected = true; } s.appendChild(o); });
+      s.addEventListener("change", function () { onChange(s.value); });
+      return s;
+    }
+    function scopeLabel(v) {
+      if (v === "all") { return t("Todas as contas", "All accounts"); }
+      if (v === "en") { return t("Contas em inglês", "English accounts"); }
+      if (v === "pt") { return t("Contas em português", "Portuguese accounts"); }
+      var a = acctById(v); return a ? acctTag(a) + " " + a.name : v;
+    }
+    function renderRhythm() {
+      var rh = state.rh; if (!rh) { return; }
+      var body = document.getElementById("rhythmBody");
+      body.textContent = "";
+      document.getElementById("rhythmTitle").textContent = t("Ritmo: meu horário padrão de posts", "Rhythm: my default posting schedule");
+      if (rh.error) { body.appendChild(el("p", "sc-note is-error", rh.error)); }
+      var fg = group(t("Canal de foco", "Focus channel"));
+      var ids = ["instagram"].concat(accountList().map(function (a) { return a.id; }));
+      fg.appendChild(rhSelect("rh-focus", t("Canal de foco", "Focus channel"), ids, rh.focus, function (v) { return v === "instagram" ? t("Instagram, as duas contas (inglês e português)", "Instagram, both accounts (English and Portuguese)") : scopeLabel(v); }, function (v) { rh.focus = v; }));
+      fg.appendChild(el("div", "sc-note", t("Todos os canais continuam recebendo todos os posts. O canal de foco é o que você acompanha, responde e ajusta. As estrelas do calendário seguem ele.", "All channels keep getting every post. The focus channel is the one you watch, reply to and tune. The stars on the calendar lead with it.")));
+      body.appendChild(fg);
+      body.appendChild(el("p", "sc-note", t("Defina os dias e horários em que quer publicar. Cada linha vira um espaço vazio no calendário. Você preenche os espaços com rascunhos. Um espaço preenchido é um post normal: dá para editar, mover, e ele ainda precisa da sua aprovação.", "Set the days and times you want to post. Each row becomes an empty slot on the calendar. You fill slots with drafts. A filled slot is a normal post: you can edit it, move it, and it still needs your approval.")));
+      var dows = [0, 1, 2, 3, 4, 5, 6], hours = [], mins = [];
+      for (var h = 1; h <= 12; h++) { hours.push(h); }
+      for (var m = 0; m < 60; m += 5) { mins.push(pad2(m)); }
+      var scopes = ["all", "en", "pt"].concat(accountList().map(function (a) { return a.id; }));
+      var types = ["any", "reel", "clip", "tip", "carousel"];
+      rh.rows.forEach(function (r, i) {
+        var row = el("div", "rhr");
+        row.appendChild(rhSelect("rh-dow", t("Dia", "Day"), dows, r.dow, function (d) { return isEn() ? DOWF_EN[d] : DOWF_PT[d]; }, function (v) { r.dow = Number(v); }));
+        row.appendChild(rhSelect("rh-hour", t("Hora", "Hour"), hours, r.hour, null, function (v) { r.hour = v; }));
+        var mv = mins.indexOf(r.minute) < 0 ? mins.concat([r.minute]) : mins;
+        row.appendChild(rhSelect("rh-min", t("Minuto", "Minute"), mv, r.minute, null, function (v) { r.minute = v; }));
+        row.appendChild(rhSelect("rh-ap", "AM / PM", ["AM", "PM"], r.ampm, null, function (v) { r.ampm = v; }));
+        row.appendChild(el("span", "sc-note", "ET"));
+        row.appendChild(rhSelect("rh-scope", t("Conta ou grupo", "Account or group"), scopes, r.scope, scopeLabel, function (v) { r.scope = v; }));
+        row.appendChild(rhSelect("rh-type", t("Tipo", "Content type"), types, r.type, typeLabel, function (v) { r.type = v; }));
+        row.appendChild(btn(t("Remover", "Remove"), "btn-line sm", function () { rh.rows.splice(i, 1); renderRhythm(); }));
+        body.appendChild(row);
+      });
+      var acts = el("div", "rh-actions");
+      acts.appendChild(btn(t("+ Adicionar espaço", "Add a slot"), "btn-line sm", function () { if (rh.rows.length < 35) { rh.rows.push({ dow: 1, hour: "9", minute: "00", ampm: "AM", scope: "all", type: "any" }); } renderRhythm(); }));
+      acts.appendChild(btn(t("Segunda a sexta, 9:00 AM ET", "Monday to Friday, 9:00 AM ET"), "btn-line sm", function () { rh.rows = RH.slotsToRows(RH.DEFAULT_SLOTS); renderRhythm(); }));
+      acts.appendChild(btn(t("Todo dia, 9:00 AM ET", "Every day, 9:00 AM ET"), "btn-line sm", function () { rh.rows = RH.slotsToRows([0, 1, 2, 3, 4, 5, 6].map(function (d) { return { dow: d, time: "09:00", type: "any", scope: "all" }; })); renderRhythm(); }));
+      body.appendChild(acts);
+      body.appendChild(el("p", "sc-note", t("Isto não publica nada. Só cria espaços vazios.", "Nothing is posted by this. It only makes empty slots.")));
+      var foot = el("div", "sheet-foot");
+      foot.appendChild(btn(t("Salvar ritmo", "Save rhythm"), "btn-gold", saveRhythm));
+      foot.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", closeRhythm));
+      body.appendChild(foot);
+    }
+    function saveRhythm() {
+      var rh = state.rh; if (!rh || state.busy) { return Promise.resolve(); }
+      state.busy = true;
+      var fail = function (res, r) { state.busy = false; rh.error = errorText(r, res); renderRhythm(); return null; };
+      return apiFetch("/api/bs/social/posts/rhythm", { method: "POST", body: { slots: RH.rowsToSlots(rh.rows) } }).then(function (r) {
+        return readJson(r).then(function (res) {
+          if (!r.ok) { return fail(res, r); }
+          if (rh.focus === rh.focus0) { return true; }
+          return apiFetch("/api/bs/social/posts/focus", { method: "POST", body: { focus: rh.focus } }).then(function (r2) { return readJson(r2).then(function (res2) { return r2.ok ? true : fail(res2, r2); }); });
+        });
+      }).then(function (ok) {
+        if (!ok) { return null; }
+        state.busy = false; closeRhythm();
+        setMsg(t("Ritmo salvo. Os espaços vazios aparecem no calendário. Isto não publica nada.", "Rhythm saved. Empty slots now show on the calendar. Nothing is posted by this."), false);
+        return load();
+      }).catch(function () { state.busy = false; rh.error = t("Sem conexão.", "No connection."); renderRhythm(); });
+    }
+
     // ---- the New post window -----------------------------------------------------------------------
     // Upload first, in two boxes (English and Portuguese). Each box has its own files, content type, caption and its own
     // three channels. Pressing Schedule here is the person's approval; saving a draft approves nothing.
@@ -1562,7 +1959,7 @@
     }
     function autoSlot(sh) {
       if (!sh.dateAuto || sh.editId) { return; }
-      var s = NP.nextSlot(NP.DEFAULT_SLOTS, takenSlots(), nowMs(), typeForSlot(sh));
+      var s = NP.nextSlot(slotsNow(), takenSlots(), nowMs(), typeForSlot(sh));
       if (!s) { return; }
       sh.date = s.date;
       var h = Number(s.time.slice(0, 2));
@@ -1571,7 +1968,7 @@
     }
     function fileObjs(L) { return L.files.map(function (id) { var m = mediaById(id) || { kind: "image" }; return { id: id, kind: m.kind, alt: L.alts[id] || "" }; }); }
     function syncType(L) { if (L.typeAuto) { L.type = NP.typeOf(fileObjs(L)); } }
-    function openSheet(item) {
+    function openSheet(item, preset) {
       if (!state.data) { return; }
       var sh = { editId: item ? item.id : "", langs: { en: newLang(), pt: newLang() }, active: "en", prevChan: { en: "ig", pt: "ig" }, open: {}, ask: {}, date: "", hour: "9", minute: "00", ampm: "AM", dateAuto: !item, slot: null, error: "", notes: [], uploadMsg: { en: "", pt: "" }, busy: false };
       if (item) {
@@ -1591,7 +1988,14 @@
         return;
       }
       var here = todayDate().slice(0, 7), next = SC.addDays(here + "-01", 32).slice(0, 7), after = SC.addDays(next + "-01", 32).slice(0, 7);
-      ensureMonths([here, next, after]).then(function () { autoSlot(sh); showSheet(sh); });
+      ensureMonths([here, next, after]).then(function () {
+        if (preset) {
+          sh.date = preset.date; sh.dateAuto = false; sh.preset = preset;
+          var ph = Number(preset.time.slice(0, 2));
+          sh.ampm = ph >= 12 ? "PM" : "AM"; sh.hour = String(ph % 12 === 0 ? 12 : ph % 12); sh.minute = preset.time.slice(3, 5);
+        } else { autoSlot(sh); }
+        showSheet(sh);
+      });
     }
     function showSheet(sh) {
       state.sheet = sh;
@@ -1635,6 +2039,7 @@
       body.textContent = "";
       document.getElementById("sheetTitle").textContent = sh.editId ? t("Editar publicação", "Edit post") : t("Nova publicação", "New post");
       if (sh.error) { body.appendChild(el("p", "sc-note is-error np-error", sh.error)); }
+      if (sh.preset) { body.appendChild(el("div", "callout", t("Preenchendo um espaço: " + dayLabel(sh.preset.date) + " " + SC.time12(sh.preset.local) + (sh.preset.slot.type && sh.preset.slot.type !== "any" ? ", " + typeLabel(sh.preset.slot.type).toLowerCase() : "") + ". O horário já está definido.", "Filling a slot: " + dayLabel(sh.preset.date) + " " + SC.time12(sh.preset.local) + (sh.preset.slot.type && sh.preset.slot.type !== "any" ? ", " + typeLabel(sh.preset.slot.type).toLowerCase() : "") + ". The time is already set."))); }
       if (sh.editId) { body.appendChild(el("p", "sc-note", t("Se este post já foi aprovado, ele volta a rascunho e precisa ser aprovado de novo.", "If this post was already approved, it goes back to a draft and must be approved again."))); }
       var grid = el("div", "np-grid");
       var form = el("div", "np-form");
@@ -1969,7 +2374,7 @@
     function pageReady() {
       loadMoved();
       state.view = isMobile() ? "queue" : "month";
-      document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); if (state.sheet) { renderSheet(); } } });
+      document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); if (state.sheet) { renderSheet(); } if (state.rh) { renderRhythm(); } } });
       document.getElementById("prevMonth").addEventListener("click", function () { shiftBy(-1); });
       document.getElementById("nextMonth").addEventListener("click", function () { shiftBy(1); });
       document.getElementById("todayBtn").addEventListener("click", goToday);
@@ -1978,6 +2383,8 @@
       document.getElementById("acctFilter").addEventListener("change", function (e) { state.filter = e.target.value || "all"; renderAll(); });
       document.getElementById("newPostBtn").addEventListener("click", function () { if (state.data) { openSheet(null); } });
       document.getElementById("sheetClose").addEventListener("click", closeSheet);
+      document.getElementById("rhythmBtn").addEventListener("click", openRhythm);
+      document.getElementById("rhythmClose").addEventListener("click", closeRhythm);
       wireDrag(document.getElementById("calHost"));
       CalendarGrid.onBreakpointCross(function () { if (state.data) { load(); } });
       load();

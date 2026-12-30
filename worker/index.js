@@ -80094,7 +80094,7 @@ function bsRoute(path, method, request, env) {
     // Post scheduler (Phase 1, staff only): worker/social-posts-routes.mjs
     if (path === "/api/bs/social/posts" && method === "GET") { return handleBsSocialPosts(request, env, "list", socialPublishDeps()); }
     if (path === "/api/bs/social/posts" && method === "POST") { return handleBsSocialPosts(request, env, "create", socialPublishDeps()); }
-    m = path.match(/^\/api\/bs\/social\/posts\/(update|schedule|cancel|duplicate|mark-posted|retry-now|account)$/);
+    m = path.match(/^\/api\/bs\/social\/posts\/(update|schedule|cancel|duplicate|mark-posted|retry-now|account|rhythm|focus)$/);
     if (m && method === "POST") { return handleBsSocialPosts(request, env, m[1], socialPublishDeps()); }
     m = path.match(/^\/api\/bs\/social\/media\/(start|part|finish|remove)$/);
     if (m && (method === "POST")) { return handleBsSocialPosts(request, env, "media-" + m[1], socialPublishDeps()); }

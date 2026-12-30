@@ -68,6 +68,32 @@ async function youtubePlans(env, biz, from, to) {
             .map((r) => ({ id: r.id, group_id: r.group_id, connection_id: r.connection_id, language: r.language, title: r.title, description: r.description, media_ids: parseIdList(r.media_ids), scheduled_local: r.scheduled_local, status: r.status }));
     } catch (e) { return []; }
 }
+// ---- the rhythm (slots), the focus setting and the numbers behind the stars (Phase 3) ------------------------------------
+// A slot is only a place on the calendar. Nothing here posts, schedules or approves anything.
+const RH_TYPES = ["any", "reel", "clip", "tip", "carousel"];
+const RH_MAX = 35;
+const rhTable = async (env, biz) => { try { await env.DB.prepare("SELECT 1 AS ok FROM sched_rhythm_slot WHERE business_id = ? LIMIT 1").bind(biz).first(); await env.DB.prepare("SELECT 1 AS ok FROM sched_setting WHERE business_id = ? LIMIT 1").bind(biz).first(); return true; } catch (e) { return false; } };
+async function rhythmOf(env, biz) {
+    try {
+        const slots = ((await env.DB.prepare("SELECT id, dow, time_local, content_type, scope FROM sched_rhythm_slot WHERE business_id = ? ORDER BY dow, time_local, position, id LIMIT 100").bind(biz).all()).results || []).map((r) => ({ id: r.id, dow: r.dow, time: r.time_local, type: r.content_type, scope: r.scope }));
+        const mark = await env.DB.prepare("SELECT value FROM sched_setting WHERE business_id = ? AND key = 'rhythm_saved'").bind(biz).first();
+        const focus = await env.DB.prepare("SELECT value FROM sched_setting WHERE business_id = ? AND key = 'focus'").bind(biz).first();
+        return { rhythm: { saved: !!mark || slots.length > 0, slots }, focus: focus && focus.value ? focus.value : "instagram" };
+    } catch (e) { return { rhythm: { saved: false, slots: [] }, focus: "instagram" }; }
+}
+// The newest reading of reach for each posted item of the month: Instagram "reach", Facebook "post_total_media_view_unique".
+// The platform's own number wins over one added by hand, then the later day. A post with no reading is simply not listed.
+async function statsOf(env, biz, from, to) {
+    try {
+        const list = (await env.DB.prepare("SELECT i.id AS item_id, m.value AS value, m.source AS source, m.day AS day FROM sched_item i JOIN social_connection c ON c.id = i.connection_id AND c.business_id = i.business_id JOIN social_post p ON p.business_id = i.business_id AND p.connection_id = i.connection_id AND p.platform_post_id = i.platform_post_id JOIN social_post_metric m ON m.business_id = p.business_id AND m.post_id = p.id AND m.part = '' AND ((c.network = 'instagram' AND m.metric = 'reach') OR (c.network = 'facebook' AND m.metric = 'post_total_media_view_unique')) WHERE i.business_id = ? AND i.status = 'published' AND i.scheduled_local >= ? AND i.scheduled_local < ? LIMIT 2000").bind(biz, from, to).all()).results || [];
+        const out = {};
+        for (const r of list) {
+            const cur = out[r.item_id], better = !cur || (r.source === "api" && cur.source !== "api") || (r.source === cur.source && r.day > cur.day);
+            if (better) { out[r.item_id] = { reach: Number(r.value), source: r.source, day: r.day }; }
+        }
+        return out;
+    } catch (e) { return {}; }
+}
 const mediaOut = (m) => ({ id: m.id, kind: m.kind, mime: m.mime, bytes: m.bytes, width: m.width, height: m.height, alt_text: m.alt_text, check_state: m.check_state });
 
 async function readBody(request, deps) {
@@ -96,8 +122,9 @@ async function listAction(request, env, deps, biz, ms) {
     const more = extra.length ? await mediaFor(env, biz, extra) : [];
     const ytAccounts = ((await env.DB.prepare("SELECT id, language, name, state FROM social_connection WHERE business_id = ? AND network = 'youtube' ORDER BY language").bind(biz).all()).results || []).map((c) => ({ id: c.id, language: c.language, name: c.name, state: c.state }));
     const ytPlans = await youtubePlans(env, biz, month + "-01 00:00", next + "-01 00:00");
+    const rh = await rhythmOf(env, biz), stats = await statsOf(env, biz, month + "-01 00:00", next + "-01 00:00");
     return deps.jsonOk({
-        youtube_accounts: ytAccounts, youtube_plans: ytPlans,
+        youtube_accounts: ytAccounts, youtube_plans: ytPlans, rhythm: rh.rhythm, focus: rh.focus, stats,
         month, now_ms: ms, publishing_enabled: env.SOCIAL_PUBLISH_ENABLED === "1", zone: ZONE,
         items: items.map((r) => itemOut(r, marked)), unscheduled: unscheduled.map((r) => itemOut(r, marked)),
         needs_you: { items: needs.map((r) => itemOut(r, marked)), reapprove: marks.map((r) => itemOut(r, marked)), accounts: accounts.filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
@@ -330,6 +357,37 @@ async function accountAction(env, deps, biz, body, actor, ms) {
     return deps.jsonOk({ account: { id: conn.id, posting_enabled: !!a.posting_enabled, daily_cap: a.daily_cap } });
 }
 
+async function rhythmAction(env, deps, biz, body, actor, ms) {
+    if (!body || !Array.isArray(body.slots) || body.slots.length > RH_MAX) { return bad(deps); }
+    const clean = [];
+    for (const x of body.slots) {
+        if (!x || typeof x !== "object" || Array.isArray(x)) { return bad(deps); }
+        const hh = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(typeof x.time === "string" ? x.time : "");
+        if (!Number.isInteger(x.dow) || x.dow < 0 || x.dow > 6 || !hh || !RH_TYPES.includes(x.type) || typeof x.scope !== "string") { return bad(deps); }
+        if (!["all", "en", "pt"].includes(x.scope)) {
+            if (!ID_RE.test(x.scope) || !(await getConn(env, biz, x.scope))) { return bad(deps); }
+        }
+        clean.push({ dow: x.dow, time: x.time, type: x.type, scope: x.scope });
+    }
+    if (!(await rhTable(env, biz))) { return deps.jsonErr2("O ritmo ainda não está disponível.", "The rhythm is not available yet.", 409, { available: false }); }
+    await env.DB.prepare("DELETE FROM sched_rhythm_slot WHERE business_id = ?").bind(biz).run();
+    let pos = 0;
+    for (const x of clean) {
+        await env.DB.prepare("INSERT INTO sched_rhythm_slot (id, business_id, dow, time_local, content_type, scope, position, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), biz, x.dow, x.time, x.type, x.scope, pos++, actor, iso(ms)).run();
+    }
+    await env.DB.prepare("INSERT INTO sched_setting (business_id, key, value, updated_by, updated_at) VALUES (?, 'rhythm_saved', '1', ?, ?) ON CONFLICT (business_id, key) DO UPDATE SET updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(biz, actor, iso(ms)).run();
+    await log(env, biz, null, actor, "rhythm", clean.length + " slots", null, ms);
+    return deps.jsonOk({ slots: (await rhythmOf(env, biz)).rhythm.slots });
+}
+async function focusAction(env, deps, biz, body, actor, ms) {
+    if (!body || typeof body.focus !== "string") { return bad(deps); }
+    if (body.focus !== "instagram" && (!ID_RE.test(body.focus) || !(await getConn(env, biz, body.focus)))) { return bad(deps); }
+    if (!(await rhTable(env, biz))) { return deps.jsonErr2("O canal de foco ainda não está disponível.", "The focus setting is not available yet.", 409, { available: false }); }
+    await env.DB.prepare("INSERT INTO sched_setting (business_id, key, value, updated_by, updated_at) VALUES (?, 'focus', ?, ?, ?) ON CONFLICT (business_id, key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(biz, body.focus, actor, iso(ms)).run();
+    await log(env, biz, null, actor, "focus", body.focus, null, ms);
+    return deps.jsonOk({ focus: body.focus });
+}
+
 // ---- media upload (8 MB parts, R2 multipart for big videos) ------------------------------------------------------------------
 const partCount = (bytes) => Math.max(1, Math.ceil(bytes / MEDIA_LIMITS.partBytes));
 async function mediaStart(env, deps, biz, body, actor, ms) {
@@ -490,6 +548,8 @@ export async function handleBsSocialPosts(request, env, action, deps, extra) {
         case "mark-posted": return await markPostedAction(env, deps, biz, body, actor, ms);
         case "retry-now": return await retryNowAction(env, deps, biz, body, actor, ms);
         case "account": return await accountAction(env, deps, biz, body, actor, ms);
+        case "rhythm": return await rhythmAction(env, deps, biz, body, actor, ms);
+        case "focus": return await focusAction(env, deps, biz, body, actor, ms);
         case "media-start": return await mediaStart(env, deps, biz, body, actor, ms);
         case "media-finish": return await mediaFinish(env, deps, biz, body, actor, ms);
         case "media-remove": return await mediaRemove(env, deps, biz, body, actor, ms);

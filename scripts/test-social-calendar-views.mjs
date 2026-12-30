@@ -179,5 +179,6 @@ t("every time is Eastern and 12 hour (AM or PM, ET)", [/ ET/.test(code), /AM|PM/
 t("accounts show network and language (IG EN style tag)", /acctTag/.test(code), true);
 t("the English and Portuguese button still redraws every word", /apex:langchange/.test(code), true);
 t("the posting switch per account and the New post sheet are kept (Phase 2 rebuilds the sheet)", [/posts\/account/.test(code), /function openSheet\(/.test(code), /function saveSheet\(/.test(code)], [true, true, true]);
-t("Phase 2 and 3 are NOT started: no rhythm editor, no focus setting, no performance stars yet", [/rhythm|ritmo/i.test(code.replace(/\/\*[\s\S]*?\*\//g, "")), /focus channel|canal de foco/i.test(code), /\u2605/.test(code)], [false, false, false]);
+// 2026-12-29: Nicole moved the scope, Phase 3 was built in the same run. The line that said "Phase 2 and 3 are NOT started" now says what Phase 3 added.
+t("Phase 3 is built: a rhythm editor, a focus setting and performance stars (tested in test-social-rhythm-and-insight)", [/rhythm|ritmo/i.test(code.replace(/\/\*[\s\S]*?\*\//g, "")), /focus channel|canal de foco/i.test(code), /\\u2605|\u2605/.test(code)], [true, true, true]);
 finish();

@@ -420,7 +420,9 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
     const src = code.replace(/(^|\s)\/\*[\s\S]*?\*\//g, "$1");
     t("C the old sheet is gone: one openSheet and one saveSheet still exist for the tests and the Edit button", [/function openSheet\(/.test(src), /function saveSheet\(/.test(src)], [true, true]);
     t("C no tomorrow() from the browser clock any more (the slot comes from the Eastern clock)", /function tomorrow\(/.test(src), false);
-    t("C the Phase 2 code does not use the words of Phase 3", /rhythm|ritmo/i.test(src), false);
+    // Phase 3 was built right after Phase 2 in the same run (Nicole's change of scope), so the old check that the page had no rhythm
+    // words is now only made for the rules block of this window: the New post rules do not own the rhythm.
+    t("C the New post rules block holds no rhythm code of its own (the slots come from the page)", /rhythm|ritmo/i.test(between(code, "/* NP-LOGIC-START */", "/* NP-LOGIC-END */").replace(/\/\*[\s\S]*?\*\//g, "")), false);
     t("C upload: pictures still become JPEG in the browser and videos are sent in parts", [/function toJpeg\(/.test(src), /media\/start/.test(src), /media\/finish/.test(src)], [true, true, true]);
     t("C no innerHTML, confirm, alert or prompt", [/innerHTML\s*=/.test(src.replace(/ZZZ/, "")), /\b(confirm|alert|prompt)\s*\(/.test(src)], [false, false]);
 }

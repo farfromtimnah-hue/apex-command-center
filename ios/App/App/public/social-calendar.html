@@ -94,23 +94,30 @@
       --header:   #1a1a1d;
       --gold:     #C9A43A;
       --gold-dim: rgba(201,164,58,0.14);
+      --gold-hi:  #e3c778;
       --brown:    #7a5c2e;
       --text:     #1a1a1d;
+      --ink:      #111112;
       --muted:    #6b6660;
       --border:   #e8e2d9;
       --card:     #ffffff;
+      --red:      #b42d28;
+      --red-dim:  rgba(180,45,40,.09);
+      --fill:     rgba(120,120,128,.12);
       --radius:   10px;
       --shadow:   0 2px 16px rgba(26,26,29,0.08);
     }
 
-    body { font-family: 'Inter', sans-serif; background: var(--surface); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+    body { font-family: 'Inter', sans-serif; background: var(--surface); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; line-height: 1.4; }
 
     /* Bilingual */
     body.lang-pt .show-en { display: none; }
     body.lang-en .show-pt { display: none; }
 
-    /* Header (same as social.html) */
+    /* Header (the app's black header with the real logo) */
     #appHeader { background: var(--header); height: 64px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 16px; }
+    .header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .hdr-logo { height: 30px; width: auto; display: none; }
     .header-right { display: flex; align-items: center; gap: 14px; }
     .user-pill { display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.7); font-size: 13px; }
     .role-badge { background: var(--gold-dim); border: 1px solid rgba(201,164,58,0.4); color: var(--gold); font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; padding: 2px 8px; border-radius: 10px; }
@@ -127,65 +134,151 @@
     @keyframes spin { to { transform: rotate(360deg); } }
     #appMain { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 
-    .page-wrap { padding: 28px 32px; display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 1144px; margin: 0 auto; }
-    .page-title { font-size: 32px; line-height: 1.15; }
-    .page-sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
+    .page-wrap { padding: 28px 32px 56px; display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 1240px; margin: 0 auto; min-width: 0; }
+    .page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .page-head-text { margin-right: auto; min-width: 0; }
+    .page-title { font-size: 30px; line-height: 1.15; }
+    .page-sub { font-size: 14px; color: var(--muted); margin-top: 4px; max-width: 760px; }
     .social-top { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
     .social-msg { font-size: 14px; color: var(--muted); min-height: 0; }
     .social-msg:empty { display: none; }
-    .social-msg.is-error { color: var(--red, #b42d28); }
-    .sc-card { background: var(--card); border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .social-msg.is-error { color: var(--red); }
+    .sc-card { background: var(--card); border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .sc-card h2 { font-size: 17px; }
     .sc-note { font-size: 14px; color: var(--muted); }
-    .sc-note.is-error { color: var(--red, #b42d28); }
+    .sc-note.is-error { color: var(--red); }
     .sc-actions { display: flex; gap: 10px; flex-wrap: wrap; }
     .sc-form { display: flex; flex-direction: column; gap: 10px; }
     .sc-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-    .sc-form input, .sc-form select { font: inherit; font-size: 16px; min-height: 46px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 8px 12px; }
+    .sc-form input, .sc-form select { font: inherit; font-size: 16px; min-height: 46px; width: 100%; border-radius: 14px; border: 1px solid transparent; background: var(--fill); color: var(--text); padding: 8px 12px; }
     .sc-form select { -webkit-appearance: menulist; appearance: auto; }
-    .sc-form textarea { font: inherit; font-size: 16px; width: 100%; min-height: 96px; border-radius: 14px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 10px 12px; resize: vertical; }
+    .sc-form textarea { font: inherit; font-size: 16px; width: 100%; min-height: 96px; border-radius: 14px; border: 1px solid transparent; background: var(--fill); color: var(--text); padding: 10px 12px; resize: vertical; }
     .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
     .page-wrap button:disabled, .modal-box button:disabled { opacity: .5; cursor: default; }
-    .page-wrap button:focus-visible, .modal-box button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-    .btn-gold, .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
-    .btn-gold { background: var(--text); color: #fff; border: 0; }
-    .btn-line { background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
-    .empty-state { color: var(--muted); font-size: 14px; padding: 12px 0; }
+    .page-wrap button:focus-visible, .modal-box button:focus-visible, .toast button:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible, .pc:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    .btn-gold { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 20px; border-radius: 999px; cursor: pointer; background: var(--gold-dim); color: var(--text); border: 1.5px solid var(--gold); }
+    .btn-gold:hover { background: rgba(201,164,58,0.26); }
+    .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; background: var(--card); color: var(--text); border: 1px solid rgba(17,17,18,.3); }
+    .btn-line:hover { border-color: var(--gold); }
+    .btn-gold.sm, .btn-line.sm { min-height: 36px; padding: 4px 14px; font-size: 13px; }
+    .empty-state { color: var(--muted); font-size: 14px; padding: 12px 0; line-height: 1.45; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-    /* Needs you bar */
-    .need-bar { background: rgba(180,45,40,.09); border-radius: 22px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
-    .need-bar[hidden] { display: none; }
-    .need-bar h2 { font-size: 17px; color: var(--red, #b42d28); }
-    .need-row { display: flex; flex-direction: column; gap: 6px; background: var(--card); border-radius: 14px; padding: 10px 12px; }
-    .need-why { font-size: 14px; }
-    .off-bar { background: var(--gold-dim); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
+    /* View switch, filter, month bar */
+    .seg { display: inline-flex; background: var(--fill); border-radius: 999px; padding: 3px; }
+    .seg button { font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); background: transparent; border: 1.5px solid transparent; border-radius: 999px; padding: 6px 16px; min-height: 38px; cursor: pointer; }
+    .seg button.on { background: var(--gold-dim); color: var(--text); border-color: var(--gold); }
+    .filter-sel { font: inherit; font-size: 14px; font-weight: 500; min-height: 44px; max-width: 280px; border-radius: 999px; border: 1px solid rgba(17,17,18,.3); background: var(--card); color: var(--text); padding: 6px 14px; }
+    .cal-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .cal-title { font-size: 20px; font-weight: 700; min-width: 190px; text-align: center; }
+    .cal-note { font-size: 13px; color: var(--muted); }
+
+    /* Banners and the Needs you bar */
+    .off-bar { background: var(--red-dim); border: 1px solid var(--red); color: var(--red); border-radius: 14px; padding: 12px 16px; font-size: 14px; font-weight: 600; }
     .off-bar[hidden] { display: none; }
+    .needs-wrap { display: flex; flex-direction: column; gap: 10px; }
+    .needs-wrap[hidden] { display: none; }
+    .needs { background: var(--gold-dim); border: 1px solid var(--gold); border-radius: 14px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .needs b { font-size: 15px; }
+    .needs .n { background: var(--ink); color: #fff; border-radius: 999px; min-width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; padding: 0 8px; }
+    .needs .sp { flex: 1; }
+    .needs-sub { font-size: 14px; }
+    .need-list { display: flex; flex-direction: column; gap: 10px; }
+    .need-row { display: flex; flex-direction: column; gap: 6px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; }
+    .need-why { font-size: 14px; }
 
     /* Accounts */
     .acct-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-    .acct { display: flex; flex-direction: column; gap: 4px; background: var(--card); border-radius: 14px; padding: 10px 12px; font-size: 14px; }
+    .acct { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border-radius: 14px; padding: 10px 12px; font-size: 14px; }
     .acct b { font-size: 15px; overflow-wrap: anywhere; }
     .acct-health { color: var(--muted); font-size: 13px; }
-    .acct-health.is-warn { color: var(--red, #b42d28); }
+    .acct-health.is-warn { color: var(--red); }
     .acct label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
     .acct input { width: 22px; height: 22px; }
 
-    /* Calendar */
-    .cal-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .cal-title { font-size: 20px; font-weight: 700; min-width: 170px; text-align: center; }
-    .cal-note { font-size: 13px; color: var(--muted); }
-    .cgrid-chip.is-warn { background: var(--red, #b42d28); color: #fff; }
-    .chip-tag { font-weight: 700; margin-right: 4px; }
-    .day-list { display: flex; flex-direction: column; gap: 10px; }
-    .post-row { display: flex; flex-direction: column; gap: 8px; background: var(--card); border-radius: 18px; padding: 12px 14px; min-width: 0; }
+    /* Status dots (one shape and color per status, the word is always written too) */
+    .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; display: inline-block; border: 2px solid var(--muted); background: transparent; vertical-align: middle; }
+    .st-draft { border-style: dashed; }
+    .st-needs { border-color: var(--gold); border-width: 3px; }
+    .st-scheduled { border-color: var(--gold); background: var(--gold); }
+    .st-posting { border-color: var(--gold); background: linear-gradient(90deg, var(--gold) 50%, transparent 50%); }
+    .st-posted { border-color: var(--ink); background: var(--ink); }
+    .st-held { border-radius: 2px; border-color: var(--muted); background: var(--muted); }
+    .st-failed { border-color: var(--red); background: var(--red); }
+    .st-notsent { border-color: var(--red); background: transparent; }
+    .st-unknown { border-color: var(--red); border-style: dashed; border-width: 3px; }
+    .status-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--fill); border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; }
+    .status-chip.is-warn { background: var(--red-dim); color: var(--red); }
+
+    /* Post cards in the grids */
+    .pc { display: flex; flex-direction: column; gap: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px; min-width: 0; cursor: pointer; line-height: 1.25; text-align: left; }
+    .pc[draggable=true] { cursor: grab; }
+    .pc:hover { border-color: var(--gold); }
+    .pc.dragging, .qrow.dragging { opacity: .4; }
+    .pc.hl, .qrow.hl { animation: pulse 1.6s ease 2; }
+    @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 4px var(--gold-hi); } }
+    .pm { font-size: 11px; font-weight: 700; display: flex; gap: 5px; align-items: center; }
+    .pm .dot { width: 9px; height: 9px; border-width: 2px; }
+    .px { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pn { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pc.big { flex-direction: row; gap: 8px; padding: 6px; align-items: flex-start; }
+    .pc.big .px { white-space: normal; }
+    .pc-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+    .pc .thumb { width: 34px; height: 34px; border-radius: 6px; }
+    .dov { background: var(--gold-dim) !important; box-shadow: inset 0 0 0 2px var(--gold) !important; }
+
+    /* Week view */
+    .wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--card); }
+    .wk-col { border-right: 1px solid var(--border); min-height: 300px; padding: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; cursor: pointer; }
+    .wk-col:last-child { border-right: 0; }
+    .wk-col.today .wk-head { color: var(--gold); }
+    .wk-col.sel { box-shadow: inset 0 0 0 2px var(--gold); }
+    .wk-head { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .lane { display: flex; flex-direction: column; gap: 4px; border-top: 1px dashed var(--border); padding-top: 4px; min-width: 0; }
+    .lh { font-size: 11px; font-weight: 600; color: var(--muted); }
+    .lnone { font-size: 11px; color: var(--muted); }
+
+    /* Queue view */
+    .queue { display: flex; flex-direction: column; gap: 8px; }
+    .qh { font-size: 14px; font-weight: 700; padding: 10px 12px 4px; margin-top: 6px; border-radius: 10px; display: flex; gap: 8px; align-items: center; }
+    .qh .today-tag { background: var(--gold-dim); border: 1px solid var(--gold); border-radius: 999px; font-size: 11px; padding: 0 8px; }
+    .qrow { display: flex; gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 8px 10px; flex-wrap: wrap; }
+    .qrow[draggable=true] { cursor: grab; }
+    .grip { color: var(--muted); font-size: 16px; flex: none; width: 16px; text-align: center; }
+    .qmain { flex: 1; min-width: 140px; }
+    .qmain b { display: block; font-size: 14px; overflow-wrap: anywhere; }
+    .qmain span { display: block; font-size: 12px; color: var(--muted); }
+    .qedit { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; background: var(--surface); border-radius: 12px; padding: 10px; }
+    .qedit .field-group { flex: 0 1 auto; min-width: 80px; }
+    .qedit input[type=date], .qedit select { font: inherit; font-size: 15px; min-height: 44px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); color: var(--text); padding: 6px 10px; }
+
+    /* Legend */
+    .legend-items { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; }
+    .legend-it { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; min-width: 0; }
+    .legend-it b { display: block; font-size: 14px; }
+    .legend-it span { color: var(--muted); font-size: 12px; }
+    .legend-it .dot { margin-top: 3px; }
+
+    /* Day list and post rows */
+    .day-list[hidden] { display: none; }
+    .day-list { display: flex; flex-direction: column; gap: 12px; }
+    .day-list h2 { font-size: 17px; }
+    .post-row { display: flex; flex-direction: column; gap: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 14px 16px; min-width: 0; }
     .post-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
     .post-top b { color: var(--text); font-size: 15px; }
-    .status-chip { background: var(--fill, rgba(120,120,128,.12)); border-radius: 999px; padding: 0 10px; font-size: 12px; font-weight: 700; color: var(--text); }
-    .status-chip.is-warn { background: rgba(180,45,40,.09); color: var(--red, #b42d28); }
+    .tag { display: inline-block; font-size: 10px; font-weight: 800; border-radius: 6px; padding: 0 5px; background: var(--ink); color: #fff; }
+    .tag.pt { background: var(--gold); color: var(--text); }
     .post-words { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-    .post-why { font-size: 14px; color: var(--red, #b42d28); }
+    .post-why { font-size: 14px; color: var(--red); }
     .post-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
-    .thumb { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: var(--fill, rgba(120,120,128,.12)); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
+    .thumb { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: var(--fill); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
     .post-link { font-size: 14px; overflow-wrap: anywhere; }
+
+    /* Undo toast (the one thing that sits over the page) */
+    .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 14px 12px 18px; border-radius: 16px; font-size: 14px; font-weight: 600; z-index: 120; max-width: 92%; box-shadow: 0 8px 24px rgba(0,0,0,.3); display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .toast[hidden] { display: none; }
+    .toast button { font: inherit; font-size: 13px; font-weight: 700; min-height: 36px; padding: 4px 14px; border-radius: 999px; border: 1.5px solid var(--gold); background: transparent; color: var(--gold-hi); cursor: pointer; }
+    .toast .toast-close { border-color: rgba(255,255,255,.35); color: #fff; }
 
     /* Sheet (matches the gm.js modals: overlay, rounded box, sticky header, field groups) */
     .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.32); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
@@ -216,10 +309,29 @@
     .preview .post-words { -webkit-line-clamp: 6; }
     .sheet-foot { display: flex; gap: 10px; flex-wrap: wrap; }
 
+    @media (max-width: 1000px) {
+      .legend-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     @media (max-width: 768px) {
-      .page-wrap { padding: 20px 14px; }
+      #appHeader { padding: 0 14px; }
+      .hdr-logo { display: block; }
+      .header-left { margin-right: auto; }
+      .drag-hint { display: none; }
+      .filter-sel { order: 5; flex: 1 1 100%; max-width: 100%; }
+      .cal-title { order: -1; flex: 1 1 100%; text-align: left; }
+      .cal-bar .btn-line { flex: 1; padding: 10px 8px; font-size: 13px; white-space: nowrap; }
+      .qmain { flex-basis: calc(100% - 30px); }
+      .qrow .status-chip { margin-right: auto; }
+      .page-wrap { padding: 20px 14px 48px; gap: 16px; }
+      .page-title { font-size: 24px; }
+      .seg button[data-view="week"] { display: none; }
+      .seg button[data-view="queue"] { order: -1; }
+      .cal-title { min-width: 0; font-size: 18px; }
+      .legend-items { grid-template-columns: minmax(0, 1fr); }
       .modal-overlay { padding: 0; align-items: flex-end; }
       .modal-box { border-radius: 28px 28px 0 0; max-height: 94%; }
+      .toast { bottom: 76px; width: calc(100% - 24px); max-width: 520px; }
+      .qedit { align-items: stretch; }
     }
   </style>
   <script src="bs-ui.js?v=1798312922"></script>
@@ -229,6 +341,9 @@
 <body class="lang-pt">
 
   <header id="appHeader">
+    <div class="header-left">
+      <img class="hdr-logo" src="assets/apex-logo-plain.png" alt="Apex">
+    </div>
     <div class="header-right">
       <div class="user-pill">
         <span id="headerEmail"></span>
@@ -257,27 +372,40 @@
       <main id="appMain" hidden>
         <div class="page-wrap">
           <div class="social-top">
-            <div>
-              <h1 class="page-title"><span class="show-pt">Calendário de posts</span><span class="show-en">Post calendar</span></h1>
-              <p class="page-sub"><span class="show-pt">Escreva, escolha as contas, a data e a hora (Leste, ET) e aperte Agendar. O Apex publica na hora marcada. Só sai o que uma pessoa agendou.</span><span class="show-en">Write, choose the accounts, the date and the time (Eastern, ET) and press Schedule. Apex posts at the chosen time. Only what a person scheduled goes out.</span></p>
+            <div class="page-head">
+              <div class="page-head-text">
+                <h1 class="page-title"><span class="show-pt">Calendário de posts</span><span class="show-en">Post calendar</span></h1>
+                <p class="page-sub"><span class="show-pt">Escreva, escolha as contas, a data e a hora (Leste, ET) e aperte Agendar. O Apex publica na hora marcada. Só sai o que uma pessoa agendou.</span><span class="show-en">Write, choose the accounts, the date and the time (Eastern, ET) and press Schedule. Apex posts at the chosen time. Only what a person scheduled goes out.</span></p>
+              </div>
+              <div class="seg" id="viewSeg" role="group" aria-label="View">
+                <button type="button" data-view="month"><span class="show-pt">Mês</span><span class="show-en">Month</span></button>
+                <button type="button" data-view="week"><span class="show-pt">Semana</span><span class="show-en">Week</span></button>
+                <button type="button" data-view="queue"><span class="show-pt">Fila</span><span class="show-en">Queue</span></button>
+              </div>
+              <select class="filter-sel" id="acctFilter" aria-label="Filter by account"></select>
+              <button type="button" class="btn-gold" id="newPostBtn"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></button>
             </div>
             <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
             <div class="social-msg" id="topMsg" role="status"></div>
           </div>
-          <div class="off-bar" id="offBar" hidden><span class="show-pt">A publicação automática está desligada. Os posts ficam agendados, mas nada sai até ela ser ligada.</span><span class="show-en">Automatic publishing is switched off. Posts stay scheduled, but nothing goes out until it is switched on.</span></div>
-          <section class="need-bar" id="needBar" hidden aria-live="polite"></section>
-          <section><div class="acct-grid" id="acctGrid"></div></section>
+          <div class="off-bar" id="offBar" role="alert" hidden><span class="show-pt">A publicação automática está desligada. Você pode escrever e agendar posts, mas nada sai até ela ser ligada.</span><span class="show-en">Automatic publishing is switched off. You can write and schedule posts, but nothing goes out until it is switched on.</span></div>
+          <section class="needs-wrap" id="needBar" hidden aria-live="polite"></section>
           <section class="sc-card">
             <div class="cal-bar">
-              <button type="button" class="btn-line" id="prevMonth"><span class="show-pt">Mês anterior</span><span class="show-en">Previous month</span></button>
+              <button type="button" class="btn-line" id="prevMonth"></button>
               <div class="cal-title" id="calTitle"></div>
-              <button type="button" class="btn-line" id="nextMonth"><span class="show-pt">Próximo mês</span><span class="show-en">Next month</span></button>
-              <button type="button" class="btn-gold" id="newPostBtn"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></button>
+              <button type="button" class="btn-line" id="nextMonth"></button>
+              <button type="button" class="btn-line" id="todayBtn"><span class="show-pt">Hoje</span><span class="show-en">Today</span></button>
             </div>
-            <p class="cal-note"><span class="show-pt">O post sai em até 5 minutos do horário marcado. Horário de Leste (ET).</span><span class="show-en">A post goes out within 5 minutes of the time. Times are Eastern (ET).</span></p>
+            <p class="cal-note"><span class="show-pt">O post sai em até 5 minutos do horário marcado. Horário de Leste (ET). <span class="drag-hint">Arraste um post para outro dia para mudar a data. </span>Use Mover para mudar a data ou a hora; o post precisa ser aprovado de novo.</span><span class="show-en">A post goes out within 5 minutes of the time. Times are Eastern (ET). <span class="drag-hint">Drag a post to another day to change its date. </span>Use Move to change the date or time; the post needs approval again.</span></p>
             <div id="calHost"></div>
           </section>
           <section class="day-list" id="dayList"></section>
+          <section class="sc-card" id="legend"></section>
+          <section class="sc-card">
+            <h2><span class="show-pt">Contas</span><span class="show-en">Accounts</span></h2>
+            <div class="acct-grid" id="acctGrid"></div>
+          </section>
         </div>
       </main>
     </div>
@@ -292,6 +420,8 @@
       <div class="modal-body" id="sheetBody"></div>
     </div>
   </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script
     src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js"
@@ -394,16 +524,122 @@
     }
 
     /* CALENDAR-START */
-    var state = { month: "", data: null, selected: "", sheet: null, loadError: "", confirm: null, busy: false };
+    /* SC-LOGIC-START */
+    var SC = (function () {
+      var ZONE = "America/New_York";
+      var MOVABLE = ["draft", "scheduled", "held", "failed"];
+      var LEAD_MIN = 10;
+      // [Portuguese word, English word, Portuguese meaning, English meaning]
+      var STATUS_WORDS = {
+        draft:     ["Rascunho", "Draft", "Ainda sendo escrito. Não agendado. Não será publicado.", "Still being written. Not scheduled. Will not post."],
+        needs:     ["Precisa da sua aprovação", "Needs your approval", "Esperando uma pessoa aprovar. Não será publicado antes disso.", "Waiting for a person to approve it. Will not post until then."],
+        scheduled: ["Agendado", "Scheduled", "Aprovado. O Apex publica no horário mostrado.", "Approved. Apex will post it at the time shown."],
+        posting:   ["Publicando", "Posting", "Sendo enviado para a rede agora, ou esperando outra tentativa.", "Being sent to the network now, or waiting for another try."],
+        posted:    ["Publicado", "Posted", "Está no ar na rede.", "It is live on the network."],
+        held:      ["Em espera", "Held", "Parado. Não sai até ser aprovado de novo.", "Stopped. It will not go out until it is approved again."],
+        failed:    ["Falhou", "Failed", "A rede recusou. Nada foi publicado.", "The network refused it. Nothing was posted."],
+        notsent:   ["Não enviado", "Did not send", "Cancelado ou atrasado demais. Nada foi publicado.", "Canceled or too late. Nothing was posted."],
+        unknown:   ["Resultado desconhecido", "Unknown outcome", "Não conseguimos confirmar se foi publicado. Confira na rede antes de tentar de novo.", "We could not confirm if it posted. Check the network before trying again."]
+      };
+      var ORDER = ["draft", "needs", "scheduled", "posting", "posted", "held", "failed", "notsent", "unknown"];
+      var WARN = ["failed", "unknown", "held", "notsent"];
+      function p2(n) { return n < 10 ? "0" + n : String(n); }
+      function validDate(s) {
+        if (typeof s !== "string" || !/^\d{4}-\d\d-\d\d$/.test(s)) { return false; }
+        var d = new Date(Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10))));
+        return d.getUTCFullYear() === Number(s.slice(0, 4)) && d.getUTCMonth() === Number(s.slice(5, 7)) - 1 && d.getUTCDate() === Number(s.slice(8, 10));
+      }
+      // Calendar arithmetic on date text. UTC is used only as a neutral calculator, so a clock change never slips a day.
+      function addDays(date, n) {
+        var d = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)) + n));
+        return d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1) + "-" + p2(d.getUTCDate());
+      }
+      function dow(date) { return new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)))).getUTCDay(); }
+      function weekDates(date) {
+        var start = addDays(date, -dow(date)), out = [];
+        for (var i = 0; i < 7; i++) { out.push(addDays(start, i)); }
+        return out;
+      }
+      function monthsOf(dates) {
+        var out = [];
+        dates.forEach(function (d) { var m = d.slice(0, 7); if (out.indexOf(m) < 0) { out.push(m); } });
+        return out;
+      }
+      function statusKey(it, moved) {
+        var s = it && it.status;
+        if (s === "draft") { return moved && moved.indexOf(it.id) >= 0 ? "needs" : "draft"; }
+        if (s === "scheduled") { return "scheduled"; }
+        if (s === "preparing" || s === "publishing" || s === "retry") { return "posting"; }
+        if (s === "published") { return "posted"; }
+        if (s === "held") { return "held"; }
+        if (s === "failed") { return it.error_code === "too_late" ? "notsent" : "failed"; }
+        if (s === "unknown") { return "unknown"; }
+        if (s === "canceled") { return "notsent"; }
+        return "draft";
+      }
+      function isMovable(it) {
+        return !!it && MOVABLE.indexOf(it.status) >= 0 && typeof it.scheduled_local === "string" && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(it.scheduled_local);
+      }
+      // The clock in New York as "YYYY-MM-DD HH:MM" (24 hour text, only used to compare two times).
+      function easternLocal(ms) {
+        var f = new Intl.DateTimeFormat("en-US", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit" });
+        var o = {};
+        f.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; });
+        var h = Number(o.hour) % 12 + (String(o.dayPeriod).toUpperCase() === "PM" ? 12 : 0);
+        return o.year + "-" + o.month + "-" + o.day + " " + p2(h) + ":" + o.minute;
+      }
+      function time12(local) {
+        if (typeof local !== "string" || local.length < 16) { return ""; }
+        var h = Number(local.slice(11, 13)), m = local.slice(14, 16);
+        return (h % 12 === 0 ? 12 : h % 12) + ":" + m + " " + (h >= 12 ? "PM" : "AM");
+      }
+      function refuse(code, pt, en) { return { ok: false, code: code, pt: pt, en: en }; }
+      // A move changes the date (and, from the Move box, the time). It is only an update of the post:
+      // it never approves anything. An approved post that is moved goes back to needing approval.
+      function planMove(it, date, nowMs, hhmm) {
+        if (!it || MOVABLE.indexOf(it.status) < 0) { return refuse("not_movable", "Este post não pode ser movido agora.", "This post cannot be moved now."); }
+        if (!validDate(date)) { return refuse("bad_date", "Data inválida.", "Invalid date."); }
+        var cur = typeof it.scheduled_local === "string" ? it.scheduled_local : "";
+        var time = hhmm !== undefined && hhmm !== null && hhmm !== "" ? String(hhmm) : (cur ? cur.slice(11, 16) : "");
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) { return refuse("bad_time", "Escolha um horário válido.", "Choose a valid time."); }
+        var local = date + " " + time;
+        if (cur && local === cur) { return refuse("same", "", ""); }
+        if (local < easternLocal(nowMs + LEAD_MIN * 60000)) { return refuse("too_soon", "Esse horário já passou ou está a menos de 10 minutos. Escolha outro dia ou horário.", "That time has passed or is less than 10 minutes away. Pick a later day or time."); }
+        return { ok: true, local: local, body: { item_id: it.id, scheduled_local: local }, undo: { item_id: it.id, scheduled_local: cur, was_status: it.status }, needsApproval: !!it.approved_by };
+      }
+      function cleanMoved(list) {
+        var out = [];
+        (Array.isArray(list) ? list : []).forEach(function (id) { if (typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) && out.indexOf(id) < 0) { out.push(id); } });
+        return out;
+      }
+      // Which moved posts wait for approval: drafts only. A post that is already scheduled is never approved twice.
+      function planApprove(items, moved) {
+        var ids = cleanMoved(moved);
+        return (items || []).filter(function (it) { return it.status === "draft" && ids.indexOf(it.id) >= 0; }).map(function (it) { return it.id; });
+      }
+      function queueGroups(items, today) {
+        var list = (items || []).filter(function (it) { return it.scheduled_local && it.scheduled_local.slice(0, 10) >= today; });
+        list.sort(function (a, b) { return a.scheduled_local < b.scheduled_local ? -1 : a.scheduled_local > b.scheduled_local ? 1 : (a.id < b.id ? -1 : 1); });
+        var groups = [];
+        list.forEach(function (it) {
+          var d = it.scheduled_local.slice(0, 10);
+          if (!groups.length || groups[groups.length - 1].date !== d) { groups.push({ date: d, items: [] }); }
+          groups[groups.length - 1].items.push(it);
+        });
+        return groups;
+      }
+      function filterItems(items, id) { return !id || id === "all" ? (items || []).slice() : (items || []).filter(function (it) { return it.connection_id === id; }); }
+      return { STATUS_WORDS: STATUS_WORDS, ORDER: ORDER, WARN: WARN, MOVABLE: MOVABLE, statusKey: statusKey, isMovable: isMovable, easternLocal: easternLocal, time12: time12, planMove: planMove, planApprove: planApprove, cleanMoved: cleanMoved, weekDates: weekDates, monthsOf: monthsOf, addDays: addDays, queueGroups: queueGroups, filterItems: filterItems, validDate: validDate };
+    })();
+    /* SC-LOGIC-END */
+
+    var state = { month: "", data: null, months: {}, selected: "", view: "", filter: "all", sheet: null, loadError: "", confirm: null, busy: false, moved: [], moving: null, undo: null, toast: null, needsOpen: false, openId: "", hl: "", dragId: "" };
     var POLL_MS = 30000;
     var MAX_PART = 8 * 1024 * 1024;
     var thumbCache = {};
-    var STATUS_WORDS = {
-      draft: ["Rascunho", "Draft"], scheduled: ["Agendado", "Scheduled"], preparing: ["Preparando", "Preparing"], publishing: ["Publicando", "Publishing"],
-      published: ["Publicado", "Published"], retry: ["Vai tentar de novo", "Will retry"], failed: ["Falhou", "Failed"], unknown: ["Resultado desconhecido", "Unknown result"],
-      held: ["Parado", "Held"], canceled: ["Cancelado", "Canceled"]
-    };
-    var WARN_STATUS = ["failed", "unknown", "held"];
+    var toastTimer = null;
+    var DOW_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], DOW_PT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+    var DOWF_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], DOWF_PT = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
     var HEALTH_WORDS = {
       ok: ["Conectada", "Connected"], not_connected: ["Não conectada para postar", "Not connected for posting"], needs_reconnect: ["Precisa reconectar", "Needs reconnect"],
       missing_scope: ["Falta uma permissão", "A permission is missing"], blocked_by_meta: ["Bloqueada pela Meta", "Blocked by Meta"], no_account_id: ["Sem identificador da conta", "No account id"]
@@ -439,6 +675,7 @@
     }
     function usDate(d) { return d ? d.slice(5, 7) + "/" + d.slice(8, 10) + "/" + d.slice(0, 4) : ""; }
     function pad2(n) { return n < 10 ? "0" + n : String(n); }
+    function isMobile() { return !!(window.matchMedia && window.matchMedia("(max-width: 768px)").matches); }
     function acctById(id) {
       var list = (state.data && state.data.accounts) || [];
       for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
@@ -464,23 +701,79 @@
     }
     function safeLink(url) { return typeof url === "string" && /^https:\/\//.test(url) ? url : ""; }
 
+    // ---- dates and words ---------------------------------------------------------------------------
+    function todayDate() { return SC.easternLocal(state.data && state.data.now_ms ? state.data.now_ms : Date.now()).slice(0, 10); }
+    function monthShort(m) { return CalendarGrid.monthNames(isEn())[m - 1].slice(0, 3); }
+    function dayLabel(date) {
+      var d = SC.addDays(date, 0), wd = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)))).getUTCDay();
+      var mo = monthShort(Number(d.slice(5, 7))), day = Number(d.slice(8, 10));
+      return isEn() ? DOWF_EN[wd] + ", " + mo + " " + day : DOWF_PT[wd] + ", " + day + " " + mo.toLowerCase();
+    }
+    function statusKeyOf(it) { return SC.statusKey(it, state.moved); }
+    function statusWord(it) {
+      if (it.status === "retry") { return t("Vai tentar de novo", "Will retry"); }
+      var w = SC.STATUS_WORDS[statusKeyOf(it)];
+      return isEn() ? w[1] : w[0];
+    }
+    function dot(key) { var d = el("i", "dot st-" + key); d.setAttribute("aria-hidden", "true"); return d; }
+    function timeOf(it) { return it.scheduled_local ? SC.time12(it.scheduled_local) : ""; }
+
+    // ---- moved posts (ids only, kept in this tab) -------------------------------------------------------
+    function saveMoved() { try { sessionStorage.setItem("apex_sc_moved", JSON.stringify(state.moved)); } catch (e) {} }
+    function loadMoved() { try { state.moved = SC.cleanMoved(JSON.parse(sessionStorage.getItem("apex_sc_moved") || "[]")); } catch (e) { state.moved = []; } }
+    function addMoved(id) { if (state.moved.indexOf(id) < 0) { state.moved.push(id); saveMoved(); } }
+    function dropMoved(id) { var i = state.moved.indexOf(id); if (i >= 0) { state.moved.splice(i, 1); saveMoved(); } }
+
     // ---- loading ---------------------------------------------------------------------------------
+    function allItems() {
+      var seen = {}, out = [];
+      Object.keys(state.months).forEach(function (m) { (state.months[m] || []).forEach(function (it) { if (!seen[it.id]) { seen[it.id] = 1; out.push(it); } }); });
+      return out;
+    }
+    function shownItems() { return SC.filterItems(allItems(), state.filter); }
+    function findItem(id) {
+      var all = allItems();
+      for (var i = 0; i < all.length; i++) { if (all[i].id === id) { return all[i]; } }
+      var loose = (state.data && state.data.unscheduled) || [];
+      for (var j = 0; j < loose.length; j++) { if (loose[j].id === id) { return loose[j]; } }
+      return null;
+    }
+    function viewNow() { var v = state.view || "month"; return isMobile() && v === "week" ? "queue" : v; }
+    function neededMonths() {
+      var v = viewNow();
+      if (v === "week") { return SC.monthsOf(SC.weekDates(state.selected)); }
+      if (v === "queue") { var m0 = todayDate().slice(0, 7); return [m0, SC.addDays(m0 + "-01", 32).slice(0, 7)]; }
+      return [state.month];
+    }
+    function fetchMonth(m) {
+      var q = m ? "?month=" + encodeURIComponent(m) : "";
+      return apiFetch("/api/bs/social/posts" + q).then(function (r) { return readJson(r).then(function (body) { return { r: r, body: body }; }); });
+    }
+    function mergeMedia(list) {
+      state.data.media = state.data.media || [];
+      (list || []).forEach(function (m) { if (!mediaById(m.id)) { state.data.media.push(m); } });
+    }
     function load() {
-      var q = state.month ? "?month=" + encodeURIComponent(state.month) : "";
-      return apiFetch("/api/bs/social/posts" + q).then(function (r) {
-        return readJson(r).then(function (body) {
-          if (!r.ok) {
-            state.loadError = body && body.available === false ? t("Ainda não disponível.", "Not available yet.") : errorText(r, body);
-            renderAll();
-            return;
-          }
-          state.loadError = "";
-          state.data = body;
-          if (!state.month) { state.month = body.month; }
-          if (!state.selected || state.selected.slice(0, 7) !== state.month) {
-            var today = new Date(body.now_ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
-            state.selected = today.slice(0, 7) === state.month ? today : state.month + "-01";
-          }
+      return fetchMonth(state.month).then(function (a) {
+        if (!a.r.ok) {
+          state.loadError = a.body && a.body.available === false ? t("Ainda não disponível.", "Not available yet.") : errorText(a.r, a.body);
+          renderAll();
+          return null;
+        }
+        state.loadError = "";
+        state.data = a.body;
+        if (!state.month) { state.month = a.body.month; }
+        if (!state.selected || state.selected.slice(0, 7) !== state.month) {
+          var today = todayDate();
+          state.selected = today.slice(0, 7) === state.month ? today : state.month + "-01";
+        }
+        state.months = {};
+        state.months[a.body.month] = a.body.items;
+        var extra = neededMonths().filter(function (m) { return m !== a.body.month; });
+        return Promise.all(extra.map(fetchMonth)).then(function (list) {
+          list.forEach(function (x) { if (x.r.ok) { state.months[x.body.month] = x.body.items; mergeMedia(x.body.media); } });
+          state.moved = state.moved.filter(function (id) { var it = findItem(id); return !it || it.status === "draft"; });
+          saveMoved();
           renderAll();
         });
       }).catch(function () { state.loadError = t("Sem conexão.", "No connection."); renderAll(); });
@@ -496,12 +789,143 @@
         });
       }).catch(function () { state.busy = false; setMsg(t("Sem conexão.", "No connection."), true); return null; });
     }
-    function shiftMonth(delta) {
-      var p = state.month.split("-");
-      var d = new Date(Number(p[0]), Number(p[1]) - 1 + delta, 1);
-      state.month = d.getFullYear() + "-" + pad2(d.getMonth() + 1);
-      state.selected = state.month + "-01";
-      load();
+
+    // ---- moving a post: drag and drop, the Move box, Undo ---------------------------------------------
+    function sendMove(body) {
+      return apiFetch("/api/bs/social/posts/update", { method: "POST", body: body }).then(function (r) {
+        return readJson(r).then(function (res) {
+          if (!r.ok) { setMsg(errorText(r, res), true); return null; }
+          return res;
+        });
+      }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); return null; });
+    }
+    function moveItem(id, date, hhmm) {
+      var it = findItem(id);
+      if (!it || !state.data || state.busy) { return Promise.resolve(null); }
+      var plan = SC.planMove(it, date, state.data.now_ms, hhmm);
+      if (!plan.ok) {
+        if (plan.code !== "same") { setMsg(t(plan.pt, plan.en), true); }
+        return Promise.resolve(null);
+      }
+      state.busy = true;
+      return sendMove(plan.body).then(function (res) {
+        state.busy = false;
+        if (!res) { return null; }
+        var wasMoved = state.moved.indexOf(id) >= 0;
+        var resets = !!(res.approval_reset || (res.item && res.item.status === "draft" && plan.needsApproval));
+        if (resets) { addMoved(id); }
+        state.undo = { item_id: id, scheduled_local: plan.undo.scheduled_local, resets: resets, wasMoved: wasMoved };
+        state.moving = null; state.hl = id; state.selected = date; state.month = date.slice(0, 7);
+        setMsg("", false);
+        var when = dayLabel(date) + ", " + SC.time12(plan.local) + " ET";
+        showToast(t("Movido para " + when + "." + (resets ? " Precisa ser aprovado de novo." : ""), "Moved to " + when + "." + (resets ? " It needs approval again." : "")), true);
+        return load();
+      });
+    }
+    function undoMove() {
+      var u = state.undo;
+      if (!u || state.busy) { return Promise.resolve(null); }
+      state.undo = null;
+      hideToast();
+      state.busy = true;
+      return sendMove({ item_id: u.item_id, scheduled_local: u.scheduled_local }).then(function (res) {
+        state.busy = false;
+        if (!res) { return null; }
+        if (!u.resets && !u.wasMoved) { dropMoved(u.item_id); }
+        state.selected = u.scheduled_local.slice(0, 10); state.month = state.selected.slice(0, 7);
+        showToast(u.resets ? t("Voltou ao dia anterior. Ainda precisa ser aprovado.", "Moved back. It still needs your approval.") : t("Voltou ao dia anterior.", "Moved back."), false);
+        return load();
+      });
+    }
+    function showToast(text, withUndo) {
+      state.toast = { text: text, undo: !!withUndo };
+      if (toastTimer) { window.clearTimeout(toastTimer); }
+      toastTimer = window.setTimeout(hideToast, 8000);
+      renderToast();
+    }
+    function hideToast() { state.toast = null; if (toastTimer) { window.clearTimeout(toastTimer); toastTimer = null; } renderToast(); }
+    function renderToast() {
+      var box = document.getElementById("toast");
+      box.textContent = "";
+      if (!state.toast) { box.hidden = true; return; }
+      box.hidden = false;
+      box.appendChild(el("span", "", state.toast.text));
+      if (state.toast.undo && state.undo) { box.appendChild(btn(t("Desfazer", "Undo"), "toast-undo", undoMove)); }
+      box.appendChild(btn(t("Fechar", "Close"), "toast-close", hideToast));
+    }
+    function approveMoved() {
+      var ids = SC.planApprove(allItems(), state.moved);
+      if (!ids.length || state.busy) { return Promise.resolve(); }
+      state.undo = null; hideToast();
+      state.busy = true;
+      var done = 0, why = "", warn = "";
+      var chain = Promise.resolve();
+      ids.forEach(function (id) {
+        chain = chain.then(function () {
+          return apiFetch("/api/bs/social/posts/schedule", { method: "POST", body: { item_id: id } }).then(function (r) {
+            return readJson(r).then(function (res) {
+              if (r.ok) {
+                done++; dropMoved(id);
+                if (!warn && res.warnings && res.warnings.length) { warn = t(res.warnings[0].pt, res.warnings[0].en); }
+              } else if (!why) {
+                why = (res && res.errors && res.errors[0] ? t(res.errors[0].pt, res.errors[0].en) : errorText(r, res));
+              }
+            });
+          });
+        });
+      });
+      return chain.catch(function () { why = t("Sem conexão.", "No connection."); }).then(function () {
+        state.busy = false;
+        var text = done ? done + " " + t("post(s) aprovado(s) e agendado(s).", "post(s) approved and scheduled.") : "";
+        if (why) { text = (text ? text + " " : "") + t("Um post não foi aprovado: ", "A post was not approved: ") + why; }
+        else if (warn) { text = text + " " + warn; }
+        setMsg(text, !!why || !!warn);
+        return load();
+      });
+    }
+
+    // ---- delegated drag and drop (one set of listeners on the calendar area) ---------------------------
+    function clearDov() { var n = document.querySelectorAll(".dov"); for (var i = 0; i < n.length; i++) { n[i].classList.remove("dov"); } }
+    function makeDraggable(node, it) {
+      if (!SC.isMovable(it)) { return; }
+      node.draggable = true;
+      node.setAttribute("data-dragid", it.id);
+    }
+    function wireDrag(host) {
+      host.addEventListener("dragstart", function (e) {
+        var n = e.target && e.target.closest ? e.target.closest("[data-dragid]") : null;
+        if (!n) { return; }
+        state.dragId = n.getAttribute("data-dragid");
+        if (e.dataTransfer) { e.dataTransfer.setData("text/plain", state.dragId); e.dataTransfer.effectAllowed = "move"; }
+        n.classList.add("dragging");
+      });
+      host.addEventListener("dragend", function () {
+        state.dragId = "";
+        clearDov();
+        var n = host.querySelectorAll(".dragging");
+        for (var i = 0; i < n.length; i++) { n[i].classList.remove("dragging"); }
+      });
+      host.addEventListener("dragover", function (e) {
+        if (!state.dragId) { return; }
+        var cell = e.target && e.target.closest ? e.target.closest("[data-date]") : null;
+        if (!cell) { return; }
+        e.preventDefault();
+        if (e.dataTransfer) { e.dataTransfer.dropEffect = "move"; }
+        if (!cell.classList.contains("dov")) { clearDov(); cell.classList.add("dov"); }
+      });
+      host.addEventListener("dragleave", function (e) {
+        var cell = e.target && e.target.closest ? e.target.closest("[data-date]") : null;
+        if (cell && !(e.relatedTarget && cell.contains(e.relatedTarget))) { cell.classList.remove("dov"); }
+      });
+      host.addEventListener("drop", function (e) {
+        var cell = e.target && e.target.closest ? e.target.closest("[data-date]") : null;
+        var id = state.dragId || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+        state.dragId = "";
+        clearDov();
+        if (!cell || !id) { return; }
+        e.preventDefault();
+        moveItem(id, cell.getAttribute("data-date"));
+      });
     }
 
     // ---- the page --------------------------------------------------------------------------------
@@ -509,25 +933,56 @@
       if (state.loadError) { setMsg(state.loadError, true); }
       if (!state.data) { return; }
       document.getElementById("offBar").hidden = !!state.data.publishing_enabled;
+      renderControls();
       renderNeeds();
+      renderView();
+      renderLegend();
       renderAccounts();
-      renderCal();
-      renderDay();
+      renderToast();
+    }
+    function renderControls() {
+      var v = viewNow();
+      var seg = document.querySelectorAll("#viewSeg button");
+      for (var i = 0; i < seg.length; i++) { seg[i].classList.toggle("on", seg[i].getAttribute("data-view") === v); }
+      var sel = document.getElementById("acctFilter");
+      sel.textContent = "";
+      var all = el("option", "", t("Todas as contas", "All accounts")); all.value = "all"; sel.appendChild(all);
+      state.data.accounts.forEach(function (a) { var o = el("option", "", acctTag(a) + " · " + a.name); o.value = a.id; sel.appendChild(o); });
+      sel.value = state.filter;
+      var wk = v === "week";
+      document.getElementById("prevMonth").hidden = v === "queue";
+      document.getElementById("nextMonth").hidden = v === "queue";
+      document.getElementById("prevMonth").textContent = "\u2039 " + (wk ? t("Semana anterior", "Previous week") : t("Mês anterior", "Previous month"));
+      document.getElementById("nextMonth").textContent = (wk ? t("Próxima semana", "Next week") : t("Próximo mês", "Next month")) + " \u203A";
     }
     function renderNeeds() {
       var bar = document.getElementById("needBar");
       var n = state.data.needs_you || { items: [], accounts: [] };
+      var pending = SC.planApprove(allItems(), state.moved);
+      var mc = pending.length;
       bar.textContent = "";
-      if (!n.items.length && !n.accounts.length) { bar.hidden = true; return; }
+      var count = n.items.length + n.accounts.length + mc;
+      if (!count) { bar.hidden = true; return; }
       bar.hidden = false;
-      bar.appendChild(el("h2", "", t("Precisa de você", "Needs you")));
+      var top = el("div", "needs");
+      top.appendChild(el("b", "", t("Precisa de você", "Needs you")));
+      top.appendChild(el("span", "n", count));
+      top.appendChild(el("span", "needs-sub", t("posts esperando uma pessoa, ou que não saíram", "posts waiting for a person, or that did not go out")));
+      top.appendChild(el("span", "sp", ""));
+      if (mc > 0) { top.appendChild(btn(t("Aprovar posts movidos", "Approve moved posts") + " (" + mc + ")", "btn-gold sm", approveMoved)); }
+      top.appendChild(btn(state.needsOpen ? t("Esconder lista", "Hide list") : t("Abrir lista", "Open list"), "btn-line sm", function () { state.needsOpen = !state.needsOpen; renderNeeds(); }));
+      bar.appendChild(top);
+      if (!state.needsOpen) { return; }
+      var list = el("div", "need-list");
       n.accounts.forEach(function (a) {
         var row = el("div", "need-row");
         row.appendChild(el("b", "", a.name + " (" + acctTag(a) + ")"));
         row.appendChild(el("div", "need-why", t(a.reason.pt, a.reason.en)));
-        bar.appendChild(row);
+        list.appendChild(row);
       });
-      n.items.forEach(function (it) { bar.appendChild(postRow(it, true)); });
+      allItems().filter(function (it) { return pending.indexOf(it.id) >= 0; }).forEach(function (it) { list.appendChild(postRow(it, true)); });
+      n.items.forEach(function (it) { list.appendChild(postRow(it, true)); });
+      bar.appendChild(list);
     }
     function renderAccounts() {
       var host = document.getElementById("acctGrid");
@@ -551,57 +1006,242 @@
         host.appendChild(box);
       });
     }
-    var breakpointBound = false;
-    function renderCal() {
+    function renderLegend() {
+      var host = document.getElementById("legend");
+      host.textContent = "";
+      host.appendChild(el("h2", "", t("O que os pontos significam", "What the dots mean")));
+      var grid = el("div", "legend-items");
+      SC.ORDER.forEach(function (k) {
+        var w = SC.STATUS_WORDS[k];
+        var it = el("div", "legend-it");
+        it.appendChild(dot(k));
+        var body = el("div", "");
+        body.appendChild(el("b", "", isEn() ? w[1] : w[0]));
+        body.appendChild(el("span", "", isEn() ? w[3] : w[2]));
+        it.appendChild(body);
+        grid.appendChild(it);
+      });
+      host.appendChild(grid);
+    }
+
+    // ---- the three views --------------------------------------------------------------------------
+    function renderView() {
+      var v = viewNow();
+      var title = document.getElementById("calTitle");
+      var host = document.getElementById("calHost");
+      var dayHost = document.getElementById("dayList");
+      if (v === "month") {
+        var p = state.month.split("-");
+        title.textContent = CalendarGrid.monthNames(isEn())[Number(p[1]) - 1] + " " + p[0];
+        renderMonth(host);
+      } else if (v === "week") {
+        var wd = SC.weekDates(state.selected);
+        title.textContent = shortDay(wd[0]) + " – " + shortDay(wd[6]) + ", " + wd[6].slice(0, 4);
+        renderWeek(host, wd);
+      } else {
+        title.textContent = t("Próximos posts", "Upcoming posts");
+        renderQueue(host);
+      }
+      if (v === "queue" || (v === "month" && isMobile())) { dayHost.textContent = ""; dayHost.hidden = true; } else { dayHost.hidden = false; renderDay(); }
+    }
+    function shortDay(date) { return isEn() ? monthShort(Number(date.slice(5, 7))) + " " + Number(date.slice(8, 10)) : Number(date.slice(8, 10)) + " " + monthShort(Number(date.slice(5, 7))).toLowerCase(); }
+    function chipFor(it, date) {
+      var key = statusKeyOf(it);
+      var chip = el("div", "pc" + (state.hl === it.id ? " hl" : ""));
+      chip.title = statusWord(it) + ": " + (it.caption || "");
+      var pm = el("span", "pm");
+      pm.appendChild(dot(key));
+      pm.appendChild(el("span", "", timeOf(it)));
+      pm.appendChild(el("span", "sr", statusWord(it)));
+      chip.appendChild(pm);
+      chip.appendChild(el("span", "px", it.caption || t("(sem texto)", "(no text)")));
+      chip.appendChild(el("span", "pn", acctTag(acctById(it.connection_id))));
+      makeDraggable(chip, it);
+      chip.addEventListener("click", function (e) { e.stopPropagation(); state.hl = it.id; selectDay(date); });
+      return chip;
+    }
+    function renderMonth(host) {
       var p = state.month.split("-");
       var y = Number(p[0]), m = Number(p[1]);
-      document.getElementById("calTitle").textContent = CalendarGrid.monthNames(isEn())[m - 1] + " " + y;
       var events = [];
-      state.data.items.forEach(function (it) {
+      shownItems().forEach(function (it) {
         if (it.scheduled_local) { events.push({ date: it.scheduled_local.slice(0, 10), start_time: it.scheduled_local.slice(11, 16), item: it }); }
       });
-      CalendarGrid.renderCalendar(document.getElementById("calHost"), {
+      CalendarGrid.renderCalendar(host, {
         anchor: new Date(y, m - 1, 1), events: events, en: isEn(), selectedDate: state.selected,
         emptyText: t("Nada agendado neste dia.", "Nothing scheduled this day."),
         onDayClick: selectDay, onSelectDate: selectDay,
-        renderChip: function (ev, agenda) {
-          var it = ev.item;
-          var warn = WARN_STATUS.indexOf(it.status) >= 0;
-          var chip = el("div", "cgrid-chip" + (warn ? " is-warn" : it.status === "published" || it.status === "canceled" ? " is-dim" : ""));
-          chip.appendChild(el("span", "chip-tag", acctTag(acctById(it.connection_id))));
-          chip.appendChild(el("span", "cgrid-chip-name", word(STATUS_WORDS, it.status)));
-          chip.appendChild(el("span", "cgrid-chip-time", " " + (it.time12 || "")));
-          chip.addEventListener("click", function (e) { e.stopPropagation(); selectDay(ev.date); });
-          return chip;
-        }
+        renderChip: function (ev, agenda) { return agenda ? postRow(ev.item, false) : chipFor(ev.item, ev.date); }
       });
-      if (!breakpointBound) { breakpointBound = true; CalendarGrid.onBreakpointCross(function () { if (state.data) { renderCal(); } }); }
     }
-    function selectDay(d) { state.selected = d; renderCal(); renderDay(); }
+    function weekCard(it, date) {
+      var key = statusKeyOf(it);
+      var card = el("div", "pc big" + (state.hl === it.id ? " hl" : ""));
+      card.title = statusWord(it);
+      if (it.media_ids && it.media_ids.length) { card.appendChild(thumbFor(it.media_ids[0], "thumb")); }
+      var body = el("div", "pc-body");
+      var pm = el("span", "pm");
+      pm.appendChild(dot(key));
+      pm.appendChild(el("span", "", timeOf(it)));
+      pm.appendChild(el("span", "sr", statusWord(it)));
+      body.appendChild(pm);
+      body.appendChild(el("span", "px", it.caption || t("(sem texto)", "(no text)")));
+      body.appendChild(el("span", "pn", acctTag(acctById(it.connection_id))));
+      card.appendChild(body);
+      makeDraggable(card, it);
+      card.addEventListener("click", function (e) { e.stopPropagation(); state.hl = it.id; selectDay(date); });
+      return card;
+    }
+    function renderWeek(host, dates) {
+      host.textContent = "";
+      var wrap = el("div", "wk");
+      var today = todayDate();
+      var items = shownItems();
+      dates.forEach(function (d) {
+        var col = el("div", "wk-col" + (d === today ? " today" : "") + (d === state.selected ? " sel" : ""));
+        col.setAttribute("data-date", d);
+        var wd = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)))).getUTCDay();
+        col.appendChild(el("div", "wk-head", (isEn() ? DOW_EN[wd] : DOW_PT[wd]) + " " + Number(d.slice(8, 10))));
+        ["en", "pt"].forEach(function (lang) {
+          var lane = el("div", "lane");
+          lane.appendChild(el("div", "lh", lang === "en" ? t("Inglês", "English") : "Português"));
+          var mine = items.filter(function (it) {
+            if (!it.scheduled_local || it.scheduled_local.slice(0, 10) !== d) { return false; }
+            var a = acctById(it.connection_id);
+            return (a && a.language === "pt" ? "pt" : "en") === lang;
+          }).sort(function (a, b) { return a.scheduled_local < b.scheduled_local ? -1 : 1; });
+          if (!mine.length) { lane.appendChild(el("span", "lnone", "–")); }
+          mine.forEach(function (it) { lane.appendChild(weekCard(it, d)); });
+          col.appendChild(lane);
+        });
+        col.addEventListener("click", function () { selectDay(d); });
+        wrap.appendChild(col);
+      });
+      host.appendChild(wrap);
+    }
+    function queueRow(it) {
+      var key = statusKeyOf(it);
+      var row = el("div", "qrow" + (state.hl === it.id ? " hl" : ""));
+      if (it.scheduled_local) { row.setAttribute("data-date", it.scheduled_local.slice(0, 10)); }
+      makeDraggable(row, it);
+      if (SC.isMovable(it)) { row.appendChild(el("span", "grip", "⋮⋮")); }
+      if (it.media_ids && it.media_ids.length) { row.appendChild(thumbFor(it.media_ids[0], "thumb")); }
+      var main = el("div", "qmain");
+      main.appendChild(el("b", "", it.caption || t("(sem texto)", "(no text)")));
+      main.appendChild(el("span", "", acctTag(acctById(it.connection_id)) + " · " + acctName(it.connection_id) + " · " + timeOf(it) + " ET"));
+      row.appendChild(main);
+      var chip = el("span", "status-chip" + (SC.WARN.indexOf(key) >= 0 ? " is-warn" : ""));
+      chip.appendChild(dot(key));
+      chip.appendChild(el("span", "", statusWord(it)));
+      row.appendChild(chip);
+      if (SC.isMovable(it)) { row.appendChild(btn(t("Mover", "Move"), "btn-line sm", function () { toggleMove(it); })); }
+      row.appendChild(btn(state.openId === it.id ? t("Fechar", "Close") : t("Detalhes", "Details"), "btn-line sm", function () { state.openId = state.openId === it.id ? "" : it.id; renderView(); }));
+      if (state.moving && state.moving.id === it.id) { row.appendChild(moveBox(it)); }
+      return row;
+    }
+    function renderQueue(host) {
+      host.textContent = "";
+      var q = el("div", "queue");
+      var today = todayDate();
+      var groups = SC.queueGroups(shownItems(), today);
+      if (!groups.length) { q.appendChild(el("div", "empty-state", t("Nenhum post na fila.", "Nothing in the queue."))); }
+      groups.forEach(function (g) {
+        var qh = el("div", "qh");
+        qh.setAttribute("data-date", g.date);
+        qh.appendChild(el("span", "", dayLabel(g.date)));
+        if (g.date === today) { qh.appendChild(el("span", "today-tag", t("Hoje", "Today"))); }
+        q.appendChild(qh);
+        g.items.forEach(function (it) {
+          q.appendChild(queueRow(it));
+          if (state.openId === it.id) { q.appendChild(postRow(it, false)); }
+        });
+      });
+      var loose = SC.filterItems((state.data && state.data.unscheduled) || [], state.filter);
+      if (loose.length) {
+        var qh2 = el("div", "qh"); qh2.appendChild(el("span", "", t("Rascunhos sem data", "Drafts with no date"))); q.appendChild(qh2);
+        loose.forEach(function (it) { q.appendChild(postRow(it, false)); });
+      }
+      q.appendChild(el("div", "sc-note", t("Mostrando até o fim do próximo mês. Use Mês para ver mais adiante.", "Showing through the end of next month. Use Month to look further ahead.")));
+      host.appendChild(q);
+    }
+    function selectDay(d) { state.selected = d; if (d.slice(0, 7) !== state.month) { state.month = d.slice(0, 7); load(); return; } renderView(); }
+    function shiftBy(delta) {
+      state.moving = null;
+      if (viewNow() === "week") { state.selected = SC.addDays(state.selected, 7 * delta); state.month = state.selected.slice(0, 7); }
+      else {
+        var p = state.month.split("-");
+        var d = new Date(Number(p[0]), Number(p[1]) - 1 + delta, 1);
+        state.month = d.getFullYear() + "-" + pad2(d.getMonth() + 1);
+        state.selected = state.month + "-01";
+      }
+      load();
+    }
+    function goToday() { var d = todayDate(); state.moving = null; state.selected = d; state.month = d.slice(0, 7); load(); }
+    function setView(v) { state.view = v; state.moving = null; state.openId = ""; load(); }
 
     function renderDay() {
       var host = document.getElementById("dayList");
       host.textContent = "";
-      var day = state.data.items.filter(function (it) { return it.scheduled_local && it.scheduled_local.slice(0, 10) === state.selected; });
-      host.appendChild(el("h2", "", usDate(state.selected)));
+      var day = shownItems().filter(function (it) { return it.scheduled_local && it.scheduled_local.slice(0, 10) === state.selected; });
+      host.appendChild(el("h2", "", dayLabel(state.selected) + " · " + usDate(state.selected)));
       if (!day.length) { host.appendChild(el("div", "empty-state", t("Nenhum post neste dia.", "No posts on this day."))); }
       day.forEach(function (it) { host.appendChild(postRow(it, false)); });
-      var loose = state.data.unscheduled || [];
+      var loose = SC.filterItems(state.data.unscheduled || [], state.filter);
       if (loose.length) {
         host.appendChild(el("h2", "", t("Rascunhos sem data", "Drafts with no date")));
         loose.forEach(function (it) { host.appendChild(postRow(it, false)); });
       }
     }
 
+    // ---- the Move box (phone and keyboard way to move a post) ----------------------------------------------
+    function toggleMove(it) {
+      if (state.moving && state.moving.id === it.id) { state.moving = null; }
+      else {
+        var h = Number((it.scheduled_local || "").slice(11, 13));
+        state.moving = { id: it.id, date: (it.scheduled_local || "").slice(0, 10), hour: String(h % 12 === 0 ? 12 : h % 12), minute: (it.scheduled_local || "").slice(14, 16), ampm: h >= 12 ? "PM" : "AM" };
+      }
+      renderView(); renderNeeds();
+    }
+    function pickSel(label, values, cur, key) {
+      var g = el("div", "field-group"); g.appendChild(el("div", "lbl", label));
+      var s = el("select", "");
+      values.forEach(function (v) { var o = el("option", "", v); o.value = v; if (String(v) === String(cur)) { o.selected = true; } s.appendChild(o); });
+      s.addEventListener("change", function () { state.moving[key] = s.value; });
+      g.appendChild(s);
+      return g;
+    }
+    function moveBox(it) {
+      var mv = state.moving;
+      var box = el("div", "qedit");
+      var g = el("div", "field-group"); g.appendChild(el("div", "lbl", t("Nova data", "New date")));
+      var di = el("input", ""); di.type = "date"; di.value = mv.date; di.addEventListener("change", function () { mv.date = di.value; });
+      g.appendChild(di); box.appendChild(g);
+      var hours = []; for (var h = 1; h <= 12; h++) { hours.push(String(h)); }
+      var mins = []; for (var mm = 0; mm < 60; mm++) { mins.push(pad2(mm)); }
+      box.appendChild(pickSel(t("Hora", "Hour"), hours, mv.hour, "hour"));
+      box.appendChild(pickSel(t("Minuto", "Minute"), mins, mv.minute, "minute"));
+      box.appendChild(pickSel("AM / PM", ["AM", "PM"], mv.ampm, "ampm"));
+      box.appendChild(btn(t("Mover", "Move"), "btn-gold sm", function () {
+        var hh = Number(mv.hour) % 12 + (mv.ampm === "PM" ? 12 : 0);
+        moveItem(it.id, mv.date, pad2(hh) + ":" + mv.minute);
+      }));
+      box.appendChild(btn(t("Voltar", "Back"), "btn-line sm", function () { state.moving = null; renderView(); renderNeeds(); }));
+      return box;
+    }
+
     function isConfirm(id, kind) { return state.confirm && state.confirm.id === id && state.confirm.kind === kind; }
     function askConfirm(id, kind) { state.confirm = { id: id, kind: kind }; renderAll(); }
     function postRow(it, compact) {
+      var key = statusKeyOf(it);
       var row = el("div", "post-row");
       var top = el("div", "post-top");
       top.appendChild(el("b", "", acctName(it.connection_id)));
       top.appendChild(el("span", "", acctTag(acctById(it.connection_id)) + " · " + word(FORMAT_WORDS, it.format)));
-      top.appendChild(el("span", "status-chip" + (WARN_STATUS.indexOf(it.status) >= 0 ? " is-warn" : ""), word(STATUS_WORDS, it.status)));
-      if (it.scheduled_local) { top.appendChild(el("span", "", usDate(it.scheduled_local.slice(0, 10)) + " " + (it.time12 || "") + " ET")); }
+      var chip = el("span", "status-chip" + (SC.WARN.indexOf(key) >= 0 ? " is-warn" : ""));
+      chip.appendChild(dot(key));
+      chip.appendChild(el("span", "", statusWord(it)));
+      top.appendChild(chip);
+      if (it.scheduled_local) { top.appendChild(el("span", "", usDate(it.scheduled_local.slice(0, 10)) + " " + (it.time12 || timeOf(it)) + " ET")); }
       row.appendChild(top);
       row.appendChild(el("div", "post-words", it.caption || t("(sem texto)", "(no text)")));
       if (it.media_ids.length) {
@@ -609,14 +1249,16 @@
         it.media_ids.forEach(function (id) { th.appendChild(thumbFor(id)); });
         row.appendChild(th);
       }
+      if (key === "unknown") { row.appendChild(el("div", "post-why", t("Não conseguimos confirmar se foi publicado. Confira a conta antes de tentar de novo.", "We could not confirm if it posted. Check the account before trying again."))); }
       if (it.reason) { row.appendChild(el("div", "post-why", t(it.reason.pt, it.reason.en))); }
       var link = safeLink(it.post_url);
       if (link) { var a = el("a", "post-link", t("Abrir o post", "Open the post")); a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
       var acts = el("div", "sc-actions");
       var s = it.status;
-      if (s === "draft" || s === "held") { acts.appendChild(btn(t("Agendar", "Schedule"), "btn-gold", function () { act("/api/bs/social/posts/schedule", { item_id: it.id }, t("Agendado.", "Scheduled.")).then(function (r) { if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
+      if (s === "draft" || s === "held") { acts.appendChild(btn(key === "needs" ? t("Aprovar", "Approve") : t("Agendar", "Schedule"), "btn-gold", function () { act("/api/bs/social/posts/schedule", { item_id: it.id }, key === "needs" ? t("Aprovado e agendado.", "Approved and scheduled.") : t("Agendado.", "Scheduled.")).then(function (r) { if (r) { dropMoved(it.id); } if (r && r.warnings && r.warnings.length) { setMsg(t(r.warnings[0].pt, r.warnings[0].en), true); } }); })); }
       if (s === "held" || s === "failed" || s === "retry") { acts.appendChild(btn(t("Tentar de novo", "Try again"), "btn-line", function () { act("/api/bs/social/posts/retry-now", { item_id: it.id }, t("Vai tentar de novo.", "Will try again.")); })); }
       if (["draft", "scheduled", "held", "failed", "retry"].indexOf(s) >= 0) { acts.appendChild(btn(t("Editar", "Edit"), "btn-line", function () { openSheet(it); })); }
+      if (SC.isMovable(it)) { acts.appendChild(btn(t("Mover", "Move"), "btn-line", function () { toggleMove(it); })); }
       if (s === "unknown") {
         acts.appendChild(btn(t("Saiu", "It went out"), "btn-gold", function () { askConfirm(it.id, "went"); }));
         acts.appendChild(btn(t("Postar de novo", "Post it again"), "btn-line", function () { askConfirm(it.id, "again"); }));
@@ -624,6 +1266,7 @@
       if (s !== "published" && s !== "canceled" && s !== "publishing") { acts.appendChild(btn(t("Cancelar post", "Cancel post"), "btn-line", function () { askConfirm(it.id, "cancel"); })); }
       acts.appendChild(btn(t("Duplicar", "Duplicate"), "btn-line", function () { act("/api/bs/social/posts/duplicate", { item_id: it.id }, t("Cópia criada como rascunho.", "Copy made as a draft.")); }));
       row.appendChild(acts);
+      if (state.moving && state.moving.id === it.id) { row.appendChild(moveBox(it)); }
       if (isConfirm(it.id, "cancel")) { row.appendChild(confirmBox(t("Cancelar este post? Ele não será publicado.", "Cancel this post? It will not be published."), t("Cancelar post", "Cancel post"), function () { state.confirm = null; act("/api/bs/social/posts/cancel", { item_id: it.id }, t("Cancelado.", "Canceled.")); })); }
       if (isConfirm(it.id, "again")) { row.appendChild(confirmBox(t("O post pode já ter saído. Postar de novo pode repetir o post. Confira a conta antes.", "The post may already be out. Posting again may repeat it. Check the account first."), t("Sim, postar de novo", "Yes, post it again"), function () { state.confirm = null; act("/api/bs/social/posts/retry-now", { item_id: it.id, confirm_repost: true }, t("Vai postar de novo.", "Will post again.")); })); }
       if (isConfirm(it.id, "went")) {
@@ -905,13 +1548,21 @@
     }
 
     function pageReady() {
+      loadMoved();
+      state.view = isMobile() ? "queue" : "month";
       document.addEventListener("apex:langchange", function () { if (state.data) { renderAll(); if (state.sheet) { renderSheet(); } } });
-      document.getElementById("prevMonth").addEventListener("click", function () { shiftMonth(-1); });
-      document.getElementById("nextMonth").addEventListener("click", function () { shiftMonth(1); });
+      document.getElementById("prevMonth").addEventListener("click", function () { shiftBy(-1); });
+      document.getElementById("nextMonth").addEventListener("click", function () { shiftBy(1); });
+      document.getElementById("todayBtn").addEventListener("click", goToday);
+      var seg = document.querySelectorAll("#viewSeg button");
+      for (var i = 0; i < seg.length; i++) { (function (b) { b.addEventListener("click", function () { setView(b.getAttribute("data-view")); }); })(seg[i]); }
+      document.getElementById("acctFilter").addEventListener("change", function (e) { state.filter = e.target.value || "all"; renderAll(); });
       document.getElementById("newPostBtn").addEventListener("click", function () { if (state.data) { openSheet(null); } });
       document.getElementById("sheetClose").addEventListener("click", closeSheet);
+      wireDrag(document.getElementById("calHost"));
+      CalendarGrid.onBreakpointCross(function () { if (state.data) { load(); } });
       load();
-      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sheet && !state.busy && !state.confirm) { load(); } }, POLL_MS);
+      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sheet && !state.busy && !state.confirm && !state.moving && !state.dragId) { load(); } }, POLL_MS);
     }
     /* CALENDAR-END */
 

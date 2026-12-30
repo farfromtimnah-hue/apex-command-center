@@ -504,25 +504,27 @@ for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [
 }
 
 // ======================================================================
-// BUILD A (2026-12-29), part 2. The card with TWO connections of one person (Claude, and Claude Code on this computer):
+// BUILD A (2026-12-29), part 2. The card with TWO connections of one person (Claude, and Claude Code):
 // one block for each, each with its own switches and its own Disconnect, and Disconnect all for the person.
 // The component copied is the card's own connection block (claudeCardConnection).
 // ======================================================================
 {
-  for (const [en, pt] of [["Claude Code on this computer", "Claude Code neste computador"], ["Disconnect all", "Desconectar tudo"], ["Press again to disconnect all", "Toque de novo para desconectar tudo"]]) {
+  // The label was "Claude Code on this computer" / "Claude Code neste computador" (review N5, 2026-12-29: the card is mostly read on a phone, where that is wrong).
+  ok(cardScript.indexOf("on this computer") === -1 && cardScript.indexOf("neste computador") === -1, "the card no longer says on this computer, in either language");
+  for (const [en, pt] of [["Claude Code", "Claude Code"], ["Disconnect all", "Desconectar tudo"], ["Press again to disconnect all", "Toque de novo para desconectar tudo"]]) {
     ok(cardScript.indexOf('["' + js(en) + '", "' + js(pt) + '"]') !== -1, "the card holds the line, English then Portuguese, exactly: " + en);
   }
   const noSwitches = CONNECTED.switches;
   const TWO = Object.assign({}, CONNECTED, { connections: [
     { id: "aic_web", app: "claude", connected_at: "2026-12-07T15:00:00.000Z", approver_name: "Pat Owner", last_used_at: "", switches: noSwitches },
     { id: "aic_code", app: "code", connected_at: "2026-12-08T16:30:00.000Z", approver_name: "Pat Owner", last_used_at: "", switches: Object.assign({}, noSwitches, { leads: true }) }] });
-  const CODE_LABEL = "Claude Code on this computer Claude Code neste computador";
+  const CODE_LABEL = "Claude Code Claude Code";
   const ALL = "Disconnect all Desconectar tudo", AGAIN_ALL = "Press again to disconnect all Toque de novo para desconectar tudo";
   const p = openCard([[200, TWO], [200, { ok: true }], [200, { ok: true }], [200, { ok: true }], [200, NOT_CONNECTED]]);
   await p.mount();
   await p.settle();
   const text = p.text();
-  ok(text.indexOf(CODE_LABEL) !== -1 && /Dec 7, 2026/.test(text) && /Dec 8, 2026/.test(text), "two connections: the card names Claude Code on this computer and shows the day each was connected", text.slice(0, 300));
+  ok(text.indexOf(CODE_LABEL) !== -1 && /Dec 7, 2026/.test(text) && /Dec 8, 2026/.test(text), "two connections: the card names Claude Code and shows the day each was connected", text.slice(0, 300));
   const of = (key, label) => p.buttons().filter((b) => b.getAttribute("data-claude-area") === key && b.textContent === label);
   ok(p.buttons().length === 39 && of("leads", LOOK).length === 2 && p.buttons().filter((b) => b.textContent === DISCONNECT).length === 2 && p.buttons().filter((b) => b.textContent === ALL).length === 1,
     "each connection has its own 18 level buttons and its own Disconnect, and there is ONE Disconnect all (39 buttons)", p.buttons().length);
@@ -576,6 +578,94 @@ for (const [label, answer] of [["403", [403, { error: "forbidden" }]], ["401", [
   await old.settle();
   ok(old.buttons().length === 19 && old.buttons().filter((b) => b.textContent === ALL).length === 0, "an answer with no list of connections draws the one block as before");
   ok((cardScript.match(/apiFetch\(/g) || []).length === 3, "the card still talks to the server in three places (read, save, disconnect)");
+}
+
+// ======================================================================
+// THE OWNER'S EMERGENCY CONTROL (2026-12-29): one button on the card, for the owner only, that ends EVERY Claude
+// connection of the whole business. Two presses, never a pop up. The component copied is the card's own Disconnect
+// (claudeCardLeave). The person's own Disconnect all and each block's own Disconnect stay.
+// ======================================================================
+{
+  for (const [en, pt] of [["Disconnect everyone", "Desconectar todos"], ["Press again to disconnect everyone", "Toque de novo para desconectar todos"],
+    ["Ends every Claude connection of this business, yours and everyone else's.", "Encerra todas as conex\u00f5es do Claude desta empresa, as suas e as de todas as outras pessoas."]]) {
+    ok(cardScript.indexOf('["' + js(en) + '", "' + js(pt) + '"]') !== -1, "the card holds the line, English then Portuguese, exactly: " + en);
+  }
+  const openAs = function (role, answers) {
+    const sent = [];
+    const left = answers.slice();
+    const apiFetch = function (path, opts) {
+      sent.push({ path: path, method: (opts && opts.method) || "GET", body: opts && opts.body });
+      const a = left.length ? left.shift() : [500, null];
+      if (a === "throw") { return Promise.reject(new Error("offline")); }
+      return Promise.resolve({ status: a[0], ok: a[0] >= 200 && a[0] < 300, json: () => Promise.resolve(a[1]) });
+    };
+    const globals = { apiFetch: apiFetch, clientId: "client-1", Intl: Intl, Date: Date };
+    if (role !== undefined) { globals.portalLoginRole = role; }
+    const p = loadPage(['var w = document.createElement("div"); w.id = "claudeCardWrap"; document.body.appendChild(w);', cardScript + "\nwindow.claudeCardMount = claudeCardMount;"], globals);
+    return Object.assign(p, { sent: sent, mount: () => p.win.claudeCardMount() });
+  };
+  const EVERYONE = "Disconnect everyone Desconectar todos", AGAIN_E = "Press again to disconnect everyone Toque de novo para desconectar todos";
+  const EXPLAIN = "Ends every Claude connection of this business, yours and everyone else's. Encerra todas as conexões do Claude desta empresa, as suas e as de todas as outras pessoas.";
+  const ALL = "Disconnect all Desconectar tudo";
+  const noSwitches = CONNECTED.switches;
+  const TWO = Object.assign({}, CONNECTED, { connections: [
+    { id: "aic_web", app: "claude", connected_at: "2026-12-07T15:00:00.000Z", approver_name: "Pat Owner", last_used_at: "", switches: noSwitches },
+    { id: "aic_code", app: "code", connected_at: "2026-12-08T16:30:00.000Z", approver_name: "Pat Owner", last_used_at: "", switches: noSwitches }],
+    others: [{ id: "aic_p", name: "Pat Partner", app: "claude", connected_at: "2026-12-08T16:30:00.000Z", switches: noSwitches }] });
+  const count = (p, label) => p.buttons().filter((b) => b.textContent === label).length;
+  // The owner, with their own two connections and one of a partner.
+  const p = openAs("client", [[200, TWO], [200, { ok: true }], [200, NOT_CONNECTED]]);
+  await p.mount();
+  await p.settle();
+  ok(count(p, EVERYONE) === 1 && p.text().indexOf(EXPLAIN) !== -1, "the owner sees ONE Disconnect everyone button, with the line that says what it ends", p.text().slice(-400));
+  ok(count(p, ALL) === 1 && count(p, DISCONNECT) === 3, "and the person's own Disconnect all and each block's own Disconnect are still there (1 and 3)", [count(p, ALL), count(p, DISCONNECT)]);
+  const order = p.buttons().map((b) => b.textContent);
+  ok(order.indexOf(EVERYONE) > order.lastIndexOf(DISCONNECT) && order.indexOf(EVERYONE) > order.indexOf(ALL), "it comes after every other Disconnect of the card");
+  p.click(EVERYONE);
+  await p.settle();
+  ok(p.sent.length === 1 && p.visibleButton(AGAIN_E) && p.visibleButton(CANCEL) && !p.visibleButton(EVERYONE), "the first press sends nothing: it shows Press again to disconnect everyone and Cancel");
+  p.click(CANCEL);
+  await p.settle();
+  ok(p.sent.length === 1 && p.visibleButton(EVERYONE) && !p.visibleButton(AGAIN_E), "Cancel sends nothing and puts the button back");
+  p.click(EVERYONE);
+  const second = p.click(AGAIN_E);
+  second.click();
+  await p.settle();
+  ok(p.sent.length === 3 && p.sent[1].path === "/api/clients/client-1/claude/connection?everyone=1" && p.sent[1].method === "DELETE" && p.sent[1].body === undefined && p.sent[2].method === "GET", "the second press sends DELETE .../claude/connection?everyone=1 ONCE (a third press while it is sent sends nothing), then the card is read again", p.sent.slice(1));
+  ok(p.text().indexOf("Disconnected. Desconectado.") !== -1 && count(p, EVERYONE) === 0, "200: the card says Disconnected. and, with nothing connected, the button is gone");
+  // A refused or failed press: the busy line, and the card stays.
+  for (const answer of [[403, { error: "forbidden" }], [429, { error: "busy" }], "throw"]) {
+    const q = openAs("client", [[200, TWO], answer]);
+    await q.mount();
+    await q.settle();
+    q.click(EVERYONE);
+    q.click(AGAIN_E);
+    await q.settle();
+    ok(q.sent.length === 2 && q.text().indexOf(BUSY) !== -1 && count(q, EVERYONE) === 1, "a disconnect everyone answered " + (answer === "throw" ? "by a failure" : answer[0]) + " shows the busy line and the card stays");
+  }
+  // The owner who is not connected, while a staff person is: the button is there.
+  const staffOnly = openAs("client", [[200, Object.assign({}, NOT_CONNECTED, { others: TWO.others, log: [] })]]);
+  await staffOnly.mount();
+  await staffOnly.settle();
+  ok(count(staffOnly, EVERYONE) === 1 && staffOnly.text().indexOf("Pat Partner") !== -1, "an owner with no connection of their own still gets it when somebody else of the business is connected");
+  // The owner with one connection and nobody else's: it is still there (the same place every time).
+  const single = openAs("client", [[200, CONNECTED]]);
+  await single.mount();
+  await single.settle();
+  ok(count(single, EVERYONE) === 1 && count(single, DISCONNECT) === 1, "an owner with one connection sees it too");
+  // Nothing connected in the business: no button.
+  const none = openAs("client", [[200, NOT_CONNECTED]]);
+  await none.mount();
+  await none.settle();
+  ok(none.buttons().length === 0, "with nothing connected in the business there is no button at all");
+  // NOT the owner: a partner, staff, a salesperson, or a page that does not know the role.
+  for (const role of ["partner", "staff_finance", "staff", "seller", "", undefined, "Client", "owner"]) {
+    const x = openAs(role, [[200, TWO]]);
+    await x.mount();
+    await x.settle();
+    ok(count(x, EVERYONE) === 0 && x.text().indexOf(EXPLAIN) === -1 && count(x, ALL) === 1 && count(x, DISCONNECT) === 3, "a person whose role on the page is " + JSON.stringify(role) + " never sees Disconnect everyone (their own Disconnects stay)");
+  }
+  ok((cardScript.match(/apiFetch\(/g) || []).length === 3 && (cardScript.match(/\?everyone=1/g) || []).length === 1 && /portalLoginRole === "client"/.test(cardScript), "the card still talks to the server in three places, names ?everyone=1 once, and shows the button for the owner's role only");
 }
 
 T.done();

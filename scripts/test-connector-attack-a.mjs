@@ -333,7 +333,17 @@ const LOOK_ALIKES = ["http://localhost.evil.com:3118/callback", "http://localhos
   ok(out.length === 0, "and still NO outside call left the action: the flag alone held", out);
   ok(got && got.status === 200 && got.json.text.error === "off" && got.json.push.total === 0 && got.json.apns.error === "off" && /outbound is off/.test(got.json.stripe) && /outbound is off/.test(got.json.stripe2), "each exit answered off", got && got.json);
   ok(env.MCP_NO_OUTBOUND === undefined && w.env.MCP_NO_OUTBOUND === undefined, "the Worker's own settings never carry the flag (the connector's own push to the owner still goes out)");
-  for (const v of ["1", 1, true, "yes", "on"]) { ok((await W.twilioSendSms({ MCP_NO_OUTBOUND: v, TWILIO_ACCOUNT_SID: "a", TWILIO_API_KEY_SID: "b", TWILIO_API_KEY_SECRET: "c" }, "+1", "x")).error === "off", "the flag set to " + JSON.stringify(v) + " refuses"); }
+  // Was: "1", 1, true, "yes" and "on" all refuse. Review B1 (2026-12-29): a loose read made any text, even "0", switch every
+  // outside call off. The flag is now read strictly: ONLY the exact text "1" refuses (the one value mcpActionCall sets).
+  ok((await W.twilioSendSms({ MCP_NO_OUTBOUND: "1", TWILIO_ACCOUNT_SID: "a", TWILIO_API_KEY_SID: "b", TWILIO_API_KEY_SECRET: "c" }, "+1", "x")).error === "off", "the flag set to \"1\" refuses");
+  for (const v of [1, true, "yes", "on", "0", "", "false"]) {
+    const seenOut = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = async function (url) { seenOut.push(String(url)); return new Response("{}", { status: 200 }); };
+    let r = null;
+    try { r = await W.twilioSendSms({ MCP_NO_OUTBOUND: v, TWILIO_ACCOUNT_SID: "a", TWILIO_API_KEY_SID: "b", TWILIO_API_KEY_SECRET: "c", TWILIO_FROM_NUMBER: "+15555550123" }, "+14075550155", "x"); } finally { globalThis.fetch = real; }
+    ok(seenOut.length === 1 && !(r && r.error === "off"), "the flag set to " + JSON.stringify(v) + " does NOT refuse: only the exact \"1\" does", [r, seenOut]);
+  }
 }
 
 // ======================================================================
@@ -356,6 +366,52 @@ const LOOK_ALIKES = ["http://localhost.evil.com:3118/callback", "http://localhos
   const ran = w.d.statements.slice(from).filter((s) => /ai_estimate_drafts|gm_leads|gm_estimates/.test(s));
   ok(ran.length > 0 && ran.every((s) => /client_id = \?/.test(s) || /\bclient_id\b[^)]*\) (VALUES|SELECT)/.test(s)), "every statement those calls ran on drafts, leads or estimates binds the business", ran.filter((s) => !/client_id = \?/.test(s)).slice(0, 2));
   ok(w.d.all("SELECT client_id FROM ai_estimate_drafts WHERE client_id = 'biz_2'").every((r) => r.client_id === "biz_2") && w.d.all("SELECT * FROM ai_estimate_drafts WHERE client_id = 'biz_1'").length === 1, "and A still holds exactly its one draft");
+}
+
+// ======================================================================
+// 8b. THE OWNER'S EMERGENCY CONTROL (2026-12-29): DELETE .../claude/connection?everyone=1 ends EVERY Claude connection
+// of the whole business, in one call, for the owner only. THE TWO BUSINESS WALL TEST: business B is never touched.
+// ======================================================================
+{
+  const w = world();
+  const sales = person(w.d, "biz_1", "sales-sam", "seller", "Sam Sales");
+  const a1 = await must(w, w.A.token), a2 = await must(w, w.A.token, CODE_APP), p1 = await must(w, w.pat.token), p2 = await must(w, w.pat.token, CODE_APP), q1 = await must(w, w.quinn.token, CODE_APP);
+  const b1 = await must(w, w.B.token), b2 = await must(w, w.B.token, CODE_APP), t1 = await must(w, w.two.token), t2 = await must(w, w.two.token, CODE_APP);
+  const ALL_A = [a1, a2, p1, p2, q1], ALL_B = [b1, b2, t1, t2];
+  const EVERYONE = "/api/clients/biz_1/claude/connection?everyone=1";
+  const beforeA = snapshot(w, "biz_1"), beforeB = snapshot(w, "biz_2");
+  // Nobody but the owner.
+  for (const [label, who] of [["a partner of the business (who holds two connections of their own)", w.pat.token], ["a salesperson of the business", sales.token], ["the owner of ANOTHER business", w.B.token], ["a partner of another business", w.two.token], ["nobody (no sign in)", null]]) {
+    const r = await api(w, who, "DELETE", EVERYONE);
+    ok((r.status === 403 || r.status === 401) && snapshot(w, "biz_1") === beforeA && snapshot(w, "biz_2") === beforeB, label + " cannot use the owner's disconnect everyone: refused (" + r.status + "), and no row of either business changes", r.text);
+  }
+  ok((await alive(w, ALL_A.concat(ALL_B))) === "200,200,200,200,200,200,200,200,200", "after the five refused tries all nine connections still work");
+  // A partner's refused try does not end even the partner's OWN connections (it is not a quiet "mine").
+  ok((await alive(w, [p1, p2])) === "200,200", "a partner's refused try ended nothing, not even the partner's own two");
+  // Odd forms are a bad request and end nothing.
+  for (const q of ["?everyone=0", "?everyone=true", "?everyone=", "?everyone=1&everyone=1", "?everyone=1&mine=1", "?everyone=1&connection=" + p1.id, "?everyone=1&connection=" + b1.id]) {
+    const r = await api(w, w.A.token, "DELETE", "/api/clients/biz_1/claude/connection" + q);
+    ok(r.status === 400 && snapshot(w, "biz_1") === beforeA, "the owner sending " + q + " is a bad request (400) and ends nothing", r.status);
+  }
+  // The owner of A through B's address: refused.
+  let r = await api(w, w.A.token, "DELETE", "/api/clients/biz_2/claude/connection?everyone=1");
+  ok((r.status === 403 || r.status === 401) && snapshot(w, "biz_2") === beforeB, "A's owner cannot disconnect everyone of business B through B's address (" + r.status + ")");
+  // The owner: one call ends all five of A, and B does not move.
+  r = await api(w, w.A.token, "DELETE", EVERYONE);
+  ok(r.status === 200 && r.json && r.json.ok === true, "the owner's disconnect everyone answers ok", r.text);
+  ok((await alive(w, ALL_A)) === "401,401,401,401,401", "EVERY connection of the business is ended: the owner's two, a partner's two, the other partner's one", await alive(w, ALL_A));
+  ok(w.d.all("SELECT id FROM ai_connections WHERE client_id = 'biz_1' AND revoked_at IS NULL").length === 0 && w.d.all("SELECT id FROM ai_connections WHERE client_id = 'biz_1'").length === 5, "no live connection row of business A is left (the five rows are kept, ended)");
+  ok(snapshot(w, "biz_2") === beforeB && (await alive(w, ALL_B)) === "200,200,200,200", "business B: every connector row is byte for byte unchanged and all four of its connections still work");
+  for (const c of ALL_A) { const back = await refresh(w, c, c.app.client_id); ok(isGrant(back), "an ended connection cannot come back with its refresh token", back.status); }
+  ok(w.d.all("SELECT tool, result FROM ai_action_log WHERE client_id = 'biz_1' AND tool = 'disconnect'").length === 1 && w.d.all("SELECT tool FROM ai_action_log WHERE client_id = 'biz_2' AND tool = 'disconnect'").length === 0, "one disconnect line in A's own log, none in B's");
+  // Pressed again with nothing left: still ok, still nothing of B.
+  r = await api(w, w.A.token, "DELETE", EVERYONE);
+  ok(r.status === 200 && snapshot(w, "biz_2") === beforeB, "pressed again with nothing left to end: ok, and B is still untouched");
+  // It works when the owner holds no connection of their own.
+  const w2 = world();
+  const only = await must(w2, w2.pat.token);
+  r = await api(w2, w2.A.token, "DELETE", EVERYONE);
+  ok(r.status === 200 && (await alive(w2, [only])) === "401", "an owner with no connection of their own still ends a staff person's with it");
 }
 
 // ======================================================================

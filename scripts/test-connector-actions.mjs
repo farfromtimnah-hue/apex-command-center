@@ -387,12 +387,20 @@ function docReady(w, biz) {
     ok(/actionEnv\.MCP_NO_OUTBOUND = "1";/.test(call) && call.indexOf('actionEnv.MCP_NO_OUTBOUND = "1";') > call.indexOf("MCP_ACTION_ENV_CUT.test(k)"), "mcpActionCall sets MCP_NO_OUTBOUND on the action's copy, after the cut (so the cut can never remove it)");
     ok((block.match(/MCP_NO_OUTBOUND/g) || []).length === 1, "the connector sets the flag in that ONE place: its own outer code (the alert, the owner's push) never carries it");
     ok(w0cut().test("MCP_NO_OUTBOUND") === false, "the cut list does not match the flag's own name");
+    // B1 (review 2026-12-29): the flag must never become a setting of the live Worker, and it is set in ONE place.
+    const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+    ok(!/MCP_NO_OUTBOUND/.test(toml), "wrangler.toml never names MCP_NO_OUTBOUND: as a setting it would stop every text, push and Stripe call of the live app");
+    ok(/never add the connector's no outbound flag/i.test(toml), "and wrangler.toml says so in a comment, without the name");
+    const src = stripComments(readFileSync(new URL("../worker/index.js", import.meta.url), "utf8"));
+    ok((src.match(/MCP_NO_OUTBOUND\s*=[^=]/g) || []).length === 1 && /actionEnv\.MCP_NO_OUTBOUND = "1";/.test(src), "the flag is set in ONE place, on the action's own copy of the settings");
+    ok(/actionEnv\.MCP_NO_OUTBOUND = "1";\s*actionEnv\.DB = db;\s*Object\.freeze\(actionEnv\);/.test(call), "and that copy is frozen right after: nothing inside the action can write over the flag or delete it");
     const fnBody = (name) => { const at = workerSrc.search(new RegExp("\\nasync function " + name + "\\(")); return at < 0 ? "" : workerSrc.slice(at, workerSrc.indexOf("\n}\n", at)); };
     const EXITS = ["twilioSendSms", "reminderTextDispatch", "reminderTextSend", "sendWebPush", "sendApns", "pushToUsers", "stripeApi", "stripeApiV2", "billingStripe", "stripeGet", "apxStripePost", "getZohoMailAccessToken", "pollForwardedBillEmails", "pollForwardedBillEmailOne"];
     for (const name of EXITS) {
       const body = fnBody(name);
       const first = body.slice(body.indexOf("{") + 1).replace(/^\s*(\/\/[^\n]*\n\s*)*/, "");
-      ok(/^if \(env && env\.MCP_NO_OUTBOUND\) \{ (return|throw) /.test(first), name + ": its FIRST statement refuses when the flag is set", first.slice(0, 80));
+      // Was `if (env && env.MCP_NO_OUTBOUND) {`: any text, even "0", counted as on (review B1, 2026-12-29). Now only the exact "1".
+      ok(/^if \(env && env\.MCP_NO_OUTBOUND === "1"\) \{ (return|throw) /.test(first), name + ": its FIRST statement refuses when the flag is exactly \"1\"", first.slice(0, 80));
     }
     // Every function that calls a text, push, Stripe or mail host is one of the guarded ones.
     const HOSTS = /api\.twilio\.com|api\.stripe\.com|push\.apple\.com|mail\.zoho\.com|sub\.endpoint/;

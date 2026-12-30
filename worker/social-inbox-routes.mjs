@@ -5,13 +5,15 @@
 //     fetch, open, notify, push, quiet, attachmentTimeoutMs? }
 // Message text is data. It is returned as plain strings and never acted on.
 
-import { inboxReady, inboxSetup, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS } from "./social-inbox.mjs";
+import { inboxReady, inboxSetup, STAFF_ROLES, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS } from "./social-inbox.mjs";
 import { scrub } from "./social-meta.mjs";
 
 const BIZ = INBOX_BUSINESS;
 const H_MS = 3600000, D_MS = 86400000;
-const ROUTE_NETWORKS = ["facebook", "instagram"], ROUTE_LANGS = ["en", "pt"], ROUTE_STATES = ["unread", "open", "done", "mine", "spam"];
+const ROUTE_NETWORKS = ["facebook", "instagram"], ROUTE_LANGS = ["en", "pt"], ROUTE_STATES = ["unread", "open", "done", "mine", "spam", "forme"];
 const ID_RE = /^[A-Za-z0-9_:.\-]{1,80}$/;
+const LABELS = ["needs_reply", "needs_developer", "fyi"];
+const HAND_COLS = ["handoff_note", "handoff_label", "handoff_by", "handoff_at", "handoff_seen"];
 const isoOf = (ms) => new Date(ms).toISOString();
 
 const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
@@ -28,8 +30,46 @@ function convOut(c, ms) {
     return {
         id: c.id, connection_id: c.connection_id, network: c.network, language: c.language, customer_key: c.customer_key, customer_label: label(c), customer_name: c.customer_name || null,
         status: c.status, unread_count: Number(c.unread_count) || 0, assigned_to: c.assigned_to || null, last_message_at: c.last_message_at, last_preview: c.last_preview,
-        window_open: open, window_expires_at: c.window_expires_at || null, blocked: !!c.blocked
+        window_open: open, window_expires_at: c.window_expires_at || null, blocked: !!c.blocked,
+        handoff_pending: handoffPending(c), handoff_by: c.handoff_by || null, handoff_label: c.handoff_label || null, handoff_note: c.handoff_note || null, handoff_at: c.handoff_at || null
     };
+}
+// A hand off is pending (the alert) until the person it is for marks it Handled or it is reassigned.
+function handoffPending(c) { return !!c.handoff_by && !!c.assigned_to && Number(c.handoff_seen) === 0; }
+
+// Before migrations/social_inbox_handoff.sql is applied the five columns are missing: everything else
+// keeps working and the hand off routes answer "not available yet".
+const handReadyCache = new WeakMap();
+async function handoffReady(env) {
+    try {
+        const hit = handReadyCache.get(env.DB);
+        if (hit && Date.now() - hit < 60000) { return true; }
+        const res = await env.DB.prepare("PRAGMA table_info(social_inbox_conversation)").all();
+        const have = new Set(((res && res.results) || []).map((r) => r.name));
+        if (!HAND_COLS.every((x) => have.has(x))) { return false; }
+        handReadyCache.set(env.DB, Date.now());
+        return true;
+    } catch (e) { return false; }
+}
+// The staff people the code already knows: users with a staff role. Nobody else is ever offered.
+async function staffPeople(env) {
+    const mark = STAFF_ROLES.map(() => "?").join(",");
+    let res;
+    try { res = await env.DB.prepare("SELECT email, role, display_name FROM users WHERE role IN (" + mark + ")").bind(...STAFF_ROLES).all(); }
+    catch (e) { res = await env.DB.prepare("SELECT email, role FROM users WHERE role IN (" + mark + ")").bind(...STAFF_ROLES).all(); }
+    return ((res && res.results) || []).filter((r) => r && r.email).map((r) => {
+        const email = String(r.email).trim().toLowerCase();
+        const name = String(r.display_name || "").trim();
+        return { email, name: name || email.split("@")[0], role: r.role };
+    });
+}
+const notReadyHand = (deps) => deps.jsonErr2("Passar para outra pessoa ainda não está disponível.", "Hand off is not available yet.", 503, { available: false, handoff: false });
+function cleanNote(raw) {
+    if (raw === undefined || raw === null) { return { ok: true, value: null }; }
+    if (typeof raw !== "string" || raw.length > 1000) { return { ok: false }; }
+    const v = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+    if (Array.from(v).length > 200) { return { ok: false }; }
+    return { ok: true, value: v || null };
 }
 function health(conn, env, ms) {
     const cred = !!conn.sealed_token || !!(conn.business_id === BIZ && env.SOCIAL_META_INBOX_TOKEN);
@@ -50,6 +90,7 @@ async function audit(env, actor, action, conversationId, ms) {
 const getConv = (env, id) => env.DB.prepare("SELECT * FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(id, BIZ).first();
 const getConn = (env, id) => env.DB.prepare("SELECT * FROM social_connection WHERE id = ? AND business_id = ?").bind(id, BIZ).first();
 
+const FOR_ME_SQL = "c.assigned_to = ? AND c.handoff_by IS NOT NULL AND c.handoff_seen = 0 AND c.status <> 'spam' AND c.blocked = 0";
 async function listAction(request, env, deps, ms) {
     const q = new URL(request.url).searchParams;
     const network = q.get("network"), language = q.get("language"), connection = q.get("connection_id"), status = q.get("status"), search = q.get("q"), limitText = q.get("limit"), before = q.get("before");
@@ -58,12 +99,16 @@ async function listAction(request, env, deps, ms) {
     if (limitText !== null && !/^\d{1,3}$/.test(limitText)) { return bad(deps); }
     if (before !== null && !/^[0-9T:.\-Z]{1,40}\|[A-Za-z0-9\-]{1,80}$/.test(before)) { return bad(deps); }
     const limit = Math.min(50, Math.max(1, limitText === null ? 50 : Number(limitText)));
+    const ready = await handoffReady(env);
     const where = ["c.business_id = ?"], bind = [BIZ];
     if (network) { where.push("c.network = ?"); bind.push(network); }
     if (language) { where.push("c.language = ?"); bind.push(language); }
     if (connection) { where.push("c.connection_id = ?"); bind.push(connection); }
     if (status === "unread") { where.push("c.unread_count > 0 AND c.status <> 'spam'"); }
     else if (status === "mine") { where.push("c.assigned_to = ?"); bind.push(String(deps.userEmail || "")); }
+    else if (status === "forme") {
+        where.push(ready ? FOR_ME_SQL : "c.assigned_to = ? AND c.status <> 'spam'"); bind.push(String(deps.userEmail || ""));
+    }
     else if (status) { where.push("c.status = ?"); bind.push(status); }
     else { where.push("c.status <> 'spam'"); }
     if (search) {
@@ -80,7 +125,10 @@ async function listAction(request, env, deps, ms) {
     const counts = {};
     per.forEach((r) => { counts[r.connection_id] = Number(r.n) || 0; });
     const conns = (await env.DB.prepare("SELECT id, business_id, network, language, name, handle, state, sealed_token, webhook_subscribed, webhook_last_event_at FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network DESC, language DESC").bind(BIZ).all()).results || [];
+    let forMe = 0;
+    if (ready) { forMe = Number((await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_conversation c WHERE c.business_id = ? AND " + FOR_ME_SQL).bind(BIZ, String(deps.userEmail || "")).first()).n) || 0; }
     return deps.jsonOk({
+        me: String(deps.userEmail || ""), people: (await staffPeople(env)).map((p) => ({ email: p.email, name: p.name })), handoff_ready: ready, for_me_count: forMe,
         conversations: page.map((c) => convOut(c, ms)),
         unread_total: Number(total.n) || 0, counts,
         accounts: conns.map((a) => ({ id: a.id, network: a.network, language: a.language, name: a.name, handle: a.handle, health: health(a, env, ms), unread: counts[a.id] || 0 })),
@@ -145,6 +193,18 @@ export async function handleBsSocialInbox(request, env, action, deps, extra) {
         if (action === "status" && !["open", "done", "spam"].includes(body.status)) { return bad(d); }
         for (const flag of ["assigned", "blocked"]) { if (body[flag] !== undefined && typeof body[flag] !== "boolean") { return bad(d); } }
         if (action === "open") { return await openAction(env, d, body, actor, ms); }
+        if (action === "handoff" || action === "handoff-clear") {
+            if (!(await handoffReady(env))) { return notReadyHand(d); }
+        }
+        if (action === "handoff") {
+            // only a real staff person other than the actor, a note of 200 characters or fewer, a known label
+            const people = await staffPeople(env);
+            const to = typeof body.to === "string" ? body.to.trim().toLowerCase() : "";
+            const note = cleanNote(body.note);
+            const labelOk = body.label === undefined || body.label === null || LABELS.includes(body.label);
+            if (!to || to === actor || !people.some((p) => p.email === to) || !note.ok || !labelOk) { return bad(d); }
+            d._hand = { to, note: note.value, label: body.label || null };
+        }
         const c = await getConv(env, body.conversation_id);
         if (!c) { return d.jsonErr("Not found", 404); }
         if (action === "reply") {
@@ -154,9 +214,23 @@ export async function handleBsSocialInbox(request, env, action, deps, extra) {
         }
         if (action === "assign") {
             const to = body.assigned === false ? null : actor;
-            await env.DB.prepare("UPDATE social_inbox_conversation SET assigned_to = ? WHERE id = ? AND business_id = ?").bind(to, c.id, BIZ).run();
+            const hand = await handoffReady(env);   // taking it or letting it go also clears a pending hand off
+            await env.DB.prepare("UPDATE social_inbox_conversation SET assigned_to = ?" + (hand ? ", handoff_seen = 1" : "") + " WHERE id = ? AND business_id = ?").bind(to, c.id, BIZ).run();
             await audit(env, actor, "assign", c.id, ms);
-            return d.jsonOk({ conversation: convOut(Object.assign({}, c, { assigned_to: to }), ms) });
+            return d.jsonOk({ conversation: convOut(Object.assign({}, c, { assigned_to: to }, hand ? { handoff_seen: 1 } : {}), ms) });
+        }
+        if (action === "handoff") {
+            const r = d._hand;
+            await env.DB.prepare("UPDATE social_inbox_conversation SET assigned_to = ?, handoff_note = ?, handoff_label = ?, handoff_by = ?, handoff_at = ?, handoff_seen = 0 WHERE id = ? AND business_id = ?").bind(r.to, r.note, r.label, actor, isoOf(ms), c.id, BIZ).run();
+            await audit(env, actor, "handoff", c.id, ms);
+            return d.jsonOk({ conversation: convOut(Object.assign({}, c, { assigned_to: r.to, handoff_note: r.note, handoff_label: r.label, handoff_by: actor, handoff_at: isoOf(ms), handoff_seen: 0 }), ms) });
+        }
+        if (action === "handoff-clear") {
+            if (String(c.assigned_to || "").toLowerCase() !== actor) { return d.jsonErr("Forbidden", 403); }
+            if (!handoffPending(c)) { return bad(d); }
+            await env.DB.prepare("UPDATE social_inbox_conversation SET handoff_seen = 1 WHERE id = ? AND business_id = ?").bind(c.id, BIZ).run();
+            await audit(env, actor, "handoff_clear", c.id, ms);
+            return d.jsonOk({ conversation: convOut(Object.assign({}, c, { handoff_seen: 1 }), ms) });
         }
         if (action === "status") {
             await env.DB.prepare("UPDATE social_inbox_conversation SET status = ? WHERE id = ? AND business_id = ?").bind(body.status, c.id, BIZ).run();

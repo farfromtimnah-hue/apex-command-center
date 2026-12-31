@@ -140,6 +140,8 @@ export function makeHarness(opts) {
         apiFetch, apiRaw, apiGet, AbortController: FakeAbort, WORKER_URL: "https://worker.test", currentUser: {}, isEn: () => doc.lang === "en", t: (pt, en) => (doc.lang === "en" ? en : pt),
         FileReader: function () {}
     });
+    // opts.globals: names the page reads before its own script runs (SocialMode for CLIENT mode). Staff tests pass none.
+    if (o.globals) { Object.assign(ctx, o.globals); }
     ctx.window.document = doc;
     h.ctx = ctx; h.store = store;
 

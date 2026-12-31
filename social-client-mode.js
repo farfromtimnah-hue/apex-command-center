@@ -3,8 +3,10 @@
 // (the portal tab frames the same page with ?portal=1) it runs in CLIENT mode:
 //   - every call goes to /api/portal/social/... (the client's own business, decided by the Worker from the session),
 //   - the staff only controls are not drawn (assign, hand off, notes, block, setup, collab, saved replies,
-//     hand entered numbers, the notes box, website visits, YouTube),
-//   - the Connect Facebook and Instagram panel is shown (this file draws it, once, for all three screens).
+//     hand entered numbers, the notes box, website visits, the staff YouTube connect),
+//   - the Connect Facebook and Instagram panel is shown (this file draws it, once, for all three screens),
+//   - the Connect YouTube section is shown in the SAME panel: the owner connects their OWN channel (Google sign in),
+//     confirms it, and can Disconnect. The channel name is set with textContent only; Google's own words are never copied here.
 // Hiding a control is not the wall: the Worker refuses every route a client may not call.
 // Every name and text that comes from the Worker or from Meta is set with textContent. No pop ups: confirmations are in the page.
 (function () {
@@ -25,8 +27,11 @@
       return client && p.indexOf(STAFF_PREFIX) === 0 ? CLIENT_PREFIX + p.slice(STAFF_PREFIX.length) : p;
     },
     token: function () { return token; },
-    connected: null,                      // null until the state was read; then true or false
-    state: null
+    connected: null,                      // Facebook and Instagram: null until the state was read; then true or false
+    state: null,
+    youtubeConnected: null,               // the client's own YouTube channel: null until read; then true or false
+    youtube: null,
+    anyConnected: false                   // true when Facebook and Instagram OR YouTube is connected (the numbers and the calendar start then)
   };
   window.SocialMode = mode;
   if (!client) { return; }
@@ -85,6 +90,11 @@
     return call("/connect/state", "GET").then(function (r) {
       mode.state = r.ok ? r.body : { available: false, connected: false, accounts: [], features: [], failed: r.status };
       mode.connected = !!(r.ok && r.body.connected);
+      return call("/youtube/state", "GET");
+    }).then(function (y) {
+      mode.youtube = y.ok ? y.body : { available: false, connected: false, channel: null, features: [], failed: y.status };
+      mode.youtubeConnected = !!(y.ok && y.body.connected);
+      mode.anyConnected = !!(mode.connected || mode.youtubeConnected);
       draw();
       fire("apex:socialstate");
     });
@@ -129,11 +139,19 @@
     });
   }
   function line(box, text, cls) { box.appendChild(el("div", cls || "sc-note", text)); }
+  // ONE panel: the Facebook and Instagram section, then the YouTube section.
   function draw() {
     var box = document.getElementById("socialConnect");
     if (!box) { return; }
     box.replaceChildren();
     box.hidden = false;
+    // one column (the same class as each section), so the two sections keep the same space between them as their own lines
+    var wrap = el("div", "sc-form");
+    box.appendChild(wrap);
+    drawMeta(wrap);
+    drawYoutube(wrap);
+  }
+  function drawMeta(box) {
     var card = el("div", "sc-form");
     card.appendChild(el("b", "", t("Conexão com o Facebook e o Instagram", "Facebook and Instagram connection")));
     if (!token) { line(card, t("Entre de novo no portal para usar esta tela.", "Sign in to the portal again to use this screen."), "sc-note is-error"); box.appendChild(card); return; }
@@ -184,11 +202,155 @@
   }
   mode.draw = draw;
 
+  // ---- the YouTube section of the same panel ------------------------------------------------------------------------
+  var yt = { busy: false, msg: "", bad: false, confirm: false, channels: null, pending: "", done: false };
+  var ym = search.match(/[?&]social_youtube=([A-Za-z0-9-]{1,40})(?:&|$)/);
+  var ytBack = ym ? ym[1] : "";
+  var YT_BACK = {
+    denied: ["Você não permitiu o acesso no Google. Nada foi conectado.", "You did not allow access at Google. Nothing was connected."],
+    expired: ["O pedido venceu ou já foi usado. Toque em Conectar o YouTube de novo.", "The request expired or was already used. Press Connect YouTube again."],
+    failed: ["O Google não concluiu a conexão. Nada foi guardado. Tente de novo.", "Google did not complete the connection. Nothing was kept. Try again."],
+    scopes: ["Faltou uma permissão. Nada foi guardado. Toque em Conectar o YouTube de novo e deixe as três opções marcadas.", "A permission was missing. Nothing was kept. Press Connect YouTube again and leave all three options ticked."],
+    nochannel: ["Esta Conta do Google não tem um canal do YouTube. Nada foi conectado.", "This Google Account has no YouTube channel. Nothing was connected."]
+  };
+  var YT_PERMISSIONS = [
+    ["Ver o seu canal e os seus vídeos: para mostrar aqui os números do canal e a lista de vídeos.", "See your channel and videos: to show your channel's numbers and your video list here."],
+    ["Ver os relatórios do seu canal: para mostrar aqui os relatórios do próprio YouTube sobre o seu conteúdo (visualizações, tempo assistido, público).", "See your channel's reports: to show YouTube's own reports about your content here (views, watch time, audience)."],
+    ["Enviar os vídeos que você agenda: só os vídeos que você mesmo aprova e agenda no calendário de posts.", "Upload the videos you schedule: only the videos you yourself approve and schedule in the post calendar."]
+  ];
+  var YT_GOOGLE_ACCESS = "https://security.google.com/settings/security/permissions";
+  function inApp() {
+    try { return !!((window.apexIsNative && window.apexIsNative()) || (window.parent && window.parent !== window && window.parent.apexIsNative && window.parent.apexIsNative())); }
+    catch (e) { return false; }
+  }
+  function linkTo(href, text) { var a = el("a", "sc-link", text); a.setAttribute("href", href); a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener noreferrer"); return a; }
+  // YouTube's API terms ask for these links wherever a person connects a channel.
+  function ytLegal(card) {
+    var p = el("div", "sc-note", t("Ao conectar, você concorda com os ", "By connecting you agree to the "));
+    p.appendChild(linkTo("https://www.youtube.com/t/terms", t("Termos de Serviço do YouTube", "YouTube Terms of Service")));
+    p.appendChild(document.createTextNode(". "));
+    p.appendChild(linkTo("privacy.html", t("Privacidade do Apex", "Apex privacy")));
+    p.appendChild(document.createTextNode(" "));
+    p.appendChild(linkTo("https://policies.google.com/privacy", t("Privacidade do Google", "Google privacy")));
+    p.appendChild(document.createTextNode(" "));
+    p.appendChild(linkTo(YT_GOOGLE_ACCESS, t("Remover o acesso no Google", "Remove access at Google")));
+    card.appendChild(p);
+  }
+  function ytConnect() {
+    if (yt.busy) { return; }
+    yt.busy = true; yt.msg = ""; draw();
+    call("/youtube/start", "POST", {}).then(function (r) {
+      yt.busy = false;
+      if (!r.ok || typeof r.body.url !== "string" || r.body.url.indexOf("https://accounts.google.com/") !== 0) { yt.msg = words(r); yt.bad = true; draw(); return; }
+      // Google's own page cannot be shown inside a frame: the whole window goes there and comes back to the portal.
+      (window.top || window).location.href = r.body.url;
+    });
+  }
+  function ytLoadChannels() {
+    yt.busy = true; draw();
+    call("/youtube/channels?pending=" + encodeURIComponent(ytBack), "GET").then(function (r) {
+      yt.busy = false;
+      if (!r.ok) { yt.msg = words(r); yt.bad = true; yt.channels = null; }
+      else { yt.channels = r.body.channels || []; yt.pending = ytBack; }
+      draw();
+    });
+  }
+  function ytAfter() { return loadState().then(function () { fire("apex:socialconnected"); }); }
+  function ytPick(key) {
+    if (yt.busy) { return; }
+    yt.busy = true; draw();
+    call("/youtube/pick", "POST", { pending: yt.pending, channel: key, language: isEn() ? "en" : "pt" }).then(function (r) {
+      yt.busy = false; yt.channels = null; yt.pending = ""; yt.done = true;
+      if (!r.ok) { yt.msg = words(r); yt.bad = true; draw(); return; }
+      yt.msg = t("YouTube conectado. A postagem está ligada para este canal: cada vídeo só sobe depois que você aprova e agenda.", "YouTube connected. Posting is on for this channel: a video goes up only after you approve and schedule it."); yt.bad = false;
+      ytAfter();
+    });
+  }
+  function ytCancel() {
+    if (yt.busy) { return; }
+    yt.busy = true; draw();
+    call("/youtube/pick", "POST", { pending: yt.pending, cancel: true }).then(function (r) {
+      yt.busy = false; yt.channels = null; yt.pending = ""; yt.done = true;
+      yt.msg = r.ok ? t("Cancelado. Nada foi conectado e a permissão foi retirada no Google.", "Canceled. Nothing was connected and the permission was taken back at Google.") : words(r);
+      yt.bad = !r.ok; draw();
+    });
+  }
+  function ytDisconnect() {
+    if (yt.busy) { return; }
+    yt.busy = true; draw();
+    call("/youtube/disconnect", "POST", { confirm: true }).then(function (r) {
+      yt.busy = false; yt.confirm = false;
+      if (!r.ok) { yt.msg = words(r); yt.bad = true; draw(); return; }
+      yt.msg = t(r.body.note_pt || "Desconectado.", r.body.note_en || "Disconnected.");
+      if (r.body.revoked === false) { yt.msg += " " + t("O Google ainda não confirmou a retirada da permissão; o Apex vai tentar de novo. Você também pode remover o acesso na página acima.", "Google has not confirmed yet that the permission was taken back; Apex will try again. You can also remove the access on the page above."); }
+      yt.bad = false;
+      ytAfter();
+    });
+  }
+  function drawYoutube(box) {
+    if (!token) { return; }
+    var card = el("div", "sc-form sc-youtube");
+    card.appendChild(el("b", "", t("Conexão com o YouTube", "YouTube connection")));
+    var s = mode.youtube;
+    if (yt.msg) { line(card, yt.msg, yt.bad ? "sc-note is-error" : "sc-note"); }
+    if (!yt.done && YT_BACK[ytBack]) { line(card, t(YT_BACK[ytBack][0], YT_BACK[ytBack][1]), "sc-note is-error"); }
+    if (!s) { line(card, t("Carregando...", "Loading...")); box.appendChild(card); return; }
+    // back from Google: the confirmation step
+    if (yt.channels) {
+      line(card, yt.channels.length ? t("Este é o canal que você quer conectar ao Apex?", "Is this the channel you want to connect to Apex?") : t("O Google não informou nenhum canal.", "Google reported no channel."), yt.channels.length ? "sc-note" : "sc-note is-error");
+      var list = el("div", "sc-actions");
+      yt.channels.forEach(function (c) {
+        var name = el("b", "sc-channel-name"); name.textContent = String(c.title || "YouTube") + (c.handle ? " (@" + String(c.handle) + ")" : "");
+        card.appendChild(name);
+        var b = btn(t("Confirmar este canal", "Confirm this channel"), "btn-gold", function () { ytPick(c.key); }); b.disabled = yt.busy; list.appendChild(b);
+      });
+      var cb = btn(t("Cancelar", "Cancel"), "btn-line", ytCancel); cb.disabled = yt.busy; list.appendChild(cb);
+      card.appendChild(list); box.appendChild(card); return;
+    }
+    if (s.failed === 403 || (!s.available && !s.connected)) { line(card, t("Ainda não disponível.", "Not available yet.")); box.appendChild(card); return; }
+    if (!s.connected) {
+      line(card, t("Não conectado. Conecte o canal do YouTube da sua empresa para ver os números do canal aqui e agendar o envio dos seus vídeos. O Apex vai pedir ao Google estas três permissões:", "Not connected. Connect your business's YouTube channel to see your channel's numbers here and schedule your video uploads. Apex will ask Google for these three permissions:"));
+      var ul = el("ul", "sc-perms");
+      YT_PERMISSIONS.forEach(function (p) { ul.appendChild(el("li", "sc-note", t(p[0], p[1]))); });
+      card.appendChild(ul);
+      line(card, t("O Apex nunca muda nem apaga mais nada no seu canal. Você pode desconectar quando quiser, e tudo o que o Apex guardou é apagado.", "Apex never changes or deletes anything else on your channel. You can disconnect whenever you want, and everything Apex stored is deleted."));
+      if (inApp()) { line(card, t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
+      else { var a0 = el("div", "sc-actions"); var go = btn(t("Conectar o YouTube", "Connect YouTube"), "btn-gold", ytConnect); go.disabled = yt.busy; a0.appendChild(go); card.appendChild(a0); }
+      ytLegal(card);
+      box.appendChild(card); return;
+    }
+    var ch = s.channel || {};
+    var needs = ch.health !== "ok";
+    var who = el("div", needs ? "sc-note is-error" : "sc-note");
+    who.textContent = "YouTube: " + String(ch.name || "YouTube") + (ch.handle ? " (@" + String(ch.handle) + ")" : "") + " - " + (needs ? t("o Google pede que você conecte de novo. Os números e os envios deste canal estão parados até lá.", "Google asks you to connect again. This channel's numbers and uploads are stopped until then.") : t("conectado", "connected"));
+    card.appendChild(who);
+    (s.features || []).forEach(function (f) { line(card, t(f.pt, f.en) + ": " + (f.on ? t("ligado", "on") : t("desligado", "off")), f.on ? "sc-note" : "sc-note is-error"); });
+    if (!needs) { line(card, s.posting_enabled ? t("A postagem está ligada para este canal. Cada vídeo só sobe depois que você aprova e agenda. Você pode desligar no calendário de posts.", "Posting is on for this channel. A video goes up only after you approve and schedule it. You can switch it off in the post calendar.") : t("A postagem está desligada para este canal. Ligue no calendário de posts para enviar vídeos.", "Posting is off for this channel. Switch it on in the post calendar to upload videos.")); }
+    var acts = el("div", "sc-actions");
+    if (needs && !inApp()) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", ytConnect); rb.disabled = yt.busy; acts.appendChild(rb); }
+    if (needs && inApp()) { line(card, t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
+    if (!yt.confirm) { acts.appendChild(btn(t("Desconectar o YouTube", "Disconnect YouTube"), "btn-line", function () { yt.confirm = true; yt.msg = ""; draw(); })); }
+    card.appendChild(acts);
+    if (yt.confirm) {
+      line(card, t("Desconectar e apagar? O Apex retira a permissão no Google e apaga agora os números do canal, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa. Os vídeos já publicados continuam no seu canal. Você também pode remover o acesso do Apex na página de configurações de segurança do Google.", "Disconnect and delete? Apex takes back its permission at Google and deletes now the channel's numbers, the reports, the video list, the scheduled videos and the uploaded video files no other post uses. Videos already published stay on your channel. You can also remove Apex's access on the Google security settings page."), "sc-note is-error");
+      var c2 = el("div", "sc-actions");
+      var yes = btn(t("Sim, desconectar e apagar", "Yes, disconnect and delete"), "btn-line", ytDisconnect); yes.disabled = yt.busy;
+      c2.appendChild(yes);
+      c2.appendChild(btn(t("Manter conectado", "Keep it connected"), "btn-gold", function () { yt.confirm = false; draw(); }));
+      card.appendChild(c2);
+    }
+    ytLegal(card);
+    box.appendChild(card);
+  }
+
   // Called by each screen once its own page is ready (instead of the staff sign in).
   mode.boot = function () {
     var lang = (search.match(/[?&]lang=(en|pt)(?:&|$)/) || [])[1];
     if (lang) { setLang(lang); }
     draw();
-    return loadState().then(function () { if (back && back !== "declined" && back !== "failed" && /^[0-9a-f-]{36}$/.test(back)) { loadPages(); } });
+    return loadState().then(function () {
+      if (back && back !== "declined" && back !== "failed" && /^[0-9a-f-]{36}$/.test(back)) { loadPages(); }
+      if (ytBack && /^[0-9a-f-]{36}$/.test(ytBack)) { ytLoadChannels(); }
+    });
   };
 })();

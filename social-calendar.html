@@ -561,7 +561,7 @@
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798747200"></script>
+  <script src="social-client-mode.js?v=1798761600"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -1602,7 +1602,9 @@
         var row = el("div", "need-row");
         var nb = el("b", ""); nb.appendChild(acctMark(a)); nb.appendChild(document.createTextNode(a.name)); row.appendChild(nb);
         row.appendChild(el("div", "need-why", t(a.reason.pt, a.reason.en)));
-        if (a.network === "youtube") { var nb2 = btn(t("Reconectar o YouTube para permitir a postagem", "Reconnect YouTube to allow posting"), "btn-gold sm", function () { allowYoutubePosting(a.id, nb2); }); row.appendChild(nb2); }
+        // the staff reconnect is a staff tool; a client reconnects in the Connect panel
+        if (a.network === "youtube" && CLIENT_MODE) { row.appendChild(el("div", "need-why", t("Use Conectar de novo no painel de conexão acima.", "Use Reconnect in the connection panel above."))); }
+        else if (a.network === "youtube") { var nb2 = btn(t("Reconectar o YouTube para permitir a postagem", "Reconnect YouTube to allow posting"), "btn-gold sm", function () { allowYoutubePosting(a.id, nb2); }); row.appendChild(nb2); }
         list.appendChild(row);
       });
       approvalPool().filter(function (it) { return pending.indexOf(it.id) >= 0; }).forEach(function (it) { list.appendChild(postRow(it, true)); });
@@ -1659,7 +1661,9 @@
         lab.appendChild(cb);
         lab.appendChild(el("span", "", t("Postagem ligada para esta conta", "Posting is on for this account")));
         box.appendChild(lab);
-        if (a.network === "youtube" && (a.health === "needs_upload_permission" || a.health === "needs_reconnect")) {
+        if (a.network === "youtube" && CLIENT_MODE && (a.health === "needs_upload_permission" || a.health === "needs_reconnect")) {
+          box.appendChild(el("div", "sc-note", t("Use Conectar de novo no painel de conexão acima.", "Use Reconnect in the connection panel above.")));
+        } else if (a.network === "youtube" && (a.health === "needs_upload_permission" || a.health === "needs_reconnect")) {
           var yb = btn(t("Reconectar o YouTube para permitir a postagem", "Reconnect YouTube to allow posting"), "btn-gold sm", function () { allowYoutubePosting(a.id, yb); });
           box.appendChild(yb);
         }
@@ -2515,9 +2519,14 @@
       var cg = group(t("Publica em", "Posts to"));
       var chips = el("div", "chips");
       CHANS.forEach(function (c) {
-        if (CLIENT_MODE && c === "yt") { return; }   // a client business has no YouTube here: the pill is not drawn
         if (sh.onlyChan && sh.onlyChan !== c) { return; }
         var on = !!L.chans[c], acct = c === "yt" ? ytAccountOf(l) : accountOf(l, c);
+        // CLIENT mode: the YouTube pill is the client's OWN channel, drawn in the language it was connected in. With no channel
+        // connected, one plain line (once, in the English box) points to the Connect panel instead of a pill.
+        if (CLIENT_MODE && c === "yt" && !acct) {
+          if (!((state.data && state.data.youtube_accounts) || []).length && l === "en") { chips.appendChild(el("span", "sc-note np-yt-none", t("YouTube: não conectado. Conecte no painel de conexão acima.", "YouTube: not connected. Connect it in the connection panel above."))); }
+          return;
+        }
         var cw = el("span", "chipwrap");
         cw.appendChild(channelMark(CHAN_NET[c], l));
         var chip = el("button", "achip" + (on ? " on" : ""));
@@ -2999,7 +3008,8 @@
       document.getElementById("loadingScreen").hidden = true;
       document.getElementById("appMain").hidden = false;
       var started = false;
-      var start = function () { if (!started && window.SocialMode.connected) { started = true; pageReady(); } };
+      // the screen starts once Facebook and Instagram OR the client's own YouTube channel is connected
+      var start = function () { if (!started && (window.SocialMode.connected || window.SocialMode.youtubeConnected)) { started = true; pageReady(); } };
       document.addEventListener("apex:socialstate", start);
       // after a Disconnect (or a new connection) the screen starts clean, without the one time connect code in its address
       document.addEventListener("apex:socialconnected", function () { if (started) { window.location.replace(window.location.pathname + "?portal=1&lang=" + (isEn() ? "en" : "pt")); } });

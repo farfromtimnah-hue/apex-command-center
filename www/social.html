@@ -274,7 +274,7 @@
             <div>
               <h1 class="page-title"><span class="show-pt">Redes sociais</span><span class="show-en">Social</span></h1>
               <p class="page-sub staff-only"><span class="show-pt">Seus seis canais. Salvo todos os dias.</span><span class="show-en">Your six channels. Saved every day.</span></p>
-              <p class="page-sub client-only"><span class="show-pt">Os números das suas contas do Facebook e do Instagram. Salvos todos os dias.</span><span class="show-en">The numbers of your own Facebook and Instagram accounts. Saved every day.</span></p>
+              <p class="page-sub client-only"><span class="show-pt">Os números das suas contas do Facebook e do Instagram e do seu canal do YouTube. Salvos todos os dias.</span><span class="show-en">The numbers of your own Facebook and Instagram accounts and your YouTube channel. Saved every day.</span></p>
               <a class="sc-go staff-only" href="social-inbox.html"><span class="show-pt">Abrir a Caixa de entrada</span><span class="show-en">Open the Inbox</span></a>
               <a class="sc-go staff-only" href="social-calendar.html"><span class="show-pt">Abrir o Calendário de posts</span><span class="show-en">Open the Post calendar</span></a>
             </div>
@@ -303,7 +303,7 @@
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798747200"></script>
+  <script src="social-client-mode.js?v=1798761600"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -817,11 +817,17 @@ function escHtml(str) {
       if (!CLIENT_MODE && (!state.form || state.form.id !== c.id)) {
         h += '<button type="button" class="btn-line" onclick="openHand(\'' + c.id + '\')">' + t("Adicionar número à mão", "Add a number by hand") + '</button>';
       }
-      // hand entered numbers, YouTube and "Our notes" are staff tools: not drawn in CLIENT mode
-      if (CLIENT_MODE) { return h + '</div>' + postsHtml(c) + '</article>'; }
+      // hand entered numbers, the staff YouTube connect and "Our notes" are staff tools: not drawn in CLIENT mode.
+      // The client's OWN YouTube channel (connected in the Connect panel) shows YouTube's own numbers for the period and its videos.
+      if (CLIENT_MODE) { return h + '</div>' + (c.network === "youtube" ? ytPeriodHtml(c) : "") + postsHtml(c) + '</article>'; }
       return h + '</div>' + youtubeHtml(c) + ytPeriodHtml(c) + notesHtml(c) + postsHtml(c) + '</article>';
     }
 
+    // CLIENT mode: with no YouTube channel connected, one plain line that points to the Connect panel.
+    function clientYoutubeNoteHtml(channels) {
+      if (!CLIENT_MODE || channels.some(function (c) { return c.network === "youtube"; })) { return ""; }
+      return '<p class="sc-note" id="ytNotConnected">' + t("YouTube: não conectado. Use o botão Conectar o YouTube no painel de conexão acima.", "YouTube: not connected. Use the Connect YouTube button in the connection panel above.") + '</p>';
+    }
     function render() {
       var grid = document.getElementById("socialGrid");
       var all = document.getElementById("refreshAll");
@@ -840,7 +846,7 @@ function escHtml(str) {
         if (state.loadError) { grid.innerHTML = '<div><button type="button" class="btn-line" onclick="loadSocial()">' + t("Tentar novamente", "Try again") + '</button></div>'; }
         return;
       }
-      grid.innerHTML = channels.map(cardHtml).join("");
+      grid.innerHTML = channels.map(cardHtml).join("") + clientYoutubeNoteHtml(channels);
       renderVisits();
     }
 
@@ -1026,7 +1032,8 @@ function escHtml(str) {
       document.getElementById("loadingScreen").hidden = true;
       document.getElementById("appMain").hidden = false;
       var started = false;
-      var start = function () { if (!started && window.SocialMode.connected) { started = true; pageReady(); } };
+      // the screen starts once Facebook and Instagram OR the client's own YouTube channel is connected
+      var start = function () { if (!started && (window.SocialMode.connected || window.SocialMode.youtubeConnected)) { started = true; pageReady(); } };
       document.addEventListener("apex:socialstate", start);
       // after a Disconnect (or a new connection) the screen starts clean, without the one time connect code in its address
       document.addEventListener("apex:socialconnected", function () { if (started) { window.location.replace(window.location.pathname + "?portal=1&lang=" + (isEn() ? "en" : "pt")); } });

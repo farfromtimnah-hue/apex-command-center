@@ -5769,6 +5769,7 @@
       if (oldStrip && !isLead()) { oldStrip.style.display = "none"; }
       // Back from Facebook's connect page: the numbers tab opens with the connect panel (only for a client that has the tab).
       if (socialConnectBack && !deepTab && portalTabEnabled(portalTabByKey("socialstats"))) { deepTab = "socialstats"; }
+      if (socialYoutubeBack && !deepTab && portalTabEnabled(portalTabByKey("socialstats"))) { deepTab = "socialstats"; }
       switchTab(deepTab || (isSeller() ? "gmcrm" : (isLead() ? "assigned" : "home")), true);
       showView("viewPortal");
     }
@@ -6292,12 +6293,20 @@
       if (window.history && typeof window.history.replaceState === "function") { window.history.replaceState(null, "", window.location.pathname); }
       return m[1];
     })();
+    // Back from Google's consent page (Connect YouTube): the one word is taken out of the address at once and handed to the numbers tab.
+    var socialYoutubeBack = (function() {
+      var m = /[?&]social_youtube=([A-Za-z0-9-]{1,40})(?:&|$)/.exec((window.location && window.location.search) || "");
+      if (!m) { return ""; }
+      if (window.history && typeof window.history.replaceState === "function") { window.history.replaceState(null, "", window.location.pathname); }
+      return m[1];
+    })();
     function loadSocialFrame(tab) {
       var page = SOCIAL_FRAMES[tab];
       var host = document.getElementById("tab" + tab.charAt(0).toUpperCase() + tab.slice(1));
       if (!page || !host || host.querySelector("iframe")) { return; }
       var src = page + "?portal=1&lang=" + (isEn() ? "en" : "pt");
       if (socialConnectBack && tab === "socialstats") { src += "&social_connect=" + encodeURIComponent(socialConnectBack); socialConnectBack = ""; }
+      if (socialYoutubeBack && tab === "socialstats") { src += "&social_youtube=" + encodeURIComponent(socialYoutubeBack); socialYoutubeBack = ""; }
       var f = document.createElement("iframe");
       f.className = "social-frame";
       f.setAttribute("title", isEn() ? SOCIAL_FRAME_TITLES[tab][1] : SOCIAL_FRAME_TITLES[tab][0]);

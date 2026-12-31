@@ -789,9 +789,10 @@ export async function sendFileMessage(env, deps, conn, conv, bytes, actor, ms) {
         "SELECT ?, ?, ?, ?, 'out', NULL, ?, ?, 'queued', 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? AND direction = 'out' AND status = 'queued')")
         .bind(id, conv.business_id, conv.id, "q:" + id, JSON.stringify([{ n: 0, type: type.kind, saved: true, key, content_type: type.mime, size: bytes.byteLength }]), actor, iso(ms), iso(ms), conv.id, conv.business_id).run();
     if (changes(ins) !== 1) { return { refused: SENDING_REFUSAL }; }
-    await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: type.mime } });
-    const tk = await pageTokenFor(env, deps, conn);
     const failed = async (code) => { await env.DB.prepare("UPDATE social_inbox_message SET status = 'failed', error_code = ? WHERE id = ? AND business_id = ?").bind(String(code), id, conv.business_id).run(); return { result: { id, status: "failed", error_code: String(code) } }; };
+    try { await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: type.mime } }); }
+    catch (e) { logFail("file not stored", e); return await failed("storage"); }   // never leave a queued row that blocks replies
+    const tk = await pageTokenFor(env, deps, conn);
     if (!tk.ok) { return await failed(tk.kind); }
     const exp = ms + SIGNED_URL_MS;
     const url = ORIGIN + "/api/social/inbox-file/" + id + "/" + exp + "/" + (await fileSig(env, id, exp));
@@ -892,8 +893,12 @@ export async function deletePerson(env, businessId, conversationId) {
         env.DB.prepare("DELETE FROM social_inbox_draft WHERE conversation_id = ? AND business_id = ?").bind(conversationId, businessId),
         env.DB.prepare("DELETE FROM social_inbox_message WHERE conversation_id = ? AND business_id = ?").bind(conversationId, businessId)
     ];
-    const person = await env.DB.prepare("SELECT customer_key FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, businessId).first();
-    if (person && person.customer_key) { await deleteCommentsByAuthor(env, businessId, person.customer_key, ""); }   // the same person's comments and mentions
+    const person = await env.DB.prepare("SELECT customer_key, connection_id FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, businessId).first();
+    if (person && person.customer_key) {
+        await deleteCommentsByAuthor(env, businessId, person.customer_key, "");
+        // raw copies of reactions, read receipts and edits (an edit holds the customer's text) have no message row: found by event kind and customer id
+        stmts.push(env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND connection_id = ? AND (mid LIKE 'rd:%' OR mid LIKE 'ed:%' OR mid LIKE 'rx:%') AND raw LIKE ?").bind(businessId, person.connection_id, '%"id":"' + person.customer_key + '"%'));
+    }   // the same person's comments and mentions
     stmts.push(conv.blocked
         ? env.DB.prepare("UPDATE social_inbox_conversation SET customer_name = NULL, customer_handle = NULL, last_preview = NULL, last_message_at = NULL, last_inbound_at = NULL, window_expires_at = NULL, unread_count = 0, assigned_to = NULL, push_pending_at = NULL WHERE id = ? AND business_id = ?").bind(conversationId, businessId)
         : env.DB.prepare("DELETE FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, businessId));

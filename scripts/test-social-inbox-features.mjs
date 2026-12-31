@@ -202,6 +202,15 @@ try {
     const r = await h.call("subscribe-feed", {});
     const sub = p.calls.filter((c) => c.method === "POST" && /subscribed_apps$/.test(c.url));
     t("each Facebook Page keeps its fields and gains feed", [r.status, r.body.accounts.length, sub.length, sub[0].body.subscribed_fields], [200, 2, 2, "messages,comments,feed"]);
+    // never a list of only feed, never a guessed list
+    const p3 = platform(); p3.handlers.push({ test: (m, pa) => m === "GET" && /subscribed_apps$/.test(pa), reply: () => [200, { data: [{ id: "999", subscribed_fields: ["messages"] }] }] });
+    const h3 = staff(env, p3); h3.user = { role: "developer", email: "nicolel@x.test" };
+    const r3 = await h3.call("subscribe-feed", {});
+    t("when our app's entry is missing nothing is posted", [r3.body.accounts.every((a) => a.ok === false && a.error === "no_current_fields"), p3.calls.filter((c) => c.method === "POST" && /subscribed_apps$/.test(c.url)).length], [true, 0]);
+    const p4 = platform(); p4.handlers.push({ test: (m, pa) => m === "GET" && /subscribed_apps$/.test(pa), reply: () => [500, { error: { code: 1 } }] });
+    const h4 = staff(env, p4); h4.user = { role: "developer", email: "nicolel@x.test" };
+    await h4.call("subscribe-feed", {});
+    t("when the read fails nothing is posted", p4.calls.filter((c) => c.method === "POST" && /subscribed_apps$/.test(c.url)).length, 0);
     t("nothing subscribes by itself: no subscription call without the press", (() => { const p2 = platform(); return p2.calls.length; })(), 0);
   }
 
@@ -251,8 +260,32 @@ try {
     t("the signed address serves the file while valid", (await fetchSigned(parts[7], parts[8], T0 + 61000)).status, 200);
     t("an expired address, a changed signature and a changed id are 404", [(await fetchSigned(parts[7], parts[8], T0 + 61000 + 700000)).status, (await fetchSigned(parts[7], "0".repeat(64), T0 + 61000)).status, (await inbox.inboxFileSigned(env, "other-id", parts[7], parts[8], T0 + 61000)).status], [404, 404, 404]);
     const conv = one(env, "SELECT id FROM social_inbox_conversation").id;
+    // raw copies of a read receipt and an edit (no message row) go with the person
+    await deliver(env, p, raw({ sender: { id: "5001" }, recipient: { id: IG_EN }, timestamp: T0, message_edit: { mid: "ghost", text: "edited secret words" } }));
+    await deliver(env, p, raw({ sender: { id: "5001" }, recipient: { id: IG_EN }, timestamp: T0, read: { mid: "ghost2" } }));
+    t("the receipt and the edit are stored as raw events", rows(env, "SELECT COUNT(*) n FROM social_inbox_event WHERE mid LIKE 'rd:%' OR mid LIKE 'ed:%'")[0].n, 2);
     await inbox.deletePerson(env, "apex", conv);
+    t("deleting the person also removes those raw events and the edited text", [rows(env, "SELECT COUNT(*) n FROM social_inbox_event WHERE mid LIKE 'rd:%' OR mid LIKE 'ed:%' OR mid LIKE 'rx:%'")[0].n, JSON.stringify(rows(env, "SELECT raw FROM social_inbox_event")).includes("edited secret")], [0, false]);
     t("deleting the person removes the stored file", [...env.files.keys()].filter((k) => k.startsWith("social-inbox/apex/")).length, 0);
+  }
+
+  // ---- a file that cannot be stored never blocks replies; a huge upload is refused before it is read ------------------
+  {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const { handleBsSocialInbox } = await import("../worker/social-inbox-routes.mjs");
+    const env = mkEnv({ SOCIAL_INBOX_ATTACH_SEND: "1" }), p = platform(); p.clock = T0;
+    const c = await seed(env, p);
+    const h = staff(env, p);
+    const sendForm = (size, bytes) => ({ url: "https://x", json: async () => null, formData: async () => ({ get: (k) => (k === "conversation_id" ? c.id : { size, arrayBuffer: async () => { if (size > 25 * 1024 * 1024) { throw new Error("must not be read"); } return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); } }) }) });
+    const call = async (req) => { const r = await handleBsSocialInbox(req, env, "send-file", h.deps); return r.status; };
+    t("an upload over 25 MB is refused before it is read", await call(sendForm(30 * 1024 * 1024, png)), 413);
+    const realPut = env.ASSETS.put;
+    env.ASSETS.put = async () => { throw new Error("R2 down"); };
+    const st = await call(sendForm(png.length, png));
+    t("when storage fails the row is marked failed, not left queued", [st, rows(env, "SELECT status s, error_code e FROM social_inbox_message WHERE direction = 'out'")], [502, [{ s: "failed", e: "storage" }]]);
+    env.ASSETS.put = realPut;
+    const again = await h.call("reply", { conversation_id: c.id, text: "a reply right after" });
+    t("and a reply right after is not blocked", again.status, 200);
   }
 
   // ---- hygiene ----------------------------------------------------------------------------------------------------------
@@ -260,6 +293,7 @@ try {
     const src = ["worker/social-inbox.mjs", "worker/social-inbox-routes.mjs", "worker/social-inbox-comment-routes.mjs", "social-inbox.html"].map((f) => readFileSync(here(f), "utf8")).join("\n");
     t("no browser pop up anywhere in the changed files", /(^|[^A-Za-z.])(alert|confirm|prompt)\(/.test(src), false);
     t("the outward switches are all tested against the value 1", ["SOCIAL_INBOX_MARK_SEEN", "SOCIAL_INBOX_TYPING", "SOCIAL_INBOX_ATTACH_SEND", "HUMAN_AGENT_ENABLED"].map((n) => new RegExp(n + ' (===|!==) "1"').test(src)), [true, true, true, true]);
+    t("the Human Agent tag is only ever added next to the switch, in every worker file", ["worker/social-inbox.mjs", "worker/social-inbox-routes.mjs", "worker/social-inbox-comment-routes.mjs", "worker/social-inbox-comments.mjs"].map((f) => { const x = readFileSync(here(f), "utf8"); return (x.match(/"HUMAN_AGENT"/g) || []).length === (x.match(/HUMAN_AGENT_ENABLED === "1" && windowClosed/g) || []).length; }), [true, true, true, true]);
     t("wrangler.toml sets none of the outward switches", /SOCIAL_INBOX_MARK_SEEN|SOCIAL_INBOX_TYPING|SOCIAL_INBOX_ATTACH_SEND|HUMAN_AGENT_ENABLED/.test(readFileSync(here("wrangler.toml"), "utf8")), false);
     t("logs hold no token", logged.some((l) => /TOKEN-FAKE|EAA/.test(l)), false);
   }

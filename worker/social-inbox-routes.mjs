@@ -6,7 +6,7 @@
 //     fetch, open, notify, push, quiet, attachmentTimeoutMs? }
 // Message text is data. It is returned as plain strings and never acted on.
 
-import { inboxReady, inboxSetup, STAFF_ROLES, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS, UNSUPPORTED_MARK, accountLabel, addInboxUsage, sendSenderAction, sendFileMessage, humanAgentOpen, windowClosed } from "./social-inbox.mjs";
+import { inboxReady, inboxSetup, STAFF_ROLES, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS, UNSUPPORTED_MARK, accountLabel, addInboxUsage, sendSenderAction, sendFileMessage, SEND_FILE_MAX, humanAgentOpen, windowClosed } from "./social-inbox.mjs";
 import { collabForConversation } from "./social-collab.mjs";
 import { scrub, metaGraph, metaPageToken, resolveToken } from "./social-meta.mjs";
 import { conversationLabel, lookupProfile, writeProfile, maskPerson, cleanHandle } from "./social-inbox-people.mjs";
@@ -27,6 +27,7 @@ function routesFor(business) {
 function build(BIZ, CLIENT) {
 const H_MS = 3600000, D_MS = 86400000;
 const ROUTE_NETWORKS = ["facebook", "instagram"], ROUTE_LANGS = ["en", "pt"], ROUTE_STATES = ["unread", "open", "done", "mine", "spam", "forme"];
+const OUR_APP_ID = "1239120982113975";   // Apex Social (Meta app id)
 const DEV_ONLY = ["backfill-names", "meta-check", "profile-set", "subscribe-feed"];
 const TYPING_GAP_MS = 3000, typingLast = new Map();
 const MAX_QUICK = 13, QUICK_TITLE_MAX = 20, TEMPLATE_TITLE_MAX = 60, TEMPLATE_MAX_CHARS = 900, TEMPLATE_MAX_BYTES = 1000, TEMPLATE_CAP = 100;
@@ -422,6 +423,7 @@ async function sendFileAction(request, env, deps, actor, ms) {
     if (!c) { return deps.jsonErr("Not found", 404); }
     const conn = await getConn(env, c.connection_id);
     if (!conn) { return deps.jsonErr("Not found", 404); }
+    if (typeof file.size === "number" && file.size > SEND_FILE_MAX) { return deps.jsonErr2("O arquivo é grande demais.", "The file is too large.", 413); }   // before reading it into memory
     const bytes = new Uint8Array(await file.arrayBuffer());
     const r = await sendFileMessage(env, deps, conn, c, bytes, actor, ms);
     if (!r.refused) { await audit(env, actor, "send_file", c.id, ms); }
@@ -438,7 +440,11 @@ async function subscribeFeedAction(env, deps, actor, ms) {
         const account = accountLabel(conn);
         if (!tok.ok) { out.push({ account, ok: false, error: String(tok.kind).slice(0, 30) }); continue; }
         const cur = await metaGraph(deps, tok.pageToken, "GET", "/" + tok.pageId + "/subscribed_apps", {});
-        const have = cur.ok ? Array.from(new Set((Array.isArray(cur.data.data) ? cur.data.data : []).flatMap((a) => (a && Array.isArray(a.subscribed_fields) ? a.subscribed_fields : [])))).filter((x) => NAME_RE.test(x)) : ["messages", "message_echoes"];
+        // Only OUR app's entry is read. Setting subscribed_fields replaces the whole list, so when the read fails or our fields are
+        // not there the POST is skipped: it could otherwise drop the message fields of this Page.
+        const mine = cur.ok && Array.isArray(cur.data.data) ? cur.data.data.find((a) => a && String(a.id) === OUR_APP_ID) : null;
+        const have = mine && Array.isArray(mine.subscribed_fields) ? mine.subscribed_fields.filter((x) => typeof x === "string" && NAME_RE.test(x)) : [];
+        if (!have.length) { out.push({ account, ok: false, error: cur.ok ? "no_current_fields" : String(cur.kind).slice(0, 30), fields: [] }); continue; }
         const fields = Array.from(new Set(have.concat(["feed"])));
         const r = await metaGraph(deps, tok.pageToken, "POST", "/" + tok.pageId + "/subscribed_apps", { subscribed_fields: fields.join(",") });
         out.push({ account, ok: !!r.ok, error: r.ok ? null : String(r.kind).slice(0, 30), fields: r.ok ? fields : [] });

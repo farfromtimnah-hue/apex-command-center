@@ -366,7 +366,7 @@ export async function claudeTranslate(env, deps, texts, target) {
         res = await deps.fetch(deps.claudeUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-api-key": env.CLAUDE_API_KEY, "anthropic-version": "2023-06-01" },
-            body: JSON.stringify({ model: modelOf(env), max_tokens: Math.min(4096, 400 + texts.reduce((n, s) => n + Array.from(s).length, 0) * 3), system: translationSystem(target), messages: [{ role: "user", content: "<texts>" + JSON.stringify(texts) + "</texts>" }] })
+            body: JSON.stringify({ model: modelOf(env), max_tokens: Math.min(8192, 1500 + texts.reduce((n, s) => n + Array.from(s).length, 0) * 3), system: translationSystem(target), messages: [{ role: "user", content: "<texts>" + JSON.stringify(texts) + "</texts>" }] })
         });
     } catch (e) { console.log("translate: no answer " + scrub(e && e.name)); return Object.assign({ ok: false, status: 502 }, TFAIL); }
     if (!res || !res.ok) { console.log("translate: Claude answered " + (res && res.status)); return Object.assign({ ok: false, status: 502 }, TFAIL); }

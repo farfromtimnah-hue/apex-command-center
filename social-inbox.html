@@ -326,6 +326,8 @@
     .ib-sw input:checked + i { background: var(--gold); }
     .ib-sw input:checked + i::after { transform: translateX(16px); }
     .ib-sw input:focus-visible + i { outline: 3px solid var(--gold); outline-offset: 2px; }
+    /* display rules below would otherwise beat the hidden attribute */
+    .ib-toolbar[hidden], .ib-toolbar [hidden], .ib-conv[hidden], .ib-ctop [hidden] { display: none !important; }
     .ib-legend { font-size: 13px; color: var(--ib-ink2); margin: 0 4px; }
     .ib-legend b { color: var(--brown); }
     .ib-views { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -386,7 +388,7 @@
     .ib-conv.inbox-detail, .ib-conv.inbox-detail { background: rgba(255,255,255,.55); border-radius: 18px; }
     .ib-ctop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .ib-ctop .inbox-head { flex: 1 1 220px; }
-    .ib-ctop select, .ib-sheet select { appearance: none; -webkit-appearance: none; border: 0; background: var(--ib-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b867f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center; color: var(--text); border-radius: 999px; min-height: 44px; padding: 6px 32px 6px 14px; font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; max-width: 100%; }
+    .ib-conv select, .ib-sheet select { appearance: none; -webkit-appearance: none; border: 0; background: var(--ib-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b867f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center; color: var(--text); border-radius: 999px; min-height: 44px; padding: 6px 32px 6px 14px; font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; max-width: 100%; }
     .ib-conv .inbox-thread { max-height: 360px; padding: 2px; }
     .ib-conv .inbox-bubble.is-in { background: rgba(255,255,255,.78); }
     .ib-conv .inbox-bubble.is-out { background: var(--header); color: #fff; }
@@ -401,6 +403,10 @@
     .ib-field:focus-within { box-shadow: inset 0 0 0 2px var(--gold); background: #fff; }
     .ib-field textarea { flex: 1; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; resize: none; min-height: 44px; padding: 9px 0; outline: none; width: 100%; border-radius: 0; }
     .ib-field textarea::placeholder { color: var(--ib-ink2); opacity: 1; }
+    /* the Send button of the reply field is the old Send button (same words for a screen reader), drawn as a round black button with an arrow */
+    .ib-field .btn-main { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; border: 0; background: var(--header); color: #fff; font-size: 0; flex: none; display: grid; place-items: center; }
+    .ib-field .btn-main::after { content: "\2191"; font-size: 22px; font-weight: 700; line-height: 1; }
+    .ib-field .btn-main:hover:not(:disabled) { background: #000; }
     .ib-send { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--header); color: #fff; cursor: pointer; display: grid; place-items: center; flex: none; font-size: 18px; }
     .ib-send:hover:not(:disabled) { background: #000; }
     .ib-tpanel { border-radius: 16px; background: rgba(255,255,255,.8); padding: 8px 6px; max-height: 260px; overflow: auto; animation: ib-fade .2s ease; }
@@ -411,7 +417,7 @@
     .ib-split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .ib-col { background: rgba(255,255,255,.45); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .ib-col h4 { margin: 0 0 2px 4px; font-size: 13px; font-weight: 700; color: var(--ib-ink2); display: flex; gap: 6px; align-items: center; }
-    @media (max-width: 780px) { .ib-split { grid-template-columns: 1fr; } .ib-conv { margin: 4px 6px 10px; padding: 12px; } .ib-row { padding: 13px 14px 13px 14px; } .ib-toolbar { top: 4px; border-radius: 22px; } }
+    @media (max-width: 780px) { .ib-toolbar h2 { display: none; } .ib-toolbar { position: static; } .ib-split { grid-template-columns: 1fr; } .ib-conv { margin: 4px 6px 10px; padding: 12px; } .ib-row { padding: 13px 14px 13px 14px; } .ib-toolbar { top: 4px; border-radius: 22px; } }
     .ib-zero { text-align: center; padding: 56px 20px; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
     .ib-zero small { display: block; font-weight: 400; color: var(--ib-ink2); font-size: 16px; margin-top: 8px; letter-spacing: 0; }
     .ib-sheetbg { position: fixed; inset: 0; background: rgba(26,26,29,.45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
@@ -835,6 +841,9 @@ function escHtml(str) {
       s.addEventListener("change", function () { onchange(s.value); });
       return s;
     }
+    // The old filter form (network, language, account, state, search) is kept; it opens with the Filters button and stays open while a filter is on.
+    function filtersShown() { var f = state.filters; return !!(state.filtersOpen || f.network || f.connection_id || f.status || f.q); }
+    function applyFiltersVisibility() { document.getElementById("inboxFilters").hidden = !filtersShown(); if (state.tb) { state.tb.flt.setAttribute("aria-pressed", filtersShown() ? "true" : "false"); } }
     function renderFilters() {
       var box = document.getElementById("inboxFilters");
       box.replaceChildren();
@@ -851,6 +860,7 @@ function escHtml(str) {
       q.addEventListener("change", function () { state.filters.q = q.value; loadInbox(); });
       field(t("Buscar", "Search"), q);
       box.appendChild(form);
+      applyFiltersVisibility();
     }
 
     // Initials in a circle: plain text from the name (or the handle). A customer's picture is only the ADDRESS Meta gave (never a copy):
@@ -968,7 +978,8 @@ function escHtml(str) {
       if (state.openKey === i.key) { wrap.appendChild(detailNode()); detailNode().hidden = false; state.placed = true; }
       return wrap;
     }
-    function detailNode() { return document.getElementById("inboxDetail"); }
+    // the one panel node: found once and kept, so it survives being moved between rows (a node that is out of the page cannot be found by its id)
+    function detailNode() { if (!state.detailEl) { state.detailEl = document.getElementById("inboxDetail"); } return state.detailEl; }
     function parkDetail() { var d = detailNode(); var home = document.getElementById("inboxSplit"); if (d && home && d.parentNode !== home) { home.appendChild(d); } if (d) { d.hidden = !state.openKey; } }
     function boxNode(key, title, icons, list, open, showChan, sub) {
       var box = el("section", "ib-box" + (open ? " is-open" : ""));
@@ -1061,6 +1072,7 @@ function escHtml(str) {
       tb.org = sw("ibOrg", function (on) { setPref("organize", on ? "1" : "0"); }); bar.appendChild(tb.org.label);
       tb.skills = sw("ibSkills", function (on) { setPref("skills", on ? "1" : "0"); }); bar.appendChild(tb.skills.label);
       bar.appendChild(el("span", "ib-sp"));
+      tb.flt = btn("", "ib-btn", function () { state.filtersOpen = !state.filtersOpen; applyFiltersVisibility(); }); bar.appendChild(tb.flt);
       tb.tpl = btn("", "ib-btn", function () { openSheet("templates"); }); bar.appendChild(tb.tpl);
       tb.topic = btn("", "ib-btn", function () { openSheet("topics"); }); bar.appendChild(tb.topic);
       state.tb = tb;
@@ -1082,6 +1094,7 @@ function escHtml(str) {
       tb.skills.input.checked = !!state.skills;
       tb.skills.text.textContent = t("Meus temas", "My skills");
       tb.tpl.hidden = CLIENT_MODE; tb.topic.hidden = CLIENT_MODE;
+      tb.flt.textContent = t("Filtros", "Filters"); tb.flt.setAttribute("aria-pressed", filtersShown() ? "true" : "false");
       tb.tpl.textContent = t("Modelos", "Templates");
       tb.topic.textContent = t("Novo tema", "New topic");
       tb.s1.hidden = false;
@@ -1857,7 +1870,7 @@ function escHtml(str) {
       });
       var sd = state.skillsData;
       s.appendChild(el("label", "", t("Habilidades de cada pessoa", "Each person's skills")));
-      if (!sd) { s.appendChild(el("p", "", t("Não foi possível carregar as habilidades.", "The skills could not be loaded."))); return; }
+      if (!sd || !Array.isArray(sd.people)) { s.appendChild(el("p", "", t("Não foi possível carregar as habilidades.", "The skills could not be loaded."))); return; }
       sd.people.forEach(function (p) {
         var mineRow = p.id === sd.me, can = mineRow || sd.can_edit_all;
         var r = el("div", "ib-trow"); r.appendChild(el("div", "", p.name + (mineRow ? t(" (você)", " (you)") : "")));

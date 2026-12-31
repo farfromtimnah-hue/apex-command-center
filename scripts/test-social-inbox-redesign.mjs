@@ -4,7 +4,7 @@
 //
 //   node scripts/test-social-inbox-redesign.mjs
 import { makeEnv, platform, routes, rows, one, iso, T0, DAY, HOUR, here, read } from "./social-inbox-everything-kit.mjs";
-import { handleBsSocialInboxPlus, SELFTEST_SENTENCES, TRANSLATE_MAX_MESSAGES, TRANSLATE_MAX_CHARS, translationSystem } from "../worker/social-inbox-redesign.mjs";
+import { handleBsSocialInboxPlus, TRANSLATE_DAILY_CAP, SELFTEST_SENTENCES, TRANSLATE_MAX_MESSAGES, TRANSLATE_MAX_CHARS, translationSystem } from "../worker/social-inbox-redesign.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox, CLIENT_INBOX_ACTIONS } from "../worker/social-inbox-routes.mjs";
 import { handleBsSocialComments, handlePortalSocialComments, CLIENT_COMMENT_ACTIONS } from "../worker/social-inbox-comment-routes.mjs";
 import { deletePerson } from "../worker/social-inbox.mjs";
@@ -424,6 +424,8 @@ const ment = (env, id, o) => env.raw.prepare("INSERT INTO social_inbox_mention (
   t("the staff picture route is matched on a staff address only (/api/bs/social/inbox/staff-avatar/<20 hex>)", index.split("\n").filter((l) => /inbox\\\/staff-avatar\\\/\(\[0-9a-f\]\{20\}\)/.test(l) && /api\\\/bs\\\/social/.test(l)).length, 1);
   t("no client or portal route line mentions the new handler", index.split("\n").filter((l) => /\/api\/portal\/social/.test(l) && /Plus|translate|topics|staff-avatar/.test(l)).length, 0);
   t("the redesign module and its library never import a client entry and take the business from the constant, not the request", [/handlePortal/.test(read("worker/social-inbox-redesign.mjs")), /business_id/.test(read("worker/social-inbox-redesign.mjs")), /searchParams\.get\("business/.test(read("worker/social-inbox-redesign.mjs"))], [false, true, false]);
+  t("the daily translation cap in index.js (the Claude budget table) is the same number as the constant of the module", [/translate: (\d+),/.exec(index)[1], String(TRANSLATE_DAILY_CAP)], ["300", "300"]);
+  t("the translation budget kind is not fail closed list member (it fails open on an unreachable counter) and the helper asks the business cap, then the login's budget", [/CLAUDE_BUDGET_FAIL_CLOSED = \{ ask: true, suggest: true \}/.test(index), /claudeBudgetCall\(env, "t:" \+ day, "translate"\)/.test(index), /claudeBudgetGate\(env, user, "other"\)/.test(index)], [true, true, true]);
   const wr = read("wrangler.toml");
   t("the four outward switches stay ON in wrangler.toml (nothing in the redesign is shipped off)", ["SOCIAL_INBOX_MARK_SEEN", "SOCIAL_INBOX_TYPING", "SOCIAL_INBOX_ATTACH_SEND", "SOCIAL_INBOX_ENABLED"].map((k) => new RegExp("^" + k + "\\s*=\\s*\"1\"", "m").test(wr)), [true, true, true, true]);
   t("HUMAN_AGENT_ENABLED stays unset", /^HUMAN_AGENT_ENABLED/m.test(wr), false);

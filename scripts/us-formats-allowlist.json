@@ -93,5 +93,10 @@
     "file": "portal.html",
     "pattern": "atual 3h10",
     "reason": "a length of time (3 hours 10 minutes of response time), not a time of day"
+  },
+  {
+    "file": "worker/social-inbox-redesign.mjs",
+    "pattern": "pt: \"pt-BR\"",
+    "reason": "pt-BR here is the LANGUAGE CODE of the translation target (Brazilian Portuguese) used in the cache key and the model instruction, not a date, time or number formatter locale."
   }
 ]

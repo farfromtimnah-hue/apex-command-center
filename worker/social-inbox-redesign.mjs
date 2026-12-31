@@ -149,7 +149,7 @@ async function listItems(request, env, deps, ms, actor) {
             preview: mk || emoji ? null : (c.last_preview || ""), unsupported: c.last_preview === "[unsupported]",
             preview_kind: mk ? { kind: mk.kind, en: rowSentence(mk.kind, mk.detail, "en"), pt: rowSentence(mk.kind, mk.detail, "pt") } : (emoji ? { kind: "emoji", en: "Emoji: " + emoji, pt: "Emoji: " + emoji } : null),
             unread: Number(c.unread_count) || 0, archived: c.status === "done", status: c.status, topic_id: c.t_topic || null, assigned_to: c.assigned_to || null,
-            handoff_pending: !!c.handoff_by && !!c.assigned_to && Number(c.handoff_seen) === 0, pic_url: pics.get(c.id) || null
+            handoff_pending: !!c.handoff_by && !!c.assigned_to && Number(c.handoff_seen) === 0, handoff_by: c.handoff_by || null, handoff_label: c.handoff_label || null, handoff_note: c.handoff_note || null, pic_url: pics.get(c.id) || null
         });
     });
     cmRows.forEach((c) => {
@@ -169,7 +169,7 @@ async function listItems(request, env, deps, ms, actor) {
             sid: m.id, at: m.created_at, key: "mention:" + m.id, kind: "mention", id: m.id, type: "Mention",
             connection_id: m.connection_id, network: "instagram", language: null,
             name: m.author_handle ? "@" + m.author_handle : (m.author_name || "Instagram"), handle: m.author_handle || null, initials_of: { customer_name: m.author_name || "", customer_handle: m.author_handle || "" }, preview: m.text || "", preview_kind: null,
-            mention_kind: m.kind, mention_status: m.status, permalink: m.permalink && /^https:\/\//.test(m.permalink) ? m.permalink : null, can_reply: m.kind !== "tag", replied: !!m.our_reply_id && m.our_reply_id.indexOf("q:") !== 0,
+            mention_kind: m.kind, mention_status: m.status, permalink: m.permalink && /^https:\/\//.test(m.permalink) ? m.permalink : null, can_reply: m.kind !== "tag", replied: !!m.our_reply_id && m.our_reply_id.indexOf("q:") !== 0, reply_unknown: !!m.our_reply_id && m.our_reply_id.indexOf("q:") === 0,
             unread: m.status === "new" ? 1 : 0, archived: !!m.t_archived, topic_id: m.t_topic || null, assigned_to: m.t_assigned || null, pic_url: null
         });
     });

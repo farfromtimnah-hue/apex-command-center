@@ -17,7 +17,7 @@ import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
 import { handleBsSocialPosts, handlePortalSocialPosts } from "./social-posts-routes.mjs";
 import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
-import { handleBsSocialInboxPlus, TRANSLATE_DAILY_CAP } from "./social-inbox-redesign.mjs";
+import { handleBsSocialInboxPlus } from "./social-inbox-redesign.mjs";
 import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
 import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
@@ -125,14 +125,13 @@ var CLAUDE_DAILY_ASK_PER_LOGIN = 60;    // Learn "Ask here" questions per login 
 var CLAUDE_DAILY_SUGGEST_PER_LOGIN = 15;    // Learn suggestion chat turns per login per day
 var CLAUDE_DAILY_OTHER_PER_LOGIN = 200;   // every other Claude handler, all together, per login per day
 var CLAUDE_DAILY_GLOBAL = 2000;  // Claude calls per day across everything and everyone
-var CLAUDE_DAILY_TRANSLATE = TRANSLATE_DAILY_CAP;   // inbox translations a day for the whole business (staff press Translate; the cap answers "paused")
 var CLAUDE_DAILY_MISS_PER_LOGIN = 10;    // help_gaps rows (unanswered Ask questions) per login per day
 // Kinds that FAIL CLOSED when the Durable Object itself fails (no Claude call).
 // Everything else fails open: staff tools and the bill email cron are business critical.
 var CLAUDE_BUDGET_FAIL_CLOSED = { ask: true, suggest: true };
 var CLAUDE_BUDGET_LIMITS = {
     ask: CLAUDE_DAILY_ASK_PER_LOGIN, suggest: CLAUDE_DAILY_SUGGEST_PER_LOGIN,
-    other: CLAUDE_DAILY_OTHER_PER_LOGIN, translate: CLAUDE_DAILY_TRANSLATE, miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL,
+    other: CLAUDE_DAILY_OTHER_PER_LOGIN, translate: 300,   /* inbox translations a day for the whole business; the same number as TRANSLATE_DAILY_CAP in worker/social-inbox-redesign.mjs (a test compares them) */ miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL,
     // Public contact cards, per HOUR (the object's name carries the hour). Not
     // Claude calls. High on purpose: a whole room scans one QR on one network.
     card_token: 3000, card_ip: 2000, pass_token: 300, pass_ip: 200

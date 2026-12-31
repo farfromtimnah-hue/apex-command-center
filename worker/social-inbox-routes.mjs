@@ -115,7 +115,7 @@ function health(conn, env, ms) {
     if (conn.state === "missing_scope" || conn.state === "blocked_by_meta") { return conn.state; }
     const fresh = !!conn.webhook_last_event_at && Date.parse(conn.webhook_last_event_at) >= ms - 2 * D_MS;
     if (!conn.webhook_subscribed && !fresh) { return "no_webhook"; }
-    if (!fresh) { return "stale_webhook"; }
+    // A page that is subscribed but quiet is NORMAL (nobody wrote in 2 days): not a fault, no warning (Nicole, 2026-12-31). Only a missing subscription is a fault.
     return "ok";
 }
 function likeEscape(s) { return s.replace(/[\\%_]/g, (m) => "\\" + m); }

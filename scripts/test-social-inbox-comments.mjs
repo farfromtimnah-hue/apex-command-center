@@ -75,6 +75,7 @@ try {
     // the redesign's reopen write must never cost a comment its alert (review S10)
     env.raw.exec(readFileSync(here("migrations/social_inbox_redesign.sql"), "utf8"));
     const first = comments(env)[0];
+    first.id = one(env, "SELECT id FROM social_inbox_comment WHERE author_key = ? AND COALESCE(media_id, '') = ? ORDER BY created_at, id LIMIT 1", first.author_key, first.media_id || "").id;   // the thread key is the oldest comment of that person on that post
     env.raw.prepare("INSERT INTO social_inbox_thread_state (business_id, kind, thread_key, archived_at, updated_at) VALUES ('apex', 'comment', ?, '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z')").run(first.id);
     env.raw.exec("CREATE TRIGGER boom BEFORE UPDATE ON social_inbox_thread_state BEGIN SELECT RAISE(ABORT, 'boom'); END;");
     const pushesBefore = p.pushes.length;

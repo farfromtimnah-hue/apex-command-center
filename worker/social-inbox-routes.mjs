@@ -5,7 +5,8 @@
 //     fetch, open, notify, push, quiet, attachmentTimeoutMs? }
 // Message text is data. It is returned as plain strings and never acted on.
 
-import { inboxReady, inboxSetup, STAFF_ROLES, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS } from "./social-inbox.mjs";
+import { inboxReady, inboxSetup, STAFF_ROLES, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS, UNSUPPORTED_MARK } from "./social-inbox.mjs";
+import { collabForConversation } from "./social-collab.mjs";
 import { scrub } from "./social-meta.mjs";
 
 const BIZ = INBOX_BUSINESS;
@@ -90,6 +91,18 @@ async function audit(env, actor, action, conversationId, ms) {
 const getConv = (env, id) => env.DB.prepare("SELECT * FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(id, BIZ).first();
 const getConn = (env, id) => env.DB.prepare("SELECT * FROM social_connection WHERE id = ? AND business_id = ?").bind(id, BIZ).first();
 
+// Rows saved before the marker existed say "[attachment]". When the newest message holds only an unsupported
+// attachment, the list says so (the page writes the words), so an old row never shows "[attachment]".
+async function fixOldPreviews(env, rows) {
+    for (const c of rows) {
+        if (c.last_preview !== "[attachment]") { continue; }
+        const m = await env.DB.prepare("SELECT text, attachments FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? ORDER BY created_at DESC, id DESC LIMIT 1").bind(c.id, BIZ).first();
+        let list = [];
+        try { list = JSON.parse((m && m.attachments) || "[]"); } catch (e) { list = []; }
+        if (m && !m.text && Array.isArray(list) && list.length && list.every((a) => a && a.type === "unsupported_type")) { c.last_preview = UNSUPPORTED_MARK; }
+    }
+}
+
 const FOR_ME_SQL = "c.assigned_to = ? AND c.handoff_by IS NOT NULL AND c.handoff_seen = 0 AND c.status <> 'spam' AND c.blocked = 0";
 async function listAction(request, env, deps, ms) {
     const q = new URL(request.url).searchParams;
@@ -120,6 +133,7 @@ async function listAction(request, env, deps, ms) {
     const rows = (await env.DB.prepare("SELECT c.* FROM social_inbox_conversation c WHERE " + where.join(" AND ") + " ORDER BY c.last_message_at DESC, c.id DESC LIMIT ?").bind(...bind, limit + 1).all()).results || [];
     const more = rows.length > limit;
     const page = rows.slice(0, limit);
+    await fixOldPreviews(env, page);
     const total = await env.DB.prepare("SELECT COALESCE(SUM(unread_count), 0) n FROM social_inbox_conversation WHERE business_id = ? AND status <> 'spam' AND blocked = 0").bind(BIZ).first();
     const per = (await env.DB.prepare("SELECT connection_id, SUM(unread_count) n FROM social_inbox_conversation WHERE business_id = ? AND status <> 'spam' AND blocked = 0 GROUP BY connection_id").bind(BIZ).all()).results || [];
     const counts = {};
@@ -143,11 +157,12 @@ async function openAction(env, deps, body, actor, ms) {
     await env.DB.prepare("UPDATE social_inbox_conversation SET unread_count = 0 WHERE id = ? AND business_id = ?").bind(c.id, BIZ).run();
     await audit(env, actor, "read", c.id, ms);
     const fresh = Object.assign({}, c, { unread_count: 0 });
+    const collabs = await collabForConversation(env, c.id);
     const left = c.window_expires_at ? Math.max(0, Math.floor((Date.parse(c.window_expires_at) - ms) / H_MS)) : 0;
     return deps.jsonOk({
         conversation: convOut(fresh, ms), window_open: convOut(fresh, ms).window_open, window_hours_left: left,
         messages: rows.reverse().map((m) => ({
-            id: m.id, direction: m.direction, text: m.text, attachments: publicAttachments(m.attachments), sent_by: m.sent_by || null,
+            id: m.id, direction: m.direction, text: m.text, attachments: publicAttachments(m.attachments), collab: collabs.find((x) => x.message_id === m.id) || null, sent_by: m.sent_by || null,
             status: m.status, error_code: m.error_code || null, can_retry: m.direction === "out" && m.status === "failed" && Number(m.attempts) < 3, created_at: m.created_at
         }))
     });

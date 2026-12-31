@@ -472,7 +472,8 @@ try {
     t("the file route passes the message id and the number", (await fileRoute).extra, { message_id: "abc-123", n: 2 });
     t("a bad file path is not routed", ctx.bsRoute("/api/bs/social/inbox/file/..%2f/x", "GET", {}, {}) === null || ctx.bsRoute("/api/bs/social/inbox/file/a b/1", "GET", {}, {}) === null, true);
     t("worker/index.js imports the inbox files and builds its dependencies once", [/from "\.\/social-inbox\.mjs"/.test(worker), /from "\.\/social-inbox-routes\.mjs"/.test(worker), /function socialInboxDeps\(\)/.test(worker)], [true, true, true]);
-    t("index.js hands over reminderTextQuiet, pushToUsers and the Telegram alert", /reminderTextQuiet/.test(slice(worker, "function socialInboxDeps()", "\n}")) && /pushToUsers/.test(slice(worker, "function socialInboxDeps()", "\n}")) && /notifyNicoleTelegram/.test(slice(worker, "function socialInboxDeps()", "\n}")), true);
+    // CHANGED 2026-12-30 (Nicole: "I just want the notification sent when the notifications send. I don't like this holding of notifications."): no quiet hours are handed over any more.
+    t("index.js hands over pushToUsers, the Telegram alert and the collab hook, and no quiet hours", [/pushToUsers/.test(slice(worker, "function socialInboxDeps()", "\n}")), /notifyNicoleTelegram/.test(slice(worker, "function socialInboxDeps()", "\n}")), /collab: \{ onUnsupported: socialCollabHook \}/.test(slice(worker, "function socialInboxDeps()", "\n}")), /reminderTextQuiet/.test(slice(worker, "function socialInboxDeps()", "\n}"))], [true, true, true, false]);
     t("no assistant tool, auto reply or scheduled reply exists in the inbox files", /auto.?reply|autoreply|assistant|scheduled_reply|HUMAN_AGENT/i.test(read("worker/social-inbox.mjs").replace(/\/\/.*$/gm, "") + read("worker/social-inbox-routes.mjs").replace(/\/\/.*$/gm, "")), false);
   }
 
@@ -532,10 +533,11 @@ try {
     t("title Apex, url with the conversation id, tag per conversation", [p.pushes[0].payload.title, p.pushes[0].payload.url, p.pushes[0].payload.tag], ["Apex", "/social-inbox.html?c=" + c.id, "apex-inbox-" + c.id]);
     t("no message text and no sender name on the lock screen", JSON.stringify(p.pushes).includes("SECRET") || JSON.stringify(p.pushes).includes("5551"), false);
     await deliver(env, p, payload("instagram", IG_EN, [item({ from: "5551", to: IG_EN, mid: "al2", ts: T0, text: "again" })]));
-    t("at most one push per conversation per 5 minutes", p.pushes.length, 2);
+    // CHANGED 2026-12-30: the 5 minute spacing dropped the second alert. Every message now alerts at once.
+    t("a second message in the same minute alerts at once too (no spacing that drops an alert)", p.pushes.length, 4);
     p.clock = T0 + 6 * 60000;
     await deliver(env, p, payload("instagram", IG_EN, [item({ from: "5551", to: IG_EN, mid: "al3", ts: T0 + 5 * 60000, text: "later" })]));
-    t("a push goes again after 5 minutes", p.pushes.length, 4);
+    t("and a third, later, alerts again", p.pushes.length, 6);
     // echo, blocked, spam: no push (echo covered earlier)
     const n = p.pushes.length;
     env.raw.exec("UPDATE social_inbox_conversation SET status = 'spam'");
@@ -552,18 +554,18 @@ try {
     e3.raw.exec("DELETE FROM users WHERE role IN ('alice','rafa','developer')");
     await deliver(e3, p3, payload("page", FB_PT, [inb(0, "6662", "es1", T0, "hi")]));
     t("an empty staff list sends nothing (the push function is not even called)", [p3.pushes.length, one(e3, "SELECT COUNT(*) n FROM social_inbox_message").n], [0, 1]);
-    // quiet hours
+    // no quiet hours (CHANGED 2026-12-30: no holding of notifications)
     const e4 = makeEnv(), p4 = platform();
     p4.clock = Date.parse("2026-12-30T03:00:00Z");              // 10 PM Eastern
     for (let i = 0; i < 3; i++) { await deliver(e4, p4, payload("page", FB_PT, [inb(0, "700" + i, "qh" + i, p4.clock - 1000, "night " + i)])); }
-    t("quiet hours: saved at once, no push, push_pending_at set", [p4.pushes.length, rows(e4, "SELECT COUNT(*) n FROM social_inbox_message")[0].n, rows(e4, "SELECT COUNT(*) n FROM social_inbox_conversation WHERE push_pending_at IS NOT NULL")[0].n], [0, 3, 3]);
-    p4.clock = Date.parse("2026-12-30T12:00:00Z");              // 7 AM, still quiet
-    await inbox.inboxTick(e4, p4.clock, p4.deps);
-    t("a tick before 8 AM sends nothing", p4.pushes.length, 0);
-    p4.clock = Date.parse("2026-12-30T13:05:00Z");              // 8:05 AM
-    const tk = await inbox.inboxTick(e4, p4.clock, p4.deps);
-    t("the first tick after 8 AM sends one summary: 3 new messages, no text", [p4.pushes.length > 0, [...new Set(p4.pushes.map((x) => x.payload.body))].sort(), p4.pushes[0].payload.tag, tk.summaries], [true, ["3 new messages", "3 novas mensagens"], "apex-inbox-summary", 1]);
-    t("and the pending marks are cleared, so the next tick sends nothing", [rows(e4, "SELECT COUNT(*) n FROM social_inbox_conversation WHERE push_pending_at IS NOT NULL")[0].n, (await inbox.inboxTick(e4, p4.clock + 60000, p4.deps)).summaries], [0, 0]);
+    t("at 10 PM the alert goes out at once: saved, pushed (one send per language), nothing held", [p4.pushes.length, rows(e4, "SELECT COUNT(*) n FROM social_inbox_message")[0].n, rows(e4, "SELECT COUNT(*) n FROM social_inbox_conversation WHERE push_pending_at IS NOT NULL")[0].n], [6, 3, 0]);
+    p4.clock = Date.parse("2026-12-30T08:30:00Z");              // 3:30 AM Eastern
+    await deliver(e4, p4, payload("page", FB_PT, [inb(0, "7100", "qh9", p4.clock - 1000, "3 in the morning")]));
+    t("at 3:30 AM too", p4.pushes.length, 8);
+    const before4 = p4.pushes.length;
+    const tk = await inbox.inboxTick(e4, Date.parse("2026-12-30T13:05:00Z"), p4.deps);
+    t("no tick sends anything later: there is nothing held and no summary exists", [p4.pushes.length, "summaries" in tk], [before4, false]);
+    t("the code has no quiet hours, no pending alert and no summary left", [/deps\.quiet|sendSummaries|PUSH_GAP_MS|push_pending_at = COALESCE/.test(read("worker/social-inbox.mjs").replace(/\/\/.*$/gm, ""))], [false]);
   }
 
   // ============ STEP 8: the tick ========================================================

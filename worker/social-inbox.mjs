@@ -2,7 +2,8 @@
 // replies sent by a person, attachments, phone alerts, the polling tick and data deletion.
 //
 // Imports the shared Meta layer (social-meta.mjs) and never edits it. Pure functions with
-// injected dependencies: deps = { fetch, open, notify, push, quiet, now?, attachmentTimeoutMs? }.
+// injected dependencies: deps = { fetch, open, notify, push, collab?, now?, attachmentTimeoutMs? }.
+// deps.collab (optional) is the collab request hook from social-collab.mjs. This file never imports that one.
 // Walls: every query carries business_id. Message text from customers is DATA: it is stored
 // and shown as plain text and nothing here ever acts on it. A reply is only ever sent because
 // a person pressed Send (or Retry); no code in this file writes or sends one by itself.
@@ -23,7 +24,6 @@ const MAX_BODY_BYTES = 1000000;
 const INLINE_EVENTS = 25;
 const MAX_ATTEMPTS = 5;
 const WINDOW_MS = 24 * 3600000;
-const PUSH_GAP_MS = 5 * 60000;
 const RAW_KEEP_MS = 30 * 24 * 3600000;
 const STALE_WEBHOOK_MS = 2 * 24 * 3600000;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -35,6 +35,7 @@ const ALLOWED_FILE_TYPES = ["image/png", "image/jpeg", "audio/aac", "audio/mp4",
 const DOWNLOAD_KINDS = ["image", "audio", "video", "file"];
 const ORIGIN = "https://apex-api.farfromtimnah.workers.dev";
 const NA_EN = "Not available yet.";
+export const UNSUPPORTED_MARK = "[unsupported]";   // stored as the preview; the page writes the words in both languages
 
 // ---- small helpers -----------------------------------------------------------------
 const iso = (ms) => new Date(ms).toISOString();
@@ -59,7 +60,7 @@ function safeEqual(a, b) {
 function logFail(what, e) { console.log("social inbox " + what + ": " + scrub(e && (e.message || e.name))); }
 function oneLine(text) { return String(text || "").replace(/\s+/g, " ").trim(); }
 function networkName(n) { return n === "instagram" ? "Instagram" : "Facebook"; }
-function accountLabel(conn) { return networkName(conn.network) + (conn.language === "pt" || conn.language === "en" ? " " + conn.language.toUpperCase() : ""); }
+export function accountLabel(conn) { return networkName(conn.network) + (conn.language === "pt" || conn.language === "en" ? " " + conn.language.toUpperCase() : ""); }
 
 // ---- ready check -------------------------------------------------------------------
 const TABLES = ["social_inbox_event", "social_inbox_conversation", "social_inbox_message", "social_inbox_draft", "social_inbox_audit", "social_inbox_usage", "social_inbox_deletion"];
@@ -286,7 +287,8 @@ async function processInner(env, deps, ev, ms, count) {
     const text = typeof msg.text === "string" ? msg.text.slice(0, MAX_TEXT) : null;
     const messageId = crypto.randomUUID();
     const atts = await saveAttachments(env, deps, business, messageId, cleanAttachments(msg));
-    const preview = text ? oneLine(text).slice(0, PREVIEW_CHARS) : (atts.length ? "[attachment]" : "");
+    const unsupported = !text && atts.length > 0 && atts.every((a) => a.type === "unsupported_type");
+    const preview = text ? oneLine(text).slice(0, PREVIEW_CHARS) : (unsupported ? UNSUPPORTED_MARK : (atts.length ? "[attachment]" : ""));
     const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO NOTHING")
         .bind(messageId, business, c.id, msg.mid, echo ? "echo" : "inbound", text, atts.length ? JSON.stringify(atts) : null, echo ? "sent" : "received", created, iso(ms)).run();
     count(written(ins));
@@ -305,7 +307,14 @@ async function processInner(env, deps, ev, ms, count) {
         "last_message_at = CASE WHEN last_message_at IS NULL OR last_message_at < ? THEN ? ELSE last_message_at END " +
         "WHERE id = ? AND business_id = ?")
         .bind(created, created, created, iso(at + WINDOW_MS), created, preview, created, created, c.id, business).run()));
-    try { count(await alertNewMessage(env, deps, conn, c.id, business, ms)); } catch (e) { logFail("alert failed", e); }
+    // An Instagram message that holds only an "unsupported" attachment can be a collab request. Only Meta's own list decides:
+    // the hook reads it once, and when it finds a new request it sends the collab alert (never both alerts).
+    let handled = false;
+    if (unsupported && !echo && conn.network === "instagram" && deps && deps.collab && typeof deps.collab.onUnsupported === "function") {
+        try { const r = await deps.collab.onUnsupported(env, deps, { conn, conversationId: c.id, messageId, customer, ms }); handled = !!(r && r.handled); }
+        catch (e) { logFail("collab hook failed", e); }
+    }
+    if (!handled) { try { count(await alertNewMessage(env, deps, conn, c.id, business, ms)); } catch (e) { logFail("alert failed", e); } }
     return "processed";
 }
 
@@ -369,7 +378,8 @@ async function saveAttachments(env, deps, business, messageId, list) {
     for (const a of list) {
         const base = { n: a.n, type: a.type, saved: false };
         if (!DOWNLOAD_KINDS.includes(a.type)) {
-            if (/^https?:\/\//i.test(a.url) && a.url.length <= 500) { base.link = a.url; }
+            // An "unsupported_type" attachment (for example a collab request) holds only an address Apex must never show or open.
+            if (a.type !== "unsupported_type" && /^https?:\/\//i.test(a.url) && a.url.length <= 500) { base.link = a.url; }
             out.push(base); continue;
         }
         if (!a.url) { base.reason = "none"; out.push(base); continue; }
@@ -388,14 +398,17 @@ export function publicAttachments(text) {
     return list.map((a) => {
         const o = { n: a.n, type: a.type, saved: a.saved === true };
         if (a.saved) { o.content_type = a.content_type; if (a.download_only) { o.download_only = true; } }
-        if (a.link) { o.link = a.link; }
+        if (a.link && a.type !== "unsupported_type") { o.link = a.link; }   // an unsupported attachment's address never reaches a browser
         if (!a.saved && a.reason) { o.reason = a.reason; }
         return o;
     });
 }
 
 // ---- alerts --------------------------------------------------------------------------------
-async function staffRows(env) {
+// Nicole, 2026-12-30: "I just want the notification sent when the notifications send. I don't like this holding of
+// notifications." So every alert goes out at once, at any hour. There are no quiet hours, no waiting alerts and no
+// timer that sends held ones, and no spacing that drops an alert.
+export async function staffRows(env) {
     const mark = STAFF_ROLES.map(() => "?").join(",");
     let res;
     try { res = await env.DB.prepare("SELECT email, role, language FROM users WHERE role IN (" + mark + ")").bind(...STAFF_ROLES).all(); }
@@ -407,7 +420,7 @@ function groupByLanguage(rows) {
     for (const r of rows) { (r.language === "pt" ? g.pt : r.language === "en" ? g.en : g.both).push(r.email); }
     return g;
 }
-async function sendGrouped(env, deps, rows, build) {
+export async function sendGrouped(env, deps, rows, build) {
     const g = groupByLanguage(rows);
     let sent = 0;
     for (const lang of ["pt", "en", "both"]) {
@@ -418,21 +431,13 @@ async function sendGrouped(env, deps, rows, build) {
     return sent;
 }
 
-// Returns rows written. Never includes message text or the sender in the payload.
+// Returns rows written (none). Never includes message text or the sender in the payload.
 async function alertNewMessage(env, deps, conn, conversationId, business, ms) {
-    let rows = 0;
     if (!deps || !deps.push) { return 0; }
     const c = await env.DB.prepare("SELECT status, blocked FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, business).first();
     if (!c || c.blocked || c.status === "spam") { return 0; }
-    const q = deps.quiet ? deps.quiet(ms) : { quiet: false };
-    if (q && q.quiet) {
-        return written(await env.DB.prepare("UPDATE social_inbox_conversation SET push_pending_at = COALESCE(push_pending_at, ?) WHERE id = ? AND business_id = ?").bind(iso(ms), conversationId, business).run());
-    }
-    const claim = await env.DB.prepare("UPDATE social_inbox_conversation SET last_push_at = ? WHERE id = ? AND business_id = ? AND (last_push_at IS NULL OR last_push_at <= ?)").bind(iso(ms), conversationId, business, iso(ms - PUSH_GAP_MS)).run();
-    rows += written(claim);
-    if (changes(claim) !== 1) { return rows; }
     const staff = await staffRows(env);
-    if (!staff.length) { return rows; }
+    if (!staff.length) { return 0; }
     const label = accountLabel(conn);
     await sendGrouped(env, deps, staff, (lang) => ({
         title: "Apex",
@@ -440,30 +445,7 @@ async function alertNewMessage(env, deps, conn, conversationId, business, ms) {
         url: "/social-inbox.html?c=" + conversationId,
         tag: "apex-inbox-" + conversationId
     }));
-    return rows;
-}
-
-async function sendSummaries(env, deps, ms) {
-    if (!deps || !deps.push) { return 0; }
-    const q = deps.quiet ? deps.quiet(ms) : { quiet: false };
-    if (q && q.quiet) { return 0; }
-    const pend = (await env.DB.prepare("SELECT id, unread_count FROM social_inbox_conversation WHERE business_id = ? AND push_pending_at IS NOT NULL").bind(INBOX_BUSINESS).all()).results || [];
-    if (!pend.length) { return 0; }
-    const live = (await env.DB.prepare("SELECT COALESCE(SUM(unread_count), 0) n FROM social_inbox_conversation WHERE business_id = ? AND push_pending_at IS NOT NULL AND blocked = 0 AND status <> 'spam'").bind(INBOX_BUSINESS).first());
-    const n = Math.max(0, Number(live && live.n) || 0);
-    let sent = 0;
-    if (n > 0) {
-        const staff = await staffRows(env);
-        if (staff.length) {
-            await sendGrouped(env, deps, staff, (lang) => {
-                const pt = n + (n === 1 ? " nova mensagem" : " novas mensagens"), en = n + (n === 1 ? " new message" : " new messages");
-                return { title: "Apex", body: lang === "pt" ? pt : lang === "en" ? en : pt + " / " + en, url: "/social-inbox.html", tag: "apex-inbox-summary" };
-            });
-            sent = 1;
-        }
-    }
-    await env.DB.prepare("UPDATE social_inbox_conversation SET push_pending_at = NULL WHERE business_id = ? AND push_pending_at IS NOT NULL").bind(INBOX_BUSINESS).run();
-    return sent;
+    return 0;
 }
 
 // ---- replies (only ever from a person's click) -----------------------------------------------
@@ -626,11 +608,11 @@ export async function sendQueued(env, deps, conn, conv, msg, ms) {
 }
 
 // ---- the tick ---------------------------------------------------------------------------------
-// Off unless SOCIAL_INBOX_ENABLED is "1". Each step has its own catch.
+// Off unless SOCIAL_INBOX_ENABLED is "1". Each step has its own catch. (No step sends alerts: alerts are never held.)
 export async function inboxTick(env, ms, deps) {
     if (!env || env.SOCIAL_INBOX_ENABLED !== "1") { return { off: true }; }
     if (!(await inboxReady(env))) { return { not_ready: true }; }
-    const out = { retried: 0, cleaned: 0, summaries: 0, sent: 0, poll: null };
+    const out = { retried: 0, cleaned: 0, sent: 0, poll: null };
     try {   // (a) failed events again, up to 5 tries, then dead and one alert
         const old = iso(ms - 10 * 60000);
         const evs = (await env.DB.prepare("SELECT * FROM social_inbox_event WHERE business_id IS NOT NULL AND attempts < ? AND (status = 'failed' OR (status IN ('received', 'processing') AND received_at <= ?)) ORDER BY received_at LIMIT 10").bind(MAX_ATTEMPTS, old).all()).results || [];
@@ -645,7 +627,6 @@ export async function inboxTick(env, ms, deps) {
             out.cleaned = changes(res);
         }
     } catch (e) { logFail("tick cleanup", e); }
-    try { out.summaries = await sendSummaries(env, deps, ms); } catch (e) { logFail("tick summaries", e); }   // (c)
     try {   // replies held for a rate limit go out once; a reply stuck queued with no retry time is marked unknown
         await env.DB.prepare("UPDATE social_inbox_message SET status = 'failed', error_code = 'unknown' WHERE direction = 'out' AND status = 'queued' AND retry_at IS NULL AND stored_at <= ?").bind(iso(ms - 10 * 60000)).run();
         const due = (await env.DB.prepare("SELECT * FROM social_inbox_message WHERE business_id = ? AND direction = 'out' AND status = 'queued' AND retry_at IS NOT NULL AND retry_at <= ? AND attempts < 2 LIMIT 5").bind(INBOX_BUSINESS, iso(ms)).all()).results || [];
@@ -678,6 +659,15 @@ function keysOf(attachmentsText) {
     try { const l = JSON.parse(attachmentsText || "[]"); return Array.isArray(l) ? l.filter((a) => a && a.key).map((a) => String(a.key)) : []; } catch (e) { return []; }
 }
 
+// The collab request tables (migrations/social_collab.sql) may not exist yet: their deletes run apart from the batches
+// below, and only when all three tables are there.
+async function collabTablesThere(env) {
+    try {
+        const res = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'social_collab_%'").all();
+        return ((res && res.results) || []).length >= 3;
+    } catch (e) { return false; }
+}
+
 // One person's messages (the "delete this person's messages" button).
 export async function deletePerson(env, businessId, conversationId) {
     const conv = await env.DB.prepare("SELECT id, blocked FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, businessId).first();
@@ -694,6 +684,11 @@ export async function deletePerson(env, businessId, conversationId) {
         ? env.DB.prepare("UPDATE social_inbox_conversation SET customer_name = NULL, customer_handle = NULL, last_preview = NULL, last_message_at = NULL, last_inbound_at = NULL, window_expires_at = NULL, unread_count = 0, assigned_to = NULL, push_pending_at = NULL WHERE id = ? AND business_id = ?").bind(conversationId, businessId)
         : env.DB.prepare("DELETE FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, businessId));
     await env.DB.batch(stmts);
+    if (await collabTablesThere(env)) {
+        // a request no longer waiting goes; one still waiting only loses its tie, because Meta would list it again and it would ring twice
+        await env.DB.prepare("DELETE FROM social_collab_invite WHERE business_id = ? AND conversation_id = ? AND state NOT IN ('waiting', 'answering')").bind(businessId, conversationId).run();
+        await env.DB.prepare("UPDATE social_collab_invite SET conversation_id = NULL, message_id = NULL WHERE business_id = ? AND conversation_id = ?").bind(businessId, conversationId).run();
+    }
     return { messages: msgs.length, files: keys.length, kept_block: !!conv.blocked };
 }
 
@@ -710,6 +705,11 @@ export async function deleteInboxConnectionData(env, businessId, connectionId) {
         env.DB.prepare("DELETE FROM social_inbox_message WHERE business_id = ? AND conversation_id IN " + sub).bind(businessId, businessId, connectionId),
         env.DB.prepare("DELETE FROM social_inbox_conversation WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId)
     ]);
+    if (await collabTablesThere(env)) {
+        await env.DB.prepare("DELETE FROM social_collab_invite WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId).run();
+        await env.DB.prepare("DELETE FROM social_collab_check WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId).run();
+        await env.DB.prepare("DELETE FROM social_collab_log WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId).run();
+    }
     return { conversations: convs.length, messages: msgs.length, files: keys.length };
 }
 

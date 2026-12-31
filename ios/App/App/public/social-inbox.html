@@ -205,7 +205,7 @@
     .sc-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; min-height: 32px; text-align: left; }
     .page-wrap button:disabled { opacity: .5; cursor: default; }
     .page-wrap button:focus-visible, .page-wrap a:focus-visible, .sc-form input:focus-visible, .sc-form textarea:focus-visible, .sc-form select:focus-visible { outline: 2px solid var(--brown); outline-offset: 2px; }
-    #inboxAccounts:empty, #inboxQuick:empty, #inboxFilters:empty { display: none; }
+    #inboxAccounts:empty, #inboxQuick:empty, #inboxFilters:empty, #inboxCollab:empty { display: none; }
     .btn-line { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 18px; border-radius: 999px; cursor: pointer; }
     .btn-main { background: var(--gold-dim); color: var(--text); border: 1.5px solid var(--gold); font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; min-height: 44px; padding: 10px 22px; border-radius: 999px; cursor: pointer; }
     .btn-main:hover:not(:disabled) { background: rgba(201,164,58,.26); }
@@ -268,8 +268,20 @@
       .inbox-split.is-detail .inbox-list { display: none; }
       .inbox-split.is-detail .inbox-detail { display: flex; }
       .inbox-back { display: inline-block; }
-      .page-wrap:has(.inbox-split.is-detail) #inboxQuick, .page-wrap:has(.inbox-split.is-detail) #inboxFilters { display: none; }
+      .page-wrap:has(.inbox-split.is-detail) #inboxQuick, .page-wrap:has(.inbox-split.is-detail) #inboxFilters, .page-wrap:has(.inbox-split.is-detail) #inboxCollab { display: none; }
     }
+    .collab-strip { display: flex; flex-direction: column; gap: 10px; }
+    .collab-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .collab-head b { font-size: 18px; }
+    .collab-quiet { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .collab-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .collab-card.is-focus { outline: 2px solid var(--brown); }
+    .collab-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+    .collab-title { font-size: 16px; overflow-wrap: anywhere; }
+    .collab-media { display: block; max-width: 100%; max-height: 320px; border-radius: 14px; background: var(--fill, rgba(120,120,128,.12)); object-fit: contain; }
+    .collab-caption { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .collab-caption.is-open { display: block; }
+    .collab-asking { display: flex; flex-direction: column; gap: 10px; }
     .empty-state { color: var(--muted); font-size: 14px; padding: 20px 0; }
     .error-msg { color: var(--red, #b42d28); font-size: 14px; }
     @media (max-width: 768px) {
@@ -324,6 +336,7 @@
           <div id="inboxAccounts" class="inbox-accounts"></div>
           <div id="inboxQuick"></div>
           <div id="inboxFilters"></div>
+          <div id="inboxCollab" class="collab-strip"></div>
           <div id="inboxSplit" class="inbox-split">
             <div id="inboxList" class="inbox-list"></div>
             <div id="inboxDetail" class="inbox-detail"></div>
@@ -617,7 +630,7 @@ function escHtml(str) {
       top.appendChild(el("span", "inbox-time", fmtTime(c.last_message_at)));
       b.appendChild(top);
       b.appendChild(el("b", "inbox-name", c.customer_label));
-      b.appendChild(el("span", "inbox-preview", c.last_preview || ""));
+      b.appendChild(el("span", "inbox-preview", c.last_preview === "[unsupported]" ? t(UNSUPPORTED_TEXT[0], UNSUPPORTED_TEXT[1]) : (c.last_preview || "")));
       var foot = el("div", "inbox-row-foot");
       if (c.unread_count) { foot.appendChild(el("span", "inbox-badge", c.unread_count)); }
       if (c.handoff_pending) {
@@ -677,7 +690,9 @@ function escHtml(str) {
 
     function attachmentNode(m, a) {
       var wrap = el("div", "inbox-att");
-      if (a.saved) {
+      if (a.type === "unsupported_type") {
+        wrap.appendChild(el("span", "sc-note", t(UNSUPPORTED_TEXT[0], UNSUPPORTED_TEXT[1])));
+      } else if (a.saved) {
         var go = btn(t("Baixar anexo", "Download attachment") + " (" + (a.content_type || a.type) + ")", "btn-line", function () { downloadAttachment(m.id, a, wrap); });
         wrap.appendChild(go);
       } else if (a.link) {
@@ -702,7 +717,11 @@ function escHtml(str) {
       var mine = m.direction === "out" || m.direction === "echo";
       var b = el("div", "inbox-bubble " + (mine ? "is-out" : "is-in"));
       if (m.text) { b.appendChild(el("p", "inbox-text", m.text)); }
-      (m.attachments || []).forEach(function (a) { b.appendChild(attachmentNode(m, a)); });
+      if (m.collab) {
+        var cc = buildCollabCard(m.collab); collab.extra.push(cc);
+        updateCollabCard(cc, collabInvite(m.collab.id) || m.collab);
+        b.appendChild(cc.node);
+      } else { (m.attachments || []).forEach(function (a) { b.appendChild(attachmentNode(m, a)); }); }
       var meta = el("div", "inbox-meta");
       meta.appendChild(el("span", "", fmtTime(m.created_at)));
       if (m.direction === "out" && m.sent_by) { meta.appendChild(el("span", "", t("Enviada por ", "Sent by ") + person(m.sent_by))); }
@@ -719,6 +738,7 @@ function escHtml(str) {
     function renderDetail() {
       var box = document.getElementById("inboxDetail");
       box.replaceChildren();
+      collab.extra = [];
       var d = state.detail;
       if (!d) { box.appendChild(el("div", "empty-state", t("Escolha uma conversa.", "Choose a conversation."))); return; }
       var c = d.conversation;
@@ -851,15 +871,253 @@ function escHtml(str) {
       return navigator.clipboard.writeText(text).then(function () { setMsg(t("Copiado.", "Copied.")); }).catch(function () { setMsg(t("Não foi possível copiar.", "Could not copy."), true); });
     }
 
+
+    // ---- collab requests ------------------------------------------------------------------
+    // Another Instagram account invites Apex's account to be a collaborator on its post. A person presses Accept or
+    // Decline, each asks once more, and the card says it is done only after the server confirms. The strip is always
+    // shown to staff, whatever the filters say. A caption and a username come from strangers: textContent only.
+    var UNSUPPORTED_TEXT = ["O Instagram enviou algo que o Apex não consegue mostrar aqui. Abra no aplicativo do Instagram.", "Instagram sent something Apex can't show here. Open it in the Instagram app."];
+    var collab = { data: null, cards: {}, extra: [], confirm: null, busy: "", errs: {}, open: {}, loadFailed: false, unavailable: false, checking: false, built: false, top: null, list: null, want: "", focused: false };
+    var CAPTION_SHORT = 140;
+    function setText(n, v) { if (n.textContent !== v) { n.textContent = v; } }
+    function collabHandle(inv) { var h = String(inv.handle || "").replace(/^@/, ""); return h ? "@" + h : "Apex"; }
+    function collabTitle(inv) {
+      var who = inv.owner_username ? "@" + inv.owner_username : t("Alguém", "Someone");
+      return t(who + " convidou " + collabHandle(inv) + " para uma publicação", who + " invited " + collabHandle(inv) + " to a post");
+    }
+    function collabInvite(id) {
+      var list = (collab.data && collab.data.invites) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
+      return null;
+    }
+    function putInvite(inv) {
+      if (!collab.data) { collab.data = { invites: [], accounts: [] }; }
+      var list = collab.data.invites;
+      for (var i = 0; i < list.length; i++) { if (list[i].id === inv.id) { list[i] = inv; return; } }
+      list.unshift(inv);
+    }
+    function collabApply(r, body) {
+      if (r.status === 503 || (body && body.available === false)) { collab.unavailable = true; collab.data = null; collab.loadFailed = false; return; }
+      if (!r.ok) { collab.loadFailed = true; return; }
+      if (!body || !Array.isArray(body.invites)) { collab.loadFailed = true; return; }
+      if (!Array.isArray(body.accounts)) { body.accounts = []; }
+      collab.data = body; collab.loadFailed = false; collab.unavailable = false;
+    }
+    function loadCollab() {
+      return apiFetch("/api/bs/social/inbox/collab").then(function (r) {
+        return readJson(r).then(function (body) { collabApply(r, body); renderCollab(); });
+      }).catch(function () { collab.loadFailed = true; renderCollab(); });
+    }
+    // force = the Check now button. Without it the server skips an account it read in the last 5 minutes.
+    function checkCollab(force) {
+      if (collab.checking) { return Promise.resolve(); }
+      collab.checking = true; renderCollab();
+      return apiFetch("/api/bs/social/inbox/collab/check", { method: "POST", body: { force: !!force } }).then(function (r) {
+        return readJson(r).then(function (body) {
+          collab.checking = false;
+          if (r.status === 429) { setMsg(errorText(r, body), true); renderCollab(); return; }
+          collabApply(r, body); renderCollab();
+        });
+      }).catch(function () { collab.checking = false; collab.loadFailed = true; renderCollab(); });
+    }
+    function lastChecked() {
+      var best = "", acc = (collab.data && collab.data.accounts) || [];
+      acc.forEach(function (a) { if (a.last_ok_at && a.last_ok_at > best) { best = a.last_ok_at; } });
+      return best;
+    }
+    function renderCollab() {
+      var box = document.getElementById("inboxCollab");
+      if (collab.unavailable || (!collab.data && !collab.loadFailed)) { box.replaceChildren(); collab.built = false; collab.cards = {}; return; }
+      if (!collab.built) {
+        collab.top = el("div", "collab-strip"); collab.list = el("div", "collab-strip");
+        box.replaceChildren(collab.top, collab.list); collab.built = true; collab.cards = {};
+      }
+      var d = collab.data || { invites: [], accounts: [] };
+      var live = d.invites.filter(function (x) { return x.state === "waiting" || x.state === "answering"; });
+      var failing = collab.loadFailed || d.accounts.some(function (a) { return a.failing; });
+      var capped = d.accounts.some(function (a) { return a.reads_capped; });
+      var top = collab.top;
+      top.replaceChildren();
+      var head = el("div", "collab-head");
+      head.appendChild(el("b", "", t("Convites de colaboração", "Collab requests") + (live.length ? " (" + live.length + ")" : "")));
+      var checkBtn = btn(t("Verificar agora", "Check now"), "btn-line", function () { checkCollab(true); });
+      checkBtn.disabled = collab.checking;
+      checkBtn.setAttribute("id", "collabCheck");
+      var when = lastChecked();
+      var whenText = when ? t("Última verificação: ", "Last checked: ") + fmtTime(when) : t("Ainda não verificado.", "Not checked yet.");
+      if (!live.length && !failing) {
+        var quiet = el("div", "sc-state collab-quiet");
+        var qi = el("div", "");
+        qi.appendChild(el("b", "", t("Nenhum convite de colaboração esperando", "No collab requests waiting")));
+        qi.appendChild(el("span", "", whenText));
+        quiet.appendChild(qi); quiet.appendChild(checkBtn);
+        top.appendChild(quiet);
+      } else {
+        head.appendChild(checkBtn);
+        top.appendChild(head);
+        if (live.length) { top.appendChild(el("span", "sc-note", whenText)); }
+      }
+      if (failing) {
+        var w = el("div", "sc-state is-warn");
+        var wi = el("div", "");
+        wi.appendChild(el("b", "", t("Não foi possível verificar agora.", "Could not check right now.")));
+        wi.appendChild(el("span", "", whenText));
+        w.appendChild(wi);
+        top.appendChild(w);
+      }
+      if (capped) { top.appendChild(el("div", "sc-state is-warn", t("Limite diário de verificações atingido. Volta amanhã.", "Daily check limit reached. It resets tomorrow."))); }
+      // the cards: a card that is already there is updated in place, so a video keeps playing and an open question stays open
+      var seen = {};
+      d.invites.forEach(function (inv, i) {
+        seen[inv.id] = true;
+        var card = collab.cards[inv.id];
+        if (!card) { card = buildCollabCard(inv); collab.cards[inv.id] = card; }
+        updateCollabCard(card, inv);
+        if (collab.list.children[i] !== card.node) { collab.list.insertBefore(card.node, collab.list.children[i] || null); }
+      });
+      Object.keys(collab.cards).forEach(function (id) { if (!seen[id]) { collab.list.removeChild(collab.cards[id].node); delete collab.cards[id]; } });
+      collab.extra.forEach(function (c) { var inv = collabInvite(c.id); if (inv) { updateCollabCard(c, inv); } });
+      if (collab.want && !collab.focused && collab.cards[collab.want]) {
+        collab.focused = true;
+        var n = collab.cards[collab.want].node;
+        n.className = "collab-card is-focus";
+        if (typeof n.scrollIntoView === "function") { n.scrollIntoView({ block: "nearest" }); }
+      }
+    }
+    function buildCollabCard(inv) {
+      var node = el("div", "collab-card");
+      node.setAttribute("data-collab", inv.id);
+      var top = el("div", "collab-top");
+      top.appendChild(netIcon("instagram", true));
+      var chip = el("span", "sc-lang", String(inv.language || "").toUpperCase());
+      top.appendChild(chip);
+      var time = el("span", "inbox-time", "");
+      top.appendChild(time);
+      var title = el("b", "collab-title", "");
+      var mediaBox = el("div", "");
+      var caption = el("p", "collab-caption", "");
+      var more = btn("", "sc-link", function () { collab.open[inv.id] = !collab.open[inv.id]; refreshCollabCards(); });
+      var actions = el("div", "collab-asking");
+      node.appendChild(top); node.appendChild(title); node.appendChild(mediaBox); node.appendChild(caption); node.appendChild(more); node.appendChild(actions);
+      return { id: inv.id, node: node, chip: chip, time: time, title: title, mediaBox: mediaBox, mediaKey: null, caption: caption, more: more, actions: actions, sig: "" };
+    }
+    function updateCollabCard(card, inv) {
+      setText(card.title, collabTitle(inv));
+      setText(card.chip, String(inv.language || "").toUpperCase());
+      setText(card.time, fmtTime(inv.first_seen_at));
+      // the picture or video is built once for a card (a new address from a later read does not restart a video)
+      var key = (inv.media_kind || "none") + "|" + (inv.media_url ? "u" : "n");
+      if (card.mediaKey !== key) {
+        card.mediaKey = key;
+        card.mediaBox.replaceChildren();
+        if (inv.media_url && inv.media_kind === "video") {
+          var v = el("video", "collab-media");
+          v.setAttribute("src", inv.media_url); v.setAttribute("controls", "controls"); v.setAttribute("muted", "muted"); v.setAttribute("playsinline", "playsinline"); v.setAttribute("preload", "metadata");
+          v.setAttribute("aria-label", collabTitle(inv));
+          card.mediaBox.appendChild(v);
+        } else if (inv.media_url && inv.media_kind === "image") {
+          var im = el("img", "collab-media");
+          im.setAttribute("src", inv.media_url); im.setAttribute("alt", collabTitle(inv));
+          card.mediaBox.appendChild(im);
+        } else {
+          card.mediaBox.appendChild(el("span", "sc-note", t("Sem prévia. Abra o Instagram para ver.", "No preview. Open Instagram to see it.")));
+        }
+      }
+      var cap = String(inv.caption || "");
+      setText(card.caption, cap);
+      card.caption.hidden = !cap;
+      var long = cap.length > CAPTION_SHORT || cap.split("\n").length > 3;
+      card.caption.className = "collab-caption" + (collab.open[inv.id] ? " is-open" : "");
+      card.more.hidden = !long;
+      setText(card.more, collab.open[inv.id] ? t("Mostrar menos", "Show less") : t("Mostrar tudo", "Show all"));
+      var conf = collab.confirm && collab.confirm.id === inv.id ? (collab.confirm.accept ? "a" : "d") : "";
+      var sig = [isEn() ? "en" : "pt", inv.state, inv.answer, inv.answered_by, inv.answered_at, inv.not_done ? 1 : 0, inv.permalink || "", conf, collab.busy === inv.id ? 1 : 0, collab.errs[inv.id] || ""].join("|");
+      if (card.sig !== sig) { card.sig = sig; renderCollabActions(card, inv, conf); }
+    }
+    function refreshCollabCards() {
+      Object.keys(collab.cards).forEach(function (id) { var inv = collabInvite(id); if (inv) { updateCollabCard(collab.cards[id], inv); } });
+      collab.extra.forEach(function (c) { var inv = collabInvite(c.id); if (inv) { updateCollabCard(c, inv); } });
+    }
+    function renderCollabActions(card, inv, conf) {
+      var a = card.actions, busy = collab.busy === inv.id;
+      a.replaceChildren();
+      if (inv.state === "waiting") {
+        if (inv.not_done && !conf) { a.appendChild(el("div", "sc-note is-error", t("Não foi concluído. O convite continua esperando.", "It did not go through. The request is still waiting."))); }
+        if (collab.errs[inv.id]) { a.appendChild(el("div", "sc-note is-error", collab.errs[inv.id])); }
+        if (conf) {
+          var accept = conf === "a";
+          var p = el("div", "sc-state is-warn");
+          var inner = el("div", "collab-asking");
+          inner.appendChild(el("b", "", accept ? t("Mostrar esta publicação em " + collabHandle(inv) + "?", "Show this post on " + collabHandle(inv) + "?") : t("Recusar este convite?", "Decline this request?")));
+          var row2 = el("div", "sc-actions");
+          var yes = btn(accept ? t("Sim, aceitar", "Yes, accept") : t("Sim, recusar", "Yes, decline"), accept ? "btn-main" : "btn-line", function () { answerCollab(inv.id, accept); });
+          yes.disabled = busy;
+          var back = btn(t("Voltar", "Go back"), "btn-line", function () { collab.confirm = null; refreshCollabCards(); });
+          back.disabled = busy;
+          row2.appendChild(yes); row2.appendChild(back);
+          inner.appendChild(row2); p.appendChild(inner); a.appendChild(p);
+        } else {
+          var row = el("div", "sc-actions");
+          var ok = btn(t("Aceitar", "Accept"), "btn-main", function () { collab.confirm = { id: inv.id, accept: true }; delete collab.errs[inv.id]; refreshCollabCards(); focusBack(inv.id); });
+          var no = btn(t("Recusar", "Decline"), "btn-line", function () { collab.confirm = { id: inv.id, accept: false }; delete collab.errs[inv.id]; refreshCollabCards(); focusBack(inv.id); });
+          ok.disabled = busy; no.disabled = busy;
+          row.appendChild(ok); row.appendChild(no);
+          a.appendChild(row);
+        }
+        return;
+      }
+      if (inv.state === "answering") { a.appendChild(el("div", "sc-state", t("Aguardando o Instagram confirmar. Não aperte de novo.", "Waiting for Instagram to confirm. Do not press again."))); return; }
+      var line;
+      if (inv.state === "accepted") { line = inv.answered_by ? t("Aceito por ", "Accepted by ") + inv.answered_by : t("Aceito no Instagram", "Accepted in Instagram"); }
+      else if (inv.state === "declined") { line = t("Recusado por ", "Declined by ") + (inv.answered_by || ""); }
+      else { line = t("Não está mais esperando. Foi respondido no Instagram ou cancelado.", "No longer waiting. It was answered in Instagram or taken back."); }
+      if ((inv.state === "accepted" || inv.state === "declined") && inv.answered_at) { line += " \u00b7 " + fmtTime(inv.answered_at); }
+      a.appendChild(el("div", "sc-state", line));
+      if (inv.permalink) {
+        var link = el("a", "sc-link", t("Abrir no Instagram", "Open on Instagram"));
+        link.setAttribute("href", inv.permalink); link.setAttribute("target", "_blank"); link.setAttribute("rel", "noopener noreferrer");
+        a.appendChild(link);
+      }
+    }
+    // After a question opens, the safe choice (Go back) gets the keyboard focus.
+    function focusBack(id) {
+      var card = collab.cards[id];
+      if (!card) { return; }
+      var found = null;
+      var walk = function (n) { if (found || !n) { return; } if (n.tagName === "BUTTON" && n.textContent === t("Voltar", "Go back")) { found = n; return; } (n.children || []).forEach(walk); };
+      walk(card.actions);
+      if (found && typeof found.focus === "function") { found.focus(); }
+    }
+    function answerCollab(id, accept) {
+      if (collab.busy) { return Promise.resolve(); }
+      collab.busy = id; delete collab.errs[id]; refreshCollabCards();
+      return apiFetch("/api/bs/social/inbox/collab/answer", { method: "POST", body: { invite_id: id, accept: accept === true } }).then(function (r) {
+        return readJson(r).then(function (res) {
+          collab.busy = ""; collab.confirm = null;
+          if (res && res.invite) { putInvite(res.invite); }
+          if (!r.ok) { collab.errs[id] = errorText(r, res); }
+          refreshCollabCards();
+          return loadCollab().then(function () { if (state.detail) { renderDetail(); } });
+        });
+      }).catch(function () {
+        collab.busy = ""; collab.confirm = null;
+        collab.errs[id] = t("Sem conexão. Confira antes de tentar de novo.", "No connection. Check before trying again.");
+        refreshCollabCards();
+      });
+    }
+
     function pageReady() {
-      document.addEventListener("apex:langchange", function () { renderInbox(); });
+      document.addEventListener("apex:langchange", function () { renderInbox(); renderCollab(); });
       var role = storeGet("sessionStorage", "apex_role") || "", mail = storeGet("sessionStorage", "apex_email") || "";
       var saved = mail ? storeGet("localStorage", "apex_inbox_quick:" + mail.toLowerCase()) : null;
       var first = ["all", "en", "pt", "forme"].indexOf(saved) > -1 ? saved : (INBOX_QUICK_DEFAULTS[role] || "all");
       setQuick(first, false);
       var want = (window.location.search.match(/[?&]c=([A-Za-z0-9_:.\-]{1,80})/) || [])[1];
+      collab.want = (window.location.search.match(/[?&]collab=([A-Za-z0-9_:.\-]{1,80})/) || [])[1] || "";
       loadInbox().then(function () { if (want) { openConversation(want); } });
-      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(true); } }, POLL_MS);
+      // The strip loads on its own (never inside loadInbox). On open the server reads Meta again only if the last read is over 5 minutes old.
+      loadCollab().then(function () { return checkCollab(false); });
+      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(true); loadCollab(); } }, POLL_MS);
     }
     /* INBOX-END */
 

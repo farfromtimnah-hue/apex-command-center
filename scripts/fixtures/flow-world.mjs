@@ -43,7 +43,7 @@ export function loadWorker() {
       });
     return "var {" + names + "} = (function () {\n" + stats + "\nreturn {" + names + "};\n})();";
   });
-  // The social inbox (worker/social-inbox.mjs and social-inbox-routes.mjs, which import the shared
+  // The social inbox (worker/social-inbox.mjs, social-collab.mjs and social-inbox-routes.mjs, which import the shared
   // worker/social-meta.mjs): folded into one scope so none of their helper names meets a Worker name.
   const inboxNames = [];
   const inboxPick = function (names) { return names.split(",").map(function (x) { return x.trim(); }).filter(Boolean).map(function (x) { const a = x.split(/\s+as\s+/); inboxNames.push(a[0]); return a.length > 1 ? a[0] + ": " + a[1] : a[0]; }).join(", "); };
@@ -51,12 +51,12 @@ export function loadWorker() {
   const inboxFold = function () {
     if (inboxBody) { return inboxBody; }
     const strip = function (f) { return readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import [^\n]*\n/gm, "").replace(/^export /gm, ""); };
-    const all = ["social-meta.mjs", "social-inbox.mjs", "social-inbox-routes.mjs"].map(strip).join("\n");
+    const all = ["social-meta.mjs", "social-inbox.mjs", "social-collab.mjs", "social-inbox-routes.mjs"].map(strip).join("\n");
     inboxBody = all;
     return inboxBody;
   };
   const inboxVars = [];
-  src = src.replace(/^import \{([^}]*)\} from "\.\/social-inbox(?:-routes)?\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes)?|collab)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
   if (inboxVars.length) {
     const wanted = inboxVars.join(", ");
     src = "var {" + wanted + "} = (function () {\n" + inboxFold() + "\nreturn {" + inboxNames.join(", ") + "};\n})();\n" + src;

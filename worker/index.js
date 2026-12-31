@@ -15,6 +15,7 @@ import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStat
 import { handleBsSocialPosts } from "./social-posts-routes.mjs";
 import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox } from "./social-inbox-routes.mjs";
+import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
 import CONTRACT_STATE_CHECKLIST_V1 from "../data/contract-state-checklist-v1.json";
@@ -79998,7 +79999,7 @@ function socialDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram };
 }
 function socialInboxDeps() {
-    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram, push: pushToUsers, quiet: reminderTextQuiet,
+    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram, push: pushToUsers, collab: { onUnsupported: socialCollabHook },
         authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
 }
 function socialPublishDeps() {
@@ -80094,6 +80095,9 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/block" && method === "POST") { return handleBsSocialInbox(request, env, "block", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/delete-person" && method === "POST") { return handleBsSocialInbox(request, env, "delete-person", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/retry" && method === "POST") { return handleBsSocialInbox(request, env, "retry", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/collab" && method === "GET") { return handleBsSocialCollab(request, env, "list", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/collab/answer" && method === "POST") { return handleBsSocialCollab(request, env, "answer", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/collab/check" && method === "POST") { return handleBsSocialCollab(request, env, "check", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/setup" && method === "POST") { return handleBsSocialInbox(request, env, "setup", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/handoff" && method === "POST") { return handleBsSocialInbox(request, env, "handoff", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/handoff-clear" && method === "POST") { return handleBsSocialInbox(request, env, "handoff-clear", socialInboxDeps()); }
@@ -81142,9 +81146,13 @@ export default {
         ctx.waitUntil(socialTick(env, tickAt.getTime(), socialDeps()).catch(function(e) {
             console.log("social tick failed: " + (e && e.message));
         }));
-        // Social inbox: retries, quiet hour summaries and cleanup. Off unless SOCIAL_INBOX_ENABLED is "1".
+        // Social inbox: retries and cleanup (alerts are never held). Off unless SOCIAL_INBOX_ENABLED is "1".
         ctx.waitUntil(socialInboxTick(env, tickAt.getTime(), socialInboxDeps()).catch(function(e) {
             console.log("social inbox tick failed: " + (e && e.message));
+        }));
+        // Collab requests: its own timer, its own catch, kept out of inboxTick. Off with the same SOCIAL_INBOX_ENABLED switch.
+        ctx.waitUntil(socialCollabTick(env, tickAt.getTime(), socialInboxDeps()).catch(function(e) {
+            console.log("social collab tick failed: " + (e && e.name));
         }));
         // Social post scheduler: publishes only posts a person scheduled. Off unless SOCIAL_PUBLISH_ENABLED is "1".
         ctx.waitUntil(socialPublishTick(env, tickAt.getTime(), socialPublishDeps()).catch(function(e) {

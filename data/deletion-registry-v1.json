@@ -113,6 +113,21 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "social_collab_invite": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_collab_check": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_collab_log": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_inbox_conversation": {
    "action": "delete",
    "where": "business_id = ?1",

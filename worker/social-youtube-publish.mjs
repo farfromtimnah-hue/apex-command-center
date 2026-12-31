@@ -13,12 +13,11 @@
 
 import { youtubeAccess, youtubeSetUp, YT_DATA } from "./social-youtube.mjs";
 import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
-import { approvalHash, cleanCaption, cleanTitle, isHumanApprover, orderMedia, parseIdList, validateItem, DAILY_CAP_DEFAULT, LIMITS, YT_LOCK_MS } from "./social-publish.mjs";
+import { approvalHash, cleanCaption, cleanTitle, orderMedia, parseIdList, validateItem, DAILY_CAP_DEFAULT, LIMITS, YT_LOCK_MS } from "./social-publish.mjs";
 
 export const YT_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
 const SESSION_PREFIX = "https://www.googleapis.com/upload/youtube/";
 const CATEGORY_ID = "22";                 // "People & Blogs": the default category of a channel upload (UNPROVEN that insert needs one)
-const STAFF_ROLES = ["alice", "rafa", "developer"];
 const REQUESTS_NEEDED = 6;                // token, session, upload, and room to look for the video after a lost answer
 const PUT_TIMEOUT_MS = 20 * 60000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -57,8 +56,9 @@ async function readJson(res) { try { return await res.json(); } catch (e) { retu
 // ---- the checks before any outside call ---------------------------------------------------------------------------------
 async function preflight(ctx, deps, row, conn, h) {
     const env = ctx.env, ms = ctx.ms;
-    const approver = isHumanApprover(row.approved_by) ? await env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(row.approved_by).first() : null;
-    if (!approver || !STAFF_ROLES.includes(approver.role)) { await h.hold(env, deps, row, conn, "approver", "", ms); return null; }
+    // WHO approved: the ONE rule of the publish tick (approverOk, handed in with the tick's helpers). An Apex item needs a
+    // staff person; a client business's item needs the owner login of that very business. With no rule handed in, nothing goes out.
+    if (typeof h.approverOk !== "function" || !(await h.approverOk(env, row))) { await h.hold(env, deps, row, conn, "approver", "", ms); return null; }
     if (!conn || !conn.sealed_refresh || conn.state === "not_connected") { await h.hold(env, deps, row, conn, "not_connected", "", ms); return null; }
     if (conn.state === "needs_reconnect") { await h.hold(env, deps, row, conn, "needs_reconnect", "", ms); return null; }
     if (!youtubeCanUpload(conn)) { await h.hold(env, deps, row, conn, "needs_upload_permission", "", ms); return null; }

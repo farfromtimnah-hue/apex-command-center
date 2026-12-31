@@ -7,7 +7,8 @@ import { handleBsSocialInbox, handlePortalSocialInbox } from "../worker/social-i
 import { handleBsSocialComments, handlePortalSocialComments } from "../worker/social-inbox-comment-routes.mjs";
 import { handleBsSocialPosts, handlePortalSocialPosts } from "../worker/social-posts-routes.mjs";
 import { handlePortalSocialConnect, connectReady } from "../worker/social-connect.mjs";
-import { socialCards, socialRefresh } from "../worker/social-stats.mjs";
+import { socialCards, socialRefresh, socialKitFor } from "../worker/social-stats.mjs";
+import { handlePortalSocialYoutube, youtubeReleaseLeftovers } from "../worker/social-youtube-connect.mjs";
 
 export const CLIENT = "test-client-temp-001";
 export const CLIENT_B = "client-b-002";            // a second client business, listed only where a test says so
@@ -32,7 +33,7 @@ export const SESSIONS = {
 export const NOT_ALLOWED = ["client:other", "client:apex", "client:empty", "client:seller", "client:staffseat", "client:ended", "client:render"];
 export const STAFF_USERS = ["alice@x.test", "rafa@x.test", "nicole@x.test"];
 
-const SOCIAL_MIGRATIONS = ["social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "social_client_connect"];
+const SOCIAL_MIGRATIONS = ["social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "social_client_connect", "social_client_youtube"];
 
 export function makeClientEnv(extra, opts) {
     const o = opts || {};
@@ -40,7 +41,7 @@ export function makeClientEnv(extra, opts) {
         SOCIAL_META_APP_SECRET: APP_SECRET, SOCIAL_META_WEBHOOK_VERIFY_TOKEN: "VERIFY-TOKEN-FAKE-2", SOCIAL_META_INBOX_TOKEN: "INBOX-TOKEN-FAKE-3",
         SOCIAL_INBOX_ENABLED: "1", SOCIAL_SYNC_ENABLED: "1"
     }, extra || {}));
-    for (const m of SOCIAL_MIGRATIONS) { if (m === "social_client_connect" && o.noConnect) { continue; } env.raw.exec(read("migrations/" + m + ".sql")); }
+    for (const m of SOCIAL_MIGRATIONS) { if (m === "social_client_connect" && o.noConnect) { continue; } if (m === "social_client_youtube" && (o.noConnect || o.noYoutube)) { continue; } env.raw.exec(read("migrations/" + m + ".sql")); }
     env.raw.exec("CREATE TABLE client_logins (username TEXT PRIMARY KEY, client_id TEXT NOT NULL, role TEXT)");
     env.raw.exec("INSERT INTO client_logins VALUES ('tester', '" + CLIENT + "', 'client'), ('bowner', '" + CLIENT_B + "', 'client'), ('sam', '" + CLIENT + "', 'seller')");
     env.ASSETS.list = async (q) => ({ objects: Array.from(env.files.keys()).filter((k) => k.indexOf(q.prefix) === 0).map((key) => ({ key })), truncated: false });
@@ -95,7 +96,8 @@ export function portalDeps(env, p, extra) {
             return r ? { email: r.email, role: r.role } : null;
         }
     }, extra || {}));
-    base.social = { inbox: handlePortalSocialInbox, comments: handlePortalSocialComments, posts: handlePortalSocialPosts, connect: handlePortalSocialConnect, connectReady, cards: socialCards, refresh: socialRefresh };
+    base.social = { inbox: handlePortalSocialInbox, comments: handlePortalSocialComments, posts: handlePortalSocialPosts, connect: handlePortalSocialConnect, connectReady, cards: socialCards, refresh: socialRefresh,
+        youtube: handlePortalSocialYoutube, kitFor: socialKitFor, youtubeRelease: youtubeReleaseLeftovers };
     return base;
 }
 

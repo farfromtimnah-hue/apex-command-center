@@ -10,7 +10,7 @@ import WALLET_ART_V1 from "../data/wallet-card-art-v1.json";
 import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
-import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount } from "./social-stats.mjs";
+import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount, socialKitFor } from "./social-stats.mjs";
 import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib, inboxFileSigned } from "./social-inbox.mjs";
 import { handleBsSocialComments, handlePortalSocialComments } from "./social-inbox-comment-routes.mjs";
 import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
@@ -19,6 +19,7 @@ import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
 import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
+import { handlePortalSocialYoutube, eraseYoutubeBusiness as socialYoutubeErase, youtubeClientReady as socialYoutubeClientReady, youtubeClientCallback as socialYoutubeClientCallback, youtubePendingCleanup as socialYoutubePendingCleanup, youtubeReleaseLeftovers as socialYoutubeRelease } from "./social-youtube-connect.mjs";
 import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
@@ -80019,7 +80020,8 @@ function socialPublishDeps() {
 function socialPortalDeps() {
     return Object.assign({}, socialPublishDeps(), {
         social: { inbox: handlePortalSocialInbox, comments: handlePortalSocialComments, posts: handlePortalSocialPosts, connect: handlePortalSocialConnect,
-            connectReady: socialConnectReady, cards: socialCards, refresh: socialRefresh }
+            connectReady: socialConnectReady, cards: socialCards, refresh: socialRefresh,
+            youtube: handlePortalSocialYoutube, kitFor: socialKitFor, youtubeRelease: socialYoutubeRelease }
     });
 }
 async function handleBsSocial(request, env, action) {
@@ -80076,6 +80078,42 @@ async function handleSocialGoogleCallback(request, env) {
     return new Response(null, { status: 302, headers: { "Location": to, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }
 
+// Deletion on request of ONE client business's YouTube data: POST /api/bs/social/youtube/erase { business_id }.
+// For a person who cannot reach the Disconnect button (YouTube's API policy: delete within 7 calendar days of a request).
+// Access control, not a switch: only the developer role. Never Apex's own business. It calls the SAME function as the
+// client's Disconnect (eraseYoutubeBusiness: the permission is taken back at Google, then everything stored is deleted).
+// The audit row holds who, when and counts only: no channel name, no title, no token.
+async function handleBsSocialYoutubeErase(request, env) {
+    var user = await authenticate(request, env);
+    if (!user) { return jsonErr("Unauthorized", 401); }
+    if (!bsIsStaff(user) || user.role !== "developer") { return jsonErr("Forbidden", 403); }
+    try {
+        var body = await request.json().catch(function() { return null; });
+        var target = body && typeof body === "object" && !Array.isArray(body) ? body.business_id : null;
+        if (typeof target !== "string" || !/^[A-Za-z0-9_-]{1,50}$/.test(target) || target === "apex") { return jsonErr2("Dados inválidos.", "Invalid data.", 400); }
+        if (!(await socialYoutubeClientReady(env))) { return jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false }); }
+        var at = Date.now();
+        var r = await socialYoutubeErase(env, socialPortalDeps(), target, at);
+        if (!r.ok) { return jsonErr2("Dados inválidos.", "Invalid data.", 400); }
+        var counts = { channels: r.channels, videos: r.videos, numbers: r.numbers, reports: r.reports, scheduled: r.scheduled, files: r.files };
+        await env.DB.prepare("INSERT INTO sched_log (id, business_id, item_id, at, actor, event, detail, caption_hash) VALUES (?, ?, NULL, ?, ?, 'youtube_erase', ?, NULL)")
+            .bind(crypto.randomUUID(), target, new Date(at).toISOString(), String(actorName(user) || "developer").slice(0, 80),
+                ("on request: channels " + r.channels + ", videos " + r.videos + ", numbers " + r.numbers + ", reports " + r.reports + ", scheduled " + r.scheduled + ", files " + r.files + ", revoked " + (r.revoked ? "yes" : "retrying")).slice(0, 200)).run();
+        return jsonOk({ erased: true, revoked: r.revoked, counts: counts });
+    } catch (e) {
+        console.error("handleBsSocialYoutubeErase", e && e.name);
+        return jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+    }
+}
+
+// The ONE Google redirect address serves two connects. A state signed by the CLIENT connect (payload k = "c", its own key)
+// is answered by the client callback (worker/social-youtube-connect.mjs); so is a visit with no state at all, or a forged
+// client state: the plain "not valid or expired" page. Every other state goes to the staff callback above, unchanged.
+async function handleSocialGoogleCallbackAny(request, env) {
+    var mine = await socialYoutubeClientCallback(request, env, socialPortalDeps());
+    return mine || handleSocialGoogleCallback(request, env);
+}
+
 // Router for the Business System routes; returns a Response or null.
 function bsRoute(path, method, request, env) {
     var m;
@@ -80103,6 +80141,8 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/note/remove" && method === "POST") { return handleBsSocial(request, env, "note-remove"); }
     if (path === "/api/bs/social/youtube/start" && method === "POST") { return handleBsSocial(request, env, "youtube-start"); }
     if (path === "/api/bs/social/youtube/disconnect" && method === "POST") { return handleBsSocial(request, env, "youtube-disconnect"); }
+    // Deletion on request of a client business's YouTube data (role developer only; never Apex's own business).
+    if (path === "/api/bs/social/youtube/erase" && method === "POST") { return handleBsSocialYoutubeErase(request, env); }
     if (path === "/api/bs/social/inbox" && method === "GET") { return handleBsSocialInbox(request, env, "list", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/open" && method === "POST") { return handleBsSocialInbox(request, env, "open", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/reply" && method === "POST") { return handleBsSocialInbox(request, env, "reply", socialInboxDeps()); }
@@ -81198,6 +81238,10 @@ export default {
         ctx.waitUntil(socialConnectCleanup(env, tickAt.getTime()).catch(function(e) {
             console.log("social connect cleanup failed: " + (e && e.name));
         }));
+        // A client "Connect YouTube" that was started and never finished: the permission is taken back at Google, then its row is deleted. Its own catch.
+        ctx.waitUntil(socialYoutubePendingCleanup(env, socialDeps(), tickAt.getTime()).catch(function(e) {
+            console.log("social youtube connect cleanup failed: " + (e && e.name));
+        }));
         // Social post scheduler: publishes only posts a person scheduled. Off unless SOCIAL_PUBLISH_ENABLED is "1".
         ctx.waitUntil(socialPublishTick(env, tickAt.getTime(), socialPublishDeps()).catch(function(e) {
             console.log("social publish tick failed: " + (e && e.name));
@@ -81769,7 +81813,7 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/me/today-schedule"           && method === "GET")  { return handleGetMeTodaySchedule(request, env); }
         if (path === "/api/google/oauth/start"        && method === "GET")  { return handleGoogleOAuthStart(request, env); }
         if (path === "/api/google/oauth/callback"     && method === "GET")  { return handleGoogleOAuthCallback(request, env); }
-        if (path === "/api/bs/social/google/callback" && method === "GET")  { return handleSocialGoogleCallback(request, env); }
+        if (path === "/api/bs/social/google/callback" && method === "GET")  { return handleSocialGoogleCallbackAny(request, env); }
         if (path === "/api/google/oauth/status"       && method === "GET")  { return handleGoogleOAuthStatus(request, env); }
         if (path === "/api/google/calendar/event"     && method === "POST") { return handlePostGoogleCalendarEvent(request, env); }
         // "Enviar horarios" — Alice's side. Every handler enforces admin.

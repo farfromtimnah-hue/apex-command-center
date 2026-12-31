@@ -99,7 +99,8 @@ export async function ytCall(deps, access, url, init) {
     return { ok: false, kind: kind, code: ("google " + res.status + " " + reason).trim().slice(0, 80) };
 }
 
-async function tokenRequest(env, deps, params) {
+// Also used by the client connect (worker/social-youtube-connect.mjs): the client secret, a code and a verifier go in this POST body only.
+export async function tokenRequest(env, deps, params) {
     let res, data;
     try {
         res = await deps.fetch(YT_TOKEN_URL, {
@@ -121,7 +122,7 @@ export async function youtubeAccess(env, deps, conn) {
     return r.data.access_token;
 }
 
-async function revoke(deps, token) {
+export async function revoke(deps, token) {
     try {
         const res = await deps.fetch(YT_REVOKE_URL, {
             method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: signal(),
@@ -318,7 +319,8 @@ export async function youtubeDisconnect(env, deps, kit, businessId, connectionId
 
 // Runs on the five minute tick, even with automatic saving switched off: the
 // promises on the privacy page do not depend on that switch.
-export async function youtubeKeep(env, deps, kit, ms) {
+// kitOf(business): the write budget of that business (a client business counts on its own, never on Apex's). Without it: kit.
+export async function youtubeKeep(env, deps, kit, ms, kitOf) {
     const old = (await env.DB.prepare("SELECT id, business_id, sealed_token, created_at FROM social_youtube_revoke LIMIT 5").all()).results || [];
     for (const row of old) {
         let done = ms - Date.parse(row.created_at) > YT_REFUSED_DAYS * DAY;
@@ -354,9 +356,12 @@ export async function youtubeKeep(env, deps, kit, ms) {
         }
         const lapsed = refusedSince && ms - Date.parse(refusedSince) >= YT_REFUSED_DAYS * DAY;
         if (lapsed || ms - checkedAt >= YT_UNCHECKED_DAYS * DAY) {
-            await youtubeDeleteData(env, kit, conn, ms);
-            await deps.notify(env, "Apex social: the saved YouTube data of " + conn.id + " was deleted (" +
-                (lapsed ? "access refused for " + YT_REFUSED_DAYS + " days" : "access not confirmed for " + YT_UNCHECKED_DAYS + " days") + "). Connect it again to start over.");
+            await youtubeDeleteData(env, typeof kitOf === "function" ? kitOf(conn.business_id) : kit, conn, ms);
+            // Apex's own channels alert Apex staff, as always. A client business's channel never does: its own screen shows "not connected".
+            if (conn.business_id === "apex") {
+                await deps.notify(env, "Apex social: the saved YouTube data of " + conn.id + " was deleted (" +
+                    (lapsed ? "access refused for " + YT_REFUSED_DAYS + " days" : "access not confirmed for " + YT_UNCHECKED_DAYS + " days") + "). Connect it again to start over.");
+            }
             out.push({ id: conn.id, check: "deleted" });
         }
     }
@@ -406,7 +411,11 @@ export function readReachCsv(text) {
 // ---- one collection run for one channel --------------------------------------------
 class Stop extends Error { constructor(why, code) { super(why); this.why = why; this.code = code; } }
 
-const room = (run, calls) => run.calls + (calls || 1) <= CALL_LIMIT && Date.now() - run.started < TIME_LIMIT_MS;
+// A kit may carry its own, smaller shares (a client business): youtubeLeft (rows kept back of its cap) and youtubeCalls
+// (requests a run). Apex's kit carries neither, so Apex keeps LEFT_FOR_OTHERS and CALL_LIMIT exactly as before.
+const leftOf = (kit) => (kit && Number.isInteger(kit.youtubeLeft) ? kit.youtubeLeft : LEFT_FOR_OTHERS);
+const callsOf = (kit) => (kit && Number.isInteger(kit.youtubeCalls) ? kit.youtubeCalls : CALL_LIMIT);
+const room = (run, calls) => run.calls + (calls || 1) <= callsOf(run.kit) && Date.now() - run.started < TIME_LIMIT_MS;
 async function call(run, url, init) {
     if (!room(run)) { throw new Stop("more"); }
     run.calls++;
@@ -430,7 +439,7 @@ async function flush(run) {
     }
     await run.kit.addUsage(run.env, run.ms, n);
     run.used += n;
-    if (run.used >= run.kit.cap - LEFT_FOR_OTHERS) { throw new Stop("cap"); }
+    if (run.used >= run.kit.cap - leftOf(run.kit)) { throw new Stop("cap"); }
 }
 
 // What Google would not give is noted by name, never turned into a zero.
@@ -711,11 +720,12 @@ export async function youtubeTick(env, deps, kit, conns, ms) {
     if (!youtubeSetUp(env)) { return null; }
     const able = conns.filter((c) => c.network === "youtube" && c.sealed_refresh && c.state !== "needs_reconnect");
     if (!able.length) { return null; }
-    const jobs = (await env.DB.prepare("SELECT business_id, connection_id, cursor, tries, next_run_at FROM social_job WHERE job = 'youtube'").all()).results || [];
+    // One call works on the channels of ONE business (Apex's own, or one client business): only that business's job rows are read.
+    const jobs = (await env.DB.prepare("SELECT business_id, connection_id, cursor, tries, next_run_at FROM social_job WHERE job = 'youtube' AND business_id = ?").bind(able[0].business_id).all()).results || [];
     const find = (c) => jobs.filter((j) => j.business_id === c.business_id && j.connection_id === c.id)[0];
     const at = (c) => { const j = find(c); return j ? Date.parse(j.next_run_at) : 0; };
     const conn = able.filter((c) => at(c) <= ms).sort((a, b) => at(a) - at(b))[0];
-    if (!conn || await kit.usedToday(env, ms) >= kit.cap - LEFT_FOR_OTHERS) { return null; }
+    if (!conn || await kit.usedToday(env, ms) >= kit.cap - leftOf(kit)) { return null; }
     const job = find(conn);
     // Taken before the work starts, so an overlapping tick leaves it alone.
     const claim = await env.DB.prepare(

@@ -5,7 +5,7 @@
 //            businessOf? (tests and Phase 2 only) }
 // Post text, notes and alt text are data. They are stored and returned as plain strings, never acted on.
 
-import { socialBusinessOf, socialGate, clientActor, SCHEDULER_BUSINESS } from "./social-business.mjs";
+import { socialBusinessOf, socialGate, clientActor, SCHEDULER_BUSINESS, CLIENT_UPLOAD_BYTES_CAP } from "./social-business.mjs";
 import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
 import { withYoutube } from "./social-youtube-publish.mjs";
 import { FORMATS, FORMAT_NETWORK, YT_FORMAT, YT_PRIVACY, cleanTitle, hasAngle, utf8Bytes, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf } from "./social-publish.mjs";
@@ -506,6 +506,16 @@ async function mediaStart(env, deps, biz, body, actor, ms) {
     if (!body || !Number.isInteger(body.bytes) || body.bytes < 1 || body.bytes > MEDIA_LIMITS.videoMaxBytes || !Number.isInteger(body.parts) || body.parts !== partCount(body.bytes) || body.parts > MEDIA_LIMITS.maxParts) { return bad(deps); }
     const n = await env.DB.prepare("SELECT COUNT(*) n FROM social_media WHERE business_id = ?").bind(biz).first();
     if (Number(n.n) >= MEDIA_LIMITS.perBusinessMax) { return deps.jsonErr2("Muitos arquivos guardados. Remova alguns.", "Too many stored files. Remove some.", 400); }
+    // A client business has its own daily share of uploaded bytes (every network), so it can never use up Apex's storage.
+    // Counted when the upload starts, in one statement (two uploads at once cannot both pass the cap). Apex's own uploads are not counted.
+    if (biz !== SCHEDULER_BUSINESS) {
+        let counted;
+        try {
+            counted = await env.DB.prepare("INSERT INTO social_usage_bytes (business_id, day, bytes) VALUES (?, ?, ?) ON CONFLICT(business_id, day) DO UPDATE SET bytes = social_usage_bytes.bytes + excluded.bytes WHERE social_usage_bytes.bytes + excluded.bytes <= ?")
+                .bind(biz, iso(ms).slice(0, 10), body.bytes, CLIENT_UPLOAD_BYTES_CAP).run();
+        } catch (e) { return deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false }); }   // migrations/social_client_youtube.sql is not applied yet
+        if (Number(counted && counted.meta && counted.meta.changes) !== 1) { return deps.jsonErr2("O limite de envios de hoje foi atingido. Tente amanhã.", "Today's upload limit is reached. Try again tomorrow.", 429, { code: "upload_bytes_cap" }); }
+    }
     const id = crypto.randomUUID();
     const fname = cleanFileName(body.filename);
     await env.DB.prepare("INSERT INTO social_media (id, business_id, r2_key, bytes, created_by, created_at, check_state, part_hashes) VALUES (?, ?, ?, ?, ?, ?, 'uploading', '{}')")
@@ -630,7 +640,7 @@ async function staffFile(request, env, deps, biz, id) {
 
 // ---- the entries: ONE implementation, staff (business "apex") and the owner login of a listed client business ----------------------
 // The only actions a client login may call (anything else is 404 for a client): its own posts, slots, rhythm and files.
-// No duplicate, no "mark as posted", and no YouTube (a client business has no YouTube connection).
+// No duplicate and no "mark as posted". A YouTube video goes to the client's OWN connected channel (the youtube list of create).
 export const CLIENT_POST_ACTIONS = ["list", "create", "update", "schedule", "cancel", "retry-now", "account", "rhythm", "focus", "media-start", "media-part", "media-finish", "media-remove", "media-file"];
 export function handleBsSocialPosts(request, env, action, deps, extra) { return postsEntry(request, env, action, deps, extra, "staff"); }
 export function handlePortalSocialPosts(request, env, action, deps, extra) { return postsEntry(request, env, action, deps, extra, "client"); }

@@ -208,6 +208,16 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "social_youtube_pending": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_usage_bytes": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_inbox_deletion": {
    "action": "none",
    "reason": "Status page rows of a Meta data deletion request: a random code and a count, no business data"

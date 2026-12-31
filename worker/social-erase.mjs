@@ -1,5 +1,13 @@
 // Erasing ONE client business's social data: every social table and every stored file. The ONE function behind
 // both Disconnect (worker/social-connect.mjs) and Meta's data deletion callback (inboxDeletionPost in social-inbox.mjs).
+// Both callers are about FACEBOOK AND INSTAGRAM. A business may also have its own YouTube channel connected
+// (worker/social-youtube-connect.mjs). While that channel is connected, nothing of YouTube is touched here: the channel's
+// row and sealed sign in, its numbers, reports and jobs, its scheduled videos with their settings, log rows and files, the
+// posting switch of that channel and the business's daily counters all stay (YOUTUBE_KEEP below). So a Meta Disconnect or
+// a Meta deletion request never deletes YouTube data silently and never leaves a Google permission with no stored sign in.
+// YouTube is erased only by its own Disconnect (eraseYoutubeBusiness), which takes the permission back at Google first.
+// With NO connected YouTube channel everything goes, exactly as before; what an unfinished YouTube connect left behind is
+// first handed to lib.releaseYoutube (when the caller passes it) so the permission is taken back at Google before the rows go.
 // SOCIAL_ERASE_TABLES follows the deletion registry (data/deletion-registry-v1.json): a test fails when the list and the
 // registry differ, and when a table created by migrations/social_*.sql is in neither. So a table added later cannot be forgotten.
 // It imports nothing: the caller passes lib = { deleteInboxConnectionData }.
@@ -45,7 +53,9 @@ export const SOCIAL_ERASE_TABLES = [
     "social_post_state",
     "social_rule",
     "social_usage_business",
+    "social_usage_bytes",
     "social_youtube_auth",
+    "social_youtube_pending",
     "social_youtube_report",
     "social_youtube_revoke",
     "sched_group",
@@ -63,18 +73,34 @@ export function socialTablesOf(tables) {
 
 const changesOf = (res) => Number(res && res.meta && res.meta.changes) || 0;
 
+// While a YouTube channel of the business is connected (preserve mode), how each table is treated:
+//   "skip"        YouTube's own table, or a daily counter of the whole business: nothing is deleted
+//   "connection"  rows of the YouTube connection stay (column connection_id)
+//   "post"        rows of the YouTube channel's videos stay (post_id starts with "<connection id>:")
+//   "log"         log rows of the YouTube items stay
+//   "group"       a group that still holds an item stays
+//   "media"       a file a YouTube item uses stays
+// Every table not named here is deleted by business as always (it holds Facebook and Instagram data only).
+export const YOUTUBE_KEEP = {
+    sched_youtube_post: "skip", social_youtube_auth: "skip", social_youtube_report: "skip", social_youtube_revoke: "skip", social_youtube_pending: "skip",
+    social_oauth_state: "skip", social_usage_business: "skip", social_usage_bytes: "skip",
+    sched_account: "connection", sched_item: "connection", social_job: "connection", social_metric_daily: "connection", social_metric_status: "connection", social_post: "connection",
+    social_post_metric: "post", social_post_sample: "post", social_post_state: "post",
+    sched_log: "log", sched_group: "group", social_media: "media", social_connection: "row"
+};
+
 async function deleteKeys(env, keys) {
     if (!env.ASSETS || !keys.length) { return 0; }
     for (let i = 0; i < keys.length; i += 100) { await env.ASSETS.delete(keys.slice(i, i + 100)); }
     return keys.length;
 }
 // Every key under one of this business's own folders. The prefix is built here from the business id, never from a request.
-async function deletePrefix(env, prefix) {
+async function deletePrefix(env, prefix, keep) {
     if (!env.ASSETS || typeof env.ASSETS.list !== "function") { return 0; }
     let n = 0, cursor;
     for (let i = 0; i < 50; i++) {
         const page = await env.ASSETS.list(cursor ? { prefix, cursor, limit: 500 } : { prefix, limit: 500 });
-        const keys = ((page && page.objects) || []).map((o) => o.key).filter((k) => typeof k === "string" && k.indexOf(prefix) === 0);
+        const keys = ((page && page.objects) || []).map((o) => o.key).filter((k) => typeof k === "string" && k.indexOf(prefix) === 0 && !(keep && keep.has(k)));
         n += await deleteKeys(env, keys);
         if (!page || !page.truncated || !page.cursor) { break; }
         cursor = page.cursor;
@@ -96,8 +122,27 @@ export async function eraseSocialBusiness(env, lib, business, ms, opts) {
         ? (await env.DB.prepare("SELECT id FROM social_connection WHERE business_id = ?").bind(business).all()).results || []
         : [];
     out.connections = conns.length;
+    // Is a YouTube channel of this business connected? Then YouTube stays (see the top of this file).
+    const yt = have.has("social_connection")
+        ? await env.DB.prepare("SELECT id FROM social_connection WHERE business_id = ? AND network = 'youtube' AND sealed_refresh IS NOT NULL LIMIT 1").bind(business).first()
+        : null;
+    const ytId = yt ? String(yt.id) : null;
+    out.youtube_kept = !!ytId;
+    if (ytId) { out.connections = conns.filter((c) => c.id !== ytId).length; }
+    const keepMedia = new Set(), keepKeys = new Set();
+    if (ytId && have.has("sched_item")) {
+        const items = (await env.DB.prepare("SELECT media_ids FROM sched_item WHERE business_id = ? AND connection_id = ? LIMIT 2000").bind(business, ytId).all()).results || [];
+        for (const it of items) {
+            try { const list = JSON.parse(it.media_ids || "[]"); if (Array.isArray(list)) { list.filter((x) => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x)).forEach((x) => keepMedia.add(x)); } }
+            catch (e) { console.log("social erase: a file list could not be read"); }
+        }
+    }
+    if (!ytId && typeof lib.releaseYoutube === "function") {
+        try { await lib.releaseYoutube(env, business, ms); } catch (e) { console.log("social erase: the unfinished YouTube connect could not be released"); }
+    }
     if (have.has("social_inbox_conversation") && have.has("social_inbox_message") && have.has("social_inbox_event") && have.has("social_inbox_draft")) {
         for (const c of conns) {
+            if (ytId && c.id === ytId) { continue; }   // a YouTube channel has no inbox
             const r = await lib.deleteInboxConnectionData(env, business, c.id);
             out.conversations += Number(r && r.conversations) || 0;
             out.messages += Number(r && r.messages) || 0;
@@ -106,26 +151,40 @@ export async function eraseSocialBusiness(env, lib, business, ms, opts) {
     }
     // 2 the post files (and any upload still in parts), then anything left under the business's own two folders
     if (have.has("social_media")) {
-        const media = (await env.DB.prepare("SELECT r2_key, upload_id, check_state FROM social_media WHERE business_id = ?").bind(business).all()).results || [];
+        const media = (await env.DB.prepare("SELECT id, r2_key, upload_id, check_state FROM social_media WHERE business_id = ?").bind(business).all()).results || [];
         const own = "social-media/" + business + "/";
         for (const m of media) {
+            if (keepMedia.has(m.id)) { keepKeys.add(String(m.r2_key || "")); continue; }
             if (m.upload_id && m.check_state === "uploading" && env.ASSETS && typeof env.ASSETS.resumeMultipartUpload === "function" && String(m.r2_key).indexOf(own) === 0) {
                 try { await env.ASSETS.resumeMultipartUpload(m.r2_key, m.upload_id).abort(); } catch (e) { console.log("social erase: an unfinished upload was already gone"); }
             }
         }
-        out.files += await deleteKeys(env, media.map((m) => String(m.r2_key || "")).filter((k) => k.indexOf(own) === 0));
+        out.files += await deleteKeys(env, media.map((m) => String(m.r2_key || "")).filter((k) => k.indexOf(own) === 0 && !keepKeys.has(k)));
     }
-    out.files += await deletePrefix(env, "social-media/" + business + "/");
+    out.files += await deletePrefix(env, "social-media/" + business + "/", keepKeys);
     out.files += await deletePrefix(env, "social-inbox/" + business + "/");
     // 3 every social table of the registry, by business
     for (const name of SOCIAL_ERASE_TABLES) {
         if (!have.has(name)) { continue; }
         if (name === "social_connection" && o.keepConnectionRows) {
-            const res = await env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, sealed_refresh = NULL, scopes = NULL, state = 'not_connected', webhook_subscribed = 0, last_error = NULL WHERE business_id = ?").bind(business).run();
+            // A connected YouTube channel keeps its row and its sealed sign in (ytId is null when there is none: every row is emptied, as before).
+            const res = await env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, sealed_refresh = NULL, scopes = NULL, state = 'not_connected', webhook_subscribed = 0, last_error = NULL WHERE business_id = ? AND (? IS NULL OR id <> ?)").bind(business, ytId, ytId).run();
             out.tables[name] = changesOf(res);
             continue;
         }
-        const res = await env.DB.prepare("DELETE FROM " + name + " WHERE business_id = ?").bind(business).run();
+        let res;
+        const how = ytId ? YOUTUBE_KEEP[name] : null;
+        if (how === "skip") { continue; }
+        else if (how === "connection") { res = await env.DB.prepare("DELETE FROM " + name + " WHERE business_id = ? AND connection_id <> ?").bind(business, ytId).run(); }
+        else if (how === "post") { res = await env.DB.prepare("DELETE FROM " + name + " WHERE business_id = ? AND NOT (post_id >= ? AND post_id < ?)").bind(business, ytId + ":", ytId + ";").run(); }
+        else if (how === "log") { res = await env.DB.prepare("DELETE FROM sched_log WHERE business_id = ? AND (item_id IS NULL OR item_id NOT IN (SELECT id FROM sched_item WHERE business_id = ? AND connection_id = ?))").bind(business, business, ytId).run(); }
+        else if (how === "group") { res = await env.DB.prepare("DELETE FROM sched_group WHERE business_id = ? AND id NOT IN (SELECT group_id FROM sched_item WHERE business_id = ? AND group_id IS NOT NULL)").bind(business, business).run(); }
+        else if (how === "media") {
+            const ids = Array.from(keepMedia);
+            res = await env.DB.prepare("DELETE FROM social_media WHERE business_id = ?" + (ids.length ? " AND id NOT IN (" + ids.map(() => "?").join(",") + ")" : "")).bind(business, ...ids).run();
+        }
+        else if (how === "row") { res = await env.DB.prepare("DELETE FROM social_connection WHERE business_id = ? AND id <> ?").bind(business, ytId).run(); }
+        else { res = await env.DB.prepare("DELETE FROM " + name + " WHERE business_id = ?").bind(business).run(); }
         const n = changesOf(res);
         if (n) { out.tables[name] = n; out.rows += n; }
     }

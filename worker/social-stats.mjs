@@ -10,7 +10,7 @@
 // ever turns a failure into a zero.
 
 import { insightsTick, missingNumbers, recentPosts, askAgain } from "./social-insights.mjs";
-import { SOCIAL_CLIENT_BUSINESSES, CLIENT_STATS_WRITE_CAP } from "./social-business.mjs";
+import { SOCIAL_CLIENT_BUSINESSES, CLIENT_STATS_WRITE_CAP, CLIENT_YOUTUBE_ROWS_LEFT, CLIENT_YOUTUBE_CALLS } from "./social-business.mjs";
 import { youtubeSetUp, youtubeAccess, youtubePull, youtubeStart, youtubeCallback, youtubeDisconnect, youtubeDeleteData, youtubeKeep, youtubeTick, youtubeAskAgain, youtubeView } from "./social-youtube.mjs";
 
 export const SOCIAL_GRAPH = "https://graph.facebook.com/v27.0";
@@ -300,10 +300,12 @@ const KIT = {
 };
 // The same kit for one client business: its own count and its own cap.
 const kitFor = (business) => (isApex(business) ? KIT : Object.assign({}, KIT, {
-    cap: CLIENT_STATS_WRITE_CAP,
+    cap: CLIENT_STATS_WRITE_CAP, youtubeLeft: CLIENT_YOUTUBE_ROWS_LEFT, youtubeCalls: CLIENT_YOUTUBE_CALLS,
     usedToday: (env, ms) => usedToday(env, ms, business),
     addUsage: (env, ms, rows) => addUsage(env, ms, rows, business)
 }));
+// For the client YouTube connect (worker/social-youtube-connect.mjs): the budget of one business, passed in by worker/index.js.
+export const socialKitFor = kitFor;
 // A client business's numbers wait whenever Apex has a post going out (or just had one), so they can never take a
 // request Apex's own publishing needs. Also false until migrations/social_client_connect.sql is applied.
 async function clientWorkAllowed(env, ms) {
@@ -320,7 +322,7 @@ export async function socialTick(env, ms, deps) {
     // The YouTube permission check and its deletions run even with saving off.
     // Its own catch: a YouTube fault must never stop the Instagram and Facebook work.
     let kept = [];
-    try { kept = await youtubeKeep(env, deps, KIT, ms); } catch (e) { console.log("social youtube check failed: " + (e && e.name)); }
+    try { kept = await youtubeKeep(env, deps, KIT, ms, kitFor); } catch (e) { console.log("social youtube check failed: " + (e && e.name)); }
     if (!syncOn(env)) { return { off: true, youtube_kept: kept }; }
     // Apex's own channels first, exactly as before. Then, only when Apex has no post going out, at most one channel of each
     // listed client business: with that business's own sealed token, its own count and its own cap. One failing never stops the next.
@@ -363,8 +365,9 @@ export async function socialTick(env, ms, deps) {
 // One client business's turn in the tick: at most one channel's daily numbers, then its own post numbers.
 async function clientTick(env, deps, business, jobs, ms) {
     const kit = kitFor(business);
-    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY id").bind(business).all()).results || [];
+    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram', 'youtube') ORDER BY id").bind(business).all()).results || [];
     if (!conns.length) { return { business: "client", ran: 0 }; }
+    const hasYoutube = conns.some((c) => c.network === "youtube");
     let ran = 0;
     for (const conn of conns) {
         if (ran >= 1 || !hasCredential(env, conn) || conn.state === "needs_reconnect") { continue; }
@@ -376,8 +379,13 @@ async function clientTick(env, deps, business, jobs, ms) {
         ran++;
     }
     if (ran) { return { business: "client", ran }; }
-    const insights = await insightsTick(env, deps, kit, conns, ms);
-    return { business: "client", ran, insights: insights.length };
+    // Meta's post numbers and YouTube's reports are separate steps, each with this business's own token, count and cap.
+    // Its own catch: a failing YouTube channel never stops the Facebook and Instagram numbers, or the next business.
+    const insights = await insightsTick(env, deps, kit, conns.filter((c) => c.network !== "youtube"), ms);
+    if (!hasYoutube) { return { business: "client", ran, insights: insights.length }; }
+    let youtube = null;
+    try { youtube = await youtubeTick(env, deps, kit, conns, ms); } catch (e) { console.log("social client youtube step failed: " + (e && e.name)); }
+    return { business: "client", ran, insights: insights.length, youtube: youtube ? youtube.result : null };
 }
 
 // Once per outage: a channel that worked, or has been failing, and has had no

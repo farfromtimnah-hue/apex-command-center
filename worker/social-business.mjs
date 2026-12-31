@@ -13,6 +13,13 @@ export const SOCIAL_CLIENT_BUSINESSES = ["test-client-temp-001"];
 export const CLIENT_STATS_WRITE_CAP = 1000;     // rows a day of numbers and insights, per client business
 export const CLIENT_INBOX_WRITE_CAP = 1000;     // rows a day of messages, per client business
 export const CLIENT_COMMENT_WRITE_CAP = 500;    // rows a day of comments, mentions and tags, per client business
+// Uploaded bytes a day (pictures and videos, every network), per client business: two files of the largest size Apex
+// stores (MEDIA_LIMITS.videoMaxBytes, 300 MB each; a test compares the two numbers). Apex's own uploads are not counted.
+export const CLIENT_UPLOAD_BYTES_CAP = 600 * 1024 * 1024;
+// A client business's share of the YouTube step: rows kept back of its CLIENT_STATS_WRITE_CAP for its Facebook and
+// Instagram numbers, and requests to Google in one run (Apex's own: 3,000 of 10,000 rows and 45 requests).
+export const CLIENT_YOUTUBE_ROWS_LEFT = 300;
+export const CLIENT_YOUTUBE_CALLS = 20;
 
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,50}$/;
 const RESERVED = ["apex", "null", "undefined", "none", "all", "staff", "admin"];

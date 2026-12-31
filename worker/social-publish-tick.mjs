@@ -250,7 +250,7 @@ async function claim(env, row, ms) {
 
 // A post goes out only when a real person of the SAME business approved it: a staff person for Apex, and for a client
 // business the owner login of that very business ("client:<username>", written by the schedule route).
-async function approverOk(env, row) {
+export async function approverOk(env, row) {
     if (row.business_id === APEX_BUSINESS) {
         const approver = isHumanApprover(row.approved_by) ? await env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(row.approved_by).first() : null;
         return !!approver && STAFF_ROLES.includes(approver.role);
@@ -304,7 +304,7 @@ async function processItem(ctx, deps, row, step) {
     const conn = await connOf(env, row);
     if (conn && conn.network === "youtube") {
         // YouTube has its own publisher (worker/social-youtube-publish.mjs); it is handed this tick's state changers.
-        return await processYoutube(ctx, deps, row, conn, { hold, fail, retryOrFail, publishedNow, moveTo, logRow, alertPerson, claim, unknown: unknownNow });
+        return await processYoutube(ctx, deps, row, conn, { hold, fail, retryOrFail, publishedNow, moveTo, logRow, alertPerson, claim, unknown: unknownNow, approverOk });
     }
     const pre = await preflight(ctx, deps, row, conn);
     if (!pre) { return; }

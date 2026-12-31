@@ -361,7 +361,10 @@ async function disconnectAction(env, deps, business, body, ms) {
             unsubscribed = !!r.ok;
         } catch (e) { unsubscribed = false; log("unsubscribe failed", e); }
     }
-    const r = await eraseSocialBusiness(env, { deleteInboxConnectionData }, business, ms);
+    // A connected YouTube channel of this business is NOT touched by this (worker/social-erase.mjs): it has its own Disconnect.
+    // What an unfinished YouTube connect left behind is released at Google first (the hook comes from worker/index.js).
+    const releaseYoutube = deps.social && typeof deps.social.youtubeRelease === "function" ? (e, b, at) => deps.social.youtubeRelease(e, deps, b, at) : undefined;
+    const r = await eraseSocialBusiness(env, { deleteInboxConnectionData, releaseYoutube }, business, ms);
     if (!r.ok) { return deps.jsonErr("Forbidden", 403); }
     return deps.jsonOk({
         disconnected: true, unsubscribed, counts: { accounts: r.connections, conversations: r.conversations, messages: r.messages, files: r.files, rows: r.rows },

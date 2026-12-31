@@ -90,6 +90,19 @@ export function loadWorker() {
     }
     src = "var {" + schedWanted.join(", ") + "} = (function () {\n" + parts + "\nreturn {" + schedWanted.join(", ") + "};\n})();\n" + src;
   }
+  // The client YouTube connect (worker/social-youtube-connect.mjs and the modules it imports): each module in its own inner
+  // scope, all inside one outer scope, so no helper name meets a Worker name. "a as b" in the import is kept.
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-youtube-connect\.mjs";$/m, function (m, names) {
+    const pick = names.split(",").map(function (x) { return x.trim(); }).filter(Boolean).map(function (x) { const a = x.split(/\s+as\s+/); return { from: a[0], to: a[1] || a[0] }; });
+    let parts = "";
+    for (const f of ["social-youtube-scopes.mjs", "social-youtube.mjs", "social-business.mjs", "social-publish.mjs", "social-youtube-connect.mjs"]) {
+      let text = readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import[\s\S]*?from "[^"]+";\n/gm, "");
+      const ex = [...text.matchAll(/^export (?:async function|function|const|let|var) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
+      text = text.replace(/^export /gm, "");
+      parts += "var {" + ex.join(", ") + "} = (function () {\n" + text + "\nreturn {" + ex.join(", ") + "};\n})();\n";
+    }
+    return "var {" + pick.map(function (x) { return x.from === x.to ? x.from : x.from + ": " + x.to; }).join(", ") + "} = (function () {\n" + parts + "\nreturn {" + pick.map(function (x) { return x.from; }).join(", ") + "};\n})();";
+  });
   // The shared measure rules (gm-measure.js, a CommonJS file at the repo root) are folded in as a function body.
   src = src.replace(/^import GM_MEASURE from "\.\.\/gm-measure\.js";$/m, function () {
     return "var GM_MEASURE = (function () { var module = { exports: {} }; var window; " + readFileSync(new URL("gm-measure.js", root), "utf8") + "\nreturn module.exports; })();";

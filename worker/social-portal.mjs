@@ -4,11 +4,13 @@
 // calls portalSocialRoute, and one line in the client allowlist that calls portalSocialKnown.
 //
 // NOT here on purpose (no client route): assign, hand off and staff notes, block, setup, delete by person, saved replies,
-// collab, hand entered numbers and notes, website visit counts, every YouTube route, sending files in DMs, ice breakers,
+// collab, hand entered numbers and notes, website visit counts, the STAFF YouTube routes, sending files in DMs, ice breakers,
 // the typing indicator, the persistent menu, the comments on/off switch, quick replies, duplicate and mark as posted.
 //
 //   deps = { fetch, open, seal, notify, push, authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, actorName, cors?, now?, linkSecret?,
-//            social: { inbox, comments, posts, connect, connectReady, cards, refresh } }
+//            social: { inbox, comments, posts, connect, connectReady, cards, refresh, youtube, kitFor, youtubeRelease } }
+// social.youtube is the client YouTube connect (handlePortalSocialYoutube, worker/social-youtube-connect.mjs): a client
+// connects its OWN channel there. The staff YouTube routes (/api/bs/social/youtube/...) have no client twin.
 // deps.social holds the client entries of the other social modules (handlePortalSocialInbox, handlePortalSocialComments,
 // handlePortalSocialPosts, handlePortalSocialConnect, connectReady, socialCards, socialRefresh): passed in, so this file
 // imports only the business rules and stays a plain table of routes.
@@ -49,7 +51,12 @@ export const PORTAL_SOCIAL_ROUTES = [
     ["GET", "/connect/pages", "connect", "pages"],
     ["POST", "/connect/pick", "connect", "pick"],
     ["POST", "/connect/disconnect", "connect", "disconnect"],
-    ["GET", "/connect/state", "connect", "state"]
+    ["GET", "/connect/state", "connect", "state"],
+    ["POST", "/youtube/start", "youtube", "start"],
+    ["GET", "/youtube/channels", "youtube", "channels"],
+    ["POST", "/youtube/pick", "youtube", "pick"],
+    ["POST", "/youtube/disconnect", "youtube", "disconnect"],
+    ["GET", "/youtube/state", "youtube", "state"]
 ];
 const MEDIA_FILE_RE = /^\/api\/portal\/social\/posts\/media\/([A-Za-z0-9_-]{1,64})$/;
 
@@ -78,7 +85,9 @@ async function portalStats(request, env, action, deps) {
         if (action === "cards") {
             const out = await deps.social.cards(env, business, ms);
             out.visits = null;
-            out.channels = (out.channels || []).filter((c) => c.network === "facebook" || c.network === "instagram").map((c) => Object.assign({}, c, { notes: [], hand_metrics: [], youtube: undefined }));
+            // The client's OWN YouTube channel is a card only while it is connected (its numbers, its videos and YouTube's own reports).
+            out.channels = (out.channels || []).filter((c) => c.network === "facebook" || c.network === "instagram" || (c.network === "youtube" && !!c.youtube && c.youtube.linked === true))
+                .map((c) => Object.assign({}, c, { notes: [], hand_metrics: [], youtube: c.network === "youtube" ? c.youtube : undefined }));
             return deps.jsonOk(out);
         }
         if (await clientLimited(env, business, user)) { return deps.jsonErr2("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment.", 429); }
@@ -104,6 +113,11 @@ export async function portalSocialRoute(path, method, request, env, deps) {
         return user ? deps.jsonErr("Not found", 404) : deps.jsonErr("Unauthorized", 401);
     }
     if (hit.kind === "connect") { return await deps.social.connect(request, env, hit.action, deps); }
+    // The YouTube connect checks the sign in, the business and its own tables itself ("Not available yet" before its migration).
+    if (hit.kind === "youtube") {
+        if (typeof deps.social.youtube !== "function") { return deps.jsonErr("Not found", 404); }
+        return await deps.social.youtube(request, env, hit.action, deps);
+    }
     // Until migrations/social_client_connect.sql is applied nothing of the client side works: "Not available yet", never a 500.
     // (The sign in and the business are still checked first, so a stranger learns nothing.)
     const user = await deps.authenticate(request, env);

@@ -63018,7 +63018,8 @@ async function handleGetGmConditionPhotos(id, jobId, request, env) {
         var origin = new URL(request.url).origin;
         var rows = (await env.DB.prepare("SELECT * FROM gm_job_condition_photos WHERE client_id = ? AND job_id = ? ORDER BY created_at").bind(id, jobId).all()).results || [];
         rows = await cfFilterRows(env, user, request, id, "condition", rows, function() { return { job_id: jobId }; });
-        rows.forEach(function(r) { r.url = dFileOut(env, origin, id, "jobs/" + jobId + "/condition-photos/" + r.id + "/file"); delete r.r2_key; });
+        // r.url is a PATH, not a full address: apps built before 2026-12-30 add the Worker address themselves and doubled it (grey tile, 2026-12-31)
+        rows.forEach(function(r) { r.url = "/api/clients/" + id + "/gm/jobs/" + jobId + "/condition-photos/" + r.id + "/file"; delete r.r2_key; });
         var acks = (await env.DB.prepare("SELECT id, kind, status, sent_at, signer_name, signed_at, public_token, payload_json, decline_reason, void_reason FROM gm_job_acks WHERE client_id = ? AND job_id = ? ORDER BY created_at DESC").bind(id, jobId).all()).results || [];
         acks.forEach(function(a) { a.link = DEFAULT_ORIGIN + "/ack-view?t=" + a.public_token; a.preview_link = DEFAULT_ORIGIN + "/ack-view?preview=" + a.id; a.payload = gmDocParseJsonObject(a.payload_json, null); delete a.payload_json; delete a.public_token; });
         // The copy of the photo list on an acknowledgment hides what the list above hides.

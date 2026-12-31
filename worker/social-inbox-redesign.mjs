@@ -63,41 +63,68 @@ function commentThreadsSql(archivedWanted, extraWhere) {
         "LEFT JOIN social_inbox_thread_state s ON s.business_id = ? AND s.kind = 'comment' AND s.thread_key = w.tkey " +
         "WHERE w.rn_last = 1 AND w.status <> 'deleted' AND s.archived_at IS " + (archivedWanted ? "NOT NULL" : "NULL") + (extraWhere || "");
 }
-function filters(mine, actor, connection) {
+const likeEscape = (v) => String(v).replace(/[\\%_]/g, (m) => "\\" + m);
+// The filters of the page (all optional): the skills filter, one channel account, network, language, a search word and the
+// old "state" filter (unread, mine, forme, spam). Built once per request for the three sources, so the counts of the two switches
+// use exactly the same filters as the list. Every value is a bound parameter.
+function buildFilters(q, mine, actor) {
+    const connection = q.get("connection_id"), network = q.get("network"), language = q.get("language"), search = q.get("q"), status = q.get("status");
     const useSkills = mine.length > 0;
-    return {
-        skillSql: (topicCol, assignedCol) => useSkills ? " AND (" + topicCol + " IS NULL OR " + topicCol + " IN (" + placeholders(mine) + ") OR " + assignedCol + " = ?)" : "",
-        skillBind: useSkills ? mine.concat([actor]) : [],
-        connSql: (col) => connection ? " AND " + col + " = ?" : "",
-        connBind: connection ? [connection] : []
-    };
+    const sk = (topicCol, assignedCol) => useSkills ? { sql: " AND (" + topicCol + " IS NULL OR " + topicCol + " IN (" + placeholders(mine) + ") OR " + assignedCol + " = ?)", bind: mine.concat([actor]) } : { sql: "", bind: [] };
+    const like = search ? "%" + likeEscape(search) + "%" : "";
+    const likeHandle = search ? "%" + likeEscape(search.replace(/^@+/, "")) + "%" : "";
+    const dmSk = sk("s.topic_id", "c.assigned_to"), cmSk = sk("s.topic_id", "s.assigned_to"), mnSk = sk("s.topic_id", "s.assigned_to");
+    const dm = { sql: dmSk.sql, bind: dmSk.bind.slice() }, cm = { sql: cmSk.sql, bind: cmSk.bind.slice() }, mn = { sql: mnSk.sql, bind: mnSk.bind.slice() };
+    const add = (o, sql, bind) => { o.sql += sql; (bind || []).forEach((b) => o.bind.push(b)); };
+    if (connection) { add(dm, " AND c.connection_id = ?", [connection]); add(cm, " AND w.connection_id = ?", [connection]); add(mn, " AND m.connection_id = ?", [connection]); }
+    if (network) { add(dm, " AND c.network = ?", [network]); add(cm, " AND w.network = ?", [network]); if (network !== "instagram") { add(mn, " AND 0 = 1"); } }
+    if (language) {
+        add(dm, " AND c.language = ?", [language]); add(cm, " AND w.language = ?", [language]);
+        add(mn, " AND m.connection_id IN (SELECT id FROM social_connection WHERE business_id = ? AND language = ?)", [BIZ, language]);
+    }
+    if (search) {
+        add(dm, " AND (c.customer_name LIKE ? ESCAPE '\\' OR c.customer_handle LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM social_inbox_message sm WHERE sm.conversation_id = c.id AND sm.business_id = c.business_id AND sm.text LIKE ? ESCAPE '\\'))", [like, likeHandle, like]);
+        add(cm, " AND (w.author_name LIKE ? ESCAPE '\\' OR w.author_handle LIKE ? ESCAPE '\\' OR w.text LIKE ? ESCAPE '\\')", [like, likeHandle, like]);
+        add(mn, " AND (m.author_name LIKE ? ESCAPE '\\' OR m.author_handle LIKE ? ESCAPE '\\' OR m.text LIKE ? ESCAPE '\\')", [like, likeHandle, like]);
+    }
+    let dmStatus = null;   // null: by the Inbox / Archived switch
+    if (status === "unread") { add(dm, " AND c.unread_count > 0"); add(cm, " AND w.unread_n > 0"); add(mn, " AND m.status = 'new'"); }
+    else if (status === "mine") { add(dm, " AND c.assigned_to = ?", [actor]); add(cm, " AND s.assigned_to = ?", [actor]); add(mn, " AND s.assigned_to = ?", [actor]); }
+    else if (status === "forme") { add(dm, " AND c.assigned_to = ? AND c.handoff_by IS NOT NULL AND c.handoff_seen = 0", [actor]); add(cm, " AND 0 = 1"); add(mn, " AND 0 = 1"); }
+    else if (status === "spam") { dmStatus = "spam"; add(cm, " AND 0 = 1"); add(mn, " AND 0 = 1"); }
+    return { dm, cm, mn, dmStatus };
 }
 
 async function listItems(request, env, deps, ms, actor) {
     const q = new URL(request.url).searchParams;
-    const show = q.get("show") || "inbox", before = q.get("before"), limitText = q.get("limit"), connection = q.get("connection_id"), skillsOn = q.get("skills") === "1";
-    if (!["inbox", "archived"].includes(show) || (before !== null && !BEFORE_RE.test(before)) || (limitText !== null && !/^\d{1,3}$/.test(limitText)) || (connection !== null && !ID_RE.test(connection))) { return bad(deps); }
+    const before = q.get("before"), limitText = q.get("limit"), connection = q.get("connection_id"), skillsOn = q.get("skills") === "1", network = q.get("network"), language = q.get("language"), search = q.get("q"), status = q.get("status");
+    let show = q.get("show") || "inbox";
+    if (status === "done") { show = "archived"; }
+    if (!["inbox", "archived"].includes(show) || (before !== null && !BEFORE_RE.test(before)) || (limitText !== null && !/^\d{1,3}$/.test(limitText)) || (connection !== null && !ID_RE.test(connection))
+        || (network !== null && !["facebook", "instagram"].includes(network)) || (language !== null && !["en", "pt"].includes(language)) || (search !== null && search.length > 100)
+        || (status !== null && !["unread", "open", "done", "mine", "forme", "spam"].includes(status))) { return bad(deps); }
     const limit = Math.min(50, Math.max(1, limitText === null ? 50 : Number(limitText)));
     const arch = show === "archived";
     const mine = skillsOn ? await skillsOf(env, BIZ, actor) : [];
-    const f = filters(mine, actor, connection);
+    const f = buildFilters(q, mine, actor);
     const cur = before ? before.split("|") : null;
     const curBind = cur ? [cur[0], cur[0], cur[1]] : [];
     const conns = (await env.DB.prepare("SELECT id, network, language, name, handle FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network DESC, language DESC").bind(BIZ).all()).results || [];
 
     // 1 direct messages: open = Inbox, done = Archived (an inbound message already reopens a done conversation)
-    const dmWhere = "c.business_id = ? AND c.status = ? AND c.blocked = 0 AND c.last_message_at IS NOT NULL" + f.skillSql("s.topic_id", "c.assigned_to") + f.connSql("c.connection_id") + (cur ? " AND (c.last_message_at < ? OR (c.last_message_at = ? AND c.id < ?))" : "");
+    const dmStatus = f.dmStatus || (arch ? "done" : "open");
+    const dmWhere = "c.business_id = ? AND c.status = ?" + (dmStatus === "spam" ? "" : " AND c.blocked = 0") + " AND c.last_message_at IS NOT NULL" + f.dm.sql + (cur ? " AND (c.last_message_at < ? OR (c.last_message_at = ? AND c.id < ?))" : "");
     const dmRows = (await env.DB.prepare("SELECT c.*, s.topic_id AS t_topic FROM social_inbox_conversation c LEFT JOIN social_inbox_thread_state s ON s.business_id = c.business_id AND s.kind = 'dm' AND s.thread_key = c.id WHERE " + dmWhere + " ORDER BY c.last_message_at DESC, c.id DESC LIMIT ?")
-        .bind(BIZ, arch ? "done" : "open", ...f.skillBind, ...f.connBind, ...curBind, limit + 1).all()).results || [];
+        .bind(BIZ, dmStatus, ...f.dm.bind, ...curBind, limit + 1).all()).results || [];
 
     // 2 comment threads (one commenter on one post)
-    const cmExtra = f.skillSql("s.topic_id", "s.assigned_to") + f.connSql("w.connection_id") + (cur ? " AND (w.created_at < ? OR (w.created_at = ? AND w.id < ?))" : "");
-    const cmRows = (await env.DB.prepare(commentThreadsSql(arch, cmExtra) + " ORDER BY w.created_at DESC, w.id DESC LIMIT ?").bind(BIZ, BIZ, ...f.skillBind, ...f.connBind, ...curBind, limit + 1).all()).results || [];
+    const cmExtra = f.cm.sql + (cur ? " AND (w.created_at < ? OR (w.created_at = ? AND w.id < ?))" : "");
+    const cmRows = (await env.DB.prepare(commentThreadsSql(arch, cmExtra) + " ORDER BY w.created_at DESC, w.id DESC LIMIT ?").bind(BIZ, BIZ, ...f.cm.bind, ...curBind, limit + 1).all()).results || [];
 
     // 3 mentions (each mention is its own item)
-    const mnWhere = "m.business_id = ? AND m.media_id <> '__poll__' AND m.status <> 'ignored' AND s.archived_at IS " + (arch ? "NOT NULL" : "NULL") + f.skillSql("s.topic_id", "s.assigned_to") + f.connSql("m.connection_id") + (cur ? " AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?))" : "");
+    const mnWhere = "m.business_id = ? AND m.media_id <> '__poll__' AND m.status <> 'ignored' AND s.archived_at IS " + (arch ? "NOT NULL" : "NULL") + f.mn.sql + (cur ? " AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?))" : "");
     const mnRows = (await env.DB.prepare("SELECT m.*, s.topic_id AS t_topic, s.assigned_to AS t_assigned, s.archived_at AS t_archived FROM social_inbox_mention m LEFT JOIN social_inbox_thread_state s ON s.business_id = m.business_id AND s.kind = 'mention' AND s.thread_key = m.id WHERE " + mnWhere + " ORDER BY m.created_at DESC, m.id DESC LIMIT ?")
-        .bind(BIZ, ...f.skillBind, ...f.connBind, ...curBind, limit + 1).all()).results || [];
+        .bind(BIZ, ...f.mn.bind, ...curBind, limit + 1).all()).results || [];
 
     // the newest INBOUND message of each conversation on this page (the type of a DM item), the collab ties, the picture addresses
     const ids = dmRows.slice(0, limit).map((r) => r.id);
@@ -121,7 +148,7 @@ async function listItems(request, env, deps, ms, actor) {
             name: conversationLabel(c), handle: c.customer_handle || null, initials_of: { customer_name: c.customer_name || "", customer_handle: c.customer_handle || "" },
             preview: mk || emoji ? null : (c.last_preview || ""), unsupported: c.last_preview === "[unsupported]",
             preview_kind: mk ? { kind: mk.kind, en: rowSentence(mk.kind, mk.detail, "en"), pt: rowSentence(mk.kind, mk.detail, "pt") } : (emoji ? { kind: "emoji", en: "Emoji: " + emoji, pt: "Emoji: " + emoji } : null),
-            unread: Number(c.unread_count) || 0, archived: c.status === "done", topic_id: c.t_topic || null, assigned_to: c.assigned_to || null,
+            unread: Number(c.unread_count) || 0, archived: c.status === "done", status: c.status, topic_id: c.t_topic || null, assigned_to: c.assigned_to || null,
             handoff_pending: !!c.handoff_by && !!c.assigned_to && Number(c.handoff_seen) === 0, pic_url: pics.get(c.id) || null
         });
     });
@@ -142,7 +169,7 @@ async function listItems(request, env, deps, ms, actor) {
             sid: m.id, at: m.created_at, key: "mention:" + m.id, kind: "mention", id: m.id, type: "Mention",
             connection_id: m.connection_id, network: "instagram", language: null,
             name: m.author_handle ? "@" + m.author_handle : (m.author_name || "Instagram"), handle: m.author_handle || null, initials_of: { customer_name: m.author_name || "", customer_handle: m.author_handle || "" }, preview: m.text || "", preview_kind: null,
-            mention_kind: m.kind, mention_status: m.status, permalink: m.permalink && /^https:\/\//.test(m.permalink) ? m.permalink : null, can_reply: m.kind !== "tag",
+            mention_kind: m.kind, mention_status: m.status, permalink: m.permalink && /^https:\/\//.test(m.permalink) ? m.permalink : null, can_reply: m.kind !== "tag", replied: !!m.our_reply_id && m.our_reply_id.indexOf("q:") !== 0,
             unread: m.status === "new" ? 1 : 0, archived: !!m.t_archived, topic_id: m.t_topic || null, assigned_to: m.t_assigned || null, pic_url: null
         });
     });
@@ -152,20 +179,25 @@ async function listItems(request, env, deps, ms, actor) {
     const page = items.slice(0, limit);
     const more = items.length > limit;
     return deps.jsonOk({
-        me: actor, items: page, counts: await countItems(env, mine, actor, connection), next_before: more ? page[page.length - 1].at + "|" + page[page.length - 1].sid : null, skills_active: mine.length > 0,
+        me: actor, items: page, counts: await countItems(env, f), next_before: more ? page[page.length - 1].at + "|" + page[page.length - 1].sid : null, skills_active: mine.length > 0,
         accounts: conns.map((a) => ({ id: a.id, network: a.network, language: a.language || null, name: a.name || null, handle: a.handle || null }))
     });
 }
 
-async function countItems(env, mine, actor, connection) {
-    const f = filters(mine, actor, connection);
+// The two numbers of the Inbox / Archived switch: the same filters as the list, without the page and without the switch.
+async function countItems(env, f) {
     const out = { inbox: 0, archived: 0 };
-    const dm = (await env.DB.prepare("SELECT c.status AS st, COUNT(*) n FROM social_inbox_conversation c LEFT JOIN social_inbox_thread_state s ON s.business_id = c.business_id AND s.kind = 'dm' AND s.thread_key = c.id WHERE c.business_id = ? AND c.status IN ('open', 'done') AND c.blocked = 0 AND c.last_message_at IS NOT NULL" + f.skillSql("s.topic_id", "c.assigned_to") + f.connSql("c.connection_id") + " GROUP BY c.status").bind(BIZ, ...f.skillBind, ...f.connBind).all()).results || [];
+    if (f.dmStatus === "spam") {
+        const n = await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_conversation c LEFT JOIN social_inbox_thread_state s ON s.business_id = c.business_id AND s.kind = 'dm' AND s.thread_key = c.id WHERE c.business_id = ? AND c.status = 'spam' AND c.last_message_at IS NOT NULL" + f.dm.sql).bind(BIZ, ...f.dm.bind).first();
+        out.inbox = Number(n && n.n) || 0;
+        return out;
+    }
+    const dm = (await env.DB.prepare("SELECT c.status AS st, COUNT(*) n FROM social_inbox_conversation c LEFT JOIN social_inbox_thread_state s ON s.business_id = c.business_id AND s.kind = 'dm' AND s.thread_key = c.id WHERE c.business_id = ? AND c.status IN ('open', 'done') AND c.blocked = 0 AND c.last_message_at IS NOT NULL" + f.dm.sql + " GROUP BY c.status").bind(BIZ, ...f.dm.bind).all()).results || [];
     dm.forEach((r) => { if (r.st === "open") { out.inbox += Number(r.n); } else { out.archived += Number(r.n); } });
     for (const a of [false, true]) {
-        const r = await env.DB.prepare("SELECT COUNT(*) n FROM (" + commentThreadsSql(a, f.skillSql("s.topic_id", "s.assigned_to") + f.connSql("w.connection_id")) + ")").bind(BIZ, BIZ, ...f.skillBind, ...f.connBind).first();
+        const r = await env.DB.prepare("SELECT COUNT(*) n FROM (" + commentThreadsSql(a, f.cm.sql) + ")").bind(BIZ, BIZ, ...f.cm.bind).first();
         out[a ? "archived" : "inbox"] += Number(r && r.n) || 0;
-        const m = await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_mention m LEFT JOIN social_inbox_thread_state s ON s.business_id = m.business_id AND s.kind = 'mention' AND s.thread_key = m.id WHERE m.business_id = ? AND m.media_id <> '__poll__' AND m.status <> 'ignored' AND s.archived_at IS " + (a ? "NOT NULL" : "NULL") + f.skillSql("s.topic_id", "s.assigned_to") + f.connSql("m.connection_id")).bind(BIZ, ...f.skillBind, ...f.connBind).first();
+        const m = await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_mention m LEFT JOIN social_inbox_thread_state s ON s.business_id = m.business_id AND s.kind = 'mention' AND s.thread_key = m.id WHERE m.business_id = ? AND m.media_id <> '__poll__' AND m.status <> 'ignored' AND s.archived_at IS " + (a ? "NOT NULL" : "NULL") + f.mn.sql).bind(BIZ, ...f.mn.bind).first();
         out[a ? "archived" : "inbox"] += Number(m && m.n) || 0;
     }
     return out;

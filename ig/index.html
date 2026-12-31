@@ -28,7 +28,6 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
 .lp-pills .btn.ghost{background:rgba(14,13,11,.55);color:var(--cream);box-shadow:inset 0 0 0 1px rgba(241,235,224,.3),0 10px 28px -10px rgba(0,0,0,.7);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .lp-pills .btn.ghost[aria-pressed="true"]{background:rgba(201,164,58,.18);box-shadow:inset 0 0 0 2px var(--gold),0 10px 28px -10px rgba(0,0,0,.7)}
 @media (hover:hover){.lp-pills .btn.ghost:hover{background:rgba(241,235,224,.14)}}
-.lp-how{display:block;text-align:center;margin-top:-.25rem;min-height:2.75rem;line-height:2.75rem;font-size:.9375rem;font-weight:600;color:var(--gold-hi);text-shadow:0 1px 10px rgba(0,0,0,.55);animation:rise .6s .12s var(--out) both}
 .lp-card{padding:var(--s2);border-radius:1.5rem;background:rgba(16,13,11,.58);-webkit-backdrop-filter:blur(14px) saturate(120%);backdrop-filter:blur(14px) saturate(120%);box-shadow:0 30px 80px rgba(0,0,0,.4),inset 0 0 0 1px rgba(255,255,255,.14);animation:rise .6s .16s var(--out) both}
 .lp-card h2{font-size:1.125rem;letter-spacing:-.02em;line-height:1.2}
 .lp-card .sub{color:var(--muted);font-size:var(--t-small);line-height:1.35;margin-top:.15rem}
@@ -41,6 +40,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
 .lp-card .opt-tag{margin-left:.25rem;font-size:.75rem}
 .lp-card .btn.send{width:100%;margin-top:.75rem;min-height:3.25rem;font-weight:600}
 .lp-card .btn.send[disabled]{opacity:.7}
+.lp-more{display:block;text-align:center;margin-top:.25rem;min-height:2.25rem;line-height:2.25rem;font-size:.875rem;font-weight:600;color:var(--gold-hi)}
 .lp-card .err-all{margin-top:.5rem;text-align:center}
 .lp-card .err{font-size:.8125rem}
 .lp-done{text-align:center;padding:var(--s2) var(--s1)}
@@ -48,7 +48,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
 .lp-done p{color:var(--muted);margin-top:.5rem;font-size:var(--t-small)}
 @media (max-height:700px){.lp-head p{display:none}.lp-in{gap:.625rem}.lp-grid{margin-top:.5rem;gap:.5rem}.lp-card .sub{display:none}}
 @media (min-width:600px){.lp-main{justify-content:center}.lp-in{gap:var(--s3)}}
-@media (prefers-reduced-motion:reduce){.lp-main::before,.lp-head,.lp-pills,.lp-how,.lp-card{animation:none}}
+@media (prefers-reduced-motion:reduce){.lp-main::before,.lp-head,.lp-pills,.lp-card{animation:none}}
 </style>
 </head>
 <body class="lp">
@@ -63,7 +63,6 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
       <button class="btn ghost" type="button" id="aff" aria-pressed="false">Request to be an affiliate</button>
       <a class="btn" id="signup" href="../join/pay.html?src=ig&amp;lang=en">Sign up for Apex</a>
     </div>
-    <a class="lp-how" id="how" href="../affiliate/">Curious about affiliates? See how it works</a>
     <section class="lp-card" id="card" aria-labelledby="lp-h">
       <form id="lp-form" novalidate>
         <h2 id="lp-h">Request more information</h2>
@@ -79,6 +78,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
         </div>
         <p class="status err err-all" id="e-all" role="alert"></p>
         <button class="btn send" type="submit" id="go">Join the waitlist</button>
+        <a class="lp-more" id="more" href="../affiliate/?src=ig" hidden>More about the affiliate program</a>
       </form>
       <div class="lp-done" id="done" hidden tabindex="-1">
         <p class="eyebrow">You are on the list</p>
@@ -105,6 +105,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
     $('lp-sub').textContent = affiliate ? 'We review every request. Business name plus a phone or email.' : 'Join the waitlist. Business name plus a phone or email.';
     go.textContent = affiliate ? 'Send my request' : 'Join the waitlist';
     $('ind-wrap').hidden = affiliate;
+    $('more').hidden = !affiliate;
     $('card').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   });
   var fail = function (id, t) { $(id).textContent = t; };

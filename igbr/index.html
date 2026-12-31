@@ -40,6 +40,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
 .lp-card .opt-tag{margin-left:.25rem;font-size:.75rem}
 .lp-card .btn.send{width:100%;margin-top:.75rem;min-height:3.25rem;font-weight:600}
 .lp-card .btn.send[disabled]{opacity:.7}
+.lp-more{display:block;text-align:center;margin-top:.25rem;min-height:2.25rem;line-height:2.25rem;font-size:.875rem;font-weight:600;color:var(--gold-hi)}
 .lp-card .err-all{margin-top:.5rem;text-align:center}
 .lp-card .err{font-size:.8125rem}
 .lp-done{text-align:center;padding:var(--s2) var(--s1)}
@@ -77,6 +78,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
         </div>
         <p class="status err err-all" id="e-all" role="alert"></p>
         <button class="btn send" type="submit" id="go">Entrar na lista de espera</button>
+        <a class="lp-more" id="more" href="../affiliate/pt/?src=igbr" hidden>Saiba mais sobre o programa de afiliados</a>
       </form>
       <div class="lp-done" id="done" hidden tabindex="-1">
         <p class="eyebrow">Você está na lista</p>
@@ -103,6 +105,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
     $('lp-sub').textContent = affiliate ? 'Analisamos cada pedido. Nome da empresa e um telefone ou e-mail.' : 'Entre na lista de espera. Nome da empresa e um telefone ou e-mail.';
     go.textContent = affiliate ? 'Enviar meu pedido' : 'Entrar na lista de espera';
     $('ind-wrap').hidden = affiliate;
+    $('more').hidden = !affiliate;
     $('card').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   });
   var fail = function (id, t) { $(id).textContent = t; };

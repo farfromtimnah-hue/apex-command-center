@@ -28,5 +28,8 @@ for (const [k, html] of Object.entries(pages)) {
 }
 t("the table is real table markup with row and column headers", (pages.en.match(/<th scope="col">/g) || []).length === 7 && (pages.en.match(/<th scope="row">/g) || []).length === 6);
 t("the glass look is CSS only: blur, saturation, rounded panels", /backdrop-filter:blur\(\d+px\) saturate\(/.test(css) && /border-radius:1\.75rem/.test(css));
-t("the Instagram page links to it without breaking the pill toggle", ig.includes('href="../affiliate/"') && ig.includes('id="aff"') && ig.includes("aff.addEventListener('click'"));
+const igbr = rd("igbr/index.html");
+t("English Instagram page: the pill still toggles the form and a text link to the English affiliate page shows only in affiliate mode", ig.includes('id="aff"') && ig.includes("aff.addEventListener('click'") && /id="more" href="\.\.\/affiliate\/\?src=ig" hidden>More about the affiliate program</.test(ig) && ig.includes("$('more').hidden = !affiliate"));
+t("Portuguese Instagram page: same, to the Portuguese affiliate page", igbr.includes('id="aff"') && /id="more" href="\.\.\/affiliate\/pt\/\?src=igbr" hidden>Saiba mais sobre o programa de afiliados</.test(igbr) && igbr.includes("$('more').hidden = !affiliate"));
+t("the affiliate page keeps a clean source tag in the note", pages.en.includes("srcTag") && pages.en.includes("[a-z0-9-]{1,30}"));
 process.exit(fails ? 1 : 0);

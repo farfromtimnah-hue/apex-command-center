@@ -135,6 +135,7 @@
   var CHANNEL = 'Affiliate page';
   var T = {"eName":"Digite o seu nome.","ePhone":"Digite um telefone válido.","eEmail":"Digite um email válido.","eAll":"Informe um telefone ou um email para podermos falar com você.","eFail":"Algo deu errado. Tente de novo em instantes.","sending":"Enviando","doneP":"Obrigado, %n. Recebemos o seu pedido e a nossa equipe vai analisar. Se fizer sentido, entramos em contato.","doneP0":"Obrigado. Recebemos o seu pedido e a nossa equipe vai analisar. Se fizer sentido, entramos em contato.","note":"From the affiliate page (Portuguese). AFFILIATE REQUEST, PENDING REVIEW. Not approved.","idioma":"pt"};
   var $ = function (id) { return document.getElementById(id); };
+  var srcQ = new URLSearchParams(window.location.search).get('src'), srcTag = (srcQ && /^[a-z0-9-]{1,30}$/i.test(srcQ)) ? srcQ.toLowerCase() : '';
   var form = $('rq-form'), go = $('go'), openedAt = Date.now(), sending = false;
   var fail = function (id, m) { $(id).textContent = m; };
   var valid = function () {
@@ -156,7 +157,7 @@
       email: $('f-email').value.trim() || null,
       empresa: $('f-biz').value.trim() || null,
       setor: null,
-      nota: T.note,
+      nota: T.note + (srcTag ? ' Source: ' + srcTag + '.' : ''),
       idioma: T.idioma,
       origem: 'website',
       origem_detalhe: CHANNEL,

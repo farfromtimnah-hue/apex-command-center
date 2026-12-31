@@ -1130,8 +1130,8 @@
     #langChoiceCard:not([hidden]) { display: flex; }
   </style>
   <!-- The approved look (2026-12): shared rules from bs.css, portal rules in portal-ui.css. After the styles above on purpose. -->
-  <link rel="stylesheet" href="bs.css?v=1798312921">
-  <link rel="stylesheet" href="portal-ui.css?v=1798312929">
+  <link rel="stylesheet" href="bs.css?v=1798749974">
+  <link rel="stylesheet" href="portal-ui.css?v=1798747201">
   <link rel="stylesheet" href="lead-card.css?v=1798312922">
   <link rel="stylesheet" href="lead-views.css?v=1798312928">
   <link rel="stylesheet" href="portal-outside.css?v=1798312930">
@@ -1538,6 +1538,17 @@
         <button class="portal-tab" data-tab="terms" onclick="switchTab('terms')">
           <span class="show-pt">Termos</span><span class="show-en">Terms</span>
         </button>
+        <!-- Social tools (2026-12-31). Gated by PORTAL_TAB_GATES to the listed client ids only;
+             every other client never has these three buttons (removed at boot like any gated tab). -->
+        <button class="portal-tab" data-tab="socialstats" onclick="switchTab('socialstats')">
+          <span class="show-pt">N&uacute;meros sociais</span><span class="show-en">Social numbers</span>
+        </button>
+        <button class="portal-tab" data-tab="socialcalendar" onclick="switchTab('socialcalendar')">
+          <span class="show-pt">Calend&aacute;rio de posts</span><span class="show-en">Post calendar</span>
+        </button>
+        <button class="portal-tab" data-tab="socialinbox" onclick="switchTab('socialinbox')">
+          <span class="show-pt">Caixa social</span><span class="show-en">Social inbox</span>
+        </button>
         <!-- APEX's invoices to the client (Zoho-backed). Renamed "Faturas
              Apex" and HIDDEN from clients and sellers since the estimates &
              invoices build (2026-09-26): "Faturas" now means the client's own
@@ -1750,6 +1761,13 @@
           <div id="documentsBody"></div>
         </div>
       </div>
+
+      <!-- Social tools: each tab frames the ONE implementation of its screen (social.html, social-calendar.html,
+           social-inbox.html) in client mode. Nothing of those screens is copied here; the frame is made only
+           when a gated client opens the tab (loadSocialFrame). -->
+      <div id="tabSocialstats" hidden></div>
+      <div id="tabSocialcalendar" hidden></div>
+      <div id="tabSocialinbox" hidden></div>
 
       <div id="tabTerms" hidden>
         <div class="content-card">
@@ -2347,6 +2365,7 @@
       if (b.classList.contains("lang-pt")) { b.classList.remove("lang-pt"); b.classList.add("lang-en"); }
       else { b.classList.remove("lang-en"); b.classList.add("lang-pt"); }
       // re-render dynamic bits that embed language-dependent text
+      socialFramesLang();
       if (window.apexBillingCardRerender) { window.apexBillingCardRerender(isEn() ? "en" : "pt"); }
       if (!document.getElementById("viewPortal").hidden) {
         // Reloads the whole shared analytics view, pace card included.
@@ -5748,6 +5767,8 @@
       // only; everyone else navigates by the groups (#portalGroupNav).
       var oldStrip = document.querySelector(".portal-tabs");
       if (oldStrip && !isLead()) { oldStrip.style.display = "none"; }
+      // Back from Facebook's connect page: the numbers tab opens with the connect panel (only for a client that has the tab).
+      if (socialConnectBack && !deepTab && portalTabEnabled(portalTabByKey("socialstats"))) { deepTab = "socialstats"; }
       switchTab(deepTab || (isSeller() ? "gmcrm" : (isLead() ? "assigned" : "home")), true);
       showView("viewPortal");
     }
@@ -6218,6 +6239,11 @@
       { tab: "gmcalendar", icon: "calendar",     labelPt: "Agenda",                 labelEn: "Calendar" },
       { tab: "gmfinance",  icon: "finance",      labelPt: "Financeiro",             labelEn: "Finances" },
       { tab: "gmroadmap",  icon: "list",         labelPt: "Execu&ccedil;&atilde;o", labelEn: "Execution" },
+      // Social tools (2026-12-31): the client's OWN Facebook and Instagram numbers, post calendar and inbox.
+      // Each is gated to the client ids in PORTAL_TAB_GATES; the Worker enforces the same list.
+      { tab: "socialstats",    icon: "bar-chart", labelPt: "N\u00fameros sociais",         labelEn: "Social numbers", gate: "socialstats" },
+      { tab: "socialcalendar", icon: "cal-grid",  labelPt: "Calend\u00e1rio de posts",     labelEn: "Post calendar",  gate: "socialcalendar" },
+      { tab: "socialinbox",    icon: "chat",      labelPt: "Caixa social",                 labelEn: "Social inbox",   gate: "socialinbox" },
       // apexOwned: the client's relationship with APEX rather than a tool for
       // running their own business — the invoice they owe *us*, the documents
       // *we* exchange, the tasks *we* set. Sitting undifferentiated in one
@@ -6248,15 +6274,51 @@
       // Contracts build: builder, contract settings, change orders, dispute
       // tools. Not a tab of its own (it lives on the project and under
       // Estimates > Settings); gm.js reads window.PORTAL_CONTRACTS_ENABLED.
-      contracts: null
+      contracts: null,
+      // Social tools: ONLY these client ids see the three tabs. The same list is enforced by the Worker
+      // (SOCIAL_CLIENT_BUSINESSES in worker/social-business.mjs; a test fails when the lists differ).
+      // Nicole opens it for another client by adding the id to all four lists.
+      socialstats:    ["test-client-temp-001"],
+      socialcalendar: ["test-client-temp-001"],
+      socialinbox:    ["test-client-temp-001"]
     };
+    // The three social tabs and the page each one frames (one implementation per screen, in client mode).
+    var SOCIAL_FRAMES = { socialstats: "social.html", socialcalendar: "social-calendar.html", socialinbox: "social-inbox.html" };
+    var SOCIAL_FRAME_TITLES = { socialstats: ["N\u00fameros sociais", "Social numbers"], socialcalendar: ["Calend\u00e1rio de posts", "Post calendar"], socialinbox: ["Caixa social", "Social inbox"] };
+    // Back from Facebook's connect page: the opaque code is taken out of the address at once and handed to the numbers tab.
+    var socialConnectBack = (function() {
+      var m = /[?&]social_connect=([A-Za-z0-9-]{1,40})(?:&|$)/.exec((window.location && window.location.search) || "");
+      if (!m) { return ""; }
+      try { window.history.replaceState(null, "", window.location.pathname); } catch (e) {}
+      return m[1];
+    })();
+    function loadSocialFrame(tab) {
+      var page = SOCIAL_FRAMES[tab];
+      var host = document.getElementById("tab" + tab.charAt(0).toUpperCase() + tab.slice(1));
+      if (!page || !host || host.querySelector("iframe")) { return; }
+      var src = page + "?portal=1&lang=" + (isEn() ? "en" : "pt");
+      if (socialConnectBack && tab === "socialstats") { src += "&social_connect=" + encodeURIComponent(socialConnectBack); socialConnectBack = ""; }
+      var f = document.createElement("iframe");
+      f.className = "social-frame";
+      f.setAttribute("title", isEn() ? SOCIAL_FRAME_TITLES[tab][1] : SOCIAL_FRAME_TITLES[tab][0]);
+      f.setAttribute("src", src);
+      host.appendChild(f);
+    }
+    function socialFramesLang() {
+      var frames = document.querySelectorAll("iframe.social-frame");
+      for (var i = 0; i < frames.length; i++) {
+        try { frames[i].contentWindow.postMessage({ type: "apex-social-lang", lang: isEn() ? "en" : "pt" }, window.location.origin); } catch (e) {}
+      }
+    }
     function portalTabEnabled(t) {
+      // The social tabs are for the business owner's own login: never a salesperson, a staff seat or a lead.
+      if (t && SOCIAL_FRAMES[t.tab] && (isSeller() || isStaffSession() || isLead())) { return false; }
       // Money switched off for this person: no Finances or Invoices.
       if (t && window.PORTAL_PERMS && !window.PORTAL_PERMS.money && ["gmfinance", "gminvoices", "analytics", "goals"].indexOf(t.tab) !== -1) { return false; }
       if (!t || !t.gate) { return true; }
       var list = PORTAL_TAB_GATES[t.gate];
       if (list === null || list === undefined) { return true; }
-      return list.indexOf(clientId) !== -1;
+      return typeof clientId !== "undefined" && list.indexOf(clientId) !== -1;
     }
 
     // The bar holds 4 + "Mais" (MD3 / Apple HIG; Portuguese labels run ~30%
@@ -6375,6 +6437,8 @@
       { key: "grp-negocio",   icon: "store",     labelPt: "Neg\u00f3cio",  labelEn: "Business",  tabs: ["gmcrm", "gmestimates", "gmcontracts", "gmjobs", "gminvoices", "gmfinance", "gmpricing"] },
       { key: "grp-agenda",    icon: "calendar",  labelPt: "Agenda",       labelEn: "Calendar",  tabs: ["gmcalendar"] },
       { key: "grp-analytics", icon: "bar-chart", labelPt: "Analytics",    labelEn: "Analytics", tabs: ["analytics"] },
+      // Social tools: this group has something in it only for the client ids in PORTAL_TAB_GATES, so nobody else ever sees it.
+      { key: "grp-social",    icon: "chat",      labelPt: "Social",       labelEn: "Social",    tabs: ["socialstats", "socialcalendar", "socialinbox"] },
       { key: "grp-apex",      icon: "peak",      labelPt: "Apex",         labelEn: "Apex",      tabs: ["learn", "assigned", "terms", "goals", "gmroadmap", "tasks", "documents"] }
     ];
     var PORTAL_GEAR_TABS = ["worksched"];
@@ -7116,6 +7180,7 @@
       ["Home", "Analytics", "Goals", "Tasks", "Documents", "Terms", "Invoices", "Xray", "Worksched",
        "Gmcrm", "Gmroadmap", "Gmfinance", "Gmjobs", "Gmfiles", "Gmpricing", "Gmcalendar",
        "Gmestimates", "Gmcontracts", "Gminvoices",
+       "Socialstats", "Socialcalendar", "Socialinbox",
        "Assigned", "LockedPreview"]
         .concat(SINGLE_PAGE_ASSESSMENTS.map(function(t) {
           return t.key.charAt(0).toUpperCase() + t.key.slice(1);
@@ -7145,6 +7210,7 @@
         if (spaConf(tab)) { loadSinglePageAssessment(tab); }
         if (tab === "assigned") { loadAssigned(); }
         if (tab === "worksched") { loadWorkSettings(); claudeCardMount(); }
+        if (SOCIAL_FRAMES[tab]) { loadSocialFrame(tab); }
         // One entry point for all three Pipeline sub-sections: it loads
         // whichever section is currently selected (and only that one).
         if (tab === "gmcrm") { gmLoadPipeline(); }

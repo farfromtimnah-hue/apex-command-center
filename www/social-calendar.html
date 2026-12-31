@@ -446,7 +446,7 @@
     }
   </style>
   <script src="bs-ui.js?v=1798312922"></script>
-  <link rel="stylesheet" href="bs.css?v=1798312921">
+  <link rel="stylesheet" href="bs.css?v=1798749974">
   <link rel="stylesheet" href="calendar-grid.css?v=1791942825">
 </head>
 <body class="lang-pt">
@@ -497,9 +497,10 @@
               <button type="button" class="btn-line" id="rhythmBtn" data-help="admin-post-rhythm#rhythm#2"><span class="show-pt">Ritmo</span><span class="show-en">Rhythm</span></button>
               <button type="button" class="btn-gold" id="newPostBtn"><span class="show-pt">Nova publicação</span><span class="show-en">New post</span></button>
             </div>
-            <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
+            <a class="sc-link staff-only" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
             <div class="social-msg" id="topMsg" role="status"></div>
           </div>
+          <div id="socialConnect" hidden></div>
           <div class="off-bar" id="offBar" role="alert" hidden><span class="show-pt">A publicação automática está desligada. Você pode escrever e agendar posts, mas nada sai até ela ser ligada.</span><span class="show-en">Automatic publishing is switched off. You can write and schedule posts, but nothing goes out until it is switched on.</span></div>
           <section class="needs-wrap" id="needBar" hidden aria-live="polite"></section>
           <section class="sc-card" id="progressBox"></section>
@@ -560,6 +561,7 @@
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
+  <script src="social-client-mode.js?v=1798747200"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -588,12 +590,15 @@
     }
 
     function getToken() {
+      // CLIENT mode: the portal's own session (never a staff sign in). The Worker decides the business from it.
+      if (window.SocialMode && window.SocialMode.client) { var ct = window.SocialMode.token(); return ct ? Promise.resolve(ct) : Promise.reject(new Error("Not authenticated")); }
       if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
       return currentUser.getIdToken();
     }
 
     function apiFetch(path, opts) {
-      path = window.apexSidePath ? window.apexSidePath(path, opts) : path;
+      if (window.SocialMode && window.SocialMode.client) { path = window.SocialMode.path(path); }
+      else { path = window.apexSidePath ? window.apexSidePath(path, opts) : path; }
       return getToken().then(function (token) {
         var method = (opts && opts.method) || "GET";
         var headers = { "Authorization": "Bearer " + token };
@@ -608,6 +613,7 @@
     }
     // One 8 MB part of a file, sent as raw bytes.
     function apiRaw(path, blob, signal) {
+      if (window.SocialMode && window.SocialMode.client) { path = window.SocialMode.path(path); }
       return getToken().then(function (token) {
         var o = { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "application/octet-stream" }, body: blob };
         if (signal) { o.signal = signal; }
@@ -616,6 +622,7 @@
     }
     // A file from the Worker as a blob (the staff file route needs the sign in header, so a plain video address cannot be used). range: "bytes=0-1023" or nothing.
     function apiGet(path, range) {
+      if (window.SocialMode && window.SocialMode.client) { path = window.SocialMode.path(path); }
       return getToken().then(function (token) {
         var h = { "Authorization": "Bearer " + token };
         if (range) { h["Range"] = range; }
@@ -659,6 +666,9 @@
     }
 
     /* CALENDAR-START */
+    // SocialMode (social-client-mode.js) is the ONE setting of this screen: staff (as always) or CLIENT (inside the portal tab).
+    // In CLIENT mode the staff only controls are not drawn; the Worker refuses them for a client whatever the page does.
+    var CLIENT_MODE = typeof SocialMode !== "undefined" && !!SocialMode.client;
     /* SC-LOGIC-START */
     var SC = (function () {
       var ZONE = "America/New_York";
@@ -1967,11 +1977,11 @@
       if (["draft", "scheduled", "held", "failed", "retry"].indexOf(s) >= 0) { acts.appendChild(btn(t("Editar", "Edit"), "btn-line", function () { openSheet(it); }, "admin-post-calendar#change#3")); }
       if (SC.isMovable(it)) { acts.appendChild(btn(t("Mover", "Move"), "btn-line", function () { toggleMove(it); })); }
       if (s === "unknown") {
-        acts.appendChild(btn(t("Saiu", "It went out"), "btn-gold", function () { askConfirm(it.id, "went"); }));
+        if (!CLIENT_MODE) { acts.appendChild(btn(t("Saiu", "It went out"), "btn-gold", function () { askConfirm(it.id, "went"); })); }   // "mark as posted" is a staff tool
         acts.appendChild(btn(t("Postar de novo", "Post it again"), "btn-line", function () { askConfirm(it.id, "again"); }));
       }
       if (s !== "published" && s !== "canceled" && s !== "publishing") { acts.appendChild(btn(t("Cancelar post", "Cancel post"), "btn-line", function () { askConfirm(it.id, "cancel"); })); }
-      acts.appendChild(btn(t("Duplicar", "Duplicate"), "btn-line", function () { act("/api/bs/social/posts/duplicate", { item_id: it.id }, t("Cópia criada como rascunho.", "Copy made as a draft.")); }));
+      if (!CLIENT_MODE) acts.appendChild(btn(t("Duplicar", "Duplicate"), "btn-line", function () { act("/api/bs/social/posts/duplicate", { item_id: it.id }, t("Cópia criada como rascunho.", "Copy made as a draft.")); }));
       row.appendChild(acts);
       if (state.moving && state.moving.id === it.id) { row.appendChild(moveBox(it)); }
       if (isConfirm(it.id, "cancel")) { row.appendChild(confirmBox(t("Cancelar este post? Ele não será publicado.", "Cancel this post? It will not be published."), t("Cancelar post", "Cancel post"), function () { state.confirm = null; act("/api/bs/social/posts/cancel", { item_id: it.id }, t("Cancelado.", "Canceled.")); })); }
@@ -2505,6 +2515,7 @@
       var cg = group(t("Publica em", "Posts to"));
       var chips = el("div", "chips");
       CHANS.forEach(function (c) {
+        if (CLIENT_MODE && c === "yt") { return; }   // a client business has no YouTube here: the pill is not drawn
         if (sh.onlyChan && sh.onlyChan !== c) { return; }
         var on = !!L.chans[c], acct = c === "yt" ? ytAccountOf(l) : accountOf(l, c);
         var cw = el("span", "chipwrap");
@@ -2983,7 +2994,20 @@
       });
     }
 
+    // CLIENT mode (inside the portal): no staff sign in, no staff menu. The Connect panel first, then the screen.
+    function clientInit() {
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden = false;
+      var started = false;
+      var start = function () { if (!started && window.SocialMode.connected) { started = true; pageReady(); } };
+      document.addEventListener("apex:socialstate", start);
+      // after a Disconnect (or a new connection) the screen starts clean, without the one time connect code in its address
+      document.addEventListener("apex:socialconnected", function () { if (started) { window.location.replace(window.location.pathname + "?portal=1&lang=" + (isEn() ? "en" : "pt")); } });
+      window.SocialMode.boot();
+    }
+
     function init() {
+      if (window.SocialMode && window.SocialMode.client) { clientInit(); return; }
       firebase.initializeApp(FIREBASE_CONFIG);
       auth = firebase.auth();
       auth.onAuthStateChanged(function (user) {

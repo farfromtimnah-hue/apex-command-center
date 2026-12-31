@@ -181,3 +181,11 @@ html.bs-ui #mobile-more-menu .mg-panel { border-radius: var(--rc); }
   }
   html.bs-ui #modalNewClient .pop-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 }
+
+/* The three social screens (social.html, social-calendar.html, social-inbox.html) inside the client portal:
+   social-client-mode.js puts "social-client" on <html>. The staff header and menu are not shown there, and a
+   "staff-only" element is never shown to a client; a "client-only" element is never shown to staff. */
+html.social-client #appHeader,
+html.social-client #navSidebar,
+html.social-client .staff-only { display: none; }
+html:not(.social-client) .client-only { display: none; }

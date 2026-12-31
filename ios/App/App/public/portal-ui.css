@@ -333,3 +333,7 @@ html.portal-ui #cfRoot .gm-stage-section > .gm-row:only-child { border-radius: v
 
 /* Same as gm.css: the sheet's bottom padding is 30px in the approved look. */
 html.portal-ui #gmEstFlowBar { bottom: calc(-30px - env(safe-area-inset-bottom, 0px)); padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px)); }
+
+/* The three social tabs (Social numbers, Post calendar, Social inbox): each frames its one screen. */
+html.portal-ui .social-frame { display: block; width: 100%; height: calc(100vh - 150px); min-height: 560px; border: 0; background: transparent; }
+@media (max-width: 720px) { html.portal-ui .social-frame { height: calc(100vh - 190px); } }

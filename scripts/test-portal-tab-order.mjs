@@ -51,10 +51,25 @@ eq(groups(), [
   ["grp-negocio", ["gmcrm", "gmestimates", "gmcontracts", "gmjobs", "gminvoices", "gmfinance", "gmpricing"]],
   ["grp-agenda", ["gmcalendar"]],
   ["grp-analytics", ["analytics"]],
+  // 2026-12-31: the test client (and only a client listed in PORTAL_TAB_GATES) also has the Social group.
+  ["grp-social", ["socialstats", "socialcalendar", "socialinbox"]],
   ["grp-apex", ["terms", "goals", "gmroadmap", "tasks", "documents"]]
-], "owner: Início · Negócio (lead first, invoicing next-to-last, Preços last) · Agenda · Analytics · Apex");
+], "owner, test client: Início · Negócio (lead first, invoicing next-to-last, Preços last) · Agenda · Analytics · Social · Apex");
+eq(portalDockTabs().map(t => t.tab), ["grp-home", "grp-negocio", "grp-agenda", "grp-analytics", "grp-social", "grp-apex"],
+   "the test client's phone dock is the five groups plus Social");
+// every other client: exactly the five groups, as before, and no social tab anywhere
+globalThis.clientId = "some-real-client";
+eq(groups(), [
+  ["grp-home", ["home"]],
+  ["grp-negocio", ["gmcrm", "gmestimates", "gmcontracts", "gmjobs", "gminvoices", "gmfinance", "gmpricing"]],
+  ["grp-agenda", ["gmcalendar"]],
+  ["grp-analytics", ["analytics"]],
+  ["grp-apex", ["terms", "goals", "gmroadmap", "tasks", "documents"]]
+], "owner, any other client: Início · Negócio · Agenda · Analytics · Apex (no Social group)");
 eq(portalDockTabs().map(t => t.tab), ["grp-home", "grp-negocio", "grp-agenda", "grp-analytics", "grp-apex"],
-   "the phone dock is the five groups");
+   "the phone dock of any other client is the five groups");
+ok(!portalTabs().some(t => /^social/.test(t.tab)), "no other client has a social tab");
+globalThis.clientId = "test-client-temp-001";
 eq(portalMoreTabs(), [], "no Mais overflow for an owner");
 eq(portalGearTabs().map(t => t.tab), ["worksched"], "the gear holds only Ajustes now that Preços moved into Negócio");
 const reach = new Set([...portalGroups().flatMap(g => g.tabs.map(t => t.tab)), ...portalGearTabs().map(t => t.tab)]);

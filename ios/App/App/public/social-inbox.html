@@ -301,7 +301,7 @@
     }
   </style>
   <script src="bs-ui.js?v=1798312922"></script>
-  <link rel="stylesheet" href="bs.css?v=1798312921">
+  <link rel="stylesheet" href="bs.css?v=1798749974">
 </head>
 <body class="lang-pt">
 
@@ -338,9 +338,10 @@
               <h1 class="page-title" id="inboxTitle"><span class="show-pt">Caixa de entrada</span><span class="show-en">Inbox</span></h1>
               <p class="page-sub"><span class="show-pt">Todas as mensagens do Facebook e do Instagram em um só lugar.</span><span class="show-en">Every Facebook and Instagram message in one place.</span> <span id="inboxUnread"></span></p>
             </div>
-            <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
+            <a class="sc-link staff-only" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
             <div class="social-msg" id="topMsg" role="status"></div>
           </div>
+          <div id="socialConnect" hidden></div>
           <div id="inboxTabs" class="inbox-tabs" role="tablist"></div>
           <div id="inboxAccounts" class="inbox-accounts"></div>
           <div id="inboxQuick"></div>
@@ -373,6 +374,7 @@
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
+  <script src="social-client-mode.js?v=1798747200"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -401,12 +403,15 @@
     }
 
     function getToken() {
+      // CLIENT mode: the portal's own session (never a staff sign in). The Worker decides the business from it.
+      if (window.SocialMode && window.SocialMode.client) { var ct = window.SocialMode.token(); return ct ? Promise.resolve(ct) : Promise.reject(new Error("Not authenticated")); }
       if (!currentUser) { return Promise.reject(new Error("Not authenticated")); }
       return currentUser.getIdToken();
     }
 
     function apiFetch(path, opts) {
-      path = window.apexSidePath ? window.apexSidePath(path, opts) : path;
+      if (window.SocialMode && window.SocialMode.client) { path = window.SocialMode.path(path); }
+      else { path = window.apexSidePath ? window.apexSidePath(path, opts) : path; }
       return getToken().then(function (token) {
         var method = (opts && opts.method) || "GET";
         var headers = { "Authorization": "Bearer " + token };
@@ -453,6 +458,9 @@ function escHtml(str) {
     }
 
     /* INBOX-START */
+    // SocialMode (social-client-mode.js) is the ONE setting of this screen: staff (as always) or CLIENT (inside the portal tab).
+    // In CLIENT mode the staff only controls are not drawn; the Worker refuses them for a client whatever the page does.
+    var CLIENT_MODE = typeof SocialMode !== "undefined" && !!SocialMode.client;
     var state = { handoffOpen: false, hand: { to: "", note: "", label: "" }, quickNodes: null, data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "", replyTo: null, quick: "", templates: null, typingAt: 0 };
     var POLL_MS = 30000;
     // The first choice of the quick buttons, by role. Change a word here to change a person's first default.
@@ -525,6 +533,7 @@ function escHtml(str) {
     }
     function renderQuick(quiet) {
       var box = document.getElementById("inboxQuick");
+      if (CLIENT_MODE) { return; }   // the English, Portuguese and "For me" shortcuts are staff tools
       var active = quickActive(), count = state.data ? Number(state.data.for_me_count) || 0 : 0;
       if (quiet && state.quickNodes) {
         QUICK_BUTTONS.forEach(function (q) { var n = state.quickNodes[q[0]]; n.b.className = q[0] === active ? "inbox-q is-on" : "inbox-q"; n.b.setAttribute("aria-pressed", q[0] === active ? "true" : "false"); if (n.c) { n.c.textContent = count ? "(" + count + ")" : ""; } });
@@ -595,7 +604,7 @@ function escHtml(str) {
         rh.appendChild(el("span", "", " " + String(a.language || "").toUpperCase() + " - " + a.name));
         row.appendChild(rh);
         row.appendChild(el("span", "", t(w[0], w[1])));
-        if (a.health === "no_webhook") { row.appendChild(btn(t("Ligar o webhook", "Turn on the webhook"), "btn-line", function () { setupWebhook(); })); }
+        if (a.health === "no_webhook" && !CLIENT_MODE) { row.appendChild(btn(t("Ligar o webhook", "Turn on the webhook"), "btn-line", function () { setupWebhook(); })); }
         box.appendChild(row);
       });
     }
@@ -628,7 +637,7 @@ function escHtml(str) {
       field(t("Rede", "Network"), select("fNet", f.network, [["", "Todas", "All"], ["facebook", "Facebook", "Facebook"], ["instagram", "Instagram", "Instagram"]], function (v) { state.filters.network = v; loadInbox(); }));
       field(t("Idioma", "Language"), select("fLang", f.language, [["", "Todos", "All"], ["en", "EN", "EN"], ["pt", "PT", "PT"]], function (v) { state.filters.language = v; loadInbox(); }));
       field(t("Conta", "Account"), select("fAcc", f.connection_id, [["", "Todas", "All"]].concat(acc.map(function (a) { return [a.id, networkName(a.network) + " " + String(a.language || "").toUpperCase(), networkName(a.network) + " " + String(a.language || "").toUpperCase()]; })), function (v) { state.filters.connection_id = v; loadInbox(); }));
-      field(t("Estado", "State"), select("fState", f.status, [["", "Todos", "All"], ["unread", "Não lidas", "Unread"], ["open", "Abertas", "Open"], ["done", "Concluídas", "Done"], ["mine", "Minhas", "Mine"], ["forme", "Para mim", "For me"], ["spam", "Spam", "Spam"]], function (v) { state.filters.status = v; loadInbox(); }));
+      field(t("Estado", "State"), select("fState", f.status, (CLIENT_MODE ? [["", "Todos", "All"], ["unread", "Não lidas", "Unread"]] : [["", "Todos", "All"], ["unread", "Não lidas", "Unread"], ["open", "Abertas", "Open"], ["done", "Concluídas", "Done"], ["mine", "Minhas", "Mine"], ["forme", "Para mim", "For me"], ["spam", "Spam", "Spam"]]), function (v) { state.filters.status = v; loadInbox(); }));
       var q = el("input", "");
       q.setAttribute("type", "search"); q.setAttribute("maxlength", "100"); q.setAttribute("id", "fQ"); q.value = f.q;
       q.addEventListener("keydown", function (ev) { if (ev && ev.key === "Enter") { state.filters.q = q.value; loadInbox(); } });
@@ -729,6 +738,8 @@ function escHtml(str) {
       if (a.title) { wrap.appendChild(el("span", "sc-note", a.title)); }
       if (a.type === "unsupported_type") {
         wrap.appendChild(el("span", "sc-note", t(UNSUPPORTED_TEXT[0], UNSUPPORTED_TEXT[1])));
+      } else if (a.saved && CLIENT_MODE) {
+        wrap.appendChild(el("span", "sc-note", t("anexo", "attachment") + " (" + (a.content_type || a.type) + ")"));
       } else if (a.saved) {
         var go = btn(t("Baixar anexo", "Download attachment") + " (" + (a.content_type || a.type) + ")", "btn-line", function () { downloadAttachment(m.id, a, wrap); });
         wrap.appendChild(go);
@@ -837,16 +848,17 @@ function escHtml(str) {
         form.appendChild(ta); form.appendChild(count);
         var qin = el("input", ""); qin.setAttribute("type", "text"); qin.setAttribute("maxlength", "400"); qin.setAttribute("aria-label", t("Botões de resposta rápida (separe por vírgula, até 13)", "Quick reply buttons (comma separated, up to 13)")); qin.setAttribute("placeholder", t("Botões de resposta rápida (separe por vírgula)", "Quick reply buttons (comma separated)")); qin.value = state.quick;
         qin.addEventListener("input", function () { state.quick = qin.value; });
-        form.appendChild(qin);
+        if (!CLIENT_MODE) { form.appendChild(qin); }
         var actions = el("div", "sc-actions");
         if (d.window_open || c.human_agent) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply, "admin-social-inbox-reply#reply#6"); send.disabled = state.sending; actions.appendChild(send);
           var fi = el("input", ""); fi.setAttribute("type", "file"); fi.setAttribute("accept", "image/png,image/jpeg,application/pdf,video/mp4,audio/mp4,audio/wav,audio/aac"); fi.setAttribute("aria-label", t("Enviar um arquivo", "Send a file"));
           fi.addEventListener("change", function () { if (fi.files && fi.files[0]) { sendFilePicked(fi.files[0]); } });
-          actions.appendChild(fi); }
+          if (!CLIENT_MODE) { actions.appendChild(fi); } }
         else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-main", copyReply)); }
         form.appendChild(actions);
         box.appendChild(form);
       }
+      if (CLIENT_MODE) { return; }   // assign, done, hand off, spam, block and delete by person are staff tools
       var tools = el("div", "sc-actions");
       tools.appendChild(btn(c.assigned_to ? t("Tirar de mim", "Unassign") : t("Atribuir a mim", "Assign to me"), "btn-line", function () { act("assign", { assigned: !c.assigned_to }); }));
       tools.appendChild(btn(c.status === "done" ? t("Reabrir", "Reopen") : t("Marcar como concluída", "Mark done"), "btn-line", function () { act("status", { status: c.status === "done" ? "open" : "done" }); }));
@@ -951,6 +963,7 @@ function escHtml(str) {
       inner.appendChild(a); p.appendChild(inner); box.appendChild(p);
     }
     function loadTemplates() {
+      if (CLIENT_MODE) { state.templates = []; return Promise.resolve(); }
       return apiFetch("/api/bs/social/inbox/templates").then(function (r) { return readJson(r).then(function (b) { state.templates = r.ok ? (b.templates || []) : []; }); }).catch(function () { state.templates = []; });
     }
     function retryMessage(id) {
@@ -997,12 +1010,14 @@ function escHtml(str) {
       collab.data = body; collab.loadFailed = false; collab.unavailable = false;
     }
     function loadCollab() {
+      if (CLIENT_MODE) { return Promise.resolve(); }
       return apiFetch("/api/bs/social/inbox/collab").then(function (r) {
         return readJson(r).then(function (body) { collabApply(r, body); renderCollab(); });
       }).catch(function () { collab.loadFailed = true; renderCollab(); });
     }
     // force = the Check now button. Without it the server skips an account it read in the last 5 minutes.
     function checkCollab(force) {
+      if (CLIENT_MODE) { return Promise.resolve(); }
       if (collab.checking) { return Promise.resolve(); }
       collab.checking = true; renderCollab();
       return apiFetch("/api/bs/social/inbox/collab/check", { method: "POST", body: { force: !!force } }).then(function (r) {
@@ -1369,9 +1384,9 @@ function escHtml(str) {
           if (c.private_days_left > 0 && !c.private_replied) { act.appendChild(btn(t("Responder em particular", "Reply privately") + " (" + c.private_days_left + " " + (c.private_days_left === 1 ? t("dia", "day") : t("dias", "days")) + ")", "btn-line", function () { cx.composer = "private"; cx.draft = ""; cxCommentDetail(); })); }
           if (!c.private_replied && c.private_days_left === 0) { act.appendChild(el("span", "sc-note", t("Passaram mais de 7 dias: só dá para responder em público.", "More than 7 days have passed: only a public reply is possible."))); }
           act.appendChild(btn(c.status === "hidden" ? t("Mostrar de novo", "Unhide") : t("Ocultar", "Hide"), "btn-line", function () { cxAct("comments/hide", { id: c.id, hidden: c.status !== "hidden" }); }));
-          if (c.network === "instagram" && c.media_known) { act.appendChild(btn(t("Desligar os comentários desta publicação", "Turn off comments on this post"), "btn-line", function () { cx.confirm = "toggle"; cxCommentDetail(); })); }
+          if (c.network === "instagram" && c.media_known && !CLIENT_MODE) { act.appendChild(btn(t("Desligar os comentários desta publicação", "Turn off comments on this post"), "btn-line", function () { cx.confirm = "toggle"; cxCommentDetail(); })); }
           act.appendChild(btn(t("Apagar o comentário", "Delete the comment"), "btn-line", function () { cx.confirm = "delete"; cxCommentDetail(); }));
-          act.appendChild(btn(t("Apagar os dados desta pessoa", "Delete this person's data"), "btn-line", function () { cx.confirm = "person"; cxCommentDetail(); }));
+          if (!CLIENT_MODE) { act.appendChild(btn(t("Apagar os dados desta pessoa", "Delete this person's data"), "btn-line", function () { cx.confirm = "person"; cxCommentDetail(); })); }
           box.appendChild(act);
         }
       } else if (c.status !== "deleted") {
@@ -1460,7 +1475,7 @@ function escHtml(str) {
       card.appendChild(foot);
       var act = el("div", "sc-actions");
       if (m.reply_unknown) { act.appendChild(el("span", "sc-note is-error", t("Desconhecido: confira no Instagram antes de tentar de novo.", "Unknown: check Instagram before trying again."))); }
-      if (m.kind !== "tag" && !m.replied && !m.reply_unknown) { act.appendChild(btn(t("Responder", "Reply"), "btn-main", function () { cx.mention = cx.mention === m.id ? "" : m.id; cx.draft = ""; cxLoadMentions(); })); }
+      if (m.kind !== "tag" && !m.replied && !m.reply_unknown && !CLIENT_MODE) { act.appendChild(btn(t("Responder", "Reply"), "btn-main", function () { cx.mention = cx.mention === m.id ? "" : m.id; cx.draft = ""; cxLoadMentions(); })); }
       if (m.status === "new") { act.appendChild(btn(t("Marcar como visto", "Mark seen"), "btn-line", function () { cxCall("/api/bs/social/inbox/mentions/status", "POST", { id: m.id, status: "seen" }).then(function () { cxLoadMentions(); }); })); }
       if (m.status !== "ignored" && m.status !== "replied") { act.appendChild(btn(t("Ignorar", "Ignore"), "btn-line", function () { cxCall("/api/bs/social/inbox/mentions/status", "POST", { id: m.id, status: "ignored" }).then(function () { cxLoadMentions(); }); })); }
       card.appendChild(act);
@@ -1526,7 +1541,20 @@ function escHtml(str) {
       });
     }
 
+    // CLIENT mode (inside the portal): no staff sign in, no staff menu. The Connect panel first, then the screen.
+    function clientInit() {
+      document.getElementById("loadingScreen").hidden = true;
+      document.getElementById("appMain").hidden = false;
+      var started = false;
+      var start = function () { if (!started && window.SocialMode.connected) { started = true; pageReady(); } };
+      document.addEventListener("apex:socialstate", start);
+      // after a Disconnect (or a new connection) the screen starts clean, without the one time connect code in its address
+      document.addEventListener("apex:socialconnected", function () { if (started) { window.location.replace(window.location.pathname + "?portal=1&lang=" + (isEn() ? "en" : "pt")); } });
+      window.SocialMode.boot();
+    }
+
     function init() {
+      if (window.SocialMode && window.SocialMode.client) { clientInit(); return; }
       firebase.initializeApp(FIREBASE_CONFIG);
       auth = firebase.auth();
       auth.onAuthStateChanged(function (user) {

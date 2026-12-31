@@ -286,6 +286,8 @@
     .collab-card.is-focus { outline: 2px solid var(--brown); }
     .collab-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
     .collab-title { font-size: 16px; overflow-wrap: anywhere; }
+    .collab-card.is-old { gap: 4px; padding: 10px 14px; }
+    .collab-card.is-old > div:not([class]), .collab-card.is-old > .collab-caption, .collab-card.is-old > .sc-link { display: none; }
     .collab-media { display: block; max-width: 100%; max-height: 320px; border-radius: 14px; background: var(--fill, rgba(120,120,128,.12)); object-fit: contain; }
     .collab-caption { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .collab-caption.is-open { display: block; }
@@ -2035,6 +2037,13 @@ function escHtml(str) {
       });
       Object.keys(collab.cards).forEach(function (id) { if (!seen[id]) { collab.list.removeChild(collab.cards[id].node); delete collab.cards[id]; } });
       collab.extra.forEach(function (c) { var inv = collabInvite(c.id); if (inv) { updateCollabCard(c, inv); } });
+      // Old (decided or expired) requests show as one small line, not a tall card with a video, and the strip sits BELOW the inbox when nothing is waiting (Nicole, 2026-12-31: "old messages are above the inbox, you have to scroll a lot").
+      d.invites.forEach(function (inv) { var cd = collab.cards[inv.id]; if (cd) { var isLive = inv.state === "waiting" || inv.state === "answering"; var baseCls = String(cd.node.className || "").replace(/\s*is-old/g, ""); cd.node.className = baseCls + (!isLive && !collab.open[inv.id] ? " is-old" : ""); } });
+      var splitEl = document.getElementById("inboxSplit");
+      if (splitEl && splitEl.parentNode && splitEl.parentNode === box.parentNode && typeof splitEl.parentNode.insertBefore === "function") {
+        if (live.length) { if (box.nextSibling !== splitEl) { splitEl.parentNode.insertBefore(box, splitEl); } }
+        else if (splitEl.nextSibling !== box) { splitEl.parentNode.insertBefore(box, splitEl.nextSibling); }
+      }
       if (collab.want && !collab.focused && collab.cards[collab.want]) {
         collab.focused = true;
         var n = collab.cards[collab.want].node;

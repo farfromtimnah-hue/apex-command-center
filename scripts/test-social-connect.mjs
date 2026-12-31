@@ -145,10 +145,16 @@ const keyOf = (pages, name) => (pages.json.pages.find((x) => x.name.indexOf(name
     const noLong = await callback(env, p, { code: "GOODCODE", state: stateOf(s4.json.url) });
     p.long = "ok";
     t("declined on Facebook, a refused code and a refused long lived exchange each go back to the portal with one word, and their pending rows are gone", [dec.location, badCode.location, noLong.location, rows(env, "SELECT COUNT(*) n FROM social_connect_pending WHERE id <> ?", pendingId)[0].n], ["https://apex.resonateai.online/portal.html?social_connect=declined", "https://apex.resonateai.online/portal.html?social_connect=failed", "https://apex.resonateai.online/portal.html?social_connect=failed", 0]);
-    // Meta refuses the body form: the documented GET form is used once
+    // Meta refuses the body form: nothing is retried with the secret in an address; the connect fails plainly
     const env2 = makeClientEnv(); const p2 = meta(env2, { tokenPost: "refuse" });
-    const u2 = await upToPages(env2, p2);
-    t("when Meta refuses the secret in the body, the documented GET form is used once and the connect still works", [u2.cb.status, p2.tokenCalls.map((c) => c.method), u2.pages.status], [302, ["POST", "GET", "POST", "GET"], 200]);
+    const s5 = await P(env2, p2, "client:test", "POST", "/start", { body: {} });
+    const cb5 = await callback(env2, p2, { code: "GOODCODE", state: stateOf(s5.json.url) });
+    t("when Meta refuses the secret in the body the connect fails plainly: one POST, never a GET, never a secret, code or token in an address", [cb5.location, p2.tokenCalls.map((c) => c.method + (c.inUrl ? " in the address" : "")), rows(env2, "SELECT COUNT(*) n FROM social_connect_pending")[0].n, /method: "GET"[^\n]*TOKEN_URL|TOKEN_URL \+ "\?"/.test(read("worker/social-connect.mjs"))], ["https://apex.resonateai.online/portal.html?social_connect=failed", ["POST"], 0, false]);
+    // a stranger's hit on the callback is refused on the signature alone, before any database read
+    let reads = 0; const origPrepare = env2.DB.prepare; env2.DB.prepare = (q) => { reads++; return origPrepare(q); };
+    const stranger = await callback(env2, p2, { code: "x", state: "aaaa.bbbb" });
+    env2.DB.prepare = origPrepare;
+    t("a forged state costs no database read", [stranger.status, reads], [400, 0]);
     // the pages screen
     const pages = await P(env, p, "client:test", "GET", "/pages", { query: { pending: pendingId } });
     t("the Pages are listed by name and an opaque id only: no Page id, no token, no broken entry", [pages.status, pages.json.pages.map((x) => x.name), pages.json.pages.every((x) => /^[0-9a-f]{24}$/.test(x.id) && Object.keys(x).sort().join() === "id,instagram,instagram_handle,name"), new RegExp(CLIENT_PAGE + "|" + CLIENT_TOKEN + "|" + STOLEN + "|" + FB_PAGE.en).test(pages.text)], [200, ["Client Test Page", "Apex Business Systems", "Client B Page"], true, false]);
@@ -157,6 +163,24 @@ const keyOf = (pages, name) => (pages.json.pages.find((x) => x.name.indexOf(name
     // ============ pick ================================================================================================
     const apexBefore = JSON.stringify(rows(env, "SELECT * FROM social_connection WHERE business_id = 'apex' ORDER BY id"));
     const stolen = await P(env, p, "client:test", "POST", "/pick", { body: { pending: pendingId, page: keyOf(pages, "Apex Business") } });
+    // Apex's own ids are refused in code as well, even if the table did not hold them at that moment
+    {
+        const envX = makeClientEnv(); const pX = meta(envX);
+        envX.raw.exec("UPDATE social_connection SET account_id = NULL, page_id = NULL WHERE business_id = 'apex'");
+        const { APEX_OWN_ACCOUNT_IDS } = await import("../worker/social-connect.mjs");
+        const realFetch = pX.deps.fetch;
+        pX.deps.fetch = async (url, init) => {
+            const u = new URL(url);
+            if (u.pathname.endsWith("/me/accounts") && init.headers.Authorization === "Bearer " + USER_LONG) { return { ok: true, status: 200, json: async () => ({ data: [{ id: APEX_OWN_ACCOUNT_IDS[0], name: "Apex real Page", access_token: STOLEN }, { id: "6666666666666666", name: "Page with Apex Instagram", access_token: B_TOKEN, instagram_business_account: { id: APEX_OWN_ACCOUNT_IDS[2], username: "apex" } }] }), headers: { get: () => null } }; }
+            if (/^\/v\d+\.\d+\/6666666666666666$/.test(u.pathname)) { return { ok: true, status: 200, json: async () => ({ id: "6666666666666666", instagram_business_account: { id: APEX_OWN_ACCOUNT_IDS[2], username: "apex" } }), headers: { get: () => null } }; }
+            return realFetch(url, init);
+        };
+        const u1 = await upToPages(envX, pX);
+        const a1 = await P(envX, pX, "client:test", "POST", "/pick", { body: { pending: u1.pending, page: keyOf(u1.pages, "Apex real") } });
+        const u2 = await upToPages(envX, pX);
+        const a2 = await P(envX, pX, "client:test", "POST", "/pick", { body: { pending: u2.pending, page: keyOf(u2.pages, "Page with Apex") } });
+        t("Apex's real Page ids and Instagram ids are refused in code, even when no table row names them (4 ids listed)", [APEX_OWN_ACCOUNT_IDS.length, a1.status, a2.status, rows(envX, "SELECT COUNT(*) n FROM social_connection WHERE business_id = ?", CLIENT)[0].n, JSON.stringify(rows(envX, "SELECT * FROM social_connection")).includes("STOLEN")], [4, 409, 409, 0, false]);
+    }
     t("a Page that Apex's own business holds can never be claimed: refused, nothing written, Apex's rows unchanged, the pending connect is spent", [stolen.status, rows(env, "SELECT COUNT(*) n FROM social_connection WHERE business_id = ?", CLIENT)[0].n, JSON.stringify(rows(env, "SELECT * FROM social_connection WHERE business_id = 'apex' ORDER BY id")) === apexBefore, rows(env, "SELECT COUNT(*) n FROM social_connect_grant")[0].n, rows(env, "SELECT COUNT(*) n FROM social_connect_pending WHERE id = ?", pendingId)[0].n, JSON.stringify(rows(env, "SELECT * FROM social_connection")).includes("STOLEN")], [409, 0, true, 0, 0, false]);
 }
 {
@@ -310,10 +334,23 @@ const filesOf = (env, business) => Array.from(env.files.keys()).filter((k) => k.
     t("Disconnect and the callback use the ONE erase function (and no second copy of its deletes)", [(read("worker/social-connect.mjs").match(/eraseSocialBusiness\(/g) || []).length, (read("worker/social-inbox.mjs").match(/eraseSocialBusiness\(/g) || []).length, /DELETE FROM sched_item|DELETE FROM social_metric_daily|DELETE FROM social_media/.test(src)], [1, 2, false]);
 }
 
+// ============ a Connect nobody finished: its sealed Pages do not stay ===================================================
+{
+    const env = makeClientEnv(); const p = meta(env);
+    const { connectCleanup } = await import("../worker/social-connect.mjs");
+    const u = await upToPages(env, p);
+    env.raw.prepare("INSERT INTO social_connect_pending (id, business_id, user_ref, state_hash, sealed_pages, expires_at, created_at) VALUES ('other-biz', 'not-listed', 'client:x', 'h', 'sealed:x', ?, ?)").run(iso(T0 - HOUR), iso(T0 - HOUR));
+    const early = await connectCleanup(env, T0 + 5 * MIN);
+    const late = await connectCleanup(env, T0 + 11 * MIN);
+    t("the timer deletes an abandoned Connect (with its sealed Page tokens) once its 10 minutes are over, and not before", [early.removed, rows(env, "SELECT COUNT(*) n FROM social_connect_pending WHERE id = ?", u.pending)[0].n === 0, late.removed, JSON.stringify(rows(env, "SELECT * FROM social_connect_pending WHERE business_id = ?", CLIENT)).includes(CLIENT_TOKEN)], [0, true, 1, false]);
+    t("before the migration the cleanup does nothing and does not fail", (await connectCleanup(makeClientEnv({}, { noConnect: true }), T0)).removed, 0);
+    t("index.js runs the cleanup on the timer with its own catch, after the other social steps", /socialTagsTick\([^\n]*\n[^\n]*\n\s*\}\)\);\n[^\n]*\n\s*ctx\.waitUntil\(socialConnectCleanup\(env, tickAt\.getTime\(\)\)\.catch\(/.test(read("worker/index.js")), true);
+}
+
 // ============ before the migration, and the registry =================================================================
 {
     const env = makeClientEnv({}, { noConnect: true }); const p = meta(env);
-    t("before the migration: start, pages, pick and disconnect say Not available yet, the state says available false, the callback shows the plain page", [(await P(env, p, "client:test", "POST", "/start", { body: {} })).status, (await P(env, p, "client:test", "GET", "/pages", { query: { pending: "x" } })).status, (await P(env, p, "client:test", "POST", "/pick", { body: {} })).status, (await P(env, p, "client:test", "POST", "/disconnect", { body: { confirm: true } })).status, (await P(env, p, "client:test", "GET", "/state")).json.available, (await callback(env, p, { code: "x", state: "a.b" })).status], [503, 503, 503, 503, false, 503]);
+    t("before the migration: start, pages, pick and disconnect say Not available yet, the state says available false, the callback shows the plain page", [(await P(env, p, "client:test", "POST", "/start", { body: {} })).status, (await P(env, p, "client:test", "GET", "/pages", { query: { pending: "x" } })).status, (await P(env, p, "client:test", "POST", "/pick", { body: {} })).status, (await P(env, p, "client:test", "POST", "/disconnect", { body: { confirm: true } })).status, (await P(env, p, "client:test", "GET", "/state")).json.available, (await callback(env, p, { code: "x", state: await signState(env, { p: "11111111-1111-4111-8111-111111111111", b: CLIENT, u: "a".repeat(32), n: "b".repeat(64), t: T0 }) })).status, (await callback(env, p, { code: "x", state: "a.b" })).status], [503, 503, 503, 503, false, 503, 400]);
     const reg = JSON.parse(read("data/deletion-registry-v1.json")).tables;
     t("the three new tables are in the deletion registry", ["social_connect_pending", "social_connect_grant", "social_usage_business"].map((n) => reg[n]), [1, 2, 3].map(() => ({ action: "delete", where: "business_id = ?1", order: 50 })));
     const sql = read("migrations/social_client_connect.sql").replace(/--.*$/gm, "");

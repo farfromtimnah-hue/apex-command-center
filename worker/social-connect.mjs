@@ -11,15 +11,15 @@
 //   deps = { fetch, open, seal, authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, now?, cors? }
 //
 // Not confirmed on a live Meta page (read 12/31/2026), so UNVERIFIED until a real connect runs:
-//  - that POST /oauth/access_token accepts the app secret in the body (Meta's page shows GET only). The code tries the
-//    body first and, only if Meta refuses, the documented GET form once.
+//  - that POST /oauth/access_token accepts the app secret in the body (Meta's page shows GET only). The code sends the
+//    body form only (a secret never goes in an address); if Meta refuses it, Connect answers "failed" and says so.
 //  - which Page fields POST /{page-id}/subscribed_apps accepts for this app: the wider list is tried first and, only if
 //    Meta refuses, the two fields the staff setup already uses.
 
 import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes } from "./social-meta.mjs";
 import { deleteInboxConnectionData, inboxReady } from "./social-inbox.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
-import { socialGate, clientActor, clientLimited } from "./social-business.mjs";
+import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
 
 export const CONNECT_REDIRECT_URI = "https://apex-api.farfromtimnah.workers.dev/api/social/meta/callback";
 export const CONNECT_PORTAL_URL = "https://apex.resonateai.online/portal.html";
@@ -42,6 +42,9 @@ export const CONNECT_FEATURES = [
     { key: "comments_instagram", en: "Instagram comments, mentions and tags", pt: "Comentários, menções e marcações do Instagram", scopes: ["instagram_basic", "instagram_manage_comments", "pages_show_list", "pages_manage_metadata", "pages_read_engagement"] }
 ];
 export const CONNECT_SCOPES = Array.from(new Set(CONNECT_FEATURES.flatMap((f) => f.scopes))).sort();
+// Apex's OWN two Pages and two Instagram accounts (public ids, read from social_connection on 12/31/2026). They can never be
+// claimed through a client connect, whatever the table holds at that moment. The table check in pickAction stays as well.
+export const APEX_OWN_ACCOUNT_IDS = ["1562930483567031", "1542261545629213", "17841462117247740", "17841465553496674"];
 const PAGE_FIELDS_WIDE = ["messages", "message_echoes", "message_reactions", "message_reads", "feed"];
 const PAGE_FIELDS_BASE = ["messages", "message_echoes"];
 
@@ -121,18 +124,15 @@ export async function readState(env, state, ms) {
 }
 
 // ---- Meta calls that carry the app secret ----------------------------------------------------------------------------------
-// The secret goes in the POST body. Only if Meta refuses that form is the documented GET form used, once.
-// The address is never logged and nothing of the answer but the token is kept.
+// The secret, the code and the person's token go in the POST body ONLY: never in an address. If Meta refuses the body
+// form the connect fails plainly ("failed") and nothing is retried another way. Nothing of the answer but the token is kept.
 async function tokenCall(env, deps, params) {
     const all = Object.assign({ client_id: appIdOf(env), client_secret: String(env.SOCIAL_META_APP_SECRET || "").trim() }, params);
     const read = async (res) => { let b = null; try { b = await res.json(); } catch (e) { b = null; } return b; };
     const ctl = (ms) => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
     try {
-        let res = await deps.fetch(TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(all).toString(), signal: ctl(10000) });
-        let body = await read(res);
-        if (res.ok && body && typeof body.access_token === "string" && body.access_token) { return { ok: true, token: body.access_token }; }
-        res = await deps.fetch(TOKEN_URL + "?" + new URLSearchParams(all).toString(), { method: "GET", headers: {}, signal: ctl(10000) });
-        body = await read(res);
+        const res = await deps.fetch(TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(all).toString(), signal: ctl(10000) });
+        const body = await read(res);
         if (res.ok && body && typeof body.access_token === "string" && body.access_token) { return { ok: true, token: body.access_token }; }
         return { ok: false, code: body && body.error && Number.isFinite(Number(body.error.code)) ? Number(body.error.code) : res.status };
     } catch (e) { return { ok: false, code: "network" }; }
@@ -188,10 +188,12 @@ const backToPortal = (word) => new Response(null, { status: 302, headers: { "Loc
 export async function socialMetaCallback(request, env, deps) {
     try {
         const ms = nowOf(deps);
-        if (!configured(env, deps) || !(await connectReady(env))) { return plainPage(503); }
+        if (!configured(env, deps)) { return plainPage(503); }
         const q = new URL(request.url).searchParams;
+        // the signature first: a stranger's hit costs no database read
         const st = await readState(env, q.get("state"), ms);
         if (!st) { return plainPage(400); }
+        if (!(await connectReady(env))) { return plainPage(503); }
         const row = await env.DB.prepare("SELECT * FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(st.p, st.b).first();
         if (!row || !sameText(await userMark(row.user_ref), st.u) || row.used_at || row.sealed_pages || Date.parse(row.expires_at) <= ms || !sameText(row.state_hash, await sha256Hex(st.n))) { return plainPage(400); }
         // single use: the state is spent here, before anything is asked of Meta
@@ -295,7 +297,7 @@ async function pickAction(env, deps, business, user, body, ms) {
         const ids = [page.id].concat(ig ? [ig.id] : []);
         const mark = ids.map(() => "?").join(",");
         const taken = await env.DB.prepare("SELECT business_id FROM social_connection WHERE business_id <> ? AND (account_id IN (" + mark + ") OR page_id IN (" + mark + ")) LIMIT 1").bind(business, ...ids, ...ids).first();
-        if (taken) { await done(); return deps.jsonErr2("Esta página já está conectada a outra conta do Apex.", "This Page is already connected to another Apex account.", 409); }
+        if (taken || ids.some((id) => APEX_OWN_ACCOUNT_IDS.includes(id))) { await done(); return deps.jsonErr2("Esta página já está conectada a outra conta do Apex.", "This Page is already connected to another Apex account.", 409); }
         const own = connectionIds(business);
         const mine = await env.DB.prepare("SELECT id, account_id FROM social_connection WHERE business_id = ? AND id = ?").bind(business, own.facebook).first();
         if (mine && mine.account_id && String(mine.account_id) !== page.id) {
@@ -366,6 +368,19 @@ async function disconnectAction(env, deps, business, body, ms) {
         note_en: "Everything Apex stored for your Facebook and Instagram was deleted. Posts already published stay on your Facebook and Instagram. To also end the permission on Facebook's side, open Facebook Settings, Apps and websites, and remove Apex.",
         note_pt: "Tudo o que o Apex guardava do seu Facebook e Instagram foi apagado. Os posts já publicados continuam no seu Facebook e Instagram. Para também encerrar a permissão no Facebook, abra Configurações do Facebook, Apps e sites, e remova o Apex."
     });
+}
+
+// ---- cleanup: a Connect someone started and never finished ---------------------------------------------------------------------
+// Called from the five minute timer in worker/index.js, on its own, after the other social steps. Expired rows (10 minutes) hold
+// sealed Page tokens that nobody will use: they are deleted, one listed business at a time. Before the migration it does nothing.
+export async function connectCleanup(env, ms) {
+    if (!(await connectReady(env))) { return { removed: 0 }; }
+    let removed = 0;
+    for (const business of SOCIAL_CLIENT_BUSINESSES) {
+        const r = await env.DB.prepare("DELETE FROM social_connect_pending WHERE business_id = ? AND expires_at < ?").bind(business, iso(ms)).run();
+        removed += Number(r && r.meta && r.meta.changes) || 0;
+    }
+    return { removed };
 }
 
 // ---- the client entry -------------------------------------------------------------------------------------------------------

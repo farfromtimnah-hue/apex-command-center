@@ -294,7 +294,10 @@ try {
     t("no browser pop up anywhere in the changed files", /(^|[^A-Za-z.])(alert|confirm|prompt)\(/.test(src), false);
     t("the outward switches are all tested against the value 1", ["SOCIAL_INBOX_MARK_SEEN", "SOCIAL_INBOX_TYPING", "SOCIAL_INBOX_ATTACH_SEND", "HUMAN_AGENT_ENABLED"].map((n) => new RegExp(n + ' (===|!==) "1"').test(src)), [true, true, true, true]);
     t("the Human Agent tag is only ever added next to the switch, in every worker file", ["worker/social-inbox.mjs", "worker/social-inbox-routes.mjs", "worker/social-inbox-comment-routes.mjs", "worker/social-inbox-comments.mjs"].map((f) => { const x = readFileSync(here(f), "utf8"); return (x.match(/"HUMAN_AGENT"/g) || []).length === (x.match(/HUMAN_AGENT_ENABLED === "1" && windowClosed/g) || []).length; }), [true, true, true, true]);
-    t("wrangler.toml sets none of the outward switches", /SOCIAL_INBOX_MARK_SEEN|SOCIAL_INBOX_TYPING|SOCIAL_INBOX_ATTACH_SEND|HUMAN_AGENT_ENABLED/.test(readFileSync(here("wrangler.toml"), "utf8")), false);
+    // 2026-12-31 (main b41f3c60, Nicole: she never said to leave them off): mark seen, typing and file sending are ON on purpose
+    // for the staff inbox. Human Agent stays unset until Meta approves it.
+    const toml = readFileSync(here("wrangler.toml"), "utf8");
+    t("wrangler.toml turns on mark seen, typing and file sending, and never sets the Human Agent switch", [/^SOCIAL_INBOX_MARK_SEEN = "1"$/m.test(toml), /^SOCIAL_INBOX_TYPING = "1"$/m.test(toml), /^SOCIAL_INBOX_ATTACH_SEND = "1"$/m.test(toml), /^\s*HUMAN_AGENT_ENABLED\s*=/m.test(toml)], [true, true, true, false]);
     t("logs hold no token", logged.some((l) => /TOKEN-FAKE|EAA/.test(l)), false);
   }
 } catch (e) {

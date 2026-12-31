@@ -17,7 +17,7 @@ import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
 import { handleBsSocialPosts, handlePortalSocialPosts } from "./social-posts-routes.mjs";
 import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
-import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady } from "./social-connect.mjs";
+import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
 import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
@@ -81193,6 +81193,10 @@ export default {
         // Instagram tags (Meta sends no webhook for them): its own timer, its own catch, off with the same SOCIAL_INBOX_ENABLED switch.
         ctx.waitUntil(socialTagsTick(env, tickAt.getTime(), socialInboxDeps(), socialInboxLib).catch(function(e) {
             console.log("social tags tick failed: " + (e && e.name));
+        }));
+        // A client Connect that was started and never finished: its expired row (sealed Page tokens) is deleted. Its own catch.
+        ctx.waitUntil(socialConnectCleanup(env, tickAt.getTime()).catch(function(e) {
+            console.log("social connect cleanup failed: " + (e && e.name));
         }));
         // Social post scheduler: publishes only posts a person scheduled. Off unless SOCIAL_PUBLISH_ENABLED is "1".
         ctx.waitUntil(socialPublishTick(env, tickAt.getTime(), socialPublishDeps()).catch(function(e) {

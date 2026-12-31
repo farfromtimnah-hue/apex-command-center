@@ -311,10 +311,13 @@ const dm = (from, to, mid, text) => ({ sender: { id: from }, recipient: { id: to
 {
     const db = new DatabaseSync(":memory:");
     const made = new Set();
-    for (const f of readdirSync(here("migrations/")).filter((x) => /^social_.*\.sql$/.test(x)).sort((a, b) => (a === "social_stats.sql" ? -1 : b === "social_stats.sql" ? 1 : a.localeCompare(b)))) {
+    // the files that make a table come before the files that add columns to it
+    const BASE = ["social_stats.sql", "social_meta_layer.sql", "social_inbox.sql", "social_scheduler.sql", "social_youtube.sql"];
+    const FIRST = (f) => (BASE.indexOf(f) === -1 ? BASE.length : BASE.indexOf(f));
+    for (const f of readdirSync(here("migrations/")).filter((x) => /^social_.*\.sql$/.test(x)).sort((a, b) => FIRST(a) - FIRST(b) || a.localeCompare(b))) {
         const sql = readFileSync(here("migrations/" + f), "utf8");
         for (const m of sql.replace(/--.*$/gm, "").matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/gi)) { made.add(m[1]); }
-        try { db.exec(sql); } catch (e) { for (const stmt of sql.replace(/--.*$/gm, "").split(";")) { try { if (stmt.trim()) { db.exec(stmt); } } catch (e2) { /* a column that is already there */ } } }
+        db.exec(sql);
     }
     const withBusiness = Array.from(made).filter((name) => db.prepare("PRAGMA table_info(" + name + ")").all().some((c) => c.name === "business_id"));
     t("the migrations make " + made.size + " social tables; all but the known few carry business_id", Array.from(made).filter((n) => !withBusiness.includes(n)).sort(), ["social_inbox_deletion", "social_usage"]);

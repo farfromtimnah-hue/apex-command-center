@@ -38,12 +38,15 @@
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) { n.className = cls; } if (text !== undefined && text !== null) { n.textContent = String(text); } return n; }
   function btn(label, cls, fn) { var b = el("button", cls, label); b.setAttribute("type", "button"); b.addEventListener("click", fn); return b; }
 
+  // Tells the screen something changed (the screens listen for these three names).
+  function fire(name) { if (typeof CustomEvent === "function") { document.dispatchEvent(new CustomEvent(name)); } }
+
   // The language follows the portal: ?lang=en or pt when the frame opens, and a message from the portal when the person switches.
   function setLang(lang) {
     if (!document.body || (lang !== "en" && lang !== "pt")) { return; }
     document.body.classList.remove(lang === "en" ? "lang-pt" : "lang-en");
     document.body.classList.add(lang === "en" ? "lang-en" : "lang-pt");
-    try { document.dispatchEvent(new CustomEvent("apex:langchange")); } catch (e) { /* an old browser: the next load shows the language */ }
+    fire("apex:langchange");
     draw();
   }
   mode.setLang = setLang;
@@ -83,7 +86,7 @@
       mode.state = r.ok ? r.body : { available: false, connected: false, accounts: [], features: [], failed: r.status };
       mode.connected = !!(r.ok && r.body.connected);
       draw();
-      try { document.dispatchEvent(new CustomEvent("apex:socialstate")); } catch (e) { /* the screen reads the state at its next load */ }
+      fire("apex:socialstate");
     });
   }
   function connect() {
@@ -112,7 +115,7 @@
       ui.busy = false; ui.pages = null; ui.pending = "";
       if (!r.ok) { ui.msg = words(r); ui.bad = true; draw(); return; }
       ui.result = r.body; ui.msg = t("Conectado.", "Connected."); ui.bad = false;
-      loadState().then(function () { try { document.dispatchEvent(new CustomEvent("apex:socialconnected")); } catch (e) { /* shown at the next load */ } });
+      loadState().then(function () { fire("apex:socialconnected"); });
     });
   }
   function disconnect() {
@@ -122,7 +125,7 @@
       ui.busy = false; ui.confirm = false;
       if (!r.ok) { ui.msg = words(r); ui.bad = true; draw(); return; }
       ui.msg = t(r.body.note_pt || "Desconectado.", r.body.note_en || "Disconnected."); ui.bad = false; ui.result = null;
-      loadState().then(function () { try { document.dispatchEvent(new CustomEvent("apex:socialconnected")); } catch (e) { /* shown at the next load */ } });
+      loadState().then(function () { fire("apex:socialconnected"); });
     });
   }
   function line(box, text, cls) { box.appendChild(el("div", cls || "sc-note", text)); }

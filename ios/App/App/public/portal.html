@@ -6289,7 +6289,7 @@
     var socialConnectBack = (function() {
       var m = /[?&]social_connect=([A-Za-z0-9-]{1,40})(?:&|$)/.exec((window.location && window.location.search) || "");
       if (!m) { return ""; }
-      try { window.history.replaceState(null, "", window.location.pathname); } catch (e) {}
+      if (window.history && typeof window.history.replaceState === "function") { window.history.replaceState(null, "", window.location.pathname); }
       return m[1];
     })();
     function loadSocialFrame(tab) {
@@ -6307,7 +6307,7 @@
     function socialFramesLang() {
       var frames = document.querySelectorAll("iframe.social-frame");
       for (var i = 0; i < frames.length; i++) {
-        try { frames[i].contentWindow.postMessage({ type: "apex-social-lang", lang: isEn() ? "en" : "pt" }, window.location.origin); } catch (e) {}
+        if (frames[i].contentWindow) { frames[i].contentWindow.postMessage({ type: "apex-social-lang", lang: isEn() ? "en" : "pt" }, window.location.origin); }
       }
     }
     function portalTabEnabled(t) {

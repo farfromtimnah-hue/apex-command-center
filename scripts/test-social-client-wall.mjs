@@ -330,7 +330,10 @@ const dm = (from, to, mid, text) => ({ sender: { id: from }, recipient: { id: to
         "SELECT filename FROM social_media LIMIT 1", "SELECT cover_ms FROM sched_item LIMIT 1",
         // the tags poll only asks WHETHER the publish tick wrote anything in the last two minutes (so it never takes a request
         // from publishing); it reads no row's content
-        "SELECT 1 x FROM sched_log WHERE at >= ? LIMIT 1"
+        "SELECT 1 x FROM sched_log WHERE at >= ? LIMIT 1",
+        // the 30 day rule: raw copies of events older than 30 days are emptied for every business alike; it reads nothing
+        // and writes only NULL (scripts/test-social-inbox.mjs covers the cleanup)
+        "UPDATE social_inbox_event SET raw = NULL WHERE raw IS NOT NULL AND received_at < ?"
     ];
     const bare = [];
     const files = readdirSync(here("worker/")).filter((f) => /^social-.*\.mjs$/.test(f));

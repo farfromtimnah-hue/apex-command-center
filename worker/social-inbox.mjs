@@ -858,7 +858,7 @@ export async function inboxTick(env, ms, deps) {
     const out = { retried: 0, cleaned: 0, sent: 0, poll: null };
     try {   // (a) failed events again, up to 5 tries, then dead and one alert
         const old = iso(ms - 10 * 60000);
-        const evs = (await env.DB.prepare("SELECT * FROM social_inbox_event WHERE business_id IS NOT NULL AND attempts < ? AND (status = 'failed' OR (status IN ('received', 'processing') AND received_at <= ?)) ORDER BY received_at LIMIT 10").bind(MAX_ATTEMPTS, old).all()).results || [];
+        const evs = (await env.DB.prepare("SELECT * FROM social_inbox_event WHERE business_id IS NOT NULL AND attempts < ? AND (status = 'failed' OR (status IN ('received', 'processing') AND received_at <= ?)) ORDER BY CASE WHEN business_id = 'apex' THEN 0 ELSE 1 END, received_at LIMIT 10").bind(MAX_ATTEMPTS, old).all()).results || [];
         for (const ev of evs) { await processEvent(env, deps, ev, ms); out.retried++; }
     } catch (e) { logFail("tick retry", e); }
     try {   // (b) raw copies older than 30 days; nothing else is deleted; once a day
@@ -866,8 +866,8 @@ export async function inboxTick(env, ms, deps) {
         await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_usage (business_id, day, rows_written) VALUES (?, ?, 0)").bind(INBOX_BUSINESS, day).run();
         const mark = await env.DB.prepare("UPDATE social_inbox_usage SET cleaned = 1 WHERE business_id = ? AND day = ? AND cleaned = 0").bind(INBOX_BUSINESS, day).run();
         if (changes(mark) === 1) {
-            // every business alike (the 30 day rule is the same for all); business_id IS NULL rows are events no connection matched
-            const res = await env.DB.prepare("UPDATE social_inbox_event SET raw = NULL WHERE (business_id IS NOT NULL OR business_id IS NULL) AND raw IS NOT NULL AND received_at < ?").bind(iso(ms - RAW_KEEP_MS)).run();
+            // every business alike, on purpose (the 30 day rule is the same for all, and events no connection matched have no business)
+            const res = await env.DB.prepare("UPDATE social_inbox_event SET raw = NULL WHERE raw IS NOT NULL AND received_at < ?").bind(iso(ms - RAW_KEEP_MS)).run();
             out.cleaned = changes(res);
         }
     } catch (e) { logFail("tick cleanup", e); }

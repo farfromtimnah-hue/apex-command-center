@@ -85,7 +85,7 @@ function waFrom(page, name, setup) {
     window: { open: (u) => { opened = u; return {}; } }, document: { createElement: () => ({}), getElementById: () => null },
     encodeURIComponent, APEX_APP_STORE_URL: "app", messageTemplates: null, pageNotice: () => {}, gmToast: () => {}, isEn: () => true, t: (a, b) => b, apiFetch: () => Promise.resolve({ json: () => Promise.resolve({}) }), console
   }, setup));
-  vm.runInContext(fn(file("native-bridge.js"), "apexDialDigits") + "\n" + fn(file(page), name), c);
+  vm.runInContext(fn(file("native-bridge.js"), "apexDialDigits") + "\n" + (file(page).includes("function apexPickOneNumber(") ? fn(file(page), "apexPickOneNumber") + "\n" : "") + fn(file(page), name), c);
   try { c[name](0, { disabled: false }); } catch (e) { if (opened === null) { throw e; } }
   return opened === null ? "" : /^https:\/\/wa\.me\/(\d*)/.exec(opened)[1];
 }

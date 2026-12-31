@@ -12,11 +12,13 @@ import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount } from "./social-stats.mjs";
 import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib, inboxFileSigned } from "./social-inbox.mjs";
-import { handleBsSocialComments } from "./social-inbox-comment-routes.mjs";
+import { handleBsSocialComments, handlePortalSocialComments } from "./social-inbox-comment-routes.mjs";
 import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
-import { handleBsSocialPosts } from "./social-posts-routes.mjs";
+import { handleBsSocialPosts, handlePortalSocialPosts } from "./social-posts-routes.mjs";
 import { socialPublishTick } from "./social-publish-tick.mjs";
-import { handleBsSocialInbox } from "./social-inbox-routes.mjs";
+import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
+import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady } from "./social-connect.mjs";
+import { portalSocialRoute } from "./social-portal.mjs";
 import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
@@ -21831,6 +21833,10 @@ function clientRequestAllowed(path, method, clientId) {
     if (path === "/api/auth/client-link-google" && method === "POST") { return true; }
     if (path === "/api/auth/client-logout" && method === "POST") { return true; }
     if (path === "/api/portal/me" && method === "GET") { return true; }
+    // Social tools for a client business (worker/social-portal.mjs). The whole prefix passes this list on purpose, so a route
+    // that does not exist answers 404 there (not 403 here). Every handler then checks the session itself: only the owner
+    // login of a business on the ONE list in worker/social-business.mjs gets in; every other client login is refused 403.
+    if (path.indexOf("/api/portal/social") === 0) { return true; }
     // Terms download: the handler gives the agreement to the owner alone.
     if (path === "/api/terms/link" && method === "GET") { return true; }
     // Run B phase 12: whether salespeople see costs (owner and partner; the
@@ -80008,6 +80014,14 @@ function socialPublishDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram, push: pushToUsers,
         authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
 }
+// The CLIENT side (worker/social-portal.mjs): the same handlers as the staff routes, the business from the client's own
+// session. Nothing here names a business and no client list is passed in: the one list lives in worker/social-business.mjs.
+function socialPortalDeps() {
+    return Object.assign({}, socialPublishDeps(), {
+        social: { inbox: handlePortalSocialInbox, comments: handlePortalSocialComments, posts: handlePortalSocialPosts, connect: handlePortalSocialConnect,
+            connectReady: socialConnectReady, cards: socialCards, refresh: socialRefresh }
+    });
+}
 async function handleBsSocial(request, env, action) {
     var user = await authenticate(request, env);
     if (!user) { return jsonErr("Unauthorized", 401); }
@@ -81510,6 +81524,8 @@ async function handleFetchRoutes(request, env, ctx) {
         if (fileSigned && method === "GET") { return inboxFileSigned(env, fileSigned[1], fileSigned[2], fileSigned[3], Date.now()); }
         if (path === "/api/social/meta/webhook" && method === "POST") { return inboxWebhookPost(request, env, REQUEST_CTX.get(request), socialInboxDeps()); }
         if (path === "/api/social/meta/data-deletion" && method === "POST") { return inboxDeletionPost(request, env, socialInboxDeps()); }
+        // Facebook sends the browser here after the Connect dialog, with no Apex session: only the signed state is trusted.
+        if (path === "/api/social/meta/callback" && method === "GET") { return socialMetaCallback(request, env, socialPortalDeps()); }
         if (path.indexOf("/api/social/meta/deletion-status/") === 0 && method === "GET") { return inboxDeletionStatus(path.slice("/api/social/meta/deletion-status/".length), env); }
         if (path.indexOf("/api/meta/") === 0) { return jsonErr("Not found", 404); }
 
@@ -81691,6 +81707,8 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/auth/client-link-google"     && method === "POST") { return handlePostClientLinkGoogle(request, env); }
         if (path === "/api/auth/client-logout"          && method === "POST") { return handlePostClientLogout(request, env); }
         if (path === "/api/portal/me"                   && method === "GET")  { return handleGetPortalMe(request, env); }
+        // Social tools for a client business: every /api/portal/social path is answered there (a path it does not know is 404).
+        if (path.indexOf("/api/portal/social") === 0) { return portalSocialRoute(path, method, request, env, socialPortalDeps()); }
         if (path === "/api/portal/next-meeting"         && method === "GET")  { return handleGetPortalNextMeeting(request, env); }
         if (path === "/api/leaderboard"                 && method === "GET")  { return handleGetLeaderboard(request, env); }
         if (path === "/api/clients-average"             && method === "GET")  { return handleGetClientsAverage(request, env); }

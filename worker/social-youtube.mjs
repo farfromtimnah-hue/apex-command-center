@@ -190,7 +190,7 @@ export async function youtubeStart(env, businessId, connectionId, who, ms, posti
     }
     const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
     const expires = ms + YT_STATE_MINUTES * 60000;
-    await env.DB.prepare("DELETE FROM social_oauth_state WHERE expires_at < ?").bind(ms).run();
+    await env.DB.prepare("DELETE FROM social_oauth_state WHERE business_id = ? AND expires_at < ?").bind(businessId, ms).run();
     await env.DB.prepare("INSERT INTO social_oauth_state (nonce, business_id, connection_id, started_by, expires_at) VALUES (?, ?, ?, ?, ?)")
         .bind(nonce, businessId, conn.id, who, expires).run();
     const want = posting === true;
@@ -319,13 +319,13 @@ export async function youtubeDisconnect(env, deps, kit, businessId, connectionId
 // Runs on the five minute tick, even with automatic saving switched off: the
 // promises on the privacy page do not depend on that switch.
 export async function youtubeKeep(env, deps, kit, ms) {
-    const old = (await env.DB.prepare("SELECT id, sealed_token, created_at FROM social_youtube_revoke LIMIT 5").all()).results || [];
+    const old = (await env.DB.prepare("SELECT id, business_id, sealed_token, created_at FROM social_youtube_revoke LIMIT 5").all()).results || [];
     for (const row of old) {
         let done = ms - Date.parse(row.created_at) > YT_REFUSED_DAYS * DAY;
         if (!done && new Date(ms).getUTCMinutes() < 5) {
             try { done = await revoke(deps, await deps.open(env, row.sealed_token)); } catch (e) { done = false; }
         }
-        if (done) { await env.DB.prepare("DELETE FROM social_youtube_revoke WHERE id = ?").bind(row.id).run(); }
+        if (done) { await env.DB.prepare("DELETE FROM social_youtube_revoke WHERE id = ? AND business_id = ?").bind(row.id, row.business_id).run(); }
     }
     const rows = (await env.DB.prepare(
         "SELECT c.id, c.business_id, c.sealed_refresh, c.state, a.auth_checked_at, a.tried_at, a.refused_since FROM social_youtube_auth a " +
@@ -341,8 +341,8 @@ export async function youtubeKeep(env, deps, kit, ms) {
             try { await youtubeAccess(env, deps, conn); } catch (e) { answer = e.social ? e.social.kind : "error"; }
             if (answer === "ok") { checkedAt = ms; refusedSince = null; }
             if (answer === "auth") { refusedSince = refusedSince || iso(ms); }
-            await env.DB.prepare("UPDATE social_youtube_auth SET auth_checked_at = ?, tried_at = ?, refused_since = ? WHERE connection_id = ?")
-                .bind(iso(checkedAt), iso(ms), refusedSince, conn.id).run();
+            await env.DB.prepare("UPDATE social_youtube_auth SET auth_checked_at = ?, tried_at = ?, refused_since = ? WHERE connection_id = ? AND business_id = ?")
+                .bind(iso(checkedAt), iso(ms), refusedSince, conn.id, conn.business_id).run();
             if (answer === "auth") {
                 await env.DB.prepare("UPDATE social_connection SET state = 'needs_reconnect', fail_since = COALESCE(fail_since, ?), last_error = 'google invalid_grant' WHERE id = ? AND business_id = ?")
                     .bind(iso(ms), conn.id, conn.business_id).run();

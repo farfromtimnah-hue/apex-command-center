@@ -13,6 +13,8 @@ import { resolveToken, metaGraph, metaPageToken, subscribePage, stateForKind, ve
 import { lookupProfile, writeProfile, personLabel, idLabel, MAX_INBOUND_FOR_LOOKUP } from "./social-inbox-people.mjs";
 import { collectChanges, isChangeMid, commentsReady, commentsUsedToday, addCommentUsage, alertCommentCapOnce, COMMENT_WRITE_CAP, processChange, deleteCommentsOfConnection, deleteCommentsByAuthor } from "./social-inbox-comments.mjs";
 import { describeItem, markerOf, pushBody, hostOf, titleStart, emojiOf } from "./social-inbox-kinds.mjs";
+import { eraseSocialBusiness } from "./social-erase.mjs";
+import { SOCIAL_CLIENT_BUSINESSES, CLIENT_INBOX_WRITE_CAP, CLIENT_COMMENT_WRITE_CAP } from "./social-business.mjs";
 
 export const SOCIAL_INBOX_WRITE_CAP = 5000;      // rows a day, counted apart from social_stats' cap
 export const INBOX_BUSINESS = "apex";
@@ -161,10 +163,13 @@ export async function inboxWebhookGet(request, env) {
 }
 
 // ---- usage and the daily cap -----------------------------------------------------------
-async function usedToday(env, ms) {
-    const row = await env.DB.prepare("SELECT COALESCE(SUM(rows_written), 0) n FROM social_inbox_usage WHERE day = ?").bind(usageDay(ms)).first();
+// Each business has its own count and its own cap: a client's flood never uses Apex's budget, and Apex's never a client's.
+async function usedToday(env, ms, business) {
+    const row = await env.DB.prepare("SELECT COALESCE(SUM(rows_written), 0) n FROM social_inbox_usage WHERE day = ? AND business_id = ?").bind(usageDay(ms), business || INBOX_BUSINESS).first();
     return row ? Number(row.n) : 0;
 }
+const inboxCapOf = (business) => (business === INBOX_BUSINESS ? SOCIAL_INBOX_WRITE_CAP : CLIENT_INBOX_WRITE_CAP);
+const commentCapOf = (business) => (business === INBOX_BUSINESS ? COMMENT_WRITE_CAP : CLIENT_COMMENT_WRITE_CAP);
 export async function addInboxUsage(env, business, ms, n) { return addUsage(env, business, ms, n); }
 async function addUsage(env, business, ms, n) {
     if (!n) { return; }
@@ -174,7 +179,7 @@ async function addUsage(env, business, ms, n) {
 async function alertCapOnce(env, deps, ms) {
     const day = usageDay(ms);
     await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_usage (business_id, day, rows_written) VALUES (?, ?, 0)").bind(INBOX_BUSINESS, day).run();
-    const seen = await env.DB.prepare("SELECT COALESCE(MAX(alerted), 0) a FROM social_inbox_usage WHERE day = ?").bind(day).first();
+    const seen = await env.DB.prepare("SELECT COALESCE(MAX(alerted), 0) a FROM social_inbox_usage WHERE day = ? AND business_id = ?").bind(day, INBOX_BUSINESS).first();
     if (seen && Number(seen.a) === 1) { return; }
     await env.DB.prepare("UPDATE social_inbox_usage SET alerted = 1 WHERE business_id = ? AND day = ?").bind(INBOX_BUSINESS, day).run();
     if (deps && deps.notify) { await deps.notify(env, "Apex social inbox: the daily write cap (" + SOCIAL_INBOX_WRITE_CAP + " rows) was reached. New messages are NOT being saved until tomorrow."); }
@@ -196,12 +201,10 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
     const ms = nowOf(deps);
     try {
         // Two caps, two counters: a flood of comments never stops direct messages and a flood of messages never stops comments.
-        let items = dmItems, changes_ = changeItems;
-        if (items.length && (await usedToday(env, ms)) >= SOCIAL_INBOX_WRITE_CAP) { await alertCapOnce(env, deps, ms); items = []; }
-        if (changes_.length) {
-            if (!(await commentsReady(env))) { changes_ = []; }
-            else if ((await commentsUsedToday(env, ms)) >= COMMENT_WRITE_CAP) { await alertCommentCapOnce(env, deps, ms); changes_ = []; }
-        }
+        // Both are counted per business (checked below, once the event's connection is known).
+        const items = dmItems;
+        let changes_ = changeItems;
+        if (changes_.length && !(await commentsReady(env))) { changes_ = []; }
         if (!items.length && !changes_.length) { return plain("EVENT_RECEIVED", 200); }
         // The only way an event finds a business: the connection's own account id.
         const ids = Array.from(new Set(items.concat(changes_).map((x) => x.entry_id))).slice(0, 100);
@@ -214,24 +217,47 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
             const viaPage = conns.filter((c) => net === "instagram" && c.network === "instagram" && String(c.page_id) === it.entry_id);
             return viaPage.sort((a, b) => String(a.business_id).localeCompare(String(b.business_id)))[0] || null;
         };
+        // The cap of the business that owns the event (an event with no known connection counts for Apex, as before).
+        // Only Apex's own cap ever raises an alert: a client business never sends anything to Apex staff.
+        const capSeen = new Map();
+        const overCap = async (business, change) => {
+            const key = (change ? "c|" : "d|") + business;
+            if (!capSeen.has(key)) {
+                const hit = change ? (await commentsUsedToday(env, ms, business)) >= commentCapOf(business) : (await usedToday(env, ms, business)) >= inboxCapOf(business);
+                if (hit && business === INBOX_BUSINESS) { await (change ? alertCommentCapOnce(env, deps, ms) : alertCapOnce(env, deps, ms)); }
+                capSeen.set(key, hit);
+            }
+            return capSeen.get(key);
+        };
         const dmStmts = [], cmStmts = [], matched = [], touchedDm = new Set(), touchedCm = new Set();
         for (const it of items.concat(changes_)) {
             const change = isChangeMid(it.mid);
             const c = pick(it);
+            const owner = c ? c.business_id : INBOX_BUSINESS;
+            if (await overCap(owner, change)) { continue; }
             if (c) { (change ? touchedCm : touchedDm).add(c.id); matched.push(it.mid); }
-            (change ? cmStmts : dmStmts).push(env.DB.prepare("INSERT INTO social_inbox_event (id, business_id, connection_id, mid, object, raw, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO UPDATE SET duplicates = duplicates + 1")
-                .bind(crypto.randomUUID(), c ? c.business_id : null, c ? c.id : null, it.mid, it.object, c ? JSON.stringify({ object: it.object, entry_id: it.entry_id, item: it.item }) : null, c ? "received" : "ignored", iso(ms)));
+            (change ? cmStmts : dmStmts).push({ owner, stmt: env.DB.prepare("INSERT INTO social_inbox_event (id, business_id, connection_id, mid, object, raw, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO UPDATE SET duplicates = duplicates + 1")
+                .bind(crypto.randomUUID(), c ? c.business_id : null, c ? c.id : null, it.mid, it.object, c ? JSON.stringify({ object: it.object, entry_id: it.entry_id, item: it.item }) : null, c ? "received" : "ignored", iso(ms)) });
         }
-        let rows = 0, cmRows = 0;
-        for (let i = 0; i < dmStmts.length; i += 40) { rows += written(await env.DB.batch(dmStmts.slice(i, i + 40))); }
-        for (let i = 0; i < cmStmts.length; i += 40) { cmRows += written(await env.DB.batch(cmStmts.slice(i, i + 40))); }
+        if (!dmStmts.length && !cmStmts.length) { return plain("EVENT_RECEIVED", 200); }
+        const rowsBy = new Map(), cmRowsBy = new Map();
+        const add = (map, business, n) => { if (n) { map.set(business, (map.get(business) || 0) + n); } };
+        const runAll = async (list, map) => {
+            for (let i = 0; i < list.length; i += 40) {
+                const part = list.slice(i, i + 40);
+                const done = await env.DB.batch(part.map((x) => x.stmt));
+                part.forEach((x, k) => add(map, x.owner, written(done[k])));
+            }
+        };
+        await runAll(dmStmts, rowsBy);
+        await runAll(cmStmts, cmRowsBy);
         for (const id of new Set([...touchedDm, ...touchedCm])) {
             const c = conns.find((x) => x.id === id);
             const n = written(await env.DB.prepare("UPDATE social_connection SET webhook_last_event_at = ? WHERE id = ? AND business_id = ?").bind(iso(ms), id, c.business_id).run());
-            if (touchedDm.has(id)) { rows += n; } else { cmRows += n; }
+            add(touchedDm.has(id) ? rowsBy : cmRowsBy, c.business_id, n);
         }
-        await addUsage(env, INBOX_BUSINESS, ms, rows);
-        if (cmRows) { await addCommentUsage(env, INBOX_BUSINESS, ms, cmRows); }
+        for (const [business, n] of rowsBy) { await addUsage(env, business, ms, n); }
+        for (const [business, n] of cmRowsBy) { await addCommentUsage(env, business, ms, n); }
         if (matched.length) {
             const work = processMids(env, deps, matched.slice(0, INLINE_EVENTS), ms);
             const safe = Promise.resolve(work).catch((e) => logFail("background work failed", e));
@@ -254,13 +280,13 @@ async function processMids(env, deps, mids, ms) {
 }
 
 // ---- processing one event ---------------------------------------------------------------
-async function setEvent(env, id, status, ms) {
-    return written(await env.DB.prepare("UPDATE social_inbox_event SET status = ?, processed_at = ? WHERE id = ?").bind(status, iso(ms), id).run());
+async function setEvent(env, ev, status, ms) {
+    return written(await env.DB.prepare("UPDATE social_inbox_event SET status = ?, processed_at = ? WHERE id = ? AND business_id = ?").bind(status, iso(ms), ev.id, ev.business_id).run());
 }
 
 export async function processEvent(env, deps, ev, ms) {
     let rows = 0;
-    const claim = await env.DB.prepare("UPDATE social_inbox_event SET status = 'processing', attempts = attempts + 1 WHERE id = ? AND status IN ('received', 'failed', 'processing')").bind(ev.id).run();
+    const claim = await env.DB.prepare("UPDATE social_inbox_event SET status = 'processing', attempts = attempts + 1 WHERE id = ? AND business_id = ? AND status IN ('received', 'failed', 'processing')").bind(ev.id, ev.business_id).run();
     if (changes(claim) !== 1) { return "skipped"; }
     rows += written(claim);
     const attempts = Number(ev.attempts) + 1;
@@ -269,14 +295,15 @@ export async function processEvent(env, deps, ev, ms) {
         result = isChangeMid(ev.mid) ? await processChange(env, deps, ev, ms, (n) => { rows += n; }, INBOX_LIB)
             : /^(rx|rd|ed):/.test(ev.mid) ? await processExtra(env, deps, ev, ms, (n) => { rows += n; })
             : await processInner(env, deps, ev, ms, (n) => { rows += n; });
-        rows += await setEvent(env, ev.id, result, ms);
+        rows += await setEvent(env, ev, result, ms);
     } catch (e) {
         logFail("event " + ev.id + " attempt " + attempts, e);
         if (attempts >= MAX_ATTEMPTS) {
-            rows += await setEvent(env, ev.id, "dead", ms);
-            if (deps && deps.notify) { await deps.notify(env, "Apex social inbox: a message event could not be saved after " + MAX_ATTEMPTS + " tries (event " + ev.id + ")."); }
+            rows += await setEvent(env, ev, "dead", ms);
+            // only Apex's own events alert: a client business never sends anything to Apex staff
+            if (deps && deps.notify && ev.business_id === INBOX_BUSINESS) { await deps.notify(env, "Apex social inbox: a message event could not be saved after " + MAX_ATTEMPTS + " tries (event " + ev.id + ")."); }
             result = "dead";
-        } else { rows += await setEvent(env, ev.id, "failed", ms); }
+        } else { rows += await setEvent(env, ev, "failed", ms); }
     }
     try { if (isChangeMid(ev.mid)) { await addCommentUsage(env, ev.business_id, ms, rows); } else { await addUsage(env, ev.business_id, ms, rows); } } catch (e) { logFail("usage not counted", e); }
     return result;
@@ -310,7 +337,7 @@ async function processInner(env, deps, ev, ms, count) {
     const created = iso(at);
     const business = conn.business_id;
     // Already stored (a duplicate, or the echo of our own reply)?
-    const have = await env.DB.prepare("SELECT id, direction, status FROM social_inbox_message WHERE mid = ?").bind(msg.mid).first();
+    const have = await env.DB.prepare("SELECT id, direction, status FROM social_inbox_message WHERE mid = ? AND business_id = ?").bind(msg.mid, business).first();
     if (have) {
         if (echo && have.status === "queued") { count(written(await env.DB.prepare("UPDATE social_inbox_message SET status = 'sent' WHERE id = ? AND business_id = ?").bind(have.id, business).run())); }
         return "processed";
@@ -424,6 +451,7 @@ async function processExtra(env, deps, ev, ms, count) {
 // its own switch is on. Never retried, never throws, changes nothing here.
 export async function sendSenderAction(env, deps, conn, conv, action) {
     try {
+        if (!conn || conn.business_id !== INBOX_BUSINESS) { return false; }   // typing and "seen" are shown to a customer: Apex's own accounts only
         const tk = await pageTokenFor(env, deps, conn);
         if (!tk.ok) { return false; }
         const r = await metaGraph(deps, tk.pageToken, "POST", "/" + tk.pageId + "/messages", { recipient: { id: conv.customer_key }, sender_action: action });
@@ -567,6 +595,7 @@ export const INBOX_LIB = { staffRows, sendGrouped, accountLabel };
 // Returns rows written (none). Never includes message text or the sender in the payload.
 async function alertNewMessage(env, deps, conn, conversationId, business, ms, what) {
     if (!deps || !deps.push) { return 0; }
+    if (business !== INBOX_BUSINESS) { return 0; }   // a client's messages never ring an Apex phone (it would show the client's customers to Apex)
     const c = await env.DB.prepare("SELECT status, blocked, network, customer_key, customer_name, customer_handle FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, business).first();
     if (!c || c.blocked || c.status === "spam") { return 0; }
     const staff = await staffRows(env);
@@ -646,6 +675,8 @@ async function pageTokenFor(env, deps, conn) {
     if (!pageId || !/^\d+$/.test(String(pageId))) { return { ok: false, kind: "not_found" }; }
     const r = await resolveToken(env, conn, "inbox", deps);
     if (!r.ok) { return { ok: false, kind: r.kind }; }
+    // A connection made on the Connect screen holds the Page's OWN token: asked directly whether it is this Page.
+    if (r.source === "sealed" && conn.token_kind === "page") { return await tokenIsPage(deps, r.token, pageId); }
     let after = null, seen = 0;
     for (let i = 0; i < 5; i++) {
         const params = { fields: "id,name,access_token,tasks", limit: 100 };
@@ -835,13 +866,16 @@ export async function inboxTick(env, ms, deps) {
         await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_usage (business_id, day, rows_written) VALUES (?, ?, 0)").bind(INBOX_BUSINESS, day).run();
         const mark = await env.DB.prepare("UPDATE social_inbox_usage SET cleaned = 1 WHERE business_id = ? AND day = ? AND cleaned = 0").bind(INBOX_BUSINESS, day).run();
         if (changes(mark) === 1) {
-            const res = await env.DB.prepare("UPDATE social_inbox_event SET raw = NULL WHERE raw IS NOT NULL AND received_at < ?").bind(iso(ms - RAW_KEEP_MS)).run();
+            // every business alike (the 30 day rule is the same for all); business_id IS NULL rows are events no connection matched
+            const res = await env.DB.prepare("UPDATE social_inbox_event SET raw = NULL WHERE (business_id IS NOT NULL OR business_id IS NULL) AND raw IS NOT NULL AND received_at < ?").bind(iso(ms - RAW_KEEP_MS)).run();
             out.cleaned = changes(res);
         }
     } catch (e) { logFail("tick cleanup", e); }
     try {   // replies held for a rate limit go out once; a reply stuck queued with no retry time is marked unknown
-        await env.DB.prepare("UPDATE social_inbox_message SET status = 'failed', error_code = 'unknown' WHERE direction = 'out' AND status = 'queued' AND retry_at IS NULL AND stored_at <= ?").bind(iso(ms - 10 * 60000)).run();
-        const due = (await env.DB.prepare("SELECT * FROM social_inbox_message WHERE business_id = ? AND direction = 'out' AND status = 'queued' AND retry_at IS NOT NULL AND retry_at <= ? AND attempts < 2 LIMIT 5").bind(INBOX_BUSINESS, iso(ms)).all()).results || [];
+      // One business at a time, Apex first: each uses only its own rows, connections and tokens, and one failing never stops the next.
+      for (const business of [INBOX_BUSINESS].concat(SOCIAL_CLIENT_BUSINESSES)) { try {
+        await env.DB.prepare("UPDATE social_inbox_message SET status = 'failed', error_code = 'unknown' WHERE business_id = ? AND direction = 'out' AND status = 'queued' AND retry_at IS NULL AND stored_at <= ?").bind(business, iso(ms - 10 * 60000)).run();
+        const due = (await env.DB.prepare("SELECT * FROM social_inbox_message WHERE business_id = ? AND direction = 'out' AND status = 'queued' AND retry_at IS NOT NULL AND retry_at <= ? AND attempts < 2 LIMIT 5").bind(business, iso(ms)).all()).results || [];
         for (const m of due) {
             const c = await env.DB.prepare("SELECT * FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(m.conversation_id, m.business_id).first();
             const conn = c && await env.DB.prepare("SELECT * FROM social_connection WHERE id = ? AND business_id = ?").bind(c.connection_id, m.business_id).first();
@@ -854,6 +888,7 @@ export async function inboxTick(env, ms, deps) {
             const r = await sendQueued(env, deps, conn, c, fresh, ms);
             if (r.status === "sent") { out.sent++; }
         }
+      } catch (e) { logFail("tick replies", e); } }
     } catch (e) { logFail("tick replies", e); }
     // (d) UNPROVEN: the Graph edge and fields that list conversations were not read on a Meta page.
     // Not built. Nothing is called.
@@ -958,6 +993,7 @@ export async function inboxDeletionPost(request, env, deps) {
     if (!secret) { return plain(NA_EN, 503); }
     try {
         const text = await request.text();
+        if (text.length > 20000) { return plain("Too large", 413); }
         let signed = "";
         if (text.trim().charAt(0) === "{") { try { signed = String(JSON.parse(text).signed_request || ""); } catch (e) { signed = ""; } }
         else { signed = String(new URLSearchParams(text).get("signed_request") || ""); }
@@ -965,15 +1001,36 @@ export async function inboxDeletionPost(request, env, deps) {
         if (!payload) { return plain("Bad signature", 401); }
         if (payload.user_id === undefined || payload.user_id === null || payload.user_id === "") { return plain("Bad request", 400); }
         if (!(await inboxReady(env))) { return plain(NA_EN, 503); }
-        // UNPROVEN: social_connection.connected_by is read as the Meta user id. Apex's own business is never removed by a callback.
-        const rows = (await env.DB.prepare("SELECT id, business_id FROM social_connection WHERE connected_by = ? AND business_id <> ?").bind(String(payload.user_id), INBOX_BUSINESS).all()).results || [];
+        // Whose data: (1) a business whose connection this Facebook user granted on the Connect screen (social_connect_grant.fb_user_id),
+        // (2) UNPROVEN, kept from Phase 1: a connection whose connected_by holds the Meta user id. Each match is erased through
+        // eraseSocialBusiness, scoped by that connection's OWN business_id. Apex's own business is never removed by a callback.
+        const userId = String(payload.user_id);
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(userId)) { return plain("Bad request", 400); }
+        const lib = { deleteInboxConnectionData };
+        const done = new Set();
+        let removed = 0;
+        const grantsThere = !!(await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'social_connect_grant'").first());
+        if (grantsThere) {
+            const grants = (await env.DB.prepare("SELECT business_id, MAX(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) live, COUNT(*) n FROM social_connect_grant WHERE fb_user_id = ? AND business_id <> ? GROUP BY business_id LIMIT 20").bind(userId, INBOX_BUSINESS).all()).results || [];
+            for (const g of grants) {
+                if (Number(g.live) === 1) {
+                    const r = await eraseSocialBusiness(env, lib, g.business_id, nowOf(deps));
+                    if (r.ok) { removed += r.connections; done.add(g.business_id); }
+                } else {
+                    // an earlier grant that someone else has since replaced: only this person's own grant rows go
+                    await env.DB.prepare("DELETE FROM social_connect_grant WHERE business_id = ? AND fb_user_id = ?").bind(g.business_id, userId).run();
+                }
+            }
+        }
+        const rows = (await env.DB.prepare("SELECT DISTINCT business_id FROM social_connection WHERE connected_by = ? AND business_id <> ? LIMIT 20").bind(userId, INBOX_BUSINESS).all()).results || [];
         for (const r of rows) {
-            await deleteInboxConnectionData(env, r.business_id, r.id);
-            await env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, state = 'not_connected', webhook_subscribed = 0 WHERE id = ? AND business_id = ?").bind(r.id, r.business_id).run();
+            if (done.has(r.business_id)) { continue; }
+            const e = await eraseSocialBusiness(env, lib, r.business_id, nowOf(deps), { keepConnectionRows: true });
+            if (e.ok) { removed += e.connections; }
         }
         const bytes = crypto.getRandomValues(new Uint8Array(16));
         const code = hex(bytes);
-        await env.DB.prepare("INSERT INTO social_inbox_deletion (code, connections_removed, created_at) VALUES (?, ?, ?)").bind(code, rows.length, iso(nowOf(deps))).run();
+        await env.DB.prepare("INSERT INTO social_inbox_deletion (code, connections_removed, created_at) VALUES (?, ?, ?)").bind(code, removed, iso(nowOf(deps))).run();
         return jsonResponse({ url: ORIGIN + "/api/social/meta/deletion-status/" + code, confirmation_code: code });
     } catch (e) {
         logFail("deletion request", e);

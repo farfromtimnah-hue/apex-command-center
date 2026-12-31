@@ -1,6 +1,7 @@
-// Staff routes of the Apex Social Inbox (Phase 1). Modelled on handleBsSocial in worker/index.js:
-// authenticate, bsIsStaff else 403, and the business is the constant "apex": it never comes from
-// the address or the body. Everything the handler needs from index.js is passed in as deps:
+// Routes of the Apex Social Inbox. Modelled on handleBsSocial in worker/index.js. Two entries, ONE implementation:
+// handleBsSocialInbox (staff: authenticate, bsIsStaff else 403, business "apex") and handlePortalSocialInbox (the owner
+// login of a listed client business, its own business id, a short allowlist of actions). The business comes from the
+// session only (socialGate): never from the address, the body or a header. Everything the handler needs from index.js is passed in as deps:
 //   { authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, actorName, cors?, now?,
 //     fetch, open, notify, push, quiet, attachmentTimeoutMs? }
 // Message text is data. It is returned as plain strings and never acted on.
@@ -10,8 +11,20 @@ import { collabForConversation } from "./social-collab.mjs";
 import { scrub, metaGraph, metaPageToken, resolveToken } from "./social-meta.mjs";
 import { conversationLabel, lookupProfile, writeProfile, maskPerson, cleanHandle } from "./social-inbox-people.mjs";
 import { parseMarker, rowSentence, isEmojiOnly, emojiOf, describeItem } from "./social-inbox-kinds.mjs";
+import { socialGate, clientActor, clientLimited } from "./social-business.mjs";
 
-const BIZ = INBOX_BUSINESS;
+// The only actions a client login may call. Anything else answers 404 for a client: no assign, hand off, notes, block,
+// setup, delete by person, send file, typing, saved replies, profile, quick replies or developer tools.
+export const CLIENT_INBOX_ACTIONS = ["list", "open", "reply", "retry"];
+const CLIENT_LIMITED = ["reply", "retry"];
+
+// One implementation for every business: the functions below are made once per business id (BIZ is fixed inside build).
+const BUILT = new Map();
+function routesFor(business) {
+    if (!BUILT.has(business)) { BUILT.set(business, build(business, business !== INBOX_BUSINESS)); }
+    return BUILT.get(business);
+}
+function build(BIZ, CLIENT) {
 const H_MS = 3600000, D_MS = 86400000;
 const ROUTE_NETWORKS = ["facebook", "instagram"], ROUTE_LANGS = ["en", "pt"], ROUTE_STATES = ["unread", "open", "done", "mine", "spam", "forme"];
 const DEV_ONLY = ["backfill-names", "meta-check", "profile-set", "subscribe-feed"];
@@ -93,7 +106,7 @@ function cleanNote(raw) {
     return { ok: true, value: v || null };
 }
 function health(conn, env, ms) {
-    const cred = !!conn.sealed_token || !!(conn.business_id === BIZ && env.SOCIAL_META_INBOX_TOKEN);
+    const cred = !!conn.sealed_token || !!(conn.business_id === INBOX_BUSINESS && env.SOCIAL_META_INBOX_TOKEN);   // the Worker secret is Apex's alone
     if (!cred || conn.state === "not_connected") { return "not_connected"; }
     if (conn.state === "needs_reconnect") { return "needs_reconnect"; }
     if (conn.state === "missing_scope" || conn.state === "blocked_by_meta") { return conn.state; }
@@ -188,7 +201,7 @@ async function listAction(request, env, deps, ms) {
     let forMe = 0;
     if (ready) { forMe = Number((await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_conversation c WHERE c.business_id = ? AND " + FOR_ME_SQL).bind(BIZ, String(deps.userEmail || "")).first()).n) || 0; }
     return deps.jsonOk({
-        me: String(deps.userEmail || ""), people: (await staffPeople(env)).map((p) => ({ email: p.email, name: p.name })), handoff_ready: ready, for_me_count: forMe,
+        me: String(deps.userEmail || ""), people: CLIENT ? [] : (await staffPeople(env)).map((p) => ({ email: p.email, name: p.name })), handoff_ready: CLIENT ? false : ready, for_me_count: forMe,
         conversations: page.map((c) => convOut(c, ms)),
         unread_total: Number(total.n) || 0, counts,
         accounts: conns.map((a) => ({ id: a.id, network: a.network, language: a.language, name: a.name, handle: a.handle, health: health(a, env, ms), unread: counts[a.id] || 0 })),
@@ -205,15 +218,15 @@ async function openAction(env, deps, body, actor, ms) {
     await audit(env, actor, "read", c.id, ms);
     // Mark seen shows the customer "Seen": an outward signal, OFF unless Nicole sets SOCIAL_INBOX_MARK_SEEN to 1. Once per unread burst
     // (only when there was something unread), never for blocked or spam, failure silent, never retried.
-    if (env.SOCIAL_INBOX_MARK_SEEN === "1" && Number(c.unread_count) > 0 && !c.blocked && c.status !== "spam") {
+    if (!CLIENT && env.SOCIAL_INBOX_MARK_SEEN === "1" && Number(c.unread_count) > 0 && !c.blocked && c.status !== "spam") {
         const conn = await getConn(env, c.connection_id);
         if (conn) { await sendSenderAction(env, deps, conn, c, "mark_seen"); }
     }
     const fresh = Object.assign({}, c, { unread_count: 0 });
-    const collabs = await collabForConversation(env, c.id);
+    const collabs = CLIENT ? [] : await collabForConversation(env, c.id);
     const left = c.window_expires_at ? Math.max(0, Math.floor((Date.parse(c.window_expires_at) - ms) / H_MS)) : 0;
     return deps.jsonOk({
-        conversation: convOut(fresh, ms, env), window_open: convOut(fresh, ms, env).window_open, window_hours_left: left, typing_enabled: env.SOCIAL_INBOX_TYPING === "1",
+        conversation: convOut(fresh, ms, env), window_open: convOut(fresh, ms, env).window_open, window_hours_left: left, typing_enabled: !CLIENT && env.SOCIAL_INBOX_TYPING === "1",
         messages: rows.reverse().map((m) => ({
             id: m.id, mid: m.direction === "event" || String(m.mid || "").indexOf("q:") === 0 ? null : (m.mid || null), direction: m.direction, text: m.text, item: itemOut(m), edited: editedOf(m), quoted: quotedOf(m, quotes), attachments: publicAttachments(m.attachments), collab: collabs.find((x) => x.message_id === m.id) || null, sent_by: m.sent_by || null,
             status: m.status, error_code: m.error_code || null, can_retry: m.direction === "out" && m.status === "failed" && Number(m.attempts) < 3, created_at: m.created_at
@@ -434,15 +447,13 @@ async function subscribeFeedAction(env, deps, actor, ms) {
     return deps.jsonOk({ accounts: out });
 }
 
-export async function handleBsSocialInbox(request, env, action, deps, extra) {
-    const user = await deps.authenticate(request, env);
-    if (!user) { return deps.jsonErr("Unauthorized", 401); }
-    if (!deps.bsIsStaff(user)) { return deps.jsonErr("Forbidden", 403); }
+async function handle(request, env, action, deps, extra, user) {
+    if (CLIENT && !CLIENT_INBOX_ACTIONS.includes(action)) { return deps.jsonErr("Not found", 404); }
     if (DEV_ONLY.includes(action) && user.role !== "developer") { return deps.jsonErr("Forbidden", 403); }
     try {
         if (!(await inboxReady(env))) { return notReady(deps); }
         const ms = typeof deps.now === "function" ? deps.now() : Date.now();
-        const actor = String(user.email || "").toLowerCase() || deps.actorName(user);
+        const actor = CLIENT ? clientActor(user) : (String(user.email || "").toLowerCase() || deps.actorName(user));
         const d = Object.assign({}, deps, { userEmail: actor });
         if (action === "list") { return await listAction(request, env, d, ms); }
         if (action === "file") { return await fileAction(env, d, extra); }
@@ -466,6 +477,7 @@ export async function handleBsSocialInbox(request, env, action, deps, extra) {
         }
         if (typeof body.conversation_id !== "string" || !ID_RE.test(body.conversation_id)) { return bad(d); }
         if (action === "reply" && typeof body.text !== "string") { return bad(d); }
+        if (CLIENT && action === "reply" && body.quick_replies !== undefined) { return bad(d); }   // buttons a customer would see: not for client accounts
         if (action === "status" && !["open", "done", "spam"].includes(body.status)) { return bad(d); }
         for (const flag of ["assigned", "blocked"]) { if (body[flag] !== undefined && typeof body[flag] !== "boolean") { return bad(d); } }
         if (action === "open") { return await openAction(env, d, body, actor, ms); }
@@ -553,3 +565,20 @@ async function fileAction(env, deps, extra) {
     if (download) { headers["Content-Disposition"] = 'attachment; filename="attachment-' + extra.n + '"'; }
     return new Response(obj.body, { status: 200, headers });
 }
+
+return { handle };
+}
+
+// ---- the two entries -----------------------------------------------------------------------------------------------------
+async function enter(request, env, action, deps, extra, side) {
+    const user = await deps.authenticate(request, env);
+    const gate = socialGate(user, deps, side);
+    if (gate.status === 401) { return deps.jsonErr("Unauthorized", 401); }
+    if (gate.status !== 200) { return deps.jsonErr("Forbidden", 403); }
+    if (side === "client" && CLIENT_LIMITED.includes(action) && await clientLimited(env, gate.business, user)) {
+        return deps.jsonErr2("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment.", 429);
+    }
+    return await routesFor(gate.business).handle(request, env, action, deps, extra, user);
+}
+export function handleBsSocialInbox(request, env, action, deps, extra) { return enter(request, env, action, deps, extra, "staff"); }
+export function handlePortalSocialInbox(request, env, action, deps, extra) { return enter(request, env, action, deps, extra, "client"); }

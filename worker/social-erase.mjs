@@ -1,0 +1,133 @@
+// Erasing ONE client business's social data: every social table and every stored file. The ONE function behind
+// both Disconnect (worker/social-connect.mjs) and Meta's data deletion callback (inboxDeletionPost in social-inbox.mjs).
+// SOCIAL_ERASE_TABLES follows the deletion registry (data/deletion-registry-v1.json): a test fails when the list and the
+// registry differ, and when a table created by migrations/social_*.sql is in neither. So a table added later cannot be forgotten.
+// It imports nothing: the caller passes lib = { deleteInboxConnectionData }.
+// Apex's own business ("apex") is never erased here, whatever the caller says. Posts already published on the
+// owner's Facebook or Instagram are NOT touched: Apex deletes only what Apex stores.
+
+const NAME_RE = /^[a-z][a-z0-9_]{1,60}$/;
+const SOCIAL_TABLE_RE = /^(social_|sched_)/;
+const BUSINESS_RE = /^[A-Za-z0-9_-]{1,50}$/;
+
+// Every social table deleted by business, in the registry's order (social_connection last).
+export const SOCIAL_ERASE_TABLES = [
+    "sched_account",
+    "sched_item",
+    "sched_log",
+    "sched_rhythm_slot",
+    "sched_setting",
+    "sched_youtube_plan",
+    "sched_youtube_post",
+    "social_advice",
+    "social_collab_check",
+    "social_collab_invite",
+    "social_collab_log",
+    "social_connect_grant",
+    "social_connect_pending",
+    "social_inbox_audit",
+    "social_inbox_comment",
+    "social_inbox_draft",
+    "social_inbox_event",
+    "social_inbox_mention",
+    "social_inbox_message",
+    "social_inbox_template",
+    "social_inbox_usage",
+    "social_job",
+    "social_marker",
+    "social_media",
+    "social_metric_daily",
+    "social_metric_status",
+    "social_note",
+    "social_oauth_state",
+    "social_post_metric",
+    "social_post_sample",
+    "social_post_state",
+    "social_rule",
+    "social_usage_business",
+    "social_youtube_auth",
+    "social_youtube_report",
+    "social_youtube_revoke",
+    "sched_group",
+    "social_inbox_conversation",
+    "social_post",
+    "social_connection"
+];
+
+// The social tables the registry says to delete by business, lowest order first. Exported for the tests.
+export function socialTablesOf(tables) {
+    return Object.keys(tables || {})
+        .filter((name) => NAME_RE.test(name) && SOCIAL_TABLE_RE.test(name) && tables[name] && tables[name].action === "delete" && tables[name].where === "business_id = ?1")
+        .sort((a, b) => (Number(tables[a].order) || 0) - (Number(tables[b].order) || 0) || a.localeCompare(b));
+}
+
+const changesOf = (res) => Number(res && res.meta && res.meta.changes) || 0;
+
+async function deleteKeys(env, keys) {
+    if (!env.ASSETS || !keys.length) { return 0; }
+    for (let i = 0; i < keys.length; i += 100) { await env.ASSETS.delete(keys.slice(i, i + 100)); }
+    return keys.length;
+}
+// Every key under one of this business's own folders. The prefix is built here from the business id, never from a request.
+async function deletePrefix(env, prefix) {
+    if (!env.ASSETS || typeof env.ASSETS.list !== "function") { return 0; }
+    let n = 0, cursor;
+    for (let i = 0; i < 50; i++) {
+        const page = await env.ASSETS.list(cursor ? { prefix, cursor, limit: 500 } : { prefix, limit: 500 });
+        const keys = ((page && page.objects) || []).map((o) => o.key).filter((k) => typeof k === "string" && k.indexOf(prefix) === 0);
+        n += await deleteKeys(env, keys);
+        if (!page || !page.truncated || !page.cursor) { break; }
+        cursor = page.cursor;
+    }
+    return n;
+}
+
+// opts.keepConnectionRows: the connection rows stay as empty "not connected" rows (no token, no ids kept from Meta's side
+// are needed to show the card). Used only for a connection that was not made on the Connect screen.
+// Returns { ok, refused?, connections, conversations, messages, files, rows, tables }.
+export async function eraseSocialBusiness(env, lib, business, ms, opts) {
+    const o = opts || {};
+    if (typeof business !== "string" || !BUSINESS_RE.test(business) || business === "apex") { return { ok: false, refused: true }; }
+    if (!lib || typeof lib.deleteInboxConnectionData !== "function") { return { ok: false, refused: true }; }
+    const out = { ok: true, connections: 0, conversations: 0, messages: 0, files: 0, rows: 0, tables: {} };
+    const have = new Set(((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'social_%' OR name LIKE 'sched_%')").all()).results || []).map((r) => r.name));
+    // 1 the inbox of each connection (conversations, messages, saved attachments, comments, mentions, events, drafts, collab rows)
+    const conns = have.has("social_connection")
+        ? (await env.DB.prepare("SELECT id FROM social_connection WHERE business_id = ?").bind(business).all()).results || []
+        : [];
+    out.connections = conns.length;
+    if (have.has("social_inbox_conversation") && have.has("social_inbox_message") && have.has("social_inbox_event") && have.has("social_inbox_draft")) {
+        for (const c of conns) {
+            const r = await lib.deleteInboxConnectionData(env, business, c.id);
+            out.conversations += Number(r && r.conversations) || 0;
+            out.messages += Number(r && r.messages) || 0;
+            out.files += Number(r && r.files) || 0;
+        }
+    }
+    // 2 the post files (and any upload still in parts), then anything left under the business's own two folders
+    if (have.has("social_media")) {
+        const media = (await env.DB.prepare("SELECT r2_key, upload_id, check_state FROM social_media WHERE business_id = ?").bind(business).all()).results || [];
+        const own = "social-media/" + business + "/";
+        for (const m of media) {
+            if (m.upload_id && m.check_state === "uploading" && env.ASSETS && typeof env.ASSETS.resumeMultipartUpload === "function" && String(m.r2_key).indexOf(own) === 0) {
+                try { await env.ASSETS.resumeMultipartUpload(m.r2_key, m.upload_id).abort(); } catch (e) { console.log("social erase: an unfinished upload was already gone"); }
+            }
+        }
+        out.files += await deleteKeys(env, media.map((m) => String(m.r2_key || "")).filter((k) => k.indexOf(own) === 0));
+    }
+    out.files += await deletePrefix(env, "social-media/" + business + "/");
+    out.files += await deletePrefix(env, "social-inbox/" + business + "/");
+    // 3 every social table of the registry, by business
+    for (const name of SOCIAL_ERASE_TABLES) {
+        if (!have.has(name)) { continue; }
+        if (name === "social_connection" && o.keepConnectionRows) {
+            const res = await env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, sealed_refresh = NULL, scopes = NULL, state = 'not_connected', webhook_subscribed = 0, last_error = NULL WHERE business_id = ?").bind(business).run();
+            out.tables[name] = changesOf(res);
+            continue;
+        }
+        const res = await env.DB.prepare("DELETE FROM " + name + " WHERE business_id = ?").bind(business).run();
+        const n = changesOf(res);
+        if (n) { out.tables[name] = n; out.rows += n; }
+    }
+    return out;
+}

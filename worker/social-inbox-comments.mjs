@@ -10,6 +10,7 @@
 import { metaGraph, metaPageToken, resolveToken, scrub } from "./social-meta.mjs";
 import { cleanName, cleanHandle, personLabel } from "./social-inbox-people.mjs";
 import { titleStart } from "./social-inbox-kinds.mjs";
+import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
 
 export const COMMENT_WRITE_CAP = 2000;          // rows a day for comments, mentions and tags (a default for Nicole to change)
 export const COMMENT_MAX_TEXT = 4000;
@@ -92,8 +93,8 @@ export function collectChanges(body) {
 export const isChangeMid = (mid) => /^[cmx]:/.test(String(mid || ""));
 
 // ---- their own cap -----------------------------------------------------------------------------
-export async function commentsUsedToday(env, ms) {
-    const row = await env.DB.prepare("SELECT COALESCE(SUM(comment_rows), 0) n FROM social_inbox_usage WHERE day = ?").bind(cmDay(ms)).first();
+export async function commentsUsedToday(env, ms, business) {
+    const row = await env.DB.prepare("SELECT COALESCE(SUM(comment_rows), 0) n FROM social_inbox_usage WHERE day = ? AND business_id = ?").bind(cmDay(ms), business || CM_BIZ).first();
     return row ? Number(row.n) : 0;
 }
 export async function addCommentUsage(env, business, ms, n) {
@@ -104,7 +105,7 @@ export async function addCommentUsage(env, business, ms, n) {
 export async function alertCommentCapOnce(env, deps, ms) {
     const day = cmDay(ms);
     await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_usage (business_id, day, rows_written) VALUES (?, ?, 0)").bind(CM_BIZ, day).run();
-    const seen = await env.DB.prepare("SELECT COALESCE(MAX(comment_alerted), 0) a FROM social_inbox_usage WHERE day = ?").bind(day).first();
+    const seen = await env.DB.prepare("SELECT COALESCE(MAX(comment_alerted), 0) a FROM social_inbox_usage WHERE day = ? AND business_id = ?").bind(day, CM_BIZ).first();
     if (seen && Number(seen.a) === 1) { return; }
     await env.DB.prepare("UPDATE social_inbox_usage SET comment_alerted = 1 WHERE business_id = ? AND day = ?").bind(CM_BIZ, day).run();
     if (deps && deps.notify) { await deps.notify(env, "Apex social inbox: the daily comment cap (" + COMMENT_WRITE_CAP + " rows) was reached. New comments and mentions are NOT being saved until tomorrow. Direct messages are not affected."); }
@@ -151,6 +152,7 @@ export function commentAlertBody(lang, who, kind, title, label) {
 }
 async function sendCommentAlert(env, deps, lib, conn, who, kind, title, tabId) {
     if (!deps || !deps.push || !lib) { return; }
+    if (!conn || conn.business_id !== CM_BIZ) { return; }   // a client's comments and mentions never ring an Apex phone
     const staff = await lib.staffRows(env);
     if (!staff.length) { return; }
     const label = lib.accountLabel(conn);
@@ -264,21 +266,23 @@ export async function tagsTick(env, ms, deps, lib) {
         const busy = await env.DB.prepare("SELECT 1 x FROM sched_log WHERE at >= ? LIMIT 1").bind(cmIso(ms - 120000)).first();
         if (busy) { return { skipped: "publish tick busy" }; }
     } catch (e) { /* no scheduler tables: nothing to starve */ }
-    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? AND network = 'instagram' AND state = 'connected' ORDER BY id").bind(CM_BIZ).all()).results || [];
+    // One business at a time, Apex first: each uses only its own Instagram connections and its own token; the request budget of a run is shared.
     let requests = 0, polled = 0, added = 0;
+    for (const business of [CM_BIZ].concat(SOCIAL_CLIENT_BUSINESSES)) {
+    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? AND network = 'instagram' AND state = 'connected' ORDER BY id").bind(business).all()).results || [];
     for (const conn of conns) {
         if (requests >= TAGS_MAX_REQUESTS) { break; }
         if (!conn.account_id || !CM_DIGITS.test(String(conn.account_id))) { continue; }
-        const mark = await env.DB.prepare("SELECT id, last_polled_at FROM social_inbox_mention WHERE business_id = ? AND connection_id = ? AND kind = 'tag' AND media_id = '__poll__'").bind(CM_BIZ, conn.id).first();
+        const mark = await env.DB.prepare("SELECT id, last_polled_at FROM social_inbox_mention WHERE business_id = ? AND connection_id = ? AND kind = 'tag' AND media_id = '__poll__'").bind(business, conn.id).first();
         if (mark && mark.last_polled_at && Date.parse(mark.last_polled_at) > ms - TAGS_POLL_GAP_MS) { continue; }
         // the marker is cmWritten BEFORE the call, so a crash cannot make the poll repeat every five minutes
-        if (mark) { await env.DB.prepare("UPDATE social_inbox_mention SET last_polled_at = ? WHERE id = ? AND business_id = ?").bind(cmIso(ms), mark.id, CM_BIZ).run(); }
-        else { await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_mention (id, business_id, connection_id, kind, media_id, comment_id, created_at, stored_at, status, last_polled_at) VALUES (?, ?, ?, 'tag', '__poll__', '', ?, ?, 'ignored', ?)").bind(crypto.randomUUID(), CM_BIZ, conn.id, cmIso(ms), cmIso(ms), cmIso(ms)).run(); }
+        if (mark) { await env.DB.prepare("UPDATE social_inbox_mention SET last_polled_at = ? WHERE id = ? AND business_id = ?").bind(cmIso(ms), mark.id, business).run(); }
+        else { await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_mention (id, business_id, connection_id, kind, media_id, comment_id, created_at, stored_at, status, last_polled_at) VALUES (?, ?, ?, 'tag', '__poll__', '', ?, ?, 'ignored', ?)").bind(crypto.randomUUID(), business, conn.id, cmIso(ms), cmIso(ms), cmIso(ms)).run(); }
         let rows = 1;
         try {
             // one outside request per account: the connection's own inbox token, no Page token lookup (UNVERIFIED which token Meta wants)
             const tok = await resolveToken(env, conn, "inbox", deps);
-            if (!tok.ok) { await addCommentUsage(env, CM_BIZ, ms, rows); continue; }
+            if (!tok.ok) { await addCommentUsage(env, business, ms, rows); continue; }
             requests++;
             const r = await metaGraph(deps, tok.token, "GET", "/" + conn.account_id + "/tags", { fields: "id,caption,media_type,permalink,timestamp,username", limit: 25 });
             polled++;
@@ -287,17 +291,18 @@ export async function tagsTick(env, ms, deps, lib) {
                     if (!m || !CM_DIGITS.test(cmIdText(m.id))) { continue; }
                     const handle = cleanHandle(m.username || "");
                     const ins = await env.DB.prepare("INSERT INTO social_inbox_mention (id, business_id, connection_id, kind, media_id, comment_id, author_handle, text, permalink, media_type, created_at, stored_at, status) VALUES (?, ?, ?, 'tag', ?, '', ?, ?, ?, ?, ?, ?, 'new') ON CONFLICT (business_id, connection_id, kind, media_id, comment_id) DO NOTHING")
-                        .bind(crypto.randomUUID(), CM_BIZ, conn.id, cmIdText(m.id), handle || null, titleStart(m.caption, CAPTION_START) || null, typeof m.permalink === "string" && /^https:\/\//.test(m.permalink) ? m.permalink.slice(0, 500) : null, typeof m.media_type === "string" ? m.media_type.slice(0, 30) : null, cmIso(ms), cmIso(ms)).run();
+                        .bind(crypto.randomUUID(), business, conn.id, cmIdText(m.id), handle || null, titleStart(m.caption, CAPTION_START) || null, typeof m.permalink === "string" && /^https:\/\//.test(m.permalink) ? m.permalink.slice(0, 500) : null, typeof m.media_type === "string" ? m.media_type.slice(0, 30) : null, cmIso(ms), cmIso(ms)).run();
                     rows += cmWritten(ins);
                     if (cmChanges(ins) === 1) {
                         added++;
-                        const row = await env.DB.prepare("SELECT id FROM social_inbox_mention WHERE business_id = ? AND connection_id = ? AND kind = 'tag' AND media_id = ?").bind(CM_BIZ, conn.id, cmIdText(m.id)).first();
+                        const row = await env.DB.prepare("SELECT id FROM social_inbox_mention WHERE business_id = ? AND connection_id = ? AND kind = 'tag' AND media_id = ?").bind(business, conn.id, cmIdText(m.id)).first();
                         try { await sendCommentAlert(env, deps, lib, conn, personLabel("", handle, "Instagram"), "tag", "", row ? row.id : ""); } catch (e) { cmLogFail("alert failed", e); }
                     }
                 }
             }
         } catch (e) { cmLogFail("tags poll failed", e); }
-        try { await addCommentUsage(env, CM_BIZ, ms, rows); } catch (e) { cmLogFail("usage not counted", e); }
+        try { await addCommentUsage(env, business, ms, rows); } catch (e) { cmLogFail("usage not counted", e); }
+    }
     }
     return { polled, added, requests };
 }

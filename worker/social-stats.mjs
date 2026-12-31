@@ -10,6 +10,7 @@
 // ever turns a failure into a zero.
 
 import { insightsTick, missingNumbers, recentPosts, askAgain } from "./social-insights.mjs";
+import { SOCIAL_CLIENT_BUSINESSES, CLIENT_STATS_WRITE_CAP } from "./social-business.mjs";
 import { youtubeSetUp, youtubeAccess, youtubePull, youtubeStart, youtubeCallback, youtubeDisconnect, youtubeDeleteData, youtubeKeep, youtubeTick, youtubeAskAgain, youtubeView } from "./social-youtube.mjs";
 
 export const SOCIAL_GRAPH = "https://graph.facebook.com/v27.0";
@@ -55,12 +56,39 @@ function written(res) {
     return Number(m.rows_written != null ? m.rows_written : m.changes) || 0;
 }
 function usageDay(ms) { return new Date(ms).toISOString().slice(0, 10); }   // D1 counts by the UTC day
-async function usedToday(env, ms) {
+// Apex's rows are counted in social_usage, exactly as before. A client business has its OWN daily count and its own
+// smaller cap (social_usage_business): a client at its cap never touches Apex's budget, and Apex's use never a client's.
+// Until migrations/social_client_connect.sql is applied the per business table is not there: every count then stays in
+// social_usage as before (the client routes answer "Not available yet" until then, so no client reaches this).
+const BUDGET_READY = new WeakMap();
+export async function businessBudgetReady(env) {
+    try {
+        const hit = BUDGET_READY.get(env.DB);
+        if (hit && Date.now() - hit < 60000) { return true; }
+        const there = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'social_usage_business'").first();
+        if (!there) { return false; }
+        BUDGET_READY.set(env.DB, Date.now());
+        return true;
+    } catch (e) { return false; }
+}
+const isApex = (business) => business === undefined || business === null || business === "apex";
+const capOf = (business) => (isApex(business) ? SOCIAL_WRITE_CAP : CLIENT_STATS_WRITE_CAP);
+async function usedToday(env, ms, business) {
+    if (!isApex(business) && await businessBudgetReady(env)) {
+        const own = await env.DB.prepare("SELECT rows_written FROM social_usage_business WHERE business_id = ? AND day = ?").bind(business, usageDay(ms)).first();
+        return own ? Number(own.rows_written) : 0;
+    }
     const row = await env.DB.prepare("SELECT rows_written FROM social_usage WHERE day = ?").bind(usageDay(ms)).first();
     return row ? Number(row.rows_written) : 0;
 }
-async function addUsage(env, ms, rows) {
+async function addUsage(env, ms, rows, business) {
     if (!rows) { return; }
+    if (!isApex(business) && await businessBudgetReady(env)) {
+        await env.DB.prepare(
+            "INSERT INTO social_usage_business (business_id, day, rows_written) VALUES (?, ?, ?) ON CONFLICT(business_id, day) DO UPDATE SET rows_written = rows_written + excluded.rows_written"
+        ).bind(business, usageDay(ms), rows + 1).run();
+        return;
+    }
     // +1 for this row itself.
     await env.DB.prepare(
         "INSERT INTO social_usage (day, rows_written) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET rows_written = rows_written + excluded.rows_written"
@@ -138,6 +166,8 @@ async function instagramPull(deps, token, conn) {
 // The Facebook Page of this row, by its exact name, with the Page's own token.
 // Page numbers can only be read with that token. It is never saved.
 async function facebookPage(deps, token, conn) {
+    // A connection made on the Connect screen holds the Page's OWN token (token_kind "page"): it is this Page and cannot list Pages.
+    if (conn.token_kind === "page" && conn.sealed_token && /^\d+$/.test(String(conn.account_id || ""))) { return { id: String(conn.account_id), token: token }; }
     let after = "";
     for (let i = 0; i < 5; i++) {
         const r = await graph(deps, token, "/me/accounts?fields=id,name,access_token&limit=50" + after);
@@ -244,7 +274,7 @@ async function syncConnection(env, deps, conn, ms) {
         ).bind(state, at, failSince, error, conn.id, conn.business_id));
     }
     const done = await env.DB.batch(statements);
-    await addUsage(env, ms, done.reduce((n, r) => n + written(r), 0));
+    await addUsage(env, ms, done.reduce((n, r) => n + written(r), 0), conn.business_id);
     return result;
 }
 
@@ -259,7 +289,7 @@ async function scheduleNext(env, conn, job, result, ms) {
         "INSERT INTO social_job (id, business_id, connection_id, job, tries, next_run_at, last_error) VALUES (?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT(business_id, connection_id, job) DO UPDATE SET tries = excluded.tries, next_run_at = excluded.next_run_at, last_error = excluded.last_error"
     ).bind(conn.id + ":" + JOB, conn.business_id, conn.id, JOB, tries, iso(next), tries ? result : null).run();
-    await addUsage(env, ms, written(res));
+    await addUsage(env, ms, written(res), conn.business_id);
 }
 
 function syncOn(env) { return env.SOCIAL_SYNC_ENABLED === "1"; }
@@ -268,6 +298,22 @@ const KIT = {
     cap: SOCIAL_WRITE_CAP, graph, written, usedToday, addUsage, credential, hasCredential,
     target: (deps, token, conn) => conn.network === "facebook" ? facebookPage(deps, token, conn) : instagramAccount(deps, token, conn)
 };
+// The same kit for one client business: its own count and its own cap.
+const kitFor = (business) => (isApex(business) ? KIT : Object.assign({}, KIT, {
+    cap: CLIENT_STATS_WRITE_CAP,
+    usedToday: (env, ms) => usedToday(env, ms, business),
+    addUsage: (env, ms, rows) => addUsage(env, ms, rows, business)
+}));
+// A client business's numbers wait whenever Apex has a post going out (or just had one), so they can never take a
+// request Apex's own publishing needs. Also false until migrations/social_client_connect.sql is applied.
+async function clientWorkAllowed(env, ms) {
+    if (!(await businessBudgetReady(env))) { return false; }
+    try {
+        const busy = await env.DB.prepare("SELECT 1 x FROM sched_item WHERE business_id = ? AND ((status IN ('scheduled', 'preparing', 'retry') AND scheduled_for_ms <= ?) OR status = 'publishing') LIMIT 1").bind("apex", ms + 15 * 60000).first();
+        if (busy) { return false; }
+    } catch (e) { console.log("social tick: the scheduler tables are not there, nothing to wait for"); }
+    return true;
+}
 
 // ---- the five minute tick ---------------------------------------------------
 export async function socialTick(env, ms, deps) {
@@ -276,7 +322,9 @@ export async function socialTick(env, ms, deps) {
     let kept = [];
     try { kept = await youtubeKeep(env, deps, KIT, ms); } catch (e) { console.log("social youtube check failed: " + (e && e.name)); }
     if (!syncOn(env)) { return { off: true, youtube_kept: kept }; }
-    const conns = (await env.DB.prepare("SELECT * FROM social_connection ORDER BY business_id, id").all()).results || [];
+    // Apex's own channels first, exactly as before. Then, only when Apex has no post going out, at most one channel of each
+    // listed client business: with that business's own sealed token, its own count and its own cap. One failing never stops the next.
+    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? ORDER BY id").bind("apex").all()).results || [];
     const jobs = (await env.DB.prepare("SELECT business_id, connection_id, tries, next_run_at FROM social_job WHERE job = ?").bind(JOB).all()).results || [];
     const ran = [];
     let used = null;
@@ -294,21 +342,50 @@ export async function socialTick(env, ms, deps) {
     await staleAlerts(env, ms, deps);
     // A channel is only looked into once the daily count has reached it.
     const fresh = ran.length
-        ? (await env.DB.prepare("SELECT * FROM social_connection ORDER BY business_id, id").all()).results || []
+        ? (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? ORDER BY id").bind("apex").all()).results || []
         : conns;
     // Meta's post numbers and YouTube's reports are separate steps.
     const insights = await insightsTick(env, deps, KIT, fresh.filter((c) => c.network !== "youtube"), ms);
     let youtube = null;
     try { youtube = await youtubeTick(env, deps, KIT, fresh, ms); } catch (e) { console.log("social youtube step failed: " + (e && e.name)); }
-    return { ran: ran, insights: insights, youtube: youtube };
+    const clients = [];
+    try {
+        if (await clientWorkAllowed(env, ms)) {
+            for (const business of SOCIAL_CLIENT_BUSINESSES) {
+                try { clients.push(await clientTick(env, deps, business, jobs, ms)); }
+                catch (e) { console.log("social client step failed: " + (e && e.name)); }
+            }
+        }
+    } catch (e) { console.log("social client steps failed: " + (e && e.name)); }
+    return { ran: ran, insights: insights, youtube: youtube, clients: clients };
+}
+
+// One client business's turn in the tick: at most one channel's daily numbers, then its own post numbers.
+async function clientTick(env, deps, business, jobs, ms) {
+    const kit = kitFor(business);
+    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY id").bind(business).all()).results || [];
+    if (!conns.length) { return { business: "client", ran: 0 }; }
+    let ran = 0;
+    for (const conn of conns) {
+        if (ran >= 1 || !hasCredential(env, conn) || conn.state === "needs_reconnect") { continue; }
+        const job = jobs.filter((j) => j.business_id === conn.business_id && j.connection_id === conn.id)[0];
+        if (job && Date.parse(job.next_run_at) > ms) { continue; }
+        if (await kit.usedToday(env, ms) >= kit.cap) { break; }
+        const result = await syncConnection(env, deps, conn, ms);
+        await scheduleNext(env, conn, job, result, ms);
+        ran++;
+    }
+    if (ran) { return { business: "client", ran }; }
+    const insights = await insightsTick(env, deps, kit, conns, ms);
+    return { business: "client", ran, insights: insights.length };
 }
 
 // Once per outage: a channel that worked, or has been failing, and has had no
 // good update for 2 days.
 async function staleAlerts(env, ms, deps) {
     const rows = (await env.DB.prepare(
-        "SELECT id, business_id, network, name, last_success_at, fail_since FROM social_connection WHERE alerted_at IS NULL AND COALESCE(last_success_at, fail_since) <= ?"
-    ).bind(iso(ms - SOCIAL_STALE_MS)).all()).results || [];
+        "SELECT id, business_id, network, name, last_success_at, fail_since FROM social_connection WHERE business_id = ? AND alerted_at IS NULL AND COALESCE(last_success_at, fail_since) <= ?"
+    ).bind("apex", iso(ms - SOCIAL_STALE_MS)).all()).results || [];   // Apex's own channels only: a client's channel never alerts Apex staff
     for (const row of rows) {
         const claim = await env.DB.prepare("UPDATE social_connection SET alerted_at = ? WHERE id = ? AND business_id = ? AND alerted_at IS NULL")
             .bind(iso(ms), row.id, row.business_id).run();
@@ -419,7 +496,7 @@ export async function socialRefresh(env, businessId, connectionId, ms, deps) {
     const results = [];
     for (const conn of conns) {
         if (!hasCredential(env, conn)) { results.push({ id: conn.id, result: "not_available" }); continue; }
-        if (!syncOn(env) || await usedToday(env, ms) >= SOCIAL_WRITE_CAP) { results.push({ id: conn.id, result: "paused" }); continue; }
+        if (!syncOn(env) || await usedToday(env, ms, businessId) >= capOf(businessId)) { results.push({ id: conn.id, result: "paused" }); continue; }
         // The claim is one statement, so two taps at once cannot both run.
         const claim = await env.DB.prepare(
             "UPDATE social_connection SET last_manual_at = ? WHERE id = ? AND business_id = ? AND (last_manual_at IS NULL OR last_manual_at <= ?)"
@@ -430,13 +507,13 @@ export async function socialRefresh(env, businessId, connectionId, ms, deps) {
             results.push({ id: conn.id, result: "too_soon", wait: Math.max(1, wait) });
             continue;
         }
-        await addUsage(env, ms, written(claim));
+        await addUsage(env, ms, written(claim), businessId);
         const result = await syncConnection(env, deps, conn, ms);
         const job = await env.DB.prepare("SELECT tries FROM social_job WHERE business_id = ? AND connection_id = ? AND job = ?")
             .bind(businessId, conn.id, JOB).first();
         await scheduleNext(env, conn, job, result, ms);
         // The post numbers follow on the next five minute tick.
-        if (result === "updated") { await (conn.network === "youtube" ? youtubeAskAgain : askAgain)(env, KIT, conn, ms); }
+        if (result === "updated") { await (conn.network === "youtube" ? youtubeAskAgain : askAgain)(env, kitFor(businessId), conn, ms); }
         results.push({ id: conn.id, result: result === "gone" ? "not_connected" : result });
     }
     return { results: results };

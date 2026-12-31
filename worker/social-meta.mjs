@@ -264,6 +264,8 @@ export async function metaPageToken(deps, env, conn, purpose) {
         let token = null;
         try { token = await deps.open(env, conn.sealed_token); } catch (e) { token = null; }
         if (!token) { return { ok: false, kind: "needs_reconnect" }; }
+        // A connection made on the Connect screen holds the Page's OWN token: asked directly whether it is this Page.
+        if (conn.token_kind === "page") { return await sealedIsPage(deps, token, pageId); }
         r = { ok: true, token, source: "sealed" };
     } else {
         r = await resolveToken(env, conn, purpose || "read", deps);

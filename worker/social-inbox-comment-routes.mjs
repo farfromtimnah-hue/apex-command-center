@@ -9,8 +9,8 @@ import { inboxReady, addInboxUsage } from "./social-inbox.mjs";
 import { commentsReady, deleteCommentsByAuthor } from "./social-inbox-comments.mjs";
 import { metaGraph, metaPageToken, scrub } from "./social-meta.mjs";
 import { lookupProfile, writeProfile, cleanHandle } from "./social-inbox-people.mjs";
+import { socialGate, clientActor, clientLimited } from "./social-business.mjs";
 
-const CR_BIZ = "apex";
 const CR_ID_RE = /^[A-Za-z0-9_:.\-]{1,80}$/;
 const CR_DIGITS = /^\d{1,40}$/;
 const CR_H_MS = 3600000, CR_D_MS = 86400000;
@@ -20,6 +20,19 @@ export const PRIVATE_REPLY_DAYS = 7;
 export const COMMENT_REPLY_CAP_HOUR = 30;
 export const COMMENT_REPLY_CAP_DAY = 300;
 export const COMMENT_ACTION_CAP_HOUR = 120;
+
+// The only actions a client login may call (anything else is 404 for a client): no comments on/off switch, no reply
+// on someone else's post (mention reply), no delete by person.
+export const CLIENT_COMMENT_ACTIONS = ["comments-list", "mentions-list", "comment-open", "comment-reply", "comment-hide", "comment-delete", "comment-private", "mention-status"];
+const CLIENT_COMMENT_LIMITED = ["comment-reply", "comment-hide", "comment-delete", "comment-private"];
+
+// One implementation for every business: the functions below are made once per business id (CR_BIZ is fixed inside build).
+const CR_BUILT = new Map();
+function crRoutesFor(business) {
+    if (!CR_BUILT.has(business)) { CR_BUILT.set(business, crBuild(business, business !== "apex")); }
+    return CR_BUILT.get(business);
+}
+function crBuild(CR_BIZ, CR_CLIENT) {
 const crIso = (ms) => new Date(ms).toISOString();
 const crBad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
 const crNotReady = (deps) => deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false });
@@ -356,14 +369,12 @@ async function seenMention(env, deps, body, actor, ms) {
 
 // ---- the entry --------------------------------------------------------------------------------------------------------------------------
 const BODY_ACTIONS = ["comment-toggle", "comment-open", "comment-reply", "comment-hide", "comment-delete", "comment-private", "mention-reply", "mention-status", "people-delete"];
-export async function handleBsSocialComments(request, env, action, deps) {
-    const user = await deps.authenticate(request, env);
-    if (!user) { return deps.jsonErr("Unauthorized", 401); }
-    if (!deps.bsIsStaff(user)) { return deps.jsonErr("Forbidden", 403); }
+async function crHandle(request, env, action, deps, user) {
+    if (CR_CLIENT && !CLIENT_COMMENT_ACTIONS.includes(action)) { return deps.jsonErr("Not found", 404); }
     try {
         if (!(await inboxReady(env)) || !(await commentsReady(env))) { return crNotReady(deps); }
         const ms = typeof deps.now === "function" ? deps.now() : Date.now();
-        const actor = String(user.email || "").toLowerCase() || deps.actorName(user);
+        const actor = CR_CLIENT ? clientActor(user) : (String(user.email || "").toLowerCase() || deps.actorName(user));
         const d = Object.assign({}, deps, { userEmail: actor });
         if (action === "comments-list") { return await listComments(request, env, d, ms); }
         if (action === "mentions-list") { return await listMentions(request, env, d); }
@@ -386,3 +397,20 @@ export async function handleBsSocialComments(request, env, action, deps) {
         return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
     }
 }
+
+return { handle: crHandle };
+}
+
+// ---- the two entries: staff (business "apex") and the owner login of a listed client business ----------------------------
+async function crEnter(request, env, action, deps, side) {
+    const user = await deps.authenticate(request, env);
+    const gate = socialGate(user, deps, side);
+    if (gate.status === 401) { return deps.jsonErr("Unauthorized", 401); }
+    if (gate.status !== 200) { return deps.jsonErr("Forbidden", 403); }
+    if (side === "client" && CLIENT_COMMENT_LIMITED.includes(action) && await clientLimited(env, gate.business, user)) {
+        return deps.jsonErr2("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment.", 429);
+    }
+    return await crRoutesFor(gate.business).handle(request, env, action, deps, user);
+}
+export function handleBsSocialComments(request, env, action, deps) { return crEnter(request, env, action, deps, "staff"); }
+export function handlePortalSocialComments(request, env, action, deps) { return crEnter(request, env, action, deps, "client"); }

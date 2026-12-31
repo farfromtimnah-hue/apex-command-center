@@ -5,7 +5,7 @@
 //            businessOf? (tests and Phase 2 only) }
 // Post text, notes and alt text are data. They are stored and returned as plain strings, never acted on.
 
-import { socialBusinessOf } from "./social-business.mjs";
+import { socialBusinessOf, socialGate, clientActor, SCHEDULER_BUSINESS } from "./social-business.mjs";
 import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
 import { withYoutube } from "./social-youtube-publish.mjs";
 import { FORMATS, FORMAT_NETWORK, YT_FORMAT, YT_PRIVACY, cleanTitle, hasAngle, utf8Bytes, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf } from "./social-publish.mjs";
@@ -20,6 +20,7 @@ const TERMINAL = ["canceled", "published"];
 const EDITABLE = ["draft", "scheduled", "held", "failed", "retry"];
 const CANCELABLE = ["draft", "scheduled", "preparing", "retry", "held", "failed", "unknown"];   // unknown: a person checked the account and it did not go out
 const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
+const isClientApprover = (text) => typeof text === "string" && /^client:[A-Za-z0-9._@+-]{1,80}$/.test(text);
 const notFound = (deps) => deps.jsonErr2("Não encontrado.", "Not found.", 404);
 const YT_DEFAULT_PRIVACY = "public";
 const iso = (ms) => new Date(ms).toISOString();
@@ -351,7 +352,10 @@ async function scheduleAction(env, deps, biz, body, user, actor, ms) {
     const list = await itemsOfRequest(env, biz, body);
     if (list === null) { return bad(deps); }
     if (!list.length) { return notFound(deps); }
-    if (!isHumanApprover(user.email)) { return deps.jsonErr2("Só uma pessoa conectada pode aprovar.", "Only a signed in person can approve.", 403); }
+    // Who approves: a staff person's email for Apex; for a client business the client's own login ("client:<username>").
+    // The publish tick checks it again against the real login before anything goes out.
+    const approver = biz === SCHEDULER_BUSINESS ? user.email : (user.username ? clientActor(user) : "");
+    if (biz === SCHEDULER_BUSINESS ? !isHumanApprover(approver) : !isClientApprover(approver)) { return deps.jsonErr2("Só uma pessoa conectada pode aprovar.", "Only a signed in person can approve.", 403); }
     const todo = list.filter((r) => ["draft", "held"].includes(r.status));
     if (!todo.length) { return deps.jsonErr2("Nada para agendar aqui.", "Nothing to schedule here.", 409); }
     const prepared = [];
@@ -372,7 +376,7 @@ async function scheduleAction(env, deps, biz, body, user, actor, ms) {
     }
     for (const p of prepared) {
         const res = await env.DB.prepare("UPDATE sched_item SET status = 'scheduled', approved_by = ?, approved_at = ?, approved_hash = ?, error_code = NULL, error_text = NULL, attempts = 0, next_attempt_at = NULL, lock_until = NULL, container_id = NULL, unknown_outcome = 0, updated_at = ? WHERE id = ? AND business_id = ? AND status IN ('draft', 'held')")
-            .bind(user.email, iso(ms), p.hash, iso(ms), p.row.id, biz).run();
+            .bind(approver, iso(ms), p.hash, iso(ms), p.row.id, biz).run();
         if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
         await log(env, biz, p.row.id, actor, "approve", "scheduled", p.hash, ms);
     }
@@ -624,26 +628,39 @@ async function staffFile(request, env, deps, biz, id) {
     return (await serveFile(request, env, deps, row)) || notFound(deps);
 }
 
-// ---- the entry ------------------------------------------------------------------------------------------------------------------
-export async function handleBsSocialPosts(request, env, action, deps, extra) {
+// ---- the entries: ONE implementation, staff (business "apex") and the owner login of a listed client business ----------------------
+// The only actions a client login may call (anything else is 404 for a client): its own posts, slots, rhythm and files.
+// No duplicate, no "mark as posted", and no YouTube (a client business has no YouTube connection).
+export const CLIENT_POST_ACTIONS = ["list", "create", "update", "schedule", "cancel", "retry-now", "account", "rhythm", "focus", "media-start", "media-part", "media-finish", "media-remove", "media-file"];
+export function handleBsSocialPosts(request, env, action, deps, extra) { return postsEntry(request, env, action, deps, extra, "staff"); }
+export function handlePortalSocialPosts(request, env, action, deps, extra) { return postsEntry(request, env, action, deps, extra, "client"); }
+async function postsEntry(request, env, action, deps, extra, side) {
     const ms = deps.now ? deps.now() : Date.now();
-    if (action === "public-media") { return await publicMedia(request, env, deps, extra && extra.id, ms); }
+    if (action === "public-media") { return side === "staff" ? await publicMedia(request, env, deps, extra && extra.id, ms) : notFound(deps); }
     try {
         const user = await deps.authenticate(request, env);
         if (!user) { return deps.jsonErr("Unauthorized", 401); }
-        if (!deps.bsIsStaff(user)) { return deps.jsonErr("Forbidden", 403); }
-        const biz = (deps.businessOf || socialBusinessOf)(user, deps.bsIsStaff);
+        let biz;
+        if (side === "client") {
+            const gate = socialGate(user, deps, "client");
+            if (gate.status !== 200) { return deps.jsonErr("Forbidden", 403); }
+            if (!CLIENT_POST_ACTIONS.includes(action)) { return notFound(deps); }
+            biz = gate.business;
+        } else {
+            if (!deps.bsIsStaff(user)) { return deps.jsonErr("Forbidden", 403); }
+            biz = (deps.businessOf || socialBusinessOf)(user, deps.bsIsStaff);
+        }
         if (!biz) { return deps.jsonErr("Forbidden", 403); }
         const method = METHODS[action] || "POST";
         if (request.method !== method) { return deps.jsonErr("Method not allowed", 405); }
-        if (LIMITED.includes(action) && env.SOCIAL_LIMITER) {
-            const r = await env.SOCIAL_LIMITER.limit({ key: biz + ":" + user.email });
+        if (LIMITED.concat(side === "client" ? ["retry-now", "update", "account"] : []).includes(action) && env.SOCIAL_LIMITER) {
+            const r = await env.SOCIAL_LIMITER.limit({ key: biz + ":" + (user.email || user.username || "") });
             if (!r.success) { return deps.jsonErr2("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment.", 429); }
         }
         // The tables exist only after Nicole's yes to the migration. Until then: "not available yet".
         try { await env.DB.prepare("SELECT 1 AS ok FROM sched_item WHERE business_id = ? LIMIT 1").bind(biz).first(); }
         catch (e) { return deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false }); }
-        const actor = deps.actorName ? deps.actorName(user) : user.email;
+        const actor = side === "client" ? clientActor(user) : (deps.actorName ? deps.actorName(user) : user.email);
         if (action === "list") { return await listAction(request, env, deps, biz, ms); }
         if (action === "media-file") { return await staffFile(request, env, deps, biz, extra && extra.id); }
         if (action === "media-part") { return await mediaPart(request, env, deps, biz, new URL(request.url).searchParams, ms); }

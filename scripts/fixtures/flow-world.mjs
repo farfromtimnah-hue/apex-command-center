@@ -38,6 +38,10 @@ export function loadWorker() {
         });
         return "var {" + yt + "} = (function () {\n" + ytSrc + "\nreturn {" + yt + "};\n})();";
       })
+      // The business rules (worker/social-business.mjs), folded in the same way.
+      .replace(/^import \{([^}]*)\} from "\.\/social-business\.mjs";$/m, function (m5, biz) {
+        return "var {" + biz + "} = (function () {\n" + readFileSync(new URL("worker/social-business.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + biz + "};\n})();";
+      })
       .replace(/^import \{([^}]*)\} from "\.\/social-insights\.mjs";$/m, function (m2, more) {
         return "var {" + more + "} = (function () {\n" + readFileSync(new URL("worker/social-insights.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + more + "};\n})();";
       });
@@ -51,12 +55,21 @@ export function loadWorker() {
   const inboxFold = function () {
     if (inboxBody) { return inboxBody; }
     const strip = function (f) { return readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import [^\n]*\n/gm, "").replace(/^export /gm, ""); };
-    const all = ["social-meta.mjs", "social-inbox-people.mjs", "social-inbox-kinds.mjs", "social-inbox-comments.mjs", "social-inbox.mjs", "social-collab.mjs", "social-inbox-routes.mjs", "social-inbox-comment-routes.mjs"].map(strip).join("\n");
+    // Files with helper names of their own (the business rules, the erase function, the client connect and the client
+    // route table) each get an inner scope; only their exports are visible to the files folded flat between them.
+    const scoped = function (f) {
+      const text = strip(f);
+      const names = [...readFileSync(new URL("worker/" + f, root), "utf8").matchAll(/^export (?:async function|function|const|let|var) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
+      return "var {" + names.join(", ") + "} = (function () {\n" + text + "\nreturn {" + names.join(", ") + "};\n})();\n";
+    };
+    const all = scoped("social-business.mjs") + scoped("social-erase.mjs")
+      + ["social-meta.mjs", "social-inbox-people.mjs", "social-inbox-kinds.mjs", "social-inbox-comments.mjs", "social-inbox.mjs", "social-collab.mjs", "social-inbox-routes.mjs", "social-inbox-comment-routes.mjs"].map(strip).join("\n")
+      + "\n" + scoped("social-connect.mjs") + scoped("social-portal.mjs");
     inboxBody = all;
     return inboxBody;
   };
   const inboxVars = [];
-  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes|-comment-routes|-comments)?|collab)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes|-comment-routes|-comments)?|collab|connect|portal)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
   if (inboxVars.length) {
     const wanted = inboxVars.join(", ");
     src = "var {" + wanted + "} = (function () {\n" + inboxFold() + "\nreturn {" + inboxNames.join(", ") + "};\n})();\n" + src;

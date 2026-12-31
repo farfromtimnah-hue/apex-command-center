@@ -14,9 +14,12 @@ import {
     approvalHash, cleanCaption, failurePlan, isHumanApprover, nextStep, orderMedia, parseIdList, reasonOf, validateItem
 } from "./social-publish.mjs";
 import { mediaLink } from "./social-media.mjs";
+import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
 import { processYoutube } from "./social-youtube-publish.mjs";
 
 const STAFF_ROLES = ["alice", "rafa", "developer"];
+const APEX_BUSINESS = "apex";
+const CLIENT_ITEMS_PER_TICK = 1;   // after Apex's own items, so a client's posts can never take Apex's turn
 const DEFAULT_ORIGIN = "https://apex-api.farfromtimnah.workers.dev";   // UNVERIFIED: that Meta can open a signed link with a query string here
 const CAROUSEL_PIECES_PER_TICK = 8;
 const iso = (ms) => new Date(ms).toISOString();
@@ -36,6 +39,7 @@ async function logDiag(env, row, event, text, ms) {
 
 // ---- alerts: item id and account only, never the caption ----------------------------------------------------------
 async function alertPerson(env, deps, row, conn, status, code, ms) {
+    if (row.business_id !== APEX_BUSINESS) { return; }   // a client's post never alerts Apex staff: its own screen shows what happened
     const label = conn ? conn.name : row.connection_id;
     try { if (deps.notify) { await deps.notify(env, "Apex post scheduler: item " + row.id + " on " + row.connection_id + " is now " + status + " (" + code + ")."); } } catch (e) { console.error("scheduler alert failed"); }
     try {
@@ -244,14 +248,31 @@ async function claim(env, row, ms) {
     return true;
 }
 
+// A post goes out only when a real person of the SAME business approved it: a staff person for Apex, and for a client
+// business the owner login of that very business ("client:<username>", written by the schedule route).
+async function approverOk(env, row) {
+    if (row.business_id === APEX_BUSINESS) {
+        const approver = isHumanApprover(row.approved_by) ? await env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(row.approved_by).first() : null;
+        return !!approver && STAFF_ROLES.includes(approver.role);
+    }
+    const m = /^client:([A-Za-z0-9._@+-]{1,80})$/.exec(String(row.approved_by || ""));
+    if (!m || !SOCIAL_CLIENT_BUSINESSES.includes(row.business_id)) { return false; }
+    let login = null;
+    try { login = await env.DB.prepare("SELECT client_id, role FROM client_logins WHERE username = ?").bind(m[1]).first(); }
+    catch (e) { console.error("scheduler approver check: client logins not readable"); return false; }
+    return !!login && login.client_id === row.business_id && (!login.role || login.role === "client");
+}
 async function preflight(ctx, deps, row, conn) {
     const env = ctx.env, ms = ctx.ms;
-    const approver = isHumanApprover(row.approved_by) ? await env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(row.approved_by).first() : null;
-    if (!approver || !STAFF_ROLES.includes(approver.role)) { await hold(env, deps, row, conn, "approver", "", ms); return null; }
+    // Apex: the approver first, as before. Another business: its own connection and its own sealed token first (it can never
+    // reach a Worker secret), then its own approver. Nothing is sent before both hold.
+    const apex = row.business_id === APEX_BUSINESS;
+    if (apex && !(await approverOk(env, row))) { await hold(env, deps, row, conn, "approver", "", ms); return null; }
     if (!conn) { await hold(env, deps, row, conn, "not_connected", "", ms); return null; }
     if (conn.state === "needs_reconnect") { await hold(env, deps, row, conn, "needs_reconnect", "", ms); return null; }
     const token = await resolveToken(env, conn, "publish", ctx.deps);
     if (!token.ok) { await hold(env, deps, row, conn, token.kind === "bad_purpose" ? "other" : token.kind, "", ms); return null; }
+    if (!apex && !(await approverOk(env, row))) { await hold(env, deps, row, conn, "approver", "", ms); return null; }
     const media = orderMedia(row, await (async () => {
         const ids = parseIdList(row.media_ids);
         if (!ids.length) { return []; }
@@ -420,21 +441,33 @@ const connOf = (env, row) => env.DB.prepare("SELECT * FROM social_connection WHE
 // ---- the tick ------------------------------------------------------------------------------------------------------------------------------
 export async function socialPublishTick(env, nowMs, deps) {
     if (!env || env.SOCIAL_PUBLISH_ENABLED !== "1") { return { skipped: true }; }
-    let rows;
+    // ONE read. Apex's own due items come first and are worked exactly as before, with the whole request budget. Then each other
+    // business gets at most CLIENT_ITEMS_PER_TICK of its own items from what is left. Every item uses only its own business's
+    // connection and sealed token (connOf and resolveToken carry business_id); one item failing never stops the next.
+    let all;
     try {
-        rows = (await env.DB.prepare("SELECT * FROM sched_item WHERE (status IN ('scheduled', 'preparing', 'retry') AND scheduled_for_ms <= ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR (status = 'publishing' AND lock_until < ?) ORDER BY scheduled_for_ms, id LIMIT 10")
+        all = (await env.DB.prepare("SELECT * FROM sched_item WHERE (status IN ('scheduled', 'preparing', 'retry') AND scheduled_for_ms <= ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR (status = 'publishing' AND lock_until < ?) ORDER BY CASE WHEN business_id = 'apex' THEN 0 ELSE 1 END, scheduled_for_ms, id LIMIT 20")
             .bind(nowMs + CONTAINER_LEAD_MS, nowMs, nowMs).all()).results || [];
     } catch (e) { return { skipped: true, notReady: true }; }   // the tables are not there yet
-    if (!rows.length) { return { processed: 0 }; }
+    if (!all.length) { return { processed: 0 }; }
     const ctx = makeCtx(env, deps, nowMs);
     let processed = 0;
-    for (const row of rows) {
-        const step = nextStep(row, nowMs);
-        if (step === "wait" || step === "none") { await maybeStall(env, deps, row, nowMs); continue; }
-        if (processed >= MAX_ITEMS_PER_TICK) { await maybeStall(env, deps, row, nowMs); continue; }
-        processed++;
-        try { await processItem(ctx, deps, row, step); }
-        catch (e) { console.error("social publish item failed", e && e.name); }
+    const run = async (list, max) => {
+        let n = 0;
+        for (const row of list) {
+            const step = nextStep(row, nowMs);
+            if (step === "wait" || step === "none") { await maybeStall(env, deps, row, nowMs); continue; }
+            if (n >= max) { await maybeStall(env, deps, row, nowMs); continue; }
+            n++; processed++;
+            try { await processItem(ctx, deps, row, step); }
+            catch (e) { console.error("social publish item failed", e && e.name); }
+        }
+    };
+    await run(all.filter((r) => r.business_id === APEX_BUSINESS).slice(0, 10), MAX_ITEMS_PER_TICK);
+    const others = all.filter((r) => r.business_id !== APEX_BUSINESS);
+    for (const business of Array.from(new Set(others.map((r) => r.business_id)))) {
+        try { await run(others.filter((r) => r.business_id === business), CLIENT_ITEMS_PER_TICK); }
+        catch (e) { console.error("social publish client step failed", e && e.name); }
     }
     return { processed };
 }

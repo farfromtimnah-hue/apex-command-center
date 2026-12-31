@@ -116,6 +116,7 @@ export async function eraseRedesignForComments(env, biz, commentRowIds, mentionI
     chunk(commentRowIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_translation WHERE business_id = ? AND message_ref IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
     chunk(commentRowIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_thread_state WHERE business_id = ? AND kind = 'comment' AND thread_key IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
     chunk(mentionIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_thread_state WHERE business_id = ? AND kind = 'mention' AND thread_key IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
+    chunk(mentionIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_translation WHERE business_id = ? AND message_ref IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
     for (let i = 0; i < stmts.length; i += 40) { await env.DB.batch(stmts.slice(i, i + 40)); }
     return stmts.length;
 }

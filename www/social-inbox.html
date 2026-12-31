@@ -326,6 +326,8 @@
     .ib-sw input:checked + i { background: var(--gold); }
     .ib-sw input:checked + i::after { transform: translateX(16px); }
     .ib-sw input:focus-visible + i { outline: 3px solid var(--gold); outline-offset: 2px; }
+    /* display rules below would otherwise beat the hidden attribute */
+    .ib-toolbar[hidden], .ib-toolbar [hidden], .ib-conv[hidden], .ib-ctop [hidden] { display: none !important; }
     .ib-legend { font-size: 13px; color: var(--ib-ink2); margin: 0 4px; }
     .ib-legend b { color: var(--brown); }
     .ib-views { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -386,7 +388,7 @@
     .ib-conv.inbox-detail, .ib-conv.inbox-detail { background: rgba(255,255,255,.55); border-radius: 18px; }
     .ib-ctop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .ib-ctop .inbox-head { flex: 1 1 220px; }
-    .ib-ctop select, .ib-sheet select { appearance: none; -webkit-appearance: none; border: 0; background: var(--ib-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b867f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center; color: var(--text); border-radius: 999px; min-height: 44px; padding: 6px 32px 6px 14px; font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; max-width: 100%; }
+    .ib-conv select, .ib-sheet select { appearance: none; -webkit-appearance: none; border: 0; background: var(--ib-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b867f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center; color: var(--text); border-radius: 999px; min-height: 44px; padding: 6px 32px 6px 14px; font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; max-width: 100%; }
     .ib-conv .inbox-thread { max-height: 360px; padding: 2px; }
     .ib-conv .inbox-bubble.is-in { background: rgba(255,255,255,.78); }
     .ib-conv .inbox-bubble.is-out { background: var(--header); color: #fff; }
@@ -401,6 +403,10 @@
     .ib-field:focus-within { box-shadow: inset 0 0 0 2px var(--gold); background: #fff; }
     .ib-field textarea { flex: 1; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; resize: none; min-height: 44px; padding: 9px 0; outline: none; width: 100%; border-radius: 0; }
     .ib-field textarea::placeholder { color: var(--ib-ink2); opacity: 1; }
+    /* the Send button of the reply field is the old Send button (same words for a screen reader), drawn as a round black button with an arrow */
+    .ib-field .btn-main { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; border: 0; background: var(--header); color: #fff; font-size: 0; flex: none; display: grid; place-items: center; }
+    .ib-field .btn-main::after { content: "\2191"; font-size: 22px; font-weight: 700; line-height: 1; }
+    .ib-field .btn-main:hover:not(:disabled) { background: #000; }
     .ib-send { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--header); color: #fff; cursor: pointer; display: grid; place-items: center; flex: none; font-size: 18px; }
     .ib-send:hover:not(:disabled) { background: #000; }
     .ib-tpanel { border-radius: 16px; background: rgba(255,255,255,.8); padding: 8px 6px; max-height: 260px; overflow: auto; animation: ib-fade .2s ease; }
@@ -411,7 +417,7 @@
     .ib-split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .ib-col { background: rgba(255,255,255,.45); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .ib-col h4 { margin: 0 0 2px 4px; font-size: 13px; font-weight: 700; color: var(--ib-ink2); display: flex; gap: 6px; align-items: center; }
-    @media (max-width: 780px) { .ib-split { grid-template-columns: 1fr; } .ib-conv { margin: 4px 6px 10px; padding: 12px; } .ib-row { padding: 13px 14px 13px 14px; } .ib-toolbar { top: 4px; border-radius: 22px; } }
+    @media (max-width: 780px) { .ib-toolbar h2 { display: none; } .ib-toolbar { position: static; } .ib-split { grid-template-columns: 1fr; } .ib-conv { margin: 4px 6px 10px; padding: 12px; } .ib-row { padding: 13px 14px 13px 14px; } .ib-toolbar { top: 4px; border-radius: 22px; } }
     .ib-zero { text-align: center; padding: 56px 20px; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
     .ib-zero small { display: block; font-weight: 400; color: var(--ib-ink2); font-size: 16px; margin-top: 8px; letter-spacing: 0; }
     .ib-sheetbg { position: fixed; inset: 0; background: rgba(26,26,29,.45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
@@ -597,11 +603,11 @@ function escHtml(str) {
     var state = { handoffOpen: false, hand: { to: "", note: "", label: "" }, quickNodes: null, data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "", replyTo: null, quick: "", templates: null, typingAt: 0,
       // the redesign: two views of ONE list of items (direct messages, comment threads, mentions)
       items: [], counts: { inbox: 0, archived: 0 }, nextBefore: null, itemsOk: false, view: "ch", show: "inbox", org: false, skills: false, skillsChosen: false, mySkills: [], openKey: "", openKind: "", collapsed: {},
-      topics: [], staff: [], channels: [], accounts: [], prefsLoaded: false, auxLoaded: false, tb: null, sig: "", tplOpen: false, tplNote: "", sheet: "", trOn: false, trMap: {}, trBusy: false, trMsg: "", ownLang: "en", mirrorDraft: "", picCache: {}, attCache: {}, attAuto: 0 };
+      topics: [], staff: [], channels: [], accounts: [], prefsLoaded: false, auxLoaded: false, tb: null, sig: "", tplOpen: false, tplNote: "", sheet: "", trOn: false, trMap: {}, trBusy: false, trMsg: "", ownLang: "en", openSeq: 0, moreLoaded: false, mirrorDraft: "", picCache: {}, attCache: {}, attAuto: 0 };
     var POLL_MS = 30000;
-    // The first choice of the quick buttons, by role. Change a word here to change a person's first default.
+    // The first choice of the quick buttons, by role. Empty on purpose (Nicole: nothing is hidden by default).
     // After that, the last choice is remembered per person on this device.
-    var INBOX_QUICK_DEFAULTS = { rafa: "pt", alice: "en", developer: "en" };
+    var INBOX_QUICK_DEFAULTS = {};   // nothing is hidden by default: every person starts on All channels; a choice they make is remembered
     var QUICK_BUTTONS = [["all", "Todas", "All"], ["en", "Inglês", "English"], ["pt", "Português", "Portuguese"], ["forme", "Para mim", "For me"]];
     var LABEL_WORDS = { needs_reply: ["Precisa de resposta", "Needs reply"], needs_developer: ["Precisa do desenvolvedor", "Needs developer"], fyi: ["Para saber", "FYI"] };
     var LOGO_NAMES = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" };
@@ -749,7 +755,7 @@ function escHtml(str) {
         return readJson(r).then(function (body) {
           if (!r.ok) { state.loadError = body && body.available === false ? t("Ainda não disponível.", "Not available yet.") : errorText(r, body); state.data = state.data || null; }
           else { state.data = body; state.loadError = ""; }
-          return loadItems();
+          return loadItems(quiet);
         });
       }).then(function () { renderInbox(quiet); }).catch(function () {
         state.loadError = t("Sem conexão. As mensagens salvas continuam aqui.", "No connection. Saved messages stay here.");
@@ -761,13 +767,25 @@ function escHtml(str) {
       if (!state.auxPromise) { state.auxPromise = loadPrefs().then(loadAux); }
       return state.auxPromise;
     }
-    function loadItems() {
+    // quiet = the 30 second timer: it does not ask for the two counts again (they refresh whenever a person does something) and it keeps the
+    // older pages a person loaded with "Load older" (the first page is refreshed, the loaded older items stay).
+    function loadItems(quiet) {
       return ensureAux().then(function () {
         if (CLIENT_MODE || !state.data) { state.itemsOk = false; return null; }
-        return apiFetch("/api/bs/social/inbox/items" + itemsQuery({})).then(function (r) {
+        if (!quiet) { state.moreLoaded = false; }
+        return apiFetch("/api/bs/social/inbox/items" + itemsQuery(quiet ? { nocounts: "1" } : {})).then(function (r) {
           return readJson(r).then(function (body) {
             if (!r.ok || !Array.isArray(body.items)) { state.itemsOk = false; return; }
-            state.itemsOk = true; state.items = body.items; state.counts = body.counts || { inbox: 0, archived: 0 }; state.nextBefore = body.next_before || null; state.accounts = body.accounts || []; state.skillsActive = !!body.skills_active;
+            var keep = [];
+            if (quiet && state.moreLoaded && body.items.length) {
+              var fresh = {}, lastAt = body.items[body.items.length - 1].at;
+              body.items.forEach(function (i) { fresh[i.key] = true; });
+              keep = state.items.filter(function (i) { return !fresh[i.key] && i.at <= lastAt; });
+            }
+            state.itemsOk = true; state.items = body.items.concat(keep);
+            if (body.counts) { state.counts = body.counts; } else if (!state.counts) { state.counts = { inbox: 0, archived: 0 }; }
+            if (!(quiet && state.moreLoaded)) { state.nextBefore = body.next_before || null; }
+            state.accounts = body.accounts || []; state.skillsActive = !!body.skills_active;
           });
         });
       }).catch(function () { state.itemsOk = false; });
@@ -779,7 +797,7 @@ function escHtml(str) {
           if (!r.ok || !Array.isArray(body.items)) { setMsg(errorText(r, body), true); return; }
           var have = {}; state.items.forEach(function (i) { have[i.key] = true; });
           body.items.forEach(function (i) { if (!have[i.key]) { state.items.push(i); } });
-          state.nextBefore = body.next_before || null; state.counts = body.counts || state.counts;
+          state.nextBefore = body.next_before || null; state.counts = body.counts || state.counts; state.moreLoaded = true;
           renderViews();
         });
       }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); });
@@ -835,6 +853,9 @@ function escHtml(str) {
       s.addEventListener("change", function () { onchange(s.value); });
       return s;
     }
+    // The old filter form (network, language, account, state, search) is kept; it opens with the Filters button and stays open while a filter is on.
+    function filtersShown() { var f = state.filters; return !!(state.filtersOpen || f.network || f.connection_id || f.status || f.q); }
+    function applyFiltersVisibility() { document.getElementById("inboxFilters").hidden = !filtersShown(); if (state.tb) { state.tb.flt.setAttribute("aria-pressed", filtersShown() ? "true" : "false"); } }
     function renderFilters() {
       var box = document.getElementById("inboxFilters");
       box.replaceChildren();
@@ -851,6 +872,7 @@ function escHtml(str) {
       q.addEventListener("change", function () { state.filters.q = q.value; loadInbox(); });
       field(t("Buscar", "Search"), q);
       box.appendChild(form);
+      applyFiltersVisibility();
     }
 
     // Initials in a circle: plain text from the name (or the handle). A customer's picture is only the ADDRESS Meta gave (never a copy):
@@ -968,7 +990,8 @@ function escHtml(str) {
       if (state.openKey === i.key) { wrap.appendChild(detailNode()); detailNode().hidden = false; state.placed = true; }
       return wrap;
     }
-    function detailNode() { return document.getElementById("inboxDetail"); }
+    // the one panel node: found once and kept, so it survives being moved between rows (a node that is out of the page cannot be found by its id)
+    function detailNode() { if (!state.detailEl) { state.detailEl = document.getElementById("inboxDetail"); } return state.detailEl; }
     function parkDetail() { var d = detailNode(); var home = document.getElementById("inboxSplit"); if (d && home && d.parentNode !== home) { home.appendChild(d); } if (d) { d.hidden = !state.openKey; } }
     function boxNode(key, title, icons, list, open, showChan, sub) {
       var box = el("section", "ib-box" + (open ? " is-open" : ""));
@@ -1061,6 +1084,7 @@ function escHtml(str) {
       tb.org = sw("ibOrg", function (on) { setPref("organize", on ? "1" : "0"); }); bar.appendChild(tb.org.label);
       tb.skills = sw("ibSkills", function (on) { setPref("skills", on ? "1" : "0"); }); bar.appendChild(tb.skills.label);
       bar.appendChild(el("span", "ib-sp"));
+      tb.flt = btn("", "ib-btn", function () { state.filtersOpen = !state.filtersOpen; applyFiltersVisibility(); }); bar.appendChild(tb.flt);
       tb.tpl = btn("", "ib-btn", function () { openSheet("templates"); }); bar.appendChild(tb.tpl);
       tb.topic = btn("", "ib-btn", function () { openSheet("topics"); }); bar.appendChild(tb.topic);
       state.tb = tb;
@@ -1082,6 +1106,7 @@ function escHtml(str) {
       tb.skills.input.checked = !!state.skills;
       tb.skills.text.textContent = t("Meus temas", "My skills");
       tb.tpl.hidden = CLIENT_MODE; tb.topic.hidden = CLIENT_MODE;
+      tb.flt.textContent = t("Filtros", "Filters"); tb.flt.setAttribute("aria-pressed", filtersShown() ? "true" : "false");
       tb.tpl.textContent = t("Modelos", "Templates");
       tb.topic.textContent = t("Novo tema", "New topic");
       tb.s1.hidden = false;
@@ -1092,7 +1117,6 @@ function escHtml(str) {
       if (key === "view") { state.view = value; }
       else if (key === "organize") { state.org = value === "1"; }
       else if (key === "skills") { state.skills = value === "1"; state.skillsChosen = true; }
-      else if (key === "own_lang") { state.ownLang = value; }
       var k = "apex_inbox_pref:" + (myEmail() || "me") + ":" + key;
       if (CLIENT_MODE) { storeSet("localStorage", k, value); }
       else { post("/api/bs/social/inbox/prefs/set", { key: key, value: value }).then(function (res) { if (!res.ok) { setMsg(errorText({ ok: false }, res.body), true); } }).catch(function () { setMsg(t("Sem conexão. A escolha vale só nesta visita.", "No connection. The choice only lasts for this visit."), true); }); }
@@ -1111,7 +1135,6 @@ function escHtml(str) {
         var p = (res.ok && res.body.prefs) || {};
         if (p.view === "ml") { state.view = "ml"; }
         state.org = p.organize === "1";
-        if (p.own_lang === "en" || p.own_lang === "pt") { state.ownLang = p.own_lang; }
         if (p.skills === "1" || p.skills === "0") { state.skills = p.skills === "1"; state.skillsChosen = true; }
         state.prefsLoaded = true;
       }).catch(function () { state.prefsLoaded = true; });
@@ -1164,6 +1187,7 @@ function escHtml(str) {
       return null;
     }
     function resetPanel() {
+      state.openSeq++; state.trBusy = false;
       state.openKey = ""; state.openKind = ""; state.current = ""; state.detail = null; state.cdetail = null; state.mdetail = null; state.confirm = ""; state.handoffOpen = false;
       state.trOn = false; state.trMap = {}; state.trMsg = ""; state.mirrorDraft = ""; state.tplOpen = false; state.tplNote = ""; state.attAuto = 0; state.replyTo = null;
       cx.composer = ""; cx.draft = ""; cx.confirm = ""; cx.mention = "";
@@ -1184,7 +1208,9 @@ function escHtml(str) {
     }
     function openThread(i) {
       cx.panel = true;
+      var seq = ++state.openSeq;
       return cxCall("/api/bs/social/inbox/comments/thread", "POST", { id: i.id }).then(function (res) {
+        if (seq !== state.openSeq) { return null; }   // the person opened something else meanwhile: this answer is not theirs any more
         if (!res.ok) { setMsg(cxErr(res), true); state.cdetail = null; } else { state.cdetail = res.body; i.unread = 0; setMsg(""); }
         renderInbox();
         return loadInbox(true);
@@ -1196,8 +1222,10 @@ function escHtml(str) {
       state.current = id; state.confirm = ""; state.draft = ""; state.handoffOpen = false; state.hand = { to: "", note: "", label: "" };
       if (isNew) { state.attAuto = 0; state.trOn = false; state.trMap = {}; state.tplOpen = false; state.tplNote = ""; }
       state.openKey = "dm:" + id; state.openKind = "dm";
+      var seq = ++state.openSeq;
       return apiFetch("/api/bs/social/inbox/open", { method: "POST", body: { conversation_id: id } }).then(function (r) {
         return readJson(r).then(function (body) {
+          if (seq !== state.openSeq) { return null; }   // another conversation was opened meanwhile: show only the latest one
           if (!r.ok) { setMsg(errorText(r, body), true); state.detail = null; }
           else { state.detail = body; setMsg(""); }
           renderDetail();
@@ -1289,7 +1317,8 @@ function escHtml(str) {
     }
     function langFull(l) { return l === "pt" ? t("Português (Brasil)", "Portuguese (Brazil)") : t("Inglês", "English"); }
     function custLang(i) { return i && i.language === "pt" ? "pt" : "en"; }
-    function mirrorLang(i) { var cl = custLang(i); return state.ownLang !== cl ? state.ownLang : (cl === "pt" ? "en" : "pt"); }
+    // the mirror is always the other language of the pair (English and Brazilian Portuguese)
+    function mirrorLang(i) { return custLang(i) === "pt" ? "en" : "pt"; }
     function setItemField(i, f) { var it = findItem(i.key); if (it) { Object.keys(f).forEach(function (k) { it[k] = f[k]; }); } }
 
     function topicSelect(i) {
@@ -1366,9 +1395,10 @@ function escHtml(str) {
     }
     function loadMirror(i) {
       var target = mirrorLang(i);
-      var kind = i.kind, id = i.id;
+      var kind = i.kind, id = i.id, key = state.openKey;
       state.trBusy = true; renderDetail();
       return post("/api/bs/social/inbox/translate/thread", { kind: kind, id: id, target: target }).then(function (res) {
+        if (state.openKey !== key) { return null; }   // another item is open now
         state.trBusy = false;
         if (!res.ok) { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); renderDetail(); return; }
         (res.body.translations || []).forEach(function (x) { state.trMap[x.ref] = x.text; });
@@ -1379,7 +1409,9 @@ function escHtml(str) {
       var v = ta.value.trim();
       if (!v) { state.trMsg = t("Escreva o texto primeiro.", "Write the text first."); renderDetail(); return Promise.resolve(); }
       state.mirrorDraft = ta.value; state.trBusy = true; state.trMsg = "";
+      var key = state.openKey;
       return post("/api/bs/social/inbox/translate", { text: v, target: custLang(i) }).then(function (res) {
+        if (state.openKey !== key) { return null; }   // a translation for one customer never lands in another customer's reply box
         state.trBusy = false;
         if (!res.ok) { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); renderDetail(); return; }
         // the translation goes into the real reply box: the person reads it and presses Send. Translate never sends.
@@ -1412,10 +1444,6 @@ function escHtml(str) {
         "Translate: " + langFull(custLang(i)) + " and " + langFull(mirrorLang(i)) + ". Type in your language on the mirror side, press Translate, check the box on the original side, then Send. Translate never sends."));
       var wrap = el("div", "");
       wrap.appendChild(intro);
-      var langPick = el("label", "ib-note");
-      langPick.appendChild(el("span", "", t("Eu escrevo em: ", "I write in: ")));
-      var ls = select("ownLang", state.ownLang, [["en", "Inglês", "English"], ["pt", "Português (Brasil)", "Portuguese (Brazil)"]], function (v) { setPref("own_lang", v); });
-      langPick.appendChild(ls); wrap.appendChild(langPick);
       if (state.trMsg) { wrap.appendChild(el("div", "sc-state is-warn", state.trMsg)); }
       var sp = el("div", "ib-split");
       var a = el("div", "ib-col"); var ha = el("h4", ""); ha.appendChild(flagNode(custLang(i))); ha.appendChild(document.createTextNode(t("Original, ", "Original, ") + langFull(custLang(i)))); a.appendChild(ha);
@@ -1447,7 +1475,12 @@ function escHtml(str) {
       }
       raw = raw.split("{channel}").join(channelWords(i.network, i.language));
       if (name) { raw = raw.split("{name}").join(name); }
-      else { raw = raw.replace(/^\{name\}[,;:]?\s*/, "").replace(/\s*\{name\}/g, ""); }
+      else {
+        // no name: drop it with the comma before it ("Thanks, {name}!" becomes "Thanks!") and, at the start, the comma after it
+        var lead = /^\{name\}[,;:]?\s*/.test(raw);
+        raw = raw.replace(/^\{name\}[,;:]?\s*/, "").replace(/[,;:]?[ \t]*\{name\}/g, "");
+        if (lead) { raw = raw.charAt(0).toUpperCase() + raw.slice(1); }
+      }
       return { text: raw.replace(/[ \t]{2,}/g, " ").trim() };
     }
     function insertTemplate(tpl, i) {
@@ -1686,7 +1719,7 @@ function escHtml(str) {
     }
     // the key e archives the open item, only when nobody is typing
     function archiveKey(ev) {
-      if (!state.openKey || CLIENT_MODE || !ev || ev.key !== "e" || ev.ctrlKey || ev.metaKey || ev.altKey || state.sheet) { return false; }
+      if (!state.openKey || CLIENT_MODE || cx.tab !== "messages" || !ev || ev.key !== "e" || ev.ctrlKey || ev.metaKey || ev.altKey || state.sheet) { return false; }
       var tg = ev.target, tag = tg && tg.tagName ? String(tg.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (tg && tg.isContentEditable)) { return false; }
       var i = panelItem(); if (!i) { return false; }
@@ -1762,14 +1795,27 @@ function escHtml(str) {
     function closeSheet() { state.sheet = ""; document.getElementById("ibSheetBg").className = "ib-sheetbg"; renderInbox(); }
     function sheetField(label, node) { var w = el("div", ""); w.appendChild(el("label", "", label)); w.appendChild(node); return w; }
     function textInput(id, value, ph) { var n = el("input", ""); n.setAttribute("type", "text"); n.setAttribute("id", id); n.setAttribute("maxlength", "80"); if (ph) { n.setAttribute("placeholder", ph); } n.value = value || ""; return n; }
-    function renderSheet() {
-      var s = sheetNode(); s.replaceChildren();
+    // keep = redraw after a message or a refusal: what the person typed in the sheet is put back (by field id)
+    function sheetFields(n, out, nodes) {
+      var kids = n.children || [];
+      for (var k = 0; k < kids.length; k++) {
+        var c = kids[k], tg = String(c.tagName || "").toUpperCase();
+        if ((tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT") && c.id) { out[c.id] = c.value; if (nodes) { nodes[c.id] = c; } }
+        sheetFields(c, out, nodes);
+      }
+      return out;
+    }
+    function renderSheet(keep) {
+      var s = sheetNode();
+      var typed = keep ? sheetFields(s, {}) : null;
+      s.replaceChildren();
       if (!state.sheet) { return; }
       if (state.sheet === "templates") { sheetTemplates(s); } else { sheetTopics(s); }
       var done = btn(t("Pronto", "Done"), "ib-btn", closeSheet); done.setAttribute("id", "ibSheetDone"); done.style.marginTop = "16px"; s.appendChild(done);
       if (state.sheetMsg) { s.appendChild(el("div", "sc-state " + (state.sheetErr ? "is-warn" : ""), state.sheetMsg)); }
+      if (typed) { var nodes = {}; sheetFields(s, {}, nodes); Object.keys(typed).forEach(function (id) { if (nodes[id] && typeof typed[id] === "string") { nodes[id].value = typed[id]; } }); }
     }
-    function sheetSay(text, isErr) { state.sheetMsg = text || ""; state.sheetErr = !!isErr; renderSheet(); }
+    function sheetSay(text, isErr) { state.sheetMsg = text || ""; state.sheetErr = !!isErr; renderSheet(true); }
     function saveTemplate(body) {
       return post("/api/bs/social/inbox/templates/save", body).then(function (res) {
         if (!res.ok) { sheetSay(errorText({ ok: false }, res.body), true); return; }
@@ -1857,7 +1903,7 @@ function escHtml(str) {
       });
       var sd = state.skillsData;
       s.appendChild(el("label", "", t("Habilidades de cada pessoa", "Each person's skills")));
-      if (!sd) { s.appendChild(el("p", "", t("Não foi possível carregar as habilidades.", "The skills could not be loaded."))); return; }
+      if (!sd || !Array.isArray(sd.people)) { s.appendChild(el("p", "", t("Não foi possível carregar as habilidades.", "The skills could not be loaded."))); return; }
       sd.people.forEach(function (p) {
         var mineRow = p.id === sd.me, can = mineRow || sd.can_edit_all;
         var r = el("div", "ib-trow"); r.appendChild(el("div", "", p.name + (mineRow ? t(" (você)", " (you)") : "")));

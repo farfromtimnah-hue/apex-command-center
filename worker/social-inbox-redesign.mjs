@@ -130,10 +130,11 @@ async function listItems(request, env, deps, ms, actor) {
     const ids = dmRows.slice(0, limit).map((r) => r.id);
     const latest = new Map(), collabIds = new Set(), pics = new Map();
     if (ids.length) {
-        const rows = (await env.DB.prepare("SELECT m.conversation_id, m.text, m.attachments FROM social_inbox_message m WHERE m.business_id = ? AND m.direction = 'inbound' AND m.conversation_id IN (" + placeholders(ids) + ") AND m.created_at = (SELECT MAX(m2.created_at) FROM social_inbox_message m2 WHERE m2.conversation_id = m.conversation_id AND m2.business_id = m.business_id AND m2.direction = 'inbound')").bind(BIZ, ...ids).all()).results || [];
+        const rows = (await env.DB.prepare("SELECT m.id, m.conversation_id, m.text, m.attachments FROM social_inbox_message m WHERE m.business_id = ? AND m.direction = 'inbound' AND m.conversation_id IN (" + placeholders(ids) + ") AND m.created_at = (SELECT MAX(m2.created_at) FROM social_inbox_message m2 WHERE m2.conversation_id = m.conversation_id AND m2.business_id = m.business_id AND m2.direction = 'inbound')").bind(BIZ, ...ids).all()).results || [];
         rows.forEach((r) => { if (!latest.has(r.conversation_id)) { latest.set(r.conversation_id, r); } });
         if (await tableThere(env, "social_collab_invite")) {
-            ((await env.DB.prepare("SELECT conversation_id FROM social_collab_invite WHERE business_id = ? AND conversation_id IN (" + placeholders(ids) + ")").bind(BIZ, ...ids).all()).results || []).forEach((r) => collabIds.add(r.conversation_id));
+            // Collab only for the message the invite arrived in: a later plain message of the same person is a DM again
+            ((await env.DB.prepare("SELECT conversation_id, message_id FROM social_collab_invite WHERE business_id = ? AND message_id IS NOT NULL AND conversation_id IN (" + placeholders(ids) + ")").bind(BIZ, ...ids).all()).results || []).forEach((r) => { const m = latest.get(r.conversation_id); if (m && m.id === r.message_id) { collabIds.add(r.conversation_id); } });
         }
         ((await env.DB.prepare("SELECT conversation_id, url FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id IN (" + placeholders(ids) + ")").bind(BIZ, ...ids).all()).results || []).forEach((r) => { const u = cleanPicUrl(r.url || ""); if (u) { pics.set(r.conversation_id, u); } });
     }
@@ -179,7 +180,7 @@ async function listItems(request, env, deps, ms, actor) {
     const page = items.slice(0, limit);
     const more = items.length > limit;
     return deps.jsonOk({
-        me: actor, items: page, counts: await countItems(env, f), next_before: more ? page[page.length - 1].at + "|" + page[page.length - 1].sid : null, skills_active: mine.length > 0,
+        me: actor, items: page, counts: q.get("nocounts") === "1" ? null : await countItems(env, f), next_before: more ? page[page.length - 1].at + "|" + page[page.length - 1].sid : null, skills_active: mine.length > 0,
         accounts: conns.map((a) => ({ id: a.id, network: a.network, language: a.language || null, name: a.name || null, handle: a.handle || null }))
     });
 }
@@ -366,7 +367,7 @@ export async function claudeTranslate(env, deps, texts, target) {
         res = await deps.fetch(deps.claudeUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-api-key": env.CLAUDE_API_KEY, "anthropic-version": "2023-06-01" },
-            body: JSON.stringify({ model: modelOf(env), max_tokens: Math.min(8192, 1500 + texts.reduce((n, s) => n + Array.from(s).length, 0) * 3), system: translationSystem(target), messages: [{ role: "user", content: "<texts>" + JSON.stringify(texts) + "</texts>" }] })
+            body: JSON.stringify({ model: modelOf(env), max_tokens: Math.min(16000, 1500 + texts.reduce((n, s) => n + Array.from(s).length, 0) * 3), system: translationSystem(target), messages: [{ role: "user", content: "<texts>" + JSON.stringify(texts).replace(/</g, "\\u003c") + "</texts>" }] })
         });
     } catch (e) { console.log("translate: no answer " + scrub(e && e.name)); return Object.assign({ ok: false, status: 502 }, TFAIL); }
     if (!res || !res.ok) { console.log("translate: Claude answered " + (res && res.status)); return Object.assign({ ok: false, status: 502 }, TFAIL); }

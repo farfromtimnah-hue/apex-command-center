@@ -14,7 +14,13 @@ import { lookupProfile, writeProfile, personLabel, idLabel, MAX_INBOUND_FOR_LOOK
 import { collectChanges, isChangeMid, commentsReady, commentsUsedToday, addCommentUsage, alertCommentCapOnce, COMMENT_WRITE_CAP, processChange, deleteCommentsOfConnection, deleteCommentsByAuthor } from "./social-inbox-comments.mjs";
 import { describeItem, markerOf, pushBody, hostOf, titleStart, emojiOf } from "./social-inbox-kinds.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
-import { eraseRedesignForConversations } from "./social-inbox-redesign-lib.mjs";
+import { eraseRedesignForConversations, redesignReady } from "./social-inbox-redesign-lib.mjs";
+
+// Cached translations of one message (the words changed, so the old translation is wrong). Does nothing before the migration.
+async function dropTranslations(env, business, messageId) {
+    if (!(await redesignReady(env))) { return; }
+    await env.DB.prepare("DELETE FROM social_inbox_translation WHERE business_id = ? AND message_ref = ?").bind(business, messageId).run();
+}
 import { SOCIAL_CLIENT_BUSINESSES, CLIENT_INBOX_WRITE_CAP, CLIENT_COMMENT_WRITE_CAP } from "./social-business.mjs";
 
 export const SOCIAL_INBOX_WRITE_CAP = 5000;      // rows a day, counted apart from social_stats' cap
@@ -433,6 +439,7 @@ async function processExtra(env, deps, ev, ms, count) {
         if (!Array.isArray(list)) { list = []; }
         if (!list.some((a) => a && a.type === "context" && a.what === "edited")) { list.push({ n: list.length, type: "context", saved: false, what: "edited" }); }
         count(written(await env.DB.prepare("UPDATE social_inbox_message SET text = ?, attachments = ? WHERE id = ? AND business_id = ?").bind(e.text, JSON.stringify(list), m.id, business).run()));
+        await dropTranslations(env, business, m.id);   // an edited message must be translated again
         return "processed";
     }
     // a reaction: shown in the thread as a line; an alert only when it is to a message Apex sent

@@ -232,6 +232,7 @@ async function deleteComment(env, deps, body, actor, ms) {
     await env.DB.prepare("UPDATE social_inbox_comment SET status = 'deleted', text = NULL, author_name = NULL, author_handle = NULL, handled_by = ?, handled_at = ? WHERE id = ? AND business_id = ?").bind(actor, crIso(ms), c.id, CR_BIZ).run();
     // the raw webhook copy holds the comment text and the username too: it goes with the text
     await env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND mid IN (?, ?)").bind(CR_BIZ, "c:" + c.comment_id, "x:" + String(c.comment_id).replace(/^r:/, "")).run();
+    if (await redesignReady(env)) { await env.DB.prepare("DELETE FROM social_inbox_translation WHERE business_id = ? AND message_ref = ?").bind(CR_BIZ, c.id).run(); }   // the translated words go with the words
     await crAudit(env, actor, "comment_delete", c.id, ms);
     return deps.jsonOk({ status: "deleted" });
 }

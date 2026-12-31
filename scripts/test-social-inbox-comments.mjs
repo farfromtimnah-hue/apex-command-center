@@ -72,6 +72,17 @@ try {
     t("the same post is never fetched twice", p.calls.filter((x) => x.url.includes("/" + MEDIA + "?")).length, 1);
     await deliver(env, p, igChange({ id: "17990000000000005", parent: CID, text: "a reply in the thread" }));
     t("a reply to a comment is stored with its parent", one(env, "SELECT parent_comment_id p FROM social_inbox_comment WHERE comment_id = '17990000000000005'").p, CID);
+    // the redesign's reopen write must never cost a comment its alert (review S10)
+    env.raw.exec(readFileSync(here("migrations/social_inbox_redesign.sql"), "utf8"));
+    const first = comments(env)[0];
+    env.raw.prepare("INSERT INTO social_inbox_thread_state (business_id, kind, thread_key, archived_at, updated_at) VALUES ('apex', 'comment', ?, '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z')").run(first.id);
+    env.raw.exec("CREATE TRIGGER boom BEFORE UPDATE ON social_inbox_thread_state BEGIN SELECT RAISE(ABORT, 'boom'); END;");
+    const pushesBefore = p.pushes.length;
+    const rBoom = await deliver(env, p, igChange({ id: "17990000000000009", from: first.author_key, text: "comment while the reopen write fails" }));
+    t("when the reopen write fails the comment is still stored and its alert is still sent", [rBoom.status, comments(env).some((x) => x.comment_id === "17990000000000009"), p.pushes.length > pushesBefore], [200, true, true]);
+    env.raw.exec("DROP TRIGGER boom");
+    await deliver(env, p, igChange({ id: "17990000000000010", from: first.author_key, text: "a new comment on the archived thread" }));
+    t("a new comment on an archived thread brings it back (the archived mark is cleared)", one(env, "SELECT archived_at a FROM social_inbox_thread_state WHERE thread_key = ?", first.id).a, null);
   }
   {
     // an Apex made post is found in sched_item first

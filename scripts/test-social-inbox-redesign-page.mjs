@@ -71,7 +71,8 @@ const TEMPLATES = [
   { id: "tpl-pay-link", title: "Send the pay link", text: "Hi {name}! Here is the link to subscribe: {pay_link}", group_name: "Pricing and signup", text_pt: "Oi {name}! Aqui está o link para assinar: {pay_link}", quick: true, retired: false },
   { id: "t2", title: "Thanks", text: "Thank you {name}!", group_name: "Thanks and follow up", text_pt: "Obrigada {name}!", quick: true, retired: false },
   { id: "t3", title: "Hello then", text: "{name}, we are on it.", group_name: "Support", text_pt: "", quick: false, retired: false },
-  { id: "t4", title: "Old one", text: "retired text", group_name: "Support", text_pt: "", quick: true, retired: true }];
+  { id: "t4", title: "Old one", text: "retired text", group_name: "Support", text_pt: "", quick: true, retired: true },
+  { id: "t5", title: "Comma first", text: "Thanks, {name}! See you.", group_name: "Support", text_pt: "", quick: false, retired: false }];
 const CHANNELS = [{ connection_id: "ig-en", network: "instagram", language: "en", name: "apex.en", pay_link: null, pay_link_default: "https://apex.resonateai.online/join/pay.html?src=ig&lang=en", pay_link_effective: "https://apex.resonateai.online/join/pay.html?src=ig&lang=en" },
   { connection_id: "ig-pt", network: "instagram", language: "pt", name: "apex.pt", pay_link: null, pay_link_default: "https://apex.resonateai.online/join/pt/pay.html?src=igbr&lang=pt", pay_link_effective: "https://apex.resonateai.online/join/pt/pay.html?src=igbr&lang=pt" },
   { connection_id: "fb-en", network: "facebook", language: "en", name: "Apex Page", pay_link: null, pay_link_default: null, pay_link_effective: null }];
@@ -89,13 +90,14 @@ const mkConv = (o) => Object.assign({ id: "d1", connection_id: "ig-pt", network:
 function boot(opts) {
   const o = opts || {};
   const doc = { created: [], nodes: {}, createElement(tag) { const n = new FakeNode(tag, doc); doc.created.push(n); return n; }, createTextNode(s) { return Object.assign(new FakeNode("#text", doc), { _text: String(s) }); }, getElementById(id) { return doc.nodes[id] || (doc.nodes[id] = Object.assign(new FakeNode("div", doc), { id })); }, addEventListener(type, fn) { (doc.docListeners[type] = doc.docListeners[type] || []).push(fn); }, docListeners: {}, visibilityState: "visible", body: new FakeNode("body") };
-  const ctx = { doc, posted: [], en: true, files: [], store: {}, clipboard: null, items: (o.items || ITEMS).slice(), opened: {}, calls: {} };
+  const ctx = { releases: [], doc, posted: [], en: true, files: [], store: {}, clipboard: null, items: (o.items || ITEMS).slice(), opened: {}, calls: {} };
   const mem = (x) => ({ getItem: (k) => (k in x ? x[k] : null), setItem: (k, v) => { x[k] = String(v); }, removeItem: (k) => { delete x[k]; } });
   const session = { apex_role: o.role === undefined ? "" : o.role, apex_email: "nicole@x.test" };
   const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, blob: async () => ({ size: 3 }) });
   const router = async (path, fo) => {
     const method = (fo && fo.method) || "GET", p = path.split("?")[0];
     ctx.posted.push([path, fo && fo.body, method]);
+    if (ctx.holdIf && ctx.holdIf(p, fo && fo.body)) { await new Promise((r) => { ctx.releases.push(r); }); }
     if (o.client) {
       if (p === "/api/bs/social/inbox") { return reply(200, { me: "", people: [], handoff_ready: false, for_me_count: 0, conversations: [mkConv({ id: "d1", unread_count: 1, customer_label: "Maria Souza", assigned_to: "rafa@x.test" }), mkConv({ id: "d9", status: "done", customer_label: "Old Lead" })], unread_total: 1, counts: {}, next_before: null, accounts: ACCOUNTS }); }
       if (/inbox\/open/.test(p)) { return reply(200, ctx.opened); }
@@ -105,8 +107,9 @@ function boot(opts) {
     if (p === "/api/bs/social/inbox/items") {
       const q = new URLSearchParams(path.split("?")[1] || "");
       const arch = q.get("show") === "archived";
+      if (q.get("before")) { return reply(200, { me: "nicolel@x.test", items: [item({ id: "old1", at: iso(-500), name: "Older Person", preview: "an old one" })], counts: { inbox: 7, archived: 0 }, next_before: null, accounts: ACCOUNTS.map((a) => ({ id: a.id, network: a.network, language: a.language, name: a.name })) }); }
       const list = ctx.items.filter((i) => !!i.archived === arch && (!q.get("language") || i.language === q.get("language")));
-      return reply(200, { me: "nicole@x.test", items: list, counts: { inbox: ctx.items.filter((i) => !i.archived).length, archived: ctx.items.filter((i) => i.archived).length }, next_before: ctx.more || null, accounts: ACCOUNTS.map((a) => ({ id: a.id, network: a.network, language: a.language, name: a.name })), skills_active: false });
+      return reply(200, { me: "nicole@x.test", items: list, counts: q.get("nocounts") === "1" ? null : { inbox: ctx.items.filter((i) => !i.archived).length, archived: ctx.items.filter((i) => i.archived).length }, next_before: ctx.more || null, accounts: ACCOUNTS.map((a) => ({ id: a.id, network: a.network, language: a.language, name: a.name })), skills_active: false });
     }
     if (p === "/api/bs/social/inbox/skills") { return reply(200, { people: STAFF.map((x) => ({ id: x.id, email: x.email, name: x.name, role: x.role, topic_ids: [] })), me: STAFF[0].id, can_edit_all: true }); }
     if (p === "/api/bs/social/inbox/prefs") { return reply(200, { prefs: ctx.prefs || {} }); }
@@ -319,7 +322,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   c.find(c.doc.nodes.inboxDetail, (n) => n.id === "mirrorReply").value = "again";
   c.btnByText(c.find(c.doc.nodes.inboxDetail, (n) => n.className === "ib-split").children[1], "Translate").click(); await c.flush();
   t("when the daily cap is used up the page says Translation is paused for today", /Translation is paused for today\./.test(c.doc.nodes.inboxDetail.textContent), true);
-  t("the language choice of the person is a select that saves per person", !!c.find(c.doc.nodes.inboxDetail, (n) => n.id === "ownLang"), true);
+  t("the \"I write in\" setting is gone (with two languages the mirror is always the other one): no own language select, the mirror of a Portuguese customer is English", [!!c.find(c.doc.nodes.inboxDetail, (n) => n.id === "ownLang"), /Mirror, English/.test(c.doc.nodes.inboxDetail.textContent)], [false, true]);
   c.btnByText(c.doc.nodes.inboxDetail, "Close translate").click(); await c.flush();
   t("Close translate returns to one column", c.all(c.doc.nodes.inboxDetail, (n) => n.className === "ib-col").length, 0);
 }
@@ -370,6 +373,70 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   c.rows()[0].click(); await c.flush();
   const det = c.doc.nodes.inboxDetail;
   t("client mode panel: Collapse only (no topic, assign, translate, archive, templates); the emoji is text; a picture stays a plain note with no file route", [c.all(det, (n) => n.tagName === "SELECT").length, !!c.btnByText(det, "Collapse"), !!c.btnByText(det, "Translate"), !!c.btnByText(det, "Archive"), c.all(det, (n) => /ib-chip/.test(n.className)).length, /hi 😀/.test(det.textContent), c.files.length, /attachment \(image\/png\)/.test(det.textContent)], [0, true, false, false, 0, true, 0, true]);
+}
+
+// ---- review fixes: late answers, Load older, the sheet, the e key, the name rule --------------------------------------------------------------------------------
+{
+  // B1: an answer that comes back after the person opened another customer never touches the new panel
+  const c = boot(); c.more = null;
+  c.opened = { d1: { conversation: mkConv({ id: "d1", customer_label: "Maria Souza" }), window_open: true, window_hours_left: 20, messages: [{ id: "m1", direction: "inbound", mid: "mid1", text: "MARIA THREAD TEXT", attachments: [], created_at: iso(48) }] },
+    d4: { conversation: mkConv({ id: "d4", connection_id: "fb-en", network: "facebook", language: "en", customer_label: "Tom Reilly", customer_name: "" }), window_open: true, window_hours_left: 5, messages: [{ id: "t1", direction: "inbound", mid: "mt1", text: "TOM THREAD TEXT", attachments: [], created_at: iso(5) }] } };
+  await c.start();
+  c.holdIf = (p, b) => /inbox\/open$/.test(p) && b && b.conversation_id === "d1";
+  c.rows(c.boxes()[1])[0].click(); await c.flush();           // Maria's answer is held
+  c.holdIf = null;
+  c.rows(c.boxes()[2])[0].click(); await c.flush();           // Tom opens
+  c.releases.splice(0).forEach((r) => r()); await c.flush();  // Maria's answer arrives last
+  const det = c.doc.nodes.inboxDetail;
+  t("B1: an open that answers late (Maria) does not replace the conversation the person opened last (Tom)", [/TOM THREAD TEXT/.test(det.textContent), /MARIA THREAD TEXT/.test(det.textContent), c.win.eval ? 0 : 0], [true, false, 0]);
+  // a late translation never fills another customer's reply box
+  c.rows(c.boxes()[1])[0].click(); await c.flush();
+  c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
+  const mir = c.find(c.doc.nodes.inboxDetail, (n) => n.id === "mirrorReply"); mir.value = "Written for Maria only"; mir.fire("input");
+  c.holdIf = (p) => p === "/api/bs/social/inbox/translate";
+  c.btnByText(c.find(c.doc.nodes.inboxDetail, (n) => n.className === "ib-split").children[1], "Translate").click(); await c.flush();
+  c.holdIf = null;
+  c.rows(c.boxes()[2])[0].click(); await c.flush();
+  c.releases.splice(0).forEach((r) => r()); await c.flush();
+  t("B1: a translation that returns after Tom was opened is dropped: Tom's reply box stays empty", [/TOM THREAD TEXT/.test(c.doc.nodes.inboxDetail.textContent), (c.find(c.doc.nodes.inboxDetail, (n) => n.id === "replyText") || {}).value], [true, ""]);
+}
+{
+  // S1: Load older survives the 30 second refresh
+  const c = boot(); c.more = "2026-12-30T19:00:00.000Z|zz"; await c.start();
+  t("S1: Load older is offered when there is a next page", !!c.btnByText(c.list(), "Load older"), true);
+  c.more = null;
+  c.btnByText(c.list(), "Load older").click(); await c.flush();
+  t("S1: the older item is added", c.rows().some((r) => /Older Person/.test(r.textContent)), true);
+  await c.win.loadInbox(true); await c.flush();
+  t("S1: the 30 second refresh keeps the older item and does not ask for the counts again", [c.rows().some((r) => /Older Person/.test(r.textContent)), c.posted.filter((p) => /inbox\/items/.test(p[0])).pop()[0].includes("nocounts=1")], [true, true]);
+  await c.win.loadInbox(); await c.flush();
+  t("S1: a refresh the person asked for starts again from the first page", c.rows().some((r) => /Older Person/.test(r.textContent)), false);
+}
+{
+  // S2: a refused save does not empty the sheet; S5: the e key in another tab; S8: the name rule; S6 default
+  const c = boot(); await c.start();
+  c.btnByText(c.tb(), "Templates").click(); await c.flush();
+  c.find(c.doc.nodes.ibSheet, (n) => n.id === "tplName").value = "My new reply";
+  c.find(c.doc.nodes.ibSheet, (n) => n.id === "tplPt").value = "Texto em português";
+  c.btnByText(c.doc.nodes.ibSheet, "Add template").click(); await c.flush();
+  t("S2: a missing English text is said in the sheet and what was typed stays", [/Add a name and the English text first/.test(c.doc.nodes.ibSheet.textContent), c.find(c.doc.nodes.ibSheet, (n) => n.id === "tplName").value, c.find(c.doc.nodes.ibSheet, (n) => n.id === "tplPt").value], [true, "My new reply", "Texto em português"]);
+  const e = boot();
+  e.opened = { d3: { conversation: mkConv({ id: "d3", connection_id: "ig-en", language: "en" }), window_open: true, window_hours_left: 5, messages: [] } };
+  await e.start();
+  e.rows(e.boxes()[0])[2].click(); await e.flush();
+  await e.win.cxShow("comments"); await e.flush(); e.posted.length = 0;
+  t("S5: the key e in the Comments tab does not archive the conversation left open under Messages", [e.win.archiveKey({ key: "e", target: { tagName: "BODY" }, preventDefault() {} }), e.posted.filter((p) => /inbox\/status/.test(p[0])).length], [false, 0]);
+  const n = boot();
+  n.opened = { d4: { conversation: mkConv({ id: "d4", connection_id: "fb-en", network: "facebook", language: "en", customer_label: "Tom Reilly", customer_name: "" }), window_open: true, window_hours_left: 5, messages: [] } };
+  await n.start();
+  n.rows(n.boxes()[2])[0].click(); await n.flush();
+  n.btnByText(n.doc.nodes.inboxDetail, "All templates").click(); await n.flush();
+  const panelText = n.find(n.doc.nodes.inboxDetail, (x) => /ib-tpanel/.test(x.className)).textContent.replace(/\s+/g, " ");
+  t("S8: with no name a comma before it goes too (Thanks, {name}! becomes Thanks!), a leading name and its comma go and the sentence starts with a capital", [/Thanks! See you\./.test(panelText), /Thanks,!/.test(panelText), /We are on it\./.test(panelText), /Thank you!/.test(panelText)], [true, false, true, true]);
+  const f = boot({ role: "developer" }); await f.start();
+  t("S6: a developer, like everyone, starts on All channels (no language filter in the first request)", [f.posted[0][0], f.rows().length], ["/api/bs/social/inbox", 6]);
+  const r = boot({ role: "rafa" }); await r.start();
+  t("S6: Pr. Rafa too", r.posted[0][0], "/api/bs/social/inbox");
 }
 
 // ---- the date rule --------------------------------------------------------------------------------------------------------------------------------------------------

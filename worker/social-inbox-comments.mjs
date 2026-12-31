@@ -205,7 +205,7 @@ export async function processChange(env, deps, ev, ms, count, lib) {
         count(cmWritten(ins));
         if (cmChanges(ins) !== 1) { return "processed"; }
         const row = await env.DB.prepare("SELECT id FROM social_inbox_comment WHERE comment_id = ? AND business_id = ?").bind(commentId, business).first();
-        await reopenCommentThread(env, business, conn.id, authorKey, media);
+        try { await reopenCommentThread(env, business, conn.id, authorKey, media); } catch (e) { cmLogFail("reopen failed", e); }   // never lose the alert below
         let post = { title: "", link: "", checked: false };
         try {
             const tok = await metaPageToken(deps, env, conn, "inbox");
@@ -227,7 +227,7 @@ export async function processChange(env, deps, ev, ms, count, lib) {
         count(cmWritten(ins));
         if (cmChanges(ins) !== 1) { return "processed"; }
         const row = await env.DB.prepare("SELECT id FROM social_inbox_comment WHERE comment_id = ? AND business_id = ?").bind(key, business).first();
-        await reopenCommentThread(env, business, conn.id, authorKey, v.post_id);
+        try { await reopenCommentThread(env, business, conn.id, authorKey, v.post_id); } catch (e) { cmLogFail("reopen failed", e); }
         try { await sendCommentAlert(env, deps, lib, conn, personLabel(a.name, a.handle, "Facebook ..." + String(authorKey).slice(-4)), "reaction", "", row ? row.id : ""); } catch (e) { cmLogFail("alert failed", e); }
         return "processed";
     }

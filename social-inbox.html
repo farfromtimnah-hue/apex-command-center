@@ -603,11 +603,11 @@ function escHtml(str) {
     var state = { handoffOpen: false, hand: { to: "", note: "", label: "" }, quickNodes: null, data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "", replyTo: null, quick: "", templates: null, typingAt: 0,
       // the redesign: two views of ONE list of items (direct messages, comment threads, mentions)
       items: [], counts: { inbox: 0, archived: 0 }, nextBefore: null, itemsOk: false, view: "ch", show: "inbox", org: false, skills: false, skillsChosen: false, mySkills: [], openKey: "", openKind: "", collapsed: {},
-      topics: [], staff: [], channels: [], accounts: [], prefsLoaded: false, auxLoaded: false, tb: null, sig: "", tplOpen: false, tplNote: "", sheet: "", trOn: false, trMap: {}, trBusy: false, trMsg: "", ownLang: "en", mirrorDraft: "", picCache: {}, attCache: {}, attAuto: 0 };
+      topics: [], staff: [], channels: [], accounts: [], prefsLoaded: false, auxLoaded: false, tb: null, sig: "", tplOpen: false, tplNote: "", sheet: "", trOn: false, trMap: {}, trBusy: false, trMsg: "", ownLang: "en", openSeq: 0, moreLoaded: false, mirrorDraft: "", picCache: {}, attCache: {}, attAuto: 0 };
     var POLL_MS = 30000;
-    // The first choice of the quick buttons, by role. Change a word here to change a person's first default.
+    // The first choice of the quick buttons, by role. Empty on purpose (Nicole: nothing is hidden by default).
     // After that, the last choice is remembered per person on this device.
-    var INBOX_QUICK_DEFAULTS = { rafa: "pt", alice: "en", developer: "en" };
+    var INBOX_QUICK_DEFAULTS = {};   // nothing is hidden by default: every person starts on All channels; a choice they make is remembered
     var QUICK_BUTTONS = [["all", "Todas", "All"], ["en", "Inglês", "English"], ["pt", "Português", "Portuguese"], ["forme", "Para mim", "For me"]];
     var LABEL_WORDS = { needs_reply: ["Precisa de resposta", "Needs reply"], needs_developer: ["Precisa do desenvolvedor", "Needs developer"], fyi: ["Para saber", "FYI"] };
     var LOGO_NAMES = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" };
@@ -755,7 +755,7 @@ function escHtml(str) {
         return readJson(r).then(function (body) {
           if (!r.ok) { state.loadError = body && body.available === false ? t("Ainda não disponível.", "Not available yet.") : errorText(r, body); state.data = state.data || null; }
           else { state.data = body; state.loadError = ""; }
-          return loadItems();
+          return loadItems(quiet);
         });
       }).then(function () { renderInbox(quiet); }).catch(function () {
         state.loadError = t("Sem conexão. As mensagens salvas continuam aqui.", "No connection. Saved messages stay here.");
@@ -767,13 +767,25 @@ function escHtml(str) {
       if (!state.auxPromise) { state.auxPromise = loadPrefs().then(loadAux); }
       return state.auxPromise;
     }
-    function loadItems() {
+    // quiet = the 30 second timer: it does not ask for the two counts again (they refresh whenever a person does something) and it keeps the
+    // older pages a person loaded with "Load older" (the first page is refreshed, the loaded older items stay).
+    function loadItems(quiet) {
       return ensureAux().then(function () {
         if (CLIENT_MODE || !state.data) { state.itemsOk = false; return null; }
-        return apiFetch("/api/bs/social/inbox/items" + itemsQuery({})).then(function (r) {
+        if (!quiet) { state.moreLoaded = false; }
+        return apiFetch("/api/bs/social/inbox/items" + itemsQuery(quiet ? { nocounts: "1" } : {})).then(function (r) {
           return readJson(r).then(function (body) {
             if (!r.ok || !Array.isArray(body.items)) { state.itemsOk = false; return; }
-            state.itemsOk = true; state.items = body.items; state.counts = body.counts || { inbox: 0, archived: 0 }; state.nextBefore = body.next_before || null; state.accounts = body.accounts || []; state.skillsActive = !!body.skills_active;
+            var keep = [];
+            if (quiet && state.moreLoaded && body.items.length) {
+              var fresh = {}, lastAt = body.items[body.items.length - 1].at;
+              body.items.forEach(function (i) { fresh[i.key] = true; });
+              keep = state.items.filter(function (i) { return !fresh[i.key] && i.at <= lastAt; });
+            }
+            state.itemsOk = true; state.items = body.items.concat(keep);
+            if (body.counts) { state.counts = body.counts; } else if (!state.counts) { state.counts = { inbox: 0, archived: 0 }; }
+            if (!(quiet && state.moreLoaded)) { state.nextBefore = body.next_before || null; }
+            state.accounts = body.accounts || []; state.skillsActive = !!body.skills_active;
           });
         });
       }).catch(function () { state.itemsOk = false; });
@@ -785,7 +797,7 @@ function escHtml(str) {
           if (!r.ok || !Array.isArray(body.items)) { setMsg(errorText(r, body), true); return; }
           var have = {}; state.items.forEach(function (i) { have[i.key] = true; });
           body.items.forEach(function (i) { if (!have[i.key]) { state.items.push(i); } });
-          state.nextBefore = body.next_before || null; state.counts = body.counts || state.counts;
+          state.nextBefore = body.next_before || null; state.counts = body.counts || state.counts; state.moreLoaded = true;
           renderViews();
         });
       }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); });
@@ -1105,7 +1117,6 @@ function escHtml(str) {
       if (key === "view") { state.view = value; }
       else if (key === "organize") { state.org = value === "1"; }
       else if (key === "skills") { state.skills = value === "1"; state.skillsChosen = true; }
-      else if (key === "own_lang") { state.ownLang = value; }
       var k = "apex_inbox_pref:" + (myEmail() || "me") + ":" + key;
       if (CLIENT_MODE) { storeSet("localStorage", k, value); }
       else { post("/api/bs/social/inbox/prefs/set", { key: key, value: value }).then(function (res) { if (!res.ok) { setMsg(errorText({ ok: false }, res.body), true); } }).catch(function () { setMsg(t("Sem conexão. A escolha vale só nesta visita.", "No connection. The choice only lasts for this visit."), true); }); }
@@ -1124,7 +1135,6 @@ function escHtml(str) {
         var p = (res.ok && res.body.prefs) || {};
         if (p.view === "ml") { state.view = "ml"; }
         state.org = p.organize === "1";
-        if (p.own_lang === "en" || p.own_lang === "pt") { state.ownLang = p.own_lang; }
         if (p.skills === "1" || p.skills === "0") { state.skills = p.skills === "1"; state.skillsChosen = true; }
         state.prefsLoaded = true;
       }).catch(function () { state.prefsLoaded = true; });
@@ -1177,6 +1187,7 @@ function escHtml(str) {
       return null;
     }
     function resetPanel() {
+      state.openSeq++; state.trBusy = false;
       state.openKey = ""; state.openKind = ""; state.current = ""; state.detail = null; state.cdetail = null; state.mdetail = null; state.confirm = ""; state.handoffOpen = false;
       state.trOn = false; state.trMap = {}; state.trMsg = ""; state.mirrorDraft = ""; state.tplOpen = false; state.tplNote = ""; state.attAuto = 0; state.replyTo = null;
       cx.composer = ""; cx.draft = ""; cx.confirm = ""; cx.mention = "";
@@ -1197,7 +1208,9 @@ function escHtml(str) {
     }
     function openThread(i) {
       cx.panel = true;
+      var seq = ++state.openSeq;
       return cxCall("/api/bs/social/inbox/comments/thread", "POST", { id: i.id }).then(function (res) {
+        if (seq !== state.openSeq) { return null; }   // the person opened something else meanwhile: this answer is not theirs any more
         if (!res.ok) { setMsg(cxErr(res), true); state.cdetail = null; } else { state.cdetail = res.body; i.unread = 0; setMsg(""); }
         renderInbox();
         return loadInbox(true);
@@ -1209,8 +1222,10 @@ function escHtml(str) {
       state.current = id; state.confirm = ""; state.draft = ""; state.handoffOpen = false; state.hand = { to: "", note: "", label: "" };
       if (isNew) { state.attAuto = 0; state.trOn = false; state.trMap = {}; state.tplOpen = false; state.tplNote = ""; }
       state.openKey = "dm:" + id; state.openKind = "dm";
+      var seq = ++state.openSeq;
       return apiFetch("/api/bs/social/inbox/open", { method: "POST", body: { conversation_id: id } }).then(function (r) {
         return readJson(r).then(function (body) {
+          if (seq !== state.openSeq) { return null; }   // another conversation was opened meanwhile: show only the latest one
           if (!r.ok) { setMsg(errorText(r, body), true); state.detail = null; }
           else { state.detail = body; setMsg(""); }
           renderDetail();
@@ -1302,7 +1317,8 @@ function escHtml(str) {
     }
     function langFull(l) { return l === "pt" ? t("Português (Brasil)", "Portuguese (Brazil)") : t("Inglês", "English"); }
     function custLang(i) { return i && i.language === "pt" ? "pt" : "en"; }
-    function mirrorLang(i) { var cl = custLang(i); return state.ownLang !== cl ? state.ownLang : (cl === "pt" ? "en" : "pt"); }
+    // the mirror is always the other language of the pair (English and Brazilian Portuguese)
+    function mirrorLang(i) { return custLang(i) === "pt" ? "en" : "pt"; }
     function setItemField(i, f) { var it = findItem(i.key); if (it) { Object.keys(f).forEach(function (k) { it[k] = f[k]; }); } }
 
     function topicSelect(i) {
@@ -1379,9 +1395,10 @@ function escHtml(str) {
     }
     function loadMirror(i) {
       var target = mirrorLang(i);
-      var kind = i.kind, id = i.id;
+      var kind = i.kind, id = i.id, key = state.openKey;
       state.trBusy = true; renderDetail();
       return post("/api/bs/social/inbox/translate/thread", { kind: kind, id: id, target: target }).then(function (res) {
+        if (state.openKey !== key) { return null; }   // another item is open now
         state.trBusy = false;
         if (!res.ok) { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); renderDetail(); return; }
         (res.body.translations || []).forEach(function (x) { state.trMap[x.ref] = x.text; });
@@ -1392,7 +1409,9 @@ function escHtml(str) {
       var v = ta.value.trim();
       if (!v) { state.trMsg = t("Escreva o texto primeiro.", "Write the text first."); renderDetail(); return Promise.resolve(); }
       state.mirrorDraft = ta.value; state.trBusy = true; state.trMsg = "";
+      var key = state.openKey;
       return post("/api/bs/social/inbox/translate", { text: v, target: custLang(i) }).then(function (res) {
+        if (state.openKey !== key) { return null; }   // a translation for one customer never lands in another customer's reply box
         state.trBusy = false;
         if (!res.ok) { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); renderDetail(); return; }
         // the translation goes into the real reply box: the person reads it and presses Send. Translate never sends.
@@ -1425,10 +1444,6 @@ function escHtml(str) {
         "Translate: " + langFull(custLang(i)) + " and " + langFull(mirrorLang(i)) + ". Type in your language on the mirror side, press Translate, check the box on the original side, then Send. Translate never sends."));
       var wrap = el("div", "");
       wrap.appendChild(intro);
-      var langPick = el("label", "ib-note");
-      langPick.appendChild(el("span", "", t("Eu escrevo em: ", "I write in: ")));
-      var ls = select("ownLang", state.ownLang, [["en", "Inglês", "English"], ["pt", "Português (Brasil)", "Portuguese (Brazil)"]], function (v) { setPref("own_lang", v); });
-      langPick.appendChild(ls); wrap.appendChild(langPick);
       if (state.trMsg) { wrap.appendChild(el("div", "sc-state is-warn", state.trMsg)); }
       var sp = el("div", "ib-split");
       var a = el("div", "ib-col"); var ha = el("h4", ""); ha.appendChild(flagNode(custLang(i))); ha.appendChild(document.createTextNode(t("Original, ", "Original, ") + langFull(custLang(i)))); a.appendChild(ha);
@@ -1460,7 +1475,12 @@ function escHtml(str) {
       }
       raw = raw.split("{channel}").join(channelWords(i.network, i.language));
       if (name) { raw = raw.split("{name}").join(name); }
-      else { raw = raw.replace(/^\{name\}[,;:]?\s*/, "").replace(/\s*\{name\}/g, ""); }
+      else {
+        // no name: drop it with the comma before it ("Thanks, {name}!" becomes "Thanks!") and, at the start, the comma after it
+        var lead = /^\{name\}[,;:]?\s*/.test(raw);
+        raw = raw.replace(/^\{name\}[,;:]?\s*/, "").replace(/[,;:]?[ \t]*\{name\}/g, "");
+        if (lead) { raw = raw.charAt(0).toUpperCase() + raw.slice(1); }
+      }
       return { text: raw.replace(/[ \t]{2,}/g, " ").trim() };
     }
     function insertTemplate(tpl, i) {
@@ -1699,7 +1719,7 @@ function escHtml(str) {
     }
     // the key e archives the open item, only when nobody is typing
     function archiveKey(ev) {
-      if (!state.openKey || CLIENT_MODE || !ev || ev.key !== "e" || ev.ctrlKey || ev.metaKey || ev.altKey || state.sheet) { return false; }
+      if (!state.openKey || CLIENT_MODE || cx.tab !== "messages" || !ev || ev.key !== "e" || ev.ctrlKey || ev.metaKey || ev.altKey || state.sheet) { return false; }
       var tg = ev.target, tag = tg && tg.tagName ? String(tg.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (tg && tg.isContentEditable)) { return false; }
       var i = panelItem(); if (!i) { return false; }
@@ -1775,14 +1795,27 @@ function escHtml(str) {
     function closeSheet() { state.sheet = ""; document.getElementById("ibSheetBg").className = "ib-sheetbg"; renderInbox(); }
     function sheetField(label, node) { var w = el("div", ""); w.appendChild(el("label", "", label)); w.appendChild(node); return w; }
     function textInput(id, value, ph) { var n = el("input", ""); n.setAttribute("type", "text"); n.setAttribute("id", id); n.setAttribute("maxlength", "80"); if (ph) { n.setAttribute("placeholder", ph); } n.value = value || ""; return n; }
-    function renderSheet() {
-      var s = sheetNode(); s.replaceChildren();
+    // keep = redraw after a message or a refusal: what the person typed in the sheet is put back (by field id)
+    function sheetFields(n, out, nodes) {
+      var kids = n.children || [];
+      for (var k = 0; k < kids.length; k++) {
+        var c = kids[k], tg = String(c.tagName || "").toUpperCase();
+        if ((tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT") && c.id) { out[c.id] = c.value; if (nodes) { nodes[c.id] = c; } }
+        sheetFields(c, out, nodes);
+      }
+      return out;
+    }
+    function renderSheet(keep) {
+      var s = sheetNode();
+      var typed = keep ? sheetFields(s, {}) : null;
+      s.replaceChildren();
       if (!state.sheet) { return; }
       if (state.sheet === "templates") { sheetTemplates(s); } else { sheetTopics(s); }
       var done = btn(t("Pronto", "Done"), "ib-btn", closeSheet); done.setAttribute("id", "ibSheetDone"); done.style.marginTop = "16px"; s.appendChild(done);
       if (state.sheetMsg) { s.appendChild(el("div", "sc-state " + (state.sheetErr ? "is-warn" : ""), state.sheetMsg)); }
+      if (typed) { var nodes = {}; sheetFields(s, {}, nodes); Object.keys(typed).forEach(function (id) { if (nodes[id] && typeof typed[id] === "string") { nodes[id].value = typed[id]; } }); }
     }
-    function sheetSay(text, isErr) { state.sheetMsg = text || ""; state.sheetErr = !!isErr; renderSheet(); }
+    function sheetSay(text, isErr) { state.sheetMsg = text || ""; state.sheetErr = !!isErr; renderSheet(true); }
     function saveTemplate(body) {
       return post("/api/bs/social/inbox/templates/save", body).then(function (res) {
         if (!res.ok) { sheetSay(errorText({ ok: false }, res.body), true); return; }

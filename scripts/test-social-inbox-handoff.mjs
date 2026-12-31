@@ -256,12 +256,12 @@ try {
       // defaults per person, remembered choice
       const s1 = {}; let c = boot("rafa", "rafa@x.test", s1);
       c.data = listFor("rafa@x.test"); await c.win.pageReady(); await new Promise((r) => setImmediate(r));
-      t("a first visit by Pr. Rafa starts on Portuguese (the default is set in the page)", [c.posted[0][0].includes("language=pt"), /INBOX_QUICK_DEFAULTS/.test(script)], [true, true]);
+      t("a first visit by Pr. Rafa starts on All: no language is hidden by default (Nicole 12/31/2026); a person can still choose one and it is remembered", [c.posted[0][0].includes("language="), /INBOX_QUICK_DEFAULTS = \{\}/.test(script)], [false, true]);
       const quick = () => c.find(c.doc.nodes.inboxQuick, (n) => n.className === "inbox-quick");
       const qbtns = () => c.all(c.doc.nodes.inboxQuick, (n) => n.tagName === "BUTTON");
       t("four quick buttons in order: All, English, Portuguese, For me", qbtns().map((b) => b.textContent.replace(/\s*\(\d+\)/, "").replace(/\s+/g, " ").trim()), ["All", "English", "Portuguese", "For me"]);
-      t("Portuguese is the selected one, the others are not", qbtns().map((b) => /is-on/.test(b.className)), [false, false, true, false]);
-      t("the language drop-down shows PT too: the old filter still works", c.find(c.doc.nodes.inboxFilters, (n) => n.id === "fLang").value, "pt");
+      t("All is the selected one on a first visit, the others are not", qbtns().map((b) => /is-on/.test(b.className)), [true, false, false, false]);
+      t("the language drop-down shows All on a first visit: the old filter still works", c.find(c.doc.nodes.inboxFilters, (n) => n.id === "fLang").value, "");
       t("the For me button shows the count", qbtns()[3].textContent.includes("2"), true);
       t("the header shows how many are for you", c.doc.nodes.inboxUnread.textContent.includes("2 for you"), true);
       c.posted.length = 0; qbtns()[1].click(); await new Promise((r) => setImmediate(r));
@@ -277,9 +277,9 @@ try {
       c = boot("rafa", "rafa@x.test", s2); c.data = listFor("rafa@x.test"); await c.win.pageReady(); await new Promise((r) => setImmediate(r));
       t("a remembered choice beats the default", c.posted[0][0].includes("status=forme"), true);
       c = boot("alice", "alice@x.test", {}); c.data = listFor("alice@x.test"); await c.win.pageReady(); await new Promise((r) => setImmediate(r));
-      t("Pra. Alice starts on English", c.posted[0][0].includes("language=en"), true);
+      t("Pra. Alice starts on All channels", c.posted[0][0].includes("language="), false);
       c = boot("developer", "nicole@x.test", {}); c.data = listFor("nicole@x.test"); await c.win.pageReady(); await new Promise((r) => setImmediate(r));
-      t("Nicole starts on English", c.posted[0][0].includes("language=en"), true);
+      t("Nicole starts on All channels", c.posted[0][0].includes("language="), false);
       c = boot("", "", {}); c.data = listFor("x@x.test"); await c.win.pageReady(); await new Promise((r) => setImmediate(r));
       t("a person with no default starts on All", c.posted[0][0], "/api/bs/social/inbox");
       c = boot("developer", "nicole@x.test", { whatever: "x" }); c.data = listFor("nicole@x.test"); await c.win.loadInbox(); 

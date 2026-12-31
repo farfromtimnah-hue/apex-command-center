@@ -3,7 +3,7 @@
 // Real routes, the real migrations on in memory SQLite, a fake Meta, a fake Claude, a fake R2. No network, no real token.
 //
 //   node scripts/test-social-inbox-redesign.mjs
-import { makeEnv, platform, routes, rows, one, iso, T0, DAY, HOUR, here, read } from "./social-inbox-everything-kit.mjs";
+import { makeEnv, platform, routes, rows, one, iso, T0, DAY, HOUR, here, read, deliver, payload, item as kitItem, IG_EN } from "./social-inbox-everything-kit.mjs";
 import { handleBsSocialInboxPlus, TRANSLATE_DAILY_CAP, SELFTEST_SENTENCES, TRANSLATE_MAX_MESSAGES, TRANSLATE_MAX_CHARS, translationSystem } from "../worker/social-inbox-redesign.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox, CLIENT_INBOX_ACTIONS } from "../worker/social-inbox-routes.mjs";
 import { handleBsSocialComments, handlePortalSocialComments, CLIENT_COMMENT_ACTIONS } from "../worker/social-inbox-comment-routes.mjs";
@@ -410,6 +410,45 @@ const ment = (env, id, o) => env.raw.prepare("INSERT INTO social_inbox_mention (
   const byAuthor = await h.callC("people-delete", { comment_id: "ec3" });
   t("the delete by author route erases the translation and the thread mark of that author's comments", [byAuthor.status, rows(env, "SELECT COUNT(*) n FROM social_inbox_translation")[0].n, rows(env, "SELECT COUNT(*) n FROM social_inbox_thread_state")[0].n], [200, 0, 0]);
   t("the deletion registry lists every redesign table and the hand list agrees", (() => { const reg = JSON.parse(read("data/deletion-registry-v1.json")).tables; const erase = read("worker/social-erase.mjs"); const names = ["social_inbox_topic", "social_inbox_person_topic", "social_inbox_thread_state", "social_inbox_template_ext", "social_inbox_channel_link", "social_inbox_pref", "social_inbox_translation", "social_inbox_person_pic"]; return names.every((n) => reg[n] && reg[n].action === "delete" && reg[n].where === "business_id = ?1" && erase.indexOf('"' + n + '"') > 0); })(), true);
+}
+
+// ---- review fixes (B2, S3, S4, S9) -----------------------------------------------------------------------------------------------------------------------------
+{
+  const { env, p, h } = world();
+  h.as("rafa@x.test", "rafa");
+  // B2: the translation of a deleted person's mention, and of one deleted comment, goes too
+  ment(env, "mx1", { handle: "gone", text: "mention to erase", at: iso(T0) });
+  env.raw.prepare("UPDATE social_inbox_mention SET author_key = '88801' WHERE id = 'mx1'").run();
+  await h.callC("thread-state", { kind: "mention", id: "mx1", archived: true });
+  env.raw.prepare("INSERT INTO social_inbox_translation (business_id, message_ref, lang, model, text, created_at) VALUES ('apex', 'mx1', 'pt-BR', 'm', 'translated mention', ?)").run(iso(T0));
+  const gone = await h.callC("people-delete", { comment_id: "mx1" });
+  t("B2: deleting the author of a mention erases the translated mention text and its thread mark", [gone.status, rows(env, "SELECT COUNT(*) n FROM social_inbox_mention WHERE id = 'mx1'")[0].n, rows(env, "SELECT COUNT(*) n FROM social_inbox_translation WHERE message_ref = 'mx1'")[0].n, rows(env, "SELECT COUNT(*) n FROM social_inbox_thread_state WHERE thread_key = 'mx1'")[0].n], [200, 0, 0, 0]);
+  cmt(env, "dc1", { author: "99901", media: "mz", text: "[reaction:like]", at: iso(T0) });
+  cmt(env, "dc2", { author: "99902", media: "mz", text: "a normal comment", at: iso(T0) });
+  for (const ref of ["dc1", "dc2"]) { env.raw.prepare("INSERT INTO social_inbox_translation (business_id, message_ref, lang, model, text, created_at) VALUES ('apex', ?, 'en', 'm', 'translated', ?)").run(ref, iso(T0)); }
+  const del = await h.callC("comment-delete", { id: "dc1", confirm_delete: true });
+  t("B2: deleting one comment erases its cached translation and only that one", [del.status, rows(env, "SELECT message_ref FROM social_inbox_translation ORDER BY message_ref").map((r) => r.message_ref).filter((x) => /^dc/.test(x))], [200, ["dc2"]]);
+  // S3: an edited message drops its old translation
+  conv(env, "ed1", { name: "Editor", key: "5001", at: iso(T0), preview: "x" });
+  msg(env, "edm", "ed1", { text: "first words", at: iso(T0) });
+  env.raw.prepare("UPDATE social_inbox_message SET mid = 'in1' WHERE id = 'edm'").run();
+  env.raw.prepare("INSERT INTO social_inbox_translation (business_id, message_ref, lang, model, text, created_at) VALUES ('apex', 'edm', 'pt-BR', 'm', 'old translation', ?)").run(iso(T0));
+  const body = payload("instagram", IG_EN, [{ sender: { id: "5001" }, recipient: { id: IG_EN }, timestamp: T0 + 9000, message_edit: { mid: "in1", text: "second words", num_edit: 1 } }]);
+  await deliver(env, p, body);
+  t("S3: an edit changes the text and removes the old cached translation", [one(env, "SELECT text FROM social_inbox_message WHERE id = 'edm'").text, rows(env, "SELECT COUNT(*) n FROM social_inbox_translation WHERE message_ref = 'edm'")[0].n], ["second words", 0]);
+  // S4: Collab only for the message the invite came in
+  conv(env, "cb1", { name: "Collab Person", at: iso(T0 + 3), preview: "How much is it?" });
+  msg(env, "cbm1", "cb1", { text: "", att: [{ type: "unsupported_type" }], at: iso(T0 + 1) });
+  env.raw.exec("INSERT INTO social_collab_invite (id, business_id, connection_id, media_id, conversation_id, message_id, state, first_seen_at, last_seen_at) VALUES ('invx','apex','apex-instagram-en','medx','cb1','cbm1','accepted','" + iso(T0) + "','" + iso(T0) + "')");
+  h.as("alice@x.test", "alice");
+  const typeNow = async () => (await h.plus("items")).body.items.find((i) => i.key === "dm:cb1").type;
+  const before = await typeNow();
+  msg(env, "cbm2", "cb1", { text: "How much is it?", at: iso(T0 + 2) });
+  const after = await typeNow();
+  t("S4: a conversation is Collab while its invite message is the latest inbound one, and a plain question afterwards makes it a DM again", [before, after], ["Collab", "DM"]);
+  // S9: a quiet refresh does not ask for the counts
+  const full = await h.plus("items"), quiet = await h.plus("items", null, "nocounts=1");
+  t("S9: nocounts=1 skips the two count queries (counts null) and returns the same items", [!!full.body.counts, quiet.body.counts, quiet.body.items.length === full.body.items.length], [true, null, true]);
 }
 
 // ---- the wall: every new route is a staff route ---------------------------------------------------------------------------------------------

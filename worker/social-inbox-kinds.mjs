@@ -119,8 +119,8 @@ export function pushBody(lang, who, kind, detail, label) {
     let d = "";
     if (kind === "media") { d = String(detail || ""); }
     else if (kind === "share") { d = String(detail || "").split("|")[0] + "|"; }
-    else if (kind === "story_reaction") { d = String(detail || ""); }
-    const one = (l) => who + " " + phrase(kind, d, l, kind === "story_reaction") + (l === "pt" ? " no " : " on ") + label + ".";
+    else if (kind === "story_reaction" || kind === "reaction") { d = String(detail || ""); }
+    const one = (l) => who + " " + phrase(kind, d, l, kind === "story_reaction" || kind === "reaction") + (l === "pt" ? " no " : " on ") + label + ".";
     if (lang === "pt") { return one("pt"); }
     if (lang === "en") { return one("en"); }
     return one("pt") + " / " + one("en");

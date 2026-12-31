@@ -95,7 +95,7 @@ function commentOut(c, ms) {
         text: c.status === "deleted" ? null : (isReaction ? null : c.text), is_reaction: isReaction, reaction: isReaction ? String(c.text).slice(10, -1) || null : null,
         reply: !!c.parent_comment_id, status: c.status, created_at: c.created_at, post_title: c.post_title || null, post_link: c.post_link || null,
         replied: !!c.our_reply_id && c.our_reply_id.indexOf("q:") !== 0, reply_unknown: !!c.our_reply_id && c.our_reply_id.indexOf("q:") === 0,
-        private_replied: !!c.private_replied_at, private_days_left: c.private_replied_at || c.status === "deleted" || isReaction ? 0 : (daysLeft > 0 && ms - age <= PRIVATE_REPLY_DAYS * CR_D_MS ? daysLeft : 0)
+        media_known: !!c.media_id && c.network === "instagram", private_replied: !!c.private_replied_at, private_days_left: c.private_replied_at || c.status === "deleted" || isReaction ? 0 : (daysLeft > 0 && ms - age <= PRIVATE_REPLY_DAYS * CR_D_MS ? daysLeft : 0)
     };
 }
 function mentionOut(m) {
@@ -328,6 +328,23 @@ async function deletePeople(env, deps, body, actor, ms) {
     return deps.jsonOk({ deleted: true, comments: r.comments, mentions: r.mentions });
 }
 
+// ---- comments on or off for one of Apex's own posts: only a person's press, after the page's confirmation --------------------------------
+async function toggleComments(env, deps, body, actor, ms) {
+    if (typeof body.enabled !== "boolean") { return crBad(deps); }
+    if (body.confirm_toggle !== true) { return deps.jsonErr2("Confirme antes de mudar.", "Confirm before changing.", 409, { confirm_needed: true }); }
+    const c = await getComment(env, body.id);
+    if (!c || !c.media_id) { return deps.jsonErr("Not found", 404); }
+    const conn = await crGetConn(env, c.connection_id);
+    if (!conn || conn.network !== "instagram") { return deps.jsonErr2("Isto só existe no Instagram.", "This only exists on Instagram.", 409); }
+    if (await actionCapHit(env, ms)) { return CR_CAP_REFUSAL(deps); }
+    const tok = await withPage(env, deps, conn);
+    if (!tok.ok) { return metaRefusal(deps, tok, "instagram_manage_comments"); }
+    const r = await metaGraph(deps, tok.pageToken, "POST", "/" + c.media_id, { comment_enabled: body.enabled });
+    if (!r.ok) { return metaRefusal(deps, r, "instagram_manage_comments"); }
+    await crAudit(env, actor, body.enabled ? "comment_turn_on" : "comment_turn_off", c.id, ms);
+    return deps.jsonOk({ enabled: body.enabled });
+}
+
 async function seenMention(env, deps, body, actor, ms) {
     if (!["seen", "ignored"].includes(body.status)) { return crBad(deps); }
     const m = await getMention(env, body.id);
@@ -338,7 +355,7 @@ async function seenMention(env, deps, body, actor, ms) {
 }
 
 // ---- the entry --------------------------------------------------------------------------------------------------------------------------
-const BODY_ACTIONS = ["comment-open", "comment-reply", "comment-hide", "comment-delete", "comment-private", "mention-reply", "mention-status", "people-delete"];
+const BODY_ACTIONS = ["comment-toggle", "comment-open", "comment-reply", "comment-hide", "comment-delete", "comment-private", "mention-reply", "mention-status", "people-delete"];
 export async function handleBsSocialComments(request, env, action, deps) {
     const user = await deps.authenticate(request, env);
     if (!user) { return deps.jsonErr("Unauthorized", 401); }
@@ -354,6 +371,7 @@ export async function handleBsSocialComments(request, env, action, deps) {
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object" || Array.isArray(body)) { return crBad(d); }
         if (action !== "people-delete" && (typeof body.id !== "string" || !CR_ID_RE.test(body.id))) { return crBad(d); }
+        if (action === "comment-toggle") { return await toggleComments(env, d, body, actor, ms); }
         if (action === "comment-open") { return await openComment(env, d, body, actor, ms); }
         if (action === "comment-reply") { return await replyToComment(env, d, body, actor, ms); }
         if (action === "comment-hide") { return await hideComment(env, d, body, actor, ms); }

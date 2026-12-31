@@ -12,7 +12,7 @@
 import { resolveToken, metaGraph, metaPageToken, subscribePage, stateForKind, verifySignature, columnsReady, scrub } from "./social-meta.mjs";
 import { lookupProfile, writeProfile, personLabel, idLabel, MAX_INBOUND_FOR_LOOKUP } from "./social-inbox-people.mjs";
 import { collectChanges, isChangeMid, commentsReady, commentsUsedToday, addCommentUsage, alertCommentCapOnce, COMMENT_WRITE_CAP, processChange, deleteCommentsOfConnection, deleteCommentsByAuthor } from "./social-inbox-comments.mjs";
-import { describeItem, markerOf, pushBody, hostOf, titleStart } from "./social-inbox-kinds.mjs";
+import { describeItem, markerOf, pushBody, hostOf, titleStart, emojiOf } from "./social-inbox-kinds.mjs";
 
 export const SOCIAL_INBOX_WRITE_CAP = 5000;      // rows a day, counted apart from social_stats' cap
 export const INBOX_BUSINESS = "apex";
@@ -107,6 +107,28 @@ export function parseWebhookBody(text) {
 
 function idText(v) { return v === undefined || v === null ? "" : String(v); }
 
+// A reaction to a message, a read receipt or an edit (they arrive only when Nicole has subscribed the field; none is subscribed by code).
+// Shapes are UNVERIFIED: every field is optional and nothing inside is acted on. Keys: rx:<mid>:<sender>, rd:<mid>, ed:<mid>:<n>.
+const SAFE_MID = /^[A-Za-z0-9_\-=+\/.:]{1,200}$/;
+function extraItem(it, from, to) {
+    const ts = Number(it.timestamp);
+    const base = { sender: { id: from }, recipient: { id: to }, timestamp: Number.isFinite(ts) ? ts : 0 };
+    const r = it.reaction;
+    if (r && typeof r === "object" && typeof r.mid === "string" && SAFE_MID.test(r.mid) && (r.action === undefined || r.action === "react")) {
+        const emoji = typeof r.emoji === "string" ? emojiOf(r.emoji) : "";
+        const kind = typeof r.reaction === "string" && /^[a-z_]{1,20}$/.test(r.reaction) ? r.reaction : "";
+        return { mid: "rx:" + r.mid + ":" + from, item: Object.assign(base, { reaction: { mid: r.mid, action: "react", emoji, reaction: kind } }) };
+    }
+    const rd = it.read;
+    if (rd && typeof rd === "object" && typeof rd.mid === "string" && SAFE_MID.test(rd.mid)) { return { mid: "rd:" + rd.mid, item: Object.assign(base, { read: { mid: rd.mid } }) }; }
+    const ed = it.message_edit;
+    if (ed && typeof ed === "object" && typeof ed.mid === "string" && SAFE_MID.test(ed.mid)) {
+        const n = Number(ed.num_edit);
+        return { mid: "ed:" + ed.mid + ":" + (Number.isFinite(n) ? n : 1), item: Object.assign(base, { message_edit: { mid: ed.mid, text: typeof ed.text === "string" ? ed.text.slice(0, MAX_TEXT) : null, num_edit: Number.isFinite(n) ? n : 1 } }) };
+    }
+    return null;
+}
+
 function collectItems(body) {
     const items = [];
     if (!body || typeof body !== "object" || !["page", "instagram"].includes(body.object) || !Array.isArray(body.entry)) { return items; }
@@ -115,10 +137,12 @@ function collectItems(body) {
         const entryId = idText(en.id);
         if (!/^\d{1,40}$/.test(entryId)) { continue; }
         for (const it of en.messaging) {
+            const from = idText(it && it.sender && it.sender.id), to = idText(it && it.recipient && it.recipient.id);
+            if (!/^\d{1,40}$/.test(from) || !/^\d{1,40}$/.test(to)) { continue; }
+            const extra = extraItem(it, from, to);
+            if (extra) { items.push({ object: body.object, entry_id: entryId, mid: extra.mid, item: extra.item }); continue; }
             const m = it && it.message;
             if (!m || typeof m !== "object" || typeof m.mid !== "string" || !m.mid || m.mid.length > 300) { continue; }
-            const from = idText(it.sender && it.sender.id), to = idText(it.recipient && it.recipient.id);
-            if (!/^\d{1,40}$/.test(from) || !/^\d{1,40}$/.test(to)) { continue; }
             items.push({ object: body.object, entry_id: entryId, mid: m.mid, item: it });
         }
     }
@@ -242,7 +266,9 @@ export async function processEvent(env, deps, ev, ms) {
     const attempts = Number(ev.attempts) + 1;
     let result = "failed";
     try {
-        result = isChangeMid(ev.mid) ? await processChange(env, deps, ev, ms, (n) => { rows += n; }, INBOX_LIB) : await processInner(env, deps, ev, ms, (n) => { rows += n; });
+        result = isChangeMid(ev.mid) ? await processChange(env, deps, ev, ms, (n) => { rows += n; }, INBOX_LIB)
+            : /^(rx|rd|ed):/.test(ev.mid) ? await processExtra(env, deps, ev, ms, (n) => { rows += n; })
+            : await processInner(env, deps, ev, ms, (n) => { rows += n; });
         rows += await setEvent(env, ev.id, result, ms);
     } catch (e) {
         logFail("event " + ev.id + " attempt " + attempts, e);
@@ -309,6 +335,8 @@ async function processInner(env, deps, ev, ms, count) {
     // Context that is not an attachment (a story reply's story): one safe entry, never a Meta address or the media.
     const story = msg.reply_to && typeof msg.reply_to === "object" && msg.reply_to.story && typeof msg.reply_to.story === "object" ? msg.reply_to.story : null;
     if (story) { atts.push({ n: atts.length, type: "context", saved: false, what: "story_reply", host: hostOf(story.url) }); }
+    // A reply to one of the earlier messages: only its id is kept, the page looks the quoted message up in our own table.
+    if (msg.reply_to && typeof msg.reply_to === "object" && typeof msg.reply_to.mid === "string" && SAFE_MID.test(msg.reply_to.mid)) { atts.push({ n: atts.length, type: "context", saved: false, what: "reply_to", target: msg.reply_to.mid }); }
     let preview;
     if (unsupported) { preview = UNSUPPORTED_MARK; }
     else if (what.kind === "story_reply" && text) { preview = markerOf({ kind: "story_reply", detail: oneLine(text).replace(/[\[\]]/g, "").slice(0, 60) }); }
@@ -345,6 +373,62 @@ async function processInner(env, deps, ev, ms, count) {
     if (!c.customer_name && !leaveToCollab) { try { count(await tryFillName(env, deps, conn, c, customer, business)); } catch (e) { logFail("name lookup failed", e); } }
     if (!handled) { try { count(await alertNewMessage(env, deps, conn, c.id, business, ms, unsupported ? { kind: "unsupported", detail: "" } : what)); } catch (e) { logFail("alert failed", e); } }
     return "processed";
+}
+
+// ---- reactions, read receipts and edits ---------------------------------------------------------------
+const REACTION_EMOJI = { love: "\u2764\ufe0f", like: "\ud83d\udc4d", haha: "\ud83d\ude02", wow: "\ud83d\ude2e", sad: "\ud83d\ude22", angry: "\ud83d\ude21" };
+async function processExtra(env, deps, ev, ms, count) {
+    const parsed = JSON.parse(ev.raw);
+    const it = parsed.item || {};
+    const conn = await env.DB.prepare("SELECT * FROM social_connection WHERE id = ? AND business_id = ?").bind(ev.connection_id, ev.business_id).first();
+    if (!conn) { return "ignored"; }
+    const business = conn.business_id;
+    const own = (id) => String(id) === String(conn.account_id) || String(id) === String(conn.page_id);
+    const from = idText(it.sender && it.sender.id), to = idText(it.recipient && it.recipient.id);
+    const customer = own(from) ? to : from;
+    if (!/^\d{1,40}$/.test(customer) || own(customer)) { return "ignored"; }
+    const c = await env.DB.prepare("SELECT * FROM social_inbox_conversation WHERE business_id = ? AND connection_id = ? AND customer_key = ?").bind(business, conn.id, customer).first();
+    if (!c || c.blocked) { return "ignored"; }
+    let at = Number(it.timestamp);
+    if (!Number.isFinite(at) || at <= 0 || at > ms + 300000) { at = ms; }
+    if (ev.mid.indexOf("rd:") === 0) {
+        const r = await env.DB.prepare("UPDATE social_inbox_message SET status = 'seen' WHERE mid = ? AND business_id = ? AND conversation_id = ? AND direction IN ('out', 'echo') AND status = 'sent'").bind(it.read.mid, business, c.id).run();
+        count(written(r));
+        return "processed";
+    }
+    if (ev.mid.indexOf("ed:") === 0) {
+        const e = it.message_edit || {};
+        if (typeof e.text !== "string") { return "ignored"; }
+        const m = await env.DB.prepare("SELECT id, attachments FROM social_inbox_message WHERE mid = ? AND business_id = ? AND conversation_id = ? AND direction = 'inbound'").bind(e.mid, business, c.id).first();
+        if (!m) { return "ignored"; }
+        let list = []; try { list = JSON.parse(m.attachments || "[]"); } catch (x) { list = []; }
+        if (!Array.isArray(list)) { list = []; }
+        if (!list.some((a) => a && a.type === "context" && a.what === "edited")) { list.push({ n: list.length, type: "context", saved: false, what: "edited" }); }
+        count(written(await env.DB.prepare("UPDATE social_inbox_message SET text = ?, attachments = ? WHERE id = ? AND business_id = ?").bind(e.text, JSON.stringify(list), m.id, business).run()));
+        return "processed";
+    }
+    // a reaction: shown in the thread as a line; an alert only when it is to a message Apex sent
+    const r = it.reaction || {};
+    const target = await env.DB.prepare("SELECT direction FROM social_inbox_message WHERE mid = ? AND business_id = ? AND conversation_id = ?").bind(r.mid, business, c.id).first();
+    if (!target || !["out", "echo"].includes(target.direction)) { return "ignored"; }
+    const emoji = r.emoji || REACTION_EMOJI[r.reaction] || "";
+    const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, 'event', ?, ?, 'received', ?, ?) ON CONFLICT (mid) DO NOTHING")
+        .bind(crypto.randomUUID(), business, c.id, ev.mid, emoji || null, JSON.stringify([{ n: 0, type: "context", saved: false, what: "reaction" }]), iso(at), iso(ms)).run();
+    count(written(ins));
+    if (changes(ins) !== 1) { return "processed"; }
+    try { count(await alertNewMessage(env, deps, conn, c.id, business, ms, { kind: "reaction", detail: emoji })); } catch (e) { logFail("alert failed", e); }
+    return "processed";
+}
+
+// A sender action (mark_seen, typing_on, typing_off) for one conversation. Outward: only called from a person's action and only when
+// its own switch is on. Never retried, never throws, changes nothing here.
+export async function sendSenderAction(env, deps, conn, conv, action) {
+    try {
+        const tk = await pageTokenFor(env, deps, conn);
+        if (!tk.ok) { return false; }
+        const r = await metaGraph(deps, tk.pageToken, "POST", "/" + tk.pageId + "/messages", { recipient: { id: conv.customer_key }, sender_action: action });
+        return !!r.ok;
+    } catch (e) { return false; }
 }
 
 // ---- who is this person -------------------------------------------------------------------------
@@ -502,18 +586,23 @@ async function alertNewMessage(env, deps, conn, conversationId, business, ms, wh
 // ---- replies (only ever from a person's click) -----------------------------------------------
 const refusal = (pt, en, status) => ({ pt, en, status: status || 409 });
 
-export function replyRefusal(conv, text, ms) {
+const HUMAN_AGENT_MS = 7 * 24 * 3600000;
+// Human Agent (built, DORMANT until Meta approves it and Nicole sets HUMAN_AGENT_ENABLED to 1): a closed 24 hour window may still be answered
+// by a real person for up to 7 days after the last inbound message. The tag is added only to such a send.
+export function windowClosed(conv, ms) { return !conv.window_expires_at || Date.parse(conv.window_expires_at) <= ms; }
+export function humanAgentOpen(conv, ms) { return windowClosed(conv, ms) && !!conv.last_inbound_at && Date.parse(conv.last_inbound_at) + HUMAN_AGENT_MS > ms; }
+export function replyRefusal(conv, text, ms, humanAgent) {
     if (typeof text !== "string") { return refusal("Dados inválidos.", "Invalid data.", 400); }
     if (!text.trim()) { return refusal("Escreva uma resposta.", "Write a reply first."); }
     if (Array.from(text).length > REPLY_MAX_CHARS) { return refusal("A resposta passa de 900 caracteres.", "The reply is over 900 characters."); }
     if (new TextEncoder().encode(text).length > REPLY_MAX_BYTES) { return refusal("A resposta passa de 1.000 bytes.", "The reply is over 1,000 bytes."); }
     if (conv.blocked || conv.status === "spam") { return refusal("Esta conversa está bloqueada ou marcada como spam.", "This conversation is blocked or marked as spam."); }
-    if (!conv.window_expires_at || Date.parse(conv.window_expires_at) <= ms) { return refusal("A janela de 24 horas fechou. Responda pelo Meta Business Suite.", "The 24 hour window closed. Reply in Meta Business Suite."); }
+    if (windowClosed(conv, ms) && !(humanAgent && humanAgentOpen(conv, ms))) { return refusal("A janela de 24 horas fechou. Responda pelo Meta Business Suite.", "The 24 hour window closed. Reply in Meta Business Suite."); }
     return null;
 }
 
 async function replyCapHit(env, conv, ms) {
-    const q = (since) => env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_message m JOIN social_inbox_conversation c ON c.id = m.conversation_id AND c.business_id = m.business_id WHERE m.business_id = ? AND c.connection_id = ? AND m.direction = 'out' AND m.status IN ('sent', 'queued') AND m.created_at >= ?")
+    const q = (since) => env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_message m JOIN social_inbox_conversation c ON c.id = m.conversation_id AND c.business_id = m.business_id WHERE m.business_id = ? AND c.connection_id = ? AND m.direction = 'out' AND m.status IN ('sent', 'queued', 'seen') AND m.created_at >= ?")
         .bind(conv.business_id, conv.connection_id, iso(since)).first();
     const h = await q(ms - 3600000);
     if (Number(h.n) >= REPLY_CAP_HOUR) { return true; }
@@ -525,8 +614,8 @@ const CAP_REFUSAL = refusal("Limite de respostas atingido. Tente mais tarde.", "
 const SENDING_REFUSAL = refusal("Já estamos enviando uma resposta.", "A reply is already being sent.");
 
 // Queues the reply as a row first (a second click while one is queued does nothing), then sends.
-export async function queueReply(env, deps, conn, conv, text, actor, ms) {
-    const bad = replyRefusal(conv, text, ms);
+export async function queueReply(env, deps, conn, conv, text, actor, ms, opts) {
+    const bad = replyRefusal(conv, text, ms, env.HUMAN_AGENT_ENABLED === "1");
     if (bad) { return { refused: bad }; }
     if (await replyCapHit(env, conv, ms)) { return { refused: CAP_REFUSAL }; }
     const id = crypto.randomUUID();
@@ -536,12 +625,12 @@ export async function queueReply(env, deps, conn, conv, text, actor, ms) {
         .bind(id, conv.business_id, conv.id, "q:" + id, text, actor, iso(ms), iso(ms), conv.id, conv.business_id).run();
     if (changes(ins) !== 1) { return { refused: SENDING_REFUSAL }; }
     const msg = await env.DB.prepare("SELECT * FROM social_inbox_message WHERE id = ? AND business_id = ?").bind(id, conv.business_id).first();
-    return { result: await sendQueued(env, deps, conn, conv, msg, ms) };
+    return { result: await sendQueued(env, deps, conn, conv, msg, ms, opts) };
 }
 
 export async function retryReply(env, deps, conn, conv, msg, ms) {
     if (msg.direction !== "out" || msg.status !== "failed" || Number(msg.attempts) >= 3) { return { refused: refusal("Esta resposta não pode ser reenviada.", "This reply cannot be sent again.") }; }
-    const bad = replyRefusal(conv, msg.text, ms);
+    const bad = replyRefusal(conv, msg.text, ms, env.HUMAN_AGENT_ENABLED === "1");
     if (bad) { return { refused: bad }; }
     if (await replyCapHit(env, conv, ms)) { return { refused: CAP_REFUSAL }; }
     const up = await env.DB.prepare("UPDATE social_inbox_message SET status = 'queued', error_code = NULL, retry_at = NULL, attempts = attempts + 1 WHERE id = ? AND business_id = ? AND status = 'failed' AND NOT EXISTS (SELECT 1 FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? AND direction = 'out' AND status = 'queued')")
@@ -619,7 +708,7 @@ async function setConnectionState(env, conn, kind, code, message) {
 }
 
 // Sends one queued row. Returns {status: sent|queued|failed, error_code, unknown?}.
-export async function sendQueued(env, deps, conn, conv, msg, ms) {
+export async function sendQueued(env, deps, conn, conv, msg, ms, opts) {
     const fail = async (code, extra) => {
         await env.DB.prepare("UPDATE social_inbox_message SET status = 'failed', error_code = ?, retry_at = NULL WHERE id = ? AND business_id = ?").bind(String(code), msg.id, msg.business_id).run();
         return Object.assign({ id: msg.id, status: "failed", error_code: String(code) }, extra || {});
@@ -629,7 +718,14 @@ export async function sendQueued(env, deps, conn, conv, msg, ms) {
         if (tokenInfo.kind === "auth") { await setConnectionState(env, conn, "auth", tokenInfo.code, "token refused"); }
         return await fail(tokenInfo.kind === "auth" ? String(tokenInfo.code || "190") : tokenInfo.kind);
     }
-    const sent = await metaGraph(deps, tokenInfo.pageToken, "POST", "/" + tokenInfo.pageId + "/messages", { recipient: { id: conv.customer_key }, message: { text: msg.text } });
+    // Only what a person chose is added: a reply to one message, quick reply buttons, the Human Agent tag (closed window, switch on).
+    const message = { text: msg.text };
+    const o = opts || {};
+    if (typeof o.replyToMid === "string" && o.replyToMid) { message.reply_to = { mid: o.replyToMid }; }
+    if (Array.isArray(o.quickReplies) && o.quickReplies.length) { message.quick_replies = o.quickReplies.map((q) => ({ content_type: "text", title: q.title, payload: q.payload })); }
+    const bodyOut = { recipient: { id: conv.customer_key }, message };
+    if (env.HUMAN_AGENT_ENABLED === "1" && windowClosed(conv, ms)) { bodyOut.messaging_type = "MESSAGE_TAG"; bodyOut.tag = "HUMAN_AGENT"; }
+    const sent = await metaGraph(deps, tokenInfo.pageToken, "POST", "/" + tokenInfo.pageId + "/messages", bodyOut);
     if (sent.ok) {
         const mid = sent.data && typeof sent.data.message_id === "string" && sent.data.message_id ? sent.data.message_id : null;
         const clash = mid ? await env.DB.prepare("SELECT id FROM social_inbox_message WHERE mid = ? AND business_id = ? AND id <> ?").bind(mid, msg.business_id, msg.id).first() : null;
@@ -656,6 +752,71 @@ export async function sendQueued(env, deps, conn, conv, msg, ms) {
     }
     if (sent.kind === "transient") { return await fail("unknown", { unknown: true }); }   // it may have gone out: never sent twice by itself
     return await fail(code);
+}
+
+
+// ---- sending a file (a person picked it in the composer and pressed Send) --------------------------------------------------------------
+// OFF unless SOCIAL_INBOX_ATTACH_SEND is 1: whether Meta's send API takes an upload instead of an address is UNVERIFIED, so the only
+// form built is a signed address that lives 10 minutes, made for this one send. The type is read from the file's own bytes, never its name.
+export const SEND_IMAGE_MAX = 8 * 1024 * 1024, SEND_FILE_MAX = 25 * 1024 * 1024, SIGNED_URL_MS = 10 * 60000;
+export function sniffType(b) {
+    const u = b instanceof Uint8Array ? b : new Uint8Array(b || []);
+    const at = (i, str) => str.split("").every((ch, k) => u[i + k] === ch.charCodeAt(0));
+    if (u.length > 8 && u[0] === 0x89 && at(1, "PNG")) { return { mime: "image/png", kind: "image" }; }
+    if (u.length > 3 && u[0] === 0xff && u[1] === 0xd8 && u[2] === 0xff) { return { mime: "image/jpeg", kind: "image" }; }
+    if (u.length > 5 && at(0, "%PDF-")) { return { mime: "application/pdf", kind: "file" }; }
+    if (u.length > 12 && at(4, "ftyp")) { return at(8, "M4A") ? { mime: "audio/x-m4a", kind: "audio" } : { mime: "video/mp4", kind: "video" }; }
+    if (u.length > 4 && u[0] === 0x1a && u[1] === 0x45 && u[2] === 0xdf && u[3] === 0xa3) { return { mime: "video/webm", kind: "video" }; }
+    if (u.length > 12 && at(0, "RIFF") && at(8, "WAVE")) { return { mime: "audio/wav", kind: "audio" }; }
+    if (u.length > 2 && u[0] === 0xff && (u[1] & 0xf6) === 0xf0) { return { mime: "audio/aac", kind: "audio" }; }
+    return null;
+}
+async function fileSig(env, messageId, exp) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("inbox-file:" + String(env.SOCIAL_META_APP_SECRET || "")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(messageId + "." + exp))));
+}
+export async function sendFileMessage(env, deps, conn, conv, bytes, actor, ms) {
+    if (conv.blocked || conv.status === "spam") { return { refused: refusal("Esta conversa está bloqueada ou marcada como spam.", "This conversation is blocked or marked as spam.") }; }
+    if (windowClosed(conv, ms) && !(env.HUMAN_AGENT_ENABLED === "1" && humanAgentOpen(conv, ms))) { return { refused: refusal("A janela de 24 horas fechou. Responda pelo Meta Business Suite.", "The 24 hour window closed. Reply in Meta Business Suite.") }; }
+    const type = sniffType(bytes);
+    if (!type) { return { refused: refusal("Este tipo de arquivo não é aceito.", "This file type is not accepted.", 415) }; }
+    if (bytes.byteLength > (type.kind === "image" ? SEND_IMAGE_MAX : SEND_FILE_MAX)) { return { refused: refusal("O arquivo é grande demais.", "The file is too large.", 413) }; }
+    if (!env.ASSETS || !env.SOCIAL_META_APP_SECRET) { return { refused: refusal("Ainda não disponível.", "Not available yet.", 503) }; }
+    if (await replyCapHit(env, conv, ms)) { return { refused: CAP_REFUSAL }; }
+    const id = crypto.randomUUID(), key = "social-inbox/" + conv.business_id + "/" + id + "/0";
+    const ins = await env.DB.prepare(
+        "INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, sent_by, status, attempts, created_at, stored_at) " +
+        "SELECT ?, ?, ?, ?, 'out', NULL, ?, ?, 'queued', 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? AND direction = 'out' AND status = 'queued')")
+        .bind(id, conv.business_id, conv.id, "q:" + id, JSON.stringify([{ n: 0, type: type.kind, saved: true, key, content_type: type.mime, size: bytes.byteLength }]), actor, iso(ms), iso(ms), conv.id, conv.business_id).run();
+    if (changes(ins) !== 1) { return { refused: SENDING_REFUSAL }; }
+    await env.ASSETS.put(key, bytes, { httpMetadata: { contentType: type.mime } });
+    const tk = await pageTokenFor(env, deps, conn);
+    const failed = async (code) => { await env.DB.prepare("UPDATE social_inbox_message SET status = 'failed', error_code = ? WHERE id = ? AND business_id = ?").bind(String(code), id, conv.business_id).run(); return { result: { id, status: "failed", error_code: String(code) } }; };
+    if (!tk.ok) { return await failed(tk.kind); }
+    const exp = ms + SIGNED_URL_MS;
+    const url = ORIGIN + "/api/social/inbox-file/" + id + "/" + exp + "/" + (await fileSig(env, id, exp));
+    const bodyOut = { recipient: { id: conv.customer_key }, message: { attachment: { type: type.kind, payload: { url, is_reusable: false } } } };
+    if (env.HUMAN_AGENT_ENABLED === "1" && windowClosed(conv, ms)) { bodyOut.messaging_type = "MESSAGE_TAG"; bodyOut.tag = "HUMAN_AGENT"; }
+    const r = await metaGraph(deps, tk.pageToken, "POST", "/" + tk.pageId + "/messages", bodyOut);
+    if (!r.ok) { return await failed(r.kind === "transient" ? "unknown" : (r.code === null || r.code === undefined ? r.kind : r.code)); }
+    const mid = r.data && typeof r.data.message_id === "string" && r.data.message_id ? r.data.message_id : null;
+    await env.DB.prepare("UPDATE social_inbox_message SET status = 'sent', mid = COALESCE(?, mid) WHERE id = ? AND business_id = ?").bind(mid, id, conv.business_id).run();
+    await env.DB.prepare("UPDATE social_inbox_conversation SET last_preview = '[k:media|" + (type.kind === "audio" ? "voice" : type.kind === "image" ? "photo" : type.kind) + "]', last_message_at = ? WHERE id = ? AND business_id = ? AND (last_message_at IS NULL OR last_message_at < ?)").bind(iso(ms), conv.id, conv.business_id, iso(ms)).run();
+    return { result: { id, status: "sent", error_code: null } };
+}
+// The one public address: valid for 10 minutes, for one stored file of ours, signed with a key that is not the webhook signature itself.
+export async function inboxFileSigned(env, messageId, exp, sig, now) {
+    const nf = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
+    if (!/^[A-Za-z0-9\-]{1,80}$/.test(String(messageId)) || !/^\d{10,15}$/.test(String(exp)) || !/^[a-f0-9]{64}$/.test(String(sig))) { return nf(); }
+    if (Number(exp) < now || Number(exp) > now + SIGNED_URL_MS + 60000) { return nf(); }
+    if (!safeEqual(await fileSig(env, messageId, exp), sig)) { return nf(); }
+    const m = await env.DB.prepare("SELECT attachments FROM social_inbox_message WHERE id = ? AND business_id = ? AND direction = 'out'").bind(messageId, INBOX_BUSINESS).first();
+    let list = []; try { list = JSON.parse((m && m.attachments) || "[]"); } catch (e) { list = []; }
+    const a = Array.isArray(list) ? list.find((x) => x && x.key && x.n === 0) : null;
+    if (!a || String(a.key).indexOf("social-inbox/" + INBOX_BUSINESS + "/") !== 0 || !env.ASSETS) { return nf(); }
+    const obj = await env.ASSETS.get(a.key);
+    if (!obj) { return nf(); }
+    return new Response(obj.body, { status: 200, headers: { "Content-Type": String(a.content_type || "application/octet-stream"), "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; sandbox" } });
 }
 
 // ---- the tick ---------------------------------------------------------------------------------
@@ -686,7 +847,7 @@ export async function inboxTick(env, ms, deps) {
             const conn = c && await env.DB.prepare("SELECT * FROM social_connection WHERE id = ? AND business_id = ?").bind(c.connection_id, m.business_id).first();
             await env.DB.prepare("UPDATE social_inbox_message SET attempts = attempts + 1 WHERE id = ? AND business_id = ?").bind(m.id, m.business_id).run();
             const fresh = Object.assign({}, m, { attempts: Number(m.attempts) + 1 });
-            if (!c || !conn || replyRefusal(c, m.text, ms)) {
+            if (!c || !conn || replyRefusal(c, m.text, ms, env.HUMAN_AGENT_ENABLED === "1")) {
                 await env.DB.prepare("UPDATE social_inbox_message SET status = 'failed', error_code = 'window', retry_at = NULL WHERE id = ? AND business_id = ?").bind(m.id, m.business_id).run();
                 continue;
             }

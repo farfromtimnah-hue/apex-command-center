@@ -71,6 +71,22 @@ CREATE TABLE IF NOT EXISTS social_inbox_mention (
 CREATE INDEX IF NOT EXISTS idx_social_inbox_mention_list ON social_inbox_mention (business_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_social_inbox_mention_author ON social_inbox_mention (business_id, author_key);
 
+-- Saved replies (message templates) a person writes. Business level text, no customer data. Picking one only fills the composer.
+CREATE TABLE IF NOT EXISTS social_inbox_template (
+    id          TEXT PRIMARY KEY,
+    business_id TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    created_by  TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_social_inbox_template_list ON social_inbox_template (business_id, title);
+
+-- HOW TO APPLY THE TWO ALTER LINES SAFELY ONCE: SQLite cannot add a column twice, so before applying run
+--   PRAGMA table_info(social_inbox_usage);
+-- and only apply this whole file when neither comment_rows nor comment_alerted is listed. If a previous attempt stopped half way and one
+-- of them is already there, apply the file with that one ALTER line removed. Everything above the two lines is safe to run again.
 -- The two lines below are the only statements that cannot be run twice.
 -- comment_rows: rows the comment and mention intake wrote today (their own cap, so a busy post never stops DM storage).
 -- comment_alerted: 1 once the one "comment cap reached" alert of the day has gone out.

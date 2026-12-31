@@ -411,7 +411,8 @@
         var method = (opts && opts.method) || "GET";
         var headers = { "Authorization": "Bearer " + token };
         var fetchOpts = { method: method, headers: headers };
-        if (opts && opts.body) {
+        if (opts && opts.body && opts.raw) { fetchOpts.body = opts.body; }
+        else if (opts && opts.body) {
           headers["Content-Type"] = "application/json";
           fetchOpts.body = JSON.stringify(opts.body);
         }
@@ -452,7 +453,7 @@ function escHtml(str) {
     }
 
     /* INBOX-START */
-    var state = { handoffOpen: false, hand: { to: "", note: "", label: "" }, quickNodes: null, data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "" };
+    var state = { handoffOpen: false, hand: { to: "", note: "", label: "" }, quickNodes: null, data: null, detail: null, current: "", confirm: "", filters: { network: "", language: "", connection_id: "", status: "", q: "" }, busy: false, msg: "", sending: false, draft: "", loadError: "", replyTo: null, quick: "", templates: null, typingAt: 0 };
     var POLL_MS = 30000;
     // The first choice of the quick buttons, by role. Change a word here to change a person's first default.
     // After that, the last choice is remembered per person on this device.
@@ -750,8 +751,10 @@ function escHtml(str) {
     }
 
     function bubble(m) {
+      if (m.direction === "event") { return el("div", "inbox-itemline", m.item ? t(m.item.pt, m.item.en) : ""); }
       var mine = m.direction === "out" || m.direction === "echo";
       var b = el("div", "inbox-bubble " + (mine ? "is-out" : "is-in"));
+      if (m.quoted) { b.appendChild(el("p", "inbox-itemline", t("Em resposta a: ", "In reply to: ") + m.quoted)); }
       if (m.item && !m.collab) { b.appendChild(el("p", "inbox-itemline", t(m.item.pt, m.item.en))); }
       if (m.text) { b.appendChild(el("p", "inbox-text", m.text)); }
       if (m.collab) {
@@ -761,6 +764,9 @@ function escHtml(str) {
       } else { (m.attachments || []).forEach(function (a) { b.appendChild(attachmentNode(m, a)); }); }
       var meta = el("div", "inbox-meta");
       meta.appendChild(el("span", "", fmtTime(m.created_at)));
+      if (m.edited) { meta.appendChild(el("span", "", t("editada", "edited"))); }
+      if (m.status === "seen") { meta.appendChild(el("span", "", t("Visto", "Seen"))); }
+      if (m.direction === "inbound" && m.mid) { meta.appendChild(btn(t("Responder a esta", "Reply to this"), "sc-link", function () { state.replyTo = { mid: m.mid, text: Array.from(String(m.text || "")).slice(0, 60).join("") }; renderDetail(); })); }
       if (m.direction === "out" && m.sent_by) { meta.appendChild(el("span", "", t("Enviada por ", "Sent by ") + person(m.sent_by))); }
       if (m.direction === "echo") { meta.appendChild(el("span", "", t("Enviada pelo Meta", "Sent in Meta"))); }
       if (m.status === "queued") { meta.appendChild(el("span", "", t("Na fila", "Queued"))); }
@@ -801,6 +807,8 @@ function escHtml(str) {
         box.appendChild(el("div", "sc-state is-warn", t("Esta conversa está bloqueada ou marcada como spam.", "This conversation is blocked or marked as spam.")));
       } else if (d.window_open) {
         box.appendChild(el("div", "sc-note", hoursLeftText(d.window_hours_left)));
+      } else if (c.human_agent) {
+        box.appendChild(el("div", "sc-state", t("Resposta de atendente humano (até 7 dias): restam " + c.human_agent_days_left + " dia(s).", "Human Agent reply (up to 7 days): " + c.human_agent_days_left + " day(s) left.")));
       } else {
         box.appendChild(el("div", "sc-state is-warn", t("A janela de 24 horas fechou. Copie a resposta e responda no Meta Business Suite.", "The 24 hour window closed. Copy the reply and answer in Meta Business Suite.")));
       }
@@ -809,9 +817,32 @@ function escHtml(str) {
         var ta = el("textarea", ""); ta.setAttribute("id", "replyText"); ta.setAttribute("aria-label", t("Sua resposta", "Your reply")); ta.setAttribute("placeholder", t("Escreva a resposta", "Write your reply")); ta.setAttribute("rows", "4"); ta.setAttribute("maxlength", "900"); ta.value = state.draft;
         var count = el("span", "sc-note", Array.from(state.draft).length + " / 900");
         ta.addEventListener("input", function () { state.draft = ta.value; count.textContent = Array.from(ta.value).length + " / 900"; });
+        ta.addEventListener("input", function () {
+          // the typing indicator is shown to the customer: only when Nicole turned it on, only while a person types, at most every 4 seconds
+          if (d.typing_enabled && d.window_open && Date.now() - state.typingAt > 4000) { state.typingAt = Date.now(); apiFetch("/api/bs/social/inbox/typing", { method: "POST", body: { conversation_id: state.current, on: true } }).catch(function () { /* silent */ }); }
+        });
+        if (state.replyTo) {
+          var rt = el("div", "sc-state");
+          rt.appendChild(el("span", "", t("Respondendo a: ", "Replying to: ") + state.replyTo.text));
+          rt.appendChild(btn(t("Tirar", "Remove"), "sc-link", function () { state.replyTo = null; renderDetail(); }));
+          form.appendChild(rt);
+        }
+        if (state.templates && state.templates.length) {
+          var ts = select("tplPick", "", [["", "Modelos salvos...", "Saved replies..."]].concat(state.templates.map(function (x) { return [x.id, x.title, x.title]; })), function (v) {
+            var f = state.templates.filter(function (x) { return x.id === v; })[0];
+            if (f) { state.draft = f.text; renderDetail(); }
+          });
+          form.appendChild(ts);
+        }
         form.appendChild(ta); form.appendChild(count);
+        var qin = el("input", ""); qin.setAttribute("type", "text"); qin.setAttribute("maxlength", "400"); qin.setAttribute("aria-label", t("Botões de resposta rápida (separe por vírgula, até 13)", "Quick reply buttons (comma separated, up to 13)")); qin.setAttribute("placeholder", t("Botões de resposta rápida (separe por vírgula)", "Quick reply buttons (comma separated)")); qin.value = state.quick;
+        qin.addEventListener("input", function () { state.quick = qin.value; });
+        form.appendChild(qin);
         var actions = el("div", "sc-actions");
-        if (d.window_open) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply, "admin-social-inbox-reply#reply#6"); send.disabled = state.sending; actions.appendChild(send); }
+        if (d.window_open || c.human_agent) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply, "admin-social-inbox-reply#reply#6"); send.disabled = state.sending; actions.appendChild(send);
+          var fi = el("input", ""); fi.setAttribute("type", "file"); fi.setAttribute("accept", "image/png,image/jpeg,application/pdf,video/mp4,audio/mp4,audio/wav,audio/aac"); fi.setAttribute("aria-label", t("Enviar um arquivo", "Send a file"));
+          fi.addEventListener("change", function () { if (fi.files && fi.files[0]) { sendFilePicked(fi.files[0]); } });
+          actions.appendChild(fi); }
         else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-main", copyReply)); }
         form.appendChild(actions);
         box.appendChild(form);
@@ -887,15 +918,40 @@ function escHtml(str) {
     function sendReply() {
       if (state.sending) { return Promise.resolve(); }
       state.sending = true; renderDetail();
-      return apiFetch("/api/bs/social/inbox/reply", { method: "POST", body: { conversation_id: state.current, text: state.draft } }).then(function (r) {
+      var payload = { conversation_id: state.current, text: state.draft };
+      // only what the person chose goes along: the message being answered, the quick reply buttons
+      if (state.replyTo) { payload.reply_to_mid = state.replyTo.mid; }
+      var qrs = String(state.quick || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      if (qrs.length) { payload.quick_replies = qrs; }
+      return apiFetch("/api/bs/social/inbox/reply", { method: "POST", body: payload }).then(function (r) {
         return readJson(r).then(function (res) {
           state.sending = false;
           if (!r.ok) { setMsg(errorText(r, res), true); return openConversation(state.current); }
-          state.draft = "";
+          state.draft = ""; state.replyTo = null; state.quick = "";
+          if (state.detail && state.detail.typing_enabled) { apiFetch("/api/bs/social/inbox/typing", { method: "POST", body: { conversation_id: state.current, on: false } }).catch(function () { /* silent */ }); }
           setMsg(res.message && res.message.status === "queued" ? t("Na fila. O Meta pediu para esperar.", "Queued. Meta asked us to wait.") : t("Resposta enviada.", "Reply sent."));
           return openConversation(state.current);
         });
       }).catch(function () { state.sending = false; setMsg(t("Sem conexão. Confira antes de tentar de novo.", "No connection. Check before trying again."), true); renderDetail(); });
+    }
+    // A person picked a file and it is sent only because they pressed their pick: the page shows the file name and size first.
+    function sendFilePicked(f) {
+      state.pendingFile = f;
+      var box = document.getElementById("inboxDetail");
+      var p = el("div", "sc-state");
+      var inner = el("div", "");
+      inner.appendChild(el("b", "", t("Enviar este arquivo?", "Send this file?")));
+      inner.appendChild(el("span", "", f.name + " (" + Math.round(f.size / 1024) + " KB)"));
+      var a = el("div", "sc-actions");
+      a.appendChild(btn(t("Enviar o arquivo", "Send the file"), "btn-main", function () {
+        var fd = new FormData(); fd.append("conversation_id", state.current); fd.append("file", f);
+        apiFetch("/api/bs/social/inbox/send-file", { method: "POST", body: fd, raw: true }).then(function (r) { return readJson(r).then(function (res) { if (!r.ok) { setMsg(errorText(r, res), true); } else { setMsg(t("Arquivo enviado.", "File sent.")); } return openConversation(state.current); }); }).catch(function () { setMsg(t("Sem conexão.", "No connection."), true); });
+      }));
+      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { state.pendingFile = null; renderDetail(); }));
+      inner.appendChild(a); p.appendChild(inner); box.appendChild(p);
+    }
+    function loadTemplates() {
+      return apiFetch("/api/bs/social/inbox/templates").then(function (r) { return readJson(r).then(function (b) { state.templates = r.ok ? (b.templates || []) : []; }); }).catch(function () { state.templates = []; });
     }
     function retryMessage(id) {
       return apiFetch("/api/bs/social/inbox/retry", { method: "POST", body: { message_id: id } }).then(function (r) {
@@ -1154,7 +1210,7 @@ function escHtml(str) {
       cxTabs();
       var tabWant = (window.location.search.match(/[?&]tab=(comments|mentions)/) || [])[1];
       var keyWant = (window.location.search.match(/[?&]k=([A-Za-z0-9_:.\-]{1,80})/) || [])[1];
-      loadInbox().then(function () { cxCounts(); if (want) { openConversation(want); } else if (tabWant) { cxShow(tabWant); if (tabWant === "comments" && keyWant) { cxOpenComment(keyWant); } } });
+      loadInbox().then(function () { cxCounts(); loadTemplates(); if (want) { openConversation(want); } else if (tabWant) { cxShow(tabWant); if (tabWant === "comments" && keyWant) { cxOpenComment(keyWant); } } });
       // The strip loads on its own (never inside loadInbox). On open the server reads Meta again only if the last read is over 5 minutes old.
       loadCollab().then(function () { return checkCollab(false); });
       window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(true); loadCollab(); cxCounts(); } }, POLL_MS);
@@ -1167,7 +1223,7 @@ function escHtml(str) {
       var box = document.getElementById("inboxTabs");
       if (!box) { return; }
       box.replaceChildren();
-      [["messages", "Mensagens", "Messages", 0], ["comments", "Comentários", "Comments", cx.unreadC], ["mentions", "Menções e marcações", "Mentions and tags", cx.unreadM]].forEach(function (x) {
+      [["messages", "Mensagens", "Messages", 0], ["comments", "Comentários", "Comments", cx.unreadC], ["mentions", "Menções e marcações", "Mentions and tags", cx.unreadM]].concat((storeGet("sessionStorage", "apex_role") || "") === "developer" ? [["profile", "Perfil do Instagram", "Instagram profile", 0]] : []).forEach(function (x) {
         var b = el("button", "inbox-tab" + (cx.tab === x[0] ? " is-current" : ""), t(x[1], x[2]));
         b.setAttribute("type", "button"); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", cx.tab === x[0] ? "true" : "false");
         if (x[3]) { b.appendChild(el("span", "inbox-badge", x[3])); }
@@ -1181,7 +1237,47 @@ function escHtml(str) {
       ["inboxSplit", "inboxFilters", "inboxCollab", "inboxQuick", "inboxAccounts"].forEach(function (id) { var n = document.getElementById(id); if (n) { n.hidden = !msgs; } });
       var ex = document.getElementById("inboxExtra"); if (ex) { ex.hidden = msgs; }
       cxTabs();
-      if (tab === "comments") { cxLoadComments(); } else if (tab === "mentions") { cxLoadMentions(); }
+      if (tab === "comments") { cxLoadComments(); } else if (tab === "mentions") { cxLoadMentions(); } else if (tab === "profile") { cxProfile(null); }
+    }
+    // Ice breakers and the persistent menu change what customers see on the LIVE Instagram profile. Developer only. Nothing is sent
+    // until the person presses the confirmed button; the preview is shown first.
+    var prof = { connection: "", kind: "ice_breakers", items: ["", "", "", ""], preview: null };
+    function cxProfile(preview) {
+      prof.preview = preview;
+      var list = document.getElementById("cxList"); list.replaceChildren();
+      document.getElementById("cxDetail").replaceChildren();
+      var form = el("div", "sc-form");
+      form.appendChild(el("b", "", t("Perguntas iniciais e menu fixo do perfil", "Ice breakers and persistent menu of the profile")));
+      var accts = ((state.data && state.data.accounts) || []).filter(function (a) { return a.network === "instagram"; });
+      if (!prof.connection && accts.length) { prof.connection = accts[0].id; }
+      form.appendChild(select("profAcct", prof.connection, accts.map(function (a) { return [a.id, a.name || a.id, a.name || a.id]; }), function (v) { prof.connection = v; }));
+      form.appendChild(select("profKind", prof.kind, [["ice_breakers", "Perguntas iniciais", "Ice breakers"], ["persistent_menu", "Menu fixo", "Persistent menu"]], function (v) { prof.kind = v; }));
+      prof.items.forEach(function (v, i) {
+        var inp = el("input", ""); inp.setAttribute("type", "text"); inp.setAttribute("maxlength", "80"); inp.setAttribute("aria-label", t("Texto ", "Text ") + (i + 1)); inp.value = v;
+        inp.addEventListener("input", function () { prof.items[i] = inp.value; });
+        form.appendChild(inp);
+      });
+      var a = el("div", "sc-actions");
+      a.appendChild(btn(t("Ver como os clientes verão", "Preview what customers will see"), "btn-line", function () { cxProfileSend(false); }));
+      form.appendChild(a);
+      if (preview) {
+        var p = el("div", "sc-state is-warn"), inner = el("div", "");
+        inner.appendChild(el("b", "", t("Os clientes verão exatamente isto no Instagram (" + preview.account + "):", "Customers will see exactly this on Instagram (" + preview.account + "):")));
+        preview.items.forEach(function (x) { inner.appendChild(el("span", "", "\u2022 " + x)); });
+        var b = el("div", "sc-actions");
+        b.appendChild(btn(t("Sim, mudar o perfil ao vivo", "Yes, change the live profile"), "btn-main", function () { cxProfileSend(true); }));
+        b.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { cxProfile(null); }));
+        inner.appendChild(b); p.appendChild(inner); form.appendChild(p);
+      }
+      list.appendChild(form);
+    }
+    function cxProfileSend(confirmed) {
+      var items = prof.items.map(function (x) { return x.trim(); }).filter(Boolean);
+      if (!items.length || !prof.connection) { cxSet(t("Escreva pelo menos um texto.", "Write at least one text."), true); return Promise.resolve(); }
+      return cxCall("/api/bs/social/inbox/profile", "POST", { connection_id: prof.connection, kind: prof.kind, items: items, confirm: confirmed === true }).then(function (res) {
+        if (!res.ok) { cxSet(cxErr(res), true); return; }
+        if (confirmed) { cxSet(t("Perfil atualizado.", "Profile updated.")); cxProfile(null); } else { cxProfile(res.body.preview); }
+      }).catch(function () { cxSet(t("Sem conexão.", "No connection."), true); });
     }
     function cxCall(path, method, body) {
       return apiFetch(path, method === "GET" ? {} : { method: "POST", body: body || {} }).then(function (r) { return readJson(r).then(function (b) { return { ok: r.ok, status: r.status, body: b }; }); });
@@ -1273,6 +1369,7 @@ function escHtml(str) {
           if (c.private_days_left > 0 && !c.private_replied) { act.appendChild(btn(t("Responder em particular", "Reply privately") + " (" + c.private_days_left + " " + (c.private_days_left === 1 ? t("dia", "day") : t("dias", "days")) + ")", "btn-line", function () { cx.composer = "private"; cx.draft = ""; cxCommentDetail(); })); }
           if (!c.private_replied && c.private_days_left === 0) { act.appendChild(el("span", "sc-note", t("Passaram mais de 7 dias: só dá para responder em público.", "More than 7 days have passed: only a public reply is possible."))); }
           act.appendChild(btn(c.status === "hidden" ? t("Mostrar de novo", "Unhide") : t("Ocultar", "Hide"), "btn-line", function () { cxAct("comments/hide", { id: c.id, hidden: c.status !== "hidden" }); }));
+          if (c.network === "instagram" && c.media_known) { act.appendChild(btn(t("Desligar os comentários desta publicação", "Turn off comments on this post"), "btn-line", function () { cx.confirm = "toggle"; cxCommentDetail(); })); }
           act.appendChild(btn(t("Apagar o comentário", "Delete the comment"), "btn-line", function () { cx.confirm = "delete"; cxCommentDetail(); }));
           act.appendChild(btn(t("Apagar os dados desta pessoa", "Delete this person's data"), "btn-line", function () { cx.confirm = "person"; cxCommentDetail(); }));
           box.appendChild(act);
@@ -1301,6 +1398,15 @@ function escHtml(str) {
       return form;
     }
     function cxConfirm(c) {
+      if (cx.confirm === "toggle") {
+        var tp = el("div", "sc-state is-warn"), ti = el("div", "");
+        ti.appendChild(el("b", "", t("Desligar os comentários em " + cxPostText(c) + "? As pessoas não poderão mais comentar.", "Turn off comments on " + cxPostText(c) + "? People will no longer be able to comment.")));
+        var ta2 = el("div", "sc-actions");
+        ta2.appendChild(btn(t("Sim, desligar os comentários", "Yes, turn off comments"), "btn-line", function () { cx.confirm = ""; cxAct("comments/toggle", { id: c.id, enabled: false, confirm_toggle: true }); }));
+        ta2.appendChild(btn(t("Manter ligados", "Keep them on"), "btn-line", function () { cx.confirm = ""; cxCommentDetail(); }));
+        ti.appendChild(ta2); tp.appendChild(ti);
+        return tp;
+      }
       var person = cx.confirm === "person";
       var p = el("div", "sc-state is-warn");
       var inner = el("div", "");

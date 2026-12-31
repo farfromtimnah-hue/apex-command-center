@@ -5,7 +5,7 @@
 //     fetch, open, notify, push, quiet, attachmentTimeoutMs? }
 // Message text is data. It is returned as plain strings and never acted on.
 
-import { inboxReady, inboxSetup, STAFF_ROLES, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS, UNSUPPORTED_MARK, accountLabel, addInboxUsage } from "./social-inbox.mjs";
+import { inboxReady, inboxSetup, STAFF_ROLES, queueReply, retryReply, deletePerson, publicAttachments, INBOX_BUSINESS, UNSUPPORTED_MARK, accountLabel, addInboxUsage, sendSenderAction, sendFileMessage, humanAgentOpen, windowClosed } from "./social-inbox.mjs";
 import { collabForConversation } from "./social-collab.mjs";
 import { scrub, metaGraph, metaPageToken, resolveToken } from "./social-meta.mjs";
 import { conversationLabel, lookupProfile, writeProfile, maskPerson, cleanHandle } from "./social-inbox-people.mjs";
@@ -14,7 +14,10 @@ import { parseMarker, rowSentence, isEmojiOnly, emojiOf, describeItem } from "./
 const BIZ = INBOX_BUSINESS;
 const H_MS = 3600000, D_MS = 86400000;
 const ROUTE_NETWORKS = ["facebook", "instagram"], ROUTE_LANGS = ["en", "pt"], ROUTE_STATES = ["unread", "open", "done", "mine", "spam", "forme"];
-const DEV_ONLY = ["backfill-names", "meta-check"];
+const DEV_ONLY = ["backfill-names", "meta-check", "profile-set", "subscribe-feed"];
+const TYPING_GAP_MS = 3000, typingLast = new Map();
+const MAX_QUICK = 13, QUICK_TITLE_MAX = 20, TEMPLATE_TITLE_MAX = 60, TEMPLATE_MAX_CHARS = 900, TEMPLATE_MAX_BYTES = 1000, TEMPLATE_CAP = 100;
+const PROFILE_MAX_ITEMS = 4, PROFILE_TEXT_MAX = 80;
 const ID_RE = /^[A-Za-z0-9_:.\-]{1,80}$/;
 const LABELS = ["needs_reply", "needs_developer", "fyi"];
 const HAND_COLS = ["handoff_note", "handoff_label", "handoff_by", "handoff_at", "handoff_seen"];
@@ -40,13 +43,15 @@ function previewKind(c) {
     }
     return null;
 }
-function convOut(c, ms) {
+function convOut(c, ms, env) {
+    const ha = !!env && env.HUMAN_AGENT_ENABLED === "1" && !c.blocked && c.status !== "spam" && humanAgentOpen(c, ms);
     const open = !!c.window_expires_at && Date.parse(c.window_expires_at) > ms && !c.blocked && c.status !== "spam";
     return {
         id: c.id, connection_id: c.connection_id, network: c.network, language: c.language, customer_key: c.customer_key, customer_label: label(c), customer_name: c.customer_name || null, customer_handle: c.customer_handle || null,
         preview_kind: previewKind(c),
         status: c.status, unread_count: Number(c.unread_count) || 0, assigned_to: c.assigned_to || null, last_message_at: c.last_message_at, last_preview: c.last_preview,
         window_open: open, window_expires_at: c.window_expires_at || null, blocked: !!c.blocked,
+        human_agent: !!ha, human_agent_days_left: ha ? Math.max(0, Math.ceil((Date.parse(c.last_inbound_at) + 7 * D_MS - ms) / D_MS)) : 0,
         handoff_pending: handoffPending(c), handoff_by: c.handoff_by || null, handoff_label: c.handoff_label || null, handoff_note: c.handoff_note || null, handoff_at: c.handoff_at || null
     };
 }
@@ -128,7 +133,17 @@ function itemOf(m) {
     const d = describeItem(story ? { reply_to: { story: true } } : {}, list.filter((a) => a && typeof a === "object"), m.text || "");
     return d;
 }
+function ctxList(m) { try { const l = JSON.parse(m.attachments || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+function editedOf(m) { return ctxList(m).some((a) => a && a.type === "context" && a.what === "edited"); }
+// An inbound message that is a reply to an earlier one shows that message's start when it is in our table.
+function quotedOf(m, quotes) {
+    const q = ctxList(m).find((a) => a && a.type === "context" && a.what === "reply_to" && typeof a.target === "string");
+    if (!q) { return null; }
+    const text = quotes.get(q.target);
+    return typeof text === "string" && text ? Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
+}
 function itemOut(m) {
+    if (m.direction === "event") { const e = m.text || ""; return { kind: "reaction", detail: e, en: "Reacted" + (e ? " " + e : "") + " to your message", pt: "Reagiu" + (e ? " " + e : "") + " à sua mensagem" }; }
     const d = itemOf(m);
     if (d.kind === "text") { return null; }
     return { kind: d.kind, detail: d.kind === "story_reply" ? "" : d.detail.split("|").pop(), en: rowSentence(d.kind, d.detail, "en"), pt: rowSentence(d.kind, d.detail, "pt") };
@@ -184,16 +199,23 @@ async function listAction(request, env, deps, ms) {
 async function openAction(env, deps, body, actor, ms) {
     const c = await getConv(env, body.conversation_id);
     if (!c) { return deps.jsonErr("Not found", 404); }
-    const rows = (await env.DB.prepare("SELECT id, direction, text, attachments, sent_by, status, error_code, attempts, created_at FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? ORDER BY created_at DESC, id DESC LIMIT 200").bind(c.id, BIZ).all()).results || [];
+    const rows = (await env.DB.prepare("SELECT id, mid, direction, text, attachments, sent_by, status, error_code, attempts, created_at FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? ORDER BY created_at DESC, id DESC LIMIT 200").bind(c.id, BIZ).all()).results || [];
+    const quotes = new Map(rows.map((r) => [r.mid, r.text]));
     await env.DB.prepare("UPDATE social_inbox_conversation SET unread_count = 0 WHERE id = ? AND business_id = ?").bind(c.id, BIZ).run();
     await audit(env, actor, "read", c.id, ms);
+    // Mark seen shows the customer "Seen": an outward signal, OFF unless Nicole sets SOCIAL_INBOX_MARK_SEEN to 1. Once per unread burst
+    // (only when there was something unread), never for blocked or spam, failure silent, never retried.
+    if (env.SOCIAL_INBOX_MARK_SEEN === "1" && Number(c.unread_count) > 0 && !c.blocked && c.status !== "spam") {
+        const conn = await getConn(env, c.connection_id);
+        if (conn) { await sendSenderAction(env, deps, conn, c, "mark_seen"); }
+    }
     const fresh = Object.assign({}, c, { unread_count: 0 });
     const collabs = await collabForConversation(env, c.id);
     const left = c.window_expires_at ? Math.max(0, Math.floor((Date.parse(c.window_expires_at) - ms) / H_MS)) : 0;
     return deps.jsonOk({
-        conversation: convOut(fresh, ms), window_open: convOut(fresh, ms).window_open, window_hours_left: left,
+        conversation: convOut(fresh, ms, env), window_open: convOut(fresh, ms, env).window_open, window_hours_left: left, typing_enabled: env.SOCIAL_INBOX_TYPING === "1",
         messages: rows.reverse().map((m) => ({
-            id: m.id, direction: m.direction, text: m.text, item: itemOut(m), attachments: publicAttachments(m.attachments), collab: collabs.find((x) => x.message_id === m.id) || null, sent_by: m.sent_by || null,
+            id: m.id, mid: m.direction === "event" || String(m.mid || "").indexOf("q:") === 0 ? null : (m.mid || null), direction: m.direction, text: m.text, item: itemOut(m), edited: editedOf(m), quoted: quotedOf(m, quotes), attachments: publicAttachments(m.attachments), collab: collabs.find((x) => x.message_id === m.id) || null, sent_by: m.sent_by || null,
             status: m.status, error_code: m.error_code || null, can_retry: m.direction === "out" && m.status === "failed" && Number(m.attempts) < 3, created_at: m.created_at
         }))
     });
@@ -276,6 +298,142 @@ async function metaCheckAction(env, deps) {
     return deps.jsonOk(out);
 }
 
+
+// ---- saved replies (templates): business level text a person writes; picking one only fills the composer ----------------
+const tplReadyCache = new WeakMap();
+async function templatesReady(env) {
+    try {
+        const hit = tplReadyCache.get(env.DB);
+        if (hit && Date.now() - hit < 60000) { return true; }
+        const r = await env.DB.prepare("PRAGMA table_info(social_inbox_template)").all();
+        if (!((r && r.results) || []).length) { return false; }
+        tplReadyCache.set(env.DB, Date.now());
+        return true;
+    } catch (e) { return false; }
+}
+const cleanLine = (v, max) => (typeof v === "string" ? Array.from(v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max).join("") : "");
+async function templatesAction(env, deps, action, body, actor, ms) {
+    if (!(await templatesReady(env))) { return notReady(deps); }
+    if (action === "templates") {
+        const rows = (await env.DB.prepare("SELECT id, title, text FROM social_inbox_template WHERE business_id = ? ORDER BY title LIMIT ?").bind(BIZ, TEMPLATE_CAP).all()).results || [];
+        return deps.jsonOk({ templates: rows });
+    }
+    if (action === "template-save") {
+        const title = cleanLine(body.title, TEMPLATE_TITLE_MAX);
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (!title || !text || Array.from(text).length > TEMPLATE_MAX_CHARS || new TextEncoder().encode(text).length > TEMPLATE_MAX_BYTES) { return bad(deps); }
+        if (body.id !== undefined && (typeof body.id !== "string" || !ID_RE.test(body.id))) { return bad(deps); }
+        if (body.id) {
+            const up = await env.DB.prepare("UPDATE social_inbox_template SET title = ?, text = ?, updated_at = ? WHERE id = ? AND business_id = ?").bind(title, text, isoOf(ms), body.id, BIZ).run();
+            if (Number(up.meta.changes) !== 1) { return deps.jsonErr("Not found", 404); }
+            await audit(env, actor, "template_save", null, ms);
+            return deps.jsonOk({ id: body.id });
+        }
+        const n = await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_template WHERE business_id = ?").bind(BIZ).first();
+        if (Number(n.n) >= TEMPLATE_CAP) { return deps.jsonErr2("Há modelos demais. Apague um antes.", "There are too many saved replies. Delete one first.", 409); }
+        const id = crypto.randomUUID();
+        await env.DB.prepare("INSERT INTO social_inbox_template (id, business_id, title, text, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, BIZ, title, text, actor, isoOf(ms), isoOf(ms)).run();
+        await audit(env, actor, "template_save", null, ms);
+        return deps.jsonOk({ id });
+    }
+    if (typeof body.id !== "string" || !ID_RE.test(body.id)) { return bad(deps); }
+    const del = await env.DB.prepare("DELETE FROM social_inbox_template WHERE id = ? AND business_id = ?").bind(body.id, BIZ).run();
+    if (Number(del.meta.changes) !== 1) { return deps.jsonErr("Not found", 404); }
+    await audit(env, actor, "template_delete", null, ms);
+    return deps.jsonOk({ deleted: true });
+}
+
+// ---- ice breakers and the persistent menu: they change what customers see on the LIVE Instagram profile -----------------
+// Developer only. Without confirm: true the route only returns the preview and sends NOTHING to Meta. The shapes are UNVERIFIED.
+async function profileAction(env, deps, body, actor, ms) {
+    if (!["ice_breakers", "persistent_menu"].includes(body.kind) || !Array.isArray(body.items) || typeof body.connection_id !== "string" || !ID_RE.test(body.connection_id)) { return bad(deps); }
+    const items = body.items.map((x) => cleanLine(x, PROFILE_TEXT_MAX)).filter(Boolean).slice(0, PROFILE_MAX_ITEMS);
+    if (!items.length || items.length !== body.items.length) { return bad(deps); }
+    const conn = await getConn(env, body.connection_id);
+    if (!conn || conn.network !== "instagram" || !/^\d{1,40}$/.test(String(conn.account_id || ""))) { return deps.jsonErr("Not found", 404); }
+    const shape = body.kind === "ice_breakers"
+        ? { ice_breakers: [{ call_to_actions: items.map((q, i) => ({ question: q, payload: "ib" + (i + 1) })), locale: "default" }] }
+        : { persistent_menu: [{ locale: "default", composer_input_disabled: false, call_to_actions: items.map((q, i) => ({ type: "postback", title: q.slice(0, 30), payload: "pm" + (i + 1) })) }] };
+    if (body.confirm !== true) { return deps.jsonOk({ sent: false, preview: { kind: body.kind, account: accountLabel(conn), items }, confirm_needed: true }); }
+    const tok = await metaPageToken(deps, env, conn, "inbox");
+    if (!tok.ok) { return deps.jsonErr2("Esta conta não está conectada para isso.", "This account is not connected for that.", 502); }
+    const r = await metaGraph(deps, tok.pageToken, "POST", "/" + conn.account_id + "/messenger_profile", shape);
+    if (!r.ok) {
+        return r.kind === "missing_scope"
+            ? deps.jsonErr2("O Meta diz que falta uma permissão de mensagens do Instagram.", "Meta says an Instagram messaging permission is missing.", 502)
+            : deps.jsonErr2("O Meta não aceitou.", "Meta did not accept it.", 502, { unknown: r.kind === "transient" });
+    }
+    await audit(env, actor, body.kind === "ice_breakers" ? "profile_ice_breakers" : "profile_persistent_menu", null, ms);
+    return deps.jsonOk({ sent: true });
+}
+
+// ---- typing indicator: shown to a real customer, so OFF unless SOCIAL_INBOX_TYPING is 1; a person typing is the only trigger --------
+async function typingAction(env, deps, body, c, ms) {
+    if (env.SOCIAL_INBOX_TYPING !== "1") { return deps.jsonErr2("O indicador de digitação está desligado.", "The typing indicator is off.", 409); }
+    if (typeof body.on !== "boolean") { return bad(deps); }
+    if (c.blocked || c.status === "spam" || windowClosed(c, ms)) { return deps.jsonErr2("Não é possível agora.", "Not possible now.", 409); }
+    const last = typingLast.get(c.id) || 0;
+    if (body.on && ms - last < TYPING_GAP_MS) { return deps.jsonOk({ sent: false }); }
+    if (body.on) { typingLast.set(c.id, ms); if (typingLast.size > 500) { typingLast.clear(); } }
+    const conn = await getConn(env, c.connection_id);
+    if (!conn) { return deps.jsonErr("Not found", 404); }
+    return deps.jsonOk({ sent: await sendSenderAction(env, deps, conn, c, body.on ? "typing_on" : "typing_off") });
+}
+
+// ---- reply options a person chose: reply to one message, quick reply buttons ------------------------------------------------------------
+async function replyOptions(env, body, c) {
+    const opts = {};
+    if (body.reply_to_mid !== undefined) {
+        if (typeof body.reply_to_mid !== "string" || !body.reply_to_mid || body.reply_to_mid.length > 300 || body.reply_to_mid.indexOf("q:") === 0) { return null; }
+        const m = await env.DB.prepare("SELECT 1 x FROM social_inbox_message WHERE mid = ? AND conversation_id = ? AND business_id = ?").bind(body.reply_to_mid, c.id, BIZ).first();
+        if (!m) { return null; }
+        opts.replyToMid = body.reply_to_mid;
+    }
+    if (body.quick_replies !== undefined) {
+        if (!Array.isArray(body.quick_replies) || body.quick_replies.length > MAX_QUICK) { return null; }
+        if (body.quick_replies.some((x) => typeof x !== "string" || Array.from(x.trim()).length > QUICK_TITLE_MAX)) { return null; }
+        const qs = body.quick_replies.map((x) => cleanLine(x, QUICK_TITLE_MAX));
+        if (qs.some((x) => !x) || qs.length !== body.quick_replies.length) { return null; }
+        opts.quickReplies = qs.map((title) => ({ title, payload: title }));
+    }
+    return opts;
+}
+
+// A person picked a file and pressed Send. Multipart: conversation_id and file. Off unless SOCIAL_INBOX_ATTACH_SEND is 1.
+async function sendFileAction(request, env, deps, actor, ms) {
+    if (env.SOCIAL_INBOX_ATTACH_SEND !== "1") { return deps.jsonErr2("Enviar arquivos ainda não está disponível.", "Sending files is not available yet.", 503, { available: false }); }
+    const form = await request.formData().catch(() => null);
+    const id = form && form.get("conversation_id"), file = form && form.get("file");
+    if (typeof id !== "string" || !ID_RE.test(id) || !file || typeof file.arrayBuffer !== "function") { return bad(deps); }
+    const c = await getConv(env, id);
+    if (!c) { return deps.jsonErr("Not found", 404); }
+    const conn = await getConn(env, c.connection_id);
+    if (!conn) { return deps.jsonErr("Not found", 404); }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const r = await sendFileMessage(env, deps, conn, c, bytes, actor, ms);
+    if (!r.refused) { await audit(env, actor, "send_file", c.id, ms); }
+    return outcome(deps, r, c.id);
+}
+
+// A developer presses this once: each connected Facebook Page also gets the "feed" field (comments and reactions on the Page's posts),
+// keeping the fields it already has (setting subscribed_fields replaces the list, so the current ones are read first and kept).
+async function subscribeFeedAction(env, deps, actor, ms) {
+    const conns = (await env.DB.prepare("SELECT * FROM social_connection WHERE business_id = ? AND network = 'facebook'").bind(BIZ).all()).results || [];
+    const out = [];
+    for (const conn of conns) {
+        const tok = await metaPageToken(deps, env, conn, "inbox");
+        const account = accountLabel(conn);
+        if (!tok.ok) { out.push({ account, ok: false, error: String(tok.kind).slice(0, 30) }); continue; }
+        const cur = await metaGraph(deps, tok.pageToken, "GET", "/" + tok.pageId + "/subscribed_apps", {});
+        const have = cur.ok ? Array.from(new Set((Array.isArray(cur.data.data) ? cur.data.data : []).flatMap((a) => (a && Array.isArray(a.subscribed_fields) ? a.subscribed_fields : [])))).filter((x) => NAME_RE.test(x)) : ["messages", "message_echoes"];
+        const fields = Array.from(new Set(have.concat(["feed"])));
+        const r = await metaGraph(deps, tok.pageToken, "POST", "/" + tok.pageId + "/subscribed_apps", { subscribed_fields: fields.join(",") });
+        out.push({ account, ok: !!r.ok, error: r.ok ? null : String(r.kind).slice(0, 30), fields: r.ok ? fields : [] });
+    }
+    await audit(env, actor, "subscribe_feed", null, ms);
+    return deps.jsonOk({ accounts: out });
+}
+
 export async function handleBsSocialInbox(request, env, action, deps, extra) {
     const user = await deps.authenticate(request, env);
     if (!user) { return deps.jsonErr("Unauthorized", 401); }
@@ -288,9 +446,14 @@ export async function handleBsSocialInbox(request, env, action, deps, extra) {
         const d = Object.assign({}, deps, { userEmail: actor });
         if (action === "list") { return await listAction(request, env, d, ms); }
         if (action === "file") { return await fileAction(env, d, extra); }
+        if (action === "templates") { return await templatesAction(env, d, "templates", {}, actor, ms); }
+        if (action === "send-file") { return await sendFileAction(request, env, d, actor, ms); }
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object" || Array.isArray(body)) { return bad(d); }
+        if (action === "template-save" || action === "template-delete") { return await templatesAction(env, d, action, body, actor, ms); }
+        if (action === "profile-set") { return await profileAction(env, d, body, actor, ms); }
         if (action === "backfill-names") { return await backfillAction(env, d, body, actor, ms); }
+        if (action === "subscribe-feed") { return await subscribeFeedAction(env, d, actor, ms); }
         if (action === "meta-check") { return await metaCheckAction(env, d); }
         if (action === "setup") { const r = await inboxSetup(env, d, BIZ); await audit(env, actor, "setup", null, ms); return d.jsonOk({ accounts: r }); }
         if (action === "retry") {
@@ -323,8 +486,11 @@ export async function handleBsSocialInbox(request, env, action, deps, extra) {
         if (action === "reply") {
             const conn = await getConn(env, c.connection_id);
             if (!conn) { return d.jsonErr("Not found", 404); }
-            return outcome(d, await queueReply(env, d, conn, c, body.text, actor, ms), c.id);
+            const opts = await replyOptions(env, body, c);
+            if (!opts) { return bad(d); }
+            return outcome(d, await queueReply(env, d, conn, c, body.text, actor, ms, opts), c.id);
         }
+        if (action === "typing") { return await typingAction(env, d, body, c, ms); }
         if (action === "assign") {
             const to = body.assigned === false ? null : actor;
             const hand = await handoffReady(env);   // taking it or letting it go also clears a pending hand off

@@ -11,7 +11,7 @@ import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount } from "./social-stats.mjs";
-import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib } from "./social-inbox.mjs";
+import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib, inboxFileSigned } from "./social-inbox.mjs";
 import { handleBsSocialComments } from "./social-inbox-comment-routes.mjs";
 import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
 import { handleBsSocialPosts } from "./social-posts-routes.mjs";
@@ -80104,6 +80104,13 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/handoff" && method === "POST") { return handleBsSocialInbox(request, env, "handoff", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/handoff-clear" && method === "POST") { return handleBsSocialInbox(request, env, "handoff-clear", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/backfill-names" && method === "POST") { return handleBsSocialInbox(request, env, "backfill-names", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/send-file" && method === "POST") { return handleBsSocialInbox(request, env, "send-file", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/subscribe-feed" && method === "POST") { return handleBsSocialInbox(request, env, "subscribe-feed", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/typing" && method === "POST") { return handleBsSocialInbox(request, env, "typing", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/templates" && method === "GET") { return handleBsSocialInbox(request, env, "templates", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/templates/save" && method === "POST") { return handleBsSocialInbox(request, env, "template-save", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/templates/delete" && method === "POST") { return handleBsSocialInbox(request, env, "template-delete", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/profile" && method === "POST") { return handleBsSocialInbox(request, env, "profile-set", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/meta-check" && method === "POST") { return handleBsSocialInbox(request, env, "meta-check", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/comments" && method === "GET") { return handleBsSocialComments(request, env, "comments-list", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/comments/open" && method === "POST") { return handleBsSocialComments(request, env, "comment-open", socialInboxDeps()); }
@@ -80111,6 +80118,7 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/comments/hide" && method === "POST") { return handleBsSocialComments(request, env, "comment-hide", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/comments/delete" && method === "POST") { return handleBsSocialComments(request, env, "comment-delete", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/comments/private" && method === "POST") { return handleBsSocialComments(request, env, "comment-private", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/comments/toggle" && method === "POST") { return handleBsSocialComments(request, env, "comment-toggle", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/mentions" && method === "GET") { return handleBsSocialComments(request, env, "mentions-list", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/mentions/reply" && method === "POST") { return handleBsSocialComments(request, env, "mention-reply", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/mentions/status" && method === "POST") { return handleBsSocialComments(request, env, "mention-status", socialInboxDeps()); }
@@ -81498,6 +81506,8 @@ async function handleFetchRoutes(request, env, ctx) {
         }
         if ((method === "GET" || method === "HEAD") && /^\/api\/social\/media\/[A-Za-z0-9_-]{1,64}$/.test(path)) { return handleBsSocialPosts(request, env, "public-media", Object.assign({ linkSecret: env.HELP_LINK_SECRET }, socialPublishDeps()), { id: path.slice("/api/social/media/".length) }); }
         if (path === "/api/social/meta/webhook" && method === "GET") { return inboxWebhookGet(request, env); }
+        var fileSigned = path.match(/^\/api\/social\/inbox-file\/([A-Za-z0-9-]{1,80})\/(\d{10,15})\/([a-f0-9]{64})$/);
+        if (fileSigned && method === "GET") { return inboxFileSigned(env, fileSigned[1], fileSigned[2], fileSigned[3], Date.now()); }
         if (path === "/api/social/meta/webhook" && method === "POST") { return inboxWebhookPost(request, env, REQUEST_CTX.get(request), socialInboxDeps()); }
         if (path === "/api/social/meta/data-deletion" && method === "POST") { return inboxDeletionPost(request, env, socialInboxDeps()); }
         if (path.indexOf("/api/social/meta/deletion-status/") === 0 && method === "GET") { return inboxDeletionStatus(path.slice("/api/social/meta/deletion-status/".length), env); }

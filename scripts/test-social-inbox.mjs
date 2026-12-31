@@ -474,7 +474,9 @@ try {
     t("worker/index.js imports the inbox files and builds its dependencies once", [/from "\.\/social-inbox\.mjs"/.test(worker), /from "\.\/social-inbox-routes\.mjs"/.test(worker), /function socialInboxDeps\(\)/.test(worker)], [true, true, true]);
     // CHANGED 2026-12-30 (Nicole: "I just want the notification sent when the notifications send. I don't like this holding of notifications."): no quiet hours are handed over any more.
     t("index.js hands over pushToUsers, the Telegram alert and the collab hook, and no quiet hours", [/pushToUsers/.test(slice(worker, "function socialInboxDeps()", "\n}")), /notifyNicoleTelegram/.test(slice(worker, "function socialInboxDeps()", "\n}")), /collab: \{ onUnsupported: socialCollabHook \}/.test(slice(worker, "function socialInboxDeps()", "\n}")), /reminderTextQuiet/.test(slice(worker, "function socialInboxDeps()", "\n}"))], [true, true, true, false]);
-    t("no assistant tool, auto reply or scheduled reply exists in the inbox files", /auto.?reply|autoreply|assistant|scheduled_reply|HUMAN_AGENT/i.test(read("worker/social-inbox.mjs").replace(/\/\/.*$/gm, "") + read("worker/social-inbox-routes.mjs").replace(/\/\/.*$/gm, "")), false);
+    t("no assistant tool, auto reply or scheduled reply exists in the inbox files", /auto.?reply|autoreply|assistant|scheduled_reply/i.test(read("worker/social-inbox.mjs").replace(/\/\/.*$/gm, "") + read("worker/social-inbox-routes.mjs").replace(/\/\/.*$/gm, "")), false);
+    // Phase 6 (Nicole's prompt) builds Human Agent, dormant: the tag may appear only behind the HUMAN_AGENT_ENABLED switch, set by Nicole.
+    t("the Human Agent tag exists only behind the HUMAN_AGENT_ENABLED switch (dormant)", (read("worker/social-inbox.mjs").match(/"HUMAN_AGENT"/g) || []).length === (read("worker/social-inbox.mjs").match(/env\.HUMAN_AGENT_ENABLED === "1" && windowClosed/g) || []).length, true);
   }
 
   // ============ STEP 5: attachments =====================================================

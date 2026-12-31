@@ -138,6 +138,11 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "social_inbox_template": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_inbox_conversation": {
    "action": "delete",
    "where": "business_id = ?1",

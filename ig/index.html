@@ -60,7 +60,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
     </div>
     <div class="lp-pills">
       <button class="btn ghost" type="button" id="aff" aria-pressed="false">Request to be an affiliate</button>
-      <a class="btn" id="signup" href="../join/pay.html?src=ig">Sign up for Apex</a>
+      <a class="btn" id="signup" href="../join/pay.html?src=ig&amp;lang=en">Sign up for Apex</a>
     </div>
     <section class="lp-card" id="card" aria-labelledby="lp-h">
       <form id="lp-form" novalidate>
@@ -95,7 +95,7 @@ body.lp{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;ba
   /* The same source tag as the short channel links; join/boot.js saves it for the whole visit on the sign up pages. */
   var q = new URLSearchParams(window.location.search), ref = q.get('ref');
   var tail = (ref && /^[a-z2-7]{10,40}$/.test(ref)) ? '&ref=' + ref : '';
-  $('signup').href = '../join/pay.html?src=' + SRC + tail;
+  $('signup').href = '../join/pay.html?src=' + SRC + '&lang=en' + tail;
   aff.addEventListener('click', function () {
     affiliate = !affiliate;
     aff.setAttribute('aria-pressed', affiliate ? 'true' : 'false');

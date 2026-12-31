@@ -7,7 +7,7 @@ const boot = readFileSync(new URL("../join/boot.js", import.meta.url), "utf8");
 let fails = 0;
 const t = (label, ok) => { if (!ok) { fails++; } console.log((ok ? "PASS" : "FAIL") + "  " + label); };
 
-t("sign up pill goes to the pay page with src=ig", /id="signup" href="\.\.\/join\/pay\.html\?src=ig"/.test(html));
+t("sign up pill goes to the pay page with src=ig", /id="signup" href="\.\.\/join\/pay\.html\?src=ig&amp;lang=en"/.test(html));
 t("boot.js accepts and saves the ig tag", /src && \/\^\[a-z0-9-\]\{1,30\}\$\/i\.test\(src\)/.test(boot) && /'ig'/.test(boot));
 t("the form posts to the existing website waitlist link", html.includes("/api/apex-referral/yeraxfdddxpz5b"));
 t("the lead is named Instagram, the name the channel counts use", /origem_detalhe: CHANNEL/.test(html) && /CHANNEL = 'Instagram'/.test(html));

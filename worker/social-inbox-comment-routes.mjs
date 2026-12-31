@@ -60,7 +60,7 @@ async function withPage(env, deps, conn) {
 }
 
 async function actionCapHit(env, ms) {
-    const r = await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_audit WHERE business_id = ? AND action LIKE 'comment_%' AND at >= ?").bind(CR_BIZ, crIso(ms - CR_H_MS)).first();
+    const r = await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_audit WHERE business_id = ? AND action IN ('comment_reply', 'comment_hide', 'comment_unhide', 'comment_delete', 'comment_private_reply') AND at >= ?").bind(CR_BIZ, crIso(ms - CR_H_MS)).first();
     return Number(r && r.n) >= COMMENT_ACTION_CAP_HOUR;
 }
 async function crReplyCapHit(env, table, conn, ms) {
@@ -213,9 +213,11 @@ async function deleteComment(env, deps, body, actor, ms) {
         const tok = await withPage(env, deps, conn);
         if (!tok.ok) { return metaRefusal(deps, tok, permissionFor(conn.network, "delete")); }
         const r = await metaGraph(deps, tok.pageToken, "DELETE", "/" + c.comment_id, {});
-        if (!r.ok && r.code !== 100 && r.code !== 803) { return metaRefusal(deps, r, permissionFor(conn.network, "delete")); }   // 100 or 803: already gone on Meta's side
+        if (!r.ok && r.code !== 803) { return metaRefusal(deps, r, permissionFor(conn.network, "delete")); }   // 100 or 803: already gone on Meta's side
     }
     await env.DB.prepare("UPDATE social_inbox_comment SET status = 'deleted', text = NULL, author_name = NULL, author_handle = NULL, handled_by = ?, handled_at = ? WHERE id = ? AND business_id = ?").bind(actor, crIso(ms), c.id, CR_BIZ).run();
+    // the raw webhook copy holds the comment text and the username too: it goes with the text
+    await env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND mid IN (?, ?)").bind(CR_BIZ, "c:" + c.comment_id, "x:" + String(c.comment_id).replace(/^r:/, "")).run();
     await crAudit(env, actor, "comment_delete", c.id, ms);
     return deps.jsonOk({ status: "deleted" });
 }
@@ -254,6 +256,7 @@ async function privateReply(env, deps, body, actor, ms) {
     const recipient = r.data && (r.data.recipient_id || (r.data.recipient && r.data.recipient.id)) ? String(r.data.recipient_id || r.data.recipient.id) : "";
     const mid = r.data && typeof r.data.message_id === "string" && r.data.message_id ? r.data.message_id : "pr:" + c.id;
     let conversationId = null;
+    try {
     if (CR_DIGITS.test(recipient)) {
         let conv = await env.DB.prepare("SELECT * FROM social_inbox_conversation WHERE business_id = ? AND connection_id = ? AND customer_key = ?").bind(CR_BIZ, conn.id, recipient).first();
         let rows = 0;
@@ -274,7 +277,8 @@ async function privateReply(env, deps, body, actor, ms) {
         }
         if (rows) { try { await addInboxUsage(env, CR_BIZ, ms, rows); } catch (e) { console.log("social inbox comments usage not counted"); } }
     }
-    await crAudit(env, actor, "comment_private_reply", c.id, ms);
+    } catch (e) { console.log("social inbox comments private reply: the message went out but a local write failed"); conversationId = null; }   // never answer "try again" for something that was sent
+    try { await crAudit(env, actor, "comment_private_reply", c.id, ms); } catch (e) { console.log("social inbox comments private reply: audit not written"); }
     return deps.jsonOk({ sent: true, conversation_id: conversationId });
 }
 

@@ -475,6 +475,42 @@ try {
     answers.list = { available: false }; 
   }
 
+  // ============ review fixes ============================================================
+  {
+    const env = mkEnv(), p = platform();
+    await deliver(env, p, igChange({}));
+    const h = staff(env, p);
+    const id = comments(env)[0].id;
+    p.handlers.push({ test: (mm, pa) => mm === "DELETE" && pa === "/" + CID, reply: () => [400, { error: { code: 100, message: "invalid parameter" } }] });
+    const refused = await h.callC("comment-delete", { id, confirm_delete: true });
+    t("Meta's generic code 100 is a refusal, not 'already gone': the row stays", [refused.status, one(env, "SELECT status s FROM social_inbox_comment WHERE id = ?", id).s], [502, "new"]);
+    p.handlers = [{ test: (mm, pa) => mm === "DELETE" && pa === "/" + CID, reply: () => [200, { success: true }] }];
+    await h.callC("comment-delete", { id, confirm_delete: true });
+    t("a delete also removes the raw event that held the comment text and the username", [rows(env, "SELECT COUNT(*) n FROM social_inbox_event WHERE mid = 'c:" + CID + "'")[0].n, JSON.stringify(rows(env, "SELECT raw FROM social_inbox_event")).includes("Love it")], [0, false]);
+    await deliver(env, p, igChange({}));
+    t("and the same comment does not come back as a new row", [comments(env).length, comments(env)[0].status], [1, "deleted"]);
+    // fix 5: opening comments does not use up the action cap
+    const env2 = mkEnv(), p2 = platform();
+    await deliver(env2, p2, igChange({}));
+    const h2 = staff(env2, p2);
+    for (let i = 0; i < 130; i++) { env2.raw.exec("INSERT INTO social_inbox_audit (id, business_id, actor, action, at) VALUES ('r" + i + "', 'apex', 'x', 'comment_read', '" + iso(p2.clock - 1000) + "')"); }
+    p2.handlers.push({ test: (mm, pa) => mm === "POST" && pa === "/" + CID + "/replies", reply: () => [200, { id: "1" }] });
+    t("130 opens in an hour do not stop a reply", (await h2.callC("comment-reply", { id: comments(env2)[0].id, text: "ok" })).status, 200);
+    // fix 4: a customer cannot fake a kind marker
+    const env3 = mkEnv(), p3 = platform();
+    await deliver(env3, p3, payload("instagram", IG_EN, [item({ from: "5201", to: IG_EN, mid: "fake1", ts: T0, text: "[k:story_reply|hello]" })]));
+    const lst = await staff(env3, p3).call("list", null);
+    t("a customer's text that looks like a kind marker stays plain text in the list", [lst.body.conversations[0].preview_kind, lst.body.conversations[0].last_preview], [null, "[ k:story_reply|hello]"]);
+    // fix 3: a local write failing after a successful private send never says try again
+    const env4 = mkEnv(), p4 = platform();
+    await deliver(env4, p4, igChange({}));
+    p4.handlers.push({ test: (mm, pa) => mm === "POST" && pa === "/" + IG_EN + "/messages", reply: () => [200, { recipient_id: "5001", message_id: "m_pr_x" }] });
+    const realPrepare = env4.DB.prepare.bind(env4.DB);
+    env4.DB = Object.assign({}, env4.DB, { prepare: (sql) => { if (/INSERT INTO social_inbox_message/.test(sql)) { throw new Error("D1 down"); } return realPrepare(sql); } });
+    const pr = await staff(env4, p4).callC("comment-private", { id: comments(env4)[0].id, text: "hi" });
+    t("the message went out, a D1 write failed: the answer is success, not 'try again'", [pr.status, pr.body.sent, !!one(env4, "SELECT private_replied_at p FROM social_inbox_comment").p], [200, true, true]);
+  }
+
   // ============ hygiene =================================================================
   {
     const src = ["worker/social-inbox-comments.mjs", "worker/social-inbox-comment-routes.mjs"].map((f) => readFileSync(here(f), "utf8")).join("\n");

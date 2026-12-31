@@ -312,7 +312,7 @@ async function processInner(env, deps, ev, ms, count) {
     let preview;
     if (unsupported) { preview = UNSUPPORTED_MARK; }
     else if (what.kind === "story_reply" && text) { preview = markerOf({ kind: "story_reply", detail: oneLine(text).replace(/[\[\]]/g, "").slice(0, 60) }); }
-    else if (what.kind === "text") { preview = text ? oneLine(text).slice(0, PREVIEW_CHARS) : (atts.length ? "[attachment]" : ""); }
+    else if (what.kind === "text") { preview = text ? oneLine(text).slice(0, PREVIEW_CHARS).replace(/^\[k:/, "[ k:") : (atts.length ? "[attachment]" : ""); }   // a customer's own "[k:...]" can never pass for a kind marker
     else { preview = markerOf(what); }
     const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO NOTHING")
         .bind(messageId, business, c.id, msg.mid, echo ? "echo" : "inbound", text, atts.length ? JSON.stringify(atts) : null, echo ? "sent" : "received", created, iso(ms)).run();

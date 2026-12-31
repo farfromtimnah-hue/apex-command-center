@@ -254,6 +254,11 @@
     .inbox-name { font-size: 16px; overflow-wrap: anywhere; }
     .inbox-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .inbox-initials { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: var(--text); background: var(--fill, rgba(120,120,128,.12)); border: 1px solid var(--border, rgba(120,120,128,.3)); }
+    .inbox-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
+    .inbox-tab { font: inherit; font-size: 15px; min-height: 44px; border-radius: 999px; border: 1px solid transparent; background: var(--fill, rgba(120,120,128,.12)); color: var(--text); padding: 8px 16px; cursor: pointer; }
+    .inbox-tab.is-current { outline: 2px solid var(--brown); font-weight: 700; }
+    .inbox-tab .inbox-badge { margin-left: 8px; }
+    .inbox-extra[hidden] { display: none; }
     .inbox-itemline { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 4px; overflow-wrap: anywhere; }
     .inbox-preview { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .inbox-badge { background: var(--gold); color: var(--text); font-weight: 700; border-radius: 999px; padding: 0 8px; min-width: 22px; text-align: center; }
@@ -336,6 +341,7 @@
             <a class="sc-link" href="social.html"><span class="show-pt">Voltar para Redes sociais</span><span class="show-en">Back to Social</span></a>
             <div class="social-msg" id="topMsg" role="status"></div>
           </div>
+          <div id="inboxTabs" class="inbox-tabs" role="tablist"></div>
           <div id="inboxAccounts" class="inbox-accounts"></div>
           <div id="inboxQuick"></div>
           <div id="inboxFilters"></div>
@@ -343,6 +349,12 @@
           <div id="inboxSplit" class="inbox-split">
             <div id="inboxList" class="inbox-list"></div>
             <div id="inboxDetail" class="inbox-detail"></div>
+          </div>
+          <div id="inboxExtra" class="inbox-extra" hidden>
+            <div id="cxSplit" class="inbox-split">
+              <div id="cxList" class="inbox-list"></div>
+              <div id="cxDetail" class="inbox-detail"></div>
+            </div>
           </div>
         </div>
       </main>
@@ -1139,10 +1151,235 @@ function escHtml(str) {
       setQuick(first, false);
       var want = (window.location.search.match(/[?&]c=([A-Za-z0-9_:.\-]{1,80})/) || [])[1];
       collab.want = (window.location.search.match(/[?&]collab=([A-Za-z0-9_:.\-]{1,80})/) || [])[1] || "";
-      loadInbox().then(function () { if (want) { openConversation(want); } });
+      cxTabs();
+      var tabWant = (window.location.search.match(/[?&]tab=(comments|mentions)/) || [])[1];
+      var keyWant = (window.location.search.match(/[?&]k=([A-Za-z0-9_:.\-]{1,80})/) || [])[1];
+      loadInbox().then(function () { cxCounts(); if (want) { openConversation(want); } else if (tabWant) { cxShow(tabWant); if (tabWant === "comments" && keyWant) { cxOpenComment(keyWant); } } });
       // The strip loads on its own (never inside loadInbox). On open the server reads Meta again only if the last read is over 5 minutes old.
       loadCollab().then(function () { return checkCollab(false); });
-      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(true); loadCollab(); } }, POLL_MS);
+      window.setInterval(function () { if (document.visibilityState === "visible" && !state.sending) { loadInbox(true); loadCollab(); cxCounts(); } }, POLL_MS);
+    }
+
+    // ---- comments, mentions and tags (tabs) -----------------------------------------------------
+    // Every name, handle, comment and caption is set with textContent. A post link is shown only when the Worker sent a https address.
+    var cx = { tab: "messages", comments: null, mentions: null, unreadC: 0, unreadM: 0, current: "", detail: null, mention: "", confirm: "", composer: "", draft: "", busy: false, na: false, msg: "" };
+    function cxTabs() {
+      var box = document.getElementById("inboxTabs");
+      if (!box) { return; }
+      box.replaceChildren();
+      [["messages", "Mensagens", "Messages", 0], ["comments", "Comentários", "Comments", cx.unreadC], ["mentions", "Menções e marcações", "Mentions and tags", cx.unreadM]].forEach(function (x) {
+        var b = el("button", "inbox-tab" + (cx.tab === x[0] ? " is-current" : ""), t(x[1], x[2]));
+        b.setAttribute("type", "button"); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", cx.tab === x[0] ? "true" : "false");
+        if (x[3]) { b.appendChild(el("span", "inbox-badge", x[3])); }
+        b.addEventListener("click", function () { cxShow(x[0]); });
+        box.appendChild(b);
+      });
+    }
+    function cxShow(tab) {
+      cx.tab = tab; cx.current = ""; cx.detail = null; cx.confirm = ""; cx.composer = ""; cx.draft = ""; cx.msg = "";
+      var msgs = tab === "messages";
+      ["inboxSplit", "inboxFilters", "inboxCollab", "inboxQuick", "inboxAccounts"].forEach(function (id) { var n = document.getElementById(id); if (n) { n.hidden = !msgs; } });
+      var ex = document.getElementById("inboxExtra"); if (ex) { ex.hidden = msgs; }
+      cxTabs();
+      if (tab === "comments") { cxLoadComments(); } else if (tab === "mentions") { cxLoadMentions(); }
+    }
+    function cxCall(path, method, body) {
+      return apiFetch(path, method === "GET" ? {} : { method: "POST", body: body || {} }).then(function (r) { return readJson(r).then(function (b) { return { ok: r.ok, status: r.status, body: b }; }); });
+    }
+    function cxErr(res) {
+      var b = res.body || {};
+      if (b.available === false) { return t("Ainda não disponível.", "Not available yet."); }
+      return errorText({ ok: false }, b);
+    }
+    function cxCounts() {
+      return Promise.all([cxCall("/api/bs/social/inbox/comments?limit=1", "GET"), cxCall("/api/bs/social/inbox/mentions?limit=1", "GET")]).then(function (r) {
+        cx.unreadC = r[0].ok ? Number(r[0].body.unread_total) || 0 : 0; cx.unreadM = r[1].ok ? Number(r[1].body.unread_total) || 0 : 0; cxTabs();
+      }).catch(function () { /* the tab labels stay as they were */ });
+    }
+    function cxSet(text, isError) { cx.msg = text || ""; setMsg(text, isError); }
+    function cxWho(c) { return c.who; }
+    function cxPostText(c) { return c.post_title || t("uma publicação", "a post"); }
+    function cxStart(s, n) { var a = Array.from(String(s || "").replace(/\s+/g, " ").trim()); return a.length > n ? a.slice(0, n).join("") + "..." : a.join(""); }
+
+    // comments
+    function cxLoadComments() {
+      return cxCall("/api/bs/social/inbox/comments", "GET").then(function (res) {
+        var list = document.getElementById("cxList");
+        list.replaceChildren();
+        if (!res.ok) { cx.na = res.body && res.body.available === false; list.appendChild(el("div", "empty-state", cxErr(res))); return; }
+        cx.comments = res.body; cx.unreadC = Number(res.body.unread_total) || 0; cxTabs();
+        if (!res.body.comments.length) { list.appendChild(el("div", "empty-state", t("Nenhum comentário ainda.", "No comments yet."))); }
+        res.body.comments.forEach(function (c) { list.appendChild(cxCommentRow(c)); });
+        cxCommentDetail();
+      }).catch(function () { cxSet(t("Sem conexão.", "No connection."), true); });
+    }
+    function cxCommentRow(c) {
+      var b = el("button", "inbox-row" + (c.status === "new" ? " is-unread" : "") + (cx.current === c.id ? " is-current" : ""));
+      b.setAttribute("type", "button");
+      var top = el("div", "inbox-row-top");
+      top.appendChild(netIcon(c.network, true));
+      if (c.language) { top.appendChild(el("span", "sc-lang", String(c.language).toUpperCase())); }
+      top.appendChild(el("span", "inbox-time", fmtTime(c.created_at)));
+      b.appendChild(top);
+      var sentence = c.is_reaction ? cxWho(c) + t(" reagiu à sua publicação", " reacted to your post") : cxWho(c) + t(" comentou em ", " commented on ") + cxPostText(c) + (c.text ? ": " + cxStart(c.text, 80) : "");
+      if (c.status === "deleted") { sentence = cxWho(c) + t(" (comentário apagado)", " (comment deleted)"); }
+      b.appendChild(el("span", "inbox-name", sentence));
+      var foot = el("div", "inbox-row-foot");
+      if (c.status === "new") { foot.appendChild(el("span", "inbox-badge", t("Novo", "New"))); }
+      if (c.status === "hidden") { foot.appendChild(el("span", "sc-note", t("Oculto", "Hidden"))); }
+      if (c.replied) { foot.appendChild(el("span", "sc-note", t("Respondido", "Replied"))); }
+      b.appendChild(foot);
+      b.addEventListener("click", function () { cxOpenComment(c.id); });
+      return b;
+    }
+    function cxOpenComment(id) {
+      cx.current = id; cx.confirm = ""; cx.composer = ""; cx.draft = "";
+      document.getElementById("cxSplit").className = "inbox-split is-detail";
+      return cxCall("/api/bs/social/inbox/comments/open", "POST", { id: id }).then(function (res) {
+        if (!res.ok) { cxSet(cxErr(res), true); cx.detail = null; } else { cx.detail = res.body; cxSet(""); }
+        return cxLoadComments();
+      });
+    }
+    function cxCommentDetail() {
+      var box = document.getElementById("cxDetail");
+      box.replaceChildren();
+      var d = cx.detail;
+      if (!d) { box.appendChild(el("div", "empty-state", t("Escolha um comentário.", "Choose a comment."))); return; }
+      var c = d.comment;
+      var head = el("div", "inbox-head");
+      head.appendChild(btn(t("Voltar", "Back"), "sc-link inbox-back", function () { cx.current = ""; cx.detail = null; document.getElementById("cxSplit").className = "inbox-split"; cxCommentDetail(); }));
+      head.appendChild(netIcon(c.network, true));
+      var w = el("div", "inbox-who");
+      var ini = el("span", "inbox-initials", initialsOf({ customer_name: c.author_name, customer_handle: c.author_handle })); ini.setAttribute("aria-hidden", "true");
+      w.appendChild(ini); w.appendChild(el("b", "inbox-name", c.who)); head.appendChild(w);
+      box.appendChild(head);
+      box.appendChild(el("div", "inbox-itemline", (c.is_reaction ? t("Reagiu à sua publicação: ", "Reacted to your post: ") : t("Comentou em ", "Commented on ")) + cxPostText(c) + " \u00b7 " + fmtTime(c.created_at)));
+      if (c.post_link && /^https:\/\//.test(c.post_link)) {
+        var a = el("a", "sc-link", t("Abrir a publicação", "Open the post")); a.setAttribute("href", c.post_link); a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener noreferrer"); box.appendChild(a);
+      }
+      var thread = el("div", "inbox-thread");
+      var main = el("div", "inbox-bubble is-in");
+      main.appendChild(el("p", "inbox-text", c.status === "deleted" ? t("Comentário apagado.", "Comment deleted.") : (c.is_reaction ? (c.reaction || "") : c.text)));
+      thread.appendChild(main);
+      (d.replies || []).forEach(function (r) { var rb = el("div", "inbox-bubble is-in"); rb.appendChild(el("span", "inbox-itemline", r.who)); rb.appendChild(el("p", "inbox-text", r.text || "")); thread.appendChild(rb); });
+      box.appendChild(thread);
+      if (c.reply_unknown) { box.appendChild(el("div", "sc-state is-warn", t("Desconhecido: confira no Instagram ou no Facebook antes de tentar de novo.", "Unknown: check Instagram or Facebook before trying again."))); }
+      if (c.private_replied) { box.appendChild(el("div", "sc-note", t("Já houve uma resposta em particular.", "A private reply was already tried."))); }
+      if (c.status !== "deleted" && !c.is_reaction) {
+        if (cx.composer) { box.appendChild(cxComposer(c)); }
+        else {
+          var act = el("div", "sc-actions");
+          if (!c.replied && !c.reply_unknown) { act.appendChild(btn(t("Responder", "Reply"), "btn-main", function () { cx.composer = "reply"; cx.draft = ""; cxCommentDetail(); })); }
+          if (c.private_days_left > 0 && !c.private_replied) { act.appendChild(btn(t("Responder em particular", "Reply privately") + " (" + c.private_days_left + " " + (c.private_days_left === 1 ? t("dia", "day") : t("dias", "days")) + ")", "btn-line", function () { cx.composer = "private"; cx.draft = ""; cxCommentDetail(); })); }
+          if (!c.private_replied && c.private_days_left === 0) { act.appendChild(el("span", "sc-note", t("Passaram mais de 7 dias: só dá para responder em público.", "More than 7 days have passed: only a public reply is possible."))); }
+          act.appendChild(btn(c.status === "hidden" ? t("Mostrar de novo", "Unhide") : t("Ocultar", "Hide"), "btn-line", function () { cxAct("comments/hide", { id: c.id, hidden: c.status !== "hidden" }); }));
+          act.appendChild(btn(t("Apagar o comentário", "Delete the comment"), "btn-line", function () { cx.confirm = "delete"; cxCommentDetail(); }));
+          act.appendChild(btn(t("Apagar os dados desta pessoa", "Delete this person's data"), "btn-line", function () { cx.confirm = "person"; cxCommentDetail(); }));
+          box.appendChild(act);
+        }
+      } else if (c.status !== "deleted") {
+        var act2 = el("div", "sc-actions");
+        act2.appendChild(btn(t("Apagar os dados desta pessoa", "Delete this person's data"), "btn-line", function () { cx.confirm = "person"; cxCommentDetail(); }));
+        box.appendChild(act2);
+      }
+      if (cx.confirm) { box.appendChild(cxConfirm(c)); }
+    }
+    // The composer: the text is shown before Send; nothing is sent until the person presses the button.
+    function cxComposer(c) {
+      var priv = cx.composer === "private";
+      var form = el("div", "sc-form");
+      form.appendChild(el("b", "", priv ? t("Resposta em particular (uma mensagem, até 1.000 bytes)", "Private reply (one message, up to 1,000 bytes)") : t("Resposta pública ao comentário", "Public reply to the comment")));
+      var ta = el("textarea", ""); ta.setAttribute("rows", "4"); ta.setAttribute("maxlength", priv ? "330" : "2200"); ta.setAttribute("aria-label", t("Sua resposta", "Your reply")); ta.value = cx.draft;
+      var count = el("span", "sc-note", Array.from(cx.draft).length + " / " + (priv ? "1000 bytes" : "2200"));
+      ta.addEventListener("input", function () { cx.draft = ta.value; count.textContent = (priv ? new TextEncoder().encode(ta.value).length + " / 1000 bytes" : Array.from(ta.value).length + " / 2200"); });
+      form.appendChild(ta); form.appendChild(count);
+      var a = el("div", "sc-actions");
+      var send = btn(t("Enviar", "Send"), "btn-main", function () { cxAct(priv ? "comments/private" : "comments/reply", { id: c.id, text: cx.draft }); });
+      send.disabled = cx.busy; a.appendChild(send);
+      a.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { cx.composer = ""; cx.draft = ""; cxCommentDetail(); }));
+      form.appendChild(a);
+      return form;
+    }
+    function cxConfirm(c) {
+      var person = cx.confirm === "person";
+      var p = el("div", "sc-state is-warn");
+      var inner = el("div", "");
+      var network = c.network === "instagram" ? "Instagram" : "Facebook";
+      inner.appendChild(el("b", "", person
+        ? t("Apagar tudo o que o Apex guarda sobre " + c.who + "?", "Delete everything Apex keeps about " + c.who + "?")
+        : t("Apagar o comentário de " + c.who + " no " + network + "?", "Delete " + c.who + "'s comment on " + network + "?")));
+      inner.appendChild(el("span", "", t("Isso não pode ser desfeito.", "This cannot be undone.")));
+      var a = el("div", "sc-actions");
+      a.appendChild(btn(person ? t("Sim, apagar os dados", "Yes, delete the data") : t("Sim, apagar o comentário", "Yes, delete the comment"), "btn-line", function () {
+        cx.confirm = "";
+        if (person) { cxAct("people/delete", { comment_id: c.id }); } else { cxAct("comments/delete", { id: c.id, confirm_delete: true }); }
+      }));
+      a.appendChild(btn(person ? t("Manter", "Keep it") : t("Manter o comentário", "Keep it"), "btn-line", function () { cx.confirm = ""; cxCommentDetail(); }));
+      inner.appendChild(a); p.appendChild(inner);
+      return p;
+    }
+    function cxAct(path, body) {
+      if (cx.busy) { return Promise.resolve(); }
+      cx.busy = true;
+      return cxCall("/api/bs/social/inbox/" + path, "POST", body).then(function (res) {
+        cx.busy = false;
+        if (!res.ok) { cxSet(cxErr(res), true); return cxOpenComment(body.id || cx.current); }
+        cxSet(path === "comments/delete" || path === "people/delete" ? t("Apagado.", "Deleted.") : t("Feito.", "Done."));
+        cx.composer = ""; cx.draft = "";
+        if (path === "people/delete") { cx.current = ""; cx.detail = null; document.getElementById("cxSplit").className = "inbox-split"; return cxLoadComments(); }
+        return cxOpenComment(body.id || cx.current);
+      }).catch(function () { cx.busy = false; cxSet(t("Sem conexão.", "No connection."), true); });
+    }
+
+    // mentions and tags
+    function cxLoadMentions() {
+      return cxCall("/api/bs/social/inbox/mentions", "GET").then(function (res) {
+        var list = document.getElementById("cxList");
+        list.replaceChildren();
+        document.getElementById("cxDetail").replaceChildren();
+        if (!res.ok) { list.appendChild(el("div", "empty-state", cxErr(res))); return; }
+        cx.mentions = res.body; cx.unreadM = Number(res.body.unread_total) || 0; cxTabs();
+        if (!res.body.mentions.length) { list.appendChild(el("div", "empty-state", t("Nenhuma menção ou marcação ainda.", "No mentions or tags yet."))); }
+        res.body.mentions.forEach(function (m) { list.appendChild(cxMentionCard(m)); });
+      }).catch(function () { cxSet(t("Sem conexão.", "No connection."), true); });
+    }
+    function cxMentionCard(m) {
+      var card = el("div", "inbox-row" + (m.status === "new" ? " is-unread" : ""));
+      var verb = m.kind === "tag" ? [" marcou você em uma publicação", " tagged you in a post"] : (m.kind === "comment" ? [" mencionou você em um comentário", " mentioned you in a comment"] : [" mencionou você em uma publicação", " mentioned you in a post"]);
+      card.appendChild(el("b", "inbox-name", m.who + t(verb[0], verb[1]) + (m.text ? ": " + cxStart(m.text, 120) : "")));
+      var foot = el("div", "inbox-row-foot");
+      foot.appendChild(el("span", "sc-note", fmtTime(m.created_at)));
+      foot.appendChild(el("span", "sc-note", m.status === "new" ? t("Novo", "New") : m.status === "replied" ? t("Respondido", "Replied") : m.status === "seen" ? t("Visto", "Seen") : t("Ignorado", "Ignored")));
+      if (m.permalink && /^https:\/\//.test(m.permalink)) { var a = el("a", "sc-link", t("Abrir", "Open")); a.setAttribute("href", m.permalink); a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener noreferrer"); foot.appendChild(a); }
+      card.appendChild(foot);
+      var act = el("div", "sc-actions");
+      if (m.reply_unknown) { act.appendChild(el("span", "sc-note is-error", t("Desconhecido: confira no Instagram antes de tentar de novo.", "Unknown: check Instagram before trying again."))); }
+      if (m.kind !== "tag" && !m.replied && !m.reply_unknown) { act.appendChild(btn(t("Responder", "Reply"), "btn-main", function () { cx.mention = cx.mention === m.id ? "" : m.id; cx.draft = ""; cxLoadMentions(); })); }
+      if (m.status === "new") { act.appendChild(btn(t("Marcar como visto", "Mark seen"), "btn-line", function () { cxCall("/api/bs/social/inbox/mentions/status", "POST", { id: m.id, status: "seen" }).then(function () { cxLoadMentions(); }); })); }
+      if (m.status !== "ignored" && m.status !== "replied") { act.appendChild(btn(t("Ignorar", "Ignore"), "btn-line", function () { cxCall("/api/bs/social/inbox/mentions/status", "POST", { id: m.id, status: "ignored" }).then(function () { cxLoadMentions(); }); })); }
+      card.appendChild(act);
+      if (cx.mention === m.id) {
+        var form = el("div", "sc-form");
+        form.appendChild(el("span", "sc-note", t("Isto será publicado como um comentário público do Apex. O texto aparece aqui antes de enviar.", "This is posted as a public comment from Apex. The text shows here before you send it.")));
+        var ta = el("textarea", ""); ta.setAttribute("rows", "3"); ta.setAttribute("maxlength", "2200"); ta.setAttribute("aria-label", t("Sua resposta", "Your reply")); ta.value = cx.draft;
+        var preview = el("p", "inbox-text", cx.draft);
+        ta.addEventListener("input", function () { cx.draft = ta.value; preview.textContent = ta.value; });
+        form.appendChild(ta); form.appendChild(preview);
+        var fa = el("div", "sc-actions");
+        fa.appendChild(btn(t("Enviar", "Send"), "btn-main", function () {
+          if (cx.busy) { return; }
+          cx.busy = true;
+          cxCall("/api/bs/social/inbox/mentions/reply", "POST", { id: m.id, text: cx.draft }).then(function (res) {
+            cx.busy = false;
+            if (!res.ok) { cxSet(cxErr(res), true); } else { cxSet(t("Resposta publicada.", "Reply posted.")); cx.mention = ""; cx.draft = ""; }
+            return cxLoadMentions();
+          }).catch(function () { cx.busy = false; cxSet(t("Sem conexão.", "No connection."), true); });
+        }));
+        fa.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { cx.mention = ""; cx.draft = ""; cxLoadMentions(); }));
+        form.appendChild(fa);
+        card.appendChild(form);
+      }
+      return card;
     }
     /* INBOX-END */
 

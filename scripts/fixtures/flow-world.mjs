@@ -51,12 +51,12 @@ export function loadWorker() {
   const inboxFold = function () {
     if (inboxBody) { return inboxBody; }
     const strip = function (f) { return readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import [^\n]*\n/gm, "").replace(/^export /gm, ""); };
-    const all = ["social-meta.mjs", "social-inbox.mjs", "social-collab.mjs", "social-inbox-routes.mjs"].map(strip).join("\n");
+    const all = ["social-meta.mjs", "social-inbox-people.mjs", "social-inbox-kinds.mjs", "social-inbox-comments.mjs", "social-inbox.mjs", "social-collab.mjs", "social-inbox-routes.mjs", "social-inbox-comment-routes.mjs"].map(strip).join("\n");
     inboxBody = all;
     return inboxBody;
   };
   const inboxVars = [];
-  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes)?|collab)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes|-comment-routes|-comments)?|collab)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
   if (inboxVars.length) {
     const wanted = inboxVars.join(", ");
     src = "var {" + wanted + "} = (function () {\n" + inboxFold() + "\nreturn {" + inboxNames.join(", ") + "};\n})();\n" + src;

@@ -6,6 +6,7 @@ import { createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import * as inbox from "../worker/social-inbox.mjs";
 import { handleBsSocialInbox } from "../worker/social-inbox-routes.mjs";
+import { handleBsSocialComments } from "../worker/social-inbox-comment-routes.mjs";
 
 export const here = (p) => new URL("../" + p, import.meta.url);
 export const read = (p) => readFileSync(here(p), "utf8");
@@ -23,6 +24,7 @@ export function makeEnv(extra, opts) {
   raw.exec(read("migrations/social_inbox.sql"));
   if (!o.noHandoff) { raw.exec(read("migrations/social_inbox_handoff.sql")); }
   if (!o.noCollab) { raw.exec(read("migrations/social_collab.sql")); }
+  if (o.scheduler) { raw.exec(read("migrations/social_scheduler.sql")); }
   if (o.comments) { raw.exec(read("migrations/social_inbox_comments_mentions.sql")); }
   raw.exec("CREATE TABLE users (email TEXT PRIMARY KEY, role TEXT, language TEXT)");
   raw.exec("INSERT INTO users VALUES ('alice@x.test','alice','pt'),('rafa@x.test','rafa','pt'),('nicole@x.test','developer','en'),('owner@x.test','client',NULL),('other@x.test','seller','en')");
@@ -141,6 +143,12 @@ export function routes(env, p) {
   });
   h.call = async (action, body, extra, query) => {
     const res = await handleBsSocialInbox({ url: "https://x/api/bs/social/inbox" + (query ? "?" + query : ""), json: async () => body }, env, action, h.deps, extra);
+    let b = null; try { b = await res.clone().json(); } catch (e) { b = null; }
+    return { status: res.status, body: b };
+  };
+  // the comment, mention and tag routes: query is a search string for the list actions
+  h.callC = async (action, body, query) => {
+    const res = await handleBsSocialComments({ url: "https://x/api/bs/social/inbox/x" + (query ? "?" + query : ""), json: async () => body }, env, action, h.deps);
     let b = null; try { b = await res.clone().json(); } catch (e) { b = null; }
     return { status: res.status, body: b };
   };

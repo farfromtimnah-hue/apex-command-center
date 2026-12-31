@@ -11,7 +11,9 @@ import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount } from "./social-stats.mjs";
-import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick } from "./social-inbox.mjs";
+import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib } from "./social-inbox.mjs";
+import { handleBsSocialComments } from "./social-inbox-comment-routes.mjs";
+import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
 import { handleBsSocialPosts } from "./social-posts-routes.mjs";
 import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox } from "./social-inbox-routes.mjs";
@@ -80103,6 +80105,16 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/handoff-clear" && method === "POST") { return handleBsSocialInbox(request, env, "handoff-clear", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/backfill-names" && method === "POST") { return handleBsSocialInbox(request, env, "backfill-names", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/meta-check" && method === "POST") { return handleBsSocialInbox(request, env, "meta-check", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/comments" && method === "GET") { return handleBsSocialComments(request, env, "comments-list", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/comments/open" && method === "POST") { return handleBsSocialComments(request, env, "comment-open", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/comments/reply" && method === "POST") { return handleBsSocialComments(request, env, "comment-reply", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/comments/hide" && method === "POST") { return handleBsSocialComments(request, env, "comment-hide", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/comments/delete" && method === "POST") { return handleBsSocialComments(request, env, "comment-delete", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/comments/private" && method === "POST") { return handleBsSocialComments(request, env, "comment-private", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/mentions" && method === "GET") { return handleBsSocialComments(request, env, "mentions-list", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/mentions/reply" && method === "POST") { return handleBsSocialComments(request, env, "mention-reply", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/mentions/status" && method === "POST") { return handleBsSocialComments(request, env, "mention-status", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/people/delete" && method === "POST") { return handleBsSocialComments(request, env, "people-delete", socialInboxDeps()); }
     m = path.match(/^\/api\/bs\/social\/inbox\/file\/([A-Za-z0-9-]+)\/(\d{1,2})$/);
     if (m && method === "GET") { return handleBsSocialInbox(request, env, "file", socialInboxDeps(), { message_id: m[1], n: Number(m[2]) }); }
     // Post scheduler (Phase 1, staff only): worker/social-posts-routes.mjs
@@ -81155,6 +81167,10 @@ export default {
         // Collab requests: its own timer, its own catch, kept out of inboxTick. Off with the same SOCIAL_INBOX_ENABLED switch.
         ctx.waitUntil(socialCollabTick(env, tickAt.getTime(), socialInboxDeps()).catch(function(e) {
             console.log("social collab tick failed: " + (e && e.name));
+        }));
+        // Instagram tags (Meta sends no webhook for them): its own timer, its own catch, off with the same SOCIAL_INBOX_ENABLED switch.
+        ctx.waitUntil(socialTagsTick(env, tickAt.getTime(), socialInboxDeps(), socialInboxLib).catch(function(e) {
+            console.log("social tags tick failed: " + (e && e.name));
         }));
         // Social post scheduler: publishes only posts a person scheduled. Off unless SOCIAL_PUBLISH_ENABLED is "1".
         ctx.waitUntil(socialPublishTick(env, tickAt.getTime(), socialPublishDeps()).catch(function(e) {

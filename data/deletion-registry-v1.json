@@ -128,6 +128,16 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "social_inbox_comment": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_mention": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_inbox_conversation": {
    "action": "delete",
    "where": "business_id = ?1",
@@ -2853,6 +2863,11 @@
    "bucket": "ASSETS",
    "re": "^client-files/{client}/",
    "picture": "image"
+  },
+  {
+   "bucket": "ASSETS",
+   "re": "^social-inbox/{client}/",
+   "picture": false
   }
  ],
  "never_prefixes": [

@@ -11,6 +11,7 @@
 
 import { resolveToken, metaGraph, metaPageToken, subscribePage, stateForKind, verifySignature, columnsReady, scrub } from "./social-meta.mjs";
 import { lookupProfile, writeProfile, personLabel, idLabel, MAX_INBOUND_FOR_LOOKUP } from "./social-inbox-people.mjs";
+import { collectChanges, isChangeMid, commentsReady, commentsUsedToday, addCommentUsage, alertCommentCapOnce, COMMENT_WRITE_CAP, processChange, deleteCommentsOfConnection, deleteCommentsByAuthor } from "./social-inbox-comments.mjs";
 import { describeItem, markerOf, pushBody, hostOf, titleStart } from "./social-inbox-kinds.mjs";
 
 export const SOCIAL_INBOX_WRITE_CAP = 5000;      // rows a day, counted apart from social_stats' cap
@@ -165,16 +166,21 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
     if (!(await inboxReady(env))) { return plain(NA_EN, 503); }
     let body;
     try { body = parseWebhookBody(new TextDecoder().decode(raw)); } catch (e) { return plain("Bad request", 400); }
-    const items = collectItems(body);
-    if (!items.length) { return plain("EVENT_RECEIVED", 200); }
+    const dmItems = collectItems(body);
+    const changeItems = collectChanges(body);
+    if (!dmItems.length && !changeItems.length) { return plain("EVENT_RECEIVED", 200); }
     const ms = nowOf(deps);
     try {
-        if ((await usedToday(env, ms)) >= SOCIAL_INBOX_WRITE_CAP) {
-            await alertCapOnce(env, deps, ms);
-            return plain("EVENT_RECEIVED", 200);
+        // Two caps, two counters: a flood of comments never stops direct messages and a flood of messages never stops comments.
+        let items = dmItems, changes_ = changeItems;
+        if (items.length && (await usedToday(env, ms)) >= SOCIAL_INBOX_WRITE_CAP) { await alertCapOnce(env, deps, ms); items = []; }
+        if (changes_.length) {
+            if (!(await commentsReady(env))) { changes_ = []; }
+            else if ((await commentsUsedToday(env, ms)) >= COMMENT_WRITE_CAP) { await alertCommentCapOnce(env, deps, ms); changes_ = []; }
         }
+        if (!items.length && !changes_.length) { return plain("EVENT_RECEIVED", 200); }
         // The only way an event finds a business: the connection's own account id.
-        const ids = Array.from(new Set(items.map((x) => x.entry_id))).slice(0, 100);
+        const ids = Array.from(new Set(items.concat(changes_).map((x) => x.entry_id))).slice(0, 100);
         const mark = ids.map(() => "?").join(",");
         const conns = (await env.DB.prepare("SELECT id, business_id, network, language, account_id, page_id FROM social_connection WHERE network IN ('facebook','instagram') AND (account_id IN (" + mark + ") OR page_id IN (" + mark + "))").bind(...ids, ...ids).all()).results || [];
         const pick = (it) => {
@@ -184,20 +190,24 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
             const viaPage = conns.filter((c) => net === "instagram" && c.network === "instagram" && String(c.page_id) === it.entry_id);
             return viaPage.sort((a, b) => String(a.business_id).localeCompare(String(b.business_id)))[0] || null;
         };
-        const stmts = [], matched = [], touched = new Set();
-        for (const it of items) {
+        const dmStmts = [], cmStmts = [], matched = [], touchedDm = new Set(), touchedCm = new Set();
+        for (const it of items.concat(changes_)) {
+            const change = isChangeMid(it.mid);
             const c = pick(it);
-            if (c) { touched.add(c.id); matched.push(it.mid); }
-            stmts.push(env.DB.prepare("INSERT INTO social_inbox_event (id, business_id, connection_id, mid, object, raw, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO UPDATE SET duplicates = duplicates + 1")
+            if (c) { (change ? touchedCm : touchedDm).add(c.id); matched.push(it.mid); }
+            (change ? cmStmts : dmStmts).push(env.DB.prepare("INSERT INTO social_inbox_event (id, business_id, connection_id, mid, object, raw, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO UPDATE SET duplicates = duplicates + 1")
                 .bind(crypto.randomUUID(), c ? c.business_id : null, c ? c.id : null, it.mid, it.object, c ? JSON.stringify({ object: it.object, entry_id: it.entry_id, item: it.item }) : null, c ? "received" : "ignored", iso(ms)));
         }
-        let rows = 0;
-        for (let i = 0; i < stmts.length; i += 40) { rows += written(await env.DB.batch(stmts.slice(i, i + 40))); }
-        for (const id of touched) {
+        let rows = 0, cmRows = 0;
+        for (let i = 0; i < dmStmts.length; i += 40) { rows += written(await env.DB.batch(dmStmts.slice(i, i + 40))); }
+        for (let i = 0; i < cmStmts.length; i += 40) { cmRows += written(await env.DB.batch(cmStmts.slice(i, i + 40))); }
+        for (const id of new Set([...touchedDm, ...touchedCm])) {
             const c = conns.find((x) => x.id === id);
-            rows += written(await env.DB.prepare("UPDATE social_connection SET webhook_last_event_at = ? WHERE id = ? AND business_id = ?").bind(iso(ms), id, c.business_id).run());
+            const n = written(await env.DB.prepare("UPDATE social_connection SET webhook_last_event_at = ? WHERE id = ? AND business_id = ?").bind(iso(ms), id, c.business_id).run());
+            if (touchedDm.has(id)) { rows += n; } else { cmRows += n; }
         }
         await addUsage(env, INBOX_BUSINESS, ms, rows);
+        if (cmRows) { await addCommentUsage(env, INBOX_BUSINESS, ms, cmRows); }
         if (matched.length) {
             const work = processMids(env, deps, matched.slice(0, INLINE_EVENTS), ms);
             const safe = Promise.resolve(work).catch((e) => logFail("background work failed", e));
@@ -232,7 +242,7 @@ export async function processEvent(env, deps, ev, ms) {
     const attempts = Number(ev.attempts) + 1;
     let result = "failed";
     try {
-        result = await processInner(env, deps, ev, ms, (n) => { rows += n; });
+        result = isChangeMid(ev.mid) ? await processChange(env, deps, ev, ms, (n) => { rows += n; }, INBOX_LIB) : await processInner(env, deps, ev, ms, (n) => { rows += n; });
         rows += await setEvent(env, ev.id, result, ms);
     } catch (e) {
         logFail("event " + ev.id + " attempt " + attempts, e);
@@ -242,7 +252,7 @@ export async function processEvent(env, deps, ev, ms) {
             result = "dead";
         } else { rows += await setEvent(env, ev.id, "failed", ms); }
     }
-    try { await addUsage(env, ev.business_id, ms, rows); } catch (e) { logFail("usage not counted", e); }
+    try { if (isChangeMid(ev.mid)) { await addCommentUsage(env, ev.business_id, ms, rows); } else { await addUsage(env, ev.business_id, ms, rows); } } catch (e) { logFail("usage not counted", e); }
     return result;
 }
 
@@ -466,6 +476,9 @@ export async function sendGrouped(env, deps, rows, build) {
     }
     return sent;
 }
+
+// What the comment and mention code needs from this file (passed in, so the two files never import each other).
+export const INBOX_LIB = { staffRows, sendGrouped, accountLabel };
 
 // Returns rows written (none). Never includes message text or the sender in the payload.
 async function alertNewMessage(env, deps, conn, conversationId, business, ms, what) {
@@ -718,6 +731,8 @@ export async function deletePerson(env, businessId, conversationId) {
         env.DB.prepare("DELETE FROM social_inbox_draft WHERE conversation_id = ? AND business_id = ?").bind(conversationId, businessId),
         env.DB.prepare("DELETE FROM social_inbox_message WHERE conversation_id = ? AND business_id = ?").bind(conversationId, businessId)
     ];
+    const person = await env.DB.prepare("SELECT customer_key FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, businessId).first();
+    if (person && person.customer_key) { await deleteCommentsByAuthor(env, businessId, person.customer_key, ""); }   // the same person's comments and mentions
     stmts.push(conv.blocked
         ? env.DB.prepare("UPDATE social_inbox_conversation SET customer_name = NULL, customer_handle = NULL, last_preview = NULL, last_message_at = NULL, last_inbound_at = NULL, window_expires_at = NULL, unread_count = 0, assigned_to = NULL, push_pending_at = NULL WHERE id = ? AND business_id = ?").bind(conversationId, businessId)
         : env.DB.prepare("DELETE FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, businessId));
@@ -736,6 +751,7 @@ export async function deleteInboxConnectionData(env, businessId, connectionId) {
     const msgs = (await env.DB.prepare("SELECT attachments FROM social_inbox_message WHERE business_id = ? AND conversation_id IN (SELECT id FROM social_inbox_conversation WHERE business_id = ? AND connection_id = ?)").bind(businessId, businessId, connectionId).all()).results || [];
     const keys = msgs.flatMap((m) => keysOf(m.attachments));
     await deleteKeys(env, keys);
+    await deleteCommentsOfConnection(env, businessId, connectionId);
     const sub = "(SELECT id FROM social_inbox_conversation WHERE business_id = ? AND connection_id = ?)";
     await env.DB.batch([
         env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId),

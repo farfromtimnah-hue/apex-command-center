@@ -10,6 +10,7 @@ import { commentsReady, deleteCommentsByAuthor } from "./social-inbox-comments.m
 import { metaGraph, metaPageToken, scrub } from "./social-meta.mjs";
 import { lookupProfile, writeProfile, cleanHandle } from "./social-inbox-people.mjs";
 import { socialGate, clientActor, clientLimited } from "./social-business.mjs";
+import { redesignReady, staffPeople, topicExists } from "./social-inbox-redesign-lib.mjs";
 
 const CR_ID_RE = /^[A-Za-z0-9_:.\-]{1,80}$/;
 const CR_DIGITS = /^\d{1,40}$/;
@@ -231,6 +232,7 @@ async function deleteComment(env, deps, body, actor, ms) {
     await env.DB.prepare("UPDATE social_inbox_comment SET status = 'deleted', text = NULL, author_name = NULL, author_handle = NULL, handled_by = ?, handled_at = ? WHERE id = ? AND business_id = ?").bind(actor, crIso(ms), c.id, CR_BIZ).run();
     // the raw webhook copy holds the comment text and the username too: it goes with the text
     await env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND mid IN (?, ?)").bind(CR_BIZ, "c:" + c.comment_id, "x:" + String(c.comment_id).replace(/^r:/, "")).run();
+    if (await redesignReady(env)) { await env.DB.prepare("DELETE FROM social_inbox_translation WHERE business_id = ? AND message_ref = ?").bind(CR_BIZ, c.id).run(); }   // the translated words go with the words
     await crAudit(env, actor, "comment_delete", c.id, ms);
     return deps.jsonOk({ status: "deleted" });
 }
@@ -367,8 +369,62 @@ async function seenMention(env, deps, body, actor, ms) {
     return deps.jsonOk({ status: body.status });
 }
 
+// ---- the redesign: one commenter on one post is ONE thread; topic, archive and assignee live in social_inbox_thread_state ------------
+// STAFF ONLY: these two actions are not in CLIENT_COMMENT_ACTIONS, so a client login gets 404 before anything runs.
+// The thread key of a comment thread is the id of its OLDEST comment row (deleted rows count, so the key never moves).
+async function threadOldest(env, id) {
+    const c = await getComment(env, id);
+    if (!c) { return null; }
+    if (!c.author_key) { return { first: c, rows: [c] }; }
+    const rows = (await env.DB.prepare("SELECT * FROM social_inbox_comment WHERE business_id = ? AND connection_id = ? AND author_key = ? AND COALESCE(media_id, '') = ? ORDER BY created_at, id LIMIT 200").bind(CR_BIZ, c.connection_id, c.author_key, c.media_id || "").all()).results || [];
+    return { first: rows[0] || c, rows };
+}
+// Opening a thread shows every comment of that person on that post, and marks the new ones seen (the existing comment-open does it for one).
+async function threadOpen(env, deps, body, actor, ms) {
+    const t = await threadOldest(env, body.id);
+    if (!t || t.first.id !== body.id) { return deps.jsonErr("Not found", 404); }
+    const live = t.rows.filter((r) => r.status !== "deleted");
+    await env.DB.prepare("UPDATE social_inbox_comment SET status = 'seen' WHERE business_id = ? AND connection_id = ? AND status = 'new' AND ((author_key IS NOT NULL AND author_key = ? AND COALESCE(media_id, '') = ?) OR id = ?)").bind(CR_BIZ, t.first.connection_id, t.first.author_key || "", t.first.media_id || "", t.first.id).run();
+    live.forEach((r) => { if (r.status === "new") { r.status = "seen"; } });
+    await crAudit(env, actor, "comment_read", t.first.id, ms);
+    const newest = live[live.length - 1] || null;
+    return deps.jsonOk({ thread: { id: t.first.id, count: live.length }, comments: live.map((r) => commentOut(r, ms)), latest: newest ? commentOut(newest, ms) : null });
+}
+// topic, archive and assignee of a comment thread, a mention, or the topic of a direct message conversation (kind dm: topic only; the
+// conversation's own archive and assign routes are the old status, assign and handoff actions).
+async function threadState(env, deps, body, actor, ms) {
+    if (!(await redesignReady(env))) { return crNotReady(deps); }
+    if (!["comment", "mention", "dm"].includes(body.kind)) { return crBad(deps); }
+    const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+    if (!has("topic_id") && !has("archived") && !has("assigned_to")) { return crBad(deps); }
+    if (body.kind === "dm" && (has("archived") || has("assigned_to"))) { return crBad(deps); }
+    if (has("archived") && typeof body.archived !== "boolean") { return crBad(deps); }
+    if (has("topic_id") && body.topic_id !== null && typeof body.topic_id !== "string") { return crBad(deps); }
+    if (has("assigned_to") && body.assigned_to !== null && typeof body.assigned_to !== "string") { return crBad(deps); }
+    // the item must exist in THIS business (404 otherwise), and for a comment thread the id must be the thread key
+    let found = false;
+    if (body.kind === "comment") { const t = await threadOldest(env, body.id); found = !!t && t.first.id === body.id; }
+    else if (body.kind === "mention") { found = !!(await getMention(env, body.id)); }
+    else { found = !!(await env.DB.prepare("SELECT id FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(body.id, CR_BIZ).first()); }
+    if (!found) { return deps.jsonErr("Not found", 404); }
+    if (has("topic_id") && body.topic_id !== null && !(await topicExists(env, CR_BIZ, body.topic_id, true))) { return crBad(deps); }
+    let assignee = null;
+    if (has("assigned_to") && body.assigned_to !== null) {
+        assignee = String(body.assigned_to).trim().toLowerCase();
+        if (!(await staffPeople(env)).some((p) => p.email === assignee)) { return crBad(deps); }
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_thread_state (business_id, kind, thread_key, updated_at) VALUES (?, ?, ?, ?)").bind(CR_BIZ, body.kind, body.id, crIso(ms)).run();
+    const sets = ["updated_at = ?"], bind = [crIso(ms)];
+    if (has("topic_id")) { sets.push("topic_id = ?"); bind.push(body.topic_id); }
+    if (has("assigned_to")) { sets.push("assigned_to = ?"); bind.push(assignee); }
+    if (has("archived")) { sets.push("archived_at = ?"); bind.push(body.archived ? crIso(ms) : null); }
+    await env.DB.prepare("UPDATE social_inbox_thread_state SET " + sets.join(", ") + " WHERE business_id = ? AND kind = ? AND thread_key = ?").bind(...bind, CR_BIZ, body.kind, body.id).run();
+    await crAudit(env, actor, "thread_state_" + body.kind, body.id, ms);
+    return deps.jsonOk({ kind: body.kind, id: body.id });
+}
+
 // ---- the entry --------------------------------------------------------------------------------------------------------------------------
-const BODY_ACTIONS = ["comment-toggle", "comment-open", "comment-reply", "comment-hide", "comment-delete", "comment-private", "mention-reply", "mention-status", "people-delete"];
+const BODY_ACTIONS = ["thread-open", "thread-state", "comment-toggle", "comment-open", "comment-reply", "comment-hide", "comment-delete", "comment-private", "mention-reply", "mention-status", "people-delete"];
 async function crHandle(request, env, action, deps, user) {
     if (CR_CLIENT && !CLIENT_COMMENT_ACTIONS.includes(action)) { return deps.jsonErr("Not found", 404); }
     try {
@@ -382,6 +438,8 @@ async function crHandle(request, env, action, deps, user) {
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object" || Array.isArray(body)) { return crBad(d); }
         if (action !== "people-delete" && (typeof body.id !== "string" || !CR_ID_RE.test(body.id))) { return crBad(d); }
+        if (action === "thread-open") { return await threadOpen(env, d, body, actor, ms); }
+        if (action === "thread-state") { return await threadState(env, d, body, actor, ms); }
         if (action === "comment-toggle") { return await toggleComments(env, d, body, actor, ms); }
         if (action === "comment-open") { return await openComment(env, d, body, actor, ms); }
         if (action === "comment-reply") { return await replyToComment(env, d, body, actor, ms); }

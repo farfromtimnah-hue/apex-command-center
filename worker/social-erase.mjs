@@ -40,6 +40,14 @@ export const SOCIAL_ERASE_TABLES = [
     "social_inbox_mention",
     "social_inbox_message",
     "social_inbox_template",
+    "social_inbox_topic",           // redesign tables: topic, person_topic, template_ext, channel_link and pref hold no customer data
+    "social_inbox_person_topic",
+    "social_inbox_thread_state",    // holds a topic or an assignee on one customer's thread
+    "social_inbox_template_ext",
+    "social_inbox_channel_link",
+    "social_inbox_pref",
+    "social_inbox_translation",     // translated customer text
+    "social_inbox_person_pic",      // the address of a customer's picture on Meta
     "social_inbox_usage",
     "social_job",
     "social_marker",

@@ -11,6 +11,7 @@ import { metaGraph, metaPageToken, resolveToken, scrub } from "./social-meta.mjs
 import { cleanName, cleanHandle, personLabel } from "./social-inbox-people.mjs";
 import { titleStart } from "./social-inbox-kinds.mjs";
 import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
+import { redesignReady, eraseRedesignForComments } from "./social-inbox-redesign-lib.mjs";
 
 export const COMMENT_WRITE_CAP = 2000;          // rows a day for comments, mentions and tags (a default for Nicole to change)
 export const COMMENT_MAX_TEXT = 4000;
@@ -174,6 +175,14 @@ async function authorOf(env, conn, authorKey, handle, fbName) {
 
 // ---- processing one stored change event ----------------------------------------------------------------
 // ev.raw is { object, entry_id, item: { field, value } }. Returns "processed" or "ignored"; throws to be retried.
+// A new comment on an ARCHIVED thread (one commenter on one post) brings the thread back to the inbox, the same way a new message
+// reopens a done conversation. The thread key is the oldest comment row of that person on that post. No row is written unless an
+// archived mark exists. Before the redesign migration is applied this does nothing.
+export async function reopenCommentThread(env, business, connectionId, authorKey, mediaId) {
+    if (!(await redesignReady(env)) || !authorKey) { return; }
+    await env.DB.prepare("UPDATE social_inbox_thread_state SET archived_at = NULL WHERE business_id = ? AND kind = 'comment' AND archived_at IS NOT NULL AND thread_key = (SELECT id FROM social_inbox_comment WHERE business_id = ? AND connection_id = ? AND author_key = ? AND COALESCE(media_id, '') = ? ORDER BY created_at, id LIMIT 1)").bind(business, business, connectionId, String(authorKey), mediaId || "").run();
+}
+
 export async function processChange(env, deps, ev, ms, count, lib) {
     if (!(await commentsReady(env))) { return "ignored"; }
     const parsed = JSON.parse(ev.raw);
@@ -196,6 +205,7 @@ export async function processChange(env, deps, ev, ms, count, lib) {
         count(cmWritten(ins));
         if (cmChanges(ins) !== 1) { return "processed"; }
         const row = await env.DB.prepare("SELECT id FROM social_inbox_comment WHERE comment_id = ? AND business_id = ?").bind(commentId, business).first();
+        try { await reopenCommentThread(env, business, conn.id, authorKey, media); } catch (e) { cmLogFail("reopen failed", e); }   // never lose the alert below
         let post = { title: "", link: "", checked: false };
         try {
             const tok = await metaPageToken(deps, env, conn, "inbox");
@@ -217,6 +227,7 @@ export async function processChange(env, deps, ev, ms, count, lib) {
         count(cmWritten(ins));
         if (cmChanges(ins) !== 1) { return "processed"; }
         const row = await env.DB.prepare("SELECT id FROM social_inbox_comment WHERE comment_id = ? AND business_id = ?").bind(key, business).first();
+        try { await reopenCommentThread(env, business, conn.id, authorKey, v.post_id); } catch (e) { cmLogFail("reopen failed", e); }
         try { await sendCommentAlert(env, deps, lib, conn, personLabel(a.name, a.handle, "Facebook ..." + String(authorKey).slice(-4)), "reaction", "", row ? row.id : ""); } catch (e) { cmLogFail("alert failed", e); }
         return "processed";
     }
@@ -310,6 +321,9 @@ export async function tagsTick(env, ms, deps, lib) {
 // ---- deleting data ------------------------------------------------------------------------------------------
 export async function deleteCommentsOfConnection(env, businessId, connectionId) {
     if (!(await commentsReady(env))) { return { comments: 0, mentions: 0 }; }
+    const cids = ((await env.DB.prepare("SELECT id FROM social_inbox_comment WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId).all()).results || []).map((r) => r.id);
+    const mids = ((await env.DB.prepare("SELECT id FROM social_inbox_mention WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId).all()).results || []).map((r) => r.id);
+    await eraseRedesignForComments(env, businessId, cids, mids);
     await env.DB.batch([
         env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND connection_id = ? AND (mid LIKE 'c:%' OR mid LIKE 'm:%' OR mid LIKE 'x:%')").bind(businessId, connectionId),
         env.DB.prepare("DELETE FROM social_inbox_comment WHERE business_id = ? AND connection_id = ?").bind(businessId, connectionId),
@@ -318,6 +332,10 @@ export async function deleteCommentsOfConnection(env, businessId, connectionId) 
     return { comments: 1, mentions: 1 };
 }
 
+// The ids of the comment rows and mention rows a delete is about to remove (the redesign's translations and thread marks go with them).
+const commentRowIdsOf = async (env, businessId, authorCond, binds) => ((await env.DB.prepare("SELECT id FROM social_inbox_comment WHERE business_id = ? AND " + authorCond).bind(...binds).all()).results || []).map((r) => r.id);
+const mentionRowIdsOf = async (env, businessId, authorCond, binds) => ((await env.DB.prepare("SELECT id FROM social_inbox_mention WHERE business_id = ? AND " + authorCond + " AND media_id <> '__poll__'").bind(...binds).all()).results || []).map((r) => r.id);
+
 // One person's comments, mentions and their raw events, by the author id (and the handle when one is given).
 // Returns counts. Writes no personal data anywhere.
 export async function deleteCommentsByAuthor(env, businessId, authorKey, handle) {
@@ -325,10 +343,12 @@ export async function deleteCommentsByAuthor(env, businessId, authorKey, handle)
     const h = cleanHandle(handle || "").toLowerCase();
     const key = CM_DIGITS.test(String(authorKey || "")) ? String(authorKey) : "";
     if (!key && !h) { return { comments: 0, mentions: 0 }; }
-    const where = (k) => "business_id = ? AND (" + [key ? "author_key = ?" : null, h ? "LOWER(author_handle) = ?" : null].filter(Boolean).join(" OR ") + ")";
+    const authorCond = "(" + [key ? "author_key = ?" : null, h ? "LOWER(author_handle) = ?" : null].filter(Boolean).join(" OR ") + ")";
+    const where = () => "business_id = ? AND " + authorCond;
     const binds = [businessId].concat(key ? [key] : [], h ? [h] : []);
     const cs = (await env.DB.prepare("SELECT comment_id, media_id FROM social_inbox_comment WHERE " + where() ).bind(...binds).all()).results || [];
     const ms = (await env.DB.prepare("SELECT media_id, comment_id FROM social_inbox_mention WHERE " + where() + " AND media_id <> '__poll__'").bind(...binds).all()).results || [];
+    await eraseRedesignForComments(env, businessId, await commentRowIdsOf(env, businessId, authorCond, binds), await mentionRowIdsOf(env, businessId, authorCond, binds));
     const stmts = [];
     for (const c of cs) {
         stmts.push(env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND mid IN (?, ?)").bind(businessId, "c:" + c.comment_id, "x:" + String(c.comment_id).replace(/^r:/, "")));

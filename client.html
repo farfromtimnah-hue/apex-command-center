@@ -5356,12 +5356,24 @@
     // The app link by itself (Nicole, 2026-09-29): for a client who already
     // has a login. Same synchronous WhatsApp handoff and the same recipient
     // precedence as the credentials send; template key app_download.
+    // A client record can hold two numbers in one field ("555 111 2222 / 555 333 4444").
+    // Stripping every non-digit glues them into one long number that WhatsApp says does not exist.
+    // Pick ONE number: the first part that has 10 to 15 digits (2026-12-31).
+    function apexPickOneNumber(raw) {
+      var parts = String(raw || "").split(/\s*(?:[\/,;\n|]|\s+(?:e|ou|or|and)\s+)\s*|\s+(?=\+)/i);
+      for (var i = 0; i < parts.length; i++) {
+        var n = String(parts[i] || "").replace(/\D/g, "").length;
+        if (n >= 10 && n <= 15) { return parts[i]; }
+      }
+      return parts[0] || "";
+    }
+
     function sendAppLinkViaWhatsapp() {
       var tpl = (messageTemplates && messageTemplates.app_download) ||
         "Olá! O app da Apex para iPhone está disponível na App Store:\n{appUrl}\n\n" +
         "Entre do mesmo jeito que você já entra no portal.";
       var msg = tpl.split("{appUrl}").join(APEX_APP_STORE_URL);
-      var digits = apexDialDigits((clientData && (clientData.whatsapp || clientData.phone)) || "");
+      var digits = apexDialDigits(apexPickOneNumber((clientData && (clientData.whatsapp || clientData.phone)) || ""));
       var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
                   "?text=" + encodeURIComponent(msg);
       var waTab = window.open(waUrl, "_blank");
@@ -5387,7 +5399,7 @@
         .split("{appUrl}").join(APEX_APP_STORE_URL)
         .split("{username}").join(generatedCredentials.username)
         .split("{tempPassword}").join(generatedCredentials.temp_password);
-      var digits = apexDialDigits((clientData && (clientData.whatsapp || clientData.phone)) || "");
+      var digits = apexDialDigits(apexPickOneNumber((clientData && (clientData.whatsapp || clientData.phone)) || ""));
       var waUrl = (digits.length >= 10 ? "https://wa.me/" + digits : "https://wa.me/") +
                   "?text=" + encodeURIComponent(msg);
       var waTab = window.open(waUrl, "_blank");

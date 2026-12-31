@@ -726,12 +726,12 @@ try {
       t("the character counter and the buttons are there", ["0 / 900", "Assign to me", "Mark done", "Mark spam", "Block", "Delete this person's messages"].filter((w) => !text().includes(w)), []);
       const find = (root, pick) => { let f = null; root.walk((n) => { if (!f && pick(n)) { f = n; } }); return f; };
       const taNode = find(doc.nodes.inboxDetail, (n) => n.id === "replyText"), qNode = find(doc.nodes.inboxFilters, (n) => n.id === "fQ"), thNode = find(doc.nodes.inboxDetail, (n) => n.className === "inbox-thread");
-      t("a long thread opens at its newest message", thNode.scrollTop, 777);
+      t("a long thread opens at its newest message, which is now at the TOP (newest first)", thNode.scrollTop, 0);
       await win.loadInbox(true);
       t("the 30 second quiet refresh keeps the same reply box and search box (typing and cursor survive)", [find(doc.nodes.inboxDetail, (n) => n.id === "replyText") === taNode, find(doc.nodes.inboxFilters, (n) => n.id === "fQ") === qNode], [true, true]);
       const before = posted.length;
       await win.loadInbox(true);
-      t("the quiet refresh still asks for the list", posted.length - before, 1);
+      t("the quiet refresh still asks for the list (once; the merged items are asked for beside it)", posted.slice(before).filter((x) => x[0] === "/api/bs/social/inbox").length, 1);
       await win.loadInbox();
       t("a refresh a person asked for still rebuilds the boxes", find(doc.nodes.inboxDetail, (n) => n.id === "replyText") !== taNode, true);
       t("the timer calls the quiet refresh", /loadInbox\(true\)/.test(script.slice(script.indexOf("setInterval"))), true);

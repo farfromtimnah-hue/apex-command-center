@@ -536,7 +536,7 @@ try {
     t("and again after 30 minutes", p.calls.length, 4);
     t("inboxTick itself still makes no call to Meta", await (async () => { const e = makeEnv(), pp = platform(); await inbox.inboxTick(e, T0, pp.deps); return pp.calls.length; })(), 0);
     t("index.js runs the collab timer with its own waitUntil and its own catch, beside the inbox timer", [/ctx\.waitUntil\(socialCollabTick\(env, tickAt\.getTime\(\), socialInboxDeps\(\)\)\.catch\(/.test(worker), worker.indexOf("socialCollabTick(env") > worker.indexOf("socialInboxTick(env")], [true, true]);
-    t("wrangler.toml does not switch the inbox on (it stays off)", /SOCIAL_INBOX_ENABLED/.test(read("wrangler.toml")), false);
+    t("wrangler.toml switches the inbox timer on (Nicole 12/31/2026: nothing is built or shipped turned off)", /^SOCIAL_INBOX_ENABLED\s*=\s*"1"/m.test(read("wrangler.toml")), true);
   }
 
   // ============ the page ================================================================================

@@ -64,12 +64,13 @@ export function loadWorker() {
     };
     const all = scoped("social-business.mjs") + scoped("social-erase.mjs")
       + ["social-meta.mjs", "social-inbox-people.mjs", "social-inbox-kinds.mjs", "social-inbox-comments.mjs", "social-inbox.mjs", "social-collab.mjs", "social-inbox-routes.mjs", "social-inbox-comment-routes.mjs"].map(strip).join("\n")
+      + "\n" + scoped("social-inbox-redesign-lib.mjs") + scoped("social-inbox-pictures.mjs") + scoped("social-inbox-redesign.mjs")   // the inbox redesign (2026-12-31): each in its own scope
       + "\n" + scoped("social-connect.mjs") + scoped("social-portal.mjs");
     inboxBody = all;
     return inboxBody;
   };
   const inboxVars = [];
-  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes|-comment-routes|-comments)?|collab|connect|portal)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes|-comment-routes|-comments|-redesign)?|collab|connect|portal)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
   if (inboxVars.length) {
     const wanted = inboxVars.join(", ");
     src = "var {" + wanted + "} = (function () {\n" + inboxFold() + "\nreturn {" + inboxNames.join(", ") + "};\n})();\n" + src;

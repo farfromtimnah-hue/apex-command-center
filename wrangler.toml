@@ -112,6 +112,8 @@ SOCIAL_SYNC_ENABLED = "1"
 # ON ("1") since 2026-12-30 (Nicole: "we have to get this fully working so we can test it"). Each post still needs a person to approve and schedule it. The publish token (SOCIAL_META_PUBLISH_TOKEN) is a Worker secret made by her, never written here.
 SOCIAL_PUBLISH_ENABLED = "1"
 # Staff inbox switches, ON 2026-12-31 (Nicole: she never said to leave them off). Mark seen shows "Seen", typing shows "typing", file sending sends a picture or file. HUMAN_AGENT_ENABLED stays unset until Meta approves the Human Agent feature.
+# Inbox background timer, ON 2026-12-31 (Nicole): retries failed events, daily cleanup, Instagram tag collection and collab request retries. Never leave this off.
+SOCIAL_INBOX_ENABLED = "1"
 SOCIAL_INBOX_MARK_SEEN = "1"
 SOCIAL_INBOX_TYPING = "1"
 SOCIAL_INBOX_ATTACH_SEND = "1"

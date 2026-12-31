@@ -185,7 +185,7 @@ try {
     t("tables missing: collabReady is false and the routes say not available yet (503)", [await collab.collabReady(bare), (await h.call("list")).status, (await h.call("check", {})).status, (await h.call("answer", { invite_id: "x", accept: true })).status], [false, 503, 503, 503]);
     p.lists[IG_PT] = [inv("111")];
     await deliver(bare, p, igMsg(IG_PT, "5551", "mid1", T0, UNSUP));
-    t("tables missing: an unsupported message is saved and gets the ordinary alert, with no read of the list", [rows(bare, "SELECT COUNT(*) n FROM social_inbox_message")[0].n, p.pushes.map((x) => x.payload.body).sort(), p.calls.filter((c) => /collaboration_invites/.test(c.path)).length], [1, ["New message: Instagram PT", "Nova mensagem: Instagram PT"], 0]);
+    t("tables missing: an unsupported message is saved and gets the ordinary alert, with no read of the list", [rows(bare, "SELECT COUNT(*) n FROM social_inbox_message")[0].n, p.pushes.map((x) => x.payload.body).sort(), p.calls.filter((c) => /collaboration_invites/.test(c.path)).length], [1, ["Instagram ...5551 enviou um item que o Instagram não enviou no Instagram PT.", "Instagram ...5551 sent an item that Instagram did not send on Instagram PT."], 0]);
   }
 
   // ============ the routes: who may call ==========================================================
@@ -265,7 +265,7 @@ try {
     t("the page is told the read failed (not 'nothing waiting')", L.accounts.map((a) => a.failing), [true, true]);
     // the messages keep working
     await deliver(env, p, igMsg(IG_PT, "5551", "plain1", T0, { text: "Oi, tudo bem?" }));
-    t("messages keep working while the list is refused", [rows(env, "SELECT text FROM social_inbox_message").map((r) => r.text), p.pushes.map((x) => x.payload.body).sort()], [["Oi, tudo bem?"], ["New message: Instagram PT", "Nova mensagem: Instagram PT"]]);
+    t("messages keep working while the list is refused", [rows(env, "SELECT text FROM social_inbox_message").map((r) => r.text), p.pushes.map((x) => x.payload.body).sort()], [["Oi, tudo bem?"], ["Pr Rafa (@PastorRafa) enviou uma mensagem no Instagram PT.", "Pr Rafa (@PastorRafa) sent a message on Instagram PT."]]);
     // an incomplete read closes nothing
     const e2 = makeEnv(), p2 = platform();
     p2.lists[IG_PT] = [inv("111"), inv("222")];
@@ -459,7 +459,7 @@ try {
     // no new request: the ordinary alert
     const e4 = makeEnv(), p4 = platform(); await readNow(e4, p4); p4.clock = T0 + 5 * MIN;
     await deliver(e4, p4, igMsg(IG_PT, "5551", "mid4", T0 + 5 * MIN - 1000, UNSUP));
-    t("an unsupported message with no request waiting gets the ordinary alert", p4.pushes.map((x) => x.payload.body).sort(), ["New message: Instagram PT", "Nova mensagem: Instagram PT"]);
+    t("an unsupported message with no request waiting gets the ordinary alert", p4.pushes.map((x) => x.payload.body).sort(), ["Instagram ...5551 enviou um item que o Instagram não enviou no Instagram PT.", "Instagram ...5551 sent an item that Instagram did not send on Instagram PT."]);
     // failed read: ordinary alert, logged
     const e5 = makeEnv(), p5 = platform(); await readNow(e5, p5); p5.listMode = "refuse"; p5.clock = T0 + 5 * MIN;
     await deliver(e5, p5, igMsg(IG_PT, "5551", "mid5", T0 + 5 * MIN - 1000, UNSUP));
@@ -467,11 +467,11 @@ try {
     // slow Meta
     const e6 = makeEnv(), p6 = platform(); await readNow(e6, p6); p6.hang = true; p6.clock = T0 + 5 * MIN;
     await deliver(e6, p6, igMsg(IG_PT, "5551", "mid6", T0 + 5 * MIN - 1000, UNSUP));
-    t("a slow Meta (no answer) cuts the read off and the ordinary alert still goes out", [p6.pushes.map((x) => x.payload.body).sort(), rows(e6, "SELECT COUNT(*) n FROM social_inbox_message")[0].n], [["New message: Instagram PT", "Nova mensagem: Instagram PT"], 1]);
+    t("a slow Meta (no answer) cuts the read off and the ordinary alert still goes out", [p6.pushes.map((x) => x.payload.body).sort(), rows(e6, "SELECT COUNT(*) n FROM social_inbox_message")[0].n], [["Instagram ...5551 enviou um item que o Instagram não enviou no Instagram PT.", "Instagram ...5551 sent an item that Instagram did not send on Instagram PT."], 1]);
     // the first read of an account (no earlier read)
     const e7 = makeEnv(), p7 = platform(); p7.lists[IG_PT] = [inv("111")]; p7.clock = T0 + 5 * MIN;
     await deliver(e7, p7, igMsg(IG_PT, "5551", "mid7", T0 + 5 * MIN - 1000, UNSUP));
-    t("if the very first read is the one the message triggers, the old list is saved with no collab alert and the ordinary alert goes out", [p7.pushes.map((x) => x.payload.body).sort(), invites(e7).length], [["New message: Instagram PT", "Nova mensagem: Instagram PT"], 1]);
+    t("if the very first read is the one the message triggers, the old list is saved with no collab alert and the ordinary alert goes out", [p7.pushes.map((x) => x.payload.body).sort(), invites(e7).length], [["Instagram ...5551 enviou um item que o Instagram não enviou no Instagram PT.", "Instagram ...5551 sent an item that Instagram did not send on Instagram PT."], 1]);
     // a text message and a Facebook message do not read the list
     const e8 = makeEnv(), p8 = platform();
     await deliver(e8, p8, igMsg(IG_PT, "5551", "mid8", T0, { text: "Oi" }));
@@ -484,7 +484,7 @@ try {
     e9.raw.exec("INSERT INTO social_inbox_conversation (id, business_id, connection_id, network, language, customer_key, status, last_preview, last_message_at) VALUES ('old2','apex','apex-instagram-pt','instagram','pt','4041','open','[attachment]','" + iso(T0 - 1000) + "')");
     e9.raw.exec("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, created_at) VALUES ('om2','apex','old2','omid2','inbound',NULL,'[{\"n\":0,\"type\":\"image\",\"saved\":true}]','" + iso(T0) + "')");
     const ol = await handleBsSocialInbox(new Request("https://x/i"), e9, "list", h9.deps).then((r) => r.json());
-    t("an old row saved as [attachment] with an unsupported attachment shows the marker; a real attachment keeps [attachment]", ol.conversations.map((c) => [c.id, c.last_preview]).sort(), [["old1", "[unsupported]"], ["old2", "[attachment]"]]);
+    t("an old row saved as [attachment] with an unsupported attachment shows the marker; a real attachment shows its kind marker", ol.conversations.map((c) => [c.id, c.last_preview]).sort(), [["old1", "[unsupported]"], ["old2", "[k:media|photo]"]]);
     const oo = await handleBsSocialInbox(new Request("https://x/i", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation_id: "old1" }) }), e9, "open", h9.deps).then((r) => r.json());
     t("opening it never sends the old address to the browser", [JSON.stringify(oo).includes("SECRETOLD"), oo.messages[0].attachments.map((a) => a.type)], [false, ["unsupported_type"]]);
   }

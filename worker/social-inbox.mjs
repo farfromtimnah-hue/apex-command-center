@@ -9,7 +9,9 @@
 // a person pressed Send (or Retry); no code in this file writes or sends one by itself.
 // Tokens go to Meta in a header only and are never logged: logs pass through scrub().
 
-import { resolveToken, metaGraph, subscribePage, stateForKind, verifySignature, columnsReady, scrub } from "./social-meta.mjs";
+import { resolveToken, metaGraph, metaPageToken, subscribePage, stateForKind, verifySignature, columnsReady, scrub } from "./social-meta.mjs";
+import { lookupProfile, writeProfile, personLabel, idLabel, MAX_INBOUND_FOR_LOOKUP } from "./social-inbox-people.mjs";
+import { describeItem, markerOf, pushBody, hostOf, titleStart } from "./social-inbox-kinds.mjs";
 
 export const SOCIAL_INBOX_WRITE_CAP = 5000;      // rows a day, counted apart from social_stats' cap
 export const INBOX_BUSINESS = "apex";
@@ -138,6 +140,7 @@ async function usedToday(env, ms) {
     const row = await env.DB.prepare("SELECT COALESCE(SUM(rows_written), 0) n FROM social_inbox_usage WHERE day = ?").bind(usageDay(ms)).first();
     return row ? Number(row.n) : 0;
 }
+export async function addInboxUsage(env, business, ms, n) { return addUsage(env, business, ms, n); }
 async function addUsage(env, business, ms, n) {
     if (!n) { return; }
     await env.DB.prepare("INSERT INTO social_inbox_usage (business_id, day, rows_written) VALUES (?, ?, ?) ON CONFLICT (business_id, day) DO UPDATE SET rows_written = rows_written + excluded.rows_written")
@@ -248,7 +251,11 @@ function cleanAttachments(msg) {
     return list.map((a, n) => {
         const type = a && typeof a.type === "string" && /^[a-z_]{1,30}$/.test(a.type) ? a.type : "file";
         const url = a && a.payload && typeof a.payload.url === "string" && a.payload.url.length <= 2000 ? a.payload.url : "";
-        return { n, type, url };
+        const out = { n, type, url };
+        // a title only for something shared (a post or reel); a sticker is flagged, nothing else is read
+        if (a && a.payload && typeof a.payload.title === "string" && ["share", "ig_post", "ig_reel", "reel", "post"].includes(type)) { out.title = titleStart(a.payload.title, 120); }
+        if (a && a.payload && a.payload.sticker_id !== undefined && a.payload.sticker_id !== null) { out.sticker = true; }
+        return out;
     });
 }
 
@@ -288,7 +295,15 @@ async function processInner(env, deps, ev, ms, count) {
     const messageId = crypto.randomUUID();
     const atts = await saveAttachments(env, deps, business, messageId, cleanAttachments(msg));
     const unsupported = !text && atts.length > 0 && atts.every((a) => a.type === "unsupported_type");
-    const preview = text ? oneLine(text).slice(0, PREVIEW_CHARS) : (unsupported ? UNSUPPORTED_MARK : (atts.length ? "[attachment]" : ""));
+    const what = describeItem(msg, atts, text);
+    // Context that is not an attachment (a story reply's story): one safe entry, never a Meta address or the media.
+    const story = msg.reply_to && typeof msg.reply_to === "object" && msg.reply_to.story && typeof msg.reply_to.story === "object" ? msg.reply_to.story : null;
+    if (story) { atts.push({ n: atts.length, type: "context", saved: false, what: "story_reply", host: hostOf(story.url) }); }
+    let preview;
+    if (unsupported) { preview = UNSUPPORTED_MARK; }
+    else if (what.kind === "story_reply" && text) { preview = markerOf({ kind: "story_reply", detail: oneLine(text).replace(/[\[\]]/g, "").slice(0, 60) }); }
+    else if (what.kind === "text") { preview = text ? oneLine(text).slice(0, PREVIEW_CHARS) : (atts.length ? "[attachment]" : ""); }
+    else { preview = markerOf(what); }
     const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO NOTHING")
         .bind(messageId, business, c.id, msg.mid, echo ? "echo" : "inbound", text, atts.length ? JSON.stringify(atts) : null, echo ? "sent" : "received", created, iso(ms)).run();
     count(written(ins));
@@ -314,8 +329,24 @@ async function processInner(env, deps, ev, ms, count) {
         try { const r = await deps.collab.onUnsupported(env, deps, { conn, conversationId: c.id, messageId, customer, ms }); handled = !!(r && r.handled); }
         catch (e) { logFail("collab hook failed", e); }
     }
-    if (!handled) { try { count(await alertNewMessage(env, deps, conn, c.id, business, ms)); } catch (e) { logFail("alert failed", e); } }
+    // Who it is: one lookup, only while the person has no name yet and has sent three messages or fewer. Never blocks the message.
+    // (An unsupported Instagram item may be a collab request: the collab hook does its own profile read, so this one waits for the next message.)
+    const leaveToCollab = unsupported && conn.network === "instagram" && !!(deps && deps.collab && typeof deps.collab.onUnsupported === "function");
+    if (!c.customer_name && !leaveToCollab) { try { count(await tryFillName(env, deps, conn, c, customer, business)); } catch (e) { logFail("name lookup failed", e); } }
+    if (!handled) { try { count(await alertNewMessage(env, deps, conn, c.id, business, ms, unsupported ? { kind: "unsupported", detail: "" } : what)); } catch (e) { logFail("alert failed", e); } }
     return "processed";
+}
+
+// ---- who is this person -------------------------------------------------------------------------
+// Returns rows written. Any failure writes nothing and logs only a short scrubbed code.
+async function tryFillName(env, deps, conn, c, customer, business) {
+    const n = await env.DB.prepare("SELECT COUNT(*) n FROM social_inbox_message WHERE conversation_id = ? AND business_id = ? AND direction = 'inbound'").bind(c.id, business).first();
+    if (!n || Number(n.n) > MAX_INBOUND_FOR_LOOKUP) { return 0; }
+    const tok = await metaPageToken(deps, env, conn, "inbox");
+    if (!tok.ok) { console.log("social inbox name lookup: " + scrub(tok.kind)); return 0; }
+    const r = await lookupProfile(deps, tok.pageToken, conn.network, customer);
+    if (!r.ok) { console.log("social inbox name lookup: " + scrub(r.code)); return 0; }
+    return await writeProfile(env, business, c.id, r);
 }
 
 // ---- attachments ---------------------------------------------------------------------------
@@ -377,6 +408,8 @@ async function saveAttachments(env, deps, business, messageId, list) {
     let tried = 0;
     for (const a of list) {
         const base = { n: a.n, type: a.type, saved: false };
+        if (a.title) { base.title = a.title; }
+        if (a.sticker) { base.sticker = true; }
         if (!DOWNLOAD_KINDS.includes(a.type)) {
             // An "unsupported_type" attachment (for example a collab request) holds only an address Apex must never show or open.
             if (a.type !== "unsupported_type" && /^https?:\/\//i.test(a.url) && a.url.length <= 500) { base.link = a.url; }
@@ -396,7 +429,10 @@ export function publicAttachments(text) {
     try { list = JSON.parse(text || "[]"); } catch (e) { list = []; }
     if (!Array.isArray(list)) { return []; }
     return list.map((a) => {
+        if (a && a.type === "context") { return { n: a.n, type: "context", saved: false, what: String(a.what || "").slice(0, 30), host: String(a.host || "").slice(0, 100) }; }   // never an address, never a storage key
         const o = { n: a.n, type: a.type, saved: a.saved === true };
+        if (a.title) { o.title = String(a.title).slice(0, 120); }
+        if (a.sticker) { o.sticker = true; }
         if (a.saved) { o.content_type = a.content_type; if (a.download_only) { o.download_only = true; } }
         if (a.link && a.type !== "unsupported_type") { o.link = a.link; }   // an unsupported attachment's address never reaches a browser
         if (!a.saved && a.reason) { o.reason = a.reason; }
@@ -432,16 +468,18 @@ export async function sendGrouped(env, deps, rows, build) {
 }
 
 // Returns rows written (none). Never includes message text or the sender in the payload.
-async function alertNewMessage(env, deps, conn, conversationId, business, ms) {
+async function alertNewMessage(env, deps, conn, conversationId, business, ms, what) {
     if (!deps || !deps.push) { return 0; }
-    const c = await env.DB.prepare("SELECT status, blocked FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, business).first();
+    const c = await env.DB.prepare("SELECT status, blocked, network, customer_key, customer_name, customer_handle FROM social_inbox_conversation WHERE id = ? AND business_id = ?").bind(conversationId, business).first();
     if (!c || c.blocked || c.status === "spam") { return 0; }
     const staff = await staffRows(env);
     if (!staff.length) { return 0; }
     const label = accountLabel(conn);
+    const who = personLabel(c.customer_name, c.customer_handle, idLabel(c.network, c.customer_key));
+    const w = what || { kind: "text", detail: "" };
     await sendGrouped(env, deps, staff, (lang) => ({
         title: "Apex",
-        body: lang === "pt" ? "Nova mensagem: " + label : lang === "en" ? "New message: " + label : "Nova mensagem / New message: " + label,
+        body: pushBody(lang, who, w.kind, w.detail, label),
         url: "/social-inbox.html?c=" + conversationId,
         tag: "apex-inbox-" + conversationId
     }));

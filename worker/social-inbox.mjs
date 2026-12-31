@@ -14,6 +14,7 @@ import { lookupProfile, writeProfile, personLabel, idLabel, MAX_INBOUND_FOR_LOOK
 import { collectChanges, isChangeMid, commentsReady, commentsUsedToday, addCommentUsage, alertCommentCapOnce, COMMENT_WRITE_CAP, processChange, deleteCommentsOfConnection, deleteCommentsByAuthor } from "./social-inbox-comments.mjs";
 import { describeItem, markerOf, pushBody, hostOf, titleStart, emojiOf } from "./social-inbox-kinds.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
+import { eraseRedesignForConversations } from "./social-inbox-redesign-lib.mjs";
 import { SOCIAL_CLIENT_BUSINESSES, CLIENT_INBOX_WRITE_CAP, CLIENT_COMMENT_WRITE_CAP } from "./social-business.mjs";
 
 export const SOCIAL_INBOX_WRITE_CAP = 5000;      // rows a day, counted apart from social_stats' cap
@@ -923,6 +924,7 @@ export async function deletePerson(env, businessId, conversationId) {
     const msgs = (await env.DB.prepare("SELECT mid, attachments FROM social_inbox_message WHERE conversation_id = ? AND business_id = ?").bind(conversationId, businessId).all()).results || [];
     const keys = msgs.flatMap((m) => keysOf(m.attachments));
     await deleteKeys(env, keys);
+    await eraseRedesignForConversations(env, businessId, [conversationId]);   // translations of this person's messages, the topic, the picture address
     const stmts = [
         env.DB.prepare("DELETE FROM social_inbox_event WHERE business_id = ? AND mid IN (SELECT mid FROM social_inbox_message WHERE conversation_id = ? AND business_id = ?)").bind(businessId, conversationId, businessId),
         env.DB.prepare("DELETE FROM social_inbox_draft WHERE conversation_id = ? AND business_id = ?").bind(conversationId, businessId),
@@ -952,6 +954,7 @@ export async function deleteInboxConnectionData(env, businessId, connectionId) {
     const msgs = (await env.DB.prepare("SELECT attachments FROM social_inbox_message WHERE business_id = ? AND conversation_id IN (SELECT id FROM social_inbox_conversation WHERE business_id = ? AND connection_id = ?)").bind(businessId, businessId, connectionId).all()).results || [];
     const keys = msgs.flatMap((m) => keysOf(m.attachments));
     await deleteKeys(env, keys);
+    await eraseRedesignForConversations(env, businessId, convs.map((c) => c.id));
     await deleteCommentsOfConnection(env, businessId, connectionId);
     const sub = "(SELECT id FROM social_inbox_conversation WHERE business_id = ? AND connection_id = ?)";
     await env.DB.batch([

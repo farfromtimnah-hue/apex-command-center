@@ -12,6 +12,8 @@ import { scrub, metaGraph, metaPageToken, resolveToken } from "./social-meta.mjs
 import { conversationLabel, lookupProfile, writeProfile, maskPerson, cleanHandle } from "./social-inbox-people.mjs";
 import { parseMarker, rowSentence, isEmojiOnly, emojiOf, describeItem } from "./social-inbox-kinds.mjs";
 import { socialGate, clientActor, clientLimited } from "./social-business.mjs";
+import { redesignReady, cleanPicUrl } from "./social-inbox-redesign-lib.mjs";
+import { refreshPictures } from "./social-inbox-redesign.mjs";
 
 // The only actions a client login may call. Anything else answers 404 for a client: no assign, hand off, notes, block,
 // setup, delete by person, send file, typing, saved replies, profile, quick replies or developer tools.
@@ -62,7 +64,7 @@ function convOut(c, ms, env) {
     const open = !!c.window_expires_at && Date.parse(c.window_expires_at) > ms && !c.blocked && c.status !== "spam";
     return {
         id: c.id, connection_id: c.connection_id, network: c.network, language: c.language, customer_key: c.customer_key, customer_label: label(c), customer_name: c.customer_name || null, customer_handle: c.customer_handle || null,
-        preview_kind: previewKind(c),
+        preview_kind: previewKind(c), picture_url: cleanPicUrl(c.pic_url || "") || null,
         status: c.status, unread_count: Number(c.unread_count) || 0, assigned_to: c.assigned_to || null, last_message_at: c.last_message_at, last_preview: c.last_preview,
         window_open: open, window_expires_at: c.window_expires_at || null, blocked: !!c.blocked,
         human_agent: !!ha, human_agent_days_left: ha ? Math.max(0, Math.ceil((Date.parse(c.last_inbound_at) + 7 * D_MS - ms) / D_MS)) : 0,
@@ -163,6 +165,14 @@ function itemOut(m) {
     return { kind: d.kind, detail: d.kind === "story_reply" ? "" : d.detail.split("|").pop(), en: rowSentence(d.kind, d.detail, "en"), pt: rowSentence(d.kind, d.detail, "pt") };
 }
 
+// The picture ADDRESS of each customer on the page (only the address kept in social_inbox_person_pic, never a copy of the picture).
+async function attachPictures(env, rows) {
+    if (!rows.length || !(await redesignReady(env))) { return; }
+    const ids = rows.map((c) => c.id);
+    const got = new Map(((await env.DB.prepare("SELECT conversation_id, url FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id IN (" + ids.map(() => "?").join(",") + ")").bind(BIZ, ...ids).all()).results || []).map((r) => [r.conversation_id, r.url]));
+    rows.forEach((c) => { c.pic_url = got.get(c.id) || null; });
+}
+
 const FOR_ME_SQL = "c.assigned_to = ? AND c.handoff_by IS NOT NULL AND c.handoff_seen = 0 AND c.status <> 'spam' AND c.blocked = 0";
 async function listAction(request, env, deps, ms) {
     const q = new URL(request.url).searchParams;
@@ -194,6 +204,7 @@ async function listAction(request, env, deps, ms) {
     const more = rows.length > limit;
     const page = rows.slice(0, limit);
     await fixOldPreviews(env, page);
+    await attachPictures(env, page);
     const total = await env.DB.prepare("SELECT COALESCE(SUM(unread_count), 0) n FROM social_inbox_conversation WHERE business_id = ? AND status <> 'spam' AND blocked = 0").bind(BIZ).first();
     const per = (await env.DB.prepare("SELECT connection_id, SUM(unread_count) n FROM social_inbox_conversation WHERE business_id = ? AND status <> 'spam' AND blocked = 0 GROUP BY connection_id").bind(BIZ).all()).results || [];
     const counts = {};
@@ -224,6 +235,10 @@ async function openAction(env, deps, body, actor, ms) {
         if (conn) { await sendSenderAction(env, deps, conn, c, "mark_seen"); }
     }
     const fresh = Object.assign({}, c, { unread_count: 0 });
+    if (await redesignReady(env)) {   // a picture address missing or older than a few hours is read again; any failure leaves the initials
+        await refreshPictures(env, deps, [c], ms, 1);
+        await attachPictures(env, [fresh]);
+    }
     const collabs = CLIENT ? [] : await collabForConversation(env, c.id);
     const left = c.window_expires_at ? Math.max(0, Math.floor((Date.parse(c.window_expires_at) - ms) / H_MS)) : 0;
     return deps.jsonOk({
@@ -329,6 +344,11 @@ const cleanLine = (v, max) => (typeof v === "string" ? Array.from(v.replace(/[\u
 async function templatesAction(env, deps, action, body, actor, ms) {
     if (!(await templatesReady(env))) { return notReady(deps); }
     if (action === "templates") {
+        if (await redesignReady(env)) {
+            // the old fields come back exactly as before; the redesign adds group, Portuguese text, quick, retired
+            const rows = (await env.DB.prepare("SELECT t.id, t.title, t.text, e.group_name, e.text_pt, e.quick, e.retired_at, e.sort FROM social_inbox_template t LEFT JOIN social_inbox_template_ext e ON e.template_id = t.id AND e.business_id = t.business_id WHERE t.business_id = ? ORDER BY COALESCE(e.sort, 0), t.title LIMIT ?").bind(BIZ, TEMPLATE_CAP).all()).results || [];
+            return deps.jsonOk({ templates: rows.map((r) => ({ id: r.id, title: r.title, text: r.text, group_name: r.group_name || "Support", text_pt: r.text_pt || "", quick: Number(r.quick) === 1, retired: !!r.retired_at })) });
+        }
         const rows = (await env.DB.prepare("SELECT id, title, text FROM social_inbox_template WHERE business_id = ? ORDER BY title LIMIT ?").bind(BIZ, TEMPLATE_CAP).all()).results || [];
         return deps.jsonOk({ templates: rows });
     }
@@ -337,9 +357,31 @@ async function templatesAction(env, deps, action, body, actor, ms) {
         const text = typeof body.text === "string" ? body.text.trim() : "";
         if (!title || !text || Array.from(text).length > TEMPLATE_MAX_CHARS || new TextEncoder().encode(text).length > TEMPLATE_MAX_BYTES) { return bad(deps); }
         if (body.id !== undefined && (typeof body.id !== "string" || !ID_RE.test(body.id))) { return bad(deps); }
+        // the redesign's extra fields (all optional, so the old callers keep working): group, Portuguese text, quick, retired
+        const ext = {};
+        if (body.group_name !== undefined) { ext.group_name = cleanLine(body.group_name, 40); if (!ext.group_name) { return bad(deps); } }
+        if (body.text_pt !== undefined) {
+            const pt = typeof body.text_pt === "string" ? body.text_pt.trim() : null;
+            if (pt === null || Array.from(pt).length > TEMPLATE_MAX_CHARS || new TextEncoder().encode(pt).length > TEMPLATE_MAX_BYTES) { return bad(deps); }
+            ext.text_pt = pt;
+        }
+        for (const flag of ["quick", "retired"]) { if (body[flag] !== undefined) { if (typeof body[flag] !== "boolean") { return bad(deps); } ext[flag] = body[flag]; } }
+        const hasExt = Object.keys(ext).length > 0;
+        if (hasExt && !(await redesignReady(env))) { return notReady(deps); }
+        const writeExt = async (id) => {
+            if (!hasExt) { return; }
+            await env.DB.prepare("INSERT OR IGNORE INTO social_inbox_template_ext (template_id, business_id, group_name, text_pt, quick, sort) VALUES (?, ?, 'Support', NULL, 0, 0)").bind(id, BIZ).run();
+            const sets = [], bind = [];
+            if (ext.group_name !== undefined) { sets.push("group_name = ?"); bind.push(ext.group_name); }
+            if (ext.text_pt !== undefined) { sets.push("text_pt = ?"); bind.push(ext.text_pt || null); }
+            if (ext.quick !== undefined) { sets.push("quick = ?"); bind.push(ext.quick ? 1 : 0); }
+            if (ext.retired !== undefined) { sets.push("retired_at = ?"); bind.push(ext.retired ? isoOf(ms) : null); }
+            await env.DB.prepare("UPDATE social_inbox_template_ext SET " + sets.join(", ") + " WHERE template_id = ? AND business_id = ?").bind(...bind, id, BIZ).run();
+        };
         if (body.id) {
             const up = await env.DB.prepare("UPDATE social_inbox_template SET title = ?, text = ?, updated_at = ? WHERE id = ? AND business_id = ?").bind(title, text, isoOf(ms), body.id, BIZ).run();
             if (Number(up.meta.changes) !== 1) { return deps.jsonErr("Not found", 404); }
+            await writeExt(body.id);
             await audit(env, actor, "template_save", null, ms);
             return deps.jsonOk({ id: body.id });
         }
@@ -347,12 +389,14 @@ async function templatesAction(env, deps, action, body, actor, ms) {
         if (Number(n.n) >= TEMPLATE_CAP) { return deps.jsonErr2("Há modelos demais. Apague um antes.", "There are too many saved replies. Delete one first.", 409); }
         const id = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO social_inbox_template (id, business_id, title, text, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, BIZ, title, text, actor, isoOf(ms), isoOf(ms)).run();
+        await writeExt(id);
         await audit(env, actor, "template_save", null, ms);
         return deps.jsonOk({ id });
     }
     if (typeof body.id !== "string" || !ID_RE.test(body.id)) { return bad(deps); }
     const del = await env.DB.prepare("DELETE FROM social_inbox_template WHERE id = ? AND business_id = ?").bind(body.id, BIZ).run();
     if (Number(del.meta.changes) !== 1) { return deps.jsonErr("Not found", 404); }
+    if (await redesignReady(env)) { await env.DB.prepare("DELETE FROM social_inbox_template_ext WHERE template_id = ? AND business_id = ?").bind(body.id, BIZ).run(); }
     await audit(env, actor, "template_delete", null, ms);
     return deps.jsonOk({ deleted: true });
 }

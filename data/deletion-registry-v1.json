@@ -143,6 +143,46 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "social_inbox_topic": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_person_topic": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_thread_state": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_template_ext": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_channel_link": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_pref": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_translation": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
+  "social_inbox_person_pic": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "social_inbox_conversation": {
    "action": "delete",
    "where": "business_id = ?1",

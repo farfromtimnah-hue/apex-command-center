@@ -32,7 +32,7 @@ export const SESSIONS = {
 export const NOT_ALLOWED = ["client:other", "client:apex", "client:empty", "client:seller", "client:staffseat", "client:ended", "client:render"];
 export const STAFF_USERS = ["alice@x.test", "rafa@x.test", "nicole@x.test"];
 
-const SOCIAL_MIGRATIONS = ["social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "social_client_connect"];
+const SOCIAL_MIGRATIONS = ["social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "social_inbox_redesign", "social_client_connect"];
 
 export function makeClientEnv(extra, opts) {
     const o = opts || {};

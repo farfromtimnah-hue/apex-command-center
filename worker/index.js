@@ -17,6 +17,7 @@ import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
 import { handleBsSocialPosts, handlePortalSocialPosts } from "./social-posts-routes.mjs";
 import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
+import { handleBsSocialInboxPlus, TRANSLATE_DAILY_CAP } from "./social-inbox-redesign.mjs";
 import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
 import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
@@ -124,13 +125,14 @@ var CLAUDE_DAILY_ASK_PER_LOGIN = 60;    // Learn "Ask here" questions per login 
 var CLAUDE_DAILY_SUGGEST_PER_LOGIN = 15;    // Learn suggestion chat turns per login per day
 var CLAUDE_DAILY_OTHER_PER_LOGIN = 200;   // every other Claude handler, all together, per login per day
 var CLAUDE_DAILY_GLOBAL = 2000;  // Claude calls per day across everything and everyone
+var CLAUDE_DAILY_TRANSLATE = TRANSLATE_DAILY_CAP;   // inbox translations a day for the whole business (staff press Translate; the cap answers "paused")
 var CLAUDE_DAILY_MISS_PER_LOGIN = 10;    // help_gaps rows (unanswered Ask questions) per login per day
 // Kinds that FAIL CLOSED when the Durable Object itself fails (no Claude call).
 // Everything else fails open: staff tools and the bill email cron are business critical.
 var CLAUDE_BUDGET_FAIL_CLOSED = { ask: true, suggest: true };
 var CLAUDE_BUDGET_LIMITS = {
     ask: CLAUDE_DAILY_ASK_PER_LOGIN, suggest: CLAUDE_DAILY_SUGGEST_PER_LOGIN,
-    other: CLAUDE_DAILY_OTHER_PER_LOGIN, miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL,
+    other: CLAUDE_DAILY_OTHER_PER_LOGIN, translate: CLAUDE_DAILY_TRANSLATE, miss: CLAUDE_DAILY_MISS_PER_LOGIN, global: CLAUDE_DAILY_GLOBAL,
     // Public contact cards, per HOUR (the object's name carries the hour). Not
     // Claude calls. High on purpose: a whole room scans one QR on one network.
     card_token: 3000, card_ip: 2000, pass_token: 300, pass_ip: 200
@@ -80010,6 +80012,21 @@ function socialInboxDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram, push: pushToUsers, collab: { onUnsupported: socialCollabHook },
         authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
 }
+// The inbox redesign routes (staff only): the same deps plus the Claude address and the translation budget.
+// translateBudget answers { ok: false } when the business daily cap, the login's daily Claude budget or the global one is used up.
+// A counter that cannot be reached throws and the route lets the call through (fails open, like the other staff tools).
+function socialInboxPlusDeps() {
+    return Object.assign({}, socialInboxDeps(), {
+        claudeUrl: CLAUDE_API_URL,
+        translateBudget: async function(env, user) {
+            var day = new Date().toISOString().slice(0, 10);
+            var cap = await claudeBudgetCall(env, "t:" + day, "translate");
+            if (!cap || !cap.ok) { return { ok: false, why: "cap" }; }
+            var gate = await claudeBudgetGate(env, user, "other");
+            return gate ? { ok: false, why: "budget" } : { ok: true };
+        }
+    });
+}
 function socialPublishDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram, push: pushToUsers,
         authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
@@ -80120,6 +80137,23 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/backfill-names" && method === "POST") { return handleBsSocialInbox(request, env, "backfill-names", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/send-file" && method === "POST") { return handleBsSocialInbox(request, env, "send-file", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/subscribe-feed" && method === "POST") { return handleBsSocialInbox(request, env, "subscribe-feed", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/items" && method === "GET") { return handleBsSocialInboxPlus(request, env, "items", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/topics" && method === "GET") { return handleBsSocialInboxPlus(request, env, "topics", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/topics/save" && method === "POST") { return handleBsSocialInboxPlus(request, env, "topic-save", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/topics/retire" && method === "POST") { return handleBsSocialInboxPlus(request, env, "topic-retire", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/skills" && method === "GET") { return handleBsSocialInboxPlus(request, env, "skills-get", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/skills/set" && method === "POST") { return handleBsSocialInboxPlus(request, env, "skills-set", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/prefs" && method === "GET") { return handleBsSocialInboxPlus(request, env, "prefs-get", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/prefs/set" && method === "POST") { return handleBsSocialInboxPlus(request, env, "prefs-set", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/channel-links" && method === "GET") { return handleBsSocialInboxPlus(request, env, "channel-links-get", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/channel-links/set" && method === "POST") { return handleBsSocialInboxPlus(request, env, "channel-link-set", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/staff" && method === "GET") { return handleBsSocialInboxPlus(request, env, "staff-list", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/pictures/refresh" && method === "POST") { return handleBsSocialInboxPlus(request, env, "pictures-refresh", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/translate" && method === "POST") { return handleBsSocialInboxPlus(request, env, "translate", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/translate/thread" && method === "POST") { return handleBsSocialInboxPlus(request, env, "translate-thread", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/translate/selftest" && method === "POST") { return handleBsSocialInboxPlus(request, env, "translate-selftest", socialInboxPlusDeps()); }
+    if (path === "/api/bs/social/inbox/comments/thread" && method === "POST") { return handleBsSocialComments(request, env, "thread-open", socialInboxDeps()); }
+    if (path === "/api/bs/social/inbox/thread-state" && method === "POST") { return handleBsSocialComments(request, env, "thread-state", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/typing" && method === "POST") { return handleBsSocialInbox(request, env, "typing", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/templates" && method === "GET") { return handleBsSocialInbox(request, env, "templates", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/templates/save" && method === "POST") { return handleBsSocialInbox(request, env, "template-save", socialInboxDeps()); }
@@ -80137,6 +80171,8 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/inbox/mentions/reply" && method === "POST") { return handleBsSocialComments(request, env, "mention-reply", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/mentions/status" && method === "POST") { return handleBsSocialComments(request, env, "mention-status", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/people/delete" && method === "POST") { return handleBsSocialComments(request, env, "people-delete", socialInboxDeps()); }
+    m = path.match(/^\/api\/bs\/social\/inbox\/staff-avatar\/([0-9a-f]{20})$/);
+    if (m && method === "GET") { return handleBsSocialInboxPlus(request, env, "staff-avatar", socialInboxPlusDeps(), { person: m[1] }); }
     m = path.match(/^\/api\/bs\/social\/inbox\/file\/([A-Za-z0-9-]+)\/(\d{1,2})$/);
     if (m && method === "GET") { return handleBsSocialInbox(request, env, "file", socialInboxDeps(), { message_id: m[1], n: Number(m[2]) }); }
     // Post scheduler (Phase 1, staff only): worker/social-posts-routes.mjs

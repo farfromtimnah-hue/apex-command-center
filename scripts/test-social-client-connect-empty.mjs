@@ -30,7 +30,7 @@ function page(lang, server, o) {
     doc.addEventListener = (k, f) => { (doc.listeners[k] = doc.listeners[k] || []).push(f); };
     doc.dispatchEvent = (ev) => { (doc.listeners[ev.type] || []).forEach((f) => f(ev)); };
     const calls = [], top = { location: { href: "" } };
-    const win = { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { search: "?portal=1&lang=" + lang, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : null) }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
+    const win = { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { search: "?portal=1&lang=" + lang, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : k === "apex_client_id" ? "biz-1" : k === "apex_social_which_biz-1" && x.which ? JSON.stringify(x.which) : null), setItem() {} }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
     const fetch = async (url, init) => {
         const u = new URL(url); const call = { path: u.pathname.replace("/api/portal/social", ""), method: (init && init.method) || "GET" }; calls.push(call);
         const r = server(call) || { status: 404, body: {} };
@@ -48,23 +48,25 @@ const serverOf = (meta, yt, more) => (c) => (more && more(c)) || (c.path === "/c
 
 // ---- client mode, nothing connected ----
 for (const [lang, want] of [["en", { title: "Nothing is connected yet.", a: "Connect Facebook and Instagram", b: "Connect YouTube", line: "Connect an account to see your numbers here.", note: "Apex only reads and posts on YOUR accounts." }], ["pt", { title: "Nada conectado ainda.", a: "Conectar Facebook e Instagram", b: "Conectar o YouTube", line: "Conecte uma conta para ver os seus números aqui.", note: "O Apex só lê e publica nas SUAS contas." }]]) {
-    const p = page(lang, serverOf(META(), YT(), (c) => (c.path === "/connect/start" ? { status: 200, body: { url: "https://www.facebook.com/dialog/oauth?x=1" } } : null)));
+    const p = page(lang, serverOf(META(), YT(), (c) => (c.path === "/connect/start" ? { status: 200, body: { url: "https://www.facebook.com/dialog/oauth?x=1" } } : null)), { which: { fb: true, ig: true, yt: true } });
     t(lang + ": before the state is read the grid still holds its first line (nothing invented)", /Loading/.test(p.grid.textContent), true);
     await p.boot();
     const words = p.grid.textContent;
-    t(lang + ": with available:true and connected:false the page body has the line, the note and BOTH Connect buttons", [words.includes(want.title), words.includes(want.line), words.includes(want.note), p.buttons()], [true, true, true, [want.a, want.b]]);
+    t(lang + ": with available:true and connected:false the page body has the line, the note and BOTH Connect buttons", [words.includes(want.title), words.includes(want.line), words.includes(want.note), p.buttons().filter((b) => b === want.a || b === want.b)], [true, true, true, [want.a, want.b]]);
+    const blank = page(lang, serverOf(META(), YT())); await blank.boot();
+    t(lang + ": nothing checked (no saved answer): the line and the note, and NO Connect button until the person checks what they have", [blank.grid.textContent.includes(want.title), blank.grid.textContent.includes(want.line), blank.grid.textContent.includes(lang === "en" ? "Check the ones you have." : "Marque as que você tem."), blank.buttons()], [true, true, true, []]);
     t(lang + ": the grid no longer says Loading or Carregando", /Loading|Carregando/.test(words), false);
-    t(lang + ": the panel above is still drawn (nothing hidden)", [p.box.hidden, p.box.textContent.includes(want.a)], [false, true]);
+    t(lang + ": the panel above is still drawn (nothing hidden)", [p.box.hidden, p.box.textContent.includes(want.a)], [false, false]);   // the question and the buttons are drawn ONCE: in the grid's own card
     await p.click(want.a);
     t(lang + ": the grid's Facebook button starts the same connect and sends the whole window to Facebook", [p.calls.filter((c) => c.path === "/connect/start").length, p.top.location.href], [1, "https://www.facebook.com/dialog/oauth?x=1"]);
 }
 {   // the YouTube button
-    const p = page("en", serverOf(META(), YT(), (c) => (c.path === "/youtube/start" ? { status: 200, body: { url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" } } : null)));
+    const p = page("en", serverOf(META(), YT(), (c) => (c.path === "/youtube/start" ? { status: 200, body: { url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" } } : null)), { which: { yt: true } });
     await p.boot(); await p.click("Connect YouTube");
     t("the grid's Connect YouTube button starts the YouTube connect and sends the whole window to Google", [p.calls.filter((c) => c.path === "/youtube/start").length, p.top.location.href], [1, "https://accounts.google.com/o/oauth2/v2/auth?x=1"]);
 }
 {   // only one is available
-    const p = page("en", serverOf(META({ available: false }), YT()));
+    const p = page("en", serverOf(META({ available: false }), YT()), { which: { yt: true } });
     await p.boot();
     t("Facebook not available yet: only the YouTube button is drawn, no Loading", [p.buttons(), /Loading/.test(p.grid.textContent)], [["Connect YouTube"], false]);
     const q = page("en", serverOf(META({ available: false }), YT({ available: false })));
@@ -73,9 +75,9 @@ for (const [lang, want] of [["en", { title: "Nothing is connected yet.", a: "Con
     const r = page("en", serverOf({ status: 403, body: {} }, { status: 403, body: {} }));
     await r.boot();
     t("both refused (403): the same plain line, no Loading", [r.grid.textContent, r.buttons()], ["Not available yet.", []]);
-    const n = page("en", serverOf(META(), YT()), { native: true });
+    const n = page("en", serverOf(META(), YT()), { native: true, which: { fb: true, ig: true, yt: true } });
     await n.boot();
-    t("inside the app the YouTube button is not drawn; the line says to open a browser", [n.buttons(), /open Apex in a web browser/.test(n.grid.textContent)], [["Connect Facebook and Instagram"], true]);
+    t("inside the app the YouTube button is not drawn; the line says to open a browser", [n.buttons().filter((b) => /^Connect /.test(b)), /open Apex in a web browser/.test(n.grid.textContent)], [["Connect Facebook and Instagram"], true]);
 }
 {   // something connected: the grid is left to the numbers screen
     const p = page("en", serverOf(META({ connected: true, accounts: [{ network: "facebook", name: "P", health: "ok", webhook_subscribed: true }] }), YT()));

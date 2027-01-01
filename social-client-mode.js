@@ -139,30 +139,134 @@
       loadState().then(function () { fire("apex:socialconnected"); });
     });
   }
-  // The Connect buttons, ONE place for both screens. Each choice is a button with one short line under it.
-  // With only the Facebook login set: the first choice alone, no question. With the Instagram only login set as well:
-  // a short question above, then both choices.
-  function connectChoice(label, note, kind) {
+  // ---- "Which social media do you have?" ------------------------------------------------------------------------------
+  // Three check rows (Facebook Page, Instagram, YouTube). Only the buttons that fit what was checked are drawn. Connected rows are
+  // locked and ticked. The last answer is remembered in this browser, scoped to the business (the client id), so a connected or
+  // returning customer does not tick again. Nothing here is sent to the Worker: the checks only choose which button is drawn.
+  var sel = { fb: false, ig: false, yt: false };
+  var helpOpen = false;
+  var WHICH_KEY = "apex_social_which_";
+  function whichKey() {
+    try { var id = window.localStorage.getItem("apex_client_id"); return id ? WHICH_KEY + String(id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80) : ""; }
+    catch (e) { return ""; }
+  }
+  function whichLoad() {
+    var k = whichKey();
+    if (!k) { return; }
+    try {
+      var raw = window.localStorage.getItem(k);
+      if (!raw) { return; }
+      var v = JSON.parse(raw);
+      if (v && typeof v === "object") { sel.fb = v.fb === true; sel.ig = v.ig === true; sel.yt = v.yt === true; }
+    } catch (e) { sel.fb = false; sel.ig = false; sel.yt = false; }
+  }
+  function whichSave() {
+    var k = whichKey();
+    if (!k) { return; }
+    try { window.localStorage.setItem(k, JSON.stringify({ fb: sel.fb, ig: sel.ig, yt: sel.yt })); } catch (e) { sel.kept = false; }
+  }
+  function metaLocked() { return !!(mode.state && mode.state.connected); }
+  function ytLocked() { return !!(mode.youtube && mode.youtube.connected); }
+  function picked(k) { return (k === "yt" ? ytLocked() : metaLocked()) || sel[k]; }
+  var WHICH_CSS = ".sc-choice{display:flex;flex-direction:column;align-items:flex-start;gap:6px}.sc-which fieldset{border:0;min-width:0}.sc-which legend{font-size:16px;font-weight:700;padding:0;margin-bottom:2px}" +
+    ".sc-which .checks{display:flex;flex-direction:column;gap:8px;margin-top:10px}" +
+    ".sc-which .check{display:flex;flex-direction:row;align-items:center;gap:12px;min-height:52px;padding:8px 14px;border-radius:14px;background:var(--fill,rgba(120,120,128,.12));cursor:pointer;font-size:16px;font-weight:600;color:var(--text,#1a1a1d);border:1.5px solid transparent}" +
+    ".sc-which .check:has(input:checked){background:var(--gold-dim,rgba(201,164,58,.14));border-color:var(--gold,#C9A43A)}" +
+    ".sc-which .check:has(input:focus-visible){outline:2px solid var(--gold,#C9A43A);outline-offset:2px}" +
+    ".sc-form.sc-which .check input{width:24px;height:24px;min-height:0;padding:0;flex:0 0 auto;cursor:pointer;accent-color:var(--text,#1a1a1d)}" +
+    ".sc-which .check input:focus-visible{outline:none}" +
+    ".sc-which .check .done{margin-left:auto;font-size:13px;font-weight:700;color:var(--green,#3f7d4e)}" +
+    ".sc-which .check.locked,.sc-which .check.locked input{cursor:default}" +
+    ".sc-which .sc-sep{border-top:1px solid var(--border,#e8e2d9);padding-top:12px;display:flex;flex-direction:column;gap:10px}.sc-which .sc-sep b{font-size:15px}" +
+    ".sc-which .sc-calm{font-size:14px;color:var(--text,#1a1a1d);background:var(--fill,rgba(120,120,128,.12));border-radius:14px;padding:10px 12px}" +
+    ".sc-which .sc-help{font-size:14px;color:var(--text,#1a1a1d);background:var(--gold-dim,rgba(201,164,58,.14));border-radius:14px;padding:10px 12px}";
+  function whichStyle() {
+    try {
+      if (!document.head || document.getElementById("scWhichStyle")) { return; }
+      var st = document.createElement("style"); st.id = "scWhichStyle"; st.textContent = WHICH_CSS; document.head.appendChild(st);
+    } catch (e) { sel.kept = false; }
+  }
+  // One Connect choice: the button with one short line under it.
+  function connectChoice(label, note, fn) {
     var w = el("div", "sc-choice");
-    w.style.cssText = "display:flex;flex-direction:column;align-items:flex-start;gap:6px;";
-    var b = btn(label, "btn-gold", function () { if (kind) { connect(kind); } else { connect(); } }); b.disabled = ui.busy; w.appendChild(b);
+    var b = btn(label, "btn-gold", fn); b.disabled = ui.busy; w.appendChild(b);
     w.appendChild(el("div", "sc-note", note));
     return w;
   }
-  function connectButtons(host, s) {
-    var fbChoice = connectChoice(t("Conectar Facebook e Instagram", "Connect Facebook and Instagram"), t("Você tem uma Página do Facebook. O Instagram ligado a ela vem junto.", "You have a Facebook Page. The Instagram account linked to it comes with it."));
-    if (s && s.instagram_login_available) {
-      var wrap = el("div", "sc-choices");
-      wrap.style.cssText = "display:flex;flex-direction:column;gap:14px;flex:1 1 100%;";
-      wrap.appendChild(el("div", "sc-note", t("Como você quer conectar?", "How do you want to connect?")));
-      wrap.appendChild(fbChoice);
-      wrap.appendChild(connectChoice(t("Conectar só o Instagram", "Connect Instagram only"), t("Você não tem Página do Facebook. Você entra com a sua conta empresarial da Meta.", "You have no Facebook Page. You sign in with your Meta business account."), "instagram"));
-      host.appendChild(wrap);
-      return null;
-    }
-    host.appendChild(fbChoice);
-    return null;
+  // The screen is drawn again after a tick; the keyboard keeps its place.
+  function refocus(selector) {
+    try { var n = document.querySelector(selector); if (n && n.focus) { n.focus(); } } catch (e) { sel.kept = false; }
   }
+  function drawChecks(host) {
+    var fs = el("fieldset");
+    fs.appendChild(el("legend", "", t("Quais redes sociais você tem?", "Which social media do you have?")));
+    fs.appendChild(el("div", "sc-note", t("Marque todas as que você tem.", "Check all that apply.")));
+    var box = el("div", "checks");
+    [["fb", "Página do Facebook", "Facebook Page"], ["ig", "Instagram", "Instagram"], ["yt", "YouTube", "YouTube"]].forEach(function (r) {
+      var k = r[0];
+      var locked = k === "yt" ? ytLocked() : metaLocked();
+      var lab = el("label", "check" + (locked ? " locked" : ""));
+      var cb = document.createElement("input"); cb.setAttribute("type", "checkbox"); cb.checked = locked ? true : sel[k]; cb.disabled = locked;
+      cb.setAttribute("data-which", k);
+      cb.addEventListener("change", function () { sel[k] = !!cb.checked; whichSave(); ui.msg = ""; draw(); refocus('input[data-which="' + k + '"]'); });
+      lab.appendChild(cb); lab.appendChild(el("span", "", t(r[1], r[2])));
+      if (locked) { lab.appendChild(el("span", "done", t("Conectado", "Connected"))); }
+      box.appendChild(lab);
+    });
+    fs.appendChild(box);
+    host.appendChild(fs);
+  }
+  // The Facebook and Instagram answer for what is checked (nothing connected on Meta yet). The gates stay as they were:
+  // the Facebook setting decides Not available yet; the Instagram only button exists only when its setting exists.
+  function metaAnswer(host, s) {
+    var fb = picked("fb"), ig = picked("ig");
+    if (!fb && !ig) { return; }
+    var sec = el("div", "sc-sep");
+    sec.appendChild(el("b", "", fb && ig ? t("Facebook e Instagram", "Facebook and Instagram") : fb ? "Facebook" : "Instagram"));
+    if (!s.available || s.failed) { sec.appendChild(el("div", "sc-note", t("Ainda não disponível.", "Not available yet."))); host.appendChild(sec); return; }
+    if (fb && !ig) {
+      sec.appendChild(connectChoice(t("Conectar o Facebook", "Connect Facebook"), t("Nós conectamos a sua Página.", "We connect your Page."), function () { connect(); }));
+    } else if (fb && ig) {
+      sec.appendChild(connectChoice(t("Conectar Facebook e Instagram", "Connect Facebook and Instagram"), t("O seu Instagram vem junto com a sua Página, se ele estiver ligado a ela.", "Your Instagram comes with your Page, if it is linked to it."), function () { connect(); }));
+      var hb = btn(t("O seu Instagram está ligado à sua Página do Facebook?", "Is your Instagram linked to your Facebook Page?"), "sc-link", function () { helpOpen = !helpOpen; draw(); refocus('button[data-which-help="1"]'); });
+      hb.setAttribute("aria-expanded", helpOpen ? "true" : "false"); hb.setAttribute("data-which-help", "1");
+      sec.appendChild(hb);
+      if (helpOpen) { sec.appendChild(el("div", "sc-help", t("Se sim, use este botão. Se o seu Instagram não está ligado a uma Página, desmarque o Facebook acima: você verá o botão só do Instagram.", "If yes, use this button. If your Instagram is not linked to a Page, uncheck Facebook above: you will see the Instagram only button."))); }
+    } else if (s.instagram_login_available) {
+      sec.appendChild(connectChoice(t("Conectar só o Instagram", "Connect Instagram only"), t("Você entra com a sua conta empresarial da Meta.", "You sign in with your Meta business account."), function () { connect("instagram"); }));
+      sec.appendChild(el("div", "sc-calm", t("Este caminho serve para publicar e para os números das redes sociais. Ele não traz as mensagens nem os comentários.", "This route is for posting and social numbers. It does not bring messages or comments.")));
+    } else {
+      sec.appendChild(el("div", "sc-note", t("Ainda não disponível.", "Not available yet.")));
+    }
+    host.appendChild(sec);
+  }
+  // The YouTube choice of the short form (the numbers screen's own card). The panel's YouTube section has the full words.
+  function ytAnswer(host) {
+    if (!picked("yt") || ytLocked()) { return; }
+    var s = mode.youtube;
+    var sec = el("div", "sc-sep");
+    sec.appendChild(el("b", "", t("Conexão com o YouTube", "YouTube connection")));
+    if (!s || !s.available || s.failed) { sec.appendChild(el("div", "sc-note", t("Ainda não disponível.", "Not available yet."))); }
+    else if (inApp()) { sec.appendChild(el("div", "sc-note", t("Para conectar o YouTube, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect YouTube, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app."))); }
+    else { var c = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); c.children[0].disabled = yt.busy; sec.appendChild(c); }
+    host.appendChild(sec);
+  }
+  // The whole form: the question, the checks, and the answer for what is checked. Drawn ONCE per screen.
+  function connectForm(host, inGrid) {
+    var card = el("div", "sc-form sc-which");
+    card.appendChild(el("b", "", t("Conecte as suas redes sociais", "Connect your social media")));
+    drawChecks(card);
+    var answers = el("div", "sc-form"); answers.setAttribute("role", "region"); answers.setAttribute("aria-live", "polite");
+    if (!metaLocked()) { metaAnswer(answers, mode.state); }
+    if (inGrid) { ytAnswer(answers); }
+    if (!picked("fb") && !picked("ig") && !picked("yt")) { answers.appendChild(el("div", "sc-note", t("Marque as que você tem.", "Check the ones you have."))); }
+    if (metaLocked() && !picked("yt") && mode.youtube && mode.youtube.available && !ytLocked()) { answers.appendChild(el("div", "sc-note", t("Quer somar o YouTube? Marque ele acima.", "Want to add YouTube? Check it above."))); }
+    card.appendChild(answers);
+    if (!inGrid) { card.appendChild(el("div", "sc-note", t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."))); }
+    host.appendChild(card);
+  }
+  var formOn = false;
+  function gridHome() { return !!(document.getElementById("socialGrid") && token && mode.state && mode.youtube && !mode.anyConnected); }
   function line(box, text, cls) { box.appendChild(el("div", cls || "sc-note", text)); }
   // ONE panel: the Facebook and Instagram section, then the YouTube section.
   function draw() {
@@ -173,6 +277,10 @@
     // one column (the same class as each section), so the two sections keep the same space between them as their own lines
     var wrap = el("div", "sc-form");
     box.appendChild(wrap);
+    whichStyle();
+    // the question and the checks are drawn ONCE per screen: in the numbers screen's own card when nothing is connected there, else here
+    formOn = !!(token && mode.state && mode.youtube && !gridHome() && ((mode.state.available && !mode.state.failed) || (mode.youtube.available && !mode.youtube.failed) || mode.anyConnected));
+    if (formOn) { connectForm(wrap, false); }
     drawMeta(wrap);
     drawYoutube(wrap);
     drawNothingYet();
@@ -195,12 +303,7 @@
     card.appendChild(el("b", "", t("Nada conectado ainda.", "Nothing is connected yet.")));
     line(card, t("Conecte uma conta para ver os seus números aqui.", "Connect an account to see your numbers here."));
     line(card, t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."));
-    var acts = el("div", "sc-actions");
-    var igNote = metaOk ? connectButtons(acts, mode.state) : null;
-    if (ytOk && !inApp()) { var yb = btn(t("Conectar o YouTube", "Connect YouTube"), "btn-gold", ytConnect); yb.disabled = yt.busy; acts.appendChild(yb); }
-    card.appendChild(acts);
-    if (igNote) { card.appendChild(igNote); }
-    if (ytOk && inApp()) { line(card, t("Para conectar o YouTube, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect YouTube, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
+    connectForm(card, true);
     grid.appendChild(card);
   }
   function drawMeta(box) {
@@ -222,12 +325,12 @@
       list.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { ui.pages = null; ui.pending = ""; draw(); }));
       card.appendChild(list); box.appendChild(card); return;
     }
-    if (s.failed === 403) { line(card, t("Ainda não disponível.", "Not available yet.")); box.appendChild(card); return; }
+    if (s.failed === 403) { if (!formOn) { line(card, t("Ainda não disponível.", "Not available yet.")); } if (card.children.length > 1) { box.appendChild(card); } return; }
     if (!s.connected) {
-      line(card, s.available ? t("Ainda não disponível: conecte a página do Facebook da sua empresa e a conta profissional do Instagram ligada a ela.", "Not available yet: connect your business's Facebook Page and the Instagram professional account linked to it.") : t("Ainda não disponível.", "Not available yet."));
-      line(card, t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."));
-      if (s.available) { var a0 = el("div", "sc-actions"); var n0 = connectButtons(a0, s); card.appendChild(a0); if (n0) { card.appendChild(n0); } }
-      box.appendChild(card); return;
+      // the question and the checks (the form) carry the choice; this card only says so when there is no form
+      if (!s.available && !formOn) { line(card, t("Ainda não disponível.", "Not available yet.")); }
+      if (card.children.length > 1) { box.appendChild(card); }
+      return;
     }
     (s.accounts || []).forEach(function (a) {
       var name = (a.network === "instagram" ? "Instagram" : "Facebook") + ": " + (a.network === "instagram" && a.handle ? "@" + a.handle : a.name);
@@ -381,7 +484,10 @@
       var cb = btn(t("Cancelar", "Cancel"), "btn-line", ytCancel); cb.disabled = yt.busy; list.appendChild(cb);
       card.appendChild(list); box.appendChild(card); return;
     }
-    if (s.failed === 403 || (!s.available && !s.connected)) { line(card, t("Ainda não disponível.", "Not available yet.")); box.appendChild(card); return; }
+    // unchecked (and a form is drawn): the YouTube section stays out of the way unless it has news (a message, the confirmation above)
+    var want = sel.yt || !formOn;
+    if (s.failed === 403 || (!s.available && !s.connected)) { if (want) { line(card, t("Ainda não disponível.", "Not available yet.")); } if (card.children.length > 1) { box.appendChild(card); } return; }
+    if (!s.connected && !want) { if (card.children.length > 1) { box.appendChild(card); } return; }
     if (!s.connected) {
       line(card, t("Não conectado. Conecte o canal do YouTube da sua empresa para ver os números do canal aqui e agendar o envio dos seus vídeos. O Apex vai pedir ao Google estas três permissões:", "Not connected. Connect your business's YouTube channel to see your channel's numbers here and schedule your video uploads. Apex will ask Google for these three permissions:"));
       var ul = el("ul", "sc-perms");
@@ -389,7 +495,7 @@
       card.appendChild(ul);
       line(card, t("O Apex nunca muda nem apaga mais nada no seu canal. Você pode desconectar quando quiser, e tudo o que o Apex guardou é apagado.", "Apex never changes or deletes anything else on your channel. You can disconnect whenever you want, and everything Apex stored is deleted."));
       if (inApp()) { line(card, t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
-      else { var a0 = el("div", "sc-actions"); var go = btn(t("Conectar o YouTube", "Connect YouTube"), "btn-gold", ytConnect); go.disabled = yt.busy; a0.appendChild(go); card.appendChild(a0); }
+      else { var go = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); go.children[0].disabled = yt.busy; card.appendChild(go); }
       ytLegal(card);
       box.appendChild(card); return;
     }
@@ -419,6 +525,7 @@
 
   // Called by each screen once its own page is ready (instead of the staff sign in).
   mode.boot = function () {
+    whichLoad();
     var lang = (search.match(/[?&]lang=(en|pt)(?:&|$)/) || [])[1];
     if (lang) { setLang(lang); }
     ytRecall();

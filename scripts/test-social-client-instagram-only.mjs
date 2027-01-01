@@ -151,7 +151,7 @@ function page(lang, server, o) {
     doc.addEventListener = (k, f) => { (doc.listeners[k] = doc.listeners[k] || []).push(f); };
     doc.dispatchEvent = (ev) => { (doc.listeners[ev.type] || []).forEach((f) => f(ev)); };
     const calls = [], top = { location: { href: "" } };
-    const win = { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { search: "?portal=1&lang=" + lang, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : null) }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
+    const win = { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { search: "?portal=1&lang=" + lang, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : k === "apex_client_id" ? "biz-1" : k === "apex_social_which_biz-1" && x.which ? JSON.stringify(x.which) : null), setItem() {} }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
     const fetch = async (url, init) => {
         const u = new URL(url); const call = { path: u.pathname.replace("/api/portal/social", ""), method: (init && init.method) || "GET", body: init && init.body }; calls.push(call);
         const r = server(call) || { status: 404, body: {} };
@@ -167,18 +167,23 @@ const META = (o) => ({ status: 200, body: Object.assign({ available: true, conne
 const YT = (o) => ({ status: 200, body: Object.assign({ available: true, connected: false, channel: null, features: [] }, o || {}) });
 const serverOf = (meta_, yt, more) => (c) => (more && more(c)) || (c.path === "/connect/state" ? meta_ : c.path === "/youtube/state" ? yt : null);
 const START = (c) => (c.path === "/connect/start" ? { status: 200, body: { url: "https://www.facebook.com/dialog/oauth?x=1" } } : null);
-for (const [lang, w] of [["en", { q: "How do you want to connect?", one: "Connect Facebook and Instagram", ig: "Connect Instagram only", fbNote: "You have a Facebook Page. The Instagram account linked to it comes with it.", note: "You have no Facebook Page. You sign in with your Meta business account." }], ["pt", { q: "Como você quer conectar?", one: "Conectar Facebook e Instagram", ig: "Conectar só o Instagram", fbNote: "Você tem uma Página do Facebook. O Instagram ligado a ela vem junto.", note: "Você não tem Página do Facebook. Você entra com a sua conta empresarial da Meta." }]]) {
-    w.fb = w.one;
-    const one = page(lang, serverOf(META(), YT(), START)); await one.boot();
-    t(lang + ": only the Facebook login set: the single button with its line, no question, no Instagram only button", [one.buttons().includes(w.one), one.buttons().includes(w.ig), one.grid.textContent.includes(w.fbNote), one.grid.textContent.includes(w.q), one.grid.textContent.includes(w.note)], [true, false, true, false, false]);
-    const two = page(lang, serverOf(META({ instagram_login_available: true }), YT(), START)); await two.boot();
-    t(lang + ": both set: the question, two buttons and both lines, in the grid and the panel", [two.buttons().filter((x) => x === w.fb || x === w.ig), two.grid.textContent.includes(w.q), two.grid.textContent.includes(w.fbNote), two.grid.textContent.includes(w.note), two.box.textContent.includes(w.q), two.box.textContent.includes(w.ig), two.box.textContent.includes(w.fbNote), two.box.textContent.includes(w.note)], [[w.fb, w.ig], true, true, true, true, true, true, true]);
-    await two.click(w.ig);
-    const st = two.calls.filter((c) => c.path === "/connect/start");
-    t(lang + ": Instagram only button starts with kind instagram and sends the window to Meta", [st.length, JSON.parse(st[0].body).kind, two.top.location.href], [1, "instagram", "https://www.facebook.com/dialog/oauth?x=1"]);
-    const two2 = page(lang, serverOf(META({ instagram_login_available: true }), YT(), START)); await two2.boot();
-    await two2.click(w.fb);
-    t(lang + ": the Facebook button starts with no kind", JSON.parse(two2.calls.filter((c) => c.path === "/connect/start")[0].body), {});
+// The screen asks "Which social media do you have?" first; the answers here are saved ones (every combination by hand is in test-social-which-do-you-have.mjs).
+for (const [lang, w] of [["en", { one: "Connect Facebook", both: "Connect Facebook and Instagram", ig: "Connect Instagram only", igNote: "You sign in with your Meta business account.", calm: "This route is for posting and social numbers. It does not bring messages or comments.", old: "How do you want to connect?", no: "Not available yet." }], ["pt", { one: "Conectar o Facebook", both: "Conectar Facebook e Instagram", ig: "Conectar só o Instagram", igNote: "Você entra com a sua conta empresarial da Meta.", calm: "Este caminho serve para publicar e para os números das redes sociais. Ele não traz as mensagens nem os comentários.", old: "Como você quer conectar?", no: "Ainda não disponível." }]]) {
+    const FB = { fb: true }, IG = { ig: true }, BOTH = { fb: true, ig: true };
+    const fbOnly = page(lang, serverOf(META(), YT(), START), { which: FB }); await fbOnly.boot();
+    t(lang + ": Facebook checked: the Connect Facebook button, no Instagram only button, no old question", [fbOnly.buttons().includes(w.one), fbOnly.buttons().includes(w.ig), fbOnly.grid.textContent.includes(w.old)], [true, false, false]);
+    const both = page(lang, serverOf(META({ instagram_login_available: true }), YT(), START), { which: BOTH }); await both.boot();
+    t(lang + ": Facebook and Instagram checked: one combined button (the Instagram account linked to the Page comes with it), not the Instagram only button", [both.buttons().includes(w.both), both.buttons().includes(w.ig), both.grid.textContent.includes(w.igNote)], [true, false, false]);
+    const ig = page(lang, serverOf(META({ instagram_login_available: true }), YT(), START), { which: IG }); await ig.boot();
+    t(lang + ": Instagram only checked with its setting: the button, the honest sign in line and the calm note", [ig.buttons().includes(w.ig), ig.grid.textContent.includes(w.igNote), ig.grid.textContent.includes(w.calm)], [true, true, true]);
+    await ig.click(w.ig);
+    const st = ig.calls.filter((c) => c.path === "/connect/start");
+    t(lang + ": Instagram only button starts with kind instagram and sends the window to Meta", [st.length, JSON.parse(st[0].body).kind, ig.top.location.href], [1, "instagram", "https://www.facebook.com/dialog/oauth?x=1"]);
+    const igOff = page(lang, serverOf(META(), YT(), START), { which: IG }); await igOff.boot();
+    t(lang + ": Instagram only checked WITHOUT its setting: no Instagram only button ever, and it says Not available yet", [igOff.buttons().filter((b) => /^(Connect|Conectar) /.test(b)), igOff.grid.textContent.includes(w.no)], [[], true]);
+    const f2 = page(lang, serverOf(META({ instagram_login_available: true }), YT(), START), { which: FB }); await f2.boot();
+    await f2.click(w.one);
+    t(lang + ": the Facebook button starts with no kind", JSON.parse(f2.calls.filter((c) => c.path === "/connect/start")[0].body), {});
 }
 
 finish();

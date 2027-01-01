@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { makeDb, build } from "./fixtures/d1-shim.mjs";
-import { inboxIngest, inboxWebhookPost } from "../worker/social-inbox.mjs";
+import { inboxIngest, inboxWebhookPost, inboxDeletionPost, inboxReady, eraseSocialForUser, inboxDeletionFor } from "../worker/social-inbox.mjs";
 import { clientMetaApp } from "../worker/social-meta.mjs";
 
 let fail = 0, pass = 0;
@@ -15,12 +15,12 @@ const root = new URL("../", import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), "utf8");
 const indexSrc = read("worker/index.js");
 
-const FNS = ["jsonOk", "jsonErr", "jsonErr2", "tokenEncKey", "tokenIsSealed", "tokenSeal", "tokenOpen", "bytesToB64", "b64ToBytes", "gmStr", "gmEstNewToken",
+const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "tokenEncKey", "tokenIsSealed", "tokenSeal", "tokenOpen", "bytesToB64", "b64ToBytes", "gmStr", "gmEstNewToken",
   "metaSettings", "metaTablesReady", "metaNotAvailable", "metaPlain", "metaHex", "metaHmac", "metaSafeEqual", "metaB64urlToBytes", "metaScrub", "metaFetch", "metaGraph", "metaErrTransient",
   "metaSubscribePage", "metaRemoveConnection", "metaAfter", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook", "handleMetaWebhookRoute",
   "metaProcessMany", "metaRetryStored", "metaFlagReconnect", "metaProcessEvent", "metaLeadAdRead", "metaLeadAdSave", "metaParseSignedRequest", "metaClearRawCopies", "handlePostMetaDataDeletion",
-  "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
-const VARS = ["DEFAULT_ORIGIN", "CORS_HEADERS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE", "META", "META_LEAD_ORIGEM", "META_ACTOR", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];
+  "handleMetaDeletionRoute", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
+const VARS = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE", "META", "META_LEAD_ORIGEM", "META_ACTOR", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];
 
 const LEAD_SECRET = "lead-sync-secret-AAAA-1111", LEAD_VERIFY = "lead-verify-1";
 const CLIENT_SECRET = "client-app-secret-BBBB-2222", CLIENT_ID = "2636167286809999";
@@ -44,7 +44,7 @@ function world(extraEnv) {
         authenticate: async () => null, REQUEST_CTX: new WeakMap(),
         fetch: async (u) => { fetchCalls.push(String(u)); return new Response(JSON.stringify({ error: { code: 100, message: "the fake Meta answers nothing" } }), { status: 400, headers: { "Content-Type": "application/json" } }); },
         gmLeadGeocodeIfNeeded: async () => {}, gmGetConfig: async () => ({}), pushToUsers: async () => {},
-        inboxIngest, clientMetaApp,
+        inboxIngest, clientMetaApp, socialInboxReady: inboxReady, socialEraseForUser: eraseSocialForUser, socialDeletionFor: inboxDeletionFor,
         socialInboxDeps: () => ({ fetch: async (u) => { fetchCalls.push(String(u)); return new Response(JSON.stringify({ error: { code: 100 } }), { status: 400, headers: { "Content-Type": "application/json" } }); }, open: async (e, s) => String(s).replace(/^sealed:/, ""), now: () => Date.parse("2026-12-29T15:00:00Z"), notify: async () => {}, push: async () => ({ sent: 0 }) })
     };
     const F = build(FNS, VARS, stubs);
@@ -205,6 +205,102 @@ const CLIENT_SAME = { SOCIAL_CLIENT_META_APP_ID: "2636167286809966", SOCIAL_CLIE
     ok(unknownAdmin.status === 200 && n(w, "SELECT COUNT(*) c FROM social_inbox_event WHERE mid = 'm_adm_3' AND status = 'ignored'") === 1, "the admin door still stores an event with no connection as ignored, as before");
     const direct = await inboxIngest(w.env, null, deps, new TextEncoder().encode(JSON.stringify(dm(CLIENT_PAGE, "7504", "m_adm_4", "y"))), null);
     ok(direct.status === 200 && n(w, "SELECT COUNT(*) c FROM social_inbox_event WHERE mid = 'm_adm_4' AND business_id = '" + BUSINESS + "'") === 1, "the intake without options keeps the admin behavior (any business's connection)");
+}
+
+// ============ the deletion callback: one call erases lead data and client social data ===========================================
+const b64u = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const signedRequest = (payload, secret) => { const body = b64u(Buffer.from(JSON.stringify(payload))); return b64u(createHmac("sha256", secret).update(body).digest()) + "." + body; };
+const delReq = (payload, secret, asJson) => {
+    const sr = payload === null ? "garbage" : signedRequest(payload, secret);
+    return asJson ? new Request(API + "/api/meta/data-deletion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ signed_request: sr }) })
+        : new Request(API + "/api/meta/data-deletion", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "signed_request=" + encodeURIComponent(sr) });
+};
+const USER = "777001";
+// a person who has BOTH kinds of data: a lead ads connection (one Page, leads already received) and a client social connection
+async function twoKinds(w) {
+    w.d.raw.exec("INSERT INTO clients (id, name, language) VALUES ('c1', 'Zeta Pools', 'en')");
+    w.d.raw.prepare("INSERT INTO gm_meta_connections (client_id, token_sealed, meta_user_id) VALUES ('c1', 'x', ?)").run(USER);
+    w.d.raw.prepare("INSERT INTO gm_meta_pages (id, client_id, page_id, page_name, token_sealed, subscribed) VALUES ('p1', 'c1', '111', 'Lead Page', 'x', 0)").run();
+    w.d.raw.prepare("INSERT INTO social_connect_grant (id, business_id, connection_id, fb_user_id, created_at, revoked_at) VALUES ('g1', ?, ?, ?, '2026-12-29T15:00:00.000Z', NULL)").run(BUSINESS, BUSINESS + "-facebook", USER);
+    await w.F.handleMetaWebhookRoute(hook(dm(CLIENT_PAGE, "7601", "m_del_1", "a customer message"), { secret: w.env.SOCIAL_CLIENT_META_APP_SECRET }), w.env);
+    await w.F.handleMetaWebhookRoute(hook(lead("9101", "111"), { secret: LEAD_SECRET }), w.env);
+}
+const left = (w) => ({
+    leadConnections: n(w, "SELECT COUNT(*) c FROM gm_meta_connections WHERE meta_user_id = '" + USER + "'"), leadPages: n(w, "SELECT COUNT(*) c FROM gm_meta_pages WHERE client_id = 'c1'"),
+    socialConnections: n(w, "SELECT COUNT(*) c FROM social_connection WHERE business_id = '" + BUSINESS + "'"), socialEvents: n(w, "SELECT COUNT(*) c FROM social_inbox_event WHERE business_id = '" + BUSINESS + "'"),
+    socialMessages: n(w, "SELECT COUNT(*) c FROM social_inbox_message WHERE business_id = '" + BUSINESS + "'"), grants: n(w, "SELECT COUNT(*) c FROM social_connect_grant WHERE business_id = '" + BUSINESS + "'"),
+    apexConnections: n(w, "SELECT COUNT(*) c FROM social_connection WHERE business_id = 'apex'")
+});
+{   // no client app set: the route is the lead handler; social data is never touched (today's behavior)
+    const w = world(); await twoKinds(w);
+    const before = left(w);
+    const viaRoute = await answer(await w.F.handleMetaDeletionRoute(delReq({ algorithm: "HMAC-SHA256", user_id: USER }, LEAD_SECRET), w.env));
+    const after = left(w);
+    const j = JSON.parse(viaRoute.text);
+    ok(viaRoute.status === 200 && /^[0-9a-f]{32}$/.test(j.confirmation_code) && j.url === "https://apex-api.farfromtimnah.workers.dev/api/meta/deletion-status/" + j.confirmation_code, "no client app set: the lead deletion answers a 32 character code and its status address as before");
+    same([after.leadConnections, after.leadPages], [0, 0], "no client app set: the lead connection and its Pages are erased");
+    same([after.socialConnections, after.socialEvents, after.grants], [before.socialConnections, before.socialEvents, before.grants], "no client app set: social data is NOT touched (unchanged from today)");
+    ok(n(w, "SELECT connections_removed c FROM gm_meta_deletions WHERE code = '" + j.confirmation_code + "'") === 1, "no client app set: the count is the lead count only");
+    const w2 = world(); await twoKinds(w2);
+    for (const [label, req] of [["a wrong secret", delReq({ user_id: USER }, "wrong")], ["garbage", delReq(null)], ["the admin Social secret", delReq({ user_id: USER }, ENV_BASE.SOCIAL_META_APP_SECRET)]]) {
+        const viaR = await answer(await w2.F.handleMetaDeletionRoute(req, w2.env));
+        const dir = await answer(await w2.F.handlePostMetaDataDeletion(label === "garbage" ? delReq(null) : label === "a wrong secret" ? delReq({ user_id: USER }, "wrong") : delReq({ user_id: USER }, ENV_BASE.SOCIAL_META_APP_SECRET), w2.env));
+        same(viaR, dir, "no client app set, " + label + ": answered exactly as the lead handler does (" + dir.status + ")");
+    }
+}
+for (const [mode, extra] of [["the client app is Lead Sync itself (one secret)", CLIENT_SAME], ["the client app is a different app", CLIENT_DIFF]]) {
+    const w = world(extra); await twoKinds(w);
+    const secret = w.env.SOCIAL_CLIENT_META_APP_SECRET;
+    const before = left(w);
+    ok(before.socialEvents === 1 && before.socialMessages === 1 && before.leadConnections === 1 && before.socialConnections === 2, "(" + mode + ") setup: the person has lead data and client social data");
+    const bad = await answer(await w.F.handleMetaDeletionRoute(delReq({ user_id: USER }, "wrong-secret"), w.env));
+    const bad2 = await answer(await w.F.handleMetaDeletionRoute(delReq({ user_id: USER }, ENV_BASE.SOCIAL_META_APP_SECRET), w.env));
+    const bad3 = await answer(await w.F.handleMetaDeletionRoute(delReq(null), w.env));
+    const bad4 = await answer(await w.F.handleMetaDeletionRoute(delReq({ algorithm: "HMAC-SHA256" }, secret), w.env));
+    ok([bad, bad2, bad3, bad4].every((r) => r.status === 400) && JSON.stringify(left(w)) === JSON.stringify(before), "(" + mode + ") a wrong secret, the admin secret, garbage and a request with no user_id are 400 and erase nothing");
+    if (mode.indexOf("Lead Sync itself") >= 0) {
+        const r = await answer(await w.F.handleMetaDeletionRoute(delReq({ algorithm: "HMAC-SHA256", user_id: USER }, LEAD_SECRET, true), w.env));
+        const j = JSON.parse(r.text);
+        const a = left(w);
+        ok(r.status === 200 && /^[0-9a-f]{32}$/.test(j.confirmation_code), "(" + mode + ") ONE call is answered with ONE confirmation code (a JSON request body works too)");
+        same([a.leadConnections, a.leadPages, a.socialConnections, a.socialEvents, a.socialMessages, a.grants], [0, 0, 0, 0, 0, 0], "(" + mode + ") lead data AND the client's social data are both erased by that one call");
+        ok(n(w, "SELECT connections_removed c FROM gm_meta_deletions WHERE code = '" + j.confirmation_code + "'") === 3, "(" + mode + ") the code's count adds the lead connection (1) and the social connections (2)");
+        const st = await w.F.handleGetMetaDeletionStatus(j.confirmation_code, new Request(API + "/x"), w.env);
+        ok(st.status === 200 && /was deleted on \d\d\/\d\d\/\d{4}/.test(await st.text()), "(" + mode + ") the status page opens and says it was deleted (MM/DD/YYYY)");
+        ok(a.apexConnections === before.apexConnections && a.apexConnections > 0, "(" + mode + ") Apex's own business is never erased by a callback");
+        const again = await answer(await w.F.handleMetaDeletionRoute(delReq({ algorithm: "HMAC-SHA256", user_id: USER }, LEAD_SECRET), w.env));
+        ok(again.status === 200 && n(w, "SELECT connections_removed c FROM gm_meta_deletions WHERE code = '" + JSON.parse(again.text).confirmation_code + "'") === 0, "(" + mode + ") asking again finds nothing left and answers with its own code");
+    } else {
+        const lr = await answer(await w.F.handleMetaDeletionRoute(delReq({ algorithm: "HMAC-SHA256", user_id: USER }, LEAD_SECRET), w.env));
+        const la = left(w);
+        ok(lr.status === 200 && la.leadConnections === 0 && la.socialConnections === before.socialConnections && la.socialEvents === before.socialEvents, "(" + mode + ") a request signed by Lead Sync erases lead data only (the social data belongs to the other app's user id)");
+        const w2 = world(extra); await twoKinds(w2);
+        const cr = await answer(await w2.F.handleMetaDeletionRoute(delReq({ algorithm: "HMAC-SHA256", user_id: USER }, secret), w2.env));
+        const cj = JSON.parse(cr.text), ca = left(w2);
+        ok(cr.status === 200 && /\/api\/social\/meta\/deletion-status\/[0-9a-f]{32}$/.test(cj.url), "(" + mode + ") a request signed by the client app answers with the social status address");
+        same([ca.socialConnections, ca.socialEvents, ca.socialMessages, ca.grants, ca.leadConnections, ca.leadPages], [0, 0, 0, 0, 1, 1], "(" + mode + ") it erases the client's social data and leaves the lead data alone");
+    }
+}
+{   // the same user id on a connection made through the old path (connected_by), and a user with nothing
+    const w = world(CLIENT_SAME);
+    w.d.raw.prepare("UPDATE social_connection SET connected_by = ? WHERE business_id = ?").run(USER, BUSINESS);
+    w.d.raw.prepare("UPDATE social_connection SET connected_by = ? WHERE business_id = 'apex'").run(USER);
+    const r = await answer(await w.F.handleMetaDeletionRoute(delReq({ user_id: USER }, LEAD_SECRET), w.env));
+    ok(r.status === 200 && n(w, "SELECT COUNT(*) c FROM social_connection WHERE business_id = '" + BUSINESS + "'") === 2 && n(w, "SELECT COUNT(*) c FROM social_connection WHERE business_id = 'apex'") > 0, "a connection found through connected_by is erased as in the admin callback (its rows are kept, emptied) and Apex's own business is never touched");
+    const none = await answer(await w.F.handleMetaDeletionRoute(delReq({ user_id: "55555" }, LEAD_SECRET), w.env));
+    ok(none.status === 200 && n(w, "SELECT connections_removed c FROM gm_meta_deletions WHERE code = '" + JSON.parse(none.text).confirmation_code + "'") === 0, "a user with no data of either kind still gets a code that says nothing was found");
+    const odd = await answer(await w.F.handleMetaDeletionRoute(delReq({ user_id: "a b;c" }, LEAD_SECRET), w.env));
+    ok(odd.status === 200, "a user id the social side cannot use is still answered by the lead handler as before");
+}
+{   // the admin deletion stays what it was
+    const w = world(CLIENT_DIFF); await twoKinds(w);
+    const deps = w.stubs.socialInboxDeps();
+    const admin = (secret) => inboxDeletionPost(new Request(API + "/api/social/meta/data-deletion", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "signed_request=" + encodeURIComponent(signedRequest({ algorithm: "HMAC-SHA256", user_id: USER }, secret)) }), w.env, deps);
+    ok((await admin(LEAD_SECRET)).status === 401 && (await admin(CLIENT_SECRET)).status === 401, "the admin deletion refuses Lead Sync's secret and the client app's secret");
+    const a = await admin(ENV_BASE.SOCIAL_META_APP_SECRET);
+    const aj = JSON.parse(await a.text());
+    ok(a.status === 200 && /\/api\/social\/meta\/deletion-status\/[0-9a-f]{32}$/.test(aj.url) && n(w, "SELECT COUNT(*) c FROM social_connection WHERE business_id = '" + BUSINESS + "'") === 0 && n(w, "SELECT COUNT(*) c FROM gm_meta_connections") === 1, "the admin deletion still erases client social data with its own code and never touches lead data");
+    ok(/if \(path === "\/api\/social\/meta\/data-deletion" && method === "POST"\) \{ return inboxDeletionPost\(request, env, socialInboxDeps\(\)\); \}/.test(indexSrc) && /if \(path === META\.deletion_path && method === "POST"\) \{ return handleMetaDeletionRoute\(request, env\); \}/.test(indexSrc), "the routes: Lead Sync's deletion goes through the combined handler, the admin deletion route is unchanged");
 }
 
 // ---- the routes in the Worker file ------------------------------------------------------------------------------------------

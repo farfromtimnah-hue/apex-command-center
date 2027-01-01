@@ -1030,42 +1030,54 @@ export async function inboxDeletionPost(request, env, deps) {
         const payload = await parseSignedRequest(secret, signed);
         if (!payload) { return plain("Bad signature", 401); }
         if (payload.user_id === undefined || payload.user_id === null || payload.user_id === "") { return plain("Bad request", 400); }
-        if (!(await inboxReady(env))) { return plain(NA_EN, 503); }
-        // Whose data: (1) a business whose connection this Facebook user granted on the Connect screen (social_connect_grant.fb_user_id),
-        // (2) UNPROVEN, kept from Phase 1: a connection whose connected_by holds the Meta user id. Each match is erased through
-        // eraseSocialBusiness, scoped by that connection's OWN business_id. Apex's own business is never removed by a callback.
-        const userId = String(payload.user_id);
-        if (!/^[A-Za-z0-9_-]{1,80}$/.test(userId)) { return plain("Bad request", 400); }
-        const lib = { deleteInboxConnectionData };
-        const done = new Set();
-        let removed = 0;
-        const grantsThere = !!(await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'social_connect_grant'").first());
-        if (grantsThere) {
-            const grants = (await env.DB.prepare("SELECT business_id, MAX(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) live, COUNT(*) n FROM social_connect_grant WHERE fb_user_id = ? AND business_id <> ? GROUP BY business_id LIMIT 20").bind(userId, INBOX_BUSINESS).all()).results || [];
-            for (const g of grants) {
-                if (Number(g.live) === 1) {
-                    const r = await eraseSocialBusiness(env, lib, g.business_id, nowOf(deps));
-                    if (r.ok) { removed += r.connections; done.add(g.business_id); }
-                } else {
-                    // an earlier grant that someone else has since replaced: only this person's own grant rows go
-                    await env.DB.prepare("DELETE FROM social_connect_grant WHERE business_id = ? AND fb_user_id = ?").bind(g.business_id, userId).run();
-                }
-            }
-        }
-        const rows = (await env.DB.prepare("SELECT DISTINCT business_id FROM social_connection WHERE connected_by = ? AND business_id <> ? LIMIT 20").bind(userId, INBOX_BUSINESS).all()).results || [];
-        for (const r of rows) {
-            if (done.has(r.business_id)) { continue; }
-            const e = await eraseSocialBusiness(env, lib, r.business_id, nowOf(deps), { keepConnectionRows: true });
-            if (e.ok) { removed += e.connections; }
-        }
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
-        const code = hex(bytes);
-        await env.DB.prepare("INSERT INTO social_inbox_deletion (code, connections_removed, created_at) VALUES (?, ?, ?)").bind(code, removed, iso(nowOf(deps))).run();
-        return jsonResponse({ url: ORIGIN + "/api/social/meta/deletion-status/" + code, confirmation_code: code });
+        return await inboxDeletionFor(env, deps, String(payload.user_id));
     } catch (e) {
         logFail("deletion request", e);
         return plain("Error handling the deletion request", 500);
     }
+}
+
+// What a verified deletion request does, whichever door it came through (the admin door above, Apex Social's secret; the Lead
+// Sync deletion callback in worker/index.js, which answers for lead data AND social data with one call). Throws on a database error.
+export async function inboxDeletionFor(env, deps, userId) {
+    if (!(await inboxReady(env))) { return plain(NA_EN, 503); }
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(userId)) { return plain("Bad request", 400); }
+    const removed = await eraseSocialForUser(env, deps, userId);
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const code = hex(bytes);
+    await env.DB.prepare("INSERT INTO social_inbox_deletion (code, connections_removed, created_at) VALUES (?, ?, ?)").bind(code, removed, iso(nowOf(deps))).run();
+    return jsonResponse({ url: ORIGIN + "/api/social/meta/deletion-status/" + code, confirmation_code: code });
+}
+
+// Erases the social data of every CLIENT business that this Facebook user connected; returns how many connections went.
+// userId must already match /^[A-Za-z0-9_-]{1,80}$/ and the inbox tables must be ready (the callers check both).
+export async function eraseSocialForUser(env, deps, userId) {
+    // Whose data: (1) a business whose connection this Facebook user granted on the Connect screen (social_connect_grant.fb_user_id),
+    // (2) UNPROVEN, kept from Phase 1: a connection whose connected_by holds the Meta user id. Each match is erased through
+    // eraseSocialBusiness, scoped by that connection's OWN business_id. Apex's own business is never removed by a callback.
+    const lib = { deleteInboxConnectionData };
+    const done = new Set();
+    let removed = 0;
+    const grantsThere = !!(await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'social_connect_grant'").first());
+    if (grantsThere) {
+        const grants = (await env.DB.prepare("SELECT business_id, MAX(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) live, COUNT(*) n FROM social_connect_grant WHERE fb_user_id = ? AND business_id <> ? GROUP BY business_id LIMIT 20").bind(userId, INBOX_BUSINESS).all()).results || [];
+        for (const g of grants) {
+            if (Number(g.live) === 1) {
+                const r = await eraseSocialBusiness(env, lib, g.business_id, nowOf(deps));
+                if (r.ok) { removed += r.connections; done.add(g.business_id); }
+            } else {
+                // an earlier grant that someone else has since replaced: only this person's own grant rows go
+                await env.DB.prepare("DELETE FROM social_connect_grant WHERE business_id = ? AND fb_user_id = ?").bind(g.business_id, userId).run();
+            }
+        }
+    }
+    const rows = (await env.DB.prepare("SELECT DISTINCT business_id FROM social_connection WHERE connected_by = ? AND business_id <> ? LIMIT 20").bind(userId, INBOX_BUSINESS).all()).results || [];
+    for (const r of rows) {
+        if (done.has(r.business_id)) { continue; }
+        const e = await eraseSocialBusiness(env, lib, r.business_id, nowOf(deps), { keepConnectionRows: true });
+        if (e.ok) { removed += e.connections; }
+    }
+    return removed;
 }
 
 function easternDate(stamp) {

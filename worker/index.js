@@ -11,7 +11,7 @@ import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount, socialKitFor } from "./social-stats.mjs";
-import { inboxWebhookGet, inboxWebhookPost, inboxIngest, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib, inboxFileSigned } from "./social-inbox.mjs";
+import { inboxWebhookGet, inboxWebhookPost, inboxIngest, inboxReady as socialInboxReady, eraseSocialForUser as socialEraseForUser, inboxDeletionFor as socialDeletionFor, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib, inboxFileSigned } from "./social-inbox.mjs";
 import { clientMetaApp } from "./social-meta.mjs";
 import { handleBsSocialComments, handlePortalSocialComments } from "./social-inbox-comment-routes.mjs";
 import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
@@ -56375,6 +56375,60 @@ async function handlePostMetaDataDeletion(request, env) {
     }
 }
 
+// POST /api/meta/data-deletion, the ROUTE (public: the signature is the lock). Meta allows ONE deletion callback per app, and once the
+// client social tools live on the Lead Sync app a user of that app can have both kinds of data with Apex:
+//  - No client Meta app set: it is handlePostMetaDataDeletion, the lead ads handler, and nothing else.
+//  - Client app set: a request signed with the client app's secret also erases that user's CLIENT social data
+//    (worker/social-inbox.mjs eraseSocialForUser, never Apex's own business). A request signed with META_APP_SECRET runs the lead
+//    handler exactly as before (same answer, same confirmation code and status page); the social count is added to that one code, so
+//    ONE call gives ONE code. A request signed only by the client app (the test app) erases social data and answers with the social
+//    status page. When both secrets are the same value (the client app IS Lead Sync) both kinds go in one call.
+// The admin deletion /api/social/meta/data-deletion is a different route with a different secret and is not touched by this.
+async function handleMetaDeletionRoute(request, env) {
+    var client = clientMetaApp(env);
+    if (client.mode !== "client") { return handlePostMetaDataDeletion(request, env); }
+    var leadSecret = String((env && env.META_APP_SECRET) || "").trim();
+    try {
+        var text = await request.text();
+        if (text.length > 20000) { return metaPlain("Too large", 413); }
+        var signed = "";
+        if (text.trim().charAt(0) === "{") {
+            try { signed = String(JSON.parse(text).signed_request || ""); } catch (e0) { signed = ""; }
+        } else {
+            signed = String(new URLSearchParams(text).get("signed_request") || "");
+        }
+        var leadPayload = leadSecret ? await metaParseSignedRequest(leadSecret, signed) : null;
+        var clientPayload = await metaParseSignedRequest(client.appSecret, signed);
+        var payload = leadPayload || clientPayload;
+        if (!payload || payload.user_id === undefined || payload.user_id === null || payload.user_id === "") {
+            return jsonErr("Invalid signed_request", 400);
+        }
+        var userId = String(payload.user_id);
+        var userOk = /^[A-Za-z0-9_-]{1,80}$/.test(userId);
+        if (!leadPayload) {
+            // signed by the client app only
+            if (!userOk) { return jsonErr("Invalid signed_request", 400); }
+            return await socialDeletionFor(env, socialInboxDeps(), userId);
+        }
+        // Social data first (idempotent, so a retry after a later failure finds nothing left), then the lead handler, untouched.
+        var removed = 0;
+        if (clientPayload && userOk && (await socialInboxReady(env))) {
+            removed = await socialEraseForUser(env, socialInboxDeps(), userId);
+        }
+        var again = new Request(request.url, { method: "POST", headers: request.headers, body: text });
+        var res = await handlePostMetaDataDeletion(again, env);
+        if (res.status !== 200 || !removed) { return res; }
+        var info = null;
+        try { info = await res.clone().json(); } catch (e1) { info = null; }
+        if (info && /^[A-Za-z0-9_-]{8,64}$/.test(String(info.confirmation_code || ""))) {
+            await env.DB.prepare("UPDATE gm_meta_deletions SET connections_removed = connections_removed + ? WHERE code = ?").bind(removed, String(info.confirmation_code)).run();
+        }
+        return res;
+    } catch (e) {
+        return jsonErr("Error handling the deletion request: " + metaScrub(e && e.message), 500);
+    }
+}
+
 // A stored UTC stamp as MM/DD/YYYY on the Eastern clock.
 function metaFmtDateEastern(stamp) {
     var s = String(stamp || "").replace(" ", "T").split(".")[0];
@@ -81654,7 +81708,7 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === META.webhook_path && method === "GET") { return handleGetMetaWebhook(request, env); }
         if (path === META.webhook_path && method === "POST") { return handleMetaWebhookRoute(request, env); }
         if (path === META.callback_path && method === "GET") { return handleGetMetaCallback(request, env); }
-        if (path === META.deletion_path && method === "POST") { return handlePostMetaDataDeletion(request, env); }
+        if (path === META.deletion_path && method === "POST") { return handleMetaDeletionRoute(request, env); }
         if (path.indexOf(META.deletion_status_path) === 0 && method === "GET" && /^[a-f0-9]{32}$/.test(path.slice(META.deletion_status_path.length))) {
             return handleGetMetaDeletionStatus(path.slice(META.deletion_status_path.length), request, env);
         }

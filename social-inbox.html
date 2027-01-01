@@ -759,10 +759,19 @@ function escHtml(str) {
           else { state.data = body; state.loadError = ""; }
           return loadItems(quiet);
         });
-      }).then(function () { renderInbox(quiet); }).catch(function () {
+      }).then(function () { renderInbox(quiet); maybePictures(); }).catch(function () {
         state.loadError = t("Sem conexão. As mensagens salvas continuam aqui.", "No connection. Saved messages stay here.");
         renderInbox(quiet);
       });
+    }
+    // Customer pictures: the Worker reads up to four missing or old ones from Meta per call (never a copy, only the address). Before 2027-01-01 the page never
+    // asked, so only a conversation that was opened got its picture. Asked after the list shows, up to three rounds a visit; any failure leaves the initials.
+    function maybePictures() {
+      if (CLIENT_MODE || (state.picRounds || 0) >= 3 || !(state.items || []).some(function (i) { return i.type === "DM" && !i.pic_url; })) { return; }
+      state.picRounds = (state.picRounds || 0) + 1;
+      apiFetch("/api/bs/social/inbox/pictures/refresh", { method: "POST", body: {} }).then(readJson).then(function (b) {
+        if (b && Number(b.refreshed) > 0) { return loadItems(true).then(function () { renderInbox(true); maybePictures(); }); }
+      }).catch(function () {});
     }
     // the remembered choices, topics, staff, pay links and saved replies are loaded once, before the first merged list is asked for
     function ensureAux() {

@@ -63,7 +63,7 @@ t("opened inside the portal: client mode, every social path becomes the client p
 t("only the exact portal=1 switches the mode; with no portal session nothing is sent", [half.m.client, noToken.m.client, noToken.m.token()], [false, true, null]);
 // every path a screen calls in client mode exists on the Worker's client list, or is never called in client mode
 const known = new Set(PORTAL_SOCIAL_ROUTES.map((r) => r[1]));
-const staffOnlyCalls = ["/inbox/setup", "/inbox/typing", "/inbox/send-file", "/inbox/templates", "/inbox/collab", "/inbox/collab/check", "/inbox/collab/answer", "/inbox/profile", "/inbox/mentions/reply", "/inbox/file/", "/inbox/", "/note", "/note/remove", "/hand", "/hand/remove", "/youtube/start", "/youtube/disconnect", "/posts/duplicate", "/posts/mark-posted", "/posts/media/",
+const staffOnlyCalls = ["/inbox/pictures/refresh", "/inbox/setup", "/inbox/typing", "/inbox/send-file", "/inbox/templates", "/inbox/collab", "/inbox/collab/check", "/inbox/collab/answer", "/inbox/profile", "/inbox/mentions/reply", "/inbox/file/", "/inbox/", "/note", "/note/remove", "/hand", "/hand/remove", "/youtube/start", "/youtube/disconnect", "/posts/duplicate", "/posts/mark-posted", "/posts/media/",
     // the inbox redesign (2026-12-31): staff only routes, never called in client mode (the next test checks each is behind the setting)
     "/inbox/items", "/inbox/prefs", "/inbox/prefs/set", "/inbox/topics", "/inbox/topics/save", "/inbox/topics/retire", "/inbox/skills", "/inbox/skills/set", "/inbox/channel-links", "/inbox/channel-links/set", "/inbox/staff", "/inbox/staff-avatar/", "/inbox/translate", "/inbox/translate/thread", "/inbox/status", "/inbox/templates/save", "/inbox/thread-state", "/inbox/comments/thread"];
 const called = new Set();

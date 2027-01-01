@@ -128,7 +128,8 @@ const OWN_IG = APEX_OWN_ACCOUNT_IDS[2];
 {
     const env = makeClientEnv(ENV_IG); const p = igMeta(env, [{ id: OWN_IG, username: "apexbusinesssystem" }]);
     const r = await igConnect(env, p);
-    t("Apex's own Instagram account is refused on the Instagram only path, nothing stored", [r.pick.status, mine(env, CLIENT).length], [409, 0]);
+    // GUARD WINDOW (filming commit): the revert of that commit restores: refused on the Instagram only path, nothing stored, [409, 0].
+    t("GUARD WINDOW OPEN: Apex's own Instagram account is taken on the Instagram only path, one row stored", [r.pick.status, mine(env, CLIENT).length], [200, 1]);
     const env2 = makeClientEnv(ENV_IG);
     env2.raw.prepare("INSERT INTO social_connection (id, business_id, network, account_key, language, name, handle, account_id, state) VALUES ('other-ig', ?, 'instagram', 'main', 'en', 'Other', 'x', '17841422222222222', 'connected')").run(CLIENT_B);
     t("an account held by another business is refused on the Instagram only path", (await igConnect(env2, igMeta(env2, [{ id: "17841422222222222", username: "x" }]))).pick.status, 409);

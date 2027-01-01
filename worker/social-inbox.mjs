@@ -15,6 +15,7 @@ import { collectChanges, isChangeMid, commentsReady, commentsUsedToday, addComme
 import { describeItem, markerOf, pushBody, hostOf, titleStart, emojiOf } from "./social-inbox-kinds.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
 import { eraseRedesignForConversations, redesignReady } from "./social-inbox-redesign-lib.mjs";
+import { APEX_OWN_ACCOUNT_IDS } from "./social-connect.mjs";
 
 // Cached translations of one message (the words changed, so the old translation is wrong). Does nothing before the migration.
 async function dropTranslations(env, business, messageId) {
@@ -158,6 +159,23 @@ function collectItems(body) {
     return items;
 }
 
+// GUARD WINDOW (filming commit, revert after filming). Apex's own Page and Instagram account can be held by a client business too.
+// The same Meta event then reaches both doors with the same message id, and a message id is UNIQUE across all businesses. The admin
+// door stores the plain id exactly as before. The client door (clientOnly) stores its OWN copy of a direct message under the id plus
+// this suffix, for Apex's own four ids only, so it can never shadow the admin copy and is never dropped because of it. Only a new
+// customer message is copied: an echo, a reaction, a read receipt, an edit, a mention, a comment and a Page reaction are not.
+export const CLIENT_COPY_SUFFIX = ":cl";
+export const stripCopySuffix = (mid) => (typeof mid === "string" && mid.endsWith(CLIENT_COPY_SUFFIX) ? mid.slice(0, -CLIENT_COPY_SUFFIX.length) : mid);
+// A client business that holds one of Apex's four ids stores its OWN sent message under the copy id too, so Apex's echo of it (plain id) is never shadowed.
+function ownCopyMid(conn, mid) { return mid && conn && conn.business_id !== INBOX_BUSINESS && (APEX_OWN_ACCOUNT_IDS.includes(String(conn.account_id)) || APEX_OWN_ACCOUNT_IDS.includes(String(conn.page_id))) ? mid + CLIENT_COPY_SUFFIX : mid; }
+function clientCopyOf(it) {
+    if (/^(c|m|x|rx|rd|ed):/.test(it.mid)) { return null; }
+    const msg = it.item && it.item.message;
+    if (!msg || typeof msg !== "object" || msg.is_echo === true) { return null; }
+    const mid = msg.mid + CLIENT_COPY_SUFFIX;
+    return Object.assign({}, it, { mid, item: Object.assign({}, it.item, { message: Object.assign({}, msg, { mid }) }) });
+}
+
 // ---- webhook: GET (Meta's check) ------------------------------------------------------
 export async function inboxWebhookGet(request, env) {
     const mine = String((env && env.SOCIAL_META_WEBHOOK_VERIFY_TOKEN) || "").trim();
@@ -251,10 +269,12 @@ export async function inboxIngest(env, ctx, deps, raw, opts) {
             return capSeen.get(key);
         };
         const dmStmts = [], cmStmts = [], matched = [], touchedDm = new Set(), touchedCm = new Set();
-        for (const it of items.concat(changes_)) {
-            const change = isChangeMid(it.mid);
+        for (const item0 of items.concat(changes_)) {
+            let it = item0;
             const c = pick(it);
             if (clientOnly && !c) { continue; }
+            if (clientOnly && APEX_OWN_ACCOUNT_IDS.includes(it.entry_id)) { it = clientCopyOf(it); if (!it) { continue; } }
+            const change = isChangeMid(it.mid);
             const owner = c ? c.business_id : INBOX_BUSINESS;
             if (await overCap(owner, change)) { continue; }
             if (c) { (change ? touchedCm : touchedDm).add(c.id); matched.push(it.mid); }
@@ -775,7 +795,7 @@ export async function sendQueued(env, deps, conn, conv, msg, ms, opts) {
     // Only what a person chose is added: a reply to one message, quick reply buttons, the Human Agent tag (closed window, switch on).
     const message = { text: msg.text };
     const o = opts || {};
-    if (typeof o.replyToMid === "string" && o.replyToMid) { message.reply_to = { mid: o.replyToMid }; }
+    if (typeof o.replyToMid === "string" && o.replyToMid) { message.reply_to = { mid: stripCopySuffix(o.replyToMid) }; }
     if (Array.isArray(o.quickReplies) && o.quickReplies.length) { message.quick_replies = o.quickReplies.map((q) => ({ content_type: "text", title: q.title, payload: q.payload })); }
     const bodyOut = { recipient: { id: conv.customer_key }, message };
     if (env.HUMAN_AGENT_ENABLED === "1" && windowClosed(conv, ms)) { bodyOut.messaging_type = "MESSAGE_TAG"; bodyOut.tag = "HUMAN_AGENT"; }
@@ -790,7 +810,9 @@ export async function sendQueued(env, deps, conn, conv, msg, ms, opts) {
                 env.DB.prepare("DELETE FROM social_inbox_message WHERE id = ? AND business_id = ?").bind(msg.id, msg.business_id)
             ]);
         } else {
-            await env.DB.prepare("UPDATE social_inbox_message SET status = 'sent', mid = COALESCE(?, mid), error_code = NULL, retry_at = NULL WHERE id = ? AND business_id = ?").bind(mid, msg.id, msg.business_id).run();
+            // Another business may already hold this message id (Apex's own Page echo, guard window): then this row keeps its own id.
+            const other = mid ? await env.DB.prepare("SELECT 1 x FROM social_inbox_message WHERE mid = ? AND id <> ? AND business_id <> ?").bind(mid, msg.id, msg.business_id).first() : null;
+            await env.DB.prepare("UPDATE social_inbox_message SET status = 'sent', mid = COALESCE(?, mid), error_code = NULL, retry_at = NULL WHERE id = ? AND business_id = ?").bind(other ? null : ownCopyMid(conn, mid), msg.id, msg.business_id).run();
         }
         const at = msg.created_at;
         await env.DB.prepare("UPDATE social_inbox_conversation SET last_preview = CASE WHEN last_message_at IS NULL OR last_message_at <= ? THEN ? ELSE last_preview END, last_message_at = CASE WHEN last_message_at IS NULL OR last_message_at < ? THEN ? ELSE last_message_at END WHERE id = ? AND business_id = ?")
@@ -855,7 +877,8 @@ export async function sendFileMessage(env, deps, conn, conv, bytes, actor, ms) {
     const r = await metaGraph(deps, tk.pageToken, "POST", "/" + tk.pageId + "/messages", bodyOut);
     if (!r.ok) { return await failed(r.kind === "transient" ? "unknown" : (r.code === null || r.code === undefined ? r.kind : r.code)); }
     const mid = r.data && typeof r.data.message_id === "string" && r.data.message_id ? r.data.message_id : null;
-    await env.DB.prepare("UPDATE social_inbox_message SET status = 'sent', mid = COALESCE(?, mid) WHERE id = ? AND business_id = ?").bind(mid, id, conv.business_id).run();
+    const other = mid ? await env.DB.prepare("SELECT 1 x FROM social_inbox_message WHERE mid = ? AND id <> ? AND business_id <> ?").bind(mid, id, conv.business_id).first() : null;   // guard window: another business may hold this id
+    await env.DB.prepare("UPDATE social_inbox_message SET status = 'sent', mid = COALESCE(?, mid) WHERE id = ? AND business_id = ?").bind(other ? null : ownCopyMid(conn, mid), id, conv.business_id).run();
     await env.DB.prepare("UPDATE social_inbox_conversation SET last_preview = '[k:media|" + (type.kind === "audio" ? "voice" : type.kind === "image" ? "photo" : type.kind) + "]', last_message_at = ? WHERE id = ? AND business_id = ? AND (last_message_at IS NULL OR last_message_at < ?)").bind(iso(ms), conv.id, conv.business_id, iso(ms)).run();
     return { result: { id, status: "sent", error_code: null } };
 }

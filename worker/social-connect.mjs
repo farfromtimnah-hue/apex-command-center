@@ -330,9 +330,13 @@ async function pagesAction(request, env, deps, business, user, ms) {
 // (2) an account or Page that ANY other business holds (Apex's own business included) is refused. This statement looks across
 // businesses on purpose; it reads only business ids and tells the caller nothing but "taken".
 async function accountRefused(env, business, ids) {
+    // GUARD WINDOW (filming commit, revert after filming): Apex's own four ids are not refused, and the rows of the business "apex"
+    // are ignored for those ids only. Any OTHER business holding them still refuses; every other id behaves exactly as before.
     const mark = ids.map(() => "?").join(",");
-    const taken = await env.DB.prepare("SELECT business_id FROM social_connection WHERE business_id <> ? AND (account_id IN (" + mark + ") OR page_id IN (" + mark + ")) LIMIT 1").bind(business, ...ids, ...ids).first();
-    return !!taken || ids.some((id) => APEX_OWN_ACCOUNT_IDS.includes(id));
+    const apexMark = APEX_OWN_ACCOUNT_IDS.map(() => "?").join(",");
+    const taken = await env.DB.prepare("SELECT business_id FROM social_connection WHERE business_id <> ? AND (account_id IN (" + mark + ") OR page_id IN (" + mark + ")) " +
+        "AND NOT (business_id = 'apex' AND COALESCE(account_id, '') IN (" + apexMark + ") AND COALESCE(page_id, '') IN ('', " + apexMark + ")) LIMIT 1").bind(business, ...ids, ...ids, ...APEX_OWN_ACCOUNT_IDS, ...APEX_OWN_ACCOUNT_IDS).first();
+    return !!taken;
 }
 
 // ---- pick ------------------------------------------------------------------------------------------------------------------

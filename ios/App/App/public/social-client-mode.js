@@ -499,6 +499,12 @@
     var s = mode.youtube;
     if (yt.msg) { line(card, yt.msg, yt.bad ? "sc-note is-error" : "sc-note"); }
     if (!yt.done && YT_BACK[ytBack]) { line(card, t(YT_BACK[ytBack][0], YT_BACK[ytBack][1]) + (ytBack === "denied" || ytBack === "expired" ? "" : " " + ytStill()), "sc-note is-error"); }
+    if (!yt.done && /^failed-/.test(ytBack)) {
+      var ytSteps = { google: ["Google devolveu um erro em vez do código", "Google returned an error instead of the code"], nocode: ["o Google não enviou o código", "Google sent no code"], verifier: ["a verificação guardada não pôde ser aberta", "the stored check value could not be opened"], token: ["a troca do código com o Google", "the code exchange with Google"], channel: ["a leitura do seu canal no Google", "reading your channel at Google"], norefresh: ["o Google não deu o acesso que permite atualizar", "Google did not give the refreshable access"], keep: ["guardar o acesso no Apex", "keeping the access in Apex"], internal: ["um erro interno do Apex depois do retorno do Google", "an internal Apex error after Google returned"] };
+      var ym2 = /^failed-([a-z]+)(?:-([A-Za-z0-9]+))?$/.exec(ytBack);
+      line(card, t(YT_BACK.failed[0], YT_BACK.failed[1]) + " " + ytStill(), "sc-note is-error");
+      if (ym2 && ytSteps[ym2[1]]) { line(card, t("Etapa que falhou: ", "Step that failed: ") + t(ytSteps[ym2[1]][0], ytSteps[ym2[1]][1]) + (ym2[2] ? t(". Detalhe: ", ". Detail: ") + ym2[2] + "." : "."), "sc-note is-error"); }
+    }
     if (!s) { line(card, t("Carregando...", "Loading...")); box.appendChild(card); return; }
     // back from Google: the confirmation step
     if (yt.channels) {

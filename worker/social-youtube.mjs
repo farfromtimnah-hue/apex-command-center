@@ -108,7 +108,12 @@ export async function tokenRequest(env, deps, params) {
             body: new URLSearchParams(Object.assign({ client_id: env.YOUTUBE_CLIENT_ID, client_secret: env.YOUTUBE_CLIENT_SECRET }, params)).toString()
         });
         data = await res.json();
-    } catch (e) { return { ok: false, kind: "error", code: "network" }; }
+    } catch (e) {
+        // which failure: no answer at all (timeout or network), or an answer Google sent that could not be read
+        const code = res ? "unreadable answer, http " + res.status : (/abort|timeout/i.test(String(e && (e.name + " " + e.message))) ? "timeout" : "network");
+        console.log("youtube token call failed: " + code);
+        return { ok: false, kind: "error", code: code };
+    }
     if (res.ok && data && data.access_token) { return { ok: true, data: data }; }
     const why = String((data && data.error) || "http " + res.status).slice(0, 60);
     return { ok: false, kind: why === "invalid_grant" ? "auth" : "error", code: "google " + why };
@@ -130,9 +135,10 @@ export async function revoke(deps, token) {
         });
         if (res.ok) { return true; }
         // 400 invalid_token: already not allowed.
-        if (res.status === 400) { const d = await res.json().catch(() => null); return !!d && d.error === "invalid_token"; }
+        if (res.status === 400) { const d = await res.json().catch(() => null); if (!(!!d && d.error === "invalid_token")) { console.log("youtube revoke: Google answered 400 with " + String((d && d.error) || "no readable reason").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 40)); } return !!d && d.error === "invalid_token"; }
+        console.log("youtube revoke: Google answered HTTP " + res.status);
         return false;
-    } catch (e) { return false; }
+    } catch (e) { console.log("youtube revoke: no answer from Google (" + (/abort|timeout/i.test(String(e && (e.name + " " + e.message))) ? "timeout" : "network") + ")"); return false; }
 }
 
 // ---- the daily counts (the card's three numbers) -------------------------------
@@ -210,16 +216,16 @@ export async function youtubeStart(env, businessId, connectionId, who, ms, posti
 export async function youtubeCallback(env, deps, kit, query, ms) {
     if (!youtubeSetUp(env)) { return { result: "not_set_up" }; }
     const state = await youtubeReadState(env, query.state, ms);
-    if (!state) { return { result: "expired" }; }
+    if (!state) { console.log("youtube connect: the return link's state was refused (signature or time)"); return { result: "expired" }; }
     const used = await env.DB.prepare("DELETE FROM social_oauth_state WHERE nonce = ? AND business_id = ? AND connection_id = ? AND expires_at > ? RETURNING started_by")
         .bind(state.n, state.b, state.c, ms).all();
     const mine = (used.results || [])[0];
-    if (!mine) { return { result: "expired" }; }
+    if (!mine) { console.log("youtube connect: no unused sign in request matched this return (count 0)"); return { result: "expired" }; }
     const conn = await channelRow(env, state.b, state.c);
-    if (!conn) { return { result: "failed" }; }
+    if (!conn) { console.log("youtube connect: the channel row for this request was not found (count 0)"); return { result: "failed" }; }
     const out = (result) => ({ result: result, connection: conn.id });
-    if (query.error) { return out(query.error === "access_denied" ? "denied" : "failed"); }
-    if (!query.code || String(query.code).length > 2000) { return out("failed"); }
+    if (query.error) { console.log("youtube connect: Google returned error " + String(query.error).replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 40)); return out(query.error === "access_denied" ? "denied" : "failed"); }
+    if (!query.code || String(query.code).length > 2000) { console.log("youtube connect: Google returned no usable code"); return out("failed"); }
 
     const t = await tokenRequest(env, deps, { grant_type: "authorization_code", code: String(query.code), redirect_uri: YT_REDIRECT });
     if (!t.ok) { console.log("youtube connect: " + t.code); return out("failed"); }
@@ -238,7 +244,8 @@ export async function youtubeCallback(env, deps, kit, query, ms) {
         // connected: otherwise taking it back could cut off a connected one.
         const linked = await env.DB.prepare("SELECT 1 AS x FROM social_connection WHERE business_id = ? AND network = 'youtube' AND sealed_refresh IS NOT NULL").bind(conn.business_id).first();
         if (r.ok && !linked) { await revoke(deps, refresh || access); }
-        if (!r.ok) { console.log("youtube connect: " + r.code); return out("failed"); }
+        if (!r.ok) { console.log("youtube connect: reading the channel failed: " + r.code); return out("failed"); }
+        console.log("youtube connect: nothing kept, channels returned " + ids.length + ", right channel " + right + ", all permissions " + complete + ", refresh token " + (refresh ? "present" : "missing"));
         return out(!complete ? "scopes" : !right ? "wrong" : "failed");
     }
 

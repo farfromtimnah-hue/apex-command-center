@@ -182,10 +182,10 @@ async function prepareFacebookReel(ctx, row, conn, media, page) {
     // The file is handed over by link: Meta fetches it. UNVERIFIED: the exact rupload header names.
     let res;
     try { res = await ctx.deps.fetch(url, { method: "POST", headers: { Authorization: "OAuth " + page.pageToken, file_url: await linkFor(ctx, row, media[0]) } }); }
-    catch (e) { return { ok: false, kind: "transient", code: null, message: "upload hand over failed", retryable: true }; }
+    catch (e) { console.log("social publish: the Facebook reel upload hand over to rupload.facebook.com got no answer (" + (/abort|timeout/i.test(String(e && (e.name + " " + e.message))) ? "timeout" : "network") + ")"); return { ok: false, kind: "transient", code: null, message: "upload hand over failed (no answer from the upload host)", retryable: true }; }
     let body = null; try { body = await res.json(); } catch (e) { body = null; }
     await logDiag(ctx.env, row, "fb_reel_upload", "http=" + res.status + " body=" + (body && typeof body === "object" ? Object.keys(body).map((k) => k + ":" + diag(body[k])).join(",") : "none"), ctx.ms);
-    if (!res.ok || (body && body.success === false)) { return { ok: false, kind: res.status >= 500 ? "transient" : "other", code: null, message: "upload hand over refused", retryable: res.status >= 500 }; }
+    if (!res.ok || (body && body.success === false)) { console.log("social publish: the Facebook reel upload hand over was refused, HTTP " + res.status); return { ok: false, kind: res.status >= 500 ? "transient" : "other", code: null, message: "upload hand over refused, HTTP " + res.status, retryable: res.status >= 500 }; }
     return { ok: true, id: String(videoId) };
 }
 
@@ -454,7 +454,7 @@ export async function socialPublishTick(env, nowMs, deps) {
     try {
         all = (await env.DB.prepare("SELECT * FROM sched_item WHERE (status IN ('scheduled', 'preparing', 'retry') AND scheduled_for_ms <= ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR (status = 'publishing' AND lock_until < ?) ORDER BY CASE WHEN business_id = 'apex' THEN 0 ELSE 1 END, scheduled_for_ms, id LIMIT 20")
             .bind(nowMs + CONTAINER_LEAD_MS, nowMs, nowMs).all()).results || [];
-    } catch (e) { return { skipped: true, notReady: true }; }   // the tables are not there yet
+    } catch (e) { console.log("social publish tick: the due items could not be read, so nothing was published this run (" + String((e && e.name) || "error").slice(0, 40) + ": " + String((e && e.message) || "").replace(/[A-Za-z0-9_-]{30,}/g, "[removed]").slice(0, 100) + ")"); return { skipped: true, notReady: true }; }   // the tables are not there yet, or the read failed
     if (!all.length) { return { processed: 0 }; }
     const ctx = makeCtx(env, deps, nowMs);
     let processed = 0;
@@ -467,7 +467,7 @@ export async function socialPublishTick(env, nowMs, deps) {
             n++; processed++;
             ctx.deps.appSecret = row.business_id === APEX_BUSINESS ? ctx.secretApex : ctx.secretClient;
             try { await processItem(ctx, deps, row, step); }
-            catch (e) { console.error("social publish item failed", e && e.name); }
+            catch (e) { console.error("social publish item " + String(row.id).slice(0, 40) + " (" + step + ") failed with " + String((e && e.name) || "error").slice(0, 40) + ": " + String((e && e.message) || "").replace(/[A-Za-z0-9_-]{30,}/g, "[removed]").slice(0, 100)); }
         }
     };
     await run(all.filter((r) => r.business_id === APEX_BUSINESS).slice(0, 10), MAX_ITEMS_PER_TICK);

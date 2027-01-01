@@ -84,11 +84,11 @@ export async function inboxReady(env) {
         if (hit && Date.now() - hit < 60000) { return true; }
         const res = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'social_inbox_%'").all();
         const have = new Set(((res && res.results) || []).map((r) => r.name));
-        if (!TABLES.every((x) => have.has(x))) { return false; }
-        if (!(await columnsReady(env.DB))) { return false; }
+        if (!TABLES.every((x) => have.has(x))) { console.log("social inbox not ready: " + TABLES.filter((x) => have.has(x)).length + " of the " + TABLES.length + " inbox tables exist"); return false; }
+        if (!(await columnsReady(env.DB))) { console.log("social inbox not ready: social_connection is missing some of the new columns"); return false; }
         readyCache.set(env.DB, Date.now());
         return true;
-    } catch (e) { return false; }
+    } catch (e) { logFail("readiness check threw", e); return false; }
 }
 
 // ---- reading a webhook body ---------------------------------------------------------
@@ -182,11 +182,12 @@ function clientCopyOf(it) {
 // ---- webhook: GET (Meta's check) ------------------------------------------------------
 export async function inboxWebhookGet(request, env) {
     const mine = String((env && env.SOCIAL_META_WEBHOOK_VERIFY_TOKEN) || "").trim();
-    if (!mine) { return plain(NA_EN, 503); }
+    if (!mine) { console.log("social inbox webhook handshake: refused 503, SOCIAL_META_WEBHOOK_VERIFY_TOKEN is not set"); return plain(NA_EN, 503); }
     const q = new URL(request.url).searchParams;
     if (q.get("hub.mode") === "subscribe" && safeEqual(q.get("hub.verify_token") || "", mine)) {
         return plain(String(q.get("hub.challenge") || "").slice(0, 200), 200);
     }
+    console.log("social inbox webhook handshake: refused 403, hub.mode " + (q.get("hub.mode") === "subscribe" ? "subscribe" : "not subscribe") + ", verify phrase " + (q.get("hub.verify_token") ? "did not match" : "missing"));
     return plain("Forbidden", 403);
 }
 
@@ -216,10 +217,10 @@ async function alertCapOnce(env, deps, ms) {
 // ---- webhook: POST -----------------------------------------------------------------------
 export async function inboxWebhookPost(request, env, ctx, deps) {
     const secret = String((env && env.SOCIAL_META_APP_SECRET) || "").trim();
-    if (!secret) { return plain(NA_EN, 503); }
+    if (!secret) { console.log("social inbox webhook: refused 503, SOCIAL_META_APP_SECRET is not set"); return plain(NA_EN, 503); }
     const raw = new Uint8Array(await request.arrayBuffer());
-    if (raw.length > MAX_BODY_BYTES) { return plain("Too large", 413); }
-    if (!(await verifySignature(raw, request.headers.get("X-Hub-Signature-256") || "", secret))) { return plain("Bad signature", 401); }
+    if (raw.length > MAX_BODY_BYTES) { console.log("social inbox webhook: refused 413, body " + raw.length + " bytes is over " + MAX_BODY_BYTES); return plain("Too large", 413); }
+    if (!(await verifySignature(raw, request.headers.get("X-Hub-Signature-256") || "", secret))) { console.log("social inbox webhook: refused 401, the signature did not match (header " + (request.headers.get("X-Hub-Signature-256") ? "present" : "missing") + ", body " + raw.length + " bytes)"); return plain("Bad signature", 401); }
     return await inboxIngest(env, ctx, deps, raw, null);
 }
 
@@ -230,23 +231,23 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
 // event that matches no client connection is dropped, not stored (so it can never shadow the same message id at the admin door).
 export async function inboxIngest(env, ctx, deps, raw, opts) {
     const clientOnly = !!(opts && opts.clientOnly);
-    if (raw.length > MAX_BODY_BYTES) { return plain("Too large", 413); }
+    if (raw.length > MAX_BODY_BYTES) { console.log("social inbox ingest: refused 413, body " + raw.length + " bytes"); return plain("Too large", 413); }
     // Through the Lead Sync door a missing inbox table is not a reason for Meta to resend (and, in time, switch the callback off):
     // the lead half of the same delivery is answered on its own. Through the admin door it stays 503, as before.
-    if (!(await inboxReady(env))) { if (clientOnly) { logFail("client events dropped: the inbox tables are not ready", null); return plain("EVENT_RECEIVED", 200); } return plain(NA_EN, 503); }
+    if (!(await inboxReady(env))) { if (clientOnly) { logFail("client events dropped: the inbox tables are not ready", null); return plain("EVENT_RECEIVED", 200); } console.log("social inbox ingest: refused 503, the inbox tables are not ready"); return plain(NA_EN, 503); }
     let body;
-    try { body = parseWebhookBody(new TextDecoder().decode(raw)); } catch (e) { return plain("Bad request", 400); }
+    try { body = parseWebhookBody(new TextDecoder().decode(raw)); } catch (e) { logFail("refused 400, the webhook body could not be read (" + raw.length + " bytes)", e); return plain("Bad request", 400); }
     const dmItems = collectItems(body);
     const changeItems = collectChanges(body);
-    if (!dmItems.length && !changeItems.length) { return plain("EVENT_RECEIVED", 200); }
+    if (!dmItems.length && !changeItems.length) { console.log("social inbox ingest: the delivery held 0 usable message items and 0 usable change items (" + raw.length + " bytes); answered 200, nothing stored"); return plain("EVENT_RECEIVED", 200); }
     const ms = nowOf(deps);
     try {
         // Two caps, two counters: a flood of comments never stops direct messages and a flood of messages never stops comments.
         // Both are counted per business (checked below, once the event's connection is known).
         const items = dmItems;
         let changes_ = changeItems;
-        if (changes_.length && !(await commentsReady(env))) { changes_ = []; }
-        if (!items.length && !changes_.length) { return plain("EVENT_RECEIVED", 200); }
+        if (changes_.length && !(await commentsReady(env))) { console.log("social inbox ingest: " + changes_.length + " comment change items dropped, the comment tables are not ready"); changes_ = []; }
+        if (!items.length && !changes_.length) { console.log("social inbox ingest: nothing left to store after the readiness check"); return plain("EVENT_RECEIVED", 200); }
         // The only way an event finds a business: the connection's own account id.
         const ids = Array.from(new Set(items.concat(changes_).map((x) => x.entry_id))).slice(0, 100);
         const mark = ids.map(() => "?").join(",");
@@ -272,18 +273,20 @@ export async function inboxIngest(env, ctx, deps, raw, opts) {
             return capSeen.get(key);
         };
         const dmStmts = [], cmStmts = [], matched = [], touchedDm = new Set(), touchedCm = new Set();
+        let unmatchedDropped = 0, capDropped = 0, ownCopyDropped = 0;
         for (const item0 of items.concat(changes_)) {
             let it = item0;
             const c = pick(it);
-            if (clientOnly && !c) { continue; }
-            if (clientOnly && APEX_OWN_ACCOUNT_IDS.includes(it.entry_id)) { it = clientCopyOf(it); if (!it) { continue; } }
+            if (clientOnly && !c) { unmatchedDropped++; continue; }
+            if (clientOnly && APEX_OWN_ACCOUNT_IDS.includes(it.entry_id)) { it = clientCopyOf(it); if (!it) { ownCopyDropped++; continue; } }
             const change = isChangeMid(it.mid);
             const owner = c ? c.business_id : INBOX_BUSINESS;
-            if (await overCap(owner, change)) { continue; }
+            if (await overCap(owner, change)) { capDropped++; continue; }
             if (c) { (change ? touchedCm : touchedDm).add(c.id); matched.push({ mid: it.mid, business: c.business_id }); }
             (change ? cmStmts : dmStmts).push({ owner, stmt: env.DB.prepare("INSERT INTO social_inbox_event (id, business_id, connection_id, mid, object, raw, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET duplicates = duplicates + 1")
                 .bind(crypto.randomUUID(), c ? c.business_id : null, c ? c.id : null, it.mid, it.object, c ? JSON.stringify({ object: it.object, entry_id: it.entry_id, item: it.item }) : null, c ? "received" : "ignored", iso(ms)) });
         }
+        console.log("social inbox ingest: " + (items.length + changes_.length) + " items in the delivery, " + (dmStmts.length + cmStmts.length) + " stored (" + matched.length + " matched a connection), " + unmatchedDropped + " dropped with no client connection, " + capDropped + " dropped over the daily cap, " + ownCopyDropped + " dropped as Apex's own account copies");
         if (!dmStmts.length && !cmStmts.length) { return plain("EVENT_RECEIVED", 200); }
         const rowsBy = new Map(), cmRowsBy = new Map();
         const add = (map, business, n) => { if (n) { map.set(business, (map.get(business) || 0) + n); } };
@@ -500,10 +503,11 @@ export async function sendSenderAction(env, deps, conn, conv, action) {
     try {
         if (!conn || conn.business_id !== INBOX_BUSINESS) { return false; }   // typing and "seen" are shown to a customer: Apex's own accounts only
         const tk = await pageTokenFor(env, deps, conn);
-        if (!tk.ok) { return false; }
+        if (!tk.ok) { console.log("social inbox sender action " + action + ": no Page token (" + scrub(tk.kind) + ")"); return false; }
         const r = await metaGraph(deps, tk.pageToken, "POST", "/" + tk.pageId + "/messages", { recipient: { id: conv.customer_key }, sender_action: action });
+        if (!r.ok) { console.log("social inbox sender action " + action + ": Meta refused (" + scrub(r.kind) + ", HTTP " + r.status + ", code " + r.code + ")"); }
         return !!r.ok;
-    } catch (e) { return false; }
+    } catch (e) { logFail("sender action " + action + " threw", e); return false; }
 }
 
 // ---- who is this person -------------------------------------------------------------------------
@@ -589,6 +593,8 @@ async function saveAttachments(env, deps, business, messageId, list) {
         if (attachmentHostOk(a.url)) { tried++; }
         out.push(Object.assign(base, await downloadOne(env, deps, "social-inbox/" + business + "/" + messageId + "/" + a.n, a.url)));
     }
+    const lost = out.filter((x) => x.reason && x.reason !== "none");
+    if (lost.length) { console.log("social inbox attachments: " + lost.length + " of " + list.length + " were not saved (reasons: " + lost.map((x) => x.reason).join(",") + ")"); }
     return out;
 }
 
@@ -1047,16 +1053,16 @@ function jsonResponse(obj, status) {
 
 export async function inboxDeletionPost(request, env, deps) {
     const secret = String((env && env.SOCIAL_META_APP_SECRET) || "").trim();
-    if (!secret) { return plain(NA_EN, 503); }
+    if (!secret) { console.log("social deletion callback: refused 503, SOCIAL_META_APP_SECRET is not set"); return plain(NA_EN, 503); }
     try {
         const text = await request.text();
-        if (text.length > 20000) { return plain("Too large", 413); }
+        if (text.length > 20000) { console.log("social deletion callback: refused 413, body " + text.length + " characters"); return plain("Too large", 413); }
         let signed = "";
-        if (text.trim().charAt(0) === "{") { try { signed = String(JSON.parse(text).signed_request || ""); } catch (e) { signed = ""; } }
+        if (text.trim().charAt(0) === "{") { try { signed = String(JSON.parse(text).signed_request || ""); } catch (e) { signed = ""; console.log("social deletion callback: the JSON body could not be read"); } }
         else { signed = String(new URLSearchParams(text).get("signed_request") || ""); }
         const payload = await parseSignedRequest(secret, signed);
-        if (!payload) { return plain("Bad signature", 401); }
-        if (payload.user_id === undefined || payload.user_id === null || payload.user_id === "") { return plain("Bad request", 400); }
+        if (!payload) { console.log("social deletion callback: refused 401, the signed request did not check out (" + (signed ? "present" : "missing") + ")"); return plain("Bad signature", 401); }
+        if (payload.user_id === undefined || payload.user_id === null || payload.user_id === "") { console.log("social deletion callback: refused 400, the signed request has no user_id"); return plain("Bad request", 400); }
         return await inboxDeletionFor(env, deps, String(payload.user_id));
     } catch (e) {
         logFail("deletion request", e);
@@ -1067,8 +1073,8 @@ export async function inboxDeletionPost(request, env, deps) {
 // What a verified deletion request does, whichever door it came through (the admin door above, Apex Social's secret; the Lead
 // Sync deletion callback in worker/index.js, which answers for lead data AND social data with one call). Throws on a database error.
 export async function inboxDeletionFor(env, deps, userId) {
-    if (!(await inboxReady(env))) { return plain(NA_EN, 503); }
-    if (!/^[A-Za-z0-9_-]{1,80}$/.test(userId)) { return plain("Bad request", 400); }
+    if (!(await inboxReady(env))) { console.log("social deletion: refused 503, the inbox tables are not ready"); return plain(NA_EN, 503); }
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(userId)) { console.log("social deletion: refused 400, the user id is not the expected shape (length " + String(userId).length + ")"); return plain("Bad request", 400); }
     const removed = await eraseSocialForUser(env, deps, userId);
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const code = hex(bytes);
@@ -1091,7 +1097,7 @@ export async function eraseSocialForUser(env, deps, userId) {
         for (const g of grants) {
             if (Number(g.live) === 1) {
                 const r = await eraseSocialBusiness(env, lib, g.business_id, nowOf(deps));
-                if (r.ok) { removed += r.connections; done.add(g.business_id); }
+                if (r.ok) { removed += r.connections; done.add(g.business_id); } else { console.log("social deletion: the erase of business " + g.business_id + " was refused (not on the client list); its data was NOT erased"); }
             } else {
                 // an earlier grant that someone else has since replaced: only this person's own grant rows go
                 await env.DB.prepare("DELETE FROM social_connect_grant WHERE business_id = ? AND fb_user_id = ?").bind(g.business_id, userId).run();
@@ -1102,8 +1108,9 @@ export async function eraseSocialForUser(env, deps, userId) {
     for (const r of rows) {
         if (done.has(r.business_id)) { continue; }
         const e = await eraseSocialBusiness(env, lib, r.business_id, nowOf(deps), { keepConnectionRows: true });
-        if (e.ok) { removed += e.connections; }
+        if (e.ok) { removed += e.connections; } else { console.log("social deletion: the erase of business " + r.business_id + " was refused (not on the client list); its data was NOT erased"); }
     }
+    console.log("social deletion: " + removed + " connections removed");
     return removed;
 }
 
@@ -1117,7 +1124,7 @@ function easternDate(stamp) {
 export async function inboxDeletionStatus(code, env) {
     if (!/^[a-f0-9]{32}$/.test(String(code || ""))) { return plain("Not found", 404); }
     let row = null;
-    try { row = await env.DB.prepare("SELECT created_at, connections_removed FROM social_inbox_deletion WHERE code = ?").bind(code).first(); } catch (e) { row = null; }
+    try { row = await env.DB.prepare("SELECT created_at, connections_removed FROM social_inbox_deletion WHERE code = ?").bind(code).first(); } catch (e) { row = null; logFail("deletion status lookup", e); }
     const day = row ? easternDate(row.created_at) : "";
     let en = "No deletion request was found for this code.", pt = "Nenhum pedido de exclus&atilde;o foi encontrado para este c&oacute;digo.";
     if (day && Number(row.connections_removed) > 0) {

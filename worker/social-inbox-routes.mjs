@@ -11,7 +11,7 @@ import { collabForConversation } from "./social-collab.mjs";
 import { scrub, metaGraph, metaPageToken, resolveToken } from "./social-meta.mjs";
 import { conversationLabel, lookupProfile, writeProfile, maskPerson, cleanHandle } from "./social-inbox-people.mjs";
 import { parseMarker, rowSentence, isEmojiOnly, emojiOf, describeItem } from "./social-inbox-kinds.mjs";
-import { socialGate, clientActor, clientLimited } from "./social-business.mjs";
+import { socialGate, clientActor, clientLimited, faultReply } from "./social-business.mjs";
 import { redesignReady, cleanPicUrl } from "./social-inbox-redesign-lib.mjs";
 import { refreshPictures } from "./social-inbox-redesign.mjs";
 
@@ -591,8 +591,7 @@ async function handle(request, env, action, deps, extra, user) {
         }
         return d.jsonErr("Not found", 404);
     } catch (e) {
-        console.error("handleBsSocialInbox " + action, scrub(e && e.message));
-        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+        return faultReply(deps, "social inbox", action, e);
     }
 }
 

@@ -19,7 +19,7 @@
 import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes, clientMetaApp, clientInstagramConfigId, IG_ONLY_KIND, ownSubscribedFields, unionFields } from "./social-meta.mjs";
 import { deleteInboxConnectionData, inboxReady } from "./social-inbox.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
-import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
+import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES, faultReply } from "./social-business.mjs";
 
 export const CONNECT_REDIRECT_URI = "https://apex-api.farfromtimnah.workers.dev/api/social/meta/callback";
 export const CONNECT_PORTAL_URL = "https://apex.resonateai.online/portal.html";
@@ -83,9 +83,15 @@ export function cleanLabel(v, max) {
 const cleanHandleText = (v) => cleanLabel(v, 40).replace(/[^A-Za-z0-9._]/g, "");
 const log = (what, e) => console.log("social connect " + what + ": " + scrub(e && (e.message || e.name || e)));
 const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
-const notYet = (deps) => deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false });
+const notYet = (deps, why) => { if (why) { console.log("social connect not available: " + why); } return notYetBody(deps); };
+const notYetBody = (deps) => deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false });
 const tooMany = (deps) => deps.jsonErr2("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment.", 429);
-const expired = (deps) => deps.jsonErr2("Esta conexão expirou. Comece de novo.", "This connection expired. Start again.", 410);
+const EXPIRED_WHY = {
+    none: ["nenhuma conexão pendente foi encontrada, ela já foi usada ou passou de 10 minutos", "no pending connection was found, it was already used, or it is older than 10 minutes"],
+    sealed: ["a lista guardada não pôde ser aberta", "the stored list could not be opened"],
+    claimed: ["outro clique já usou esta conexão", "another click already used this connection"]
+};
+const expired = (deps, why) => { const w = EXPIRED_WHY[why] || EXPIRED_WHY.none; console.log("social connect: pending connection refused, reason " + (EXPIRED_WHY[why] ? why : "none")); return deps.jsonErr2("Esta conexão expirou (" + w[0] + "). Comece de novo.", "This connection expired (" + w[1] + "). Start again.", 410); };
 
 // ---- ready ----------------------------------------------------------------------------------------------------------------
 const READY = new WeakMap();
@@ -94,11 +100,12 @@ export async function connectReady(env) {
         const hit = READY.get(env.DB);
         if (hit && Date.now() - hit < 60000) { return true; }
         const res = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('social_connect_pending', 'social_connect_grant', 'social_usage_business')").all();
-        if (((res && res.results) || []).length !== 3) { return false; }
-        if (!(await inboxReady(env))) { return false; }
+        const have = ((res && res.results) || []).length;
+        if (have !== 3) { console.log("social connect not ready: " + have + " of the 3 connect tables exist (social_connect_pending, social_connect_grant, social_usage_business)"); return false; }
+        if (!(await inboxReady(env))) { console.log("social connect not ready: the inbox tables are not ready (inboxReady returned false)"); return false; }
         READY.set(env.DB, Date.now());
         return true;
-    } catch (e) { return false; }
+    } catch (e) { log("readiness check threw", e); return false; }
 }
 // Which Meta app the CLIENT connect uses (worker/social-meta.mjs clientMetaApp): the client names when both the id and the secret
 // are set, exactly today's names and built in id when neither is, and "not available" when only one is (mode partial).
@@ -108,6 +115,11 @@ const configured = (env, deps) => {
     const c = clientMetaApp(env);
     return c.mode !== "partial" && !!(c.mode === "client" ? c.appSecret : oldSecret(env)) && !!deps && typeof deps.seal === "function" && typeof deps.open === "function";
 };
+const notConfiguredWhy = (env, deps) => {
+    const c = clientMetaApp(env);
+    if (c.mode === "partial") { return "the client Meta app id and secret are not both set (or the id is not digits)"; }
+    if (!(c.mode === "client" ? c.appSecret : oldSecret(env))) { return "no Meta app secret is set"; }
+    return "the seal or open function is missing from the Worker"; };
 const appIdOf = (env) => {
     const c = clientMetaApp(env);
     if (c.mode === "client") { return c.appId; }
@@ -159,8 +171,10 @@ async function tokenCall(env, deps, params) {
         const res = await deps.fetch(TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(all).toString(), signal: ctl(10000) });
         const body = await read(res);
         if (res.ok && body && typeof body.access_token === "string" && body.access_token) { return { ok: true, token: body.access_token }; }
+        // HTTP 200 with no token in the answer is its own case, never shown as a status code
+        if (res.ok) { return { ok: false, code: "notoken" }; }
         return { ok: false, code: body && body.error && Number.isFinite(Number(body.error.code)) ? Number(body.error.code) : res.status };
-    } catch (e) { return { ok: false, code: "network" }; }
+    } catch (e) { return { ok: false, code: /abort|timeout/i.test(String(e && (e.name + " " + e.message))) ? "timeout" : "network" }; }
 }
 const graphDeps = (env, deps) => Object.assign({}, deps, { appSecret: appSecretOf(env) });
 
@@ -174,20 +188,20 @@ async function pendingOf(env, business, userRef, id, ms) {
 async function openPages(env, deps, row) {
     try {
         const data = JSON.parse(await deps.open(env, row.sealed_pages));
-        if (!data || !Array.isArray(data.pages) || !DIGITS.test(String(data.u))) { return null; }
+        if (!data || !Array.isArray(data.pages) || !DIGITS.test(String(data.u))) { console.log("social connect: the sealed Page list has the wrong shape (pages array " + !!(data && Array.isArray(data.pages)) + ")"); return null; }
         return data;
-    } catch (e) { return null; }
+    } catch (e) { log("could not open the sealed Page list", e); return null; }
 }
 const userMark = async (userRef) => (await sha256Hex("user:" + userRef)).slice(0, 32);
 const pageKey = async (pendingId, pageId) => (await sha256Hex("page:" + pendingId + ":" + pageId)).slice(0, 24);
 
 // ---- start -----------------------------------------------------------------------------------------------------------------
 async function startAction(env, deps, business, user, body, ms) {
-    if (!configured(env, deps)) { return notYet(deps); }
+    if (!configured(env, deps)) { return notYet(deps, notConfiguredWhy(env, deps)); }
     // "instagram" asks for the Instagram only login; it exists only when its own configuration id is set (never a fallback to the Facebook one).
     const igOnly = !!body && body.kind === "instagram";
     if (body && body.kind !== undefined && body.kind !== "instagram" && body.kind !== "facebook") { return bad(deps); }
-    if (igOnly && !clientInstagramConfigId(env)) { return notYet(deps); }
+    if (igOnly && !clientInstagramConfigId(env)) { return notYet(deps, "the Instagram only login configuration id is not set (or the client app is not fully set)"); }
     const userRef = clientActor(user);
     await env.DB.prepare("DELETE FROM social_connect_pending WHERE business_id = ? AND expires_at < ?").bind(business, iso(ms)).run();
     const live = await env.DB.prepare("SELECT COUNT(*) n FROM social_connect_pending WHERE business_id = ?").bind(business).first();
@@ -422,9 +436,9 @@ async function instagramOnlyCallback(env, deps, row, token, drop) {
 // ---- pages: the Pages the person may choose from (name and an opaque id only) ----------------------------------------------------
 async function pagesAction(request, env, deps, business, user, ms) {
     const row = await pendingOf(env, business, clientActor(user), new URL(request.url).searchParams.get("pending"), ms);
-    if (!row) { return expired(deps); }
+    if (!row) { return expired(deps, "none"); }
     const data = await openPages(env, deps, row);
-    if (!data) { return expired(deps); }
+    if (!data) { return expired(deps, "sealed"); }
     const out = [];
     for (const p of data.pages) { const item = { id: await pageKey(row.id, p.id), name: p.name || (p.igOnly ? "Instagram" : "Facebook Page"), instagram: !!p.ig, instagram_handle: p.ig ? p.ig.username : "" };
         if (p.igOnly) { item.instagram_only = true; }   // only on the Instagram only path: the Facebook answer keeps exactly its four keys
@@ -468,30 +482,32 @@ async function subscribe(env, deps, pageId, pageToken) {
     // they are read and kept. If the read fails, today's plain subscribe is used (a fresh connect must not be lost to a read).
     const c = clientMetaApp(env);
     const have = c.mode === "client" ? await ownSubscribedFields(g, pageId, pageToken, c.appId) : null;
+    let last = null;
     for (const fields of [PAGE_FIELDS_WIDE, PAGE_FIELDS_BASE]) {
         const send = have && have.ok ? unionFields(have.fields, fields) : fields;
         const r = await metaGraph(g, pageToken, "POST", "/" + pageId + "/subscribed_apps", { subscribed_fields: send.join(",") });
         if (r.ok) { return { ok: true, fields: send }; }
-        if (r.kind === "auth" || r.kind === "transient" || r.kind === "rate") { return { ok: false, kind: r.kind }; }
+        last = r;
+        if (r.kind === "auth" || r.kind === "transient" || r.kind === "rate") { return { ok: false, kind: r.kind, status: r.status, code: r.code }; }
     }
-    return { ok: false, kind: "refused" };
+    return { ok: false, kind: "refused", status: last && last.status, code: last ? last.code : null };
 }
 async function pickAction(env, deps, business, user, body, ms) {
-    if (!configured(env, deps)) { return notYet(deps); }
+    if (!configured(env, deps)) { return notYet(deps, notConfiguredWhy(env, deps)); }
     if (typeof body.page !== "string" || !/^[0-9a-f]{24}$/.test(body.page)) { return bad(deps); }
     const language = body.language === undefined ? "en" : body.language;
     if (!["en", "pt"].includes(language)) { return bad(deps); }
     const userRef = clientActor(user);
     const row = await pendingOf(env, business, userRef, body.pending, ms);
-    if (!row) { return expired(deps); }
+    if (!row) { return expired(deps, "none"); }
     const data = await openPages(env, deps, row);
-    if (!data) { return expired(deps); }
+    if (!data) { return expired(deps, "sealed"); }
     let page = null;
     for (const p of data.pages) { if (await pageKey(row.id, p.id) === body.page) { page = p; break; } }
-    if (!page) { return deps.jsonErr("Not found", 404); }
+    if (!page) { console.log("social connect pick: the chosen Page key matched none of the " + data.pages.length + " Pages offered"); return deps.jsonErr2("Essa página não está na lista oferecida. Comece de novo.", "That Page is not in the list that was offered (" + data.pages.length + " offered). Start again.", 404); }
     // The pending record is used once, whatever happens next: a second click (or a replay) finds nothing.
     const claim = await env.DB.prepare("UPDATE social_connect_pending SET used_at = ? WHERE id = ? AND business_id = ? AND used_at IS NULL").bind(iso(ms), row.id, business).run();
-    if (Number(claim.meta && claim.meta.changes) !== 1) { return expired(deps); }
+    if (Number(claim.meta && claim.meta.changes) !== 1) { return expired(deps, "claimed"); }
     const done = async () => { await env.DB.prepare("DELETE FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(row.id, business).run(); };
     try {
         if (page.igOnly) { return await pickInstagramOnly(env, deps, business, userRef, data, page, language, row, done, ms); }
@@ -501,7 +517,7 @@ async function pickAction(env, deps, business, user, body, ms) {
         const look = await metaGraph(g, page.t, "GET", "/" + page.id, { fields: "instagram_business_account{id,username}" });
         if (look.ok) { const a = look.data.instagram_business_account; ig = a && DIGITS.test(String(a.id)) ? { id: String(a.id), username: cleanHandleText(a.username) } : null; }
         else if (look.kind === "auth") { await done(); return deps.jsonErr2("O Facebook recusou a conexão. Conecte de novo.", "Facebook refused the connection. Connect again.", 502); }
-        else { ig = page.ig; }
+        else { console.log("social connect pick: reading the Page's Instagram link failed (" + failWord(look) + "); using the one seen at sign in"); ig = page.ig; }
         // Nobody else's account: a Page or an Instagram account that ANY other business holds (Apex's own included) is refused.
         // This one statement looks across businesses on purpose; it reads only business ids and tells the caller nothing but "taken".
         const ids = [page.id].concat(ig ? [ig.id] : []);
@@ -515,6 +531,7 @@ async function pickAction(env, deps, business, user, body, ms) {
         const granted = Array.isArray(data.g) ? data.g.filter((x) => typeof x === "string" && NAME_RE.test(x)) : [];
         const sealed = await deps.seal(env, page.t);
         const sub = await subscribe(env, deps, page.id, page.t);
+        if (!sub.ok) { console.log("social connect pick: webhook subscribe for the Page failed (" + sub.kind + (sub.status ? ", HTTP " + sub.status : "") + (sub.code !== null && sub.code !== undefined ? ", Meta code " + sub.code : "") + "); the connection is saved with webhook_subscribed 0"); }
         const upsert = (id, network, name, handle, accountId) => env.DB.prepare(
             "INSERT INTO social_connection (id, business_id, network, account_key, language, name, handle, account_id, sealed_token, scopes, state, page_id, token_kind, webhook_subscribed, connected_by, connected_at) " +
             "VALUES (?, ?, ?, 'main', ?, ?, ?, ?, ?, ?, 'connected', ?, 'page', ?, ?, ?) " +
@@ -610,13 +627,14 @@ async function disconnectAction(env, deps, business, body, ms) {
             const token = await deps.open(env, c.sealed_token);
             const r = token ? await unsubscribeOwn(env, deps, c.account_id, token) : { ok: false };
             unsubscribed = !!r.ok;
+            if (!r.ok) { console.log("social connect disconnect: unsubscribing the Page at Meta failed (" + (r.kind || "other") + (r.status ? ", HTTP " + r.status : "") + (r.code !== null && r.code !== undefined ? ", Meta code " + r.code : "") + "); the erase of Apex's own data goes on"); }
         } catch (e) { unsubscribed = false; log("unsubscribe failed", e); }
     }
     // A connected YouTube channel of this business is NOT touched by this (worker/social-erase.mjs): it has its own Disconnect.
     // What an unfinished YouTube connect left behind is released at Google first (the hook comes from worker/index.js).
     const releaseYoutube = deps.social && typeof deps.social.youtubeRelease === "function" ? (e, b, at) => deps.social.youtubeRelease(e, deps, b, at) : undefined;
     const r = await eraseSocialBusiness(env, { deleteInboxConnectionData, releaseYoutube }, business, ms);
-    if (!r.ok) { return deps.jsonErr("Forbidden", 403); }
+    if (!r.ok) { console.log("social connect disconnect: the erase was refused for business " + business + " (not on the client list)"); return deps.jsonErr2("Não foi possível apagar: esta conta não está na lista de clientes.", "Could not erase: this account is not on the client list.", 403); }
     return deps.jsonOk({
         disconnected: true, unsubscribed, counts: { accounts: r.connections, conversations: r.conversations, messages: r.messages, files: r.files, rows: r.rows },
         note_en: "Everything Apex stored for your Facebook and Instagram was deleted. Posts already published stay on your Facebook and Instagram. To also end the permission on Facebook's side, open Facebook Settings, Apps and websites, and remove Apex.",
@@ -644,15 +662,15 @@ export async function handlePortalSocialConnect(request, env, action, deps) {
     const user = await deps.authenticate(request, env);
     const gate = socialGate(user, deps, "client");
     if (gate.status === 401) { return deps.jsonErr("Unauthorized", 401); }
-    if (gate.status !== 200) { return deps.jsonErr("Forbidden", 403); }
+    if (gate.status !== 200) { console.log("social connect " + action + ": refused, the gate answered " + gate.status); return deps.jsonErr("Forbidden", 403); }
     if (!CONNECT_ACTIONS[action]) { return deps.jsonErr("Not found", 404); }
     if (request.method !== CONNECT_ACTIONS[action]) { return deps.jsonErr("Method not allowed", 405); }
     const business = gate.business;
     try {
         const ms = nowOf(deps);
-        if (!(await connectReady(env))) { return action === "state" ? deps.jsonOk({ available: false, connected: false, accounts: [], granted: [], features: [], time: iso(ms) }) : notYet(deps); }
+        if (!(await connectReady(env))) { return action === "state" ? deps.jsonOk({ available: false, connected: false, accounts: [], granted: [], features: [], time: iso(ms) }) : (console.log("social connect " + action + ": not available (tables not ready)"), notYet(deps)); }
         if (CONNECT_LIMITED.includes(action) && await clientLimited(env, business, user)) { return tooMany(deps); }
-        if (!user.username) { return deps.jsonErr("Forbidden", 403); }
+        if (!user.username) { console.log("social connect " + action + ": refused, this sign in has no login name of its own"); return deps.jsonErr2("Esta conta não tem um nome de login próprio.", "This sign in has no login name of its own.", 403); }
         if (action === "state") { return await stateAction(env, deps, business, ms); }
         if (action === "pages") { return await pagesAction(request, env, deps, business, user, ms); }
         if (action === "start") {
@@ -664,7 +682,6 @@ export async function handlePortalSocialConnect(request, env, action, deps) {
         if (action === "pick") { return await pickAction(env, deps, business, user, body, ms); }
         return await disconnectAction(env, deps, business, body, ms);
     } catch (e) {
-        log(action + " failed", e);
-        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+        return faultReply(deps, "social connect", action, e);
     }
 }

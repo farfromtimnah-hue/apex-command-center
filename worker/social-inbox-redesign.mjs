@@ -7,7 +7,7 @@
 
 import { inboxReady, INBOX_BUSINESS } from "./social-inbox.mjs";
 import { scrub, metaPageToken } from "./social-meta.mjs";
-import { socialGate } from "./social-business.mjs";
+import { socialGate, faultReply } from "./social-business.mjs";
 import { conversationLabel } from "./social-inbox-people.mjs";
 import { describeItem, parseMarker, rowSentence, isEmojiOnly, emojiOf } from "./social-inbox-kinds.mjs";
 import { lookupProfilePicture, lookupMentionPicture } from "./social-inbox-pictures.mjs";
@@ -554,7 +554,6 @@ export async function handleBsSocialInboxPlus(request, env, action, deps, extra)
         if (action === "translate-selftest") { return await translateSelftest(env, d, user); }
         return d.jsonErr("Not found", 404);
     } catch (e) {
-        console.error("handleBsSocialInboxPlus " + action, scrub(e && e.message));
-        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+        return faultReply(deps, "social inbox plus", action, e);
     }
 }

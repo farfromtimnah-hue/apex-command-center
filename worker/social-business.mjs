@@ -72,5 +72,15 @@ export async function clientLimited(env, business, user) {
         if (!env || !env.SOCIAL_LIMITER) { return false; }
         const r = await env.SOCIAL_LIMITER.limit({ key: business + ":" + String((user && user.username) || "") });
         return !(r && r.success);
-    } catch (e) { return false; }
+    } catch (e) { console.log("social client limiter unreachable, the person is let through: " + String((e && e.message) || e).slice(0, 120)); return false; }
+}
+
+// The answer for an unexpected fault inside a route (rule 15): the log line and the answer both name the route and the action and the
+// kind of fault (its class name, e.g. "TypeError", and a scrubbed first 120 characters in the LOG only), never a token or a secret.
+export function faultReply(deps, route, action, e) {
+    const kind = String((e && e.name) || "Error").replace(/[^A-Za-z0-9_]/g, "").slice(0, 40) || "Error";
+    const text = String((e && e.message) || "").replace(/(Bearer\s+\S+|access_token\S*|EAA[A-Za-z0-9_-]*|[A-Za-z0-9_-]{30,})/g, "[removed]").slice(0, 120);
+    console.log(route + " " + action + " failed with HTTP 500: " + kind + (text ? ", " + text : ""));
+    const tag = " [" + route + " " + String(action).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) + ": server fault " + kind + "]";
+    return deps.jsonErr2("Não foi possível agora. Tente novamente." + tag, "That did not work. Please try again." + tag, 500);
 }

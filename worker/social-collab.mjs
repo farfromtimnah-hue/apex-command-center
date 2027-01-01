@@ -22,6 +22,7 @@
 // that a JSON body is accepted on the POST (Meta's example puts media_id and accept in the address); the exact answer
 // shape of collaborative_media_search; what Meta answers for a request that was already answered.
 
+import { faultReply } from "./social-business.mjs";
 import { resolveToken, metaGraph, metaPageToken, scrub } from "./social-meta.mjs";
 import { INBOX_BUSINESS, STAFF_ROLES, attachmentHostOk, accountLabel, staffRows, sendGrouped, inboxReady } from "./social-inbox.mjs";
 
@@ -496,7 +497,6 @@ export async function handleBsSocialCollab(request, env, action, deps) {
         }
         return deps.jsonErr("Not found", 404);
     } catch (e) {
-        console.error("handleBsSocialCollab " + action, scrub(e && e.message));
-        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+        return faultReply(deps, "social collab", action, e);
     }
 }

@@ -36,13 +36,13 @@ export async function commentsReady(env) {
         const hit = cmReadyCache.get(env.DB);
         if (hit && Date.now() - hit < 60000) { return true; }
         const res = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('social_inbox_comment', 'social_inbox_mention')").all();
-        if (((res && res.results) || []).length < 2) { return false; }
+        if (((res && res.results) || []).length < 2) { console.log("social inbox comments not ready: " + (((res && res.results) || []).length) + " of the 2 comment tables exist"); return false; }
         const cols = await env.DB.prepare("PRAGMA table_info(social_inbox_usage)").all();
         const have = new Set(((cols && cols.results) || []).map((r) => r.name));
-        if (!have.has("comment_rows") || !have.has("comment_alerted")) { return false; }
+        if (!have.has("comment_rows") || !have.has("comment_alerted")) { console.log("social inbox comments not ready: social_inbox_usage lacks comment_rows or comment_alerted"); return false; }
         cmReadyCache.set(env.DB, Date.now());
         return true;
-    } catch (e) { return false; }
+    } catch (e) { cmLogFail("readiness check threw", e); return false; }
 }
 
 // ---- reading a webhook body (the changes part) ------------------------------------------------
@@ -127,7 +127,7 @@ async function findPost(env, deps, conn, mediaId, tok) {
     if (!tok || !tok.ok) { return { title: "", link: "", checked: false }; }
     const fields = conn.network === "instagram" ? "caption,permalink,media_type" : "message,permalink_url";
     const r = await metaGraph(deps, tok.pageToken, "GET", "/" + mediaId, { fields });
-    if (!r.ok) { return { title: "", link: "", checked: false }; }
+    if (!r.ok) { console.log("social comments: looking up the post a comment is on failed (" + scrub(r.kind) + ", HTTP " + r.status + ", Meta code " + r.code + "); the post title stays empty"); return { title: "", link: "", checked: false }; }
     const caption = conn.network === "instagram" ? r.data.caption : r.data.message;
     const link = conn.network === "instagram" ? r.data.permalink : r.data.permalink_url;
     return { title: titleStart(typeof caption === "string" ? caption : "", POST_CAPTION_START), link: typeof link === "string" && /^https:\/\//.test(link) ? link.slice(0, 500) : "", checked: true };

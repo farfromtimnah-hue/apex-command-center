@@ -9,7 +9,7 @@ import { inboxReady, addInboxUsage } from "./social-inbox.mjs";
 import { commentsReady, deleteCommentsByAuthor } from "./social-inbox-comments.mjs";
 import { metaGraph, metaPageToken, scrub } from "./social-meta.mjs";
 import { lookupProfile, writeProfile, cleanHandle } from "./social-inbox-people.mjs";
-import { socialGate, clientActor, clientLimited } from "./social-business.mjs";
+import { socialGate, clientActor, clientLimited, faultReply } from "./social-business.mjs";
 import { redesignReady, staffPeople, topicExists } from "./social-inbox-redesign-lib.mjs";
 
 const CR_ID_RE = /^[A-Za-z0-9_:.\-]{1,80}$/;
@@ -451,8 +451,7 @@ async function crHandle(request, env, action, deps, user) {
         if (action === "people-delete") { return await deletePeople(env, d, body, actor, ms); }
         return d.jsonErr("Not found", 404);
     } catch (e) {
-        console.error("handleBsSocialComments " + action, scrub(e && e.message));
-        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+        return faultReply(deps, "social comments", action, e);
     }
 }
 

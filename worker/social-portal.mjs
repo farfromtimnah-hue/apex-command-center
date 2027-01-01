@@ -15,7 +15,7 @@
 // handlePortalSocialPosts, handlePortalSocialConnect, connectReady, socialCards, socialRefresh): passed in, so this file
 // imports only the business rules and stays a plain table of routes.
 
-import { socialGate, clientLimited } from "./social-business.mjs";
+import { socialGate, clientLimited, faultReply } from "./social-business.mjs";
 
 const BASE = "/api/portal/social";
 // [method, path under /api/portal/social, which handler, the action]. Exact matches only.
@@ -98,8 +98,7 @@ async function portalStats(request, env, action, deps) {
         const done = await deps.social.refresh(env, business, id || null, ms, deps);
         return done ? deps.jsonOk(done) : deps.jsonErr("Not found", 404);
     } catch (e) {
-        console.error("portalStats " + action, e && e.name);
-        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+        return faultReply(deps, "social numbers", action, e);
     }
 }
 

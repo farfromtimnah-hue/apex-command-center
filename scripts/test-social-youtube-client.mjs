@@ -314,19 +314,19 @@ const NEW_ROUTES = [["POST", "/start"], ["GET", "/channels"], ["POST", "/pick"],
 {   // code exchange failure, denied, no code
     const env = makeEnv(), g = google(env, { exchange: "refuse" });
     const u = await upToChannels(env, g);
-    t("a refused code exchange: the word failed, nothing kept, no token in the log", [u.cb.word, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, ytConn(env, CLIENT)], ["failed", 0, undefined]);
+    t("a refused code exchange: the word failed, nothing kept, no token in the log", [u.cb.word, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, ytConn(env, CLIENT)], ["failed-token-invalidgrant", 0, undefined]);
     const s = await Y(env, g, "client:test", "POST", "/start", { body: {} });
     t("the person pressed Cancel on Google's screen: the word denied, nothing kept, nothing asked of Google", [(await callback(env, g, { error: "access_denied", state: stateOf(s.json.url) })).word, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["denied", 0]);
     const s2 = await Y(env, g, "client:test", "POST", "/start", { body: {} });
-    t("no code at all: failed", (await callback(env, g, { state: stateOf(s2.json.url) })).word, "failed");
+    t("no code at all: failed", (await callback(env, g, { state: stateOf(s2.json.url) })).word, "failed-nocode");
     const s3 = await Y(env, g, "client:test", "POST", "/start", { body: {} });
     g.exchange = "ok"; g.challenge = "not-the-challenge";
-    t("a wrong verifier (PKCE) is refused by Google and nothing is kept", [(await callback(env, g, { code: g.code, state: stateOf(s3.json.url) })).word, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed", 0]);
+    t("a wrong verifier (PKCE) is refused by Google and nothing is kept", [(await callback(env, g, { code: g.code, state: stateOf(s3.json.url) })).word, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed-token-invalidgrant", 0]);
 }
 {   // missing refresh token
     const env = makeEnv(), g = google(env, { noRefresh: true });
     const u = await upToChannels(env, g);
-    t("no refresh token from Google: refused, nothing kept, and the grant is taken back with the access token (body only)", [u.cb.word, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, g.revoked, g.gcalls.filter((c) => /revoke/.test(c.path)).map((c) => [c.method, c.query])], ["failed", 0, [S.access], [["POST", ""]]]);
+    t("no refresh token from Google: refused, nothing kept, and the grant is taken back with the access token (body only)", [u.cb.word, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, g.revoked, g.gcalls.filter((c) => /revoke/.test(c.path)).map((c) => [c.method, c.query])], ["failed-norefresh", 0, [S.access], [["POST", ""]]]);
 }
 {   // one permission unticked on Google's screen
     for (const missing of YT_CLIENT_SCOPES.slice(1)) {
@@ -340,7 +340,7 @@ const NEW_ROUTES = [["POST", "/start"], ["GET", "/channels"], ["POST", "/pick"],
     const env2 = makeEnv(), g2 = google(env2); g2.owns[S.access] = [];
     t("a Google account with no channel: the word nochannel, nothing kept, and NOT revoked (Apex cannot tell whose grant it is: the login may manage a connected channel)", [(await upToChannels(env2, g2)).cb.word, g2.revoked, rows(env2, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["nochannel", [], 0]);
     const env3 = makeEnv(), g3 = google(env3, { channelsFail: true });
-    t("Google would not say which channel: failed, nothing kept", [(await upToChannels(env3, g3)).cb.word, rows(env3, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed", 0]);
+    t("Google would not say which channel: failed, nothing kept", [(await upToChannels(env3, g3)).cb.word, rows(env3, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed-channel-500", 0]);
 }
 
 // ============ PHASE 2: pick ==============================================================================================
@@ -814,7 +814,7 @@ async function fullBusiness(env, g, who, business, tokens) {
     g2.deps.seal = async () => { throw new Error("seal failed"); };
     const cb = await callback(env2, g2, { code: g2.code, state: stateOf(s2.json.url) });
     g2.deps.seal = realSeal;
-    t("S3 when the callback cannot keep the sign in after the exchange, the grant is taken back at Google and nothing is kept", [cb.word, g2.revoked, rows(env2, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed", [S.refresh], 0]);
+    t("S3 when the callback cannot keep the sign in after the exchange, the grant is taken back at Google and nothing is kept", [cb.word, g2.revoked, rows(env2, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed-keep", [S.refresh], 0]);
 }
 {   // S4: the answers say "taken back at Google" only when it was
     const env = makeEnv(), g = google(env);

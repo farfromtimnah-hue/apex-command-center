@@ -104,7 +104,7 @@ async function graph(deps, token, path) {
         res = await deps.fetch(SOCIAL_GRAPH + path, opts);
         data = await res.json();
     } catch (e) {
-        return { ok: false, kind: "error", code: res ? "http " + res.status : "network" };
+        return { ok: false, kind: "error", code: res ? "http " + res.status + " unreadable" : (/abort|timeout/i.test(String(e && (e.name + " " + e.message))) ? "timeout" : "network") };
     }
     if (res.ok && data && !data.error) { return { ok: true, data: data }; }
     const c = data && data.error ? Number(data.error.code) : 0;
@@ -229,6 +229,7 @@ async function syncConnection(env, deps, conn, ms) {
         if (out.error && out.error.kind === "auth") { out = await ADAPTERS[conn.network](deps, token, conn); }
     } catch (e) {
         out = { error: (e && e.social) || { kind: "error", code: "internal" } };
+        console.log("social numbers: " + String(conn.network) + " sync for connection " + String(conn.id).slice(0, 60) + " failed (" + String(out.error.kind) + ", " + String(out.error.code).replace(/[^A-Za-z0-9 _.:-]/g, "").slice(0, 60) + (e && !e.social ? ", " + String(e.name || "Error").slice(0, 30) : "") + ")");
     }
     // Disconnected while Google was answering: nothing is written back.
     if (conn.network === "youtube") {

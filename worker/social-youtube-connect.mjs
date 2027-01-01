@@ -26,7 +26,7 @@
 //   deps = { fetch, open, seal, authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, now?, social?: { refresh, kitFor } }
 
 import { YT_AUTH_URL, YT_DATA, YT_REDIRECT, youtubeSetUp, ytCall, tokenRequest, revoke, youtubeDisconnect, cleanChannelText, cleanChannelHandle } from "./social-youtube.mjs";
-import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
+import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES, faultReply } from "./social-business.mjs";
 import { DAILY_CAP_DEFAULT } from "./social-publish.mjs";
 
 // The three permissions, and nothing else: the minimum Apex really calls for a client channel.
@@ -95,10 +95,10 @@ export async function youtubeClientReady(env) {
         const hit = READY.get(env.DB);
         if (hit && Date.now() - hit < 60000) { return true; }
         const res = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('social_youtube_pending', 'social_usage_bytes', 'social_youtube_auth', 'social_youtube_revoke', 'sched_account', 'sched_youtube_post')").all();
-        if (((res && res.results) || []).length !== 6) { return false; }
+        if (((res && res.results) || []).length !== 6) { log("not ready", ((res && res.results) || []).length + " of the 6 tables exist"); return false; }
         READY.set(env.DB, Date.now());
         return true;
-    } catch (e) { return false; }
+    } catch (e) { log("readiness check threw", e && e.name); return false; }
 }
 const configured = (env, deps) => youtubeSetUp(env) && !!deps && typeof deps.seal === "function" && typeof deps.open === "function";
 
@@ -241,17 +241,27 @@ async function startAction(env, deps, business, user, ms) {
 }
 
 // ---- the callback: Google sends the browser here with NO Apex session. Only the signed state is trusted. -------------------------
-function plainPage(status) {
+const PLAIN_WHY = {
+    not_ready: ["the connect tables or the Google settings are not ready on the server", "as tabelas ou as configurações do Google não estão prontas no servidor"],
+    used: ["this connection was already used, expired or not found", "esta conexão já foi usada, expirou ou não foi encontrada"],
+    claim_lost: ["another request was already handling this connection", "outra requisição já estava tratando esta conexão"],
+    internal: ["an internal error happened after Google returned (see the Worker log line \"youtube client connect callback failed\")", "ocorreu um erro interno depois do retorno do Google (veja a linha \"youtube client connect callback failed\" no log do Worker)"]
+};
+function plainPage(status, why) {
+    const w = PLAIN_WHY[why] || null;
+    if (why) { log("callback refused", "status " + (status || 400) + " reason " + String(why).replace(/[^a-z_]/g, "")); }
     const html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>Apex</title></head><body>" +
-        "<p>This link is not valid or has expired. Go back to Apex and press Connect YouTube again.</p>" +
-        "<p>Este link n&atilde;o &eacute; v&aacute;lido ou expirou. Volte ao Apex e toque em Conectar o YouTube de novo.</p></body></html>";
+        "<p>This link is not valid or has expired. Go back to Apex and press Connect YouTube again.</p>" + (w ? "<p>Reason: " + w[0] + ".</p>" : "") +
+        "<p>Este link n&atilde;o &eacute; v&aacute;lido ou expirou. Volte ao Apex e toque em Conectar o YouTube de novo.</p>" + (w ? "<p>Motivo: " + w[1] + ".</p>" : "") + "</body></html>";
     return new Response(html, { status: status || 400, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'" } });
 }
 const backToPortal = (word) => new Response(null, { status: 302, headers: { "Location": YT_CLIENT_PORTAL_URL + "?social_youtube=" + encodeURIComponent(word), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 
 // Answers a Response when this visit belongs to the client connect (or carries no usable state at all), and null when the
 // state is a staff one: worker/index.js then hands the visit to the staff callback, unchanged.
+const ytWord = (step, code) => ("failed-" + step + (code === undefined || code === null || code === "" ? "" : "-" + code)).replace(/[^A-Za-z0-9-]/g, "").slice(0, 40);
 export async function youtubeClientCallback(request, env, deps) {
+    let spent = false;
     try {
         const ms = nowOf(deps);
         const q = new URL(request.url).searchParams;
@@ -259,30 +269,31 @@ export async function youtubeClientCallback(request, env, deps) {
         // the signature first: a stranger's hit costs no database read
         const st = youtubeSetUp(env) ? await youtubeClientReadState(env, raw, ms) : null;
         if (!st) {
-            if (!raw || looksClient(raw)) { return plainPage(400); }   // no state, or a client state that is forged or too old
+            if (!raw || looksClient(raw)) { log("callback refused", "status 400 reason state missing, forged or too old"); return plainPage(400); }   // no state, or a client state that is forged or too old
             return null;                                              // anything else is the staff callback's to judge
         }
-        if (!configured(env, deps) || !(await youtubeClientReady(env))) { return plainPage(503); }
+        if (!configured(env, deps) || !(await youtubeClientReady(env))) { return plainPage(503, "not_ready"); }
         const row = await env.DB.prepare("SELECT * FROM social_youtube_pending WHERE id = ? AND business_id = ?").bind(st.p, st.b).first();
-        if (!row || !sameText(await userMark(row.user_ref), st.u) || row.used_at || row.sealed_channels || Date.parse(row.expires_at) <= ms || !sameText(row.state_hash, await sha256Hex(st.n))) { return plainPage(400); }
+        if (!row || !sameText(await userMark(row.user_ref), st.u) || row.used_at || row.sealed_channels || Date.parse(row.expires_at) <= ms || !sameText(row.state_hash, await sha256Hex(st.n))) { return plainPage(400, "used"); }
         // single use: the state is spent here, before anything is asked of Google
         const claim = await env.DB.prepare("UPDATE social_youtube_pending SET state_hash = 'spent' WHERE id = ? AND business_id = ? AND state_hash = ? AND used_at IS NULL AND sealed_channels IS NULL").bind(row.id, row.business_id, row.state_hash).run();
-        if (Number(claim.meta && claim.meta.changes) !== 1) { return plainPage(400); }
+        if (Number(claim.meta && claim.meta.changes) !== 1) { return plainPage(400, "claim_lost"); }
+        spent = true;
         const drop = async () => { await env.DB.prepare("DELETE FROM social_youtube_pending WHERE id = ? AND business_id = ?").bind(row.id, row.business_id).run(); };
         const code = q.get("code");
-        if (q.get("error")) { await drop(); return backToPortal(q.get("error") === "access_denied" ? "denied" : "failed"); }
-        if (!code || code.length > 2000) { await drop(); return backToPortal("failed"); }
+        if (q.get("error")) { log("Google returned an error instead of a code", q.get("error")); await drop(); return backToPortal(q.get("error") === "access_denied" ? "denied" : ytWord("google", q.get("error"))); }
+        if (!code || code.length > 2000) { log("Google returned no usable code", code ? "too long" : "missing"); await drop(); return backToPortal(ytWord("nocode")); }
         let verifier = "";
         try { verifier = await deps.open(env, row.verifier_sealed); } catch (e) { verifier = ""; }
-        if (!verifier) { await drop(); return backToPortal("failed"); }
+        if (!verifier) { log("the stored sign in check value could not be opened", "empty"); await drop(); return backToPortal(ytWord("verifier")); }
         // The code, the verifier and the client secret travel in the POST body only (tokenRequest), never in an address.
         const t = await tokenRequest(env, deps, { grant_type: "authorization_code", code: code, redirect_uri: YT_REDIRECT, code_verifier: verifier });
-        if (!t.ok) { log("code exchange refused", t.code); await drop(); return backToPortal("failed"); }
+        if (!t.ok) { log("code exchange refused", t.code); await drop(); return backToPortal(ytWord("token", String(t.code).replace(/^google /, "").replace(/^http /, "") )); }
         const access = String(t.data.access_token || ""), refresh = typeof t.data.refresh_token === "string" ? t.data.refresh_token : "";
         const granted = String(t.data.scope || "").split(/\s+/).filter(Boolean);
         const complete = YT_CLIENT_SCOPES.every((s) => granted.indexOf(s) !== -1);
         // Which channel is this? Asked before anything is kept (it needs the first permission; without it Google refuses).
-        let channels = null;
+        let channels = null, channelFail = null;
         if (granted.indexOf(YT_CLIENT_SCOPES[0]) !== -1) {
             const r = await ytCall(deps, access, YT_DATA + "/channels?part=id,snippet&mine=true&maxResults=" + MAX_CHANNELS);
             if (r.ok) {
@@ -290,14 +301,16 @@ export async function youtubeClientCallback(request, env, deps) {
                     const s = c.snippet || {};
                     return { id: String(c.id), title: cleanChannelText(s.title, 80), handle: cleanHandle(s.customUrl) };
                 });
-            } else { log("could not read the channel", r.code); }
+            } else { log("could not read the channel", r.code); channelFail = r.code; }
+            if (r.ok) { log("channels returned", String((channels || []).length)); }
         }
         const ids = channels ? channels.map((c) => c.id) : null;
         // Nothing is kept when a permission was unticked, when Google gave no refresh token, or when there is no channel.
         if (!complete || !refresh || !channels || !channels.length) {
             await safeRevoke(env, deps, row.business_id, ids, refresh || access);
             await drop();
-            return backToPortal(!complete ? "scopes" : (channels && !channels.length) ? "nochannel" : "failed");
+            log("nothing kept", "channels " + (channels ? channels.length : "not read") + ", all permissions " + complete + ", refresh token " + (refresh ? "present" : "missing"));
+            return backToPortal(!complete ? "scopes" : (channels && !channels.length) ? "nochannel" : !channels ? ytWord("channel", channelFail === null ? "noscope" : String(channelFail).replace(/^google /, "")) : ytWord("norefresh"));
         }
         // The access token is not kept. The refresh token waits sealed, for 10 minutes, for the person to confirm the channel.
         // The returning browser gets a fresh one time code; only its hash is kept. Nothing else opens this row.
@@ -312,11 +325,11 @@ export async function youtubeClientCallback(request, env, deps) {
             log("could not keep the sign in", e && e.name);
             await safeRevoke(env, deps, row.business_id, ids, refresh);
             await drop();
-            return backToPortal("failed");
+            return backToPortal(ytWord("keep"));
         }
     } catch (e) {
-        log("callback failed", e && e.name);
-        return plainPage(500);
+        log("callback failed", (e && e.name) + " " + String((e && e.message) || "").slice(0, 80));
+        return spent ? backToPortal(ytWord("internal")) : plainPage(500, "internal");
     }
 }
 
@@ -552,7 +565,6 @@ export async function handlePortalSocialYoutube(request, env, action, deps) {
         if (action === "pick") { return await pickAction(env, deps, business, user, body, ms); }
         return await disconnectAction(env, deps, business, body, ms);
     } catch (e) {
-        log(action + " failed", e && e.name);
-        return deps.jsonErr2("Não foi possível agora. Tente novamente.", "That did not work. Please try again.", 500);
+        return faultReply(deps, "social youtube connect", action, e);
     }
 }

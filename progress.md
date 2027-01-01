@@ -4824,3 +4824,8 @@ DONE: (phase 0) on ANY failed answer to a YouTube upload request one sched_log l
 UNPROVEN: WHO sent the 413 on 12/31/2026 and whether 100 MiB is the threshold. The chunked path is a hypothesis that Nicole's real teaser posts test; if it also fails, the proof line says who refused.
 NOT done: E1 to E4 (cancelled by Nicole), cross-tick resume (needs a new column), a live test (the real posts are the test).
 NEXT: after the deploy read the next tick's sched_log; when Nicole schedules the teasers read the diagnostic lines.
+
+## 2027-01-01 Apex client Meta settings (item 1 of 4), branch client-meta-settings
+DONE: the client Facebook Connect and the client rows of the publish tick read NEW names SOCIAL_CLIENT_META_APP_ID, SOCIAL_CLIENT_META_APP_SECRET, SOCIAL_CLIENT_META_LOGIN_CONFIG_ID (one helper, clientMetaApp in worker/social-meta.mjs). None set: exactly today's behavior (old names, built in Apex Social id, old secret proof). Id and secret set: the client app only (dialog, token exchanges, appsecret_proof; its own login configuration, never the old one). Only one of the two set, or an id that is not digits: the connect answers Not available yet. The admin paths and the old names are untouched. Tests: scripts/test-social-client-meta-app.mjs.
+UNPROVEN: that the client Graph calls of the inbox and numbers screens need a proof (they send none today and are unchanged); that Lead Sync has "Require app secret" on.
+NOT done (later items of this build): dispatcher, combined deletion, subscription guard.

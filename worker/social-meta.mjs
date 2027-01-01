@@ -162,6 +162,26 @@ export function stateForKind(kind) {
     return null;
 }
 
+// ---- the CLIENT Meta app ----------------------------------------------------------------
+// Customers connect their own Page through the CLIENT app. Three names, all optional:
+//   SOCIAL_CLIENT_META_APP_ID, SOCIAL_CLIENT_META_APP_SECRET, SOCIAL_CLIENT_META_LOGIN_CONFIG_ID
+// mode "old":     neither the id nor the secret is set. Everything behaves exactly as before this file knew about them:
+//                 the client connect uses SOCIAL_META_APP_ID (or the built in Apex Social id), SOCIAL_META_APP_SECRET and
+//                 SOCIAL_META_LOGIN_CONFIG_ID. The config name is ignored here: a login configuration belongs to ONE app.
+// mode "client":  the id (digits) and the secret are both set. The client connect, its token calls and the client rows'
+//                 appsecret_proof use THIS app only. The old names are never read for those, never changed.
+// mode "partial": one of the two is set, or the id is not digits. The client connect answers "Not available yet": an id
+//                 of one app with the secret of another would fail in a confusing way (or hide a typo).
+// The admin paths (staff inbox, its signature check, signed file links, deletion, system user tokens) never call this.
+export function clientMetaApp(env) {
+    const id = String((env && env.SOCIAL_CLIENT_META_APP_ID) || "").trim();
+    const secret = String((env && env.SOCIAL_CLIENT_META_APP_SECRET) || "").trim();
+    const config = String((env && env.SOCIAL_CLIENT_META_LOGIN_CONFIG_ID) || "").trim();
+    if (!id && !secret) { return { mode: "old" }; }
+    if (/^\d{1,40}$/.test(id) && secret) { return { mode: "client", appId: id, appSecret: secret, configId: /^\d{1,40}$/.test(config) ? config : "" }; }
+    return { mode: "partial" };
+}
+
 // ---- tokens ---------------------------------------------------------------------
 // Returns {ok:true, token, source:"sealed"|"secret"} or {ok:false, kind}.
 // kind: not_connected, missing_scope, needs_reconnect (bad_purpose for a wrong purpose name).

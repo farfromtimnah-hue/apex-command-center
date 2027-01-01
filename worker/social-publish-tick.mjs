@@ -8,7 +8,7 @@
 // A post goes out only when a person scheduled it: this tick moves scheduled to publishing and nothing
 // else moves an item to "scheduled". It reads nothing unless SOCIAL_PUBLISH_ENABLED is exactly "1".
 
-import { metaGraph, metaPageToken, resolveToken, stateForKind, missingPageTasks, scrub } from "./social-meta.mjs";
+import { metaGraph, metaPageToken, resolveToken, stateForKind, missingPageTasks, scrub, clientMetaApp } from "./social-meta.mjs";
 import {
     MAX_ITEMS_PER_TICK, MAX_OUTSIDE_REQUESTS_PER_TICK, CONTAINER_LEAD_MS, LOCK_MS, STALL_ALERT_MS, DAILY_CAP_DEFAULT, LIMITS,
     approvalHash, cleanCaption, failurePlan, isHumanApprover, nextStep, orderMedia, parseIdList, reasonOf, validateItem
@@ -110,8 +110,14 @@ async function unknownNow(env, deps, row, conn, code, text, ms, allowed) {
 // ---- the budget: outside requests per tick ---------------------------------------------------------------------------------
 function makeCtx(env, deps, ms) {
     const ctx = { left: MAX_OUTSIDE_REQUESTS_PER_TICK, env, ms };
+    // The appsecret_proof of a Graph call is made with the secret of the app that issued the token. Apex's own rows (system user
+    // tokens of the Apex Social app) always use the old secret. A client row uses the client app's secret when the client names are
+    // set, else the old one (exactly as before). run() below picks one per item; the items are worked one after the other.
+    ctx.secretApex = env.SOCIAL_META_APP_SECRET || deps.appSecret;
+    const client = clientMetaApp(env);
+    ctx.secretClient = client.mode === "client" ? client.appSecret : ctx.secretApex;
     ctx.deps = Object.assign({}, deps, {
-        appSecret: env.SOCIAL_META_APP_SECRET || deps.appSecret,
+        appSecret: ctx.secretApex,
         fetch: async (u, o) => { ctx.left--; return await deps.fetch(u, o); }
     });
     ctx.linkSecret = deps.linkSecret || env.HELP_LINK_SECRET;
@@ -459,6 +465,7 @@ export async function socialPublishTick(env, nowMs, deps) {
             if (step === "wait" || step === "none") { await maybeStall(env, deps, row, nowMs); continue; }
             if (n >= max) { await maybeStall(env, deps, row, nowMs); continue; }
             n++; processed++;
+            ctx.deps.appSecret = row.business_id === APEX_BUSINESS ? ctx.secretApex : ctx.secretClient;
             try { await processItem(ctx, deps, row, step); }
             catch (e) { console.error("social publish item failed", e && e.name); }
         }

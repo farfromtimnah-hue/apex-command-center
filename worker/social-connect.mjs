@@ -16,7 +16,7 @@
 //  - which Page fields POST /{page-id}/subscribed_apps accepts for this app: the wider list is tried first and, only if
 //    Meta refuses, the two fields the staff setup already uses.
 
-import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes } from "./social-meta.mjs";
+import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes, clientMetaApp } from "./social-meta.mjs";
 import { deleteInboxConnectionData, inboxReady } from "./social-inbox.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
 import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
@@ -94,12 +94,30 @@ export async function connectReady(env) {
         return true;
     } catch (e) { return false; }
 }
-const configured = (env, deps) => !!(env && String(env.SOCIAL_META_APP_SECRET || "").trim()) && !!deps && typeof deps.seal === "function" && typeof deps.open === "function";
-const appIdOf = (env) => (DIGITS.test(String((env && env.SOCIAL_META_APP_ID) || "")) ? String(env.SOCIAL_META_APP_ID) : CONNECT_APP_ID);
+// Which Meta app the CLIENT connect uses (worker/social-meta.mjs clientMetaApp): the client names when both the id and the secret
+// are set, exactly today's names and built in id when neither is, and "not available" when only one is (mode partial).
+const oldSecret = (env) => String((env && env.SOCIAL_META_APP_SECRET) || "").trim();
+const appSecretOf = (env) => { const c = clientMetaApp(env); return c.mode === "client" ? c.appSecret : oldSecret(env); };
+const configured = (env, deps) => {
+    const c = clientMetaApp(env);
+    return c.mode !== "partial" && !!(c.mode === "client" ? c.appSecret : oldSecret(env)) && !!deps && typeof deps.seal === "function" && typeof deps.open === "function";
+};
+const appIdOf = (env) => {
+    const c = clientMetaApp(env);
+    if (c.mode === "client") { return c.appId; }
+    return DIGITS.test(String((env && env.SOCIAL_META_APP_ID) || "")) ? String(env.SOCIAL_META_APP_ID) : CONNECT_APP_ID;
+};
+// The login configuration belongs to one app: the client one is used with the client app only, the old one with the old app only.
+const loginConfigOf = (env) => {
+    const c = clientMetaApp(env);
+    return c.mode === "client" ? c.configId : String((env && env.SOCIAL_META_LOGIN_CONFIG_ID) || "").trim();
+};
 
 // ---- the signed, single use, 10 minute state --------------------------------------------------------------------------------
 async function stateKey(env) {
-    const seed = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(env.SOCIAL_META_APP_SECRET || "")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    // A private signing key only (never sent to Meta). It stays on the old secret when that is set, so switching the client app
+    // never kills a connect in progress; with no old secret it falls back to the client secret.
+    const seed = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(env.SOCIAL_META_APP_SECRET || "") || appSecretOf(env)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     const derived = await crypto.subtle.sign("HMAC", seed, new TextEncoder().encode("apex-social-connect-state-v1"));
     return await crypto.subtle.importKey("raw", derived, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 }
@@ -127,7 +145,7 @@ export async function readState(env, state, ms) {
 // The secret, the code and the person's token go in the POST body ONLY: never in an address. If Meta refuses the body
 // form the connect fails plainly ("failed") and nothing is retried another way. Nothing of the answer but the token is kept.
 async function tokenCall(env, deps, params) {
-    const all = Object.assign({ client_id: appIdOf(env), client_secret: String(env.SOCIAL_META_APP_SECRET || "").trim() }, params);
+    const all = Object.assign({ client_id: appIdOf(env), client_secret: appSecretOf(env) }, params);
     const read = async (res) => { let b = null; try { b = await res.json(); } catch (e) { b = null; } return b; };
     const ctl = (ms) => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
     try {
@@ -137,7 +155,7 @@ async function tokenCall(env, deps, params) {
         return { ok: false, code: body && body.error && Number.isFinite(Number(body.error.code)) ? Number(body.error.code) : res.status };
     } catch (e) { return { ok: false, code: "network" }; }
 }
-const graphDeps = (env, deps) => Object.assign({}, deps, { appSecret: String(env.SOCIAL_META_APP_SECRET || "").trim() });
+const graphDeps = (env, deps) => Object.assign({}, deps, { appSecret: appSecretOf(env) });
 
 // ---- pending rows ----------------------------------------------------------------------------------------------------------
 async function pendingOf(env, business, userRef, id, ms) {
@@ -171,7 +189,7 @@ async function startAction(env, deps, business, user, ms) {
     const state = await signState(env, { p: id, b: business, u: await userMark(userRef), n: nonce, t: ms });
     const q = new URLSearchParams({ client_id: appIdOf(env), redirect_uri: CONNECT_REDIRECT_URI, state, response_type: "code" });
     // Facebook Login for Business: when Nicole has made a configuration, its public id replaces the scope list (Meta's rule).
-    const config = String((env && env.SOCIAL_META_LOGIN_CONFIG_ID) || "").trim();
+    const config = loginConfigOf(env);
     if (DIGITS.test(config)) { q.set("config_id", config); } else { q.set("scope", CONNECT_SCOPES.join(",")); }
     return deps.jsonOk({ url: DIALOG + "?" + q.toString() });
 }

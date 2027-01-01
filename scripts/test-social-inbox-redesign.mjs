@@ -403,6 +403,16 @@ const ment = (env, id, o) => env.raw.prepare("INSERT INTO social_inbox_mention (
   env.raw.exec("UPDATE social_inbox_mention SET author_handle = 'bad handle;drop' WHERE id = 'm1'");
   const calls = p.calls.length; await h.plus("pictures-refresh", {});
   t("a handle with odd characters is never sent to Meta", p.calls.slice(calls).filter((c) => /business_discovery/.test(String((c.params || {}).fields || ""))).length, 0);
+  // a person who tagged the account and also wrote to it: the picture kept for their conversation is used when Meta's lookup gives nothing
+  conv(env, "p9", { name: "Tagger Two", key: "17841400000099999", handle: "Tagger2", at: iso(T0) });
+  env.raw.exec("INSERT INTO social_inbox_person_pic (business_id, conversation_id, url, fetched_at) VALUES ('apex', 'p9', 'https://scontent-iad3-1.xx.fbcdn.net/v/t51/own.jpg?oh=3', '" + iso(T0) + "')");
+  ment(env, "m2", { handle: "tagger2", at: iso(T0) });
+  p.handlers.unshift({ test: (method, path, call) => /business_discovery/.test(String(call.params.fields || "")), reply: () => [200, { id: "x" }] });
+  await h.plus("pictures-refresh", {});
+  t("a mention by someone who already wrote to us shows the address kept for that conversation", rows(env, "SELECT url FROM social_inbox_person_pic WHERE conversation_id = 'mn:m2'")[0].url, "https://scontent-iad3-1.xx.fbcdn.net/v/t51/own.jpg?oh=3");
+  env.raw.exec("UPDATE social_inbox_person_pic SET fetched_at = '" + iso(T0 - 20 * 60000) + "' WHERE conversation_id = 'mn:m2'; UPDATE social_inbox_person_pic SET url = '' WHERE conversation_id = 'mn:m2'");
+  p.deps.now = () => T0; await h.plus("pictures-refresh", {});
+  t("a lookup that found nothing is tried again after ten minutes", rows(env, "SELECT url FROM social_inbox_person_pic WHERE conversation_id = 'mn:m2'")[0].url.length > 0, true);
 }
 
 // ---- erasing -----------------------------------------------------------------------------------------------------------------------------------

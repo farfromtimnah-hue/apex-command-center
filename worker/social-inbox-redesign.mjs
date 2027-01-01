@@ -345,7 +345,8 @@ export async function refreshPictures(env, deps, conversations, ms, max) {
 // The same for commenters (read by their id on Meta) and for people who mentioned or tagged the account (read by @handle). Fails silently to the letter.
 export async function refreshItemPictures(env, deps, ms, max) {
     const todo = [];
-    const stale = async (key) => { const row = await env.DB.prepare("SELECT fetched_at FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id = ?").bind(BIZ, key).first(); return !row || !row.fetched_at || ms - Date.parse(row.fetched_at) > PIC_STALE_MS; };
+    // an address is read again after a few hours; a lookup that found nothing is tried again after 10 minutes
+    const stale = async (key) => { const row = await env.DB.prepare("SELECT url, fetched_at FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id = ?").bind(BIZ, key).first(); return !row || !row.fetched_at || ms - Date.parse(row.fetched_at) > (row.url ? PIC_STALE_MS : 600000); };
     const cms = (await env.DB.prepare(commentThreadsSql(false, "") + " ORDER BY w.created_at DESC, w.id DESC LIMIT 12").bind(BIZ, BIZ).all()).results || [];
     for (const c of cms) { if (todo.length < max && c.author_key && /^\d{1,40}$/.test(String(c.author_key)) && await stale("cm:" + c.tkey)) { todo.push({ key: "cm:" + c.tkey, connection_id: c.connection_id, network: c.network, id: c.author_key, handle: null }); } }
     const mns = (await env.DB.prepare("SELECT m.id, m.connection_id, m.author_handle FROM social_inbox_mention m LEFT JOIN social_inbox_thread_state s ON s.business_id = m.business_id AND s.kind = 'mention' AND s.thread_key = m.id WHERE m.business_id = ? AND m.media_id <> '__poll__' AND m.status <> 'ignored' AND s.archived_at IS NULL AND m.author_handle IS NOT NULL ORDER BY m.created_at DESC LIMIT 12").bind(BIZ).all()).results || [];
@@ -362,6 +363,10 @@ export async function refreshItemPictures(env, deps, ms, max) {
             if (h.tok.ok) {
                 const r = t.handle ? await lookupMentionPicture(deps, h.tok.pageToken, h.conn.account_id, t.handle) : await lookupProfilePicture(deps, h.tok.pageToken, t.network, t.id);
                 url = r.ok ? cleanPicUrl(r.url) : "";
+            }
+            if (!url && t.handle) {   // the same person already wrote to us: use the address kept for their conversation (the same business, the same @handle)
+                const own = await env.DB.prepare("SELECT p.url AS url FROM social_inbox_person_pic p JOIN social_inbox_conversation c ON c.id = p.conversation_id AND c.business_id = p.business_id WHERE p.business_id = ? AND c.network = 'instagram' AND LOWER(c.customer_handle) = LOWER(?) AND p.url <> '' ORDER BY p.fetched_at DESC LIMIT 1").bind(BIZ, t.handle).first();
+                url = own ? cleanPicUrl(own.url) : "";
             }
             await env.DB.prepare("INSERT INTO social_inbox_person_pic (business_id, conversation_id, url, fetched_at) VALUES (?, ?, ?, ?) ON CONFLICT (business_id, conversation_id) DO UPDATE SET url = excluded.url, fetched_at = excluded.fetched_at")
                 .bind(BIZ, t.key, url, new Date(ms).toISOString()).run();

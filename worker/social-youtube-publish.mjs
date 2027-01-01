@@ -8,11 +8,12 @@
 //   1. POST the title, words and settings to the upload address; Google answers with a session address (Location).
 //   2. PUT the file bytes to that address. The answer holds the new video.
 // The session address and the sign in token are never written to a log, a table or an error text. Only the video id
-// and its watch address are kept after a success. The answer body is never logged.
+// and its watch address are kept after a success. A FAILED answer leaves one scrubbed proof line (status, a few headers, 200 characters: worker/social-youtube-proof.mjs); a good answer's body is never logged.
 // The scheduling is Apex's own tick: status.publishAt is NOT used.
 
 import { youtubeAccess, youtubeSetUp, YT_DATA } from "./social-youtube.mjs";
 import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
+import { closeBody, copyOfFailure, writeProof, writeSizeNote } from "./social-youtube-proof.mjs";
 import { approvalHash, cleanCaption, cleanTitle, orderMedia, parseIdList, validateItem, DAILY_CAP_DEFAULT, LIMITS, YT_LOCK_MS } from "./social-publish.mjs";
 
 export const YT_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
@@ -20,6 +21,25 @@ const SESSION_PREFIX = "https://www.googleapis.com/upload/youtube/";
 const CATEGORY_ID = "22";                 // "People & Blogs": the default category of a channel upload (UNPROVEN that insert needs one)
 const REQUESTS_NEEDED = 6;                // token, session, upload, and room to look for the video after a lost answer
 const PUT_TIMEOUT_MS = 20 * 60000;
+// ---- the chunked resumable upload, for files ABOVE CHUNK_BYTES only ------------------------------------------------------
+// WHY (UNPROVEN): on 12/31/2026 two files of 106,899,163 and 106,925,366 bytes were answered "http 413" on the ONE big PUT,
+// while 49,375,835 and 63,147,105 byte files worked. WHO sent the 413 and whether 100 MiB is the threshold is UNPROVEN
+// (Cloudflare documents a 100 MiB outgoing body limit only for Durable Objects and Containers, not for a plain Worker). This
+// chunked path is a HYPOTHESIS that the real posts test; Google calls chunking discouraged. If it fails too, the proof line
+// (worker/social-youtube-proof.mjs) holds the headers that say who refused. Files up to CHUNK_BYTES keep the old single PUT.
+export const CHUNK_BYTES = 64 * 1024 * 1024;       // 67,108,864, a multiple of 262,144
+export const CHUNK_QUANTUM = 262144;               // Google: every chunk but the last is a multiple of 256 KiB
+export const MAX_STATUS_QUERIES = 3;               // per item per tick
+const CHUNK_TIMEOUT_MS = 5 * 60000;
+const CRON_WALL_MS = 15 * 60000;                   // Cloudflare: a scheduled Worker may run 15 minutes of wall time (read 01/01/2027)
+const CHUNK_SAFETY_MS = 2 * 60000;
+const STATUS_WAIT_MS = 2000;
+// The whole request need of one item, checked BEFORE the claim: token 1 + session 1 + one PUT per chunk + status queries 3 + 1 look at the channel.
+export function requestsNeeded(bytes, chunkBytes) {
+    const cb = chunkBytes || CHUNK_BYTES;
+    return Number(bytes) > cb ? Math.ceil(Number(bytes) / cb) + 2 + MAX_STATUS_QUERIES + 1 : REQUESTS_NEEDED;
+}
+const chunkSizeOf = (ctx) => { const c = ctx.deps && ctx.deps.ytChunkBytes; return Number.isInteger(c) && c > 0 && c % CHUNK_QUANTUM === 0 ? c : CHUNK_BYTES; };
 const iso = (ms) => new Date(ms).toISOString();
 const SAFE_ID = /^[A-Za-z0-9_-]{5,20}$/;
 
@@ -136,9 +156,26 @@ export async function processYoutube(ctx, deps, row, conn, h) {
     const env = ctx.env, ms = ctx.ms;
     const pre = await preflight(ctx, deps, row, conn, h);
     if (!pre) { return; }
-    if (ctx.left < REQUESTS_NEEDED) { return; }   // not enough budget: left for the next tick, nothing written
-    const file = await env.ASSETS.get(pre.media.r2_key);
-    if (!file) { await h.hold(env, deps, row, conn, "media_missing", "", ms); return; }
+    const total = Number(pre.media.bytes), chunkBytes = chunkSizeOf(ctx), chunked = total > chunkBytes;
+    if (ctx.left < requestsNeeded(total, chunkBytes)) { return; }   // not enough budget: left for the next tick, nothing written
+    // Up to CHUNK_BYTES: the old path opens the whole file once. Above it: only the size is read here, the bytes come chunk by chunk.
+    let file = null, r2Size;
+    if (chunked) {
+        const head = await env.ASSETS.head(pre.media.r2_key);
+        if (!head) { await h.hold(env, deps, row, conn, "media_missing", "", ms); return; }
+        r2Size = head.size;
+    } else {
+        file = await env.ASSETS.get(pre.media.r2_key);
+        if (!file) { await h.hold(env, deps, row, conn, "media_missing", "", ms); return; }
+        r2Size = file.size;
+    }
+    // The file in R2 must be the file that was approved. No outside request has been made; only the hold is written.
+    if (typeof r2Size === "number" && Number.isFinite(r2Size) && r2Size !== total) {
+        await writeSizeNote(h, env, row, ms, r2Size, total);
+        await closeBody(file);
+        await h.hold(env, deps, row, conn, "media_size_mismatch", "", ms);
+        return;
+    }
     if (!(await h.claim(env, row, ms))) { return; }
     row.attempts += 1;
     // A video can take longer to upload than the normal lock: the lock must outlive it, or another tick would call it lost.
@@ -182,7 +219,9 @@ export async function processYoutube(ctx, deps, row, conn, h) {
     await h.logRow(env, row, "sending", "upload started", null, ms);
 
     // 3. the bytes
-    let res = null, data = null, thrown = false;
+    const startedAt = ctx.deps.nowMs ? ctx.deps.nowMs() : Date.now();
+    if (chunked) { return await uploadChunked(ctx, deps, row, conn, h, { access, session, pre, total, chunkBytes, r2Size, startedAt }); }
+    let res = null, data = null, thrown = false, copy = null, err = null;
     try {
         res = await ctx.deps.fetch(session, {
             method: "PUT",
@@ -190,13 +229,16 @@ export async function processYoutube(ctx, deps, row, conn, h) {
             body: file.body,
             signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(PUT_TIMEOUT_MS) : undefined
         });
+        copy = copyOfFailure(res);   // a failed answer is copied BEFORE readJson reads it; a good answer is never copied
         data = await readJson(res);
-    } catch (e) { thrown = true; }
+    } catch (e) { thrown = true; err = e; }
     const id = data && data.id;
     if (!thrown && res.ok && typeof id === "string" && SAFE_ID.test(id)) {
         await h.publishedNow(env, row, id, watchUrl(id), "published", ms, ["publishing"]);
         return;
     }
+    // The proof: who answered and with what (status, a few headers, 200 characters of the body). It never changes the outcome below.
+    await writeProof(h, env, row, ms, { where: "single put", res, copy, thrown, error: err, noBody: !thrown && res && res.ok, sentLength: pre.media.bytes, bodyKind: "stream", r2Size, rowBytes: total });
     const f = classifyYoutube(thrown ? 0 : res.status, data);
     f.access = access;
     // Google answered with a refusal (4xx): no video was made, so a later try is allowed again.
@@ -205,4 +247,109 @@ export async function processYoutube(ctx, deps, row, conn, h) {
     if (refused) { await env.DB.prepare("UPDATE sched_youtube_post SET put_started = 0, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(iso(ms), row.id, row.business_id).run(); }
     if (!refused) { f.kind = "transient"; }
     return await afterFailure(ctx, deps, row, conn, f, !refused, h);
+}
+
+// ---- the chunked upload (see the note at the top: a hypothesis, not a proven cure) --------------------------------------------
+// put_started is already 1 when this runs (written before any byte left). It goes back to 0 ONLY when Google's answer proves no
+// video can exist: a refusal (4xx) while the last chunk has NOT been sent (a resumable upload that is not complete makes no video).
+async function uploadChunked(ctx, deps, row, conn, h, a) {
+    const env = ctx.env, ms = ctx.ms, total = a.total, cb = a.chunkBytes, access = a.access, session = a.session;
+    const nowMs = () => (ctx.deps.nowMs ? ctx.deps.nowMs() : Date.now());
+    const sleep = ctx.deps.sleep || ((n) => new Promise((r) => setTimeout(r, n)));
+    const mime = a.pre.media.mime || "video/mp4";
+    const deadline = Math.min(YT_LOCK_MS, CRON_WALL_MS) - CHUNK_SAFETY_MS;   // the lock (25 min) and the cron wall time (15 min): the shorter wins
+    const signal = () => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(CHUNK_TIMEOUT_MS) : undefined);
+    const auth = { Authorization: "Bearer " + access };
+    let start = 0, queries = 0, finalSent = false, loops = 0;
+    const maxLoops = Math.ceil(total / cb) + MAX_STATUS_QUERIES * 2 + 2;
+
+    // Path c: the answer is not known. put_started stays 1, the existing lost answer path looks once and asks a person. Nothing is sent again.
+    const unknownNow = async () => await afterFailure(ctx, deps, row, conn, { kind: "transient", code: "network", access }, true, h);
+    // A refusal while the last chunk is not sent: no video exists, a later try starts a new session at byte 0.
+    const resetAndClassify = async (status, data) => {
+        await env.DB.prepare("UPDATE sched_youtube_post SET put_started = 0, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(iso(ms), row.id, row.business_id).run();
+        const f = classifyYoutube(status, data); f.access = access;
+        return await afterFailure(ctx, deps, row, conn, f, false, h);
+    };
+    const proofOf = async (where, extra) => await writeProof(h, env, row, ms, Object.assign({ where, bodyKind: "stream", r2Size: a.r2Size, rowBytes: total }, extra));
+    const heldFrom = (res) => {   // the bytes Google holds, from a 308's Range header; null when the header is not understood
+        const r = res.headers && res.headers.get ? res.headers.get("range") : null;
+        if (r === null || r === undefined || r === "") { return 0; }
+        const m = /^bytes=0-(\d{1,15})$/.exec(String(r).trim());
+        return m ? Number(m[1]) + 1 : null;
+    };
+    // Ask where the upload stands: an empty PUT with Content-Range bytes */TOTAL.
+    const askStatus = async () => {
+        while (queries < MAX_STATUS_QUERIES && ctx.left >= 1) {
+            queries++;
+            await sleep(STATUS_WAIT_MS);
+            let res, data = null, copy = null;
+            try {
+                res = await ctx.deps.fetch(session, { method: "PUT", redirect: "manual", headers: Object.assign({ "Content-Length": "0", "Content-Range": "bytes */" + total }, auth), signal: signal() });
+                if (res.status !== 308) { copy = copyOfFailure(res); data = await readJson(res); }
+            } catch (e) { continue; }   // no answer: ask again (the tries are counted)
+            if ((res.status === 200 || res.status === 201) && data && typeof data.id === "string" && SAFE_ID.test(data.id)) { return { kind: "done", id: data.id }; }
+            if (res.status === 308) {
+                const held = heldFrom(res);
+                return held === null || held >= total ? { kind: "unknown" } : { kind: "incomplete", held };
+            }
+            await proofOf("status query", { res, copy, sentLength: "0", noBody: res.ok });
+            if (res.status >= 400 && res.status < 500 && res.status !== 408) { return { kind: "refused", status: res.status, data }; }
+            // 408, 5xx or a good status without a video: ask again while tries remain
+        }
+        return { kind: "unknown" };
+    };
+
+    while (true) {
+        if (++loops > maxLoops) { return await unknownNow(); }
+        const end = Math.min(start + cb, total) - 1, isFinal = end === total - 1, len = end - start + 1;
+        // Timing: YT_LOCK_MS and the cron wall time win. No chunk starts if it could run past the shorter of them.
+        if (nowMs() - a.startedAt + CHUNK_TIMEOUT_MS > deadline) {
+            if (!finalSent && start === 0) { return await resetAndClassify(0, null); }
+            return await unknownNow();
+        }
+        // One chunk plus one status query must still fit: running out of budget must never start a chunk it cannot follow up.
+        if (ctx.left < 2) { return finalSent || start > 0 ? await unknownNow() : await resetAndClassify(0, null); }
+        let body;
+        try {
+            const part = await env.ASSETS.get(a.pre.media.r2_key, { range: { offset: start, length: len } });
+            if (!part || !part.body) { throw new Error("no bytes"); }
+            body = part.body;
+        } catch (e) {
+            // Nothing of this chunk left. The last chunk is not sent, so no video can exist: a later try starts again.
+            if (!finalSent) { return await resetAndClassify(0, null); }
+            return await unknownNow();
+        }
+        if (isFinal) { finalSent = true; }   // set immediately BEFORE the last chunk's PUT starts
+        const where = "chunk bytes " + start + "-" + end + "/" + total;
+        let res = null, data = null, thrown = false, copy = null, err = null;
+        try {
+            res = await ctx.deps.fetch(session, {
+                method: "PUT", redirect: "manual",
+                headers: Object.assign({ "Content-Type": mime, "Content-Length": String(len), "Content-Range": "bytes " + start + "-" + end + "/" + total }, auth),
+                body, signal: signal()
+            });
+            if (res.status !== 308) { copy = copyOfFailure(res); data = await readJson(res); }
+        } catch (e) { thrown = true; err = e; }
+
+        if (!thrown && (res.status === 200 || res.status === 201) && data && typeof data.id === "string" && SAFE_ID.test(data.id)) {
+            await h.publishedNow(env, row, data.id, watchUrl(data.id), "published", ms, ["publishing"]);
+            return;
+        }
+        if (!thrown && res.status === 308) {
+            const held = heldFrom(res);
+            if (held !== null && held >= start && held <= end + 1 && held < total) { start = held; continue; }   // Google holds up to `held`; send the rest
+        } else if (!thrown && res.status >= 400 && res.status < 500 && res.status !== 408) {
+            await proofOf(where, { res, copy, sentLength: len });
+            if (!finalSent) { return await resetAndClassify(res.status, data); }
+            return await unknownNow();   // the last chunk was sent: any doubt keeps put_started at 1
+        }
+        // A lost answer, 408, 5xx, a good status without a video id, or a 308 that does not make sense: ask Google where it stands.
+        await proofOf(where, { res, copy, thrown, error: err, sentLength: len, noBody: !thrown && res && res.ok });
+        const s = await askStatus();
+        if (s.kind === "done") { await h.publishedNow(env, row, s.id, watchUrl(s.id), "found after lost answer", ms, ["publishing"]); return; }
+        if (s.kind === "incomplete") { start = s.held; continue; }
+        if (s.kind === "refused" && !finalSent) { return await resetAndClassify(s.status, s.data); }
+        return await unknownNow();
+    }
 }

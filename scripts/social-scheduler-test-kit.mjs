@@ -30,6 +30,7 @@ export const finish = () => { out("\n" + passes + " passed, " + fails + " failed
 // ---- the environment ---------------------------------------------------------------------------------
 export function makeEnv(extra, opts) {
     const o = opts || {};
+    const env_ = {};
     const raw = new DatabaseSync(":memory:");
     raw.exec(read("migrations/social_stats.sql"));
     raw.exec(read("migrations/social_meta_layer.sql"));
@@ -64,11 +65,16 @@ export function makeEnv(extra, opts) {
         put: async (key, body, opt) => { files.set(key, { body: bytesOf(body), opt }); },
         get: async (key, opt) => {
             const f = files.get(key); if (!f) { return null; }
+            if (f.virtual) {   // a large object that is never allocated: its bytes are generated piece by piece as a stream
+                const off = opt && opt.range ? opt.range.offset : 0, len = opt && opt.range ? opt.range.length : f.size - off;
+                env_.ranges.push({ key, offset: off, length: len, ranged: !!(opt && opt.range) });
+                return { body: virtualStream(off, len), size: f.size, httpMetadata: {} };
+            }
             let b = f.body;
             if (opt && opt.range) { b = b.slice(opt.range.offset, opt.range.offset + opt.range.length); }
             return { body: b, size: f.body.length, httpMetadata: (f.opt && f.opt.httpMetadata) || {}, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
         },
-        head: async (key) => { const f = files.get(key); return f ? { size: f.body.length } : null; },
+        head: async (key) => { const f = files.get(key); return f ? { size: f.virtual ? f.size : f.body.length } : null; },
         delete: async (key) => { (Array.isArray(key) ? key : [key]).forEach((k) => files.delete(k)); },
         createMultipartUpload: async (key, opt) => {
             const id = "up-" + (uploads.size + 1); uploads.set(id, { key, parts: new Map(), opt, aborted: false });
@@ -90,7 +96,22 @@ export function makeEnv(extra, opts) {
             abort: async () => { uploads.delete(id); }
         };
     }
-    return Object.assign({ raw, DB, ASSETS, files, uploads, SOCIAL_PUBLISH_ENABLED: "1", HELP_LINK_SECRET: TOKENS.link, SOCIAL_META_PUBLISH_TOKEN: TOKENS.publish, SOCIAL_META_TOKEN: TOKENS.read }, extra || {});
+    env_.ranges = [];
+    const putVirtual = (key, size) => { files.set(key, { virtual: true, size, opt: {} }); };
+    return Object.assign(env_, { raw, DB, ASSETS, files, uploads, putVirtual, SOCIAL_PUBLISH_ENABLED: "1", HELP_LINK_SECRET: TOKENS.link, SOCIAL_META_PUBLISH_TOKEN: TOKENS.publish, SOCIAL_META_TOKEN: TOKENS.read }, extra || {});
+}
+// The byte at position i of a virtual object (so a test can check that the chunks add up to the file without holding it).
+export const virtualByte = (i) => (i * 31 + 7) & 255;
+function virtualStream(offset, length) {
+    let at = 0;
+    return new ReadableStream({
+        pull(controller) {
+            if (at >= length) { controller.close(); return; }
+            const n = Math.min(1048576, length - at), b = new Uint8Array(n);
+            for (let i = 0; i < n; i++) { b[i] = virtualByte(offset + at + i); }
+            at += n; controller.enqueue(b);
+        }
+    });
 }
 export const rows = (env, sql, ...b) => env.raw.prepare(sql).all(...b).map((r) => Object.assign({}, r));
 export const one = (env, sql, ...b) => rows(env, sql, ...b)[0];

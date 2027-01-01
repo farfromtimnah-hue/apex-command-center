@@ -224,6 +224,7 @@ export const REASONS = {
     needs_upload_permission: ["Falta a permissão para enviar vídeos ao YouTube. Reconecte o YouTube para permitir a postagem.", "The permission to upload videos to YouTube is missing. Reconnect YouTube to allow posting."],
     quota_used: ["O YouTube chegou ao limite de envios de hoje. Agende de novo amanhã.", "YouTube's upload limit for today is used. Schedule it again tomorrow."],
     video_too_large: ["O vídeo é grande demais para o envio.", "The video is too large to upload."],
+    media_size_mismatch: ["O arquivo guardado não tem o tamanho do arquivo aprovado. Envie e aprove o vídeo de novo.", "The stored file is not the size of the approved file. Upload and approve the video again."],
     title_missing: ["Falta o título do YouTube.", "The YouTube title is missing."],
     youtube_rejected: ["O YouTube não aceitou o vídeo.", "YouTube did not accept the video."],
     youtube_not_set_up: ["O YouTube ainda não está configurado para postar. Falta o projeto no Google.", "YouTube is not set up for posting yet. The Google project is still missing."],

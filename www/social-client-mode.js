@@ -150,6 +150,32 @@
     box.appendChild(wrap);
     drawMeta(wrap);
     drawYoutube(wrap);
+    drawNothingYet();
+  }
+  // The numbers screen only (social.html has #socialGrid): with nothing connected, the grid says so in one plain line and
+  // carries the same Connect buttons right there, instead of "Loading..." for ever. The panel above stays as it is.
+  function drawNothingYet() {
+    var grid = document.getElementById("socialGrid");
+    if (!grid || !token || !mode.state || !mode.youtube || mode.anyConnected) { return; }
+    grid.replaceChildren();
+    var card = el("div", "sc-form");
+    card.setAttribute("id", "socialNothingYet");
+    var metaOk = !!(mode.state.available && !mode.state.failed);
+    var ytOk = !!(mode.youtube.available && !mode.youtube.failed);
+    if (!metaOk && !ytOk) {
+      card.appendChild(el("b", "", t("Ainda não disponível.", "Not available yet.")));
+      grid.appendChild(card);
+      return;
+    }
+    card.appendChild(el("b", "", t("Nada conectado ainda.", "Nothing is connected yet.")));
+    line(card, t("Conecte uma conta para ver os seus números aqui.", "Connect an account to see your numbers here."));
+    line(card, t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."));
+    var acts = el("div", "sc-actions");
+    if (metaOk) { var fb = btn(t("Conectar o Facebook e o Instagram", "Connect Facebook and Instagram"), "btn-gold", connect); fb.disabled = ui.busy; acts.appendChild(fb); }
+    if (ytOk && !inApp()) { var yb = btn(t("Conectar o YouTube", "Connect YouTube"), "btn-gold", ytConnect); yb.disabled = yt.busy; acts.appendChild(yb); }
+    card.appendChild(acts);
+    if (ytOk && inApp()) { line(card, t("Para conectar o YouTube, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect YouTube, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
+    grid.appendChild(card);
   }
   function drawMeta(box) {
     var card = el("div", "sc-form");

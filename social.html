@@ -303,7 +303,7 @@
   <script src="help-config.js"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798761600"></script>
+  <script src="social-client-mode.js?v=1798765200"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -809,6 +809,9 @@ function escHtml(str) {
         numbersHtml(c) + confirmHtml(c) + heldHtml(c) + missingHtml(c) + goalHtml(c);
       if (!c.can_refresh && c.network !== "youtube") {
         h += '<p class="sc-note">' + t("Os números automáticos deste canal ainda não estão disponíveis.", "Automatic numbers for this channel are not available yet.") + '</p>';
+      }
+      if (!CLIENT_MODE && c.state === "not_connected" && c.network !== "youtube") {
+        h += '<p class="sc-note" data-connect-hint="' + c.id + '">' + t("Não conectado. O cliente conecta a conta dele no portal do cliente, na aba Números sociais. As contas do próprio Apex usam uma chave de acesso guardada, configurada fora desta página.", "Not connected. A client connects their own account in the client portal, on the Social numbers tab. Apex's own accounts use a saved access key that is set up outside this page.") + '</p>';
       }
       if (note) { h += '<div class="sc-note' + (note.error ? " is-error" : "") + '" role="status">' + escHtml(t(note.pt, note.en)) + '</div>'; }
       h += formHtml(c);

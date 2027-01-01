@@ -1,0 +1,108 @@
+// The client Social page with NOTHING connected: the Connect buttons are right there in the page body (not only in the panel),
+// the grid never stays on "Loading...", both languages. Staff mode is unchanged except one plain line on a not connected card.
+// The real setting file (social-client-mode.js) and the real cardHtml of social.html run in a node vm with a fake page and a fake Worker.
+//   node scripts/test-social-client-connect-empty.mjs
+import vm from "node:vm";
+import { readFileSync } from "node:fs";
+import { Node } from "./social-page-harness.mjs";
+
+const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+let fails = 0, passes = 0;
+const t = (label, actual, expected) => {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (ok) { passes++; } else { fails++; }
+    console.log((ok ? "PASS" : "FAIL") + "  " + label + (ok ? "" : "\n        expected " + JSON.stringify(expected) + "\n        got      " + JSON.stringify(actual)));
+};
+const flush = async () => { for (let i = 0; i < 12; i++) { await new Promise((r) => setImmediate(r)); } };
+
+function page(lang, server, o) {
+    const x = o || {};
+    const doc = { listeners: {} };
+    class N extends Node { replaceChildren() { this.textContent = ""; } }
+    doc.body = new N("body", doc); doc.body.classList.add(lang === "pt" ? "lang-pt" : "lang-en");
+    doc.documentElement = new N("html", doc);
+    doc.createElement = (tag) => new N(tag, doc);
+    doc.createTextNode = (text) => { const n = new N("#text", doc); n._text = String(text); return n; };
+    const box = new N("div", doc); box.id = "socialConnect"; box.hidden = true; doc.body.appendChild(box);
+    const grid = new N("div", doc); grid.id = "socialGrid"; doc.body.appendChild(grid);
+    const loading = new N("div", doc); loading.classList.add("empty-state"); const ltxt = new N("span", doc); ltxt.textContent = "Loading..."; loading.appendChild(ltxt); grid.appendChild(loading);
+    doc.getElementById = (id) => (id === "socialConnect" ? box : id === "socialGrid" ? grid : null);
+    doc.addEventListener = (k, f) => { (doc.listeners[k] = doc.listeners[k] || []).push(f); };
+    doc.dispatchEvent = (ev) => { (doc.listeners[ev.type] || []).forEach((f) => f(ev)); };
+    const calls = [], top = { location: { href: "" } };
+    const win = { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { search: "?portal=1&lang=" + lang, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : null) }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
+    const fetch = async (url, init) => {
+        const u = new URL(url); const call = { path: u.pathname.replace("/api/portal/social", ""), method: (init && init.method) || "GET" }; calls.push(call);
+        const r = server(call) || { status: 404, body: {} };
+        return { ok: r.status < 400, status: r.status, json: async () => r.body };
+    };
+    class CustomEvent { constructor(type) { this.type = type; } }
+    const ctx = vm.createContext({ window: win, document: doc, fetch, CustomEvent, Promise, JSON, String, Number, encodeURIComponent, RegExp, Error, Object, Array, Date, console: { log() {}, error() {} } });
+    vm.runInContext(read("social-client-mode.js"), ctx);
+    const buttons = () => grid.all().filter((n) => n.tagName === "BUTTON").map((n) => n.textContent);
+    return { mode: win.SocialMode, grid, box, calls, top, buttons, boot: async () => { win.SocialMode.boot(); await flush(); }, click: async (label) => { const b = grid.all().find((n) => n.tagName === "BUTTON" && n.textContent === label); (b.listeners.click || []).forEach((f) => f({})); await flush(); } };
+}
+const META = (o) => ({ status: 200, body: Object.assign({ available: true, connected: false, accounts: [], features: [] }, o || {}) });
+const YT = (o) => ({ status: 200, body: Object.assign({ available: true, connected: false, channel: null, features: [] }, o || {}) });
+const serverOf = (meta, yt, more) => (c) => (more && more(c)) || (c.path === "/connect/state" ? meta : c.path === "/youtube/state" ? yt : null);
+
+// ---- client mode, nothing connected ----
+for (const [lang, want] of [["en", { title: "Nothing is connected yet.", a: "Connect Facebook and Instagram", b: "Connect YouTube", line: "Connect an account to see your numbers here.", note: "Apex only reads and posts on YOUR accounts." }], ["pt", { title: "Nada conectado ainda.", a: "Conectar o Facebook e o Instagram", b: "Conectar o YouTube", line: "Conecte uma conta para ver os seus números aqui.", note: "O Apex só lê e publica nas SUAS contas." }]]) {
+    const p = page(lang, serverOf(META(), YT(), (c) => (c.path === "/connect/start" ? { status: 200, body: { url: "https://www.facebook.com/dialog/oauth?x=1" } } : null)));
+    t(lang + ": before the state is read the grid still holds its first line (nothing invented)", /Loading/.test(p.grid.textContent), true);
+    await p.boot();
+    const words = p.grid.textContent;
+    t(lang + ": with available:true and connected:false the page body has the line, the note and BOTH Connect buttons", [words.includes(want.title), words.includes(want.line), words.includes(want.note), p.buttons()], [true, true, true, [want.a, want.b]]);
+    t(lang + ": the grid no longer says Loading or Carregando", /Loading|Carregando/.test(words), false);
+    t(lang + ": the panel above is still drawn (nothing hidden)", [p.box.hidden, p.box.textContent.includes(want.a)], [false, true]);
+    await p.click(want.a);
+    t(lang + ": the grid's Facebook button starts the same connect and sends the whole window to Facebook", [p.calls.filter((c) => c.path === "/connect/start").length, p.top.location.href], [1, "https://www.facebook.com/dialog/oauth?x=1"]);
+}
+{   // the YouTube button
+    const p = page("en", serverOf(META(), YT(), (c) => (c.path === "/youtube/start" ? { status: 200, body: { url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" } } : null)));
+    await p.boot(); await p.click("Connect YouTube");
+    t("the grid's Connect YouTube button starts the YouTube connect and sends the whole window to Google", [p.calls.filter((c) => c.path === "/youtube/start").length, p.top.location.href], [1, "https://accounts.google.com/o/oauth2/v2/auth?x=1"]);
+}
+{   // only one is available
+    const p = page("en", serverOf(META({ available: false }), YT()));
+    await p.boot();
+    t("Facebook not available yet: only the YouTube button is drawn, no Loading", [p.buttons(), /Loading/.test(p.grid.textContent)], [["Connect YouTube"], false]);
+    const q = page("en", serverOf(META({ available: false }), YT({ available: false })));
+    await q.boot();
+    t("nothing available: one plain Not available yet line, no button, no Loading", [q.grid.textContent, q.buttons()], ["Not available yet.", []]);
+    const r = page("en", serverOf({ status: 403, body: {} }, { status: 403, body: {} }));
+    await r.boot();
+    t("both refused (403): the same plain line, no Loading", [r.grid.textContent, r.buttons()], ["Not available yet.", []]);
+    const n = page("en", serverOf(META(), YT()), { native: true });
+    await n.boot();
+    t("inside the app the YouTube button is not drawn; the line says to open a browser", [n.buttons(), /open Apex in a web browser/.test(n.grid.textContent)], [["Connect Facebook and Instagram"], true]);
+}
+{   // something connected: the grid is left to the numbers screen
+    const p = page("en", serverOf(META({ connected: true, accounts: [{ network: "facebook", name: "P", health: "ok", webhook_subscribed: true }] }), YT()));
+    await p.boot();
+    t("with Facebook connected the grid is not touched by the setting file (the numbers screen draws it)", [p.grid.textContent, p.buttons()], ["Loading...", []]);
+}
+
+// ---- staff mode: the setting file does nothing, and a not connected card gets one plain line ----
+{
+    const doc = { createElement() { throw new Error("staff must draw nothing"); } };
+    const ctx = vm.createContext({ window: { location: { search: "" } }, document: doc });
+    vm.runInContext(read("social-client-mode.js"), ctx);
+    t("staff mode: the setting file is staff, no client drawing", [ctx.window.SocialMode.client, ctx.window.SocialMode.staff, typeof ctx.window.SocialMode.draw], [false, true, "undefined"]);
+}
+{
+    const src = read("social.html");
+    const fn = (name) => { const a = src.indexOf("    function " + name + "("); let depth = 0, i = src.indexOf("{", a); for (; i < src.length; i++) { if (src[i] === "{") { depth++; } else if (src[i] === "}") { depth--; if (!depth) { break; } } } return src.slice(a, i + 1); };
+    const run = (client, lang, c) => {
+        const ctx = vm.createContext({ CLIENT_MODE: client, state: { notes: {}, busy: {}, form: null }, t: (pt, en) => (lang === "pt" ? pt : en), pair: (x) => x[1], NETWORK_NAMES: { facebook: ["Facebook", "Facebook"], youtube: ["YouTube", "YouTube"] }, STATE_NAMES: { not_connected: ["Não conectado", "Not connected"], connected: ["", ""] }, ICONS: { not_connected: "", connected: "" }, escHtml: (x) => String(x), stateLines: () => [], numbersHtml: () => "", confirmHtml: () => "", heldHtml: () => "", missingHtml: () => "", goalHtml: () => "", formHtml: () => "", refreshLabel: () => "", youtubeHtml: () => "", ytPeriodHtml: () => "", notesHtml: () => "", postsHtml: () => "" });
+        vm.runInContext(fn("cardHtml"), ctx);
+        return ctx.cardHtml(c);
+    };
+    const fb = { id: "apex-facebook-en", network: "facebook", language: "en", name: "Apex", state: "not_connected", can_refresh: false };
+    const en = run(false, "en", fb), pt = run(false, "pt", fb);
+    t("staff: a not connected Facebook card says where a client connects, in English and in Portuguese, and has no new button (only the two it already had: refresh and add by hand)", [/Not connected\. A client connects their own account in the client portal, on the Social numbers tab\./.test(en), /na aba Números sociais/.test(pt), (en.match(/<button/g) || []).length], [true, true, 2]);
+    t("staff: a connected card and a YouTube card get no such line; client mode never gets it", [/data-connect-hint/.test(run(false, "en", Object.assign({}, fb, { state: "connected" }))), /data-connect-hint/.test(run(false, "en", Object.assign({}, fb, { network: "youtube" }))), /data-connect-hint/.test(run(true, "en", fb))], [false, false, false]);
+}
+t("no browser pop-up and no innerHTML in the new code", [/\b(confirm|alert|prompt)\(/.test(read("social-client-mode.js")), /innerHTML/.test(read("social-client-mode.js"))], [false, false]);
+console.log("\n" + passes + " passed, " + fails + " failed");
+process.exit(fails ? 1 : 0);

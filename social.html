@@ -113,6 +113,8 @@
       flex-direction: column;
     }
 
+    html.in-portal-frame body { min-height: 0; }
+
     /* ── Bilingual ───────────────────────────────────────────────────────── */
     body.lang-pt .show-en { display: none; }
     body.lang-en .show-pt { display: none; }
@@ -1039,6 +1041,17 @@ function escHtml(str) {
       var start = function () { if (!started && (window.SocialMode.connected || window.SocialMode.youtubeConnected)) { started = true; pageReady(); } };
       document.addEventListener("apex:socialstate", start);
       // after a Disconnect (or a new connection) the screen starts clean, without the one time connect code in its address
+      // Inside the portal's window: tell the portal how tall this page really is, so the window fits the content with no blank block under it.
+      (function () {
+        try {
+          if (window.parent === window || !/[?&]portal=1/.test(window.location.search)) { return; }
+          document.documentElement.classList.add("in-portal-frame");
+          var last = 0;
+          var send = function () { var h = Math.ceil(document.body.getBoundingClientRect().height); if (h > 0 && h !== last) { last = h; window.parent.postMessage({ type: "apex-social-height", height: h }, window.location.origin); } };
+          if (window.ResizeObserver) { new ResizeObserver(send).observe(document.body); }
+          window.addEventListener("load", send); send();
+        } catch (e) { /* the window keeps its old fixed height */ }
+      })();
       document.addEventListener("apex:socialconnected", function () { if (started) { window.location.replace(window.location.pathname + "?portal=1&lang=" + (isEn() ? "en" : "pt")); } });
       window.SocialMode.boot();
     }

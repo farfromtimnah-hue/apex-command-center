@@ -526,15 +526,15 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
 
 // ---- guides with a feature (client Social guides): only a login that has the feature sees them
 {
-  const SOC = ["social-connect-facebook", "social-connect-youtube", "social-numbers-client", "social-inbox-client", "social-post-calendar-client"];
+  const SOC = ["social-connect-facebook", "social-connect-instagram-only", "social-connect-youtube", "social-numbers-client", "social-inbox-client", "social-post-calendar-client"];
   const idsOf = (role, feats) => W.helpFilterGuides(REAL, role, "client", feats).guides.map((g) => g.id);
   const listed = { role: "client", client_id: "test-client-temp-001", login_role: "client" };
   const other = { role: "client", client_id: "c1", login_role: "client" };
   const partnerOfListed = { role: "client", client_id: "test-client-temp-001", login_role: "partner" };
-  ok(SOC.every((id) => REAL.guides.find((g) => g.id === id && g.feature === "social" && g.audience === "client")), "the five client Social guides carry feature social");
+  ok(SOC.every((id) => REAL.guides.find((g) => g.id === id && g.feature === "social" && g.audience === "client")), "the six client Social guides carry feature social");
   ok(JSON.stringify(W.helpViewerFeatures(listed)) === '["social"]', "the owner login of the listed business has the social feature");
   ok(W.helpViewerFeatures(other).length === 0 && W.helpViewerFeatures(partnerOfListed).length === 0 && W.helpViewerFeatures(null).length === 0 && W.helpViewerFeatures({ role: "alice" }).length === 0, "another business, a partner login, nobody and staff do not have the feature");
-  ok(SOC.every((id) => idsOf("owner", ["social"]).includes(id)), "an owner with the feature sees all five");
+  ok(SOC.every((id) => idsOf("owner", ["social"]).includes(id)), "an owner with the feature sees all six");
   ok(SOC.every((id) => !idsOf("owner", []).includes(id) && !idsOf("owner").includes(id) && !idsOf("owner", ["other"]).includes(id)), "an owner without the feature sees none of them, and no undefined list is a yes");
   ok(SOC.every((id) => !idsOf("partner", ["social"]).includes(id) && !idsOf("seller", ["social"]).includes(id) && !idsOf(null, ["social"]).includes(id)), "a partner, a seller and a signed out visitor never see them, even with the feature");
   const f = W.helpFilterGuides(REAL, "owner", "client", ["social"]);

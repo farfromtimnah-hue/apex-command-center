@@ -43135,8 +43135,8 @@
         "pt": "Conectar Facebook e Instagram"
       },
       "summary": {
-        "en": "For a business with a Facebook Page: connect the Page and the Instagram account linked to it, then disconnect any time. If you have no Facebook Page, see Connect Instagram only.",
-        "pt": "Para uma empresa com Página do Facebook: conecte a Página e o Instagram ligado a ela, e desconecte quando quiser. Se você não tem Página do Facebook, veja Conectar só o Instagram."
+        "en": "For a business with a Facebook Page: connect the Page and the Instagram account linked to it, then disconnect any time. With no Facebook Page, see Connect Instagram only.",
+        "pt": "Para uma empresa com Página do Facebook: conecte a Página e o Instagram ligado a ela, e desconecte quando quiser. Sem Página do Facebook, veja Conectar só o Instagram."
       },
       "keywords": {
         "pt": [
@@ -43184,8 +43184,8 @@
             {
               "n": 3,
               "text": {
-                "en": "Tap Connect Facebook and Instagram. This choice is for a business that has a Facebook Page: the Instagram account linked to the Page comes with it. Facebook's own page opens.",
-                "pt": "Toque em Conectar Facebook e Instagram. Esta escolha é para uma empresa que tem Página do Facebook: o Instagram ligado à Página vem junto. A página do próprio Facebook abre."
+                "en": "If you see the question How do you want to connect?, read the two choices. Connect Facebook and Instagram is for a business that has a Facebook Page: the Instagram account linked to the Page comes with it. Tap it. Facebook's own page opens. (If you have no Facebook Page, see the guide Connect Instagram only.)",
+                "pt": "Se aparecer a pergunta Como você quer conectar?, leia as duas escolhas. Conectar Facebook e Instagram é para uma empresa que tem Página do Facebook: o Instagram ligado à Página vem junto. Toque nela. A página do próprio Facebook abre. (Se você não tem Página do Facebook, veja o guia Conectar só o Instagram.)"
               },
               "image": null
             },
@@ -43306,6 +43306,162 @@
             ],
             "en": [
               "Connect Facebook and Instagram"
+            ]
+          },
+          "section": "connect",
+          "step": 3
+        }
+      ]
+    },
+    {
+      "id": "social-connect-instagram-only",
+      "audience": "client",
+      "who": [
+        "owner"
+      ],
+      "feature": "social",
+      "title": {
+        "en": "Connect Instagram only",
+        "pt": "Conectar só o Instagram"
+      },
+      "summary": {
+        "en": "For a business with no Facebook Page: connect your Instagram account with your Meta business account, then disconnect any time. With a Facebook Page, see Connect Facebook and Instagram.",
+        "pt": "Para uma empresa sem Página do Facebook: conecte a sua conta do Instagram com a sua conta empresarial da Meta, e desconecte quando quiser. Com Página do Facebook, veja Conectar Facebook e Instagram."
+      },
+      "keywords": {
+        "en": [
+          "connect instagram only",
+          "no facebook page",
+          "instagram business account",
+          "meta business account",
+          "instagram"
+        ],
+        "pt": [
+          "conectar só o instagram",
+          "sem página do facebook",
+          "conta empresarial do instagram",
+          "conta empresarial da meta",
+          "instagram"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "connect",
+          "title": {
+            "en": "Connect",
+            "pt": "Conectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "In the menu, tap Social, then Social numbers.",
+                "pt": "No menu, toque em Social e depois em Números sociais."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Read the question How do you want to connect? Connect Instagram only is for a business with no Facebook Page: you sign in with your Meta business account. If you do have a Facebook Page, use Connect Facebook and Instagram instead.",
+                "pt": "Leia a pergunta Como você quer conectar? Conectar só o Instagram é para uma empresa sem Página do Facebook: você entra com a sua conta empresarial da Meta. Se você tem Página do Facebook, use Conectar Facebook e Instagram."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Tap Connect Instagram only. The sign in opens on Meta's own screen. Your Instagram account must be a business account.",
+                "pt": "Toque em Conectar só o Instagram. A entrada abre na tela da própria Meta. A sua conta do Instagram precisa ser uma conta comercial."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Sign in and allow the permissions Meta lists. Then you come back to Apex.",
+                "pt": "Entre e aceite as permissões que a Meta lista. Depois você volta ao Apex."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "In Apex, under Choose your business's Instagram account, tap your account. The button shows Instagram and your handle.",
+                "pt": "No Apex, em Escolha a conta do Instagram da sua empresa, toque na sua conta. O botão mostra Instagram e o seu nome de usuário."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "Wait for Connected. With Instagram only, Apex shows your numbers and posts what you schedule. Messages and comments come only with Connect Facebook and Instagram.",
+                "pt": "Espere aparecer Conectado. Com só o Instagram, o Apex mostra os seus números e publica o que você agenda. As mensagens e os comentários vêm só com Conectar Facebook e Instagram."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "problems",
+          "title": {
+            "en": "If something is wrong",
+            "pt": "Se algo der errado"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "If a line says A permission is missing or asks you to connect again, tap Reconnect and accept all the permissions.",
+                "pt": "Se uma linha disser Falta uma permissão ou pedir que você conecte de novo, toque em Conectar de novo e aceite todas as permissões."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "disconnect",
+          "title": {
+            "en": "Disconnect",
+            "pt": "Desconectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "On the same screen, tap Disconnect.",
+                "pt": "Na mesma tela, toque em Desconectar."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Apex asks Disconnect and delete? Tap Yes, disconnect and delete. Apex deletes the numbers, drafts, scheduled posts and uploaded files of this connection. This cannot be undone. To change your mind, tap Keep it connected.",
+                "pt": "O Apex pergunta Desconectar e apagar? Toque em Sim, desconectar e apagar. O Apex apaga os números, os rascunhos, os posts agendados e os arquivos enviados desta conexão. Isso não pode ser desfeito. Para desistir, toque em Manter conectado."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Posts already published stay on your Instagram.",
+                "pt": "Os posts já publicados continuam no seu Instagram."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Conectar só o Instagram"
+            ],
+            "en": [
+              "Connect Instagram only"
             ]
           },
           "section": "connect",
@@ -43649,8 +43805,8 @@
             {
               "n": 1,
               "text": {
-                "en": "Tap Social, then Social inbox.",
-                "pt": "Toque em Social e depois em Caixa social."
+                "en": "Tap Social, then Social inbox. Messages and comments come from a Facebook Page, so this inbox is empty if you connected Instagram only.",
+                "pt": "Toque em Social e depois em Caixa social. As mensagens e os comentários vêm de uma Página do Facebook, então esta caixa fica vazia se você conectou só o Instagram."
               },
               "image": null
             },
@@ -44563,6 +44719,7 @@
       },
       "guides": [
         "social-connect-facebook",
+        "social-connect-instagram-only",
         "social-connect-youtube",
         "social-numbers-client"
       ],

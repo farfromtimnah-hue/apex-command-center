@@ -33,7 +33,10 @@ function panel(search, server, o) {
     doc.dispatchEvent = (ev) => { events.push(ev.type); (doc.listeners[ev.type] || []).forEach((f) => f(ev)); };
     const calls = [];
     const top = { location: { href: "" } };
-    const win = { location: { search, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : null) }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
+    const kept = x.session || {};                      // the tab's sessionStorage: shared by a panel and the panel after a reload
+    const clock = x.clock || { ms: 1000000 };
+    const sessionStorage = { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); }, removeItem: (k) => { delete kept[k]; } };
+    const win = { sessionStorage, location: { search, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : null) }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
     const fetch = async (url, init) => {
         const u = new URL(url);
         const call = { path: u.pathname.replace("/api/portal/social", ""), query: u.search, method: (init && init.method) || "GET", body: init && init.body ? JSON.parse(init.body) : null, auth: init.headers.Authorization };
@@ -42,12 +45,12 @@ function panel(search, server, o) {
         return { ok: r.status < 400, status: r.status, json: async () => r.body };
     };
     class CustomEvent { constructor(type) { this.type = type; } }
-    const ctx = vm.createContext({ window: win, document: doc, fetch, CustomEvent, Promise, JSON, String, encodeURIComponent, RegExp, Error, Object, Array, console: { log() {}, error() {} } });
+    const ctx = vm.createContext({ window: win, document: doc, fetch, CustomEvent, Promise, JSON, String, Number, encodeURIComponent, RegExp, Error, Object, Array, Date: { now: () => clock.ms }, console: { log() {}, error() {} } });
     vm.runInContext(read("social-client-mode.js"), ctx);
     const text = () => box.textContent;
     const buttons = () => box.all().filter((n) => n.tagName === "BUTTON");
     const click = async (label) => { const b = buttons().find((n) => n.textContent === label); if (!b) { throw new Error("no button: " + label + " in [" + buttons().map((n) => n.textContent).join(" | ") + "]"); } if (b.disabled) { throw new Error("disabled: " + label); } (b.listeners.click || []).forEach((f) => f({})); await flush(); };
-    return { mode: win.SocialMode, box, calls, top, text, buttons, click, events, doc, boot: async () => { win.SocialMode.boot(); await flush(); } };
+    return { mode: win.SocialMode, box, calls, top, text, buttons, click, events, doc, kept, clock, boot: async () => { win.SocialMode.boot(); await flush(); } };
 }
 const META_OFF = { status: 200, body: { available: true, connected: false, accounts: [], granted: [], features: [] } };
 const META_ON = { status: 200, body: { available: true, connected: true, accounts: [{ network: "facebook", name: "Client Page", health: "ok", webhook_subscribed: true }], granted: [], features: [] } };
@@ -108,6 +111,21 @@ const ytCard = (p) => p.box.all().find((n) => n.classList.contains("sc-youtube")
     }));
     await p2.boot(); await p2.click("Cancel");
     t("Cancel on the confirmation step tells the Worker to take the permission back, and the panel says nothing was connected", [picks[picks.length - 1], /Canceled\. Nothing was connected and the permission was taken back at Google\./.test(ytCard(p2).textContent), p2.mode.youtubeConnected], [{ pending: PENDING, cancel: true }, true, false]);
+    // S4: the Worker could not (or must not) revoke: the panel does NOT claim the permission was taken back, and says where to remove Apex
+    const p2b = panel("?portal=1&lang=en&social_youtube=" + PENDING, serverOf(META_OFF, YT_OFF, (c) => {
+        if (c.path === "/youtube/channels") { return { status: 200, body: { channels: [{ key: "b".repeat(24), title: "My Channel", handle: "" }] } }; }
+        if (c.path === "/youtube/pick") { return { status: 200, body: { canceled: true, revoked: false } }; }
+        return null;
+    }));
+    await p2b.boot(); await p2b.click("Cancel");
+    t("S4 Cancel when the permission was NOT taken back: the panel does not say it was; it says Apex kept nothing and where to remove Apex at Google", [/taken back at Google/.test(ytCard(p2b).textContent), /Canceled\. Nothing was connected and Apex kept nothing\. If your Google Account still lists Apex, remove the access with "Remove access at Google", just below\./.test(ytCard(p2b).textContent), ytCard(p2b).all().filter((n) => n.tagName === "A" && n.attrs.href === "https://security.google.com/settings/security/permissions").length], [false, true, 1]);
+    const p2c = panel("?portal=1&lang=en&social_youtube=" + PENDING, serverOf(META_OFF, YT_OFF, (c) => {
+        if (c.path === "/youtube/channels") { return { status: 200, body: { channels: [{ key: "b".repeat(24), title: "My Channel", handle: "" }] } }; }
+        if (c.path === "/youtube/pick") { return { status: 409, body: { error_en: "This channel is already connected to another Apex account.", error_pt: "Este canal já está conectado a outra conta do Apex.", revoked: false } }; }
+        return null;
+    }));
+    await p2c.boot(); await p2c.click("Confirm this channel");
+    t("S4 a refused confirmation whose permission was not taken back shows the Worker's words AND where to remove Apex at Google", /This channel is already connected to another Apex account\. If your Google Account still lists Apex, remove the access with "Remove access at Google", just below\./.test(ytCard(p2c).textContent), true);
     // an expired pending record
     const p3 = panel("?portal=1&lang=en&social_youtube=" + PENDING, serverOf(META_OFF, YT_OFF, (c) => (c.path === "/youtube/channels" ? { status: 410, body: { error_en: "This connection expired. Start again.", error_pt: "Esta conexão expirou. Comece de novo." } } : null)));
     await p3.boot();
@@ -147,6 +165,25 @@ const ytCard = (p) => p.box.all().find((n) => n.classList.contains("sc-youtube")
     const yes = ytCard(p).all().filter((n) => n.tagName === "BUTTON" && n.textContent === "Yes, disconnect and delete")[0];
     (yes.listeners.click || []).forEach((f) => f({})); await flush();
     t("Yes, disconnect and delete sends the confirmation, shows the Worker's note and the not connected state", [sent, /Videos already published stay on your channel\./.test(ytCard(p).textContent), p.mode.youtubeConnected, p.mode.connected, p.buttons().some((b) => b.textContent === "Connect YouTube")], [[{ confirm: true }], true, false, true, true]);
+    // S4: the numbers screen and the calendar reload themselves right after a Disconnect. The note must still be there.
+    const again = panel("?portal=1&lang=en", serverOf(META_ON, YT_OFF), { session: p.kept, clock: p.clock });
+    await again.boot();
+    t("S4 the Disconnect note survives the screen's own reload (kept for this tab only, shown once)", [/Apex took back its permission at Google and deleted everything it stored for your YouTube channel\./.test(ytCard(again).textContent), Object.keys(again.kept).length], [true, 0]);
+    const third = panel("?portal=1&lang=en", serverOf(META_ON, YT_OFF), { session: again.kept, clock: again.clock });
+    await third.boot();
+    t("S4 and it is not shown a second time", /took back its permission/.test(ytCard(third).textContent), false);
+    // Google could not be reached: the Worker's own truthful note is shown as a warning, and it survives too
+    const slow = panel("?portal=1&lang=en", serverOf(META_ON, ytOn(), (c) => (c.path === "/youtube/disconnect" ? { status: 200, body: { disconnected: true, revoked: false, note_en: "Apex deleted everything it stored for your YouTube channel. Google has not confirmed yet that Apex's permission was taken back: Apex will keep trying for 7 days.", note_pt: "x" } } : null)));
+    await slow.boot(); await slow.click("Disconnect YouTube");
+    const yes2 = ytCard(slow).all().filter((n) => n.tagName === "BUTTON" && n.textContent === "Yes, disconnect and delete")[0];
+    (yes2.listeners.click || []).forEach((f) => f({})); await flush();
+    const slowAgain = panel("?portal=1&lang=en", serverOf(META_ON, YT_OFF), { session: slow.kept, clock: slow.clock });
+    await slowAgain.boot();
+    const warn = ytCard(slowAgain).all().find((n) => n.classList.contains("is-error"));
+    t("S4 when Google has not confirmed, the note says so (never 'took back'), is drawn as a warning, and survives the reload", [!!warn && /Google has not confirmed yet/.test(warn.textContent), /took back its permission/.test(ytCard(slowAgain).textContent)], [true, false]);
+    const stale = panel("?portal=1&lang=en", serverOf(META_ON, YT_OFF), { session: { apex_youtube_note: JSON.stringify({ msg: "YouTube connected.", bad: false, at: 1000000 }) }, clock: { ms: 1000000 + 60000 } });
+    await stale.boot();
+    t("S4 a note older than the reload that follows at once is dropped, not shown later", [/YouTube connected\./.test(ytCard(stale).textContent), Object.keys(stale.kept).length], [false, 0]);
 }
 // 5. needs reconnect
 {
@@ -163,7 +200,7 @@ const ytCard = (p) => p.box.all().find((n) => n.classList.contains("sc-youtube")
     const ytPart = src.slice(src.indexOf("// ---- the YouTube section of the same panel"));
     const pairs = Array.from(ytPart.matchAll(/\bt\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)/g)).concat(Array.from(ytPart.matchAll(/\[\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\]/g)));
     t("every sentence of the YouTube section exists in Portuguese and English (" + pairs.length + " pairs), and the Portuguese carries its accents", [pairs.length > 35, pairs.filter((p) => !p[1].trim() || !p[2].trim()).length, /\b(nao|conexao|voce|permissao|numeros|videos|analises|relatorios|configuracoes|seguranca|pagina|postagem esta|ja publicados)\b/i.test(pairs.map((p) => p[1]).join(" "))], [true, 0, false]);
-    t("no pop up, no HTML writing, nothing stored in the browser, nothing loaded from outside, and only the opaque pending id ever goes in an address", [/(^|[^A-Za-z0-9_.])(confirm|alert|prompt)\s*\(/.test(ytPart.replace(/\/\/.*$/gm, "")), /innerHTML|insertAdjacentHTML|document\.write|outerHTML/.test(src), /localStorage\.setItem|sessionStorage/.test(src), (ytPart.match(/encodeURIComponent\(/g) || []).length, /encodeURIComponent\(ytBack\)/.test(ytPart), /r\.body\.url\.indexOf\("https:\/\/accounts\.google\.com\/"\) !== 0/.test(ytPart)], [false, false, false, 1, true, true]);
+    t("no pop up, no HTML writing, nothing stored in the browser but the section's own last message for this tab (never a key or a code), nothing loaded from outside, and only the opaque return code ever goes in an address", [/(^|[^A-Za-z0-9_.])(confirm|alert|prompt)\s*\(/.test(ytPart.replace(/\/\/.*$/gm, "")), /innerHTML|insertAdjacentHTML|document\.write|outerHTML/.test(src), /localStorage\.setItem/.test(src) || (src.match(/sessionStorage\.(setItem|getItem|removeItem)\(YT_NOTE_KEY/g) || []).length !== (src.match(/sessionStorage/g) || []).length, (ytPart.match(/encodeURIComponent\(/g) || []).length, /encodeURIComponent\(ytBack\)/.test(ytPart), /r\.body\.url\.indexOf\("https:\/\/accounts\.google\.com\/"\) !== 0/.test(ytPart)], [false, false, false, 1, true, true]);
     t("the panel copies none of Google's consent screen and holds no Google address but the links the policies ask for", (ytPart.match(/https:\/\/[^"' )]+/g) || []).sort(), ["https://accounts.google.com/", "https://policies.google.com/privacy", "https://security.google.com/settings/security/permissions", "https://www.youtube.com/t/terms"]);
     t("no new colour, font or fixed inline style in the setting file", [/#[0-9a-fA-F]{3,8}\b/.test(ytPart), /\.style\.|style=|font-family/.test(src)], [false, false]);
     const portal = read("portal.html");

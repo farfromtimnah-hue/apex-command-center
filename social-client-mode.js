@@ -219,6 +219,25 @@
     ["Enviar os vídeos que você agenda: só os vídeos que você mesmo aprova e agenda no calendário de posts.", "Upload the videos you schedule: only the videos you yourself approve and schedule in the post calendar."]
   ];
   var YT_GOOGLE_ACCESS = "https://security.google.com/settings/security/permissions";
+  // Said whenever a Google permission may still be listed at Google although Apex kept nothing (the link is in this section).
+  function ytStill() { return t("Se a sua Conta do Google ainda mostrar o Apex, remova o acesso em \"Remover o acesso no Google\", logo abaixo.", "If your Google Account still lists Apex, remove the access with \"Remove access at Google\", just below."); }
+  // The last message of this section is kept for this browser tab only, so it is still there after the screen reloads
+  // itself (a Disconnect or a new connection restarts the screen). It holds Apex's own words, never a key or a code.
+  var YT_NOTE_KEY = "apex_youtube_note";
+  function ytSay(msg, bad) {
+    yt.msg = msg; yt.bad = !!bad;
+    try { window.sessionStorage.setItem(YT_NOTE_KEY, JSON.stringify({ msg: String(msg), bad: !!bad, at: Date.now() })); } catch (e) { yt.kept = false; }
+  }
+  // Shown only across the reload that follows at once (15 seconds): an older note is dropped.
+  function ytRecall() {
+    try {
+      var raw = window.sessionStorage.getItem(YT_NOTE_KEY);
+      if (!raw) { return; }
+      window.sessionStorage.removeItem(YT_NOTE_KEY);
+      var n = JSON.parse(raw);
+      if (n && typeof n.msg === "string" && n.msg.length < 1200 && Date.now() - Number(n.at) < 15000) { yt.msg = n.msg; yt.bad = !!n.bad; yt.done = true; }
+    } catch (e) { yt.kept = false; }
+  }
   function inApp() {
     try { return !!((window.apexIsNative && window.apexIsNative()) || (window.parent && window.parent !== window && window.parent.apexIsNative && window.parent.apexIsNative())); }
     catch (e) { return false; }
@@ -261,8 +280,9 @@
     yt.busy = true; draw();
     call("/youtube/pick", "POST", { pending: yt.pending, channel: key, language: isEn() ? "en" : "pt" }).then(function (r) {
       yt.busy = false; yt.channels = null; yt.pending = ""; yt.done = true;
-      if (!r.ok) { yt.msg = words(r); yt.bad = true; draw(); return; }
-      yt.msg = t("YouTube conectado. A postagem está ligada para este canal: cada vídeo só sobe depois que você aprova e agenda.", "YouTube connected. Posting is on for this channel: a video goes up only after you approve and schedule it."); yt.bad = false;
+      // a refusal says whether the permission was taken back at Google; when it was not, the person is told where to remove it
+      if (!r.ok) { yt.msg = words(r) + (r.body && r.body.revoked === true ? "" : " " + ytStill()); yt.bad = true; draw(); return; }
+      ytSay(t("YouTube conectado. A postagem está ligada para este canal: cada vídeo só sobe depois que você aprova e agenda.", "YouTube connected. Posting is on for this channel: a video goes up only after you approve and schedule it."), false);
       ytAfter();
     });
   }
@@ -271,7 +291,10 @@
     yt.busy = true; draw();
     call("/youtube/pick", "POST", { pending: yt.pending, cancel: true }).then(function (r) {
       yt.busy = false; yt.channels = null; yt.pending = ""; yt.done = true;
-      yt.msg = r.ok ? t("Cancelado. Nada foi conectado e a permissão foi retirada no Google.", "Canceled. Nothing was connected and the permission was taken back at Google.") : words(r);
+      // "taken back at Google" is said only when the Worker says it was
+      if (!r.ok) { yt.msg = words(r) + " " + ytStill(); }
+      else if (r.body.revoked === true) { yt.msg = t("Cancelado. Nada foi conectado e a permissão foi retirada no Google.", "Canceled. Nothing was connected and the permission was taken back at Google."); }
+      else { yt.msg = t("Cancelado. Nada foi conectado e o Apex não guardou nada.", "Canceled. Nothing was connected and Apex kept nothing.") + " " + ytStill(); }
       yt.bad = !r.ok; draw();
     });
   }
@@ -281,9 +304,8 @@
     call("/youtube/disconnect", "POST", { confirm: true }).then(function (r) {
       yt.busy = false; yt.confirm = false;
       if (!r.ok) { yt.msg = words(r); yt.bad = true; draw(); return; }
-      yt.msg = t(r.body.note_pt || "Desconectado.", r.body.note_en || "Disconnected.");
-      if (r.body.revoked === false) { yt.msg += " " + t("O Google ainda não confirmou a retirada da permissão; o Apex vai tentar de novo. Você também pode remover o acesso na página acima.", "Google has not confirmed yet that the permission was taken back; Apex will try again. You can also remove the access on the page above."); }
-      yt.bad = false;
+      // the Worker's note says "taken back at Google" only when Google confirmed it; it is kept across the screen's reload
+      ytSay(t(r.body.note_pt || "Desconectado.", r.body.note_en || "Disconnected."), r.body.revoked === false);
       ytAfter();
     });
   }
@@ -293,7 +315,7 @@
     card.appendChild(el("b", "", t("Conexão com o YouTube", "YouTube connection")));
     var s = mode.youtube;
     if (yt.msg) { line(card, yt.msg, yt.bad ? "sc-note is-error" : "sc-note"); }
-    if (!yt.done && YT_BACK[ytBack]) { line(card, t(YT_BACK[ytBack][0], YT_BACK[ytBack][1]), "sc-note is-error"); }
+    if (!yt.done && YT_BACK[ytBack]) { line(card, t(YT_BACK[ytBack][0], YT_BACK[ytBack][1]) + (ytBack === "denied" || ytBack === "expired" ? "" : " " + ytStill()), "sc-note is-error"); }
     if (!s) { line(card, t("Carregando...", "Loading...")); box.appendChild(card); return; }
     // back from Google: the confirmation step
     if (yt.channels) {
@@ -347,6 +369,7 @@
   mode.boot = function () {
     var lang = (search.match(/[?&]lang=(en|pt)(?:&|$)/) || [])[1];
     if (lang) { setLang(lang); }
+    ytRecall();
     draw();
     return loadState().then(function () {
       if (back && back !== "declined" && back !== "failed" && /^[0-9a-f-]{36}$/.test(back)) { loadPages(); }

@@ -131,6 +131,8 @@ async function connectYoutube(env, g, who, o) {
     const pick = await Y(env, g, who || "client:test", "POST", "/pick", { body: Object.assign({ pending: u.pending, channel: u.channels.json.channels[0].key }, o || {}) });
     return Object.assign(u, { pick });
 }
+// The pending row a return code opens (the code itself is stored nowhere: only its hash).
+const rowOf = (env, code) => one(env, "SELECT * FROM social_youtube_pending WHERE state_hash = ?", createHash("sha256").update("back:" + code).digest("hex"));
 const ytConn = (env, business) => one(env, "SELECT * FROM social_connection WHERE business_id = ? AND network = 'youtube'", business);
 const tablesWithBusiness = (env) => rows(env, "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'social_%' OR name LIKE 'sched_%')").map((r) => r.name).filter((n) => rows(env, "PRAGMA table_info(" + n + ")").some((c) => c.name === "business_id"));
 const countsOf = (env, business) => JSON.stringify(Object.fromEntries(tablesWithBusiness(env).map((n) => [n, env.raw.prepare("SELECT COUNT(*) n FROM " + n + " WHERE business_id = ?").get(business).n])));
@@ -300,10 +302,10 @@ const NEW_ROUTES = [["POST", "/start"], ["GET", "/channels"], ["POST", "/pick"],
     const env = makeEnv(), g = google(env);
     const u = await upToChannels(env, g);
     const ex = g.tokenCalls.filter((c) => c.params.grant_type === "authorization_code")[0];
-    const row = one(env, "SELECT * FROM social_youtube_pending WHERE id = ?", u.pending);
+    const row = rowOf(env, u.pending);
     t("the code, the verifier and the client secret go in the POST body only, never in an address", [ex.method, ex.inUrl, Object.keys(ex.params).sort(), g.gcalls.filter((c) => c.query.includes(S.secret) || c.query.includes(g.code) || c.query.includes(ex.params.code_verifier)).length], ["POST", false, ["client_id", "client_secret", "code", "code_verifier", "grant_type", "redirect_uri"], 0]);
     t("the access token goes to Google in the Authorization header only, to read which channel this is", g.gcalls.filter((c) => c.path === "/youtube/v3/channels").map((c) => [c.auth, c.query.includes(S.access), /part=id(%2C|,)snippet/.test(c.query), /mine=true/.test(c.query)]), [["Bearer " + S.access, false, true, true]]);
-    t("back in the portal with one word: the pending id, never a code or a token", [u.cb.status, u.cb.location.split("?")[0], u.cb.word === u.pending, SECRET_WORDS.concat([g.code]).some((w) => u.cb.location.includes(w))], [302, "https://apex.resonateai.online/portal.html", true, false]);
+    t("back in the portal with one word: a fresh one time return code (NOT the pending id, which the state shows), never Google's code or a token; only the hash of the return code is stored", [u.cb.status, u.cb.location.split("?")[0], /^[0-9a-f-]{36}$/.test(u.cb.word) && u.cb.word !== row.id, JSON.stringify(rows(env, "SELECT * FROM social_youtube_pending")).includes(u.cb.word), SECRET_WORDS.concat([g.code]).some((w) => u.cb.location.includes(w))], [302, "https://apex.resonateai.online/portal.html", true, false, false]);
     const sealed = JSON.parse(String(row.sealed_channels).replace(/^sealed:/, ""));
     t("the refresh token waits sealed with the channel; the access token is stored nowhere", [row.sealed_channels.indexOf("sealed:") === 0, sealed.refresh, sealed.channels, JSON.stringify(rows(env, "SELECT * FROM social_youtube_pending")).includes(S.access), JSON.stringify(rows(env, "SELECT * FROM social_connection")).includes(S.access)], [true, S.refresh, [{ id: CLIENT_CH, title: "Client Channel", handle: "client.chan" }], false, false]);
     t("the channel list shows a cleaned title and an opaque key only: no channel id, no token", [u.channels.status, u.channels.json.channels.map((c) => [c.title, c.handle, /^[0-9a-f]{24}$/.test(c.key)]), u.channels.text.includes(CLIENT_CH), u.channels.text.includes(S.refresh)], [200, [["Client Channel", "client.chan", true]], false, false]);
@@ -336,7 +338,7 @@ const NEW_ROUTES = [["POST", "/start"], ["GET", "/channels"], ["POST", "/pick"],
     const u = await upToChannels(env, g);
     t("the read permission unticked: Apex cannot learn which channel it is, so nothing is kept and nothing is revoked blindly (that could cut off a connected channel)", [u.cb.word, g.revoked, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, g.gcalls.filter((c) => c.path === "/youtube/v3/channels").length], ["scopes", [], 0, 0]);
     const env2 = makeEnv(), g2 = google(env2); g2.owns[S.access] = [];
-    t("a Google account with no channel: the word nochannel, revoked, nothing kept", [(await upToChannels(env2, g2)).cb.word, g2.revoked, rows(env2, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["nochannel", [S.refresh], 0]);
+    t("a Google account with no channel: the word nochannel, nothing kept, and NOT revoked (Apex cannot tell whose grant it is: the login may manage a connected channel)", [(await upToChannels(env2, g2)).cb.word, g2.revoked, rows(env2, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["nochannel", [], 0]);
     const env3 = makeEnv(), g3 = google(env3, { channelsFail: true });
     t("Google would not say which channel: failed, nothing kept", [(await upToChannels(env3, g3)).cb.word, rows(env3, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed", 0]);
 }
@@ -396,7 +398,7 @@ const NEW_ROUTES = [["POST", "/start"], ["GET", "/channels"], ["POST", "/pick"],
     const env = makeEnv(), g = google(env);
     const u = await upToChannels(env, g);
     const c = await Y(env, g, "client:test", "POST", "/pick", { body: { pending: u.pending, cancel: true } });
-    t("Cancel on the confirmation step takes the permission back at Google and keeps nothing", [c.status, c.json, g.revoked, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, ytConn(env, CLIENT)], [200, { canceled: true, revoked: true }, [S.refresh], 0, undefined]);
+    t("Cancel on the confirmation step takes the permission back at Google and keeps nothing", [c.status, c.json, g.revoked, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, ytConn(env, CLIENT)], [200, { canceled: true, revoked: true, google_access_url: "https://security.google.com/settings/security/permissions" }, [S.refresh], 0, undefined]);
 }
 
 // ============ PHASE 2: a connect nobody finished ==========================================================================
@@ -413,7 +415,7 @@ const NEW_ROUTES = [["POST", "/start"], ["GET", "/channels"], ["POST", "/pick"],
     t("the timer REVOKES an abandoned grant at Google and then deletes its row (the token is not just dropped)", [late, g.revoked, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], [{ removed: 1, revoked: 1 }, [S.refresh], 0]);
     // never a blind retry forever
     const u2 = await upToChannels(env, g); g.revokeMode = "refuse";
-    t("after a day of refusals the row is deleted anyway (nothing sealed is kept forever)", [(await youtubePendingCleanup(env, g.deps, T0 + 11 * MIN + 25 * HOUR)).removed, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending WHERE id = ?", u2.pending)[0].n], [1, 0]);
+    t("after a day of refusals the row is deleted anyway (nothing sealed is kept forever)", [(await youtubePendingCleanup(env, g.deps, T0 + 11 * MIN + 25 * HOUR)).removed, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, !!rowOf(env, u2.pending)], [1, 0, false]);
     // an abandoned second connect of an already connected channel must not cut the connection off
     const env2 = makeEnv(), g2 = google(env2);
     await connectYoutube(env2, g2);
@@ -732,6 +734,132 @@ async function fullBusiness(env, g, who, business, tokens) {
     });
 }
 
+// ============ the fresh diff review of 12/31/2026: S1 to S6, each with its own test ============================================
+{   // S2: a forwarded Google address cannot attach someone else's channel
+    const env = makeEnv(), g = google(env);
+    const s1 = await Y(env, g, "client:test", "POST", "/start", { body: {} });
+    g.challenge = new URL(s1.json.url).searchParams.get("code_challenge");
+    const st = await youtubeClientReadState(env, stateOf(s1.json.url), T0);
+    // "someone else" opens the forwarded address, accepts on Google's real screen, and THEIR browser gets the return code
+    const cb = await callback(env, g, { code: g.code, state: stateOf(s1.json.url) });
+    const code = cb.word;
+    const byId = [await Y(env, g, "client:test", "GET", "/channels", { query: { pending: st.p } }), await Y(env, g, "client:test", "POST", "/pick", { body: { pending: st.p, channel: "a".repeat(24) } }), await Y(env, g, "client:test", "POST", "/pick", { body: { pending: st.p, cancel: true } })];
+    t("S2 the pending id (which the starter can read in the signed state) opens nothing: no channel list, no confirmation, no cancel", [byId.map((r) => r.status), ytConn(env, CLIENT), code === st.p], [[410, 410, 410], undefined, false]);
+    t("S2 the return code alone is not enough either: another login of the same business, another business and a signed out caller get nothing", [(await Y(env, g, "client:google", "GET", "/channels", { query: { pending: code } })).status, await withList([CLIENT, CLIENT_B], async () => (await Y(env, g, "client:b", "GET", "/channels", { query: { pending: code } })).status), (await Y(env, g, null, "GET", "/channels", { query: { pending: code } })).status], [403, 410, 401]);
+    const mine = await Y(env, g, "client:test", "GET", "/channels", { query: { pending: code } });
+    t("S2 the same business and login that pressed Connect, holding the code its own returning browser got, sees the channel", [mine.status, mine.json.channels.length], [200, 1]);
+    t("S2 the code is a random value with no link to the pending id, and a guessed code opens nothing", [/^[0-9a-f-]{36}$/.test(code), (await Y(env, g, "client:test", "GET", "/channels", { query: { pending: "11111111-1111-4111-8111-111111111111" } })).status], [true, 410]);
+}
+{   // S3a and S3b: the Meta erase never deletes a sealed Google sign in that still waits for its revoke
+    const env = makeEnv(), g = google(env);
+    connectClient(env, CLIENT);
+    await connectYoutube(env, g);
+    g.revokeMode = "down";
+    await Y(env, g, "client:test", "POST", "/disconnect", { body: { confirm: true } });           // the revoke waits for a retry
+    const u = await upToChannels(env, g);                                                          // and a new connect is unfinished
+    const before = [rows(env, "SELECT COUNT(*) n FROM social_youtube_revoke WHERE business_id = ?", CLIENT)[0].n, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending WHERE business_id = ?", CLIENT)[0].n];
+    // Meta's deletion callback calls the erase with no YouTube hook at all
+    const r = await eraseSocialBusiness(env, { deleteInboxConnectionData }, CLIENT, T0);
+    t("S3 the Meta deletion callback's erase (no hook) leaves the waiting revoke and the unfinished connect in place; everything of Meta is gone", [before, r.ok, rows(env, "SELECT COUNT(*) n FROM social_youtube_revoke WHERE business_id = ?", CLIENT)[0].n, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending WHERE business_id = ?", CLIENT)[0].n, rows(env, "SELECT COUNT(*) n FROM social_connection WHERE business_id = ?", CLIENT)[0].n, !!rowOf(env, u.pending)], [[1, 1], true, 1, 1, 0, true]);
+    g.revokeMode = "ok";
+    await youtubeKeep(env, g.deps, socialKitFor("apex"), Date.parse("2026-12-29T16:01:00Z"), socialKitFor);
+    const late = await youtubePendingCleanup(env, g.deps, T0 + 11 * MIN);
+    t("S3 their own timers then take both permissions back at Google and only then delete the rows: no live grant is left with nothing to revoke it with", [g.revoked.sort(), late, rows(env, "SELECT COUNT(*) n FROM social_youtube_revoke")[0].n, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], [[S.refresh, S.refresh], { removed: 1, revoked: 1 }, 0, 0]);
+    // the Meta Disconnect BUTTON with a waiting revoke and no connected channel
+    const env2 = makeEnv(), g2 = google(env2);
+    connectClient(env2, CLIENT); await connectYoutube(env2, g2); g2.revokeMode = "down";
+    await Y(env2, g2, "client:test", "POST", "/disconnect", { body: { confirm: true } });
+    await portal(env2, g2, "client:test", "POST", "/api/portal/social/connect/disconnect", { body: { confirm: true } });
+    t("S3 the Meta Disconnect button keeps a revoke that still waits for Google (it is not deleted with the rest)", [rows(env2, "SELECT COUNT(*) n FROM social_youtube_revoke WHERE business_id = ?", CLIENT)[0].n, rows(env2, "SELECT COUNT(*) n FROM social_connection WHERE business_id = ?", CLIENT)[0].n], [1, 0]);
+}
+{   // S3c: a failed save never drops a live token silently
+    const env = makeEnv(), g = google(env);
+    const u = await upToChannels(env, g);
+    const realBatch = env.DB.batch;
+    env.DB.batch = async () => { throw new Error("database down"); };
+    const r = await Y(env, g, "client:test", "POST", "/pick", { body: { pending: u.pending, channel: u.channels.json.channels[0].key } });
+    env.DB.batch = realBatch;
+    t("S3 a save that fails at the confirmation keeps the sealed row (it is not dropped), answers plainly with revoked false and where to remove Apex at Google", [r.status, r.json.revoked, r.json.google_access_url, rows(env, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n, ytConn(env, CLIENT), g.revoked], [500, false, "https://security.google.com/settings/security/permissions", 1, undefined, []]);
+    t("S3 that row cannot be used again, and the timer revokes it at Google before deleting it", [(await Y(env, g, "client:test", "POST", "/pick", { body: { pending: u.pending, channel: u.channels.json.channels[0].key } })).status, await youtubePendingCleanup(env, g.deps, T0 + 11 * MIN), g.revoked], [410, { removed: 1, revoked: 1 }, [S.refresh]]);
+    // the callback cannot keep the sign in (the seal fails after the exchange): revoked at once, nothing kept
+    const env2 = makeEnv(), g2 = google(env2);
+    const s2 = await Y(env2, g2, "client:test", "POST", "/start", { body: {} });
+    g2.challenge = new URL(s2.json.url).searchParams.get("code_challenge");
+    const realSeal = g2.deps.seal;
+    g2.deps.seal = async () => { throw new Error("seal failed"); };
+    const cb = await callback(env2, g2, { code: g2.code, state: stateOf(s2.json.url) });
+    g2.deps.seal = realSeal;
+    t("S3 when the callback cannot keep the sign in after the exchange, the grant is taken back at Google and nothing is kept", [cb.word, g2.revoked, rows(env2, "SELECT COUNT(*) n FROM social_youtube_pending")[0].n], ["failed", [S.refresh], 0]);
+}
+{   // S4: the answers say "taken back at Google" only when it was
+    const env = makeEnv(), g = google(env);
+    await connectYoutube(env, g);
+    // Cancel of a second connect while a channel is connected: nothing may be revoked, and the answer says so
+    const u = await upToChannels(env, g);
+    const c = await Y(env, g, "client:test", "POST", "/pick", { body: { pending: u.pending, cancel: true } });
+    t("S4 a Cancel that must not revoke (a channel is connected) answers revoked false with the Google page to remove Apex on", [c.json.canceled, c.json.revoked, c.json.google_access_url, g.revoked], [true, false, "https://security.google.com/settings/security/permissions", []]);
+    g.issue = { refresh: "REFRESH-X-FAKE-31", access: "ACCESS-X-FAKE-32" }; g.tokens[g.issue.refresh] = g.issue.access; g.owns[g.issue.access] = [{ id: OTHER_CH, title: "Other", handle: "@o" }];
+    const u2 = await upToChannels(env, g);
+    const two = await Y(env, g, "client:test", "POST", "/pick", { body: { pending: u2.pending, channel: u2.channels.json.channels[0].key } });
+    t("S4 a refusal (another channel is connected) carries revoked false and the Google page", [two.status, two.json.revoked, two.json.google_access_url], [409, false, "https://security.google.com/settings/security/permissions"]);
+    g.revokeMode = "down";
+    const d = await Y(env, g, "client:test", "POST", "/disconnect", { body: { confirm: true } });
+    t("S4 Disconnect while Google cannot be reached: the note does NOT say the permission was taken back; it says Apex keeps trying and where to remove it now", [d.json.revoked, /took back/.test(d.json.note_en), /has not confirmed yet/.test(d.json.note_en), /keep trying for 7 days/.test(d.json.note_en), /ainda não confirmou/.test(d.json.note_pt), /retirou a permissão/.test(d.json.note_pt), d.json.note_en.includes("https://security.google.com/settings/security/permissions")], [false, false, true, true, true, false, true]);
+    const env2 = makeEnv(), g2 = google(env2); await connectYoutube(env2, g2);
+    const d2 = await Y(env2, g2, "client:test", "POST", "/disconnect", { body: { confirm: true } });
+    t("S4 Disconnect that Google confirmed says it took the permission back", [d2.json.revoked, /Apex took back its permission at Google/.test(d2.json.note_en), /O Apex retirou a permissão no Google/.test(d2.json.note_pt)], [true, true, true]);
+}
+{   // S5: a lapsed permission erases EVERYTHING of a client's YouTube
+    const env = makeEnv(), g = google(env);
+    const a = await fullBusiness(env, g, "client:test", CLIENT);
+    const lonely = await clientUpload(env, g, mp4Bytes(9000));
+    const metaBefore = JSON.stringify(rows(env, "SELECT * FROM social_connection WHERE business_id = ? AND network <> 'youtube' ORDER BY id", CLIENT));
+    const apexBefore = countsOf(env, "apex");
+    g.dead.push(S.refresh); g.alerts.length = 0; g.pushes.length = 0;
+    const deps = Object.assign({}, g.deps, { youtubeErase: eraseYoutubeBusiness, social: { kitFor: socialKitFor } });
+    let ms = T0 + DAY + HOUR;
+    for (let i = 0; i < YT_REFUSED_DAYS + 2; i++, ms += DAY + HOUR) { await youtubeKeep(env, deps, socialKitFor("apex"), ms, socialKitFor); }
+    t("S5 after 7 days refused, nothing of the client's YouTube is left: no connection row (so no channel name, handle or id), no numbers, no scheduled video, no uploaded video file", [ytConn(env, CLIENT), YT_TABLES.filter((n) => n !== "social_youtube_revoke").map((n) => env.raw.prepare("SELECT COUNT(*) n FROM " + n + " WHERE business_id = ?").get(CLIENT).n), item(env, a.video.id), rows(env, "SELECT COUNT(*) n FROM social_media WHERE business_id = ? AND kind = 'video'", CLIENT)[0].n, rows(env, "SELECT COUNT(*) n FROM sched_account WHERE business_id = ? AND connection_id = ?", CLIENT, a.conn.id)[0].n, rows(env, "SELECT COUNT(*) n FROM social_media WHERE id = ?", lonely.id)[0].n], [undefined, [0, 0, 0, 0], undefined, 0, 0, 0]);
+    t("S5 the client's Facebook and Instagram, and Apex, are untouched, and Apex staff get no alert", [JSON.stringify(rows(env, "SELECT * FROM social_connection WHERE business_id = ? AND network <> 'youtube' ORDER BY id", CLIENT)) === metaBefore, !!item(env, a.meta), countsOf(env, "apex") === apexBefore, g.alerts, g.pushes], [true, true, true, [], []]);
+    t("S5 index.js hands the Disconnect function to the tick that runs the daily permission check", [/youtubeErase: typeof socialYoutubeErase === "function" \? socialYoutubeErase : undefined,/.test(read("worker/index.js")), /socialTick\(env, tickAt\.getTime\(\), socialDeps\(\)\)/.test(read("worker/index.js"))], [true, true]);
+}
+{   // S6: Disconnect also deletes an uploaded video that was never put in a post
+    const env = makeEnv(), g = google(env);
+    connectClient(env, CLIENT);
+    await connectYoutube(env, g);
+    const lonely = await clientUpload(env, g, mp4Bytes(9000));
+    const picture = await clientUpload(env, g, jpegBytes(4096));
+    const inMeta = await clientUpload(env, g, mp4Bytes(9100));
+    await portal(env, g, "client:test", "POST", "/api/portal/social/posts", { body: { title: "reel", scheduled_local: localOf(SLOT), items: [{ connection_id: CLIENT + "-instagram", format: "ig_reel", caption: "x", media_ids: [inMeta.id], alt_texts: [""] }] } });
+    const started = await portal(env, g, "client:test", "POST", "/api/portal/social/media/start", { body: { bytes: 4096, parts: 1 } });
+    const key = one(env, "SELECT r2_key FROM social_media WHERE id = ?", lonely.id).r2_key;
+    const d = await Y(env, g, "client:test", "POST", "/disconnect", { body: { confirm: true } });
+    t("S6 Disconnect deletes an uploaded video no post uses (also one never put in a post), from the table and from storage, and counts it", [rows(env, "SELECT COUNT(*) n FROM social_media WHERE id = ?", lonely.id)[0].n, env.files.has(key), d.json.counts.files], [0, false, 1]);
+    t("S6 a picture, a video a Facebook or Instagram post uses, and an upload still in progress stay", [rows(env, "SELECT COUNT(*) n FROM social_media WHERE id = ?", picture.id)[0].n, rows(env, "SELECT COUNT(*) n FROM social_media WHERE id = ?", inMeta.id)[0].n, rows(env, "SELECT COUNT(*) n FROM social_media WHERE id = ?", started.json.media_id)[0].n], [1, 1, 1]);
+}
+{   // N1: the cleanup timer waits while an Apex post is due; N4: many kept files
+    const env = makeEnv(), g = google(env);
+    await upToChannels(env, g);
+    env.raw.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES ('g1', 'apex', 't', '', 'person', 'x', 'x')").run();
+    env.raw.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES ('apx-due', 'apex', 'g1', 'apex-instagram-en', 'ig_image', 'x', '[]', '[]', ?, '2026-12-29 10:20', 'America/New_York', 'scheduled', 'person', 'x', 'x', 'x')").run(T0 + 20 * MIN);
+    const waited = await youtubePendingCleanup(env, g.deps, T0 + 11 * MIN);
+    env.raw.exec("UPDATE sched_item SET status = 'published' WHERE id = 'apx-due'");
+    const ran = await youtubePendingCleanup(env, g.deps, T0 + 16 * MIN);
+    t("N1 while an Apex post is due the cleanup makes no Google call and waits; afterwards it revokes and deletes", [waited, ran, g.revoked], [{ removed: 0, revoked: 0, waited: true }, { removed: 1, revoked: 1 }, [S.refresh]]);
+    const env2 = makeEnv(), g2 = google(env2);
+    connectClient(env2, CLIENT); await connectYoutube(env2, g2);
+    const ins = env2.raw.prepare("INSERT INTO social_media (id, business_id, r2_key, bytes, created_by, created_at, check_state, kind, mime, part_hashes) VALUES (?, ?, ?, 10, 'x', 'x', 'ok', 'video', 'video/mp4', '{}')");
+    const ids = []; for (let i = 0; i < 230; i++) { ids.push("keep-" + i); ins.run("keep-" + i, CLIENT, "social-media/" + CLIENT + "/keep-" + i + ".mp4"); }
+    for (let i = 0; i < 130; i++) { ins.run("gone-" + i, CLIENT, "social-media/" + CLIENT + "/gone-" + i + ".mp4"); }
+    const it = env2.raw.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, 'gk', ?, 'yt_short', 'x', ?, '[]', 'America/New_York', 'draft', 'person', 'x', 'x', 'x')");
+    for (let i = 0; i < 230; i += 10) { it.run("yt-" + i, CLIENT, CLIENT + "-youtube", JSON.stringify(ids.slice(i, i + 10))); }
+    let longest = 0; const realPrepare = env2.DB.prepare;
+    env2.DB.prepare = (sql) => { const st = realPrepare(sql); const bind = st.bind; st.bind = (...b) => { longest = Math.max(longest, b.length); return bind(...b); }; return st; };
+    const r = await eraseSocialBusiness(env2, { deleteInboxConnectionData }, CLIENT, T0);
+    env2.DB.prepare = realPrepare;
+    t("N4 the Meta erase with 230 kept YouTube files never binds more than 100 values in one statement, keeps exactly those files and deletes the others", [r.ok, longest <= 100, rows(env2, "SELECT COUNT(*) n FROM social_media WHERE business_id = ? AND id LIKE 'keep-%'", CLIENT)[0].n, rows(env2, "SELECT COUNT(*) n FROM social_media WHERE business_id = ? AND id LIKE 'gone-%'", CLIENT)[0].n], [true, true, 230, 0]);
+}
+
 // ============ the static check: every statement of the new file is walled ===================================================
 {
     const src = read("worker/social-youtube-connect.mjs");
@@ -748,7 +876,7 @@ async function fullBusiness(env, g, who, business, tokens) {
     const sqls = sqlOf(src);
     const CROSS = ["SELECT business_id FROM social_connection WHERE network = 'youtube' AND sealed_refresh IS NOT NULL AND account_id IN ("];   // is this channel connected to ANY business? reads business ids only
     const bare = sqls.filter((s) => !/business_id (= |<> )\?/.test(s) && !/INSERT INTO \w+ \([^)]*business_id/.test(s) && !/sqlite_master/.test(s) && !CROSS.some((c) => s.indexOf(c) === 0));
-    t("every statement of the new file filters by business_id (" + sqls.length + " statements; the one cross business read is the 'is this channel already connected' lookup, which reads business ids only)", [bare, sqls.length > 30, sqls.filter((s) => CROSS.some((c) => s.indexOf(c) === 0)).length], [[], true, 1]);
+    t("every statement of the new file filters by business_id (" + sqls.length + " statements; two reads look across businesses on purpose and read business ids only: 'is this channel connected to ANY business' before a revoke, listed here, and 'does ANOTHER business hold this channel' at the confirmation, which names business_id <> ?)", [bare, sqls.length > 30, sqls.filter((s) => CROSS.some((c) => s.indexOf(c) === 0)).length], [[], true, 1]);
     const yt = read("worker/social-youtube.mjs");
     const ytSql = sqlOf(yt);
     t("every statement of the changed staff YouTube file names business_id (" + ytSql.length + " statements)", ytSql.filter((s) => !/business_id/.test(s)), []);

@@ -6,8 +6,11 @@
 // posting switch of that channel and the business's daily counters all stay (YOUTUBE_KEEP below). So a Meta Disconnect or
 // a Meta deletion request never deletes YouTube data silently and never leaves a Google permission with no stored sign in.
 // YouTube is erased only by its own Disconnect (eraseYoutubeBusiness), which takes the permission back at Google first.
-// With NO connected YouTube channel everything goes, exactly as before; what an unfinished YouTube connect left behind is
-// first handed to lib.releaseYoutube (when the caller passes it) so the permission is taken back at Google before the rows go.
+// With NO connected YouTube channel everything else goes, as before. Two tables are NEVER deleted here, in any case
+// (YOUTUBE_TOKEN_TABLES): social_youtube_pending (an unfinished connect: its sealed Google sign in) and
+// social_youtube_revoke (a revoke Google could not be reached for). Deleting them would leave a live Google permission
+// with no stored sign in to take it back with. Their own timers revoke at Google and then delete the rows (10 minutes,
+// and up to 7 days). When the caller passes lib.releaseYoutube, an unfinished connect is released at Google at once.
 // SOCIAL_ERASE_TABLES follows the deletion registry (data/deletion-registry-v1.json): a test fails when the list and the
 // registry differ, and when a table created by migrations/social_*.sql is in neither. So a table added later cannot be forgotten.
 // It imports nothing: the caller passes lib = { deleteInboxConnectionData }.
@@ -80,6 +83,9 @@ export function socialTablesOf(tables) {
 }
 
 const changesOf = (res) => Number(res && res.meta && res.meta.changes) || 0;
+
+// Rows that hold a sealed Google sign in still waiting to be revoked: only their own timers delete them (after the revoke).
+export const YOUTUBE_TOKEN_TABLES = ["social_youtube_pending", "social_youtube_revoke"];
 
 // While a YouTube channel of the business is connected (preserve mode), how each table is treated:
 //   "skip"        YouTube's own table, or a daily counter of the whole business: nothing is deleted
@@ -181,6 +187,7 @@ export async function eraseSocialBusiness(env, lib, business, ms, opts) {
             continue;
         }
         let res;
+        if (YOUTUBE_TOKEN_TABLES.includes(name)) { continue; }
         const how = ytId ? YOUTUBE_KEEP[name] : null;
         if (how === "skip") { continue; }
         else if (how === "connection") { res = await env.DB.prepare("DELETE FROM " + name + " WHERE business_id = ? AND connection_id <> ?").bind(business, ytId).run(); }
@@ -188,8 +195,15 @@ export async function eraseSocialBusiness(env, lib, business, ms, opts) {
         else if (how === "log") { res = await env.DB.prepare("DELETE FROM sched_log WHERE business_id = ? AND (item_id IS NULL OR item_id NOT IN (SELECT id FROM sched_item WHERE business_id = ? AND connection_id = ?))").bind(business, business, ytId).run(); }
         else if (how === "group") { res = await env.DB.prepare("DELETE FROM sched_group WHERE business_id = ? AND id NOT IN (SELECT group_id FROM sched_item WHERE business_id = ? AND group_id IS NOT NULL)").bind(business, business).run(); }
         else if (how === "media") {
-            const ids = Array.from(keepMedia);
-            res = await env.DB.prepare("DELETE FROM social_media WHERE business_id = ?" + (ids.length ? " AND id NOT IN (" + ids.map(() => "?").join(",") + ")" : "")).bind(business, ...ids).run();
+            // Every file row but the ones a YouTube item uses. Deleted by id, 50 at a time (D1 takes at most 100 values a statement).
+            const all = (await env.DB.prepare("SELECT id FROM social_media WHERE business_id = ? LIMIT 2000").bind(business).all()).results || [];
+            const gone = all.map((r) => String(r.id)).filter((id) => !keepMedia.has(id));
+            let n = 0;
+            for (let i = 0; i < gone.length; i += 50) {
+                const part = gone.slice(i, i + 50);
+                n += changesOf(await env.DB.prepare("DELETE FROM social_media WHERE business_id = ? AND id IN (" + part.map(() => "?").join(",") + ")").bind(business, ...part).run());
+            }
+            res = { meta: { changes: n } };
         }
         else if (how === "row") { res = await env.DB.prepare("DELETE FROM social_connection WHERE business_id = ? AND id <> ?").bind(business, ytId).run(); }
         else { res = await env.DB.prepare("DELETE FROM " + name + " WHERE business_id = ?").bind(business).run(); }

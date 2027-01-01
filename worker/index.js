@@ -80007,7 +80007,11 @@ async function handlePutBsPromoEntry(slug, lang, request, env) {
 // Staff only. The business is taken from the signed in user, never from the
 // address or the body: every staff login works on Apex's own channels.
 function socialDeps() {
-    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram };
+    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram,
+        // A CLIENT channel whose Google permission lapsed (7 days refused, 29 days unchecked) is erased whole by the same function
+        // as its Disconnect button (worker/social-youtube.mjs, youtubeKeep). Apex's own channels never take this path.
+        youtubeErase: typeof socialYoutubeErase === "function" ? socialYoutubeErase : undefined,
+        social: { kitFor: typeof socialKitFor === "function" ? socialKitFor : undefined } };
 }
 function socialInboxDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, notify: notifyNicoleTelegram, push: pushToUsers, collab: { onUnsupported: socialCollabHook },

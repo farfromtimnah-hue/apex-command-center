@@ -14,9 +14,14 @@
 // refuses it and this callback refuses a staff state.
 //
 // Taking a permission back (revoke) ends the WHOLE grant of that Google account for this app. So a grant nobody finished
-// is revoked only when that cannot cut off a connected channel: Google said which channel it is, no business has that
-// channel connected, and the caller's business has no connected channel. Otherwise the tokens are dropped unrevoked
-// (Apex then holds nothing) and the screen tells the person how to remove Apex at their Google Account.
+// is revoked only when that cannot cut off a connected channel: Google said which channel it is (at least one), no business
+// has that channel connected, and the caller's business has no connected channel. Otherwise the tokens are dropped
+// unrevoked (Apex then holds nothing), the answer says so (revoked: false) and the screen tells the person how to remove
+// Apex at their Google Account. A revoke Google could not be reached for is tried again by the timer.
+//
+// Who comes back from Google must be who pressed Connect: the callback hands the returning BROWSER a fresh one time code
+// (only its hash is kept), and the channel list and the confirmation need that code AND the starter's own login. The id
+// inside the signed state opens nothing, so a Google address forwarded to someone else cannot attach their channel.
 //
 //   deps = { fetch, open, seal, authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, now?, social?: { refresh, kitFor } }
 
@@ -41,6 +46,8 @@ export const YT_CLIENT_FEATURES = [
 // Apex's OWN two channels (public channel ids, read from social_connection on 12/31/2026). They can never be claimed
 // through a client connect, whatever the table holds at that moment. The table check in pick stays as well.
 export const APEX_OWN_CHANNEL_IDS = ["UCBcPOoqW7t_Rn7skFw0UniQ", "UCaKSUu2Xz_aXDnQ5tRr0jIA"];
+// The address YouTube's API policies name for taking access back ("the Google security settings page").
+export const YT_GOOGLE_ACCESS_URL = "https://security.google.com/settings/security/permissions";
 export const YT_CLIENT_PORTAL_URL = "https://apex.resonateai.online/portal.html";
 export const YT_CLIENT_TTL_MS = 10 * 60000;
 const MAX_PENDING = 5;
@@ -137,9 +144,12 @@ function looksClient(state) {
 // ---- pending rows ----------------------------------------------------------------------------------------------------------
 const userMark = async (userRef) => (await sha256Hex("user:" + userRef)).slice(0, 32);
 const channelKey = async (pendingId, channelId) => (await sha256Hex("channel:" + pendingId + ":" + channelId)).slice(0, 24);
-async function pendingOf(env, business, userRef, id, ms) {
-    if (typeof id !== "string" || !UUID.test(id)) { return null; }
-    const row = await env.DB.prepare("SELECT * FROM social_youtube_pending WHERE id = ? AND business_id = ?").bind(id, business).first();
+const backHash = (code) => sha256Hex("back:" + code);
+// The row of a finished Google visit, found ONLY by the one time return code the callback gave the returning browser
+// (its hash is in state_hash), for the same business and the same login that pressed Connect.
+async function pendingOf(env, business, userRef, code, ms) {
+    if (typeof code !== "string" || !UUID.test(code)) { return null; }
+    const row = await env.DB.prepare("SELECT * FROM social_youtube_pending WHERE business_id = ? AND state_hash = ?").bind(business, await backHash(code)).first();
     if (!row || row.user_ref !== userRef || row.used_at || !row.sealed_channels || Date.parse(row.expires_at) <= ms) { return null; }
     return row;
 }
@@ -155,12 +165,13 @@ async function openChannels(env, deps, row) {
 // ---- taking an unfinished grant back, only when that is safe ------------------------------------------------------------------
 // Returns "revoked", "skipped" (not safe, or nothing to revoke) or "failed" (Google could not be reached or refused).
 async function safeRevoke(env, deps, business, channelIds, token) {
-    if (!token || !Array.isArray(channelIds)) { return "skipped"; }
+    // Not knowing whose grant it is (no channel list, or an empty one) is never enough to revoke.
+    if (!token || !Array.isArray(channelIds) || !channelIds.length) { return "skipped"; }
     const mine = await env.DB.prepare("SELECT 1 AS x FROM social_connection WHERE business_id = ? AND network = 'youtube' AND sealed_refresh IS NOT NULL LIMIT 1").bind(business).first();
     if (mine) { return "skipped"; }
     const ids = channelIds.filter((id) => CHANNEL_RE.test(String(id)));
-    if (ids.some((id) => APEX_OWN_CHANNEL_IDS.includes(id))) { return "skipped"; }
-    if (ids.length) {
+    if (!ids.length || ids.some((id) => APEX_OWN_CHANNEL_IDS.includes(id))) { return "skipped"; }
+    {
         // CROSS BUSINESS ON PURPOSE (the one such read in this file): is this channel connected to ANY business? It reads only business ids.
         const held = await env.DB.prepare("SELECT business_id FROM social_connection WHERE network = 'youtube' AND sealed_refresh IS NOT NULL AND account_id IN (" + ids.map(() => "?").join(",") + ") LIMIT 1").bind(...ids).first();
         if (held) { return "skipped"; }
@@ -196,6 +207,11 @@ export async function youtubeReleaseLeftovers(env, deps, business, ms) {
 export async function youtubePendingCleanup(env, deps, ms) {
     if (!(await youtubeClientReady(env)) || !configured(env, deps)) { return { removed: 0, revoked: 0 }; }
     const out = { removed: 0, revoked: 0 };
+    // Apex's own posts go first: while one is due (or about to be), this waits for a later tick.
+    try {
+        const busy = await env.DB.prepare("SELECT 1 AS x FROM sched_item WHERE business_id = ? AND ((status IN ('scheduled', 'preparing', 'retry') AND scheduled_for_ms <= ?) OR status = 'publishing') LIMIT 1").bind("apex", ms + 15 * 60000).first();
+        if (busy) { return Object.assign(out, { waited: true }); }
+    } catch (e) { log("cleanup: the scheduler tables are not readable", e && e.name); }
     for (const business of SOCIAL_CLIENT_BUSINESSES) {
         try { const r = await releasePending(env, deps, business, ms, false); out.removed += r.removed; out.revoked += r.revoked; }
         catch (e) { log("cleanup failed", e && e.name); }
@@ -287,9 +303,20 @@ export async function youtubeClientCallback(request, env, deps) {
             return backToPortal(!complete ? "scopes" : (channels && !channels.length) ? "nochannel" : "failed");
         }
         // The access token is not kept. The refresh token waits sealed, for 10 minutes, for the person to confirm the channel.
-        const sealed = await deps.seal(env, JSON.stringify({ refresh: refresh, scopes: YT_CLIENT_SCOPES.filter((s) => granted.indexOf(s) !== -1), channels: channels }));
-        await env.DB.prepare("UPDATE social_youtube_pending SET sealed_channels = ? WHERE id = ? AND business_id = ?").bind(sealed, row.id, row.business_id).run();
-        return backToPortal(row.id);
+        // The returning browser gets a fresh one time code; only its hash is kept. Nothing else opens this row.
+        try {
+            const back = crypto.randomUUID();
+            const sealed = await deps.seal(env, JSON.stringify({ refresh: refresh, scopes: YT_CLIENT_SCOPES.filter((s) => granted.indexOf(s) !== -1), channels: channels }));
+            const kept = await env.DB.prepare("UPDATE social_youtube_pending SET sealed_channels = ?, state_hash = ? WHERE id = ? AND business_id = ?").bind(sealed, await backHash(back), row.id, row.business_id).run();
+            if (Number(kept.meta && kept.meta.changes) !== 1) { throw new Error("not kept"); }
+            return backToPortal(back);
+        } catch (e) {
+            // The token could not be kept: it is taken back (when safe) instead of being dropped silently.
+            log("could not keep the sign in", e && e.name);
+            await safeRevoke(env, deps, row.business_id, ids, refresh);
+            await drop();
+            return backToPortal("failed");
+        }
     } catch (e) {
         log("callback failed", e && e.name);
         return plainPage(500);
@@ -335,24 +362,25 @@ async function pickAction(env, deps, business, user, body, ms) {
     const claim = await env.DB.prepare("UPDATE social_youtube_pending SET used_at = ? WHERE id = ? AND business_id = ? AND used_at IS NULL").bind(iso(ms), row.id, business).run();
     if (Number(claim.meta && claim.meta.changes) !== 1) { return expired(deps); }
     const drop = async () => { await env.DB.prepare("DELETE FROM social_youtube_pending WHERE id = ? AND business_id = ?").bind(row.id, business).run(); };
-    const giveBack = async () => { const r = await safeRevoke(env, deps, business, data.channels.map((c) => c.id), data.refresh); await drop(); return r; };
+    // Hands the grant back (when safe). A revoke Google could not be reached for keeps the row: the timer tries again.
+    const giveBack = async () => { const r = await safeRevoke(env, deps, business, data.channels.map((c) => c.id), data.refresh); if (r !== "failed") { await drop(); } return r; };
+    // A refusal says whether the permission was taken back at Google; when it was not, the screen shows where to remove Apex.
+    const refuse = (pt, en, status, r) => deps.jsonErr2(pt, en, status, { revoked: r === "revoked", google_access_url: YT_GOOGLE_ACCESS_URL });
     try {
-        if (cancel) { const r = await giveBack(); return deps.jsonOk({ canceled: true, revoked: r === "revoked" }); }
+        if (cancel) { const r = await giveBack(); return deps.jsonOk({ canceled: true, revoked: r === "revoked", google_access_url: YT_GOOGLE_ACCESS_URL }); }
         // Nobody else's channel: one that ANY other business holds (Apex's own included) is refused, and Apex's two by value.
         // This one statement looks across businesses on purpose; it reads only business ids and tells the caller nothing but "taken".
         const taken = await env.DB.prepare("SELECT business_id FROM social_connection WHERE business_id <> ? AND network = 'youtube' AND account_id = ? LIMIT 1").bind(business, channel.id).first();
         if (taken || APEX_OWN_CHANNEL_IDS.includes(channel.id)) {
-            await giveBack();
-            return deps.jsonErr2("Este canal já está conectado a outra conta do Apex.", "This channel is already connected to another Apex account.", 409);
+            return refuse("Este canal já está conectado a outra conta do Apex.", "This channel is already connected to another Apex account.", 409, await giveBack());
         }
         const id = connectionId(business);
         const mine = await env.DB.prepare("SELECT id, account_id, sealed_refresh FROM social_connection WHERE business_id = ? AND network = 'youtube'").bind(business).first();
         if (mine && (mine.id !== id || (mine.sealed_refresh && String(mine.account_id || "") !== channel.id))) {
-            await giveBack();
-            return deps.jsonErr2("Outro canal já está conectado. Desconecte primeiro.", "Another channel is already connected. Disconnect first.", 409);
+            return refuse("Outro canal já está conectado. Desconecte primeiro.", "Another channel is already connected. Disconnect first.", 409, await giveBack());
         }
         const scopes = YT_CLIENT_SCOPES.filter((s) => Array.isArray(data.scopes) && data.scopes.indexOf(s) !== -1);
-        if (scopes.length !== YT_CLIENT_SCOPES.length) { await giveBack(); return deps.jsonErr2("Faltou uma permissão. Conecte de novo e aceite todas.", "A permission is missing. Connect again and accept them all.", 409); }
+        if (scopes.length !== YT_CLIENT_SCOPES.length) { return refuse("Faltou uma permissão. Conecte de novo e aceite todas.", "A permission is missing. Connect again and accept them all.", 409, await giveBack()); }
         const at = iso(ms);
         const sealed = await deps.seal(env, data.refresh);
         await env.DB.batch([
@@ -378,16 +406,16 @@ async function pickAction(env, deps, business, user, body, ms) {
             env.DB.prepare("DELETE FROM social_youtube_pending WHERE id = ? AND business_id = ?").bind(row.id, business)
         ]);
         const saved = await env.DB.prepare("SELECT business_id FROM social_connection WHERE id = ? AND business_id = ?").bind(id, business).first();
-        if (!saved) { await giveBack(); return deps.jsonErr2("Não foi possível conectar agora. Tente novamente.", "Could not connect now. Please try again.", 500); }
+        if (!saved) { return refuse("Não foi possível conectar agora. Tente novamente.", "Could not connect now. Please try again.", 500, await giveBack()); }
         // Show numbers at once. A fault here does not undo the connection.
         if (deps.social && typeof deps.social.refresh === "function") {
             try { await deps.social.refresh(env, business, id, ms, deps); } catch (e) { log("first read failed", e && e.name); }
         }
         return deps.jsonOk({ connected: true, channel: channel.title || "YouTube", handle: channel.handle || "", posting_enabled: true, features: YT_CLIENT_FEATURES.map((f) => ({ key: f.key, en: f.en, pt: f.pt, on: true })) });
     } catch (e) {
+        // The row is NOT dropped here: it holds the sealed sign in, and the timer revokes it at Google before deleting it.
         log("pick failed", e && e.name);
-        await drop();
-        return deps.jsonErr2("Não foi possível conectar agora. Tente novamente.", "Could not connect now. Please try again.", 500);
+        return refuse("Não foi possível conectar agora. Tente novamente.", "Could not connect now. Please try again.", 500, "pending");
     }
 }
 
@@ -466,15 +494,30 @@ export async function eraseYoutubeBusiness(env, deps, business, ms) {
             env.DB.prepare("DELETE FROM social_connection WHERE id = ? AND business_id = ? AND network = 'youtube'").bind(conn.id, business)
         ]);
     }
+    // An uploaded VIDEO that no remaining post of this business uses goes too, also one that was never put in a post
+    // (the confirmation says so). Pictures and an upload still in progress are left alone.
+    if (conns.length) {
+        const videos = (await env.DB.prepare("SELECT id, r2_key FROM social_media WHERE business_id = ? AND kind = 'video' AND check_state = 'ok' LIMIT 500").bind(business).all()).results || [];
+        for (const v of videos) {
+            const used = await env.DB.prepare("SELECT id FROM sched_item WHERE business_id = ? AND media_ids LIKE ? LIMIT 1").bind(business, '%"' + v.id + '"%').first();
+            if (used) { continue; }
+            if (env.ASSETS && String(v.r2_key || "").indexOf(own) === 0) { await env.ASSETS.delete(v.r2_key); }
+            await env.DB.prepare("DELETE FROM social_media WHERE id = ? AND business_id = ?").bind(v.id, business).run();
+            out.files++;
+        }
+    }
     // A connect in progress goes too (revoked when safe; one Google could not be told about yet is left to the timer).
     if (await youtubeClientReady(env)) { await releasePending(env, deps, business, ms, true); }
     return out;
 }
-// The address is the one YouTube's API policies name for taking access back ("the Google security settings page").
-export const YT_GOOGLE_ACCESS_URL = "https://security.google.com/settings/security/permissions";
+// Two notes: "taken back at Google" is said ONLY when Google confirmed it.
 export const YT_DISCONNECT_NOTE = {
-    en: "Apex took back its permission at Google and deleted everything it stored for your YouTube channel. Videos already published stay on your channel. You can also remove Apex's access yourself on the Google security settings page: " + YT_GOOGLE_ACCESS_URL,
-    pt: "O Apex retirou a permissão no Google e apagou tudo o que guardava do seu canal do YouTube. Os vídeos já publicados continuam no seu canal. Você também pode remover o acesso do Apex na página de configurações de segurança do Google: " + YT_GOOGLE_ACCESS_URL
+    en: "Apex took back its permission at Google and deleted everything it stored for your YouTube channel. Videos already published stay on your channel. You can also check or remove Apex's access yourself on the Google security settings page: " + YT_GOOGLE_ACCESS_URL,
+    pt: "O Apex retirou a permissão no Google e apagou tudo o que guardava do seu canal do YouTube. Os vídeos já publicados continuam no seu canal. Você também pode conferir ou remover o acesso do Apex na página de configurações de segurança do Google: " + YT_GOOGLE_ACCESS_URL
+};
+export const YT_DISCONNECT_NOTE_PENDING = {
+    en: "Apex deleted everything it stored for your YouTube channel. Videos already published stay on your channel. Google has not confirmed yet that Apex's permission was taken back: Apex will keep trying for 7 days. You can remove Apex's access yourself now on the Google security settings page: " + YT_GOOGLE_ACCESS_URL,
+    pt: "O Apex apagou tudo o que guardava do seu canal do YouTube. Os vídeos já publicados continuam no seu canal. O Google ainda não confirmou a retirada da permissão do Apex: o Apex vai continuar tentando por 7 dias. Você pode remover o acesso do Apex agora na página de configurações de segurança do Google: " + YT_GOOGLE_ACCESS_URL
 };
 async function disconnectAction(env, deps, business, body, ms) {
     if (body.confirm !== true) { return bad(deps); }
@@ -483,7 +526,8 @@ async function disconnectAction(env, deps, business, body, ms) {
     return deps.jsonOk({
         disconnected: true, revoked: r.revoked,
         counts: { channels: r.channels, videos: r.videos, numbers: r.numbers, reports: r.reports, scheduled: r.scheduled, files: r.files },
-        note_en: YT_DISCONNECT_NOTE.en, note_pt: YT_DISCONNECT_NOTE.pt
+        note_en: (r.revoked ? YT_DISCONNECT_NOTE : YT_DISCONNECT_NOTE_PENDING).en, note_pt: (r.revoked ? YT_DISCONNECT_NOTE : YT_DISCONNECT_NOTE_PENDING).pt,
+        google_access_url: YT_GOOGLE_ACCESS_URL
     });
 }
 

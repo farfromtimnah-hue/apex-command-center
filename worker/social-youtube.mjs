@@ -356,7 +356,11 @@ export async function youtubeKeep(env, deps, kit, ms, kitOf) {
         }
         const lapsed = refusedSince && ms - Date.parse(refusedSince) >= YT_REFUSED_DAYS * DAY;
         if (lapsed || ms - checkedAt >= YT_UNCHECKED_DAYS * DAY) {
-            await youtubeDeleteData(env, typeof kitOf === "function" ? kitOf(conn.business_id) : kit, conn, ms);
+            // A client business: EVERYTHING of its YouTube goes (deps.youtubeErase is the Disconnect function: it revokes at Google,
+            // then deletes the numbers, the channel's name, handle and id, the scheduled videos and the uploaded video files), so
+            // nothing is left behind a screen that says "not connected". Apex's own channel keeps its empty row, as always.
+            if (conn.business_id !== "apex" && typeof deps.youtubeErase === "function") { await deps.youtubeErase(env, deps, conn.business_id, ms); }
+            else { await youtubeDeleteData(env, typeof kitOf === "function" ? kitOf(conn.business_id) : kit, conn, ms); }
             // Apex's own channels alert Apex staff, as always. A client business's channel never does: its own screen shows "not connected".
             if (conn.business_id === "apex") {
                 await deps.notify(env, "Apex social: the saved YouTube data of " + conn.id + " was deleted (" +

@@ -733,17 +733,28 @@ function escHtml(str) {
       if (!id || state.yt) { return Promise.resolve(); }
       state.yt = id; render();
       return apiFetch("/api/bs/social/youtube/disconnect", { method: "POST", body: { connection_id: id } }).then(readJson).then(function (r) {
-        if (!r.ok) { throw new Error(errorText(r)); }
+        // A failed step is shown as it is: the call that failed and what Google or the database answered (the answer's own text), never a blank "try again".
+        if (!r.ok) { state.yt = ""; state.notes[id] = { pt: "Não foi possível terminar. " + errorText(r), en: "Could not finish. " + errorText(r), error: true }; return loadSocial(); }
         state.yt = ""; state.ytRemove = "";
+        var c = r.data.counts || {};
+        var donePt = " (" + (c.rows || 0) + " registros salvos, " + (c.scheduled || 0) + " vídeos agendados, " + (c.files || 0) + " arquivos de vídeo)";
+        var doneEn = " (" + (c.rows || 0) + " saved rows, " + (c.scheduled || 0) + " scheduled videos, " + (c.files || 0) + " video files)";
+        var bad = (r.data.steps || []).filter(function (x) { return !x.ok && x.step !== "google_revoke"; })[0];
+        var notDone = bad ? " Not done: " + bad.call + (bad.reason ? ": " + bad.reason : "") + "." : "";
         state.notes[id] = r.data.revoked
-          ? { pt: "Desconectado. Os dados do YouTube deste canal foram apagados.", en: "Disconnected. This channel's YouTube data was deleted." }
-          : { pt: "Desconectado e apagado. O Google não confirmou a remoção do acesso: remova o Apex em security.google.com/settings/security/permissions.", en: "Disconnected and deleted. Google did not confirm that access was removed: remove Apex at security.google.com/settings/security/permissions.", error: true };
+          ? { pt: "Desconectado. O Google confirmou a retirada do acesso" + httpOf(r.data) + ". Os dados do YouTube deste canal foram apagados" + donePt + "." + notDone, en: "Disconnected. Google confirmed that access was taken back" + httpOf(r.data) + ". This channel's YouTube data was deleted" + doneEn + "." + notDone }
+          : { pt: "Desconectado e apagado" + donePt + ". O Google não confirmou a remoção do acesso (resposta: " + revokeWhy(r.data) + "): o Apex continua tentando por 7 dias. Você também pode remover o Apex em security.google.com/settings/security/permissions.", en: "Disconnected and deleted" + doneEn + ". Google did not confirm that access was removed (answer: " + revokeWhy(r.data) + "): Apex keeps trying for 7 days. You can also remove Apex at security.google.com/settings/security/permissions.", error: true };
         return loadSocial();
-      }).catch(function () {
+      }).catch(function (e) {
         state.yt = "";
-        state.notes[id] = { pt: "Não foi possível desconectar. Tente novamente.", en: "Could not disconnect. Try again.", error: true };
+        state.notes[id] = { pt: "Não foi possível desconectar: o pedido não chegou ao Apex (" + (e && e.message ? e.message : "sem resposta") + "). Tente novamente.", en: "Could not disconnect: the request did not reach Apex (" + (e && e.message ? e.message : "no answer") + "). Try again.", error: true };
         render();
       });
+    }
+    function httpOf(d) { return d.revoke_status ? " (HTTP " + d.revoke_status + ")" : ""; }
+    function revokeWhy(d) {
+      var s = (d.steps || []).filter(function (x) { return x.step === "google_revoke"; })[0];
+      return s ? ((s.status ? "HTTP " + s.status : "no answer") + (s.reason ? ", " + s.reason : "")) : "unknown";
     }
     // The answer Google's screen came back with: one word, then the address is cleaned.
     var YT_RESULTS = {

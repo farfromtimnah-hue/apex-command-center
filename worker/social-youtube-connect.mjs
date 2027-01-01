@@ -25,6 +25,7 @@
 //
 //   deps = { fetch, open, seal, authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, now?, social?: { refresh, kitFor } }
 
+import { runStep, reasonOf, failureText } from "./social-youtube-erase.mjs";
 import { YT_AUTH_URL, YT_DATA, YT_REDIRECT, youtubeSetUp, ytCall, tokenRequest, revoke, youtubeDisconnect, cleanChannelText, cleanChannelHandle } from "./social-youtube.mjs";
 import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES, faultReply } from "./social-business.mjs";
 import { DAILY_CAP_DEFAULT } from "./social-publish.mjs";
@@ -456,10 +457,12 @@ const countOf = async (stmt) => Number(((await stmt.first()) || {}).n) || 0;
 // settings and log rows, the posting switch, the uploaded video files no other post uses, and the connection row itself.
 // Videos already published stay on the owner's channel: Apex deletes only what Apex stores. Facebook and Instagram
 // data of the same business is not touched. Apex's own business is never erased here, whatever the caller says.
+// The erase stopped at a step: the answer says which (the steps ride along), and pressing Disconnect again continues.
+function stopOut(out, row) { out.failed = row.step; out.failure = failureText(out.steps, out.revoked); return out; }
 export async function eraseYoutubeBusiness(env, deps, business, ms) {
     if (typeof business !== "string" || !BUSINESS_RE.test(business) || business === "apex") { return { ok: false, refused: true }; }
     const kit = deps && deps.social && typeof deps.social.kitFor === "function" ? deps.social.kitFor(business) : MINI_KIT;
-    const out = { ok: true, channels: 0, revoked: true, videos: 0, numbers: 0, reports: 0, scheduled: 0, files: 0 };
+    const out = { ok: true, channels: 0, revoked: true, videos: 0, numbers: 0, reports: 0, scheduled: 0, files: 0, steps: [] };
     const conns = (await env.DB.prepare("SELECT id, business_id, sealed_refresh FROM social_connection WHERE business_id = ? AND network = 'youtube'").bind(business).all()).results || [];
     out.channels = conns.filter((c) => !!c.sealed_refresh).length;
     const own = "social-media/" + business + "/";
@@ -467,57 +470,51 @@ export async function eraseYoutubeBusiness(env, deps, business, ms) {
         out.videos += await countOf(env.DB.prepare("SELECT COUNT(*) n FROM social_post WHERE business_id = ? AND connection_id = ?").bind(business, conn.id));
         out.numbers += await countOf(env.DB.prepare("SELECT COUNT(*) n FROM social_metric_daily WHERE business_id = ? AND connection_id = ?").bind(business, conn.id));
         out.reports += await countOf(env.DB.prepare("SELECT COUNT(*) n FROM social_youtube_report WHERE business_id = ? AND connection_id = ?").bind(business, conn.id));
-        // The revoke (with its retry row) and the saved numbers: the existing staff function, for this business's own row.
-        const d = await youtubeDisconnect(env, deps, kit, business, conn.id, ms);
-        if (d && d.revoked === false) { out.revoked = false; }
-        const items = (await env.DB.prepare("SELECT id, group_id, media_ids FROM sched_item WHERE business_id = ? AND connection_id = ? LIMIT 2000").bind(business, conn.id).all()).results || [];
-        out.scheduled += items.length;
-        const media = new Set(), groups = new Set();
-        for (const it of items) {
-            if (it.group_id) { groups.add(it.group_id); }
-            try { const list = JSON.parse(it.media_ids || "[]"); if (Array.isArray(list)) { list.filter((x) => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x)).forEach((x) => media.add(x)); } } catch (e) { log("a file list could not be read", "skipped"); }
-        }
-        const ids = items.map((it) => it.id);
-        for (let i = 0; i < ids.length; i += 50) {
-            const part = ids.slice(i, i + 50), mark = part.map(() => "?").join(",");
-            await env.DB.batch([
-                env.DB.prepare("DELETE FROM sched_log WHERE business_id = ? AND item_id IN (" + mark + ")").bind(business, ...part),
-                env.DB.prepare("DELETE FROM sched_youtube_post WHERE business_id = ? AND item_id IN (" + mark + ")").bind(business, ...part),
-                env.DB.prepare("DELETE FROM sched_item WHERE business_id = ? AND connection_id = ? AND id IN (" + mark + ")").bind(business, conn.id, ...part)
+        // ONE function for the revoke, the scheduled videos with their files, and the saved numbers, name, handle and id: the same call as the
+        // staff button (worker/social-youtube.mjs and social-youtube-erase.mjs). The sign in is removed last, so a failed step can be tried again.
+        const d = await youtubeDisconnect(env, deps, kit, business, conn.id, ms, { scheduled: true });
+        out.steps = out.steps.concat(d.steps || []);
+        if (d.status !== 200) { out.failed = d.failed || "disconnect"; out.failure = { pt: d.pt, en: d.en }; return out; }
+        if (d.revoked === false) { out.revoked = false; }
+        out.scheduled += d.counts.scheduled; out.files += d.counts.files;
+        const rowGone = await runStep(out.steps, "delete_connection_row", "D1 delete of the posting switch and of the channel's row", async () => {
+            const done = await env.DB.batch([
+                env.DB.prepare("DELETE FROM sched_account WHERE business_id = ? AND connection_id = ?").bind(business, conn.id),
+                env.DB.prepare("DELETE FROM social_connection WHERE id = ? AND business_id = ? AND network = 'youtube'").bind(conn.id, business)
             ]);
-        }
-        for (const g of groups) {
-            await env.DB.prepare("DELETE FROM sched_group WHERE id = ? AND business_id = ? AND NOT EXISTS (SELECT 1 FROM sched_item WHERE business_id = ? AND group_id = ?)").bind(g, business, business, g).run();
-        }
-        // An uploaded file goes only when no remaining post of this business uses it. The key is checked to be under the business's own folder.
-        for (const m of media) {
-            const used = await env.DB.prepare("SELECT id FROM sched_item WHERE business_id = ? AND media_ids LIKE ? LIMIT 1").bind(business, '%"' + m + '"%').first();
-            if (used) { continue; }
-            const file = await env.DB.prepare("SELECT id, r2_key, upload_id FROM social_media WHERE id = ? AND business_id = ?").bind(m, business).first();
-            if (!file) { continue; }
-            if (env.ASSETS && String(file.r2_key || "").indexOf(own) === 0) { await env.ASSETS.delete(file.r2_key); }
-            await env.DB.prepare("DELETE FROM social_media WHERE id = ? AND business_id = ?").bind(file.id, business).run();
-            out.files++;
-        }
-        await env.DB.batch([
-            env.DB.prepare("DELETE FROM sched_account WHERE business_id = ? AND connection_id = ?").bind(business, conn.id),
-            env.DB.prepare("DELETE FROM social_connection WHERE id = ? AND business_id = ? AND network = 'youtube'").bind(conn.id, business)
-        ]);
+            return { count: done.reduce((a, r) => a + MINI_KIT.written(r), 0) };
+        });
+        if (!rowGone.ok) { return stopOut(out, rowGone); }
     }
     // An uploaded VIDEO that no remaining post of this business uses goes too, also one that was never put in a post
     // (the confirmation says so). Pictures and an upload still in progress are left alone.
     if (conns.length) {
-        const videos = (await env.DB.prepare("SELECT id, r2_key FROM social_media WHERE business_id = ? AND kind = 'video' AND check_state = 'ok' LIMIT 500").bind(business).all()).results || [];
-        for (const v of videos) {
-            const used = await env.DB.prepare("SELECT id FROM sched_item WHERE business_id = ? AND media_ids LIKE ? LIMIT 1").bind(business, '%"' + v.id + '"%').first();
-            if (used) { continue; }
-            if (env.ASSETS && String(v.r2_key || "").indexOf(own) === 0) { await env.ASSETS.delete(v.r2_key); }
-            await env.DB.prepare("DELETE FROM social_media WHERE id = ? AND business_id = ?").bind(v.id, business).run();
-            out.files++;
-        }
+        let kept = 0, firstWhy = "", removed = 0;
+        const swept = await runStep(out.steps, "delete_unused_videos", "D1 select, R2 delete and D1 delete of uploaded videos no post uses", async () => {
+            const videos = (await env.DB.prepare("SELECT id, r2_key FROM social_media WHERE business_id = ? AND kind = 'video' AND check_state = 'ok' LIMIT 500").bind(business).all()).results || [];
+            if (videos.length >= 500) { kept++; firstWhy = "500 videos were looked at and more may remain"; }
+            for (const v of videos) {
+                try {
+                    const used = await env.DB.prepare("SELECT id FROM sched_item WHERE business_id = ? AND media_ids LIKE ? LIMIT 1").bind(business, '%"' + v.id + '"%').first();
+                    if (used) { continue; }
+                    if (String(v.r2_key || "").indexOf(own) !== 0) { throw new Error("a file key is outside this business's folder"); }
+                    if (!env.ASSETS || typeof env.ASSETS.delete !== "function") { throw new Error("the file storage is not connected"); }
+                    await env.ASSETS.delete(v.r2_key);
+                    await env.DB.prepare("DELETE FROM social_media WHERE id = ? AND business_id = ?").bind(v.id, business).run();
+                    removed++;
+                } catch (e) { kept++; if (!firstWhy) { firstWhy = reasonOf(e); } }
+            }
+            if (kept) { throw new Error(kept + " video file(s) not deleted (" + removed + " deleted), first reason: " + firstWhy); }
+            return { count: removed };
+        });
+        out.files += removed;
+        if (!swept.ok) { return stopOut(out, swept); }
     }
     // A connect in progress goes too (revoked when safe; one Google could not be told about yet is left to the timer).
-    if (await youtubeClientReady(env)) { await releasePending(env, deps, business, ms, true); }
+    if (await youtubeClientReady(env)) {
+        const rel = await runStep(out.steps, "release_pending_connect", "revoke at Google and D1 delete of a connect still in progress", async () => { const r = await releasePending(env, deps, business, ms, true); return { count: r.removed }; });
+        if (!rel.ok) { return stopOut(out, rel); }
+    }
     return out;
 }
 // Two notes: "taken back at Google" is said ONLY when Google confirmed it.
@@ -533,7 +530,10 @@ async function disconnectAction(env, deps, business, body, ms) {
     if (body.confirm !== true) { return bad(deps); }
     const r = await eraseYoutubeBusiness(env, deps, business, ms);
     if (!r.ok) { return deps.jsonErr("Forbidden", 403); }
+    // A step failed: say which call and what came back, with every step, so the person is never told "done" or given a blank error.
+    if (r.failed) { return deps.jsonErr2(r.failure.pt, r.failure.en, 500, { failed: r.failed, revoked: r.revoked, steps: r.steps }); }
     return deps.jsonOk({
+        steps: r.steps,
         disconnected: true, revoked: r.revoked,
         counts: { channels: r.channels, videos: r.videos, numbers: r.numbers, reports: r.reports, scheduled: r.scheduled, files: r.files },
         note_en: (r.revoked ? YT_DISCONNECT_NOTE : YT_DISCONNECT_NOTE_PENDING).en, note_pt: (r.revoked ? YT_DISCONNECT_NOTE : YT_DISCONNECT_NOTE_PENDING).pt,

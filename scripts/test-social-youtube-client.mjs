@@ -470,6 +470,23 @@ async function fullBusiness(env, g, who, business, tokens) {
         t("after Disconnect the state says not connected, and a second Disconnect deletes nothing more", [st.json.connected, st.json.channel, (await Y(env, g, "client:test", "POST", "/disconnect", { body: { confirm: true } })).json.counts], [false, null, { channels: 0, videos: 0, numbers: 0, reports: 0, scheduled: 0, files: 0 }]);
     });
 }
+{   // a step fails at Disconnect: the answer names the call and the reason, the channel stays (so it can be pressed again), the next press finishes
+    const env = makeEnv(), g = google(env);
+    await withList([CLIENT, CLIENT_B], async () => {
+        await fullBusiness(env, g, "client:test", CLIENT, { refresh: S.refresh, access: S.access });
+        const lonely = await clientUpload(env, g, mp4Bytes(9000));
+        await clientVideo(env, g, "client:test", { media: lonely.id, draft: true });
+        const realDelete = env.ASSETS.delete;
+        env.ASSETS.delete = async () => { throw new Error("R2 said no"); };
+        const logs = []; const realLog = console.log; console.log = (...a) => { logs.push(a.join(" ")); };
+        let d; try { d = await Y(env, g, "client:test", "POST", "/disconnect", { body: { confirm: true } }); } finally { console.log = realLog; }
+        t("a file that cannot be deleted from storage: the answer is a 500 that names the step, the call and the reason, with every step; it is logged", [d.status, d.json.failed, /R2 delete of the uploaded video files/.test(d.json.error_en), /R2 said no/.test(d.json.error_en), Array.isArray(d.json.steps) && d.json.steps.some((x) => x.step === "delete_files" && x.ok === false), logs.some((l) => l.includes("delete_files"))], [500, "delete_files", true, true, true, true]);
+        t("after that failure the channel and its sign in are still there (the Disconnect button stays), and Google was already told", [!!ytConn(env, CLIENT), ytConn(env, CLIENT) && !!ytConn(env, CLIENT).sealed_refresh, g.revoked], [true, true, [S.refresh]]);
+        env.ASSETS.delete = realDelete;
+        const again = await Y(env, g, "client:test", "POST", "/disconnect", { body: { confirm: true } });
+        t("pressing Disconnect again finishes it: the files and the channel are gone and the answer lists the steps", [again.status, again.json.disconnected, ytConn(env, CLIENT), again.json.steps.map((x) => x.step).includes("delete_connection_row"), rows(env, "SELECT COUNT(*) n FROM social_media WHERE id = ?", lonely.id)[0].n ], [200, true, undefined, true, 0]);
+    });
+}
 {   // Google cannot be reached at Disconnect: the data still goes, the revoke is retried
     const env = makeEnv(), g = google(env);
     await connectYoutube(env, g);

@@ -18,6 +18,7 @@
 // address, a log, an error message or an answer to the browser.
 
 import { YT_UPLOAD_SCOPE, youtubeCanUpload } from "./social-youtube-scopes.mjs";
+import { recordStep, runStep, eraseScheduledYoutube, failureText } from "./social-youtube-erase.mjs";
 
 const HOUR = 3600000, DAY = 86400000;
 export const YT_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -32,6 +33,13 @@ export const YT_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly", "h
 // upload permission, which is kept in worker/social-youtube-scopes.mjs (see the note there).
 export const YT_POSTING_SCOPES = YT_SCOPES.concat([YT_UPLOAD_SCOPE]);
 export const YT_LOGIN = "resonatesistemas@gmail.com";
+// Apex's own two channels: the channel each row must be connected to, and the fixed label the row shows while nothing is connected.
+// The row cannot be deleted (it is set up once by the migration), so Disconnect empties it; the channel id lives here, in code,
+// so a new Connect still checks that the right channel was chosen.
+export const YT_OWN_CHANNELS = {
+    "apex-youtube-en": { channel: "UCBcPOoqW7t_Rn7skFw0UniQ", label: "Apex Business System" },
+    "apex-youtube-pt": { channel: "UCaKSUu2Xz_aXDnQ5tRr0jIA", label: "Apex Business System BR" }
+};
 export const YT_STATE_MINUTES = 10;
 export const YT_REFUSED_DAYS = 7;       // refused and not renewed: delete
 export const YT_UNCHECKED_DAYS = 29;    // never 30 days without a good check
@@ -127,19 +135,31 @@ export async function youtubeAccess(env, deps, conn) {
     return r.data.access_token;
 }
 
-export async function revoke(deps, token) {
+// One revoke call at Google, with what came back: { ok, status, reason }. status is the HTTP status (0: no answer), reason is a short
+// plain word ("invalid_token", "timeout", "network", "no readable reason"), never a token.
+export async function revokeDetailed(deps, token) {
     try {
         const res = await deps.fetch(YT_REVOKE_URL, {
             method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: signal(),
             body: new URLSearchParams({ token: token }).toString()
         });
-        if (res.ok) { return true; }
+        if (res.ok) { return { ok: true, status: res.status, reason: "" }; }
         // 400 invalid_token: already not allowed.
-        if (res.status === 400) { const d = await res.json().catch(() => null); if (!(!!d && d.error === "invalid_token")) { console.log("youtube revoke: Google answered 400 with " + String((d && d.error) || "no readable reason").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 40)); } return !!d && d.error === "invalid_token"; }
+        if (res.status === 400) {
+            const d = await res.json().catch(() => null);
+            const why = String((d && d.error) || "no readable reason").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 40);
+            if (!(!!d && d.error === "invalid_token")) { console.log("youtube revoke: Google answered 400 with " + why); }
+            return { ok: !!d && d.error === "invalid_token", status: 400, reason: why };
+        }
         console.log("youtube revoke: Google answered HTTP " + res.status);
-        return false;
-    } catch (e) { console.log("youtube revoke: no answer from Google (" + (/abort|timeout/i.test(String(e && (e.name + " " + e.message))) ? "timeout" : "network") + ")"); return false; }
+        return { ok: false, status: res.status, reason: "HTTP " + res.status };
+    } catch (e) {
+        const why = /abort|timeout/i.test(String(e && (e.name + " " + e.message))) ? "timeout" : "network";
+        console.log("youtube revoke: no answer from Google (" + why + ")");
+        return { ok: false, status: 0, reason: why };
+    }
 }
+export async function revoke(deps, token) { return (await revokeDetailed(deps, token)).ok; }
 
 // ---- the daily counts (the card's three numbers) -------------------------------
 export async function youtubePull(deps, access, conn) {
@@ -234,7 +254,8 @@ export async function youtubeCallback(env, deps, kit, query, ms) {
     const r = await ytCall(deps, access, YT_DATA + "/channels?part=id&mine=true");
     const ids = r.ok ? (r.data.items || []).map((c) => String(c.id)) : [];
     const granted = String(t.data.scope || "").split(/\s+/);
-    const right = ids.indexOf(conn.account_id) !== -1;
+    const expected = String(conn.account_id || (YT_OWN_CHANNELS[conn.id] || {}).channel || "");
+    const right = !!expected && ids.indexOf(expected) !== -1;
     // The permissions asked for must all be there: Google lets a person untick one on the consent screen.
     const asked = state.p === 1 ? YT_POSTING_SCOPES : YT_SCOPES;
     const complete = asked.every((s) => granted.indexOf(s) !== -1);
@@ -252,9 +273,9 @@ export async function youtubeCallback(env, deps, kit, query, ms) {
     const at = iso(ms);
     const sealed = await deps.seal(env, refresh);
     const done = await env.DB.batch([
-        env.DB.prepare("UPDATE social_connection SET sealed_refresh = ?, scopes = ?, state = 'connected', fail_since = NULL, alerted_at = NULL, " +
+        env.DB.prepare("UPDATE social_connection SET sealed_refresh = ?, scopes = ?, account_id = ?, state = 'connected', fail_since = NULL, alerted_at = NULL, " +
             "last_error = NULL, last_manual_at = NULL, last_success_at = ?, last_attempt_at = ? WHERE id = ? AND business_id = ?")
-            .bind(sealed, asked.join(" "), at, at, conn.id, conn.business_id),
+            .bind(sealed, asked.join(" "), expected, at, at, conn.id, conn.business_id),
         env.DB.prepare("INSERT INTO social_youtube_auth (connection_id, business_id, connected_at, connected_by, auth_checked_at, tried_at, refused_since) " +
             "VALUES (?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(connection_id) DO UPDATE SET connected_at = excluded.connected_at, connected_by = excluded.connected_by, " +
             "auth_checked_at = excluded.auth_checked_at, tried_at = excluded.tried_at, refused_since = NULL")
@@ -277,15 +298,21 @@ export async function youtubeDeleteData(env, kit, conn, ms) {
     const b = conn.business_id, c = conn.id, from = c + ":", to = c + ";";
     const byConn = (table) => env.DB.prepare("DELETE FROM " + table + " WHERE business_id = ? AND connection_id = ?").bind(b, c);
     const byPost = (table) => env.DB.prepare("DELETE FROM " + table + " WHERE business_id = ? AND post_id >= ? AND post_id < ?").bind(b, from, to);
+    // The row of one of Apex's own channels cannot be deleted (it is set up once by the migration), so it is emptied: the channel's
+    // name goes back to the fixed label, the handle and the channel id are cleared (the id is kept in code: YT_OWN_CHANNELS).
+    const label = (YT_OWN_CHANNELS[c] || {}).label || "YouTube";
     const done = await env.DB.batch([
         byConn("social_metric_daily"), byPost("social_post_metric"), byPost("social_post_state"), byPost("social_post_sample"),
         byConn("social_post"), byConn("social_youtube_report"), byConn("social_metric_status"), byConn("social_job"),
         byConn("social_youtube_auth"), byConn("social_oauth_state"),
         env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, sealed_refresh = NULL, token_expires_at = NULL, scopes = NULL, " +
+            "name = ?, handle = NULL, account_id = NULL, " +
             "state = 'not_connected', unavailable = '', last_success_at = NULL, last_attempt_at = NULL, fail_since = NULL, alerted_at = NULL, " +
-            "last_manual_at = NULL, last_error = NULL WHERE id = ? AND business_id = ?").bind(c, b)
+            "last_manual_at = NULL, last_error = NULL WHERE id = ? AND business_id = ?").bind(label, c, b)
     ]);
-    await kit.addUsage(env, ms, done.reduce((n, x) => n + kit.written(x), 0));
+    const n = done.reduce((a, x) => a + kit.written(x), 0);
+    await kit.addUsage(env, ms, n);
+    return n;
 }
 
 // What a collection run can write, deleted only while the channel is not linked.
@@ -302,26 +329,63 @@ async function youtubeDeleteLeftovers(env, kit, conn, ms) {
     await kit.addUsage(env, ms, done.reduce((n, x) => n + kit.written(x), 0));
 }
 
-export async function youtubeDisconnect(env, deps, kit, businessId, connectionId, ms) {
+// Disconnect, step by step; every step says which call ran and what came back (see social-youtube-erase.mjs).
+// Order: the permission is taken back at Google (kept for a retry when Google cannot be reached), then, when opts.scheduled is set (the
+// staff button; the client function deletes its own), the scheduled videos and their files, then the saved numbers, name, handle and id.
+// The sign in is removed LAST, so a failed step leaves the Disconnect button on the screen and pressing it again continues.
+export async function youtubeDisconnect(env, deps, kit, businessId, connectionId, ms, opts) {
     const conn = await channelRow(env, businessId, connectionId);
     if (!conn) { return { status: 404 }; }
-    let revoked = true;
+    const steps = [];
+    let revoked = true, revoke_status = null;
+    const stop = (pt, en) => ({ status: 500, pt: pt, en: en, failed: (steps.filter((x) => !x.ok).pop() || {}).step || "", revoked: revoked, revoke_status: revoke_status, steps: steps });
+    const stopped = () => { const f = failureText(steps, revoked); return stop(f.pt, f.en); };
     if (conn.sealed_refresh) {
         let refresh = "";
-        try {
-            refresh = await deps.open(env, conn.sealed_refresh);
-            const access = await youtubeAccess(env, deps, conn);
-            await dropReportingJob(deps, access);
-        } catch (e) { /* the sign in may already be refused; the revoke and the delete still run */ }
-        revoked = !!refresh && await revoke(deps, refresh);
+        const opened = await runStep(steps, "open_sign_in", "open the stored sign in key (decrypt)", async () => { refresh = await deps.open(env, conn.sealed_refresh); if (!refresh) { throw new Error("the key is empty"); } return { count: 1 }; });
+        if (opened.ok) {
+            // Best effort, and recorded: the report job is not part of what the privacy page lists, so its failure does not stop Disconnect.
+            let access = "";
+            const asked = await runStep(steps, "google_token_refresh", "POST oauth2.googleapis.com/token (refresh, to remove the report job)", async () => { access = await youtubeAccess(env, deps, conn); return { count: 1 }; });
+            if (asked.ok) {
+                await runStep(steps, "google_report_job_delete", "Google Reporting API list and delete of the channel's report job", async () => {
+                    const r = await dropReportingJob(deps, access);
+                    if (r.failed) { throw new Error("Google refused " + r.failed + " of " + r.listed + " (" + r.code + ")"); }
+                    return { count: r.deleted };
+                });
+            }
+        }
+        const r = opened.ok ? await revokeDetailed(deps, refresh) : { ok: false, status: 0, reason: "the stored key could not be opened" };
+        revoked = r.ok; revoke_status = r.status;
+        recordStep(steps, "google_revoke", "POST oauth2.googleapis.com/revoke", r.ok, { status: r.status, reason: r.ok ? "" : r.reason });
         if (!revoked) {
             // Kept sealed only to try the revoke again; dropped after 7 days.
-            await env.DB.prepare("INSERT INTO social_youtube_revoke (id, business_id, connection_id, sealed_token, created_at) VALUES (?, ?, ?, ?, ?)")
-                .bind(crypto.randomUUID(), businessId, conn.id, conn.sealed_refresh, iso(ms)).run();
+            const kept = await runStep(steps, "keep_revoke_for_retry", "D1 insert of the revoke to try again", async () => {
+                const have = await env.DB.prepare("SELECT id FROM social_youtube_revoke WHERE business_id = ? AND connection_id = ? AND sealed_token = ? LIMIT 1").bind(businessId, conn.id, conn.sealed_refresh).first();
+                if (have) { return { count: 0, note: "a retry for this sign in was already waiting" }; }
+                const res = await env.DB.prepare("INSERT INTO social_youtube_revoke (id, business_id, connection_id, sealed_token, created_at) VALUES (?, ?, ?, ?, ?)")
+                    .bind(crypto.randomUUID(), businessId, conn.id, conn.sealed_refresh, iso(ms)).run();
+                return { count: kit.written(res) };
+            });
+            // The retry could not be kept: the sign in must not be deleted, or the permission could never be taken back.
+            if (!kept.ok) { return stopped(); }
         }
+    } else {
+        recordStep(steps, "google_revoke", "POST oauth2.googleapis.com/revoke", true, { note: "no sign in key stored, nothing to take back" });
     }
-    await youtubeDeleteData(env, kit, conn, ms);
-    return { status: 200, disconnected: true, revoked: revoked };
+    const counts = { scheduled: 0, files: 0, rows: 0 };
+    if (opts && opts.scheduled) {
+        const sch = await eraseScheduledYoutube(env, businessId, conn.id, steps);
+        counts.scheduled = sch.scheduled; counts.files = sch.files;
+        if (!sch.ok) { return stopped(); }
+    }
+    const data = await runStep(steps, "delete_saved_youtube_data", "D1 delete of the numbers, reports, video list and sign in, and the channel's name, handle and id", async () => {
+        counts.rows = await youtubeDeleteData(env, kit, conn, ms);
+        return { count: counts.rows };
+    });
+    if (!data.ok) { return stopped(); }
+    console.log("youtube disconnect " + conn.id + ": revoked " + revoked + (revoke_status !== null ? " (HTTP " + revoke_status + ")" : "") + ", rows " + counts.rows + ", scheduled " + counts.scheduled + ", files " + counts.files);
+    return { status: 200, disconnected: true, revoked: revoked, revoke_status: revoke_status, counts: counts, steps: steps };
 }
 
 // Runs on the five minute tick, even with automatic saving switched off: the
@@ -366,13 +430,26 @@ export async function youtubeKeep(env, deps, kit, ms, kitOf) {
             // A client business: EVERYTHING of its YouTube goes (deps.youtubeErase is the Disconnect function: it revokes at Google,
             // then deletes the numbers, the channel's name, handle and id, the scheduled videos and the uploaded video files), so
             // nothing is left behind a screen that says "not connected". Apex's own channel keeps its empty row, as always.
-            if (conn.business_id !== "apex" && typeof deps.youtubeErase === "function") { await deps.youtubeErase(env, deps, conn.business_id, ms); }
-            else { await youtubeDeleteData(env, typeof kitOf === "function" ? kitOf(conn.business_id) : kit, conn, ms); }
+            let stoppedAt = "";
+            if (conn.business_id !== "apex" && typeof deps.youtubeErase === "function") {
+                const e = await deps.youtubeErase(env, deps, conn.business_id, ms);
+                if (e && e.failed) { stoppedAt = e.failed; }
+            } else {
+                // Apex's own channel: the same function as the Disconnect button (revoke, scheduled videos and their files, numbers, name, handle, id).
+                const d = await youtubeDisconnect(env, deps, typeof kitOf === "function" ? kitOf(conn.business_id) : kit, conn.business_id, conn.id, ms, { scheduled: true });
+                if (d.status !== 200) { stoppedAt = d.failed || "unknown"; }
+            }
+            if (stoppedAt) { console.log("youtube permission check: the deletion of " + conn.id + " stopped at step " + stoppedAt + "; it is tried again on the next check"); }
+            // A stopped deletion is tried on every tick but staff are told only once an hour.
+            if (stoppedAt && new Date(ms).getUTCMinutes() >= 5) { out.push({ id: conn.id, check: "delete_failed" }); continue; }
             // Apex's own channels alert Apex staff, as always. A client business's channel never does: its own screen shows "not connected".
             if (conn.business_id === "apex") {
-                await deps.notify(env, "Apex social: the saved YouTube data of " + conn.id + " was deleted (" +
+                await deps.notify(env, stoppedAt
+                    ? "Apex social: the deletion of the saved YouTube data of " + conn.id + " STOPPED at step " + stoppedAt + ". It is tried again on the next check."
+                    : "Apex social: the saved YouTube data of " + conn.id + " was deleted (" +
                     (lapsed ? "access refused for " + YT_REFUSED_DAYS + " days" : "access not confirmed for " + YT_UNCHECKED_DAYS + " days") + "). Connect it again to start over.");
             }
+            if (stoppedAt) { out.push({ id: conn.id, check: "delete_failed" }); continue; }
             out.push({ id: conn.id, check: "deleted" });
         }
     }
@@ -396,9 +473,16 @@ async function reportingJob(deps, access) {
     });
     return r.ok && r.data.id ? { id: String(r.data.id) } : { error: r };
 }
+// Returns what happened: { listed, deleted, failed, code }. A list that cannot be read counts as failed 1 of 0.
 async function dropReportingJob(deps, access) {
     const have = await reportingJobs(deps, access);
-    for (const job of have.jobs || []) { await ytCall(deps, access, YT_REPORTING + "/jobs/" + job.id, { method: "DELETE" }); }
+    if (have.error) { return { listed: 0, deleted: 0, failed: 1, code: String(have.error.code || "no answer") }; }
+    let deleted = 0, failed = 0, code = "";
+    for (const job of have.jobs || []) {
+        const r = await ytCall(deps, access, YT_REPORTING + "/jobs/" + job.id, { method: "DELETE" });
+        if (r.ok) { deleted++; } else { failed++; code = String(r.code || ""); }
+    }
+    return { listed: (have.jobs || []).length, deleted: deleted, failed: failed, code: code };
 }
 
 // A simple CSV (no field in these reports holds a comma).

@@ -15,7 +15,7 @@ const here = (p) => new URL("../" + p, import.meta.url);
 const worker = readFileSync(here("worker/index.js"), "utf8");
 const page = readFileSync(here("social.html"), "utf8");
 const moduleSrc = readFileSync(here("worker/social-youtube.mjs"), "utf8");
-const migration = ["social_stats", "social_stats_3", "social_notes", "social_youtube"].map((f) => readFileSync(here("migrations/" + f + ".sql"), "utf8")).join("");
+const migration = ["social_stats", "social_stats_3", "social_notes", "social_youtube", "social_scheduler", "social_youtube_posting"].map((f) => readFileSync(here("migrations/" + f + ".sql"), "utf8")).join("");
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + (i < 0 ? a : b)); }
@@ -339,7 +339,7 @@ try {
       g.snippet = { pt: { title: "Late Name", customUrl: "@late" } };
       g.afterData = async () => { await socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0 + 8 * DAY, g.deps); };
       await ticks(env, g, T0 + 8 * DAY, 3);
-      t("refresh 5: the sign in was removed during the run: the new name is never written, and nothing of the channel is left", [nameOf(env, "apex-youtube-pt"), conn(env, "apex-youtube-pt").sealed_refresh, saved(env, "apex-youtube-pt")], [["Old Name", "oldname"], null, 0]);
+      t("refresh 5: the sign in was removed during the run: the new name is never written, the saved name and handle are gone (fixed label, no handle), and nothing of the channel is left", [nameOf(env, "apex-youtube-pt"), conn(env, "apex-youtube-pt").sealed_refresh, saved(env, "apex-youtube-pt")], [["Apex Business System BR", null], null, 0]);
     }
     // 5b. a refused sign in: no new name is written with a dead grant
     {
@@ -421,7 +421,8 @@ try {
     t("revoked at Google, report job removed", [out.revoked, g.revoked, g.deletedJobs], [true, ["refresh-pt"], ["pt"]]);
     t("every saved YouTube row of that channel is gone, hand numbers too", [saved(env, "apex-youtube-pt"), n(env, "social_post_state", "post_id LIKE 'apex-youtube-pt:%'")], [0, 0]);
     const row = conn(env, "apex-youtube-pt");
-    t("the sign in is gone and the card starts over", [row.sealed_refresh, row.state, row.last_success_at, row.account_id], [null, "not_connected", null, CH.pt]);
+    t("the sign in is gone and the card starts over", [row.sealed_refresh, row.state, row.last_success_at, row.account_id], [null, "not_connected", null, null]);
+    t("the channel's name, handle and id are gone too (privacy.html: Disconnect deletes the channel's name and ID): the row shows its fixed label", [row.name, row.handle, row.account_id], ["Apex Business System BR", null, null]);
     t("the other channel and our notes are untouched", [saved(env, "apex-youtube-en"), n(env, "social_note")], [other, 1]);
     await ticks(env, g, T0 + DAY, 3);
     t("nothing comes back for the disconnected channel", saved(env, "apex-youtube-pt"), 0);
@@ -442,6 +443,158 @@ try {
     g.afterData = async () => { await socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0 + DAY, g.deps); };
     await socialRefresh(env, "apex", "apex-youtube-pt", T0 + DAY, g.deps);
     t("disconnected while Google was answering: nothing written back", [saved(env, "apex-youtube-pt"), conn(env, "apex-youtube-pt").state], [0, "not_connected"]);
+  }
+
+  // ── staff Disconnect does what privacy.html says (revoke, scheduled videos, files, name, handle, id), step by step ─────
+  {
+    const fakeR2 = () => { const store = new Map(); return { store, failOn: "", delete: async (k) => { if (store.has("__fail") && k === store.get("__fail")) { throw new Error("R2 said no"); } store.delete(k); } }; };
+    const seedItem = (env, id, conn, media, extra) => {
+      env.raw.prepare("INSERT INTO sched_item (id, business_id, connection_id, format, media_ids, created_by, created_at, updated_at, group_id) VALUES (?, 'apex', ?, ?, ?, 'a', 'x', 'x', ?)").run(id, conn, conn.includes("youtube") ? "yt_short" : "reel", JSON.stringify(media), (extra && extra.group) || null);
+      env.raw.prepare("INSERT INTO sched_log (id, business_id, item_id, at, actor, event) VALUES (?, 'apex', ?, 'x', 'a', 'x')").run("log-" + id, id);
+    };
+    const seedFile = (env, id, key) => env.raw.prepare("INSERT INTO social_media (id, business_id, r2_key, created_by, created_at) VALUES (?, 'apex', ?, 'a', 'x')").run(id, key);
+    const logs = [];
+    const realLog = console.log;
+    const world = async () => {
+      const env = makeEnv(), g = google(), r2 = fakeR2();
+      env.ASSETS = r2;
+      await connect(env, g, "apex-youtube-pt");
+      await connect(env, g, "apex-youtube-en");
+      env.raw.prepare("INSERT INTO sched_group (id, business_id, created_by, created_at) VALUES ('grp1', 'apex', 'a', 'x')").run();
+      seedItem(env, "yt1", "apex-youtube-pt", ["f-own", "f-shared"], { group: "grp1" });
+      env.raw.prepare("INSERT INTO sched_youtube_post (item_id, business_id, title, created_at, updated_at) VALUES ('yt1', 'apex', 'T', 'x', 'x')").run();
+      seedItem(env, "yt2", "apex-youtube-pt", ["f-own2"]);
+      seedItem(env, "ig1", "apex-instagram-pt", ["f-shared"]);
+      seedItem(env, "yt-en", "apex-youtube-en", ["f-en"]);
+      for (const f of ["f-own", "f-shared", "f-own2", "f-en"]) { seedFile(env, f, "social-media/apex/" + f + ".mp4"); r2.store.set("social-media/apex/" + f + ".mp4", 1); }
+      return { env, g, r2 };
+    };
+    // the good path
+    {
+      const { env, g, r2 } = await world();
+      const out = await socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps);
+      t("staff Disconnect: the scheduled YouTube videos, their log rows and settings rows are deleted, other channels' items stay", [n(env, "sched_item", "connection_id = 'apex-youtube-pt'"), n(env, "sched_log", "item_id IN ('yt1','yt2')"), n(env, "sched_youtube_post"), n(env, "sched_item", "id IN ('ig1','yt-en')"), n(env, "sched_group")], [0, 0, 0, 2, 0]);
+      t("staff Disconnect: uploaded files no other post uses are deleted from storage and the table; a file an Instagram post still uses stays", [[...r2.store.keys()].sort(), n(env, "social_media")], [["social-media/apex/f-en.mp4", "social-media/apex/f-shared.mp4"], 2]);
+      const row = conn(env, "apex-youtube-pt");
+      t("staff Disconnect: the channel's name, handle and id are cleared", [row.name, row.handle, row.account_id, row.sealed_refresh], ["Apex Business System BR", null, null, null]);
+      const by = (name) => out.steps.filter((x) => x.step === name)[0] || {};
+      t("staff Disconnect: the answer names every call with what came back", [by("google_revoke").call, by("google_revoke").status, by("google_revoke").ok, by("list_scheduled").count, by("delete_scheduled").count, by("delete_files").count, by("delete_saved_youtube_data").ok, out.counts.scheduled, out.counts.files, out.revoke_status],
+        ["POST oauth2.googleapis.com/revoke", 200, true, 2, 5, 2, true, 2, 2, 200]);
+      t("staff Disconnect: the other YouTube channel keeps its sign in and data", [conn(env, "apex-youtube-en").sealed_refresh !== null, conn(env, "apex-youtube-en").account_id], [true, CH.en]);
+      // connect again: the right channel is still recognized after the id was cleared
+      const q = await socialYoutubeStart(env, "apex", "apex-youtube-pt", "Alice", T0 + 1000, false);
+      t("after Disconnect a new Connect still starts", q.status, 200);
+      await connect(env, g, "apex-youtube-pt", T0 + 2000);
+      t("after Disconnect a new Connect to the right channel works and saves its id again", [conn(env, "apex-youtube-pt").state, conn(env, "apex-youtube-pt").account_id], ["connected", CH.pt]);
+      g.pick = "en";
+      const bad = await (async () => { const st = await socialYoutubeStart(env, "apex", "apex-youtube-pt", "Alice", T0 + 3000, false); return st.status; })();
+      t("a new Connect can still be started again", bad, 200);
+    }
+    // each failure path once: which call, what came back, shown, logged, and Disconnect can be pressed again
+    const failing = (env, pattern) => { const real = env.DB.prepare; env.DB.prepare = (sql) => { if (pattern.test(sql)) { const st = real.call(env.DB, sql); const bind = st.bind; const boom = async () => { throw new Error("D1 said no"); }; st.bind = (...b) => { const x = bind.call(st, ...b); x.first = boom; x.all = boom; x.run = boom; return x; }; return st; } return real.call(env.DB, sql); }; return () => { env.DB.prepare = real; }; };
+    const capture = async (fn) => { const seen = []; console.log = (...a) => { seen.push(a.join(" ")); }; try { return { out: await fn(), seen }; } finally { console.log = realLog; } };
+    {
+      const { env, g } = await world();
+      g.revokeFails = true;
+      const { out, seen } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      const rv = out.steps.filter((x) => x.step === "google_revoke")[0];
+      t("failure 1, Google answers the revoke with HTTP 500: said plainly with the status, logged, everything else still deleted, revoke kept to retry", [out.status, out.revoked, rv.ok, rv.status, rv.reason, seen.some((l) => l.includes("google_revoke") && l.includes("HTTP 500")), n(env, "sched_item", "connection_id = 'apex-youtube-pt'"), n(env, "social_youtube_revoke")], [200, false, false, 500, "HTTP 500", true, 0, 1]);
+    }
+    {
+      const { env, g } = await world();
+      const real = g.deps.fetch;
+      g.deps.fetch = async (url, o) => { if (String(url).includes("/revoke")) { throw new Error("socket closed"); } return real(url, o); };
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      const rv = out.steps.filter((x) => x.step === "google_revoke")[0];
+      t("failure 2, no answer from Google: status 0 and the reason network, data still deleted", [out.revoked, rv.status, rv.reason, n(env, "sched_item", "connection_id = 'apex-youtube-pt'")], [false, 0, "network", 0]);
+    }
+    {
+      const { env, g } = await world();
+      const undo = failing(env, /^SELECT id, group_id, media_ids FROM sched_item/);
+      const { out, seen } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      undo();
+      t("failure 3, the scheduled list cannot be read: stopped, the step named, the sign in kept (so Disconnect can be pressed again), logged", [out.status, out.failed, out.en.includes("D1 select of the scheduled items"), out.en.includes("D1 said no"), conn(env, "apex-youtube-pt").sealed_refresh !== null, seen.some((l) => l.includes("list_scheduled")), n(env, "sched_item", "connection_id = 'apex-youtube-pt'")], [500, "list_scheduled", true, true, true, true, 2]);
+      const again = await socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0 + 1, g.deps);
+      t("failure 3, pressing Disconnect again finishes it", [again.status, n(env, "sched_item", "connection_id = 'apex-youtube-pt'"), conn(env, "apex-youtube-pt").sealed_refresh], [200, 0, null]);
+    }
+    {
+      const { env, g } = await world();
+      const undo = failing(env, /^DELETE FROM sched_item/);
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      undo();
+      t("failure 4, the scheduled items cannot be deleted: stopped at delete_scheduled, nothing of the saved data is deleted yet", [out.status, out.failed, conn(env, "apex-youtube-pt").sealed_refresh !== null, n(env, "sched_item", "connection_id = 'apex-youtube-pt'")], [500, "delete_scheduled", true, 2]);
+    }
+    {
+      const { env, g, r2 } = await world();
+      r2.store.set("__fail", "social-media/apex/f-own.mp4");
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      const f = out.steps.filter((x) => x.step === "delete_files")[0];
+      t("failure 5, one file cannot be deleted from storage: stopped, the count and the reason shown, its table row kept for the next try", [out.status, out.failed, f.ok, f.count, f.reason.includes("1 file(s) not deleted") && f.reason.includes("R2 said no"), n(env, "social_media", "id = 'f-own'"), conn(env, "apex-youtube-pt").sealed_refresh !== null], [500, "delete_files", false, 1, true, 1, true]);
+      r2.store.delete("__fail");
+      const again = await socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0 + 1, g.deps);
+      t("failure 5, pressing Disconnect again deletes the rest", [again.status, n(env, "social_media", "id = 'f-own'")], [200, 0]);
+    }
+    {
+      const { env, g } = await world();
+      env.ASSETS = undefined;
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      t("failure 6, the file storage is not connected: said, not skipped in silence", [out.status, out.failed, out.en.includes("the file storage is not connected"), n(env, "social_media", "id = 'f-own'")], [500, "delete_files", true, 1]);
+    }
+    {
+      const { env, g } = await world();
+      g.revokeFails = true;
+      const undo = failing(env, /^INSERT INTO social_youtube_revoke/);
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      undo();
+      t("failure 7, the revoke could not be kept for a retry: stopped, the sign in is NOT deleted (the permission could never be taken back otherwise)", [out.status, out.failed, conn(env, "apex-youtube-pt").sealed_refresh !== null, out.revoked], [500, "keep_revoke_for_retry", true, false]);
+    }
+    {
+      const { env, g } = await world();
+      const undo = failing(env, /^DELETE FROM social_metric_daily/);
+      env.DB.batch = async () => { throw new Error("batch refused"); };
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0 + 2 * DAY, g.deps));
+      undo();
+      t("failure 8, the saved data cannot be deleted: stopped at delete_saved_youtube_data and said so", [out.status, out.failed === "delete_scheduled" || out.failed === "delete_saved_youtube_data"], [500, true]);
+    }
+    {
+      const { env, g } = await world();
+      g.deps.open = async () => { throw new Error("cannot open"); };
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      const o = out.steps.filter((x) => x.step === "open_sign_in")[0];
+      t("failure 9, the stored key cannot be opened: the step says so, no revoke is pretended, the retry is kept", [o.ok, out.revoked, out.steps.filter((x) => x.step === "google_revoke")[0].reason], [false, false, "the stored key could not be opened"]);
+    }
+    {
+      const { env, g } = await world();
+      const real = g.deps.fetch;
+      g.deps.fetch = async (url, o) => { if (String(url).includes("youtubereporting") && (o || {}).method === "DELETE") { return { ok: false, status: 403, json: async () => ({ error: { code: 403, errors: [{ reason: "forbidden" }] } }) }; } return real(url, o); };
+      t("failure 10 set up: the channel has a report job at Google", !!g.jobs.pt, true);
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      const j = out.steps.filter((x) => x.step === "google_report_job_delete")[0];
+      t("failure 10, Google refuses to delete the report job: recorded with Google's answer, does not stop what the privacy page promises", [out.status, j && j.ok, j && /refused 1 of 1/.test(j.reason || "")], [200, false, true]);
+    }
+    {
+      const { env, g } = await world();
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      // the route hands the steps to the screen
+      const routeSrc = worker.slice(worker.indexOf("async function handleBsSocial"), worker.indexOf("// Google sends the browser here after the YouTube consent screen"));
+      t("the staff route passes the steps, the failed step and the revoke status to the screen on a failure", [/yt\.steps \? \{ steps: yt\.steps, failed: yt\.failed, revoked: yt\.revoked, revoke_status: yt\.revoke_status \}/.test(routeSrc), out.status], [true, 200]);
+    }
+    {
+      const { env, g } = await world();
+      env.raw.prepare("UPDATE sched_item SET media_ids = 'not json' WHERE id = 'yt2'").run();
+      const { out } = await capture(() => socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0, g.deps));
+      const u = out.steps.filter((x) => x.step === "read_file_list")[0];
+      t("one unreadable file list is recorded and shown but does not block Disconnect", [out.status, u && u.ok, u && u.count, n(env, "sched_item", "connection_id = 'apex-youtube-pt'")], [200, false, 1, 0]);
+    }
+    {
+      const { env, g } = await world();
+      // the daily permission check (refused 8 days) does the same as the button: scheduled videos and files go too
+      await socialTick(env, T0 + DAY + HOUR, g.deps);
+      g.refused.pt = true;
+      await socialTick(env, T0 + 3 * DAY, g.deps);
+      await socialTick(env, T0 + 10 * DAY + 60000, g.deps);
+      t("a refused permission for 7 days deletes the scheduled videos and their files too, as Disconnect does", [n(env, "sched_item", "connection_id = 'apex-youtube-pt'"), n(env, "social_media", "id = 'f-own'"), conn(env, "apex-youtube-pt").account_id, n(env, "sched_item", "id = 'ig1'")], [0, 0, null, 1]);
+    }
   }
 
   // ── the permission check and the deletions it forces ──────────────────────
@@ -514,7 +667,7 @@ try {
     await ticks(env, g, T0 + 5 * 60000, 2);
     const nodes = {};
     const node = () => ({ innerHTML: "", textContent: "", className: "", disabled: false });
-    let en = true, native = false, posted = [], went = "", replaced = "", data = await socialCards(env, "apex", T0);
+    let failNext = false, en = true, native = false, posted = [], went = "", replaced = "", data = await socialCards(env, "apex", T0);
     const window = {
       location: { search: "?youtube=wrong&channel=apex-youtube-pt", pathname: "/social.html", assign: (u) => { went = u; } },
       history: { replaceState: (a, b, u) => { replaced = u; } },
@@ -527,6 +680,7 @@ try {
       escHtml: (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
       apiFetch: async (path, opts) => {
         posted.push([path, opts && opts.body]);
+        if (failNext && path.endsWith("/disconnect")) { failNext = false; return { ok: false, status: 500, json: async () => ({ error_en: "Disconnect stopped and did not finish. The step that failed: R2 delete of the uploaded video files: Error: R2 said no.", error_pt: "A desconexão parou e não terminou. O passo que falhou: R2 delete: R2 said no." }) }; }
         const out = path === "/api/bs/social" ? data : path.endsWith("/start") ? { auth_url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" } : { disconnected: true, revoked: true };
         return { ok: true, status: 200, json: async () => out };
       }
@@ -552,6 +706,10 @@ try {
     t("Disconnect asks on the page first and says what goes", [text("apex-youtube-en").includes("Disconnect and delete? Apex takes back its permission at Google and deletes the saved YouTube data at once: the channel's name and ID, the numbers, the reports, the video list, the scheduled videos and the uploaded video files no other post uses."), posted.some((x) => x[0].endsWith("/disconnect"))], [true, false]);
     await pc.disconnectYoutube();
     t("yes sends that channel", posted.filter((x) => x[0].endsWith("/disconnect"))[0][1].connection_id, "apex-youtube-en");
+    failNext = true;
+    vm.runInContext("state.ytRemove = 'apex-youtube-en'", pc);
+    await pc.disconnectYoutube();
+    t("a failed Disconnect shows the failed step and its reason on the card, not a blank try again", [text("apex-youtube-en").includes("Could not finish. Disconnect stopped and did not finish. The step that failed: R2 delete of the uploaded video files: Error: R2 said no."), text("apex-youtube-en").includes("Try again.")], [true, false]);
     native = true; pc.render();
     t("in the phone app it says to use a browser, with no Connect button", [text("apex-youtube-pt").includes("open Apex in a web browser"), /onclick="connectYoutube/.test(cardHtml("apex-youtube-pt"))], [true, false]);
     t("no browser pop-ups on the page", /(^|[^A-Za-z.])(alert|confirm|prompt)\(/.test(page), false);

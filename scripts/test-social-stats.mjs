@@ -12,7 +12,7 @@ import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemov
 const here = (p) => new URL("../" + p, import.meta.url);
 const worker = readFileSync(here("worker/index.js"), "utf8");
 const page = readFileSync(here("social.html"), "utf8");
-const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8") + readFileSync(here("migrations/social_youtube.sql"), "utf8");
+const migration = readFileSync(here("migrations/social_stats.sql"), "utf8") + readFileSync(here("migrations/social_stats_3.sql"), "utf8") + readFileSync(here("migrations/social_notes.sql"), "utf8") + readFileSync(here("migrations/social_youtube.sql"), "utf8") + readFileSync(here("migrations/social_scheduler.sql"), "utf8") + readFileSync(here("migrations/social_youtube_posting.sql"), "utf8");
 function slice(src, a, b) {
   const i = src.indexOf(a), j = src.indexOf(b, i);
   if (i < 0 || j < 0) { throw new Error("marker not found: " + (i < 0 ? a : b)); }

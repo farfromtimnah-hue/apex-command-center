@@ -80227,7 +80227,7 @@ async function handleBsSocial(request, env, action) {
                 ? await socialYoutubeStart(env, business, channel, actorName(user), Date.now(), body.posting === true)
                 : await socialYoutubeDisconnect(env, business, channel, Date.now(), socialDeps());
             if (yt.status === 200) { delete yt.status; return jsonOk(yt); }
-            return yt.status === 404 ? jsonErr("Not found", 404) : jsonErr2(yt.pt, yt.en, yt.status);
+            return yt.status === 404 ? jsonErr("Not found", 404) : jsonErr2(yt.pt, yt.en, yt.status, yt.steps ? { steps: yt.steps, failed: yt.failed, revoked: yt.revoked, revoke_status: yt.revoke_status } : undefined);
         }
         var out;
         if (action === "note") { out = await socialNoteSave(env, business, body, Date.now(), actorName(user)); }

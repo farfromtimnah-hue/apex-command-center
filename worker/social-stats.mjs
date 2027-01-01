@@ -544,7 +544,8 @@ export async function socialYoutubeCallback(env, deps, query, ms) {
     return out;
 }
 export function socialYoutubeDisconnect(env, businessId, connectionId, ms, deps) {
-    return youtubeDisconnect(env, deps, KIT, businessId, connectionId, ms);
+    // The staff button: the same steps as the client button, with the scheduled videos and their files deleted as privacy.html says.
+    return youtubeDisconnect(env, deps, KIT, businessId, connectionId, ms, { scheduled: true });
 }
 
 // ---- numbers added by hand ----------------------------------------------------

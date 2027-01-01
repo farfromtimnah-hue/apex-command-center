@@ -44,9 +44,8 @@ export const CONNECT_FEATURES = [
 // The Instagram only login (no Facebook Page): what each feature needs from the five Instagram permissions of that login configuration.
 export const CONNECT_IG_FEATURES = [
     { key: "numbers", en: "Social numbers", pt: "Números sociais", scopes: ["instagram_basic", "instagram_manage_insights"] },
-    { key: "publish_instagram", en: "Posting to Instagram", pt: "Postar no Instagram", scopes: ["instagram_basic", "instagram_content_publish"] },
-    { key: "messages_instagram", en: "Instagram messages", pt: "Mensagens do Instagram", scopes: ["instagram_basic", "instagram_manage_messages"] },
-    { key: "comments_instagram", en: "Instagram comments, mentions and tags", pt: "Comentários, menções e marcações do Instagram", scopes: ["instagram_basic", "instagram_manage_comments"] }
+    { key: "publish_instagram", en: "Posting to Instagram", pt: "Postar no Instagram", scopes: ["instagram_basic", "instagram_content_publish"] }
+    // Messages and comments are NOT listed: replying needs a Page id in the inbox code and a webhook for an Instagram account with no Page is UNPROVEN.
 ];
 export const CONNECT_SCOPES = Array.from(new Set(CONNECT_FEATURES.flatMap((f) => f.scopes))).sort();
 // Apex's OWN two Pages and two Instagram accounts (public ids, read from social_connection on 12/31/2026). They can never be

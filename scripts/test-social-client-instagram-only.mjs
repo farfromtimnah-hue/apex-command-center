@@ -92,7 +92,7 @@ const mine = (env, biz) => rows(env, "SELECT network, account_id, page_id, token
     t("no long lived exchange for a system user token", p.exchange, 0);
     t("the code exchange used the client app, secret in the body only", [p.tokenCalls.length > 0, p.tokenCalls.every((c) => c.client_id === APP_ID && c.secretOk && !c.inUrl)], [true, true]);
     t("the pick connected it; no Page was subscribed or listed", [r.pick.status, r.pick.json.connected, r.pick.json.instagram_only, r.pick.json.webhook_subscribed, p.graph.filter((g) => /subscribed_apps/.test(g.path)).length, p.sysPaths.filter((x) => /subscribed_apps|\/accounts$/.test(x)).length], [200, true, true, false, 0, 0]);
-    t("four features, all on with the five Instagram permissions", [r.pick.json.features.length, r.pick.json.features.every((x) => x.on)], [4, true]);
+    t("only the features that work with no Page (numbers, posting) are listed, both on", [r.pick.json.features.map((x) => x.key), r.pick.json.features.every((x) => x.on)], [["numbers", "publish_instagram"], true]);
     const row = mine(env, CLIENT);
     t("stored: one Instagram row, no Page id, token kind system user, not subscribed, connected", [row.length, row[0].network, row[0].account_id, row[0].page_id, row[0].token_kind, row[0].webhook_subscribed, row[0].state, !!row[0].sealed_token], [1, "instagram", IG_ID, null, IG_ONLY_KIND, 0, "connected", true]);
     t("the stored token is sealed, never the plain token", row[0].sealed_token === SYS_TOKEN, false);

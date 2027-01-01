@@ -156,22 +156,22 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const tb = c.tb();
   t("the toolbar: the title, Channels | Mail, Inbox (n) | Archived (n), the organize switch, Templates and New topic", [c.btnByText(tb, "Channels") ? true : false, c.btnByText(tb, "Mail") ? true : false, c.btnByText(tb, "Inbox (6)") ? true : false, c.btnByText(tb, "Archived (0)") ? true : false, /Organize by category \(DM, Comment, Story, Collab\)/.test(tb.textContent), !!c.btnByText(tb, "Templates"), !!c.btnByText(tb, "New topic"), /Inbox/.test(tb.textContent)], [true, true, true, true, true, true, true, true]);
   t("the My skills switch is hidden for a person with no skill", c.find(tb, (n) => n.id === "ibSkills").parentNode.hidden, true);
-  t("Channels view: one glass box per channel account; the three with conversations first, then the three with none, folded (the Facebook Portuguese account, YouTube Portuguese and YouTube English)", c.boxes().length, 6);
+  t("Channels view: one glass box per channel account, grouped by platform with Portuguese above English: Instagram PT, Instagram EN, Facebook PT (empty), Facebook EN, YouTube PT (empty), YouTube EN (empty)", c.boxes().length, 6);
   const heads = c.boxes().map((b) => b.children[0].textContent.replace(/\s+/g, " "));
-  t("each box says its network, language, account, unread count and conversation count; Portuguese above English", [/Instagram Portuguese · apex\.pt/.test(heads[0]) && /1 unread/.test(heads[0]), /Instagram English · apex\.en/.test(heads[1]) && /3 unread/.test(heads[1]) && /4 conversations/.test(heads[1]), /Facebook English/.test(heads[2]) && /all read/.test(heads[2])], [true, true, true]);
+  t("each box says its network, language, account, unread count and conversation count; Portuguese above English", [/Instagram Portuguese · apex\.pt/.test(heads[0]) && /1 unread/.test(heads[0]), /Instagram English · apex\.en/.test(heads[1]) && /3 unread/.test(heads[1]) && /4 conversations/.test(heads[1]), /Facebook English/.test(heads[3]) && /all read/.test(heads[3])], [true, true, true]);
   t("a box with an unread item starts OPEN, a box where everything is read starts closed, an empty channel is closed", c.boxes().map((b) => / is-open/.test(" " + b.className)), [true, true, false, false, false, false]);
+  t("the order is by platform, Portuguese then English inside each, whether or not a channel has messages", heads.map((h) => h.replace(/ · .*$/, "").replace(/\s*(No messages yet|\d+ unread|all read).*$/, "").trim()), ["Instagram Portuguese", "Instagram English", "Facebook Portuguese", "Facebook English", "YouTube Portuguese", "YouTube English"]);
   t("the flag of each account follows its language, and the real logo file is used", [c.all(c.boxes()[1], (n) => /ib-flag-us/.test(n.className)).length > 0, c.all(c.boxes()[0], (n) => /ib-flag-br/.test(n.className)).length > 0, c.all(c.boxes()[1].children[0], (n) => n.tagName === "IMG").map((i) => i.getAttribute("src"))[0]], [true, true, "assets/logos/instagram.png"]);
   // the empty channels: folded, never hidden
-  t("empty channels sit underneath, Portuguese before English, Facebook then YouTube inside each: Facebook Portuguese, YouTube Portuguese, YouTube English", heads.slice(3).map((h) => h.replace(/ · .*$/, "").replace(/\s*No messages yet.*$/, "").trim()), ["Facebook Portuguese", "YouTube Portuguese", "YouTube English"]);
-  t("each empty channel says No messages yet in its head, shows its flag, and has no conversation count or unread pill", c.boxes().slice(3).map((b) => [/No messages yet/.test(b.children[0].textContent), /conversation|unread|all read/.test(b.children[0].textContent), c.all(b.children[0], (n) => /ib-flag/.test(n.className)).length]), [[true, false, 1], [true, false, 1], [true, false, 1]]);
+  t("each empty channel says No messages yet in its head, shows its flag, and has no conversation count or unread pill", [2, 4, 5].map((k) => c.boxes()[k]).map((b) => [/No messages yet/.test(b.children[0].textContent), /conversation|unread|all read/.test(b.children[0].textContent), c.all(b.children[0], (n) => /ib-flag/.test(n.className)).length]), [[true, false, 1], [true, false, 1], [true, false, 1]]);
   t("YouTube uses its real logo file (the svg) and the name in words", [c.all(c.boxes()[4].children[0], (n) => n.tagName === "IMG").map((i) => i.getAttribute("src"))[0], /YouTube Portuguese/.test(heads[4])], ["assets/logos/youtube.svg", true]);
-  t("an empty channel has no rows and opens to an empty state", [c.rows(c.boxes()[3]).length, /No messages yet\. When someone writes on this channel/.test(c.boxes()[3].textContent)], [0, true]);
-  c.boxes()[3].children[0].click(); await c.flush();
-  t("clicking an empty channel opens it (aria-expanded true)", [/ is-open/.test(" " + c.boxes()[3].className), c.boxes()[3].children[0].getAttribute("aria-expanded")], [true, "true"]);
-  c.boxes()[3].children[0].click(); await c.flush();
-  t("clicking again folds it", / is-open/.test(" " + c.boxes()[3].className), false);
+  t("an empty channel has no rows and opens to an empty state", [c.rows(c.boxes()[2]).length, /No messages yet\. When someone writes on this channel/.test(c.boxes()[2].textContent)], [0, true]);
+  c.boxes()[2].children[0].click(); await c.flush();
+  t("clicking an empty channel opens it (aria-expanded true)", [/ is-open/.test(" " + c.boxes()[2].className), c.boxes()[2].children[0].getAttribute("aria-expanded")], [true, "true"]);
+  c.boxes()[2].children[0].click(); await c.flush();
+  t("clicking again folds it", / is-open/.test(" " + c.boxes()[2].className), false);
   c.en = false; c.win.renderInbox();
-  t("Portuguese wording of an empty channel, with accents", [/Nenhuma mensagem ainda/.test(c.boxes()[3].children[0].textContent), /Nenhuma mensagem ainda\. Quando alguém escrever neste canal, a conversa aparece aqui\./.test(c.boxes()[3].textContent)], [true, true]);
+  t("Portuguese wording of an empty channel, with accents", [/Nenhuma mensagem ainda/.test(c.boxes()[2].children[0].textContent), /Nenhuma mensagem ainda\. Quando alguém escrever neste canal, a conversa aparece aqui\./.test(c.boxes()[2].textContent)], [true, true]);
   c.en = true; c.win.renderInbox();
   const open0 = c.rows(c.boxes()[1]);
   t("the box holds exactly its own channel's items, newest first", names(open0).join("|"), "Dave Carter|Jenna Wu|Pastor Rafa|@tagger");
@@ -183,7 +183,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   t("the assigned label has the person's initial in a small circle when they have no picture", c.all(c.rows(c.boxes()[1])[0], (n) => n.className === "ib-av")[0].textContent.trim(), "N");
   const tags = c.rows(c.boxes()[1]).map((r) => r.children[4].textContent.replace(/\s+/g, " "));
   t("type labels carry the word: Comment, Story, Collab (and Mention below); No topic is written", [/Comment/.test(tags[0]), /No topic/.test(tags[0]), /Story/.test(tags[1]), /Collab/.test(tags[2]), /Tech support/.test(tags[2])], [true, true, true, true, true]);
-  t("a row with no readable text says what it is in words, and markup in a preview is plain characters", [/Reacted to your story with 🔥/.test(c.rows(c.boxes()[1])[1].textContent), /Instagram sent something Apex can't show here/.test(c.rows(c.boxes()[1])[2].textContent), /<b>I cannot log in<\/b>/.test(c.rows(c.boxes()[2])[0].textContent)], [true, true, true]);
+  t("a row with no readable text says what it is in words, and markup in a preview is plain characters", [/Reacted to your story with 🔥/.test(c.rows(c.boxes()[1])[1].textContent), /Instagram sent something Apex can't show here/.test(c.rows(c.boxes()[1])[2].textContent), /<b>I cannot log in<\/b>/.test(c.rows(c.boxes()[3])[0].textContent)], [true, true, true]);
   t("the inbox count is in the header words too", /3 unread/.test(c.text()), true);
 
   // organize by category
@@ -202,7 +202,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const z = boot({ items: [] }); await z.start();
   t("Inbox zero: the empty Inbox says everything is handled", /Inbox zero/.test(z.text()) && /Everything is handled\. A new message from anyone brings their conversation back here\./.test(z.text()), true);
   t("Inbox zero, Channels view: the six channel rows still show underneath, folded, each saying No messages yet (nothing hidden)", [z.boxes().filter((x) => /ib-chead/.test(x.children[0].className)).length, z.boxes().slice(1).every((x) => !/ is-open/.test(" " + x.className) && /No messages yet/.test(x.children[0].textContent))], [6, true]);
-  t("Inbox zero: the empty channel rows come in order Portuguese first: Instagram, Facebook, YouTube, then English", z.boxes().slice(1).map((x) => x.children[0].textContent.replace(/\s+/g, " ").replace(/ · .*$/, "").replace(/\s*No messages yet.*$/, "").trim()), ["Instagram Portuguese", "Facebook Portuguese", "YouTube Portuguese", "Instagram English", "Facebook English", "YouTube English"]);
+  t("Inbox zero: the empty channel rows come in order by platform, Portuguese above English: Instagram, Facebook, YouTube", z.boxes().slice(1).map((x) => x.children[0].textContent.replace(/\s+/g, " ").replace(/ · .*$/, "").replace(/\s*No messages yet.*$/, "").trim()), ["Instagram Portuguese", "Instagram English", "Facebook Portuguese", "Facebook English", "YouTube Portuguese", "YouTube English"]);
   z.en = false; z.win.renderInbox();
   t("Inbox zero in Portuguese, with accents", /Caixa zerada/.test(z.text()) && /Tudo resolvido\./.test(z.text()), true);
   const ar = boot({ items: [Object.assign({}, ITEMS[3], { archived: true })] }); await ar.start();
@@ -361,7 +361,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const d = boot();
   d.opened = { d4: { conversation: mkConv({ id: "d4", connection_id: "fb-en", network: "facebook", language: "en", customer_label: "Tom Reilly", customer_name: "" }), window_open: true, window_hours_left: 5, messages: [] } };
   await d.start();
-  d.rows(d.boxes()[2])[0].click(); await d.flush();
+  d.rows(d.boxes()[3])[0].click(); await d.flush();
   d.btnByText(d.doc.nodes.inboxDetail, "Send pay link").click(); await d.flush();
   t("when the channel has no pay link the page says Set the pay link for <channel> first and inserts nothing", [/Set the pay link for Facebook English first/.test(d.doc.nodes.inboxDetail.textContent), d.find(d.doc.nodes.inboxDetail, (n) => n.id === "replyText").value], [true, ""]);
   d.btnByText(d.doc.nodes.inboxDetail, "Thanks").click(); await d.flush();
@@ -400,7 +400,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   c.holdIf = (p, b) => /inbox\/open$/.test(p) && b && b.conversation_id === "d1";
   c.rows(c.boxes()[0])[0].click(); await c.flush();           // Maria's answer is held
   c.holdIf = null;
-  c.rows(c.boxes()[2])[0].click(); await c.flush();           // Tom opens
+  c.rows(c.boxes()[3])[0].click(); await c.flush();           // Tom opens
   c.releases.splice(0).forEach((r) => r()); await c.flush();  // Maria's answer arrives last
   const det = c.doc.nodes.inboxDetail;
   t("B1: an open that answers late (Maria) does not replace the conversation the person opened last (Tom)", [/TOM THREAD TEXT/.test(det.textContent), /MARIA THREAD TEXT/.test(det.textContent), c.win.eval ? 0 : 0], [true, false, 0]);
@@ -411,7 +411,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   c.holdIf = (p) => p === "/api/bs/social/inbox/translate";
   c.btnByText(c.find(c.doc.nodes.inboxDetail, (n) => n.className === "ib-split").children[1], "Translate").click(); await c.flush();
   c.holdIf = null;
-  c.rows(c.boxes()[2])[0].click(); await c.flush();
+  c.rows(c.boxes()[3])[0].click(); await c.flush();
   c.releases.splice(0).forEach((r) => r()); await c.flush();
   t("B1: a translation that returns after Tom was opened is dropped: Tom's reply box stays empty", [/TOM THREAD TEXT/.test(c.doc.nodes.inboxDetail.textContent), (c.find(c.doc.nodes.inboxDetail, (n) => n.id === "replyText") || {}).value], [true, ""]);
 }
@@ -444,7 +444,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const n = boot();
   n.opened = { d4: { conversation: mkConv({ id: "d4", connection_id: "fb-en", network: "facebook", language: "en", customer_label: "Tom Reilly", customer_name: "" }), window_open: true, window_hours_left: 5, messages: [] } };
   await n.start();
-  n.rows(n.boxes()[2])[0].click(); await n.flush();
+  n.rows(n.boxes()[3])[0].click(); await n.flush();
   n.btnByText(n.doc.nodes.inboxDetail, "All templates").click(); await n.flush();
   const panelText = n.find(n.doc.nodes.inboxDetail, (x) => /ib-tpanel/.test(x.className)).textContent.replace(/\s+/g, " ");
   t("S8: with no name a comma before it goes too (Thanks, {name}! becomes Thanks!), a leading name and its comma go and the sentence starts with a capital", [/Thanks! See you\./.test(panelText), /Thanks,!/.test(panelText), /We are on it\./.test(panelText), /Thank you!/.test(panelText)], [true, false, true, true]);

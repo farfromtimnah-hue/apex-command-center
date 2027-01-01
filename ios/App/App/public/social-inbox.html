@@ -1040,9 +1040,9 @@ function escHtml(str) {
     }
     function accountOrder() {
       var list = (state.accounts && state.accounts.length ? state.accounts : ((state.data && state.data.accounts) || [])).slice();
-      // staff: Portuguese channels first, then English; inside each language Instagram, Facebook, YouTube. A client login keeps its old order.
+      // staff: grouped by platform (Instagram, Facebook, YouTube); inside each platform Portuguese above English. A client login keeps its old order.
       var net = function (a) { return a.network === "instagram" ? 0 : (a.network === "facebook" ? 1 : 2); };
-      var rank = CLIENT_MODE ? function (a) { return (a.network === "instagram" ? 0 : 1) * 2 + (a.language === "pt" ? 1 : 0); } : function (a) { return (a.language === "pt" ? 0 : 1) * 3 + net(a); };
+      var rank = CLIENT_MODE ? function (a) { return (a.network === "instagram" ? 0 : 1) * 2 + (a.language === "pt" ? 1 : 0); } : function (a) { return net(a) * 2 + (a.language === "pt" ? 0 : 1); };
       list.sort(function (a, b) { return rank(a) - rank(b); });
       return list;
     }
@@ -1066,7 +1066,11 @@ function escHtml(str) {
         var shown = {};
         accountOrder().forEach(function (a) {
           var list = items.filter(function (i) { return i.connection_id === a.id; });
-          if (!list.length) { return; }
+          if (!list.length) {
+            // no conversation: folded in its place (staff, no filter), never hidden
+            if (!CLIENT_MODE && !isFiltered()) { parts.push(boxNode(a.id, channelWords(a.network, a.language) + (a.name ? " \u00b7 " + a.name : ""), [netIcon(a.network), flagNode(a.language)], [], state.collapsed[a.id] === "open", false, false)); }
+            return;
+          }
           shown[a.id] = true;
           var un = list.some(function (i) { return i.unread; }), st = state.collapsed[a.id];
           var open = st ? st === "open" : (un || list.some(function (i) { return i.key === state.openKey; }));
@@ -1077,8 +1081,8 @@ function escHtml(str) {
       } else {
         parts.push(boxNode("all", t("Todas as mensagens", "All messages"), [], items, true, true, false));
       }
-      // staff, Channels view, no filter: every channel that has no conversation yet sits underneath, folded, saying so (fold, never hide)
-      if (state.view === "ch" && !CLIENT_MODE && state.data && !isFiltered()) {
+      // staff, Channels view, no filter, nothing to list at all: every channel row still shows, folded (fold, never hide); with items the rows are placed in order above
+      if (state.view === "ch" && !CLIENT_MODE && state.data && !isFiltered() && !items.length) {
         var has = {};
         items.forEach(function (i) { has[i.connection_id] = true; });
         accountOrder().forEach(function (a) {

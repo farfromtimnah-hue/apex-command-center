@@ -61,12 +61,12 @@
   });
 
   function call(path, method, body) {
-    if (!token) { return Promise.resolve({ ok: false, status: 401, body: {} }); }
+    if (!token) { return Promise.resolve({ ok: false, status: 401, body: {}, path: path }); }
     var o = { method: method || "GET", headers: { "Authorization": "Bearer " + token } };
     if (body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
     return fetch(WORKER + CLIENT_PREFIX + path, o).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, status: r.status, body: b || {} }; });
-    }).catch(function () { return { ok: false, status: 0, body: {} }; });
+      return r.json().then(function (b) { return { ok: r.ok, status: r.status, body: b || {}, path: path }; }, function () { return { ok: r.ok, status: r.status, body: {}, path: path, unreadable: true }; });
+    }, function (e) { return { ok: false, status: 0, body: {}, path: path, why: String((e && e.name) || "network") }; });
   }
 
   // ---- the Connect panel ------------------------------------------------------------------------------------------
@@ -78,7 +78,15 @@
     missing_scope: ["Falta uma permissão. Conecte de novo e aceite todas.", "A permission is missing. Connect again and accept them all."],
     blocked_by_meta: ["O Meta bloqueou esta conta por enquanto.", "Meta has blocked this account for now."]
   };
-  function words(r) {
+  // Which call failed and what came back, always appended to the plain words (path and status only, never a token).
+  function where(r) {
+    var p = String((r && r.path) || "").split("?")[0];
+    var st = r && r.status === 0 ? (r.why || "network error") : "HTTP " + (r && r.status) + (r && r.unreadable ? ", unreadable answer" : "");
+    return " [" + p + ": " + st + "]";
+  }
+  function words(r) { return plainWords(r); }
+  function wordsAt(r) { return plainWords(r) + where(r); }
+  function plainWords(r) {
     if (r.status === 0) { return t("Sem conexão.", "No connection."); }
     if (r.status === 401) { return t("Entre de novo no portal.", "Sign in to the portal again."); }
     if (r.status === 403) { return t("Ainda não disponível para a sua conta.", "Not available yet for your account."); }
@@ -105,7 +113,7 @@
     ui.busy = true; ui.msg = ""; draw();
     call("/connect/start", "POST", kind === "instagram" ? { kind: "instagram" } : {}).then(function (r) {
       ui.busy = false;
-      if (!r.ok || typeof r.body.url !== "string" || r.body.url.indexOf("https://www.facebook.com/") !== 0) { ui.msg = words(r); ui.bad = true; draw(); return; }
+      if (!r.ok || typeof r.body.url !== "string" || r.body.url.indexOf("https://www.facebook.com/") !== 0) { ui.msg = wordsAt(r); ui.bad = true; draw(); return; }
       // Facebook's own page cannot be shown inside a frame: the whole window goes there and comes back to the portal.
       (window.top || window).location.href = r.body.url;
     });
@@ -114,8 +122,8 @@
     ui.busy = true; draw();
     call("/connect/pages?pending=" + encodeURIComponent(back), "GET").then(function (r) {
       ui.busy = false;
-      if (!r.ok) { ui.msg = words(r); ui.bad = true; ui.pages = null; }
-      else { ui.pages = r.body.pages || []; ui.pending = back; }
+      if (!r.ok) { ui.msg = wordsAt(r); ui.bad = true; ui.pages = null; }
+      else { ui.pages = r.body.pages || []; ui.pending = back; ui.detailEn = r.body.detail_en || ""; ui.detailPt = r.body.detail_pt || ""; ui.instagramOnly = !!r.body.instagram_only; }
       draw();
     });
   }
@@ -124,7 +132,7 @@
     ui.busy = true; draw();
     call("/connect/pick", "POST", { pending: ui.pending, page: id, language: isEn() ? "en" : "pt" }).then(function (r) {
       ui.busy = false; ui.pages = null; ui.pending = "";
-      if (!r.ok) { ui.msg = words(r); ui.bad = true; draw(); return; }
+      if (!r.ok) { ui.msg = wordsAt(r); ui.bad = true; draw(); return; }
       ui.result = r.body; ui.msg = t("Conectado.", "Connected."); ui.bad = false;
       loadState().then(function () { fire("apex:socialconnected"); });
     });
@@ -134,7 +142,7 @@
     ui.busy = true; draw();
     call("/connect/disconnect", "POST", { confirm: true }).then(function (r) {
       ui.busy = false; ui.confirm = false;
-      if (!r.ok) { ui.msg = words(r); ui.bad = true; draw(); return; }
+      if (!r.ok) { ui.msg = wordsAt(r); ui.bad = true; draw(); return; }
       ui.msg = t(r.body.note_pt || "Desconectado.", r.body.note_en || "Disconnected."); ui.bad = false; ui.result = null;
       loadState().then(function () { fire("apex:socialconnected"); });
     });
@@ -326,10 +334,17 @@
     var s = mode.state;
     if (ui.msg) { line(card, ui.msg, ui.bad ? "sc-note is-error" : "sc-note"); }
     if (back === "declined") { line(card, t("Você não concluiu a conexão no Facebook. Nada foi conectado.", "You did not finish the connection on Facebook. Nothing was connected."), "sc-note is-error"); }
-    if (back === "failed") { line(card, t("O Facebook não concluiu a conexão. Tente de novo.", "Facebook did not complete the connection. Try again."), "sc-note is-error"); }
+    if (/^failed(-|$)/.test(back)) {
+      line(card, t("O Facebook não concluiu a conexão. Tente de novo.", "Facebook did not complete the connection. Try again."), "sc-note is-error");
+      var fm = /^failed-([a-z]+)-([A-Za-z0-9]+)$/.exec(back);
+      var steps = { token: ["a troca do código com o Facebook", "the code exchange with Facebook"], "long": ["a troca pelo acesso longo no Facebook", "the long-lived access exchange with Facebook"], me: ["a leitura de quem conectou (/me)", "reading who connected (/me)"], igme: ["a leitura de quem conectou no Instagram (/me)", "reading who connected on Instagram (/me)"], internal: ["um erro interno do Apex depois do retorno do Facebook", "an internal Apex error after Facebook returned"] };
+      if (fm && steps[fm[1]]) { line(card, t("Etapa que falhou: ", "Step that failed: ") + t(steps[fm[1]][0], steps[fm[1]][1]) + (fm[2] === "none" || fm[1] === "internal" ? "." : t(". Código de erro: ", ". Error code: ") + fm[2] + "."), "sc-note is-error"); }
+      else if (back === "failed-internal") { line(card, t("Etapa que falhou: um erro interno do Apex depois do retorno do Facebook.", "Step that failed: an internal Apex error after Facebook returned."), "sc-note is-error"); }
+    }
     if (!s) { line(card, t("Carregando...", "Loading...")); box.appendChild(card); return; }
     if (ui.pages) {
-      line(card, (ui.pages.length && ui.pages[0].instagram_only) ? t("Escolha a conta do Instagram da sua empresa:", "Choose your business's Instagram account:") : ui.pages.length ? t("Escolha a página do Facebook da sua empresa:", "Choose your business's Facebook Page:") : t("O Facebook não listou nenhuma página que você administra.", "Facebook listed no Page that you manage."), ui.pages.length ? "sc-note" : "sc-note is-error");
+      line(card, (ui.pages.length && ui.pages[0].instagram_only) ? t("Escolha a conta do Instagram da sua empresa:", "Choose your business's Instagram account:") : ui.pages.length ? t("Escolha a página do Facebook da sua empresa:", "Choose your business's Facebook Page:") : (ui.instagramOnly ? t("O Instagram não listou nenhuma conta para este acesso.", "Instagram listed no account for this access.") : t("O Facebook não listou nenhuma página que você administra.", "Facebook listed no Page that you manage.")), ui.pages.length ? "sc-note" : "sc-note is-error");
+      if (!ui.pages.length) { line(card, (isEn() ? ui.detailEn : ui.detailPt) || t("Nenhum detalhe veio do Worker.", "No detail came back from the Worker."), "sc-note is-error"); }
       var list = el("div", "sc-actions");
       ui.pages.forEach(function (p) {
         var label = p.instagram_only ? "Instagram" + (p.instagram_handle ? " @" + p.instagram_handle : "") : p.name + (p.instagram ? " + Instagram" + (p.instagram_handle ? " @" + p.instagram_handle : "") : " (" + t("sem conta profissional do Instagram ligada", "no Instagram professional account linked") + ")");
@@ -428,7 +443,7 @@
     yt.busy = true; yt.msg = ""; draw();
     call("/youtube/start", "POST", {}).then(function (r) {
       yt.busy = false;
-      if (!r.ok || typeof r.body.url !== "string" || r.body.url.indexOf("https://accounts.google.com/") !== 0) { yt.msg = words(r); yt.bad = true; draw(); return; }
+      if (!r.ok || typeof r.body.url !== "string" || r.body.url.indexOf("https://accounts.google.com/") !== 0) { yt.msg = wordsAt(r); yt.bad = true; draw(); return; }
       // Google's own page cannot be shown inside a frame: the whole window goes there and comes back to the portal.
       (window.top || window).location.href = r.body.url;
     });
@@ -437,7 +452,7 @@
     yt.busy = true; draw();
     call("/youtube/channels?pending=" + encodeURIComponent(ytBack), "GET").then(function (r) {
       yt.busy = false;
-      if (!r.ok) { yt.msg = words(r); yt.bad = true; yt.channels = null; }
+      if (!r.ok) { yt.msg = wordsAt(r); yt.bad = true; yt.channels = null; }
       else { yt.channels = r.body.channels || []; yt.pending = ytBack; }
       draw();
     });
@@ -449,7 +464,7 @@
     call("/youtube/pick", "POST", { pending: yt.pending, channel: key, language: isEn() ? "en" : "pt" }).then(function (r) {
       yt.busy = false; yt.channels = null; yt.pending = ""; yt.done = true;
       // a refusal says whether the permission was taken back at Google; when it was not, the person is told where to remove it
-      if (!r.ok) { yt.msg = words(r) + (r.body && r.body.revoked === true ? "" : " " + ytStill()); yt.bad = true; draw(); return; }
+      if (!r.ok) { yt.msg = words(r) + (r.body && r.body.revoked === true ? "" : " " + ytStill()) + where(r); yt.bad = true; draw(); return; }
       ytSay(t("YouTube conectado. A postagem está ligada para este canal: cada vídeo só sobe depois que você aprova e agenda.", "YouTube connected. Posting is on for this channel: a video goes up only after you approve and schedule it."), false);
       ytAfter();
     });
@@ -460,7 +475,7 @@
     call("/youtube/pick", "POST", { pending: yt.pending, cancel: true }).then(function (r) {
       yt.busy = false; yt.channels = null; yt.pending = ""; yt.done = true;
       // "taken back at Google" is said only when the Worker says it was
-      if (!r.ok) { yt.msg = words(r) + " " + ytStill(); }
+      if (!r.ok) { yt.msg = words(r) + " " + ytStill() + where(r); }
       else if (r.body.revoked === true) { yt.msg = t("Cancelado. Nada foi conectado e a permissão foi retirada no Google.", "Canceled. Nothing was connected and the permission was taken back at Google."); }
       else { yt.msg = t("Cancelado. Nada foi conectado e o Apex não guardou nada.", "Canceled. Nothing was connected and Apex kept nothing.") + " " + ytStill(); }
       yt.bad = !r.ok; draw();
@@ -471,7 +486,7 @@
     yt.busy = true; draw();
     call("/youtube/disconnect", "POST", { confirm: true }).then(function (r) {
       yt.busy = false; yt.confirm = false;
-      if (!r.ok) { yt.msg = words(r); yt.bad = true; draw(); return; }
+      if (!r.ok) { yt.msg = wordsAt(r); yt.bad = true; draw(); return; }
       // the Worker's note says "taken back at Google" only when Google confirmed it; it is kept across the screen's reload
       ytSay(t(r.body.note_pt || "Desconectado.", r.body.note_en || "Disconnected."), r.body.revoked === false);
       ytAfter();

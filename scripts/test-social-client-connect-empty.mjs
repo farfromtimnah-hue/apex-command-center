@@ -30,7 +30,7 @@ function page(lang, server, o) {
     doc.addEventListener = (k, f) => { (doc.listeners[k] = doc.listeners[k] || []).push(f); };
     doc.dispatchEvent = (ev) => { (doc.listeners[ev.type] || []).forEach((f) => f(ev)); };
     const calls = [], top = { location: { href: "" } };
-    const win = { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { search: "?portal=1&lang=" + lang, origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : k === "apex_client_id" ? "biz-1" : k === "apex_social_which_biz-1" && x.which ? JSON.stringify(x.which) : null), setItem() {} }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
+    const win = { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { search: "?portal=1&lang=" + lang + (x.search || ""), origin: "https://apex.resonateai.online" }, localStorage: { getItem: (k) => (k === "apex_client_token" ? "portal-session" : k === "apex_client_id" ? "biz-1" : k === "apex_social_which_biz-1" && x.which ? JSON.stringify(x.which) : null), setItem() {} }, addEventListener() {}, top, apexIsNative: x.native ? () => true : undefined };
     const fetch = async (url, init) => {
         const u = new URL(url); const call = { path: u.pathname.replace("/api/portal/social", ""), method: (init && init.method) || "GET" }; calls.push(call);
         const r = server(call) || { status: 404, body: {} };
@@ -85,6 +85,26 @@ for (const [lang, want] of [["en", { title: "Nothing is connected yet.", a: "Con
     const p = page("en", serverOf(META({ connected: true, accounts: [{ network: "facebook", name: "P", health: "ok", webhook_subscribed: true }] }), YT()));
     await p.boot();
     t("with Facebook connected the grid is not touched by the setting file (the numbers screen draws it)", [p.grid.textContent, p.buttons()], ["Loading...", []]);
+}
+
+// ---- every failure says which call, its status and what it returned (rule 15) ----
+{
+    const p = page("en", serverOf(META(), YT()), { search: "&social_connect=failed-token-100", which: { fb: true } });
+    await p.boot();
+    t("back from Facebook with a refused code exchange: the panel names the step and the Meta code", [/Facebook did not complete the connection/.test(p.box.textContent), /Step that failed: the code exchange with Facebook\. Error code: 100\./.test(p.box.textContent)], [true, true]);
+    const q = page("pt", serverOf(META(), YT()), { search: "&social_connect=failed-me-190", which: { fb: true } });
+    await q.boot();
+    t("the same in Portuguese, with the code", /Etapa que falhou: a leitura de quem conectou \(\/me\)\. Código de erro: 190\./.test(q.box.textContent), true);
+    const i = page("en", serverOf(META(), YT()), { search: "&social_connect=failed-internal", which: { fb: true } });
+    await i.boot();
+    t("an internal error after Facebook returned is named as such", /Step that failed: an internal Apex error after Facebook returned\./.test(i.box.textContent), true);
+    const PID = "11111111-2222-3333-4444-555555555555";
+    const e = page("en", serverOf(META(), YT(), (c) => (c.path === "/connect/pages" ? { status: 200, body: { pages: [], detail_en: "Calls to Facebook: me/accounts returned 0, me/businesses returned 1. Permissions granted: pages_show_list. Businesses selected: 1802050244472476. Pages selected: 1562930483567031.", detail_pt: "x" } } : null)), { search: "&social_connect=" + PID, which: { fb: true } });
+    await e.boot();
+    t("an empty Page list is never silent: it shows the calls made, the count each returned, the permission names and the selected ids", [/Facebook listed no Page that you manage/.test(e.box.textContent), /me\/accounts returned 0, me\/businesses returned 1/.test(e.box.textContent), /Businesses selected: 1802050244472476/.test(e.box.textContent)], [true, true, true]);
+    const f = page("en", serverOf(META(), YT(), (c) => (c.path === "/connect/pages" ? { status: 500, body: {} } : null)), { search: "&social_connect=" + PID, which: { fb: true } });
+    await f.boot();
+    t("a Worker failure on the Pages call shows the call and the HTTP status", /\[\/connect\/pages: HTTP 500\]/.test(f.box.textContent), true);
 }
 
 // ---- staff mode: the setting file does nothing, and a not connected card gets one plain line ----

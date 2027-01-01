@@ -214,99 +214,207 @@ async function startAction(env, deps, business, user, body, ms) {
 }
 
 // ---- the callback: Facebook sends the browser here with NO Apex session. Only the signed state is trusted. -----------------------
-function plainPage(status) {
+// The reason is one fixed word from this list (never Meta's text): it is shown and logged so a refusal is never a blank "not valid".
+const PLAIN_REASONS = {
+    not_configured: ["the Meta app id or secret is not set on the server", "o id ou o segredo do app Meta n\u00e3o est\u00e1 configurado no servidor"],
+    db_not_ready: ["the connect tables are not ready on the server", "as tabelas da conex\u00e3o n\u00e3o est\u00e3o prontas no servidor"],
+    already_used: ["this connection was already used, expired or not found", "esta conex\u00e3o j\u00e1 foi usada, expirou ou n\u00e3o foi encontrada"],
+    claim_lost: ["this connection was already being handled by another request", "esta conex\u00e3o j\u00e1 estava sendo tratada por outra requisi\u00e7\u00e3o"],
+    internal: ["an internal error happened after Facebook returned (see the Worker log line \"social connect callback failed\")", "ocorreu um erro interno depois do retorno do Facebook (veja a linha \"social connect callback failed\" no log do Worker)"]
+};
+function plainPage(status, reason) {
+    // A bad signature gets no reason on the page (a stranger's request); it is in the log line below.
+    const r = reason === "bad_state" ? null : (PLAIN_REASONS[reason] || null);
+    if (reason) { console.log("social connect callback refused: status " + (status || 400) + ", reason " + String(reason).replace(/[^a-z_]/g, "")); }
     const html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>Apex</title></head><body>" +
-        "<p>This link is not valid or has expired. Go back to Apex and press Connect again.</p>" +
-        "<p>Este link n&atilde;o &eacute; v&aacute;lido ou expirou. Volte ao Apex e toque em Conectar de novo.</p></body></html>";
+        "<p>This link is not valid or has expired. Go back to Apex and press Connect again.</p>" + (r ? "<p>Reason: " + r[0] + ".</p>" : "") +
+        "<p>Este link n&atilde;o &eacute; v&aacute;lido ou expirou. Volte ao Apex e toque em Conectar de novo.</p>" + (r ? "<p>Motivo: " + r[1] + ".</p>" : "") + "</body></html>";
     return new Response(html, { status: status || 400, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'" } });
 }
 const backToPortal = (word) => new Response(null, { status: 302, headers: { "Location": CONNECT_PORTAL_URL + "?social_connect=" + encodeURIComponent(word), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 
+// What one Meta call answered, as counts and words only (never a token, a secret or Meta's own text):
+// {c: the call, n: items returned, s: "ok" or the failure: kind, HTTP status, Meta error code}.
+const failWord = (r) => "failed: " + (r && r.kind ? r.kind : "other") + ", HTTP " + ((r && r.status) || 0) + (r && r.code !== null && r.code !== undefined ? ", Meta code " + r.code : "");
+const callNote = (c, n, r) => ({ c, n, s: r && r.ok === false ? failWord(r) : "ok" });
+// A reason word for the address: letters, digits and hyphens only (the portal reads [A-Za-z0-9-]{1,40}).
+const reasonWord = (step, code) => ("failed-" + step + "-" + String(code === null || code === undefined ? "none" : code)).replace(/[^A-Za-z0-9-]/g, "").slice(0, 40);
+const logCalls = (what, calls) => console.log("social connect " + what + ": " + calls.map((x) => x.c + " returned " + x.n + " (" + x.s + ")").join("; "));
+
+// Reads one list edge of Meta with paging. Every call is written into `calls`. Returns the raw items seen (count kept in the note).
+async function listEdge(g, token, path, params, calls, label, maxPages) {
+    const items = [];
+    let after = null, status = "ok", last = null;
+    for (let i = 0; i < (maxPages || 3); i++) {
+        const q = Object.assign({}, params);
+        if (after) { q.after = after; }
+        const r = await metaGraph(g, token, "GET", path, q);
+        if (!r.ok) { status = r; last = r; break; }
+        for (const x of (Array.isArray(r.data.data) ? r.data.data : [])) { items.push(x); }
+        const paging = r.data.paging;
+        after = paging && paging.next && paging.cursors && typeof paging.cursors.after === "string" ? paging.cursors.after : null;
+        if (!after) { break; }
+    }
+    const note = status === "ok" ? { c: label, n: items.length, s: "ok" } : { c: label, n: items.length, s: failWord(last) };
+    calls.push(note);
+    return { items, ok: status === "ok" };
+}
+const toPage = (p) => {
+    const ig = p.instagram_business_account && DIGITS.test(String(p.instagram_business_account.id)) ? { id: String(p.instagram_business_account.id), username: cleanHandleText(p.instagram_business_account.username) } : null;
+    return { id: String(p.id), name: cleanLabel(p.name, 80), t: p.access_token, ig };
+};
+
+// Which Pages and businesses the person picked on Facebook's own screen (debug_token granular_scopes: ids only).
+// business_management's targets are businesses, every other permission's targets are Pages (Meta's Login for Business rule).
+async function selectedTargets(g, token, calls) {
+    const r = await metaGraph(g, token, "GET", "/debug_token", { input_token: token });
+    const biz = new Set(), pg = new Set();
+    let scopes = 0;
+    if (r.ok && r.data && r.data.data && Array.isArray(r.data.data.granular_scopes)) {
+        for (const gs of r.data.data.granular_scopes) {
+            if (!gs || typeof gs.scope !== "string") { continue; }
+            scopes++;
+            for (const id of (Array.isArray(gs.target_ids) ? gs.target_ids : [])) {
+                if (!DIGITS.test(String(id))) { continue; }
+                (gs.scope === "business_management" ? biz : pg).add(String(id));
+            }
+        }
+    }
+    calls.push({ c: "debug_token", n: scopes, s: r.ok ? "ok" : failWord(r) });
+    return { businesses: Array.from(biz).slice(0, 20), pages: Array.from(pg).slice(0, 50) };
+}
+
+// The Pages this person manages. /me/accounts first, exactly as before. When it lists nothing (Pages owned by a business portfolio
+// are not always in it), the person's businesses are read and each one's owned_pages and client_pages (deduped by Page id).
+// A Page without a token in the list gets one more try: GET /{page-id}?fields=access_token with the person's token.
+// Returns { pages, diag } where diag is counts and ids only, for the screen and the log.
+export async function collectPages(g, token, granted) {
+    const calls = [];
+    const pages = [];
+    const seen = new Set();
+    const add = (p) => {
+        if (!p || !DIGITS.test(String(p.id)) || typeof p.access_token !== "string" || !p.access_token || pages.length >= MAX_PAGES || seen.has(String(p.id))) { return false; }
+        seen.add(String(p.id)); pages.push(toPage(p)); return true;
+    };
+    const FIELDS = "id,name,access_token,tasks,instagram_business_account{id,username}";
+    const acc = await listEdge(g, token, "/me/accounts", { fields: FIELDS, limit: 100 }, calls, "me/accounts");
+    for (const p of acc.items) { add(p); }
+    const sel = await selectedTargets(g, token, calls);
+    const noToken = [];      // Pages listed with a good id but no token
+    let viaBusiness = 0;
+    if (pages.length === 0) {
+        const biz = await listEdge(g, token, "/me/businesses", { fields: "id,name", limit: 100 }, calls, "me/businesses");
+        const ids = [];
+        for (const b of biz.items) { if (b && DIGITS.test(String(b.id)) && !ids.includes(String(b.id))) { ids.push(String(b.id)); } }
+        for (const id of sel.businesses) { if (!ids.includes(id)) { ids.push(id); } }
+        for (const id of ids.slice(0, 20)) {
+            for (const edge of ["owned_pages", "client_pages"]) {
+                const fields = edge === "client_pages" ? "id,name,access_token,tasks,instagram_business_account{id,username}" : FIELDS;
+                const got = await listEdge(g, token, "/" + id + "/" + edge, { fields, limit: 100 }, calls, "business " + id + "/" + edge);
+                for (const p of got.items) {
+                    if (!p || !DIGITS.test(String(p.id))) { continue; }
+                    if (sel.pages.length && !sel.pages.includes(String(p.id))) { continue; }   // only the Pages she selected
+                    if (add(p)) { viaBusiness++; }
+                    else if (!seen.has(String(p.id)) && !(typeof p.access_token === "string" && p.access_token)) { noToken.push(p); }
+                }
+            }
+        }
+        for (const p of noToken.slice(0, MAX_PAGES)) {
+            if (seen.has(String(p.id)) || pages.length >= MAX_PAGES) { continue; }
+            const t = await metaGraph(g, token, "GET", "/" + String(p.id), { fields: "access_token" });
+            calls.push({ c: "page " + String(p.id) + " Page token lookup", n: t.ok && t.data && typeof t.data.access_token === "string" && t.data.access_token ? 1 : 0, s: t.ok ? "ok" : failWord(t) });
+            if (t.ok && t.data && typeof t.data.access_token === "string" && t.data.access_token) { add(Object.assign({}, p, { access_token: t.data.access_token })); viaBusiness++; }
+        }
+    }
+    const diag = { calls, granted: (granted || []).slice(0, 80), selected_businesses: sel.businesses, selected_pages: sel.pages, count: pages.length, via_business: viaBusiness };
+    return { pages, diag };
+}
+// The sentence shown on the page and kept in the log: which calls were made and how many items each gave.
+export function diagText(diag, lang) {
+    if (!diag || !Array.isArray(diag.calls)) { return ""; }
+    const list = diag.calls.map((x) => x.c + " " + (lang === "pt" ? "retornou " : "returned ") + x.n + (x.s === "ok" ? "" : " (" + x.s + ")")).join(", ");
+    const ids = (a) => (a && a.length ? a.join(", ") : (lang === "pt" ? "nenhum" : "none"));
+    return lang === "pt"
+        ? "Chamadas ao Facebook: " + list + ". Permissões concedidas: " + ids(diag.granted) + ". Empresas escolhidas: " + ids(diag.selected_businesses) + ". Páginas escolhidas: " + ids(diag.selected_pages) + "."
+        : "Calls to Facebook: " + list + ". Permissions granted: " + ids(diag.granted) + ". Businesses selected: " + ids(diag.selected_businesses) + ". Pages selected: " + ids(diag.selected_pages) + ".";
+}
+
 export async function socialMetaCallback(request, env, deps) {
+    let spent = false;   // true once the signed state is valid and claimed: from then on a failure goes back to the portal with a reason word
     try {
         const ms = nowOf(deps);
-        if (!configured(env, deps)) { return plainPage(503); }
+        if (!configured(env, deps)) { return plainPage(503, "not_configured"); }
         const q = new URL(request.url).searchParams;
         // the signature first: a stranger's hit costs no database read
         const st = await readState(env, q.get("state"), ms);
-        if (!st) { return plainPage(400); }
-        if (!(await connectReady(env))) { return plainPage(503); }
+        if (!st) { return plainPage(400, "bad_state"); }
+        if (!(await connectReady(env))) { return plainPage(503, "db_not_ready"); }
         const row = await env.DB.prepare("SELECT * FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(st.p, st.b).first();
-        if (!row || !sameText(await userMark(row.user_ref), st.u) || row.used_at || row.sealed_pages || Date.parse(row.expires_at) <= ms || !sameText(row.state_hash, await sha256Hex(st.n))) { return plainPage(400); }
+        if (!row || !sameText(await userMark(row.user_ref), st.u) || row.used_at || row.sealed_pages || Date.parse(row.expires_at) <= ms || !sameText(row.state_hash, await sha256Hex(st.n))) { return plainPage(400, "already_used"); }
         // single use: the state is spent here, before anything is asked of Meta
         const claim = await env.DB.prepare("UPDATE social_connect_pending SET state_hash = 'spent' WHERE id = ? AND business_id = ? AND state_hash = ? AND used_at IS NULL AND sealed_pages IS NULL").bind(row.id, row.business_id, row.state_hash).run();
-        if (Number(claim.meta && claim.meta.changes) !== 1) { return plainPage(400); }
+        if (Number(claim.meta && claim.meta.changes) !== 1) { return plainPage(400, "claim_lost"); }
+        spent = true;
         const drop = async () => { await env.DB.prepare("DELETE FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(row.id, row.business_id).run(); };
         const code = q.get("code");
-        if (q.get("error") || !code || code.length > 2000) { await drop(); return backToPortal("declined"); }
+        if (q.get("error") || !code || code.length > 2000) {
+            // Meta's own words for a refusal are logged as fixed words only (error and error_reason are short codes such as access_denied)
+            console.log("social connect declined at Facebook: error=" + cleanLabel(q.get("error") || (code ? "none" : "no code"), 40).replace(/[^A-Za-z0-9_ -]/g, "") + ", code " + (code ? "present" : "missing"));
+            await drop(); return backToPortal("declined");
+        }
         const first = await tokenCall(env, deps, { redirect_uri: CONNECT_REDIRECT_URI, code });
-        if (!first.ok) { log("code exchange refused", first.code); await drop(); return backToPortal("failed"); }
+        if (!first.ok) { log("code exchange refused", "Meta code or HTTP status " + first.code); await drop(); return backToPortal(reasonWord("token", first.code)); }
         if (st.k === "ig") { return await instagramOnlyCallback(env, deps, row, first.token, drop); }
         const long = await tokenCall(env, deps, { grant_type: "fb_exchange_token", fb_exchange_token: first.token });
-        if (!long.ok) { log("long lived exchange refused", long.code); await drop(); return backToPortal("failed"); }
+        if (!long.ok) { log("long lived exchange refused", "Meta code or HTTP status " + long.code); await drop(); return backToPortal(reasonWord("long", long.code)); }
         const g = graphDeps(env, deps);
         const me = await metaGraph(g, long.token, "GET", "/me", { fields: "id" });
-        if (!me.ok || !DIGITS.test(String(me.data.id))) { log("could not read who connected", me.kind); await drop(); return backToPortal("failed"); }
+        if (!me.ok || !DIGITS.test(String(me.data.id))) { log("could not read who connected", me.ok ? "no numeric id in the answer" : failWord(me)); await drop(); return backToPortal(reasonWord("me", me.ok ? "noid" : (me.code !== null && me.code !== undefined ? me.code : me.status))); }
         const perms = await metaGraph(g, long.token, "GET", "/me/permissions", {});
         const granted = perms.ok && Array.isArray(perms.data.data)
             ? perms.data.data.filter((x) => x && x.status === "granted" && typeof x.permission === "string" && NAME_RE.test(x.permission)).map((x) => x.permission).slice(0, 80)
             : [];
-        const pages = [];
-        let after = null;
-        for (let i = 0; i < 3 && pages.length < MAX_PAGES; i++) {
-            const params = { fields: "id,name,access_token,tasks,instagram_business_account{id,username}", limit: 100 };
-            if (after) { params.after = after; }
-            const list = await metaGraph(g, long.token, "GET", "/me/accounts", params);
-            if (!list.ok) { log("could not list the Pages", list.kind); break; }
-            for (const p of (Array.isArray(list.data.data) ? list.data.data : [])) {
-                if (!p || !DIGITS.test(String(p.id)) || typeof p.access_token !== "string" || !p.access_token || pages.length >= MAX_PAGES) { continue; }
-                const ig = p.instagram_business_account && DIGITS.test(String(p.instagram_business_account.id)) ? { id: String(p.instagram_business_account.id), username: cleanHandleText(p.instagram_business_account.username) } : null;
-                pages.push({ id: String(p.id), name: cleanLabel(p.name, 80), t: p.access_token, ig });
-            }
-            const paging = list.data.paging;
-            after = paging && paging.next && paging.cursors && typeof paging.cursors.after === "string" ? paging.cursors.after : null;
-            if (!after) { break; }
-        }
+        if (!perms.ok) { log("could not read the granted permissions", failWord(perms)); }
+        const { pages, diag } = await collectPages(g, long.token, granted);
+        diag.calls.unshift({ c: "me/permissions", n: granted.length, s: perms.ok ? "ok" : failWord(perms) });
+        logCalls("Facebook connect, " + pages.length + " Pages usable", diag.calls);
+        console.log("social connect granted permission names: " + (granted.join(",") || "none") + "; selected businesses: " + (diag.selected_businesses.join(",") || "none") + "; selected pages: " + (diag.selected_pages.join(",") || "none"));
+        if (!pages.length) { console.log("social connect: NO Page could be listed for this person"); }
         // The person's own token is not kept: only what the next screen needs, sealed, for 10 minutes.
-        const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages }));
+        const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages, diag }));
         await env.DB.prepare("UPDATE social_connect_pending SET sealed_pages = ? WHERE id = ? AND business_id = ?").bind(sealed, row.id, row.business_id).run();
         return backToPortal(row.id);
     } catch (e) {
         log("callback failed", e);
-        return plainPage(500);
+        return spent ? backToPortal("failed-internal") : plainPage(500, "internal");
     }
 }
 
 // The Instagram only login. A system user token never expires, so there is no long lived exchange.
 // UNPROVEN on a real login (Meta's pages do not settle it): that GET /me/assigned_instagram_accounts lists the Instagram accounts the
 // customer granted to this token. The same edge is what the staff side already uses with Apex's own system user tokens. If Meta refuses
-// it or lists nothing, the connect fails plainly and nothing is kept. The token is sealed like a Page token and never reaches a browser.
+// it or lists nothing, the screen says which call was made and what it returned, and nothing is kept. The token is sealed like a Page token and never reaches a browser.
 async function instagramOnlyCallback(env, deps, row, token, drop) {
     const g = graphDeps(env, deps);
     const me = await metaGraph(g, token, "GET", "/me", { fields: "id" });
-    if (!me.ok || !DIGITS.test(String(me.data.id))) { log("could not read who connected (instagram only)", me.kind); await drop(); return backToPortal("failed"); }
+    if (!me.ok || !DIGITS.test(String(me.data.id))) { log("could not read who connected (instagram only)", me.ok ? "no numeric id in the answer" : failWord(me)); await drop(); return backToPortal(reasonWord("igme", me.ok ? "noid" : (me.code !== null && me.code !== undefined ? me.code : me.status))); }
     const perms = await metaGraph(g, token, "GET", "/me/permissions", {});
     const granted = perms.ok && Array.isArray(perms.data.data)
         ? perms.data.data.filter((x) => x && x.status === "granted" && typeof x.permission === "string" && NAME_RE.test(x.permission)).map((x) => x.permission).slice(0, 80)
         : [];
+    if (!perms.ok) { log("could not read the granted permissions (instagram only)", failWord(perms)); }
+    const calls = [{ c: "me/permissions", n: granted.length, s: perms.ok ? "ok" : failWord(perms) }];
+    const got = await listEdge(g, token, "/me/assigned_instagram_accounts", { fields: "id,username", limit: 50 }, calls, "me/assigned_instagram_accounts");
     const pages = [];
-    let after = null;
-    for (let i = 0; i < 3 && pages.length < MAX_PAGES; i++) {
-        const params = { fields: "id,username", limit: 50 };
-        if (after) { params.after = after; }
-        const list = await metaGraph(g, token, "GET", "/me/assigned_instagram_accounts", params);
-        if (!list.ok) { log("could not list the Instagram accounts", list.kind); break; }
-        for (const a of (Array.isArray(list.data.data) ? list.data.data : [])) {
-            if (!a || !DIGITS.test(String(a.id)) || pages.length >= MAX_PAGES) { continue; }
-            const handle = cleanHandleText(a.username);
-            pages.push({ id: String(a.id), name: handle, t: token, ig: { id: String(a.id), username: handle }, igOnly: true });
-        }
-        const paging = list.data.paging;
-        after = paging && paging.next && paging.cursors && typeof paging.cursors.after === "string" ? paging.cursors.after : null;
-        if (!after) { break; }
+    for (const a of got.items) {
+        if (!a || !DIGITS.test(String(a.id)) || pages.length >= MAX_PAGES) { continue; }
+        const handle = cleanHandleText(a.username);
+        pages.push({ id: String(a.id), name: handle, t: token, ig: { id: String(a.id), username: handle }, igOnly: true });
     }
-    if (!pages.length) { log("no Instagram account granted", "empty"); await drop(); return backToPortal("failed"); }
-    const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages }));
+    logCalls("Instagram only connect, " + pages.length + " accounts usable", calls);
+    if (!pages.length) { console.log("social connect: NO Instagram account could be listed for this person; granted permission names: " + (granted.join(",") || "none")); }
+    const diag = { calls, granted, selected_businesses: [], selected_pages: [], count: pages.length, via_business: 0, ig_only: true };
+    const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages, diag }));
     await env.DB.prepare("UPDATE social_connect_pending SET sealed_pages = ? WHERE id = ? AND business_id = ?").bind(sealed, row.id, row.business_id).run();
     return backToPortal(row.id);
 }
@@ -322,7 +430,13 @@ async function pagesAction(request, env, deps, business, user, ms) {
         if (p.igOnly) { item.instagram_only = true; }   // only on the Instagram only path: the Facebook answer keeps exactly its four keys
         out.push(item);
     }
-    return deps.jsonOk({ pages: out });
+    const res = { pages: out };
+    // An empty list is never silent: the calls made, the count each returned and the ids Facebook reported are sent back (counts, names and ids only).
+    if (!out.length && data.diag) {
+        res.instagram_only = !!data.diag.ig_only;
+        res.detail_en = diagText(data.diag, "en"); res.detail_pt = diagText(data.diag, "pt");
+    }
+    return deps.jsonOk(res);
 }
 
 // ---- the guard: who may not be claimed through a client Connect ----------------------------------------------------------------

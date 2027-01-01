@@ -39,6 +39,12 @@ function meta(env, o) {
             p.calls.push({ url: String(url), host: u.hostname, path, method, auth });
             if (path === "/me") { return reply({ id: FB_USER }); }
             if (path === "/me/permissions") { return reply({ data: CONNECT_SCOPES.map((s) => ({ permission: s, status: p.granted.includes(s) ? "granted" : "declined" })).concat([{ permission: "public_profile", status: "granted" }, { permission: "<script>alert(1)</script>", status: "granted" }]) }); }
+            if (path === "/debug_token") { return p.debug ? reply({ data: { granular_scopes: p.debug } }) : reply({ error: { code: 100, message: "no" } }, 400); }
+            if (path === "/me/businesses") { return p.businesses ? reply({ data: p.businesses }) : reply({ data: [] }); }
+            if (p.edges && p.edges[path]) { return p.edges[path] === "fail" ? reply({ error: { code: 200, message: "perm " + USER_LONG } }, 403) : reply({ data: p.edges[path] }); }
+            if (p.pageTokens && /^\/\d+$/.test(path) && p.pageTokens[path.slice(1)]) { return reply({ id: path.slice(1), access_token: p.pageTokens[path.slice(1)] }); }
+            if (path === "/me/accounts" && p.accountsMode === "empty") { return reply({ data: [] }); }
+            if (path === "/me/accounts" && p.accountsMode === "fail") { return reply({ error: { code: 200, message: "no" } }, 403); }
             if (path === "/me/accounts") {
                 return reply({ data: [
                     { id: CLIENT_PAGE, name: "Client Test Page\u202e\u200b", access_token: CLIENT_TOKEN, tasks: ["MANAGE"], instagram_business_account: p.noIg ? undefined : { id: CLIENT_IG, username: "clienttest" } },
@@ -144,12 +150,12 @@ const keyOf = (pages, name) => (pages.json.pages.find((x) => x.name.indexOf(name
     const s4 = await P(env, p, "client:test", "POST", "/start", { body: {} });
     const noLong = await callback(env, p, { code: "GOODCODE", state: stateOf(s4.json.url) });
     p.long = "ok";
-    t("declined on Facebook, a refused code and a refused long lived exchange each go back to the portal with one word, and their pending rows are gone", [dec.location, badCode.location, noLong.location, rows(env, "SELECT COUNT(*) n FROM social_connect_pending WHERE id <> ?", pendingId)[0].n], ["https://apex.resonateai.online/portal.html?social_connect=declined", "https://apex.resonateai.online/portal.html?social_connect=failed", "https://apex.resonateai.online/portal.html?social_connect=failed", 0]);
+    t("declined on Facebook, a refused code and a refused long lived exchange each go back to the portal with one word, and their pending rows are gone", [dec.location, badCode.location, noLong.location, rows(env, "SELECT COUNT(*) n FROM social_connect_pending WHERE id <> ?", pendingId)[0].n], ["https://apex.resonateai.online/portal.html?social_connect=declined", "https://apex.resonateai.online/portal.html?social_connect=failed-token-100", "https://apex.resonateai.online/portal.html?social_connect=failed-long-190", 0]);
     // Meta refuses the body form: nothing is retried with the secret in an address; the connect fails plainly
     const env2 = makeClientEnv(); const p2 = meta(env2, { tokenPost: "refuse" });
     const s5 = await P(env2, p2, "client:test", "POST", "/start", { body: {} });
     const cb5 = await callback(env2, p2, { code: "GOODCODE", state: stateOf(s5.json.url) });
-    t("when Meta refuses the secret in the body the connect fails plainly: one POST, never a GET, never a secret, code or token in an address", [cb5.location, p2.tokenCalls.map((c) => c.method + (c.inUrl ? " in the address" : "")), rows(env2, "SELECT COUNT(*) n FROM social_connect_pending")[0].n, /method: "GET"[^\n]*TOKEN_URL|TOKEN_URL \+ "\?"/.test(read("worker/social-connect.mjs"))], ["https://apex.resonateai.online/portal.html?social_connect=failed", ["POST"], 0, false]);
+    t("when Meta refuses the secret in the body the connect fails plainly: one POST, never a GET, never a secret, code or token in an address", [cb5.location, p2.tokenCalls.map((c) => c.method + (c.inUrl ? " in the address" : "")), rows(env2, "SELECT COUNT(*) n FROM social_connect_pending")[0].n, /method: "GET"[^\n]*TOKEN_URL|TOKEN_URL \+ "\?"/.test(read("worker/social-connect.mjs"))], ["https://apex.resonateai.online/portal.html?social_connect=failed-token-100", ["POST"], 0, false]);
     // a stranger's hit on the callback is refused on the signature alone, before any database read
     let reads = 0; const origPrepare = env2.DB.prepare; env2.DB.prepare = (q) => { reads++; return origPrepare(q); };
     const stranger = await callback(env2, p2, { code: "x", state: "aaaa.bbbb" });
@@ -364,6 +370,79 @@ const filesOf = (env, business) => Array.from(env.files.keys()).filter((k) => k.
     const idx = read("worker/index.js");
     t("index.js holds the callback as a public route, the client router and the allowlist line", [/path === "\/api\/social\/meta\/callback" && method === "GET"/.test(idx), /portalSocialRoute\(path, method, request, env, socialPortalDeps\(\)\)/.test(idx), /path\.indexOf\("\/api\/portal\/social"\) === 0\) \{ return true; \}/.test(idx)], [true, true, true]);
     t("the redirect address is one constant and never built from a request", [CONNECT_REDIRECT_URI, (read("worker/social-connect.mjs").match(/redirect_uri/g) || []).length <= 4, /request\.url[^;]*redirect|redirect[^;]*request\.url/.test(read("worker/social-connect.mjs"))], ["https://apex-api.farfromtimnah.workers.dev/api/social/meta/callback", true, false]);
+}
+
+// ============ Pages owned by a business: the second route, and every empty or failed answer says what was asked ==========
+{
+    const BIZ = "1802050244472476", PG1 = "1562930483567031", PG2 = "1542261545629213", PG3 = "7777777777777777";
+    // 1. me/accounts empty, one business, owned_pages has the two Apex Pages with tokens, client_pages has a third the person did not select
+    {
+        const env = makeClientEnv(); const p = meta(env, { accountsMode: "empty", businesses: [{ id: BIZ, name: "Resonate" }],
+            debug: [{ scope: "pages_show_list", target_ids: [PG1, PG2] }, { scope: "business_management", target_ids: [BIZ] }],
+            edges: { ["/" + BIZ + "/owned_pages"]: [{ id: PG1, name: "Apex One", access_token: "TOK-1", instagram_business_account: { id: "17841462117247740", username: "apexone" } }, { id: PG2, name: "Apex Two", access_token: "TOK-2" }], ["/" + BIZ + "/client_pages"]: [{ id: PG3, name: "Not picked", access_token: "TOK-3" }, { id: PG1, name: "Apex One again", access_token: "TOK-1" }] } });
+        const up = await upToPages(env, p);
+        t("me/accounts empty: the business route lists the selected Pages once each, skips the one not selected, and the calls went to the right edges",
+            [up.pages.json.pages.map((x) => x.name), p.calls.map((c) => c.path).filter((x) => /businesses|owned|client|debug/.test(x))], [["Apex One", "Apex Two"], ["/debug_token", "/me/businesses", "/" + BIZ + "/owned_pages", "/" + BIZ + "/client_pages"]]);
+        t("the log line names each call and how many items it returned", logged.filter((l) => /Facebook connect, 2 Pages usable/.test(l) && /me\/accounts returned 0 \(ok\)/.test(l) && /me\/businesses returned 1/.test(l) && /owned_pages returned 2/.test(l) && /client_pages returned 2/.test(l)).length, 1);
+    }
+    // 2. a Page with no token in the list: one more try with the person's token
+    {
+        const env = makeClientEnv(); const p = meta(env, { accountsMode: "empty", businesses: [{ id: BIZ, name: "R" }], debug: null, pageTokens: { [PG1]: "TOK-FETCHED" },
+            edges: { ["/" + BIZ + "/owned_pages"]: [{ id: PG1, name: "No Token Page" }] } });
+        const up = await upToPages(env, p);
+        t("a Page listed without a token gets its token from GET /{page-id}?fields=access_token, and that call is in the record", [up.pages.json.pages.map((x) => x.name), logged.some((l) => /page 1562930483567031 Page token lookup returned 1 \(ok\)/.test(l)), logged.some((l) => /debug_token returned 0 \(failed: other, HTTP 400, Meta code 100\)/.test(l))], [["No Token Page"], true, true]);
+    }
+    // 3. everything empty: the page carries the honest message with each call, count, permission names, business and Page ids
+    {
+        const env = makeClientEnv(); const p = meta(env, { accountsMode: "empty", businesses: [{ id: BIZ, name: "R" }], debug: [{ scope: "pages_show_list", target_ids: [PG1, PG2] }, { scope: "business_management", target_ids: [BIZ] }], edges: { ["/" + BIZ + "/owned_pages"]: [], ["/" + BIZ + "/client_pages"]: "fail" } });
+        const up = await upToPages(env, p);
+        const j = up.pages.json;
+        t("every route empty: the answer has no Pages and a sentence naming each call and its count, the failed one with its HTTP status and Meta code, permission names and selected ids",
+            [j.pages.length, /me\/accounts returned 0/.test(j.detail_en), /me\/businesses returned 1/.test(j.detail_en), /owned_pages returned 0/.test(j.detail_en), /client_pages returned 0 \(failed: missing_scope, HTTP 403, Meta code 200\)/.test(j.detail_en), /Businesses selected: 1802050244472476/.test(j.detail_en), /Pages selected: 1562930483567031, 1542261545629213/.test(j.detail_en), /pages_show_list/.test(j.detail_en), /retornou 0/.test(j.detail_pt)], [0, true, true, true, true, true, true, true, true]);
+        t("the empty result is logged as such", logged.filter((l) => /NO Page could be listed/.test(l)).length > 0, true);
+    }
+    // 4. me/accounts itself fails: the failure (HTTP and code) is in the record, and the business route is still tried
+    {
+        const env = makeClientEnv(); const p = meta(env, { accountsMode: "fail", businesses: [] });
+        const up = await upToPages(env, p);
+        t("me/accounts refused: its HTTP status and Meta code are in the answer", [up.pages.json.pages.length, /me\/accounts returned 0 \(failed: missing_scope, HTTP 403, Meta code 200\)/.test(up.pages.json.detail_en)], [0, true]);
+    }
+    // 5. me/accounts works: old behaviour, no business call, no detail keys
+    {
+        const env = makeClientEnv(); const p = meta(env);
+        const up = await upToPages(env, p);
+        t("me/accounts lists Pages: no business call is made and the answer keeps exactly its one key", [p.calls.some((c) => /businesses|owned_pages|client_pages/.test(c.path)), Object.keys(up.pages.json)], [false, ["pages"]]);
+    }
+    // 6. the refusal pages and words: each failure says its step and code
+    {
+        const env = makeClientEnv({ SOCIAL_CLIENT_META_APP_ID: "123" }); 
+        const res = await socialMetaCallback(new Request("https://x.test/cb?state=a.b"), env, portalDeps(env, meta(env)));
+        const text = await res.text();
+        t("not configured: the plain page says so with a reason, status 503", [res.status, /Reason: the Meta app id or secret is not set/.test(text)], [503, true]);
+        const env2 = makeClientEnv({}, { noConnect: true }); const p2 = meta(env2);
+        const s = await P(makeClientEnv(), meta(makeClientEnv()), "client:test", "POST", "/start", { body: {} });
+        t("a bad signature still shows no reason on the page but the log has it", [logged.some((l) => /callback refused: status 400, reason bad_state/.test(l)), s.status], [true, 200]);
+    }
+    // 7. me fails after the exchange: the word carries the step and code
+    {
+        const env = makeClientEnv(); const p = meta(env);
+        const inner = p.deps.fetch;
+        p.deps.fetch = async (url, init) => { const u = new URL(url); if (u.pathname.endsWith("/me") && init && init.headers && init.headers.Authorization === "Bearer " + USER_LONG) { return { ok: false, status: 400, json: async () => ({ error: { code: 190 } }), headers: { get: () => null } }; } return inner(url, init); };
+        const s = await P(env, p, "client:test", "POST", "/start", { body: {} });
+        const cb = await callback(env, p, { code: "GOODCODE", state: stateOf(s.json.url) });
+        t("who-connected refused: the address word names the step and the Meta code, and the log line has kind, HTTP status and code", [cb.location, logged.some((l) => /could not read who connected: failed: auth, HTTP 400, Meta code 190/.test(l))], ["https://apex.resonateai.online/portal.html?social_connect=failed-me-190", true]);
+    }
+    // 8. Instagram only with nothing listed: the screen is told which call returned what
+    {
+        const env = makeClientEnv({ SOCIAL_CLIENT_META_APP_ID: CONNECT_APP_ID, SOCIAL_CLIENT_META_APP_SECRET: APP_SECRET, SOCIAL_CLIENT_META_INSTAGRAM_LOGIN_CONFIG_ID: "555" }); const p = meta(env);
+        const inner = p.deps.fetch;
+        p.deps.fetch = async (url, init) => { const u = new URL(url); const a = init && init.headers && init.headers.Authorization; if (a === "Bearer " + USER_SHORT && u.pathname.endsWith("/me")) { return { ok: true, status: 200, json: async () => ({ id: FB_USER }), headers: { get: () => null } }; } if (a === "Bearer " + USER_SHORT && u.pathname.endsWith("/me/permissions")) { return { ok: true, status: 200, json: async () => ({ data: [{ permission: "instagram_basic", status: "granted" }] }), headers: { get: () => null } }; } if (a === "Bearer " + USER_SHORT && u.pathname.endsWith("/me/assigned_instagram_accounts")) { return { ok: true, status: 200, json: async () => ({ data: [] }), headers: { get: () => null } }; } return inner(url, init); };
+        const s = await P(env, p, "client:test", "POST", "/start", { body: { kind: "instagram" } });
+        const cb = await callback(env, p, { code: "GOODCODE", state: stateOf(s.json.url) });
+        const pending = new URL(cb.location).searchParams.get("social_connect");
+        const pg = await P(env, p, "client:test", "GET", "/pages", { query: { pending } });
+        t("Instagram only, nothing assigned: not silent, the answer names the call, its count and the granted permission", [pg.json.pages.length, pg.json.instagram_only, /me\/assigned_instagram_accounts returned 0/.test(pg.json.detail_en), /instagram_basic/.test(pg.json.detail_en)], [0, true, true, true]);
+    }
 }
 
 // ============ no token, no code and no secret in any answer, address or log ===========================================

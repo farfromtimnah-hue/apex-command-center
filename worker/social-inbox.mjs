@@ -277,8 +277,8 @@ export async function inboxIngest(env, ctx, deps, raw, opts) {
             const change = isChangeMid(it.mid);
             const owner = c ? c.business_id : INBOX_BUSINESS;
             if (await overCap(owner, change)) { continue; }
-            if (c) { (change ? touchedCm : touchedDm).add(c.id); matched.push(it.mid); }
-            (change ? cmStmts : dmStmts).push({ owner, stmt: env.DB.prepare("INSERT INTO social_inbox_event (id, business_id, connection_id, mid, object, raw, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO UPDATE SET duplicates = duplicates + 1")
+            if (c) { (change ? touchedCm : touchedDm).add(c.id); matched.push({ mid: it.mid, business: c.business_id }); }
+            (change ? cmStmts : dmStmts).push({ owner, stmt: env.DB.prepare("INSERT INTO social_inbox_event (id, business_id, connection_id, mid, object, raw, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET duplicates = duplicates + 1")
                 .bind(crypto.randomUUID(), c ? c.business_id : null, c ? c.id : null, it.mid, it.object, c ? JSON.stringify({ object: it.object, entry_id: it.entry_id, item: it.item }) : null, c ? "received" : "ignored", iso(ms)) });
         }
         if (!dmStmts.length && !cmStmts.length) { return plain("EVENT_RECEIVED", 200); }
@@ -313,9 +313,10 @@ export async function inboxIngest(env, ctx, deps, raw, opts) {
 }
 
 async function processMids(env, deps, mids, ms) {
-    for (const mid of mids) {
+    // A message id is unique per business, so the same id can be stored for two businesses: each is found with its own business.
+    for (const { mid, business } of mids) {
         try {
-            const ev = await env.DB.prepare("SELECT * FROM social_inbox_event WHERE mid = ? AND business_id IS NOT NULL").bind(mid).first();
+            const ev = await env.DB.prepare("SELECT * FROM social_inbox_event WHERE mid = ? AND business_id = ?").bind(mid, business).first();
             if (ev && (ev.status === "received" || ev.status === "failed")) { await processEvent(env, deps, ev, ms); }
         } catch (e) { logFail("event failed", e); }
     }
@@ -411,7 +412,7 @@ async function processInner(env, deps, ev, ms, count) {
     else if (what.kind === "story_reply" && text) { preview = markerOf({ kind: "story_reply", detail: oneLine(text).replace(/[\[\]]/g, "").slice(0, 60) }); }
     else if (what.kind === "text") { preview = text ? oneLine(text).slice(0, PREVIEW_CHARS).replace(/^\[k:/, "[ k:") : (atts.length ? "[attachment]" : ""); }   // a customer's own "[k:...]" can never pass for a kind marker
     else { preview = markerOf(what); }
-    const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mid) DO NOTHING")
+    const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
         .bind(messageId, business, c.id, msg.mid, echo ? "echo" : "inbound", text, atts.length ? JSON.stringify(atts) : null, echo ? "sent" : "received", created, iso(ms)).run();
     count(written(ins));
     if (changes(ins) !== 1) { return "processed"; }
@@ -482,7 +483,7 @@ async function processExtra(env, deps, ev, ms, count) {
     const target = await env.DB.prepare("SELECT direction FROM social_inbox_message WHERE mid = ? AND business_id = ? AND conversation_id = ?").bind(r.mid, business, c.id).first();
     if (!target || !["out", "echo"].includes(target.direction)) { return "ignored"; }
     const emoji = r.emoji || REACTION_EMOJI[r.reaction] || "";
-    const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, 'event', ?, ?, 'received', ?, ?) ON CONFLICT (mid) DO NOTHING")
+    const ins = await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, attachments, status, created_at, stored_at) VALUES (?, ?, ?, ?, 'event', ?, ?, 'received', ?, ?) ON CONFLICT DO NOTHING")
         .bind(crypto.randomUUID(), business, c.id, ev.mid, emoji || null, JSON.stringify([{ n: 0, type: "context", saved: false, what: "reaction" }]), iso(at), iso(ms)).run();
     count(written(ins));
     if (changes(ins) !== 1) { return "processed"; }

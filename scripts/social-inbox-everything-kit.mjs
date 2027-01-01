@@ -25,7 +25,7 @@ export function makeEnv(extra, opts) {
   if (!o.noHandoff) { raw.exec(read("migrations/social_inbox_handoff.sql")); }
   if (!o.noCollab) { raw.exec(read("migrations/social_collab.sql")); }
   if (o.scheduler) { raw.exec(read("migrations/social_scheduler.sql")); }
-  if (o.comments) { raw.exec(read("migrations/social_inbox_comments_mentions.sql")); }
+  if (o.comments) { raw.exec(read("migrations/social_inbox_comments_mentions.sql")); raw.exec(read("migrations/2027-01-01_social_inbox_ids_per_business.sql")); }
   raw.exec("CREATE TABLE users (email TEXT PRIMARY KEY, role TEXT, language TEXT)");
   raw.exec("INSERT INTO users VALUES ('alice@x.test','alice','pt'),('rafa@x.test','rafa','pt'),('nicole@x.test','developer','en'),('owner@x.test','client',NULL),('other@x.test','seller','en')");
   raw.exec("UPDATE social_connection SET state = 'connected', webhook_subscribed = 1 WHERE network IN ('facebook','instagram')");

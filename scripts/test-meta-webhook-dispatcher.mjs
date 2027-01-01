@@ -26,7 +26,7 @@ const LEAD_SECRET = "lead-sync-secret-AAAA-1111", LEAD_VERIFY = "lead-verify-1";
 const CLIENT_SECRET = "client-app-secret-BBBB-2222", CLIENT_ID = "2636167286809999";
 const BUSINESS = "test-client-temp-001";
 const CLIENT_PAGE = "3333333333333333", CLIENT_IG = "17841400000000033", LEAD_ONLY_PAGE = "111", APEX_PAGE = "2222222222222222";
-const SOCIAL_MIGRATIONS = ["social_stats", "social_meta_layer", "social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "social_inbox_redesign", "social_client_connect", "social_client_youtube", "social_scheduler", "social_scheduler_post_window", "social_youtube_posting", "social_scheduler_rhythm", "social_post_file_names_and_cover"];
+const SOCIAL_MIGRATIONS = ["social_stats", "social_meta_layer", "social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "2027-01-01_social_inbox_ids_per_business", "social_inbox_redesign", "social_client_connect", "social_client_youtube", "social_scheduler", "social_scheduler_post_window", "social_youtube_posting", "social_scheduler_rhythm", "social_post_file_names_and_cover"];
 const ENV_BASE = { META_APP_ID: "2636167286809966", META_APP_SECRET: LEAD_SECRET, META_LOGIN_CONFIG_ID: "cfg-1", META_WEBHOOK_VERIFY_TOKEN: LEAD_VERIFY, TOKEN_ENC_KEY: Buffer.alloc(32, 7).toString("base64"), SOCIAL_META_APP_SECRET: "admin-social-secret-CCCC-3333", SOCIAL_META_WEBHOOK_VERIFY_TOKEN: "admin-verify" };
 
 const fetchCalls = [];

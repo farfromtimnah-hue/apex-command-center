@@ -200,7 +200,7 @@ export async function processChange(env, deps, ev, ms, count, lib) {
         const text = (isIg ? v.text : v.message) || "";
         const created = !isIg && Number(v.created_time) > 0 ? cmIso(Number(v.created_time) * 1000) : cmIso(ms);
         const a = await authorOf(env, conn, authorKey, isIg ? v.from.username : "", isIg ? "" : v.from.name);
-        const ins = await env.DB.prepare("INSERT INTO social_inbox_comment (id, business_id, connection_id, network, language, comment_id, media_id, parent_comment_id, author_key, author_name, author_handle, text, created_at, stored_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new') ON CONFLICT (comment_id) DO NOTHING")
+        const ins = await env.DB.prepare("INSERT INTO social_inbox_comment (id, business_id, connection_id, network, language, comment_id, media_id, parent_comment_id, author_key, author_name, author_handle, text, created_at, stored_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new') ON CONFLICT DO NOTHING")
             .bind(crypto.randomUUID(), business, conn.id, conn.network, conn.language || null, commentId, media || null, v.parent_id || null, authorKey, a.name || null, a.handle || null, text, created, cmIso(ms)).run();
         count(cmWritten(ins));
         if (cmChanges(ins) !== 1) { return "processed"; }
@@ -222,7 +222,7 @@ export async function processChange(env, deps, ev, ms, count, lib) {
         if (!authorKey || own(authorKey)) { return "ignored"; }
         const a = await authorOf(env, conn, authorKey, "", v.from.name);
         const key = "r:" + v.post_id + ":" + authorKey;
-        const ins = await env.DB.prepare("INSERT INTO social_inbox_comment (id, business_id, connection_id, network, language, comment_id, media_id, author_key, author_name, author_handle, text, created_at, stored_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new') ON CONFLICT (comment_id) DO NOTHING")
+        const ins = await env.DB.prepare("INSERT INTO social_inbox_comment (id, business_id, connection_id, network, language, comment_id, media_id, author_key, author_name, author_handle, text, created_at, stored_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new') ON CONFLICT DO NOTHING")
             .bind(crypto.randomUUID(), business, conn.id, conn.network, conn.language || null, key, v.post_id, authorKey, a.name || null, a.handle || null, "[reaction" + (v.reaction_type ? ":" + v.reaction_type : "") + "]", cmIso(ms), cmIso(ms)).run();
         count(cmWritten(ins));
         if (cmChanges(ins) !== 1) { return "processed"; }

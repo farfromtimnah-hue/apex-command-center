@@ -281,7 +281,7 @@ async function privateReply(env, deps, body, actor, ms) {
         }
         if (conv) {
             conversationId = conv.id;
-            rows += crWritten(await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, sent_by, status, attempts, created_at, stored_at) VALUES (?, ?, ?, ?, 'out', ?, ?, 'sent', 1, ?, ?) ON CONFLICT (mid) DO NOTHING").bind(crypto.randomUUID(), CR_BIZ, conv.id, mid, body.text, actor, crIso(ms), crIso(ms)).run());
+            rows += crWritten(await env.DB.prepare("INSERT INTO social_inbox_message (id, business_id, conversation_id, mid, direction, text, sent_by, status, attempts, created_at, stored_at) VALUES (?, ?, ?, ?, 'out', ?, ?, 'sent', 1, ?, ?) ON CONFLICT DO NOTHING").bind(crypto.randomUUID(), CR_BIZ, conv.id, mid, body.text, actor, crIso(ms), crIso(ms)).run());
             rows += crWritten(await env.DB.prepare("UPDATE social_inbox_conversation SET last_preview = ?, last_message_at = ? WHERE id = ? AND business_id = ? AND (last_message_at IS NULL OR last_message_at < ?)").bind(String(body.text).replace(/\s+/g, " ").trim().slice(0, 100), crIso(ms), conv.id, CR_BIZ, crIso(ms)).run());
             if (!conv.customer_name) {   // the Phase 1 name lookup, so the thread has a name
                 try {

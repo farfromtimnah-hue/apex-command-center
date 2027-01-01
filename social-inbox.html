@@ -286,8 +286,10 @@
     .collab-card.is-focus { outline: 2px solid var(--brown); }
     .collab-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
     .collab-title { font-size: 16px; overflow-wrap: anywhere; }
-    .collab-card.is-old { gap: 4px; padding: 10px 14px; }
-    .collab-card.is-old > div:not([class]), .collab-card.is-old > .collab-caption, .collab-card.is-old > .sc-link { display: none; }
+    .collab-card.is-old { gap: 6px; padding: 10px 14px; }
+    .collab-card.is-collapsed > .collab-mediabox, .collab-card.is-collapsed > .collab-caption, .collab-card.is-collapsed > .collab-more { display: none; }
+    .collab-toggle { align-self: flex-start; }
+    .collab-card:not(.is-old) .collab-toggle { display: none; }
     .collab-media { display: block; max-width: 100%; max-height: 320px; border-radius: 14px; background: var(--fill, rgba(120,120,128,.12)); object-fit: contain; }
     .collab-caption { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .collab-caption.is-open { display: block; }
@@ -767,7 +769,7 @@ function escHtml(str) {
     // Customer pictures: the Worker reads up to four missing or old ones from Meta per call (never a copy, only the address). Before 2027-01-01 the page never
     // asked, so only a conversation that was opened got its picture. Asked after the list shows, up to three rounds a visit; any failure leaves the initials.
     function maybePictures() {
-      if (CLIENT_MODE || (state.picRounds || 0) >= 3 || !(state.items || []).some(function (i) { return i.type === "DM" && !i.pic_url; })) { return; }
+      if (CLIENT_MODE || (state.picRounds || 0) >= 3 || !(state.items || []).some(function (i) { return (i.kind === "dm" || i.kind === "comment" || i.kind === "mention") && !i.pic_url; })) { return; }
       state.picRounds = (state.picRounds || 0) + 1;
       apiFetch("/api/bs/social/inbox/pictures/refresh", { method: "POST", body: {} }).then(readJson).then(function (b) {
         if (b && Number(b.refreshed) > 0) { return loadItems(true).then(function () { renderInbox(true); maybePictures(); }); }
@@ -1944,7 +1946,7 @@ function escHtml(str) {
     // Decline, each asks once more, and the card says it is done only after the server confirms. The strip is always
     // shown to staff, whatever the filters say. A caption and a username come from strangers: textContent only.
     var UNSUPPORTED_TEXT = ["O Instagram enviou algo que o Apex não consegue mostrar aqui. Abra no aplicativo do Instagram.", "Instagram sent something Apex can't show here. Open it in the Instagram app."];
-    var collab = { data: null, cards: {}, extra: [], confirm: null, busy: "", errs: {}, open: {}, loadFailed: false, unavailable: false, checking: false, built: false, top: null, list: null, want: "", focused: false };
+    var collab = { data: null, cards: {}, extra: [], confirm: null, busy: "", errs: {}, open: {}, expanded: {}, loadFailed: false, unavailable: false, checking: false, built: false, top: null, list: null, want: "", focused: false };
     var CAPTION_SHORT = 140;
     function setText(n, v) { if (n.textContent !== v) { n.textContent = v; } }
     function collabHandle(inv) { var h = String(inv.handle || "").replace(/^@/, ""); return h ? "@" + h : "Apex"; }
@@ -2047,7 +2049,7 @@ function escHtml(str) {
       Object.keys(collab.cards).forEach(function (id) { if (!seen[id]) { collab.list.removeChild(collab.cards[id].node); delete collab.cards[id]; } });
       collab.extra.forEach(function (c) { var inv = collabInvite(c.id); if (inv) { updateCollabCard(c, inv); } });
       // Old (decided or expired) requests show as one small line, not a tall card with a video, and the strip sits BELOW the inbox when nothing is waiting (Nicole, 2026-12-31: "old messages are above the inbox, you have to scroll a lot").
-      d.invites.forEach(function (inv) { var cd = collab.cards[inv.id]; if (cd) { var isLive = inv.state === "waiting" || inv.state === "answering"; var baseCls = String(cd.node.className || "").replace(/\s*is-old/g, ""); cd.node.className = baseCls + (!isLive && !collab.open[inv.id] ? " is-old" : ""); } });
+      d.invites.forEach(function (inv) { var cd = collab.cards[inv.id]; if (cd) { setCollabOld(cd, inv); } });
       var splitEl = document.getElementById("inboxSplit");
       if (splitEl && splitEl.parentNode && splitEl.parentNode === box.parentNode && typeof splitEl.parentNode.insertBefore === "function") {
         if (live.length) { if (box.nextSibling !== splitEl) { splitEl.parentNode.insertBefore(box, splitEl); } }
@@ -2072,10 +2074,22 @@ function escHtml(str) {
       var title = el("b", "collab-title", "");
       var mediaBox = el("div", "");
       var caption = el("p", "collab-caption", "");
-      var more = btn("", "sc-link", function () { collab.open[inv.id] = !collab.open[inv.id]; refreshCollabCards(); });
+      var more = btn("", "sc-link collab-more", function () { collab.open[inv.id] = !collab.open[inv.id]; refreshCollabCards(); });
+      // A request that is already decided or expired starts collapsed to one line; this button opens it (picture, words and all) and closes it again.
+      var toggle = btn("", "sc-link collab-toggle", function () { collab.expanded[inv.id] = !collab.expanded[inv.id]; setCollabOld(card, collabInvite(inv.id) || inv); });
       var actions = el("div", "collab-asking");
-      node.appendChild(top); node.appendChild(title); node.appendChild(mediaBox); node.appendChild(caption); node.appendChild(more); node.appendChild(actions);
-      return { id: inv.id, node: node, chip: chip, time: time, title: title, mediaBox: mediaBox, mediaKey: null, caption: caption, more: more, actions: actions, sig: "" };
+      mediaBox.className = "collab-mediabox";
+      node.appendChild(top); node.appendChild(title); node.appendChild(toggle); node.appendChild(mediaBox); node.appendChild(caption); node.appendChild(more); node.appendChild(actions);
+      var card = { id: inv.id, node: node, chip: chip, time: time, title: title, toggle: toggle, mediaBox: mediaBox, mediaKey: null, caption: caption, more: more, actions: actions, sig: "" };
+      return card;
+    }
+    // Old = decided or expired. An old card is collapsed to its top line until a person opens it; nothing is removed, only folded.
+    function setCollabOld(card, inv) {
+      var isLive = inv.state === "waiting" || inv.state === "answering";
+      var base = String(card.node.className || "").replace(/\s*is-old/g, "").replace(/\s*is-collapsed/g, "");
+      var open = !!collab.expanded[inv.id];
+      card.node.className = base + (!isLive ? " is-old" + (open ? "" : " is-collapsed") : "");
+      if (card.toggle) { setText(card.toggle, open ? t("Fechar", "Close") : t("Ver o que foi o convite", "Show what we were invited to")); card.toggle.setAttribute("aria-expanded", open ? "true" : "false"); }
     }
     function updateCollabCard(card, inv) {
       setText(card.title, collabTitle(inv));

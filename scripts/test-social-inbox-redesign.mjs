@@ -380,6 +380,31 @@ const ment = (env, id, o) => env.raw.prepare("INSERT INTO social_inbox_mention (
   t("a picture lookup that fails does not break open (Meta down)", (await (async () => { p.mode = "network"; env.raw.exec("UPDATE social_inbox_person_pic SET fetched_at = '" + iso(T0 - 9 * HOUR) + "' WHERE conversation_id = 'p1'"); const orig = p.deps.fetch; p.deps.fetch = async (u, o) => { if (/\/\d+\?/.test(String(u)) && /profile_pic/.test(String(u))) { throw new Error("offline"); } return orig(u, o); }; const r = await h.call("open", { conversation_id: "p1" }); p.deps.fetch = orig; return r.status; })()), 200);
 }
 
+// ---- pictures of commenters and of people who mention the account (2027-01-01) ------------------------------------------------------
+{
+  const { env, p, h } = world();
+  cmt(env, "c1", { author: "17841400000077777", name: "Commenter", handle: "commenter", at: iso(T0) });
+  ment(env, "m1", { handle: "tagger", at: iso(T0) });
+  p.profiles["17841400000077777"] = { name: "Commenter", profile_pic: "https://scontent-iad3-1.xx.fbcdn.net/v/t51/commenter.jpg?oh=1" };
+  p.handlers.push({ test: (method, path, call) => call.params.fields === "profile_pic" && /^\/\d+$/.test(path) && p.profiles[path.slice(1)] && p.profiles[path.slice(1)].name === "Commenter", reply: (call) => [200, { id: "x", profile_pic: p.profiles["17841400000077777"].profile_pic }] });
+  p.handlers.push({ test: (method, path, call) => /business_discovery/.test(String(call.params.fields || "")), reply: (call) => [200, { id: "x", business_discovery: { profile_picture_url: "https://scontent-iad3-1.xx.fbcdn.net/v/t51/tagger.jpg?oh=2" } }] });
+  h.as("rafa@x.test", "rafa");
+  const r = await h.plus("pictures-refresh", {});
+  t("the refresh route also reads commenter and mention pictures", [r.status, r.body.refreshed], [200, 2]);
+  const items = await h.plus("items");
+  t("a commenter's picture address shows on the comment item", items.body.items.find((i) => i.kind === "comment").pic_url, "https://scontent-iad3-1.xx.fbcdn.net/v/t51/commenter.jpg?oh=1");
+  t("a mention's picture address shows on the mention item", items.body.items.find((i) => i.kind === "mention").pic_url, "https://scontent-iad3-1.xx.fbcdn.net/v/t51/tagger.jpg?oh=2");
+  t("only the address and the time are kept, under cm: and mn: keys", rows(env, "SELECT conversation_id FROM social_inbox_person_pic ORDER BY conversation_id").map((x) => x.conversation_id), ["cm:c1", "mn:m1"]);
+  const again = await h.plus("pictures-refresh", {});
+  t("a fresh address is not read again", again.body.refreshed, 0);
+  const { eraseRedesignForComments } = await import("../worker/social-inbox-redesign-lib.mjs");
+  await eraseRedesignForComments(env, "apex", ["c1"], ["m1"]);
+  t("erasing the comment and the mention erases their picture addresses too", rows(env, "SELECT conversation_id FROM social_inbox_person_pic").length, 0);
+  env.raw.exec("UPDATE social_inbox_mention SET author_handle = 'bad handle;drop' WHERE id = 'm1'");
+  const calls = p.calls.length; await h.plus("pictures-refresh", {});
+  t("a handle with odd characters is never sent to Meta", p.calls.slice(calls).filter((c) => /business_discovery/.test(String((c.params || {}).fields || ""))).length, 0);
+}
+
 // ---- erasing -----------------------------------------------------------------------------------------------------------------------------------
 {
   const { env, h } = world();

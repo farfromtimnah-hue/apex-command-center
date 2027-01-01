@@ -10,7 +10,7 @@ import { scrub, metaPageToken } from "./social-meta.mjs";
 import { socialGate } from "./social-business.mjs";
 import { conversationLabel } from "./social-inbox-people.mjs";
 import { describeItem, parseMarker, rowSentence, isEmojiOnly, emojiOf } from "./social-inbox-kinds.mjs";
-import { lookupProfilePicture } from "./social-inbox-pictures.mjs";
+import { lookupProfilePicture, lookupMentionPicture } from "./social-inbox-pictures.mjs";
 import { redesignReady, staffPeople, staffOpaqueId, topicsOf, topicExists, skillsOf, defaultPayLink, cleanPayLink, cleanLine, cleanPicUrl, ID_RE } from "./social-inbox-redesign-lib.mjs";
 
 export const BIZ = INBOX_BUSINESS;                    // "apex"
@@ -139,6 +139,13 @@ async function listItems(request, env, deps, ms, actor) {
         ((await env.DB.prepare("SELECT conversation_id, url FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id IN (" + placeholders(ids) + ")").bind(BIZ, ...ids).all()).results || []).forEach((r) => { const u = cleanPicUrl(r.url || ""); if (u) { pics.set(r.conversation_id, u); } });
     }
 
+    // comment threads ("cm:" + thread key) and mentions ("mn:" + row id) keep their picture address in the same table
+    const extraKeys = cmRows.slice(0, limit).map((c) => "cm:" + c.tkey).concat(mnRows.slice(0, limit).map((m) => "mn:" + m.id));
+    if (extraKeys.length) {
+        ((await env.DB.prepare("SELECT conversation_id, url FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id IN (" + placeholders(extraKeys) + ")").bind(BIZ, ...extraKeys).all()).results || [])
+            .forEach((r) => { const u = cleanPicUrl(r.url || ""); if (u) { pics.set(r.conversation_id, u); } });
+    }
+
     const items = [];
     dmRows.forEach((c) => {
         const mk = parseMarker(c.last_preview);
@@ -162,7 +169,7 @@ async function listItems(request, env, deps, ms, actor) {
             connection_id: c.connection_id, network: c.network, language: c.language || null,
             name: who, handle: c.author_handle || null, initials_of: { customer_name: c.author_name || "", customer_handle: c.author_handle || "" }, preview: isReaction ? null : (c.text || ""),
             preview_kind: isReaction ? { kind: "reaction", en: "Reacted to your post" + (em ? " (" + em + ")" : ""), pt: "Reagiu à sua publicação" + (em ? " (" + em + ")" : "") } : null,
-            post_title: c.post_title || null, unread: Number(c.unread_n) || 0, archived: !!c.t_archived, topic_id: c.t_topic || null, assigned_to: c.t_assigned || null, latest_id: c.id, pic_url: null
+            post_title: c.post_title || null, unread: Number(c.unread_n) || 0, archived: !!c.t_archived, topic_id: c.t_topic || null, assigned_to: c.t_assigned || null, latest_id: c.id, pic_url: pics.get("cm:" + c.tkey) || null
         });
     });
     mnRows.forEach((m) => {
@@ -171,7 +178,7 @@ async function listItems(request, env, deps, ms, actor) {
             connection_id: m.connection_id, network: "instagram", language: null,
             name: m.author_handle ? "@" + m.author_handle : (m.author_name || "Instagram"), handle: m.author_handle || null, initials_of: { customer_name: m.author_name || "", customer_handle: m.author_handle || "" }, preview: m.text || "", preview_kind: null,
             mention_kind: m.kind, mention_status: m.status, permalink: m.permalink && /^https:\/\//.test(m.permalink) ? m.permalink : null, can_reply: m.kind !== "tag", replied: !!m.our_reply_id && m.our_reply_id.indexOf("q:") !== 0, reply_unknown: !!m.our_reply_id && m.our_reply_id.indexOf("q:") === 0,
-            unread: m.status === "new" ? 1 : 0, archived: !!m.t_archived, topic_id: m.t_topic || null, assigned_to: m.t_assigned || null, pic_url: null
+            unread: m.status === "new" ? 1 : 0, archived: !!m.t_archived, topic_id: m.t_topic || null, assigned_to: m.t_assigned || null, pic_url: pics.get("mn:" + m.id) || null
         });
     });
     const langOf = new Map(conns.map((a) => [a.id, a.language]));
@@ -335,9 +342,38 @@ export async function refreshPictures(env, deps, conversations, ms, max) {
     }));
     return todo.length;
 }
+// The same for commenters (read by their id on Meta) and for people who mentioned or tagged the account (read by @handle). Fails silently to the letter.
+export async function refreshItemPictures(env, deps, ms, max) {
+    const todo = [];
+    const stale = async (key) => { const row = await env.DB.prepare("SELECT fetched_at FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id = ?").bind(BIZ, key).first(); return !row || !row.fetched_at || ms - Date.parse(row.fetched_at) > PIC_STALE_MS; };
+    const cms = (await env.DB.prepare(commentThreadsSql(false, "") + " ORDER BY w.created_at DESC, w.id DESC LIMIT 12").bind(BIZ, BIZ).all()).results || [];
+    for (const c of cms) { if (todo.length < max && c.author_key && /^\d{1,40}$/.test(String(c.author_key)) && await stale("cm:" + c.tkey)) { todo.push({ key: "cm:" + c.tkey, connection_id: c.connection_id, network: c.network, id: c.author_key, handle: null }); } }
+    const mns = (await env.DB.prepare("SELECT m.id, m.connection_id, m.author_handle FROM social_inbox_mention m LEFT JOIN social_inbox_thread_state s ON s.business_id = m.business_id AND s.kind = 'mention' AND s.thread_key = m.id WHERE m.business_id = ? AND m.media_id <> '__poll__' AND m.status <> 'ignored' AND s.archived_at IS NULL AND m.author_handle IS NOT NULL ORDER BY m.created_at DESC LIMIT 12").bind(BIZ).all()).results || [];
+    for (const m of mns) { if (todo.length < max && await stale("mn:" + m.id)) { todo.push({ key: "mn:" + m.id, connection_id: m.connection_id, network: "instagram", id: null, handle: m.author_handle }); } }
+    const tokens = new Map();
+    await Promise.all(todo.map(async (t) => {
+        try {
+            if (!tokens.has(t.connection_id)) {
+                const conn = await env.DB.prepare("SELECT * FROM social_connection WHERE id = ? AND business_id = ?").bind(t.connection_id, BIZ).first();
+                tokens.set(t.connection_id, conn ? { conn, tok: await metaPageToken(deps, env, conn, "inbox") } : { tok: { ok: false } });
+            }
+            const h = tokens.get(t.connection_id);
+            let url = "";
+            if (h.tok.ok) {
+                const r = t.handle ? await lookupMentionPicture(deps, h.tok.pageToken, h.conn.account_id, t.handle) : await lookupProfilePicture(deps, h.tok.pageToken, t.network, t.id);
+                url = r.ok ? cleanPicUrl(r.url) : "";
+            }
+            await env.DB.prepare("INSERT INTO social_inbox_person_pic (business_id, conversation_id, url, fetched_at) VALUES (?, ?, ?, ?) ON CONFLICT (business_id, conversation_id) DO UPDATE SET url = excluded.url, fetched_at = excluded.fetched_at")
+                .bind(BIZ, t.key, url, new Date(ms).toISOString()).run();
+        } catch (e) { console.log("social inbox item picture: " + scrub(e && e.message)); }
+    }));
+    return todo.length;
+}
 async function picturesRefresh(env, deps, ms) {
     const rows = (await env.DB.prepare("SELECT id, business_id, connection_id, network, customer_key FROM social_inbox_conversation WHERE business_id = ? AND status = 'open' AND blocked = 0 AND customer_key IS NOT NULL ORDER BY last_message_at DESC, id DESC LIMIT 12").bind(BIZ).all()).results || [];
-    return deps.jsonOk({ refreshed: await refreshPictures(env, deps, rows, ms, 4) });
+    const dm = await refreshPictures(env, deps, rows, ms, 4);
+    const more = await refreshItemPictures(env, deps, ms, 4);
+    return deps.jsonOk({ refreshed: dm + more });
 }
 
 // ---- translation (staff presses Translate; never automatic, never sends) -------------------------------------------------------------

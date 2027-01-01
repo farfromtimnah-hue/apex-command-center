@@ -114,6 +114,14 @@ export async function eraseRedesignForComments(env, biz, commentRowIds, mentionI
     const stmts = [];
     const chunk = (list, f) => { for (let i = 0; i < list.length; i += 40) { stmts.push(f(list.slice(i, i + 40))); } };
     chunk(commentRowIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_translation WHERE business_id = ? AND message_ref IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
+    // the picture address of the commenter (thread key = the author id, or the row id) and of each mention
+    const authorKeys = [];
+    for (let i = 0; i < commentRowIds.length; i += 40) {
+        const ids = commentRowIds.slice(i, i + 40);
+        ((await env.DB.prepare("SELECT author_key FROM social_inbox_comment WHERE business_id = ? AND author_key IS NOT NULL AND id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids).all()).results || []).forEach((r) => authorKeys.push(r.author_key));
+    }
+    const picKeys = commentRowIds.map((id) => "cm:" + id).concat(authorKeys.map((k) => "cm:" + k), mentionIds.map((id) => "mn:" + id));
+    chunk(picKeys, (ids) => env.DB.prepare("DELETE FROM social_inbox_person_pic WHERE business_id = ? AND conversation_id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
     chunk(commentRowIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_thread_state WHERE business_id = ? AND kind = 'comment' AND thread_key IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
     chunk(mentionIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_thread_state WHERE business_id = ? AND kind = 'mention' AND thread_key IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));
     chunk(mentionIds, (ids) => env.DB.prepare("DELETE FROM social_inbox_translation WHERE business_id = ? AND message_ref IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids));

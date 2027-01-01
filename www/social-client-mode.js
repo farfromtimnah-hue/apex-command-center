@@ -179,7 +179,8 @@
     ".sc-which .check.locked,.sc-which .check.locked input{cursor:default}" +
     ".sc-which .sc-sep{border-top:1px solid var(--border,#e8e2d9);padding-top:12px;display:flex;flex-direction:column;gap:10px}.sc-which .sc-sep b{font-size:15px}" +
     ".sc-which .sc-calm{font-size:14px;color:var(--text,#1a1a1d);background:var(--fill,rgba(120,120,128,.12));border-radius:14px;padding:10px 12px}" +
-    ".sc-which .sc-help{font-size:14px;color:var(--text,#1a1a1d);background:var(--gold-dim,rgba(201,164,58,.14));border-radius:14px;padding:10px 12px}";
+    ".sc-which .sc-help{font-size:14px;color:var(--text,#1a1a1d);background:var(--gold-dim,rgba(201,164,58,.14));border-radius:14px;padding:10px 12px}" +
+    ".sc-form>*{min-width:0;max-width:100%}.sc-form .sc-note,.sc-form .sc-help,.sc-form .sc-calm,.sc-form li{overflow-wrap:anywhere;word-break:break-word}.sc-form .sc-perms{margin:0;padding-left:20px}.sc-help summary{cursor:pointer;font-weight:600}";
   function whichStyle() {
     try {
       if (!document.head || document.getElementById("scWhichStyle")) { return; }
@@ -240,6 +241,17 @@
     }
     host.appendChild(sec);
   }
+  // The permission wording the panel used to show in full, folded under one short line so the check boxes stay the first thing on the page (wording unchanged).
+  function ytDetails(host) {
+    var d = el("details", "sc-help");
+    d.appendChild(el("summary", "", t("Ler os detalhes", "Read the details")));
+    d.appendChild(el("div", "sc-note", t("O Apex vai pedir ao Google estas três permissões:", "Apex will ask Google for these three permissions:")));
+    var ul = el("ul", "sc-perms");
+    YT_PERMISSIONS.forEach(function (p) { ul.appendChild(el("li", "sc-note", t(p[0], p[1]))); });
+    d.appendChild(ul);
+    d.appendChild(el("div", "sc-note", t("O Apex nunca muda nem apaga mais nada no seu canal. Você pode desconectar quando quiser, e tudo o que o Apex guardou é apagado.", "Apex never changes or deletes anything else on your channel. You can disconnect whenever you want, and everything Apex stored is deleted.")));
+    host.appendChild(d);
+  }
   // The YouTube choice of the short form (the numbers screen's own card). The panel's YouTube section has the full words.
   function ytAnswer(host) {
     if (!picked("yt") || ytLocked()) { return; }
@@ -248,7 +260,7 @@
     sec.appendChild(el("b", "", t("Conexão com o YouTube", "YouTube connection")));
     if (!s || !s.available || s.failed) { sec.appendChild(el("div", "sc-note", t("Ainda não disponível.", "Not available yet."))); }
     else if (inApp()) { sec.appendChild(el("div", "sc-note", t("Para conectar o YouTube, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect YouTube, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app."))); }
-    else { var c = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); c.children[0].disabled = yt.busy; sec.appendChild(c); }
+    else { var c = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); c.children[0].disabled = yt.busy; sec.appendChild(c); ytLegal(sec); ytDetails(sec); }
     host.appendChild(sec);
   }
   // The whole form: the question, the checks, and the answer for what is checked. Drawn ONCE per screen.
@@ -300,10 +312,11 @@
       grid.appendChild(card);
       return;
     }
+    // the check boxes first; the plain "nothing connected" words sit below them
+    connectForm(card, true);
     card.appendChild(el("b", "", t("Nada conectado ainda.", "Nothing is connected yet.")));
     line(card, t("Conecte uma conta para ver os seus números aqui.", "Connect an account to see your numbers here."));
     line(card, t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."));
-    connectForm(card, true);
     grid.appendChild(card);
   }
   function drawMeta(box) {
@@ -485,6 +498,8 @@
       card.appendChild(list); box.appendChild(card); return;
     }
     // unchecked (and a form is drawn): the YouTube section stays out of the way unless it has news (a message, the confirmation above)
+    // nothing connected on the numbers screen: the checks and the YouTube Connect button are in the grid's own card, so this panel adds no second Connect YouTube block (its news lines above stay)
+    if (!s.connected && gridHome()) { if (card.children.length > 1) { box.appendChild(card); } return; }
     var want = sel.yt || !formOn;
     if (s.failed === 403 || (!s.available && !s.connected)) { if (want) { line(card, t("Ainda não disponível.", "Not available yet.")); } if (card.children.length > 1) { box.appendChild(card); } return; }
     if (!s.connected && !want) { if (card.children.length > 1) { box.appendChild(card); } return; }

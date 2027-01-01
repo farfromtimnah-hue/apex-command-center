@@ -14,6 +14,6 @@ t("the lead is named Instagram, the name the channel counts use", /origem_detalh
 t("business name is required and one contact method is checked", html.includes("Please enter your business name.") && html.includes("Add a phone number or an email"));
 t("a honeypot and the elapsed time are sent", html.includes('name="website"') && html.includes("elapsed_ms"));
 t("every field has a length limit", ["f-biz", "f-name", "f-phone", "f-email"].every(id => new RegExp('id="' + id + '"[^>]*maxlength="\\d+"').test(html)));
-t("no outside scripts, fonts or analytics", !/<script[^>]+src=/.test(html) && !/fonts\.googleapis|gtag|analytics|fbq|hotjar/i.test(html));
+t("no outside scripts, fonts or analytics (only our own first party visit counter)", !/<script[^>]+src=/.test(html.replace(/<script src="\.\.\/join\/count\.js\?v=\d+"><\/script>/, "")) && !/fonts\.googleapis|gtag|analytics|fbq|hotjar/i.test(html));
 t("no new hex colors (only the theme-color meta)", (html.replace(/<meta name="theme-color"[^>]*>/, "").match(/#[0-9a-fA-F]{3,8}\b/g) || []).filter(h => !/^#(main|lp-)/.test(h)).length === 0);
 process.exit(fails ? 1 : 0);

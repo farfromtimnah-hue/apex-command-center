@@ -94,16 +94,16 @@ const good = { channel: "ig", step: "join", language: "pt" };
 // ---- the join page script ----
 function browser(url, opts) {
   opts = opts || {};
-  const u = new URL(url), sent = [];
+  const u = new URL(url), sent = [], moved = [];
   const store = (m) => ({ getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) });
   const ls = opts.ls || new Map(), ss = opts.ss || new Map();
-  const window = { location: { search: u.search, pathname: u.pathname, hash: u.hash, replace() {} }, localStorage: store(ls), sessionStorage: store(ss),
+  const window = { location: { search: u.search, pathname: u.pathname, hash: u.hash, replace(to) { moved.push(to); } }, localStorage: store(ls), sessionStorage: store(ss),
     fetch: (to, o) => { sent.push({ to, body: JSON.parse(o.body), o }); return Promise.resolve(); } };
   const ctx = { window, URLSearchParams, Date, JSON, navigator: { language: opts.lang || "en-US", userAgent: opts.ua || UA, webdriver: !!opts.webdriver },
     document: { documentElement: { lang: u.pathname.includes("/pt/") ? "pt-BR" : "en" }, addEventListener() {} } };
   vm.createContext(ctx);
   vm.runInContext(boot, ctx);
-  return { window, sent, ls, ss, bodies: () => sent.map((x) => x.body) };
+  return { window, sent, ls, ss, moved, bodies: () => sent.map((x) => x.body) };
 }
 const J = "https://apex.resonateai.online/join/";
 {
@@ -115,8 +115,14 @@ const J = "https://apex.resonateai.online/join/";
   t("the payment step counts once", a.bodies().slice(2), [{ channel: "ig", step: "pay", language: "en" }]);
   t("untagged is website", browser(J).bodies()[0].channel, "website");
   t("an unknown tag is website", browser(J + "?src=flyer").bodies()[0].channel, "website");
-  t("a redirect to the other language counts nothing on the first page", browser(J, { lang: "pt-BR" }).bodies(), []);
-  t("the Portuguese page counts as pt", browser(J + "pt/?src=fbbr", { lang: "pt-BR" }).bodies(), [{ channel: "fbbr", step: "join", language: "pt" }, { channel: "fbbr", step: "join_page", language: "pt" }]);
+  t("the phone's language is never used: an untagged page stays as opened", [browser(J, { lang: "pt-BR" }).moved, browser(J + "pt/", { lang: "en-US" }).moved], [[], []]);
+  t("a Portuguese channel on the English page goes to the Portuguese page and counts nothing yet", (() => { const b = browser(J + "?src=fbbr", { lang: "en-US" }); return [b.moved, b.bodies()]; })(), [["pt/index.html?src=fbbr"], []]);
+  t("the Portuguese page from a Portuguese channel counts as pt, even on an English phone", browser(J + "pt/?src=fbbr", { lang: "en-US" }).bodies(), [{ channel: "fbbr", step: "join", language: "pt" }, { channel: "fbbr", step: "join_page", language: "pt" }]);
+  t("an English channel on a Portuguese page goes to the English page", browser(J + "pt/?src=fb", { lang: "pt-BR" }).moved, ["../index.html?src=fb"]);
+  { const b = browser(J + "pt/?src=fbbr&lang=en"); t("?lang=en in the link wins over the channel", b.moved, ["../index.html?src=fbbr&lang=en"]);
+    t("a pick lasts for the visit: the next page stays English", browser(J + "faq.html?src=fbbr", { ss: b.ss }).moved, []);
+    t("the pick is not saved on the device", [...b.ls.keys()].includes("apexLang"), false); }
+  t("an old saved language on the device is ignored", browser(J + "pt/", { ls: new Map([["apexLang", "en"]]) }).moved, []);
   for (const [label, url, o] of [["preview", J + "?preview=abc", {}], ["a robot", J, { ua: "Googlebot" }], ["an automated browser", J, { webdriver: true }],
     ["the move page", J + "move.html", {}], ["a return from payment", J + "pay.html?paid=1&session_id=cs_1", {}], ["a cancelled payment", J + "pay.html?canceled=1", {}]]) {
     t(label + " is not counted", browser(url, o).bodies(), []);

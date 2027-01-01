@@ -18,14 +18,22 @@
   if (ref && /^[a-z2-7]{10,40}$/.test(ref) && ss) { try { ss.setItem('apexRef', ref); } catch (e) {} }
   var src = q.get('src');
   if (src && /^[a-z0-9-]{1,30}$/i.test(src) && ss) { try { ss.setItem('apexSrc', src.toLowerCase()); } catch (e) {} }
+  /* Language (2027-01-01). Never the phone's language: a Brazilian on an English phone must see Portuguese.
+     Order: 1. ?lang= in the link, 2. the language this person picked in this visit (footer links), 3. the channel the link came from
+     (igbr, fbbr and ytbr are Portuguese, every other channel is English), 4. the language of the page that was opened.
+     A saved choice from an earlier visit is read only on the sign up page (the way back after paying). */
+  var PT_CHANNELS = ['igbr', 'fbbr', 'ytbr'], ALL_CHANNELS = ['signin', 'ig', 'igbr', 'fb', 'fbbr', 'yt', 'ytbr', 'li'];
   var asked = q.get('lang');
   if (asked !== 'pt' && asked !== 'en') { asked = null; }
-  if (asked && ls) { try { ls.setItem('apexLang', asked); } catch (e) {} }
-  var saved = null;
-  try { saved = ls && ls.getItem('apexLang'); } catch (e) {}
-  var want = asked || (saved === 'pt' || saved === 'en' ? saved : ((navigator.language || '').toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en'));
+  if (asked && ss) { try { ss.setItem('apexLangPick', asked); } catch (e) {} }
+  var picked = null, tag = null, saved = null;
+  try { picked = ss && ss.getItem('apexLangPick'); } catch (e) {}
+  try { tag = ss && ss.getItem('apexSrc'); } catch (e) {}
+  if (page === 'signup.html') { try { saved = ls && ls.getItem('apexLang'); } catch (e) {} }
+  var byChannel = ALL_CHANNELS.indexOf(tag) === -1 ? null : (PT_CHANNELS.indexOf(tag) === -1 ? 'en' : 'pt');
+  var want = asked || (picked === 'pt' || picked === 'en' ? picked : null) || (saved === 'pt' || saved === 'en' ? saved : null) || byChannel || null;
   var here = document.documentElement.lang.toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
-  if (want !== here) {
+  if (want && want !== here) {
     var file = window.location.pathname.split('/').pop() || 'index.html';
     var to = here === 'en' ? 'pt/' + file : '../' + file;
     window.location.replace(to + window.location.search + window.location.hash);

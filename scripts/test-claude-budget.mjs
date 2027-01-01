@@ -160,6 +160,7 @@ function mkHandlers(env, user) {
     supportStaffAuthed: (u) => !!u && ["alice", "rafa", "developer", "seller"].includes(u.role),
     helpPageKey: () => "",
     helpViewerRole: async () => "owner",
+    helpViewerFeatures: () => [],
     helpIndexFor: () => ({ text: "x", ids: { estimate: { sections: { send: true } } } }),
     helpClampResult: (r) => r,
     helpSystemText: () => "sys",

@@ -20,7 +20,7 @@ let NOW = Date.parse("2026-10-26T15:00:00Z");
 class FakeDate extends Date { constructor(...a) { if (a.length) { super(...a); } else { super(NOW); } } static now() { return NOW; } }
 
 // ---- the real functions
-const FNS = ["helpGuideAudience", "helpViewerRoleToken", "helpGuideVisibleTo", "helpFilterGuides", "helpViewerRole", "helpIndexFor", "helpBuildIndex",
+const FNS = ["helpGuideAudience", "helpViewerFeatures", "helpViewerRoleToken", "helpGuideVisibleTo", "helpFilterGuides", "helpViewerRole", "helpIndexFor", "helpBuildIndex",
   "helpBuildOtherList", "helpClampResult", "helpGuideMap", "helpFileGuideMap", "helpFileOwner", "helpFileOwners", "helpB64hex", "helpLinkSig", "helpSameText", "helpMintLink", "helpPickLang",
   "helpUrlPath", "helpBuildPayload", "helpNoStoreJson", "helpNotFound", "helpParseRange", "handleGetHelpFile", "handleGetHelpGuides", "handleGetHelpPublic",
   "publicReadRateLimited", "handlePostHelpAsk", "validateHelpReply", "supportStaffAuthed", "helpSystemText", "helpPageKey", "supportFeatureGuideFor", "supportPageIsPortal", "helpSoonNormalize", "helpComingSoonClean", "helpComingSoonList", "helpComingSoonMatch", "helpComingSoonText", "helpAbcOwnerOnly"];
@@ -36,6 +36,7 @@ const jsonErr = (m, s) => ({ status: s || 400, error: m });
 function stubsFor(clientStatus) {
   return {
     HELP_GUIDES_V1: REAL,
+    isSocialClientBusiness: (id) => id === "test-client-temp-001",
     Date: FakeDate,
     CORS_HEADERS: { "Access-Control-Allow-Origin": "https://apex.resonateai.online", "Vary": "Origin" },
     authenticate: async () => currentUser,
@@ -521,6 +522,30 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
   ok(bad.res.data.kind === "unclear" && bad.res.data.reply === "" && bad.res.data.coming_soon_id === undefined, "a model coming_soon with an unknown id is unclear");
   ok(JSON.stringify(W.validateHelpReply(JSON.stringify({ kind: "coming_soon", coming_soon_id: "srs" }), { ids: {} }, [{ id: "srs" }])) === JSON.stringify({ found: false, guide_ids: [], best: null, reply: "", other_side: [], kind: "coming_soon", coming_soon_id: "srs" }), "validateHelpReply accepts coming_soon for an id in the list");
   ok(W.validateHelpReply(JSON.stringify({ kind: "coming_soon", coming_soon_id: "srs" }), { ids: {} }).kind === "unclear", "validateHelpReply turns coming_soon into unclear when no list is passed");
+}
+
+// ---- guides with a feature (client Social guides): only a login that has the feature sees them
+{
+  const SOC = ["social-connect-facebook", "social-connect-youtube", "social-numbers-client", "social-inbox-client", "social-post-calendar-client"];
+  const idsOf = (role, feats) => W.helpFilterGuides(REAL, role, "client", feats).guides.map((g) => g.id);
+  const listed = { role: "client", client_id: "test-client-temp-001", login_role: "client" };
+  const other = { role: "client", client_id: "c1", login_role: "client" };
+  const partnerOfListed = { role: "client", client_id: "test-client-temp-001", login_role: "partner" };
+  ok(SOC.every((id) => REAL.guides.find((g) => g.id === id && g.feature === "social" && g.audience === "client")), "the five client Social guides carry feature social");
+  ok(JSON.stringify(W.helpViewerFeatures(listed)) === '["social"]', "the owner login of the listed business has the social feature");
+  ok(W.helpViewerFeatures(other).length === 0 && W.helpViewerFeatures(partnerOfListed).length === 0 && W.helpViewerFeatures(null).length === 0 && W.helpViewerFeatures({ role: "alice" }).length === 0, "another business, a partner login, nobody and staff do not have the feature");
+  ok(SOC.every((id) => idsOf("owner", ["social"]).includes(id)), "an owner with the feature sees all five");
+  ok(SOC.every((id) => !idsOf("owner", []).includes(id) && !idsOf("owner").includes(id) && !idsOf("owner", ["other"]).includes(id)), "an owner without the feature sees none of them, and no undefined list is a yes");
+  ok(SOC.every((id) => !idsOf("partner", ["social"]).includes(id) && !idsOf("seller", ["social"]).includes(id) && !idsOf(null, ["social"]).includes(id)), "a partner, a seller and a signed out visitor never see them, even with the feature");
+  const f = W.helpFilterGuides(REAL, "owner", "client", ["social"]);
+  ok(f.guides.every((g) => !("feature" in g) && !("who" in g)), "the feature and who tags never leave the Worker");
+  const none = W.helpFilterGuides(REAL, "owner", "client", []);
+  ok(!("socialstats" in none.pages) && !("socialcalendar" in none.pages) && !("socialinbox" in none.pages) && ("socialstats" in f.pages), "the client Social screen overviews exist only with the feature");
+  ok(JSON.stringify(core.filterGuides(REAL, "owner", "client", ["social"]).guides.map((g) => g.id)) === JSON.stringify(f.guides.map((g) => g.id)) && JSON.stringify(core.filterGuides(REAL, "owner", "client").guides.map((g) => g.id)) === JSON.stringify(none.guides.map((g) => g.id)), "parity: HelpCore and the Worker agree with and without the feature");
+  ok(W.helpGuideVisibleTo(REAL.guides.find((g) => g.id === "social-inbox-client"), REAL.groups, "owner", "*") === true, "a signed picture link check (star) passes for the owner");
+  ok(W.helpGuideVisibleTo(REAL.guides.find((g) => g.id === "social-inbox-client"), REAL.groups, "alice") === true, "staff see every guide");
+  ok(!core.validateGuides(REAL).length, "the real file is valid with the feature key");
+  ok(!/Coming soon|Em breve/i.test(JSON.stringify(SOC.map((id) => REAL.guides.find((g) => g.id === id)))), "no Coming soon label on the client Social guides");
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

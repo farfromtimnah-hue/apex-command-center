@@ -220,6 +220,8 @@
       checkText(g.summary, w + " summary");
       if (has(g, "audience") && g.audience !== "admin" && g.audience !== "client") { errs.push(w + ": audience must be \"admin\" or \"client\" (or left out)"); }
       if (has(g, "who")) { checkWho(g.who, data.groups, w); }
+      if (has(g, "feature") && g.feature !== "social") { errs.push(w + ": feature must be \"social\" (or left out)"); }
+      if (has(g, "feature") && guideAudience(g) !== "client") { errs.push(w + ": only a client guide can carry a feature"); }
       if (!isObj(g.keywords) || !Array.isArray(g.keywords.pt) || !Array.isArray(g.keywords.en)) { errs.push(w + ": keywords needs pt and en arrays"); }
       if (g.video !== null && g.video !== undefined) {
         if (!isObj(g.video)) { errs.push(w + ": video must be null or {pt, en}"); }
@@ -352,12 +354,18 @@
   // True when this role may see this guide. role null (or anything that is not
   // a string) is a signed out visitor. Fails closed: an unknown role token, an
   // unknown who entry or a bad audience hides the guide.
-  function guideVisibleTo(guide, groups, role) {
+  // feats: the features of the viewer (a list, or "*" when the check already happened). A guide with a
+  // "feature" (today "social") is hidden from every client login that does not have the feature.
+  function guideVisibleTo(guide, groups, role, feats) {
     if (!isObj(guide) || !isId(guide.id)) { return false; }
     var anon = (role === null || role === undefined || role === "");
     if (!anon && (typeof role !== "string" || !has(ROLE_SET, role))) { return false; }
     if (!anon && isAdminToken(role)) { return true; }
     if (guideAudience(guide) !== "client") { return false; }
+    if (has(guide, "feature")) {
+      if (typeof guide.feature !== "string") { return false; }
+      if (feats !== "*" && !(Array.isArray(feats) && feats.indexOf(guide.feature) !== -1)) { return false; }
+    }
     var who = has(guide, "who") ? guide.who : DEFAULT_WHO;
     if (!Array.isArray(who) || !who.length) { return false; }
     var allowed = false;
@@ -380,17 +388,17 @@
   // audience (admin or client) narrows a staff viewer to one side; a client-tier
   // viewer is always the client side. pages keeps only screens that still list
   // a visible guide.
-  function filterGuides(data, role, audience) {
+  function filterGuides(data, role, audience, feats) {
     var out = { version: data && data.version, guides: [], pages: {} };
     if (!isObj(data) || !Array.isArray(data.guides)) { return out; }
     var staff = (typeof role === "string" && isAdminToken(role));
     var side = staff ? (audience === "client" ? "client" : "admin") : "client";
     var keep = {};
     data.guides.forEach(function (g) {
-      if (!guideVisibleTo(g, data.groups, role)) { return; }
+      if (!guideVisibleTo(g, data.groups, role, feats)) { return; }
       if (guideAudience(g) !== side) { return; }
       var copy = {};
-      Object.keys(g).forEach(function (k) { if (k !== "who") { copy[k] = g[k]; } });
+      Object.keys(g).forEach(function (k) { if (k !== "who" && k !== "feature") { copy[k] = g[k]; } });
       out.guides.push(copy);
       keep[g.id] = true;
     });

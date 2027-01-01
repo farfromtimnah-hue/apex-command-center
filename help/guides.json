@@ -40611,8 +40611,8 @@
             {
               "n": 8,
               "text": {
-                "en": "A YouTube card also shows YouTube's numbers (1) for a period of dates. YouTube sends these reports 2 or 3 days late. YouTube numbers are always shown on their own and are never added to Instagram or Facebook.",
-                "pt": "O cartão do YouTube também mostra os números do YouTube (1) para um período de datas. O YouTube envia esses relatórios com 2 ou 3 dias de atraso. Os números do YouTube aparecem sempre separados e nunca são somados aos do Instagram ou do Facebook."
+                "en": "A YouTube card also shows YouTube's numbers (1) for a period of dates, and a list called Recent videos. YouTube sends these reports 2 or 3 days late. YouTube numbers are always shown on their own and are never added to Instagram or Facebook.",
+                "pt": "O cartão do YouTube também mostra os números do YouTube (1) para um período de datas, e uma lista chamada Vídeos recentes. O YouTube envia esses relatórios com 2 ou 3 dias de atraso. Os números do YouTube aparecem sempre separados e nunca são somados aos do Instagram ou do Facebook."
               },
               "image": {
                 "pt": "help/img/guides/admin-social-numbers/read-08.pt.jpg",
@@ -41002,16 +41002,24 @@
             {
               "n": 2,
               "text": {
-                "en": "In the question, tap Yes, disconnect to delete the saved YouTube numbers of that channel from Apex. Nothing changes on YouTube, and your notes stay. Tap Keep connected to change your mind.",
-                "pt": "Na pergunta, toque em Sim, desconectar para apagar do Apex os números do YouTube salvos desse canal. Nada muda no YouTube, e as suas anotações ficam. Toque em Manter conectado para desistir."
+                "en": "In the question, tap Yes, disconnect. Apex takes back its permission at Google and deletes the saved YouTube data of that channel from Apex at once: the channel name and ID, the numbers, the reports, the video list, the scheduled videos and the uploaded video files that no other post uses. Nothing is deleted on YouTube, videos already published stay on the channel, and your notes stay. Tap Keep connected to change your mind.",
+                "pt": "Na pergunta, toque em Sim, desconectar. O Apex retira a permissão no Google e apaga do Apex na hora os dados do YouTube salvos desse canal: o nome e o ID do canal, os números, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa. Nada é apagado no YouTube, os vídeos já publicados continuam no canal, e as suas anotações ficam. Toque em Manter conectado para desistir."
               },
               "image": null
             },
             {
               "n": 3,
               "text": {
-                "en": "If a YouTube card shows Connect YouTube or Reconnect YouTube, tap it, sign in with the Google account Apex uses for YouTube and choose the channel named on the card. Apex only reads. It does not post or change anything. Google does not allow this inside the phone app, so open Apex in a web browser. If the button is gray and the card says YouTube is not set up yet, it cannot be used yet.",
-                "pt": "Se um cartão do YouTube mostrar Conectar o YouTube ou Reconectar o YouTube, toque nele, entre com a conta do Google que o Apex usa para o YouTube e escolha o canal com o nome do cartão. O Apex só lê. Não publica nem muda nada. O Google não permite isso dentro do app do celular, então abra o Apex em um navegador. Se o botão estiver cinza e o cartão disser que o YouTube ainda não está configurado, ele ainda não pode ser usado."
+                "en": "If a YouTube card shows Connect YouTube, tap it. Sign in only with the Google account Apex uses for YouTube and choose the channel named on the card. This first sign in lets Apex read the channel. It does not post. Google does not allow this inside the phone app, so open Apex in a web browser. If the button is gray and the card says YouTube is not set up yet, it cannot be used yet.",
+                "pt": "Se um cartão do YouTube mostrar Conectar o YouTube, toque nele. Entre só com a conta do Google que o Apex usa para o YouTube e escolha o canal com o nome do cartão. Esta primeira entrada deixa o Apex ler o canal. Ela não publica. O Google não permite isso dentro do app do celular, então abra o Apex em um navegador. Se o botão estiver cinza e o cartão disser que o YouTube ainda não está configurado, ele ainda não pode ser usado."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "To let Apex post videos to this channel, tap Reconnect YouTube to allow posting. Google asks for one more permission: upload videos. Apex uploads a video only after a person approves it and schedules it in the post calendar.",
+                "pt": "Para o Apex poder postar vídeos neste canal, toque em Reconectar o YouTube para permitir a postagem. O Google pede mais uma permissão: enviar vídeos. O Apex só envia um vídeo depois que uma pessoa o aprova e o agenda no calendário de posts."
               },
               "image": null
             }
@@ -41082,6 +41090,18 @@
           },
           "section": "youtube",
           "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Reconectar o YouTube para permitir a postagem"
+            ],
+            "en": [
+              "Reconnect YouTube to allow posting"
+            ]
+          },
+          "section": "youtube",
+          "step": 4
         }
       ]
     },
@@ -41140,8 +41160,8 @@
             {
               "n": 1,
               "text": {
-                "en": "On the Business System side, tap Inbox (1) in the menu. The Inbox shows every Facebook and Instagram message, in English and in Portuguese, in one place.",
-                "pt": "No lado Business System, toque em Caixa de entrada (1) no menu. Ela mostra todas as mensagens do Facebook e do Instagram, em inglês e em português, num só lugar."
+                "en": "On the Business System side, tap Inbox (1) in the menu. The Inbox shows your Facebook and Instagram messages, comments, story replies, mentions and collab requests, in English and in Portuguese, in one place. Your YouTube channels are listed too. They say No messages yet, because YouTube does not send messages to Apex.",
+                "pt": "No lado Business System, toque em Caixa de entrada (1) no menu. Ela mostra as mensagens, os comentários, as respostas a stories, as menções e os convites de colaboração do Facebook e do Instagram, em inglês e em português, num só lugar. Os seus canais do YouTube também aparecem. Eles dizem Nenhuma mensagem ainda, porque o YouTube não envia mensagens para o Apex."
               },
               "image": {
                 "pt": "help/img/guides/admin-social-inbox/read-01.pt.jpg",
@@ -41162,8 +41182,8 @@
             {
               "n": 3,
               "text": {
-                "en": "A pink bar (1) means one account needs attention. \"No messages for 2 days. Check the webhook.\" only says that Apex has received nothing from that account in 2 days. A webhook is the link Meta uses to pass new messages to Apex. On a quiet account this can be normal. If you expect messages, tell the developer. Other bars say Needs reconnect, Not connected, A permission is missing or Blocked by Meta.",
-                "pt": "Uma barra rosa (1) significa que uma conta precisa de atenção. \"Sem mensagens há 2 dias. Confira o webhook.\" só diz que a Apex não recebeu nada dessa conta em 2 dias. O webhook é o link que o Meta usa para passar as mensagens novas para a Apex. Numa conta parada isso pode ser normal. Se você espera mensagens, avise o desenvolvedor. Outras barras dizem Precisa reconectar, Não conectado, Falta uma permissão ou Bloqueado pelo Meta."
+                "en": "A pink bar (1) means one account needs attention. The bars say Needs reconnect, Not connected, A permission is missing, Webhook is not subscribed or Blocked by Meta. A quiet account with nothing new is normal and shows no bar. If a bar stays, tell the developer.",
+                "pt": "Uma barra rosa (1) significa que uma conta precisa de atenção. As barras dizem Precisa reconectar, Não conectado, Falta uma permissão, Webhook não ligado ou Bloqueado pelo Meta. Uma conta parada, sem nada novo, é normal e não mostra barra. Se uma barra ficar, avise o desenvolvedor."
               },
               "image": {
                 "pt": "help/img/guides/admin-social-inbox/read-03.pt.jpg",
@@ -41184,8 +41204,8 @@
             {
               "n": 5,
               "text": {
-                "en": "Each box in the list (1) is one conversation. It shows the network, EN or PT, the time of the last message in Eastern time, the person, a preview, and a gold number for unread messages. If Meta does not give the person's name, the box shows Instagram or Facebook and the last 4 digits of their ID. The list shows the 50 newest conversations: use the filters to find older ones.",
-                "pt": "Cada caixa da lista (1) é uma conversa. Ela mostra a rede, EN ou PT, a hora da última mensagem no horário do Leste, a pessoa, uma prévia e um número dourado com as mensagens não lidas. Se o Meta não informa o nome da pessoa, a caixa mostra Instagram ou Facebook e os 4 últimos números do ID dela. A lista mostra as 50 conversas mais novas: use os filtros para achar as mais antigas."
+                "en": "In the Channels view, each channel has its own box (1): Instagram, Facebook and YouTube, with Portuguese above English. A box with messages is open. A box with none is folded and says No messages yet. Each row is one conversation. It shows the person, a preview, the time (Eastern), a gold dot when it is unread and a tag such as Message, Comment, Story, Collab or Mention. If Meta does not give the person's name, the row shows Instagram or Facebook and the last 4 digits of their ID. At the bottom, tap Load older to see more.",
+                "pt": "Na visão Canais, cada canal tem a sua caixa (1): Instagram, Facebook e YouTube, com o português acima do inglês. Uma caixa com mensagens fica aberta. Uma caixa sem nada fica fechada e diz Nenhuma mensagem ainda. Cada linha é uma conversa. Ela mostra a pessoa, uma prévia, a hora (Leste), um ponto dourado quando não foi lida e uma etiqueta como Mensagem, Comentário, Story, Colaboração ou Menção. Se o Meta não informa o nome da pessoa, a linha mostra Instagram ou Facebook e os 4 últimos números do ID dela. No fim, toque em Ver mais antigas para ver mais."
               },
               "image": {
                 "pt": "help/img/guides/admin-social-inbox/read-04.pt.jpg",
@@ -41194,6 +41214,14 @@
             },
             {
               "n": 6,
+              "text": {
+                "en": "At the top, tap Channels to see one box for each channel. Tap Mail to see every conversation in one list. Tap Inbox to see open conversations and Archived to see the ones you put away. The page remembers your choice.",
+                "pt": "No alto, toque em Canais para ver uma caixa para cada canal. Toque em Mensagens para ver todas as conversas numa só lista. Toque em Entrada para ver as conversas abertas e em Arquivadas para ver as que você guardou. A página lembra a sua escolha."
+              },
+              "image": null
+            },
+            {
+              "n": 7,
               "text": {
                 "en": "To go back to the Social numbers page, tap Back to Social (1).",
                 "pt": "Para voltar à página de números das redes, toque em Voltar para Redes sociais (1)."
@@ -41259,6 +41287,14 @@
             {
               "n": 5,
               "text": {
+                "en": "For more choices, tap Filters. A row opens with Network, Language, Account, State and Search.",
+                "pt": "Para mais opções, toque em Filtros. Uma linha abre com Rede, Idioma, Conta, Estado e Buscar."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
                 "en": "To narrow the list further, open Network (1) and choose Facebook or Instagram.",
                 "pt": "Para filtrar mais, abra Rede (1) e escolha Facebook ou Instagram."
               },
@@ -41268,7 +41304,7 @@
               }
             },
             {
-              "n": 6,
+              "n": 7,
               "text": {
                 "en": "Open Language (1) and choose EN or PT. This is the same choice as the English and Portuguese buttons.",
                 "pt": "Abra Idioma (1) e escolha EN ou PT. É a mesma escolha dos botões Inglês e Português."
@@ -41279,7 +41315,7 @@
               }
             },
             {
-              "n": 7,
+              "n": 8,
               "text": {
                 "en": "Open Account (1) to pick one account: Instagram PT, Instagram EN, Facebook PT or Facebook EN.",
                 "pt": "Abra Conta (1) para escolher uma conta: Instagram PT, Instagram EN, Facebook PT ou Facebook EN."
@@ -41290,7 +41326,7 @@
               }
             },
             {
-              "n": 8,
+              "n": 9,
               "text": {
                 "en": "Open State (1) to choose Unread, Open, Done, Mine, For me or Spam. Spam conversations only show here.",
                 "pt": "Abra Estado (1) para escolher Não lidas, Abertas, Concluídas, Minhas, Para mim ou Spam. As conversas de spam só aparecem aqui."
@@ -41301,7 +41337,7 @@
               }
             },
             {
-              "n": 9,
+              "n": 10,
               "text": {
                 "en": "Tap Search (1), type a name or a word from a message, and press Enter. Search looks in the person's name and in the messages. Clear the box and press Enter to see everything again.",
                 "pt": "Toque em Buscar (1), digite um nome ou uma palavra de uma mensagem e aperte Enter. A busca olha o nome da pessoa e as mensagens. Apague o texto e aperte Enter para ver tudo de novo."
@@ -41325,7 +41361,7 @@
             ]
           },
           "section": "read",
-          "step": 6
+          "step": 7
         },
         {
           "labels": {
@@ -41404,6 +41440,42 @@
           },
           "section": "filter",
           "step": 4
+        },
+        {
+          "labels": {
+            "pt": [
+              "Canais"
+            ],
+            "en": [
+              "Channels"
+            ]
+          },
+          "section": "read",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "Mensagens"
+            ],
+            "en": [
+              "Mail"
+            ]
+          },
+          "section": "read",
+          "step": 6
+        },
+        {
+          "labels": {
+            "pt": [
+              "Filtros"
+            ],
+            "en": [
+              "Filters"
+            ]
+          },
+          "section": "filter",
+          "step": 5
         }
       ]
     },
@@ -42097,8 +42169,8 @@
             {
               "n": 5,
               "text": {
-                "pt": "Em Publica em (1), toque em cada canal que você quer: Instagram, Facebook ou YouTube. Um visto significa que está ligado. Cada idioma usa suas próprias contas. O Facebook recebe só a primeira foto de um carrossel. O YouTube fica salvo só como plano, com um título. Nada é publicado no YouTube ainda.",
-                "en": "Under Posts to (1), tap each channel you want: Instagram, Facebook or YouTube. A tick means it is on. Each language uses its own accounts. Facebook gets only the first picture of a carousel. YouTube is saved only as a plan with a title. Nothing is posted to YouTube yet."
+                "en": "Under Posts to (1), tap each channel you want: Instagram, Facebook or YouTube. A tick means it is on. Each language uses its own accounts. Facebook gets only the first picture of a carousel. YouTube takes one video only. If YouTube says Reconnect YouTube to allow posting, the channel can only be read. Reconnect it first, as in the guide Social: add a number by hand, write notes and manage YouTube.",
+                "pt": "Em Publica em (1), toque em cada canal que você quer: Instagram, Facebook ou YouTube. Um visto significa que está ligado. Cada idioma usa suas próprias contas. O Facebook recebe só a primeira foto de um carrossel. O YouTube aceita só um vídeo. Se o YouTube disser Reconectar o YouTube para permitir a postagem, o canal só pode ser lido. Reconecte antes, como no guia Redes sociais: adicionar um número à mão, escrever anotações e cuidar do YouTube."
               },
               "image": {
                 "pt": "help/img/guides/admin-post-calendar/write-05.pt.jpg",
@@ -42107,6 +42179,14 @@
             },
             {
               "n": 6,
+              "text": {
+                "en": "When YouTube is ticked, a YouTube box opens. Type the YouTube title (up to 100 characters). Under Who can see the video, choose Private, Unlisted or Public. Tick the AI box if the video has people or scenes made by AI. The caption you wrote becomes the YouTube description.",
+                "pt": "Quando o YouTube está marcado, abre uma caixa do YouTube. Escreva o título do YouTube (até 100 caracteres). Em Quem pode ver o vídeo, escolha Privado, Não listado ou Público. Marque a caixa de IA se o vídeo tem pessoas ou cenas feitas por IA. A legenda que você escreveu vira a descrição no YouTube."
+              },
+              "image": null
+            },
+            {
+              "n": 7,
               "text": {
                 "pt": "Escreva a legenda (1). A Pré-visualização à direita mostra como vai ficar. O Instagram permite até 2,200 caracteres, e um contador mostra quantos você usou.",
                 "en": "Type the caption (1). The Preview on the right shows how it will look. Instagram allows up to 2,200 characters, and a counter shows how many you used."
@@ -42117,7 +42197,7 @@
               }
             },
             {
-              "n": 7,
+              "n": 8,
               "text": {
                 "pt": "Abaixo da legenda, cada canal tem uma linha fechada (1). Ela diz igual ao principal. Abra para escrever um texto diferente só para esse canal, por exemplo para o Facebook.",
                 "en": "Below the caption, each channel has a closed line (1). It says same as main. Open it to write different words for that channel only, for example for Facebook."
@@ -42128,7 +42208,7 @@
               }
             },
             {
-              "n": 8,
+              "n": 9,
               "text": {
                 "pt": "A Pré-visualização (1) tem uma aba para cada canal que você ligou. Confira cada aba antes de agendar.",
                 "en": "The Preview (1) has one tab for each channel you turned on. Check each tab before you schedule."
@@ -42139,7 +42219,7 @@
               }
             },
             {
-              "n": 9,
+              "n": 10,
               "text": {
                 "pt": "Confira Data e hora (1). O Apex preenche o próximo espaço livre do seu ritmo. Mude a data ou o horário se quiser outro. Os horários são de Leste (ET). Escolha pelo menos 10 minutos adiante. Um só horário vale para o post inteiro.",
                 "en": "Check Date and time (1). Apex fills in the next open slot of your rhythm. Change the date or the time if you want another. Times are Eastern (ET). Choose at least 10 minutes ahead. One time is used for the whole post."
@@ -42150,7 +42230,7 @@
               }
             },
             {
-              "n": 10,
+              "n": 11,
               "text": {
                 "pt": "Salvar como rascunho (1) guarda o post sem aprovar. Um rascunho não é publicado.",
                 "en": "Save as draft (1) keeps the post without approving it. A draft does not go out."
@@ -42161,7 +42241,7 @@
               }
             },
             {
-              "n": 11,
+              "n": 12,
               "text": {
                 "pt": "O botão Agendar (1) mostra os canais e o horário. Apertá-lo é a sua aprovação. O Apex só publica o que uma pessoa agendou, e só nas contas com a caixa Postagem ligada marcada.",
                 "en": "The Schedule button (1) names the channels and the time. Pressing it is your approval. Apex posts only what a person scheduled, and only on accounts whose Posting box is ticked."
@@ -42172,7 +42252,7 @@
               }
             },
             {
-              "n": 12,
+              "n": 13,
               "text": {
                 "pt": "Cancelar (1) fecha a janela e não salva nada.",
                 "en": "Cancel (1) closes the window and saves nothing."
@@ -42516,7 +42596,7 @@
             ]
           },
           "section": "write",
-          "step": 10
+          "step": 11
         },
         {
           "labels": {
@@ -43042,6 +43122,785 @@
           "step": 5
         }
       ]
+    },
+    {
+      "id": "social-connect-facebook",
+      "audience": "client",
+      "who": [
+        "owner"
+      ],
+      "feature": "social",
+      "title": {
+        "en": "Connect Facebook and Instagram",
+        "pt": "Conectar Facebook e Instagram"
+      },
+      "summary": {
+        "en": "For a business with a Facebook Page: connect the Page and the Instagram account linked to it, then disconnect any time. If you have no Facebook Page, see Connect Instagram only.",
+        "pt": "Para uma empresa com Página do Facebook: conecte a Página e o Instagram ligado a ela, e desconecte quando quiser. Se você não tem Página do Facebook, veja Conectar só o Instagram."
+      },
+      "keywords": {
+        "pt": [
+          "conectar facebook",
+          "conectar instagram",
+          "página do facebook",
+          "números sociais",
+          "meta",
+          "conectar facebook e instagram"
+        ],
+        "en": [
+          "connect facebook",
+          "connect instagram",
+          "facebook page",
+          "social numbers",
+          "meta",
+          "connect facebook and instagram"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "connect",
+          "title": {
+            "en": "Connect",
+            "pt": "Conectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "In the menu, tap Social, then Social numbers.",
+                "pt": "No menu, toque em Social e depois em Números sociais."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Read the line Nothing is connected yet. Apex only reads and posts on YOUR accounts.",
+                "pt": "Leia a linha Nada conectado ainda. O Apex só lê e publica nas SUAS contas."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Tap Connect Facebook and Instagram. This choice is for a business that has a Facebook Page: the Instagram account linked to the Page comes with it. Facebook's own page opens.",
+                "pt": "Toque em Conectar Facebook e Instagram. Esta escolha é para uma empresa que tem Página do Facebook: o Instagram ligado à Página vem junto. A página do próprio Facebook abre."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Sign in to Facebook with the account that manages your business Page. On Facebook's screen you can refuse any permission.",
+                "pt": "Entre no Facebook com a conta que administra a Página da sua empresa. Na tela do Facebook você pode recusar qualquer permissão."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Choose your business Page and allow the permissions Facebook lists. Then Facebook sends you back to Apex.",
+                "pt": "Escolha a Página da sua empresa e aceite as permissões que o Facebook lista. Depois o Facebook leva você de volta ao Apex."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "In Apex, under Choose your business's Facebook Page, tap your Page. The button shows the Page name, and the Instagram handle when an Instagram account is linked to it.",
+                "pt": "No Apex, em Escolha a página do Facebook da sua empresa, toque na sua Página. O botão mostra o nome da Página, e o nome de usuário do Instagram quando há uma conta do Instagram ligada a ela."
+              },
+              "image": null
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "Wait for Connected. Your numbers now show on each card. New messages can take a little while to arrive.",
+                "pt": "Espere aparecer Conectado. Os seus números agora aparecem em cada cartão. As mensagens novas podem demorar um pouco para chegar."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "problems",
+          "title": {
+            "en": "If something is wrong",
+            "pt": "Se algo der errado"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "If you see You did not finish the connection on Facebook, nothing was connected. Tap Connect Facebook and Instagram again.",
+                "pt": "Se aparecer Você não concluiu a conexão no Facebook, nada foi conectado. Toque em Conectar Facebook e Instagram de novo."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "If the list says Facebook listed no Page that you manage, sign in again with the account that manages the Page.",
+                "pt": "Se a lista disser O Facebook não listou nenhuma página que você administra, entre de novo com a conta que administra a Página."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "If a line says A permission is missing or Facebook asks you to connect again, tap Reconnect and accept all the permissions.",
+                "pt": "Se uma linha disser Falta uma permissão ou O Facebook pede que você conecte de novo, toque em Conectar de novo e aceite todas as permissões."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "If a line says new messages do not arrive here yet, the connection needs a second look from Apex. Tell Apex support.",
+                "pt": "Se uma linha disser que as mensagens novas ainda não chegam aqui, a conexão precisa de uma nova olhada do Apex. Avise o suporte da Apex."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "disconnect",
+          "title": {
+            "en": "Disconnect",
+            "pt": "Desconectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "On the same screen, tap Disconnect.",
+                "pt": "Na mesma tela, toque em Desconectar."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Apex asks Disconnect and delete? Tap Yes, disconnect and delete. Apex deletes the messages, comments, numbers, drafts, scheduled posts and uploaded files of this connection. This cannot be undone.",
+                "pt": "O Apex pergunta Desconectar e apagar? Toque em Sim, desconectar e apagar. O Apex apaga as mensagens, os comentários, os números, os rascunhos, os posts agendados e os arquivos enviados desta conexão. Isso não pode ser desfeito."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Posts already published stay on your Facebook and Instagram. To change your mind, tap Keep it connected.",
+                "pt": "Os posts já publicados continuam no seu Facebook e Instagram. Para desistir, toque em Manter conectado."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Conectar Facebook e Instagram"
+            ],
+            "en": [
+              "Connect Facebook and Instagram"
+            ]
+          },
+          "section": "connect",
+          "step": 3
+        }
+      ]
+    },
+    {
+      "id": "social-connect-youtube",
+      "audience": "client",
+      "who": [
+        "owner"
+      ],
+      "feature": "social",
+      "title": {
+        "en": "Connect your YouTube channel",
+        "pt": "Conecte o seu canal do YouTube"
+      },
+      "summary": {
+        "en": "Connect your business YouTube channel to see its numbers and schedule video uploads.",
+        "pt": "Conecte o canal do YouTube da sua empresa para ver os números e agendar o envio de vídeos."
+      },
+      "keywords": {
+        "pt": [
+          "conectar youtube",
+          "canal do youtube",
+          "números do youtube",
+          "enviar vídeos",
+          "google"
+        ],
+        "en": [
+          "connect youtube",
+          "youtube channel",
+          "youtube numbers",
+          "upload videos",
+          "google"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "connect",
+          "title": {
+            "en": "Connect",
+            "pt": "Conectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Open Apex in a web browser on your computer or phone. Google does not allow this sign in inside the Apex app.",
+                "pt": "Abra o Apex em um navegador, no computador ou no celular. O Google não permite esta entrada dentro do app do Apex."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Tap Social, then Social numbers. Find the box YouTube connection.",
+                "pt": "Toque em Social e depois em Números sociais. Procure a caixa Conexão com o YouTube."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Read the three permissions Apex will ask Google for: see your channel and videos; see your channel's reports; upload the videos you schedule. Apex uploads only videos that you approve and schedule.",
+                "pt": "Leia as três permissões que o Apex vai pedir ao Google: ver o seu canal e os seus vídeos; ver os relatórios do seu canal; enviar os vídeos que você agenda. O Apex só envia vídeos que você aprova e agenda."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Tap Connect YouTube. Google's own page opens.",
+                "pt": "Toque em Conectar o YouTube. A página do próprio Google abre."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Sign in with the Google account that owns your channel. Leave all three options ticked. Tap Allow.",
+                "pt": "Entre com a conta do Google dona do seu canal. Deixe as três opções marcadas. Toque em Permitir."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "Back in Apex, read Is this the channel you want to connect to Apex? Check the channel name.",
+                "pt": "De volta ao Apex, leia Este é o canal que você quer conectar ao Apex? Confira o nome do canal."
+              },
+              "image": null
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "Tap Confirm this channel. Apex says YouTube connected. Posting is on for this channel: a video goes up only after you approve and schedule it.",
+                "pt": "Toque em Confirmar este canal. O Apex diz YouTube conectado. A postagem está ligada para este canal: cada vídeo só sobe depois que você aprova e agenda."
+              },
+              "image": null
+            },
+            {
+              "n": 8,
+              "text": {
+                "en": "If it is the wrong channel, tap Cancel. Nothing is connected.",
+                "pt": "Se for o canal errado, toque em Cancelar. Nada é conectado."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "problems",
+          "title": {
+            "en": "If something is wrong",
+            "pt": "Se algo der errado"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "If you see You did not allow access at Google, nothing was connected. Tap Connect YouTube again.",
+                "pt": "Se aparecer Você não permitiu o acesso no Google, nada foi conectado. Toque em Conectar o YouTube de novo."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "If you see A permission was missing, tap Connect YouTube again and leave all three options ticked.",
+                "pt": "Se aparecer Faltou uma permissão, toque em Conectar o YouTube de novo e deixe as três opções marcadas."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "If you see This Google Account has no YouTube channel, sign in with the account that owns the channel.",
+                "pt": "Se aparecer Esta Conta do Google não tem um canal do YouTube, entre com a conta dona do canal."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "If you see The request expired or was already used, tap Connect YouTube again.",
+                "pt": "Se aparecer O pedido venceu ou já foi usado, toque em Conectar o YouTube de novo."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "If the channel says Google asks you to connect again, tap Reconnect. Numbers and uploads stay stopped until you do.",
+                "pt": "Se o canal disser o Google pede que você conecte de novo, toque em Conectar de novo. Os números e os envios ficam parados até lá."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "disconnect",
+          "title": {
+            "en": "Disconnect",
+            "pt": "Desconectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap Disconnect YouTube.",
+                "pt": "Toque em Desconectar o YouTube."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Tap Yes, disconnect and delete. Apex takes back its permission at Google and deletes the channel numbers, reports, video list, scheduled videos and uploaded video files that no other post uses.",
+                "pt": "Toque em Sim, desconectar e apagar. O Apex retira a permissão no Google e apaga os números do canal, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Videos already published stay on your channel. You can also remove Apex's access on Google's security page, with the link Remove access at Google.",
+                "pt": "Os vídeos já publicados continuam no seu canal. Você também pode remover o acesso do Apex na página de segurança do Google, pelo link Remover o acesso no Google."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Confirmar este canal"
+            ],
+            "en": [
+              "Confirm this channel"
+            ]
+          },
+          "section": "connect",
+          "step": 7
+        }
+      ]
+    },
+    {
+      "id": "social-numbers-client",
+      "audience": "client",
+      "who": [
+        "owner"
+      ],
+      "feature": "social",
+      "title": {
+        "en": "Your social numbers",
+        "pt": "Os seus números sociais"
+      },
+      "summary": {
+        "en": "Read the card of each channel and refresh the numbers.",
+        "pt": "Leia o cartão de cada canal e atualize os números."
+      },
+      "keywords": {
+        "pt": [
+          "números sociais",
+          "seguidores",
+          "visualizações",
+          "inscritos",
+          "atualizar números",
+          "números do instagram"
+        ],
+        "en": [
+          "social numbers",
+          "followers",
+          "views",
+          "subscribers",
+          "refresh numbers",
+          "instagram numbers"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "read",
+          "title": {
+            "en": "Read your numbers",
+            "pt": "Ler os seus números"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap Social, then Social numbers. You see one card for each account you connected.",
+                "pt": "Toque em Social e depois em Números sociais. Você vê um cartão para cada conta que conectou."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "At the top of a card you see the network and the account name.",
+                "pt": "No alto de um cartão você vê a rede e o nome da conta."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "The big numbers are the totals: followers and posts on Instagram, followers and likes on a Facebook Page, subscribers and views on YouTube. A number the platform did not give shows Not available, never 0.",
+                "pt": "Os números grandes são os totais: seguidores e publicações no Instagram, seguidores e curtidas em uma Página do Facebook, inscritos e visualizações no YouTube. Um número que a plataforma não deu aparece como Não disponível, nunca como 0."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Under Recent posts, each post has its own numbers: views, reach, likes, comments, shares and saves. Instagram shows the other Story numbers only after 5 people view the Story.",
+                "pt": "Em Publicações recentes, cada publicação tem os seus números: visualizações, alcance, curtidas, comentários, envios e salvos. O Instagram mostra os outros números do story só depois que 5 pessoas o veem."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Tap Refresh now to read the newest numbers. Apex also saves them by itself every day.",
+                "pt": "Toque em Atualizar agora para ler os números mais novos. O Apex também salva os números sozinho todos os dias."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": []
+    },
+    {
+      "id": "social-inbox-client",
+      "audience": "client",
+      "who": [
+        "owner"
+      ],
+      "feature": "social",
+      "title": {
+        "en": "Your social inbox",
+        "pt": "A sua caixa social"
+      },
+      "summary": {
+        "en": "Read and answer the messages and comments your Facebook and Instagram get.",
+        "pt": "Leia e responda as mensagens e os comentários que o seu Facebook e o seu Instagram recebem."
+      },
+      "keywords": {
+        "pt": [
+          "caixa social",
+          "mensagens",
+          "comentários",
+          "responder",
+          "mensagens do facebook",
+          "mensagens do instagram"
+        ],
+        "en": [
+          "social inbox",
+          "messages",
+          "comments",
+          "reply",
+          "facebook messages",
+          "instagram messages"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "read",
+          "title": {
+            "en": "Read your messages",
+            "pt": "Ler as suas mensagens"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap Social, then Social inbox.",
+                "pt": "Toque em Social e depois em Caixa social."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Tap Channels to see one box for each account. Tap Mail to see every conversation in one list.",
+                "pt": "Toque em Canais para ver uma caixa para cada conta. Toque em Mensagens para ver todas as conversas numa só lista."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Each row is one conversation. It shows the person, a preview and the time. A gold dot means it is unread.",
+                "pt": "Cada linha é uma conversa. Ela mostra a pessoa, uma prévia e a hora. Um ponto dourado significa que não foi lida."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Tap a conversation to open it. Opening it marks it as read.",
+                "pt": "Toque em uma conversa para abrir. Ao abrir, ela fica marcada como lida."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "reply",
+          "title": {
+            "en": "Reply",
+            "pt": "Responder"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Read the line above the reply box. It says how long you can still reply. Meta allows a reply for 24 hours after the person's last message.",
+                "pt": "Leia a linha acima da caixa de resposta. Ela diz por quanto tempo você ainda pode responder. O Meta permite responder por 24 horas depois da última mensagem da pessoa."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Write your reply. Read it twice. Tap Send. It goes to the person right away.",
+                "pt": "Escreva a resposta. Leia duas vezes. Toque em Enviar. Ela vai para a pessoa na hora."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "If the 24 hours passed, the button says Copy. Tap Copy, then paste the reply in Meta Business Suite and send it there.",
+                "pt": "Se as 24 horas passaram, o botão diz Copiar. Toque em Copiar, cole a resposta no Meta Business Suite e envie por lá."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": []
+    },
+    {
+      "id": "social-post-calendar-client",
+      "audience": "client",
+      "who": [
+        "owner"
+      ],
+      "feature": "social",
+      "title": {
+        "en": "Schedule a post",
+        "pt": "Agende um post"
+      },
+      "summary": {
+        "en": "Write a post, choose the channels and the time, and schedule it. Only what you approve goes out.",
+        "pt": "Escreva um post, escolha os canais e o horário, e agende. Só o que você aprova é publicado."
+      },
+      "keywords": {
+        "pt": [
+          "agendar post",
+          "calendário de posts",
+          "post no instagram",
+          "post no facebook",
+          "vídeo no youtube",
+          "rascunho",
+          "legenda"
+        ],
+        "en": [
+          "schedule post",
+          "post calendar",
+          "instagram post",
+          "facebook post",
+          "youtube video",
+          "draft",
+          "caption"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "write",
+          "title": {
+            "en": "Write and schedule a post",
+            "pt": "Escrever e agendar um post"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap Social, then Post calendar. Month shows your posts day by day. Week and Queue show the same posts in other ways.",
+                "pt": "Toque em Social e depois em Calendário de posts. Mês mostra os seus posts dia a dia. Semana e Fila mostram os mesmos posts de outros jeitos."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Tap New post.",
+                "pt": "Toque em Novo post."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Tap Choose files and pick a picture or a video. Upload first: the rest of the window depends on the file. You can add up to 20 files in one box.",
+                "pt": "Toque em Escolher arquivos e escolha uma foto ou um vídeo. Envie primeiro: o resto da janela depende do arquivo. Você pode juntar até 20 arquivos numa caixa."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Content type is picked from your file. One video is a Reel. Two or more files are a Carousel. One picture is a Business tip. Change it in the list if it is wrong.",
+                "pt": "O Tipo de conteúdo é escolhido pelo arquivo. Um vídeo é um Reel. Dois ou mais arquivos são um Carrossel. Uma foto é uma Dica de negócio. Mude na lista se estiver errado."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Under Posts to, tap each channel you want: Instagram, Facebook or YouTube. A tick means it is on. Facebook gets only the first picture of a carousel. YouTube takes one video only.",
+                "pt": "Em Publica em, toque em cada canal que você quer: Instagram, Facebook ou YouTube. Um visto significa que está ligado. O Facebook recebe só a primeira foto de um carrossel. O YouTube aceita só um vídeo."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "When YouTube is ticked, a YouTube box opens. Type the YouTube title (up to 100 characters). Under Who can see the video, choose Private, Unlisted or Public. Tick the AI box if the video has people or scenes made by AI.",
+                "pt": "Quando o YouTube está marcado, abre uma caixa do YouTube. Escreva o título do YouTube (até 100 caracteres). Em Quem pode ver o vídeo, escolha Privado, Não listado ou Público. Marque a caixa de IA se o vídeo tem pessoas ou cenas feitas por IA."
+              },
+              "image": null
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "Type the caption. The Preview shows how it will look. Instagram allows up to 2,200 characters, and a counter shows how many you used. On YouTube the caption becomes the description.",
+                "pt": "Escreva a legenda. A Pré-visualização mostra como vai ficar. O Instagram permite até 2,200 caracteres, e um contador mostra quantos você usou. No YouTube a legenda vira a descrição."
+              },
+              "image": null
+            },
+            {
+              "n": 8,
+              "text": {
+                "en": "Check Date and time. Times are Eastern (ET). Choose at least 10 minutes ahead.",
+                "pt": "Confira Data e hora. Os horários são do Leste (ET). Escolha pelo menos 10 minutos à frente."
+              },
+              "image": null
+            },
+            {
+              "n": 9,
+              "text": {
+                "en": "Save as draft keeps the post without approving it. A draft does not go out.",
+                "pt": "Salvar como rascunho guarda o post sem aprovar. Um rascunho não é publicado."
+              },
+              "image": null
+            },
+            {
+              "n": 10,
+              "text": {
+                "en": "The Schedule button names the channels and the time. Pressing it is your approval. Apex posts only what you scheduled.",
+                "pt": "O botão Agendar diz os canais e o horário. Apertar é a sua aprovação. O Apex só publica o que você agendou."
+              },
+              "image": null
+            },
+            {
+              "n": 11,
+              "text": {
+                "en": "Cancel closes the window and saves nothing.",
+                "pt": "Cancelar fecha a janela e não salva nada."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "change",
+          "title": {
+            "en": "Change or cancel a post",
+            "pt": "Mudar ou cancelar um post"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "Tap a day to see its posts. The buttons on a post depend on its status.",
+                "pt": "Toque em um dia para ver os posts dele. Os botões de um post dependem do estado dele."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Tap Edit to open the post again. If it was already approved, it goes back to a draft and you must approve it again.",
+                "pt": "Toque em Editar para abrir o post de novo. Se já estava aprovado, ele volta a ser rascunho e você precisa aprovar de novo."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Tap Move to change the date or the time. A moved post needs your approval again.",
+                "pt": "Toque em Mover para mudar a data ou a hora. Um post movido precisa da sua aprovação de novo."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Tap Cancel post and confirm. A canceled post is not published.",
+                "pt": "Toque em Cancelar post e confirme. Um post cancelado não é publicado."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "The bar Needs you appears when a post waits for you or did not go out. Tap Open list to see why, in red.",
+                "pt": "A barra Precisa de você aparece quando um post espera por você ou não saiu. Toque em Abrir lista para ver o motivo, em vermelho."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": []
     }
   ],
   "pages": {
@@ -43679,8 +44538,8 @@
         "admin-social-inbox-reply"
       ],
       "overview": {
-        "pt": "Aqui chegam as mensagens do Facebook e do Instagram, em inglês e em português. Veja as não lidas, filtre por idioma ou conta, responda dentro de 24 horas e passe para um colega quando não for com você.",
-        "en": "Here come the Facebook and Instagram messages, in English and in Portuguese. See the unread ones, filter by language or account, reply within 24 hours and hand a conversation to a teammate when it is not yours."
+        "en": "Here come the Facebook and Instagram messages, comments and mentions, in English and in Portuguese. Your YouTube channels are listed too. See the unread ones, filter by language or account, reply within 24 hours and hand a conversation to a teammate when it is not yours.",
+        "pt": "Aqui chegam as mensagens, os comentários e as menções do Facebook e do Instagram, em inglês e em português. Os seus canais do YouTube também aparecem. Veja as não lidas, filtre por idioma ou conta, responda dentro de 24 horas e passe para um colega quando não for com você."
       }
     },
     "social-calendar": {
@@ -43693,8 +44552,49 @@
         "admin-post-rhythm"
       ],
       "overview": {
-        "pt": "Aqui você escreve posts em inglês e português, aprova, agenda e acompanha o ritmo de publicação do Instagram e do Facebook. Um post só sai quando uma pessoa o aprova e o agenda, e a caixa Postagem da conta está marcada.",
-        "en": "Here you write posts in English and Portuguese, approve and schedule them, and follow your posting rhythm for Instagram and Facebook. A post goes out only when a person approves it and schedules it, and the account's own Posting box is ticked."
+        "en": "Here you write posts in English and Portuguese, approve and schedule them, and follow your posting rhythm for Instagram, Facebook and YouTube. A post goes out only when a person approves it and schedules it, and the account's own Posting box is ticked.",
+        "pt": "Aqui você escreve posts em inglês e português, aprova, agenda e acompanha o ritmo de publicação do Instagram, do Facebook e do YouTube. Um post só sai quando uma pessoa o aprova e o agenda, e a caixa Postagem da conta está marcada."
+      }
+    },
+    "socialstats": {
+      "title": {
+        "en": "Social numbers",
+        "pt": "Números sociais"
+      },
+      "guides": [
+        "social-connect-facebook",
+        "social-connect-youtube",
+        "social-numbers-client"
+      ],
+      "overview": {
+        "en": "Here you connect your Facebook, Instagram and YouTube accounts and read their numbers.",
+        "pt": "Aqui você conecta as suas contas do Facebook, do Instagram e do YouTube e lê os números delas."
+      }
+    },
+    "socialcalendar": {
+      "title": {
+        "en": "Post calendar",
+        "pt": "Calendário de posts"
+      },
+      "guides": [
+        "social-post-calendar-client"
+      ],
+      "overview": {
+        "en": "Here you write posts, choose the channels and the time, and schedule them. A post goes out only when you approve and schedule it.",
+        "pt": "Aqui você escreve posts, escolhe os canais e o horário, e agenda. Um post só sai quando você aprova e agenda."
+      }
+    },
+    "socialinbox": {
+      "title": {
+        "en": "Social inbox",
+        "pt": "Caixa social"
+      },
+      "guides": [
+        "social-inbox-client"
+      ],
+      "overview": {
+        "en": "Here come the messages and comments of your Facebook and Instagram. Read them and reply within 24 hours.",
+        "pt": "Aqui chegam as mensagens e os comentários do seu Facebook e do seu Instagram. Leia e responda dentro de 24 horas."
       }
     }
   }

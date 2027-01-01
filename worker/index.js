@@ -21,6 +21,7 @@ import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-rou
 import { handleBsSocialInboxPlus } from "./social-inbox-redesign.mjs";
 import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
+import { isSocialClientBusiness } from "./social-business.mjs";
 import { handlePortalSocialYoutube, eraseYoutubeBusiness as socialYoutubeErase, youtubeClientReady as socialYoutubeClientReady, youtubeClientCallback as socialYoutubeClientCallback, youtubePendingCleanup as socialYoutubePendingCleanup, youtubeReleaseLeftovers as socialYoutubeRelease } from "./social-youtube-connect.mjs";
 import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
@@ -92633,15 +92634,34 @@ function helpViewerRoleToken(info) {
     return tok;
 }
 
+// The features of a verified session, for guides that carry a "feature" (today only "social").
+// A guide with a feature is shown ONLY to a session that has it, so a customer whose plan or add on
+// does not include the feature never finds the guide. "social" follows the same one list as the
+// client Social tabs and routes (worker/social-business.mjs): the owner login of a listed business.
+function helpViewerFeatures(user) {
+    var out = [];
+    if (!user || user.role !== "client") { return out; }
+    if (user.login_role && user.login_role !== "client") { return out; }
+    if (user.access_ended || user.auth_method === "render") { return out; }
+    if (isSocialClientBusiness(user.client_id)) { out.push("social"); }
+    return out;
+}
+
 // True when this role may see this guide. role null is a signed out visitor.
+// feats: the features of the viewer (see helpViewerFeatures), or "*" for a check that already happened
+// when the link was signed. A guide with a feature is hidden from everyone but the staff without it.
 // Fails closed: an unknown token, an unknown who entry or a bad audience hides it.
-function helpGuideVisibleTo(guide, groups, role) {
+function helpGuideVisibleTo(guide, groups, role, feats) {
     var own = Object.prototype.hasOwnProperty;
     if (!guide || typeof guide !== "object" || typeof guide.id !== "string" || !/^[A-Za-z0-9_-]{1,60}$/.test(guide.id)) { return false; }
     var anon = (role === null || role === undefined || role === "");
     if (!anon && (typeof role !== "string" || !own.call(HELP_ROLE_SET, role))) { return false; }
     if (!anon && HELP_ADMIN_TOKENS.indexOf(role) !== -1) { return true; }
     if (helpGuideAudience(guide) !== "client") { return false; }
+    if (own.call(guide, "feature")) {
+        if (typeof guide.feature !== "string") { return false; }
+        if (feats !== "*" && !(Array.isArray(feats) && feats.indexOf(guide.feature) !== -1)) { return false; }
+    }
     var who = own.call(guide, "who") ? guide.who : HELP_DEFAULT_WHO;
     if (!Array.isArray(who) || !who.length) { return false; }
     var allowed = false;
@@ -92661,17 +92681,17 @@ function helpGuideVisibleTo(guide, groups, role) {
 
 // A copy with only the guides this role may see, on one side. who and groups
 // never leave. Staff pick a side; anyone else is the client side.
-function helpFilterGuides(data, role, audience) {
+function helpFilterGuides(data, role, audience, feats) {
     var out = { version: data && data.version, guides: [], pages: {} };
     if (!data || !Array.isArray(data.guides)) { return out; }
     var staff = (typeof role === "string" && HELP_ADMIN_TOKENS.indexOf(role) !== -1);
     var side = staff ? (audience === "client" ? "client" : "admin") : "client";
     var keep = {};
     data.guides.forEach(function(g) {
-        if (!helpGuideVisibleTo(g, data.groups, role)) { return; }
+        if (!helpGuideVisibleTo(g, data.groups, role, feats)) { return; }
         if (helpGuideAudience(g) !== side) { return; }
         var copy = {};
-        Object.keys(g).forEach(function(k) { if (k !== "who") { copy[k] = g[k]; } });
+        Object.keys(g).forEach(function(k) { if (k !== "who" && k !== "feature") { copy[k] = g[k]; } });
         out.guides.push(copy);
         keep[g.id] = true;
     });
@@ -92707,19 +92727,19 @@ async function helpViewerRole(env, user) {
 // The search index for one role and side, built from the filtered list and kept
 // for the life of the Worker copy. The key is the role token, never a request field.
 var HELP_ROLE_INDEXES = {};
-function helpIndexFor(role, audience) {
+function helpIndexFor(role, audience, feats) {
     var side = audience === "admin" ? "admin" : "client";
-    var key = (role || "anon") + "|" + side;
+    var key = (role || "anon") + "|" + side + "|" + (Array.isArray(feats) ? feats.slice().sort().join(",") : "");
     if (!Object.prototype.hasOwnProperty.call(HELP_ROLE_INDEXES, key)) {
-        HELP_ROLE_INDEXES[key] = helpBuildIndex(helpFilterGuides(HELP_GUIDES_V1, role, side), side);
+        HELP_ROLE_INDEXES[key] = helpBuildIndex(helpFilterGuides(HELP_GUIDES_V1, role, side, feats), side);
     }
     return HELP_ROLE_INDEXES[key];
 }
 
 // After the model answers, drop any id this viewer may not see (a second check
 // behind the filtered index). Staff keep the other side list unchanged.
-function helpClampResult(result, role, audience) {
-    var idx = helpIndexFor(role, audience);
+function helpClampResult(result, role, audience, feats) {
+    var idx = helpIndexFor(role, audience, feats);
     var own = Object.prototype.hasOwnProperty;
     var ids = (result.guide_ids || []).filter(function(id) { return own.call(idx.ids, id); });
     var best = (result.best && own.call(idx.ids, result.best.guide)) ? result.best : null;
@@ -92838,10 +92858,10 @@ function helpUrlPath(u) {
 // The guide list for one role, one language and one side. Every private file
 // gets a signed link good for 15 minutes. Without the secret there are no
 // links: the text still comes, the pictures and videos are left out.
-async function helpBuildPayload(env, request, role, lang, audience) {
+async function helpBuildPayload(env, request, role, lang, audience, feats) {
     var origin = new URL(request.url).origin;
     var g = role || "anon";
-    var filtered = helpFilterGuides(HELP_GUIDES_V1, role, audience);
+    var filtered = helpFilterGuides(HELP_GUIDES_V1, role, audience, feats);
     var picked = helpPickLang(filtered, lang);
     var linked = true;
     async function link(rel) {
@@ -92900,7 +92920,7 @@ async function handleGetHelpGuides(request, env) {
         var lang = q.get("lang") === "en" ? "en" : "pt";
         var staff = HELP_ADMIN_TOKENS.indexOf(role) !== -1;
         var audience = staff ? (q.get("audience") === "client" ? "client" : "admin") : "client";
-        return helpNoStoreJson(await helpBuildPayload(env, request, role, lang, audience));
+        return helpNoStoreJson(await helpBuildPayload(env, request, role, lang, audience, helpViewerFeatures(user)));
     } catch (e) {
         console.error("help guides failed (" + (e && e.name) + ")");
         return jsonErr("Something went wrong", 500);
@@ -92973,7 +92993,7 @@ async function handleGetHelpFile(request, env, path) {
         if (!want || !helpSameText(want, s)) { return helpNotFound(); }
         var mayOpen = false;
         helpFileOwners(rel).forEach(function(id) {
-            if (HELP_GUIDE_BY_ID[id] && helpGuideVisibleTo(HELP_GUIDE_BY_ID[id], HELP_GUIDES_V1.groups, role)) { mayOpen = true; }
+            if (HELP_GUIDE_BY_ID[id] && helpGuideVisibleTo(HELP_GUIDE_BY_ID[id], HELP_GUIDES_V1.groups, role, "*")) { mayOpen = true; }
         });
         if (!mayOpen) { return helpNotFound(); }
 
@@ -93244,7 +93264,8 @@ async function handlePostHelpAsk(request, env) {
         // The search index is built for this viewer's role only, so the model is never
         // shown (and cannot name) a guide the viewer may not open. Role: verified session.
         var viewerRole = await helpViewerRole(env, user);
-        var roleIndex = helpIndexFor(viewerRole, audience);
+        var viewerFeats = helpViewerFeatures(user);
+        var roleIndex = helpIndexFor(viewerRole, audience, viewerFeats);
         var index = { text: roleIndex.text, ids: roleIndex.ids };
         if (isStaff) { index.other = HELP_OTHERS[audience]; }
 
@@ -93301,7 +93322,7 @@ async function handlePostHelpAsk(request, env) {
             var data = await res.json().catch(function() { return null; });
             var blocks = (data && Array.isArray(data.content)) ? data.content : [];
             var text = blocks.filter(function(x) { return x && x.type === "text" && x.text; }).map(function(x) { return x.text; }).join("");
-            result = helpClampResult(validateHelpReply(text, index, soon), viewerRole, audience);
+            result = helpClampResult(validateHelpReply(text, index, soon), viewerRole, audience, viewerFeats);
             if (result.kind === "coming_soon") {
                 // The words come from the saved row, never from the model.
                 var soonRow = null;

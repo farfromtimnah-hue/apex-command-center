@@ -25,7 +25,7 @@
 //
 //   deps = { fetch, open, seal, authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, now?, social?: { refresh, kitFor } }
 
-import { YT_AUTH_URL, YT_DATA, YT_REDIRECT, youtubeSetUp, ytCall, tokenRequest, revoke, youtubeDisconnect } from "./social-youtube.mjs";
+import { YT_AUTH_URL, YT_DATA, YT_REDIRECT, youtubeSetUp, ytCall, tokenRequest, revoke, youtubeDisconnect, cleanChannelText, cleanChannelHandle } from "./social-youtube.mjs";
 import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
 import { DAILY_CAP_DEFAULT } from "./social-publish.mjs";
 
@@ -77,11 +77,8 @@ function sameText(a, b) {
     for (let i = 0; i < Math.max(x.length, y.length); i++) { d |= (x.charCodeAt(i) || 0) ^ (y.charCodeAt(i) || 0); }
     return d === 0;
 }
-// Titles and handles are shown as plain text only: control, bidi override and zero width characters are removed, length capped.
-export function cleanChannelText(v, max) {
-    return Array.from(String(v === null || v === undefined ? "" : v).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").replace(/\s+/g, " ").trim()).slice(0, max || 80).join("");
-}
-const cleanHandle = (v) => cleanChannelText(v, 40).replace(/^@/, "").replace(/[^A-Za-z0-9._-]/g, "");
+export { cleanChannelText };
+const cleanHandle = cleanChannelHandle;
 const log = (what, code) => console.log("youtube client connect " + what + ": " + String(code === undefined || code === null ? "" : code).replace(/[^A-Za-z0-9 _.:-]/g, "").slice(0, 60));
 const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
 const notYet = (deps) => deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false });

@@ -412,6 +412,13 @@ export function readReachCsv(text) {
     return out;
 }
 
+// Titles and handles are shown as plain text only: control, bidi override and zero width characters are removed, length capped.
+// (Moved here from social-youtube-connect.mjs, which re-exports it, so the daily name refresh and the connect clean text the same way.)
+export function cleanChannelText(v, max) {
+    return Array.from(String(v === null || v === undefined ? "" : v).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").replace(/\s+/g, " ").trim()).slice(0, max || 80).join("");
+}
+export const cleanChannelHandle = (v) => cleanChannelText(v, 40).replace(/^@/, "").replace(/[^A-Za-z0-9._-]/g, "");
+
 // ---- one collection run for one channel --------------------------------------------
 class Stop extends Error { constructor(why, code) { super(why); this.why = why; this.code = code; } }
 
@@ -495,12 +502,32 @@ function savePostMetric(run, postId, metric, day, value) {
     ).bind(run.conn.business_id, postId, metric, day, value, iso(run.ms)));
 }
 
+// The channel's name and handle, read again. Only this channel's own row is touched (id, business and Google channel id all match),
+// only while the sign in still exists, and nothing is written when the text is the same (no wasted database write).
+// A missing or empty snippet changes nothing; an empty title keeps the saved name; no customUrl clears the handle (Google's current answer).
+function refreshName(run, item) {
+    try {
+        const s = item && item.snippet;
+        if (!s || typeof s !== "object") { return; }
+        const name = cleanChannelText(s.title, 80);
+        if (!name) { return; }
+        const handle = cleanChannelHandle(s.customUrl);
+        run.statements.push(run.env.DB.prepare(
+            "UPDATE social_connection SET name = ?, handle = ? WHERE id = ? AND business_id = ? AND account_id = ? AND sealed_refresh IS NOT NULL " +
+            "AND (name IS NOT ? OR handle IS NOT ?)"
+        ).bind(name, handle || null, run.conn.id, run.conn.business_id, run.conn.account_id, name, handle || null));
+    } catch (e) { /* the numbers job goes on */ }
+}
+
 // Every upload of the channel: titles, pictures, dates and the public counts.
 async function videos(run) {
-    const c = await call(run, YT_DATA + "/channels?part=contentDetails&mine=true");
+    // The channel's snippet rides on the same call (no extra request, no new permission): Google's rule is that the saved name and handle are
+    // refreshed within 30 days, so they are read again every run.
+    const c = await call(run, YT_DATA + "/channels?part=contentDetails,snippet&mine=true");
     if (!c.ok) { return null; }
     const item = (c.data.items || []).filter((x) => x && x.id === run.conn.account_id)[0];
     if (!item) { throw new Stop("absent"); }
+    refreshName(run, item);
     const uploads = item.contentDetails && item.contentDetails.relatedPlaylists && item.contentDetails.relatedPlaylists.uploads;
     if (!uploads) { return null; }
     const ids = [];

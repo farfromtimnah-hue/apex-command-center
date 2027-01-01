@@ -54,7 +54,7 @@ const VIDEO = { pt: "vidPT000001", en: "vidEN000001" };
 function google() {
   const g = {
     calls: [], alerts: [], revoked: [], jobs: {}, deletedJobs: [], refused: {}, revokeFails: false, scope: YT_SCOPES.join(" "),
-    pick: "pt", videoIds: { pt: [VIDEO.pt], en: [VIDEO.en] }, subs: { pt: 17, en: 9 }, refuseDimension: "", afterData: null
+    pick: "pt", videoIds: { pt: [VIDEO.pt], en: [VIDEO.en] }, subs: { pt: 17, en: 9 }, refuseDimension: "", afterData: null, snippet: null, channelItems: null
   };
   const reply = (body, status) => ({ ok: (status || 200) < 400, status: status || 200, json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
   g.deps = {
@@ -82,7 +82,8 @@ function google() {
         const part = u.pathname.split("/").pop();
         if (part === "channels") {
           if (g.afterData) { const f = g.afterData; g.afterData = null; await f(); }
-          return reply({ items: [{ id: CH[who] || "UCstranger00000000000000", statistics: { subscriberCount: String(g.subs[who] || 1), viewCount: "1234", videoCount: "3" }, contentDetails: { relatedPlaylists: { uploads: "UU-" + who } } }] });
+          if (g.channelItems) { return reply({ items: g.channelItems(who) }); }
+          return reply({ items: [{ id: CH[who] || "UCstranger00000000000000", snippet: g.snippet && g.snippet[who], statistics: { subscriberCount: String(g.subs[who] || 1), viewCount: "1234", videoCount: "3" }, contentDetails: { relatedPlaylists: { uploads: "UU-" + who } } }] });
         }
         if (part === "playlistItems") { return reply({ items: (g.videoIds[who] || []).map((id) => ({ contentDetails: { videoId: id } })) }); }
         if (part === "videos") {
@@ -274,6 +275,94 @@ try {
     };
     await socialTick(env, T0 + HOUR, g.deps);
     t("the old run's cleanup leaves a new Connect and a hand number alone", [n(env, "social_oauth_state"), n(env, "social_metric_daily", "source = 'hand'"), n(env, "social_job")], [1, 1, 0]);
+  }
+
+  // ── the name and handle are read again every day (Google: stored data refreshed within 30 days) ──
+  {
+    const seedOld = (env, id) => env.raw.prepare("UPDATE social_connection SET name = 'Old Name', handle = 'oldname' WHERE id = ?").run(id);
+    const nameOf = (env, id) => { const r = conn(env, id); return [r.name, r.handle]; };
+    // 1. a renamed channel: the row reads the new name and handle after one run
+    {
+      const env = makeEnv(), g = google();
+      await connect(env, g, "apex-youtube-pt");
+      seedOld(env, "apex-youtube-pt");
+      g.snippet = { pt: { title: "New Name", customUrl: "@newname" } };
+      await ticks(env, g, T0 + 8 * DAY, 3);
+      t("refresh 1: a renamed channel is saved with its new name and handle (the @ removed)", nameOf(env, "apex-youtube-pt"), ["New Name", "newname"]);
+      // unchanged text: no second write of that row
+      const before = n(env, "social_connection", "name = 'New Name'");
+      await ticks(env, g, T0 + 9 * DAY, 3);
+      t("refresh 1b: the same name again changes nothing and the row count is the same", [before, n(env, "social_connection", "name = 'New Name'")], [1, 1]);
+    }
+    // 2. Google sends no snippet: nothing changes
+    {
+      const env = makeEnv(), g = google();
+      await connect(env, g, "apex-youtube-pt");
+      seedOld(env, "apex-youtube-pt");
+      await ticks(env, g, T0 + 8 * DAY, 3);
+      t("refresh 2: no snippet in Google's answer: name and handle stay as saved, and the numbers job still ran", [nameOf(env, "apex-youtube-pt"), n(env, "social_post", "connection_id = 'apex-youtube-pt'") > 0], [["Old Name", "oldname"], true]);
+      g.snippet = { pt: { title: "", customUrl: "@ghost" } };
+      await ticks(env, g, T0 + 9 * DAY, 3);
+      t("refresh 2b: a snippet with an empty title is not trusted: nothing changes", nameOf(env, "apex-youtube-pt"), ["Old Name", "oldname"]);
+    }
+    // 3. another channel of the same login comes back: its name is never taken
+    {
+      const env = makeEnv(), g = google();
+      await connect(env, g, "apex-youtube-pt");
+      seedOld(env, "apex-youtube-pt");
+      g.channelItems = (who) => [{ id: CH.en, snippet: { title: "Other Channel", customUrl: "@other" }, statistics: { subscriberCount: "5" }, contentDetails: { relatedPlaylists: { uploads: "UU-en" } } }];
+      await ticks(env, g, T0 + 8 * DAY, 3);
+      t("refresh 3: only another channel came back: this row keeps its name, and the other row is not touched", [nameOf(env, "apex-youtube-pt"), conn(env, "apex-youtube-en").name === "Other Channel"], [["Old Name", "oldname"], false]);
+      g.channelItems = (who) => [
+        { id: CH.en, snippet: { title: "Other Channel", customUrl: "@other" }, statistics: { subscriberCount: "5" } },
+        { id: CH.pt, snippet: { title: "Right One", customUrl: "@rightone" }, statistics: { subscriberCount: "17" }, contentDetails: { relatedPlaylists: { uploads: "UU-pt" } } }];
+      await ticks(env, g, T0 + 9 * DAY, 3);
+      t("refresh 3b: with both back, this row takes its own channel's name only", [nameOf(env, "apex-youtube-pt"), conn(env, "apex-youtube-en").name !== "Other Channel"], [["Right One", "rightone"], true]);
+    }
+    // 4. hostile text is stored cleaned and capped
+    {
+      const env = makeEnv(), g = google();
+      await connect(env, g, "apex-youtube-pt");
+      g.snippet = { pt: { title: "Bad\u202e Na\u200bme\u0000" + "x".repeat(200), customUrl: "@ha<b>nd\u202ele" + "y".repeat(100) } };
+      await ticks(env, g, T0 + 8 * DAY, 3);
+      const [nm, hd] = nameOf(env, "apex-youtube-pt");
+      t("refresh 4: control, bidi and zero width characters are removed, the name is capped at 80 and the handle at 40 (cut first, as at connect) with only handle characters", [nm.startsWith("Bad Name"), Array.from(nm).length, /[\u0000-\u001f\u202a-\u202e\u200b]/.test(nm), hd.length <= 40 && hd.length > 30, /^[A-Za-z0-9._-]+$/.test(hd)], [true, 80, false, true, true]);
+      g.snippet = { pt: { title: "Plain Name" } };
+      await ticks(env, g, T0 + 9 * DAY, 3);
+      t("refresh 4b: no customUrl from Google clears the saved handle (Google's current answer), the name updates", nameOf(env, "apex-youtube-pt"), ["Plain Name", null]);
+    }
+    // 5. disconnected while the run works: no name is written
+    {
+      const env = makeEnv(), g = google();
+      await connect(env, g, "apex-youtube-pt");
+      seedOld(env, "apex-youtube-pt");
+      g.snippet = { pt: { title: "Late Name", customUrl: "@late" } };
+      g.afterData = async () => { await socialYoutubeDisconnect(env, "apex", "apex-youtube-pt", T0 + 8 * DAY, g.deps); };
+      await ticks(env, g, T0 + 8 * DAY, 3);
+      t("refresh 5: the sign in was removed during the run: the new name is never written, and nothing of the channel is left", [nameOf(env, "apex-youtube-pt"), conn(env, "apex-youtube-pt").sealed_refresh, saved(env, "apex-youtube-pt")], [["Old Name", "oldname"], null, 0]);
+    }
+    // 5b. a refused sign in: no new name is written with a dead grant
+    {
+      const env = makeEnv(), g = google();
+      await connect(env, g, "apex-youtube-pt");
+      g.snippet = { pt: { title: "Will Go", customUrl: "@go" } };
+      await ticks(env, g, T0 + 8 * DAY, 3);
+      g.refused.pt = true;
+      g.snippet = { pt: { title: "Never Seen", customUrl: "@never" } };
+      await socialTick(env, T0 + 16 * DAY, g.deps);
+      await socialTick(env, T0 + 16 * DAY + 5 * 60000, g.deps);
+      t("refresh 5b: Google refuses the sign in (invalid_grant): the new name is not written, the existing revoke and delete rules are untouched", nameOf(env, "apex-youtube-pt"), ["Will Go", "go"]);
+    }
+    // 6. both of Apex's own channels refresh
+    {
+      const env = makeEnv(), g = google();
+      await connect(env, g, "apex-youtube-pt"); await connect(env, g, "apex-youtube-en");
+      g.snippet = { pt: { title: "PT New", customUrl: "@ptnew" }, en: { title: "EN New", customUrl: "@ennew" } };
+      await ticks(env, g, T0 + 8 * DAY, 6);
+      t("refresh 6: both of Apex's own channels are refreshed", [nameOf(env, "apex-youtube-pt"), nameOf(env, "apex-youtube-en")], [["PT New", "ptnew"], ["EN New", "ennew"]]);
+    }
+    // the code path reads the snippet in the existing call, with no extra Google request
+    t("refresh 7: one channels call carries contentDetails and snippet together (no extra request), and no new permission is added", [/channels\?part=contentDetails,snippet&mine=true/.test(moduleSrc), YT_SCOPES.length], [true, 2]);
   }
 
   // ── connected: numbers, collection, the report job ────────────────────────

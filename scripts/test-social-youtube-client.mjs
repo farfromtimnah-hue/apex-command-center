@@ -645,6 +645,31 @@ async function fullBusiness(env, g, who, business, tokens) {
         t("a channel that needs Reconnect is not asked again tick after tick (no loop), and its state route says so", [g.tokenCalls.slice(tries).filter((c) => c.params.refresh_token === S.refresh).length, (await Y(env, g, "client:test", "GET", "/state")).json.channel.health, (await portal(env, g, "client:test", "GET", "/api/portal/social/posts")).json.youtube_accounts[0].health], [0, "needs_reconnect", "needs_reconnect"]);
     });
 }
+// ============ the name and handle are read again every day, per business (Google: refreshed within 30 days) ==================
+{
+    const env = makeEnv(), g = google(env);
+    await withList([CLIENT, CLIENT_B], async () => {
+        g.issue = { refresh: S.refresh, access: S.access }; await connectYoutube(env, g, "client:test");
+        g.issue = { refresh: S.bRefresh, access: S.bAccess }; await connectYoutube(env, g, "client:b");
+        const names = () => ({ a: [ytConn(env, CLIENT).name, ytConn(env, CLIENT).handle], b: [ytConn(env, CLIENT_B).name, ytConn(env, CLIENT_B).handle], apex: rows(env, "SELECT id, name, handle FROM social_connection WHERE business_id = 'apex' AND network = 'youtube' ORDER BY id") });
+        const before = names();
+        // a row of another business that holds the SAME Google channel id: a refresh for this client must not touch it
+        env.raw.prepare("INSERT INTO social_connection (id, business_id, network, account_key, language, name, handle, account_id, sealed_refresh, scopes, state) VALUES ('twin-row', ?, 'youtube', 'twin', 'en', 'Twin Name', 'twin', ?, 'sealed:twin', ?, 'connected')").run(CLIENT_B, CLIENT_CH, YT_CLIENT_SCOPES.join(" "));
+        // only the first client's channel is renamed at Google
+        g.owns[S.access] = [{ id: CLIENT_CH, title: "Renamed Client\u202e\u200b", handle: "@renamed.client" }];
+        env.raw.exec("DELETE FROM social_metric_daily; DELETE FROM social_job; DELETE FROM social_usage; DELETE FROM social_usage_business; UPDATE social_connection SET last_manual_at = NULL");
+        for (let i = 1; i <= 6; i++) { await socialTick(env, T0 + i * 5 * MIN, g.deps); }
+        const after = names();
+        t("client refresh 1: a client's renamed channel is saved (cleaned) on that client's own row", after.a, ["Renamed Client", "renamed.client"]);
+        t("client refresh 2: another business's channel row, Apex's two channels take only their OWN Google answer (same names, their own handles), and a row of another business holding the same Google channel id is not touched", [after.b, after.apex, rows(env, "SELECT name, handle FROM social_connection WHERE id = 'twin-row'")], [before.b, [{ id: "apex-youtube-en", name: "Apex Business System", handle: "apexbusinesssystem" }, { id: "apex-youtube-pt", name: "Apex Business System BR", handle: "apexbr" }], [{ name: "Twin Name", handle: "twin" }]]);
+        t("client refresh 3: the rename arrives in the existing channels call (contentDetails and snippet together), with the client's own sign in", [g.gcalls.some((c) => c.auth === "Bearer " + S.access && c.path === "/youtube/v3/channels" && /snippet/.test(c.query) && /contentDetails/.test(c.query))], [true]);
+        // the client's own screen shows the new name, and a later rename at the other business only changes that business
+        g.owns[S.bAccess] = [{ id: B_CH, title: "B Renamed", handle: "@brenamed" }];
+        env.raw.exec("DELETE FROM social_job");
+        for (let i = 7; i <= 12; i++) { await socialTick(env, T0 + i * 5 * MIN, g.deps); }
+        t("client refresh 4: the other business is refreshed on its own row, and the first client's row is unchanged by it", [ytConn(env, CLIENT_B).name, ytConn(env, CLIENT_B).handle, ytConn(env, CLIENT).name, rows(env, "SELECT name FROM social_connection WHERE id = 'twin-row'")[0].name], ["B Renamed", "brenamed", "Renamed Client", "Twin Name"]);
+    });
+}
 {   // while an Apex post is about to go out, no client work runs
     const env = makeEnv(), g = google(env);
     await connectYoutube(env, g);

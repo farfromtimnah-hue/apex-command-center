@@ -330,6 +330,26 @@ export async function subscribePage(deps, pageId, pageToken, fields) {
     return await metaGraph(deps, pageToken, "POST", "/" + pageId + "/subscribed_apps", { subscribed_fields: (fields || []).join(",") });
 }
 
+// ---- one Page, one subscription per app ---------------------------------------------------------------------------------
+// A Page holds ONE subscribed_apps entry per app. When the client social tools and the lead ads tools run on the SAME app
+// (Lead Sync), their two features write that one entry: the lead code sends "leadgen", the social code sends its five fields,
+// and either one's DELETE removes the whole entry. So each feature reads its own app's entry first, sends the UNION of what is
+// there and what it wants, and on turning off removes only its own fields (DELETE only when nothing else is left).
+// UNPROVEN (Meta does not say): whether POST subscribed_fields replaces the list or merges into it. The union is right under
+// both. If it merges, a turned off feature's fields stay subscribed until the whole entry is deleted: harmless (events of a
+// business that is disconnected are dropped) and never loses the other feature.
+const FIELD_NAME = /^[A-Za-z0-9_]{1,60}$/;
+export async function ownSubscribedFields(deps, pageId, pageToken, appId) {
+    if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(appId))) { return { ok: false, kind: "other" }; }
+    const r = await metaGraph(deps, pageToken, "GET", "/" + pageId + "/subscribed_apps", {});
+    if (!r.ok) { return { ok: false, kind: r.kind }; }
+    const list = Array.isArray(r.data.data) ? r.data.data : [];
+    const own = list.find((a) => a && String(a.id) === String(appId));
+    const fields = own && Array.isArray(own.subscribed_fields) ? own.subscribed_fields.filter((x) => typeof x === "string" && FIELD_NAME.test(x)) : [];
+    return { ok: true, fields };
+}
+export const unionFields = (have, want) => Array.from(new Set((have || []).concat(want || [])));
+
 // Meta signs the raw bytes of a webhook. Constant time compare; never throws.
 export async function verifySignature(rawBody, header, appSecret) {
     try {

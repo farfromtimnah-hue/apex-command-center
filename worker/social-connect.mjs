@@ -16,7 +16,7 @@
 //  - which Page fields POST /{page-id}/subscribed_apps accepts for this app: the wider list is tried first and, only if
 //    Meta refuses, the two fields the staff setup already uses.
 
-import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes, clientMetaApp } from "./social-meta.mjs";
+import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes, clientMetaApp, ownSubscribedFields, unionFields } from "./social-meta.mjs";
 import { deleteInboxConnectionData, inboxReady } from "./social-inbox.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
 import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
@@ -278,9 +278,14 @@ function featuresOf(granted, hasInstagram) {
 }
 async function subscribe(env, deps, pageId, pageToken) {
     const g = graphDeps(env, deps);
+    // With the client app set, the Page's entry for THAT app may already hold another feature's fields (lead ads on Lead Sync):
+    // they are read and kept. If the read fails, today's plain subscribe is used (a fresh connect must not be lost to a read).
+    const c = clientMetaApp(env);
+    const have = c.mode === "client" ? await ownSubscribedFields(g, pageId, pageToken, c.appId) : null;
     for (const fields of [PAGE_FIELDS_WIDE, PAGE_FIELDS_BASE]) {
-        const r = await metaGraph(g, pageToken, "POST", "/" + pageId + "/subscribed_apps", { subscribed_fields: fields.join(",") });
-        if (r.ok) { return { ok: true, fields }; }
+        const send = have && have.ok ? unionFields(have.fields, fields) : fields;
+        const r = await metaGraph(g, pageToken, "POST", "/" + pageId + "/subscribed_apps", { subscribed_fields: send.join(",") });
+        if (r.ok) { return { ok: true, fields: send }; }
         if (r.kind === "auth" || r.kind === "transient" || r.kind === "rate") { return { ok: false, kind: r.kind }; }
     }
     return { ok: false, kind: "refused" };
@@ -366,6 +371,20 @@ async function stateAction(env, deps, business, ms) {
     });
 }
 
+// Turns OUR fields off on a Page. Old behavior (no client app set): delete the Page's whole entry for this app. With the client app
+// set: read the entry, send back what is left after removing the five social fields, and delete it only when nothing else is
+// left (lead ads on the same app keep their leadgen). If the read fails nothing is changed at Meta and the answer is "not done".
+async function unsubscribeOwn(env, deps, pageId, token) {
+    const g = graphDeps(env, deps);
+    const c = clientMetaApp(env);
+    if (c.mode !== "client") { return await metaGraph(g, token, "DELETE", "/" + pageId + "/subscribed_apps", {}); }
+    const have = await ownSubscribedFields(g, pageId, token, c.appId);
+    if (!have.ok) { return { ok: false, kind: have.kind }; }
+    const rest = have.fields.filter((f) => !PAGE_FIELDS_WIDE.includes(f));
+    return rest.length ? await metaGraph(g, token, "POST", "/" + pageId + "/subscribed_apps", { subscribed_fields: rest.join(",") })
+        : await metaGraph(g, token, "DELETE", "/" + pageId + "/subscribed_apps", {});
+}
+
 // ---- disconnect: erases everything Apex holds for this business's social tools ----------------------------------------------------
 async function disconnectAction(env, deps, business, body, ms) {
     if (body.confirm !== true) { return bad(deps); }
@@ -375,7 +394,7 @@ async function disconnectAction(env, deps, business, body, ms) {
         if (!c.sealed_token || !DIGITS.test(String(c.account_id || ""))) { continue; }
         try {
             const token = await deps.open(env, c.sealed_token);
-            const r = token ? await metaGraph(graphDeps(env, deps), token, "DELETE", "/" + c.account_id + "/subscribed_apps", {}) : { ok: false };
+            const r = token ? await unsubscribeOwn(env, deps, c.account_id, token) : { ok: false };
             unsubscribed = !!r.ok;
         } catch (e) { unsubscribed = false; log("unsubscribe failed", e); }
     }

@@ -17,7 +17,7 @@ const indexSrc = read("worker/index.js");
 
 const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "tokenEncKey", "tokenIsSealed", "tokenSeal", "tokenOpen", "bytesToB64", "b64ToBytes", "gmStr", "gmEstNewToken",
   "metaSettings", "metaTablesReady", "metaNotAvailable", "metaPlain", "metaHex", "metaHmac", "metaSafeEqual", "metaB64urlToBytes", "metaScrub", "metaFetch", "metaGraph", "metaErrTransient",
-  "metaSubscribePage", "metaRemoveConnection", "metaAfter", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook", "handleMetaWebhookRoute",
+  "metaSubscribePage", "metaKeepApp", "metaOwnFields", "metaRemoveConnection", "metaAfter", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook", "handleMetaWebhookRoute",
   "metaProcessMany", "metaRetryStored", "metaFlagReconnect", "metaProcessEvent", "metaLeadAdRead", "metaLeadAdSave", "metaParseSignedRequest", "metaClearRawCopies", "handlePostMetaDataDeletion",
   "handleMetaDeletionRoute", "metaFmtDateEastern", "handleGetMetaDeletionStatus"];
 const VARS = ["DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "APEX_TIMEZONE", "META", "META_LEAD_ORIGEM", "META_ACTOR", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];

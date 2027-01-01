@@ -21,7 +21,7 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "gmLogLeadEvents", "gmInsertLead", "gmLeadKeyFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "resolveRequestZone", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
   "metaSettings", "metaTablesReady", "metaNotAvailable", "metaPlain", "metaOwnerGuard", "metaHex", "metaHmac", "metaSafeEqual",
   "metaB64urlToBytes", "metaScrub", "metaFetch", "metaGraph", "metaErrTransient", "metaRedirectUri", "metaDialogUrl", "metaBack",
-  "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "metaConnectApply", "handlePostGmMetaFinish", "metaStatusPayload", "metaSubscribePage", "metaRemoveConnection", "metaGrantedPages",
+  "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "metaConnectApply", "handlePostGmMetaFinish", "metaStatusPayload", "metaSubscribePage", "metaKeepApp", "metaOwnFields", "metaRemoveConnection", "metaGrantedPages",
   "handleGetGmMetaStatus", "handlePostGmMetaConnect", "handlePostGmMetaPages", "handlePostGmMetaDisconnect", "metaAfter",
   "handleGetMetaCallback", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook",
   "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent", "metaLeadAdRead", "metaLeadAdSave",

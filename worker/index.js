@@ -55649,6 +55649,34 @@ async function metaStatusPayload(env, clientId) {
     };
 }
 
+// One Page holds ONE subscribed_apps entry per app. Once the client social tools run on this same app (Lead Sync), the social code
+// writes that entry too, and either feature's DELETE would remove the other's fields. So, ONLY when the client Meta app is set
+// (the same rule as clientMetaApp in worker/social-meta.mjs: SOCIAL_CLIENT_META_APP_ID digits and SOCIAL_CLIENT_META_APP_SECRET),
+// lead ads read their own app's entry first, keep the other fields, and remove only "leadgen" when they turn off.
+// With no client app set every function below is skipped and metaSubscribePage is exactly what it was.
+// UNPROVEN (Meta does not say): whether POST subscribed_fields replaces the list or merges into it; the union is right under both.
+function metaKeepApp(env) {
+    var id = String((env && env.SOCIAL_CLIENT_META_APP_ID) || "").trim();
+    var secret = String((env && env.SOCIAL_CLIENT_META_APP_SECRET) || "").trim();
+    if (!/^[0-9]{1,40}$/.test(id) || !secret) { return ""; }
+    return String((env && env.META_APP_ID) || "").trim();
+}
+
+// The fields this app already has on the Page, or null when they could not be read.
+async function metaOwnFields(appId, pageId, token) {
+    if (!/^[0-9]{1,40}$/.test(String(appId || ""))) { return null; }
+    try {
+        var r = await metaGraph("GET", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { access_token: token }, [token]);
+        var list = r && Array.isArray(r.data) ? r.data : [];
+        var own = null;
+        list.forEach(function(a) { if (a && String(a.id) === String(appId)) { own = a; } });
+        var fields = own && Array.isArray(own.subscribed_fields) ? own.subscribed_fields : [];
+        return fields.filter(function(f) { return typeof f === "string" && /^[A-Za-z0-9_]{1,60}$/.test(f); });
+    } catch (e) {
+        return null;
+    }
+}
+
 // Turns one stored Page's lead events on or off at Meta and records the
 // result. Returns true when the Page ended in the state that was asked for.
 async function metaSubscribePage(env, clientId, pageId, on) {
@@ -55668,7 +55696,17 @@ async function metaSubscribePage(env, clientId, pageId, on) {
         }
         try {
             if (!token) { throw new Error("The stored Page token could not be opened"); }
-            await metaGraph("POST", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { subscribed_fields: META.subscribed_fields, access_token: token }, [token]);
+            var sendFields = META.subscribed_fields;
+            var keepApp = metaKeepApp(env);
+            if (keepApp) {
+                // the other feature's fields are kept; if the read fails, today's plain subscribe is used (a lead Page must not be lost to a read)
+                var have = await metaOwnFields(keepApp, pageId, token);
+                if (have) {
+                    var seen = {};
+                    sendFields = have.concat(META.subscribed_fields.split(",")).filter(function(f) { if (seen[f]) { return false; } seen[f] = true; return true; }).join(",");
+                }
+            }
+            await metaGraph("POST", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { subscribed_fields: sendFields, access_token: token }, [token]);
             await env.DB.prepare("UPDATE gm_meta_pages SET subscribed = 1, last_error = NULL, updated_at = datetime('now') WHERE id = ?").bind(page.id).run();
             return true;
         } catch (e) {
@@ -55682,7 +55720,22 @@ async function metaSubscribePage(env, clientId, pageId, on) {
     var other = await env.DB.prepare("SELECT id FROM gm_meta_pages WHERE page_id = ? AND client_id <> ? AND subscribed = 1 LIMIT 1").bind(pageId, clientId).first();
     if (!other && token && page.subscribed) {
         try {
-            await metaGraph("DELETE", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { access_token: token }, [token]);
+            var keepApp2 = metaKeepApp(env);
+            var own = keepApp2 ? await metaOwnFields(keepApp2, pageId, token) : [];
+            if (!keepApp2) {
+                await metaGraph("DELETE", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { access_token: token }, [token]);
+            } else if (own === null) {
+                // the entry could not be read: nothing is changed at Meta (a DELETE could take the social fields with it); a stray
+                // leadgen notification for a Page that is off is stored as unmatched and does nothing
+                console.error("meta unsubscribe skipped: the Page's subscription could not be read");
+            } else {
+                var rest = own.filter(function(f) { return META.subscribed_fields.split(",").indexOf(f) === -1; });
+                if (rest.length) {
+                    await metaGraph("POST", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { subscribed_fields: rest.join(","), access_token: token }, [token]);
+                } else {
+                    await metaGraph("DELETE", "/" + encodeURIComponent(pageId) + "/subscribed_apps", { access_token: token }, [token]);
+                }
+            }
         } catch (e2) {
             console.error("meta unsubscribe failed: " + metaScrub(e2 && e2.message, [token]));
         }

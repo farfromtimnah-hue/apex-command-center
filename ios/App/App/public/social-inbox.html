@@ -344,6 +344,7 @@
     .ib-cnt { font-size: 13px; font-weight: 700; border-radius: 99px; padding: 2px 11px; background: var(--ib-fill); color: var(--ib-ink2); }
     .ib-cnt.is-un { background: var(--gold); color: var(--text); }
     .ib-cbody { display: none; }
+    .ib-cbody > .empty-state { padding: 18px 20px; }
     .ib-box.is-open > .ib-cbody { display: block; animation: ib-fade .22s ease; }
     @keyframes ib-fade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
     @media (prefers-reduced-motion: reduce) { .ib-box.is-open > .ib-cbody, .ib-conv, .ib-tpanel { animation: none; } .ib-chev, .ib-sw i, .ib-sw i::after, .ib-btn { transition: none; } }
@@ -640,11 +641,11 @@ function escHtml(str) {
       b.addEventListener("click", fn);
       return b;
     }
-    function networkName(n) { return n === "instagram" ? "Instagram" : "Facebook"; }
+    function networkName(n) { return n === "instagram" ? "Instagram" : (n === "youtube" ? "YouTube" : "Facebook"); }
     // The one place that draws a network mark: the real logo file, or the network name in words if the file is missing.
     // named = also write the name next to the logo.
     function netIcon(network, named) {
-      var name = LOGO_NAMES[network] || String(network || ""), file = LOGO_NAMES[network] ? "assets/logos/" + network + ".png" : "";
+      var name = LOGO_NAMES[network] || String(network || ""), file = LOGO_NAMES[network] ? "assets/logos/" + network + (network === "youtube" ? ".svg" : ".png") : "";
       var img = el("img", "inbox-logo");
       img.setAttribute("src", file); img.setAttribute("alt", name);
       img.addEventListener("error", function () { img.replaceWith(named ? document.createTextNode("") : el("span", "inbox-net", name)); });
@@ -1014,13 +1015,19 @@ function escHtml(str) {
       h.appendChild(el("span", "ib-ico ib-ico-chev ib-chev"));
       icons.forEach(function (n) { h.appendChild(n); });
       h.appendChild(el("h3", "", title));
-      h.appendChild(el("span", "ib-cnt" + (un ? " is-un" : ""), un ? un + " " + t("não lidas", "unread") : t("tudo lido", "all read")));
-      h.appendChild(el("span", "ib-sp"));
-      h.appendChild(el("span", "ib-tm", list.length + " " + (list.length === 1 ? t("conversa", "conversation") : t("conversas", "conversations"))));
+      // a channel with no conversation at all is folded, never hidden: it says so instead of "all read"
+      if (!list.length) { h.appendChild(el("span", "ib-cnt", t("Nenhuma mensagem ainda", "No messages yet"))); h.appendChild(el("span", "ib-sp")); }
+      else {
+        h.appendChild(el("span", "ib-cnt" + (un ? " is-un" : ""), un ? un + " " + t("não lidas", "unread") : t("tudo lido", "all read")));
+        h.appendChild(el("span", "ib-sp"));
+        h.appendChild(el("span", "ib-tm", list.length + " " + (list.length === 1 ? t("conversa", "conversation") : t("conversas", "conversations"))));
+      }
       h.addEventListener("click", function () { state.collapsed[key] = open ? "closed" : "open"; renderViews(); });
       box.appendChild(h);
       var body = el("div", "ib-cbody");
-      if (sub) {
+      if (!list.length) {
+        body.appendChild(el("div", "empty-state", t("Nenhuma mensagem ainda. Quando alguém escrever neste canal, a conversa aparece aqui.", "No messages yet. When someone writes on this channel, the conversation shows up here.")));
+      } else if (sub) {
         TYPE_ORDER.forEach(function (k) {
           var part = list.filter(function (i) { return i.type === k; });
           if (!part.length) { return; }
@@ -1033,11 +1040,14 @@ function escHtml(str) {
     }
     function accountOrder() {
       var list = (state.accounts && state.accounts.length ? state.accounts : ((state.data && state.data.accounts) || [])).slice();
-      var rank = function (a) { return (a.network === "instagram" ? 0 : 1) * 2 + (a.language === "pt" ? 1 : 0); };
+      // staff: Portuguese channels first, then English; inside each language Instagram, Facebook, YouTube. A client login keeps its old order.
+      var net = function (a) { return a.network === "instagram" ? 0 : (a.network === "facebook" ? 1 : 2); };
+      var rank = CLIENT_MODE ? function (a) { return (a.network === "instagram" ? 0 : 1) * 2 + (a.language === "pt" ? 1 : 0); } : function (a) { return (a.language === "pt" ? 0 : 1) * 3 + net(a); };
       list.sort(function (a, b) { return rank(a) - rank(b); });
       return list;
     }
     // The Channels view: one glass box per connected account (from the real connection rows); the Mail view: one list of everything.
+    function isFiltered() { return !!(state.filters.network || state.filters.language || state.filters.connection_id || state.filters.status || state.filters.q || state.skills); }
     function renderViews() {
       parkDetail();
       var host = document.getElementById("inboxList");
@@ -1046,7 +1056,7 @@ function escHtml(str) {
       var items = currentItems();
       if (!state.data && !state.loadError) { parts.push(el("div", "empty-state", t("Carregando...", "Loading..."))); }
       else if (!items.length) {
-        var filtered = !!(state.filters.network || state.filters.language || state.filters.connection_id || state.filters.status || state.filters.q || state.skills);
+        var filtered = isFiltered();
         if (state.show === "inbox" && !filtered) {
           var z = el("div", "ib-box ib-zero", t("Caixa zerada", "Inbox zero"));
           z.appendChild(el("small", "", t("Tudo resolvido. Uma nova mensagem de qualquer pessoa traz a conversa de volta para cá.", "Everything is handled. A new message from anyone brings their conversation back here.")));
@@ -1066,6 +1076,15 @@ function escHtml(str) {
         if (rest.length) { parts.push(boxNode("other", t("Outras contas", "Other accounts"), [], rest, true, true, state.org)); }
       } else {
         parts.push(boxNode("all", t("Todas as mensagens", "All messages"), [], items, true, true, false));
+      }
+      // staff, Channels view, no filter: every channel that has no conversation yet sits underneath, folded, saying so (fold, never hide)
+      if (state.view === "ch" && !CLIENT_MODE && state.data && !isFiltered()) {
+        var has = {};
+        items.forEach(function (i) { has[i.connection_id] = true; });
+        accountOrder().forEach(function (a) {
+          if (has[a.id]) { return; }
+          parts.push(boxNode(a.id, channelWords(a.network, a.language) + (a.name ? " \u00b7 " + a.name : ""), [netIcon(a.network), flagNode(a.language)], [], state.collapsed[a.id] === "open", false, false));
+        });
       }
       if (!CLIENT_MODE && state.nextBefore) { var more = el("div", "ib-load"); more.appendChild(btn(t("Ver mais antigas", "Load older"), "ib-btn", loadMore)); parts.push(more); }
       // an item opened by its address (or one the filters now hide) still shows its panel, at the top

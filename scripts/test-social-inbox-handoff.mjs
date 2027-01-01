@@ -290,7 +290,7 @@ try {
       t("the row says For Pra. Alice with the label and the note as plain characters", ["For Pra. Alice", "Needs developer", "<b>look</b> at the price", "from Nicole"].filter((w) => !c.text().includes(w)), []);
       t("no black letter squares: no ig or f marks", c.all(c.doc.nodes.inboxList, (n) => /inbox-ico/.test(n.className)).length, 0);
       const imgs = c.all(c.doc.nodes.inboxList, (n) => n.tagName === "IMG");
-      t("each row shows the real logo image from assets/logos with the network as alt text", imgs.map((i) => [i.getAttribute("src"), i.getAttribute("alt")]), [["assets/logos/instagram.png", "Instagram"], ["assets/logos/facebook.png", "Facebook"]]);
+      t("each row shows the real logo image from assets/logos with the network as alt text (Portuguese channel first: Facebook Portuguese, then Instagram English)", imgs.map((i) => [i.getAttribute("src"), i.getAttribute("alt")]), [["assets/logos/facebook.png", "Facebook"], ["assets/logos/instagram.png", "Instagram"]]);
       t("the network name is also written in words", ["Instagram", "Facebook"].filter((w) => !c.text().includes(w)), []);
       const bare = c.win.netIcon("instagram"); bare.fire("error");
       t("a missing logo file falls back to the network name in words, never a letter square", [bare.tagName, !!bare.replacedBy, bare.replacedBy && bare.replacedBy.textContent], ["IMG", true, "Instagram"]);

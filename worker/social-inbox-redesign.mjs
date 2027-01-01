@@ -109,7 +109,7 @@ async function listItems(request, env, deps, ms, actor) {
     const f = buildFilters(q, mine, actor);
     const cur = before ? before.split("|") : null;
     const curBind = cur ? [cur[0], cur[0], cur[1]] : [];
-    const conns = (await env.DB.prepare("SELECT id, network, language, name, handle FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network DESC, language DESC").bind(BIZ).all()).results || [];
+    const conns = (await env.DB.prepare("SELECT id, network, language, name, handle FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram', 'youtube') ORDER BY network DESC, language DESC").bind(BIZ).all()).results || [];
 
     // 1 direct messages: open = Inbox, done = Archived (an inbound message already reopens a done conversation)
     const dmStatus = f.dmStatus || (arch ? "done" : "open");

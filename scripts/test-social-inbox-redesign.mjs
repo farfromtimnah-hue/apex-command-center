@@ -199,6 +199,7 @@ const ment = (env, id, o) => env.raw.prepare("INSERT INTO social_inbox_mention (
   env.raw.exec("INSERT INTO social_inbox_conversation (id, business_id, connection_id, network, customer_key, last_message_at, status, unread_count) VALUES ('cx1','client-x','cx-fb','facebook','z1','" + iso(T0 + 2 * HOUR) + "','open',5)");
   h.as("alice@x.test", "alice");
   const r = await h.plus("items");
+  t("the items route lists every Apex channel account, YouTube too (the Channels view folds the ones with no conversation); ids, names, no token", [r.body.accounts.map((x) => x.id).sort(), r.body.accounts.some((x) => "sealed_token" in x || "token" in x)], [["apex-facebook-en", "apex-facebook-pt", "apex-instagram-en", "apex-instagram-pt", "apex-youtube-en", "apex-youtube-pt"], false]);
   const keys = r.body.items.map((i) => i.key);
   t("Inbox: one merged list, newest first: DM + comment threads + mention; no spam, no blocked, no deleted comment, nothing of another business", keys, ["dm:d1", "comment:c1", "mention:mn1", "dm:d3", "dm:d2", "comment:c3", "comment:c4"]);
   const by = Object.fromEntries(r.body.items.map((i) => [i.key, i]));

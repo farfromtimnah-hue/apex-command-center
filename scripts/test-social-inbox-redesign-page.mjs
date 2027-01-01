@@ -64,7 +64,7 @@ FakeNode.prototype.replaceWith = function (n) { this.replacedBy = n; };
 
 const T0 = Date.parse("2026-12-30T20:00:00Z");
 const iso = (m) => new Date(T0 + m * 60000).toISOString();
-const ACCOUNTS = [{ id: "ig-en", network: "instagram", language: "en", name: "apex.en", health: "ok" }, { id: "ig-pt", network: "instagram", language: "pt", name: "apex.pt", health: "ok" }, { id: "fb-en", network: "facebook", language: "en", name: "Apex Page", health: "ok" }, { id: "fb-pt", network: "facebook", language: "pt", name: "Apex Pagina", health: "ok" }];
+const ACCOUNTS = [{ id: "ig-en", network: "instagram", language: "en", name: "apex.en", health: "ok" }, { id: "ig-pt", network: "instagram", language: "pt", name: "apex.pt", health: "ok" }, { id: "fb-en", network: "facebook", language: "en", name: "Apex Page", health: "ok" }, { id: "fb-pt", network: "facebook", language: "pt", name: "Apex Pagina", health: "ok" }, { id: "yt-en", network: "youtube", language: "en", name: "Apex Business System", health: "ok" }, { id: "yt-pt", network: "youtube", language: "pt", name: "Apex Business System BR", health: "ok" }];
 const STAFF = [{ id: "aaaaaaaaaaaaaaaaaaaa", email: "nicole@x.test", name: "Nicole", role: "developer", has_picture: false }, { id: "bbbbbbbbbbbbbbbbbbbb", email: "rafa@x.test", name: "Pr. Rafa", role: "rafa", has_picture: true }];
 const TOPICS = [{ id: "topic-tech-support", name: "Tech support", retired: false }, { id: "topic-sales-help", name: "Sales help", retired: false }];
 const TEMPLATES = [
@@ -156,27 +156,39 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const tb = c.tb();
   t("the toolbar: the title, Channels | Mail, Inbox (n) | Archived (n), the organize switch, Templates and New topic", [c.btnByText(tb, "Channels") ? true : false, c.btnByText(tb, "Mail") ? true : false, c.btnByText(tb, "Inbox (6)") ? true : false, c.btnByText(tb, "Archived (0)") ? true : false, /Organize by category \(DM, Comment, Story, Collab\)/.test(tb.textContent), !!c.btnByText(tb, "Templates"), !!c.btnByText(tb, "New topic"), /Inbox/.test(tb.textContent)], [true, true, true, true, true, true, true, true]);
   t("the My skills switch is hidden for a person with no skill", c.find(tb, (n) => n.id === "ibSkills").parentNode.hidden, true);
-  t("Channels view: one glass box per connected channel account that has items (the Facebook Portuguese account has none and is not shown)", c.boxes().length, 3);
+  t("Channels view: one glass box per channel account; the three with conversations first, then the three with none, folded (the Facebook Portuguese account, YouTube Portuguese and YouTube English)", c.boxes().length, 6);
   const heads = c.boxes().map((b) => b.children[0].textContent.replace(/\s+/g, " "));
-  t("each box says its network, language, account, unread count and conversation count", [/Instagram English · apex\.en/.test(heads[0]) && /3 unread/.test(heads[0]) && /4 conversations/.test(heads[0]), /Instagram Portuguese · apex\.pt/.test(heads[1]) && /1 unread/.test(heads[1]), /Facebook English/.test(heads[2]) && /all read/.test(heads[2])], [true, true, true]);
-  t("a box with an unread item starts OPEN, a box where everything is read starts closed", c.boxes().map((b) => /is-open|ib-box/.test(b.className) && / is-open/.test(" " + b.className)), [true, true, false]);
-  t("the flag of each account follows its language, and the real logo file is used", [c.all(c.boxes()[0], (n) => /ib-flag-us/.test(n.className)).length > 0, c.all(c.boxes()[1], (n) => /ib-flag-br/.test(n.className)).length > 0, c.all(c.boxes()[0].children[0], (n) => n.tagName === "IMG").map((i) => i.getAttribute("src"))[0]], [true, true, "assets/logos/instagram.png"]);
-  const open0 = c.rows(c.boxes()[0]);
+  t("each box says its network, language, account, unread count and conversation count; Portuguese above English", [/Instagram Portuguese · apex\.pt/.test(heads[0]) && /1 unread/.test(heads[0]), /Instagram English · apex\.en/.test(heads[1]) && /3 unread/.test(heads[1]) && /4 conversations/.test(heads[1]), /Facebook English/.test(heads[2]) && /all read/.test(heads[2])], [true, true, true]);
+  t("a box with an unread item starts OPEN, a box where everything is read starts closed, an empty channel is closed", c.boxes().map((b) => / is-open/.test(" " + b.className)), [true, true, false, false, false, false]);
+  t("the flag of each account follows its language, and the real logo file is used", [c.all(c.boxes()[1], (n) => /ib-flag-us/.test(n.className)).length > 0, c.all(c.boxes()[0], (n) => /ib-flag-br/.test(n.className)).length > 0, c.all(c.boxes()[1].children[0], (n) => n.tagName === "IMG").map((i) => i.getAttribute("src"))[0]], [true, true, "assets/logos/instagram.png"]);
+  // the empty channels: folded, never hidden
+  t("empty channels sit underneath, Portuguese before English, Facebook then YouTube inside each: Facebook Portuguese, YouTube Portuguese, YouTube English", heads.slice(3).map((h) => h.replace(/ · .*$/, "").replace(/\s*No messages yet.*$/, "").trim()), ["Facebook Portuguese", "YouTube Portuguese", "YouTube English"]);
+  t("each empty channel says No messages yet in its head, shows its flag, and has no conversation count or unread pill", c.boxes().slice(3).map((b) => [/No messages yet/.test(b.children[0].textContent), /conversation|unread|all read/.test(b.children[0].textContent), c.all(b.children[0], (n) => /ib-flag/.test(n.className)).length]), [[true, false, 1], [true, false, 1], [true, false, 1]]);
+  t("YouTube uses its real logo file (the svg) and the name in words", [c.all(c.boxes()[4].children[0], (n) => n.tagName === "IMG").map((i) => i.getAttribute("src"))[0], /YouTube Portuguese/.test(heads[4])], ["assets/logos/youtube.svg", true]);
+  t("an empty channel has no rows and opens to an empty state", [c.rows(c.boxes()[3]).length, /No messages yet\. When someone writes on this channel/.test(c.boxes()[3].textContent)], [0, true]);
+  c.boxes()[3].children[0].click(); await c.flush();
+  t("clicking an empty channel opens it (aria-expanded true)", [/ is-open/.test(" " + c.boxes()[3].className), c.boxes()[3].children[0].getAttribute("aria-expanded")], [true, "true"]);
+  c.boxes()[3].children[0].click(); await c.flush();
+  t("clicking again folds it", / is-open/.test(" " + c.boxes()[3].className), false);
+  c.en = false; c.win.renderInbox();
+  t("Portuguese wording of an empty channel, with accents", [/Nenhuma mensagem ainda/.test(c.boxes()[3].children[0].textContent), /Nenhuma mensagem ainda\. Quando alguém escrever neste canal, a conversa aparece aqui\./.test(c.boxes()[3].textContent)], [true, true]);
+  c.en = true; c.win.renderInbox();
+  const open0 = c.rows(c.boxes()[1]);
   t("the box holds exactly its own channel's items, newest first", names(open0).join("|"), "Dave Carter|Jenna Wu|Pastor Rafa|@tagger");
-  const maria = c.rows(c.boxes()[1])[0];
+  const maria = c.rows(c.boxes()[0])[0];
   t("a row: unread gold dot, bold name, gold brown time, the real preview text, the type label with its word, the topic label", [/is-unread/.test(maria.className), maria.children[0].className, /Maria Souza/.test(maria.children[1].textContent), /Oi! Quanto custa\?/.test(maria.children[3].textContent), /Mensagem|DM/.test(maria.children[4].textContent) && /DM/.test(maria.children[4].textContent), /Sales help/.test(maria.children[4].textContent)], [true, "ib-dot", true, true, true, true]);
   t("the date is US format: 12/30/2026 with a 12 hour clock", /12\/30\/2026,? \d{1,2}:\d\d (AM|PM)/.test(maria.children[2].textContent), true);
-  t("a customer picture replaces the initials circle; with none the initials stay", [c.all(maria, (n) => n.tagName === "IMG" && n.className === "ib-pic").length, c.all(c.rows(c.boxes()[0])[0], (n) => /inbox-initials/.test(n.className)).length], [1, 1]);
-  t("assigned rows: a gold wash class, a dark label with the person and 'Assigned to you' for the signed in person", [/is-assigned/.test(maria.className) && !/is-mine/.test(maria.className), /Assigned to Pr\. Rafa/.test(maria.textContent), /is-assigned is-mine/.test(c.rows(c.boxes()[0])[0].className), /Assigned to you/.test(c.rows(c.boxes()[0])[0].textContent)], [true, true, true, true]);
-  t("the assigned label has the person's initial in a small circle when they have no picture", c.all(c.rows(c.boxes()[0])[0], (n) => n.className === "ib-av")[0].textContent.trim(), "N");
-  const tags = c.rows(c.boxes()[0]).map((r) => r.children[4].textContent.replace(/\s+/g, " "));
+  t("a customer picture replaces the initials circle; with none the initials stay", [c.all(maria, (n) => n.tagName === "IMG" && n.className === "ib-pic").length, c.all(c.rows(c.boxes()[1])[0], (n) => /inbox-initials/.test(n.className)).length], [1, 1]);
+  t("assigned rows: a gold wash class, a dark label with the person and 'Assigned to you' for the signed in person", [/is-assigned/.test(maria.className) && !/is-mine/.test(maria.className), /Assigned to Pr\. Rafa/.test(maria.textContent), /is-assigned is-mine/.test(c.rows(c.boxes()[1])[0].className), /Assigned to you/.test(c.rows(c.boxes()[1])[0].textContent)], [true, true, true, true]);
+  t("the assigned label has the person's initial in a small circle when they have no picture", c.all(c.rows(c.boxes()[1])[0], (n) => n.className === "ib-av")[0].textContent.trim(), "N");
+  const tags = c.rows(c.boxes()[1]).map((r) => r.children[4].textContent.replace(/\s+/g, " "));
   t("type labels carry the word: Comment, Story, Collab (and Mention below); No topic is written", [/Comment/.test(tags[0]), /No topic/.test(tags[0]), /Story/.test(tags[1]), /Collab/.test(tags[2]), /Tech support/.test(tags[2])], [true, true, true, true, true]);
-  t("a row with no readable text says what it is in words, and markup in a preview is plain characters", [/Reacted to your story with 🔥/.test(c.rows(c.boxes()[0])[1].textContent), /Instagram sent something Apex can't show here/.test(c.rows(c.boxes()[0])[2].textContent), /<b>I cannot log in<\/b>/.test(c.rows(c.boxes()[2])[0].textContent)], [true, true, true]);
+  t("a row with no readable text says what it is in words, and markup in a preview is plain characters", [/Reacted to your story with 🔥/.test(c.rows(c.boxes()[1])[1].textContent), /Instagram sent something Apex can't show here/.test(c.rows(c.boxes()[1])[2].textContent), /<b>I cannot log in<\/b>/.test(c.rows(c.boxes()[2])[0].textContent)], [true, true, true]);
   t("the inbox count is in the header words too", /3 unread/.test(c.text()), true);
 
   // organize by category
   c.find(c.tb(), (n) => n.id === "ibOrg").checked = true; c.find(c.tb(), (n) => n.id === "ibOrg").fire("change"); await c.flush();
-  const sub = c.all(c.boxes()[0], (n) => /ib-sub/.test(n.className)).map((n) => n.textContent.replace(/\s+/g, " ").trim());
+  const sub = c.all(c.boxes()[1], (n) => /ib-sub/.test(n.className)).map((n) => n.textContent.replace(/\s+/g, " ").trim());
   t("Organize by category splits each box into sections by message type with counts", sub, ["Comment · 1", "Story · 1", "Collab · 1", "Mention · 1"]);
   const prefPosts = c.posted.filter((p) => p[0] === "/api/bs/social/inbox/prefs/set");
   t("the choice is remembered only when the person changes it (one write for one change, none on load)", [prefPosts.length, prefPosts[0][1]], [1, { key: "organize", value: "1" }]);
@@ -189,6 +201,8 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   // inbox zero and archived
   const z = boot({ items: [] }); await z.start();
   t("Inbox zero: the empty Inbox says everything is handled", /Inbox zero/.test(z.text()) && /Everything is handled\. A new message from anyone brings their conversation back here\./.test(z.text()), true);
+  t("Inbox zero, Channels view: the six channel rows still show underneath, folded, each saying No messages yet (nothing hidden)", [z.boxes().filter((x) => /ib-chead/.test(x.children[0].className)).length, z.boxes().slice(1).every((x) => !/ is-open/.test(" " + x.className) && /No messages yet/.test(x.children[0].textContent))], [6, true]);
+  t("Inbox zero: the empty channel rows come in order Portuguese first: Instagram, Facebook, YouTube, then English", z.boxes().slice(1).map((x) => x.children[0].textContent.replace(/\s+/g, " ").replace(/ · .*$/, "").replace(/\s*No messages yet.*$/, "").trim()), ["Instagram Portuguese", "Facebook Portuguese", "YouTube Portuguese", "Instagram English", "Facebook English", "YouTube English"]);
   z.en = false; z.win.renderInbox();
   t("Inbox zero in Portuguese, with accents", /Caixa zerada/.test(z.text()) && /Tudo resolvido\./.test(z.text()), true);
   const ar = boot({ items: [Object.assign({}, ITEMS[3], { archived: true })] }); await ar.start();
@@ -206,10 +220,10 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
     { id: "ev1", direction: "event", text: "👍", item: { kind: "reaction", en: "Reacted 👍 to your message", pt: "Reagiu 👍 à sua mensagem" }, attachments: [], created_at: iso(51) }] };
   c.opened = { d1: c.opened };
   await c.start();
-  const row0 = c.rows(c.boxes()[1])[0];
+  const row0 = c.rows(c.boxes()[0])[0];
   row0.click(); await c.flush();
   const det = c.doc.nodes.inboxDetail;
-  const wrap = c.rows(c.boxes()[1])[0].parentNode;
+  const wrap = c.rows(c.boxes()[0])[0].parentNode;
   t("clicking a row opens the conversation IN PLACE: the panel sits inside that row's wrapper, and the row says it is expanded", [wrap.children.includes(det), det.hidden, wrap.children[0].getAttribute("aria-expanded")], [true, false, "true"]);
   t("the existing open route is called (it marks the conversation read)", c.posted.filter((p) => p[0] === "/api/bs/social/inbox/open").map((p) => p[1]), [{ conversation_id: "d1" }]);
   const top = c.find(det, (n) => n.className === "ib-ctop");
@@ -265,7 +279,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const c = boot();
   c.opened = { d3: { conversation: mkConv({ id: "d3", connection_id: "ig-en", language: "en", network: "instagram", customer_label: "Pastor Rafa" }), window_open: true, window_hours_left: 5, messages: [] } };
   await c.start();
-  c.rows(c.boxes()[0])[2].click(); await c.flush();
+  c.rows(c.boxes()[1])[2].click(); await c.flush();
   c.posted.length = 0;
   const typed = c.win.archiveKey({ key: "e", target: { tagName: "TEXTAREA" }, preventDefault() {} });
   const sel = c.win.archiveKey({ key: "e", target: { tagName: "SELECT" }, preventDefault() {} });
@@ -281,7 +295,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
 // ---- comment thread and mention panels --------------------------------------------------------------------------------------------------------------
 {
   const c = boot(); await c.start();
-  c.rows(c.boxes()[0])[0].click(); await c.flush();
+  c.rows(c.boxes()[1])[0].click(); await c.flush();
   const det = c.doc.nodes.inboxDetail;
   t("a comment item opens its thread: every comment of that person on that post, newest first, with the same buttons as the Comments tab", [c.posted.filter((p) => p[0] === "/api/bs/social/inbox/comments/thread").map((p) => p[1]), c.find(det, (n) => n.className === "inbox-thread").children.map((b) => /Also change orders/.test(b.textContent) ? "new" : "old"), ["Reply", "Hide", "Delete the comment"].map((x) => !!c.btnByText(det, x)), !!c.btnByText(det, "Reply privately (5 days)")], [[{ id: "c1" }], ["new", "old"], [true, true, true], true]);
   const dsel = c.all(det, (n) => n.tagName === "SELECT").map((s) => s.getAttribute("aria-label"));
@@ -305,7 +319,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   c.opened = { d1: { conversation: mkConv({ id: "d1" }), window_open: true, window_hours_left: 20, messages: [
     { id: "m1", direction: "inbound", mid: "mid1", text: "Oi! Quanto custa?", attachments: [], created_at: iso(48) }, { id: "m2", direction: "out", text: "Olá!", sent_by: "rafa@x.test", attachments: [], created_at: iso(49) }] } };
   await c.start();
-  c.rows(c.boxes()[1])[0].click(); await c.flush();
+  c.rows(c.boxes()[0])[0].click(); await c.flush();
   c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
   const det = c.doc.nodes.inboxDetail;
   t("Translate asks for the mirror thread in the OTHER language (the customer writes Portuguese: English)", c.posted.filter((p) => p[0] === "/api/bs/social/inbox/translate/thread").map((p) => p[1]), [{ kind: "dm", id: "d1", target: "en" }]);
@@ -368,6 +382,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const tb = c.tb();
   t("client mode: the two views and the organize switch, no Archived, no Templates, no New topic, no skills switch", [!!c.btnByText(tb, "Channels"), !!c.btnByText(tb, "Mail"), c.find(tb, (n) => n.tagName === "BUTTON" && /^Archived/.test(n.textContent)).hidden, c.find(tb, (n) => n.tagName === "BUTTON" && n.textContent === "Templates").hidden, c.find(tb, (n) => n.tagName === "BUTTON" && n.textContent === "New topic").hidden, c.find(tb, (n) => n.id === "ibSkills").parentNode.hidden], [true, true, true, true, true, true]);
   t("client mode draws only its own conversations; the staff assignment is not shown even when the list carries it", [c.rows().length, /Assigned to/.test(c.list().textContent), c.rows().some((r) => /is-assigned/.test(r.className))], [1, false, false]);
+  t("client mode: no empty channel rows are added (only the one account with a conversation is a box, as before; the other accounts and YouTube stay out)", [c.boxes().length, /No messages yet/.test(c.list().textContent)], [1, false]);
   t("client mode calls no staff route (items, topics, staff, prefs, channel links, translate)", c.posted.filter((p) => /inbox\/(items|topics|staff|prefs|channel-links|translate|thread-state|skills)/.test(p[0])).length, 0);
   c.opened = { conversation: mkConv({ id: "d1" }), window_open: true, window_hours_left: 5, messages: [{ id: "m1", direction: "inbound", text: "hi 😀", attachments: [{ n: 0, type: "image", saved: true, content_type: "image/png" }], created_at: iso(1) }] };
   c.rows()[0].click(); await c.flush();
@@ -383,14 +398,14 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
     d4: { conversation: mkConv({ id: "d4", connection_id: "fb-en", network: "facebook", language: "en", customer_label: "Tom Reilly", customer_name: "" }), window_open: true, window_hours_left: 5, messages: [{ id: "t1", direction: "inbound", mid: "mt1", text: "TOM THREAD TEXT", attachments: [], created_at: iso(5) }] } };
   await c.start();
   c.holdIf = (p, b) => /inbox\/open$/.test(p) && b && b.conversation_id === "d1";
-  c.rows(c.boxes()[1])[0].click(); await c.flush();           // Maria's answer is held
+  c.rows(c.boxes()[0])[0].click(); await c.flush();           // Maria's answer is held
   c.holdIf = null;
   c.rows(c.boxes()[2])[0].click(); await c.flush();           // Tom opens
   c.releases.splice(0).forEach((r) => r()); await c.flush();  // Maria's answer arrives last
   const det = c.doc.nodes.inboxDetail;
   t("B1: an open that answers late (Maria) does not replace the conversation the person opened last (Tom)", [/TOM THREAD TEXT/.test(det.textContent), /MARIA THREAD TEXT/.test(det.textContent), c.win.eval ? 0 : 0], [true, false, 0]);
   // a late translation never fills another customer's reply box
-  c.rows(c.boxes()[1])[0].click(); await c.flush();
+  c.rows(c.boxes()[0])[0].click(); await c.flush();
   c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
   const mir = c.find(c.doc.nodes.inboxDetail, (n) => n.id === "mirrorReply"); mir.value = "Written for Maria only"; mir.fire("input");
   c.holdIf = (p) => p === "/api/bs/social/inbox/translate";
@@ -423,7 +438,7 @@ const names = (rows) => rows.map((r) => (r.children[1].children.find((c) => c.ta
   const e = boot();
   e.opened = { d3: { conversation: mkConv({ id: "d3", connection_id: "ig-en", language: "en" }), window_open: true, window_hours_left: 5, messages: [] } };
   await e.start();
-  e.rows(e.boxes()[0])[2].click(); await e.flush();
+  e.rows(e.boxes()[1])[2].click(); await e.flush();
   await e.win.cxShow("comments"); await e.flush(); e.posted.length = 0;
   t("S5: the key e in the Comments tab does not archive the conversation left open under Messages", [e.win.archiveKey({ key: "e", target: { tagName: "BODY" }, preventDefault() {} }), e.posted.filter((p) => /inbox\/status/.test(p[0])).length], [false, 0]);
   const n = boot();

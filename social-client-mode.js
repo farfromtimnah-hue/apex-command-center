@@ -99,10 +99,11 @@
       fire("apex:socialstate");
     });
   }
-  function connect() {
+  // kind "instagram" = the Instagram only login (no Facebook Page); anything else = the Facebook login, exactly as before.
+  function connect(kind) {
     if (ui.busy) { return; }
     ui.busy = true; ui.msg = ""; draw();
-    call("/connect/start", "POST", {}).then(function (r) {
+    call("/connect/start", "POST", kind === "instagram" ? { kind: "instagram" } : {}).then(function (r) {
       ui.busy = false;
       if (!r.ok || typeof r.body.url !== "string" || r.body.url.indexOf("https://www.facebook.com/") !== 0) { ui.msg = words(r); ui.bad = true; draw(); return; }
       // Facebook's own page cannot be shown inside a frame: the whole window goes there and comes back to the portal.
@@ -138,6 +139,17 @@
       loadState().then(function () { fire("apex:socialconnected"); });
     });
   }
+  // The Connect buttons, ONE place for both screens. With only the Facebook login set: the one button as before.
+  // With the Instagram only login set as well: two plain buttons and one short line under the second.
+  function connectButtons(host, s) {
+    if (s && s.instagram_login_available) {
+      var fb2 = btn(t("Conectar com o Facebook", "Connect with Facebook"), "btn-gold", function () { connect(); }); fb2.disabled = ui.busy; host.appendChild(fb2);
+      var ig2 = btn(t("Conectar só o Instagram", "Connect Instagram only"), "btn-gold", function () { connect("instagram"); }); ig2.disabled = ui.busy; host.appendChild(ig2);
+      return el("div", "sc-note", t("Não precisa de página do Facebook: você entra com a sua conta empresarial da Meta.", "No Facebook Page needed: you sign in with your Meta business account."));
+    }
+    var cb = btn(t("Conectar o Facebook e o Instagram", "Connect Facebook and Instagram"), "btn-gold", function () { connect(); }); cb.disabled = ui.busy; host.appendChild(cb);
+    return null;
+  }
   function line(box, text, cls) { box.appendChild(el("div", cls || "sc-note", text)); }
   // ONE panel: the Facebook and Instagram section, then the YouTube section.
   function draw() {
@@ -171,9 +183,10 @@
     line(card, t("Conecte uma conta para ver os seus números aqui.", "Connect an account to see your numbers here."));
     line(card, t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."));
     var acts = el("div", "sc-actions");
-    if (metaOk) { var fb = btn(t("Conectar o Facebook e o Instagram", "Connect Facebook and Instagram"), "btn-gold", connect); fb.disabled = ui.busy; acts.appendChild(fb); }
+    var igNote = metaOk ? connectButtons(acts, mode.state) : null;
     if (ytOk && !inApp()) { var yb = btn(t("Conectar o YouTube", "Connect YouTube"), "btn-gold", ytConnect); yb.disabled = yt.busy; acts.appendChild(yb); }
     card.appendChild(acts);
+    if (igNote) { card.appendChild(igNote); }
     if (ytOk && inApp()) { line(card, t("Para conectar o YouTube, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect YouTube, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
     grid.appendChild(card);
   }
@@ -187,10 +200,10 @@
     if (back === "failed") { line(card, t("O Facebook não concluiu a conexão. Tente de novo.", "Facebook did not complete the connection. Try again."), "sc-note is-error"); }
     if (!s) { line(card, t("Carregando...", "Loading...")); box.appendChild(card); return; }
     if (ui.pages) {
-      line(card, ui.pages.length ? t("Escolha a página do Facebook da sua empresa:", "Choose your business's Facebook Page:") : t("O Facebook não listou nenhuma página que você administra.", "Facebook listed no Page that you manage."), ui.pages.length ? "sc-note" : "sc-note is-error");
+      line(card, (ui.pages.length && ui.pages[0].instagram_only) ? t("Escolha a conta do Instagram da sua empresa:", "Choose your business's Instagram account:") : ui.pages.length ? t("Escolha a página do Facebook da sua empresa:", "Choose your business's Facebook Page:") : t("O Facebook não listou nenhuma página que você administra.", "Facebook listed no Page that you manage."), ui.pages.length ? "sc-note" : "sc-note is-error");
       var list = el("div", "sc-actions");
       ui.pages.forEach(function (p) {
-        var label = p.name + (p.instagram ? " + Instagram" + (p.instagram_handle ? " @" + p.instagram_handle : "") : " (" + t("sem conta profissional do Instagram ligada", "no Instagram professional account linked") + ")");
+        var label = p.instagram_only ? "Instagram" + (p.instagram_handle ? " @" + p.instagram_handle : "") : p.name + (p.instagram ? " + Instagram" + (p.instagram_handle ? " @" + p.instagram_handle : "") : " (" + t("sem conta profissional do Instagram ligada", "no Instagram professional account linked") + ")");
         var b = btn(label, "btn-gold", function () { pick(p.id); }); b.disabled = ui.busy; list.appendChild(b);
       });
       list.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { ui.pages = null; ui.pending = ""; draw(); }));
@@ -200,7 +213,7 @@
     if (!s.connected) {
       line(card, s.available ? t("Ainda não disponível: conecte a página do Facebook da sua empresa e a conta profissional do Instagram ligada a ela.", "Not available yet: connect your business's Facebook Page and the Instagram professional account linked to it.") : t("Ainda não disponível.", "Not available yet."));
       line(card, t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."));
-      if (s.available) { var a0 = el("div", "sc-actions"); var cb = btn(t("Conectar o Facebook e o Instagram", "Connect Facebook and Instagram"), "btn-gold", connect); cb.disabled = ui.busy; a0.appendChild(cb); card.appendChild(a0); }
+      if (s.available) { var a0 = el("div", "sc-actions"); var n0 = connectButtons(a0, s); card.appendChild(a0); if (n0) { card.appendChild(n0); } }
       box.appendChild(card); return;
     }
     (s.accounts || []).forEach(function (a) {
@@ -213,7 +226,7 @@
     });
     var acts = el("div", "sc-actions");
     var needs = (s.accounts || []).some(function (a) { return a.health !== "ok"; }) || (s.features || []).some(function (f) { return !f.on; });
-    if (needs) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", connect); rb.disabled = ui.busy; acts.appendChild(rb); }
+    if (needs) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", function () { connect(s.instagram_only ? "instagram" : undefined); }); rb.disabled = ui.busy; acts.appendChild(rb); }
     if (!ui.confirm) { acts.appendChild(btn(t("Desconectar", "Disconnect"), "btn-line", function () { ui.confirm = true; ui.msg = ""; draw(); })); }
     card.appendChild(acts);
     if (ui.confirm) {

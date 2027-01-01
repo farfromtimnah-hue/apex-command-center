@@ -95,7 +95,9 @@ export function connectionScopes(conn) {
 
 export function missingScopes(conn, purpose) {
     const have = connectionScopes(conn);
-    return required(purpose, conn && conn.network).filter((s) => !have.includes(s));
+    // An Instagram only connection (system user token, no Page) never holds a pages_* permission and is never asked for one.
+    const list = required(purpose, conn && conn.network);
+    return (conn && conn.token_kind === IG_ONLY_KIND ? list.filter((s) => !/^pages_/.test(s)) : list).filter((s) => !have.includes(s));
 }
 
 export function missingPageTasks(tasks, purpose) {
@@ -181,6 +183,17 @@ export function clientMetaApp(env) {
     if (/^\d{1,40}$/.test(id) && secret) { return { mode: "client", appId: id, appSecret: secret, configId: /^\d{1,40}$/.test(config) ? config : "" }; }
     return { mode: "partial" };
 }
+
+// The OPTIONAL second login configuration, for customers who have an Instagram account and no Facebook Page:
+// SOCIAL_CLIENT_META_INSTAGRAM_LOGIN_CONFIG_ID (a public id, not a secret). It belongs to the CLIENT app, so it counts only in
+// mode "client". Empty means the Instagram only button never shows and nothing else changes.
+export function clientInstagramConfigId(env) {
+    if (clientMetaApp(env).mode !== "client") { return ""; }
+    const v = String((env && env.SOCIAL_CLIENT_META_INSTAGRAM_LOGIN_CONFIG_ID) || "").trim();
+    return /^\d{1,40}$/.test(v) ? v : "";
+}
+// token_kind of a connection made with the Instagram only login (a system user token, no Page).
+export const IG_ONLY_KIND = "instagram_system_user";
 
 // ---- tokens ---------------------------------------------------------------------
 // Returns {ok:true, token, source:"sealed"|"secret"} or {ok:false, kind}.

@@ -16,7 +16,7 @@
 //  - which Page fields POST /{page-id}/subscribed_apps accepts for this app: the wider list is tried first and, only if
 //    Meta refuses, the two fields the staff setup already uses.
 
-import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes, clientMetaApp, ownSubscribedFields, unionFields } from "./social-meta.mjs";
+import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes, clientMetaApp, clientInstagramConfigId, IG_ONLY_KIND, ownSubscribedFields, unionFields } from "./social-meta.mjs";
 import { deleteInboxConnectionData, inboxReady } from "./social-inbox.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
 import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
@@ -40,6 +40,13 @@ export const CONNECT_FEATURES = [
     { key: "messages_instagram", en: "Instagram messages", pt: "Mensagens do Instagram", scopes: scopesForPurposes(["inbox"], ["instagram"]) },
     { key: "comments_facebook", en: "Facebook comments", pt: "Comentários do Facebook", scopes: ["pages_show_list", "pages_manage_metadata", "pages_read_engagement", "pages_read_user_content", "pages_manage_engagement"] },
     { key: "comments_instagram", en: "Instagram comments, mentions and tags", pt: "Comentários, menções e marcações do Instagram", scopes: ["instagram_basic", "instagram_manage_comments", "pages_show_list", "pages_manage_metadata", "pages_read_engagement"] }
+];
+// The Instagram only login (no Facebook Page): what each feature needs from the five Instagram permissions of that login configuration.
+export const CONNECT_IG_FEATURES = [
+    { key: "numbers", en: "Social numbers", pt: "Números sociais", scopes: ["instagram_basic", "instagram_manage_insights"] },
+    { key: "publish_instagram", en: "Posting to Instagram", pt: "Postar no Instagram", scopes: ["instagram_basic", "instagram_content_publish"] },
+    { key: "messages_instagram", en: "Instagram messages", pt: "Mensagens do Instagram", scopes: ["instagram_basic", "instagram_manage_messages"] },
+    { key: "comments_instagram", en: "Instagram comments, mentions and tags", pt: "Comentários, menções e marcações do Instagram", scopes: ["instagram_basic", "instagram_manage_comments"] }
 ];
 export const CONNECT_SCOPES = Array.from(new Set(CONNECT_FEATURES.flatMap((f) => f.scopes))).sort();
 // Apex's OWN two Pages and two Instagram accounts (public ids, read from social_connection on 12/31/2026). They can never be
@@ -136,6 +143,7 @@ export async function readState(env, state, ms) {
         if (!sameText(want, parts[1])) { return null; }
         const p = JSON.parse(new TextDecoder().decode(unb64url(parts[0])));
         if (!p || typeof p !== "object" || !UUID.test(String(p.p)) || typeof p.b !== "string" || !/^[A-Za-z0-9_-]{1,50}$/.test(p.b) || !/^[0-9a-f]{32}$/.test(String(p.u)) || !/^[0-9a-f]{64}$/.test(String(p.n)) || !Number.isInteger(p.t)) { return null; }
+        if (p.k !== undefined && p.k !== "ig") { return null; }
         if (p.t > ms + 60000 || p.t + CONNECT_TTL_MS < ms) { return null; }
         return p;
     } catch (e) { return null; }
@@ -175,8 +183,12 @@ const userMark = async (userRef) => (await sha256Hex("user:" + userRef)).slice(0
 const pageKey = async (pendingId, pageId) => (await sha256Hex("page:" + pendingId + ":" + pageId)).slice(0, 24);
 
 // ---- start -----------------------------------------------------------------------------------------------------------------
-async function startAction(env, deps, business, user, ms) {
+async function startAction(env, deps, business, user, body, ms) {
     if (!configured(env, deps)) { return notYet(deps); }
+    // "instagram" asks for the Instagram only login; it exists only when its own configuration id is set (never a fallback to the Facebook one).
+    const igOnly = !!body && body.kind === "instagram";
+    if (body && body.kind !== undefined && body.kind !== "instagram" && body.kind !== "facebook") { return bad(deps); }
+    if (igOnly && !clientInstagramConfigId(env)) { return notYet(deps); }
     const userRef = clientActor(user);
     await env.DB.prepare("DELETE FROM social_connect_pending WHERE business_id = ? AND expires_at < ?").bind(business, iso(ms)).run();
     const live = await env.DB.prepare("SELECT COUNT(*) n FROM social_connect_pending WHERE business_id = ?").bind(business).first();
@@ -186,11 +198,19 @@ async function startAction(env, deps, business, user, ms) {
     await env.DB.prepare("INSERT INTO social_connect_pending (id, business_id, user_ref, state_hash, sealed_pages, expires_at, created_at, used_at) VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)")
         .bind(id, business, userRef, await sha256Hex(nonce), iso(ms + CONNECT_TTL_MS), iso(ms)).run();
     // The person is bound by a hash of their login reference: the reference itself never travels in an address.
-    const state = await signState(env, { p: id, b: business, u: await userMark(userRef), n: nonce, t: ms });
+    const payload = { p: id, b: business, u: await userMark(userRef), n: nonce, t: ms };
+    if (igOnly) { payload.k = "ig"; }
+    const state = await signState(env, payload);
     const q = new URLSearchParams({ client_id: appIdOf(env), redirect_uri: CONNECT_REDIRECT_URI, state, response_type: "code" });
     // Facebook Login for Business: when Nicole has made a configuration, its public id replaces the scope list (Meta's rule).
-    const config = loginConfigOf(env);
-    if (DIGITS.test(config)) { q.set("config_id", config); } else { q.set("scope", CONNECT_SCOPES.join(",")); }
+    if (igOnly) {
+        // Instagram only: config_id alone (never with scope). A system user token configuration needs the code response type (Meta's rule).
+        q.set("config_id", clientInstagramConfigId(env));
+        q.set("override_default_response_type", "true");
+    } else {
+        const config = loginConfigOf(env);
+        if (DIGITS.test(config)) { q.set("config_id", config); } else { q.set("scope", CONNECT_SCOPES.join(",")); }
+    }
     return deps.jsonOk({ url: DIALOG + "?" + q.toString() });
 }
 
@@ -222,6 +242,7 @@ export async function socialMetaCallback(request, env, deps) {
         if (q.get("error") || !code || code.length > 2000) { await drop(); return backToPortal("declined"); }
         const first = await tokenCall(env, deps, { redirect_uri: CONNECT_REDIRECT_URI, code });
         if (!first.ok) { log("code exchange refused", first.code); await drop(); return backToPortal("failed"); }
+        if (st.k === "ig") { return await instagramOnlyCallback(env, deps, row, first.token, drop); }
         const long = await tokenCall(env, deps, { grant_type: "fb_exchange_token", fb_exchange_token: first.token });
         if (!long.ok) { log("long lived exchange refused", long.code); await drop(); return backToPortal("failed"); }
         const g = graphDeps(env, deps);
@@ -257,6 +278,40 @@ export async function socialMetaCallback(request, env, deps) {
     }
 }
 
+// The Instagram only login. A system user token never expires, so there is no long lived exchange.
+// UNPROVEN on a real login (Meta's pages do not settle it): that GET /me/assigned_instagram_accounts lists the Instagram accounts the
+// customer granted to this token. The same edge is what the staff side already uses with Apex's own system user tokens. If Meta refuses
+// it or lists nothing, the connect fails plainly and nothing is kept. The token is sealed like a Page token and never reaches a browser.
+async function instagramOnlyCallback(env, deps, row, token, drop) {
+    const g = graphDeps(env, deps);
+    const me = await metaGraph(g, token, "GET", "/me", { fields: "id" });
+    if (!me.ok || !DIGITS.test(String(me.data.id))) { log("could not read who connected (instagram only)", me.kind); await drop(); return backToPortal("failed"); }
+    const perms = await metaGraph(g, token, "GET", "/me/permissions", {});
+    const granted = perms.ok && Array.isArray(perms.data.data)
+        ? perms.data.data.filter((x) => x && x.status === "granted" && typeof x.permission === "string" && NAME_RE.test(x.permission)).map((x) => x.permission).slice(0, 80)
+        : [];
+    const pages = [];
+    let after = null;
+    for (let i = 0; i < 3 && pages.length < MAX_PAGES; i++) {
+        const params = { fields: "id,username", limit: 50 };
+        if (after) { params.after = after; }
+        const list = await metaGraph(g, token, "GET", "/me/assigned_instagram_accounts", params);
+        if (!list.ok) { log("could not list the Instagram accounts", list.kind); break; }
+        for (const a of (Array.isArray(list.data.data) ? list.data.data : [])) {
+            if (!a || !DIGITS.test(String(a.id)) || pages.length >= MAX_PAGES) { continue; }
+            const handle = cleanHandleText(a.username);
+            pages.push({ id: String(a.id), name: handle, t: token, ig: { id: String(a.id), username: handle }, igOnly: true });
+        }
+        const paging = list.data.paging;
+        after = paging && paging.next && paging.cursors && typeof paging.cursors.after === "string" ? paging.cursors.after : null;
+        if (!after) { break; }
+    }
+    if (!pages.length) { log("no Instagram account granted", "empty"); await drop(); return backToPortal("failed"); }
+    const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages }));
+    await env.DB.prepare("UPDATE social_connect_pending SET sealed_pages = ? WHERE id = ? AND business_id = ?").bind(sealed, row.id, row.business_id).run();
+    return backToPortal(row.id);
+}
+
 // ---- pages: the Pages the person may choose from (name and an opaque id only) ----------------------------------------------------
 async function pagesAction(request, env, deps, business, user, ms) {
     const row = await pendingOf(env, business, clientActor(user), new URL(request.url).searchParams.get("pending"), ms);
@@ -264,13 +319,27 @@ async function pagesAction(request, env, deps, business, user, ms) {
     const data = await openPages(env, deps, row);
     if (!data) { return expired(deps); }
     const out = [];
-    for (const p of data.pages) { out.push({ id: await pageKey(row.id, p.id), name: p.name || "Facebook Page", instagram: !!p.ig, instagram_handle: p.ig ? p.ig.username : "" }); }
+    for (const p of data.pages) { const item = { id: await pageKey(row.id, p.id), name: p.name || (p.igOnly ? "Instagram" : "Facebook Page"), instagram: !!p.ig, instagram_handle: p.ig ? p.ig.username : "" };
+        if (p.igOnly) { item.instagram_only = true; }   // only on the Instagram only path: the Facebook answer keeps exactly its four keys
+        out.push(item);
+    }
     return deps.jsonOk({ pages: out });
+}
+
+// ---- the guard: who may not be claimed through a client Connect ----------------------------------------------------------------
+// Unchanged rules, now in one place for both the Facebook and the Instagram only path: (1) Apex's own four account ids are refused;
+// (2) an account or Page that ANY other business holds (Apex's own business included) is refused. This statement looks across
+// businesses on purpose; it reads only business ids and tells the caller nothing but "taken".
+async function accountRefused(env, business, ids) {
+    const mark = ids.map(() => "?").join(",");
+    const taken = await env.DB.prepare("SELECT business_id FROM social_connection WHERE business_id <> ? AND (account_id IN (" + mark + ") OR page_id IN (" + mark + ")) LIMIT 1").bind(business, ...ids, ...ids).first();
+    return !!taken || ids.some((id) => APEX_OWN_ACCOUNT_IDS.includes(id));
 }
 
 // ---- pick ------------------------------------------------------------------------------------------------------------------
 export const connectionIds = (business) => ({ facebook: business + "-facebook", instagram: business + "-instagram" });
-function featuresOf(granted, hasInstagram) {
+function featuresOf(granted, hasInstagram, igOnly) {
+    if (igOnly) { return CONNECT_IG_FEATURES.map((f) => { const missing = f.scopes.filter((s) => !granted.includes(s)); return { key: f.key, en: f.en, pt: f.pt, on: missing.length === 0, missing }; }); }
     return CONNECT_FEATURES.filter((f) => hasInstagram || !/instagram/.test(f.key)).map((f) => {
         const missing = f.scopes.filter((s) => !granted.includes(s));
         return { key: f.key, en: f.en, pt: f.pt, on: missing.length === 0, missing };
@@ -308,6 +377,7 @@ async function pickAction(env, deps, business, user, body, ms) {
     if (Number(claim.meta && claim.meta.changes) !== 1) { return expired(deps); }
     const done = async () => { await env.DB.prepare("DELETE FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(row.id, business).run(); };
     try {
+        if (page.igOnly) { return await pickInstagramOnly(env, deps, business, userRef, data, page, language, row, done, ms); }
         const g = graphDeps(env, deps);
         // The Instagram professional account linked to this Page, asked of Meta with the Page's own token.
         let ig = null;
@@ -318,9 +388,7 @@ async function pickAction(env, deps, business, user, body, ms) {
         // Nobody else's account: a Page or an Instagram account that ANY other business holds (Apex's own included) is refused.
         // This one statement looks across businesses on purpose; it reads only business ids and tells the caller nothing but "taken".
         const ids = [page.id].concat(ig ? [ig.id] : []);
-        const mark = ids.map(() => "?").join(",");
-        const taken = await env.DB.prepare("SELECT business_id FROM social_connection WHERE business_id <> ? AND (account_id IN (" + mark + ") OR page_id IN (" + mark + ")) LIMIT 1").bind(business, ...ids, ...ids).first();
-        if (taken || ids.some((id) => APEX_OWN_ACCOUNT_IDS.includes(id))) { await done(); return deps.jsonErr2("Esta página já está conectada a outra conta do Apex.", "This Page is already connected to another Apex account.", 409); }
+        if (await accountRefused(env, business, ids)) { await done(); return deps.jsonErr2("Esta página já está conectada a outra conta do Apex.", "This Page is already connected to another Apex account.", 409); }
         const own = connectionIds(business);
         const mine = await env.DB.prepare("SELECT id, account_id FROM social_connection WHERE business_id = ? AND id = ?").bind(business, own.facebook).first();
         if (mine && mine.account_id && String(mine.account_id) !== page.id) {
@@ -353,6 +421,34 @@ async function pickAction(env, deps, business, user, body, ms) {
     }
 }
 
+// Instagram only: the account came from the customer's own system user token; there is no Page. Same walls as the Facebook pick:
+// nobody else's account, never Apex's own, one row per business. The Facebook row is left alone (and a business that still has a
+// connected Facebook Page must Disconnect first, so one business never holds two different tokens for one screen).
+async function pickInstagramOnly(env, deps, business, userRef, data, page, language, row, done, ms) {
+    const ig = page.ig;
+    if (await accountRefused(env, business, [ig.id])) { await done(); return deps.jsonErr2("Esta conta já está conectada a outra conta do Apex.", "This account is already connected to another Apex account.", 409); }
+    const own = connectionIds(business);
+    const mine = await env.DB.prepare("SELECT id, account_id, sealed_token, state FROM social_connection WHERE business_id = ? AND id IN (?, ?)").bind(business, own.facebook, own.instagram).all();
+    for (const m of (mine.results || [])) {
+        const live = m.sealed_token && m.state !== "not_connected";
+        if (live && (m.id === own.facebook || String(m.account_id) !== ig.id)) { await done(); return deps.jsonErr2("Outra conta já está conectada. Desconecte primeiro.", "Another account is already connected. Disconnect first.", 409); }
+    }
+    const granted = Array.isArray(data.g) ? data.g.filter((x) => typeof x === "string" && NAME_RE.test(x)) : [];
+    const sealed = await deps.seal(env, page.t);
+    const stmts = [env.DB.prepare(
+        "INSERT INTO social_connection (id, business_id, network, account_key, language, name, handle, account_id, sealed_token, scopes, state, page_id, token_kind, webhook_subscribed, connected_by, connected_at) " +
+        "VALUES (?, ?, 'instagram', 'main', ?, ?, ?, ?, ?, ?, 'connected', NULL, ?, 0, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET language = excluded.language, name = excluded.name, handle = excluded.handle, account_id = excluded.account_id, sealed_token = excluded.sealed_token, scopes = excluded.scopes, " +
+        "state = 'connected', page_id = NULL, token_kind = excluded.token_kind, webhook_subscribed = 0, connected_by = excluded.connected_by, connected_at = excluded.connected_at, " +
+        "last_error = NULL, fail_since = NULL, alerted_at = NULL WHERE social_connection.business_id = excluded.business_id"
+    ).bind(own.instagram, business, language, ig.username || "Instagram", ig.username || null, ig.id, sealed, JSON.stringify(granted), IG_ONLY_KIND, userRef, iso(ms))];
+    stmts.push(env.DB.prepare("DELETE FROM social_connect_grant WHERE business_id = ?").bind(business));
+    stmts.push(env.DB.prepare("INSERT INTO social_connect_grant (id, business_id, connection_id, fb_user_id, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)").bind(crypto.randomUUID(), business, own.instagram, String(data.u), iso(ms)));
+    stmts.push(env.DB.prepare("DELETE FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(row.id, business));
+    await env.DB.batch(stmts);
+    return deps.jsonOk({ connected: true, facebook: "", instagram: true, instagram_only: true, instagram_handle: ig.username || "", webhook_subscribed: false, features: featuresOf(granted, true, true) });
+}
+
 // ---- state: what the screen shows ----------------------------------------------------------------------------------------------
 function healthOf(conn) {
     if (!conn.sealed_token || conn.state === "not_connected") { return "not_connected"; }
@@ -360,14 +456,15 @@ function healthOf(conn) {
     return "ok";
 }
 async function stateAction(env, deps, business, ms) {
-    const conns = (await env.DB.prepare("SELECT id, network, language, name, handle, state, scopes, sealed_token, webhook_subscribed, webhook_last_event_at, connected_at FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network").bind(business).all()).results || [];
+    const conns = (await env.DB.prepare("SELECT id, network, language, name, handle, state, scopes, sealed_token, token_kind, webhook_subscribed, webhook_last_event_at, connected_at FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network").bind(business).all()).results || [];
     const live = conns.filter((c) => healthOf(c) !== "not_connected");
     const granted = live.length ? connectionScopes(live[0]) : [];
+    const igOnly = live.length > 0 && live.every((c) => c.token_kind === IG_ONLY_KIND);
     return deps.jsonOk({
-        available: configured(env, deps), connected: live.length > 0, time: iso(ms),
+        available: configured(env, deps), connected: live.length > 0, time: iso(ms), instagram_only: igOnly, instagram_login_available: !!clientInstagramConfigId(env),
         accounts: conns.filter((c) => healthOf(c) !== "not_connected").map((c) => ({ network: c.network, language: c.language || null, name: cleanLabel(c.name, 80), handle: c.handle ? cleanHandleText(c.handle) : "", health: healthOf(c), webhook_subscribed: !!c.webhook_subscribed, connected_at: c.connected_at || null })),
         granted: granted.filter((x) => NAME_RE.test(x)),
-        features: live.length ? featuresOf(granted, live.some((c) => c.network === "instagram")) : []
+        features: live.length ? featuresOf(granted, live.some((c) => c.network === "instagram"), igOnly) : []
     });
 }
 
@@ -441,7 +538,10 @@ export async function handlePortalSocialConnect(request, env, action, deps) {
         if (!user.username) { return deps.jsonErr("Forbidden", 403); }
         if (action === "state") { return await stateAction(env, deps, business, ms); }
         if (action === "pages") { return await pagesAction(request, env, deps, business, user, ms); }
-        if (action === "start") { return await startAction(env, deps, business, user, ms); }
+        if (action === "start") {
+            const sb = await request.json().catch(() => null);
+            return await startAction(env, deps, business, user, sb && typeof sb === "object" && !Array.isArray(sb) ? sb : {}, ms);
+        }
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object" || Array.isArray(body)) { return bad(deps); }
         if (action === "pick") { return await pickAction(env, deps, business, user, body, ms); }

@@ -1,1 +1,13 @@
 include: [".well-known"]
+# The full guide file (every guide, including the ones only some businesses may see) is read by the Worker, not by the website.
+# The website publishes help/guides-public.json instead (scripts/build-public-guides.mjs). Naming exclude replaces Jekyll's own
+# default list, so that list is repeated here.
+exclude:
+  - help/guides.json
+  - Gemfile
+  - Gemfile.lock
+  - node_modules
+  - vendor/bundle/
+  - vendor/cache/
+  - vendor/gems/
+  - vendor/ruby/

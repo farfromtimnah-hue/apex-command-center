@@ -549,7 +549,7 @@ try {
     await pc.connectYoutube("apex-youtube-pt");
     t("Connect goes to Google", [posted.filter((x) => x[0] === "/api/bs/social/youtube/start")[0][1].connection_id, went.startsWith("https://accounts.google.com/")], ["apex-youtube-pt", true]);
     vm.runInContext('state.ytRemove = "apex-youtube-en"; render();', pc);
-    t("Disconnect asks on the page first and says what goes", [text("apex-youtube-en").includes("Apex deletes its saved YouTube numbers now."), posted.some((x) => x[0].endsWith("/disconnect"))], [true, false]);
+    t("Disconnect asks on the page first and says what goes", [text("apex-youtube-en").includes("Disconnect and delete? Apex takes back its permission at Google and deletes the saved YouTube data at once: the channel's name and ID, the numbers, the reports, the video list, the scheduled videos and the uploaded video files no other post uses."), posted.some((x) => x[0].endsWith("/disconnect"))], [true, false]);
     await pc.disconnectYoutube();
     t("yes sends that channel", posted.filter((x) => x[0].endsWith("/disconnect"))[0][1].connection_id, "apex-youtube-en");
     native = true; pc.render();

@@ -113,7 +113,7 @@
       flex-direction: column;
     }
 
-    html.in-portal-frame body { min-height: 0; }
+    html.social-client body { min-height: 0; }
 
     /* ── Bilingual ───────────────────────────────────────────────────────── */
     body.lang-pt .show-en { display: none; }
@@ -302,10 +302,10 @@
     integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
     crossorigin="anonymous"></script>
   <script src="nav.js?v=1798609644"></script>
-  <script src="help-config.js"></script>
+  <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798844775"></script>
+  <script src="social-client-mode.js?v=1798846458"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -705,8 +705,8 @@ function escHtml(str) {
         // The terms and privacy links stay on screen while connected.
         if (!shownLegal) { h += ytLegalHtml(); }
         if (state.ytRemove === c.id) {
-          h += '<div class="sc-form"><div class="sc-note">' + t("Desconectar este canal? O Apex apaga agora os números do YouTube salvos dele. Nada muda no YouTube. As nossas anotações ficam.", "Disconnect this channel? Apex deletes its saved YouTube numbers now. Nothing on YouTube changes. Our notes stay.") + '</div>' +
-            '<div class="sc-actions"><button type="button" class="btn-gold" onclick="disconnectYoutube()"' + busy + '>' + t("Sim, desconectar", "Yes, disconnect") + '</button>' +
+          h += '<div class="sc-form"><div class="sc-note">' + t("Desconectar e apagar? O Apex retira a permissão no Google e apaga na hora os dados do YouTube guardados: o nome e o ID do canal, os números, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa. Se o Google não responder naquele momento, os dados são apagados na hora do mesmo jeito e o Apex continua tentando retirar a permissão por 7 dias. Os vídeos já publicados continuam no canal. As nossas anotações ficam.", "Disconnect and delete? Apex takes back its permission at Google and deletes the saved YouTube data at once: the channel's name and ID, the numbers, the reports, the video list, the scheduled videos and the uploaded video files no other post uses. If Google cannot be reached at that moment, the data is still deleted at once and Apex keeps trying to take the permission back for 7 days. Videos already published stay on the channel. Our notes stay.") + '</div>' +
+            '<div class="sc-actions"><button type="button" class="btn-gold" onclick="disconnectYoutube()"' + busy + '>' + t("Sim, desconectar e apagar", "Yes, disconnect and delete") + '</button>' +
             '<button type="button" class="btn-line" onclick="state.ytRemove=\'\';render();">' + t("Manter conectado", "Keep connected") + '</button></div></div>';
         } else {
           h += '<div class="sc-actions"><button type="button" class="btn-line" onclick="state.ytRemove=\'' + c.id + '\';render();">' + t("Desconectar o YouTube", "Disconnect YouTube") + '</button></div>';
@@ -1041,17 +1041,6 @@ function escHtml(str) {
       var start = function () { if (!started && (window.SocialMode.connected || window.SocialMode.youtubeConnected)) { started = true; pageReady(); } };
       document.addEventListener("apex:socialstate", start);
       // after a Disconnect (or a new connection) the screen starts clean, without the one time connect code in its address
-      // Inside the portal's window: tell the portal how tall this page really is, so the window fits the content with no blank block under it.
-      (function () {
-        try {
-          if (window.parent === window || !/[?&]portal=1/.test(window.location.search)) { return; }
-          document.documentElement.classList.add("in-portal-frame");
-          var last = 0;
-          var send = function () { var h = Math.ceil(document.body.getBoundingClientRect().height); if (h > 0 && h !== last) { last = h; window.parent.postMessage({ type: "apex-social-height", height: h }, window.location.origin); } };
-          if (window.ResizeObserver) { new ResizeObserver(send).observe(document.body); }
-          window.addEventListener("load", send); send();
-        } catch (e) { /* the window keeps its old fixed height */ }
-      })();
       document.addEventListener("apex:socialconnected", function () { if (started) { window.location.replace(window.location.pathname + "?portal=1&lang=" + (isEn() ? "en" : "pt")); } });
       window.SocialMode.boot();
     }

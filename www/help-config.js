@@ -23,9 +23,9 @@
   // ---- the guide loader (security phase B) -------------------------------
   // Guides now come from the Worker, filtered by the verified login, one
   // language at a time, with pictures and videos as signed links that last 15
-  // minutes. Signed out visitors get only the public guides. The old public
-  // file help/guides.json is kept as a last resort ONLY when the Worker cannot
-  // be reached, and then only its public guides are shown.
+  // minutes. Signed out visitors get only the public guides. The public
+  // file help/guides-public.json (only the guides a signed out visitor may see; the full help/guides.json is not published) is kept
+  // as a last resort ONLY when the Worker cannot be reached.
   //   opts: { lang: "pt"|"en", signedIn: bool, staff: bool, token: function -> Promise<string>, workerUrl: string }
   // Resolves { version, guides, pages, signedOut?, fallback? }. Rejects only when nothing at all could be loaded.
   function workerBase(o) { return String(o.workerUrl || window.WORKER_URL || "https://apex-api.farfromtimnah.workers.dev").replace(/\/$/, ""); }
@@ -60,12 +60,13 @@
   }
   function staticPublic(o) {
     var base = String(window.APEX_HELP.base || "");
-    return fetch(base + "help/guides.json", { cache: "no-cache" }).then(function (res) {
-      if (!res.ok) { throw new Error("status " + res.status); }
+    var url = base + "help/guides-public.json";
+    return fetch(url, { cache: "no-cache" }).then(function (res) {
+      if (!res.ok) { throw new Error("GET " + url + " answered status " + res.status); }
       return res.json();
     }).then(function (d) {
       var HC = window.HelpCore;
-      if (!d || d.version !== 1 || !Array.isArray(d.guides) || !HC || typeof HC.filterGuides !== "function") { throw new Error("shape"); }
+      if (!d || d.version !== 1 || !Array.isArray(d.guides) || !HC || typeof HC.filterGuides !== "function") { throw new Error("GET " + url + " came back without a guide list (version " + (d && d.version) + ", guides " + (d && Array.isArray(d.guides) ? d.guides.length : "none") + ")"); }
       var f = HC.filterGuides(d, null, "client");
       f.signedOut = true; f.fallback = true;
       return f;

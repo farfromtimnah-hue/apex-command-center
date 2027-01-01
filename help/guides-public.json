@@ -1,0 +1,343 @@
+{
+  "version": 1,
+  "groups": {
+    "public": [
+      "*"
+    ]
+  },
+  "guides": [
+    {
+      "id": "sign-in-screens",
+      "audience": "client",
+      "who": [
+        "public"
+      ],
+      "title": {
+        "pt": "Entre na Apex: passkey, Google ou senha",
+        "en": "Sign in to Apex: passkey, Google or password"
+      },
+      "summary": {
+        "pt": "Entre com uma passkey ou com o Google. Se você já tem usuário e senha, eles continuam funcionando.",
+        "en": "Sign in with a passkey or Google. If you already have a username and password, they still work."
+      },
+      "keywords": {
+        "pt": [
+          "entrar",
+          "login",
+          "passkey",
+          "senha",
+          "usuário",
+          "google",
+          "qr code",
+          "face id"
+        ],
+        "en": [
+          "sign in",
+          "log in",
+          "login",
+          "passkey",
+          "password",
+          "username",
+          "google",
+          "qr code",
+          "face id"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "signin",
+          "title": {
+            "pt": "Entrar na Apex",
+            "en": "Sign in to Apex"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Abra apex.resonateai.online no navegador. A página mostra a logo da Apex e as formas de entrar (1). As figuras mostram a página no computador.",
+                "en": "Open apex.resonateai.online in your browser. The page shows the Apex logo and the ways to sign in (1). The pictures show the page on a computer."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-01.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "No alto, à direita, um botão pequeno (1) troca o idioma: mostra EN para mudar para inglês e PT para mudar para português.",
+                "en": "At the top right, a small button (1) switches the language: it shows EN to change to English and PT to change to Portuguese."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-02.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Entre com uma passkey. Passkey é uma forma de entrar com o rosto, a digital ou a senha do seu celular ou computador. Você não digita nem lembra de nada. O botão Entrar com passkey (1) fica embaixo da caixa de usuário e senha. Toque nele e faça o que o seu aparelho pedir.",
+                "en": "Sign in with a passkey. A passkey is a way to sign in with your face, your fingerprint or the passcode of your phone or computer. You do not type or remember anything. The button Sign in with passkey (1) is below the username and password box. Tap it and do what your device asks."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-03.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "Embaixo do botão da passkey, uma nota (1) diz: em um computador novo, toque no botão e escolha usar um celular para ler o QR code.",
+                "en": "Under the passkey button, a note (1) says: on a new computer, tap the button and choose to use a phone, then scan the QR code."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-04.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Se você já tem usuário e senha, digite nas caixas Usuário (1) e Senha (2). Quem é novo no Apex Business System não recebe senha: usa um link de convite, um código por SMS e uma passkey. A figura mostra as caixas sem nada digitado.",
+                "en": "If you already have a username and password, type them in the boxes Username (1) and Password (2). New people on Apex Business System do not get one: they use an invite link, a code by text and a passkey. The picture shows the boxes with nothing typed."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-05.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Depois toque em Entrar (1).",
+                "en": "Then tap Sign in (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-06.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-06.en.jpg"
+              }
+            },
+            {
+              "n": 7,
+              "text": {
+                "pt": "Entre com o Google. Toque em Entrar com Google (1), o botão no alto.",
+                "en": "Sign in with Google. Tap Sign in with Google (1), the button at the top."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-07.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-07.en.jpg"
+              }
+            },
+            {
+              "n": 8,
+              "text": {
+                "pt": "A página do Google. Abre a página do próprio Google, Sign in with Google, que pede Email or phone (1). Digite o e-mail da sua conta Google e toque em Next (2). A figura mostra a página sem nada digitado.",
+                "en": "Google's own page. Google's own page opens, Sign in with Google, asking for Email or phone (1). Type the email of your Google account and tap Next (2). The picture shows the page with nothing typed."
+              },
+              "image": {
+                "pt": "help/img/guides/sign-in-screens/signin-05.pt.jpg",
+                "en": "help/img/guides/sign-in-screens/signin-05.en.jpg"
+              }
+            },
+            {
+              "n": 9,
+              "text": {
+                "pt": "Só para quem usa usuário e senha: na primeira vez que você entra com uma senha temporária, a página pede Defina sua nova senha. Por segurança, você precisa criar uma senha pessoal de pelo menos 10 caracteres. Digite a senha nova duas vezes e toque em Salvar nova senha. Esta tela só aparece uma vez.",
+                "en": "Only for a username and password: the first time you sign in with a temporary password, the page asks you to Set your new password. For security, you must create a personal password of at least 10 characters. Type the new password twice and tap Save new password. This screen only shows once."
+              },
+              "image": null
+            },
+            {
+              "n": 10,
+              "text": {
+                "pt": "Depois a página oferece Vincular conta Google (opcional). Vincular deixa você entrar também com um clique, além de usuário e senha. Toque em Vincular conta Google para vincular, ou em Pular por enquanto. Você pode pular a qualquer momento.",
+                "en": "Then the page offers Link Google account (optional). Linking lets you also sign in with one click, in addition to username and password. Tap Link Google account to link it, or Skip for now. You can skip at any time."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Entrar com passkey"
+            ],
+            "en": [
+              "Sign in with passkey"
+            ]
+          },
+          "section": "signin",
+          "step": 3
+        },
+        {
+          "labels": {
+            "pt": [
+              "Entrar com Google"
+            ],
+            "en": [
+              "Sign in with Google"
+            ]
+          },
+          "section": "signin",
+          "step": 7
+        },
+        {
+          "labels": {
+            "pt": [
+              "Salvar nova senha"
+            ],
+            "en": [
+              "Save new password"
+            ]
+          },
+          "section": "signin",
+          "step": 9
+        },
+        {
+          "labels": {
+            "pt": [
+              "Vincular conta Google",
+              "Pular por enquanto"
+            ],
+            "en": [
+              "Link Google account",
+              "Skip for now"
+            ]
+          },
+          "section": "signin",
+          "step": 10
+        }
+      ]
+    },
+    {
+      "id": "invited-person-sign-in",
+      "audience": "client",
+      "who": [
+        "public"
+      ],
+      "title": {
+        "pt": "Você recebeu um link de convite",
+        "en": "You got an invite link"
+      },
+      "summary": {
+        "pt": "Abra o link de convite e veja a primeira tela.",
+        "en": "Open the invite link and see the first screen."
+      },
+      "keywords": {
+        "pt": [
+          "link de convite",
+          "convite",
+          "convidado",
+          "código por texto",
+          "enviar código",
+          "passkey"
+        ],
+        "en": [
+          "invite link",
+          "invite",
+          "invited",
+          "access invite",
+          "code by text",
+          "send code",
+          "passkey"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "invite",
+          "title": {
+            "pt": "Abra o link de convite",
+            "en": "Open the invite link"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "pt": "Abra o link. O dono do negócio envia um link para você. Abra o link no navegador do celular ou do computador (1).",
+                "en": "Open the link. The owner of the business sends you a link. Open it in the browser of your phone or computer (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/invited-person-sign-in/invite-s01.pt.jpg",
+                "en": "help/img/guides/invited-person-sign-in/invite-s01.en.jpg"
+              }
+            },
+            {
+              "n": 2,
+              "text": {
+                "pt": "A página diz Olá, com o seu nome (1).",
+                "en": "The page says Hi, with your name (1)."
+              },
+              "image": {
+                "pt": "help/img/guides/invited-person-sign-in/invite-s02.pt.jpg",
+                "en": "help/img/guides/invited-person-sign-in/invite-s02.en.jpg"
+              }
+            },
+            {
+              "n": 3,
+              "text": {
+                "pt": "Depois mostra o nome do negócio (1) e o seu tipo de acesso (2).",
+                "en": "Then it shows the name of the business (1) and your type of access (2)."
+              },
+              "image": {
+                "pt": "help/img/guides/invited-person-sign-in/invite-s03.pt.jpg",
+                "en": "help/img/guides/invited-person-sign-in/invite-s03.en.jpg"
+              }
+            },
+            {
+              "n": 4,
+              "text": {
+                "pt": "O passo 1 é Código por SMS (1): Vamos enviar um código por SMS para o seu celular, com o meio escondido.",
+                "en": "Step 1 is Code by text (1): We will text a code to your mobile number, with the middle hidden."
+              },
+              "image": {
+                "pt": "help/img/guides/invited-person-sign-in/invite-s04.pt.jpg",
+                "en": "help/img/guides/invited-person-sign-in/invite-s04.en.jpg"
+              }
+            },
+            {
+              "n": 5,
+              "text": {
+                "pt": "Toque em Enviar código (1). A Apex manda o código para esse número, então deixe esse celular com você.",
+                "en": "Tap Send code (1). Apex sends the code to that number, so keep that phone with you."
+              },
+              "image": {
+                "pt": "help/img/guides/invited-person-sign-in/invite-s05.pt.jpg",
+                "en": "help/img/guides/invited-person-sign-in/invite-s05.en.jpg"
+              }
+            },
+            {
+              "n": 6,
+              "text": {
+                "pt": "Passkey é uma forma de entrar com rosto, digital ou a senha do aparelho, sem senha para lembrar.",
+                "en": "A passkey is a way to sign in with face, fingerprint or the device passcode, with no password to remember."
+              },
+              "image": {
+                "pt": "help/img/guides/invited-person-sign-in/invite-s05.pt.jpg",
+                "en": "help/img/guides/invited-person-sign-in/invite-s05.en.jpg"
+              }
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Enviar código"
+            ],
+            "en": [
+              "Send code"
+            ]
+          },
+          "section": "invite",
+          "step": 5
+        }
+      ]
+    }
+  ],
+  "pages": {}
+}

@@ -6313,7 +6313,8 @@
       f.setAttribute("src", src);
       host.appendChild(f);
     }
-    // The numbers page reports its real height; the window is sized to it (no blank block under the content).
+    // Each social page reports its real height; the window is sized to it (no blank block under the content, the footers right below).
+    // While a pop over sheet is open in the page it says so (sheet: true): the window then gets its full CSS size back, and is brought into view.
     window.addEventListener("message", function (ev) {
       var d = ev && ev.data;
       if (!d || d.type !== "apex-social-height" || ev.origin !== window.location.origin) { return; }
@@ -6321,7 +6322,15 @@
       if (!(h > 0 && h < 20000)) { return; }
       var frames = document.querySelectorAll("iframe.social-frame");
       for (var i = 0; i < frames.length; i++) {
-        if (frames[i].contentWindow === ev.source && /social\.html/.test(frames[i].getAttribute("src") || "")) { frames[i].style.height = h + "px"; frames[i].style.minHeight = "0"; }
+        var fr = frames[i];
+        if (fr.contentWindow !== ev.source) { continue; }
+        if (d.sheet === true) {
+          fr.style.height = ""; fr.style.minHeight = "";
+          if (!fr.getAttribute("data-sheet")) { fr.setAttribute("data-sheet", "1"); if (fr.scrollIntoView) { fr.scrollIntoView({ block: "nearest" }); } }
+        } else {
+          fr.removeAttribute("data-sheet");
+          fr.style.height = h + "px"; fr.style.minHeight = "0";
+        }
       }
     });
     function socialFramesLang() {
@@ -9286,7 +9295,7 @@
   <script src="lead-views-logic.js?v=1798312927"></script>
   <script src="lead-views.js?v=1798312928"></script>
   <script src="nav.js?v=1798609644"></script>
-  <script src="help-config.js"></script>
+  <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
   <script src="setup-wizard.js?v=1798312930"></script>

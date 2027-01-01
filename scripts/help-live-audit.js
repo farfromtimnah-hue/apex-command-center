@@ -4,6 +4,7 @@
 // then the visible text and aria-label against the buttons[] labels of the audience)
 // and returns the ones that match no guide. Open a sheet or a tab first, then run it
 // again: labels built at run time only exist while they are on the screen.
+// It reads the FULL guide file, which the website no longer publishes: run it against a local server of this repository.
 (async function () {
   var HC = window.HelpCore;
   if (!HC) { return "HelpCore is not on this page"; }

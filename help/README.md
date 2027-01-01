@@ -18,6 +18,12 @@ guide edit needs one Worker deploy (`wrangler deploy`), never an iPhone build.
   anything secret in guide text.
 - Older pictures were committed to the public repository before this change, so
   they stay in git history until that move. Treat them as public.
+- The website does not publish `help/guides.json` (`_config.yml` excludes it). It publishes
+  `help/guides-public.json`, only the guides a signed out visitor may see, and the page
+  uses it only when the Worker cannot be reached. After any edit to `help/guides.json` run
+  `node scripts/build-public-guides.mjs` and commit the result (a test fails when it is stale).
+  Guides that only some businesses may see (`feature`, today the client Social guides) are
+  served only by the Worker's gate, never by the website.
 - Two guides are public on purpose, because they must work before sign in:
   `sign-in-screens` and `invited-person-sign-in` (tag `public`).
 

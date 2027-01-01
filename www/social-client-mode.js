@@ -559,6 +559,37 @@
     box.appendChild(card);
   }
 
+  // ---- the window fits its content ---------------------------------------------------------------------------------
+  // Inside the portal's window this page tells the portal how tall it really is (page to portal, same site only), and the portal
+  // sizes the window to it: no blank block under the content, the footers sit right below it. While a pop over (a fixed sheet
+  // over the page) is open the page says so instead, and the portal gives the window its full size so the sheet has room.
+  (function () {
+    try {
+      if (window.parent === window) { return; }
+      var last = "", queued = false;
+      var sheetOpen = function () {
+        var n = document.querySelectorAll(".modal-overlay, .ib-sheetbg");
+        for (var i = 0; i < n.length; i++) { if (!n[i].hidden && n[i].offsetHeight > 0 && window.getComputedStyle(n[i]).display !== "none") { return true; } }
+        return false;
+      };
+      var send = function () {
+        queued = false;
+        if (!document.body) { return; }
+        var open = sheetOpen();
+        var h = Math.ceil(document.body.getBoundingClientRect().height);
+        var key = (open ? "sheet:" : "") + h;
+        if (h > 0 && key !== last) { last = key; window.parent.postMessage({ type: "apex-social-height", height: h, sheet: open }, window.location.origin); }
+      };
+      var soon = function () { if (!queued) { queued = true; (window.requestAnimationFrame || window.setTimeout)(send); } };
+      var watch = function () {
+        if (window.ResizeObserver) { new ResizeObserver(soon).observe(document.body); }
+        if (window.MutationObserver) { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "style"] }); }
+        window.addEventListener("load", soon); soon();
+      };
+      if (document.body) { watch(); } else { document.addEventListener("DOMContentLoaded", watch); }
+    } catch (e) { /* the window keeps its full size */ }
+  })();
+
   // Called by each screen once its own page is ready (instead of the staff sign in).
   mode.boot = function () {
     whichLoad();

@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { t, finish, rows, read } from "./social-scheduler-test-kit.mjs";
 import { makeClientEnv, clientPlatform, connectClient, portal, staff, CLIENT, T0, APP_SECRET, CLIENT_TOKEN } from "./social-client-test-kit.mjs";
 import { APEX_OWN_ACCOUNT_IDS } from "../worker/social-connect.mjs";
-import { inboxWebhookPost, processEvent } from "../worker/social-inbox.mjs";
+import { inboxWebhookPost, inboxIngest, processEvent } from "../worker/social-inbox.mjs";
 
 const [P1, P2, I1, I2] = APEX_OWN_ACCOUNT_IDS;
 const MIG = "migrations/2027-01-01_social_inbox_ids_per_business.sql";
@@ -29,6 +29,7 @@ function fake(env) {
             const auth = init && init.headers && init.headers.Authorization;
             if (path === "/me" && auth === "Bearer " + CLIENT_TOKEN) { return reply({ id: P1 }); }
             if (path === "/me/accounts" && auth !== "Bearer " + CLIENT_TOKEN) { return reply({ data: [P1, P2].map((id) => ({ id, name: "Apex", access_token: "APEX-PAGE-TOKEN-FAKE", tasks: ["MANAGE"] })) }); }
+            if (path === "/" + I1 && (!init || !init.method || init.method === "GET") && /mentioned_media/.test(u.searchParams.get("fields") || "")) { return reply({ id: I1, mentioned_media: { caption: "Look at @apex", media_type: "IMAGE", permalink: "https://www.instagram.com/p/fan1/", timestamp: "2026-12-30T10:00:00+0000", username: "fan1", id: "y" } }); }
             if (/^\/[\d_]+$/.test(path) && ["POST", "DELETE"].includes(init && init.method)) { p.posts.push({ path, method: init.method, auth }); return reply({ success: true }); }
             if ((init && init.method) === "POST" && /\/(comments|replies)$/.test(path)) { p.posts.push({ path, auth }); return reply({ id: "reply_" + p.posts.length }); }
         }
@@ -166,6 +167,43 @@ async function feed(env, p, business, connId, mid, object, entryId, item) {
     const a = await run("old"), b = await run("new");
     t("the same admin-only traffic gives identical webhook answers, tables, lists and replies on the old and the new shape", JSON.stringify(b), JSON.stringify(a));
     t("(sanity) that traffic stored something: comments, messages, and one ignored unknown event", [b.com.length, b.msg.length, b.ev.filter((e) => e.status === "ignored").length, b.ev.find((e) => e.mid === "m_UNKNOWN").duplicates], [2, 2, 1, 1]);
+}
+
+// ============ Part B (guard window only): the client door copies a comment and a mention of Apex's own account ===============
+const clientDoor = async (env, p, body) => { const w = []; const r = await inboxIngest(env, { waitUntil: (x) => w.push(x) }, p.deps, new TextEncoder().encode(body), { clientOnly: true }); await Promise.all(w); return r.status; };
+const adminRows = (env) => JSON.stringify([rows(env, "SELECT business_id, mid, status FROM social_inbox_event WHERE business_id = 'apex' ORDER BY mid"), rows(env, "SELECT comment_id, text, status FROM social_inbox_comment WHERE business_id = 'apex' ORDER BY comment_id"), rows(env, "SELECT kind, media_id, comment_id, status FROM social_inbox_mention WHERE business_id = 'apex'")]);
+for (const order of ["admin first", "client first"]) {
+    const env = withApexIds(makeClientEnv(ENV)); const p = fake(env);
+    connectClient(env, CLIENT, { page: P1, ig: I1 });
+    const FBC = P1 + "_2777", IGC = "17999900000000888";
+    const bodies = [bodyOf("page", P1, null, [fbComment(FBC, "fb hello")]), bodyOf("instagram", I1, null, [igComment(IGC, "ig hello")]), bodyOf("instagram", I1, null, [{ field: "mentions", value: { media_id: "17900000000000099" } }]),
+        bodyOf("page", P1, null, [{ field: "feed", value: { item: "reaction", verb: "add", post_id: P1 + "_888", from: { id: "5004", name: "Fan" }, reaction_type: "like" } }])];
+    const doors = order === "admin first" ? [adminDoor, clientDoor] : [clientDoor, adminDoor];
+    for (const b of bodies) { await doors[0](env, p, b); await doors[1](env, p, b); }
+    t("(" + order + ") the comment is stored for apex and for the client, each under the real comment id (no suffix)", rows(env, "SELECT business_id b, comment_id c FROM social_inbox_comment WHERE comment_id NOT LIKE 'r:%' ORDER BY comment_id, business_id"),
+        [{ b: "apex", c: FBC }, { b: CLIENT, c: FBC }, { b: "apex", c: IGC }, { b: CLIENT, c: IGC }]);
+    t("(" + order + ") the mention is stored for apex and for the client", rows(env, "SELECT business_id b, kind, media_id m FROM social_inbox_mention ORDER BY business_id"), [{ b: "apex", kind: "caption", m: "17900000000000099" }, { b: CLIENT, kind: "caption", m: "17900000000000099" }]);
+    t("(" + order + ") a Page reaction is still not copied to the client", rows(env, "SELECT business_id b FROM social_inbox_comment WHERE comment_id LIKE 'r:%'"), [{ b: "apex" }]);
+    t("(" + order + ") a repeat of every delivery, both doors, adds nothing", await (async () => { for (const b of bodies) { await adminDoor(env, p, b); await clientDoor(env, p, b); } return [rows(env, "SELECT COUNT(*) n FROM social_inbox_comment")[0].n, rows(env, "SELECT COUNT(*) n FROM social_inbox_mention")[0].n]; })(), [5, 2]);
+    const cList = await portal(env, p, "client:test", "GET", "/api/portal/social/inbox/comments");
+    t("(" + order + ") the client's comment list shows its two comments, not the reaction", [cList.status, cList.json.comments.map((c) => c.text).sort()], [200, ["fb hello", "ig hello"]]);
+    const cm = rows(env, "SELECT id FROM social_inbox_comment WHERE business_id = ? AND comment_id = ?", CLIENT, IGC)[0].id;
+    const rp = await portal(env, p, "client:test", "POST", "/api/portal/social/inbox/comments/reply", { body: { id: cm, text: "thanks" } });
+    t("(" + order + ") the client's reply uses the REAL comment id, and apex's row is untouched", [rp.status, p.posts.map((x) => x.path), rows(env, "SELECT status s FROM social_inbox_comment WHERE business_id = 'apex' AND comment_id = ?", IGC)], [200, ["/" + IGC + "/replies"], [{ s: "new" }]]);
+    const ctl = withApexIds(makeClientEnv(ENV)), pc = fake(ctl); for (const b of bodies) { await adminDoor(ctl, pc, b); }
+    t("(" + order + ") the client's copy rings nobody extra: the pushes are exactly those of the admin-only control", p.pushes.length === pc.pushes.length, true);
+    // admin storage and reads: the same whichever door came first
+    t("(" + order + ") admin storage is what the admin door alone stores", adminRows(env), await (async () => {
+        const e2 = withApexIds(makeClientEnv(ENV)); const p2 = fake(e2);
+        for (const b of bodies) { await adminDoor(e2, p2, b); }
+        return adminRows(e2);
+    })());
+}
+{
+    // a client account that is NOT one of Apex's four: unchanged (plain ids, stored once, for that client)
+    const env = withApexIds(makeClientEnv(ENV)); const p = fake(env); connectClient(env, CLIENT, {});
+    await clientDoor(env, p, bodyOf("instagram", "17841400000000033", null, [igComment("17999900000000999", "client only")]));
+    t("a client's own account still stores its comment once, under the real id", rows(env, "SELECT business_id b, comment_id c FROM social_inbox_comment"), [{ b: CLIENT, c: "17999900000000999" }]);
 }
 
 finish();

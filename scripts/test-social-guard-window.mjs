@@ -186,10 +186,10 @@ for (const order of ["admin first", "client first"]) {
     await clientDoor(env, p, bodyOf("page", APEX_PAGE_PT, [dm(APEX_PAGE_PT, "5001", "m_ECHO_1", "staff reply", { is_echo: true })]));
     await clientDoor(env, p, bodyOf("page", APEX_PAGE_PT, null, [{ field: "feed", value: { item: "comment", verb: "add", comment_id: "1562930483567031_777", post_id: "1562930483567031_888", from: { id: "5002", name: "Somebody" }, message: "nice", created_time: 1 } }]));
     await clientDoor(env, p, JSON.stringify({ object: "page", entry: [{ id: APEX_PAGE_PT, time: 1, messaging: [{ sender: { id: "5001" }, recipient: { id: APEX_PAGE_PT }, timestamp: T0, read: { mid: "m_X_1" } }] }] }));
-    t("an echo, a comment and a read receipt of Apex's own Page through the client door store nothing (so they can never shadow the admin copy)", [rows(env, "SELECT COUNT(*) n FROM social_inbox_event")[0].n, rows(env, "SELECT COUNT(*) n FROM social_inbox_message")[0].n, rows(env, "SELECT COUNT(*) n FROM social_inbox_comment")[0].n], [0, 0, 0]);
+    t("an echo and a read receipt of Apex's own Page through the client door store nothing; the comment is stored for the client under its real id (per business ids)", [rows(env, "SELECT COUNT(*) n FROM social_inbox_event")[0].n, rows(env, "SELECT COUNT(*) n FROM social_inbox_message")[0].n, rows(env, "SELECT business_id b, comment_id c FROM social_inbox_comment")], [1, 0, [{ b: CLIENT, c: "1562930483567031_777" }]]);
     // the admin door still stores the comment for apex with the plain comment id (unchanged)
     await adminDoor(env, p, bodyOf("page", APEX_PAGE_PT, null, [{ field: "feed", value: { item: "comment", verb: "add", comment_id: "1562930483567031_777", post_id: "1562930483567031_888", from: { id: "5002", name: "Somebody" }, message: "nice", created_time: 1 } }]));
-    t("the admin door stores the same comment for apex under the plain id, as before", rows(env, "SELECT business_id b, comment_id c FROM social_inbox_comment"), [{ b: "apex", c: "1562930483567031_777" }]);
+    t("the admin door stores the same comment for apex under the plain id, as before, next to the client's copy", rows(env, "SELECT business_id b, comment_id c FROM social_inbox_comment ORDER BY business_id"), [{ b: "apex", c: "1562930483567031_777" }, { b: CLIENT, c: "1562930483567031_777" }]);
 }
 {
     // a non Apex client account: the event goes to that client through the client door with the plain id, exactly as before

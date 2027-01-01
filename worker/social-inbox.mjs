@@ -163,13 +163,16 @@ function collectItems(body) {
 // The same Meta event then reaches both doors with the same message id, and a message id is UNIQUE across all businesses. The admin
 // door stores the plain id exactly as before. The client door (clientOnly) stores its OWN copy of a direct message under the id plus
 // this suffix, for Apex's own four ids only, so it can never shadow the admin copy and is never dropped because of it. Only a new
-// customer message is copied: an echo, a reaction, a read receipt, an edit, a mention, a comment and a Page reaction are not.
+// customer message is copied with the suffix; a comment and a mention are copied under their real ids (ids are unique per business);
+// an echo, a reaction, a read receipt, an edit and a Page reaction are not copied.
 export const CLIENT_COPY_SUFFIX = ":cl";
 export const stripCopySuffix = (mid) => (typeof mid === "string" && mid.endsWith(CLIENT_COPY_SUFFIX) ? mid.slice(0, -CLIENT_COPY_SUFFIX.length) : mid);
 // A client business that holds one of Apex's four ids stores its OWN sent message under the copy id too, so Apex's echo of it (plain id) is never shadowed.
 function ownCopyMid(conn, mid) { return mid && conn && conn.business_id !== INBOX_BUSINESS && (APEX_OWN_ACCOUNT_IDS.includes(String(conn.account_id)) || APEX_OWN_ACCOUNT_IDS.includes(String(conn.page_id))) ? mid + CLIENT_COPY_SUFFIX : mid; }
 function clientCopyOf(it) {
-    if (/^(c|m|x|rx|rd|ed):/.test(it.mid)) { return null; }
+    // A comment (c:) and a mention (m:) are stored for the client under their REAL ids: the ids are unique per business, so no suffix.
+    if (/^[cm]:/.test(it.mid)) { return it; }
+    if (/^(x|rx|rd|ed):/.test(it.mid)) { return null; }
     const msg = it.item && it.item.message;
     if (!msg || typeof msg !== "object" || msg.is_echo === true) { return null; }
     const mid = msg.mid + CLIENT_COPY_SUFFIX;

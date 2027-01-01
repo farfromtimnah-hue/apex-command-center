@@ -11,7 +11,8 @@ import DELETION_REGISTRY_V1 from "../data/deletion-registry-v1.json";
 import GM_LEAD_STAGE_NEEDS from "../data/lead-stage-needs-v1.json";
 import { wizardAutoOpen, licenseResult, safeFetch, parseSite, sniffImage, normalizeTypedAddress } from "./wizard-core.js";
 import { socialTick, socialCards, socialRefresh, socialHandSave, socialHandRemove, socialNoteSave, socialNoteRemove, socialYoutubeStart, socialYoutubeCallback, socialYoutubeDisconnect, visitCount, socialKitFor } from "./social-stats.mjs";
-import { inboxWebhookGet, inboxWebhookPost, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib, inboxFileSigned } from "./social-inbox.mjs";
+import { inboxWebhookGet, inboxWebhookPost, inboxIngest, inboxDeletionPost, inboxDeletionStatus, inboxTick as socialInboxTick, INBOX_LIB as socialInboxLib, inboxFileSigned } from "./social-inbox.mjs";
+import { clientMetaApp } from "./social-meta.mjs";
 import { handleBsSocialComments, handlePortalSocialComments } from "./social-inbox-comment-routes.mjs";
 import { tagsTick as socialTagsTick } from "./social-inbox-comments.mjs";
 import { handleBsSocialPosts, handlePortalSocialPosts } from "./social-posts-routes.mjs";
@@ -56000,6 +56001,57 @@ async function handlePostMetaWebhook(request, env) {
     return metaPlain("EVENT_RECEIVED", 200);
 }
 
+// POST /api/meta/webhook, the ROUTE (public: the signature is the lock). Lead Sync's Page callback carries BOTH kinds of event once
+// the client social tools live on that app, and Meta allows one callback URL per object per app, so this is the dispatcher:
+//  - No client Meta app set (SOCIAL_CLIENT_META_APP_ID and SOCIAL_CLIENT_META_APP_SECRET): it is handlePostMetaWebhook, the lead
+//    ads handler, and nothing else. Nothing changes until Nicole types those two secrets.
+//  - Client app set: the body is signed by ONE app and the signature says which. A body signed with META_APP_SECRET (Lead Sync) goes
+//    to the lead ads handler, untouched (it checks the signature again, stores leadgen events, reads them after the answer).
+//    A body signed with the client app's secret goes to the social inbox intake (worker/social-inbox.mjs inboxIngest), CLIENT
+//    connections only. When both secrets are the same value (the client app IS Lead Sync) both halves run on the same body.
+//    A half that fails never stops the other. The answer is the lead handler's own when it refused, 503 when either half could not
+//    store (Meta sends the delivery again; both halves are idempotent), else 200. Fields nobody handles are answered 200 and ignored.
+// The admin webhook /api/social/meta/webhook is a different route with a different secret and is not touched by this.
+async function handleMetaWebhookRoute(request, env) {
+    var client = clientMetaApp(env);
+    if (client.mode !== "client") { return handlePostMetaWebhook(request, env); }
+    var leadSecret = String((env && env.META_APP_SECRET) || "").trim();
+    var raw = new Uint8Array(await request.arrayBuffer());
+    var header = String(request.headers.get("X-Hub-Signature-256") || "").trim();
+    var leadOk = false;
+    var clientOk = false;
+    if (header) {
+        if (leadSecret) { leadOk = metaSafeEqual(header, "sha256=" + metaHex(await metaHmac(leadSecret, raw))); }
+        clientOk = metaSafeEqual(header, "sha256=" + metaHex(await metaHmac(client.appSecret, raw)));
+    }
+    if (!leadOk && !clientOk) { return metaPlain("Bad signature", 401); }
+    var ctx = REQUEST_CTX.get(request);
+    var lead = null;
+    var social = null;
+    if (leadOk) {
+        try {
+            // The same bytes and headers in a new Request: the lead handler runs exactly as it does today (and as its tests run it).
+            var again = new Request(request.url, { method: "POST", headers: request.headers, body: raw });
+            if (ctx) { REQUEST_CTX.set(again, ctx); }
+            lead = await handlePostMetaWebhook(again, env);
+        } catch (e) {
+            console.error("meta webhook lead half failed: " + metaScrub(e && e.message));
+            lead = metaPlain("Try again later", 503);
+        }
+    }
+    if (clientOk) {
+        try { social = await inboxIngest(env, ctx, socialInboxDeps(), raw, { clientOnly: true }); }
+        catch (e2) {
+            console.error("meta webhook social half failed: " + metaScrub(e2 && e2.message));
+            social = metaPlain("Try again later", 503);
+        }
+    }
+    if (lead && lead.status >= 400) { return lead; }
+    if (social && social.status === 503) { return metaPlain("Try again later", 503); }
+    if (!lead && social && social.status === 400) { return social; }
+    return metaPlain("EVENT_RECEIVED", 200);
+}
+
 async function metaProcessMany(env, leadgenIds) {
     for (var i = 0; i < leadgenIds.length; i++) {
         try { await metaProcessEvent(env, leadgenIds[i]); }
@@ -81600,7 +81652,7 @@ async function handleFetchRoutes(request, env, ctx) {
         // webhook and the deletion request are locked by Meta's signature, the
         // sign-in return by its single-use state, the status page by its code.
         if (path === META.webhook_path && method === "GET") { return handleGetMetaWebhook(request, env); }
-        if (path === META.webhook_path && method === "POST") { return handlePostMetaWebhook(request, env); }
+        if (path === META.webhook_path && method === "POST") { return handleMetaWebhookRoute(request, env); }
         if (path === META.callback_path && method === "GET") { return handleGetMetaCallback(request, env); }
         if (path === META.deletion_path && method === "POST") { return handlePostMetaDataDeletion(request, env); }
         if (path.indexOf(META.deletion_status_path) === 0 && method === "GET" && /^[a-f0-9]{32}$/.test(path.slice(META.deletion_status_path.length))) {

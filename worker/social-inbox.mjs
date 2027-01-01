@@ -199,7 +199,20 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
     const raw = new Uint8Array(await request.arrayBuffer());
     if (raw.length > MAX_BODY_BYTES) { return plain("Too large", 413); }
     if (!(await verifySignature(raw, request.headers.get("X-Hub-Signature-256") || "", secret))) { return plain("Bad signature", 401); }
-    if (!(await inboxReady(env))) { return plain(NA_EN, 503); }
+    return await inboxIngest(env, ctx, deps, raw, null);
+}
+
+// Everything after the signature check: read the events, find each one's business by the connection's own account id, store,
+// process. The admin door (above, Apex Social secret) calls it with no options, exactly as before. The Lead Sync Page callback
+// (worker/index.js, the dispatcher) calls it with { clientOnly: true } after ITS OWN signature check with the client app's secret:
+// then only a CLIENT business's connection can receive an event (Apex's own business never comes in through that door) and an
+// event that matches no client connection is dropped, not stored (so it can never shadow the same message id at the admin door).
+export async function inboxIngest(env, ctx, deps, raw, opts) {
+    const clientOnly = !!(opts && opts.clientOnly);
+    if (raw.length > MAX_BODY_BYTES) { return plain("Too large", 413); }
+    // Through the Lead Sync door a missing inbox table is not a reason for Meta to resend (and, in time, switch the callback off):
+    // the lead half of the same delivery is answered on its own. Through the admin door it stays 503, as before.
+    if (!(await inboxReady(env))) { if (clientOnly) { logFail("client events dropped: the inbox tables are not ready", null); return plain("EVENT_RECEIVED", 200); } return plain(NA_EN, 503); }
     let body;
     try { body = parseWebhookBody(new TextDecoder().decode(raw)); } catch (e) { return plain("Bad request", 400); }
     const dmItems = collectItems(body);
@@ -216,7 +229,8 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
         // The only way an event finds a business: the connection's own account id.
         const ids = Array.from(new Set(items.concat(changes_).map((x) => x.entry_id))).slice(0, 100);
         const mark = ids.map(() => "?").join(",");
-        const conns = (await env.DB.prepare("SELECT id, business_id, network, language, account_id, page_id FROM social_connection WHERE network IN ('facebook','instagram') AND (account_id IN (" + mark + ") OR page_id IN (" + mark + "))").bind(...ids, ...ids).all()).results || [];
+        const found = (await env.DB.prepare("SELECT id, business_id, network, language, account_id, page_id FROM social_connection WHERE network IN ('facebook','instagram') AND (account_id IN (" + mark + ") OR page_id IN (" + mark + "))").bind(...ids, ...ids).all()).results || [];
+        const conns = clientOnly ? found.filter((c) => c.business_id !== INBOX_BUSINESS) : found;
         const pick = (it) => {
             const net = it.object === "instagram" ? "instagram" : "facebook";
             const own = conns.filter((c) => c.network === net && String(c.account_id) === it.entry_id);
@@ -240,6 +254,7 @@ export async function inboxWebhookPost(request, env, ctx, deps) {
         for (const it of items.concat(changes_)) {
             const change = isChangeMid(it.mid);
             const c = pick(it);
+            if (clientOnly && !c) { continue; }
             const owner = c ? c.business_id : INBOX_BUSINESS;
             if (await overCap(owner, change)) { continue; }
             if (c) { (change ? touchedCm : touchedDm).add(c.id); matched.push(it.mid); }

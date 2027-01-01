@@ -83,8 +83,11 @@ export function cleanLabel(v, max) {
 const cleanHandleText = (v) => cleanLabel(v, 40).replace(/[^A-Za-z0-9._]/g, "");
 const log = (what, e) => console.log("social connect " + what + ": " + scrub(e && (e.message || e.name || e)));
 const bad = (deps) => deps.jsonErr2("Dados inválidos.", "Invalid data.", 400);
-const notYet = (deps, why) => { if (why) { console.log("social connect not available: " + why); } return notYetBody(deps); };
-const notYetBody = (deps) => deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false });
+const notYet = (deps, why) => {
+    if (why) { console.log("social connect not available: " + why); }
+    const w = why ? " (" + String(why).replace(/[^A-Za-z0-9 ,.()_-]/g, "") + ")" : "";
+    return deps.jsonErr2("Ainda não disponível" + w + ".", "Not available yet" + w + ".", 503, { available: false });
+};
 const tooMany = (deps) => deps.jsonErr2("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment.", 429);
 const EXPIRED_WHY = {
     none: ["nenhuma conexão pendente foi encontrada, ela já foi usada ou passou de 10 minutos", "no pending connection was found, it was already used, or it is older than 10 minutes"],
@@ -253,7 +256,7 @@ const failWord = (r) => "failed: " + (r && r.kind ? r.kind : "other") + ", HTTP 
 const callNote = (c, n, r) => ({ c, n, s: r && r.ok === false ? failWord(r) : "ok" });
 // A reason word for the address: letters, digits and hyphens only (the portal reads [A-Za-z0-9-]{1,40}).
 const reasonWord = (step, code) => ("failed-" + step + "-" + String(code === null || code === undefined ? "none" : code)).replace(/[^A-Za-z0-9-]/g, "").slice(0, 40);
-const logCalls = (what, calls) => console.log("social connect " + what + ": " + calls.map((x) => x.c + " returned " + x.n + " (" + x.s + ")").join("; "));
+const logCalls = (what, calls) => console.log("social connect " + what + ": " + calls.map((x) => x.c + " returned " + x.n + " (" + x.s + ")" + (x.x ? " [" + x.x + "]" : "")).join("; "));
 
 // Reads one list edge of Meta with paging. Every call is written into `calls`. Returns the raw items seen (count kept in the note).
 async function listEdge(g, token, path, params, calls, label, maxPages) {
@@ -270,6 +273,7 @@ async function listEdge(g, token, path, params, calls, label, maxPages) {
         if (!after) { break; }
     }
     const note = status === "ok" ? { c: label, n: items.length, s: "ok" } : { c: label, n: items.length, s: failWord(last) };
+    if (after) { note.x = "more pages existed and were not read (stopped after " + (maxPages || 3) + " pages of results)"; }
     calls.push(note);
     return { items, ok: status === "ok" };
 }
@@ -306,13 +310,18 @@ export async function collectPages(g, token, granted) {
     const calls = [];
     const pages = [];
     const seen = new Set();
+    const skipped = { no_token: 0, bad_id: 0, over_cap: 0, duplicate: 0 };
     const add = (p) => {
-        if (!p || !DIGITS.test(String(p.id)) || typeof p.access_token !== "string" || !p.access_token || pages.length >= MAX_PAGES || seen.has(String(p.id))) { return false; }
+        if (!p || !DIGITS.test(String(p.id))) { skipped.bad_id++; return false; }
+        if (seen.has(String(p.id))) { skipped.duplicate++; return false; }
+        if (typeof p.access_token !== "string" || !p.access_token) { skipped.no_token++; return false; }
+        if (pages.length >= MAX_PAGES) { skipped.over_cap++; return false; }
         seen.add(String(p.id)); pages.push(toPage(p)); return true;
     };
     const FIELDS = "id,name,access_token,tasks,instagram_business_account{id,username}";
     const acc = await listEdge(g, token, "/me/accounts", { fields: FIELDS, limit: 100 }, calls, "me/accounts");
     for (const p of acc.items) { add(p); }
+    if (acc.items.length !== pages.length) { const n = calls[calls.length - 1]; n.x = ((n.x ? n.x + "; " : "") + (acc.items.length - pages.length) + " of them unusable (no token " + skipped.no_token + ", bad id " + skipped.bad_id + ", over the " + MAX_PAGES + " cap " + skipped.over_cap + ", duplicate " + skipped.duplicate + ")"); }
     const sel = await selectedTargets(g, token, calls);
     const noToken = [];      // Pages listed with a good id but no token
     let viaBusiness = 0;
@@ -340,13 +349,15 @@ export async function collectPages(g, token, granted) {
             if (t.ok && t.data && typeof t.data.access_token === "string" && t.data.access_token) { add(Object.assign({}, p, { access_token: t.data.access_token })); viaBusiness++; }
         }
     }
-    const diag = { calls, granted: (granted || []).slice(0, 80), selected_businesses: sel.businesses, selected_pages: sel.pages, count: pages.length, via_business: viaBusiness };
+    const diag = { calls, granted: (granted || []).slice(0, 80), selected_businesses: sel.businesses, selected_pages: sel.pages, count: pages.length, via_business: viaBusiness,
+        filter: sel.pages.length ? "on" : "off (debug_token gave no selected Pages, so no Page was filtered out)", skipped };
     return { pages, diag };
 }
 // The sentence shown on the page and kept in the log: which calls were made and how many items each gave.
 export function diagText(diag, lang) {
     if (!diag || !Array.isArray(diag.calls)) { return ""; }
-    const list = diag.calls.map((x) => x.c + " " + (lang === "pt" ? "retornou " : "returned ") + x.n + (x.s === "ok" ? "" : " (" + x.s + ")")).join(", ");
+    const shown = diag.calls.slice(0, 30);
+    const list = shown.map((x) => x.c + " " + (lang === "pt" ? "retornou " : "returned ") + x.n + (x.s === "ok" ? "" : " (" + x.s + ")") + (x.x ? " [" + x.x + "]" : "")).join(", ") + (diag.calls.length > shown.length ? ", +" + (diag.calls.length - shown.length) + (lang === "pt" ? " chamadas a mais" : " more calls") : "");
     const ids = (a) => (a && a.length ? a.join(", ") : (lang === "pt" ? "nenhum" : "none"));
     return lang === "pt"
         ? "Chamadas ao Facebook: " + list + ". Permissões concedidas: " + ids(diag.granted) + ". Empresas escolhidas: " + ids(diag.selected_businesses) + ". Páginas escolhidas: " + ids(diag.selected_pages) + "."
@@ -425,6 +436,7 @@ async function instagramOnlyCallback(env, deps, row, token, drop) {
         const handle = cleanHandleText(a.username);
         pages.push({ id: String(a.id), name: handle, t: token, ig: { id: String(a.id), username: handle }, igOnly: true });
     }
+    if (got.items.length !== pages.length) { calls[calls.length - 1].x = (got.items.length - pages.length) + " of them unusable (bad id or over the cap)"; }
     logCalls("Instagram only connect, " + pages.length + " accounts usable", calls);
     if (!pages.length) { console.log("social connect: NO Instagram account could be listed for this person; granted permission names: " + (granted.join(",") || "none")); }
     const diag = { calls, granted, selected_businesses: [], selected_pages: [], count: pages.length, via_business: 0, ig_only: true };
@@ -547,7 +559,7 @@ async function pickAction(env, deps, business, user, body, ms) {
         if (ig) { stmts.push(env.DB.prepare("INSERT INTO social_connect_grant (id, business_id, connection_id, fb_user_id, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)").bind(crypto.randomUUID(), business, own.instagram, String(data.u), iso(ms))); }
         stmts.push(env.DB.prepare("DELETE FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(row.id, business));
         await env.DB.batch(stmts);
-        return deps.jsonOk({ connected: true, facebook: page.name || "Facebook Page", instagram: !!ig, instagram_handle: ig ? ig.username : "", webhook_subscribed: !!sub.ok, features: featuresOf(granted, !!ig) });
+        return deps.jsonOk({ connected: true, facebook: page.name || "Facebook Page", instagram: !!ig, instagram_handle: ig ? ig.username : "", webhook_subscribed: !!sub.ok, webhook_detail: sub.ok ? "" : "subscribed_apps: " + sub.kind + (sub.status ? ", HTTP " + sub.status : "") + (sub.code !== null && sub.code !== undefined ? ", Meta code " + sub.code : ""), features: featuresOf(granted, !!ig) });
     } catch (e) {
         log("pick failed", e);
         await done();
@@ -668,7 +680,7 @@ export async function handlePortalSocialConnect(request, env, action, deps) {
     const business = gate.business;
     try {
         const ms = nowOf(deps);
-        if (!(await connectReady(env))) { return action === "state" ? deps.jsonOk({ available: false, connected: false, accounts: [], granted: [], features: [], time: iso(ms) }) : (console.log("social connect " + action + ": not available (tables not ready)"), notYet(deps)); }
+        if (!(await connectReady(env))) { return action === "state" ? deps.jsonOk({ available: false, connected: false, accounts: [], granted: [], features: [], time: iso(ms) }) : notYet(deps, "the connect tables are not ready on the server, see the Worker log line social connect not ready"); }
         if (CONNECT_LIMITED.includes(action) && await clientLimited(env, business, user)) { return tooMany(deps); }
         if (!user.username) { console.log("social connect " + action + ": refused, this sign in has no login name of its own"); return deps.jsonErr2("Esta conta não tem um nome de login próprio.", "This sign in has no login name of its own.", 403); }
         if (action === "state") { return await stateAction(env, deps, business, ms); }

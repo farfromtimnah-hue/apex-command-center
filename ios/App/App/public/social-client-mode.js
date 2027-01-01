@@ -89,7 +89,7 @@
   function plainWords(r) {
     if (r.status === 0) { return t("Sem conexão.", "No connection."); }
     if (r.status === 401) { return t("Entre de novo no portal.", "Sign in to the portal again."); }
-    if (r.status === 403) { return t("Ainda não disponível para a sua conta.", "Not available yet for your account."); }
+    if (r.status === 403) { var b3 = r.body || {}; var own = isEn() ? (b3.error_en || b3.en) : (b3.error_pt || b3.pt); return own || t("Ainda não disponível para a sua conta.", "Not available yet for your account."); }
     if (r.status === 429) { return t("Muitas tentativas. Espere um pouco.", "Too many tries. Wait a moment."); }
     var b = r.body || {};
     return (isEn() ? (b.error_en || b.en) : (b.error_pt || b.pt)) || t("Não foi possível agora. Tente novamente.", "That did not work. Please try again.");

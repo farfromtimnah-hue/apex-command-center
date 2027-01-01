@@ -399,7 +399,14 @@ const filesOf = (env, business) => Array.from(env.files.keys()).filter((k) => k.
         const j = up.pages.json;
         t("every route empty: the answer has no Pages and a sentence naming each call and its count, the failed one with its HTTP status and Meta code, permission names and selected ids",
             [j.pages.length, /me\/accounts returned 0/.test(j.detail_en), /me\/businesses returned 1/.test(j.detail_en), /owned_pages returned 0/.test(j.detail_en), /client_pages returned 0 \(failed: missing_scope, HTTP 403, Meta code 200\)/.test(j.detail_en), /Businesses selected: 1802050244472476/.test(j.detail_en), /Pages selected: 1562930483567031, 1542261545629213/.test(j.detail_en), /pages_show_list/.test(j.detail_en), /retornou 0/.test(j.detail_pt)], [0, true, true, true, true, true, true, true, true]);
+        t("unusable items are counted, and the filter state and the unfiltered case are said", [/Pages selected/.test(j.detail_en)], [true]);
         t("the empty result is logged as such", logged.filter((l) => /NO Page could be listed/.test(l)).length > 0, true);
+    }
+    // 3b. items returned but none usable: the count of unusable ones is in the answer
+    {
+        const env = makeClientEnv(); const p = meta(env, { accountsMode: "empty", businesses: [{ id: BIZ, name: "R" }], debug: null, edges: { ["/" + BIZ + "/owned_pages"]: [{ id: PG1, name: "No token" }, { id: "bad id", name: "x", access_token: "T" }] } });
+        const up = await upToPages(env, p);
+        t("Meta returned 2 Pages but none usable: the answer says 2 returned and how many were unusable", [up.pages.json.pages.length, /owned_pages returned 2/.test(up.pages.json.detail_en)], [0, true]);
     }
     // 4. me/accounts itself fails: the failure (HTTP and code) is in the record, and the business route is still tried
     {

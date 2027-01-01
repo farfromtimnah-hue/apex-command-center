@@ -58,7 +58,7 @@ for (const [lang, want] of [["en", { title: "Nothing is connected yet.", a: "Con
     t(lang + ": the grid no longer says Loading or Carregando", /Loading|Carregando/.test(words), false);
     t(lang + ": the panel above is still drawn (nothing hidden)", [p.box.hidden, p.box.textContent.includes(want.a)], [false, false]);   // the question and the buttons are drawn ONCE: in the grid's own card
     t(lang + ": ONE YouTube Connect path: the panel above the check boxes has no Connect YouTube block, the grid has the one button", [p.box.textContent.includes(want.b), p.box.all().filter((n) => n.tagName === "BUTTON").length, p.grid.all().filter((n) => n.tagName === "BUTTON" && n.textContent === want.b).length], [false, 0, 1]);
-    t(lang + ": the permission wording is kept, folded under the one button", [p.grid.textContent.includes(lang === "en" ? "Read the details" : "Ler os detalhes"), p.grid.textContent.includes(lang === "en" ? "Apex never changes or deletes anything else on your channel." : "O Apex nunca muda nem apaga mais nada no seu canal.")], [true, true]);
+    t(lang + ": the permission wording is kept, folded under the one button", [p.grid.textContent.includes(lang === "en" ? "What Apex asks for" : "O que o Apex pede"), p.grid.textContent.includes(lang === "en" ? "Apex never changes or deletes anything else on your channel." : "O Apex nunca muda nem apaga mais nada no seu canal.")], [true, true]);
     await p.click(want.a);
     t(lang + ": the grid's Facebook button starts the same connect and sends the whole window to Facebook", [p.calls.filter((c) => c.path === "/connect/start").length, p.top.location.href], [1, "https://www.facebook.com/dialog/oauth?x=1"]);
 }

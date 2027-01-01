@@ -244,7 +244,7 @@
   // The permission wording the panel used to show in full, folded under one short line so the check boxes stay the first thing on the page (wording unchanged).
   function ytDetails(host) {
     var d = el("details", "sc-help");
-    d.appendChild(el("summary", "", t("Ler os detalhes", "Read the details")));
+    d.appendChild(el("summary", "", t("O que o Apex pede", "What Apex asks for")));
     d.appendChild(el("div", "sc-note", t("O Apex vai pedir ao Google estas três permissões:", "Apex will ask Google for these three permissions:")));
     var ul = el("ul", "sc-perms");
     YT_PERMISSIONS.forEach(function (p) { ul.appendChild(el("li", "sc-note", t(p[0], p[1]))); });

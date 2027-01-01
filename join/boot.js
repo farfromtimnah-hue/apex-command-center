@@ -53,6 +53,8 @@
   /* Not the move page (existing clients), and not somebody coming back from a payment or with a setup link. */
   if (page !== 'move.html' && !q.get('session_id') && !q.get('paid') && !q.get('canceled') && !q.get('recover') && window.location.hash.indexOf('#k=') !== 0) {
     window.apexVisit('join');
+    /* The page itself: the direct pay link and the regular join page are counted apart (2027-01-01). */
+    if (page === 'pay.html') { window.apexVisit('pay_page'); } else if (page === 'index.html') { window.apexVisit('join_page'); }
   }
 })();
 /* Somebody who paid on this device and has not finished setting up their sign in is shown the way back. */

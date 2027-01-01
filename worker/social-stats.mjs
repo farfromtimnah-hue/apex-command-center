@@ -624,6 +624,7 @@ export async function socialNoteRemove(env, businessId, body) {
 // from the paid sign ups Apex already keeps (billing_signups).
 export const VISIT_CHANNELS = ["website", "signin", "ig", "igbr", "fb", "fbbr", "yt", "ytbr", "li"];
 export const VISIT_STEPS = ["join", "pay"];
+export const VISIT_PAGES = ["link", "pay_page", "join_page", "affiliate"];   // second table, site_page_visit_daily (2027-01-01)
 export const VISIT_DAY_CAP = 5000;              // counted visits a day, all channels: the most rows this can write
 export const VISIT_ORIGIN = "https://apex.resonateai.online";
 const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|pingdom|monitor|facebookexternalhit|whatsapp|curl|wget|python|node-fetch|axios/i;
@@ -647,8 +648,17 @@ export async function visitCount(request, env, ms, limited) {
         const text = await request.text();
         if (text.length > 200) { return done; }
         const body = JSON.parse(text);
-        if (!body || VISIT_CHANNELS.indexOf(body.channel) === -1 || VISIT_STEPS.indexOf(body.step) === -1 || (body.language !== "en" && body.language !== "pt")) { return done; }
+        const isPage = !!body && VISIT_PAGES.indexOf(body.step) !== -1;
+        if (!body || VISIT_CHANNELS.indexOf(body.channel) === -1 || (VISIT_STEPS.indexOf(body.step) === -1 && !isPage) || (body.language !== "en" && body.language !== "pt")) { return done; }
         const day = socialDay(ms);
+        if (isPage) {
+            await env.DB.prepare(
+                "INSERT INTO site_page_visit_daily (day, channel, page, language, count) SELECT ?, ?, ?, ?, 1 " +
+                "WHERE (SELECT COALESCE(SUM(count), 0) FROM site_page_visit_daily WHERE day = ?) < ? " +
+                "ON CONFLICT(day, channel, page, language) DO UPDATE SET count = count + 1"
+            ).bind(day, body.channel, body.step, body.language, day, VISIT_DAY_CAP).run();
+            return done;
+        }
         await env.DB.prepare(
             "INSERT INTO site_visit_daily (day, channel, step, language, count) SELECT ?, ?, ?, ?, 1 " +
             "WHERE (SELECT COALESCE(SUM(count), 0) FROM site_visit_daily WHERE day = ?) < ? " +
@@ -667,7 +677,7 @@ export async function visitSummary(env, ms) {
     if (!start) { return null; }
     const since = (n) => { const d = dayMinus(today, n - 1); return d > start.day ? d : start.day; };
     const from7 = since(7), from30 = since(30);
-    const zero = () => ({ join: 0, pay: 0, subscribed: 0 });
+    const zero = () => ({ join: 0, pay: 0, subscribed: 0, link: 0, pay_page: 0, join_page: 0, affiliate: 0 });
     const channels = VISIT_CHANNELS.map((id) => ({ id: id, d7: zero(), d30: zero() }));
     const add = (id, day, key, n) => {
         const c = channels.find((x) => x.id === id);
@@ -681,6 +691,13 @@ export async function visitSummary(env, ms) {
     for (const r of visits) {
         if (VISIT_STEPS.indexOf(r.step) !== -1) { add(r.channel, r.day, r.step, Number(r.n)); }
     }
+    // The page counts (link, pay page, regular join page, affiliate page): a second table. Never hides the rest if it cannot be read.
+    try {
+        const pages = (await env.DB.prepare(
+            "SELECT day, channel, page, SUM(count) AS n FROM site_page_visit_daily WHERE day >= ? GROUP BY day, channel, page"
+        ).bind(from30).all()).results || [];
+        for (const r of pages) { if (VISIT_PAGES.indexOf(r.page) !== -1) { add(r.channel, r.day, r.page, Number(r.n)); } }
+    } catch (e) { console.log("page visit summary failed: " + (e && e.message)); }
     // Paid on the web: a live Stripe checkout that was paid. 'failed' is paid too (the account could not be made).
     // One day of slack on the query; the exact Eastern day is checked in add().
     const paid = (await env.DB.prepare(

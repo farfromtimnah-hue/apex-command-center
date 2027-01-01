@@ -856,7 +856,7 @@ function escHtml(str) {
       ig: ["Instagram", "Instagram"], igbr: ["Instagram BR", "Instagram BR"], fb: ["Facebook", "Facebook"], fbbr: ["Facebook BR", "Facebook BR"],
       yt: ["YouTube", "YouTube"], ytbr: ["YouTube BR", "YouTube BR"], li: ["LinkedIn", "LinkedIn"]
     };
-    var VISIT_STEPS = [["join", ["Abriu a página", "Opened the join page"]], ["pay", ["Foi ao pagamento", "Reached payment"]], ["subscribed", ["Assinou", "Subscribed"]]];
+    var VISIT_STEPS = [["link", ["Abriu a página do link", "Opened the link page"]], ["join_page", ["Abriu a página de entrada", "Opened the regular join page"]], ["pay_page", ["Abriu o link de pagamento", "Opened the pay link"]], ["affiliate", ["Abriu a página de afiliados", "Opened the affiliate page"]], ["join", ["Abriu qualquer página de entrada", "Opened any join page"]], ["pay", ["Foi ao pagamento", "Reached payment"]], ["subscribed", ["Assinou", "Subscribed"]]];
     function visitsNotCounted() {
       try { return window.localStorage.getItem("apexNoCount") === "1"; } catch (e) { return false; }
     }
@@ -880,7 +880,7 @@ function escHtml(str) {
       }
       top.innerHTML = h;
       grid.innerHTML = !v ? "" : v.channels.filter(function (c) {
-        return c.id !== "signin" || c.d30.join || c.d30.pay || c.d30.subscribed;
+        return c.id !== "signin" || c.d30.join || c.d30.pay || c.d30.subscribed || c.d30.link || c.d30.join_page || c.d30.pay_page || c.d30.affiliate;
       }).map(function (c) {
         return '<article class="sc-card" data-visits="' + c.id + '"><h2 class="sc-name">' + pair(VISIT_NAMES[c.id]) + '</h2><div class="sc-posts">' +
           visitPeriodHtml(t("Últimos 7 dias", "Last 7 days"), c.d7) + visitPeriodHtml(t("Últimos 30 dias", "Last 30 days"), c.d30) + '</div></article>';

@@ -86,8 +86,8 @@ const good = { channel: "ig", step: "join", language: "pt" };
   const s = await visitSummary(env, NOW);
   const of = (id) => s.channels.find((c) => c.id === id);
   t("every known channel is listed", s.channels.map((c) => c.id), VISIT_CHANNELS);
-  t("last 7 days", of("ig").d7, { join: 5, pay: 1, subscribed: 1 });
-  t("last 30 days, nothing from before counting started", of("ig").d30, { join: 9, pay: 1, subscribed: 2 });
+  t("last 7 days", of("ig").d7, { join: 5, pay: 1, subscribed: 1, link: 0, pay_page: 0, join_page: 0, affiliate: 0 });
+  t("last 30 days, nothing from before counting started", of("ig").d30, { join: 9, pay: 1, subscribed: 2, link: 0, pay_page: 0, join_page: 0, affiliate: 0 });
   t("the app sign in tag, and a paid sign up whose account failed", of("signin").d7.subscribed, 1);
 }
 
@@ -108,22 +108,22 @@ function browser(url, opts) {
 const J = "https://apex.resonateai.online/join/";
 {
   const a = browser(J + "?src=IG");
-  t("a tagged link counts under its channel", a.bodies(), [{ channel: "ig", step: "join", language: "en" }]);
+  t("a tagged link counts under its channel", a.bodies(), [{ channel: "ig", step: "join", language: "en" }, { channel: "ig", step: "join_page", language: "en" }]);
   t("sent with keepalive as plain text, to the Worker", [a.sent[0].o.keepalive, a.sent[0].o.headers["Content-Type"], a.sent[0].to], [true, "text/plain", "https://apex-api.farfromtimnah.workers.dev/api/visit"]);
   t("a second page in the same tab is not counted again", browser(J + "faq.html", { ss: a.ss }).bodies(), []);
   a.window.apexVisit("pay"); a.window.apexVisit("pay");
-  t("the payment step counts once", a.bodies().slice(1), [{ channel: "ig", step: "pay", language: "en" }]);
+  t("the payment step counts once", a.bodies().slice(2), [{ channel: "ig", step: "pay", language: "en" }]);
   t("untagged is website", browser(J).bodies()[0].channel, "website");
   t("an unknown tag is website", browser(J + "?src=flyer").bodies()[0].channel, "website");
   t("a redirect to the other language counts nothing on the first page", browser(J, { lang: "pt-BR" }).bodies(), []);
-  t("the Portuguese page counts as pt", browser(J + "pt/?src=fbbr", { lang: "pt-BR" }).bodies(), [{ channel: "fbbr", step: "join", language: "pt" }]);
+  t("the Portuguese page counts as pt", browser(J + "pt/?src=fbbr", { lang: "pt-BR" }).bodies(), [{ channel: "fbbr", step: "join", language: "pt" }, { channel: "fbbr", step: "join_page", language: "pt" }]);
   for (const [label, url, o] of [["preview", J + "?preview=abc", {}], ["a robot", J, { ua: "Googlebot" }], ["an automated browser", J, { webdriver: true }],
     ["the move page", J + "move.html", {}], ["a return from payment", J + "pay.html?paid=1&session_id=cs_1", {}], ["a cancelled payment", J + "pay.html?canceled=1", {}]]) {
     t(label + " is not counted", browser(url, o).bodies(), []);
   }
   const off = browser(J + "?nocount=1");
   t("?nocount=1 stops counting on this device", [off.bodies(), browser(J, { ls: off.ls }).bodies()], [[], []]);
-  t("?nocount=0 starts it again", browser(J + "?nocount=0", { ls: off.ls }).bodies().length, 1);
+  t("?nocount=0 starts it again", browser(J + "?nocount=0", { ls: off.ls }).bodies().length, 2);
 }
 t("join/pay.js counts the payment step only once Stripe's page is ready", /if \(url\) \{ if \(window\.apexVisit\) \{ window\.apexVisit\('pay'\); \} window\.location\.assign\(url\)/.test(payJs), true);
 t("the Worker route is public and limited in memory", /path === "\/api\/visit" && method === "POST"\) \{ return visitCount\(request, env, Date\.now\(\), function\(\) \{ return publicReadRateLimited\(request, "visit", null, 30, 0\)/.test(worker), true);
@@ -145,7 +145,7 @@ t("no cookie in the join script", /cookie\s*=|document\.cookie/.test(boot), fals
   ctx.renderVisits();
   t("English heading, start day and this device", ["Visits from your links", "Counting started on release day, 2026-12-29.", "Visits from this device are not counted."].map((s) => els.visits.innerHTML.includes(s)), [true, true, true]);
   t("one card per channel, the sign in tag only when it has numbers", (els.visitsGrid.innerHTML.match(/<article /g) || []).length, VISIT_CHANNELS.length - 1);
-  t("both periods and the three steps", ["Last 7 days", "Last 30 days", "Opened the join page", "Reached payment", "Subscribed", "<dd>1,200</dd>"].map((s) => els.visitsGrid.innerHTML.includes(s)), [true, true, true, true, true, true]);
+  t("both periods and the three steps", ["Last 7 days", "Last 30 days", "Opened any join page", "Reached payment", "Subscribed", "<dd>1,200</dd>"].map((s) => els.visitsGrid.innerHTML.includes(s)), [true, true, true, true, true, true]);
   t("no inline style", /style=/.test(els.visits.innerHTML + els.visitsGrid.innerHTML), false);
   en = false; ctx.renderVisits();
   t("Portuguese", [els.visits.innerHTML.includes("Visitas pelos seus links"), els.visitsGrid.innerHTML.includes("Foi ao pagamento")], [true, true]);

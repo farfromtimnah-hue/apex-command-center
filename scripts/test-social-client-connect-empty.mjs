@@ -47,7 +47,7 @@ const YT = (o) => ({ status: 200, body: Object.assign({ available: true, connect
 const serverOf = (meta, yt, more) => (c) => (more && more(c)) || (c.path === "/connect/state" ? meta : c.path === "/youtube/state" ? yt : null);
 
 // ---- client mode, nothing connected ----
-for (const [lang, want] of [["en", { title: "Nothing is connected yet.", a: "Connect Facebook and Instagram", b: "Connect YouTube", line: "Connect an account to see your numbers here.", note: "Apex only reads and posts on YOUR accounts." }], ["pt", { title: "Nada conectado ainda.", a: "Conectar o Facebook e o Instagram", b: "Conectar o YouTube", line: "Conecte uma conta para ver os seus números aqui.", note: "O Apex só lê e publica nas SUAS contas." }]]) {
+for (const [lang, want] of [["en", { title: "Nothing is connected yet.", a: "Connect Facebook and Instagram", b: "Connect YouTube", line: "Connect an account to see your numbers here.", note: "Apex only reads and posts on YOUR accounts." }], ["pt", { title: "Nada conectado ainda.", a: "Conectar Facebook e Instagram", b: "Conectar o YouTube", line: "Conecte uma conta para ver os seus números aqui.", note: "O Apex só lê e publica nas SUAS contas." }]]) {
     const p = page(lang, serverOf(META(), YT(), (c) => (c.path === "/connect/start" ? { status: 200, body: { url: "https://www.facebook.com/dialog/oauth?x=1" } } : null)));
     t(lang + ": before the state is read the grid still holds its first line (nothing invented)", /Loading/.test(p.grid.textContent), true);
     await p.boot();

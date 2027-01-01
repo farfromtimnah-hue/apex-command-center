@@ -139,15 +139,28 @@
       loadState().then(function () { fire("apex:socialconnected"); });
     });
   }
-  // The Connect buttons, ONE place for both screens. With only the Facebook login set: the one button as before.
-  // With the Instagram only login set as well: two plain buttons and one short line under the second.
+  // The Connect buttons, ONE place for both screens. Each choice is a button with one short line under it.
+  // With only the Facebook login set: the first choice alone, no question. With the Instagram only login set as well:
+  // a short question above, then both choices.
+  function connectChoice(label, note, kind) {
+    var w = el("div", "sc-choice");
+    w.style.cssText = "display:flex;flex-direction:column;align-items:flex-start;gap:6px;";
+    var b = btn(label, "btn-gold", function () { if (kind) { connect(kind); } else { connect(); } }); b.disabled = ui.busy; w.appendChild(b);
+    w.appendChild(el("div", "sc-note", note));
+    return w;
+  }
   function connectButtons(host, s) {
+    var fbChoice = connectChoice(t("Conectar Facebook e Instagram", "Connect Facebook and Instagram"), t("Você tem uma Página do Facebook. O Instagram ligado a ela vem junto.", "You have a Facebook Page. The Instagram account linked to it comes with it."));
     if (s && s.instagram_login_available) {
-      var fb2 = btn(t("Conectar com o Facebook", "Connect with Facebook"), "btn-gold", function () { connect(); }); fb2.disabled = ui.busy; host.appendChild(fb2);
-      var ig2 = btn(t("Conectar só o Instagram", "Connect Instagram only"), "btn-gold", function () { connect("instagram"); }); ig2.disabled = ui.busy; host.appendChild(ig2);
-      return el("div", "sc-note", t("Não precisa de página do Facebook: você entra com a sua conta empresarial da Meta.", "No Facebook Page needed: you sign in with your Meta business account."));
+      var wrap = el("div", "sc-choices");
+      wrap.style.cssText = "display:flex;flex-direction:column;gap:14px;flex:1 1 100%;";
+      wrap.appendChild(el("div", "sc-note", t("Como você quer conectar?", "How do you want to connect?")));
+      wrap.appendChild(fbChoice);
+      wrap.appendChild(connectChoice(t("Conectar só o Instagram", "Connect Instagram only"), t("Você não tem Página do Facebook. Você entra com a sua conta empresarial da Meta.", "You have no Facebook Page. You sign in with your Meta business account."), "instagram"));
+      host.appendChild(wrap);
+      return null;
     }
-    var cb = btn(t("Conectar o Facebook e o Instagram", "Connect Facebook and Instagram"), "btn-gold", function () { connect(); }); cb.disabled = ui.busy; host.appendChild(cb);
+    host.appendChild(fbChoice);
     return null;
   }
   function line(box, text, cls) { box.appendChild(el("div", cls || "sc-note", text)); }

@@ -1,3 +1,6 @@
+# Client Connect wording, 2027-01-01
+- More, Social, Social numbers: the Connect choices now read "How do you want to connect?", then "Connect Facebook and Instagram" (you have a Facebook Page) and "Connect Instagram only" (no Page, Meta business account), English and Portuguese, each with one line under it. With only the Facebook setting: the first button and its line, no question. Wording and layout only: no id, handler or Worker change.
+
 # Social layer Phase 0: the shared Meta code, 2026-12-29
 - New worker/social-meta.mjs: one place for the Facebook and Instagram connection (token choice, scope check, Graph call, Page token, webhook signature, error classes). Writes nothing to D1, no routes, nothing in worker/index.js. The Social Inbox and the Post Scheduler import it and do not edit it.
 - New migrations/social_meta_layer.sql (8 added columns on social_connection, additive) and scripts/social-meta-columns-check.mjs (prints only the ALTER lines still missing). NOT applied to the live database.

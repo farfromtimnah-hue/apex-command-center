@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Apex to Claude</title>
+<meta name="description" content="How the Apex connector for Claude works: what Claude can read and change, how to connect, and how to disconnect.">
+<link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+<link rel="stylesheet" href="fonts.css?v=1">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --surface: #f9f7f4;
+    --header: #1a1a1d;
+    --gold: #C9A43A;
+    --text: #1a1a1d;
+    --muted: #5f5b55;
+    --border: #ddd7cc;
+    --soft: #f1ede5;
+    --card: #ffffff;
+    --on-dark: #f6f3ec;
+    --radius: 12px;
+    --serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  }
+  body { font-family: 'Inter', sans-serif; background: var(--surface); color: var(--text); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  body.lang-pt .show-en { display: none; }
+  body.lang-en .show-pt { display: none; }
+  .bar { background: var(--header); color: var(--on-dark); padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; }
+  .bar strong { font-size: 16px; font-weight: 700; letter-spacing: 0.02em; }
+  .lang { background: transparent; color: var(--on-dark); border: 1px solid rgba(255,255,255,0.35); border-radius: 8px; min-height: 44px; min-width: 52px; padding: 0 12px; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .lang:hover { border-color: var(--gold); }
+  .lang:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 32px 20px 72px; }
+  h1 { font-family: var(--serif); font-weight: 500; font-size: 30px; line-height: 1.25; margin-bottom: 14px; }
+  h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; line-height: 1.3; margin: 36px 0 10px; }
+  p { margin-bottom: 12px; }
+  ul, ol { padding-left: 22px; margin-bottom: 12px; }
+  li { margin-bottom: 7px; }
+  a { color: #8a6d2f; }
+  code { background: var(--soft); padding: 1px 6px; border-radius: 4px; font-size: 13px; overflow-wrap: anywhere; }
+  .lead { color: var(--muted); font-size: 17px; margin-bottom: 18px; }
+  .notice { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; margin: 18px 0; }
+  .notice strong { display: block; margin-bottom: 4px; }
+  .tablewrap { overflow-x: auto; margin: 10px 0 16px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-top: 1px solid var(--border); }
+  th { background: var(--soft); font-weight: 600; border-top: 0; }
+  td:first-child { white-space: nowrap; font-weight: 600; }
+  .foot { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body class="lang-en">
+<div class="bar">
+  <strong>Apex</strong>
+  <button type="button" class="lang" id="langBtn" aria-label="English / Português"><span class="show-en">PT</span><span class="show-pt">EN</span></button>
+</div>
+<div class="wrap">
+
+<!-- ================= ENGLISH ================= -->
+<div class="show-en">
+<h1>Connect Apex to Claude</h1>
+<p class="lead">The Apex connector lets Claude, the AI assistant made by Anthropic, work with your Apex business account while you talk to it. You ask in plain words. Claude looks things up in Apex and, where you allow it, adds or changes things.</p>
+
+<div class="notice">
+<strong>What Claude cannot do</strong>
+Claude cannot send anything to your customers, charge anyone, sign anything or delete a record. The connector has no tool for any of these. Those steps stay yours, in Apex.
+</div>
+
+<h2>Who can connect</h2>
+<ul>
+<li>You need an Apex account for your business and a Claude account.</li>
+<li>The business owner can connect. Partners and executive assistants can connect with their own sign in.</li>
+<li>Other office staff can connect after the owner turns on "Connect Claude" for them.</li>
+<li>Salespeople cannot connect yet.</li>
+<li>Claude can do only what the person who connected it can do in Apex. A person whose access does not include money cannot give Claude Finances or Invoices.</li>
+</ul>
+
+<h2>How to connect</h2>
+<ol>
+<li>In Claude, add Apex as a connector with this address: <code>https://mcp.resonateai.online/mcp</code></li>
+<li>Claude opens an Apex page called Connect Claude to Apex. If Apex asks you to sign in, sign in in a new tab, then return to the first tab and press Try again. Apex may ask you to sign in again if your sign in is older than 15 minutes.</li>
+<li>Check the business name and the name you are signed in as. Press Allow only if you started this in Claude just now. Press Deny if you did not.</li>
+<li>In Apex, open Settings and find the Claude card. Choose what Claude can do in each area.</li>
+</ol>
+
+<h2>What you choose in Settings</h2>
+<p>Claude sees nothing until you turn areas on. Every area starts at No access. The Claude card has a row for each area:</p>
+<ul>
+<li><strong>Pipeline, Calendar, Projects, Estimates:</strong> No access, Look, or Look and draft.</li>
+<li><strong>Pricing:</strong> No access or Look.</li>
+<li><strong>Invoices:</strong> No access or Make drafts.</li>
+<li><strong>Finances:</strong> No access or Look. Amounts and totals stay hidden from Claude until you turn Finances on, and you can turn it off again at any time.</li>
+<li><strong>Contracts:</strong> Claude has no tool for contracts, so this row has no choices.</li>
+</ul>
+<p>No access means Claude sees nothing in that area. Look means Claude can read it. Look and draft means Claude can also add things and prepare drafts there. A change you make in Settings applies from Claude's next request. To let Claude add or change things, Apex asks you to have signed in within the last 15 minutes.</p>
+
+<h2>The tools, and what each can read or change</h2>
+<p>The connector has 16 tools: 7 that only look and 9 that add, change or prepare. A tool works only when its area is on. The nine that add, change or prepare also need Look and draft (for invoices, Make drafts).</p>
+
+<h3>Tools that only look</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>Tool</th><th>Area</th><th>What it reads</th></tr></thead>
+<tbody>
+<tr><td>list_leads_needing_attention</td><td>Pipeline</td><td>Open leads, not closed, lost or paused: customer name, service, source, stage, next action, salesperson, city, dates, and days since the last logged contact. Longest without contact first.</td></tr>
+<tr><td>get_lead</td><td>Pipeline</td><td>One lead, with its phone, email, address, description, observations, and up to 50 notes and 50 contact records, newest first.</td></tr>
+<tr><td>list_calendar</td><td>Calendar</td><td>Events between two dates, at most 62 days apart: type, date, times, title, location and who it is assigned to.</td></tr>
+<tr><td>get_project_status</td><td>Projects</td><td>Projects with status and dates, or one project: name, city, start, planned end and delivery.</td></tr>
+<tr><td>list_estimates</td><td>Estimates</td><td>Estimates with number, status, dates, customer name, job name, change requests and decline reasons.</td></tr>
+<tr><td>list_price_list</td><td>Pricing</td><td>Price list items: name, category, description, unit and kind.</td></tr>
+<tr><td>get_estimate_drafts</td><td>Estimates</td><td>The estimates Claude is building with you, with what is still missing.</td></tr>
+</tbody></table></div>
+<p>With Finances on, the same tools also return amounts: lead value and costs, project values and costs, estimate option totals, and price list prices and costs. With Finances off they return none of these.</p>
+
+<h3>Tools that add, change or prepare</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>Tool</th><th>Area</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>create_lead</td><td>Pipeline</td><td>Adds a lead in the stage New lead. Only the customer's name is required.</td></tr>
+<tr><td>update_lead</td><td>Pipeline</td><td>Changes contact details, notes, the next action or an open stage of one lead. It never replaces a phone number or email the lead already has. It cannot change money, costs, the salesperson or the Closed and Lost stages.</td></tr>
+<tr><td>add_lead_note</td><td>Pipeline</td><td>Adds a note to a lead.</td></tr>
+<tr><td>log_lead_follow_up</td><td>Pipeline</td><td>Records a contact attempt that you say happened: how, what came of it, and a note. It does not contact anyone.</td></tr>
+<tr><td>create_calendar_entry</td><td>Calendar</td><td>Adds an entry to the calendar, optionally tied to a lead or a project. It sends no text or message to anyone.</td></tr>
+<tr><td>add_project_note</td><td>Projects</td><td>Adds a note to a project.</td></tr>
+<tr><td>save_estimate_draft</td><td>Estimates</td><td>Starts or continues an estimate that Claude builds with you, one answer at a time. It stays Claude's working copy.</td></tr>
+<tr><td>place_estimate_draft</td><td>Estimates</td><td>Turns a complete working copy into a draft estimate in Apex. It stays a draft. You review it in Apex and do the steps that finish it.</td></tr>
+<tr><td>create_draft_invoices</td><td>Invoices</td><td>Makes the draft invoices of one project from its accepted estimate or live contract, one per payment step. They stay drafts: nothing is sent and nothing is charged.</td></tr>
+</tbody></table></div>
+<p>Claude cannot see your Facebook, Instagram or YouTube data, your customer messages, your bank data or your files. None of the 16 tools reads them.</p>
+
+<h2>How you can tell what Claude did</h2>
+<p>What Claude adds or changes is recorded in Apex under the name Claude (AI), so it is never mistaken for a person. The Claude card in Settings shows what Claude did most recently, with the tool, the result and the time.</p>
+
+<h2>Things to ask</h2>
+<ul>
+<li>"Which of my leads have waited longest for a follow up?"</li>
+<li>"What is on my calendar next week, and which estimates are still waiting for an answer?"</li>
+<li>"Add Maria Silva as a new lead. She wants her pool deck pavers sealed."</li>
+</ul>
+
+<h2>Disconnect and revoke</h2>
+<ol>
+<li>In Apex, open Settings and find the Claude card.</li>
+<li>Press Disconnect, then press Again to confirm ("Press again to disconnect").</li>
+</ol>
+<p>Claude stops on its next request, and the sign in it held stops working. If you are the owner, Disconnect ends every Claude connection of your business. If you are anyone else, it ends your own. The owner can also end one person's connection from "Other people's connections" on the card.</p>
+<p>A connection also ends by itself when the person who connected it is removed, their login is switched off, their role changes, their permission to connect Claude is switched off, or your Apex access is switched off.</p>
+
+<h2>Your data</h2>
+<ul>
+<li>Apex keeps who approved the connection, which app it was, when it was approved and when it was last used.</li>
+<li>Apex keeps an activity log: the tool used, the names of the fields sent, the numbers of the records Claude added or changed, and the result. The log does not hold your conversation with Claude or the text of your records.</li>
+<li>Apex keeps the estimates Claude is building with you until the business is deleted.</li>
+<li>What Claude reads goes to Anthropic through the Claude account of the person who connected. Anthropic's own terms and privacy policy apply to it. Apex does not send it anywhere else.</li>
+<li>When a business is deleted, its connection records and estimate drafts are deleted with it. Log entries are removed once the business is gone and they are more than 30 days old.</li>
+</ul>
+<p>The full wording is in the Claude connector section of the <a href="privacy.html">Apex privacy policy</a>.</p>
+
+<h2>If something goes wrong</h2>
+<ul>
+<li>"This request has expired. Start again from Claude."</li>
+<li>"Your access does not let you connect Claude. The owner can change that in Apex."</li>
+<li>"Connecting Claude is not available yet for salespeople."</li>
+<li>"This app cannot connect to Apex." Only Claude at claude.ai can connect.</li>
+<li>"This request was not started in this browser. Start again from Claude."</li>
+<li>"Too busy right now. Try again in a few minutes." Apex limits how many requests a business can make each day and each minute.</li>
+<li>Claude says an area is switched off: open Settings in Apex and change that area on the Claude card.</li>
+</ul>
+
+<div class="foot">
+<p>Help: <a href="mailto:support@resonateai.online">support@resonateai.online</a>. To report a security problem, write to the same address and put "security" in the subject.</p>
+<p>Apex is made by Resonate Business Systems LLC.</p>
+</div>
+</div>
+
+<!-- ================= PORTUGUES ================= -->
+<div class="show-pt" lang="pt">
+<h1>Conecte o Apex ao Claude</h1>
+<p class="lead">O conector do Apex permite que o Claude, o assistente de IA da Anthropic, trabalhe com a conta da sua empresa no Apex enquanto você conversa com ele. Você pergunta com as suas palavras. O Claude consulta o Apex e, onde você permitir, adiciona ou altera coisas.</p>
+
+<div class="notice">
+<strong>O que o Claude não pode fazer</strong>
+O Claude não pode enviar nada aos seus clientes, cobrar ninguém, assinar nada nem apagar um registro. O conector não tem nenhuma ferramenta para isso. Esses passos continuam com você, no Apex.
+</div>
+
+<h2>Quem pode conectar</h2>
+<ul>
+<li>Você precisa de uma conta do Apex para a sua empresa e de uma conta do Claude.</li>
+<li>Quem é dono ou dona da empresa pode conectar. Sócios e assistentes executivos podem conectar com o próprio acesso.</li>
+<li>Outras pessoas do escritório podem conectar depois que o dono ou a dona ativar "Conectar o Claude" para elas.</li>
+<li>Vendedores ainda não podem conectar.</li>
+<li>O Claude só pode fazer o que a pessoa que o conectou pode fazer no Apex. Uma pessoa cujo acesso não inclui dinheiro não pode liberar o Financeiro nem as Faturas para o Claude.</li>
+</ul>
+
+<h2>Como conectar</h2>
+<ol>
+<li>No Claude, adicione o Apex como conector com este endereço: <code>https://mcp.resonateai.online/mcp</code></li>
+<li>O Claude abre uma página do Apex chamada Conectar o Claude à Apex. Se o Apex pedir para você entrar, entre em uma nova aba, depois volte para a primeira aba e toque em Tentar de novo. O Apex pode pedir que você entre de novo se o seu acesso tiver mais de 15 minutos.</li>
+<li>Confira o nome da empresa e o nome com o qual você entrou. Toque em Permitir só se você acabou de iniciar isto no Claude. Toque em Recusar se não foi você.</li>
+<li>No Apex, abra os Ajustes e encontre o cartão do Claude. Escolha o que o Claude pode fazer em cada área.</li>
+</ol>
+
+<h2>O que você escolhe nos Ajustes</h2>
+<p>O Claude não vê nada até você liberar as áreas. Todas as áreas começam em Sem acesso. O cartão do Claude tem uma linha para cada área:</p>
+<ul>
+<li><strong>Pipeline, Agenda, Projetos, Orçamentos:</strong> Sem acesso, Ver, ou Ver e criar rascunhos.</li>
+<li><strong>Preços:</strong> Sem acesso ou Ver.</li>
+<li><strong>Faturas:</strong> Sem acesso ou Criar rascunhos.</li>
+<li><strong>Financeiro:</strong> Sem acesso ou Ver. Valores e totais ficam ocultos para o Claude até você liberar o Financeiro, e você pode desligar quando quiser.</li>
+<li><strong>Contratos:</strong> o Claude não tem ferramenta para contratos, então esta linha não tem opções.</li>
+</ul>
+<p>Sem acesso significa que o Claude não vê nada nessa área. Ver significa que o Claude pode consultá-la. Ver e criar rascunhos significa que o Claude também pode adicionar itens e preparar rascunhos ali. Uma mudança feita nos Ajustes vale a partir do próximo pedido do Claude. Para deixar o Claude adicionar ou alterar coisas, o Apex pede que você tenha entrado nos últimos 15 minutos.</p>
+
+<h2>As ferramentas e o que cada uma pode ler ou alterar</h2>
+<p>O conector tem 16 ferramentas: 7 que só consultam e 9 que adicionam, alteram ou preparam. Uma ferramenta só funciona quando a sua área está liberada. As nove que adicionam, alteram ou preparam também precisam de Ver e criar rascunhos (nas faturas, Criar rascunhos).</p>
+
+<h3>Ferramentas que só consultam</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>Ferramenta</th><th>Área</th><th>O que lê</th></tr></thead>
+<tbody>
+<tr><td>list_leads_needing_attention</td><td>Pipeline</td><td>Leads em aberto, sem os fechados, perdidos ou pausados: nome do cliente, serviço, origem, etapa, próxima ação, vendedor, cidade, datas e dias desde o último contato registrado. Quem está há mais tempo sem contato vem primeiro.</td></tr>
+<tr><td>get_lead</td><td>Pipeline</td><td>Um lead, com telefone, e-mail, endereço, descrição, observações, e até 50 notas e 50 registros de contato, dos mais novos para os mais antigos.</td></tr>
+<tr><td>list_calendar</td><td>Agenda</td><td>Compromissos entre duas datas, com no máximo 62 dias de distância: tipo, data, horários, título, local e quem é o responsável.</td></tr>
+<tr><td>get_project_status</td><td>Projetos</td><td>Projetos com situação e datas, ou um projeto: nome, cidade, início, prazo previsto e entrega.</td></tr>
+<tr><td>list_estimates</td><td>Orçamentos</td><td>Orçamentos com número, situação, datas, nome do cliente, nome do trabalho, pedidos de alteração e motivos de recusa.</td></tr>
+<tr><td>list_price_list</td><td>Preços</td><td>Itens da lista de preços: nome, categoria, descrição, unidade e tipo.</td></tr>
+<tr><td>get_estimate_drafts</td><td>Orçamentos</td><td>Os orçamentos que o Claude está montando com você, com o que ainda falta.</td></tr>
+</tbody></table></div>
+<p>Com o Financeiro liberado, as mesmas ferramentas também devolvem valores: valor e custos do lead, valores e custos dos projetos, totais das opções dos orçamentos, e preços e custos da lista de preços. Com o Financeiro desligado, elas não devolvem nenhum desses valores.</p>
+
+<h3>Ferramentas que adicionam, alteram ou preparam</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>Ferramenta</th><th>Área</th><th>O que faz</th></tr></thead>
+<tbody>
+<tr><td>create_lead</td><td>Pipeline</td><td>Adiciona um lead na etapa Novo lead. Só o nome do cliente é obrigatório.</td></tr>
+<tr><td>update_lead</td><td>Pipeline</td><td>Altera dados de contato, notas, a próxima ação ou uma etapa em aberto de um lead. Nunca troca um telefone ou e-mail que o lead já tem. Não altera valores, custos, o vendedor nem as etapas Fechado e Perdido.</td></tr>
+<tr><td>add_lead_note</td><td>Pipeline</td><td>Adiciona uma nota a um lead.</td></tr>
+<tr><td>log_lead_follow_up</td><td>Pipeline</td><td>Registra uma tentativa de contato que você diz que aconteceu: como, o que resultou e uma nota. Não entra em contato com ninguém.</td></tr>
+<tr><td>create_calendar_entry</td><td>Agenda</td><td>Adiciona um compromisso na agenda, se quiser ligado a um lead ou a um projeto. Não envia texto nem mensagem a ninguém.</td></tr>
+<tr><td>add_project_note</td><td>Projetos</td><td>Adiciona uma nota a um projeto.</td></tr>
+<tr><td>save_estimate_draft</td><td>Orçamentos</td><td>Começa ou continua um orçamento que o Claude monta com você, uma resposta de cada vez. Fica como cópia de trabalho do Claude.</td></tr>
+<tr><td>place_estimate_draft</td><td>Orçamentos</td><td>Transforma uma cópia de trabalho completa em um rascunho de orçamento no Apex. Continua sendo rascunho. Você revisa no Apex e faz os passos que o concluem.</td></tr>
+<tr><td>create_draft_invoices</td><td>Faturas</td><td>Cria os rascunhos de fatura de um projeto a partir do orçamento aceito ou do contrato ativo, um por etapa de pagamento. Continuam sendo rascunhos: nada é enviado e nada é cobrado.</td></tr>
+</tbody></table></div>
+<p>O Claude não vê os seus dados do Facebook, do Instagram nem do YouTube, as mensagens dos seus clientes, os dados do seu banco nem os seus arquivos. Nenhuma das 16 ferramentas lê isso.</p>
+
+<h2>Como saber o que o Claude fez</h2>
+<p>O que o Claude adiciona ou altera fica registrado no Apex com o nome Claude (AI), para nunca ser confundido com uma pessoa. O cartão do Claude, nos Ajustes, mostra o que o Claude fez mais recentemente, com a ferramenta, o resultado e a hora.</p>
+
+<h2>O que você pode pedir</h2>
+<ul>
+<li>"Quais dos meus leads estão esperando retorno há mais tempo?"</li>
+<li>"O que tenho na agenda da semana que vem e quais orçamentos ainda estão sem resposta?"</li>
+<li>"Adicione Maria Silva como um novo lead. Ela quer selar os pavers em volta da piscina."</li>
+</ul>
+
+<h2>Desconectar e revogar</h2>
+<ol>
+<li>No Apex, abra os Ajustes e encontre o cartão do Claude.</li>
+<li>Toque em Desconectar e depois em "Toque de novo para desconectar".</li>
+</ol>
+<p>O Claude para no próximo pedido, e o acesso que ele tinha deixa de funcionar. Se você é o dono ou a dona, Desconectar encerra todas as conexões do Claude da sua empresa. Se você é outra pessoa, encerra só a sua. O dono ou a dona também pode encerrar a conexão de uma pessoa em "Conexões de outras pessoas", no cartão.</p>
+<p>Uma conexão também termina sozinha quando a pessoa que a fez é removida, o login dela é desligado, o papel dela muda, a permissão dela para conectar o Claude é desligada, ou o acesso da sua empresa ao Apex é desligado.</p>
+
+<h2>Seus dados</h2>
+<ul>
+<li>O Apex guarda quem autorizou a conexão, qual aplicativo foi, quando foi autorizada e quando foi usada pela última vez.</li>
+<li>O Apex guarda um registro de atividade: a ferramenta usada, os nomes dos campos enviados, os números dos registros que o Claude adicionou ou alterou, e o resultado. O registro não guarda a sua conversa com o Claude nem o texto dos seus registros.</li>
+<li>O Apex guarda os orçamentos que o Claude está montando com você até a empresa ser excluída.</li>
+<li>O que o Claude lê vai para a Anthropic, pela conta do Claude da pessoa que fez a conexão. Valem os termos e a política de privacidade da própria Anthropic. O Apex não envia isso a mais ninguém.</li>
+<li>Quando uma empresa é excluída, os registros da conexão e os rascunhos de orçamento são excluídos junto. Os itens do registro de atividade são apagados depois que a empresa deixa de existir e eles têm mais de 30 dias.</li>
+</ul>
+<p>O texto completo está na seção Conector do Claude da <a href="privacy.html">política de privacidade do Apex</a>.</p>
+
+<h2>Se algo der errado</h2>
+<ul>
+<li>"Este pedido expirou. Comece novamente pelo Claude."</li>
+<li>"Seu acesso não permite conectar o Claude. Quem é dono ou dona pode mudar isso na Apex."</li>
+<li>"Conectar o Claude ainda não está disponível para vendedores."</li>
+<li>"Este aplicativo não pode se conectar à Apex." Só o Claude, em claude.ai, pode se conectar.</li>
+<li>"Este pedido não foi iniciado neste navegador. Comece novamente pelo Claude."</li>
+<li>"Muito movimento agora. Tente de novo em alguns minutos." O Apex limita quantos pedidos uma empresa pode fazer por dia e por minuto.</li>
+<li>O Claude diz que uma área está desligada: abra os Ajustes no Apex e mude essa área no cartão do Claude.</li>
+</ul>
+
+<div class="foot">
+<p>Ajuda: <a href="mailto:support@resonateai.online">support@resonateai.online</a>. Para relatar um problema de segurança, escreva para o mesmo endereço e coloque "segurança" no assunto.</p>
+<p>O Apex é feito pela Resonate Business Systems LLC.</p>
+</div>
+</div>
+
+</div>
+<script>
+(function () {
+  function get(key) { try { return sessionStorage.getItem(key); } catch (e) { return null; } }
+  function put(key, value) { try { sessionStorage.setItem(key, value); } catch (e) { return; } }
+  function set(lang, keep) {
+    document.body.className = lang === "pt" ? "lang-pt" : "lang-en";
+    document.documentElement.lang = lang === "pt" ? "pt" : "en";
+    document.title = lang === "pt" ? "Conecte o Apex ao Claude" : "Connect Apex to Claude";
+    if (keep) { put("apex_lang", lang === "pt" ? "pt" : "en"); }
+  }
+  var kept = get("apex_lang");
+  if (kept !== "en" && kept !== "pt") {
+    var device = "";
+    try { device = String(navigator.language || ""); } catch (e) { device = ""; }
+    kept = device.toLowerCase().indexOf("pt") === 0 ? "pt" : "en";
+  }
+  set(kept, false);
+  document.getElementById("langBtn").onclick = function () { set(document.body.className === "lang-pt" ? "en" : "pt", true); };
+})();
+</script>
+</body>
+</html>

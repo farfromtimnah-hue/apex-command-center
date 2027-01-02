@@ -125,10 +125,10 @@ function foundView(led) {
 // Granted scope NAMES per token kind, as last read by a run (never a token).
 function scopesView(led) {
     const o = {};
-    for (const k of ["page", "user"]) { const r = led.scopes && led.scopes[k]; o[k] = r ? { count: r.count, names: r.names, declined: r.declined || [], source: r.source, valid: r.valid, expires_utc: r.expires_utc || null, read_utc: r.read_utc, read_eastern: r.read_eastern } : null; }
+    for (const k of ["page", "user"]) { const r = led.scopes && led.scopes[k]; o[k] = r ? { app_id: r.app_id || null, application: r.application || null, type: r.type || null, is_valid: r.valid === true, expires: r.expires_eastern || "not stated", refused: r.refused || null, count: r.count, names: r.names, declined: r.declined || [], source: r.source, valid: r.valid, expires_utc: r.expires_utc || null, read_utc: r.read_utc, read_eastern: r.read_eastern } : null; }
     return o;
 }
-const scopesText = (led) => ["page", "user"].map((k) => { const r = led.scopes && led.scopes[k]; return "Granted scopes, " + k + " token: " + (r ? r.count + " (" + r.names.join(", ") + ")" + (r.declined && r.declined.length ? "; declined: " + r.declined.join(", ") : "") + ", read " + r.read_utc : "not read yet"); }).join("\n");
+const scopesText = (led) => ["page", "user"].map((k) => { const r = led.scopes && led.scopes[k]; return "Token, " + k + ": " + (r ? "app " + (r.app_id || "unknown") + (r.application ? " (" + r.application + ")" : "") + (r.app_id === LEAD_SYNC_APP_ID ? " = Apex Lead Sync" : " = NOT Apex Lead Sync " + LEAD_SYNC_APP_ID + ", no call is counted") + ", type " + (r.type || "unknown") + ", " + (r.valid ? "valid" : "NOT valid") + ", ends " + (r.expires_eastern || "not stated") + (r.refused ? "\n  REFUSED: " + r.refused : "") : "not read yet") + "\nGranted scopes, " + k + " token: " + (r ? r.count + " (" + r.names.join(", ") + ")" + (r.declined && r.declined.length ? "; declined: " + r.declined.join(", ") : "") + ", read " + r.read_utc : "not read yet"); }).join("\n");
 function ledgerView(led, now) {
     const c = counts(led);
     return { business: TEST_BUSINESS, app: "Apex Lead Sync " + LEAD_SYNC_APP_ID, started: led.events.length > 0, updated_utc: led.events.length ? utcText(led.updatedAt) : null, updated_eastern: led.events.length ? easternText(led.updatedAt) : null,
@@ -292,18 +292,23 @@ async function runRoute(request, env, deps, now) {
         for (const [kind, tok] of [["page", pageToken], ["user", userToken]]) {
             if (setupStop || !tok) { continue; }
             const step = "granted scopes of the " + kind + " token";
-            const rec = (names, declined, source, extra) => ({ names, declined, source, count: names.length, valid: extra.valid, expires_utc: extra.expires_utc || null, read_utc: utcText(now()), read_eastern: easternText(now()) });
+            const rec = (names, declined, source, extra) => Object.assign({ names, declined, source, count: names.length, valid: extra.valid, read_utc: utcText(now()), read_eastern: easternText(now()) }, extra.id || {});
+            // who debug_token says the token is: the app id and name, the token type, and when it ends (names and numbers only, never the token)
+            const identity = (d) => ({ app_id: /^\d{1,40}$/.test(String(d.app_id || "")) ? String(d.app_id) : null, application: typeof d.application === "string" ? d.application.replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 80) : null, type: typeof d.type === "string" ? d.type.replace(/[^A-Za-z_ ]/g, "").slice(0, 30) : null, expires_eastern: Number(d.expires_at) > 0 ? easternText(Number(d.expires_at) * 1000) : d.expires_at === 0 ? "never" : "not stated" });
             const dbg = await graph(ctx, appTok.token, "GET", "/debug_token", { input_token: tok });
             const d = dbg.ok && dbg.data && dbg.data.data && typeof dbg.data.data === "object" && !Array.isArray(dbg.data.data) ? dbg.data.data : null;
             led.add({ type: "call", permission: "_setup", kind: "setup", counted: false, step, method: "GET", endpoint: "/debug_token", tokenKind: "app", ok: dbg.ok && !!d, httpStatus: dbg.status, items: d ? 1 : 0, errorCode: dbg.ok ? null : dbg.code, errorMessage: dbg.ok ? (d ? null : "debug_token answered without a data object") : dbg.message });
             await pause();
             let got = null, failText = "";
             if (d) {
-                if (String(d.app_id) !== LEAD_SYNC_APP_ID) { failText = "debug_token says the " + kind + " token belongs to app " + String(d.app_id).replace(/[^0-9]/g, "").slice(0, 20) + ", not Apex Lead Sync"; }
+                const idn = identity(d);
+                const refuseApp = (why) => { failText = "debug_token says the " + kind + " token " + why + "; expected Apex Lead Sync " + LEAD_SYNC_APP_ID + "; no call is counted for a token that is not that app"; led.scopes[kind] = Object.assign(rec([], [], "debug_token", { valid: d.is_valid === true }), idn, { refused: failText }); };
+                if (!idn.app_id) { refuseApp("did not say which app it belongs to (app_id missing, 1 item returned)"); }
+                else if (idn.app_id !== LEAD_SYNC_APP_ID) { refuseApp("belongs to app " + idn.app_id + (idn.application ? " (" + idn.application + ")" : "")); }
                 else if (d.is_valid !== true) { failText = "debug_token says the " + kind + " token is not valid (is_valid " + String(d.is_valid) + ")"; }
-                else { got = rec((Array.isArray(d.scopes) ? d.scopes : []).filter((n) => typeof n === "string" && /^[a-z_]{3,60}$/.test(n)), [], "debug_token", { valid: true, expires_utc: Number(d.expires_at) > 0 ? utcText(Number(d.expires_at) * 1000) : null }); }
+                else { got = rec((Array.isArray(d.scopes) ? d.scopes : []).filter((n) => typeof n === "string" && /^[a-z_]{3,60}$/.test(n)), [], "debug_token", { valid: true, id: idn }); }
             } else { failText = "GET /debug_token -> HTTP " + dbg.status + ", Meta code " + (dbg.code === null || dbg.code === undefined ? "none" : dbg.code) + ", 0 items: " + scrub(dbg.message || "no data object").slice(0, 200); }
-            if (!got && kind === "user" && !failText.startsWith("debug_token says")) {
+            if (!got && kind === "user" && !failText.startsWith("debug_token says") && !failText.startsWith("debug_token for")) {
                 // the user token can also be asked what it holds (/me/permissions); this one call is paid from the setup share of the call budget
                 const perm = await graph(ctx, tok, "GET", "/me/permissions", {});
                 const rows = perm.ok && perm.data && Array.isArray(perm.data.data) ? perm.data.data : null;

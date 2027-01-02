@@ -36,7 +36,7 @@ function world(o) {
     const ops = { d1: 0, r2: 0, fetch: 0, d1Writes: [], opened: 0 };
     const rawDb = env.DB;
     env.DB = { prepare: (sql) => { if (!/^\s*select/i.test(sql)) { ops.d1Writes.push(sql.slice(0, 60)); } const st = rawDb.prepare(sql); const wrap = (fn) => async () => { ops.d1++; return fn(); }; return { bind: (...b) => { const s2 = st.bind(...b); return { first: wrap(() => s2.first()), all: wrap(() => s2.all()), run: wrap(() => s2.run()) }; } }; }, batch: rawDb.batch };
-    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, noSubscription: false, media: null, scopePage: null, scopeUser: null, debugFail: null, debugFailUser: false, declinedUser: null, permsFail: false, debugData: null, posts: null, pageComments: null, igComments: null, convs: null, igConvs: null };
+    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, noSubscription: false, media: null, scopePage: null, scopeUser: null, debugFail: null, debugFailUser: false, debugDataUser: null, declinedUser: null, permsFail: false, debugData: null, posts: null, pageComments: null, igComments: null, convs: null, igConvs: null };
     const reply = (body, status) => ({ ok: (status || 200) < 400, status: status || 200, json: async () => body, headers: { get: () => null } });
     const fetch = async (url, init) => {
         ops.fetch++;
@@ -48,7 +48,7 @@ function world(o) {
             if (meta.debugFail || (meta.debugFailUser && u.searchParams.get("input_token") === USER_TOKEN)) { return reply({ error: { code: 190, message: "debug_token refused", type: "OAuthException", fbtrace_id: "DBG1" } }, 400); }
             const inputIsUser = u.searchParams.get("input_token") === USER_TOKEN;
             const sc = inputIsUser ? (meta.scopeUser || ALL14) : (meta.scopePage || ALL14);
-            return reply({ data: Object.assign({ app_id: LEAD_SYNC_APP_ID, is_valid: true, scopes: sc, expires_at: 1900000000 }, meta.debugData || {}) });
+            return reply({ data: Object.assign({ app_id: LEAD_SYNC_APP_ID, application: "Apex Lead Sync", type: inputIsUser ? "USER" : "PAGE", is_valid: true, scopes: sc, expires_at: 1900000000 }, inputIsUser ? (meta.debugDataUser || {}) : {}, meta.debugData || {}) });
         }
         if (auth !== "Bearer " + CLIENT_TOKEN && !isUser) { return reply({ error: { code: 190, message: "Invalid OAuth access token " + auth, type: "OAuthException" } }, 400); }
         const key = method + " " + path;
@@ -612,6 +612,34 @@ const convAt = (hours, extra) => [Object.assign({ id: "t_7", participants: { dat
     t("the full ids stay in the stored ledger inside the Worker (the write step needs them) and the writes used them", [w.ledgerObj().found.pagePsid, posted(w).some((c) => JSON.parse(c.body).recipient && JSON.parse(c.body).recipient.id === "5000000000000777")], ["5000000000000777", true]);
 }
 
+{   // which app Meta says each token belongs to: recorded, shown, and a token of another app is never counted
+    const w = world();
+    const r = await w.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    const lg = w.ledgerObj(); const txt = (await w.send("ledger", STAFF, undefined, { query: "format=text" })).text; const js = (await w.send("ledger", STAFF)).json.scopes;
+    t("correct app: app id, application name, token type, validity and the end time (US Eastern, 12 hour) are recorded for BOTH tokens and shown in the JSON", [js.page.app_id, js.page.application, js.page.type, js.page.is_valid, /^\d{1,2}\/\d{1,2}\/\d{4} \d{1,2}:\d\d:\d\d (AM|PM) E[SD]T$/.test(js.page.expires), js.user.app_id, js.user.type], [LEAD_SYNC_APP_ID, "Apex Lead Sync", "PAGE", true, true, LEAD_SYNC_APP_ID, "USER"]);
+    t("and in the text ledger: the app is named as Apex Lead Sync for each token", [/Token, page: app 2636167286809966 \(Apex Lead Sync\) = Apex Lead Sync, type PAGE, valid, ends \d/.test(txt), /Token, user: app 2636167286809966 \(Apex Lead Sync\) = Apex Lead Sync, type USER, valid/.test(txt), counted(w) > 0], [true, true, true]);
+    const n = world(); n.meta.debugData = { expires_at: 0 };
+    await n.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    t("a token that never ends says \"never\"", n.ledgerObj().scopes.page.expires_eastern, "never");
+}
+{   // wrong app
+    const w = world(); w.meta.debugData = { app_id: "1239120982113975", application: "Apex Social" };
+    const r = await w.run({ targets: TARGETS, pace_ms: 0 });
+    const txt = (await w.send("ledger", STAFF, undefined, { query: "format=text" })).text;
+    t("a page token of another app: refused with the token kind, its app id and name and the expected app id; no call counted", [r.status, r.json.step, /the page token belongs to app 1239120982113975 \(Apex Social\); expected Apex Lead Sync 2636167286809966; no call is counted for a token that is not that app/.test(r.json.error), counted(w)], [502, "granted scopes of the page token", true, 0]);
+    t("the text ledger says so: the app, NOT Apex Lead Sync, and the refusal", [/Token, page: app 1239120982113975 \(Apex Social\) = NOT Apex Lead Sync 2636167286809966, no call is counted/.test(txt), /REFUSED: debug_token says the page token belongs to app 1239120982113975/.test(txt)], [true, true]);
+    const uw = world(); uw.meta.debugDataUser = { app_id: "1239120982113975", application: "Apex Social" };
+    const ru = await uw.run({ targets: TARGETS, pace_ms: 0 });
+    t("a USER token of another app is refused the same way and named as the user token; nothing counted", [ru.status, /the user token belongs to app 1239120982113975 \(Apex Social\); expected Apex Lead Sync 2636167286809966/.test(ru.json.error), counted(uw)], [502, true, 0]);
+}
+{   // app id missing in the answer
+    const w = world(); w.meta.debugData = { app_id: undefined };
+    const r = await w.run({ targets: TARGETS, pace_ms: 0 });
+    t("debug_token without an app_id: refused, says the app id is missing, 1 item returned, the expected app; no call counted", [r.status, /the page token did not say which app it belongs to \(app_id missing, 1 item returned\); expected Apex Lead Sync 2636167286809966/.test(r.json.error), counted(w)], [502, true, 0]);
+    const f = world(); f.meta.debugFail = true;
+    const rf = await f.run({ targets: TARGETS, pace_ms: 0 });
+    t("debug_token failing: the refusal names the call, HTTP status, Meta code and item count, so the app is unknown and nothing is counted", [rf.status, /GET \/debug_token -> HTTP 400, Meta code 190, 0 items/.test(rf.json.error), counted(f)], [502, true, 0]);
+}
 // ============ 5. static checks ============================================================================================================================
 {
     const src = readFileSync(new URL("../worker/social-meta-calls-routes.mjs", import.meta.url), "utf8");

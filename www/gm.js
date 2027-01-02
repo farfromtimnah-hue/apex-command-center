@@ -1207,6 +1207,117 @@ function gmMetaPagesHtml(st, ticks) {
   });
   return h;
 }
+// ── Who connected: the Facebook login's email, shown beside "Connected ... by NAME" (never used to send anything) ──
+function gmMetaEmailText(st) {
+  if (!st || st.connected_email_state === undefined || st.connected_email_state === "unknown") { return ""; }
+  return st.connected_email ? ", " + st.connected_email : gmT(", e-mail não compartilhado", ", email not shared");
+}
+
+// ── Ad spend and cost per lead (ads_read, read only) ──────────────────────────────────────────────────────
+// Every name, number and Meta word is set with textContent (never innerHTML). The Worker route is GET gm/meta/ads?range=.
+var gmMetaAds = null;          // last answer of gm/meta/ads
+var gmMetaAdsFail = null;      // the last call that did not come back as an answer: { status, text }
+var gmMetaAdsRange = "30d";
+var gmMetaAdsLoading = false;
+function gmMetaAdsHtml(st) {
+  if (!st || !st.connected) { return ""; }
+  if (typeof gmMetaAdsDraw === "function") { setTimeout(gmMetaAdsDraw, 0); }
+  return '<div class="gm-ads-box" id="gmMetaAdsBox"></div>';
+}
+function gmMetaAdsLoad(force) {
+  if (gmMetaAdsLoading || (gmMetaAds && !force)) { return; }
+  gmMetaAdsLoading = true; gmMetaAdsFail = null;
+  gmApi("meta/ads?range=" + encodeURIComponent(gmMetaAdsRange)).then(function(d) {
+    gmMetaAdsLoading = false; gmMetaAds = d || null; gmMetaAdsDraw();
+  }).catch(function(e) {
+    gmMetaAdsLoading = false; gmMetaAds = null;
+    gmMetaAdsFail = { status: e && e.status ? e.status : 0, text: e && e.message ? e.message : "" };
+    console.error("ad numbers: GET gm/meta/ads failed, HTTP " + gmMetaAdsFail.status + ", 0 items"); gmMetaAdsDraw();
+  });
+}
+function gmMetaAdsEl(tag, cls, text) { var n = document.createElement(tag); if (cls) { n.className = cls; } if (text !== undefined && text !== null) { n.textContent = String(text); } return n; }
+function gmMetaAdsWords(d) {
+  var name = d.account && d.account.name ? d.account.name : "";
+  var code = d.meta_code !== null && d.meta_code !== undefined && d.meta_code !== "" ? gmT(" Código do Meta: ", " Meta code: ") + d.meta_code + "." : "";
+  var said = d.meta_message ? gmT(" O Facebook disse: ", " Facebook said: ") + d.meta_message : "";
+  var saidEn = d.meta_message ? " Facebook said: " + d.meta_message : "";
+  switch (d.state) {
+    case "no_spend": return gmT("Nenhum gasto com anúncios neste período para " + name + ". Os números aparecem aqui quando os seus anúncios rodarem.", "No ad spend in this date range for " + name + ". Numbers appear here once your ads run.");
+    case "no_account": return gmT("Nenhuma conta de anúncios encontrada neste login do Facebook. Crie uma no Gerenciador de Anúncios do Facebook e reconecte.", "No ad account found for this Facebook login. Create one in Facebook Ads Manager, then reconnect.");
+    case "not_connected": return gmT("Conecte o Facebook acima para ver os seus números de anúncios.", "Connect Facebook above to see your ad numbers.");
+    case "missing_scope": return gmT("Reconecte para permitir a leitura dos seus números de anúncios.", "Reconnect to allow reading your ad numbers.");
+    case "needs_reconnect": return gmT("O Facebook pede que você conecte de novo.", "Facebook asks you to connect again.");
+    case "tier_limited": return gmT("O Facebook ainda não liberou os números de anúncios do Apex em nível completo. Nada está errado com a sua conta. Tente de novo mais tarde." + said, "Facebook has not opened ad numbers for Apex at full level yet. Nothing is wrong with your account. Try again later." + saidEn);
+    case "rate_limited": return gmT("O Facebook pediu para esperar um pouco. Tente de novo em alguns minutos.", "Facebook asked Apex to wait a little. Try again in a few minutes.");
+    case "unavailable": return gmT("Não foi possível falar com o Facebook agora. Nenhum número é mostrado para não parecer zero. Tente de novo.", "Apex could not get an answer from Facebook now. No numbers are shown, so nothing looks like zero. Try again.");
+    case "refused": return gmT("O Facebook recusou mostrar os números de anúncios." + said + code, "Facebook refused to share the ad numbers." + saidEn + code);
+    case "not_available": return gmT("Ainda não disponível.", "Not available yet.");
+    default: return gmT("Não foi possível ler os números de anúncios.", "The ad numbers could not be read.");
+  }
+}
+function gmMetaAdsDraw() {
+  var box = document.getElementById("gmMetaAdsBox");
+  if (!box) { return; }
+  box.textContent = "";
+  box.appendChild(gmMetaAdsEl("div", "card-title", gmT("Gasto com anúncios e custo por lead", "Ad spend and cost per lead")));
+  var row = gmMetaAdsEl("div", "gm-ads-range");
+  var lab = gmMetaAdsEl("label", "muted", gmT("Período", "Date range"));
+  var sel = document.createElement("select"); sel.className = "gm-input"; sel.id = "gmMetaAdsRange";
+  [["7d", "Últimos 7 dias", "Last 7 days"], ["30d", "Últimos 30 dias", "Last 30 days"], ["month", "Este mês", "This month"]].forEach(function(o) {
+    var op = document.createElement("option"); op.value = o[0]; op.textContent = gmT(o[1], o[2]); if (o[0] === gmMetaAdsRange) { op.selected = true; } sel.appendChild(op);
+  });
+  sel.addEventListener("change", function() { gmMetaAdsRange = sel.value; gmMetaAds = null; gmMetaAdsLoad(true); gmMetaAdsDraw(); });
+  lab.setAttribute("for", "gmMetaAdsRange");
+  row.appendChild(lab); row.appendChild(sel); box.appendChild(row);
+  if (gmMetaAdsLoading) { box.appendChild(gmMetaAdsEl("p", "muted", gmT("Lendo os números no Facebook...", "Reading the numbers from Facebook..."))); return; }
+  if (!gmMetaAds && !gmMetaAdsFail) { gmMetaAdsLoad(false); box.appendChild(gmMetaAdsEl("p", "muted", gmT("Lendo os números no Facebook...", "Reading the numbers from Facebook..."))); return; }
+  if (gmMetaAdsFail) {
+    box.appendChild(gmMetaAdsEl("p", "gm-warn", gmT("Não foi possível ler os números de anúncios. ", "The ad numbers could not be read. ") + gmMetaAdsFail.text));
+    box.appendChild(gmMetaAdsEl("p", "muted", gmT("Detalhes: GET gm/meta/ads respondeu ", "Details: GET gm/meta/ads answered ") + (gmMetaAdsFail.status ? "HTTP " + gmMetaAdsFail.status : gmT("sem conexão", "no connection")) + ", 0 " + gmT("itens", "items") + "."));
+    return;
+  }
+  var d = gmMetaAds;
+  if (d.state !== "ok") {
+    box.appendChild(gmMetaAdsEl("p", d.state === "no_spend" || d.state === "not_connected" || d.state === "no_account" ? "muted" : "gm-warn", gmMetaAdsWords(d)));
+  } else {
+    var tbl = document.createElement("table"); tbl.className = "gm-ads-table";
+    var head = document.createElement("tr");
+    [["Campanha", "Campaign"], ["Gasto", "Spend"], ["Leads", "Leads"], ["Custo por lead", "Cost per lead"], ["Cliques", "Clicks"], ["Impressões", "Impressions"]].forEach(function(c) {
+      var th = document.createElement("th"); th.textContent = gmT(c[0], c[1]); th.setAttribute("scope", "col"); head.appendChild(th);
+    });
+    tbl.appendChild(head);
+    var cell = function(tr, text, cls) { var td = document.createElement("td"); td.textContent = text; if (cls) { td.className = cls; } tr.appendChild(td); };
+    var num = function(n) { return typeof usNumber === "function" ? usNumber(n, 0) : String(n); };
+    (d.rows || []).forEach(function(r) {
+      var tr = document.createElement("tr");
+      cell(tr, r.name || gmT("(sem nome)", "(no name)"));
+      cell(tr, r.spend_text, "gm-ads-num");
+      cell(tr, r.leads === null ? "-" : num(r.leads), "gm-ads-num");
+      cell(tr, r.leads === null ? "-" : (r.cpl_text || "-"), "gm-ads-num");
+      cell(tr, num(r.clicks), "gm-ads-num"); cell(tr, num(r.impressions), "gm-ads-num");
+      tbl.appendChild(tr);
+      if (r.leads === 0) { var note = document.createElement("tr"); var nt = document.createElement("td"); nt.colSpan = 6; nt.className = "muted"; nt.textContent = (r.name || "") + ": " + gmT("Nenhum lead ainda", "No leads yet"); note.appendChild(nt); tbl.appendChild(note); }
+    });
+    if (d.totals) {
+      var tt = document.createElement("tr"); tt.className = "gm-ads-total";
+      cell(tt, gmT("Total", "Total")); cell(tt, d.totals.spend_text, "gm-ads-num");
+      cell(tt, d.totals.leads === null ? "-" : num(d.totals.leads), "gm-ads-num");
+      cell(tt, d.totals.leads === null ? "-" : (d.totals.cpl_text || "-"), "gm-ads-num");
+      cell(tt, num(d.totals.clicks), "gm-ads-num"); cell(tt, num(d.totals.impressions), "gm-ads-num");
+      tbl.appendChild(tt);
+    }
+    var wrap = gmMetaAdsEl("div", "gm-ads-scroll"); wrap.appendChild(tbl); box.appendChild(wrap);
+    var whenText = formatDateTimeUTC(new Date(d.as_of_ms).toISOString());
+    box.appendChild(gmMetaAdsEl("p", "muted", gmT("Da sua conta de anúncios do Facebook " + (d.account ? d.account.name : "") + ", atualizado em " + whenText + (d.cached ? " (guardado por até 15 minutos)" : ""), "From your Facebook ad account " + (d.account ? d.account.name : "") + ", last updated " + whenText + (d.cached ? " (kept for up to 15 minutes)" : ""))));
+    box.appendChild(gmMetaAdsEl("p", "muted", gmT("Custo por lead = gasto dividido pelos leads que o Apex recebeu dessa campanha. Os leads são ligados às campanhas pelo nome da campanha.", "Cost per lead = spend divided by the leads Apex received from that campaign. Leads are matched to campaigns by the campaign name.")));
+    if (d.unmatched_leads) { box.appendChild(gmMetaAdsEl("p", "muted", gmT(d.unmatched_leads + " lead(s) dos seus anúncios não combinam com nenhuma campanha com gasto neste período.", d.unmatched_leads + " lead(s) from your ads do not match any campaign with spend in this range."))); }
+    if ((d.notes || []).indexOf("leads_not_counted") !== -1) { box.appendChild(gmMetaAdsEl("p", "gm-warn", gmT("Os leads não puderam ser contados agora, então o custo por lead não é mostrado. Motivo: ", "The leads could not be counted now, so cost per lead is not shown. Reason: ") + (d.leads_why || ""))); }
+    if ((d.notes || []).indexOf("more_campaigns_not_read") !== -1) { box.appendChild(gmMetaAdsEl("p", "muted", gmT("Existem mais campanhas do que as mostradas. As primeiras 100 foram lidas.", "There are more campaigns than shown. The first 100 were read."))); }
+    if ((d.notes || []).indexOf("several_currencies_no_total") !== -1) { box.appendChild(gmMetaAdsEl("p", "muted", gmT("As contas usam moedas diferentes, então não há linha de total. Nada foi convertido.", "The accounts use different currencies, so there is no total row. Nothing was converted."))); }
+  }
+  if (d.details_en) { box.appendChild(gmMetaAdsEl("p", "muted gm-ads-details", gmT("Detalhes: ", "Details: ") + gmT(d.details_pt, d.details_en))); }
+}
+
 function gmMetaCardHtml() {
   if (gmIsSeller()) { return ""; }
   var st = gmMetaStatus;
@@ -1251,8 +1362,9 @@ function gmMetaCardHtml() {
   if (ticks && pages.length) {
     h += '<p class="u-m-8px-0-12px"><button type="button" class="gm-btn-primary" onclick="gmMetaSavePages(this)">' + escHtml(gmT("Salvar P\u00e1ginas", "Save Pages")) + '</button></p>';
   }
+  h += gmMetaAdsHtml(st);
   h += '<p class="u-m-8px-0-2px muted">' + escHtml(gmT("Conectado em ", "Connected ") + formatDateUTC(st.connected_at) +
-    (st.connected_by ? gmT(" por ", " by ") + st.connected_by : "")) + '</p>' +
+    (st.connected_by ? gmT(" por ", " by ") + st.connected_by : "") + gmMetaEmailText(st)) + '</p>' +
     '<p class="u-m-0-0-12px muted">' + escHtml(st.last_lead_at
       ? gmT("\u00daltimo lead: ", "Last lead: ") + formatDateTimeUTC(st.last_lead_at)
       : gmT("Nenhum lead recebido ainda", "No leads received yet")) + '</p>' +

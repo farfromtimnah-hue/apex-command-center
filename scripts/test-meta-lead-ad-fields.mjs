@@ -10,6 +10,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { makeDb, build, fnSrc, workerSrc } from "./fixtures/d1-shim.mjs";
 import { collectPages } from "../worker/social-connect.mjs";
+import { connectedByFrom as socialConnectedByFrom, isMissingColumn as socialIsMissingColumn } from "../worker/social-connected-by.mjs";
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail++; };
@@ -90,7 +91,8 @@ function world(opts) {
     const J = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { "Content-Type": "application/json" } });
     const path = u.pathname.replace(/^\/v[0-9.]+/, "");
     if (path === "/oauth/access_token") { return J({ access_token: BIZ_TOKEN, token_type: "bearer" }); }
-    if (path === "/me") { return J(params.get("fields") === "id" ? { id: "777001" } : { client_business_id: "888001", id: "777001" }); }
+    if (path === "/me") { return J(params.get("fields") === "id,name,email" ? { id: "777001" } : { client_business_id: "888001", id: "777001" }); }
+    if (path === "/me/permissions") { return J({ data: [{ permission: "pages_show_list", status: "granted" }] }); }
     if (path === "/me/accounts") { return J({ data: [{ id: "111", name: "Marlow Page", access_token: PAGE_TOKEN, tasks: ["ADVERTISE"] }] }); }
     if (/^\/111\/subscribed_apps$/.test(path)) { return J({ success: true }); }
     const one = /^\/(\d+)$/.exec(path);
@@ -118,6 +120,8 @@ function world(opts) {
     authenticate: async () => OWNER,
     fetch: fakeFetch,
     collectPages: collectPages,
+    socialConnectedByFrom: socialConnectedByFrom,
+    socialIsMissingColumn: socialIsMissingColumn,
     REQUEST_CTX: new WeakMap(),
     gmLeadGeocodeIfNeeded: async () => {},
     gmGetConfig: async () => ({ cycle_months: ["Outubro", "Novembro", "Dezembro"] }),

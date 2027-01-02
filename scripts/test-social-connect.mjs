@@ -101,7 +101,7 @@ const keyOf = (pages, name) => (pages.json.pages.find((x) => x.name.indexOf(name
     const env = makeClientEnv(); const p = meta(env);
     const s = await P(env, p, "client:test", "POST", "/start", { body: { business_id: "apex" } });
     const u = new URL(s.json.url);
-    t("start answers with the Facebook dialog address and nothing else", [s.status, Object.keys(s.json), u.origin + u.pathname, u.searchParams.get("client_id"), u.searchParams.get("redirect_uri"), u.searchParams.get("response_type"), u.searchParams.get("scope"), u.searchParams.has("config_id")], [200, ["url"], "https://www.facebook.com/v27.0/dialog/oauth", CONNECT_APP_ID, CONNECT_REDIRECT_URI, "code", CONNECT_SCOPES.join(","), false]);
+    t("start answers with the Facebook dialog address and nothing else", [s.status, Object.keys(s.json), u.origin + u.pathname, u.searchParams.get("client_id"), u.searchParams.get("redirect_uri"), u.searchParams.get("response_type"), u.searchParams.get("scope"), u.searchParams.has("config_id")], [200, ["url"], "https://www.facebook.com/v27.0/dialog/oauth", CONNECT_APP_ID, CONNECT_REDIRECT_URI, "code", CONNECT_SCOPES.concat(["email"]).join(","), false]);   // email shows who connected (no Ads tick: no ads permission)
     const st = await readState(env, u.searchParams.get("state"), T0);
     const row = one(env, "SELECT * FROM social_connect_pending");
     t("the state is signed, names the caller's own business (never the one in the body), and the login name itself is not in the address", [st.b, row.business_id, row.user_ref, /tester/.test(s.json.url), row.sealed_pages, row.used_at, Date.parse(row.expires_at) - T0], [CLIENT, CLIENT, "client:tester", false, null, null, 10 * MIN]);

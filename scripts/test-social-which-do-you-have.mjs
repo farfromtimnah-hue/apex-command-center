@@ -49,8 +49,10 @@ function page(lang, server, o) {
     const home = () => (x.grid !== false && grid.all().some((n) => n.tagName === "INPUT") ? grid : box);   // connected: the numbers screen draws its own grid, the form is in the panel
     const all = () => home().all();
     const connectButtons = () => all().filter((n) => n.tagName === "BUTTON" && /^(Connect|Conectar) /.test(n.textContent)).map((n) => n.textContent);
-    const rows = () => all().filter((n) => n.tagName === "LABEL");
-    const inputs = () => all().filter((n) => n.tagName === "INPUT");
+    // The Ads tick box (added 2027-01-02, proved in scripts/test-social-ads-boost.mjs) is a fourth choice inside the Facebook answer, not one of the three "which social media" rows.
+    const isAds = (n) => (n.tagName === "INPUT" && n.getAttribute("data-which") === "ads") || (n.tagName === "LABEL" && n.children[0] && n.children[0].getAttribute && n.children[0].getAttribute("data-which") === "ads");
+    const rows = () => all().filter((n) => n.tagName === "LABEL" && !isAds(n));
+    const inputs = () => all().filter((n) => n.tagName === "INPUT" && !isAds(n));
     const tick = async (label) => { const r = rows().find((n) => n.children[1] && n.children[1].textContent === label); const cb = r.children[0]; cb.checked = !cb.checked; (cb.listeners.change || []).forEach((f) => f({})); await flush(); };
     const click = async (label) => { const b = all().find((n) => n.tagName === "BUTTON" && n.textContent === label); if (!b) { throw new Error("no button: " + label); } (b.listeners.click || []).forEach((f) => f({})); await flush(); };
     return { mode: win.SocialMode, doc, box, grid, calls, top, writes, store, home, all, connectButtons, rows, inputs, tick, click, text: () => home().textContent, boot: async () => { win.SocialMode.boot(); await flush(); } };

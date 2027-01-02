@@ -50,7 +50,7 @@ const bearer = (call) => (call.init.headers || {}).Authorization;
 
 // ---- constants ----
 t("GRAPH_VERSION", M.GRAPH_VERSION, "v27.0");
-t("META_PURPOSES", M.META_PURPOSES, ["read", "publish", "inbox"]);
+t("META_PURPOSES", M.META_PURPOSES, ["read", "publish", "inbox", "ads_read", "ads_manage"]);
 t("page tasks", M.SOCIAL_META_PAGE_TASKS, { publish: ["CREATE_CONTENT"], inbox: ["MODERATE"] });
 t("read scopes", M.SOCIAL_META_SCOPES.read, ["instagram_basic", "pages_read_engagement", "pages_show_list"]);
 t("publish facebook scopes", M.SOCIAL_META_SCOPES.publish.facebook, ["pages_manage_posts", "pages_read_engagement", "pages_show_list"]);

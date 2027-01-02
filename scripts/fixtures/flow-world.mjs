@@ -73,13 +73,14 @@ export function loadWorker() {
     };
     const all = scoped("social-business.mjs") + scoped("social-erase.mjs")
       + ["social-meta.mjs", "social-inbox-people.mjs", "social-inbox-kinds.mjs", "social-inbox-comments.mjs", "social-inbox.mjs", "social-collab.mjs", "social-inbox-routes.mjs", "social-inbox-comment-routes.mjs"].map(strip).join("\n")
+      + "\n" + scoped("social-ads-constants.mjs") + scoped("social-ads-read.mjs") + scoped("social-connected-by.mjs")   // the ads read and who connected (2027-01-02): each in its own scope
       + "\n" + scoped("social-inbox-redesign-lib.mjs") + scoped("social-inbox-pictures.mjs") + scoped("social-inbox-redesign.mjs")   // the inbox redesign (2026-12-31): each in its own scope
       + "\n" + scoped("social-connect.mjs") + scoped("social-portal.mjs");
     inboxBody = all;
     return inboxBody;
   };
   const inboxVars = [];
-  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes|-comment-routes|-comments|-redesign)?|collab|connect|portal|meta)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-(?:inbox(?:-routes|-comment-routes|-comments|-redesign)?|collab|connect|connected-by|ads-read|portal|meta)\.mjs";$/gm, function (m, names) { inboxVars.push(inboxPick(names)); return ""; });
   if (inboxVars.length) {
     const wanted = inboxVars.join(", ");
     src = "var {" + wanted + "} = (function () {\n" + inboxFold() + "\nreturn {" + inboxNames.join(", ") + "};\n})();\n" + src;
@@ -91,7 +92,7 @@ export function loadWorker() {
   if (schedWanted.length) {
     let parts = "";
     const exportsOf = [];
-    for (const f of ["social-meta.mjs", "social-publish.mjs", "social-media.mjs", "social-business.mjs", "social-youtube-scopes.mjs", "social-youtube-erase.mjs", "social-youtube.mjs", "social-youtube-publish.mjs", "social-posts-routes.mjs", "social-publish-tick.mjs"]) {
+    for (const f of ["social-meta.mjs", "social-publish.mjs", "social-media.mjs", "social-business.mjs", "social-youtube-scopes.mjs", "social-youtube-erase.mjs", "social-youtube.mjs", "social-youtube-publish.mjs", "social-ads-constants.mjs", "social-ads.mjs", "social-posts-routes.mjs", "social-publish-tick.mjs"]) {
       let text = readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import[\s\S]*?from "[^"]+";\n/gm, "");
       const names = [...text.matchAll(/^export (?:async function|function|const|let|var) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
       text = text.replace(/^export /gm, "");

@@ -79,7 +79,7 @@ export class Node {
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }
 
-const IDS = ["appHeader", "headerEmail", "headerRole", "viewSeg", "acctFilter", "newPostBtn", "topMsg", "offBar", "needBar", "prevMonth", "nextMonth", "calTitle", "todayBtn", "calHost", "dayList", "legend", "acctGrid", "sheet", "sheetBox", "sheetTitle", "sheetClose", "sheetBody", "toast", "rhythmBtn", "rhythmSheet", "rhythmTitle", "rhythmClose", "rhythmBody", "progressBox", "trayBox", "newPostMsg"];
+const IDS = ["appHeader", "headerEmail", "headerRole", "viewSeg", "acctFilter", "newPostBtn", "topMsg", "offBar", "needBar", "prevMonth", "nextMonth", "calTitle", "todayBtn", "calHost", "dayList", "legend", "acctGrid", "sheet", "sheetBox", "sheetTitle", "sheetClose", "sheetBody", "toast", "rhythmBtn", "rhythmSheet", "rhythmTitle", "rhythmClose", "rhythmBody", "progressBox", "trayBox", "newPostMsg", "boostOverlay", "boostBox", "boostTitle", "boostClose", "boostBody"];
 
 export function makeHarness(opts) {
     const o = opts || {};
@@ -92,7 +92,7 @@ export function makeHarness(opts) {
     doc.addEventListener = (type, fn) => { (doc.listeners[type] = doc.listeners[type] || []).push(fn); };
     doc.querySelectorAll = (sel) => doc.body.querySelectorAll(sel);
     doc.querySelector = (sel) => doc.body.querySelector(sel);
-    for (const id of IDS) { const n = new Node(["newPostBtn", "rhythmBtn", "prevMonth", "nextMonth", "todayBtn", "sheetClose", "rhythmClose"].includes(id) ? "button" : "div", doc); n.id = id; doc.byId[id] = n; doc.body.appendChild(n); }
+    for (const id of IDS) { const n = new Node(["newPostBtn", "rhythmBtn", "prevMonth", "nextMonth", "todayBtn", "sheetClose", "rhythmClose", "boostClose"].includes(id) ? "button" : "div", doc); n.id = id; doc.byId[id] = n; doc.body.appendChild(n); }
     ["month", "week", "queue"].forEach((v) => { const b = new Node("button", doc); b.setAttribute("data-view", v); doc.byId.viewSeg.appendChild(b); });
     ["sheetTitle", "sheetClose", "sheetBody"].forEach((id) => doc.byId.sheetBox.appendChild(doc.byId[id]));
     doc.byId.sheet.appendChild(doc.byId.sheetBox);

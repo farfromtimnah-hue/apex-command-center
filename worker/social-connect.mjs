@@ -19,6 +19,7 @@
 import { metaGraph, scrub, GRAPH_VERSION, scopesForPurposes, connectionScopes, clientMetaApp, clientInstagramConfigId, IG_ONLY_KIND, ownSubscribedFields, unionFields } from "./social-meta.mjs";
 import { deleteInboxConnectionData, inboxReady } from "./social-inbox.mjs";
 import { eraseSocialBusiness } from "./social-erase.mjs";
+import { connectedByFrom, saveSocialConnectedBy, isMissingColumn } from "./social-connected-by.mjs";
 import { socialGate, clientActor, clientLimited, SOCIAL_CLIENT_BUSINESSES, faultReply } from "./social-business.mjs";
 
 export const CONNECT_REDIRECT_URI = "https://apex-api.farfromtimnah.workers.dev/api/social/meta/callback";
@@ -204,6 +205,9 @@ async function startAction(env, deps, business, user, body, ms) {
     // "instagram" asks for the Instagram only login; it exists only when its own configuration id is set (never a fallback to the Facebook one).
     const igOnly = !!body && body.kind === "instagram";
     if (body && body.kind !== undefined && body.kind !== "instagram" && body.kind !== "facebook") { return bad(deps); }
+    // "ads" is the owner's tick box on the Connect screen. It adds the ads permissions to the scope list of this one connect, nothing else.
+    if (body && body.ads !== undefined && typeof body.ads !== "boolean") { return bad(deps); }
+    const wantAds = !!(body && body.ads === true) && !igOnly;
     if (igOnly && !clientInstagramConfigId(env)) { return notYet(deps, "the Instagram only login configuration id is not set (or the client app is not fully set)"); }
     const userRef = clientActor(user);
     await env.DB.prepare("DELETE FROM social_connect_pending WHERE business_id = ? AND expires_at < ?").bind(business, iso(ms)).run();
@@ -225,7 +229,11 @@ async function startAction(env, deps, business, user, body, ms) {
         q.set("override_default_response_type", "true");
     } else {
         const config = loginConfigOf(env);
-        if (DIGITS.test(config)) { q.set("config_id", config); } else { q.set("scope", CONNECT_SCOPES.join(",")); }
+        // Scope list built here: the seven features, plus email (shows who connected), plus the ads permissions when the owner ticked Ads.
+        // When a Facebook Login for Business configuration id is set, Meta uses the configuration's own list instead: its items are
+        // set in Meta's dashboard, not here (UNPROVEN whether email and the ads permissions are in it).
+        if (DIGITS.test(config)) { q.set("config_id", config); }
+        else { q.set("scope", Array.from(new Set(CONNECT_SCOPES.concat(["email"], wantAds ? scopesForPurposes(["ads_read", "ads_manage"]) : []))).join(",")); }
     }
     return deps.jsonOk({ url: DIALOG + "?" + q.toString() });
 }
@@ -409,8 +417,11 @@ export async function socialMetaCallback(request, env, deps) {
         const long = await tokenCall(env, deps, { grant_type: "fb_exchange_token", fb_exchange_token: first.token });
         if (!long.ok) { log("long lived exchange refused", "Meta code or HTTP status " + long.code); await drop(); return backToPortal(reasonWord("long", long.code)); }
         const g = graphDeps(env, deps);
-        const me = await metaGraph(g, long.token, "GET", "/me", { fields: "id" });
+        const me = await metaGraph(g, long.token, "GET", "/me", { fields: "id,name,email" });
         if (!me.ok || !DIGITS.test(String(me.data.id))) { log("could not read who connected", me.ok ? "no numeric id in the answer" : failWord(me)); await drop(); return backToPortal(reasonWord("me", me.ok ? "noid" : (me.code !== null && me.code !== undefined ? me.code : me.status))); }
+        // Who connected: the login's name and email. A missing email is "not shared", never an error (see worker/social-connected-by.mjs).
+        const by = connectedByFrom(me.data);
+        console.log("social connect who connected: GET /me?fields=id,name,email returned HTTP " + (me.status || 200) + ", name " + (by.name ? "present" : "missing") + ", email " + by.state + " (" + by.why + ")");
         const perms = await metaGraph(g, long.token, "GET", "/me/permissions", {});
         const granted = perms.ok && Array.isArray(perms.data.data)
             ? perms.data.data.filter((x) => x && x.status === "granted" && typeof x.permission === "string" && NAME_RE.test(x.permission)).map((x) => x.permission).slice(0, 80)
@@ -422,7 +433,9 @@ export async function socialMetaCallback(request, env, deps) {
         console.log("social connect granted permission names: " + (granted.join(",") || "none") + "; selected businesses: " + (diag.selected_businesses.join(",") || "none") + "; selected pages: " + (diag.selected_pages.join(",") || "none"));
         if (!pages.length) { console.log("social connect: NO Page could be listed for this person"); }
         // The person's own token is not kept: only what the next screen needs, sealed, for 10 minutes.
-        const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages, diag }));
+        // The person's own login token is kept (sealed, 10 minutes, then sealed on the connection) ONLY when an ads permission was granted.
+        const adsGranted = granted.includes("ads_read") || granted.includes("ads_management");
+        const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages, diag, by: { n: by.name, e: by.email, s: by.state }, ut: adsGranted ? long.token : null }));
         await env.DB.prepare("UPDATE social_connect_pending SET sealed_pages = ? WHERE id = ? AND business_id = ?").bind(sealed, row.id, row.business_id).run();
         return backToPortal(row.id);
     } catch (e) {
@@ -575,7 +588,11 @@ async function pickAction(env, deps, business, user, body, ms) {
         if (ig) { stmts.push(env.DB.prepare("INSERT INTO social_connect_grant (id, business_id, connection_id, fb_user_id, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)").bind(crypto.randomUUID(), business, own.instagram, String(data.u), iso(ms))); }
         stmts.push(env.DB.prepare("DELETE FROM social_connect_pending WHERE id = ? AND business_id = ?").bind(row.id, business));
         await env.DB.batch(stmts);
-        return deps.jsonOk({ connected: true, facebook: page.name || "Facebook Page", instagram: !!ig, instagram_handle: ig ? ig.username : "", webhook_subscribed: !!sub.ok, webhook_detail: sub.ok ? "" : "subscribed_apps: " + sub.kind + (sub.status ? ", HTTP " + sub.status : "") + (sub.code !== null && sub.code !== undefined ? ", Meta code " + sub.code : ""), features: featuresOf(granted, !!ig) });
+        // Who connected and (only when ads were granted) the login token for the ads purposes. Tolerant of columns not added yet.
+        const by = data.by && typeof data.by === "object" ? connectedByFrom({ name: data.by.n, email: data.by.e }) : connectedByFrom(null);
+        const adsSealed = typeof data.ut === "string" && data.ut ? await deps.seal(env, data.ut) : null;
+        const saved = await saveSocialConnectedBy(env, business, [own.facebook].concat(ig ? [own.instagram] : []), by, adsSealed);
+        return deps.jsonOk({ connected: true, connected_by: { name: by.name, email: by.email, state: by.state, saved: saved.saved, skipped: saved.skipped }, facebook: page.name || "Facebook Page", instagram: !!ig, instagram_handle: ig ? ig.username : "", webhook_subscribed: !!sub.ok, webhook_detail: sub.ok ? "" : "subscribed_apps: " + sub.kind + (sub.status ? ", HTTP " + sub.status : "") + (sub.code !== null && sub.code !== undefined ? ", Meta code " + sub.code : ""), features: featuresOf(granted, !!ig) });
     } catch (e) {
         log("pick failed", e);
         await done();
@@ -618,13 +635,26 @@ function healthOf(conn) {
     return "ok";
 }
 async function stateAction(env, deps, business, ms) {
-    const conns = (await env.DB.prepare("SELECT id, network, language, name, handle, state, scopes, sealed_token, token_kind, webhook_subscribed, webhook_last_event_at, connected_at FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network").bind(business).all()).results || [];
+    const BASE = "id, network, language, name, handle, state, scopes, sealed_token, token_kind, webhook_subscribed, webhook_last_event_at, connected_at";
+    const where = " FROM social_connection WHERE business_id = ? AND network IN ('facebook', 'instagram') ORDER BY network";
+    let conns;
+    let extra = true;
+    try { conns = (await env.DB.prepare("SELECT " + BASE + ", connected_email, connected_email_state, connected_by_name, (ads_sealed_token IS NOT NULL) AS ads_login" + where).bind(business).all()).results || []; }
+    catch (e) {
+        if (!isMissingColumn(e)) { throw e; }
+        extra = false;
+        console.log("social connect state: the who-connected columns are not there yet (migration meta_connected_email.sql / social_boost.sql not applied); showing the connection without them");
+        conns = (await env.DB.prepare("SELECT " + BASE + where).bind(business).all()).results || [];
+    }
     const live = conns.filter((c) => healthOf(c) !== "not_connected");
     const granted = live.length ? connectionScopes(live[0]) : [];
     const igOnly = live.length > 0 && live.every((c) => c.token_kind === IG_ONLY_KIND);
     return deps.jsonOk({
         available: configured(env, deps), connected: live.length > 0, time: iso(ms), instagram_only: igOnly, instagram_login_available: !!clientInstagramConfigId(env),
-        accounts: conns.filter((c) => healthOf(c) !== "not_connected").map((c) => ({ network: c.network, language: c.language || null, name: cleanLabel(c.name, 80), handle: c.handle ? cleanHandleText(c.handle) : "", health: healthOf(c), webhook_subscribed: !!c.webhook_subscribed, connected_at: c.connected_at || null })),
+        accounts: conns.filter((c) => healthOf(c) !== "not_connected").map((c) => ({ network: c.network, language: c.language || null, name: cleanLabel(c.name, 80), handle: c.handle ? cleanHandleText(c.handle) : "", health: healthOf(c), webhook_subscribed: !!c.webhook_subscribed, connected_at: c.connected_at || null,
+            connected_by: extra ? { name: cleanLabel(c.connected_by_name, 80), email: c.connected_email || "", state: c.connected_email_state === "shared" ? "shared" : "not_shared" } : null })),
+        columns_ready: extra,
+        ads: { read: granted.includes("ads_read") && !!(live[0] && live[0].ads_login), manage: granted.includes("ads_management") && !!(live[0] && live[0].ads_login) },
         granted: granted.filter((x) => NAME_RE.test(x)),
         features: live.length ? featuresOf(granted, live.some((c) => c.network === "instagram"), igOnly) : []
     });

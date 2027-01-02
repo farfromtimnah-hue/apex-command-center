@@ -335,6 +335,6 @@ const slotsIn = (h, scope) => (scope || h.doc.body).querySelectorAll(".slot-chip
     const src = code.replace(/(^|\s)\/\*[\s\S]*?\*\//g, "$1");
     t("C no gold text colour was added (stars and slots use the dark brown)", [...styles.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /(^|[;\s])color:\s*(var\(--gold\)|#C9A43A)/i.test(m[2])).map((m) => m[1].trim()).filter((s) => !/#appHeader|\.header-|\.role-badge|\.lang-btn|\.hdr-initial|\.user-pill|\.btn-header/.test(s)), []);
     t("C the page still has no innerHTML, confirm, alert or prompt", [/innerHTML\s*=/.test(src), /\b(confirm|alert|prompt)\s*\(/.test(src)], [false, false]);
-    t("C the page uses only the staff routes", [...src.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media|youtube\/start$)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
+    t("C the page uses only the staff routes", [...src.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media|boost\/(options|preview|create)$|youtube\/start$)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
 }
 finish();

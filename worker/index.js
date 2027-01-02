@@ -20,6 +20,8 @@ import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
 import { handleBsSocialInboxPlus } from "./social-inbox-redesign.mjs";
 import { handleBsMetaCalls } from "./social-meta-calls-routes.mjs";
+import { adsReadForClient } from "./social-ads-read.mjs";
+import { connectedByFrom as socialConnectedByFrom, isMissingColumn as socialIsMissingColumn } from "./social-connected-by.mjs";
 import { handlePortalSocialConnect, socialMetaCallback, collectPages, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
 import { isSocialClientBusiness } from "./social-business.mjs";
@@ -22252,7 +22254,7 @@ function clientRequestAllowed(path, method, clientId) {
                 if (gmRest === "stripe/status" || gmRest === "stripe/tap") { return true; }
                 // Job 38: the owner's Facebook Page connection (owner only: the
                 // handler refuses a seller and the seller list never names it).
-                if (gmRest === "meta/status") { return true; }
+                if (gmRest === "meta/status" || (gmRest === "meta/ads" && method === "GET")) { return true; }
                 // Thumbtack leads (2026-10-27): the owner's connection and phone numbers (owner only: the handler refuses a seller).
                 if (gmRest === "thumbtack/status" || gmRest === "thumbtack/phones") { return true; }
                 // ABC Supply (2026-11-04): the owner's connection, accounts and orders list (owner only: the handler refuses a seller).
@@ -55625,7 +55627,8 @@ var META = {
     // Meta's Login for Business page shows the code exchange without
     // redirect_uri, the general manual flow requires it. true = send it.
     send_redirect_uri_on_exchange: true,
-    me_user_fields: "id",
+    // name and email: who connected (email is simply missing from the answer when the login did not share it)
+    me_user_fields: "id,name,email",
     me_business_fields: "client_business_id",
     pages_fields: "id,name,access_token,tasks",
     subscribed_fields: "leadgen",
@@ -55957,7 +55960,15 @@ async function metaStateUse(env, state) {
 async function metaStatusPayload(env, clientId) {
     var cfg = metaSettings(env);
     if (!cfg.ready || !(await metaTablesReady(env))) { return { available: false, connected: false, pages: [] }; }
-    var conn = await env.DB.prepare("SELECT connected_by, connected_at, needs_reconnect FROM gm_meta_connections WHERE client_id = ?").bind(clientId).first();
+    var conn = null;
+    var byColumns = true;
+    try { conn = await env.DB.prepare("SELECT connected_by, connected_at, needs_reconnect, connected_email, connected_email_state, granted_scopes FROM gm_meta_connections WHERE client_id = ?").bind(clientId).first(); }
+    catch (eCol) {
+        if (!socialIsMissingColumn(eCol)) { throw eCol; }
+        byColumns = false;
+        console.error("meta status: the who-connected columns are not there yet (migration meta_connected_email.sql not applied); the status is shown without them");
+        conn = await env.DB.prepare("SELECT connected_by, connected_at, needs_reconnect FROM gm_meta_connections WHERE client_id = ?").bind(clientId).first();
+    }
     if (!conn) { return { available: true, connected: false, pages: [] }; }
     var rows = (await env.DB.prepare(
         "SELECT page_id, page_name, subscribed, last_error, last_lead_at FROM gm_meta_pages WHERE client_id = ? ORDER BY page_name COLLATE NOCASE, page_id"
@@ -55972,6 +55983,9 @@ async function metaStatusPayload(env, clientId) {
     return {
         available: true, connected: true, needs_reconnect: !!conn.needs_reconnect,
         connected_at: conn.connected_at || null, connected_by: conn.connected_by || null,
+        connected_email: byColumns && conn.connected_email ? String(conn.connected_email) : "",
+        connected_email_state: byColumns ? (conn.connected_email_state === "shared" ? "shared" : "not_shared") : "unknown",
+        ads_read: byColumns && conn.granted_scopes ? String(conn.granted_scopes).indexOf("ads_read") !== -1 : null,
         pages: pages, subscribed_count: on, last_lead_at: last
     };
 }
@@ -56115,6 +56129,24 @@ async function handleGetGmMetaStatus(id, request, env) {
         return jsonOk(await metaStatusPayload(env, id));
     } catch (e) {
         return jsonErr("Error reading the Facebook connection: " + metaScrub(e && e.message), 500);
+    }
+}
+
+// GET /api/clients/:id/gm/meta/ads?range=7d|30d|month   (owner only; an Apex admin may read it in the signed in preview)
+// Ad spend and cost per lead of THIS business's own ad account, read only (ads_read). The business is the one in the address, and
+// metaOwnerGuard has already proved it is the signed-in owner's own (requireClientAccess); a salesperson and every other business are refused.
+async function handleGetGmMetaAds(id, request, env) {
+    try {
+        var user = await authenticate(request, env);
+        var block = metaOwnerGuard(user, id);
+        if (block) { return block; }
+        var range = new URL(request.url).searchParams.get("range") || "30d";
+        if (range !== "7d" && range !== "30d" && range !== "month") { return jsonErr2("Per\u00edodo inv\u00e1lido.", "That date range is not allowed (use 7d, 30d or month).", 400); }
+        var out = await adsReadForClient(env, { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen }, id, range, {});
+        return jsonOk(out);
+    } catch (e) {
+        console.error("meta ads read failed with HTTP 500: " + metaScrub(e && e.name) + ", " + metaScrub(e && e.message));
+        return jsonErr2("N\u00e3o foi poss\u00edvel ler os n\u00fameros de an\u00fancios agora. [GET gm/meta/ads: server fault]", "Could not read the ad numbers now. [GET gm/meta/ads: server fault]", 500);
     }
 }
 
@@ -56285,10 +56317,14 @@ async function handleGetMetaCallback(request, env) {
         stage = "me";
         var metaUserId = null;
         var metaBusinessId = null;
+        var metaBy = socialConnectedByFrom(null);
+        var metaGranted = null;
         try {
             var meU = await metaGraph("GET", "/me", { fields: META.me_user_fields, access_token: token }, secrets);
             if (meU && meU.id) { metaUserId = String(meU.id); }
             calls.push(metaCallOf("me", 200, null, metaUserId ? 1 : 0));
+            metaBy = socialConnectedByFrom(meU);
+            console.log("meta callback who connected: GET /me returned HTTP 200, name " + (metaBy.name ? "present" : "missing") + ", email " + metaBy.state + " (" + metaBy.why + ")");
         } catch (eU) {
             calls.push(metaCallOf("me", eU && eU.metaStatus, eU && eU.metaCode, 0));
             console.error("meta /me id failed: " + metaCallsLog(calls.slice(-1)));
@@ -56300,6 +56336,18 @@ async function handleGetMetaCallback(request, env) {
         } catch (eB) {
             calls.push(metaCallOf("meb", eB && eB.metaStatus, eB && eB.metaCode, 0));
             console.error("meta /me business failed: " + metaCallsLog(calls.slice(-1)));
+        }
+
+        // The permission names the login granted (names only), so the ad numbers screen knows whether ads_read was granted.
+        // A failure here changes nothing about the connection; granted_scopes stays NULL and the ads screen asks Meta instead.
+        try {
+            var perm = await metaGraph("GET", "/me/permissions", { access_token: token }, secrets);
+            var permList = perm && Array.isArray(perm.data) ? perm.data : [];
+            metaGranted = permList.filter(function(x) { return x && x.status === "granted" && /^[A-Za-z0-9_]{1,60}$/.test(String(x.permission)); }).map(function(x) { return String(x.permission); }).slice(0, 80);
+            console.log("meta callback: GET /me/permissions returned HTTP 200, " + metaGranted.length + " granted permission names");
+        } catch (eP) {
+            // Not part of the Pages diagnostics on the address (those are about finding Pages); its own log line says which call, the status and the count.
+            console.error("meta callback: GET /me/permissions failed, HTTP " + (eP && eP.metaStatus !== undefined ? eP.metaStatus : 0) + ", Meta code " + (eP && eP.metaCode !== undefined && eP.metaCode !== null ? eP.metaCode : "none") + ", 0 granted permission names; the connection goes on without the list");
         }
 
         stage = "pages";
@@ -56314,7 +56362,7 @@ async function handleGetMetaCallback(request, env) {
         console.log("meta callback: " + granted.length + " Pages usable. " + metaCallsLog(calls));
 
         stage = "store";
-        var held = { token: token, meta_user_id: metaUserId, meta_business_id: metaBusinessId, granted: granted };
+        var held = { token: token, meta_user_id: metaUserId, meta_business_id: metaBusinessId, granted: granted, by_email: metaBy.email || null, by_state: metaBy.state, scopes: metaGranted };
         if (await connectFinishReady(env)) {
             return connectFinishBack(META.portal_return, "meta", await connectFinishHold(env, "meta", clientId, held));
         }
@@ -56362,6 +56410,14 @@ async function metaConnectApply(env, request, clientId, held, actor, login) {
             if (!keep[pid]) { stmts.push(env.DB.prepare("DELETE FROM gm_meta_pages WHERE client_id = ? AND page_id = ?").bind(clientId, pid)); }
         });
         await env.DB.batch(stmts);
+        // Who connected (email) and the granted permission names. Tolerant: before migrations/meta_connected_email.sql is applied
+        // this one statement fails on the missing column, is logged once with the reason, and the connection is kept as it is.
+        try {
+            await env.DB.prepare("UPDATE gm_meta_connections SET connected_email = ?, connected_email_state = ?, granted_scopes = ? WHERE client_id = ?")
+                .bind(held.by_email || null, held.by_state === "shared" ? "shared" : "not_shared", Array.isArray(held.scopes) ? JSON.stringify(held.scopes) : null, clientId).run();
+        } catch (eBy) {
+            console.error("meta connect: who connected was not saved (" + (socialIsMissingColumn(eBy) ? "columns_missing" : "write_failed") + ", 0 of 1 connection rows updated); the connection is kept");
+        }
 
         // A first connect never subscribes a Page by itself: the owner always
         // chooses. The ones that were on before are turned on again with the
@@ -80962,6 +81018,9 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/posts" && method === "POST") { return handleBsSocialPosts(request, env, "create", socialPublishDeps()); }
     m = path.match(/^\/api\/bs\/social\/posts\/(update|schedule|cancel|duplicate|mark-posted|retry-now|account|rhythm|focus)$/);
     if (m && method === "POST") { return handleBsSocialPosts(request, env, m[1], socialPublishDeps()); }
+    // Boost this post (worker/social-ads.mjs): a paused ad only. Staff = business apex; a client owner reaches it at /api/portal/social/boost/*.
+    m = path.match(/^\/api\/bs\/social\/boost\/(options|preview|create)$/);
+    if (m && ((m[1] === "options" && method === "GET") || (m[1] !== "options" && method === "POST"))) { return handleBsSocialPosts(request, env, "boost-" + m[1], socialPublishDeps()); }
     m = path.match(/^\/api\/bs\/social\/media\/(start|part|finish|remove)$/);
     if (m && (method === "POST")) { return handleBsSocialPosts(request, env, "media-" + m[1], socialPublishDeps()); }
     m = path.match(/^\/api\/bs\/social\/posts\/media\/([A-Za-z0-9_-]{1,64})$/);
@@ -83257,6 +83316,7 @@ async function handleFetchRoutes(request, env, ctx) {
                 // Job 38: the business's Facebook Page connection (owner only).
                 if (segs.length === 6 && gmCol === "meta") {
                     if (segs[5] === "status" && method === "GET") { return handleGetGmMetaStatus(cid, request, env); }
+                    if (segs[5] === "ads" && method === "GET") { return handleGetGmMetaAds(cid, request, env); }
                     if (segs[5] === "connect" && method === "POST") { return handlePostGmMetaConnect(cid, request, env); }
                     if (segs[5] === "finish" && method === "POST") { return handlePostGmMetaFinish(cid, request, env); }
                     if (segs[5] === "pages" && method === "POST") { return handlePostGmMetaPages(cid, request, env); }

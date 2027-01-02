@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { makeDb, build, fnSrc, varSrc, workerSrc } from "./fixtures/d1-shim.mjs";
 import { collectPages } from "../worker/social-connect.mjs";
+import { connectedByFrom as socialConnectedByFrom, isMissingColumn as socialIsMissingColumn } from "../worker/social-connected-by.mjs";
 import { clientMetaApp } from "../worker/social-meta.mjs";
 
 let fail = 0;
@@ -89,8 +90,9 @@ function world(opts) {
     }
     if (path === "/me") {
       if (params.get("access_token") !== BIZ_TOKEN) { return J({ error: { message: "Invalid OAuth access token.", type: "OAuthException", code: 190 } }, 401); }
-      return J(params.get("fields") === "id" ? { id: "777001" } : { client_business_id: "888001", id: "777001" });
+      return J(params.get("fields") === "id,name,email" ? { id: "777001" } : { client_business_id: "888001", id: "777001" });
     }
+    if (path === "/me/permissions") { return J({ data: [{ permission: "pages_show_list", status: "granted" }] }); }
     if (path === "/me/accounts") { return J({ data: meta.pages }); }
     // the two calls the Pages fallback also makes: an honest, empty answer
     if (path === "/me/businesses") { return J({ data: [] }); }
@@ -117,6 +119,8 @@ function world(opts) {
     authenticate: async () => user,
     fetch: fakeFetch,
     collectPages: collectPages,
+    socialConnectedByFrom: socialConnectedByFrom,
+    socialIsMissingColumn: socialIsMissingColumn,
     clientMetaApp: clientMetaApp,
     REQUEST_CTX: new WeakMap(),
     gmLeadGeocodeIfNeeded: async () => {}, // address geocoding (Census) is not under test here; no network
@@ -669,7 +673,7 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
 // ── the page: the card and the lead block (cut out of gm.js)
 {
   const page = function (opts) {
-    const names = ["gmMetaPagesHtml", "gmMetaCardHtml", "gmMetaQuestion", "gmMetaWhen", "gmMetaLeadHtml", "gmMetaNoticeHtml", "gmMetaDiagLine", "gmMetaDiagParse", "gmMetaHas"];
+    const names = ["gmMetaPagesHtml", "gmMetaCardHtml", "gmMetaAdsHtml", "gmMetaEmailText", "gmMetaQuestion", "gmMetaWhen", "gmMetaLeadHtml", "gmMetaNoticeHtml", "gmMetaDiagLine", "gmMetaDiagParse", "gmMetaHas"];
     const src = "var gmMetaStatus = opts.status; var gmMetaNotice = opts.notice || \"\"; var gmMetaAwaiting = false; var gmMetaLoading = false; var gmMetaFinishing = false; var gmMetaDiag = opts.diag || [];\n" + varSrc("GM_META_REASONS", gmSrc) + "\n" + varSrc("GM_META_STEPS", gmSrc) + "\n" +
       "var GM_META_Q_PT = { state: \"Estado\", zip_code: \"CEP\", post_code: \"CEP\", country: \"Pa\\u00eds\" };\n" +
       "function isEn() { return opts.en !== false; }\nfunction gmT(pt, en) { return isEn() ? en : pt; }\nfunction gmIsSeller() { return !!opts.seller; }\n" +

@@ -49,8 +49,9 @@ function page(lang, server, o) {
     return {
         mode: win.SocialMode, box, grid, doc, calls, errors, top, buttons, everything,
         boxText: () => box.textContent, gridText: () => grid.textContent,
-        checks: () => everything().filter((n) => n.tagName === "LABEL").map((n) => n.children[1].textContent),
-        inputs: () => everything().filter((n) => n.tagName === "INPUT"),
+        // The Ads tick box (added 2027-01-02, proved in scripts/test-social-ads-boost.mjs) is not one of the "which social media" rows.
+        checks: () => everything().filter((n) => n.tagName === "LABEL" && !(n.children[0] && n.children[0].getAttribute && n.children[0].getAttribute("data-which") === "ads")).map((n) => n.children[1].textContent),
+        inputs: () => everything().filter((n) => n.tagName === "INPUT" && n.getAttribute("data-which") !== "ads"),
         links: () => box.all().filter((n) => n.tagName === "A").map((a) => a.attrs.href),
         order: () => doc.body.children.map((c) => c.id),
         tick: async (label) => { const r = everything().find((n) => n.tagName === "LABEL" && n.children[1] && n.children[1].textContent === label); const cb = r.children[0]; cb.checked = !cb.checked; (cb.listeners.change || []).forEach((f) => f({})); await flush(); },

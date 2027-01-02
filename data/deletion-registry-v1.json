@@ -198,6 +198,11 @@
    "where": "business_id = ?1",
    "order": 50
   },
+  "sched_boost": {
+   "action": "delete",
+   "where": "business_id = ?1",
+   "order": 50
+  },
   "sched_group": {
    "action": "delete",
    "where": "business_id = ?1",

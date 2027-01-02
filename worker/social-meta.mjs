@@ -26,7 +26,9 @@ const GRAPH_BASE = "https://graph.facebook.com/";
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_MESSAGE = 200;
 
-export const META_PURPOSES = ["read", "publish", "inbox"];
+// "ads_read" and "ads_manage" are the ads purposes (ads_read = reading ad spend, ads_manage = creating a paused ad). They use the
+// person's own sealed login token (conn.ads_sealed_token), never the Page token and never a Worker secret.
+export const META_PURPOSES = ["read", "publish", "inbox", "ads_read", "ads_manage"];
 
 export const SOCIAL_META_SCOPES = {
     read: ["instagram_basic", "pages_read_engagement", "pages_show_list"],
@@ -40,7 +42,11 @@ export const SOCIAL_META_SCOPES = {
     },
     // Asked for only by name, never part of a required list. Whether to ask is
     // Nicole's decision at connect time.
-    askWith: { inbox: ["business_management"] }
+    askWith: { inbox: ["business_management"] },
+    // Only for owners who tick "Ads" on the Connect screen. ads_management depends on pages_read_engagement and pages_show_list
+    // (https://developers.facebook.com/docs/permissions/, read 01/02/2027), which the publish purpose already asks for.
+    ads_read: ["ads_read"],
+    ads_manage: ["ads_management", "pages_read_engagement", "pages_show_list"]
 };
 
 export const SOCIAL_META_PAGE_TASKS = {
@@ -51,6 +57,7 @@ export const SOCIAL_META_PAGE_TASKS = {
 };
 
 const SECRET_NAME = { read: "SOCIAL_META_TOKEN", publish: "SOCIAL_META_PUBLISH_TOKEN", inbox: "SOCIAL_META_INBOX_TOKEN" };
+const ADS_PURPOSES = ["ads_read", "ads_manage"];
 const NEW_COLUMNS = ["page_id", "token_kind", "last_error_code", "webhook_subscribed", "webhook_last_event_at", "checked_at", "connected_by", "connected_at"];
 const NETWORKS = ["facebook", "instagram"];
 
@@ -202,6 +209,15 @@ export async function resolveToken(env, conn, purpose, deps) {
     if (!META_PURPOSES.includes(purpose)) { return { ok: false, kind: "bad_purpose" }; }
     if (!conn) { return { ok: false, kind: "not_connected" }; }
     if (conn.state === "needs_reconnect") { return { ok: false, kind: "needs_reconnect" }; }
+    // The ads purposes use only the person's own login token. Without it (or without the scope) the answer is missing_scope and
+    // Meta is never called. A Worker secret is never used for ads.
+    if (ADS_PURPOSES.includes(purpose)) {
+        if (!conn.ads_sealed_token || missingScopes(conn, purpose).length) { return { ok: false, kind: "missing_scope" }; }
+        let adsToken = null;
+        try { adsToken = await deps.open(env, conn.ads_sealed_token); } catch (e) { adsToken = null; }
+        if (!adsToken) { return { ok: false, kind: "needs_reconnect" }; }
+        return { ok: true, token: adsToken, source: "sealed" };
+    }
     if (conn.sealed_token) {
         if (missingScopes(conn, purpose).length) { return { ok: false, kind: "missing_scope" }; }
         let token = null;

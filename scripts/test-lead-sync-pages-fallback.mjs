@@ -15,6 +15,7 @@
 import { readFileSync } from "node:fs";
 import { makeDb, build, fnSrc, varSrc } from "./fixtures/d1-shim.mjs";
 import { collectPages } from "../worker/social-connect.mjs";
+import { connectedByFrom as socialConnectedByFrom, isMissingColumn as socialIsMissingColumn } from "../worker/social-connected-by.mjs";
 
 let fail = 0, pass = 0;
 const outLog = console.log.bind(console);
@@ -23,6 +24,7 @@ const root = new URL("../", import.meta.url);
 const gmSrc = readFileSync(new URL("gm.js", root), "utf8");
 const migration = readFileSync(new URL("migrations/meta_lead_ads.sql", root), "utf8");
 const finishMigration = readFileSync(new URL("migrations/2026-12-16_connect_finish.sql", root), "utf8");
+const emailMigration = readFileSync(new URL("migrations/meta_connected_email.sql", root), "utf8");
 const sqlOf = (t) => t.replace(/^\s*--[^\n]*$/gm, "").split(";").filter((x) => x.trim());
 
 const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientAccess", "sessionSellerName", "actorName",
@@ -31,7 +33,7 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "metaBack", "metaCallOf", "metaCallFailed", "metaStepOf", "metaDiagCompact", "metaCallsLog", "metaEmptyReason",
   "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode",
   "metaConnectApply", "handlePostGmMetaFinish", "metaSubscribePage", "metaKeepApp", "metaOwnFields", "metaGrantedPages", "metaAfter", "metaRetryStored",
-  "handlePostGmMetaConnect", "handleGetMetaCallback"];
+  "handlePostGmMetaConnect", "handleGetMetaCallback", "handleGetGmMetaStatus", "metaStatusPayload", "handlePostGmMetaDisconnect", "metaRemoveConnection", "metaUnsubscribeAll"].filter((n) => n !== "metaUnsubscribeAll");
 const VARS = ["TZ_STATE_ZONES", "TZ_STATE_NAMES", "DEFAULT_ORIGIN", "CORS_HEADERS", "GM_ACTOR_KEY_RE", "GM_HIDDEN_ACTORS", "TOKEN_SEAL_PREFIX", "CONNECT_FINISH", "META", "META_NA_PT", "META_NA_EN", "META_TRANSIENT_CODES"];
 
 const SECRET = "app-secret-5f1c9e7a";
@@ -61,6 +63,8 @@ function world(meta, opts) {
   d.raw.exec("CREATE TABLE gm_leads (id TEXT PRIMARY KEY, client_id TEXT NOT NULL)");   // the lead tables are not under test; the migration points at it
   sqlOf(migration).forEach((s) => d.raw.exec(s));
   if (opts.finish !== false) { sqlOf(finishMigration).forEach((s) => d.raw.exec(s)); }
+  // who connected (migrations/meta_connected_email.sql): only the Lead Sync table's lines exist in this world; opts.emailCols: false leaves them out
+  if (opts.emailCols !== false) { sqlOf(emailMigration).filter((x) => /gm_meta_connections/.test(x)).forEach((x) => d.raw.exec(x)); }
   d.raw.prepare("INSERT INTO clients (id, name, language) VALUES ('c1', 'Zeta Pools', 'en')").run();
   async function fakeFetch(url, init) {
     const u = new URL(url);
@@ -80,9 +84,10 @@ function world(meta, opts) {
     };
     if (path === "/oauth/access_token") { if (meta.exchange) { return E(meta.exchange); } return params.get("code") === CODE ? J({ access_token: USER_TOKEN, token_type: "bearer" }) : E({ status: 400, code: 100 }); }
     if (path === "/me") {
-      if (params.get("fields") === "id") { return meta.meId ? E(meta.meId) : J({ id: "777001" }); }
+      if (params.get("fields") === "id,name,email") { return meta.meId ? E(meta.meId) : J(meta.meData || { id: "777001" }); }   // who signed in (name and email are simply missing: "not shared")
       return meta.meBiz ? E(meta.meBiz) : J({ client_business_id: "888001", id: "777001" });
     }
+    if (path === "/me/permissions") { return meta.permErr ? E(meta.permErr) : J({ data: (meta.permissions || ["pages_show_list"]).map((x) => ({ permission: x, status: "granted" })).concat([{ permission: "public_profile", status: "declined" }]) }); }
     if (path === "/me/accounts") { return list(meta.accounts); }
     if (path === "/me/businesses") { return list(meta.businesses); }
     if (path === "/debug_token") { return isErr(meta.debug) ? E(meta.debug) : J({ data: { granular_scopes: meta.debug } }); }
@@ -103,7 +108,7 @@ function world(meta, opts) {
     prepare: (sql) => (opts.failWrite && opts.failWrite.test(sql) ? { bind: () => ({ _sync() { throw new Error("D1_ERROR: disk I/O error"); }, run: async () => { throw new Error("D1_ERROR: disk I/O error"); }, first: async () => null, all: async () => ({ results: [] }) }) } : d.DB.prepare(sql)),
     batch: (s) => d.DB.batch(s)
   };
-  const F = build(FNS, VARS, { authenticate: async () => OWNER, fetch: fakeFetch, collectPages, REQUEST_CTX: new WeakMap(), pushToUsers: async () => {} });
+  const F = build(FNS, VARS, { authenticate: async () => OWNER, fetch: fakeFetch, collectPages, socialConnectedByFrom, socialIsMissingColumn, REQUEST_CTX: new WeakMap(), pushToUsers: async () => {} });
   const env = Object.assign({ DB }, opts.env || ENV_OK);
   return { d, env, F, meta };
 }
@@ -136,7 +141,7 @@ const hasLog = (r, re) => r.logs.some((l) => re.test(l));
 
 // ---- the card, cut out of gm.js --------------------------------------------------------------------------------------------------
 function card(word, diag, en) {
-  const names = ["gmMetaCardHtml", "gmMetaPagesHtml", "gmMetaQuestion", "gmMetaWhen", "gmMetaNoticeHtml", "gmMetaDiagLine", "gmMetaDiagParse", "gmMetaHas"];
+  const names = ["gmMetaCardHtml", "gmMetaAdsHtml", "gmMetaEmailText", "gmMetaPagesHtml", "gmMetaQuestion", "gmMetaWhen", "gmMetaNoticeHtml", "gmMetaDiagLine", "gmMetaDiagParse", "gmMetaHas"];
   const src = "var gmMetaStatus = { available: true, connected: false, pages: [] }; var gmMetaNotice = " + JSON.stringify(word) + "; var gmMetaAwaiting = false; var gmMetaLoading = false; var gmMetaFinishing = false; var gmMetaDiag = [];\n" +
     varSrc("GM_META_REASONS", gmSrc) + "\n" + varSrc("GM_META_STEPS", gmSrc) + "\nvar GM_META_Q_PT = {};\n" +
     "function isEn() { return " + (en !== false) + "; }\nfunction gmT(pt, en) { return isEn() ? en : pt; }\nfunction gmIsSeller() { return false; }\n" +
@@ -177,7 +182,7 @@ const plain = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").rep
   const tokens = [];
   for (const row of rows) { tokens.push(await r.w.F.tokenOpen(r.w.env, row.token_sealed)); }
   ok(tokens.join() === T["111"] + "," + T["222"], "fallback: each Page has its own Page token (from the list, or read for it)");
-  ok(r.w.meta.calls.filter((c) => c.path !== "/oauth/access_token" && c.path !== "/me").every((c) => c.auth === "Bearer " + USER_TOKEN), "fallback: the person's token goes in the Authorization header on every Pages call, never in an address");
+  ok(r.w.meta.calls.filter((c) => c.path !== "/oauth/access_token" && c.path !== "/me" && c.path !== "/me/permissions").every((c) => c.auth === "Bearer " + USER_TOKEN), "fallback: the person's token goes in the Authorization header on every Pages call, never in an address");
 }
 
 // 3. empty everywhere: the honest word, the numbers in the address, the card says what each call answered
@@ -344,6 +349,60 @@ for (const [label, setup, word, piece, logRe, cardText, step] of failCases) {
     new Function("gmApi", "done", "console", takeSrc + "\ngmConnectFinish('meta', done);")(gmApi, (w, d) => { seen.push([w, d]); resolve(); }, { error() {} });
   });
   ok(JSON.stringify(seen) === JSON.stringify([["failedstore", "hold-0-x-3"]]), "gmConnectFinish hands on the reason word and the numbers of a refused finish", seen);
+}
+
+// 3. who connected: the login's email (Lead Sync), and the granted permission names
+{
+  const mk = (me, extra) => { const m = newMeta(); m.accounts = [P("111")]; m.meData = me; Object.assign(m, extra || {}); return m; };
+  const sel = (w) => w.d.q("SELECT connected_email e, connected_email_state s, granted_scopes g, connected_by b FROM gm_meta_connections WHERE client_id = 'c1'");
+  {
+    const r = await run(mk({ id: "777001", name: "Zeta Person", email: "  Person@Example.COM " }, { permissions: ["pages_show_list", "ads_read"] }));
+    const f = await finish(r);
+    const row = sel(r.w)[0];
+    ok(f.status === 200 && row && row.e === "person@example.com" && row.s === "shared", "who connected: a shared email is stored lowercase and trimmed, state shared", [f.status, row]);
+    ok(JSON.parse(row.g).join() === "pages_show_list,ads_read", "who connected: the granted permission names are stored (declined ones are not)", row.g);
+    const st = await (await r.w.F.handleGetGmMetaStatus("c1", get("/x"), r.w.env)).json();
+    ok(st.connected_email === "person@example.com" && st.connected_email_state === "shared" && st.ads_read === true && !/EAA|token/i.test(JSON.stringify(st)), "who connected: the status shows the email to this business, ads_read is true, no token", st);
+    ok(hasLog(r, /who connected: GET \/me returned HTTP 200, name present, email shared \(shared\)/) && hasLog(r, /GET \/me\/permissions returned HTTP 200, 2 granted permission names/), "who connected: the log names each call, the status and the count, and never the email", r.logs.filter((l) => /who connected|permissions/.test(l)));
+    ok(!r.logs.some((l) => /person@example\.com/i.test(l)), "the email is in no log line");
+    ok(r.loc.indexOf("example.com") === -1, "the email is in no address");
+    // a second business reads nothing of it
+    const other = await (await r.w.F.handleGetGmMetaStatus("c1", get("/x"), Object.assign({}, r.w.env))).json();
+    const nobody = await r.w.F.metaStatusPayload(r.w.env, "c2");
+    ok(other.connected_email === "person@example.com" && nobody.connected === false && nobody.connected_email === undefined, "a second business's status holds no email of this one", nobody);
+    // disconnect removes it with the connection
+    const dis = await r.w.F.handlePostGmMetaDisconnect("c1", post("/x"), r.w.env);
+    ok(dis.status === 200 && sel(r.w).length === 0, "disconnect deletes the connection row, and the email with it", [dis.status, sel(r.w).length]);
+  }
+  {
+    const r = await run(mk({ id: "777001", name: "Zeta Person" }));
+    await finish(r);
+    const row = sel(r.w)[0];
+    ok(row && row.e === null && row.s === "not_shared" && r.word === "finish", "who connected: no email in the answer is not_shared, never an error, the connect goes on", [r.word, row]);
+  }
+  for (const bad of ["not an email", "a@b", "x".repeat(250) + "@example.com", "two@@example.com", "a b@example.com", 42, { x: 1 }]) {
+    const r = await run(mk({ id: "777001", name: "Zeta Person", email: bad }));
+    await finish(r);
+    const row = sel(r.w)[0];
+    ok(row && row.e === null && row.s === "not_shared", "who connected: a malformed email is dropped (" + JSON.stringify(bad).slice(0, 30) + ")", row);
+  }
+  {
+    const r = await run(mk({ id: "777001", name: "Zeta Person", email: "p@example.com" }, { permErr: { status: 500, code: 1 } }));
+    const f = await finish(r);
+    const row = sel(r.w)[0];
+    ok(f.status === 200 && row.g === null && row.e === "p@example.com" && hasLog(r, /GET \/me\/permissions failed, HTTP 500, Meta code 1, 0 granted permission names/), "the permission list failing never blocks the connect, and the log names the call, status, code and count", [f.status, row, r.logs.filter((l) => /permissions/.test(l))]);
+    const st = await (await r.w.F.handleGetGmMetaStatus("c1", get("/x"), r.w.env)).json();
+    ok(st.ads_read === null, "unknown permissions: ads_read is null (the screen asks Meta instead)", st.ads_read);
+  }
+  {
+    const r = await run(mk({ id: "777001", name: "Zeta Person", email: "p@example.com" }), { emailCols: false });
+    const f = await finish(r);
+    ok(r.word === "finish" && f.status === 200 && r.w.d.q("SELECT client_id FROM gm_meta_connections").length === 1 && logged.slice(-15).some((l) => /who connected was not saved \(columns_missing, 0 of 1 connection rows updated\)/.test(l)), "columns missing: the connect still works, one line says columns_missing with the count", [r.word, f.status]);
+    const st = await (await r.w.F.handleGetGmMetaStatus("c1", get("/x"), r.w.env)).json();
+    ok(st.connected === true && st.connected_email_state === "unknown" && st.connected_email === "" && st.ads_read === null, "columns missing: the status is shown without the email, state unknown", st);
+  }
+  const gm = readFileSync(new URL("gm.js", root), "utf8");
+  ok(/e-mail não compartilhado/.test(gm) && /email not shared/.test(gm), "the Lead Sync card says \"email not shared\" in both languages");
 }
 
 console.log = realLog; console.error = realErr;

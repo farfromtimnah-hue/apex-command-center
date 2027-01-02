@@ -210,6 +210,10 @@
     .st-notsent { border-color: var(--red); background: transparent; }
     .st-unknown { border-color: var(--red); border-style: dashed; border-width: 3px; }
     .status-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--fill); border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; }
+    .boost-paused { background: var(--gold-dim); border: 1.5px solid var(--gold); border-radius: 12px; padding: 10px 12px; font-weight: 700; color: var(--text); }
+    .boost-line { display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--text); }
+    .boost-line .boost-k { font-size: 12px; color: var(--muted); }
+    .boost-steps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
     .status-chip.is-warn { background: var(--red-dim); color: var(--red); }
 
     /* Post cards in the grids */
@@ -524,6 +528,16 @@
           </section>
         </div>
       </main>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="boostOverlay" hidden>
+    <div class="modal-box" id="boostBox" role="dialog" aria-modal="true" aria-labelledby="boostTitle">
+      <div class="modal-header">
+        <h3 id="boostTitle"><span class="show-pt">Impulsionar este post</span><span class="show-en">Boost this post</span></h3>
+        <button type="button" class="modal-close" id="boostClose" aria-label="Fechar / Close">&#215;</button>
+      </div>
+      <div class="modal-body" id="boostBody"></div>
     </div>
   </div>
 
@@ -1937,6 +1951,120 @@
       return box;
     }
 
+    // ---- Boost this post: a PAUSED ad made from a published Facebook post (worker/social-ads.mjs) ----------------------------
+    // Every name and number from the Worker or from Facebook is set with textContent. The confirm screen is in the page, never a browser pop-up.
+    var bz = null;
+    function boostOf(it) { return state.data && state.data.boosts ? state.data.boosts[it.id] || null : null; }
+    function boostChip(b) {
+      var chip = el("span", "status-chip");
+      chip.setAttribute("data-boost-chip", "1");
+      chip.appendChild(el("span", "", t("Impulsionamento criado (em pausa) ", "Boost created (paused) ") + usDate((b.created_local || "").slice(0, 10)) + " " + (b.created_time12 || "") + " ET"));
+      return chip;
+    }
+    function boostLine(k, v) { var d = el("div", "boost-line"); d.appendChild(el("span", "boost-k", k)); d.appendChild(el("span", "", v)); return d; }
+    function boostSay(body, res, extra) {
+      var d = el("div", "sc-note is-error", errorText({ ok: false }, res) + (extra || ""));
+      body.appendChild(d);
+      if (res && (res.details_en || res.details_pt)) { body.appendChild(el("div", "sc-note", t("Detalhes: ", "Details: ") + t(res.details_pt || res.details_en, res.details_en || res.details_pt))); }
+    }
+    function openBoost(it) {
+      bz = { it: it, step: "loading", opts: null, prev: null, done: null, fail: null, busy: false, account: "", budget: "", days: "3" };
+      document.getElementById("boostOverlay").hidden = false;
+      boostDraw();
+      apiFetch("/api/bs/social/boost/options?item_id=" + encodeURIComponent(it.id)).then(function (r) {
+        return readJson(r).then(function (res) {
+          if (!bz || bz.it !== it) { return; }
+          if (!r.ok) { bz.step = "error"; bz.fail = { res: res, status: r.status }; boostDraw(); return; }
+          bz.opts = res; bz.budget = (res.defaults && res.defaults.daily_budget) || "10.00"; bz.days = String((res.defaults && res.defaults.days) || 3);
+          bz.account = res.accounts && res.accounts.length ? res.accounts[0].id : "";
+          bz.step = res.state === "ok" ? "form" : "noaccount"; boostDraw();
+        });
+      }).catch(function () { if (bz) { bz.step = "error"; bz.fail = { res: { error_pt: "Sem conexão. [GET boost/options: no connection, 0 itens]", error_en: "No connection. [GET boost/options: no connection, 0 items]" }, status: 0 }; boostDraw(); } });
+    }
+    function boostClose() { bz = null; document.getElementById("boostOverlay").hidden = true; }
+    function boostBodyOf(res) { return { item_id: bz.it.id, ad_account_id: bz.account, daily_budget: bz.budget, days: bz.days }; }
+    function boostPost(path, cb) {
+      bz.busy = true; boostDraw();
+      apiFetch(path, { method: "POST", body: boostBodyOf() }).then(function (r) {
+        return readJson(r).then(function (res) { if (!bz) { return; } bz.busy = false; cb(r, res); boostDraw(); });
+      }).catch(function () { if (bz) { bz.busy = false; bz.step = "error"; bz.fail = { res: { error_pt: "Sem conexão. [POST " + path + ": sem conexão, 0 itens]", error_en: "No connection. [POST " + path + ": no connection, 0 items]" }, status: 0 }; boostDraw(); } });
+    }
+    function boostDraw() {
+      var body = document.getElementById("boostBody");
+      body.replaceChildren();
+      if (!bz) { return; }
+      var o = bz.opts;
+      if (bz.step === "loading") { body.appendChild(el("div", "sc-note", t("Lendo as suas contas de anúncios no Facebook...", "Reading your ad accounts on Facebook..."))); return; }
+      if (bz.step === "error") {
+        boostSay(body, bz.fail.res);
+        if (bz.fail.res && (bz.fail.res.needs_reconnect)) { body.appendChild(el("div", "sc-note", t("Use Conectar de novo na tela de conexão e marque Anúncios.", "Use Reconnect on the connection panel and tick Ads."))); }
+        var ac0 = el("div", "sc-actions"); ac0.appendChild(btn(t("Fechar", "Close"), "btn-line", boostClose)); body.appendChild(ac0); return;
+      }
+      if (bz.step === "noaccount") {
+        body.appendChild(el("div", "sc-note is-error", t(o.message_pt, o.message_en)));
+        body.appendChild(el("div", "sc-note", t("Detalhes: ", "Details: ") + t(o.details_pt, o.details_en)));
+        var ac1 = el("div", "sc-actions"); ac1.appendChild(btn(t("Fechar", "Close"), "btn-line", boostClose)); body.appendChild(ac1); return;
+      }
+      if (bz.step === "done") {
+        var d = bz.done;
+        body.appendChild(el("div", "boost-paused", t("Seu anúncio em pausa foi criado", "Your paused ad was created")));
+        var f = el("div", "sc-form");
+        f.appendChild(boostLine(t("Campanha", "Campaign"), d.campaign.name));
+        f.appendChild(boostLine(t("Números (resumidos)", "Ids (shortened)"), t("campanha ", "campaign ") + d.ids_short.campaign + ", " + t("conjunto ", "ad set ") + d.ids_short.adset + ", " + t("criativo ", "creative ") + d.ids_short.creative + ", " + t("anúncio ", "ad ") + d.ids_short.ad));
+        f.appendChild(el("div", "sc-note", t(d.after_pt, d.after_en)));
+        f.appendChild(el("div", "sc-note", t(d.paused_pt, d.paused_en)));
+        body.appendChild(f);
+        var ac2 = el("div", "sc-actions");
+        var link = el("a", "btn-gold", t("Abrir no Gerenciador de Anúncios do Facebook", "Open in Facebook Ads Manager")); link.href = safeLink(d.manager_url) || "#"; link.target = "_blank"; link.rel = "noopener noreferrer";
+        ac2.appendChild(link); ac2.appendChild(btn(t("Fechar", "Close"), "btn-line", function () { boostClose(); load(); }));
+        body.appendChild(ac2);
+        body.appendChild(el("div", "sc-note", t("Detalhes: ", "Details: ") + t(d.details_pt, d.details_en)));
+        return;
+      }
+      var it = bz.it;
+      var head = el("div", "sc-form");
+      head.appendChild(boostLine(t("Post", "Post"), o.post.account_name + ": " + (o.post.text || t("(sem texto)", "(no text)"))));
+      if (o.post.media_id) { head.appendChild(thumbFor(o.post.media_id)); }
+      if (bz.step === "form") {
+        var acc = o.accounts.filter(function (a) { return a.id === bz.account; })[0] || o.accounts[0];
+        if (o.accounts.length > 1) {
+          var sl = el("label", "", t("Conta de anúncios", "Ad account")); var sel = el("select", ""); sel.setAttribute("aria-label", t("Conta de anúncios", "Ad account"));
+          o.accounts.forEach(function (a) { var op = el("option", "", a.name + " (" + a.currency + ")"); op.value = a.id; if (a.id === bz.account) { op.selected = true; } sel.appendChild(op); });
+          sel.addEventListener("change", function () { bz.account = sel.value; boostDraw(); }); sl.appendChild(sel); head.appendChild(sl);
+        } else { head.appendChild(boostLine(t("Conta de anúncios", "Ad account"), acc.name + " (" + acc.currency + ")")); }
+        var bl = el("label", "", t("Orçamento por dia (dólares)", "Budget per day (dollars)")); var bi = el("input", ""); bi.type = "text"; bi.setAttribute("inputmode", "decimal"); bi.value = bz.budget; bi.autocomplete = "off";
+        bi.addEventListener("input", function () { bz.budget = bi.value; }); bl.appendChild(bi); head.appendChild(bl);
+        var dl = el("label", "", t("Número de dias", "Number of days")); var ds = el("select", "");
+        for (var dd = o.limits.days_min; dd <= o.limits.days_max; dd++) { var dop = el("option", "", String(dd)); dop.value = String(dd); if (String(dd) === bz.days) { dop.selected = true; } ds.appendChild(dop); }
+        ds.addEventListener("change", function () { bz.days = ds.value; }); dl.appendChild(ds); head.appendChild(dl);
+        head.appendChild(boostLine(t("Público", "Audience"), t(o.audience.text_pt, o.audience.text_en)));
+        head.appendChild(boostLine(t("Objetivo", "Goal"), t(o.objective_pt, o.objective_en)));
+        head.appendChild(el("div", "boost-paused", t(o.paused_pt, o.paused_en)));
+        if (bz.fail) { boostSay(head, bz.fail.res); }
+        body.appendChild(head);
+        var ac3 = el("div", "sc-actions");
+        var rv = btn(t("Revisar", "Review"), "btn-gold", function () { bz.fail = null; boostPost("/api/bs/social/boost/preview", function (r, res) { if (r.ok) { bz.prev = res; bz.step = "confirm"; } else { bz.fail = { res: res, status: r.status }; } }); });
+        rv.disabled = bz.busy; ac3.appendChild(rv); ac3.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", boostClose)); body.appendChild(ac3);
+        return;
+      }
+      if (bz.step === "confirm") {
+        var pv = bz.prev;
+        head.appendChild(boostLine(t("Conta de anúncios", "Ad account"), pv.account.name + " (" + pv.account.currency + ")"));
+        head.appendChild(boostLine(t("Orçamento por dia", "Daily budget"), pv.daily_text));
+        head.appendChild(boostLine(t("Número de dias", "Number of days"), String(pv.days)));
+        head.appendChild(boostLine(t("Total máximo", "Maximum total"), pv.total_text));
+        head.appendChild(boostLine(t("Público", "Audience"), t(pv.audience.text_pt, pv.audience.text_en)));
+        head.appendChild(boostLine(t("Objetivo", "Goal"), t(pv.objective_pt, pv.objective_en)));
+        head.appendChild(el("div", "boost-paused", t(pv.paused_pt, pv.paused_en)));
+        if (bz.fail) { boostSay(head, bz.fail.res); if (bz.fail.res && bz.fail.res.ledger) { var ol = el("ol", "boost-steps"); bz.fail.res.ledger.forEach(function (st) { ol.appendChild(el("li", "", st.call + ": HTTP " + st.http + (st.code !== null && st.code !== undefined ? ", Meta " + st.code : "") + ", " + st.items + " " + t("itens", "items") + (st.note ? " (" + st.note + ")" : ""))); }); head.appendChild(ol); } }
+        body.appendChild(head);
+        var ac4 = el("div", "sc-actions");
+        var go = btn(t("Criar anúncio em pausa", "Create paused ad"), "btn-gold", function () { bz.fail = null; boostPost("/api/bs/social/boost/create", function (r, res) { if (r.ok) { bz.done = res; bz.step = "done"; } else { bz.fail = { res: res, status: r.status }; } }); });
+        go.disabled = bz.busy; ac4.appendChild(go); ac4.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", boostClose)); body.appendChild(ac4);
+        if (bz.busy) { body.appendChild(el("div", "sc-note", t("Criando em pausa no Facebook...", "Creating it paused on Facebook..."))); }
+      }
+    }
+
     function isConfirm(id, kind) { return state.confirm && state.confirm.id === id && state.confirm.kind === kind; }
     function askConfirm(id, kind) { state.confirm = { id: id, kind: kind }; renderAll(); }
     function postRow(it, compact) {
@@ -1966,6 +2094,8 @@
         if (starred) { rl.appendChild(document.createTextNode(" ")); rl.appendChild(starNode()); rl.appendChild(document.createTextNode(" " + t("Foi bem no canal de foco", "Did well on the focus channel"))); }
         row.appendChild(rl);
       }
+      var bzDone = boostOf(it);
+      if (bzDone) { row.appendChild(boostChip(bzDone)); }
       var link = safeLink(it.post_url);
       if (link) { var a = el("a", "post-link", it.format === "yt_short" ? t("Abrir no YouTube", "Open on YouTube") : t("Abrir o post", "Open the post")); a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
       var acts = el("div", "sc-actions");
@@ -1985,6 +2115,11 @@
       if (s === "unknown") {
         if (!CLIENT_MODE) { acts.appendChild(btn(t("Saiu", "It went out"), "btn-gold", function () { askConfirm(it.id, "went"); })); }   // "mark as posted" is a staff tool
         acts.appendChild(btn(t("Postar de novo", "Post it again"), "btn-line", function () { askConfirm(it.id, "again"); }));
+      }
+      if (s === "published") {
+        var bAcct = acctById(it.connection_id);
+        if (bAcct && bAcct.network === "facebook") { acts.appendChild(btn(t("Impulsionar este post", "Boost this post"), "btn-line", function () { openBoost(it); })); }
+        else if (bAcct && bAcct.network === "instagram") { var soon = btn(t("Impulsionar no Instagram: em breve", "Boost on Instagram is coming soon"), "btn-line", function () {}); soon.disabled = true; acts.appendChild(soon); }
       }
       if (s !== "published" && s !== "canceled" && s !== "publishing") { acts.appendChild(btn(t("Cancelar post", "Cancel post"), "btn-line", function () { askConfirm(it.id, "cancel"); })); }
       if (!CLIENT_MODE) acts.appendChild(btn(t("Duplicar", "Duplicate"), "btn-line", function () { act("/api/bs/social/posts/duplicate", { item_id: it.id }, t("Cópia criada como rascunho.", "Copy made as a draft.")); }));
@@ -2962,6 +3097,7 @@
       document.getElementById("acctFilter").addEventListener("change", function (e) { state.filter = e.target.value || "all"; renderAll(); });
       document.getElementById("newPostBtn").addEventListener("click", function () { if (state.data) { openSheet(null); } });
       document.getElementById("sheetClose").addEventListener("click", closeSheet);
+      document.getElementById("boostClose").addEventListener("click", boostClose);
       document.getElementById("rhythmBtn").addEventListener("click", openRhythm);
       document.getElementById("rhythmClose").addEventListener("click", closeRhythm);
       wireDrag(document.getElementById("calHost"));

@@ -29,7 +29,7 @@ const CLIENT_ENV = { SOCIAL_CLIENT_META_APP_ID: CLIENT_APP_ID, SOCIAL_CLIENT_MET
 {
     const env = makeClientEnv(); const p = meta(env, { id: CONNECT_APP_ID, secret: APP_SECRET });
     const r = await connectWhole(env, p);
-    t("old: the dialog uses the built in Apex Social id and the scope list (no config_id)", [r.url.searchParams.get("client_id"), r.url.searchParams.get("config_id"), r.url.searchParams.get("scope") === CONNECT_SCOPES.join(",")], [CONNECT_APP_ID, null, true]);
+    t("old: the dialog uses the built in Apex Social id and the scope list (no config_id)", [r.url.searchParams.get("client_id"), r.url.searchParams.get("config_id"), r.url.searchParams.get("scope") === CONNECT_SCOPES.concat(["email"]).join(",")], [CONNECT_APP_ID, null, true]);
     t("old: the code and long lived exchanges use the old id and the old secret, in the body only", [p.tokenCalls.length, p.tokenCalls.every((c) => c.client_id === CONNECT_APP_ID && c.secretOk && !c.inUrl)], [2, true]);
     t("old: every Graph call carries a proof made with the OLD secret and none is wrong", [p.graph.length > 3, p.badProof, p.noProof], [true, 0, 0]);
     t("old: the connect completed and the Page is subscribed", [r.pick && r.pick.status, r.pick && r.pick.json.connected, r.pick && r.pick.json.webhook_subscribed], [200, true, true]);
@@ -54,7 +54,7 @@ const CLIENT_ENV = { SOCIAL_CLIENT_META_APP_ID: CLIENT_APP_ID, SOCIAL_CLIENT_MET
 {   // client app set, its config name unset: the scope list, never the old configuration
     const env = makeClientEnv({ SOCIAL_CLIENT_META_APP_ID: CLIENT_APP_ID, SOCIAL_CLIENT_META_APP_SECRET: CLIENT_SECRET, SOCIAL_META_LOGIN_CONFIG_ID: OLD_CONFIG }); const p = meta(env, { id: CLIENT_APP_ID, secret: CLIENT_SECRET });
     const r = await connectWhole(env, p);
-    t("client app without its own configuration: scope list, the old configuration is not borrowed", [r.url.searchParams.get("client_id"), r.url.searchParams.get("config_id"), r.url.searchParams.get("scope") === CONNECT_SCOPES.join(",")], [CLIENT_APP_ID, null, true]);
+    t("client app without its own configuration: scope list, the old configuration is not borrowed", [r.url.searchParams.get("client_id"), r.url.searchParams.get("config_id"), r.url.searchParams.get("scope") === CONNECT_SCOPES.concat(["email"]).join(",")], [CLIENT_APP_ID, null, true]);
 }
 {   // a client connect with no old secret at all still works (the old names are not needed for it)
     const env = makeClientEnv(Object.assign({ SOCIAL_META_APP_SECRET: "" }, CLIENT_ENV)); const p = meta(env, { id: CLIENT_APP_ID, secret: CLIENT_SECRET });

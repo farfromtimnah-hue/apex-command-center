@@ -33,7 +33,7 @@ export const SESSIONS = {
 export const NOT_ALLOWED = ["client:other", "client:apex", "client:empty", "client:seller", "client:staffseat", "client:ended", "client:render"];
 export const STAFF_USERS = ["alice@x.test", "rafa@x.test", "nicole@x.test"];
 
-const SOCIAL_MIGRATIONS = ["social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "2027-01-01_social_inbox_ids_per_business", "social_inbox_redesign", "social_client_connect", "social_client_youtube"];
+const SOCIAL_MIGRATIONS = ["social_stats_3", "social_notes", "social_youtube", "social_inbox", "social_inbox_handoff", "social_collab", "social_inbox_comments_mentions", "2027-01-01_social_inbox_ids_per_business", "social_inbox_redesign", "social_client_connect", "social_client_youtube", "social_boost"];
 
 export function makeClientEnv(extra, opts) {
     const o = opts || {};
@@ -41,7 +41,9 @@ export function makeClientEnv(extra, opts) {
         SOCIAL_META_APP_SECRET: APP_SECRET, SOCIAL_META_WEBHOOK_VERIFY_TOKEN: "VERIFY-TOKEN-FAKE-2", SOCIAL_META_INBOX_TOKEN: "INBOX-TOKEN-FAKE-3",
         SOCIAL_INBOX_ENABLED: "1", SOCIAL_SYNC_ENABLED: "1"
     }, extra || {}));
-    for (const m of SOCIAL_MIGRATIONS) { if (m === "social_client_connect" && o.noConnect) { continue; } if (m === "social_client_youtube" && (o.noConnect || o.noYoutube)) { continue; } env.raw.exec(read("migrations/" + m + ".sql")); }
+    for (const m of SOCIAL_MIGRATIONS) { if (m === "social_client_connect" && o.noConnect) { continue; } if (m === "social_client_youtube" && (o.noConnect || o.noYoutube)) { continue; } if (m === "social_boost" && o.noBoost) { continue; } env.raw.exec(read("migrations/" + m + ".sql")); }
+    // Who connected: only the social_connection columns of migrations/meta_connected_email.sql (the kit has no Lead Sync table). o.noEmailColumns leaves them out.
+    if (!o.noEmailColumns) { env.raw.exec(read("migrations/meta_connected_email.sql").split("\n").filter((l) => /^ALTER TABLE social_connection /.test(l)).join("\n")); }
     env.raw.exec("CREATE TABLE client_logins (username TEXT PRIMARY KEY, client_id TEXT NOT NULL, role TEXT)");
     env.raw.exec("INSERT INTO client_logins VALUES ('tester', '" + CLIENT + "', 'client'), ('bowner', '" + CLIENT_B + "', 'client'), ('sam', '" + CLIENT + "', 'seller')");
     env.ASSETS.list = async (q) => ({ objects: Array.from(env.files.keys()).filter((k) => k.indexOf(q.prefix) === 0).map((key) => ({ key })), truncated: false });

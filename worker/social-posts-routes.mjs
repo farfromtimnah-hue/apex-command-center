@@ -9,13 +9,14 @@ import { socialBusinessOf, socialGate, clientActor, SCHEDULER_BUSINESS, CLIENT_U
 import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
 import { withYoutube } from "./social-youtube-publish.mjs";
 import { FORMATS, FORMAT_NETWORK, YT_FORMAT, YT_PRIVACY, cleanTitle, hasAngle, utf8Bytes, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf, kidsAnswerOf } from "./social-publish.mjs";
+import { handleBoost, boostChips } from "./social-ads.mjs";
 import { sniffMedia, fingerprint, sha256Bytes, signMediaLink, verifyMediaLink, MEDIA_LIMITS, mediaKey } from "./social-media.mjs";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const POST_HOSTS = ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch", "fb.com", "www.fb.com", "instagram.com", "www.instagram.com", "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"];
-const METHODS = { list: "GET", "media-file": "GET", "public-media": "GET" };
-const LIMITED = ["media-start", "media-part", "media-finish", "create", "schedule", "rhythm", "focus"];
+const METHODS = { list: "GET", "media-file": "GET", "public-media": "GET", "boost-options": "GET" };
+const LIMITED = ["media-start", "media-part", "media-finish", "create", "schedule", "rhythm", "focus", "boost-options", "boost-preview", "boost-create"];
 const TERMINAL = ["canceled", "published"];
 const EDITABLE = ["draft", "scheduled", "held", "failed", "retry"];
 const CANCELABLE = ["draft", "scheduled", "preparing", "retry", "held", "failed", "unknown"];   // unknown: a person checked the account and it did not go out
@@ -191,7 +192,8 @@ async function listAction(request, env, deps, biz, ms) {
         month, now_ms: ms, publishing_enabled: env.SOCIAL_PUBLISH_ENABLED === "1", zone: ZONE,
         items: items.map((r) => itemOut(r, marked, ytMap.get(r.id))), unscheduled: unscheduled.map((r) => itemOut(r, marked, ytMap.get(r.id))),
         needs_you: { items: needs.map((r) => itemOut(r, marked, ytMap.get(r.id))), reapprove: marks.map((r) => itemOut(r, marked, ytMap.get(r.id))), accounts: accounts.concat(ytAccounts).filter((a) => ["needs_reconnect", "missing_scope", "blocked_by_meta", "needs_upload_permission"].includes(a.health)).map((a) => ({ id: a.id, name: a.name, network: a.network, language: a.language, health: a.health, reason: reasonOf(a.health === "blocked_by_meta" ? "blocked_by_meta" : a.health) })) },
-        accounts, media: media.concat(more).map(mediaOut), formats: FORMATS
+        accounts, media: media.concat(more).map(mediaOut), formats: FORMATS,
+        boosts: await boostChips(env, biz)
     });
 }
 
@@ -690,7 +692,7 @@ async function staffFile(request, env, deps, biz, id) {
 // ---- the entries: ONE implementation, staff (business "apex") and the owner login of a listed client business ----------------------
 // The only actions a client login may call (anything else is 404 for a client): its own posts, slots, rhythm and files.
 // No duplicate and no "mark as posted". A YouTube video goes to the client's OWN connected channel (the youtube list of create).
-export const CLIENT_POST_ACTIONS = ["list", "create", "update", "schedule", "cancel", "retry-now", "account", "rhythm", "focus", "media-start", "media-part", "media-finish", "media-remove", "media-file"];
+export const CLIENT_POST_ACTIONS = ["list", "create", "update", "schedule", "cancel", "retry-now", "account", "rhythm", "focus", "media-start", "media-part", "media-finish", "media-remove", "media-file", "boost-options", "boost-preview", "boost-create"];
 export function handleBsSocialPosts(request, env, action, deps, extra) { return postsEntry(request, env, action, deps, extra, "staff"); }
 export function handlePortalSocialPosts(request, env, action, deps, extra) { return postsEntry(request, env, action, deps, extra, "client"); }
 async function postsEntry(request, env, action, deps, extra, side) {
@@ -721,6 +723,8 @@ async function postsEntry(request, env, action, deps, extra, side) {
         catch (e) { return deps.jsonErr2("Ainda não disponível.", "Not available yet.", 503, { available: false }); }
         const actor = side === "client" ? clientActor(user) : (deps.actorName ? deps.actorName(user) : user.email);
         if (action === "list") { return await listAction(request, env, deps, biz, ms); }
+        // "Boost this post" (worker/social-ads.mjs): a paused ad only. The business is the one proven above, never from the request.
+        if (action === "boost-options" || action === "boost-preview" || action === "boost-create") { return await handleBoost(request, env, action, deps, biz, actor); }
         if (action === "media-file") { return await staffFile(request, env, deps, biz, extra && extra.id); }
         if (action === "media-part") { return await mediaPart(request, env, deps, biz, new URL(request.url).searchParams, ms); }
         const body = await readBody(request, deps);

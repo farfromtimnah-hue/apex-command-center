@@ -24,6 +24,7 @@ const BUSINESS_RE = /^[A-Za-z0-9_-]{1,50}$/;
 // Every social table deleted by business, in the registry's order (social_connection last).
 export const SOCIAL_ERASE_TABLES = [
     "sched_account",
+    "sched_boost",                  // a boost record (ad account, created ids, budget, the step ledger): migrations/social_boost.sql
     "sched_item",
     "sched_log",
     "sched_rhythm_slot",
@@ -182,7 +183,14 @@ export async function eraseSocialBusiness(env, lib, business, ms, opts) {
         if (!have.has(name)) { continue; }
         if (name === "social_connection" && o.keepConnectionRows) {
             // A connected YouTube channel keeps its row and its sealed sign in (ytId is null when there is none: every row is emptied, as before).
-            const res = await env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, sealed_refresh = NULL, scopes = NULL, state = 'not_connected', webhook_subscribed = 0, last_error = NULL WHERE business_id = ? AND (? IS NULL OR id <> ?)").bind(business, ytId, ytId).run();
+            // The connecting login's email, name and ads login token go with the rest (columns from migrations/meta_connected_email.sql and
+            // social_boost.sql). Before those are applied the statement without them runs, as before.
+            let res;
+            try { res = await env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, sealed_refresh = NULL, scopes = NULL, state = 'not_connected', webhook_subscribed = 0, last_error = NULL, connected_email = NULL, connected_email_state = NULL, connected_by_name = NULL, ads_sealed_token = NULL WHERE business_id = ? AND (? IS NULL OR id <> ?)").bind(business, ytId, ytId).run(); }
+            catch (e) {
+                if (!/no such column|has no column/i.test(String((e && e.message) || e))) { throw e; }
+                res = await env.DB.prepare("UPDATE social_connection SET sealed_token = NULL, sealed_refresh = NULL, scopes = NULL, state = 'not_connected', webhook_subscribed = 0, last_error = NULL WHERE business_id = ? AND (? IS NULL OR id <> ?)").bind(business, ytId, ytId).run();
+            }
             out.tables[name] = changesOf(res);
             continue;
         }

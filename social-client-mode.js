@@ -111,7 +111,8 @@
   function connect(kind) {
     if (ui.busy) { return; }
     ui.busy = true; ui.msg = ""; draw();
-    call("/connect/start", "POST", kind === "instagram" ? { kind: "instagram" } : {}).then(function (r) {
+    // Ads permissions are asked for only when the owner ticked Ads (never for the Instagram only login).
+    call("/connect/start", "POST", kind === "instagram" ? { kind: "instagram" } : (sel.ads ? { ads: true } : {})).then(function (r) {
       ui.busy = false;
       if (!r.ok || typeof r.body.url !== "string" || r.body.url.indexOf("https://www.facebook.com/") !== 0) { ui.msg = wordsAt(r); ui.bad = true; draw(); return; }
       // Facebook's own page cannot be shown inside a frame: the whole window goes there and comes back to the portal.
@@ -151,7 +152,7 @@
   // Three check rows (Facebook Page, Instagram, YouTube). Only the buttons that fit what was checked are drawn. Connected rows are
   // locked and ticked. The last answer is remembered in this browser, scoped to the business (the client id), so a connected or
   // returning customer does not tick again. Nothing here is sent to the Worker: the checks only choose which button is drawn.
-  var sel = { fb: false, ig: false, yt: false };
+  var sel = { fb: false, ig: false, yt: false, ads: false };
   var helpOpen = false;
   var WHICH_KEY = "apex_social_which_";
   function whichKey() {
@@ -178,11 +179,11 @@
   function picked(k) { return (k === "yt" ? ytLocked() : metaLocked()) || sel[k]; }
   var WHICH_CSS = ".sc-choice{display:flex;flex-direction:column;align-items:flex-start;gap:6px}.sc-which fieldset{border:0;min-width:0}.sc-which legend{font-size:16px;font-weight:700;padding:0;margin-bottom:2px}" +
     ".sc-which .checks{display:flex;flex-direction:column;gap:8px;margin-top:10px}" +
-    ".sc-which .check{display:flex;flex-direction:row;align-items:center;gap:12px;min-height:52px;padding:8px 14px;border-radius:14px;background:var(--fill,rgba(120,120,128,.12));cursor:pointer;font-size:16px;font-weight:600;color:var(--text,#1a1a1d);border:1.5px solid transparent}" +
-    ".sc-which .check:has(input:checked){background:var(--gold-dim,rgba(201,164,58,.14));border-color:var(--gold,#C9A43A)}" +
-    ".sc-which .check:has(input:focus-visible){outline:2px solid var(--gold,#C9A43A);outline-offset:2px}" +
-    ".sc-form.sc-which .check input{width:24px;height:24px;min-height:0;padding:0;flex:0 0 auto;cursor:pointer;accent-color:var(--text,#1a1a1d)}" +
-    ".sc-which .check input:focus-visible{outline:none}" +
+    ".sc-which .check,.sc-which .sc-ads-check{display:flex;flex-direction:row;align-items:center;gap:12px;min-height:52px;padding:8px 14px;border-radius:14px;background:var(--fill,rgba(120,120,128,.12));cursor:pointer;font-size:16px;font-weight:600;color:var(--text,#1a1a1d);border:1.5px solid transparent}" +
+    ".sc-which .check:has(input:checked),.sc-which .sc-ads-check:has(input:checked){background:var(--gold-dim,rgba(201,164,58,.14));border-color:var(--gold,#C9A43A)}" +
+    ".sc-which .check:has(input:focus-visible),.sc-which .sc-ads-check:has(input:focus-visible){outline:2px solid var(--gold,#C9A43A);outline-offset:2px}" +
+    ".sc-form.sc-which .check input,.sc-form.sc-which .sc-ads-check input{width:24px;height:24px;min-height:0;padding:0;flex:0 0 auto;cursor:pointer;accent-color:var(--text,#1a1a1d)}" +
+    ".sc-which .check input:focus-visible,.sc-which .sc-ads-check input:focus-visible{outline:none}" +
             ".sc-which .sc-sep{border-top:1px solid var(--border,#e8e2d9);padding-top:12px;display:flex;flex-direction:column;gap:10px}.sc-which .sc-sep b{font-size:15px}" +
     ".sc-which .sc-calm{font-size:14px;color:var(--text,#1a1a1d);background:var(--fill,rgba(120,120,128,.12));border-radius:14px;padding:10px 12px}" +
     ".sc-which .sc-help{font-size:14px;color:var(--text,#1a1a1d);background:var(--gold-dim,rgba(201,164,58,.14));border-radius:14px;padding:10px 12px}" +
@@ -226,6 +227,16 @@
     fs.appendChild(box);
     host.appendChild(fs);
   }
+  // The Ads choice: a check box like the others. Ticked, the next Connect also asks Facebook for the two ads permissions.
+  function adsCheck() {
+    var lab = el("label", "sc-ads-check");
+    var cb = document.createElement("input"); cb.setAttribute("type", "checkbox"); cb.checked = sel.ads; cb.setAttribute("data-which", "ads");
+    cb.addEventListener("change", function () { sel.ads = !!cb.checked; draw(); refocus('input[data-which="ads"]'); });
+    lab.appendChild(cb); lab.appendChild(el("span", "", t("Anúncios: ver o gasto e o custo por lead, e impulsionar um post", "Ads: see ad spend and cost per lead, and boost a post")));
+    var w = el("div", "sc-choice"); w.appendChild(lab);
+    w.appendChild(el("div", "sc-note", t("Pede ao Facebook a permissão de anúncios. O anúncio é criado em pausa e só quando você aperta o botão.", "Asks Facebook for the ads permission. An ad is created paused, and only when you press the button.")));
+    return w;
+  }
   // The Facebook and Instagram answer for what is checked (nothing connected on Meta yet). The gates stay as they were:
   // the Facebook setting decides Not available yet; the Instagram only button exists only when its setting exists.
   function metaAnswer(host, s) {
@@ -234,6 +245,7 @@
     var sec = el("div", "sc-sep");
     sec.appendChild(el("b", "", fb && ig ? t("Facebook e Instagram", "Facebook and Instagram") : fb ? "Facebook" : "Instagram"));
     if (!s.available || s.failed) { sec.appendChild(el("div", "sc-note", t("Ainda não disponível.", "Not available yet."))); host.appendChild(sec); return; }
+    if (fb) { sec.appendChild(adsCheck()); }
     if (fb && !ig) {
       sec.appendChild(connectChoice(t("Conectar o Facebook", "Connect Facebook"), t("Nós conectamos a sua Página.", "We connect your Page."), function () { connect(); }));
     } else if (fb && ig) {
@@ -420,11 +432,24 @@
       var h = HEALTH[a.health];
       line(card, name + (h ? " - " + t(h[0], h[1]) : " - " + t("conectado", "connected")) + (a.health === "ok" && !a.webhook_subscribed ? " (" + t("as mensagens novas ainda não chegam aqui", "new messages do not arrive here yet") + ")" : ""), h ? "sc-note is-error" : "sc-note");
     });
+    // Who connected: the Facebook login's name and email, shown once. An email that was not shared is said plainly.
+    var fbAcc = (s.accounts || []).filter(function (a) { return a.network === "facebook"; })[0] || (s.accounts || [])[0];
+    if (fbAcc && fbAcc.connected_by && (fbAcc.connected_by.name || fbAcc.connected_by.email || s.columns_ready)) {
+      var cb0 = fbAcc.connected_by;
+      line(card, t("Conectado por ", "Connected by ") + (cb0.name ? cb0.name + ", " : "") + (cb0.email ? cb0.email : t("e-mail não compartilhado", "email not shared")), "sc-note");
+    }
     (s.features || []).filter(function (f) { return !f.on; }).forEach(function (f) {
       line(card, t(f.pt, f.en) + ": " + t("desligado, falta a permissão ", "off, missing permission ") + f.missing.join(", "), "sc-note is-error");
     });
+    // Only when the Worker says (s.ads is always sent by the Worker): an answer without it shows no Ads line and no button.
+    var adsKnown = !!s.ads;
+    var adsOn = !!(s.ads && s.ads.manage);
+    if (adsKnown && !s.instagram_only) {
+      line(card, adsOn ? t("Anúncios: permitidos.", "Ads: allowed.") : t("Anúncios: desligados. Reconecte para permitir anúncios.", "Ads: off. Reconnect to allow ads."), "sc-note");
+    }
     var acts = el("div", "sc-actions");
     var needs = (s.accounts || []).some(function (a) { return a.health !== "ok"; }) || (s.features || []).some(function (f) { return !f.on; });
+    if (adsKnown && !s.instagram_only && !adsOn) { var ab = btn(t("Reconectar e permitir anúncios", "Reconnect and allow ads"), "btn-line", function () { sel.ads = true; connect(); }); ab.disabled = ui.busy; acts.appendChild(ab); }
     if (needs) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", function () { connect(s.instagram_only ? "instagram" : undefined); }, s.instagram_only ? "social-connect-instagram-only#problems#1" : "social-connect-facebook#problems#4"); rb.disabled = ui.busy; acts.appendChild(rb); }
     if (!ui.confirm) { acts.appendChild(btn(t("Desconectar", "Disconnect"), "btn-line", function () { ui.confirm = true; ui.msg = ""; draw(); }, s.instagram_only ? "social-connect-instagram-only#disconnect#1" : "social-connect-facebook#disconnect#1")); }
     card.appendChild(acts);

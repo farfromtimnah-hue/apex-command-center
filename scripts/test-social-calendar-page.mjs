@@ -49,7 +49,7 @@ t("every account has its own caption box", /caption/i.test(code), true);
 // links
 t("the menu has the page", /key:\s*"socialcalendar"[\s\S]{0,80}social-calendar\.html/.test(read("nav.js")), true);
 t("social.html links to the calendar and keeps its own content", [/social-calendar\.html/.test(social), social.length > 40000], [true, true]);
-t("the page calls only the staff routes (the posts, the media, and the YouTube connect for posting)", [...code.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media|youtube\/start$)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
+t("the page calls only the staff routes (the posts, the media, and the YouTube connect for posting)", [...code.matchAll(/["'`](\/api\/[^"'`?]*)/g)].every((m) => /^\/api\/bs\/social\/(posts|media|boost\/(options|preview|create)$|youtube\/start$)/.test(m[1]) || /^\/api\/(role|users\/)/.test(m[1])), true);
 t("the page never reads or shows a token", /access_token|sealed_token|Bearer\s+[A-Za-z0-9]{20}/.test(code.replace(/"Authorization":\s*"Bearer " \+ token/g, "")), false);
 // a failed Schedule must not leave the sheet open to save the same drafts twice
 {

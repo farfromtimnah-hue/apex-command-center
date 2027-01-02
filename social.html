@@ -459,11 +459,14 @@ function escHtml(str) {
 
     function numbersHtml(c) {
       var old = c.state === "needs_reconnect" || c.state === "failed";
+      // Under the Facebook 100 likes minimum the one friendly note below replaces the bare "not available" rows.
+      // After a real failure the rows stay.
+      var hold = heldHtml(c) !== "";
       var h = "";
       c.numbers.forEach(function (n, i) {
         if (n.value === null) {
           // No number is never shown as zero.
-          if (n.unavailable) { h += '<div class="sc-num"><span>' + pair(METRIC_LABELS[n.metric]) + ": " + t("não disponível", "not available") + '</span></div>'; }
+          if (n.unavailable && !hold) { h += '<div class="sc-num"><span>' + pair(METRIC_LABELS[n.metric]) + ": " + t("não disponível", "not available") + '</span></div>'; }
           return;
         }
         // The last update could not read this one: it is an earlier day's number
@@ -502,6 +505,32 @@ function escHtml(str) {
     // True only when the last read went through. After a failed read the card's own state line says what failed, and the friendly
     // "nothing is broken" notes below are NOT drawn, so a real error is never hidden behind them.
     function readWentThrough(c) { return c.state !== "failed" && c.state !== "needs_reconnect"; }
+    // Rule 15: a failed read says which call failed, what Meta (or the network) answered, and how many numbers it touched.
+    var CALL_NAMES = { facebook: ["Insights da Página do Facebook", "Facebook Page insights"], instagram: ["Insights da conta do Instagram", "Instagram account insights"], youtube: ["Números do canal do YouTube", "YouTube channel numbers"] };
+    function answerWords(code) {
+      var m = /^meta (\d+)$/.exec(code || ""), h = /^http (\d+)/.exec(code || "");
+      if (m) {
+        var n = Number(m[1]);
+        if (n === 190) { return t("o acesso expirou ou foi retirado", "the sign in expired or was removed"); }
+        if (n === 4 || n === 17 || n === 32 || n === 613) { return t("limite de pedidos do Meta atingido", "Meta's request limit was reached"); }
+        if (n === 10 || (n >= 200 && n <= 299)) { return t("falta uma permissão", "a permission is missing"); }
+        if (n === 100) { return t("o Meta recusou o pedido", "Meta refused the request"); }
+        return t("resposta de erro do Meta", "error answer from Meta");
+      }
+      if (h) { return t("o servidor respondeu com erro", "the server answered with an error"); }
+      if (code === "timeout") { return t("o pedido demorou demais", "the request took too long"); }
+      if (code === "network") { return t("a conexão falhou", "the connection failed"); }
+      return t("resposta de erro", "error answer");
+    }
+    function failureHtml(c) {
+      if (readWentThrough(c)) { return ""; }
+      var code = c.last_error ? String(c.last_error) : "";
+      var count = c.numbers.length;
+      return '<p class="sc-note is-error" data-read-failure="' + escHtml(c.state) + '">' +
+        escHtml(pair(CALL_NAMES[c.network] || ["Leitura dos números", "Reading the numbers"])) + ": " +
+        t("a leitura falhou. Resposta: ", "the read failed. Answer: ") + escHtml(code ? code + " (" + answerWords(code) + ")" : t("nenhuma resposta guardada", "no answer was saved")) + ". " +
+        t(count + (count === 1 ? " número não foi atualizado." : " números não foram atualizados."), count + (count === 1 ? " number was not updated." : " numbers were not updated.")) + '</p>';
+    }
     function heldHtml(c) {
       var likes = c.numbers.filter(function (n) { return n.metric === "fan_count"; })[0];
       if (!readWentThrough(c) || c.network !== "facebook" || !likes || likes.value === null || likes.value >= 100) { return ""; }
@@ -825,7 +854,7 @@ function escHtml(str) {
         '<h2 class="sc-name">' + escHtml(c.name) + '</h2>' +
         '<div class="sc-state' + (warn ? " is-warn" : "") + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[c.state] + '</svg><div><b>' + pair(STATE_NAMES[c.state]) + '</b>' +
         stateLines(c).map(function (line) { return '<span>' + escHtml(line) + '</span>'; }).join("") + '</div></div>' +
-        numbersHtml(c) + confirmHtml(c) + heldHtml(c) + missingHtml(c) + goalHtml(c);
+        failureHtml(c) + numbersHtml(c) + confirmHtml(c) + heldHtml(c) + missingHtml(c) + goalHtml(c);
       if (!c.can_refresh && c.network !== "youtube") {
         h += '<p class="sc-note">' + t("Os números automáticos deste canal ainda não estão disponíveis.", "Automatic numbers for this channel are not available yet.") + '</p>';
       }

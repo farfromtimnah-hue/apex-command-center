@@ -4641,12 +4641,14 @@ function gmRenderLeadHistory(leadId, failed) {
   var box = document.getElementById("gmLeadHistorySection");
   if (!box) { return; }
   var events = gmLeadHistory[leadId] || [];
+  // Phone calls matched to this customer (lead-card.js; "" while the phone add-on is off, so nothing changes without it).
+  var phoneHtml = typeof gmLcPhoneHistoryHtml === "function" ? gmLcPhoneHistoryHtml(leadId) : "";
 
   var inner = "";
   if (failed) {
     inner = '<p class="u-p-10px-12px muted">' +
       gmT("Não foi possível carregar o histórico.", "Could not load the history.") + '</p>';
-  } else if (!events.length) {
+  } else if (!events.length && !phoneHtml) {
     // True for every lead created before this shipped: the row exists, the
     // history does not. Says so plainly rather than implying nothing happened.
     inner = '<p class="u-p-10px-12px muted">' +
@@ -4693,6 +4695,7 @@ function gmRenderLeadHistory(leadId, failed) {
     });
   }
 
+  if (!failed) { inner += phoneHtml; }
   box.innerHTML = gmSheetSection(gmT("Histórico", "History"), inner);
 }
 

@@ -558,7 +558,7 @@
     integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE"
     crossorigin="anonymous"></script>
   <script src="calendar-grid.js?v=1798645798"></script>
-  <script src="nav.js?v=1798609644"></script>
+  <script src="nav.js?v=1798872729"></script>
   <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
@@ -901,10 +901,11 @@
             if (!(n === 1 && L.files[0].kind === "video")) { errors.push(err("yt_video", "O YouTube precisa de 1 vídeo em " + LNAME[l][0] + ".", "YouTube needs 1 video in " + LNAME[l][1] + ".")); }
             var privacy = L.ytPrivacy || "public";
             if (privacy !== "unlisted" && privacy !== "private" && privacy !== "public") { errors.push(err("yt_privacy", "Escolha quem pode ver o vídeo em " + LNAME[l][0] + ".", "Choose who can see the " + LNAME[l][1] + " video.")); }
+            if (forSchedule && L.ytKids !== true && L.ytKids !== false) { errors.push(err("yt_kids", "Responda \"Feito para crianças\" (Sim ou Não) no vídeo do YouTube em " + LNAME[l][0] + " antes de agendar.", "Answer \"Made for kids\" (Yes or No) on the " + LNAME[l][1] + " YouTube video before you schedule it.")); }
             if (/[<>]/.test(title) || /[<>]/.test(capFor(L, "yt"))) { errors.push(err("yt_angle", "O YouTube não aceita os sinais < e > no título ou na descrição (" + LNAME[l][0] + ").", "YouTube does not accept the signs < and > in the title or description (" + LNAME[l][1] + ").")); }
             if (utf8Len(capFor(L, "yt")) > YT_DESC_BYTES) { errors.push(err("yt_long", "A descrição do YouTube em " + LNAME[l][0] + " passa de 5,000 bytes.", "The " + LNAME[l][1] + " YouTube description is over 5,000 bytes.")); }
             if (ytl && ytl.can_post === false) { warnings.push(err("yt_reconnect", "O YouTube de " + LNAME[l][0] + " ainda não permite postar. Reconecte o YouTube antes do horário, senão o post fica parado.", "YouTube in " + LNAME[l][1] + " does not allow posting yet. Reconnect YouTube before the time, or the post will wait.")); }
-            youtube.push({ language: l, title: title, description: capFor(L, "yt"), media_ids: L.files.map(function (x) { return x.id; }), privacy: privacy, synthetic: !!L.ytSynthetic });
+            youtube.push({ language: l, title: title, description: capFor(L, "yt"), media_ids: L.files.map(function (x) { return x.id; }), privacy: privacy, synthetic: !!L.ytSynthetic, made_for_kids: L.ytKids === true ? true : L.ytKids === false ? false : null });
           }
         });
         if (planned.length === 1) {
@@ -2240,7 +2241,7 @@
     // three channels. Pressing Schedule here is the person's approval; saving a draft approves nothing.
     var LANGS = ["en", "pt"];
     var CHANS = ["ig", "fb", "yt"];
-    function newLang() { return { files: [], alts: {}, cover: {}, coverImg: {}, coverBlack: {}, chans: { ig: false, fb: false, yt: false }, main: "", over: {}, ytTitle: "", ytPrivacy: "public", ytSynthetic: false, type: "", typeAuto: true }; }
+    function newLang() { return { files: [], alts: {}, cover: {}, coverImg: {}, coverBlack: {}, chans: { ig: false, fb: false, yt: false }, main: "", over: {}, ytTitle: "", ytPrivacy: "public", ytSynthetic: false, ytKids: null, type: "", typeAuto: true }; }
     function langName(l) { return l === "en" ? t("Inglês", "English") : t("Português", "Portuguese"); }
     function accountOf(l, c) {
       var net = c === "ig" ? "instagram" : "facebook", list = (state.data && state.data.accounts) || [];
@@ -2288,7 +2289,7 @@
         L.chans[c] = true; L.main = item.caption || "";
         L.typeAuto = false;
         L.type = /reel/.test(item.format) || item.format === "yt_short" ? "reel" : item.format === "ig_carousel" ? "carousel" : "tip";
-        if (item.format === "yt_short" && item.yt) { L.ytTitle = item.yt.title || ""; L.ytPrivacy = item.yt.privacy || "public"; L.ytSynthetic = !!item.yt.synthetic; }
+        if (item.format === "yt_short" && item.yt) { L.ytTitle = item.yt.title || ""; L.ytPrivacy = item.yt.privacy || "public"; L.ytSynthetic = !!item.yt.synthetic; L.ytKids = item.yt.made_for_kids === true ? true : item.yt.made_for_kids === false ? false : null; }
         sh.active = l; sh.only = l; sh.onlyChan = c; sh.prevChan[l] = c;
         if (item.scheduled_local) {
           sh.date = item.scheduled_local.slice(0, 10);
@@ -2327,7 +2328,7 @@
         L.chans[c] = true; L.caps = L.caps || {}; L.caps[c] = it.caption || "";
         if (it.media_ids.length > (best[l] ? best[l].media_ids.length : 0)) { best[l] = it; }
         if (c === "ig" && /reel/.test(it.format) && it.cover_ms > 0 && it.media_ids[0]) { L.cover[it.media_ids[0]] = it.cover_ms; }
-        if (c === "yt" && it.yt) { L.ytTitle = it.yt.title || ""; L.ytPrivacy = it.yt.privacy || "public"; L.ytSynthetic = !!it.yt.synthetic; }
+        if (c === "yt" && it.yt) { L.ytTitle = it.yt.title || ""; L.ytPrivacy = it.yt.privacy || "public"; L.ytSynthetic = !!it.yt.synthetic; L.ytKids = it.yt.made_for_kids === true ? true : it.yt.made_for_kids === false ? false : null; }
         var ty = /reel/.test(it.format) || it.format === "yt_short" ? "reel" : it.format === "ig_carousel" ? "carousel" : "tip";
         if (!L.type || ty === "carousel") { L.type = ty; }
       });
@@ -2387,7 +2388,7 @@
       var f = { langs: {}, groupId: sh.groupId || "", date: sh.date, time: sheetTime(sh), accounts: state.data.accounts, ytAccounts: state.data.youtube_accounts || [] };
       LANGS.forEach(function (l) {
         var L = sh.langs[l];
-        f.langs[l] = { files: fileObjs(L), chans: L.chans, main: L.main, over: L.over, ytTitle: L.ytTitle, ytPrivacy: L.ytPrivacy, ytSynthetic: L.ytSynthetic, type: L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type };
+        f.langs[l] = { files: fileObjs(L), chans: L.chans, main: L.main, over: L.over, ytTitle: L.ytTitle, ytPrivacy: L.ytPrivacy, ytSynthetic: L.ytSynthetic, ytKids: L.ytKids, type: L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type };
       });
       return f;
     }
@@ -2561,6 +2562,13 @@
         ac.addEventListener("change", function () { L.ytSynthetic = ac.checked; refreshPreview(); });
         al.appendChild(ac); al.appendChild(document.createTextNode(" " + t("Contém pessoas ou cenas feitas por IA", "Contains AI generated people or scenes")));
         yg.appendChild(al);
+        // "Made for kids": a legal answer for THIS video. Required to schedule, and NOTHING is chosen until a person chooses (blank first option).
+        var kl = el("label", "np-yt-line", t("Feito para crianças? ", "Made for kids? "));
+        var ks = el("select", "np-yt-kids"); ks.setAttribute("aria-label", t("Este vídeo é feito para crianças?", "Is this video made for kids?"));
+        [["", "Escolha Sim ou Não", "Choose Yes or No"], ["no", "Não, não é feito para crianças", "No, it is not made for kids"], ["yes", "Sim, é feito para crianças", "Yes, it is made for kids"]].forEach(function (o) { var op = el("option", "", t(o[1], o[2])); op.value = o[0]; ks.appendChild(op); });
+        ks.value = L.ytKids === true ? "yes" : L.ytKids === false ? "no" : "";
+        ks.addEventListener("change", function () { L.ytKids = ks.value === "yes" ? true : ks.value === "no" ? false : null; refreshPreview(); });
+        kl.appendChild(ks); yg.appendChild(kl);
         var ya = ytAccountOf(l);
         if (ya && ya.can_post === false) {
           yg.appendChild(el("div", "sc-note is-warn", t("Reconecte o YouTube para permitir a postagem: o Apex só tem permissão de leitura neste canal.", "Reconnect YouTube to allow posting: Apex only has read permission on this channel.")));
@@ -2686,7 +2694,7 @@
         else { p.appendChild(thumbFor(f0, "thumb big", true)); }
       }
       var words = NP.capFor(L, c);
-      if (c === "yt") { p.appendChild(el("div", "post-words", (L.ytTitle || t("(sem título)", "(no title)")))); p.appendChild(el("div", "sc-note", (L.ytPrivacy === "public" ? t("Público (todos podem ver)", "Public (anyone can see it)") : L.ytPrivacy === "private" ? t("Privado (só você)", "Private (only you)") : t("Não listado (só quem tem o link)", "Unlisted (only people with the link)")) + (L.ytSynthetic ? " · " + t("com IA", "AI marked") : ""))); }
+      if (c === "yt") { p.appendChild(el("div", "post-words", (L.ytTitle || t("(sem título)", "(no title)")))); p.appendChild(el("div", "sc-note", (L.ytPrivacy === "public" ? t("Público (todos podem ver)", "Public (anyone can see it)") : L.ytPrivacy === "private" ? t("Privado (só você)", "Private (only you)") : t("Não listado (só quem tem o link)", "Unlisted (only people with the link)")) + (L.ytSynthetic ? " · " + t("com IA", "AI marked") : "") + " · " + (L.ytKids === true ? t("para crianças", "made for kids") : L.ytKids === false ? t("não é para crianças", "not for kids") : t("Feito para crianças: falta responder", "Made for kids: not answered")))); }
       p.appendChild(el("div", "post-words", words || t("Seu texto aparece aqui.", "Your words show here.")));
       if (c === "ig") { var n = Array.from(words).length; p.appendChild(el("div", "np-count" + (n > NP.IG_MAX ? " over" : ""), n + " / " + fmtNum(NP.IG_MAX))); }
       if (c === "fb" && L.files.length > 1 && (L.typeAuto ? NP.typeOf(fileObjs(L)) : L.type) === "carousel") { p.appendChild(el("div", "sc-note", t("O Facebook recebe só a primeira foto.", "Facebook gets the first picture only."))); }
@@ -2714,6 +2722,7 @@
         if (sh.onlyChan === "yt") {
           var yv = r.body.youtube[0];
           upd = { item_id: sh.editId, format: "yt_short", caption: yv.description, media_ids: yv.media_ids, alt_texts: [""], scheduled_local: loc || "", yt_title: yv.title, yt_privacy: yv.privacy, yt_synthetic: yv.synthetic };
+          if (yv.made_for_kids === true || yv.made_for_kids === false) { upd.yt_made_for_kids = yv.made_for_kids; }
         } else { upd = { item_id: sh.editId, format: it0.format, caption: it0.caption, media_ids: it0.media_ids, alt_texts: it0.alt_texts, scheduled_local: loc || "" }; }
         apiFetch("/api/bs/social/posts/update", { method: "POST", body: upd }).then(function (rr) {
           return readJson(rr).then(function (res) {

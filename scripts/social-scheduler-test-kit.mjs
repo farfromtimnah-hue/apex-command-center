@@ -37,6 +37,7 @@ export function makeEnv(extra, opts) {
     if (!o.noScheduler) { raw.exec(read("migrations/social_scheduler.sql")); }
     if (!o.noScheduler && !o.noPostWindow) { raw.exec(read("migrations/social_scheduler_post_window.sql")); }
     if (!o.noScheduler && !o.noYoutubePosting) { raw.exec(read("migrations/social_youtube_posting.sql")); }
+    if (!o.noScheduler && !o.noYoutubePosting && !o.noKidsColumn) { raw.exec(read("migrations/2027-01-02_youtube_made_for_kids.sql")); }
     if (!o.noScheduler && !o.noRhythm) { raw.exec(read("migrations/social_scheduler_rhythm.sql")); }
     if (!o.noScheduler && !o.noColumns) { raw.exec(read("migrations/social_post_file_names_and_cover.sql")); }
     raw.exec("CREATE TABLE users (email TEXT PRIMARY KEY, role TEXT, language TEXT)");
@@ -59,7 +60,8 @@ export function makeEnv(extra, opts) {
             };
             return stmt;
         },
-        batch: async (list) => { const res = []; for (const s of list) { res.push(await s.run()); } return res; }
+        // D1 runs a batch as one transaction: if a statement fails, none of them is kept (Cloudflare D1 docs, "batch statements").
+        batch: async (list) => { const res = []; raw.exec("BEGIN"); try { for (const s of list) { res.push(await s.run()); } raw.exec("COMMIT"); } catch (e) { raw.exec("ROLLBACK"); throw e; } return res; }
     };
     const ASSETS = {
         put: async (key, body, opt) => { files.set(key, { body: bytesOf(body), opt }); },

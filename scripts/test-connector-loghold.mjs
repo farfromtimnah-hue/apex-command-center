@@ -232,9 +232,20 @@ const purgeStatements = (w, from) => w.d.statements.slice(from || 0).filter((q) 
   ok((wrangler.match(/^crons = /gm) || []).length === 1, "there is one crons line");
   const a = workerSrc.indexOf("    scheduled: async function(event, env, ctx) {");
   const body = stripComments(workerSrc.slice(a, a + 1200));
-  ok(a > 0 && /scheduled: async function\(event, env, ctx\) \{\s*installSendBlock\(env\);\s*if \(event && event\.cron === MCP_LIMITS\.purgeCron\) \{\s*if \(ctx && typeof ctx\.waitUntil === "function"\) \{ ctx\.waitUntil\(mcpPurge\(env\)\); \} else \{ await mcpPurge\(env\); \}\s*return;\s*\}/.test(body),
+  ok(a > 0 && /scheduled: async function\(event, env, ctx\) \{\s*installSendBlock\(env\);\s*if \(event && event\.cron === MCP_LIMITS\.purgeCron\) \{\s*if \(ctx && typeof ctx\.waitUntil === "function"\) \{ ctx\.waitUntil\(mcpPurge\(env\)\); \} else \{ await mcpPurge\(env\); \}(?:\s*if \(String\(env\.PHONE_VOICE_ENABLED \|\| ""\) === "1"\) \{ await phoneRetentionTick\(env, ctx\); \})?\s*return;\s*\}/.test(body),
     "the scheduled handler returns early on the purge cron, right after the guard that blocks sends in test runs, and before any other work");
   ok((workerSrc.match(/mcpPurge\(/g) || []).length === 3, "mcpPurge is defined once and called from that one place (twice in its one line)");
+  // Phone add-on retention (added 2027-01-02, Nicole's yes): the ONE allowed extra line in that branch, and only while PHONE_VOICE_ENABLED is "1".
+  ok(/else \{ await mcpPurge\(env\); \}\s*if \(String\(env\.PHONE_VOICE_ENABLED \|\| ""\) === "1"\) \{ await phoneRetentionTick\(env, ctx\); \}\s*return;/.test(body), "the purge branch holds exactly one added line, the phone retention call, guarded by PHONE_VOICE_ENABLED, after mcpPurge and before the return");
+  ok((workerSrc.match(/phoneRetentionTick\(/g) || []).length === 2 && (workerSrc.match(/PHONE\.retentionJob\(/g) || []).length === 1, "phoneRetentionTick is defined once and called from that one place");
+  {
+    const ph = world({ env: { PHONE_VOICE_ENABLED: undefined } });
+    await ph.tick(PURGE_CRON);
+    ok(!ph.d.statements.some((x) => /phone_/.test(x)), "with PHONE_VOICE_ENABLED unset the purge tick runs no phone statement");
+    const on = world({ env: { PHONE_VOICE_ENABLED: "1" } });
+    await on.tick(PURGE_CRON);
+    ok(on.d.statements.some((x) => /^DELETE FROM phone_transcripts/.test(x)) && !on.d.statements.some((x) => /sessions|gm_leads/.test(x)), "with PHONE_VOICE_ENABLED 1 the purge tick runs the phone clean up statements and still none of the five minute work");
+  }
 
   // Flag off: the purge cron runs nothing at all.
   const off = world({ env: { MCP_ENABLED: "0" } });

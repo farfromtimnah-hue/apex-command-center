@@ -6,6 +6,9 @@ export const STATUSES = ["draft", "scheduled", "preparing", "publishing", "publi
 export const FORMATS = ["fb_post", "fb_photo", "fb_reel", "ig_image", "ig_carousel", "ig_reel", "ig_story", "yt_short"];
 export const FORMAT_NETWORK = { fb_post: "facebook", fb_photo: "facebook", fb_reel: "facebook", ig_image: "instagram", ig_carousel: "instagram", ig_reel: "instagram", ig_story: "instagram", yt_short: "youtube" };
 export const YT_FORMAT = "yt_short";
+// The owner's answer to YouTube's "Is this video made for kids?": 1 = Yes, 0 = No, null = NOT ANSWERED. There is no default: an
+// unanswered video is never scheduled and never uploaded (2027-01-02). Anything that is not exactly 1, 0, true or false is "not answered".
+export function kidsAnswerOf(v) { return v === 1 || v === true ? 1 : v === 0 || v === false ? 0 : null; }
 export const YT_PRIVACY = ["unlisted", "private", "public"];   // unlisted first: it is the safe default for a first test
 export const ZONE = "America/New_York";
 
@@ -115,6 +118,9 @@ export async function approvalHash(item, mediaRows) {
     // The cover frame of an Instagram reel. Added only when set, so every post approved before it existed keeps its hash.
     if (Number(item.cover_ms) > 0) { base.push("cover", Number(item.cover_ms)); }
     if (item.format === YT_FORMAT) { base.push(cleanTitle(item.yt_title), String(item.yt_privacy || ""), item.yt_synthetic ? 1 : 0); }
+    // The "made for kids" answer is locked too, but ONLY once it exists: a video approved before the question was asked keeps its old hash,
+    // and is then held by the publisher with a clear message until a person answers and approves again (never uploaded with a guess).
+    if (item.format === YT_FORMAT && kidsAnswerOf(item.yt_made_for_kids) !== null) { base.push("made_for_kids", kidsAnswerOf(item.yt_made_for_kids)); }
     return await sha256Hex(JSON.stringify(base));
 }
 const NOT_PEOPLE = /^(assistant|claude|mcp|connector|bot|system|api|auto|automation|unknown|service|agent|cron|worker)([._+\-].*)?$/i;
@@ -164,6 +170,11 @@ export function validateItem(item, mediaRows, conn) {
         if (r.check_state !== "ok") { errors.push(E("media_not_ready", "Um arquivo ainda não está pronto.", "A file is not ready yet.")); break; }
     }
     if (conn && media.some((r) => r.business_id !== conn.business_id)) { errors.push(E("media_business", "Um arquivo não é desta empresa.", "A file belongs to another business.")); }
+    // Last on purpose: every other refusal keeps its place, and this one names the video, the field and what to do.
+    if (format === YT_FORMAT && kidsAnswerOf(item.yt_made_for_kids) === null) {
+        const nm = Array.from(cleanTitle(item.yt_title)).slice(0, 40).join("");
+        errors.push(E("yt_made_for_kids", "O vídeo \"" + nm + "\" precisa da resposta de \"Feito para crianças\": escolha Sim ou Não no post e agende de novo.", "The video \"" + nm + "\" needs an answer to \"Made for kids\": choose Yes or No in the post, then schedule it again."));
+    }
     return { ok: errors.length === 0, errors };
 }
 
@@ -226,6 +237,7 @@ export const REASONS = {
     video_too_large: ["O vídeo é grande demais para o envio.", "The video is too large to upload."],
     media_size_mismatch: ["O arquivo guardado não tem o tamanho do arquivo aprovado. Envie e aprove o vídeo de novo.", "The stored file is not the size of the approved file. Upload and approve the video again."],
     title_missing: ["Falta o título do YouTube.", "The YouTube title is missing."],
+    made_for_kids_missing: ["Falta a resposta de \"Feito para crianças\" neste vídeo do YouTube. Abra o post, escolha Sim ou Não e aprove de novo.", "The \"Made for kids\" answer is missing on this YouTube video. Open the post, choose Yes or No, and approve it again."],
     youtube_rejected: ["O YouTube não aceitou o vídeo.", "YouTube did not accept the video."],
     youtube_not_set_up: ["O YouTube ainda não está configurado para postar. Falta o projeto no Google.", "YouTube is not set up for posting yet. The Google project is still missing."],
     media_missing: ["O arquivo do vídeo não foi encontrado.", "The video file was not found."],

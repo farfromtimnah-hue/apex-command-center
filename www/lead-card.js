@@ -925,6 +925,44 @@ function gmLcContactHistoryHtml(lead) {
     '<div id="lcRecent" class="lc-recent">' + gmLcRecentContactsHtml(lead) + '</div>';
 }
 
+// ── Phone calls on the customer card (phone add-on, phase 1) ────────────────────────────────────────────────────
+// A call matched to this customer shows in the History list as "Phone call" / "Ligação" with its time and the one line summary.
+// Asked only while the business has the add-on on (window.PORTAL_PHONE_ON, set by portal.html); with it off nothing shows and no request is made.
+// The Worker returns an owner everything and a salesperson only their own customers' calls. A failure is written to the console with
+// the call, the status and the count, and a quiet line says the calls did not load.
+var gmLcPhoneCalls = {};   // lead id -> { calls: [...], loading } or { failed: true }
+function gmLcPhoneLoad(leadId) {
+  if (window.PORTAL_PHONE_ON !== true || typeof apiFetch !== "function" || !leadId || (gmLcPhoneCalls[leadId] && gmLcPhoneCalls[leadId].loading)) { return; }
+  // Asked again each time the card opens, so a call that came in since shows. While it loads the lines already known stay.
+  gmLcPhoneCalls[leadId] = { calls: gmLcPhoneCalls[leadId] && gmLcPhoneCalls[leadId].calls || [], loading: true };
+  apiFetch("/api/phone/calls?lead_id=" + encodeURIComponent(leadId) + "&limit=5").then(function(res) {
+    return res.json().then(function(body) { return { ok: res.ok, status: res.status, body: body || {} }; });
+  }).then(function(x) {
+    if (!x.ok) {
+      console.log("phone history: GET /api/phone/calls answered " + x.status + " (" + String(x.body.error || "no message") + ", 0 calls shown)");
+      gmLcPhoneCalls[leadId] = { failed: true };
+    } else {
+      gmLcPhoneCalls[leadId] = { calls: x.body.calls || [], tz: x.body.tz || null };
+    }
+    if (typeof gmRenderLeadHistory === "function") { gmRenderLeadHistory(leadId); }
+  }).catch(function(e) {
+    console.log("phone history: GET /api/phone/calls did not answer: " + (e && e.message ? e.message : e) + " (0 calls shown)");
+    gmLcPhoneCalls[leadId] = { failed: true };
+    if (typeof gmRenderLeadHistory === "function") { gmRenderLeadHistory(leadId); }
+  });
+}
+// The lines to add inside the History list ("" when there is nothing to add). Same classes as the other history lines.
+function gmLcPhoneHistoryHtml(leadId) {
+  var d = gmLcPhoneCalls[leadId];
+  if (window.PORTAL_PHONE_ON !== true || !d) { return ""; }
+  if (d.failed) { return '<p class="u-p-10px-12px muted">' + escHtml(gmT("As ligações não carregaram.", "Phone calls did not load.")) + '</p>'; }
+  return (d.calls || []).map(function(c) {
+    var line = phoneHistoryLine(c, isEn() ? "en" : "pt");
+    return '<div class="gm-hist"><div class="gm-hist-line"><strong>' + escHtml(line.label) + '</strong>' + (line.summary ? ': ' + escHtml(line.summary) : '') + '</div>' +
+      '<div class="gm-hist-meta">' + escHtml(formatDateTimeUTC(c.started_at)) + '</div></div>';
+  }).join("");
+}
+
 function gmLcRecentContactsHtml(lead) {
   var sig = gmLcSignalsFor(lead.id);
   if (sig.failed.contacts) { return '<p class="lc-note">' + escHtml(gmT("Não foi possível carregar os contatos.", "Could not load the contacts.")) + '</p>'; }
@@ -1070,6 +1108,7 @@ function gmRenderLeadSheetV2() {
   gmLoadLeadFiles(lead.id);
   gmLoadNotes("lead", lead.id);
   gmLoadLeadHistory(lead.id);
+  gmLcPhoneLoad(lead.id);
   gmLoadLeadEstimates(lead.id);
 }
 

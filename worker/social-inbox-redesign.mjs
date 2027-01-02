@@ -398,10 +398,18 @@ function cleanForTranslate(s, reject) {
     return Array.from(t.replace(CONTROL_BIDI_G, "")).slice(0, TRANSLATE_MAX_CHARS).join("");
 }
 function modelOf(env) { const m = env && env.TRANSLATE_MODEL; return typeof m === "string" && /^claude-[a-z0-9.\-]{3,40}$/.test(m) ? m : TRANSLATE_MODEL; }
+// THE SERVER TRANSLATION SWITCH. Message text goes to Anthropic (claudeTranslate) ONLY when SOCIAL_INBOX_TRANSLATE_SERVER is exactly "1".
+// Unset or anything else = OFF: translation then runs only in the person's own browser (Chrome's built in Translator, on the device).
+// Decided by Nicole 2027-01-02 for the Meta App Review: no inbox text to a third party. The code below stays so it can be switched on in a later submission.
+export function translateServerOn(env) { return !!env && env.SOCIAL_INBOX_TRANSLATE_SERVER === "1"; }
+const SERVER_OFF = { en: "Translation runs on your device. It is not available on this browser. Try Chrome on a computer.", pt: "A tradução roda no seu aparelho. Ela não está disponível neste navegador. Tente o Chrome em um computador." };
+const serverOffReply = (deps) => deps.jsonErr2(SERVER_OFF.pt, SERVER_OFF.en, 503, { server_off: true });
 const TFAIL = { en: "The translation did not work. Try again.", pt: "A tradução não funcionou. Tente de novo." };
 
 // One Claude call for up to 30 strings. { ok, texts } or { ok: false, status, en, pt }. Never logs a text.
 export async function claudeTranslate(env, deps, texts, target) {
+    // second lock: even if a route forgot the switch, with it OFF nothing is ever sent to Anthropic
+    if (!translateServerOn(env)) { return Object.assign({ ok: false, status: 503, server_off: true }, SERVER_OFF); }
     if (!env.CLAUDE_API_KEY || !deps.claudeUrl) { return { ok: false, status: 503, en: "Translation is not available yet.", pt: "A tradução ainda não está disponível." }; }
     let res;
     try {
@@ -531,6 +539,8 @@ export async function handleBsSocialInboxPlus(request, env, action, deps, extra)
         if (!(await inboxReady(env)) || !(await redesignReady(env))) {
             return action === "staff-avatar" ? new Response(null, { status: 404, headers: deps.cors || {} }) : notReady(deps);
         }
+        // translation by the server (Anthropic) is OFF unless the switch is "1": answer calmly, read no body, touch no text, call nobody
+        if ((action === "translate" || action === "translate-thread" || action === "translate-selftest") && !translateServerOn(env)) { return serverOffReply(deps); }
         const ms = typeof deps.now === "function" ? deps.now() : Date.now();
         const actor = String(user.email || "").toLowerCase() || deps.actorName(user);
         const d = Object.assign({}, deps, { userEmail: actor });

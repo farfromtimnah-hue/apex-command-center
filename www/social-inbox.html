@@ -1431,30 +1431,84 @@ function escHtml(str) {
       state.trOn = true; state.trMsg = ""; renderDetail();
       return loadMirror(i);
     }
+    // ---- on-device translation (Chrome's built in Translator). Message words stay on this computer. ----
+    // Decided 2027-01-02 for Meta App Review: no customer text goes to a third party. The server fallback (Anthropic) is OFF on the
+    // Worker unless SOCIAL_INBOX_TRANSLATE_SERVER is "1"; when it is off the server answers { server_off: true } and the page says so calmly.
+    var deviceTr = {};   // one translator per language pair
+    var serverOff = false;   // set once the server said its translation is off
+    function noDeviceText() { return t("A tradução roda no seu aparelho. Ela não está disponível neste navegador. Tente o Chrome em um computador.", "Translation runs on your device. It is not available on this browser. Try Chrome on a computer."); }
+    // Resolves a translator for from -> to, or null when this browser or this pair cannot do it on the device.
+    function deviceTranslator(from, to) {
+      var key = from + ">" + to;
+      if (deviceTr[key]) { return Promise.resolve(deviceTr[key]); }
+      var T = typeof window !== "undefined" ? window.Translator : null;
+      if (!T || typeof T.availability !== "function" || typeof T.create !== "function") { return Promise.resolve(null); }
+      var o = { sourceLanguage: from, targetLanguage: to };
+      return T.availability(o).then(function (av) {
+        if (av === "unavailable") { return null; }
+        if (av !== "available") { state.trMsg = t("Preparando o idioma no seu aparelho (só na primeira vez)...", "Getting the language ready on your device (first time only)..."); }
+        return T.create(o).then(function (tr) { deviceTr[key] = tr; return tr; });
+      }).catch(function () { return null; });
+    }
+    // The texts of the open item, newest first, as { ref, text } (the same set the server route would read).
+    function localTexts(i) {
+      var out = [];
+      if (i.kind === "dm") { ((state.detail && state.detail.messages) || []).slice().reverse().forEach(function (m) { if (m.text && m.direction !== "event") { out.push({ ref: m.id, text: m.text }); } }); }
+      else if (i.kind === "comment") { ((state.cdetail && state.cdetail.comments) || []).forEach(function (c) { if (c.text && !c.is_reaction && c.status !== "deleted") { out.push({ ref: c.id, text: c.text }); } }); }
+      else { var mt = i.preview || (state.mdetail && state.mdetail.text) || ""; if (mt) { out.push({ ref: i.id, text: mt }); } }
+      return out.slice(0, 30);
+    }
+    function deviceThread(i, tr) {
+      var list = localTexts(i), key = state.openKey;
+      return list.reduce(function (p, m) {
+        return p.then(function () {
+          if (state.openKey !== key) { return null; }
+          return tr.translate(String(m.text).slice(0, 2000)).then(function (out) { state.trMap[m.ref] = out; if (state.openKey === key) { renderDetail(); } });
+        });
+      }, Promise.resolve());
+    }
     function loadMirror(i) {
       var target = mirrorLang(i);
       var kind = i.kind, id = i.id, key = state.openKey;
-      state.trBusy = true; renderDetail();
-      return post("/api/bs/social/inbox/translate/thread", { kind: kind, id: id, target: target }).then(function (res) {
-        if (state.openKey !== key) { return null; }   // another item is open now
-        state.trBusy = false;
-        if (!res.ok) { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); renderDetail(); return; }
-        (res.body.translations || []).forEach(function (x) { state.trMap[x.ref] = x.text; });
-        renderDetail();
-      }).catch(function () { state.trBusy = false; state.trMsg = t("Sem conexão.", "No connection."); renderDetail(); });
+      state.trBusy = true; state.trMsg = ""; renderDetail();
+      return deviceTranslator(custLang(i), target).then(function (tr) {
+        if (state.openKey !== key) { return null; }
+        if (tr) {
+          return deviceThread(i, tr).then(function () { if (state.openKey !== key) { return null; } state.trBusy = false; state.trMsg = ""; renderDetail(); })
+            .catch(function () { if (state.openKey !== key) { return null; } state.trBusy = false; state.trMsg = t("A tradução no seu aparelho não funcionou. Tente de novo.", "The translation on your device did not work. Try again."); renderDetail(); });
+        }
+        if (serverOff) { state.trBusy = false; state.trMsg = noDeviceText(); renderDetail(); return null; }
+        return post("/api/bs/social/inbox/translate/thread", { kind: kind, id: id, target: target }).then(function (res) {
+          if (state.openKey !== key) { return null; }   // another item is open now
+          state.trBusy = false;
+          if (!res.ok) { if (res.body && res.body.server_off) { serverOff = true; state.trMsg = noDeviceText(); } else { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); } renderDetail(); return; }
+          (res.body.translations || []).forEach(function (x) { state.trMap[x.ref] = x.text; });
+          renderDetail();
+        }).catch(function () { state.trBusy = false; state.trMsg = t("Sem conexão.", "No connection."); renderDetail(); });
+      });
     }
     function translateMirrorText(i, ta) {
       var v = ta.value.trim();
       if (!v) { state.trMsg = t("Escreva o texto primeiro.", "Write the text first."); renderDetail(); return Promise.resolve(); }
       state.mirrorDraft = ta.value; state.trBusy = true; state.trMsg = "";
       var key = state.openKey;
-      return post("/api/bs/social/inbox/translate", { text: v, target: custLang(i) }).then(function (res) {
-        if (state.openKey !== key) { return null; }   // a translation for one customer never lands in another customer's reply box
-        state.trBusy = false;
-        if (!res.ok) { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); renderDetail(); return; }
-        // the translation goes into the real reply box: the person reads it and presses Send. Translate never sends.
-        fillReply(res.body.text, true);
-      }).catch(function () { state.trBusy = false; state.trMsg = t("Sem conexão.", "No connection."); renderDetail(); });
+      return deviceTranslator(mirrorLang(i), custLang(i)).then(function (tr) {
+        if (state.openKey !== key) { return null; }
+        if (tr) {
+          return tr.translate(v.slice(0, 2000)).then(function (out) {
+            if (state.openKey !== key) { return null; }   // a translation for one customer never lands in another customer's reply box
+            state.trBusy = false; fillReply(out, true);
+          }).catch(function () { if (state.openKey !== key) { return null; } state.trBusy = false; state.trMsg = t("A tradução no seu aparelho não funcionou. Tente de novo.", "The translation on your device did not work. Try again."); renderDetail(); });
+        }
+        if (serverOff) { state.trBusy = false; state.trMsg = noDeviceText(); renderDetail(); return null; }
+        return post("/api/bs/social/inbox/translate", { text: v, target: custLang(i) }).then(function (res) {
+          if (state.openKey !== key) { return null; }   // a translation for one customer never lands in another customer's reply box
+          state.trBusy = false;
+          if (!res.ok) { if (res.body && res.body.server_off) { serverOff = true; state.trMsg = noDeviceText(); } else { state.trMsg = res.body && res.body.paused ? t("A tradução está pausada por hoje.", "Translation is paused for today.") : errorText({ ok: false }, res.body); } renderDetail(); return; }
+          // the translation goes into the real reply box: the person reads it and presses Send. Translate never sends.
+          fillReply(res.body.text, true);
+        }).catch(function () { state.trBusy = false; state.trMsg = t("Sem conexão.", "No connection."); renderDetail(); });
+      });
     }
     // the real reply box of whatever is open (a conversation, a comment, a mention)
     function fillReply(text, replace) {
